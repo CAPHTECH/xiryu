@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).parent / "xiryu-forge"))
 
 from forge import forge_from_requirements
 from mutator import run_meta_verification
-from runner import format_trace, run_pipeline, run_tt_proof
+from runner import ToolNotFoundError, format_trace, run_pipeline, run_tt_proof
 
 
 def main() -> None:
@@ -38,7 +38,14 @@ def main() -> None:
     p_prove.add_argument("proof", type=Path)
 
     args = parser.parse_args()
+    try:
+        _dispatch(args)
+    except ToolNotFoundError as e:
+        print(f"[xiryu] ERROR: {e}", file=sys.stderr)
+        sys.exit(2)
 
+
+def _dispatch(args: argparse.Namespace) -> None:
     if args.cmd == "check":
         res = run_pipeline(args.spec)
         print(f"[xiryu] Result: {res.status}")

@@ -13,12 +13,16 @@ def forge_from_requirements(
     full_prompt = f"{system_prompt}\n\n---\n# Requirements\n\n{req_text}\n"
 
     print(f"[forge] Generating .xry via: {' '.join(llm_cmd)}")
-    proc = subprocess.run(
-        llm_cmd,
-        input=full_prompt,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        proc = subprocess.run(
+            llm_cmd,
+            input=full_prompt,
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError:
+        print(f"[forge] LLM command not found: {llm_cmd[0]}")
+        return 2
     if proc.returncode != 0:
         print(f"[forge] LLM command failed:\n{proc.stderr}")
         return 2
@@ -29,7 +33,11 @@ def forge_from_requirements(
     out_xry_path.write_text("\n".join(lines) + "\n")
     print(f"[forge] Wrote: {out_xry_path}")
 
-    res = run_pipeline(out_xry_path)
+    try:
+        res = run_pipeline(out_xry_path)
+    except ValueError as e:
+        print(f"[forge] Generated .xry is invalid: {e}")
+        return 2
     print(f"[xiryu] Result: {res.status}")
     if res.trace:
         print(format_trace(res.trace, res.loop_start))

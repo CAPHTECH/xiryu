@@ -1,0 +1,15 @@
+; POSITIVE control: add 1 0 = 1 holds definitionally. Must be VERIFIED.
+
+(def add
+  (Pi x Nat (Pi y Nat Nat))
+  (Lam x Nat
+    (Lam y Nat
+      (NatRec
+        (Lam _ Nat Nat)
+        y
+        (Lam _ Nat (Lam ih Nat (Succ ih)))
+        x))))
+
+(def one_plus_zero_is_one
+  (Eq Nat (App (App add (Succ Zero)) Zero) (Succ Zero))
+  (Refl Nat (Succ Zero)))

@@ -1,0 +1,114 @@
+"""Every file under examples/ run through the CLI with its exact expected outcome."""
+import subprocess
+import unittest
+
+from helpers import (
+    EXAMPLES,
+    KERNEL_BIN,
+    REPO,
+    requires_cadical,
+    requires_kernel,
+    requires_tt,
+    result_line,
+    run_cli,
+)
+
+# relative path -> (status, detail line or None, exit code)
+CHECK_EXPECTED = {
+    "poc_rbac/policy.xry": ("VERIFIED", "VERIFIED (BMC)", 0),
+    "poc_approval/approval.xry": ("VERIFIED", "VERIFIED (BMC)", 0),
+    "poc_retry/retry_limit.xry": ("VERIFIED", "INFINITE-STEP VERIFIED (k-Induction)", 0),
+    # Deliberately buggy demo (see the comment in the file): review can loop forever.
+    "poc_ltl/liveness_approval.xry": ("VIOLATION", None, 1),
+    "self_verify/xiryu_arch.xry": ("VERIFIED", "VERIFIED (BMC)", 0),
+}
+PROVE_EXPECTED = {
+    "poc_theorem/add_zero.xrytt": ["QED [add]", "QED [add_zero_left]", "QED [add_zero_right]"],
+}
+# Raw CNF/DRAT pairs checked directly by the kernel.
+KERNEL_EXPECTED = {
+    ("poc_rbac/rbac.cnf", "poc_rbac/rbac.drat"): 0,
+}
+# Non-executable documents.
+DOCS = {"poc_approval/requirements.md"}
+
+
+class ExampleInventoryTest(unittest.TestCase):
+    def test_every_example_file_has_an_expectation(self):
+        found = {str(p.relative_to(EXAMPLES)) for p in EXAMPLES.rglob("*") if p.is_file()}
+        known = set(CHECK_EXPECTED) | set(PROVE_EXPECTED) | DOCS
+        for cnf, drat in KERNEL_EXPECTED:
+            known |= {cnf, drat}
+        self.assertEqual(found, known, "add new example files to the tables in this test")
+
+
+@requires_cadical
+@requires_kernel
+class CheckExamplesTest(unittest.TestCase):
+    def test_check_examples(self):
+        for rel, (status, detail, code) in CHECK_EXPECTED.items():
+            with self.subTest(example=rel):
+                proc = run_cli("check", f"examples/{rel}")
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertEqual(result_line(proc.stdout), status, proc.stdout + proc.stderr)
+                self.assertEqual(proc.returncode, code)
+                if detail is not None:
+                    self.assertIn(f"[xiryu] Detail: {detail}", proc.stdout)
+                if status == "VIOLATION":
+                    self.assertIn("Counterexample Trace:", proc.stdout)
+
+    def test_meta_approval_all_mutants_caught(self):
+        proc = run_cli("meta", "examples/poc_approval/approval.xry")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("[meta] Base spec: VERIFIED", proc.stdout)
+        self.assertEqual(proc.stdout.count("[meta] PASS (caught):"), 5, proc.stdout)
+        self.assertNotIn("WARN", proc.stdout)
+        # The rule that used to be reported redundant must now be caught.
+        self.assertIn(
+            "[meta] PASS (caught): 'trans next.approved -> submitted or approved'", proc.stdout
+        )
+
+    def test_ltl_example_fixed_variant_verifies(self):
+        """Applying the fix described in the example's comment must yield LIVENESS VERIFIED."""
+        import tempfile
+        from pathlib import Path
+
+        src = (EXAMPLES / "poc_ltl/liveness_approval.xry").read_text()
+        fixed = src.replace("next.status==review or next.status==approved", "next.status==approved")
+        self.assertNotEqual(src, fixed)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "fixed.xry"
+            p.write_text(fixed)
+            proc = run_cli("check", str(p))
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("[xiryu] Detail: LIVENESS VERIFIED (LTL Lasso-Free)", proc.stdout)
+
+
+@requires_tt
+class ProveExamplesTest(unittest.TestCase):
+    def test_prove_examples(self):
+        for rel, qeds in PROVE_EXPECTED.items():
+            with self.subTest(example=rel):
+                proc = run_cli("prove", f"examples/{rel}")
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+                for q in qeds:
+                    self.assertIn(q, proc.stdout)
+                self.assertIn("VERIFIED (ALL THEOREMS QED)", proc.stdout)
+
+
+@requires_kernel
+class KernelExamplesTest(unittest.TestCase):
+    def test_kernel_examples(self):
+        for (cnf, drat), code in KERNEL_EXPECTED.items():
+            with self.subTest(cnf=cnf):
+                proc = subprocess.run(
+                    [str(KERNEL_BIN), str(EXAMPLES / cnf), str(EXAMPLES / drat)],
+                    cwd=REPO, capture_output=True, text=True,
+                )
+                self.assertEqual(proc.returncode, code, proc.stderr)
+                self.assertEqual(proc.stdout.strip(), "VERIFIED (UNSAT)")
+
+
+if __name__ == "__main__":
+    unittest.main()

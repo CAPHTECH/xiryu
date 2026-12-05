@@ -1,0 +1,15 @@
+; NEGATIVE: false equation add 1 0 = 0. Must be REJECTED.
+
+(def add
+  (Pi x Nat (Pi y Nat Nat))
+  (Lam x Nat
+    (Lam y Nat
+      (NatRec
+        (Lam _ Nat Nat)
+        y
+        (Lam _ Nat (Lam ih Nat (Succ ih)))
+        x))))
+
+(def one_plus_zero_is_zero
+  (Eq Nat (App (App add (Succ Zero)) Zero) Zero)
+  (Refl Nat Zero))

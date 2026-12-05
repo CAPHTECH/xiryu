@@ -34,7 +34,9 @@
 ### 前提環境
 * Rust (`cargo`)
 * Python 3.10+
-* CaDiCaL SATソルバ（macOS では `brew install cadical`）
+* CaDiCaL SATソルバ（macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`）
+  * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に `PATH` 上の `cadical` から探します
+    （例: `export XIRYU_CADICAL=/opt/cadical/bin/cadical`）。見つからない場合は1行のエラーを出して終了コード2で終了します。
 
 ### 1. 極小カーネル（犀）のビルド
 
@@ -56,7 +58,7 @@ python3 xiryu.py check examples/poc_approval/approval.xry
 # 3. リトライ上限の無限ステップ安全証明 (k-Induction)
 python3 xiryu.py check examples/poc_retry/retry_limit.xry
 
-# 4. 時相論理 (LTL) によるライブロック検出
+# 4. 時相論理 (LTL) によるライブロック検出（意図的にバグを含む仕様: VIOLATION・終了コード1が正しい結果）
 python3 xiryu.py check examples/poc_ltl/liveness_approval.xry
 
 # 5. メタ検証（ルール欠損ミューテーションテスト）
@@ -68,6 +70,16 @@ python3 xiryu.py prove examples/poc_theorem/add_zero.xrytt
 # 7. 自然言語の要件定義書(.md)から .xry を自動生成して検証
 python3 xiryu.py forge examples/poc_approval/requirements.md -o out.xry --llm-cmd "claude -p"
 ```
+
+### 3. テストの実行
+
+テストは Python 標準ライブラリ（`unittest`）だけを使います。先にカーネルをビルドしてから、リポジトリのルートで実行します。
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+CaDiCaL が `XIRYU_CADICAL` と `PATH` のどちらからも見つからない場合、CaDiCaL を使うテストはメッセージ付きでスキップされます。`cargo build` 前は、カーネルを使うテストがスキップされます。`forge` のテストはローカルの偽 LLM スクリプトを使い、実際の LLM は呼びません。
 
 ---
 

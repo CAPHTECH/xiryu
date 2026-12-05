@@ -5,13 +5,22 @@ steps 3
 var submitted
 var approved
 var paid
+# History monitor: true at step t only if `submitted` was false at every step before t
+var never_submitted
 
 init not submitted
 init not approved
 init not paid
+init never_submitted
 
 trans next.approved -> submitted or approved
 trans next.paid -> approved
 trans approved -> next.approved
 
+trans next.never_submitted -> never_submitted
+trans next.never_submitted -> not submitted
+
+# Requirement 3: never paid while unapproved
 forbid paid and not approved
+# Requirement 2: never approved without an earlier submission
+forbid approved and never_submitted
