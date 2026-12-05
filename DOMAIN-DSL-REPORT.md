@@ -1,8 +1,76 @@
-# xiryu-domain-dsl 実装・改修・検証レポート (Round 5: 信頼できないコードの終了経路・反例照合 / Round 4: 仕様ごとの二重検証 / Round 3: D1/D2・体系的十分性・出力変換故障)
+# xiryu-domain-dsl 実装・改修・検証レポート (Round 6: 仕様ごとの 1 ステップ翻訳検証 / Round 5: 信頼できないコードの終了経路・反例照合 / Round 4: 仕様ごとの二重検証 / Round 3: D1/D2・体系的十分性・出力変換故障)
 
 - Worktree: `/home/rizumita/workspace/xiryu-domain-dsl` (branch `feature/domain-dsl`, base `81806a6`, Round 2 commit `4eb8809` の改修)
 - Main worktree (`/home/rizumita/workspace/xiryu`): 無変更 (`git status -s` 空)
 - Trusted Kernel / Core Compiler (`xiryu-kernel/`, `xiryu-proof/`, `xiryu-forge/bmc_compiler.py`): 無変更 (`git diff 81806a6 -- xiryu-kernel/ xiryu-proof/ xiryu-forge/bmc_compiler.py` 空)
+
+---
+
+## 000. Round 6: 仕様ごとの 1 ステップ翻訳検証（TV）
+
+`check --domain` / `domain verify` が検査する仕様ごとに、従来の関門と明示状態 BFS の照合に加えて、translator が出した `.xry` と、`reference.py` が同じ `.aflow` テキストを自前の構文解析器で読んで組み立てた記号的な意味とが 1 ステップ単位で同値であることを、SAT と DRAT 証明（検査は変更していない `xiryu-kernel`）で示すようにした。設計と証明の筋道は [docs/domain-dsl.en.md](docs/domain-dsl.en.md) §3.1 にある。
+
+### 000.1 何を作ったか
+
+| 部品 | 場所 | 内容 |
+| :--- | :--- | :--- |
+| Side B（独立した意味） | `domains/approval_flow/reference.py` の `semantics(text)` | `evaluate` と同じ字句解析・再帰下降構文解析（`_parse_program` に切り出した。translator のコードは使わない）から、状態変数と有限の値域、Init、Assume、遷移ごとの関係 T_t(s,s')（ガード・効果・フレームを明示。deny された遷移は `false`）、Bad、horizon を素の JSON データで返す |
+| 汎用エンジン | `xiryu-forge/domain_tv.py`（新規） | Side B データの検証、Side B 専用の Tseitin エンコーダ（`bmc_compiler` の `_CNFEmitter` は呼ばない）、対応関係の検査、証明責務の組み立て、SAT 反例の両側での再評価、反例トレースの Side B への再生 |
+| 組み込み | `xiryu-forge/domain_engine.py` | `semantics()` を予算付き子プロセスで実行して JSON で受け取る（`run_translation_validation`）。Side A は translator の `.xry` を `bmc_compiler.parse_spec` で読み、同じ `_CNFEmitter` で符号化する。各責務の UNSAT は既存の `runner._solve_and_certify` でカーネル検証する |
+| 方針 | `_verify_one_spec` / `_tv_only_result` | TV FAIL なら `DOMAIN MISMATCH`（終了 2、反例 `(s, s')` をドメインの用語で表示）。TV PASS のときも BFS を予算内で走らせ、答えが出たら一致を要求する。BFS が予算超過なら TV に基づいて判定を出す（Detail: `1-step translation validated (DRAT-certified); explicit reference skipped (over budget)`。VIOLATION なら `.xry` トレースを Side B に 1 歩ずつ再生して表示）。TV が使えない・失敗した場合は、BFS が予算内で一致したときだけ判定を出し、予算超過なら判定なし（終了 2） |
+| 対応関係 | `check_correspondence` | `mode bmc`、`steps == horizon`、状態変数の名前・種類・値集合の完全一致（`.xry` 側だけの変数は `TV not applicable: auxiliary state`）、DSL の遷移と `.xry` の action の名前による全単射（deny 分も含む）。トップレベルの `trans` は遷移ごとの責務に含める。写像は `spec.md` の「Translation correspondence」節で固定した命名規約（`wf_state`/`st_<s>`、`flg_<f>`、`cnt_<c>`、`act_<t>`）による |
+| 責務 | `validate_translation` | 前提として enum/int は s と s' で値がちょうど 1 つ。Init_A↔Init_B、Rule_A↔Assume_B、遷移ごとに Trans_A∧Act_A,σ(t)↔T_B,t、⋁forbid_A↔Bad_B。責務ごとに別の CNF にし、最初の SAT で止める |
+| プロンプト | `prompts/domain_forge_system.md` / `domain_reference_system.md` | translator 側の呼び出しには `spec.md` に「Translation correspondence」表を書かせる。`semantics()` は reference 側の呼び出しで書かせる |
+
+### 000.2 故障検出（いずれも単一の仕様で検出。生成コーパスは使わず、関門は既存のテスト用フックで迂回）
+
+lowering（`.xry` 生成）側の故障:
+
+| 故障 | 出典 | TV の結果（最初に破れた責務） | パイプラインの判定（正→故障） |
+| :--- | :--- | :--- | :--- |
+| deny がロールを無視 | faults.py F10 | FAIL: `Trans(pay by clerk)` | VIOLATION→VERIFIED |
+| 複数 clear の末尾落ち | F17 (D1) | FAIL: `Trans(clr by r)` | VIOLATION→VERIFIED |
+| require_before flag が初期状態を飛ばす | F18 (D2) | FAIL: `Bad` | VIOLATION→VERIFIED |
+| `c >= 0` を false に | N3 | FAIL: `Trans(go by r)` | VIOLATION→VERIFIED |
+| reset 落ち | F15 | FAIL: `Trans(rst by r)` | VIOLATION→VERIFIED |
+| horizon 上限（steps≠horizon） | N5 / X1 | FAIL（構造）: `steps 7` vs horizon 8 | VIOLATION→VERIFIED |
+| assume 落ち | Y1 型 | FAIL: `Assume` | VERIFIED→VIOLATION |
+| forbid_flag ガードが初期状態を飛ばす | N7 | FAIL: `Bad` | VIOLATION→VERIFIED |
+| max>=5 のカウンタが 1 から始まりうる | N6 | FAIL: `Init` | VERIFIED→VIOLATION |
+| `c >= 0` を false に（判定に効かない仕様） | N3 | FAIL: `Trans(up by r)` | VERIFIED→VERIFIED（BFS は一致する。TV だけが検出） |
+
+translator 自身の構文解析器に入れた故障（agy 実験 1 の Side B は `translator.parse_flow_spec` を使っていたため、構造上これらは検出できなかった）:
+
+| 故障 | TV（reference の構文解析による Side B） | Side B を translator の構文解析から作った場合 | パイプラインの判定 |
+| :--- | :--- | :--- | :--- |
+| P1 節のリストの末尾落ち（`_split_transition_clauses`） | FAIL: `Trans(seta by r)` | PASS（見逃す） | VIOLATION→VERIFIED |
+| P2 `!` を先頭のガード原子でしか効かせない | FAIL: `Trans(go by r)` | PASS（見逃す） | VERIFIED→VERIFIED（TV だけが検出） |
+| P3 遷移のロールが役割リストで 1 つずれる | FAIL: `Trans(pay by clerk)` | PASS（見逃す） | VIOLATION→VERIFIED |
+| P4 遷移見出しの src/dst 取り違え | FAIL: `Trans(u by r1)` | PASS（見逃す） | VIOLATION→VERIFIED |
+
+TV は 1 仕様あたり 0.04〜0.08 秒（各 1 回計測）。テストは `tests/test_domain_tv.py` の `TVLoweringFaultTest` と `TVParserFaultTest`。
+
+### 000.3 大きな仕様（各 1 回計測、Python 3.13）
+
+| 仕様 | パイプライン BMC | TV | 明示 BFS | `check --domain` 全体 |
+| :--- | ---: | ---: | :--- | :--- |
+| フラグ 16、カウンタ 2 × `0..10`、horizon 12、遷移 152（`_large_spec()`） | 17.5 秒 | 152 責務、最大 CNF 215 変数 / 670 節、1.1 秒 | 予算超過 | `--reference-timeout 3` で 22 秒、`VERIFIED`（終了 0） |
+| 同、カウンタ 4 × `0..10`、遷移 168 | 30.3 秒 | 168 責務、1.9 秒 | 未計測 | 未計測 |
+| 同（違反版）、深さ 12 の違反 | 120 秒超（正確には未計測） | 152 責務 PASS | 予算超過 | `VIOLATION`（終了 1）、反例を Side B に再生して表示 |
+
+TV の時間は状態数ではなく遷移数とガードの大きさで決まる。全体の時間の大半はパイプライン自身の BMC が占める。
+
+### 000.4 テストの変更と較正
+
+- 新規 `tests/test_domain_tv.py`（18 件）: 全同梱例で TV PASS、lowering 故障 10 件と構文解析の故障 4 件を単一仕様で検出、TV だけが検出できる例、反例のドメイン表示と CLI 終了 2、方針（TV PASS + BFS 予算超過なら判定、TV なし + 予算超過なら終了 2、`semantics()` の `SystemExit` / `KeyboardInterrupt` / 非 JSON / 不正データ / `os._exit(0)` は TV ERROR として BFS に頼る）、対応関係（補助状態なら not applicable、mode・steps・変数欠落・値域・種類・action の全単射の不備なら FAIL、名前を入れ替えた全単射も FAIL）、Side B エンコーダと `bmc_compiler` のエミッタの差分（ランダム式 60 本、等価と非等価）、大きな仕様の CLI。
+- 既存 `tests/test_domain_dsl.py` の 3 件を新方針に合わせて変えた（要求 4 による意図的な変更）。予算超過で `INCONCLUSIVE`（終了 3）を期待していたテストは、`semantics()` を消した reference では「判定なし（終了 2）」を、同梱 reference では TV に基づく `VERIFIED` を期待する。`--emit-xry` は TV に基づく判定のときも書く。
+- 較正: `run_translation_validation` を一時的に「常に not applicable」にすると、`tests/test_domain_tv.py` 18 件中 16 件が失敗した（通った 2 件は `domain_tv` を直接呼ぶエンコーダ差分テストと、translator の構文解析を共有した Side B が故障を見逃すことを示すテスト）。Side B エンコーダの `or` の節を 1 本落とすと、差分テストと例の TV PASS テストが失敗し、SAT 反例の再評価で `TV ERROR`（判定には使わない）になった。どちらも元に戻し、`cmp` で一致を確かめた。
+
+### 000.5 保証・信頼・残るリスク
+
+- 新たに保証されること: その入力について、`.xry` の 1 ステップの意味（初期状態、前提、遷移ごと、違反状態、ホライズン）が、`reference.py` が独立に構文解析して組み立てた意味と同値であることの、カーネル検証済みの証明。判定が有界であることは従来どおり。
+- 信頼しているもの: `xiryu-kernel`（変更なし）、`bmc_compiler` の構文解析・Tseitin エミッタ・多ステップ展開（従来どおり、`tests/differential/` で較正）、`domain_tv.py` の Side B エンコーダ・対応関係の検査・前提・トレース再生、`runner._solve_and_certify`。
+- 残るリスク: (1) translator と `reference.py` が `spec.md` を同じように読み違えた場合は TV も通る（`TVHonestyTest` では、BFS が予算超過のときに誤った `VERIFIED` が出ることまで示した）。`semantics()` と `evaluate()` は構文解析器を共有するので互いに独立ではない。(2) 補助状態変数が必要なドメインは TV の対象外で、BFS に頼る。(3) BFS が予算超過のとき、多ステップ展開を別経路で確かめるものはない。(4) ドメインの Python はサンドボックスなしでローカル実行され、TV のコードも translator が走ったのと同じプロセスで動く（悪意は対象外）。
 
 ---
 

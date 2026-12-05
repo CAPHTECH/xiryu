@@ -29,6 +29,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+import domain_tv
 import runner
 from bmc_compiler import XrySpecError
 from runner import VerifyResult, XiryuError, _read_input
@@ -71,6 +72,7 @@ _FORBIDDEN_REF_IMPORTS = frozenset(
         "forge",
         "domain_engine",
         "domain_forge",
+        "domain_tv",
     }
 )
 _FORBIDDEN_TRANS_IMPORTS = frozenset({"reference", "faults", "generator"})
@@ -1103,11 +1105,14 @@ def check_domain_case(
 # verdict B from reference.py's independent explicit-state semantics on the SAME text. A
 # result is printed only if A and B agree under `_judge_one` (the gate's agreement rule) and,
 # for VIOLATION in `bmc`/`induction` mode, on the shallowest violating step.
-# Disagreement -> DomainMismatchError (exit 2). Reference over budget -> INCONCLUSIVE (exit 3).
+# Disagreement -> DomainMismatchError (exit 2). In addition, the translator's .xry is validated
+# against reference.py's symbolic 1-step semantics (domain_tv.py, kernel-certified); see the TV
+# policy below `run_translation_validation` for how the two checks combine (incl. budget).
 #
-# ROOT INVARIANT (domain mode): the CLI exits 0 or 1 ONLY from a printed, cross-checked verdict.
-# Every other path -- any Exception or BaseException from translator/reference/gate/engine --
-# ends in a non-verdict exit (2, or 3 for the reference budget) with a one-line message.
+# ROOT INVARIANT (domain mode): the CLI exits 0 or 1 ONLY from a printed, checked verdict (cross-
+# checked by the reference and/or backed by a passing translation validation). Every other path --
+# any Exception or BaseException from translator/reference/gate/engine -- ends in a non-verdict
+# exit (2; 3 only for an agreed VACUOUS/INCONCLUSIVE) with a one-line message.
 # ---------------------------------------------------------------------------
 
 DEFAULT_REFERENCE_TIMEOUT_S = 60.0
@@ -1132,6 +1137,12 @@ class DomainVerifyResult(VerifyResult):
     translator_trace: list[dict] | None = None
     translator_loop_start: int | None = None
     reference_witness: list[dict] | None = None
+    # Title printed above `reference_witness` (None: REFERENCE_WITNESS_TITLE).
+    witness_title: str | None = None
+    # Which independent assurance backs this result: "tv+reference", "tv" or "reference".
+    assurance: str = "reference"
+    # Outcome of the per-instance 1-step translation validation (domain_tv.TV_*), if it ran.
+    tv_status: str | None = None
 
 
 def _sanitize_witness(w: Any, depth: Any) -> list[dict] | None | str:
@@ -1164,8 +1175,16 @@ def _sanitize_witness(w: Any, depth: Any) -> list[dict] | None | str:
     return out
 
 
-def _reference_child(conn, ref_src: str, text: str, memory_mb: int | None) -> None:
-    """Run `reference.evaluate(text)` in a child process and send one outcome tuple.
+_MAX_SEMANTICS_JSON = 256 * 1024 * 1024
+
+
+def _reference_child(conn, ref_src: str, text: str, memory_mb: int | None, func: str = "evaluate") -> None:
+    """Run `reference.evaluate(text)` (or `reference.semantics(text)`) in a child process and
+    send one outcome tuple.
+
+    For `func="semantics"` the outcomes are ("semantics", <JSON text>), ("absent", reason) if the
+    reference defines no `semantics`, or ("status", {"status": "SPEC ERROR", ...}) on ValueError;
+    the semantics is serialised to JSON in the child so only plain data reaches the parent.
 
     The reference module is created FRESH in this child from the gate-validated snapshot bytes
     (`ref_src`), so code that ran earlier in the parent (e.g. translator.py) cannot have patched
@@ -1187,6 +1206,26 @@ def _reference_child(conn, ref_src: str, text: str, memory_mb: int | None) -> No
             except (ImportError, ValueError, OSError):
                 pass  # no address-space limit on this platform; the wall-clock limit still applies
         ref_mod = _load_module_from_source(ref_src, "_domain_crosscheck_ref")
+        if func == "semantics":
+            sem_fn = getattr(ref_mod, "semantics", None)
+            if not callable(sem_fn):
+                conn.send(("absent", "reference.py defines no semantics(text)"))
+                return
+            try:
+                sem = sem_fn(text)
+            except ValueError as e:
+                conn.send(("status", {"status": "SPEC ERROR", "detail": str(e)[:500]}))
+                return
+            try:
+                payload = json.dumps(sem, allow_nan=False)
+            except (TypeError, ValueError, RecursionError) as e:
+                conn.send(("crash", f"reference.semantics returned data that is not plain JSON ({_describe_exc(e)})"[:500]))
+                return
+            if len(payload) > _MAX_SEMANTICS_JSON:
+                conn.send(("crash", "reference.semantics returned more than 256 MiB of data"))
+                return
+            conn.send(("semantics", payload))
+            return
         try:
             res = ref_mod.evaluate(text)
         except ValueError as e:
@@ -1244,15 +1283,19 @@ def run_reference_budgeted(
     text: str,
     timeout_s: float = DEFAULT_REFERENCE_TIMEOUT_S,
     memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
+    func: str = "evaluate",
 ) -> tuple[str, Any, float]:
     """Evaluate `text` with the snapshot's reference under a wall-clock + memory budget.
 
     The budget is enforced by the engine on a child process (it does not depend on
     reference.py cooperating). Returns (kind, payload, seconds) where kind is
     "status" (payload: oracle dict, incl. SPEC ERROR), "budget" (payload: reason) or
-    "crash" (payload: message). Never raises for anything the child does; failures to
-    start the child (e.g. OSError: EAGAIN) raise XiryuError.
+    "crash" (payload: message); for `func="semantics"` also "semantics" (payload: JSON text)
+    and "absent". Never raises for anything the child does; failures to start the child
+    (e.g. OSError: EAGAIN) raise XiryuError.
     """
+    if func not in ("evaluate", "semantics"):
+        raise XiryuError(f"unknown reference entry point {func!r}")
     if timeout_s is None or timeout_s <= 0:
         raise XiryuError("--reference-timeout must be a positive number of seconds")
     if memory_mb is not None and memory_mb <= 0:
@@ -1265,7 +1308,7 @@ def run_reference_budgeted(
         parent_conn, child_conn = ctx.Pipe(duplex=False)
         proc = ctx.Process(
             target=_reference_child,
-            args=(child_conn, snapshot.ref_src, text, memory_mb),
+            args=(child_conn, snapshot.ref_src, text, memory_mb, func),
             daemon=True,
         )
         proc.start()
@@ -1285,7 +1328,8 @@ def run_reference_budgeted(
                     time.monotonic() - t0,
                 )
             return "crash", f"reference process died without a result (exit code {code})", time.monotonic() - t0
-        if kind not in ("status", "budget", "crash"):
+        allowed = ("status", "budget", "crash") + (("semantics", "absent") if func == "semantics" else ())
+        if kind not in allowed:
             return "crash", f"reference process sent an unexpected message {kind!r}", time.monotonic() - t0
         proc.join(5)
         return kind, payload, time.monotonic() - t0
@@ -1324,6 +1368,7 @@ def _cross_check(
     Rules (documented in docs/domain-dsl.en.md "Per-instance cross-check"):
     - reference crash / invalid result      -> XiryuError (exit 2), translator verdict NOT shown
     - reference over budget                 -> INCONCLUSIVE (exit 3), whatever the pipeline said
+      (`_verify_one_spec` handles the budget itself: verdict only with a passing TV, else exit 2)
     - `_judge_one(reference, pipeline)` ok  -> the pipeline's verdict, detail notes the agreement
       (both SPEC ERROR -> XrySpecError, exit 2); for VIOLATION in bmc/induction mode the pipeline's
       shallowest violating step must equal the reference's `violation_depth`
@@ -1409,8 +1454,14 @@ REFERENCE_WITNESS_TITLE = "Counterexample from the independent reference (domain
 TRANSLATOR_TRACE_TITLE = "Translator-level .xry trace (NOT independently confirmed):"
 
 
-def format_reference_witness(witness: list[dict]) -> str:
-    lines = [REFERENCE_WITNESS_TITLE]
+TV_REPLAY_TITLE = (
+    "Counterexample (translator .xry trace, replayed step by step against the independent "
+    "semantics; domain terms):"
+)
+
+
+def format_reference_witness(witness: list[dict], title: str = REFERENCE_WITNESS_TITLE) -> str:
+    lines = [title]
     for i, step in enumerate(witness):
         n = step.get("step", i)
         parts: list[str] = []
@@ -1440,7 +1491,7 @@ def print_domain_check_result(res: VerifyResult) -> int:
     print(f"[xiryu] Result: {res.status}")
     if isinstance(res, DomainVerifyResult):
         if res.reference_witness:
-            print(format_reference_witness(res.reference_witness))
+            print(format_reference_witness(res.reference_witness, res.witness_title or REFERENCE_WITNESS_TITLE))
         if res.translator_trace:
             print(runner.format_trace(res.translator_trace, res.translator_loop_start, TRANSLATOR_TRACE_TITLE))
     elif res.trace:  # not produced by the cross-check (e.g. REJECTED passthrough has no trace)
@@ -1448,6 +1499,96 @@ def print_domain_check_result(res: VerifyResult) -> int:
     if res.detail:
         print(f"[xiryu] Detail: {res.detail}")
     return runner.CHECK_EXIT_CODES[res.status]
+
+
+# ---------------------------------------------------------------------------
+# Per-instance 1-step translation validation (TV), see domain_tv.py.
+#
+# Policy (docs/domain-dsl.en.md section 3):
+# - TV FAIL (a SAT obligation or a broken correspondence) -> DOMAIN MISMATCH (exit 2), whatever
+#   the explicit reference says (its outcome is appended to the message for diagnosis).
+# - TV PASS -> the explicit reference still runs under its budget; if it answers, both must agree
+#   (`_cross_check`); if it is over budget, the pipeline verdict is reported on the strength of TV.
+# - TV NOT_APPLICABLE / ERROR -> a verdict only if the explicit reference agrees within its
+#   budget; over budget -> no verdict (exit 2).
+# ---------------------------------------------------------------------------
+
+
+def run_translation_validation(
+    snapshot: DomainSnapshot,
+    text: str,
+    xry_text: str,
+    timeout_s: float = DEFAULT_REFERENCE_TIMEOUT_S,
+    memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
+) -> domain_tv.TVResult:
+    """Obtain the reference's symbolic semantics (budgeted child process, plain JSON data) and
+    validate the translator's `.xry` against it, obligation by obligation (kernel-certified).
+
+    Never returns PASS unless every obligation's UNSAT was accepted by xiryu-kernel. Failures to
+    start the child raise XiryuError (as for the explicit reference)."""
+    t0 = time.monotonic()
+    try:
+        spec = runner._parse(xry_text)
+    except XrySpecError as e:
+        return domain_tv.TVResult(domain_tv.TV_NOT_APPLICABLE, f"the .xry does not parse ({e})")
+    kind, payload, _secs = run_reference_budgeted(
+        snapshot, text, timeout_s=timeout_s, memory_mb=memory_mb, func="semantics"
+    )
+    if kind == "absent":
+        return domain_tv.TVResult(domain_tv.TV_NOT_APPLICABLE, f"TV not applicable: {payload}")
+    if kind in ("budget", "crash"):
+        return domain_tv.TVResult(domain_tv.TV_ERROR, f"reference.semantics failed ({payload})")
+    if kind == "status":
+        detail = " ".join(str(payload.get("detail", "")).split()) if isinstance(payload, dict) else ""
+        return domain_tv.TVResult(
+            domain_tv.TV_FAIL,
+            "the independent semantics rejects the spec (SPEC ERROR"
+            + (f": {detail}" if detail else "")
+            + ") but the translator lowered it to a valid .xry",
+        )
+    try:
+        sem = domain_tv.parse_semantics(json.loads(payload))
+    except (domain_tv.SemanticsError, ValueError, TypeError, RecursionError) as e:
+        return domain_tv.TVResult(domain_tv.TV_ERROR, f"reference.semantics returned invalid semantics ({_describe_exc(e)})")
+    try:
+        res = domain_tv.validate_translation(sem, spec)
+    except (XiryuError, ValueError, KeyError, RecursionError) as e:
+        return domain_tv.TVResult(domain_tv.TV_ERROR, f"translation validation could not run ({_describe_exc(e)})", semantics=sem)
+    res.seconds = time.monotonic() - t0
+    return res
+
+
+def _tv_note(tv: domain_tv.TVResult) -> str:
+    if tv.status == domain_tv.TV_PASS:
+        return f"1-step translation validated (DRAT-certified; {tv.summary()})"
+    label = "not applicable" if tv.status == domain_tv.TV_NOT_APPLICABLE else "error"
+    return f"translation validation not applied ({label}: {tv.reason}); assurance: explicit reference cross-check only"
+
+
+def _reference_summary_for_mismatch(
+    name: str,
+    spec_path: Path,
+    pipe_status: str,
+    pipe_res: VerifyResult | None,
+    pipe_err: XrySpecError | None,
+    ref_outcome: tuple[str, Any, float],
+) -> str:
+    """What the explicit reference said, for the message of a TV DOMAIN MISMATCH."""
+    kind, payload, _ = ref_outcome
+    if kind == "budget":
+        return f"explicit reference: over budget ({payload})"
+    if kind == "crash":
+        return f"explicit reference: failed ({payload})"
+    try:
+        _cross_check(name, spec_path, pipe_status, pipe_res, pipe_err, ref_outcome)
+    except DomainMismatchError as e:
+        return f"explicit reference cross-check also disagrees: {e}"
+    except (XiryuError, XrySpecError) as e:
+        return f"explicit reference cross-check: {' '.join(str(e).split())}"
+    return (
+        f"the explicit reference happens to agree with the translator pipeline's verdict on this spec "
+        f"({pipe_status}), but the lowered transition system is not the spec's"
+    )
 
 
 def _verify_one_spec(
@@ -1486,10 +1627,35 @@ def _verify_one_spec(
         # verdict (exit 4). Nothing to cross-check; --emit-xry is not written.
         return pipe_res
     pipe_status = pipe_res.status if pipe_res is not None else "SPEC ERROR"
+    if pipe_res is not None:
+        # semantics() is a cheap 1-step construction: it gets at least the default budget, so a
+        # small --reference-timeout (meant for the explicit BFS) does not starve it.
+        tv = run_translation_validation(
+            snapshot,
+            text,
+            xry_text,
+            timeout_s=max(reference_timeout, DEFAULT_REFERENCE_TIMEOUT_S),
+            memory_mb=reference_memory_mb,
+        )
+    else:
+        tv = domain_tv.TVResult(domain_tv.TV_NOT_APPLICABLE, "the translator produced no valid .xry")
     ref_outcome = run_reference_budgeted(
         snapshot, text, timeout_s=reference_timeout, memory_mb=reference_memory_mb
     )
-    res = _cross_check(name, spec_path, pipe_status, pipe_res, pipe_err, ref_outcome)
+    if tv.status == domain_tv.TV_FAIL:
+        ref_note = _reference_summary_for_mismatch(name, spec_path, pipe_status, pipe_res, pipe_err, ref_outcome)
+        raise DomainMismatchError(
+            f"DOMAIN MISMATCH: 1-step translation validation failed on {spec_path} (domain '{name}'): "
+            f"{tv.reason}; no verdict is reported because the translator's .xry does not mean the spec "
+            f"(per the independently parsed semantics); {ref_note}"
+        )
+    if ref_outcome[0] == "budget":
+        res = _tv_only_result(name, spec_path, pipe_res, pipe_status, tv, ref_outcome)
+    else:
+        res = _cross_check(name, spec_path, pipe_status, pipe_res, pipe_err, ref_outcome)
+        res.detail = f"{res.detail}; {_tv_note(tv)}"
+        res.tv_status = tv.status
+        res.assurance = "tv+reference" if tv.status == domain_tv.TV_PASS else "reference"
     if emit_xry is not None and res.phase != "reference_budget" and isinstance(xry_text, str):
         # Written only after the two implementations agreed. The file carries only the
         # translator's word: the kernel certifies this .xry, not that it means the .aflow.
@@ -1498,6 +1664,55 @@ def _verify_one_spec(
         except OSError as e:
             raise XiryuError(f"cannot write --emit-xry {emit_xry}: {e.strerror or e}") from e
     return res
+
+
+def _tv_only_result(
+    name: str,
+    spec_path: Path,
+    pipe_res: VerifyResult | None,
+    pipe_status: str,
+    tv: domain_tv.TVResult,
+    ref_outcome: tuple[str, Any, float],
+) -> DomainVerifyResult:
+    """The explicit reference is over budget: report the pipeline verdict only if TV passed."""
+    budget_msg = ref_outcome[1]
+    if tv.status != domain_tv.TV_PASS or pipe_res is None:
+        what = "not applicable" if tv.status == domain_tv.TV_NOT_APPLICABLE else "did not run to completion"
+        raise XiryuError(
+            f"domain '{name}': no verdict for {spec_path}: translation validation {what} ({tv.reason}) "
+            f"and the independent reference could not confirm within its budget ({budget_msg}); "
+            f"translator pipeline said {pipe_status} (raise --reference-timeout / --reference-memory to retry)"
+        )
+    note = (
+        "1-step translation validated (DRAT-certified); explicit reference skipped (over budget)"
+        f" [{tv.summary()}; reference budget: {budget_msg}]"
+    )
+    witness = None
+    if pipe_res.status == "VIOLATION":
+        if not pipe_res.trace or pipe_res.loop_start is not None or pipe_res.mode != "bmc":
+            raise XiryuError(f"domain '{name}': no verdict for {spec_path}: the pipeline gave no bmc trace to confirm")
+        try:
+            witness = domain_tv.replay_trace(tv.semantics, pipe_res.trace)
+        except (ValueError, KeyError) as e:
+            raise XiryuError(
+                f"domain '{name}': no verdict for {spec_path}: the translator's counterexample does not replay "
+                f"against the independent semantics ({e}) although translation validation passed; refusing"
+            ) from None
+        note += f"; counterexample replayed against the independent semantics (violation at step {len(witness) - 1})"
+    return DomainVerifyResult(
+        status=pipe_res.status,
+        mode=pipe_res.mode,
+        phase=pipe_res.phase,
+        trace=None,
+        loop_start=None,
+        detail=(f"{pipe_res.detail}; {note}" if pipe_res.detail else note),
+        translator_trace=None,
+        translator_loop_start=None,
+        reference_witness=witness,
+        witness_title=TV_REPLAY_TITLE if witness is not None else None,
+        assurance="tv",
+        tv_status=tv.status,
+    )
 
 
 def _verify_specs_with_snapshot(

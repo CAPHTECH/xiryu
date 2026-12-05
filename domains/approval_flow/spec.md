@@ -46,8 +46,24 @@ Each `.aflow` file is lowered by `translator.py` into `.xry` intermediate repres
 - **`assume` warning**: `assume <guard>` is an **unchecked global assumption** (lowered to `.xry` `rule`) enforced at every step `0..N`. Any state or transition whose target violates an `assume` is excluded from exploration — so an overly strong or incorrect `assume` can **hide real violations** (see `examples/repro_assume_hides_violation.aflow`). Only add `assume` for constraints guaranteed by the environment.
 - **Bounded verification**: `approval_flow` lowers to `.xry` `mode bmc`, so `VERIFIED` guarantees safety **only within `horizon` transitions** (`0..N` steps), not for unbounded executions.
 
+## Translation correspondence (`.xry` names)
+
+`check --domain` validates each translation against an independently parsed symbolic semantics (per-instance 1-step translation validation, see `docs/domain-dsl.en.md` §3). Both sides use these `.xry` names, and nothing else may appear in the `.xry`:
+
+| Domain element | `.xry` |
+| :--- | :--- |
+| bounded verification of `horizon N` | `mode bmc`, `steps N` |
+| workflow state | `enum wf_state` with members `st_<state>` (one per declared state) |
+| flag `<f>` | `var flg_<f>` |
+| counter `<c> <max>` | `int cnt_<c> 0..<max>` |
+| transition `<t>` | `action act_<t>` (exactly one per transition, also for denied ones, which never fire) |
+| `assume` | `rule` |
+| properties | `forbid` (the union of all properties) |
+
+One step of the workflow is exactly one transition (one `.xry` action per step); there are no auxiliary state variables and no top-level `trans` lines when the program declares at least one transition.
+
 ## Guarantee Scope
-`xiryu.py check --domain approval_flow` / `domain verify` report a verdict for a `.aflow` file only if the translator pipeline (`.aflow` -> `.xry` -> CaDiCaL -> `xiryu-kernel`) and the independent explicit-state reference (`reference.py`) give the same verdict on that file, within `horizon` steps, and for `VIOLATION` the same shallowest violating step. The printed counterexample is the reference's own path (transitions, roles, states, true flags, counters); the `.xry` trace is printed only as a translator-level trace that is not independently confirmed. Disagreement is refused as `DOMAIN MISMATCH` (exit 2); if the reference exceeds its budget (default 60 s / 2048 MiB, `--reference-timeout` / `--reference-memory`) the result is `INCONCLUSIVE` (exit 3). Both implementations follow this document, so a misreading shared by both (or an error in this document) is not detected.
+`xiryu.py check --domain approval_flow` / `domain verify` report a verdict for a `.aflow` file only if the translator pipeline (`.aflow` -> `.xry` -> CaDiCaL -> `xiryu-kernel`) and the independent explicit-state reference (`reference.py`) give the same verdict on that file, within `horizon` steps, and for `VIOLATION` the same shallowest violating step. The printed counterexample is the reference's own path (transitions, roles, states, true flags, counters); the `.xry` trace is printed only as a translator-level trace that is not independently confirmed. In addition, the translator's `.xry` is proved 1-step equivalent (SAT + DRAT, certified by `xiryu-kernel`) to the symbolic semantics `reference.py` builds from the same text with its own parser (`semantics()`). Disagreement of either kind is refused as `DOMAIN MISMATCH` (exit 2). If the reference's explicit search exceeds its budget (default 60 s / 2048 MiB, `--reference-timeout` / `--reference-memory`), the verdict is still reported when the translation validation passed (Detail: `1-step translation validated (DRAT-certified); explicit reference skipped (over budget)`), and otherwise there is no verdict (exit 2). All checks follow this document, so a misreading shared by the translator and the reference (or an error in this document) is not detected.
 
 Passing the live acceptance gate (`xiryu.py domain check approval_flow`, or the automatic live gate on `domain verify` / `check --domain`) means:
 1. ZERO verdict discrepancies were found against the independent explicit-state BFS oracle (`reference.py`) across all shipped examples and the tested generated corpus (fixed + fresh seeds).

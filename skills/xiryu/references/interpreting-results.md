@@ -35,7 +35,9 @@ Facts that follow from the encoding:
 Trace format: one line per step with the variables that are **true** (`s==v` for enums/ints; false booleans
 are not shown; `(none)` = all false). Title line `Counterexample Trace:`. Domain DSLs (`check --domain`) print instead
 the independent reference's path in domain terms (`Counterexample from the independent reference (domain terms):`) and
-the translator's `.xry` trace under `Translator-level .xry trace (NOT independently confirmed):` — report the former.
+the translator's `.xry` trace under `Translator-level .xry trace (NOT independently confirmed):` — report the former. If the
+reference was over budget (verdict backed by translation validation), the path appears under `Counterexample (translator .xry
+trace, replayed step by step against the independent semantics; domain terms):` — report that one.
 
 - **bmc / induction**: a real path from `init` in the model, ending at the **shallowest** depth where a
   `forbid` holds (the last step is the violating one). In induction mode a VIOLATION always comes from a base case.

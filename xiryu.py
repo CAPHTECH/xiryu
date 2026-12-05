@@ -26,8 +26,9 @@ from runner import XiryuError, print_check_result, run_pipeline, run_tt_proof
 
 # Exit codes (README "Results and exit codes"):
 #   check/forge: VERIFIED 0, VIOLATION 1, SPEC ERROR / ERROR 2, INCONCLUSIVE / VACUOUS 3, REJECTED 4
-#   check --domain additionally: DOMAIN MISMATCH (translator pipeline vs independent reference) 2,
-#                reference over its budget -> INCONCLUSIVE 3
+#   check --domain additionally: DOMAIN MISMATCH (1-step translation validation failed, or translator
+#                pipeline vs independent reference disagree) 2; reference over its budget -> the
+#                verdict only if translation validation passed, otherwise no verdict (ERROR 2)
 #   meta:        0 every mutant caught, 1 otherwise (base not VERIFIED, WARN or UNDECIDED), 2 errors
 #   prove:       VERIFIED 0, REJECTED 1 (the proof term does not type-check), ERROR 2
 #                (including xiryu-tt killed by a signal or exiting with another code)
@@ -151,7 +152,8 @@ def _add_reference_budget_args(p: argparse.ArgumentParser) -> None:
         metavar="SECONDS",
         help=(
             "Domain DSL only: wall-clock budget for the independent reference cross-check per spec "
-            f"(default: {DEFAULT_REFERENCE_TIMEOUT_S:g}); over budget -> INCONCLUSIVE (exit 3)"
+            f"(default: {DEFAULT_REFERENCE_TIMEOUT_S:g}); over budget -> verdict only if 1-step "
+            "translation validation passed, otherwise no verdict (exit 2)"
         ),
     )
     p.add_argument(
@@ -161,7 +163,7 @@ def _add_reference_budget_args(p: argparse.ArgumentParser) -> None:
         metavar="MiB",
         help=(
             "Domain DSL only: address-space limit for the reference cross-check process "
-            f"(default: {DEFAULT_REFERENCE_MEMORY_MB}); over budget -> INCONCLUSIVE (exit 3)"
+            f"(default: {DEFAULT_REFERENCE_MEMORY_MB}); over budget -> as for --reference-timeout"
         ),
     )
 

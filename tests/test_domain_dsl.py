@@ -755,6 +755,8 @@ def self_raises_exit():
 
 
 _REF_SRC = (APPROVAL_DIR / "reference.py").read_text(encoding="utf-8")
+# The shipped reference without its symbolic semantics: translation validation is not applicable.
+_NO_SEM_REF_SRC = _REF_SRC + "\n\ndel semantics\n"
 _TRANS_SRC = (APPROVAL_DIR / "translator.py").read_text(encoding="utf-8")
 
 
@@ -888,27 +890,34 @@ class DomainCrossCheckTest(unittest.TestCase):
             self.assertIn("translator pipeline=VERIFIED", str(err))
             self.assertIn("reference=VIOLATION", str(err))
 
-    def test_reference_budget_exceeded_is_inconclusive_never_verified(self):
+    def test_reference_budget_exceeded_without_tv_is_never_a_verdict(self):
+        # Without translation validation (this reference copy has no semantics()), a reference
+        # over its budget means no verdict at all (exit 2). With TV passing see test_domain_tv.
         with tempfile.TemporaryDirectory() as td:
             big = Path(td) / "big.aflow"
             big.write_text(_big_spec(), encoding="utf-8")
-            snap = _snapshot()
+            snap = _snapshot(ref_src=_NO_SEM_REF_SRC)
             [(_, res, err)] = domain_engine._verify_specs_with_snapshot(snap, [big], reference_timeout=0.2)
-            self.assertIsNone(err, err)
-            self.assertEqual(res.status, "INCONCLUSIVE")
-            self.assertIn("independent reference could not confirm", res.detail)
-            self.assertIn("wall-clock limit 0.2s exceeded", res.detail)
-            self.assertIn("translator pipeline said VERIFIED", res.detail)
-            self.assertIsNone(res.trace)
+            self.assertIsNone(res, res)
+            self.assertIsInstance(err, XiryuError)
+            self.assertNotIsInstance(err, domain_engine.DomainMismatchError)
+            self.assertIn("no verdict", str(err))
+            self.assertIn("independent reference could not confirm", str(err))
+            self.assertIn("wall-clock limit 0.2s exceeded", str(err))
+            self.assertIn("translator pipeline said VERIFIED", str(err))
             [(_, res_m, err_m)] = domain_engine._verify_specs_with_snapshot(snap, [big], reference_memory_mb=64)
-            self.assertIsNone(err_m, err_m)
-            self.assertEqual(res_m.status, "INCONCLUSIVE")
-            self.assertIn("memory limit 64 MiB exceeded", res_m.detail)
+            self.assertIsNone(res_m, res_m)
+            self.assertIn("memory limit 64 MiB exceeded", str(err_m))
             code, out, err_out = _run_main_in_process(
                 ["check", "--domain", "approval_flow", "--reference-timeout", "0.2", str(big)], snap
             )
-            self.assertEqual(code, 3, out + err_out)
-            self.assertEqual(result_line(out), "INCONCLUSIVE")
+            self.assertEqual(code, 2, out + err_out)
+            self.assertNotIn("[xiryu] Result:", out)
+            # With TV (the shipped reference) the over-budget spec gets the TV-backed verdict.
+            [(_, res_tv, err_tv)] = domain_engine._verify_specs_with_snapshot(_snapshot(), [big], reference_timeout=0.2)
+            self.assertIsNone(err_tv, err_tv)
+            self.assertEqual(res_tv.status, "VERIFIED")
+            self.assertIn("explicit reference skipped (over budget)", res_tv.detail)
             # With enough budget the same spec is confirmed.
             [(_, res_ok, err_ok)] = domain_engine._verify_specs_with_snapshot(
                 snap, [big], reference_timeout=600
@@ -941,12 +950,14 @@ class DomainCrossCheckTest(unittest.TestCase):
         self.assertEqual(res.status, "VIOLATION")
 
     def test_reference_death_without_result_is_never_a_verdict(self):
-        # Dies with a non-zero status under the memory limit -> presumed memory exhaustion -> INCONCLUSIVE.
+        # Dies with a non-zero status under the memory limit -> presumed memory exhaustion -> over
+        # budget; this reference has no semantics() (no TV), so no verdict (exit 2).
         died = "import os\ndef evaluate(text, mutant=None):\n    os._exit(3)\n"
         [(_, res, err)] = domain_engine._verify_specs_with_snapshot(_snapshot(ref_src=died), [EX_DIR / "safe_workflow.aflow"])
-        self.assertIsNone(err, err)
-        self.assertEqual(res.status, "INCONCLUSIVE")
-        self.assertIn("presumed memory exhaustion", res.detail)
+        self.assertIsNone(res, res)
+        self.assertIsInstance(err, XiryuError)
+        self.assertIn("no verdict", str(err))
+        self.assertIn("presumed memory exhaustion", str(err))
 
     def test_spec_error_agreement_and_disagreement(self):
         with tempfile.TemporaryDirectory() as td:
@@ -1194,10 +1205,19 @@ class DomainTraceCrossCheckTest(unittest.TestCase):
             big = Path(td) / "big.aflow"
             big.write_text(_big_spec(), encoding="utf-8")
             [(_, res_c, err_c)] = domain_engine._verify_specs_with_snapshot(
-                _snapshot(), [big], emit_xry=out_budget, reference_timeout=0.2
+                _snapshot(ref_src=_NO_SEM_REF_SRC), [big], emit_xry=out_budget, reference_timeout=0.2
             )
-            self.assertEqual(res_c.status, "INCONCLUSIVE")
+            self.assertIsNone(res_c)
+            self.assertIn("no verdict", str(err_c))
             self.assertFalse(out_budget.exists())
+            # Reference over budget but TV passed: a verdict, so the .xry is written.
+            out_tv = Path(td) / "tv.xry"
+            [(_, res_d, err_d)] = domain_engine._verify_specs_with_snapshot(
+                _snapshot(), [big], emit_xry=out_tv, reference_timeout=0.2
+            )
+            self.assertIsNone(err_d, err_d)
+            self.assertEqual(res_d.status, "VERIFIED")
+            self.assertTrue(out_tv.is_file())
 
 
 if __name__ == "__main__":

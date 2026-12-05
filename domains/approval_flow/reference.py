@@ -2,6 +2,12 @@
 
 Implemented from scratch directly from `spec.md` using a character-level lexer and
 recursive-descent parser (no regular expressions, no imports from compiler internals).
+
+Two entry points share the parser `_parse_program`:
+- `evaluate(text)`: explicit-state BFS verdict (the per-spec cross-check oracle).
+- `semantics(text)`: the symbolic 1-step semantics (state variables, Init, Assume, one relation
+  per transition, Bad, horizon) that `check --domain` compares, obligation by obligation, with
+  the translator's `.xry` (per-instance translation validation, DRAT-certified).
 """
 from __future__ import annotations
 
@@ -331,10 +337,12 @@ def _witness_path(
     return steps
 
 
-def evaluate(text: str, mutant: str | None = None) -> dict:
-    """Parse `.aflow` via recursive descent from `spec.md` and evaluate via BFS."""
-    if mutant is not None and mutant not in SEMANTIC_MUTANTS:
-        raise ValueError(f"unknown semantic mutant {mutant!r}")
+def _parse_program(text: str) -> dict:
+    """Parse `.aflow` text (character-level lexer + recursive descent, from `spec.md`).
+
+    Shared by `evaluate` (explicit-state BFS) and `semantics` (symbolic 1-step semantics).
+    Raises ValueError for every program `spec.md` declares invalid.
+    """
     if "\r" in text:
         raise ValueError("approval_flow: CR characters are not supported")
 
@@ -544,6 +552,35 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
 
     if not forbidden_checks:
         raise ValueError("no safety property declared")
+
+    return {
+        "horizon": horizon,
+        "states": states,
+        "initial": initial,
+        "roles": roles,
+        "flags": flags,
+        "counters": counters,
+        "assumes": assumes,
+        "transitions": parsed_trs,
+        "denies": denied_list,
+        "checks": forbidden_checks,
+    }
+
+
+def evaluate(text: str, mutant: str | None = None) -> dict:
+    """Parse `.aflow` via recursive descent from `spec.md` and evaluate via BFS."""
+    if mutant is not None and mutant not in SEMANTIC_MUTANTS:
+        raise ValueError(f"unknown semantic mutant {mutant!r}")
+    prog = _parse_program(text)
+    horizon = prog["horizon"]
+    states = prog["states"]
+    initial = prog["initial"]
+    flags = prog["flags"]
+    counters = prog["counters"]
+    assumes = prog["assumes"]
+    parsed_trs = prog["transitions"]
+    denied_list = prog["denies"]
+    forbidden_checks = prog["checks"]
 
     flag_order = tuple(flags)
     cnt_order = tuple(counters.keys())
@@ -770,3 +807,114 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
                     queue.append((nkey, nd))
 
     return {"status": "VERIFIED", "states_explored": len(best_depth)}
+
+
+# ---------------------------------------------------------------------------
+# Symbolic 1-step semantics for per-instance translation validation (TV).
+#
+# Plain data only. Expressions:
+#   True / False
+#   ["cur", var, value]   current-state variable `var` has `value`
+#   ["next", var, value]  next-state variable `var` has `value`
+#   ["not", e]  ["and", e, ...]  ["or", e, ...]   (empty "and" is true, empty "or" is false)
+# Variable, value and transition names follow the `.xry` correspondence fixed in spec.md
+# ("Translation correspondence"); labels are the domain-level names used to print witnesses.
+# ---------------------------------------------------------------------------
+
+
+def _sx_cmp_values(cmax: int, op: str, rhs: int) -> list[int]:
+    return [v for v in range(cmax + 1) if _eval_cmp(v, op, rhs)]
+
+
+def _sx_guard(guard: list[tuple], counters: dict[str, int]) -> list:
+    parts: list = ["and"]
+    for item in guard:
+        if item[0] == "flag":
+            parts.append(["cur", "flg_" + item[1], item[2]])
+        else:
+            _, cname, op, rhs = item
+            parts.append(["or", *[["cur", "cnt_" + cname, v] for v in _sx_cmp_values(counters[cname], op, rhs)]])
+    return parts
+
+
+def _sx_keep(var: str, values: list) -> list:
+    """var' == var, spelled out over the finite domain."""
+    return ["or", *[["and", ["cur", var, v], ["next", var, v]] for v in values]]
+
+
+def semantics(text: str) -> dict:
+    """Symbolic 1-step semantics of an `.aflow` program (bounded, horizon steps).
+
+    Raises ValueError for every program `spec.md` declares invalid (same parser as `evaluate`).
+    """
+    prog = _parse_program(text)
+    states = prog["states"]
+    flags = prog["flags"]
+    counters = prog["counters"]
+    denied = set(prog["denies"])
+
+    variables: list[dict] = [
+        {
+            "name": "wf_state",
+            "kind": "enum",
+            "values": ["st_" + s for s in states],
+            "label": "state",
+            "value_labels": list(states),
+        }
+    ]
+    for f in flags:
+        variables.append({"name": "flg_" + f, "kind": "bool", "label": f})
+    for c, cmax in counters.items():
+        variables.append({"name": "cnt_" + c, "kind": "int", "values": list(range(cmax + 1)), "label": c})
+
+    init = ["and", ["cur", "wf_state", "st_" + prog["initial"]]]
+    init += [["cur", "flg_" + f, False] for f in flags]
+    init += [["cur", "cnt_" + c, 0] for c in counters]
+
+    assume = ["and", *[_sx_guard(g, counters) for g in prog["assumes"]]]
+
+    transitions: list[dict] = []
+    for tname, src, dst, role, guard, sets, clears, incs, resets in prog["transitions"]:
+        label = f"{tname} by {role}"
+        if (role, tname) in denied:
+            transitions.append({"name": "act_" + tname, "label": label, "rel": False})
+            continue
+        rel: list = [
+            "and",
+            ["cur", "wf_state", "st_" + src],
+            _sx_guard(guard, counters),
+            ["next", "wf_state", "st_" + dst],
+        ]
+        for f in flags:
+            var = "flg_" + f
+            if f in sets:
+                rel.append(["next", var, True])
+            elif f in clears:
+                rel.append(["next", var, False])
+            else:
+                rel.append(_sx_keep(var, [True, False]))
+        for c, cmax in counters.items():
+            var = "cnt_" + c
+            if c in incs:
+                # c' = c + 1, enabled only while c < max (no disjunct for c == max).
+                rel.append(["or", *[["and", ["cur", var, v], ["next", var, v + 1]] for v in range(cmax)]])
+            elif c in resets:
+                rel.append(["next", var, 0])
+            else:
+                rel.append(_sx_keep(var, list(range(cmax + 1))))
+        transitions.append({"name": "act_" + tname, "label": label, "rel": rel})
+
+    bad: list = ["or"]
+    for _origin, kind, target, g in prog["checks"]:
+        lhs = ["cur", "wf_state", "st_" + target] if kind == "state" else ["cur", "flg_" + target, True]
+        bad.append(["and", lhs, _sx_guard(g, counters)])
+
+    return {
+        "mode": "bmc",
+        "horizon": prog["horizon"],
+        "vars": variables,
+        "init": init,
+        "assume": assume,
+        "transitions": transitions,
+        "bad": bad,
+    }
