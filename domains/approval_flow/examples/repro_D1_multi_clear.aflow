@@ -1,0 +1,9 @@
+horizon 3
+states s0, s1
+initial s0
+roles r
+flags a, b, c
+transition seta: s0 -> s0 by r set a, b, c
+transition clr: s0 -> s0 by r clear a, b
+transition go: s0 -> s1 by r when !b and c
+forbid_state s1 when !a

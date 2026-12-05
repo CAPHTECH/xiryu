@@ -1,0 +1,8 @@
+horizon 2
+states s0, s1
+initial s0
+roles r
+flags x, y
+transition mk: s0 -> s0 by r set x
+transition fin: s0 -> s1 by r set y
+require_before flag:x y

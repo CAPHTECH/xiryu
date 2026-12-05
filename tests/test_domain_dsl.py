@@ -315,17 +315,17 @@ class DomainGateIntegrationTest(unittest.TestCase):
                 )
             self.assertIn("failed live acceptance gate", str(cm.exception))
 
-    def test_b2_b3_gate_fresh_seeds_all_16_faults_and_28_semantic_mutants(self):
+    def test_b2_b3_gate_fresh_seeds_all_18_faults_and_59_semantic_mutants(self):
         ok1, rep1 = domain_engine.run_domain_gate("approval_flow", count=150, seed=2026, fresh_count=100, quiet=True)
         self.assertTrue(ok1, rep1)
         self.assertNotEqual(rep1["seed"], rep1["fresh_seed"])
         self.assertEqual(rep1["total_generated"], 250)
-        self.assertEqual(len(rep1["examples"]), 13)
-        self.assertEqual(len(rep1["sufficiency"]), 28)
+        self.assertEqual(len(rep1["examples"]), 15)
+        self.assertEqual(len(rep1["sufficiency"]), 59)
         for mn, smeta in rep1["sufficiency"].items():
             self.assertTrue(smeta["sufficient"], f"{mn}: {smeta}")
             self.assertGreaterEqual(smeta["hits"], 3, f"{mn}: {smeta}")
-        self.assertEqual(len(rep1["faults"]), 16)
+        self.assertEqual(len(rep1["faults"]), 18)
         for fname, fmeta in rep1["faults"].items():
             self.assertTrue(fmeta["detected"], fname)
             self.assertGreater(fmeta["gen_mismatches"], 0, f"{fname} must be caught by generator.py too")
@@ -337,7 +337,7 @@ class DomainGateIntegrationTest(unittest.TestCase):
     def test_gate_self_calibrates_against_translator_and_fault_defects(self):
         with tempfile.TemporaryDirectory() as td:
             domains = Path(td)
-            # 1. Injecting a semantic translator bug fails baseline differential and emits repro SEED:INDEX.
+            # 1. Injecting a semantic translator bug fails baseline differential with verdict_mismatch.
             buggy_dir = _copy_approval(domains, "buggy_flow")
             tp = buggy_dir / "translator.py"
             tp.write_text(
@@ -351,8 +351,9 @@ class DomainGateIntegrationTest(unittest.TestCase):
                 "buggy_flow", count=60, seed=2026, fresh_count=30, domains_dir=domains, quiet=True
             )
             self.assertFalse(ok_bug, rep_bug)
+            self.assertEqual(rep_bug.get("failure_kind"), "verdict_mismatch", rep_bug)
 
-            # 2. Adding an ineffective fault (missed by suite) makes the gate FAIL.
+            # 2. Adding an ineffective fault (missed by suite) makes the gate FAIL with fault_missed.
             weak_faults_dir = _copy_approval(domains, "missed_fault_flow")
             faults_p = weak_faults_dir / "faults.py"
             faults_p.write_text(
@@ -364,9 +365,25 @@ class DomainGateIntegrationTest(unittest.TestCase):
                 "missed_fault_flow", count=60, seed=2026, fresh_count=30, domains_dir=domains, quiet=True
             )
             self.assertFalse(ok_weak, rep_weak)
+            self.assertEqual(rep_weak.get("failure_kind"), "fault_missed", rep_weak)
             self.assertIn("F_NOOP", rep_weak.get("reason", ""))
 
-            # 3. Dropping below MIN_FAULTS makes the gate FAIL.
+            # 3. A faults.py pattern matching 0 times fails with fault_maintenance, not fault_missed.
+            stale_faults_dir = _copy_approval(domains, "stale_fault_flow")
+            sfp = stale_faults_dir / "faults.py"
+            sfp.write_text(
+                sfp.read_text(encoding="utf-8")
+                + '\nFAULTS["F_STALE"] = ("stale pattern", [("__NONEXISTENT_SENTINEL__", "x")])\n',
+                encoding="utf-8",
+            )
+            ok_stale, rep_stale = domain_engine.run_domain_gate(
+                "stale_fault_flow", count=60, seed=2026, fresh_count=30, domains_dir=domains, quiet=True
+            )
+            self.assertFalse(ok_stale, rep_stale)
+            self.assertEqual(rep_stale.get("failure_kind"), "fault_maintenance", rep_stale)
+            self.assertIn("F_STALE", rep_stale.get("reason", ""))
+
+            # 4. Dropping below MIN_FAULTS fails with fault_maintenance.
             few_faults_dir = _copy_approval(domains, "few_faults_flow")
             (few_faults_dir / "faults.py").write_text(
                 'FAULTS = {"F1": ("only one", [(\'f"steps {spec.horizon}",\', \'f"steps {max(0, spec.horizon - 1)}",\')])}\n',
@@ -376,12 +393,14 @@ class DomainGateIntegrationTest(unittest.TestCase):
                 "few_faults_flow", count=60, seed=2026, fresh_count=30, domains_dir=domains, quiet=True
             )
             self.assertFalse(ok_few, rep_few)
+            self.assertEqual(rep_few.get("failure_kind"), "fault_maintenance", rep_few)
 
-            # 4. C1 calibration: removing reset coverage causes sufficiency check to fail and name M05-tr-drop-reset.
+            # 5. C1 calibration: removing reset coverage fails with corpus_insufficient and names M05-tr-drop-reset.
             no_reset_dir = _copy_approval(domains, "no_reset_flow")
             gen_src = (no_reset_dir / "generator.py").read_text(encoding="utf-8")
             (no_reset_dir / "generator.py").write_text(
                 gen_src.replace('lines.append("reset " + ", ".join(reset_c))', "pass")
+                .replace("mod == 3", "False")
                 .replace("mod == 5", "False")
                 .replace("reset hops", ""),
                 encoding="utf-8",
@@ -395,39 +414,50 @@ class DomainGateIntegrationTest(unittest.TestCase):
                 "no_reset_flow", count=60, seed=2026, fresh_count=30, domains_dir=domains, quiet=True
             )
             self.assertFalse(ok_no_rst, rep_no_rst)
+            self.assertEqual(rep_no_rst.get("failure_kind"), "corpus_insufficient", rep_no_rst)
             self.assertIn("M05-tr-drop-reset", rep_no_rst.get("reason", ""))
 
-    def test_c1_unlisted_translator_bugs_caught_by_verdict_mismatch(self):
+    def test_unlisted_translator_bugs_caught_by_verdict_mismatch(self):
         unlisted_bugs = [
             (
-                "U1-init-flag-omitted",
-                '    for f in spec.flags:\n        lines.append(f"init not flg_{f}")',
-                '    for f in []:\n        lines.append(f"init not flg_{f}")',
+                "U1-pos-multi-clear-drop-last",
+                '            for f in tr.clears:\n                eff_parts.append(f"not next.flg_{f}")',
+                '            for f in (tr.clears[:-1] if len(tr.clears) > 1 else tr.clears):\n                eff_parts.append(f"not next.flg_{f}")',
             ),
             (
-                "U2-init-counter-omitted",
+                "U2-ctx-rb-flag-skip-initial",
+                '        lhs = f"wf_state==st_{target}" if kind == "state" else f"flg_{target}"\n        lines.append(f"forbid {lhs} and not flg_{req_flag}")',
+                '        lhs = f"wf_state==st_{target}" if kind == "state" else f"flg_{target}"\n        extra = f" and not wf_state==st_{spec.initial}" if kind == "flag" else ""\n        lines.append(f"forbid {lhs} and not flg_{req_flag}{extra}")',
+            ),
+            (
+                "U3-pos-set-drop-last",
+                '            for f in tr.sets:\n                eff_parts.append(f"next.flg_{f}")',
+                '            for f in (tr.sets[:-1] if len(tr.sets) > 1 else tr.sets):\n                eff_parts.append(f"next.flg_{f}")',
+            ),
+            (
+                "U4-pos-reset-drop-last",
+                '            for c in tr.resets:\n                eff_parts.append(f"next.cnt_{c} == 0")',
+                '            for c in (tr.resets[:-1] if len(tr.resets) > 1 else tr.resets):\n                eff_parts.append(f"next.cnt_{c} == 0")',
+            ),
+            (
+                "U5-ctx-ff-skip-in-initial",
+                '    for fl, g in spec.forbid_flags:\n        if g:\n            lines.append(f"forbid flg_{fl} and ({_xry_guard(g)})")\n        else:\n            lines.append(f"forbid flg_{fl}")',
+                '    for fl, g in spec.forbid_flags:\n        if g:\n            lines.append(f"forbid flg_{fl} and ({_xry_guard(g)}) and not wf_state==st_{spec.initial}")\n        else:\n            lines.append(f"forbid flg_{fl} and not wf_state==st_{spec.initial}")',
+            ),
+            (
+                "U6-ctx-tr-disable-self-loop",
+                '            if (tr.role, tr.name) in denied_pairs:\n                lines.append(f"action act_{tr.name}: false => true")\n                continue',
+                '            if (tr.role, tr.name) in denied_pairs or tr.src == tr.dst:\n                lines.append(f"action act_{tr.name}: false => true")\n                continue',
+            ),
+            (
+                "U7-val-cmp-flip-at-zero",
+                '    op_str = atom.op\n    return f"cnt_{atom.name} {op_str} {atom.rhs}"',
+                '    op_str = atom.op\n    if op_str == "==":\n        return f"cnt_{atom.name} > 0 and cnt_{atom.name} == {atom.rhs}"\n    return f"cnt_{atom.name} {op_str} {atom.rhs}"',
+            ),
+            (
+                "U8-init-counter-omitted",
                 '    for cname in spec.counters:\n        lines.append(f"init cnt_{cname}==0")',
                 '    for cname in []:\n        lines.append(f"init cnt_{cname}==0")',
-            ),
-            (
-                "U3-drop-transition-src-state",
-                '            guard_parts = [f"wf_state==st_{tr.src}"]',
-                '            guard_parts = ["true"]',
-            ),
-            (
-                "U4-drop-forbid-flag",
-                '        else:\n            lines.append(f"forbid flg_{fl}")',
-                '        else:\n            pass',
-            ),
-            (
-                "U5-zero-transitions-unconstrained",
-                '    if not spec.transitions:\n        lines.append("trans false")',
-                '    if not spec.transitions:\n        pass',
-            ),
-            (
-                "U6-drop-flag-negation",
-                '        return f"not flg_{atom.name}" if atom.negated else f"flg_{atom.name}"',
-                '        return f"flg_{atom.name}"',
             ),
         ]
         orig_src = (APPROVAL_DIR / "translator.py").read_text(encoding="utf-8")
@@ -441,6 +471,11 @@ class DomainGateIntegrationTest(unittest.TestCase):
                     d.name, count=100, seed=2026, fresh_count=50, domains_dir=domains, quiet=True
                 )
                 self.assertFalse(ok, f"{bname} unexpectedly passed gate")
+                self.assertEqual(
+                    rep.get("failure_kind"),
+                    "verdict_mismatch",
+                    f"{bname} failed for wrong kind: {rep}",
+                )
                 reason = rep.get("reason", "")
                 self.assertIn("oracle=", reason, f"{bname} failed for unexpected reason: {reason}")
                 self.assertNotIn("pattern matched", reason, bname)

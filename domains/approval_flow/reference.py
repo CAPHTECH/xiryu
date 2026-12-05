@@ -39,6 +39,40 @@ SEMANTIC_MUTANTS: dict[str, str] = {
     "M26-init-counter-free": "allow initial counters to start non-zero",
     "M27-frame-flag-drop": "allow unmodified boolean flags to change value across transitions",
     "M28-frame-counter-drop": "allow unmodified integer counters to change value across transitions",
+    # List positions (1st-only / drop-last)
+    "M29-pos-set-first-only": "apply only the first item in multi-item `set` clauses",
+    "M30-pos-set-drop-last": "drop the last item in multi-item `set` clauses",
+    "M31-pos-clear-first-only": "apply only the first item in multi-item `clear` clauses",
+    "M32-pos-clear-drop-last": "drop the last item in multi-item `clear` clauses",
+    "M33-pos-inc-first-only": "apply only the first item in multi-item `inc` clauses",
+    "M34-pos-inc-drop-last": "drop the last item in multi-item `inc` clauses",
+    "M35-pos-reset-first-only": "apply only the first item in multi-item `reset` clauses",
+    "M36-pos-reset-drop-last": "drop the last item in multi-item `reset` clauses",
+    "M37-pos-deny-first-only": "apply only the first `deny` directive",
+    "M38-pos-deny-drop-last": "drop the last `deny` directive when multiple exist",
+    "M39-pos-assume-first-only": "apply only the first `assume` directive",
+    "M40-pos-assume-drop-last": "drop the last `assume` directive when multiple exist",
+    "M41-pos-prop-guard-drop-last": "drop the last atom in multi-atom property `when` guards",
+    "M42-pos-tr-guard-first-only": "keep only the first atom in transition `when` guards",
+    "M43-pos-tr-guard-drop-last": "drop the last atom in multi-atom transition `when` guards",
+    "M44-pos-props-first-only": "check only the first declared property",
+    "M45-pos-props-drop-last": "drop the last declared property when multiple exist",
+    # Context / depth restrictions
+    "M46-ctx-fs-skip-depth0": "skip `forbid_state` check at step 0",
+    "M47-ctx-rb-state-skip-depth0": "skip `require_before state:` check at step 0",
+    "M48-ctx-fs-skip-in-initial": "skip `forbid_state` while state equals initial state",
+    "M49-ctx-ff-skip-in-initial": "skip `forbid_flag` while state equals initial state",
+    "M50-ctx-rb-state-skip-in-initial": "skip `require_before state:` while state equals initial state",
+    "M51-ctx-rb-flag-skip-in-initial": "skip `require_before flag:` while state equals initial state",
+    "M52-ctx-fs-skip-final-depth": "skip `forbid_state` at step == horizon",
+    "M53-ctx-ff-skip-final-depth": "skip `forbid_flag` at step == horizon",
+    "M54-ctx-rb-state-skip-final-depth": "skip `require_before state:` at step == horizon",
+    "M55-ctx-rb-flag-skip-final-depth": "skip `require_before flag:` at step == horizon",
+    "M56-ctx-tr-disable-self-loop": "disable transitions with src == dst (self-loops)",
+    "M57-ctx-tr-disable-from-initial": "disable transitions leaving initial state",
+    # Counter boundary values
+    "M58-val-cmp-flip-at-zero": "invert counter comparison result when counter == 0",
+    "M59-val-cmp-flip-at-max": "invert counter comparison result when counter == max",
 }
 
 
@@ -211,36 +245,47 @@ def _parse_guard_tokens(
     return atoms
 
 
-def _eval_cmp(lhs: int, op: str, rhs: int, mutant: str | None = None) -> bool:
+def _eval_cmp(lhs: int, op: str, rhs: int, cmax: int = 0, mutant: str | None = None) -> bool:
     if mutant == "M17-cmp-eq-to-le" and op == "==":
-        return lhs <= rhs
-    if mutant == "M18-cmp-ne-always-true" and op == "!=":
-        return True
-    if mutant == "M19-cmp-lt-to-le" and op == "<":
-        return lhs <= rhs
-    if mutant == "M20-cmp-le-to-lt" and op == "<=":
-        return lhs < rhs
-    if mutant == "M21-cmp-gt-to-ge" and op == ">":
-        return lhs >= rhs
-    if mutant == "M22-cmp-ge-to-gt" and op == ">=":
-        return lhs > rhs
-    if op == "==":
-        return lhs == rhs
-    if op == "!=":
-        return lhs != rhs
-    if op == "<":
-        return lhs < rhs
-    if op == "<=":
-        return lhs <= rhs
-    if op == ">":
-        return lhs > rhs
-    if op == ">=":
-        return lhs >= rhs
-    raise ValueError(f"unsupported comparison operator {op!r}")
+        res = lhs <= rhs
+    elif mutant == "M18-cmp-ne-always-true" and op == "!=":
+        res = True
+    elif mutant == "M19-cmp-lt-to-le" and op == "<":
+        res = lhs <= rhs
+    elif mutant == "M20-cmp-le-to-lt" and op == "<=":
+        res = lhs < rhs
+    elif mutant == "M21-cmp-gt-to-ge" and op == ">":
+        res = lhs >= rhs
+    elif mutant == "M22-cmp-ge-to-gt" and op == ">=":
+        res = lhs > rhs
+    elif op == "==":
+        res = lhs == rhs
+    elif op == "!=":
+        res = lhs != rhs
+    elif op == "<":
+        res = lhs < rhs
+    elif op == "<=":
+        res = lhs <= rhs
+    elif op == ">":
+        res = lhs > rhs
+    elif op == ">=":
+        res = lhs >= rhs
+    else:
+        raise ValueError(f"unsupported comparison operator {op!r}")
+
+    if mutant == "M58-val-cmp-flip-at-zero" and lhs == 0:
+        return not res
+    if mutant == "M59-val-cmp-flip-at-max" and lhs == cmax:
+        return not res
+    return res
 
 
 def _check_guard(
-    guard: list[tuple], flag_vals: dict[str, bool], cnt_vals: dict[str, int], mutant: str | None = None
+    guard: list[tuple],
+    flag_vals: dict[str, bool],
+    cnt_vals: dict[str, int],
+    counters: dict[str, int] | None = None,
+    mutant: str | None = None,
 ) -> bool:
     for item in guard:
         if item[0] == "flag":
@@ -248,7 +293,8 @@ def _check_guard(
                 return False
         else:
             _, cn, op, rhs = item
-            if not _eval_cmp(cnt_vals[cn], op, rhs, mutant):
+            cmax = counters[cn] if counters is not None else 0
+            if not _eval_cmp(cnt_vals[cn], op, rhs, cmax, mutant):
                 return False
     return True
 
@@ -417,11 +463,11 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
 
         parsed_trs.append((tname, src, dst, role, guard, sets, clears, incs, resets))
 
-    denied: set[tuple[str, str]] = set()
+    denied_list: list[tuple[str, str]] = []
     for ln, role, tname in raw_denies:
         if role not in role_set or tname not in tr_names:
             raise ValueError(f"line {ln}: unknown role/transition in deny {role} {tname}")
-        denied.add((role, tname))
+        denied_list.append((role, tname))
 
     forbidden_checks: list[tuple[str, str, str, list[tuple]]] = []
     for cur in raw_fs:
@@ -456,11 +502,11 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
         if kind == "state":
             if target not in state_set:
                 raise ValueError(f"line {ln}: unknown require_before state {target!r}")
-            forbidden_checks.append(("rb", "state", target, [("flag", req, False)]))
+            forbidden_checks.append(("rb_state", "state", target, [("flag", req, False)]))
         elif kind == "flag":
             if target not in flag_set:
                 raise ValueError(f"line {ln}: unknown require_before flag {target!r}")
-            forbidden_checks.append(("rb", "flag", target, [("flag", req, False)]))
+            forbidden_checks.append(("rb_flag", "flag", target, [("flag", req, False)]))
         else:
             raise ValueError(f"line {ln}: unknown require_before kind {kind!r}")
 
@@ -470,7 +516,26 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
     flag_order = tuple(flags)
     cnt_order = tuple(counters.keys())
     eff_horizon = max(0, horizon - 1) if mutant == "M23-horizon-short" else horizon
-    denied_names = {tn for _, tn in denied}
+
+    eff_denied_list = denied_list
+    if mutant == "M37-pos-deny-first-only":
+        eff_denied_list = denied_list[:1]
+    elif mutant == "M38-pos-deny-drop-last" and len(denied_list) >= 2:
+        eff_denied_list = denied_list[:-1]
+    denied = set(eff_denied_list)
+    denied_names = {tn for _, tn in eff_denied_list}
+
+    eff_assumes = assumes
+    if mutant == "M39-pos-assume-first-only":
+        eff_assumes = assumes[:1]
+    elif mutant == "M40-pos-assume-drop-last" and len(assumes) >= 2:
+        eff_assumes = assumes[:-1]
+
+    eff_checks = forbidden_checks
+    if mutant == "M44-pos-props-first-only":
+        eff_checks = forbidden_checks[:1]
+    elif mutant == "M45-pos-props-drop-last" and len(forbidden_checks) >= 2:
+        eff_checks = forbidden_checks[:-1]
 
     def encode_state(st: str, fdict: dict[str, bool], cdict: dict[str, int]) -> tuple:
         return (st, tuple(fdict[f] for f in flag_order), tuple(cdict[c] for c in cnt_order))
@@ -482,16 +547,37 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
     def assumes_hold(fdict: dict[str, bool], cdict: dict[str, int]) -> bool:
         if mutant == "M09-assume-drop":
             return True
-        return all(_check_guard(ag, fdict, cdict, mutant) for ag in assumes)
+        return all(_check_guard(ag, fdict, cdict, counters, mutant) for ag in eff_assumes)
 
-    def is_forbidden(st: str, fdict: dict[str, bool], cdict: dict[str, int]) -> bool:
-        for origin, kind, target, g in forbidden_checks:
+    def is_forbidden(st: str, depth: int, fdict: dict[str, bool], cdict: dict[str, int]) -> bool:
+        for origin, kind, target, g in eff_checks:
             if mutant == "M11-prop-drop-forbid-state" and origin == "fs":
                 continue
             if mutant == "M12-prop-drop-forbid-flag" and origin == "ff":
                 continue
-            if mutant == "M13-prop-drop-require-before" and origin == "rb":
+            if mutant == "M13-prop-drop-require-before" and origin in ("rb_state", "rb_flag"):
                 continue
+            if mutant == "M46-ctx-fs-skip-depth0" and origin == "fs" and depth == 0:
+                continue
+            if mutant == "M47-ctx-rb-state-skip-depth0" and origin == "rb_state" and depth == 0:
+                continue
+            if mutant == "M48-ctx-fs-skip-in-initial" and origin == "fs" and st == initial:
+                continue
+            if mutant == "M49-ctx-ff-skip-in-initial" and origin == "ff" and st == initial:
+                continue
+            if mutant == "M50-ctx-rb-state-skip-in-initial" and origin == "rb_state" and st == initial:
+                continue
+            if mutant == "M51-ctx-rb-flag-skip-in-initial" and origin == "rb_flag" and st == initial:
+                continue
+            if mutant == "M52-ctx-fs-skip-final-depth" and origin == "fs" and depth == eff_horizon:
+                continue
+            if mutant == "M53-ctx-ff-skip-final-depth" and origin == "ff" and depth == eff_horizon:
+                continue
+            if mutant == "M54-ctx-rb-state-skip-final-depth" and origin == "rb_state" and depth == eff_horizon:
+                continue
+            if mutant == "M55-ctx-rb-flag-skip-final-depth" and origin == "rb_flag" and depth == eff_horizon:
+                continue
+
             eff_g = g
             if mutant == "M14-prop-drop-forbid-state-guard" and origin == "fs":
                 eff_g = []
@@ -499,11 +585,14 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
                 eff_g = []
             elif mutant == "M16-prop-forbid-guard-first-atom" and origin in ("fs", "ff"):
                 eff_g = g[:1]
+            elif mutant == "M41-pos-prop-guard-drop-last" and origin in ("fs", "ff") and len(g) >= 2:
+                eff_g = g[:-1]
+
             if kind == "state":
-                if st == target and _check_guard(eff_g, fdict, cdict, mutant):
+                if st == target and _check_guard(eff_g, fdict, cdict, counters, mutant):
                     return True
             else:
-                if fdict[target] and _check_guard(eff_g, fdict, cdict, mutant):
+                if fdict[target] and _check_guard(eff_g, fdict, cdict, counters, mutant):
                     return True
         return False
 
@@ -541,7 +630,7 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
     while queue:
         key, depth = queue.popleft()
         st, fdict, cdict = decode_state(key)
-        if is_forbidden(st, fdict, cdict):
+        if is_forbidden(st, depth, fdict, cdict):
             return {"status": "VIOLATION", "states_explored": len(best_depth), "violation_depth": depth}
         if depth >= eff_horizon:
             continue
@@ -555,24 +644,58 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
                     continue
             if st != src:
                 continue
-            if mutant != "M01-tr-drop-when" and not _check_guard(guard, fdict, cdict, mutant):
+            if mutant == "M56-ctx-tr-disable-self-loop" and src == dst:
                 continue
-            if mutant != "M06-tr-drop-inc-bound" and any(cdict[c] >= counters[c] for c in incs):
+            if mutant == "M57-ctx-tr-disable-from-initial" and src == initial:
                 continue
+
+            eff_tr_guard = guard
+            if mutant == "M42-pos-tr-guard-first-only":
+                eff_tr_guard = guard[:1]
+            elif mutant == "M43-pos-tr-guard-drop-last" and len(guard) >= 2:
+                eff_tr_guard = guard[:-1]
+            if mutant != "M01-tr-drop-when" and not _check_guard(eff_tr_guard, fdict, cdict, counters, mutant):
+                continue
+
+            eff_incs = incs
+            if mutant == "M33-pos-inc-first-only":
+                eff_incs = incs[:1]
+            elif mutant == "M34-pos-inc-drop-last" and len(incs) >= 2:
+                eff_incs = incs[:-1]
+            if mutant != "M06-tr-drop-inc-bound" and any(cdict[c] >= counters[c] for c in eff_incs):
+                continue
+
+            eff_sets = sets
+            if mutant == "M29-pos-set-first-only":
+                eff_sets = sets[:1]
+            elif mutant == "M30-pos-set-drop-last" and len(sets) >= 2:
+                eff_sets = sets[:-1]
+
+            eff_clears = clears
+            if mutant == "M31-pos-clear-first-only":
+                eff_clears = clears[:1]
+            elif mutant == "M32-pos-clear-drop-last" and len(clears) >= 2:
+                eff_clears = clears[:-1]
+
+            eff_resets = resets
+            if mutant == "M35-pos-reset-first-only":
+                eff_resets = resets[:1]
+            elif mutant == "M36-pos-reset-drop-last" and len(resets) >= 2:
+                eff_resets = resets[:-1]
 
             nf = dict(fdict)
             if mutant != "M02-tr-drop-set":
-                for f in sets:
+                for f in eff_sets:
                     nf[f] = True
             if mutant != "M03-tr-drop-clear":
-                for f in clears:
+                for f in eff_clears:
                     nf[f] = False
             nc = dict(cdict)
             if mutant != "M04-tr-drop-inc":
-                for c in incs:
+                for c in eff_incs:
                     nc[c] = min(counters[c], nc[c] + 1)
             if mutant != "M05-tr-drop-reset":
-                for c in resets:
+                for c in eff_resets:
                     nc[c] = 0
 
             succs = [(nf, nc)]

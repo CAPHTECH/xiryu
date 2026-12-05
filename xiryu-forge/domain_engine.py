@@ -345,9 +345,13 @@ def _run_oracle(ref_mod, text: str, mutant: str | None = None) -> tuple[dict | N
     return res, None
 
 
-def _run_pipeline_with_translator(trans_mod, text: str) -> tuple[str, str]:
+def _run_pipeline_with_translator(
+    trans_mod, text: str, output_transform=None
+) -> tuple[str, str]:
     try:
         xry_text = trans_mod.translate(text)
+        if output_transform is not None:
+            xry_text = output_transform(xry_text)
     except ValueError as e:
         return "SPEC ERROR", str(e)
     except Exception as e:
@@ -366,11 +370,16 @@ def _run_pipeline_with_translator(trans_mod, text: str) -> tuple[str, str]:
 _WORKER_STATE: dict[str, Any] = {}
 
 
-def _init_worker(ref_path_str: str, gen_path_str: str):
+def _init_worker(ref_path_str: str, gen_path_str: str, faults_path_str: str | None = None):
     sys.dont_write_bytecode = True
     _WORKER_STATE.clear()
     _WORKER_STATE["ref"] = _load_module(Path(ref_path_str), "_domain_gate_ref")
     _WORKER_STATE["gen"] = _load_module(Path(gen_path_str), "_domain_gate_gen")
+    _WORKER_STATE["faults"] = (
+        _load_module(Path(faults_path_str), "_domain_gate_faults")
+        if faults_path_str is not None
+        else None
+    )
     _WORKER_STATE["trans_path"] = None
     _WORKER_STATE["trans"] = None
 
@@ -413,12 +422,19 @@ def _worker_eval_generated(task: tuple[str, int, int]) -> tuple[int, int, str, s
 
 
 def _worker_eval_fault(task: tuple) -> dict[str, Any]:
-    if isinstance(task[1], int):
+    out_transform = None
+    if len(task) == 4 and isinstance(task[1], int):
         trans_path_str, seed_i, count_i, example_items = task
         seed_batches = [(seed_i, count_i)]
         stop_early = False
     else:
-        trans_path_str, seed_batches, example_items, stop_early = task
+        trans_path_str, fault_name, seed_batches, example_items, stop_early = task
+        if fault_name is not None:
+            faults_mod = _WORKER_STATE.get("faults")
+            if faults_mod is not None:
+                entry = faults_mod.FAULTS.get(fault_name)
+                if entry is not None and callable(entry[1]):
+                    out_transform = entry[1]
     ref_mod = _WORKER_STATE["ref"]
     gen_mod = _WORKER_STATE["gen"]
     trans_mod = _get_translator(trans_path_str)
@@ -436,7 +452,7 @@ def _worker_eval_fault(task: tuple) -> dict[str, Any]:
                 gen_mismatches += 1
                 first_detail = first_detail or f"seed={seed} idx={i}: {ref_err}"
             else:
-                pipe_status, _ = _run_pipeline_with_translator(trans_mod, text)
+                pipe_status, _ = _run_pipeline_with_translator(trans_mod, text, out_transform)
                 ok, why = _judge_one(oracle, pipe_status)
                 if not ok:
                     gen_mismatches += 1
@@ -455,7 +471,7 @@ def _worker_eval_fault(task: tuple) -> dict[str, Any]:
             ex_mismatches += 1
             first_detail = first_detail or f"example {ex_name}: {ref_err}"
         else:
-            pipe_status, _ = _run_pipeline_with_translator(trans_mod, ex_text)
+            pipe_status, _ = _run_pipeline_with_translator(trans_mod, ex_text, out_transform)
             ok, why = _judge_one(oracle, pipe_status)
             if not ok:
                 ex_mismatches += 1
@@ -521,11 +537,17 @@ def _worker_eval_sufficiency(
     }
 
 
-def _fail_gate(report: dict, reason: str, quiet: bool = False) -> tuple[bool, dict, None]:
+def _fail_gate(
+    report: dict,
+    reason: str,
+    failure_kind: str = "error",
+    quiet: bool = False,
+) -> tuple[bool, dict, None]:
     report["status"] = "FAILED"
+    report["failure_kind"] = failure_kind
     report["reason"] = reason
     if not quiet:
-        print(f"[domain] FAIL ({report.get('domain', '?')}): {reason}")
+        print(f"[domain] FAIL [{failure_kind}] ({report.get('domain', '?')}): {reason}")
     return False, report, None
 
 
@@ -579,22 +601,27 @@ def _run_domain_gate_with_snapshot(
 
     missing = _missing_required_files(domain_dir)
     if missing:
-        return _fail_gate(report, f"missing required file(s): {', '.join(missing)}", quiet)
+        return _fail_gate(
+            report,
+            f"missing required file(s): {', '.join(missing)}",
+            "structure_or_independence",
+            quiet,
+        )
 
     indep_errors = check_independence(domain_dir)
     if indep_errors:
-        return _fail_gate(report, "; ".join(indep_errors), quiet)
+        return _fail_gate(report, "; ".join(indep_errors), "structure_or_independence", quiet)
 
     manifest_items, man_errors = _load_examples_manifest(domain_dir)
     if man_errors:
-        return _fail_gate(report, "; ".join(man_errors), quiet)
+        return _fail_gate(report, "; ".join(man_errors), "structure_or_independence", quiet)
 
     # Read translator.py bytes once so the gate and subsequent verification execute the exact same code.
     trans_orig_path = domain_dir / "translator.py"
     try:
         trans_src = trans_orig_path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
-        return _fail_gate(report, f"cannot read translator.py: {e}", quiet)
+        return _fail_gate(report, f"cannot read translator.py: {e}", "structure_or_independence", quiet)
 
     with tempfile.TemporaryDirectory(prefix="xiryu-domain-gate-") as tmpdir:
         tmp_path = Path(tmpdir)
@@ -608,7 +635,7 @@ def _run_domain_gate_with_snapshot(
             gen_mod = _load_module(domain_dir / "generator.py", f"_domain_gen_{name}")
             faults_mod = _load_module(domain_dir / "faults.py", f"_domain_faults_{name}")
         except Exception as e:
-            return _fail_gate(report, f"failed to load domain module: {e}", quiet)
+            return _fail_gate(report, f"failed to load domain module: {e}", "structure_or_independence", quiet)
 
         for mod_label, fn_name, mod in (
             ("reference.py", "evaluate", ref_mod),
@@ -616,7 +643,12 @@ def _run_domain_gate_with_snapshot(
             ("generator.py", "generate", gen_mod),
         ):
             if not callable(getattr(mod, fn_name, None)):
-                return _fail_gate(report, f"{mod_label} must define callable {fn_name}()", quiet)
+                return _fail_gate(
+                    report,
+                    f"{mod_label} must define callable {fn_name}()",
+                    "structure_or_independence",
+                    quiet,
+                )
 
         sig = inspect.signature(ref_mod.evaluate)
         accepts_mutant = (
@@ -627,6 +659,7 @@ def _run_domain_gate_with_snapshot(
             return _fail_gate(
                 report,
                 "reference.py evaluate() must accept optional keyword argument `mutant: str | None = None`",
+                "structure_or_independence",
                 quiet,
             )
         sem_mutants = getattr(ref_mod, "SEMANTIC_MUTANTS", None)
@@ -634,6 +667,7 @@ def _run_domain_gate_with_snapshot(
             return _fail_gate(
                 report,
                 f"reference.py must define SEMANTIC_MUTANTS dict with at least {MIN_SEMANTIC_MUTANTS} entries",
+                "structure_or_independence",
                 quiet,
             )
 
@@ -642,19 +676,23 @@ def _run_domain_gate_with_snapshot(
             return _fail_gate(
                 report,
                 f"faults.py must define FAULTS dict with at least {MIN_FAULTS} entries",
+                "fault_maintenance",
                 quiet,
             )
 
-        # 1. Check shipped examples against both reference and translator snapshot.
+        # 1. Baseline shipped examples differential check (BEFORE fault pattern matching).
         baseline_statuses: dict[tuple, str] = {}
         for ex_name, (expected, ex_text) in sorted(manifest_items.items()):
             oracle, ref_err = _run_oracle(ref_mod, ex_text)
             if ref_err is not None:
-                return _fail_gate(report, f"example {ex_name}: {ref_err}", quiet)
+                return _fail_gate(
+                    report, f"example {ex_name}: {ref_err}", "structure_or_independence", quiet
+                )
             if oracle["status"] != expected:
                 return _fail_gate(
                     report,
                     f"example {ex_name}: reference returned {oracle['status']}, expected {expected}",
+                    "verdict_mismatch",
                     quiet,
                 )
             pipe_status, pipe_detail = _run_pipeline_with_translator(trans_mod, ex_text)
@@ -663,44 +701,11 @@ def _run_domain_gate_with_snapshot(
                 return _fail_gate(
                     report,
                     f"example {ex_name}: {why}" + (f" ({pipe_detail})" if pipe_detail else ""),
+                    "verdict_mismatch",
                     quiet,
                 )
             report["examples"][ex_name] = expected
             baseline_statuses[("ex", ex_name)] = oracle["status"]
-
-        # 2. Validate fault patterns against the snapshot before launching parallel workers.
-        fault_specs: list[tuple[str, str, str]] = []
-        for fname, entry in faults_dict.items():
-            if not isinstance(entry, tuple) or len(entry) != 2:
-                return _fail_gate(
-                    report, f"fault {fname!r} must be (description, [(old, new), ...])", quiet
-                )
-            desc, replacements = entry
-            if not isinstance(replacements, (list, tuple)) or not replacements:
-                return _fail_gate(report, f"fault {fname!r} has empty replacements", quiet)
-            mutated_src = trans_src
-            for pair in replacements:
-                if not isinstance(pair, (list, tuple)) or len(pair) != 2:
-                    return _fail_gate(
-                        report, f"fault {fname!r} has malformed replacement {pair!r}", quiet
-                    )
-                old, new = pair
-                if not isinstance(old, str) or not isinstance(new, str) or old == new:
-                    return _fail_gate(
-                        report, f"fault {fname!r} replacement must change code: {pair!r}", quiet
-                    )
-                occurrences = mutated_src.count(old)
-                if occurrences != 1:
-                    return _fail_gate(
-                        report,
-                        f"fault {fname!r} pattern matched {occurrences} times in translator.py (expected 1): {old!r}",
-                        quiet,
-                    )
-                mutated_src = mutated_src.replace(old, new, 1)
-            safe_fname = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(fname))
-            mutated_path = tmp_path / f"translator_{safe_fname}.py"
-            mutated_path.write_text(mutated_src, encoding="utf-8")
-            fault_specs.append((str(fname), str(desc), str(mutated_path)))
 
         seed_batches = [(seed, count), (eff_fresh_seed, eff_fresh_count)]
         gen_tasks = [
@@ -714,26 +719,37 @@ def _run_domain_gate_with_snapshot(
             mp.Pool(
                 n_workers,
                 initializer=_init_worker,
-                initargs=(str(domain_dir / "reference.py"), str(domain_dir / "generator.py")),
+                initargs=(
+                    str(domain_dir / "reference.py"),
+                    str(domain_dir / "generator.py"),
+                    str(domain_dir / "faults.py"),
+                ),
             )
             if n_workers > 1
             else None
         )
         try:
             if pool is None:
-                _init_worker(str(domain_dir / "reference.py"), str(domain_dir / "generator.py"))
+                _init_worker(
+                    str(domain_dir / "reference.py"),
+                    str(domain_dir / "generator.py"),
+                    str(domain_dir / "faults.py"),
+                )
                 gen_results = [_worker_eval_generated(t) for t in gen_tasks]
             else:
                 gen_results = list(pool.imap_unordered(_worker_eval_generated, gen_tasks, chunksize=4))
                 gen_results.sort(key=lambda r: (0 if r[0] == seed else 1, r[1]))
 
+            # 2. Baseline generated differential check (verdict_mismatch).
             verdict_counts: collections.Counter[str] = collections.Counter()
             for item_seed, idx, cat, ora_status, detail in gen_results:
                 if cat != "match":
                     repro = f"repro: python3 xiryu.py domain check {name} --case {item_seed}:{idx}"
+                    fkind = "structure_or_independence" if cat in ("GEN_ERROR", "ORACLE_ERROR") else "verdict_mismatch"
                     return _fail_gate(
                         report,
                         f"generated spec seed={item_seed} index={idx}: {cat} {detail} ({repro})".strip(),
+                        fkind,
                         quiet,
                     )
                 verdict_counts[ora_status] += 1
@@ -744,6 +760,7 @@ def _run_domain_gate_with_snapshot(
                 return _fail_gate(
                     report,
                     f"generator must produce both VERIFIED and VIOLATION cases; got {dict(verdict_counts)}",
+                    "corpus_insufficient",
                     quiet,
                 )
 
@@ -762,7 +779,9 @@ def _run_domain_gate_with_snapshot(
             insufficient: list[str] = []
             for (mn, desc), sout in zip(sem_items, suff_outs):
                 if sout["error"]:
-                    return _fail_gate(report, f"semantic mutant {mn}: {sout['error']}", quiet)
+                    return _fail_gate(
+                        report, f"semantic mutant {mn}: {sout['error']}", "structure_or_independence", quiet
+                    )
                 hits = sout["hits"]
                 ok_suff = hits >= MIN_SUFFICIENCY_HITS
                 report["sufficiency"][mn] = {
@@ -780,12 +799,64 @@ def _run_domain_gate_with_snapshot(
                     report,
                     f"corpus sufficiency check failed (need >= {MIN_SUFFICIENCY_HITS} verdict-changing programs per semantic mutant): "
                     + ", ".join(insufficient),
+                    "corpus_insufficient",
                     quiet,
                 )
 
+            # 4. Validate faults.py patterns / output-transforms AFTER baseline differential + sufficiency.
+            # Failures here indicate faults.py maintenance issues, NEVER semantic fault detection.
+            fault_specs: list[tuple[str, str, str, str | None]] = []
+            for fname, entry in faults_dict.items():
+                if not isinstance(entry, tuple) or len(entry) != 2:
+                    return _fail_gate(
+                        report,
+                        f"fault {fname!r} must be (description, [(old, new), ...] | transform_fn)",
+                        "fault_maintenance",
+                        quiet,
+                    )
+                desc, injector = entry
+                if callable(injector):
+                    fault_specs.append((str(fname), str(desc), str(snap_trans_path), str(fname)))
+                    continue
+                if not isinstance(injector, (list, tuple)) or not injector:
+                    return _fail_gate(
+                        report, f"fault {fname!r} has empty replacements", "fault_maintenance", quiet
+                    )
+                mutated_src = trans_src
+                for pair in injector:
+                    if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                        return _fail_gate(
+                            report,
+                            f"fault {fname!r} has malformed replacement {pair!r}",
+                            "fault_maintenance",
+                            quiet,
+                        )
+                    old, new = pair
+                    if not isinstance(old, str) or not isinstance(new, str) or old == new:
+                        return _fail_gate(
+                            report,
+                            f"fault {fname!r} replacement must change code: {pair!r}",
+                            "fault_maintenance",
+                            quiet,
+                        )
+                    occurrences = mutated_src.count(old)
+                    if occurrences != 1:
+                        return _fail_gate(
+                            report,
+                            f"fault {fname!r} pattern matched {occurrences} times in translator.py (expected 1; update faults.py or use an output-transform fault): {old!r}",
+                            "fault_maintenance",
+                            quiet,
+                        )
+                    mutated_src = mutated_src.replace(old, new, 1)
+                safe_fname = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(fname))
+                mutated_path = tmp_path / f"translator_{safe_fname}.py"
+                mutated_path.write_text(mutated_src, encoding="utf-8")
+                fault_specs.append((str(fname), str(desc), str(mutated_path), None))
+
+            # 5. Execute fault injection across corpus + examples.
             fault_tasks = [
-                (mpath, seed_batches, example_pairs, stop_on_first_fault_hit)
-                for _, _, mpath in fault_specs
+                (mpath, out_fn_name, seed_batches, example_pairs, stop_on_first_fault_hit)
+                for _, _, mpath, out_fn_name in fault_specs
             ]
             if pool is None:
                 fault_outs = [_worker_eval_fault(t) for t in fault_tasks]
@@ -797,7 +868,7 @@ def _run_domain_gate_with_snapshot(
                 pool.join()
 
     missed_faults: list[str] = []
-    for (fname, desc, _), fout in zip(fault_specs, fault_outs):
+    for (fname, desc, _, _), fout in zip(fault_specs, fault_outs):
         mism = fout["mismatches"]
         gen_mism = fout["gen_mismatches"]
         ex_mism = fout["ex_mismatches"]
@@ -816,6 +887,7 @@ def _run_domain_gate_with_snapshot(
         return _fail_gate(
             report,
             f"fault(s) NOT detected: {', '.join(missed_faults)}",
+            "fault_missed",
             quiet,
         )
 

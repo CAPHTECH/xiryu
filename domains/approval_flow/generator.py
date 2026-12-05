@@ -28,8 +28,22 @@ def _rand_guard_atom(
 
 
 def _targeted_probe(rng: random.Random, index: int) -> tuple[str, dict] | None:
-    """Deterministic targeted shapes exercising every spec.md feature & boundary."""
+    """Deterministic targeted shapes exercising every spec.md feature & semantic mutant."""
     mod = index % 25
+
+    if mod == 1:
+        # Multi-set & multi-clear (clr.aflow -> M29, M30, M31, M32, M56, M57, F17)
+        return "\n".join([
+            "horizon 3",
+            "states s0, s1",
+            "initial s0",
+            "roles r",
+            "flags a, b, c",
+            "transition seta: s0 -> s0 by r set a, b, c",
+            "transition clr: s0 -> s0 by r clear a, b",
+            "transition go: s0 -> s1 by r when !b and c",
+            "forbid_state s1 when !a",
+        ]) + "\n", {"kind": "d1_multi_set_clear"}
 
     if mod == 2:
         # Invalid spec probes (bad syntax/semantics must raise ValueError in both ref and translator)
@@ -43,6 +57,41 @@ def _targeted_probe(rng: random.Random, index: int) -> tuple[str, dict] | None:
         else:
             body = "horizon 2\nstates s0, s1\ninitial s0\nroles clerk\ncounter c 2\ntransition t0: s0 -> s1 by clerk inc c reset c\nforbid_state s1\n"
         return body, {"kind": "invalid"}
+
+    if mod == 3:
+        # Multi-inc & multi-reset (M33, M34, M35, M36, F15)
+        return "\n".join([
+            "horizon 3",
+            "states s0, s1",
+            "initial s0",
+            "roles r",
+            "flags ready",
+            "counter a 1",
+            "counter b 1",
+            "transition t_inc: s0 -> s0 by r inc a, b",
+            "transition t_rst: s0 -> s0 by r when a == 1 and b == 1 set ready reset a, b",
+            "transition t_go: s0 -> s1 by r when ready and a == 0 and b == 0",
+            "forbid_state s1",
+        ]) + "\n", {"kind": "multi_inc_multi_reset"}
+
+    if mod == 4:
+        # Multi-deny + multi-assume + multi-atom transition guard (M37..M40, M42, M43)
+        return "\n".join([
+            "horizon 2",
+            "states s0, s1, s_bad",
+            "initial s0",
+            "roles r0, r1",
+            "flags never_set, bad1, bad2",
+            "assume !bad1",
+            "assume !bad2",
+            "transition d1: s0 -> s_bad by r0",
+            "transition d2: s0 -> s_bad by r1",
+            "deny r0 d1",
+            "deny r1 d2",
+            "transition bad_a2: s0 -> s_bad by r0 set bad2",
+            "transition bad_g: s0 -> s_bad by r0 when !never_set and never_set",
+            "forbid_state s_bad",
+        ]) + "\n", {"kind": "multi_deny_assume_tr_guard"}
 
     if mod == 5:
         # Reset-dependent and reset-exactness probes (catches M05, F15, F16, M02, M04)
@@ -121,6 +170,20 @@ def _targeted_probe(rng: random.Random, index: int) -> tuple[str, dict] | None:
             "forbid_state s2 when blocked_flag",
         ]) + "\n", {"kind": "frame_clear_and_flag_guard"}
 
+    if mod == 6:
+        # Multi-property (1st safe, 2nd violated at final depth -> M44, M45, M52)
+        return "\n".join([
+            "horizon 2",
+            "states s0, s1, s2",
+            "initial s0",
+            "roles r",
+            "flags never_true",
+            "transition t0: s0 -> s1 by r",
+            "transition t1: s1 -> s2 by r",
+            "forbid_state s2 when never_true",
+            "forbid_state s2",
+        ]) + "\n", {"kind": "multi_props_and_final_fs"}
+
     if mod == 7:
         # Deep horizon 7..12 chain reaching states[-1] at exact depth (catches A=F9, F8, plus large state counts)
         h = 7 + ((index // 25) % 6)  # 7..12 inclusive
@@ -143,17 +206,38 @@ def _targeted_probe(rng: random.Random, index: int) -> tuple[str, dict] | None:
         lines.append(f"forbid_state {states[-1]}")
         return "\n".join(lines) + "\n", {"kind": f"deep_horizon_{h}"}
 
+    if mod == 8:
+        # Depth-0 / in-initial forbid_state (M46, M48, M52)
+        return "\n".join([
+            "horizon 0",
+            "states s0, s1",
+            "initial s0",
+            "roles r",
+            "forbid_state s0",
+        ]) + "\n", {"kind": "depth0_fs"}
+
     if mod == 9:
-        # Unguarded forbid_flag violation (hits M12, U4 >= 4 in 0..99)
+        # Unguarded forbid_flag in initial state at final depth (M12, M49, M53, M56, M57, U2, U4)
         return "\n".join([
             "horizon 1",
             "states s0, s1",
             "initial s0",
             "roles r",
             "flags set_me",
-            "transition t0: s0 -> s1 by r set set_me",
+            "transition t0: s0 -> s0 by r set set_me",
             "forbid_flag set_me",
-        ]) + "\n", {"kind": "forbid_flag_violation"}
+        ]) + "\n", {"kind": "forbid_flag_in_initial"}
+
+    if mod == 10:
+        # Depth-0 / in-initial require_before state (M47, M50, M54)
+        return "\n".join([
+            "horizon 0",
+            "states s0, s1",
+            "initial s0",
+            "roles r",
+            "flags req",
+            "require_before state:s0 req",
+        ]) + "\n", {"kind": "depth0_rb_state"}
 
     if mod == 11:
         # Deny on DIFFERENT role (hits M08, F10=B >= 4 in 0..99)
@@ -167,18 +251,17 @@ def _targeted_probe(rng: random.Random, index: int) -> tuple[str, dict] | None:
             "forbid_state paid",
         ]) + "\n", {"kind": "deny_other_role"}
 
-    if mod == 14:
-        # Multiple require_before on SAME target (hits M13, F13=G >= 4 in 0..99)
+    if mod == 12:
+        # D2: require_before flag in initial state at final depth (M51, M55, F18)
         return "\n".join([
-            "horizon 2",
-            "states draft, paid",
-            "initial draft",
-            "roles clerk",
-            "flags f_first, f_second",
-            "transition pay: draft -> paid by clerk set f_first",
-            "require_before state:paid f_second",
-            "require_before state:paid f_first",
-        ]) + "\n", {"kind": "multi_require_before"}
+            "horizon 1",
+            "states s0, s1",
+            "initial s0",
+            "roles r",
+            "flags x, y",
+            "transition mk: s0 -> s0 by r set x",
+            "require_before flag:x y",
+        ]) + "\n", {"kind": "d2_rb_flag_in_initial"}
 
     if mod == 13:
         # Strict RBAC deny blocks sole path (hits M07, F2 >= 4 in 0..99)
@@ -191,6 +274,19 @@ def _targeted_probe(rng: random.Random, index: int) -> tuple[str, dict] | None:
             "deny clerk pay",
             "forbid_state paid",
         ]) + "\n", {"kind": "deny_same_role"}
+
+    if mod == 14:
+        # Multiple require_before on SAME target reached at final depth (hits M13, M54, F13=G)
+        return "\n".join([
+            "horizon 1",
+            "states draft, paid",
+            "initial draft",
+            "roles clerk",
+            "flags f_first, f_second",
+            "transition pay: draft -> paid by clerk set f_first",
+            "require_before state:paid f_second",
+            "require_before state:paid f_first",
+        ]) + "\n", {"kind": "multi_require_before"}
 
     if mod == 24:
         # Multi-atom forbid guards on both forbid_state & forbid_flag (hits M14, M16, F14 >= 4 in 0..99)

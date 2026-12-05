@@ -50,5 +50,13 @@
   "repro_reset_required.aflow": {
     "expected": "VIOLATION",
     "description": "Regression: reaching s1 requires incrementing c to 2, setting f, then resetting c to 0."
+  },
+  "repro_D1_multi_clear.aflow": {
+    "expected": "VIOLATION",
+    "description": "Regression (D1): multi-flag `clear a, b` must clear both `a` and `b`."
+  },
+  "repro_D2_rb_flag_in_initial.aflow": {
+    "expected": "VIOLATION",
+    "description": "Regression (D2): `require_before flag:x y` must also be enforced while in the initial state."
   }
 }

@@ -33,8 +33,8 @@ Return EVERY file using exact delimiters (`=== FILE: <relpath> ===` and `=== END
    - Deterministically derived solely from `(seed, index)`.
    - Must cover the **full syntax and semantic edge cases** of `spec.md` (omitted optional directives, boundary counts 0 and max, multi-item clauses, multi-atom guards, comment/blank lines, spacing variants, depth-0 violations, reserved-looking names) so that both `VERIFIED` and `VIOLATION` verdicts appear with non-zero frequency and every injected fault triggers mismatches.
 5. `faults.py` (fault-injection suite for calibrating the gate)
-   - Must define `FAULTS: dict[str, tuple[str, list[tuple[str, str]]]]` with at least 3 meaningful faults (6-14 recommended).
-   - Each `(old, new)` replacement MUST match `translator.py` **exactly once** (`src.count(old) == 1`) and represent a realistic semantic bug in `translator.py` (e.g., dropping a guard, ignoring a role/clause tail, capping horizon, deduplicating multiple properties) rather than a syntax error.
+   - Must define `FAULTS: dict[str, tuple[str, list[tuple[str, str]] | Callable[[str], str]]]` with at least 3 meaningful faults (6-18 recommended).
+   - Each entry may be either exact `[(old, new), ...]` replacements matching `translator.py` **exactly once** (`src.count(old) == 1`), OR an output-transform callable `fn(xry_text: str) -> str` rewriting the generated `.xry` IR directly (prefer output transforms when mutations shouldn't freeze `translator.py` formatting). Keep faults semantic rather than syntax errors.
 6. `examples/manifest.json` + shipped example files under `examples/`
    - JSON object mapping relative filenames (e.g. `"safe.dsl"`) to `{"expected": "VERIFIED" | "VIOLATION" | "VACUOUS", "description": "..."}`.
    - Include at least one `"VERIFIED"` and one `"VIOLATION"` example. Every file in `examples/` must be listed in `examples/manifest.json`.

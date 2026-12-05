@@ -1,7 +1,50 @@
 """Fault-injection suite for calibrating the `approval_flow` acceptance gate."""
 from __future__ import annotations
 
-FAULTS: dict[str, tuple[str, list[tuple[str, str]]]] = {
+import re
+
+
+def _fault_d1_multi_clear_first_only(xry_text: str) -> str:
+    """Output transform (D1): on each `action` effect, drop 2nd+ `and not next.flg_<X>`."""
+    out_lines: list[str] = []
+    for line in xry_text.splitlines():
+        if line.startswith("action ") and " => " in line:
+            head, eff = line.split(" => ", 1)
+            parts = eff.split(" and ")
+            kept: list[str] = []
+            seen_clear = False
+            for p in parts:
+                if p.startswith("not next.flg_"):
+                    if not seen_clear:
+                        kept.append(p)
+                        seen_clear = True
+                else:
+                    kept.append(p)
+            out_lines.append(f"{head} => " + " and ".join(kept))
+        else:
+            out_lines.append(line)
+    return "\n".join(out_lines) + "\n"
+
+
+def _fault_d2_rb_flag_skip_initial(xry_text: str) -> str:
+    """Output transform (D2): guard `forbid flg_X and not flg_Y` with `and not wf_state==st_<INIT>`."""
+    lines = xry_text.splitlines()
+    init_st = None
+    for line in lines:
+        if line.startswith("init wf_state==st_"):
+            init_st = line[len("init wf_state=="):].strip()
+            break
+    if init_st is None:
+        return xry_text
+    rb_pat = re.compile(r"^forbid flg_[A-Za-z0-9_]+ and not flg_[A-Za-z0-9_]+$")
+    out_lines = [
+        (f"{line} and not wf_state=={init_st}" if rb_pat.fullmatch(line) else line)
+        for line in lines
+    ]
+    return "\n".join(out_lines) + "\n"
+
+
+FAULTS: dict[str, tuple[str, list[tuple[str, str]] | object]] = {
     "F1-drop-when-guard": (
         "omits `when` guard clauses from generated actions",
         [
@@ -157,5 +200,13 @@ FAULTS: dict[str, tuple[str, list[tuple[str, str]]]] = {
                 '                eff_parts.append(f"next.cnt_{c} <= 1")',
             )
         ],
+    ),
+    "F17-d1-multi-clear-first-only": (
+        "output transform (D1): drops 2nd+ cleared flags in `action` `.xry` effects",
+        _fault_d1_multi_clear_first_only,
+    ),
+    "F18-d2-rb-flag-skip-initial": (
+        "output transform (D2): skips `require_before flag:` check while in initial state",
+        _fault_d2_rb_flag_skip_initial,
     ),
 }
