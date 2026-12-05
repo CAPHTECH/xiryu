@@ -2,8 +2,10 @@
 
 Categories
   match                      verdicts agree (and VIOLATION traces validate)
-  OK-induction-incomplete    exact-safe system, pipeline VIOLATION from a valid
-                             inductive-step counterexample (k-induction incompleteness)
+  OK-induction-inconclusive  pipeline INCONCLUSIVE from a valid inductive-step
+                             counterexample, no bad state within N steps
+                             (k-induction incompleteness or a deeper violation)
+  (VACUOUS must coincide with "no state satisfies init + rules" in the reference)
   OK-ltl-bound               exact liveness violation, no lasso within the bound,
                              pipeline VERIFIED (bounded-lasso incompleteness)
   AMBIG-*                    disagreement explained by an undocumented choice
@@ -66,6 +68,26 @@ def run_pipeline_text(runner, text: str):
 
 
 def _judge(spec, rv: dict, res) -> tuple[str, str]:
+    # VACUOUS <=> no state satisfies init + rules (checked before any verdict).
+    if res.status == "VACUOUS":
+        if rv["vacuous"]:
+            return "match", "vacuous"
+        return "MISMATCH-vacuous-spurious", "pipeline VACUOUS but the reference has an initial state"
+    if rv["vacuous"]:
+        return "MISMATCH-vacuous-missed", f"no initial state in the reference but pipeline={res.status}"
+    if res.status == "INCONCLUSIVE":
+        # Only legal for a failed k-induction step after all base cases passed.
+        if spec.mode != "induction" or res.phase != "inductive_step":
+            return "MISMATCH-inconclusive", f"mode={spec.mode} phase={res.phase}"
+        ok, why = ref.validate_trace(spec, res.phase, res.trace, res.loop_start)
+        if not ok:
+            return "MISMATCH-bad-trace", f"phase={res.phase}: {why}"
+        if rv["bmc_prefix"]:
+            return "MISMATCH-inconclusive-missed-base", "bad state reachable within N steps but INCONCLUSIVE"
+        if not rv[f"step_fail_k{spec.steps + 1}"]:
+            return "MISMATCH-induction-step-spurious", "INCONCLUSIVE but the reference induction step holds"
+        # Safe system (k-induction incompleteness) or a violation deeper than N steps.
+        return "OK-induction-inconclusive", f"exact={rv['exact']} {why}"
     viol = res.status == "VIOLATION"
     if viol:
         ok, why = ref.validate_trace(spec, res.phase, res.trace, res.loop_start)
@@ -86,9 +108,10 @@ def _judge(spec, rv: dict, res) -> tuple[str, str]:
     if mode == "induction":
         exact = rv["exact"]
         step_fail = rv[f"step_fail_k{spec.steps + 1}"]
+        if viol and res.phase != "base_case":
+            # an inductive-step counterexample must be reported INCONCLUSIVE, not VIOLATION
+            return "MISMATCH-induction-step-as-violation", f"phase={res.phase}: {why}"
         if viol and not exact:
-            if res.phase == "inductive_step" and step_fail:
-                return "OK-induction-incomplete", why
             return "MISMATCH-induction", f"phase={res.phase} VIOLATION on safe system (step_fail={step_fail}): {why}"
         if viol:
             return "match", f"phase={res.phase} {why}".strip()

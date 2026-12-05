@@ -1,10 +1,14 @@
 import tempfile
 from pathlib import Path
-from runner import run_pipeline
+from bmc_compiler import XrySpecError
+from runner import _read_input, run_pipeline
 
 
 def run_meta_verification(xry_path: Path) -> bool:
-    original_lines = xry_path.read_text().splitlines()
+    """Delete each `rule`/`trans` line in turn. Only a VIOLATION (a real counterexample
+    from `init`) counts as caught. Returns True iff the base spec is VERIFIED and every
+    mutant was caught. Errors in the base spec propagate (XrySpecError / XiryuError)."""
+    original_lines = _read_input(xry_path).splitlines()
 
     base = run_pipeline(xry_path)
     print(f"[meta] Base spec: {base.status}")
@@ -25,12 +29,20 @@ def run_meta_verification(xry_path: Path) -> bool:
             mut_path = Path(tmp) / f"mutant_{idx}.xry"
             mut_path.write_text("\n".join(mutated) + "\n")
 
-            res = run_pipeline(mut_path)
             removed = original_lines[idx].strip()
-            if res.status == "VIOLATION":
+            try:
+                status = run_pipeline(mut_path).status
+            except XrySpecError as e:
+                status = f"SPEC ERROR: {e}"
+            if status == "VIOLATION":
                 print(f"[meta] PASS (caught): '{removed}'")
+            elif status == "VERIFIED":
+                print(f"[meta] WARN (redundant or weak check -> VERIFIED): '{removed}'")
+                all_caught = False
             else:
-                print(f"[meta] WARN (redundant or weak check -> {res.status}): '{removed}'")
+                # INCONCLUSIVE / VACUOUS / REJECTED / SPEC ERROR: no counterexample from
+                # init, so the deletion was not shown to matter.
+                print(f"[meta] UNDECIDED (mutant -> {status}; not counted as caught): '{removed}'")
                 all_caught = False
 
     return all_caught

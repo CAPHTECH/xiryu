@@ -4,18 +4,21 @@ Do NOT include markdown code fences or explanations.
 
 ## Syntax
 - `mode bmc | induction | ltl` : Verification mode (default: `bmc`)
-- `steps N` : Max transition steps (0 for static rules, >=1 for induction/ltl)
+- `steps N` : Number of transitions, non-negative integer (default 0 = static check of the initial states; `ltl` needs >= 1; `induction` accepts 0)
 - `var <name>` : Boolean variable
 - `enum <name> = v1 | v2 | v3` : Finite enum (auto-expanded to mutually exclusive vars)
 - `int <name> lo..hi` : Bounded integer (auto-expanded to mutually exclusive vars)
 - `init <expr>` : Initial state at Step 0
-- `rule <expr>` : Invariant holding at all steps
-- `trans <expr>` : Transition rule from Step t to t+1 (use `next.<var>` or `next.<enum>==v`)
-- `forbid <lit> and <lit> ...` : Safety property (for `bmc` / `induction`)
+- `rule <expr>` : Assumption imposed at every step. It is NOT checked: use it only for facts of the domain model, never for the requirement being verified (put that in `forbid`). Contradictory `init`/`rule` lines make the result VACUOUS.
+- `trans <expr>` : Transition rule from Step t to t+1 (use `next.<var>` or `next.<enum>==v`). `next.` is allowed ONLY in `trans`. Variables not constrained by `trans` change arbitrarily; write frame conditions.
+- `forbid <lit> and <lit> ...` : Safety property (for `bmc` / `induction`; at least one is required there; not allowed in `ltl`). Also use extra `forbid` lines for helper invariants in `induction`.
 - `eventually <lit> or <lit> ...` : Liveness property F(p) (for `ltl`)
 - `always_eventually <trig> -> <goal1> or <goal2> ...` : Liveness G(a -> F b) (for `ltl`)
 
 ## Expressions
 - `not (A and B)`
-- `A and B -> C or D`
-- Literals: `v`, `not v`, `next.v`, `not next.v`, `e==val`, `e!=val`, `next.e==val`
+- `A and B -> C or D` (`and` only left of `->`, `or` only right)
+- `A or B`
+- Single literal
+- Literals: `v`, `not v`, `next.v`, `not next.v` (never `next.not v`), `e==val`, `e!=val`, `next.e==val`
+- One expression per line, no other parentheses, no trailing comments; `#` starts a comment line

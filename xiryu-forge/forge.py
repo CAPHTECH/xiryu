@@ -1,6 +1,6 @@
 import subprocess
 from pathlib import Path
-from runner import format_trace, run_pipeline
+from runner import print_check_result, run_pipeline
 
 PROMPT_PATH = Path(__file__).parent / "prompts/forge_system.md"
 
@@ -38,9 +38,4 @@ def forge_from_requirements(
     except ValueError as e:
         print(f"[forge] Generated .xry is invalid: {e}")
         return 2
-    print(f"[xiryu] Result: {res.status}")
-    if res.trace:
-        print(format_trace(res.trace, res.loop_start))
-    if res.detail:
-        print(f"[xiryu] Detail: {res.detail}")
-    return 0 if res.status == "VERIFIED" else 1
+    return print_check_result(res)

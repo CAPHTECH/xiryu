@@ -57,7 +57,12 @@ class TraceShapeTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertEqual(result_line(proc.stdout), "VIOLATION")
         steps, loop_marks, loop_back = parse_trace(proc.stdout)
-        self.assertEqual(steps, [(0, set()), (1, {"a"}), (2, {"a"})])
+        # BMC checks each depth d = 0..steps as a separate query ("bad at exactly step d")
+        # and stops at the first SAT one, so the trace ends at the shallowest violating
+        # step (here depth 1, although `steps 2`). This is what makes violations on runs
+        # that cannot be extended to `steps` transitions visible. The trace is still
+        # fully determined by the spec, so it is asserted exactly.
+        self.assertEqual(steps, [(0, set()), (1, {"a"})])
         self.assertEqual(loop_marks, [])
         self.assertIsNone(loop_back)
         self.assertNotIn("Infinite loop", proc.stdout)

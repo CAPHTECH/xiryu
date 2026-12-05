@@ -1,8 +1,23 @@
-# Self-Verification of xiryu Trust Boundary
+# Self-Verification of xiryu Trust Boundary (abstract model)
+#
+# has_bug     : the modelled system has a bug the requirements forbid
+# weak_spec   : the .xry spec is too weak/vacuous to expose it
+# valid_proof : the solver produced an UNSAT proof that the kernel can check
+# kernel_ok   : xiryu-kernel accepted that proof (DRAT/RUP)
+# meta_ok     : mutation testing (`meta`) caught every mutant
+#
+# Property: a buggy system is never reported as finally verified.
+# `xiryu.py meta` catches every `rule`/`trans` line below, i.e. each one is needed:
+# the kernel gate alone is not enough (a weak spec admits a valid proof of a buggy
+# system), and neither is the meta gate alone.
+# Bugs are only assumed not to *appear* during verification; we deliberately do not
+# assume they persist (`trans has_bug -> next.has_bug`): the property does not depend
+# on it, and `meta` would report it as redundant.
 mode bmc
 steps 2
 
 var has_bug
+var weak_spec
 var solver_unsat
 var valid_proof
 var kernel_ok
@@ -13,11 +28,13 @@ init not kernel_ok
 init not meta_ok
 init not final_verified
 
-rule not (has_bug and valid_proof)
+# Kernel soundness (Lean-proved for the abstract checker): a checkable UNSAT proof
+# of a buggy system exists only if the spec is too weak to describe the bug.
+rule not (has_bug and valid_proof and not weak_spec)
 
-trans has_bug -> next.has_bug
 trans not has_bug -> not next.has_bug
 trans next.kernel_ok -> valid_proof
+trans next.meta_ok -> not weak_spec
 trans next.final_verified -> kernel_ok
 trans next.final_verified -> meta_ok
 

@@ -15,12 +15,12 @@ from helpers import (
 
 # relative path -> (status, detail line or None, exit code)
 CHECK_EXPECTED = {
-    "poc_rbac/policy.xry": ("VERIFIED", "VERIFIED (BMC)", 0),
-    "poc_approval/approval.xry": ("VERIFIED", "VERIFIED (BMC)", 0),
+    "poc_rbac/policy.xry": ("VERIFIED", "VERIFIED UP TO 0 STEPS (BMC)", 0),
+    "poc_approval/approval.xry": ("VERIFIED", "VERIFIED UP TO 3 STEPS (BMC)", 0),
     "poc_retry/retry_limit.xry": ("VERIFIED", "INFINITE-STEP VERIFIED (k-Induction)", 0),
     # Deliberately buggy demo (see the comment in the file): review can loop forever.
     "poc_ltl/liveness_approval.xry": ("VIOLATION", None, 1),
-    "self_verify/xiryu_arch.xry": ("VERIFIED", "VERIFIED (BMC)", 0),
+    "self_verify/xiryu_arch.xry": ("VERIFIED", "VERIFIED UP TO 2 STEPS (BMC)", 0),
 }
 PROVE_EXPECTED = {
     "poc_theorem/add_zero.xrytt": ["QED [add]", "QED [add_zero_left]", "QED [add_zero_right]"],
@@ -69,7 +69,7 @@ class CheckExamplesTest(unittest.TestCase):
         )
 
     def test_ltl_example_fixed_variant_verifies(self):
-        """Applying the fix described in the example's comment must yield LIVENESS VERIFIED."""
+        """Applying the fix described in the example's comment must yield VERIFIED (no lasso within the bound)."""
         import tempfile
         from pathlib import Path
 
@@ -81,7 +81,7 @@ class CheckExamplesTest(unittest.TestCase):
             p.write_text(fixed)
             proc = run_cli("check", str(p))
         self.assertEqual(proc.returncode, 0, proc.stdout)
-        self.assertIn("[xiryu] Detail: LIVENESS VERIFIED (LTL Lasso-Free)", proc.stdout)
+        self.assertIn("[xiryu] Detail: NO LASSO WITHIN 4 STEPS (bounded LTL)", proc.stdout)
 
 
 @requires_tt
