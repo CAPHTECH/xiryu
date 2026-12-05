@@ -351,7 +351,15 @@ GATE_MUTANT_MAX_STATES = 20_000
 # target must be >= min(ENGINE_COVERAGE_MIN[key], the largest value of that metric among the
 # corpus programs the gate accepted). The declared targets are also the size envelope inside which
 # a spec may get a translation-validation-only verdict (docs/domain-dsl.en.md section 3.1).
-ENGINE_COVERAGE_MIN = {"bool_vars": 8, "int_vars": 2, "int_max": 4, "enum_values": 8, "horizon": 8, "transitions": 8}
+ENGINE_COVERAGE_MIN = {
+    "bool_vars": 8,
+    "int_vars": 2,
+    "int_max": 4,
+    "enum_vars": 2,
+    "enum_values": 8,
+    "horizon": 8,
+    "transitions": 8,
+}
 # Wall-clock limit for all pool work of one gate run; past it the gate fails (exit 2). A pool worker
 # killed by untrusted code (e.g. os._exit) loses its task; that is detected directly (worker set
 # changed) and also fails the gate.
@@ -738,6 +746,7 @@ def _worker_eval_sufficiency_impl(
     fresh_hits = 0
     ex_hits = 0
     error = ""
+    seen_texts: set[str] = set()
 
     for s, cnt in seed_batches:
         for i in range(cnt):
@@ -746,6 +755,9 @@ def _worker_eval_sufficiency_impl(
                 continue
             out = gen_mod.generate(s, i)
             text = out[0] if isinstance(out, tuple) else out
+            if text in seen_texts:
+                continue
+            seen_texts.add(text)
             oracle, err = _run_oracle(ref_mod, text, mutant=mname)
             if err is not None:
                 error = error or f"{mname} on seed={s} index={i}: {err}"
@@ -760,6 +772,9 @@ def _worker_eval_sufficiency_impl(
         base_st = baseline_statuses.get(("ex", ex_name))
         if base_st is None:
             continue
+        if ex_text in seen_texts:
+            continue
+        seen_texts.add(ex_text)
         oracle, err = _run_oracle(ref_mod, ex_text, mutant=mname)
         if err is not None:
             error = error or f"{mname} on example {ex_name}: {err}"
@@ -1839,7 +1854,7 @@ def _cross_check(
         pipe_desc += f" ({' '.join(str(pipe_err).split())})"
     if kind == "crash":
         raise XiryuError(
-            f"domain '{name}': independent reference failed on {spec_path} ({payload}); "
+            f"domain '{name}': independent reference failed on {domain_tv.printable(str(spec_path))} ({payload}); "
             f"refusing to report the translator pipeline verdict ({pipe_status}) unconfirmed"
         )
     if kind == "budget":
@@ -1864,7 +1879,7 @@ def _cross_check(
     if not ok:
         raise DomainMismatchError(
             f"DOMAIN MISMATCH: translator pipeline={pipe_desc}, reference={ref_desc} "
-            f"on {spec_path} (domain '{name}'); no verdict is reported because the two independent "
+            f"on {domain_tv.printable(str(spec_path))} (domain '{name}'); no verdict is reported because the two independent "
             f"implementations of spec.md disagree on this input (translator.py and/or reference.py is wrong)"
         )
     note = f"cross-checked by independent reference: {ref_status}"
@@ -1877,7 +1892,7 @@ def _cross_check(
                 raise DomainMismatchError(
                     f"DOMAIN MISMATCH: translator pipeline=VIOLATION at step {pipe_depth}, "
                     f"reference=VIOLATION at step {ref_depth} (shallowest violating step differs) "
-                    f"on {spec_path} (domain '{name}'); no verdict is reported because the two "
+                    f"on {domain_tv.printable(str(spec_path))} (domain '{name}'); no verdict is reported because the two "
                     f"independent implementations of spec.md disagree on this input"
                 )
             note += f" at step {ref_depth} (shallowest violating step agrees)"
@@ -1919,11 +1934,12 @@ TV_REPLAY_TITLE = (
 
 def _format_domain_spec_error(spec_path: Path, msg: str) -> str:
     """Attach `<spec_path>:<line>:` to domain parse/validation errors when line info is present."""
-    clean = " ".join(str(msg).split())
+    clean = domain_tv.printable(" ".join(str(msg).split()))
+    safe_path = domain_tv.printable(str(spec_path))
     m = re.match(r"^(?:[A-Za-z_][A-Za-z0-9_-]*\s+)?line\s+(\d+)\s*:\s*(.*)$", clean)
     if m:
-        return f"{spec_path}:{m.group(1)}: {m.group(2)}"
-    return f"{spec_path}: {clean}"
+        return f"{safe_path}:{m.group(1)}: {m.group(2)}"
+    return f"{safe_path}: {clean}"
 
 
 def format_reference_witness(witness: list[dict], title: str = REFERENCE_WITNESS_TITLE) -> str:
@@ -2144,17 +2160,17 @@ def _verify_one_spec(
         # auxiliary state variable) is refused, never silently cross-checked by the BFS alone.
         raise DomainMismatchError(
             f"DOMAIN MISMATCH: translation validation is required for domain '{name}' (domain.json) but "
-            f"is not applicable on {spec_path} ({tv.reason}); no verdict is reported"
+            f"is not applicable on {domain_tv.printable(str(spec_path))} ({tv.reason}); no verdict is reported"
         )
     if snapshot.tv_required and pipe_res is not None and tv.status == domain_tv.TV_ERROR:
         raise XiryuError(
-            f"domain '{name}': no verdict for {spec_path}: translation validation is required (domain.json) "
+            f"domain '{name}': no verdict for {domain_tv.printable(str(spec_path))}: translation validation is required (domain.json) "
             f"but did not run to completion ({tv.reason}); translator pipeline said {pipe_status}"
         )
     if tv.status == domain_tv.TV_FAIL:
         ref_note = _reference_summary_for_mismatch(name, spec_path, pipe_status, pipe_res, pipe_err, ref_outcome)
         raise DomainMismatchError(
-            f"DOMAIN MISMATCH: 1-step translation validation failed on {spec_path} (domain '{name}'): "
+            f"DOMAIN MISMATCH: 1-step translation validation failed on {domain_tv.printable(str(spec_path))} (domain '{name}'): "
             f"{tv.reason}; no verdict is reported because the translator's .xry does not mean the spec "
             f"(per the independently parsed semantics); {ref_note}"
         )
@@ -2192,7 +2208,7 @@ def _tv_only_result(
     if tv.status != domain_tv.TV_PASS or pipe_res is None:
         what = "not applicable" if tv.status == domain_tv.TV_NOT_APPLICABLE else "did not run to completion"
         raise XiryuError(
-            f"domain '{name}': no verdict for {spec_path}: translation validation {what} ({tv.reason}) "
+            f"domain '{name}': no verdict for {domain_tv.printable(str(spec_path))}: translation validation {what} ({tv.reason}) "
             f"and the independent reference could not confirm within its budget ({budget_msg}); "
             f"translator pipeline said {pipe_status} (raise --reference-timeout / --reference-memory to retry)"
         )
@@ -2230,12 +2246,12 @@ def _tv_only_result(
     witness = None
     if pipe_res.status == "VIOLATION":
         if not pipe_res.trace or pipe_res.loop_start is not None or pipe_res.mode != "bmc":
-            raise XiryuError(f"domain '{name}': no verdict for {spec_path}: the pipeline gave no bmc trace to confirm")
+            raise XiryuError(f"domain '{name}': no verdict for {domain_tv.printable(str(spec_path))}: the pipeline gave no bmc trace to confirm")
         try:
             witness = domain_tv.replay_trace(tv.semantics, pipe_res.trace)
         except (ValueError, KeyError) as e:
             raise XiryuError(
-                f"domain '{name}': no verdict for {spec_path}: the translator's counterexample does not replay "
+                f"domain '{name}': no verdict for {domain_tv.printable(str(spec_path))}: the translator's counterexample does not replay "
                 f"against the independent semantics ({e}) although translation validation passed; refusing"
             ) from None
         note += f"; counterexample replayed against the independent semantics (violation at step {len(witness) - 1})"
@@ -2289,7 +2305,7 @@ def _verify_specs_with_snapshot(
                 (
                     spec_path,
                     None,
-                    XiryuError(f"domain '{snapshot.name}' verification of {spec_path} failed: {_describe_exc(exc)}"),
+                    XiryuError(f"domain '{snapshot.name}' verification of {domain_tv.printable(str(spec_path))} failed: {_describe_exc(exc)}"),
                 )
             )
     return results
@@ -2346,9 +2362,13 @@ def verify_domain_specs(
         )
     else:
         total_gen = report.get("total_generated", report.get("count", 0) + report.get("fresh_count", 0))
+        sem_n = report.get("semantics_checked", 0)
+        tv_n = report.get("tv_passed", 0)
+        tv_str = f"tv={tv_n}/{sem_n}" if sem_n else "tv=none"
         print(
             f"[domain] Live gate PASSED: {name} "
-            f"({total_gen} gen, {len(report.get('examples', {}))} ex, {len(report.get('faults', {}))} faults, TV ok)",
+            f"(fresh_seed={report.get('fresh_seed', '?')}, {total_gen} gen, "
+            f"{len(report.get('examples', {}))} ex, {len(report.get('faults', {}))} faults, {tv_str})",
             file=sys.stderr,
         )
     return _verify_specs_with_snapshot(

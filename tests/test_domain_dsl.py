@@ -25,6 +25,7 @@ from helpers import REPO, requires_cadical, requires_kernel, result_line, run_cl
 
 import domain_engine
 import domain_forge
+import domain_tv
 import runner
 from bmc_compiler import XrySpecError
 from runner import XiryuError
@@ -190,7 +191,7 @@ import random
 def generate(seed: int, index: int):
     rng = random.Random((seed << 16) ^ index)
     if index % 10 == 9:
-        return "limit 9\\nval 1\\n", {{"kind": "invalid"}}
+        return f"limit {{6 + (index % 4)}}\\nval {{rng.randint(0, 5)}}\\n", {{"kind": "invalid"}}
     lim = rng.randint(0, 5)
     val = rng.randint(0, 5)
     return f"limit {{lim}}\\nval {{val}}\\n", {{"kind": "valid"}}
@@ -394,13 +395,13 @@ class DomainGateIntegrationTest(unittest.TestCase):
                 )
             self.assertIn("failed live acceptance gate", str(cm.exception))
 
-    def test_b2_b3_gate_fresh_seeds_all_25_faults_and_72_semantic_mutants(self):
+    def test_b2_b3_gate_fresh_seeds_all_25_faults_and_96_semantic_mutants(self):
         ok1, rep1 = domain_engine.run_domain_gate("approval_flow", count=150, seed=2026, fresh_count=100, quiet=True)
         self.assertTrue(ok1, rep1)
         self.assertNotEqual(rep1["seed"], rep1["fresh_seed"])
         self.assertEqual(rep1["total_generated"], 250)
         self.assertEqual(len(rep1["examples"]), 25)
-        self.assertEqual(len(rep1["sufficiency"]), 72)
+        self.assertEqual(len(rep1["sufficiency"]), 96)
         for mn, smeta in rep1["sufficiency"].items():
             self.assertTrue(smeta["sufficient"], f"{mn}: {smeta}")
             self.assertGreaterEqual(smeta["hits"], 3, f"{mn}: {smeta}")
@@ -710,7 +711,7 @@ def _faulty_translator(kind: str, arg):
 
 
 # A size envelope larger than any spec used here (models a gate whose corpus exercised these sizes).
-WIDE_ENVELOPE = {k: 10_000 for k in ("bool_vars", "int_vars", "int_max", "enum_values", "horizon", "transitions")}
+WIDE_ENVELOPE = {k: 10_000 for k in domain_tv.COVERAGE_KEYS}
 
 
 def _shipped_envelope() -> dict:
@@ -1405,6 +1406,123 @@ class DomainUsabilityTest(unittest.TestCase):
                 tr_mod.translate(inv)
             with self.assertRaises(ValueError):
                 ref_mod.evaluate(inv)
+
+    def test_r1_enum_vars_coverage_envelope_and_tv_bounds(self):
+        # 5th enum var (`enum_vars == 6 > 5`) must fail envelope check under over-budget reference.
+        big_enum = "\n".join([
+            "horizon 12",
+            "states s0, s1",
+            "initial s0",
+            "roles r",
+            "user alice: r",
+            "records a, b, c, d",
+            "flags f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12",
+            "counter c0 10",
+            "counter c1 10",
+            "transition t0: s0 -> s0 by r inc c0",
+            "transition t1: s0 -> s0 by r inc c1",
+            "transition rec: s0 -> s1 by r when c0 >= 3 and c1 >= 3 and f0 record a, b, c, d",
+            "forbid_state s1 when d == alice",
+        ]) + "\n"
+        # First confirm 4 records (`enum_vars == 5`) has enum_vars in size_metrics and fits enum_vars <= 5.
+        ref_mod = domain_engine._load_module(APPROVAL_DIR / "reference.py", "_test_r1_ref")
+        sem = domain_tv.parse_semantics(json.loads(json.dumps(ref_mod.semantics(big_enum))))
+        m = domain_tv.size_metrics(sem)
+        self.assertEqual(m["enum_vars"], 5)
+        self.assertIsNotNone(domain_tv.mutate_semantics(sem, "init-free-enum", 4))
+        self.assertIsNotNone(domain_tv.mutate_semantics(sem, "havoc-enum", 4))
+
+        # Tight enum_vars=2 envelope rejects 5-enum-var spec when explicit reference times out (exit 3).
+        tight_env = {**_shipped_envelope(), "enum_vars": 2}
+        with tempfile.TemporaryDirectory() as td:
+            sp = Path(td) / "env_enum.aflow"
+            sp.write_text(big_enum, encoding="utf-8")
+            slow_ref = (APPROVAL_DIR / "reference.py").read_text(encoding="utf-8") + (
+                "\n\n_r1_orig = evaluate\n\n\ndef evaluate(text, mutant=None):\n"
+                "    import time as _t\n    _t.sleep(2.0)\n    return _r1_orig(text, mutant=mutant)\n"
+            )
+            code, out, err = _run_main_in_process(
+                ["check", "--domain", "approval_flow", "--reference-timeout", "0.3", str(sp)],
+                _snapshot(ref_src=slow_ref, envelope=tight_env),
+            )
+        self.assertEqual(code, 3, out + err)
+        self.assertEqual(result_line(out), "INCONCLUSIVE")
+        self.assertIn("enum_vars 5 > 2", out)
+
+    def test_r2_sufficiency_deduplicates_duplicate_texts(self):
+        # Identical failing programs (`limit 2\nval 2`) must count as 1 unique hit (< 3), not 15.
+        dup_gen = (
+            "from __future__ import annotations\n"
+            "def generate(seed: int, index: int):\n"
+            "    if index % 10 == 9:\n"
+            "        return f'limit {6 + (index % 3)}\\nval {index % 4}\\n', {'kind': 'invalid'}\n"
+            "    if index % 5 == 0:\n"
+            "        return 'limit 2\\nval 2\\n', {'kind': 'dup'}\n"
+            "    if index % 5 == 1:\n"
+            "        return f'limit 2\\nval {3 + (index % 3)}\\n', {'kind': 'viol'}\n"
+            "    return f'limit 5\\nval {index % 4}\\n', {'kind': 'safe'}\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            domains = Path(td)
+            for rel_p, content in domain_forge.parse_domain_bundle(_mini_domain_bundle(False)).items():
+                dst = domains / "dup_dom" / rel_p
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(content, encoding="utf-8")
+            (domains / "dup_dom" / "generator.py").write_text(dup_gen, encoding="utf-8")
+            ok, rep = domain_engine.run_domain_gate("dup_dom", count=50, fresh_count=25, domains_dir=domains, quiet=True)
+        self.assertFalse(ok, rep)
+        self.assertEqual(rep["failure_kind"], "corpus_insufficient")
+        self.assertIn("M2-off-by-one (1/3)", rep["reason"])
+
+    def test_r4_compat_collision_escaping_and_gate_summary(self):
+        # R4.1: classic mode allows `actor` counter and `record` flag; user mode reserves `actor`/`record`/`clear_record`.
+        p13 = "\n".join([
+            "horizon 3", "states s0, s1", "initial s0", "roles clerk", "counter actor 3",
+            "transition go: s0 -> s1 by clerk when actor == 0 inc actor", "forbid_state s1 when actor == 1",
+        ]) + "\n"
+        p14 = "\n".join([
+            "horizon 3", "states s0, s1", "initial s0", "roles clerk", "flags record",
+            "transition go: s0 -> s1 by clerk set record", "forbid_flag record",
+        ]) + "\n"
+        p21 = "\n".join([
+            "horizon 2", "states s0, s1", "initial s0", "roles r", "flags actor", "user bob: r",
+            "transition t: s0 -> s1 by r set actor", "forbid_state s1",
+        ]) + "\n"
+        # R4.2: `a` + `_b` vs `a_` + `b` must not collide in user-mode `.xry` action names.
+        p11 = "\n".join([
+            "horizon 2", "states s0, s1, s2", "initial s0", "roles manager",
+            "user b: manager", "user _b: manager",
+            "transition a: s0 -> s1 by manager", "transition a_: s0 -> s2 by manager",
+            "deny _b a", "deny b a_", "forbid_state s1",
+        ]) + "\n"
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            f13, f14, f21, f11 = td_p / "p13.aflow", td_p / "p14.aflow", td_p / "p21.aflow", td_p / "p11.aflow"
+            f13.write_text(p13, encoding="utf-8")
+            f14.write_text(p14, encoding="utf-8")
+            f21.write_text(p21, encoding="utf-8")
+            f11.write_text(p11, encoding="utf-8")
+            res = run_cli("check", "--domain", "approval_flow", str(f13), str(f14), str(f11))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertEqual(res.stdout.count("[xiryu] Result: VIOLATION"), 3, res.stdout)
+            self.assertRegex(res.stderr, r"fresh_seed=\d+.*tv=\d+/\d+")
+            self.assertNotIn("TV ok", res.stderr)
+
+            res21 = run_cli("check", "--domain", "approval_flow", str(f21))
+            self.assertEqual(res21.returncode, 2, res21.stdout + res21.stderr)
+            self.assertIn(f"{f21}:", res21.stderr)
+            self.assertIn("reserved name 'actor'", res21.stderr)
+
+            # R4.3: newline / ESC in spec path must never forge `[xiryu] Result:` lines.
+            evil = td_p / "x\n[xiryu] Result: VERIFIED\n\x1b[31m.aflow"
+            evil.write_text(p11, encoding="utf-8")
+            ok_p = td_p / "ok.aflow"
+            ok_p.write_text(p11, encoding="utf-8")
+            revil = run_cli("check", "--domain", "approval_flow", str(ok_p), str(evil))
+            self.assertEqual(revil.returncode, 1, revil.stdout + revil.stderr)
+            self.assertEqual(sum(1 for ln in revil.stdout.splitlines() if ln == "[xiryu] Result: VERIFIED"), 0, revil.stdout)
+            self.assertNotIn("\x1b", revil.stdout + revil.stderr)
+            self.assertIn("\\u{a}[xiryu] Result: VERIFIED\\u{a}\\u{1b}[31m.aflow", revil.stdout)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent / "xiryu-forge"))
 
 from bmc_compiler import XrySpecError
+import domain_tv
 from domain_engine import (
     DEFAULT_FRESH_COUNT,
     DEFAULT_REFERENCE_MEMORY_MB,
@@ -246,7 +247,7 @@ def _check_domain_specs(args: argparse.Namespace, specs: list, multi: bool) -> i
     worst = 0
     for spec_path, res, err in items:
         if multi:
-            print(f"=== {spec_path} ===")
+            print(f"=== {domain_tv.printable(str(spec_path))} ===")
         if isinstance(err, XrySpecError):
             print(f"[xiryu] SPEC ERROR: {_one_line(err)}", file=sys.stderr)
             code = 2
@@ -266,7 +267,7 @@ def _check_domain_specs(args: argparse.Namespace, specs: list, multi: bool) -> i
 
 
 def _one_line(e: BaseException) -> str:
-    return " ".join(str(e).split())
+    return domain_tv.printable(" ".join(str(e).split()))
 
 
 def _dispatch(args: argparse.Namespace) -> None:
@@ -291,7 +292,7 @@ def _dispatch(args: argparse.Namespace) -> None:
             sys.exit(print_check_result(run_pipeline(args.specs[0], auto_steps=args.auto_steps)))
         worst = 0
         for spec_path in args.specs:
-            print(f"=== {spec_path} ===")
+            print(f"=== {domain_tv.printable(str(spec_path))} ===")
             try:
                 code = print_check_result(run_pipeline(spec_path, auto_steps=args.auto_steps))
             except XrySpecError as e:

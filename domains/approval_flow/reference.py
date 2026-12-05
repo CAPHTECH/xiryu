@@ -14,6 +14,7 @@ from __future__ import annotations
 import collections
 import difflib
 
+_CLAUSE_KEYWORDS_CLASSIC = frozenset({"when", "set", "clear", "inc", "reset"})
 _CLAUSE_KEYWORDS = frozenset({"when", "set", "clear", "inc", "reset", "record", "clear_record"})
 _CMP_OPS = frozenset({"==", "!=", "<", "<=", ">", ">="})
 _DIRECTIVE_KEYWORDS = (
@@ -124,6 +125,31 @@ SEMANTIC_MUTANTS: dict[str, str] = {
     "M70-deny-role-no-override": "allow multi-role users when another listed role is allowed even if one held role is denied",
     "M71-frame-record-drop": "allow unmodified `records` slots to change value across transitions",
     "M72-init-record-free": "allow `records` slots to start populated at step 0 instead of `none`",
+    # Fine-grained semantic & position/index mutants (R3)
+    "M73-user-multi-role-drop-last": "drop the last declared role of each multi-role `user`",
+    "M74-tr-by-roles-drop-last": "drop the last role in multi-role `transition ... by r1, r2`",
+    "M75-pos-record-drop-last": "drop the last slot in multi-slot `record` clauses",
+    "M76-pos-clear-record-first-only": "apply only the first slot in multi-slot `clear_record` clauses",
+    "M77-pos-clear-record-drop-last": "drop the last slot in multi-slot `clear_record` clauses",
+    "M78-actor-eq-flip": "evaluate `actor == <slot>` as `!=`",
+    "M79-actor-ne-flip": "evaluate `actor != <slot>` as `==`",
+    "M80-actor-cmp-flip-on-none": "invert `actor ==/!= <slot>` when `<slot> == none`",
+    "M81-slot-eq-user-flip": "evaluate `<slot> == <user>` as `!=`",
+    "M82-slot-ne-user-flip": "evaluate `<slot> != <user>` as `==`",
+    "M83-slot-cmp-user-flip-on-none": "invert `<slot> ==/!= <user>` when `<slot> == none`",
+    "M84-slot-cmp-none-flip": "invert `<slot> == none` and `<slot> != none` comparisons",
+    "M85-slot-cmp-slot-flip": "invert `<slot1> == <slot2>` and `<slot1> != <slot2>` comparisons",
+    "M86-slot-cmp-slot-flip-both-none": "invert `<slot1> ==/!= <slot2>` when both slots are `none`",
+    "M87-has-role-pos-flip": "invert positive `<slot> has_role <role>` guards",
+    "M88-has-role-neg-flip": "invert negative `!<slot> has_role <role>` guards",
+    "M89-has-role-flip-on-none": "invert `<slot> has_role` / `!<slot> has_role` when `<slot> == none`",
+    "M90-has-role-first-match-only": "consider only the first matching user in `<slot> has_role <role>`",
+    "M91-separate-forbid-both-none": "treat both slots equal to `none` as violating `separate <s1> <s2>`",
+    "M92-separate-first-user-only": "check `separate <s1> <s2>` only for the first declared user",
+    "M93-user-disable-index4": "disable transitions performed by the 5th declared user (index 4)",
+    "M94-user-disable-index5": "disable transitions performed by the 6th declared user (index 5)",
+    "M95-record-drop-slot3": "ignore `record` updates to the 4th declared record slot (index 3)",
+    "M96-clear-record-drop-slot3": "ignore `clear_record` updates to the 4th declared record slot (index 3)",
 }
 
 
@@ -261,6 +287,7 @@ def _parse_guard_tokens(
     roles: set[str] | None = None,
     records: set[str] | None = None,
     allow_actor: bool = False,
+    clause_kws: frozenset[str] = _CLAUSE_KEYWORDS_CLASSIC,
 ) -> list[tuple]:
     u_set = users or set()
     r_set = roles or set()
@@ -303,9 +330,7 @@ def _parse_guard_tokens(
                 atoms.append(("has_role", name, role, True))
             elif nxt is not None and nxt[0] == "OP":
                 op = str(cur.next()[1])
-                if name == "actor":
-                    if not u_set:
-                        raise ValueError(f"line {cur.line_no}: `actor` requires a `user` declaration")
+                if name == "actor" and u_set:
                     if not allow_actor:
                         raise ValueError(f"line {cur.line_no}: `actor` comparison allowed only in transition `when`")
                     if op not in ("==", "!="):
@@ -346,7 +371,7 @@ def _parse_guard_tokens(
         if nxt == ("IDENT", "and"):
             cur.next()
             continue
-        if stop_at_clauses and nxt is not None and nxt[0] == "IDENT" and nxt[1] in _CLAUSE_KEYWORDS:
+        if stop_at_clauses and nxt is not None and nxt[0] == "IDENT" and nxt[1] in clause_kws:
             break
         break
     return atoms
@@ -409,7 +434,14 @@ def _check_guard(
             assert rec_vals is not None and actor is not None
             _, slot, op = item
             cur_u = rec_vals[slot]
-            ok = (cur_u == actor) if op == "==" else (cur_u != actor)
+            eff_op = op
+            if mutant == "M78-actor-eq-flip" and op == "==":
+                eff_op = "!="
+            elif mutant == "M79-actor-ne-flip" and op == "!=":
+                eff_op = "=="
+            ok = (cur_u == actor) if eff_op == "==" else (cur_u != actor)
+            if mutant == "M80-actor-cmp-flip-on-none" and cur_u == "none":
+                ok = not ok
             if not ok:
                 return False
         elif kind == "has_role":
@@ -420,9 +452,24 @@ def _check_guard(
             cur_u = rec_vals[slot]
             has = False
             if cur_u != "none":
-                eff_roles = user_roles[cur_u][:1] if mutant == "M60-user-multi-role-first-only" else user_roles[cur_u]
-                has = role in eff_roles
-            if has != want:
+                if mutant == "M90-has-role-first-match-only":
+                    first_u = next((u for u, rs in user_roles.items() if role in rs), None)
+                    has = cur_u == first_u
+                else:
+                    eff_roles = user_roles[cur_u]
+                    if mutant == "M60-user-multi-role-first-only":
+                        eff_roles = eff_roles[:1]
+                    elif mutant == "M73-user-multi-role-drop-last" and len(eff_roles) >= 2:
+                        eff_roles = eff_roles[:-1]
+                    has = role in eff_roles
+            if mutant == "M89-has-role-flip-on-none" and cur_u == "none":
+                has = not has
+            ok = has == want
+            if mutant == "M87-has-role-pos-flip" and want:
+                ok = not ok
+            elif mutant == "M88-has-role-neg-flip" and not want:
+                ok = not ok
+            if not ok:
                 return False
         elif kind == "slot_cmp":
             if mutant == "M67-guard-drop-slot-cmp":
@@ -430,8 +477,24 @@ def _check_guard(
             assert rec_vals is not None
             _, slot, op, rhs = item
             v_l = rec_vals[slot]
-            v_r = rec_vals[rhs] if rhs in rec_vals else rhs
-            ok = (v_l == v_r) if op == "==" else (v_l != v_r)
+            is_slot_rhs = rhs in rec_vals
+            is_user_rhs = rhs != "none" and not is_slot_rhs
+            v_r = rec_vals[rhs] if is_slot_rhs else rhs
+            eff_op = op
+            if is_user_rhs:
+                if mutant == "M81-slot-eq-user-flip" and op == "==":
+                    eff_op = "!="
+                elif mutant == "M82-slot-ne-user-flip" and op == "!=":
+                    eff_op = "=="
+            ok = (v_l == v_r) if eff_op == "==" else (v_l != v_r)
+            if mutant == "M83-slot-cmp-user-flip-on-none" and is_user_rhs and v_l == "none":
+                ok = not ok
+            elif mutant == "M84-slot-cmp-none-flip" and rhs == "none":
+                ok = not ok
+            elif mutant == "M85-slot-cmp-slot-flip" and is_slot_rhs:
+                ok = not ok
+            elif mutant == "M86-slot-cmp-slot-flip-both-none" and is_slot_rhs and v_l == "none" and v_r == "none":
+                ok = not ok
             if not ok:
                 return False
         else:
@@ -506,10 +569,13 @@ def _parse_program(text: str) -> dict:
     user_roles: dict[str, tuple[str, ...]] = {}
     raw_users: list[tuple[int, str, list[str]]] = []
     records: list[str] = []
+    records_line = 0
     records_seen = False
     flags: list[str] = []
+    flags_line = 0
     flags_seen = False
     counters: dict[str, int] = {}
+    counter_lines: dict[str, int] = {}
 
     raw_assumes: list[_TokenCursor] = []
     raw_denies: list[tuple[int, str, str]] = []
@@ -559,7 +625,7 @@ def _parse_program(text: str) -> dict:
             uname = cur.expect_ident("user")
             if "__" in uname:
                 raise ValueError(f"line {line_no}: user name {uname!r} cannot contain '__'")
-            if uname in ("none", "actor"):
+            if uname in ("none", "actor", "record", "clear_record"):
                 raise ValueError(f"line {line_no}: reserved name {uname!r} cannot be a user")
             if uname in user_roles:
                 raise ValueError(f"line {line_no}: duplicate user {uname!r}")
@@ -581,8 +647,9 @@ def _parse_program(text: str) -> dict:
             if len(records) > MAX_RECORDS:
                 raise ValueError(f"line {line_no}: records count exceeds maximum {MAX_RECORDS}")
             for rname in records:
-                if rname in ("none", "actor"):
+                if rname in ("none", "actor", "record", "clear_record"):
                     raise ValueError(f"line {line_no}: reserved name {rname!r} cannot be a record slot")
+            records_line = line_no
             records_seen = True
         elif kw == "flags":
             if flags_seen:
@@ -591,6 +658,7 @@ def _parse_program(text: str) -> dict:
             cur.expect_eol()
             if len(flags) > 16:
                 raise ValueError(f"line {line_no}: flags count {len(flags)} > 16")
+            flags_line = line_no
             flags_seen = True
         elif kw == "counter":
             cname = cur.expect_ident("counter name")
@@ -599,6 +667,7 @@ def _parse_program(text: str) -> dict:
             if not (1 <= cmax <= 10) or cname in counters:
                 raise ValueError(f"line {line_no}: invalid counter {cname!r} max={cmax}")
             counters[cname] = cmax
+            counter_lines[cname] = line_no
         elif kw == "assume":
             if not cur.has_more():
                 raise ValueError(f"line {line_no}: empty assume")
@@ -638,18 +707,25 @@ def _parse_program(text: str) -> dict:
     user_set = set(users)
     rec_set = set(records)
 
+    if users:
+        for fn in flags:
+            if fn in ("none", "actor", "record", "clear_record"):
+                raise ValueError(f"line {flags_line}: reserved name {fn!r} cannot be a flag when `user` is declared")
+        for cn, cln in counter_lines.items():
+            if cn in ("none", "actor", "record", "clear_record"):
+                raise ValueError(f"line {cln}: reserved name {cn!r} cannot be a counter when `user` is declared")
     if records and not users:
-        raise ValueError("`records` requires at least one `user` declaration")
+        raise ValueError(f"line {records_line}: `records` requires at least one `user` declaration")
     for ln, uname, uroles in raw_users:
         for r in uroles:
             if r not in role_set:
                 raise ValueError(f"line {ln}: undeclared role {r!r} for user {uname!r}" + _suggest(r, role_set))
-    for u in users:
-        if u in (state_set | role_set | flag_set | set(counters) | rec_set):
-            raise ValueError(f"user {u!r} collides with another declaration")
+    for ln, uname, _ur in raw_users:
+        if uname in (state_set | role_set | flag_set | set(counters) | rec_set):
+            raise ValueError(f"line {ln}: user {uname!r} collides with another declaration")
     for s in records:
         if s in (user_set | role_set | flag_set | set(counters)):
-            raise ValueError(f"record slot {s!r} collides with another declaration")
+            raise ValueError(f"line {records_line}: record slot {s!r} collides with another declaration")
 
     assumes: list[list[tuple]] = []
     for cur in raw_assumes:
@@ -698,9 +774,10 @@ def _parse_program(text: str) -> dict:
         tr_records: list[str] = []
         tr_clear_records: list[str] = []
 
+        clause_kws = _CLAUSE_KEYWORDS if users else _CLAUSE_KEYWORDS_CLASSIC
         while cur.has_more():
             ckw = cur.expect_ident("transition clause keyword")
-            if ckw not in _CLAUSE_KEYWORDS:
+            if ckw not in clause_kws:
                 raise ValueError(f"line {ln}: unknown transition clause {ckw!r}")
             if ckw in seen_clauses:
                 raise ValueError(f"line {ln}: duplicate transition clause {ckw!r}")
@@ -715,6 +792,7 @@ def _parse_program(text: str) -> dict:
                     roles=role_set,
                     records=rec_set,
                     allow_actor=True,
+                    clause_kws=clause_kws,
                 )
             elif ckw == "set":
                 sets = cur.parse_csv_idents("flag")
@@ -946,7 +1024,13 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
 
             if kind == "separate":
                 s1, s2 = target  # type: ignore[misc]
-                if rdict[s1] != "none" and rdict[s1] == rdict[s2]:
+                if mutant == "M91-separate-forbid-both-none":
+                    if rdict[s1] == rdict[s2]:
+                        return True
+                elif mutant == "M92-separate-first-user-only":
+                    if users and rdict[s1] == users[0] and rdict[s2] == users[0]:
+                        return True
+                elif rdict[s1] != "none" and rdict[s1] == rdict[s2]:
                     return True
             elif kind == "state":
                 if st == target and _check_guard(
@@ -1023,15 +1107,23 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
             if mutant == "M57-ctx-tr-disable-from-initial" and src == initial:
                 continue
 
-            eff_tr_roles = tr_roles[:1] if mutant == "M61-tr-by-roles-first-only" else tr_roles
+            eff_tr_roles = tr_roles
+            if mutant == "M61-tr-by-roles-first-only":
+                eff_tr_roles = tr_roles[:1]
+            elif mutant == "M74-tr-by-roles-drop-last" and len(tr_roles) >= 2:
+                eff_tr_roles = tr_roles[:-1]
             if users:
                 actor_candidates: list[tuple[str | None, str | None]] = []
-                for uname in users:
-                    u_r = (
-                        user_roles[uname][:1]
-                        if mutant == "M60-user-multi-role-first-only"
-                        else user_roles[uname]
-                    )
+                for idx_u, uname in enumerate(users):
+                    if mutant == "M93-user-disable-index4" and idx_u == 4:
+                        continue
+                    if mutant == "M94-user-disable-index5" and idx_u == 5:
+                        continue
+                    u_r = user_roles[uname]
+                    if mutant == "M60-user-multi-role-first-only":
+                        u_r = u_r[:1]
+                    elif mutant == "M73-user-multi-role-drop-last" and len(u_r) >= 2:
+                        u_r = u_r[:-1]
                     if not (set(u_r) & set(eff_tr_roles)):
                         continue
                     if mutant != "M07-deny-drop":
@@ -1104,6 +1196,18 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
                 eff_recs = tr_recs
                 if mutant == "M64-pos-record-first-only":
                     eff_recs = tr_recs[:1]
+                elif mutant == "M75-pos-record-drop-last" and len(tr_recs) >= 2:
+                    eff_recs = tr_recs[:-1]
+                elif mutant == "M95-record-drop-slot3" and len(rec_order) > 3:
+                    eff_recs = [s for s in eff_recs if s != rec_order[3]]
+
+                eff_clr_recs = tr_clr_recs
+                if mutant == "M76-pos-clear-record-first-only":
+                    eff_clr_recs = tr_clr_recs[:1]
+                elif mutant == "M77-pos-clear-record-drop-last" and len(tr_clr_recs) >= 2:
+                    eff_clr_recs = tr_clr_recs[:-1]
+                elif mutant == "M96-clear-record-drop-slot3" and len(rec_order) > 3:
+                    eff_clr_recs = [s for s in eff_clr_recs if s != rec_order[3]]
 
                 nf = dict(fdict)
                 if mutant != "M02-tr-drop-set":
@@ -1124,7 +1228,7 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
                     for s in eff_recs:
                         nr[s] = actor_u
                 if mutant != "M63-tr-drop-clear-record":
-                    for s in tr_clr_recs:
+                    for s in eff_clr_recs:
                         nr[s] = "none"
 
                 succs = [(nf, nc, nr)]
@@ -1338,7 +1442,7 @@ def semantics(text: str) -> dict:
                 )
                 continue
             for u in elig:
-                act_name = f"act_{tname}__{u}"
+                act_name = f"act_{len(tname)}_{tname}__{u}"
                 label = f"{tname} by {u} ({','.join(user_roles[u])})"
                 if (u, tname) in denied or any((r, tname) in denied for r in user_roles[u]):
                     transitions.append({"name": act_name, "label": label, "rel": False})

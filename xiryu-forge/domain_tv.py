@@ -843,13 +843,15 @@ def _fold(e: tuple) -> tuple:
 # at that position must change the interpreted verdict (or shallowest depth) on some corpus
 # programs, so that position-dependent slips (e.g. "the 13th flag is not initialised") in
 # semantics() or in the translator cannot hide in positions the corpus never exercises.
-COVERAGE_KEYS = ("bool_vars", "int_vars", "int_max", "enum_values", "horizon", "transitions")
+COVERAGE_KEYS = ("bool_vars", "int_vars", "int_max", "enum_vars", "enum_values", "horizon", "transitions")
 POSITION_MUTANT_KINDS = (
     # (kind, coverage key giving the number of positions, description)
     ("init-free-bool", "bool_vars", "Init leaves the k-th bool variable unconstrained"),
     ("havoc-bool", "bool_vars", "every transition leaves the next value of the k-th bool variable unconstrained"),
     ("init-free-int", "int_vars", "Init leaves the k-th int variable unconstrained"),
     ("havoc-int", "int_vars", "every transition leaves the next value of the k-th int variable unconstrained"),
+    ("init-free-enum", "enum_vars", "Init leaves the k-th enum variable unconstrained"),
+    ("havoc-enum", "enum_vars", "every transition leaves the next value of the k-th enum variable unconstrained"),
     ("drop-enum-value", "enum_values", "the k-th value of every enum variable does not exist"),
     ("drop-transition", "transitions", "the k-th transition never fires"),
     ("drop-int-value", "int_max", "the value k+1 of every int variable does not exist"),
@@ -857,7 +859,7 @@ POSITION_MUTANT_KINDS = (
 )
 # Kinds that only act through the transition relation: checked only if the declared horizon
 # coverage is >= 1 (with a horizon target of 0 no spec inside the size envelope takes a step).
-TRANSITION_MUTANT_KINDS = frozenset({"havoc-bool", "havoc-int", "drop-transition"})
+TRANSITION_MUTANT_KINDS = frozenset({"havoc-bool", "havoc-int", "havoc-enum", "drop-transition"})
 
 
 def size_metrics(sem: BSemantics) -> dict:
@@ -867,6 +869,7 @@ def size_metrics(sem: BSemantics) -> dict:
         "bool_vars": sum(1 for v in sem.vars if v.kind == "bool"),
         "int_vars": len(ints),
         "int_max": max((max(v.values) for v in ints), default=0),
+        "enum_vars": len(enums),
         "enum_values": max((len(v.values) for v in enums), default=0),
         "horizon": sem.horizon,
         "transitions": len(sem.transitions),
@@ -897,8 +900,8 @@ def mutate_semantics(sem: BSemantics, kind: str, pos: int) -> BSemantics | None:
     """The position mutant `kind` at position `pos`, or None if `sem` has no such position."""
     from dataclasses import replace as _replace
 
-    if kind in ("init-free-bool", "havoc-bool", "init-free-int", "havoc-int"):
-        want = "bool" if kind.endswith("bool") else "int"
+    if kind in ("init-free-bool", "havoc-bool", "init-free-int", "havoc-int", "init-free-enum", "havoc-enum"):
+        want = kind.rsplit("-", 1)[1]
         vs = [v for v in sem.vars if v.kind == want]
         if pos >= len(vs):
             return None

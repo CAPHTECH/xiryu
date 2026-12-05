@@ -14,6 +14,7 @@ _TRANS_HDR_RE = re.compile(
     r"([A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*)(?:\s+(.*))?$"
 )
 
+_CLAUSE_KEYWORDS_CLASSIC = ("when", "set", "clear", "inc", "reset")
 _CLAUSE_KEYWORDS = ("when", "set", "clear", "inc", "reset", "record", "clear_record")
 _DIRECTIVE_KEYWORDS = (
     "horizon",
@@ -235,14 +236,15 @@ def _parse_guard(
     return tuple(atoms)
 
 
-def _split_transition_clauses(tail: str, line_no: int) -> dict[str, str]:
+def _split_transition_clauses(tail: str, line_no: int, *, allow_user_clauses: bool = False) -> dict[str, str]:
     if not tail or not tail.strip():
         return {}
+    clause_kws = _CLAUSE_KEYWORDS if allow_user_clauses else _CLAUSE_KEYWORDS_CLASSIC
     tokens = tail.strip().split()
     sections: dict[str, list[str]] = {}
     cur_kw: str | None = None
     for tok in tokens:
-        if tok in _CLAUSE_KEYWORDS:
+        if tok in clause_kws:
             if tok in sections:
                 raise _err(line_no, f"duplicate transition clause {tok!r}")
             cur_kw = tok
@@ -272,10 +274,13 @@ def parse_flow_spec(text: str) -> FlowSpec:
     user_roles: dict[str, tuple[str, ...]] = {}
     raw_users: list[tuple[int, str, list[str]]] = []
     records: list[str] = []
+    records_line = 0
     records_seen = False
     flags: list[str] = []
+    flags_line = 0
     flags_seen = False
     counters: dict[str, int] = {}
+    counter_lines: dict[str, int] = {}
     raw_assumes: list[tuple[int, str]] = []
     raw_denies: list[tuple[int, str, str]] = []
     raw_transitions: list[tuple[int, str]] = []
@@ -322,7 +327,7 @@ def parse_flow_spec(text: str) -> FlowSpec:
             uname = _check_ident(uname_s.strip(), line_no, "user")
             if "__" in uname:
                 raise _err(line_no, f"user name {uname!r} cannot contain '__'")
-            if uname in ("none", "actor"):
+            if uname in ("none", "actor", "record", "clear_record"):
                 raise _err(line_no, f"{uname!r} is a reserved name and cannot be a user")
             if uname in user_roles:
                 raise _err(line_no, f"duplicate user {uname!r}")
@@ -341,8 +346,9 @@ def parse_flow_spec(text: str) -> FlowSpec:
             if len(records) > MAX_RECORDS:
                 raise _err(line_no, f"records count exceeds maximum {MAX_RECORDS}")
             for rname in records:
-                if rname in ("none", "actor"):
+                if rname in ("none", "actor", "record", "clear_record"):
                     raise _err(line_no, f"{rname!r} is a reserved name and cannot be a record slot")
+            records_line = line_no
             records_seen = True
         elif line.startswith("flags "):
             if flags_seen:
@@ -350,6 +356,7 @@ def parse_flow_spec(text: str) -> FlowSpec:
             flags = _split_csv(line[6:], line_no, "flag")
             if len(flags) > 16:
                 raise _err(line_no, "flags count must be <= 16")
+            flags_line = line_no
             flags_seen = True
         elif line.startswith("counter "):
             parts = line[8:].strip().split()
@@ -362,6 +369,7 @@ def parse_flow_spec(text: str) -> FlowSpec:
             if cname in counters:
                 raise _err(line_no, f"duplicate counter {cname!r}")
             counters[cname] = cmax
+            counter_lines[cname] = line_no
         elif line.startswith("assume "):
             body = line[7:].strip()
             if not body:
@@ -410,18 +418,25 @@ def parse_flow_spec(text: str) -> FlowSpec:
         overlap = sorted(flag_set & set(counters))[0]
         raise ValueError(f"approval_flow: identifier {overlap!r} declared as both flag and counter")
 
+    if users:
+        for fn in flags:
+            if fn in ("none", "actor", "record", "clear_record"):
+                raise _err(flags_line, f"{fn!r} is a reserved name when `user` is declared and cannot be a flag")
+        for cn, cln in counter_lines.items():
+            if cn in ("none", "actor", "record", "clear_record"):
+                raise _err(cln, f"{cn!r} is a reserved name when `user` is declared and cannot be a counter")
     if records and not users:
-        raise ValueError("approval_flow: `records` requires at least one `user` declaration")
+        raise _err(records_line, "`records` requires at least one `user` declaration")
     for ln, uname, uroles in raw_users:
         for r in uroles:
             if r not in role_set:
                 raise _err(ln, f"undeclared role {r!r} for user {uname!r}" + _suggest(r, role_set))
-    for u in users:
-        if u in (state_set | role_set | flag_set | set(counters) | rec_set):
-            raise ValueError(f"approval_flow: user {u!r} collides with another declaration")
+    for ln, uname, _ur in raw_users:
+        if uname in (state_set | role_set | flag_set | set(counters) | rec_set):
+            raise _err(ln, f"user {uname!r} collides with another declaration")
     for s in records:
         if s in (user_set | role_set | flag_set | set(counters)):
-            raise ValueError(f"approval_flow: record slot {s!r} collides with another declaration")
+            raise _err(records_line, f"record slot {s!r} collides with another declaration")
 
     user_tup = tuple(users)
     assumes = tuple(
@@ -462,7 +477,7 @@ def parse_flow_spec(text: str) -> FlowSpec:
         seen_tr_names.add(tname)
         tr_roles = tuple(r.strip() for r in role.split(","))
 
-        clauses = _split_transition_clauses(tail, ln)
+        clauses = _split_transition_clauses(tail, ln, allow_user_clauses=bool(users))
         guard = (
             _parse_guard(
                 clauses["when"],
@@ -678,8 +693,9 @@ def _emit_user_transitions(
             continue
         for u in eligible:
             uroles = spec.user_roles[u]
+            act_name = f"act_{len(tr.name)}_{tr.name}__{u}"
             if (u, tr.name) in denied_pairs or any((r, tr.name) in denied_pairs for r in uroles):
-                lines.append(f"action act_{tr.name}__{u}: false => true")
+                lines.append(f"action {act_name}: false => true")
                 continue
             ug = [f"wf_state==st_{tr.src}"]
             if tr.guard:
@@ -703,7 +719,7 @@ def _emit_user_transitions(
             for us in tr.clear_records:
                 ue.append(f"next.rec_{us}==u_none")
             eff_expr = " and ".join(ue)
-            lines.append(f"action act_{tr.name}__{u}: {guard_expr} => {eff_expr}")
+            lines.append(f"action {act_name}: {guard_expr} => {eff_expr}")
 
 
 def translate(text: str) -> str:
