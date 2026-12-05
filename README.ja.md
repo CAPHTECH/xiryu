@@ -121,3 +121,9 @@ CaDiCaL が `XIRYU_CADICAL` と `PATH` のどちらからも見つからない�
 ## AIエージェントからの利用
 
 `skills/xiryu/` に Claude Code 等の AI エージェント向けスキル定義（`SKILL.md` とリファレンス）を同梱しています。`.claude/skills/xiryu` へ配置するだけで、AIエージェントが自律的に要件定義の形式検証や定理証明を実行できます。
+
+---
+
+## ライセンス
+
+[Apache License, Version 2.0](LICENSE) の下で提供します。

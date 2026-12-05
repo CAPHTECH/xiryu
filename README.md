@@ -121,3 +121,9 @@ that needs RAT would be `REJECTED`), not soundness. CaDiCaL's proofs for xiryu's
 ## Using xiryu from AI Agents
 
 `skills/xiryu/` bundles a skill definition (`SKILL.md` plus references) for AI agents such as Claude Code. Place it at `.claude/skills/xiryu` and the agent can autonomously run formal verification of requirements and theorem proving.
+
+---
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
