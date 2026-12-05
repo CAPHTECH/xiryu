@@ -2,24 +2,44 @@
 
 ## 1. `.xry` Specification Language (SAT / BMC / k-Induction / LTL)
 
+One directive per line; a line starting with `#` is a comment (no trailing comments). Anything that does not
+parse is a spec error: `[xiryu] SPEC ERROR: <msg>` on stderr, exit 2, nothing verified.
+
 ### Directives
-* `mode bmc | induction | ltl` — Verification mode (default: `bmc`).
-* `steps N` — Transition depth $N$ (`0` for static policies, `>= 1` for `induction` and `ltl`).
+* `mode bmc | induction | ltl` — Verification mode (default: `bmc`; any other word is a spec error).
+* `steps N` — Number of transitions $N$, a non-negative integer (default: `0`). `0` is a static check of the
+  initial states. `ltl` needs $N \ge 1$. `induction` accepts `0` (then the inductive step uses one transition).
 * `var <name>` — Declares a boolean state variable.
 * `enum <name> = v1 | v2 | ...` — Declares a finite enum (one-hot encoded with mutual exclusion).
-* `int <name> lo..hi` — Declares a bounded integer (one-hot encoded).
+* `int <name> lo..hi` — Declares a bounded integer (one-hot encoded; no arithmetic or `<`).
 * `init <expr>` — Constraint holding at Step 0.
-* `rule <expr>` — Invariant holding at all steps $0 \dots N$.
-* `trans <expr>` — Transition relation from Step $t$ to $t+1$ (use `next.<var>`).
-* `forbid <lit1> and <lit2> ...` — Safety property: state that must never be reached (`bmc`, `induction`).
-* `eventually <lit1> or <lit2> ...` — LTL liveness $\mathbf{F}(p)$ (`ltl`).
-* `always_eventually <trig> -> <g1> or <g2> ...` — LTL liveness $\mathbf{G}(a \to \mathbf{F}\ b)$ (`ltl`).
+* `rule <expr>` — **Assumption** imposed at every step $0 \dots N$ (and inside the inductive step). It is not
+  checked: a wrong `rule` removes behaviours and can hide violations. Put properties to be proved in `forbid`.
+  If `init` and the `rule`s are contradictory, the result is `VACUOUS` (exit 3).
+* `trans <expr>` — Transition relation from Step $t$ to $t+1$ for $t = 0 \dots N-1$; `next.<var>` refers to step $t+1$.
+  `next.` is allowed **only** in `trans`.
+* `forbid <lit1> and <lit2> ...` — Safety property: this conjunction must never hold (`bmc`, `induction`; at least
+  one is required there, and `forbid` is an error in `ltl`).
+* `eventually <lit1> or <lit2> ...` — LTL liveness $\mathbf{F}(p)$ (`ltl` only).
+* `always_eventually <trig> -> <g1> or <g2> ...` — LTL liveness $\mathbf{G}(a \to \mathbf{F}\ b)$ (`ltl` only;
+  trigger is a conjunction, goal a disjunction).
 
-### Expressions
-* `not (A and B)`
-* `A and B -> C or D`
+### What a verdict covers
+* `bmc`: every depth $0 \dots N$ is checked, so `VERIFIED UP TO N STEPS (BMC)` means no `forbid` state is reachable
+  from `init` within $N$ transitions; a `VIOLATION` trace ends at the shallowest violating step.
+* `induction`: base cases as in `bmc`, then the inductive step with $k = N+1$. Proof: `INFINITE-STEP VERIFIED`.
+  Base-case failure: `VIOLATION`. Inductive-step failure: `INCONCLUSIVE` with a counterexample to induction.
+* `ltl`: bounded. `NO LASSO WITHIN N STEPS (bounded LTL)` means no lasso-shaped counterexample with at most $N$
+  transitions exists; there is no fairness, and runs that end in a deadlock are not counterexamples.
+
+### Expressions (`init` / `rule` / `trans`)
+Each expression is exactly one clause; only these shapes exist (no other parentheses or nesting):
+* `L` (a single literal)
 * `A or B`
-* Literals: `x`, `not x`, `next.x`, `not next.x`, `state==paid`, `state!=paid`, `next.state==paid`
+* `A and B -> C or D` (`and` only on the left, `or` only on the right)
+* `not (A and B)`
+* Literals: `x`, `not x`, `next.x`, `not next.x` (not `next.not x`), `state==paid`, `state!=paid`,
+  `next.state==paid`. Comparing two variables (`a==b`) is not supported.
 
 ---
 

@@ -34,6 +34,7 @@ other built-in types (no Bool, Sigma, Empty, inductive definitions).
   `Expected Pi type in App ...`, `NatRec motive must ...`, `Parse error: Expected ')'`), exit 1.
   Only the first failing def is reported, and on failure the earlier `QED` lines are not shown.
   Terms in errors are printed in Rust debug form, e.g. `Eq(Nat, Succ(Zero), Zero)`.
+- Unreadable file or `xiryu-tt` not built: one line `[xiryu] ERROR: ...` on stderr, exit 2 (not a REJECTED proof).
 
 ## Templates (each block was run through `prove`; result shown in the first comment)
 

@@ -75,6 +75,14 @@ class ForgeTest(unittest.TestCase):
         self.assertEqual(result_line(proc.stdout), "VIOLATION")
         self.assertIn("Counterexample Trace:", proc.stdout)
 
+    @requires_cadical
+    @requires_kernel
+    def test_vacuous_generated_spec_is_not_verified(self):
+        # forge uses the same status/exit-code contract as check
+        proc = self.forge(make_llm(self.tmp, GOOD_SPEC + "rule submitted\n"))
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertEqual(result_line(proc.stdout), "VACUOUS")
+
     def test_garbage_output_is_clean_error(self):
         proc = self.forge(make_llm(self.tmp, "Sure! Here is your spec: approve everything.\n"))
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)

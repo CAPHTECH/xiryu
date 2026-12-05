@@ -21,9 +21,9 @@
 | 機能 | エンジン | できること |
 | :--- | :--- | :--- |
 | **静的制約検証** | `xiryu-kernel` (DRAT) | RBAC権限ルール、ビジネスルールの矛盾・禁止状態検証 |
-| **有界モデル検査（BMC）** | `xiryu-kernel` (DRAT) | 状態遷移・業務フローの $K$ ステップ以内のバグ探索・反例トレース出力 |
-| **k-帰納法（k-Induction）** | `xiryu-kernel` (DRAT) | 初期状態から**無限ステップ先まで**の安全性証明（`enum` / `int` 対応） |
-| **線形時相論理（LTL）** | `xiryu-kernel` (DRAT) | Lassoループ検出による活性（Liveness: `eventually`, `always_eventually`）検証 |
+| **有界モデル検査（BMC）** | `xiryu-kernel` (DRAT) | 状態遷移・業務フローの $K$ ステップ以内のバグ探索（深さ $0..K$ をすべて検査）・最短の深さの反例トレース出力 |
+| **k-帰納法（k-Induction）** | `xiryu-kernel` (DRAT) | 初期状態から**無限ステップ先まで**の安全性証明（`enum` / `int` は one-hot 展開）。帰納ステップが失敗した場合は証明とも違反ともせず `INCONCLUSIVE` と報告 |
+| **線形時相論理（LTL）** | `xiryu-kernel` (DRAT) | 活性（`eventually`, `always_eventually`）の**有界**検査: 遷移 $N$ 回以内の Lasso 型反例を探索する。$N$ 以内に Lasso がないことは活性の完全な証明ではない |
 | **メタ検証（Mutation Testing）** | `xiryu-forge/mutator.py` | ルールを意図的に欠損させ、検証器の甘さ・偽陰性を自動検知 |
 | **依存型による定理証明** | `xiryu-tt` (Dependent Types) | 自然数の数学的帰納法・等号書き換えによる演繹的定理証明 |
 
@@ -49,27 +49,47 @@ cd ..
 ### 2. 各種検証の実行
 
 ```bash
-# 1. 静的RBAC検証
+# 1. 静的RBAC検証                  -> VERIFIED, Detail: VERIFIED UP TO 0 STEPS (BMC), 終了コード 0
 python3 xiryu.py check examples/poc_rbac/policy.xry
 
-# 2. 業務フローの有界モデル検査 (BMC)
+# 2. 業務フローの有界モデル検査 (BMC) -> VERIFIED, Detail: VERIFIED UP TO 3 STEPS (BMC), 終了コード 0
 python3 xiryu.py check examples/poc_approval/approval.xry
 
-# 3. リトライ上限の無限ステップ安全証明 (k-Induction)
+# 3. リトライ上限の無限ステップ安全証明 (k-Induction) -> VERIFIED, Detail: INFINITE-STEP VERIFIED (k-Induction), 終了コード 0
 python3 xiryu.py check examples/poc_retry/retry_limit.xry
 
-# 4. 時相論理 (LTL) によるライブロック検出（意図的にバグを含む仕様: VIOLATION・終了コード1が正しい結果）
+# 4. 時相論理 (LTL) によるライブロック検出（意図的にバグを含む仕様） -> VIOLATION と Lasso 型トレース, 終了コード 1
 python3 xiryu.py check examples/poc_ltl/liveness_approval.xry
 
-# 5. メタ検証（ルール欠損ミューテーションテスト）
+# 5. メタ検証（ルール欠損ミューテーションテスト） -> "[meta] PASS (caught)" が 5 行, 終了コード 0
 python3 xiryu.py meta examples/poc_approval/approval.xry
 
-# 6. 依存型カーネルによる数学的帰納法の定理証明 (add n 0 = n)
+# 6. 依存型カーネルによる数学的帰納法の定理証明 (add n 0 = n) -> VERIFIED (ALL THEOREMS QED), 終了コード 0
 python3 xiryu.py prove examples/poc_theorem/add_zero.xrytt
 
-# 7. 自然言語の要件定義書(.md)から .xry を自動生成して検証
+# 7. 自然言語の要件定義書(.md)から .xry を自動生成して検証（実際の LLM を呼ぶ。終了コードは check と同じ）
 python3 xiryu.py forge examples/poc_approval/requirements.md -o out.xry --llm-cmd "claude -p"
 ```
+
+### 結果と終了コード
+
+終了コードだけでなく、状態の行（`[xiryu] Result: ...`）を読んでください。
+
+| コマンド | 状態 | 終了コード | 意味 |
+| :--- | :--- | :---: | :--- |
+| `check`, `forge` | `VERIFIED` | 0 | すべての UNSAT 証明書を `xiryu-kernel` が受理した。範囲は `Detail:` 行に出る: `VERIFIED UP TO N STEPS (BMC)` = 遷移 N 回以内に禁止状態へ到達しない。`INFINITE-STEP VERIFIED (k-Induction)` = 任意の深さで到達しない。`NO LASSO WITHIN N STEPS (bounded LTL)` = 遷移 N 回以内の Lasso 型反例がない（有界であり、活性の完全な証明ではない）。 |
+| | `VIOLATION` | 1 | `init` から始まる反例トレース（ソルバのモデルで、カーネルは検査しない）。BMC と k-帰納法のトレースは、違反する最短の深さで終わる。 |
+| | `SPEC ERROR` | 2 | `.xry` が不正。stderr に `[xiryu] SPEC ERROR: <メッセージ>` を1行出し、何も検証しない（`forge` では代わりに `[forge] Generated .xry is invalid: <メッセージ>`）。 |
+| | `ERROR` | 2 | CaDiCaL やカーネルがない、入力ファイルを読めない、ソルバの異常終了。stderr に `[xiryu] ERROR: <メッセージ>` を1行出す。`forge` では LLM コマンドが見つからない・失敗した場合も 2。 |
+| | `INCONCLUSIVE` | 3 | k-帰納法のみ。`init` から `steps` 回以内の違反はない（カーネル検証済み）が、帰納ステップが失敗した。表示されるトレースは帰納法の反例（CTI）で、Step 0 は到達不能な状態かもしれない。その状態を除く補助の `forbid` 不変条件を足すか、`steps` を増やす。 |
+| | `VACUOUS` | 3 | `init` と `rule` の制約が矛盾している（Step 0 での UNSAT をカーネルが検証済み）。このため VERIFIED は無意味になる。 |
+| | `REJECTED` | 4 | ソルバの UNSAT 証明書（検証フェーズまたは矛盾チェック）を `xiryu-kernel` が拒否した。どちらの結論も出ない。 |
+| `meta` | `[meta] ...` の各行 | 0 / 1 / 2 | 0: 元の仕様が VERIFIED で、すべてのミュータントが `VIOLATION`（`PASS (caught)`）。1: 元の仕様が VERIFIED でない（`FAIL`）、またはミュータントが VERIFIED のまま（`WARN`）か `UNDECIDED`（INCONCLUSIVE / VACUOUS / REJECTED / SPEC ERROR。検出扱いにしない）。2: SPEC ERROR / ERROR。 |
+| `prove` | `VERIFIED` | 0 | すべての `(def ...)` が `xiryu-tt` で型検査に通った。 |
+| | `REJECTED` | 1 | 型検査に通らない def がある、またはファイルを構文解析できない（`prove` では REJECTED が通常の否定の答えなので 1）。 |
+| | `ERROR` | 2 | `xiryu-tt` がない、またはファイルを読めない。 |
+
+コマンドライン引数の誤り（argparse）も終了コード 2 です。
 
 ### 3. テストの実行
 
@@ -85,9 +105,16 @@ CaDiCaL が `XIRYU_CADICAL` と `PATH` のどちらからも見つからない�
 
 ## xiryu 自身の検証（Chain of Trust）
 
-1. **アーキテクチャの自己検証:** `python3 xiryu.py check examples/self_verify/xiryu_arch.xry`
+1. **アーキテクチャの自己検証:** `python3 xiryu.py check examples/self_verify/xiryu_arch.xry`（VERIFIED UP TO 2 STEPS。信頼の連鎖を抽象化したモデルで、`meta` はすべての `rule`/`trans` 行の欠損を検出する）
 2. **Rust実装のメモリ安全性・有界健全性（Kani）:** `cd xiryu-kernel && cargo kani`
-3. **アルゴリズム健全性の数学的証明（Lean 4 / sorry なし）:** `lean xiryu-proof/XiryuSoundness.lean`
+3. **健全性の数学的証明（Lean 4 / sorry なし）:** `cd xiryu-proof && lean XiryuSoundness.lean`
+   （ツールチェーンは `xiryu-proof/lean-toolchain` で `leanprover/lean4:v4.36.0` に固定。elan を使う場合は、固定が効くようにこのディレクトリで実行する）。
+   証明しているのは、抽象的な DRAT/RUP チェッカの健全性（正しい証明があれば CNF は UNSAT）と、実装レベルのアルゴリズムを
+   Lean で書いたモデルの健全性です。CNF/DRAT のパーサと `.xry` コンパイラは対象外で、Lean のモデルと Rust のコードの対応は
+   形式化されていません（[`xiryu-proof/MODEL_GAP.md`](xiryu-proof/MODEL_GAP.md) を参照）。
+
+`xiryu-kernel` は DRAT 証明を RUP ステップだけで検査し、RAT ステップには対応していません。これは完全性の制約（RAT が必要な正しい証明は
+`REJECTED` になる）であり、健全性には影響しません。テストスイートでは、xiryu の CNF に対する CaDiCaL の証明はすべて受理されています。
 
 ---
 

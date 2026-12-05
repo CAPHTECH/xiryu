@@ -10,9 +10,22 @@ When an AI generates both a specification/implementation and a custom verifier f
 | **Frontend (Dragon)** | `xiryu-forge` | **Untrusted** | Translates requirements into `.xry` / `.xrytt`, compiles to CNF, runs SAT solvers, reconstructs counterexamples, runs mutation tests. |
 | **Backend (Rhino)** | `xiryu-kernel`, `xiryu-tt` | **Trusted (TCB)** | Zero-dependency Rust checkers that mechanically validate DRAT certificates or dependent-type proof terms. |
 
+Every UNSAT answer of the solver that leads to a verdict (`VERIFIED`, `INCONCLUSIVE`'s base cases, `VACUOUS`) is re-checked by `xiryu-kernel`. SAT answers (counterexample traces) are not kernel-checked.
+
 ## 3. Dual Trusted Kernels
-1. **`xiryu-kernel` (DRAT / RUP Checker):** Validates UNSAT certificates produced by CaDiCaL using Reverse Unit Propagation. Its soundness is formally proved in Lean 4 (`xiryu-proof/XiryuSoundness.lean`), and its Rust implementation is verified against panics/OOB via Kani.
+1. **`xiryu-kernel` (DRAT / RUP Checker):** Validates UNSAT certificates produced by CaDiCaL. Added lemmas are checked by Reverse Unit Propagation only; RAT steps are not supported, which limits completeness (such a proof is `REJECTED`), not soundness. The Lean 4 file `xiryu-proof/XiryuSoundness.lean` (`cd xiryu-proof && lean XiryuSoundness.lean`, toolchain pinned to `leanprover/lean4:v4.36.0`) proves soundness of the abstract checker and of a Lean model of the implementation-level algorithm; the DIMACS/DRAT parsers are not modelled and the correspondence between that model and the Rust code is informal (`xiryu-proof/MODEL_GAP.md`). Its Rust implementation is verified against panics/OOB via Kani.
 2. **`xiryu-tt` (Dependent Type Checker):** Implements a minimal Martin-Löf style type theory (`Type u`, `Pi`, `Lam`, `App`, `Nat`, `NatRec`, `Eq`, `EqRec`). Any proof term synthesized by an AI must pass type-checking to be accepted (`QED`).
 
-## 4. Meta-Verification (Mutation Testing)
-To guard against vacuous specifications or translation bugs in the Untrusted layer, `mutator.py` systematically removes `rule` and `trans` lines one by one and asserts that the pipeline transitions from `VERIFIED` to `VIOLATION`.
+## 4. Verification Pipeline (`check`)
+1. Parse the `.xry`. Invalid input stops here: `[xiryu] SPEC ERROR: <msg>`, exit 2.
+2. **Vacuity check:** `init` + all `rule`s at step 0 must be satisfiable. If CaDiCaL says UNSAT and the kernel certifies it, the result is `VACUOUS` (exit 3): every property would hold vacuously.
+3. Verification phases (stop at the first SAT one):
+   * `bmc`: one query per depth d = 0..N ("a `forbid` holds at exactly step d"), so a violation within N steps is found even if the run cannot be extended to N transitions, and the trace has the shallowest depth.
+   * `induction`: the same base cases, then the inductive step (N+2 states without `init`, `forbid`s false at 0..N, some `forbid` at N+1). A base-case model is a `VIOLATION`; an inductive-step model is `INCONCLUSIVE` (counterexample to induction, possibly unreachable).
+   * `ltl`: one lasso query (states 0..N, state N equal to an earlier state). `VERIFIED` means only "no lasso within N steps".
+4. If the kernel refuses any certificate: `REJECTED` (exit 4).
+
+The full status / exit-code table is in the README ("Results and exit codes").
+
+## 5. Meta-Verification (Mutation Testing)
+To guard against vacuous specifications or translation bugs in the Untrusted layer, `mutator.py` requires the base spec to be `VERIFIED`, then removes `rule` and `trans` lines one by one. A mutant counts as caught only if it yields `VIOLATION`; `VERIFIED` is reported as `WARN` (the line is not needed for the property), and `INCONCLUSIVE` / `VACUOUS` / `REJECTED` / `SPEC ERROR` as `UNDECIDED`.

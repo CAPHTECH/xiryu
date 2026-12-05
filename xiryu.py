@@ -6,9 +6,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "xiryu-forge"))
 
+from bmc_compiler import XrySpecError
 from forge import forge_from_requirements
 from mutator import run_meta_verification
-from runner import ToolNotFoundError, format_trace, run_pipeline, run_tt_proof
+from runner import XiryuError, print_check_result, run_pipeline, run_tt_proof
+
+# Exit codes (README "Results and exit codes"):
+#   check/forge: VERIFIED 0, VIOLATION 1, SPEC ERROR / ERROR 2, INCONCLUSIVE / VACUOUS 3, REJECTED 4
+#   meta:        0 every mutant caught, 1 otherwise (base not VERIFIED, WARN or UNDECIDED), 2 errors
+#   prove:       VERIFIED 0, REJECTED 1 (the proof term does not type-check), ERROR 2
 
 
 def main() -> None:
@@ -40,20 +46,21 @@ def main() -> None:
     args = parser.parse_args()
     try:
         _dispatch(args)
-    except ToolNotFoundError as e:
-        print(f"[xiryu] ERROR: {e}", file=sys.stderr)
+    except XrySpecError as e:
+        print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stderr)
         sys.exit(2)
+    except XiryuError as e:
+        print(f"[xiryu] ERROR: {_one_line(e)}", file=sys.stderr)
+        sys.exit(2)
+
+
+def _one_line(e: Exception) -> str:
+    return " ".join(str(e).split())
 
 
 def _dispatch(args: argparse.Namespace) -> None:
     if args.cmd == "check":
-        res = run_pipeline(args.spec)
-        print(f"[xiryu] Result: {res.status}")
-        if res.trace:
-            print(format_trace(res.trace, res.loop_start))
-        if res.detail:
-            print(f"[xiryu] Detail: {res.detail}")
-        sys.exit(0 if res.status == "VERIFIED" else 1)
+        sys.exit(print_check_result(run_pipeline(args.spec)))
 
     elif args.cmd == "meta":
         ok = run_meta_verification(args.spec)

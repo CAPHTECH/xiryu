@@ -10,6 +10,14 @@ class XrySpecError(ValueError):
 
 _NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NEXT_RE = re.compile(r"(?<![A-Za-z0-9_])next\.")
+_INT_DECL_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s+(-?\d+)\.\.(-?\d+)")
+
+
+def _decl_name(name: str, line: str) -> str:
+    name = name.strip()
+    if not _NAME_RE.fullmatch(name):
+        raise XrySpecError(f"Invalid name {name!r} in {line!r} (use letters, digits and _)")
+    return name
 
 
 @dataclass
@@ -52,21 +60,34 @@ def _expand_sugar(xry_text: str):
             if mode not in MODES:
                 raise XrySpecError(f"Unknown mode {mode!r} (expected one of: {', '.join(MODES)})")
         elif line.startswith("steps "):
-            steps = int(line[6:].strip())
+            arg = line[6:].strip()
+            # A negative value would produce zero verification phases, i.e. VERIFIED
+            # without any check, so only non-negative decimal integers are accepted.
+            if not (arg.isascii() and arg.isdigit()):
+                raise XrySpecError(f"`steps` needs a non-negative integer: {line!r}")
+            steps = int(arg)
         elif line.startswith("var "):
-            add_var(line[4:].strip())
+            add_var(_decl_name(line[4:], line))
         elif line.startswith("enum "):
+            if "=" not in line:
+                raise XrySpecError(f"`enum` needs the form `enum <name> = v1 | v2 ...`: {line!r}")
             lhs, rhs = line[5:].split("=", 1)
-            prefix = lhs.strip()
+            prefix = _decl_name(lhs, line)
             vals = [v.strip() for v in rhs.split("|")]
+            for v in vals:
+                # values may start with a number (`s==1`); the expanded name must be a plain name
+                if not v or not _NAME_RE.fullmatch(f"{prefix}__{v}"):
+                    raise XrySpecError(f"Invalid enum value {v!r} in {line!r}")
             expanded = [f"{prefix}__{v}" for v in vals]
             for v in expanded:
                 add_var(v)
             add_exactly_one(expanded)
         elif line.startswith("int "):
-            parts = line[4:].split()
-            prefix = parts[0].strip()
-            lo, hi = map(int, parts[1].split(".."))
+            m = _INT_DECL_RE.fullmatch(line[4:].strip())
+            if not m or int(m.group(2)) > int(m.group(3)):
+                raise XrySpecError(f"`int` needs the form `int <name> lo..hi` with lo <= hi: {line!r}")
+            prefix = m.group(1)
+            lo, hi = int(m.group(2)), int(m.group(3))
             expanded = [f"{prefix}__{n}" for n in range(lo, hi + 1)]
             for v in expanded:
                 add_var(v)

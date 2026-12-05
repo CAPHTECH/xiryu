@@ -543,6 +543,8 @@ def verdicts(spec: Spec) -> dict:
         v = safety_verdicts(model, spec.steps)
     else:
         v = ltl_verdicts(model, spec.steps)
+    # No state satisfies init + rules: the pipeline must report VACUOUS.
+    v["vacuous"] = model.I == 0
     v["model"] = model
     return v
 
