@@ -1,0 +1,10 @@
+# category-when-found: AMBIG-ltl-loop-convention
+# detail: lasso exists with loop edge T(s_N,s_l) but not with s_N==s_l
+# origin: seed=11 index=1007
+# tags: 
+mode ltl
+steps 1
+var b0
+var b1
+init not (b0 and b1)
+always_eventually b1 -> not b1 or not b0

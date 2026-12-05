@@ -1,0 +1,10 @@
+# category-when-found: MISMATCH-accepts-invalid
+# detail: ref: unknown mode 'BMC' | pipeline: VERIFIED
+# origin: skill-audit t1/badmode.xry
+# tags: invalid
+mode BMC
+steps 1
+var a
+init a
+trans a -> next.a
+forbid not a

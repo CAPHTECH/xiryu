@@ -1,0 +1,11 @@
+# category-when-found: MISMATCH-induction-unsound
+# detail: VERIFIED but bad reachable (bmc_prefix=True bmc_fullpath=False)
+# origin: seed=11 index=1877
+# tags: 
+mode induction
+steps 1
+var b1
+int n 0..2
+rule not b1
+trans next.b1
+forbid n==1

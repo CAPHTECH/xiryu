@@ -1,0 +1,9 @@
+# category-when-found: MISMATCH-accepts-invalid
+# detail: ref: forbid is a bmc/induction property | pipeline: VERIFIED
+# origin: seed=11 index=172
+# tags: invalid
+mode ltl
+steps 1
+var b0
+always_eventually b0 -> b0
+forbid b0
