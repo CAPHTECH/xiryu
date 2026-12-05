@@ -68,33 +68,38 @@ fn parse_cnf(content: &str) -> Result<(usize, Vec<Clause>), String> {
     Ok((num_vars, clauses))
 }
 
+/// Text DRAT, one strict grammar: every non-empty, non-comment line is `[d] lit* 0`, i.e. an
+/// optional `d`, then literals, then exactly one terminating `0` as the last token. Every token
+/// after the optional `d` goes through `parse_lit`. A line without its `0` (e.g. a truncated
+/// certificate) or with anything after the `0` is a parse error, never a proof step.
 fn parse_drat(content: &str) -> Result<Vec<ProofStep>, String> {
     let mut steps = Vec::new();
-    for line in content.lines() {
+    for (lineno, line) in content.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('c') {
             continue;
         }
-        let mut tokens = line.split_whitespace();
-        let first = match tokens.next() {
-            Some(t) => t,
-            None => continue,
-        };
-        let is_delete = first == "d";
+        let mut tokens = line.split_whitespace().peekable();
+        let is_delete = tokens.peek() == Some(&"d");
+        if is_delete {
+            tokens.next();
+        }
         let mut clause = Vec::new();
-
-        if !is_delete {
-            let lit: Lit = parse_lit(first).ok_or_else(|| format!("Invalid proof token: {}", first))?;
-            if lit != 0 {
+        let mut terminated = false;
+        for (i, tok) in tokens.enumerate() {
+            let what = if i == 0 && !is_delete { "token" } else { "literal" };
+            let lit: Lit = parse_lit(tok).ok_or_else(|| format!("Invalid proof {}: {}", what, tok))?;
+            if terminated {
+                return Err(format!("Line {}: token after terminating 0: {}", lineno + 1, tok));
+            }
+            if lit == 0 {
+                terminated = true;
+            } else {
                 clause.push(lit);
             }
         }
-        for tok in tokens {
-            let lit: Lit = parse_lit(tok).ok_or_else(|| format!("Invalid proof literal: {}", tok))?;
-            if lit == 0 {
-                break;
-            }
-            clause.push(lit);
+        if !terminated {
+            return Err(format!("Line {}: proof line is not terminated by 0", lineno + 1));
         }
 
         if is_delete {
@@ -126,11 +131,15 @@ fn is_rup(num_vars: usize, clauses: &[Clause], target: &[Lit]) -> bool {
         Assigned::Ok
     };
 
-    for &lit in target {
+    // Validate the whole target before any shortcut: a complementary pair (tautology) or any
+    // later conflict must not let an out-of-range literal further on go unseen.
+    if target.iter().any(|&lit| {
         let var = lit.unsigned_abs() as usize;
-        if var == 0 || var >= assign.len() {
-            return false;
-        }
+        var == 0 || var >= assign.len()
+    }) {
+        return false;
+    }
+    for &lit in target {
         match assign_lit(&mut assign, -lit) {
             Assigned::Ok => {}
             Assigned::Conflict => return true,
@@ -352,7 +361,8 @@ mod verification {
     }
 
     /// Absence of panics / out-of-bounds in is_rup for *arbitrary* i32 literals (incl. 0 and
-    /// i32::MIN) with num_vars = 3: out-of-range target literals must never be accepted.
+    /// i32::MIN) with num_vars = 3, 2 clauses of <=2 literals and a target of <=3 literals:
+    /// out-of-range target literals must never be accepted, in any position.
     /// (num_vars is concrete: a symbolic allocation size made CBMC run out of memory.)
     #[kani::proof]
     #[kani::unwind(6)]
@@ -370,7 +380,8 @@ mod verification {
             c
         };
         let clauses = vec![mk(2), mk(2)];
-        let target = mk(2);
+        // Length 3 so that a complementary pair can precede an out-of-range literal.
+        let target = mk(3);
         let rup = is_rup(num_vars, &clauses, &target);
         let bad_target = target.iter().any(|&l| l == 0 || l.unsigned_abs() as usize > num_vars);
         if bad_target {
@@ -533,6 +544,28 @@ mod tests {
             }
         }
         assert!(sat_cases > 15_000 && deep > 4_000, "weak fuzz: sat={} deep={}", sat_cases, deep);
+    }
+
+    /// Contract: any out-of-range target literal (0, |lit| > num_vars, i32::MIN) => false,
+    /// whatever its position, even after a complementary pair that alone would be a tautology.
+    #[test]
+    fn is_rup_rejects_out_of_range_target_literal_in_any_position() {
+        let f: Vec<Clause> = vec![vec![1, 2]];
+        for bad in [0, 3, -3, Lit::MAX, Lit::MIN] {
+            for target in [
+                vec![1, -1, bad],
+                vec![2, 1, -1, bad],
+                vec![1, bad, -1],
+                vec![bad, 1, -1],
+                vec![1, 2, bad], // in-range prefix is entailed by F (non-tautological)
+            ] {
+                assert!(!is_rup(2, &f, &target), "accepted out-of-range target {:?}", target);
+            }
+        }
+        // Controls: the in-range prefixes are accepted (tautologies), so only `bad` decides.
+        assert!(is_rup(2, &f, &[1, -1]));
+        assert!(is_rup(2, &f, &[2, 1, -1]));
+        assert!(is_rup(2, &f, &[1, 2]));
     }
 
     /// Completeness smoke: complementary units are verified by the one-line proof "0".

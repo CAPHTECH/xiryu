@@ -176,12 +176,40 @@ fn cnf_clause_count_must_match_header() {
     assert_verified(&kernel("1 0\n-1 0\n", "0\n"));
 }
 
+// DRAT grammar of the trusted interface: every non-comment line is `[d] lit* 0` with exactly one
+// terminating 0 at the end of the line; every token goes through parse_lit. Anything else is a
+// malformed certificate and an input error (exit 2), never a step.
+
 #[test]
-fn drat_lines_without_terminating_zero_are_per_line_clauses() {
-    // Documented (pre-existing) leniency: a DRAT line is one clause even without its 0.
-    // Every added clause is still RUP-checked, so this cannot accept a bogus proof.
-    assert_verified(&kernel(XOR4, "2\n0\n"));
-    assert_rejected(&kernel("p cnf 2 1\n1 2 0\n", "1\n0\n"), "Step 1 failed RUP check");
+fn drat_line_without_terminating_zero_is_an_input_error() {
+    // XOR4 + lemma "2" without its 0 used to be committed as a step and VERIFIED.
+    assert_input_error(&kernel(XOR4, "2\n0\n"), "DRAT Parse Error");
+    assert_input_error(&kernel(XOR4, "2 0\nd 1 2\n0\n"), "not terminated by 0");
+    assert_input_error(&kernel(XOR4, "2 0\nd\n0\n"), "not terminated by 0");
+    // Unterminated last line (truncated certificate).
+    assert_input_error(&kernel("p cnf 1 2\n1 0\n-1 0\n", "1 2"), "not terminated by 0");
+}
+
+#[test]
+fn drat_tokens_after_terminating_zero_are_input_errors() {
+    // Trailing literal / junk / i32::MIN after the 0 used to be skipped without parsing.
+    assert_input_error(&kernel(XOR4, "2 0 3\n0\n"), "after terminating 0");
+    assert_input_error(&kernel(XOR4, "2 0 junk\n0\n"), "Invalid proof literal: junk");
+    assert_input_error(&kernel(XOR4, "2 0 -2147483648\n0\n"), "Invalid proof literal: -2147483648");
+    assert_input_error(&kernel(XOR4, "2 0\nd 1 2 0 0\n0\n"), "after terminating 0");
+    // A leading 0 is the terminator, not a skipped token: "0 2 0" used to become the lemma (2).
+    assert_input_error(&kernel(XOR4, "0 2 0\n0\n"), "after terminating 0");
+    assert_input_error(&kernel(XOR4, "2 0\n0 0\n"), "after terminating 0");
+}
+
+#[test]
+fn strict_drat_grammar_still_accepts_well_formed_lines() {
+    // Calibration controls for the two tests above: the same steps, correctly terminated.
+    assert_verified(&kernel(XOR4, "2 0\n0\n"));
+    assert_verified(&kernel(XOR4, "2 0\n0"));                       // no final newline
+    assert_verified(&kernel(XOR4, "  2   0  \n d 1 2 0\n\t0\t\n"));   // extra whitespace
+    assert_verified(&kernel(XOR4, "c x\n2 0\nd 1 2 0\n0\n"));
+    assert_rejected(&kernel("p cnf 2 1\n1 2 0\n", "1 0\n0\n"), "Step 1 failed RUP check");
 }
 
 #[test]
