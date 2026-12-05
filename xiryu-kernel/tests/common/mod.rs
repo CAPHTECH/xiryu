@@ -170,23 +170,54 @@ fn run_inner(bin: &str, args: &[&Path], input: Option<Vec<u8>>, timeout: Duratio
 pub const KERNEL: &str = env!("CARGO_BIN_EXE_xiryu-kernel");
 pub const TT: &str = env!("CARGO_BIN_EXE_xiryu-tt");
 
+/// A regular file that *this process* may execute (Python: `os.access(p, os.X_OK)`), not
+/// merely one with some execute bit set: a mode-0001 file owned by a non-root user has an
+/// execute bit, but its owner may not run it. std has no access(2), so the kernel decides:
+/// the file is spawned (`--version`, no stdio) and killed at once; a refused exec (EACCES,
+/// ENOEXEC, ...) is a spawn error.
 fn is_executable_file(p: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    if !std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false) {
+        return false;
     }
-    #[cfg(not(unix))]
+    match Command::new(p)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
     {
-        p.is_file()
+        Ok(mut child) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            true
+        }
+        // ETXTBSY: a just-written script whose write descriptor is momentarily held by a child
+        // forked concurrently in another test thread. The exec permission check precedes this
+        // error (Linux do_open_execat: permission, then deny_write_access), so it was allowed.
+        Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => true,
+        Err(_) => false,
     }
 }
 
+/// shutil.which's search path when PATH is unset: os.confstr("CS_PATH"), else os.defpath
+/// (both `/bin:/usr/bin` on Linux and macOS).
+pub const DEFAULT_PATH: &str = "/bin:/usr/bin";
+
 /// The selection rule of xiryu-forge/runner.py::find_cadical, as a pure function:
 /// a non-empty `explicit` ($XIRYU_CADICAL) is authoritative: it is made absolute against `cwd`
-/// and must be an executable regular file, else Err (no fallback to PATH). Otherwise the first
-/// executable `cadical` on `path` ($PATH), or Ok(None).
+/// and must be a regular file this user can execute, else Err (no fallback to PATH).
+/// Otherwise the first such `cadical` on `path` ($PATH; DEFAULT_PATH if unset), or Ok(None).
 pub fn select_cadical(explicit: Option<&str>, path: Option<&str>, cwd: &Path) -> Result<Option<PathBuf>, String> {
+    select_cadical_in(explicit, path, cwd, DEFAULT_PATH)
+}
+
+/// `select_cadical` with the unset-PATH default as a parameter (so it can be tested).
+pub fn select_cadical_in(
+    explicit: Option<&str>,
+    path: Option<&str>,
+    cwd: &Path,
+    default_path: &str,
+) -> Result<Option<PathBuf>, String> {
     let absolute = |p: PathBuf| if p.is_absolute() { p } else { cwd.join(p) };
     if let Some(e) = explicit.filter(|e| !e.is_empty()) {
         let p = absolute(PathBuf::from(e));
@@ -196,8 +227,13 @@ pub fn select_cadical(explicit: Option<&str>, path: Option<&str>, cwd: &Path) ->
             Err(format!("XIRYU_CADICAL={} is not an executable file", e))
         };
     }
-    // shutil.which treats an empty PATH entry as the current directory.
-    Ok(path
+    // shutil.which: PATH unset -> the default path; PATH="" -> no search at all; an empty
+    // entry of a non-empty PATH (e.g. ":") -> the current directory.
+    let path = path.unwrap_or(default_path);
+    if path.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(path)
         .into_iter()
         .flat_map(|p| p.split(':'))
         .map(|d| absolute(Path::new(if d.is_empty() { "." } else { d }).join("cadical")))

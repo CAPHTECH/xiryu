@@ -378,10 +378,19 @@ fn check(t: &Term, expected: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<
     }
 }
 
+/// The caller-facing protocol, answered by `xiryu-tt --protocol` (a proof file literally named
+/// `--protocol` is passed as `./--protocol`).
+const PROTOCOL: &str = "xiryu-tt protocol 1";
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if args.len() == 2 && args[1] == "--protocol" {
+        println!("{}", PROTOCOL);
+        process::exit(0);
+    }
     if args.len() != 2 {
         eprintln!("Usage: xiryu-tt <proof.xrytt>");
+        eprintln!("       xiryu-tt --protocol");
         process::exit(2);
     }
     let src = fs::read_to_string(&args[1]).unwrap_or_else(|e| { eprintln!("{}", e); process::exit(2); });

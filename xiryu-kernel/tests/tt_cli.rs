@@ -241,6 +241,19 @@ fn usage_and_missing_file_exit_2() {
     assert_eq!(o.code, Some(2), "{:?}", o);
 }
 
+// R3-1: `--protocol` answers one exact line; a proof file of that name is `./--protocol`.
+#[test]
+fn protocol_handshake_is_one_exact_line() {
+    let o = run_with_timeout(TT, &[std::path::Path::new("--protocol")], T);
+    assert_eq!(o.code, Some(0), "{:?}", o);
+    assert_eq!(o.stdout, "xiryu-tt protocol 1\n");
+    assert!(o.stderr.is_empty(), "{:?}", o);
+    let d = scratch_dir("ttproto");
+    write(&d, "--protocol", "(def a Nat Zero)\n");
+    let o = run_with_timeout(TT, &[&d.join("--protocol")], T);
+    assert_qed(&o, &["a"]);
+}
+
 // ------------------------------------------------------------------ soundness regressions (scoping)
 
 /// Name capture via context shadowing: inside (Lam A _ (Lam x A (Lam A _ x))) the type of x is the

@@ -50,6 +50,10 @@ class SpecError(Exception):
 
 
 KEYWORDS = {"not", "and", "or", "next"}
+# docs/dsl-reference.en.md: "An `enum` or `int` may have at most 1024 values
+# (`hi - lo + 1 <= 1024`); a wider one is a spec error". Checked on the count, before a domain
+# (or any state) is built.
+MAX_DOMAIN_VALUES = 1024
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 # Values: enum members are [A-Za-z0-9_]+; int values may be negative (`int n -2..1`, `n==-1`).
 ATOM_RE = re.compile(rf"^(next\.)?({IDENT})(?:(==|!=)(-?[A-Za-z0-9_]+))?$")
@@ -265,6 +269,8 @@ def parse_spec(text: str, prec: str = "std", imp: str = "right") -> Spec:
                     raise SpecError(f"bad enum {rest!r}")
                 name = mm.group(1)
                 vals = [v.strip() for v in mm.group(2).split("|")]
+                if len(vals) > MAX_DOMAIN_VALUES:
+                    raise SpecError(f"enum {name!r} has {len(vals)} values (at most {MAX_DOMAIN_VALUES})")
                 if not vals or any(not re.fullmatch(r"[A-Za-z0-9_]+", v) for v in vals) or len(set(vals)) != len(vals):
                     raise SpecError(f"bad enum values {rest!r}")
                 dom = tuple(vals)
@@ -275,6 +281,8 @@ def parse_spec(text: str, prec: str = "std", imp: str = "right") -> Spec:
                 name, lo, hi = mm.group(1), int(mm.group(2)), int(mm.group(3))
                 if lo > hi:
                     raise SpecError("empty int range")
+                if hi - lo + 1 > MAX_DOMAIN_VALUES:
+                    raise SpecError(f"int {name!r} has more than {MAX_DOMAIN_VALUES} values")
                 dom = tuple(range(lo, hi + 1))
             if name in spec.kinds or name in KEYWORDS:
                 raise SpecError(f"bad/duplicate declaration {name!r}")

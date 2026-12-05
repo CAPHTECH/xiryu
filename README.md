@@ -9,7 +9,7 @@
 ## Concept & Name Origin
 
 Named after **Sairyu (犀龍)**, the legendary Rhino-Dragon from the folklore of Azumino, Nagano, Japan:
-* **Rhino (`xiryu-kernel` & `xiryu-tt`):** Minimal (a few hundred lines each), zero-dependency Rust proof checkers forming the Trusted Computing Base (TCB), small enough to be audited line by line. Line counts (`wc -l`, including comments and blank lines): `xiryu-kernel/src/main.rs` has 614 lines, of which about 302 (lines 1–302) are the checker itself and the rest are Kani harnesses and unit tests; `xiryu-kernel/src/bin/xiryu-tt.rs` has 432 lines (its tests live in `xiryu-kernel/tests/`, not counted). Only parts of the DRAT kernel are formally checked, and `xiryu-tt` has no formal proof (see [Self-Verification](#self-verification--chain-of-trust)).
+* **Rhino (`xiryu-kernel` & `xiryu-tt`):** Minimal (a few hundred lines each), zero-dependency Rust proof checkers forming the Trusted Computing Base (TCB), small enough to be audited line by line. Line counts (`wc -l`, including comments and blank lines): `xiryu-kernel/src/main.rs` has 626 lines, of which about 314 (lines 1–314) are the checker itself and the rest are Kani harnesses and unit tests; `xiryu-kernel/src/bin/xiryu-tt.rs` has 441 lines (its tests live in `xiryu-kernel/tests/`, not counted). Only parts of the DRAT kernel are formally checked, and `xiryu-tt` has no formal proof (see [Self-Verification](#self-verification--chain-of-trust)).
 * **Dragon (`xiryu-forge`):** Untrusted AI-assisted frontend that translates natural language requirements into domain-specific formal languages (`.xry`) or dependent-type proof terms (`.xrytt`).
 
 By separating synthesis from verification (the **de Bruijn criterion** applied to AI), `xiryu` extracts mathematical certainty from untrusted AI outputs.
@@ -48,6 +48,11 @@ cd ..
 
 Do this before running any `xiryu.py` command. `xiryu.py` uses only the debug binaries in `xiryu-kernel/target/debug/`
 (a `--release` build alone is not enough); if they are missing it prints a one-line `[xiryu] ERROR` and exits with code 2.
+Rebuild after every source update: before it gives a kernel any certificate or proof, each run asks it once for its
+protocol (`xiryu-kernel --protocol` must print exactly `xiryu-kernel protocol 2`, `xiryu-tt --protocol` exactly
+`xiryu-tt protocol 1`, exit 0). A binary built from older sources answers differently (the path-only kernel prints its
+usage), and xiryu stops with `[xiryu] ERROR: kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build`
+(exit 2) instead of reading a verdict from it.
 
 ### 2. Run Verification Examples
 
@@ -94,7 +99,7 @@ Read the status line (`[xiryu] Result: ...`), not only the exit code.
 
 Command-line usage errors (argparse) also exit 2.
 
-Every input file is read exactly once and the verdict is about exactly those bytes: `check`, `meta` and `prove` also work on a pipe (`... | python3 xiryu.py prove /dev/stdin`); `meta` verifies and mutates the same snapshot; `prove` gives `xiryu-tt` a private read-only copy of the bytes it read. For each UNSAT claim the runner pipes the compiled CNF bytes it holds in memory to the kernel's stdin (`xiryu-kernel - proof.drat`), so no file (the solver's input or any other) is reopened as the formula and rewriting files cannot change what is certified. The DRAT proof is still a file the kernel reads after the solver exits; it is untrusted by definition, and a modified proof can only be refused, not make a satisfiable CNF pass. Remaining trust assumptions: the kernel binary in `xiryu-kernel/target/debug/` and the Python runner that compiles and pipes the CNF are not tampered with (CaDiCaL runs as the same user and is not sandboxed), and the `.xry`-to-CNF translation (Python, untrusted) is not certified: a kernel-accepted proof certifies only that this CNF is UNSAT. `forge` writes the generated spec to `-o` as the UTF-8 bytes of exactly the text it verified.
+Every input file is read exactly once and the verdict is about exactly those bytes: `check`, `meta` and `prove` also work on a pipe (`... | python3 xiryu.py prove /dev/stdin`); `meta` verifies and mutates the same snapshot; `prove` gives `xiryu-tt` a private read-only copy of the bytes it read. For each UNSAT claim the runner pipes the compiled CNF bytes it holds in memory to the kernel's stdin (`xiryu-kernel - proof.drat`), only after the binary has answered the `--protocol` handshake (an older path-only kernel would open a file named `-` instead), so no file (the solver's input or any other) is reopened as the formula and rewriting files cannot change what is certified. The DRAT proof is still a file the kernel reads after the solver exits; it is untrusted by definition, and a modified proof can only be refused, not make a satisfiable CNF pass. Remaining trust assumptions: the kernel binary in `xiryu-kernel/target/debug/` and the Python runner that compiles and pipes the CNF are not tampered with (CaDiCaL runs as the same user and is not sandboxed), and the `.xry`-to-CNF translation (Python, untrusted) is not certified: a kernel-accepted proof certifies only that this CNF is UNSAT. `forge` writes the generated spec to `-o` as the UTF-8 bytes of exactly the text it verified.
 
 ### 3. Run the Tests
 

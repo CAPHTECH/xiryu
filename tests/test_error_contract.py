@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import CLI, EXAMPLES, REPO, cadical_path, requires_cadical, requires_kernel, requires_tt, result_line
+from helpers import CLI, EXAMPLES, REPO, cadical_path, speaks_protocol, requires_cadical, requires_kernel, requires_tt, result_line
 
 SPEC = str(EXAMPLES / "poc_approval/approval.xry")
 VIOLATING = "mode bmc\nsteps 1\nvar a\ninit a\nforbid a\n"
@@ -125,7 +125,7 @@ class KernelAbnormalExitTest(ErrorAssertions):
         spec.loader.exec_module(cli)
         out, err = io.StringIO(), io.StringIO()
         with tempfile.TemporaryDirectory() as tmp:
-            fake = Path(script(Path(tmp), "fake-kernel", kernel_body))
+            fake = Path(script(Path(tmp), "fake-kernel", speaks_protocol(kernel_body, attr)))
             with mock.patch.object(runner, attr, fake), \
                  mock.patch.object(sys, "argv", ["xiryu", *argv]), \
                  contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

@@ -53,8 +53,9 @@ fn parse_cnf(content: &str) -> Result<(usize, Vec<Clause>), String> {
         if line.is_empty() || line.starts_with('c') {
             continue;
         }
-        if line.starts_with("p cnf") {
-            // Exactly `p cnf <nvars> <nclauses>` (any whitespace between the four tokens).
+        if line.split_whitespace().next() == Some("p") {
+            // A header is any line whose first token is `p`; it must then be exactly
+            // `p cnf <nvars> <nclauses>` (any whitespace between the four tokens).
             let parts: Vec<&str> = line.split_whitespace().collect();
             if parts.len() != 4 || parts[1] != "cnf" {
                 return Err("Invalid DIMACS header".into());
@@ -255,10 +256,21 @@ fn verify(mut num_vars: usize, mut clauses: Vec<Clause>, steps: Vec<ProofStep>) 
     Err("Proof ended without deriving empty clause".into())
 }
 
+/// The caller-facing protocol: 2 = `<formula.cnf | -> <proof.drat>` with `-` reading the CNF
+/// from stdin (protocol 1, path-only, opened a file named `-` instead). A caller that hands
+/// over the CNF on stdin must first see exactly this line from `xiryu-kernel --protocol`; an
+/// older binary prints its usage and exits 2 for a single argument.
+const PROTOCOL: &str = "xiryu-kernel protocol 2";
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if args.len() == 2 && args[1] == "--protocol" {
+        println!("{}", PROTOCOL);
+        process::exit(0);
+    }
     if args.len() != 3 {
         eprintln!("Usage: xiryu-kernel <formula.cnf | -> <proof.drat>   (`-`: read the CNF from stdin)");
+        eprintln!("       xiryu-kernel --protocol");
         process::exit(2);
     }
 

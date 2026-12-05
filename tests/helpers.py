@@ -52,6 +52,21 @@ requires_tt = unittest.skipUnless(
 )
 
 
+# What each kernel answers to `--protocol` (runner.KERNEL_PROTOCOL). A fake kernel script
+# must answer it too, or the runner refuses it as stale before reading any verdict.
+PROTOCOL_LINES = {"KERNEL_BIN": "xiryu-kernel protocol 2", "TT_BIN": "xiryu-tt protocol 1"}
+
+
+def speaks_protocol(script, attr: str = "KERNEL_BIN"):
+    """`script` (a #! script, str or bytes) with a protocol answer inserted after its #! line."""
+    answer = f'if [ "$1" = --protocol ]; then echo \'{PROTOCOL_LINES[attr]}\'; exit 0; fi\n'
+    if isinstance(script, bytes):
+        head, _, rest = script.partition(b"\n")
+        return head + b"\n" + answer.encode() + rest
+    head, _, rest = script.partition("\n")
+    return head + "\n" + answer + rest
+
+
 def run_cli(*args: str, env: dict | None = None, timeout: int = 120) -> subprocess.CompletedProcess:
     """Run `python3 xiryu.py <args>` as a subprocess from the repo root."""
     return subprocess.run(
