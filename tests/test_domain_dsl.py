@@ -333,11 +333,16 @@ class DomainGateIntegrationTest(unittest.TestCase):
         p_viol = run_cli("check", "--domain", "approval_flow", str(unsafe))
         self.assertEqual(p_viol.returncode, 1, p_viol.stdout + p_viol.stderr)
         self.assertEqual(result_line(p_viol.stdout), "VIOLATION")
-        # The confirmed counterexample is the reference's witness; the .xry trace is labelled unconfirmed.
+        # Default (non-verbose) prints the confirmed reference witness and hides the unconfirmed .xry trace.
         self.assertIn(domain_engine.REFERENCE_WITNESS_TITLE, p_viol.stdout)
-        self.assertIn(domain_engine.TRANSLATOR_TRACE_TITLE, p_viol.stdout)
+        self.assertNotIn(domain_engine.TRANSLATOR_TRACE_TITLE, p_viol.stdout)
         self.assertNotIn("Counterexample Trace:", p_viol.stdout)
         self.assertIn("shallowest violating step agrees", p_viol.stdout)
+
+        p_viol_v = run_cli("check", "--domain", "approval_flow", "--verbose", str(unsafe))
+        self.assertEqual(p_viol_v.returncode, 1, p_viol_v.stdout + p_viol_v.stderr)
+        self.assertIn(domain_engine.TRANSLATOR_TRACE_TITLE, p_viol_v.stdout)
+        self.assertIn("fixed_seed=", p_viol_v.stderr)
 
         p_vac = run_cli("domain", "verify", "approval_flow", str(vac))
         self.assertEqual(p_vac.returncode, 3, p_vac.stdout + p_vac.stderr)
@@ -389,17 +394,17 @@ class DomainGateIntegrationTest(unittest.TestCase):
                 )
             self.assertIn("failed live acceptance gate", str(cm.exception))
 
-    def test_b2_b3_gate_fresh_seeds_all_18_faults_and_59_semantic_mutants(self):
+    def test_b2_b3_gate_fresh_seeds_all_25_faults_and_72_semantic_mutants(self):
         ok1, rep1 = domain_engine.run_domain_gate("approval_flow", count=150, seed=2026, fresh_count=100, quiet=True)
         self.assertTrue(ok1, rep1)
         self.assertNotEqual(rep1["seed"], rep1["fresh_seed"])
         self.assertEqual(rep1["total_generated"], 250)
-        self.assertEqual(len(rep1["examples"]), 20)
-        self.assertEqual(len(rep1["sufficiency"]), 59)
+        self.assertEqual(len(rep1["examples"]), 25)
+        self.assertEqual(len(rep1["sufficiency"]), 72)
         for mn, smeta in rep1["sufficiency"].items():
             self.assertTrue(smeta["sufficient"], f"{mn}: {smeta}")
             self.assertGreaterEqual(smeta["hits"], 3, f"{mn}: {smeta}")
-        self.assertEqual(len(rep1["faults"]), 18)
+        self.assertEqual(len(rep1["faults"]), 25)
         for fname, fmeta in rep1["faults"].items():
             self.assertTrue(fmeta["detected"], fname)
             self.assertGreater(fmeta["gen_mismatches"], 0, f"{fname} must be caught by generator.py too")
@@ -1224,9 +1229,14 @@ class DomainTraceCrossCheckTest(unittest.TestCase):
         self.assertIn("Step 1: --u by r1--> state=c", out)
         self.assertIn("Step 2: --v by r1--> state=b", out)
         self.assertNotIn("--t by", out)
-        self.assertIn(domain_engine.TRANSLATOR_TRACE_TITLE, out)
+        self.assertNotIn(domain_engine.TRANSLATOR_TRACE_TITLE, out)
         self.assertNotIn("Counterexample Trace:", out)
         self.assertIn("VIOLATION at step 2 (shallowest violating step agrees)", out)
+        code_v, out_v, err_v = _run_main_in_process(
+            ["check", "--domain", "approval_flow", "--verbose", str(self.TRACE)], _snapshot()
+        )
+        self.assertEqual(code_v, 1, out_v + err_v)
+        self.assertIn(domain_engine.TRANSLATOR_TRACE_TITLE, out_v)
         [(_, res, _)] = domain_engine._verify_specs_with_snapshot(_snapshot(), [self.TRACE])
         self.assertIsNone(res.trace)  # a plain print_check_result could not mislabel the .xry trace
         self.assertEqual(len(res.reference_witness), 3)
@@ -1277,6 +1287,124 @@ class DomainTraceCrossCheckTest(unittest.TestCase):
             self.assertIsNone(err_e, err_e)
             self.assertEqual(res_e.status, "INCONCLUSIVE")
             self.assertFalse(out_env.exists())
+
+
+@requires_cadical
+@requires_kernel
+class DomainUsabilityTest(unittest.TestCase):
+    def test_u1_multi_spec_single_gate_and_domain_verify_multi(self):
+        safe = EX_DIR / "safe_workflow.aflow"
+        viol = EX_DIR / "unsafe_pay_without_approval.aflow"
+        vac = EX_DIR / "vacuous_assumption.aflow"
+        p = run_cli("check", "--domain", "approval_flow", str(safe), str(viol))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(p.stderr.count("Live gate PASSED: approval_flow"), 1, p.stderr)
+        self.assertIn(f"=== {safe} ===", p.stdout)
+        self.assertIn(f"=== {viol} ===", p.stdout)
+
+        pv = run_cli("domain", "verify", "approval_flow", str(safe), str(vac))
+        self.assertEqual(pv.returncode, 3, pv.stdout + pv.stderr)
+        self.assertEqual(pv.stderr.count("Live gate PASSED: approval_flow"), 1, pv.stderr)
+
+        p_emit = run_cli("domain", "verify", "approval_flow", str(safe), str(viol), "--emit-xry", "/tmp/bad.xry")
+        self.assertEqual(p_emit.returncode, 2)
+        self.assertIn("--emit-xry can only be used with a single spec", p_emit.stderr)
+
+    def test_u2_concise_output_and_verbose_flag(self):
+        p_no_dom = run_cli("check", "--verbose", str(REPO / "examples/poc_rbac/policy.xry"))
+        self.assertEqual(p_no_dom.returncode, 2)
+        self.assertIn("--verbose require --domain", p_no_dom.stderr)
+
+        unsafe = EX_DIR / "unsafe_pay_without_approval.aflow"
+        p = run_cli("check", "--domain", "approval_flow", str(unsafe))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        gate_lines = [ln for ln in p.stderr.splitlines() if "Live gate PASSED:" in ln]
+        self.assertEqual(len(gate_lines), 1, p.stderr)
+        self.assertLessEqual(len(gate_lines[0]), 110, gate_lines[0])
+        self.assertIn("[xiryu] Result: VIOLATION", p.stdout)
+        self.assertIn("[xiryu] Assurance:", p.stdout)
+        self.assertIn("[xiryu] Detail:", p.stdout)
+        self.assertIn(domain_engine.REFERENCE_WITNESS_TITLE, p.stdout)
+        self.assertNotIn(domain_engine.TRANSLATOR_TRACE_TITLE, p.stdout)
+
+        pv = run_cli("check", "--domain", "approval_flow", "-v", str(unsafe))
+        self.assertEqual(pv.returncode, 1, pv.stdout + pv.stderr)
+        self.assertIn(domain_engine.TRANSLATOR_TRACE_TITLE, pv.stdout)
+        self.assertIn("fixed_seed=", pv.stderr)
+
+    def test_u3_spec_error_file_line_and_did_you_mean(self):
+        typo_spec = "\n".join([
+            "horizon 2",
+            "states draft, submitted, ordered",
+            "initial draft",
+            "roles requester, manager",
+            "flags approved",
+            "counter retries 2",
+            "transition sub: draft -> submitted by requestor",
+            "forbid_state ordered",
+        ]) + "\n"
+        with tempfile.TemporaryDirectory() as td:
+            sp = Path(td) / "typo_role.aflow"
+            sp.write_text(typo_spec, encoding="utf-8")
+            p = run_cli("check", "--domain", "approval_flow", str(sp))
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertIn(f"[xiryu] SPEC ERROR: {sp}:7:", p.stderr)
+            self.assertIn("did you mean 'requester'?", p.stderr)
+
+            # Check flag, counter, state, directive typos directly via translator/reference parity
+            tr_mod = domain_engine._load_module(APPROVAL_DIR / "translator.py", "_test_u3_tr")
+            ref_mod = domain_engine._load_module(APPROVAL_DIR / "reference.py", "_test_u3_ref")
+            bad_cases = [
+                ("forbid_state ordred", "did you mean 'ordered'?"),
+                ("forbid_flag aproved", "did you mean 'approved'?"),
+                ("transition t: draft -> submitted by requester when retres < 1", "did you mean 'retries'?"),
+                ("transiton t: draft -> submitted by requester", "did you mean 'transition'?"),
+            ]
+            for bad_line, want in bad_cases:
+                mod_txt = typo_spec.replace("by requestor", "by requester").replace("forbid_state ordered", bad_line)
+                if bad_line.startswith("transition"):
+                    mod_txt = typo_spec.replace("transition sub: draft -> submitted by requestor", bad_line)
+                elif bad_line.startswith("transiton"):
+                    mod_txt = typo_spec.replace("transition sub: draft -> submitted by requestor", bad_line)
+                with self.assertRaises(ValueError) as cm_t:
+                    tr_mod.translate(mod_txt)
+                self.assertIn(want, str(cm_t.exception), bad_line)
+                with self.assertRaises(ValueError):
+                    ref_mod.evaluate(mod_txt)
+
+    def test_u4_purchase_intern_sod_and_user_deny_and_limits(self):
+        p_intern = run_cli("check", "--domain", "approval_flow", str(EX_DIR / "purchase_intern_violation.aflow"))
+        self.assertEqual(p_intern.returncode, 1, p_intern.stdout + p_intern.stderr)
+        self.assertEqual(result_line(p_intern.stdout), "VIOLATION")
+        self.assertIn("by dave (intern)-->", p_intern.stdout)
+
+        p_safe = run_cli(
+            "check",
+            "--domain",
+            "approval_flow",
+            str(EX_DIR / "purchase_safe.aflow"),
+            str(EX_DIR / "deny_user_blocks_actor.aflow"),
+            str(EX_DIR / "sod_self_approval_violation.aflow"),
+        )
+        self.assertEqual(p_safe.returncode, 1, p_safe.stdout + p_safe.stderr)
+        self.assertIn("[xiryu] Result: VERIFIED", p_safe.stdout)
+        self.assertIn("by bob (submitter_role,manager)-->", p_safe.stdout)
+
+        # Invalid U4 specs rejected identically by translator & reference
+        tr_mod = domain_engine._load_module(APPROVAL_DIR / "translator.py", "_test_u4_tr")
+        ref_mod = domain_engine._load_module(APPROVAL_DIR / "reference.py", "_test_u4_ref")
+        invalid_specs = [
+            "states a, b\ninitial a\nroles r\nrecords s1\nforbid_state b\n",
+            "states a, b\ninitial a\nroles r\nuser u: r\nrecords s1\nseparate s1 s1\n",
+            "states a, b\ninitial a\nroles r\nuser u: r\nrecords s1\nassume actor != s1\nforbid_state b\n",
+            "states a, b\ninitial a\nroles r\n" + "\n".join(f"user u{i}: r" for i in range(7)) + "\nforbid_state b\n",
+            "states a, b\ninitial a\nroles r\nuser u: r\nrecords r0, r1, r2, r3, r4\nforbid_state b\n",
+        ]
+        for inv in invalid_specs:
+            with self.assertRaises(ValueError):
+                tr_mod.translate(inv)
+            with self.assertRaises(ValueError):
+                ref_mod.evaluate(inv)
 
 
 if __name__ == "__main__":

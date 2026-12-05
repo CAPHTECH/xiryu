@@ -78,5 +78,25 @@
   "repro_X4_deny_detour_trace.aflow": {
     "expected": "VIOLATION",
     "description": "Regression (review X4 trace): the denied shortcut t is unusable, so the shallowest violation is the 2-step detour u, v (violation step is cross-checked)."
+  },
+  "purchase_safe.aflow": {
+    "expected": "VERIFIED",
+    "description": "Purchase approval with named users, multi-role Bob, actor records, SoD (`actor != submitter` and `separate`), and `deny intern approve`."
+  },
+  "purchase_intern_violation.aflow": {
+    "expected": "VIOLATION",
+    "description": "Purchase approval without `deny intern approve`: intern Dave approves and violates `!mgr_approver has_role manager`."
+  },
+  "sod_self_approval_violation.aflow": {
+    "expected": "VIOLATION",
+    "description": "Multi-role Bob self-approves without SoD guard, caught by `separate initiator approver`."
+  },
+  "repro_u4_multi_role_record_sod.aflow": {
+    "expected": "VIOLATION",
+    "description": "Tests multi-role user, multi-role `by`, 2nd-slot `record`, and `separate` SoD violation."
+  },
+  "deny_user_blocks_actor.aflow": {
+    "expected": "VERIFIED",
+    "description": "`deny <user>` blocks Alice and deny-overrides blocks multi-role Bob (`manager` denied despite `requester` allowed), plus `clear_record`, `!has_role`, and record frames."
   }
 }

@@ -31,6 +31,46 @@ def _targeted_probe(rng: random.Random, index: int) -> tuple[str, dict] | None:
     """Deterministic targeted shapes exercising every spec.md feature & semantic mutant."""
     mod = index % 25
 
+    if mod == 0:
+        if (index // 25) % 2 == 0:
+            # U4 VERIFIED probe: exercises deny <user>, deny-overrides, actor != slot, has_role, !has_role,
+            # slot_cmp, clear_record, init-record-free (M72), frame-record-drop (M71), F21, F22, F23, F25
+            return "\n".join([
+                "horizon 3",
+                "states s0, s1, s_bad",
+                "initial s0",
+                "roles clerk, requester, manager",
+                "user alice: requester, clerk",
+                "user bob: clerk, manager",
+                "records holder, holder2, tag",
+                "transition prep: s0 -> s1 by requester record holder, tag",
+                "transition wipe: s1 -> s0 by manager clear_record tag",
+                "transition self_bad: s1 -> s_bad by requester when actor != holder",
+                "transition go_bad: s1 -> s_bad by clerk when holder != none and tag != none",
+                "deny alice go_bad",
+                "deny manager go_bad",
+                "forbid_state s_bad",
+                "forbid_state s0 when tag != none",
+                "forbid_state s1 when holder2 != none",
+                "forbid_state s1 when holder has_role manager",
+                "forbid_state s1 when !holder has_role requester",
+            ]) + "\n", {"kind": "u4_verified_rbac_records"}
+        # U4 VIOLATION probe: exercises multi-role user (M60/F19), multi-role by (M61), record (M62/F20),
+        # 2nd-slot record (M64), separate (M68/F24), slot_cmp == none
+        return "\n".join([
+            "horizon 2",
+            "states s0, s1, s2",
+            "initial s0",
+            "roles clerk, admin, manager",
+            "user alice: clerk",
+            "user bob: clerk, manager",
+            "records initiator, audit, approver",
+            "transition submit: s0 -> s1 by clerk when initiator == none and approver == none record initiator",
+            "transition approve: s1 -> s2 by admin, manager when initiator != none record audit, approver",
+            "deny alice submit",
+            "separate initiator approver",
+        ]) + "\n", {"kind": "u4_violation_multi_role_sod"}
+
     if mod == 1:
         # Multi-set & multi-clear (clr.aflow -> M29, M30, M31, M32, M56, M57, F17)
         return "\n".join([

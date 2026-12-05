@@ -1,0 +1,28 @@
+# Purchase approval (safe): intern approval is blocked via `deny`, and multi-role bob cannot self-approve.
+horizon 8
+states draft, submitted, mgr_ok, fin_ok, ordered
+initial draft
+roles requester, manager, finance, intern
+user alice: requester
+user bob: requester, manager
+user carol: finance
+user dave: intern
+records submitter, mgr_approver, fin_approver
+flags budget_checked, mgr_signed, fin_signed, high_value
+counter resubmits 2
+
+transition submit: draft -> submitted by requester when resubmits < 2 record submitter
+transition flag_high: submitted -> submitted by requester when !high_value set high_value
+transition check_budget: submitted -> submitted by finance set budget_checked
+transition approve: submitted -> mgr_ok by manager, intern when actor != submitter set mgr_signed record mgr_approver
+transition fin_approve: mgr_ok -> fin_ok by finance when budget_checked and actor != submitter set fin_signed record fin_approver
+transition order: fin_ok -> ordered by requester
+transition reject: submitted -> draft by manager clear budget_checked, mgr_signed clear_record mgr_approver, fin_approver inc resubmits
+deny intern approve
+
+separate submitter mgr_approver
+require_before state:ordered mgr_signed
+require_before state:ordered fin_signed
+forbid_state ordered when !budget_checked
+forbid_state ordered when !mgr_approver has_role manager
+forbid_state ordered when !fin_approver has_role finance

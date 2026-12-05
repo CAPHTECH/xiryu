@@ -1,0 +1,19 @@
+# User-specific deny and deny-overrides on multi-role user, plus clear_record, has_role negation, and record frame test.
+horizon 3
+states s0, s1, s_bad
+initial s0
+roles requester, manager
+user alice: requester
+user bob: requester, manager
+records holder, holder2, tag
+
+transition prep: s0 -> s1 by requester record holder, tag
+transition wipe: s1 -> s0 by manager clear_record tag
+transition go_bad: s1 -> s_bad by requester when holder != none and tag != none
+deny alice go_bad
+deny manager go_bad
+
+forbid_state s_bad
+forbid_state s0 when tag != none
+forbid_state s1 when holder2 != none
+forbid_state s1 when !holder has_role requester

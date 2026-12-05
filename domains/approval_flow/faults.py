@@ -209,4 +209,67 @@ FAULTS: dict[str, tuple[str, list[tuple[str, str]] | object]] = {
         "output transform (D2): skips `require_before flag:` check while in initial state",
         _fault_d2_rb_flag_skip_initial,
     ),
+    "F19-user-first-role-only": (
+        "drops secondary roles declared for a `user` (`uroles[:1]`)",
+        [
+            (
+                "            user_roles[uname] = tuple(uroles)",
+                "            user_roles[uname] = tuple(uroles[:1])",
+            )
+        ],
+    ),
+    "F20-drop-record-effect": (
+        "omits `record` actor-tracking updates in user-mode actions",
+        [
+            (
+                '            for us in tr.records:\n                ue.append(f"next.rec_{us}==u_{u}")',
+                "            for us in tr.records:\n                pass",
+            )
+        ],
+    ),
+    "F21-drop-clear-record": (
+        "omits `clear_record` slot resets in user-mode actions",
+        [
+            (
+                '            for us in tr.clear_records:\n                ue.append(f"next.rec_{us}==u_none")',
+                "            for us in tr.clear_records:\n                pass",
+            )
+        ],
+    ),
+    "F22-drop-actor-sod-guard": (
+        "treats `actor ==/!= <slot>` separation-of-duties guards as always true",
+        [
+            (
+                '    if atom.kind == "actor_cmp":\n        assert actor is not None\n        return f"rec_{atom.name} {atom.op} u_{actor}"',
+                '    if atom.kind == "actor_cmp":\n        return "true"',
+            )
+        ],
+    ),
+    "F23-drop-has-role-negation": (
+        "drops `!` negation on `!<slot> has_role <role>` guards",
+        [
+            (
+                '        if atom.negated:\n            return "(" + " and ".join(f"rec_{atom.name}!=u_{u}" for u in atom.choices) + ")"',
+                '        if atom.negated:\n            return "(" + " or ".join(f"rec_{atom.name}==u_{u}" for u in atom.choices) + ")"',
+            )
+        ],
+    ),
+    "F24-drop-separate-prop": (
+        "omits `separate <s1> <s2>` separation-of-duties properties",
+        [
+            (
+                '    for s1, s2 in spec.separates:\n        disj = " or ".join(f"(rec_{s1}==u_{u} and rec_{s2}==u_{u})" for u in spec.users)\n        lines.append(f"forbid {disj}")',
+                "    for s1, s2 in spec.separates:\n        pass",
+            )
+        ],
+    ),
+    "F25-deny-user-ignored": (
+        "ignores `deny <user> <transition>` user-specific blocks in user mode",
+        [
+            (
+                "            if (u, tr.name) in denied_pairs or any((r, tr.name) in denied_pairs for r in uroles):",
+                "            if any((r, tr.name) in denied_pairs for r in uroles):",
+            )
+        ],
+    ),
 }

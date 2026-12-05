@@ -74,6 +74,12 @@ def main() -> None:
         metavar="PATH",
         help="With --domain on a single spec, write the lowered .xry IR to PATH",
     )
+    p_check.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Domain DSL only: print detailed live gate summary and unconfirmed .xry trace on VIOLATION",
+    )
     _add_reference_budget_args(p_check)
 
     p_meta = sub.add_parser("meta", help="Run mutation meta-verification on a .xry spec")
@@ -119,11 +125,17 @@ def main() -> None:
         help="Reproduce a single generated case SEED:INDEX against reference and translator",
     )
 
-    p_dom_verify = dom_sub.add_parser("verify", help="Run live acceptance gate and verify a domain spec")
+    p_dom_verify = dom_sub.add_parser("verify", help="Run live acceptance gate and verify domain spec(s)")
     p_dom_verify.add_argument("name", type=str)
-    p_dom_verify.add_argument("spec", type=Path)
+    p_dom_verify.add_argument("specs", nargs="+", type=Path, metavar="spec")
     p_dom_verify.add_argument("--emit-xry", type=Path, default=None, metavar="PATH")
     p_dom_verify.add_argument("--auto-steps", nargs="?", const=32, type=int, default=None, metavar="MAX")
+    p_dom_verify.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Print detailed live gate summary and unconfirmed .xry trace on VIOLATION",
+    )
     _add_reference_budget_args(p_dom_verify)
 
     p_dom_new = dom_sub.add_parser("new", help="Generate a domain DSL via LLM and run the acceptance gate")
@@ -222,11 +234,13 @@ def _domain_guard(fn) -> int:
 
 
 def _check_domain_specs(args: argparse.Namespace, specs: list, multi: bool) -> int:
+    verbose = bool(getattr(args, "verbose", False))
     items = verify_domain_specs(
         args.domain,
         specs,
         emit_xry=args.emit_xry,
         auto_steps=args.auto_steps,
+        verbose=verbose,
         **_reference_budget(args),
     )
     worst = 0
@@ -244,7 +258,7 @@ def _check_domain_specs(args: argparse.Namespace, specs: list, multi: bool) -> i
             print("[xiryu] ERROR: no result", file=sys.stderr)
             code = 2
         else:
-            code = print_domain_check_result(res)
+            code = print_domain_check_result(res, verbose=verbose)
         # Multi-spec: numeric maximum, as for plain `check` (so 3/4 can mask a 2). Exit 0 only if
         # every spec is VERIFIED; 1 only if every spec is VERIFIED or VIOLATION.
         worst = max(worst, code)
@@ -263,9 +277,14 @@ def _dispatch(args: argparse.Namespace) -> None:
             if len(args.specs) > 1:
                 raise XiryuError("--emit-xry can only be used with a single spec")
         if not args.domain and (
-            args.reference_timeout is not None or args.reference_memory is not None or args.require_reference
+            args.reference_timeout is not None
+            or args.reference_memory is not None
+            or args.require_reference
+            or args.verbose
         ):
-            raise XiryuError("--reference-timeout / --reference-memory / --require-reference require --domain")
+            raise XiryuError(
+                "--reference-timeout / --reference-memory / --require-reference / --verbose require --domain"
+            )
         if args.domain:
             sys.exit(_domain_guard(lambda: _check_domain_specs(args, args.specs, multi=len(args.specs) > 1)))
         if len(args.specs) == 1:
@@ -335,8 +354,10 @@ def _dispatch(args: argparse.Namespace) -> None:
 
             sys.exit(_domain_guard(_gate))
         elif args.domain_cmd == "verify":
+            if args.emit_xry is not None and len(args.specs) > 1:
+                raise XiryuError("--emit-xry can only be used with a single spec")
             args.domain = args.name
-            sys.exit(_domain_guard(lambda: _check_domain_specs(args, [args.spec], multi=False)))
+            sys.exit(_domain_guard(lambda: _check_domain_specs(args, args.specs, multi=len(args.specs) > 1)))
         elif args.domain_cmd == "new":
             sys.exit(
                 _domain_guard(

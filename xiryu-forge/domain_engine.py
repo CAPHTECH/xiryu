@@ -1917,6 +1917,15 @@ TV_REPLAY_TITLE = (
 )
 
 
+def _format_domain_spec_error(spec_path: Path, msg: str) -> str:
+    """Attach `<spec_path>:<line>:` to domain parse/validation errors when line info is present."""
+    clean = " ".join(str(msg).split())
+    m = re.match(r"^(?:[A-Za-z_][A-Za-z0-9_-]*\s+)?line\s+(\d+)\s*:\s*(.*)$", clean)
+    if m:
+        return f"{spec_path}:{m.group(1)}: {m.group(2)}"
+    return f"{spec_path}: {clean}"
+
+
 def format_reference_witness(witness: list[dict], title: str = REFERENCE_WITNESS_TITLE) -> str:
     lines = [title]
     for i, step in enumerate(witness):
@@ -1924,11 +1933,15 @@ def format_reference_witness(witness: list[dict], title: str = REFERENCE_WITNESS
         parts: list[str] = []
         if step.get("transition") is not None:
             via = f"--{step['transition']}"
-            if step.get("role") is not None:
+            if step.get("user") is not None and step.get("role") is not None:
+                via += f" by {step['user']} ({step['role']})"
+            elif step.get("user") is not None:
+                via += f" by {step['user']}"
+            elif step.get("role") is not None:
                 via += f" by {step['role']}"
             parts.append(via + "-->")
         for k, v in step.items():
-            if k in ("step", "transition", "role"):
+            if k in ("step", "transition", "role", "user"):
                 continue
             if isinstance(v, list):
                 v = "{" + ", ".join(str(x) for x in v) + "}"
@@ -1958,13 +1971,11 @@ ASSURANCE_LINES = {
 TV_ONLY_RESULT_SUFFIX = " (2-implementation agreement; explicit reference skipped)"
 
 
-def print_domain_check_result(res: VerifyResult) -> int:
+def print_domain_check_result(res: VerifyResult, verbose: bool = False) -> int:
     """Print a cross-checked domain result; return its exit code.
 
-    The reference's witness is printed as the counterexample; the translator's `.xry` trace is
-    printed only under a title saying it is NOT independently confirmed. Every domain result
-    carries an `[xiryu] Assurance:` line; a translation-validation-only verdict (the explicit
-    reference over budget) also says so on its Result line.
+    By default prints only the Result, Assurance, confirmed reference witness (domain terms),
+    and Detail lines. The unconfirmed translator `.xry` trace is shown only when `verbose=True`.
     """
     is_domain = isinstance(res, DomainVerifyResult)
     suffix = TV_ONLY_RESULT_SUFFIX if is_domain and res.assurance == "tv" else ""
@@ -1974,9 +1985,9 @@ def print_domain_check_result(res: VerifyResult) -> int:
     if isinstance(res, DomainVerifyResult):
         if res.reference_witness:
             print(format_reference_witness(res.reference_witness, res.witness_title or REFERENCE_WITNESS_TITLE))
-        if res.translator_trace:
+        if verbose and res.translator_trace:
             print(runner.format_trace(res.translator_trace, res.translator_loop_start, TRANSLATOR_TRACE_TITLE))
-    elif res.trace:  # not produced by the cross-check (e.g. REJECTED passthrough has no trace)
+    elif verbose and res.trace:  # not produced by the cross-check (e.g. REJECTED passthrough has no trace)
         print(runner.format_trace(res.trace, res.loop_start, TRANSLATOR_TRACE_TITLE))
     if res.detail:
         print(f"[xiryu] Detail: {res.detail}")
@@ -2094,7 +2105,7 @@ def _verify_one_spec(
     try:
         xry_text = trans_mod.translate(text)
     except ValueError as e:
-        pipe_err = XrySpecError(str(e))
+        pipe_err = XrySpecError(_format_domain_spec_error(spec_path, str(e)))
     except BaseException as e:  # incl. SystemExit / KeyboardInterrupt raised by translator.py
         raise XiryuError(
             f"domain translator '{name}' failed unexpectedly ({_describe_exc(e)})"
@@ -2295,6 +2306,7 @@ def verify_domain_specs(
     reference_timeout: float = DEFAULT_REFERENCE_TIMEOUT_S,
     reference_memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
     require_reference: bool = False,
+    verbose: bool = False,
 ) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
     """Run the live acceptance gate, then verify AND cross-check `spec_paths` on its snapshot.
 
@@ -2321,16 +2333,24 @@ def verify_domain_specs(
             f"domain '{name}' failed live acceptance gate: {report.get('reason', 'unknown failure')}"
         )
 
-    print(
-        f"[domain] Live gate PASSED: {name} "
-        f"(fixed_seed={report['seed']} n={report['count']}, "
-        f"fresh_seed={report['fresh_seed']} n={report['fresh_count']}, "
-        f"sufficiency={len(report['sufficiency'])}/{len(report['sufficiency'])}, "
-        f"semantics={report.get('semantics_checked', 0)} programs, tv_pass={report.get('tv_passed', 0)}, "
-        f"positions={len(report.get('coverage', {}).get('positions', {}))}, "
-        f"faults={len(report['faults'])}/{len(report['faults'])})",
-        file=sys.stderr,
-    )
+    if verbose:
+        print(
+            f"[domain] Live gate PASSED: {name} "
+            f"(fixed_seed={report['seed']} n={report['count']}, "
+            f"fresh_seed={report['fresh_seed']} n={report['fresh_count']}, "
+            f"sufficiency={len(report['sufficiency'])}/{len(report['sufficiency'])}, "
+            f"semantics={report.get('semantics_checked', 0)} programs, tv_pass={report.get('tv_passed', 0)}, "
+            f"positions={len(report.get('coverage', {}).get('positions', {}))}, "
+            f"faults={len(report['faults'])}/{len(report['faults'])})",
+            file=sys.stderr,
+        )
+    else:
+        total_gen = report.get("total_generated", report.get("count", 0) + report.get("fresh_count", 0))
+        print(
+            f"[domain] Live gate PASSED: {name} "
+            f"({total_gen} gen, {len(report.get('examples', {}))} ex, {len(report.get('faults', {}))} faults, TV ok)",
+            file=sys.stderr,
+        )
     return _verify_specs_with_snapshot(
         snapshot,
         spec_paths,
@@ -2353,6 +2373,7 @@ def verify_domain_spec(
     reference_timeout: float = DEFAULT_REFERENCE_TIMEOUT_S,
     reference_memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
     require_reference: bool = False,
+    verbose: bool = False,
 ) -> VerifyResult:
     """Run live acceptance gate and verify (with per-instance cross-check) a single domain spec."""
     items = verify_domain_specs(
@@ -2366,6 +2387,7 @@ def verify_domain_spec(
         reference_timeout=reference_timeout,
         reference_memory_mb=reference_memory_mb,
         require_reference=require_reference,
+        verbose=verbose,
     )
     _, res, err = items[0]
     if err is not None:

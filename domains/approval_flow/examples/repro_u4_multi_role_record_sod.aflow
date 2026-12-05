@@ -1,0 +1,14 @@
+# Multi-role user + multi-role transition + multi-slot record ordering + separate SoD check.
+horizon 2
+states s0, s1, s2
+initial s0
+roles clerk, admin, manager
+user alice: clerk
+user bob: clerk, manager
+records initiator, audit, approver
+
+transition submit: s0 -> s1 by clerk when initiator == none and approver == none record initiator
+transition approve: s1 -> s2 by admin, manager when initiator != none record audit, approver
+deny alice submit
+
+separate initiator approver
