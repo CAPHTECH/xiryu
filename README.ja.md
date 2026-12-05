@@ -23,7 +23,7 @@
 | **静的制約検証** | `xiryu-kernel` (DRAT) | RBAC権限ルール、ビジネスルールの矛盾・禁止状態検証 |
 | **有界モデル検査（BMC）** | `xiryu-kernel` (DRAT) | 状態遷移・業務フローの $K$ ステップ以内のバグ探索（深さ $0..K$ をすべて検査）・最短の深さの反例トレース出力 |
 | **k-帰納法（k-Induction）** | `xiryu-kernel` (DRAT) | 初期状態から**無限ステップ先まで**の安全性証明（`enum` / `int` は one-hot 展開）。帰納ステップが失敗した場合は証明とも違反ともせず `INCONCLUSIVE` と報告 |
-| **線形時相論理（LTL）** | `xiryu-kernel` (DRAT) | 活性（`eventually`, `always_eventually`）の**有界**検査: 遷移 $N$ 回以内の Lasso 型反例を探索する。$N$ 以内に Lasso がないことは活性の完全な証明ではない |
+| **線形時相論理（LTL）** | `xiryu-kernel` (DRAT) | 活性（`eventually`, `always_eventually`）の**有界**検査: 遷移 $N$ 回以内の Lasso 型反例を探索する。$N$ 以内に Lasso がないことは活性の完全な証明ではない。見つかった Lasso は常にちょうど $N$ 回の遷移を持つ（指定した上限での1回の問い合わせ）。最短とは限らない |
 | **メタ検証（Mutation Testing）** | `xiryu-forge/mutator.py` | ルールを意図的に欠損させ、検証器の甘さ・偽陰性を自動検知 |
 | **依存型による定理証明** | `xiryu-tt` (Dependent Types) | 自然数の数学的帰納法・等号書き換えによる演繹的定理証明 |
 
@@ -81,18 +81,20 @@ python3 xiryu.py forge examples/poc_approval/requirements.md -o out.xry --llm-cm
 | コマンド | 状態 | 終了コード | 意味 |
 | :--- | :--- | :---: | :--- |
 | `check`, `forge` | `VERIFIED` | 0 | すべての UNSAT 証明書を `xiryu-kernel` が受理した。範囲は `Detail:` 行に出る: `VERIFIED UP TO N STEPS (BMC)` = 遷移 N 回以内に禁止状態へ到達しない。`INFINITE-STEP VERIFIED (k-Induction)` = 任意の深さで到達しない。`NO LASSO WITHIN N STEPS (bounded LTL)` = 遷移 N 回以内の Lasso 型反例がない（有界であり、活性の完全な証明ではない）。 |
-| | `VIOLATION` | 1 | `init` から始まる反例トレース（ソルバのモデルで、カーネルは検査しない）。BMC と k-帰納法のトレースは、違反する最短の深さで終わる。 |
+| | `VIOLATION` | 1 | `init` から始まる反例トレース（ソルバのモデル。使う前に、すべての CNF 変数にちょうど1回値が割り当てられ、すべての節を満たすことを確かめるが、カーネルは検査しない）。BMC と k-帰納法のトレースは、違反する最短の深さで終わる。LTL のトレースはちょうど N 回の遷移を持ち（指定した上限。最短の Lasso とは限らない）、最後のステップは `[LOOP START]` のステップと等しい。 |
 | | `SPEC ERROR` | 2 | `.xry` が不正。stderr に `[xiryu] SPEC ERROR: <メッセージ>` を1行出し、何も検証しない（`forge` では代わりに `[forge] Generated .xry is invalid: <メッセージ>`）。 |
-| | `ERROR` | 2 | CaDiCaL やカーネルがない、入力ファイルを読めない、ソルバの異常終了。stderr に `[xiryu] ERROR: <メッセージ>` を1行出す。`forge` では LLM コマンドが見つからない・失敗した場合も 2。 |
+| | `ERROR` | 2 | CaDiCaL やカーネルがない、入力ファイルを読めない、またはツールの失敗: CaDiCaL を起動できない、10/20 以外の終了コード、UTF-8 でない出力、欠けた・矛盾した・節を偽にするモデルでの SAT、証明ファイルのない UNSAT。カーネルを起動できない、シグナルで終了した、想定外の終了コード。stderr に `[xiryu] ERROR: <メッセージ>` を1行出し、`Result:` 行は出さない。`forge` は、要求ファイルを読めない、`-o` のファイルに書けない、`--llm-cmd` が空または分割できない、LLM コマンドが見つからない・失敗した・UTF-8 でない出力を返した場合も同じ行を出す。 |
 | | `INCONCLUSIVE` | 3 | k-帰納法のみ。`init` から `steps` 回以内の違反はない（カーネル検証済み）が、帰納ステップが失敗した。表示されるトレースは帰納法の反例（CTI）で、Step 0 は到達不能な状態かもしれない。その状態を除く補助の `forbid` 不変条件を足すか、`steps` を増やす。 |
 | | `VACUOUS` | 3 | `init` と `rule` の制約が矛盾している（Step 0 での UNSAT をカーネルが検証済み）。このため VERIFIED は無意味になる。 |
-| | `REJECTED` | 4 | ソルバの UNSAT 証明書（検証フェーズまたは矛盾チェック）を `xiryu-kernel` が拒否した。どちらの結論も出ない。 |
+| | `REJECTED` | 4 | ソルバの UNSAT 証明書（検証フェーズまたは矛盾チェック）を `xiryu-kernel` が拒否した: 証明が UNSAT を示さない、または証明や CNF を構文解析できない（カーネルの終了コード 1 または 2）。どちらの結論も出ない。 |
 | `meta` | `[meta] ...` の各行 | 0 / 1 / 2 | 0: 元の仕様が VERIFIED で、すべてのミュータントが `VIOLATION`（`PASS (caught)`）。1: 元の仕様が VERIFIED でない（`FAIL`）、またはミュータントが VERIFIED のまま（`WARN`）か `UNDECIDED`（INCONCLUSIVE / VACUOUS / REJECTED / SPEC ERROR。検出扱いにしない）。2: SPEC ERROR / ERROR。 |
 | `prove` | `VERIFIED` | 0 | すべての `(def ...)` が `xiryu-tt` で型検査に通った。 |
 | | `REJECTED` | 1 | 型検査に通らない def がある、またはファイルを構文解析できない（`prove` では REJECTED が通常の否定の答えなので 1）。 |
-| | `ERROR` | 2 | `xiryu-tt` がない、またはファイルを読めない。 |
+| | `ERROR` | 2 | `xiryu-tt` がない、ファイルを読めない、または `xiryu-tt` がシグナルで終了した・0 と 1 以外の終了コードで終わった。 |
 
 コマンドライン引数の誤り（argparse）も終了コード 2 です。
+
+入力ファイルはちょうど1回だけ読み、結果はその読んだバイト列についてのものです。`check`、`meta`、`prove` はパイプでも動きます（`... | python3 xiryu.py prove /dev/stdin`）。`meta` は同じスナップショットを検証し、そこからミュータントを作ります。`prove` は読んだバイト列の読み取り専用コピーを `xiryu-tt` に渡します。UNSAT の主張ごとに、カーネルはコンパイル済み CNF の専用コピーを検査します。このコピーはソルバの実行前に書き、実行後にコンパイル済みの式とバイト単位で比較するので、ソルバが入力ファイルを書き換えても検証対象は変わりません。ただしカーネルが受理した証明が示すのは「この CNF が UNSAT」であることだけで、`.xry` から CNF への変換（Python、信頼しない層）は検証されません。
 
 ### 3. テストの実行
 

@@ -1,10 +1,13 @@
+import contextlib
 import os
 import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from bmc_compiler import CompiledCNF, XrySpecError, compile_sanity_check, compile_xry
+
+import bmc_compiler as compiler  # module attribute so tests can swap in a fault-injected copy
+from bmc_compiler import CompiledCNF, XrySpecError
 
 KERNEL_BIN = Path(__file__).parent.parent / "xiryu-kernel/target/debug/xiryu-kernel"
 TT_BIN = Path(__file__).parent.parent / "xiryu-kernel/target/debug/xiryu-tt"
@@ -16,7 +19,7 @@ CADICAL_INSTALL_HINT = (
 
 
 class XiryuError(RuntimeError):
-    """Setup/usage problem, not a verification result. The CLI prints
+    """Setup/usage/tool problem, not a verification result. The CLI prints
     `[xiryu] ERROR: <msg>` and exits 2."""
 
 
@@ -25,18 +28,26 @@ class ToolNotFoundError(XiryuError):
 
 
 class InputFileError(XiryuError):
-    """The spec/proof file given on the command line cannot be read."""
+    """An input file given on the command line cannot be read (or an output file cannot
+    be written)."""
 
 
 class SolverError(XiryuError):
-    """CaDiCaL ended with something other than SAT (10) or UNSAT (20)."""
+    """CaDiCaL failed or broke its output protocol: it could not be started, ended with
+    something other than SAT (10) / UNSAT (20), wrote undecodable output, answered SAT
+    without a valid model, or answered UNSAT without a proof file."""
+
+
+class ToolError(XiryuError):
+    """A kernel could not be run, died abnormally (signal, unexpected exit code) or wrote
+    undecodable output; or its input could not be prepared."""
 
 
 # Status -> exit code of `check` (and `forge`). Documented in README "Results and exit codes".
 #   VERIFIED      0  kernel accepted every UNSAT certificate (bounded for bmc / ltl)
-#   VIOLATION     1  counterexample from `init` (SAT model; not kernel-checked)
+#   VIOLATION     1  counterexample from `init` (SAT model checked against the CNF; not kernel-checked)
 #   SPEC ERROR    2  invalid .xry (XrySpecError; printed by the CLI, no Result line)
-#   ERROR         2  missing tool / unreadable file / solver failure (XiryuError)
+#   ERROR         2  missing tool / unreadable file / solver or kernel failure (XiryuError)
 #   INCONCLUSIVE  3  k-induction step failed: no counterexample within `steps`, no proof either
 #   VACUOUS       3  init + rule constraints are contradictory: any VERIFIED would be meaningless
 #   REJECTED      4  the kernel refused the solver's UNSAT certificate: no conclusion
@@ -44,17 +55,19 @@ CHECK_EXIT_CODES = {"VERIFIED": 0, "VIOLATION": 1, "INCONCLUSIVE": 3, "VACUOUS":
 
 
 def find_cadical() -> str:
+    """XIRYU_CADICAL if set (returned as an absolute path, so the file that was checked
+    is the file that runs, even for a bare relative name), else `cadical` on PATH."""
     env_path = os.environ.get("XIRYU_CADICAL")
     if env_path:
         if os.path.isfile(env_path) and os.access(env_path, os.X_OK):
-            return env_path
+            return os.path.abspath(env_path)
         raise ToolNotFoundError(
             f"XIRYU_CADICAL={env_path} is not an executable file; {CADICAL_INSTALL_HINT}"
         )
     found = shutil.which("cadical")
     if found is None:
         raise ToolNotFoundError(f"CaDiCaL SAT solver not found on PATH; {CADICAL_INSTALL_HINT}")
-    return found
+    return os.path.abspath(found)
 
 
 def _require_kernel(bin_path: Path) -> str:
@@ -70,106 +83,204 @@ class VerifyResult:
     status: str  # "VERIFIED" | "VIOLATION" | "INCONCLUSIVE" | "VACUOUS" | "REJECTED"
     mode: str = "bmc"
     phase: str = ""
-    trace: list[dict[str, bool]] | None = None
+    # per step {declared name: bool (var) | str (enum value) | int (int value)}
+    trace: list[dict] | None = None
     loop_start: int | None = None
     detail: str = ""
 
 
-def _write_cnf(path: Path, compiled: CompiledCNF) -> None:
+def _run_tool(argv: list[str], tool: str, error_cls=ToolError) -> tuple[int, str, str]:
+    """Run a tool; return (exit code, stdout, stderr). A spawn failure or non-UTF-8
+    output raises `error_cls` (an ERROR), never a verdict."""
+    try:
+        res = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL)
+    except OSError as e:
+        raise error_cls(f"cannot run {tool} ({argv[0]}): {e.strerror or e}") from e
+    try:
+        return res.returncode, res.stdout.decode("utf-8"), res.stderr.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise error_cls(f"{tool} wrote non-UTF-8 output (exit code {res.returncode})") from e
+
+
+def _last_line(*texts: str) -> str:
+    for text in texts:
+        lines = text.strip().splitlines()
+        if lines:
+            return lines[-1]
+    return ""
+
+
+def _abnormal(tool: str, code: int, stderr: str) -> str:
+    how = f"was killed by signal {-code}" if code < 0 else f"exited with unexpected code {code}"
+    last = _last_line(stderr)
+    return f"{tool} {how}" + (f": {last}" if last else "") + "; no verdict"
+
+
+@contextlib.contextmanager
+def _private_dir():
+    """A private temporary directory; an OSError while creating, using or removing it
+    (e.g. a full disk) becomes an ERROR instead of a traceback."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="xiryu-") as tmp:
+            yield Path(tmp)
+    except OSError as e:
+        raise ToolError(f"temporary file error: {e.strerror or e}") from e
+
+
+def _dimacs(compiled: CompiledCNF) -> bytes:
     lines = [f"p cnf {compiled.num_vars} {len(compiled.clauses)}"]
     for c in compiled.clauses:
         lines.append(" ".join(map(str, c)) + " 0")
-    path.write_text("\n".join(lines) + "\n")
+    return ("\n".join(lines) + "\n").encode("ascii")
 
 
-def _parse_model(stdout: str, compiled: CompiledCNF) -> tuple[list[dict[str, bool]], int | None]:
+def _validated_model(stdout: str, compiled: CompiledCNF) -> dict[int, bool]:
+    """Parse the solver's SAT answer and check it against the in-memory CNF: exactly one
+    `s SATISFIABLE` line; `v` lines assigning every variable 1..num_vars exactly once,
+    ended by a single 0; and the assignment satisfies every clause (auxiliary selector
+    variables included). Anything else raises SolverError."""
+
+    def bad(why: str) -> SolverError:
+        return SolverError(f"CaDiCaL answered SAT without a valid model ({why}); no verdict")
+
+    lines = stdout.splitlines()
+    statuses = [l.strip() for l in lines if l.split()[:1] == ["s"]]
+    if statuses != ["s SATISFIABLE"]:
+        raise bad(f"status lines {statuses!r}")
     assignment: dict[int, bool] = {}
-    for line in stdout.splitlines():
-        if line.startswith("v "):
-            for tok in line[2:].split():
+    terminated = False
+    for line in lines:
+        toks = line.split()
+        if toks[:1] != ["v"]:
+            continue
+        for tok in toks[1:]:
+            if terminated:
+                raise bad("literal after the terminating 0")
+            try:
                 lit = int(tok)
-                if lit != 0:
-                    assignment[abs(lit)] = lit > 0
+            except ValueError:
+                raise bad(f"malformed literal {tok!r}") from None
+            if lit == 0:
+                terminated = True
+                continue
+            var = abs(lit)
+            if var > compiled.num_vars:
+                raise bad(f"variable {var} out of range 1..{compiled.num_vars}")
+            if var in assignment:
+                raise bad(f"variable {var} assigned twice"
+                          + (" with opposite values" if assignment[var] != (lit > 0) else ""))
+            assignment[var] = lit > 0
+    if not terminated:
+        raise bad("value lines are not terminated by 0")
+    if len(assignment) != compiled.num_vars:
+        missing = next(v for v in range(1, compiled.num_vars + 1) if v not in assignment)
+        raise bad(f"{compiled.num_vars - len(assignment)} variables unassigned, e.g. {missing}")
+    for i, clause in enumerate(compiled.clauses):
+        if not any(assignment[abs(l)] == (l > 0) for l in clause):
+            raise bad(f"model falsifies clause {i + 1} of {len(compiled.clauses)}")
+    return assignment
 
-    trace = [
-        {v: assignment.get(compiled.id_map[(t, v)], False) for v in compiled.vars_list}
-        for t in range(compiled.steps + 1)
-    ]
-    loop_start = None
-    for l, lv in compiled.loop_vars.items():
-        if assignment.get(lv, False):
-            loop_start = l
-            break
-    return trace, loop_start
+
+def _decode_model(assignment: dict[int, bool], compiled: CompiledCNF) -> tuple[list[dict], int | None]:
+    try:
+        trace = [compiled.decode_state(assignment, t) for t in range(compiled.steps + 1)]
+    except ValueError as e:  # not reachable after clause validation (exactly-one clauses)
+        raise SolverError(f"CaDiCaL model cannot be decoded ({e}); no verdict") from e
+    starts = [l for l, lv in compiled.loop_vars.items() if assignment[lv]]
+    if compiled.loop_vars and len(starts) != 1:  # likewise excluded by the clauses
+        raise SolverError(f"CaDiCaL model selects {len(starts)} loop starts; no verdict")
+    return trace, (starts[0] if starts else None)
 
 
-def _solve_and_certify(
-    compiled: CompiledCNF,
-) -> tuple[str, list[dict[str, bool]] | None, int | None, str]:
+def _solve_and_certify(compiled: CompiledCNF) -> tuple[str, list[dict] | None, int | None, str]:
     """("SAT", trace, loop_start, "") | ("UNSAT", None, None, kernel stdout) |
-    ("REJECTED", None, None, kernel stderr). "UNSAT" is returned only after the kernel
-    accepted CaDiCaL's DRAT proof."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_dir = Path(tmp)
-        cnf_path = tmp_dir / "problem.cnf"
-        drat_path = tmp_dir / "proof.drat"
-        _write_cnf(cnf_path, compiled)
+    ("REJECTED", None, None, kernel stderr).
 
-        solver_res = subprocess.run(
-            [find_cadical(), "--no-binary", str(cnf_path), str(drat_path)],
-            capture_output=True,
-            text=True,
+    "SAT" is returned only for a model that satisfies every clause of `compiled`.
+    "UNSAT" is returned only after the kernel accepted CaDiCaL's DRAT proof for the
+    compiled CNF itself: the kernel reads its own copy, written before solving to a
+    path the solver is not given, and compared byte for byte with the compiled CNF
+    right before the kernel runs (so rewriting the solver's input file cannot change
+    what is certified)."""
+    data = _dimacs(compiled)
+    with _private_dir() as tmp:
+        solver_dir = tmp / "solver"
+        kernel_dir = tmp / "kernel"
+        solver_dir.mkdir()
+        kernel_dir.mkdir()
+        kernel_cnf = kernel_dir / "problem.cnf"
+        kernel_cnf.write_bytes(data)
+        kernel_cnf.chmod(0o444)
+        cnf_path = solver_dir / "problem.cnf"
+        drat_path = solver_dir / "proof.drat"
+        cnf_path.write_bytes(data)
+
+        code, out, err = _run_tool(
+            [find_cadical(), "--no-binary", str(cnf_path), str(drat_path)], "CaDiCaL", SolverError
         )
-        if solver_res.returncode == 10:
-            trace, loop_start = _parse_model(solver_res.stdout, compiled)
+        if code == 10:
+            trace, loop_start = _decode_model(_validated_model(out, compiled), compiled)
             return "SAT", trace, loop_start, ""
-        if solver_res.returncode != 20:
-            msg = (solver_res.stderr or solver_res.stdout).strip().splitlines()
-            raise SolverError(
-                f"CaDiCaL exited with code {solver_res.returncode}"
-                + (f": {msg[-1]}" if msg else "")
-            )
+        if code != 20:
+            msg = _last_line(err, out)
+            raise SolverError(f"CaDiCaL exited with code {code}" + (f": {msg}" if msg else ""))
+        if not drat_path.is_file():
+            raise SolverError("CaDiCaL answered UNSAT but wrote no proof file; no verdict")
+        try:
+            unchanged = kernel_cnf.read_bytes() == data
+        except OSError as e:
+            raise ToolError(f"cannot read the kernel's copy of the CNF: {e.strerror or e}") from e
+        if not unchanged:
+            raise ToolError("the kernel's copy of the CNF changed while the solver ran; no verdict")
 
-        kernel_res = subprocess.run(
-            [_require_kernel(KERNEL_BIN), str(cnf_path), str(drat_path)],
-            capture_output=True,
-            text=True,
-        )
-        if kernel_res.returncode == 0:
-            return "UNSAT", None, None, kernel_res.stdout.strip()
-        return "REJECTED", None, None, kernel_res.stderr.strip()
+        kernel = _require_kernel(KERNEL_BIN)
+        code, out, err = _run_tool([kernel, str(kernel_cnf), str(drat_path)], "xiryu-kernel")
+        if code == 0:
+            return "UNSAT", None, None, out.strip()
+        # 1: the proof does not establish UNSAT. 2: the CNF or DRAT file does not parse
+        # (both files exist, the CNF was just compared). Both are a refused certificate.
+        if code in (1, 2):
+            return "REJECTED", None, None, err.strip()
+        raise ToolError(_abnormal("xiryu-kernel", code, err))
+
+
+def _read_input_bytes(path: Path) -> bytes:
+    """Read an input file exactly once; the bytes are checked to be UTF-8 text."""
+    try:
+        data = path.read_bytes()
+    except OSError as e:
+        raise InputFileError(f"cannot read {path}: {e.strerror or e}") from e
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise InputFileError(f"cannot read {path}: not UTF-8 text ({e.reason})") from e
+    return data
 
 
 def _read_input(path: Path) -> str:
-    try:
-        return path.read_text()
-    except OSError as e:
-        raise InputFileError(f"cannot read {path}: {e.strerror or e}") from e
-    except UnicodeDecodeError as e:
-        raise InputFileError(f"cannot read {path}: not UTF-8 text ({e.reason})") from e
+    """Read an input file exactly once and return its text."""
+    return _read_input_bytes(path).decode("utf-8")
 
 
-def _compile(text: str):
-    """Compile; every parse failure becomes XrySpecError (never a traceback)."""
+def _parse(text: str):
+    """Parse + validate once; every parse failure becomes XrySpecError (never a traceback)."""
     try:
-        mode, phases = compile_xry(text)
-        sanity = compile_sanity_check(text)
+        return compiler.parse_spec(text)
     except XrySpecError:
         raise
     except (ValueError, IndexError, KeyError) as e:  # malformed input the parser did not anticipate
         raise XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
-    return mode, phases, sanity
 
 
-def run_pipeline(xry_path: Path) -> VerifyResult:
-    mode, phases, sanity = _compile(_read_input(xry_path))
-    # `steps` as written in the spec (the inductive step uses steps + 1 transitions).
-    steps = phases[-1][1].steps - 1 if mode == "induction" else phases[-1][1].steps
+def verify_text(text: str) -> VerifyResult:
+    """Verify exactly this spec text (no file access)."""
+    spec = _parse(text)
+    mode, steps = spec.mode, spec.steps
 
-    # Vacuity check: init + rules at step 0 must be satisfiable. SAT is the good outcome
-    # here; UNSAT means every verdict below would be vacuously VERIFIED. That UNSAT claim
-    # is certified by the kernel like every other one.
-    sanity_status, _, _, sanity_detail = _solve_and_certify(sanity)
+    # Vacuity check first: init + rules at step 0 must be satisfiable. SAT is the good
+    # outcome here; UNSAT means every verdict below would be vacuously VERIFIED. That
+    # UNSAT claim is certified by the kernel like every other one.
+    sanity_status, _, _, sanity_detail = _solve_and_certify(compiler.sanity_cnf(spec))
     if sanity_status == "REJECTED":
         return VerifyResult(status="REJECTED", mode=mode, phase="sanity", detail=sanity_detail)
     if sanity_status == "UNSAT":
@@ -183,8 +294,11 @@ def run_pipeline(xry_path: Path) -> VerifyResult:
             ),
         )
 
-    for phase_name, compiled in phases:
+    # Build, solve and discard one phase at a time; stop at the first terminal result
+    # (iter_phases is lazy, so deeper phases are never constructed after it).
+    for phase_name, compiled in compiler.iter_phases(spec):
         status, trace, loop_start, detail = _solve_and_certify(compiled)
+        del compiled
         if status == "UNSAT":
             continue
         if status == "REJECTED":
@@ -216,33 +330,60 @@ def run_pipeline(xry_path: Path) -> VerifyResult:
     return VerifyResult(status="VERIFIED", mode=mode, detail=msg)
 
 
+def run_pipeline(xry_path: Path) -> VerifyResult:
+    """Read the spec once and verify exactly the text that was read."""
+    return verify_text(_read_input(xry_path))
+
+
 def run_tt_proof(xrytt_path: Path) -> VerifyResult:
-    _read_input(xrytt_path)  # unreadable file: ERROR (exit 2), not a REJECTED proof
-    res = subprocess.run(
-        [_require_kernel(TT_BIN), str(xrytt_path)],
-        capture_output=True,
-        text=True,
-    )
-    if res.returncode == 0:
-        return VerifyResult(status="VERIFIED", mode="tt", detail=res.stdout.strip())
-    return VerifyResult(status="REJECTED", mode="tt", detail=res.stderr.strip())
+    """Read the proof once and give xiryu-tt a private read-only snapshot of exactly those
+    bytes. (xiryu-tt opening the path itself would re-read it: a pipe such as /dev/stdin
+    would then be at EOF, and a file replaced in between would be checked instead.)"""
+    data = _read_input_bytes(xrytt_path)  # unreadable file: ERROR (exit 2), not a REJECTED proof
+    tt = _require_kernel(TT_BIN)
+    with _private_dir() as tmp:
+        snap = tmp / "proof.xrytt"
+        snap.write_bytes(data)
+        snap.chmod(0o444)
+        code, out, err = _run_tool([tt, str(snap)], "xiryu-tt")
+    if code == 0:
+        return VerifyResult(status="VERIFIED", mode="tt", detail=out.strip())
+    if code == 1:  # parse error, ill-typed or duplicate definition
+        return VerifyResult(status="REJECTED", mode="tt", detail=err.strip())
+    raise ToolError(_abnormal("xiryu-tt", code, err))
 
 
 CTI_TITLE = "Counterexample-to-Induction (CTI) Trace (Step 0 may be unreachable):"
 
 
+def _format_state(state: dict) -> str:
+    shown = []
+    for name, value in state.items():
+        if isinstance(value, bool):
+            if value:
+                shown.append(name)
+        else:
+            shown.append(f"{name}=={value}")
+    return ", ".join(shown) if shown else "(none)"
+
+
 def format_trace(
-    trace: list[dict[str, bool]],
+    trace: list[dict],
     loop_start: int | None = None,
     title: str = "Counterexample Trace:",
 ) -> str:
     lines = [title]
     for t, state in enumerate(trace):
-        active = [k.replace("__", "==") for k, v in state.items() if v]
         prefix = "  [LOOP START] " if loop_start == t else "               "
-        lines.append(f"{prefix}Step {t}: {', '.join(active) if active else '(none)'}")
+        lines.append(f"{prefix}Step {t}: {_format_state(state)}")
     if loop_start is not None:
-        lines.append(f"  ---> Infinite loop back to Step {loop_start} (Liveness violated)")
+        last = len(trace) - 1
+        # The lasso is closed by state equality, not by an extra transition: the final
+        # state *is* the loop-start state, so Steps loop_start..last-1 repeat forever.
+        lines.append(
+            f"  ---> Step {last} equals Step {loop_start}: Steps {loop_start}..{last - 1} "
+            "repeat forever (Liveness violated)"
+        )
     return "\n".join(lines)
 
 

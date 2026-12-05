@@ -6,8 +6,9 @@ Do NOT include markdown code fences or explanations.
 - `mode bmc | induction | ltl` : Verification mode (default: `bmc`)
 - `steps N` : Number of transitions, non-negative integer (default 0 = static check of the initial states; `ltl` needs >= 1; `induction` accepts 0)
 - `var <name>` : Boolean variable
-- `enum <name> = v1 | v2 | v3` : Finite enum (auto-expanded to mutually exclusive vars)
-- `int <name> lo..hi` : Bounded integer (auto-expanded to mutually exclusive vars)
+- `enum <name> = v1 | v2 | v3` : Finite enum (auto-expanded to mutually exclusive vars; values must be distinct)
+- `int <name> lo..hi` : Bounded integer (auto-expanded to mutually exclusive vars; lo <= hi, bounds may be negative, e.g. `int t -2..1` with `t==-2`)
+- Declare each name once (a second `var`/`enum`/`int` with the same name is an error); `not`, `and`, `or`, `next` are reserved
 - `init <expr>` : Initial state at Step 0
 - `rule <expr>` : Assumption imposed at every step. It is NOT checked: use it only for facts of the domain model, never for the requirement being verified (put that in `forbid`). Contradictory `init`/`rule` lines make the result VACUOUS.
 - `trans <expr>` : Transition rule from Step t to t+1 (use `next.<var>` or `next.<enum>==v`). `next.` is allowed ONLY in `trans`. Variables not constrained by `trans` change arbitrarily; write frame conditions.

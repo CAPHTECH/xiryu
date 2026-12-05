@@ -4,7 +4,8 @@
   python3 tests/differential/run_diff.py --count 2000 --seed 1
   python3 tests/differential/run_diff.py --compiler /path/to/faulty_bmc_compiler.py --count 300
 
-Exit code 0 iff no MISMATCH-* category occurred.
+Exit code 0 iff no MISMATCH-* category occurred. CaDiCaL is selected like the product:
+XIRYU_CADICAL, then `cadical` on PATH.
 """
 from __future__ import annotations
 
@@ -23,10 +24,10 @@ import harness  # noqa: E402
 _RUNNER = None
 
 
-def _init(compiler, cadical_dir):
+def _init(compiler):
     global _RUNNER
     sys.dont_write_bytecode = True
-    _RUNNER = harness.setup_env(compiler, cadical_dir)
+    _RUNNER = harness.setup_env(compiler)
 
 
 def _work(item):
@@ -42,7 +43,6 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--workers", type=int, default=min(16, mp.cpu_count()))
     ap.add_argument("--compiler", default=None, help="alternative bmc_compiler.py (calibration)")
-    ap.add_argument("--cadical-dir", default=None)
     ap.add_argument("--no-probes", action="store_true")
     ap.add_argument("--mode", choices=gen.MODES, default=None, help="generate only this mode")
     ap.add_argument("--save-repros", action="store_true", help="shrink and save repros")
@@ -55,7 +55,7 @@ def main(argv=None) -> int:
     by_mode = collections.defaultdict(collections.Counter)
     examples = collections.defaultdict(list)
     statuses = collections.defaultdict(collections.Counter)
-    with mp.Pool(args.workers, initializer=_init, initargs=(args.compiler, args.cadical_dir)) as pool:
+    with mp.Pool(args.workers, initializer=_init, initargs=(args.compiler,)) as pool:
         for meta, cat, why, text, status in pool.imap_unordered(_work, items, chunksize=4):
             by_mode[meta["mode"]][cat] += 1
             statuses[meta["mode"]][status] += 1
@@ -76,7 +76,7 @@ def main(argv=None) -> int:
 
     saved = []
     if args.save_repros and examples:
-        _init(args.compiler, args.cadical_dir)
+        _init(args.compiler)
         for cat, exs in sorted(examples.items()):
             for meta, why, text in exs[: args.max_shrink]:
                 small = harness.shrink(text, _RUNNER, cat, meta["tags"])

@@ -11,7 +11,13 @@ parse is a spec error: `[xiryu] SPEC ERROR: <msg>` on stderr, exit 2, nothing ve
   initial states. `ltl` needs $N \ge 1$. `induction` accepts `0` (then the inductive step uses one transition).
 * `var <name>` — Declares a boolean state variable.
 * `enum <name> = v1 | v2 | ...` — Declares a finite enum (one-hot encoded with mutual exclusion).
-* `int <name> lo..hi` — Declares a bounded integer (one-hot encoded; no arithmetic or `<`).
+* `int <name> lo..hi` — Declares a bounded integer (one-hot encoded; no arithmetic or `<`). `lo <= hi`; bounds
+  may be negative (`int t -2..1`, compared as `t==-2`).
+* Names: letters, digits and `_`, not starting with a digit; `not`, `and`, `or`, `next` are reserved. Each name
+  may be declared once (a second `var`/`enum`/`int` with the same name, also of another kind, is a spec error).
+  Enum values: letters, digits and `_` (may start with a digit), no duplicates, at least one value. Any spelling
+  is safe: each declared variable/value is its own CNF variable (e.g. `enum a = _x | y` and `enum a_ = x | z`
+  do not interfere).
 * `init <expr>` — Constraint holding at Step 0.
 * `rule <expr>` — **Assumption** imposed at every step $0 \dots N$ (and inside the inductive step). It is not
   checked: a wrong `rule` removes behaviours and can hide violations. Put properties to be proved in `forbid`.
@@ -30,7 +36,9 @@ parse is a spec error: `[xiryu] SPEC ERROR: <msg>` on stderr, exit 2, nothing ve
 * `induction`: base cases as in `bmc`, then the inductive step with $k = N+1$. Proof: `INFINITE-STEP VERIFIED`.
   Base-case failure: `VIOLATION`. Inductive-step failure: `INCONCLUSIVE` with a counterexample to induction.
 * `ltl`: bounded. `NO LASSO WITHIN N STEPS (bounded LTL)` means no lasso-shaped counterexample with at most $N$
-  transitions exists; there is no fairness, and runs that end in a deadlock are not counterexamples.
+  transitions exists; there is no fairness, and runs that end in a deadlock are not counterexamples. A
+  `VIOLATION` lasso always has exactly $N$ transitions (one query at the requested bound; not necessarily the
+  shortest lasso): Step $N$ equals the `[LOOP START]` Step $l$, and Steps $l \dots N-1$ repeat forever.
 
 ### Expressions (`init` / `rule` / `trans`)
 Each expression is exactly one clause; only these shapes exist (no other parentheses or nesting):

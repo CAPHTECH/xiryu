@@ -1,6 +1,7 @@
 import subprocess
 from pathlib import Path
-from runner import print_check_result, run_pipeline
+from bmc_compiler import XrySpecError
+from runner import InputFileError, ToolError, XiryuError, _read_input, print_check_result, verify_text
 
 PROMPT_PATH = Path(__file__).parent / "prompts/forge_system.md"
 
@@ -8,34 +9,43 @@ PROMPT_PATH = Path(__file__).parent / "prompts/forge_system.md"
 def forge_from_requirements(
     req_path: Path, out_xry_path: Path, llm_cmd: list[str]
 ) -> int:
-    system_prompt = PROMPT_PATH.read_text()
-    req_text = req_path.read_text()
+    """Generate a spec with the LLM command, write it to `out_xry_path` and verify exactly
+    the generated text. Usage, file and tool failures raise XiryuError (the CLI prints one
+    `[xiryu] ERROR:` line, exit 2); an invalid generated spec prints
+    `[forge] Generated .xry is invalid: ...` and returns 2."""
+    if not llm_cmd:
+        raise XiryuError("--llm-cmd is empty; give the LLM command line (default: 'claude -p')")
+    system_prompt = _read_input(PROMPT_PATH)
+    req_text = _read_input(req_path)
     full_prompt = f"{system_prompt}\n\n---\n# Requirements\n\n{req_text}\n"
 
     print(f"[forge] Generating .xry via: {' '.join(llm_cmd)}")
     try:
-        proc = subprocess.run(
-            llm_cmd,
-            input=full_prompt,
-            capture_output=True,
-            text=True,
-        )
-    except FileNotFoundError:
-        print(f"[forge] LLM command not found: {llm_cmd[0]}")
-        return 2
+        proc = subprocess.run(llm_cmd, input=full_prompt.encode("utf-8"), capture_output=True)
+    except FileNotFoundError as e:
+        raise ToolError(f"LLM command not found: {llm_cmd[0]}") from e
+    except OSError as e:
+        raise ToolError(f"cannot run LLM command {llm_cmd[0]}: {e.strerror or e}") from e
+    try:
+        stdout, stderr = proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8", "replace")
+    except UnicodeDecodeError as e:
+        raise ToolError(f"LLM command wrote non-UTF-8 output: {llm_cmd[0]}") from e
     if proc.returncode != 0:
-        print(f"[forge] LLM command failed:\n{proc.stderr}")
-        return 2
+        last = stderr.strip().splitlines()[-1:] or [""]
+        how = f"was killed by signal {-proc.returncode}" if proc.returncode < 0 else f"exited with code {proc.returncode}"
+        raise ToolError(f"LLM command failed ({llm_cmd[0]} {how})" + (f": {last[0]}" if last[0] else ""))
 
-    lines = [
-        l for l in proc.stdout.strip().splitlines() if not l.strip().startswith("```")
-    ]
-    out_xry_path.write_text("\n".join(lines) + "\n")
+    lines = [l for l in stdout.strip().splitlines() if not l.strip().startswith("```")]
+    generated = "\n".join(lines) + "\n"
+    try:
+        out_xry_path.write_text(generated)
+    except OSError as e:
+        raise InputFileError(f"cannot write {out_xry_path}: {e.strerror or e}") from e
     print(f"[forge] Wrote: {out_xry_path}")
 
     try:
-        res = run_pipeline(out_xry_path)
-    except ValueError as e:
+        res = verify_text(generated)
+    except XrySpecError as e:
         print(f"[forge] Generated .xry is invalid: {e}")
         return 2
     return print_check_result(res)

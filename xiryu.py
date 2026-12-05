@@ -15,6 +15,7 @@ from runner import XiryuError, print_check_result, run_pipeline, run_tt_proof
 #   check/forge: VERIFIED 0, VIOLATION 1, SPEC ERROR / ERROR 2, INCONCLUSIVE / VACUOUS 3, REJECTED 4
 #   meta:        0 every mutant caught, 1 otherwise (base not VERIFIED, WARN or UNDECIDED), 2 errors
 #   prove:       VERIFIED 0, REJECTED 1 (the proof term does not type-check), ERROR 2
+#                (including xiryu-tt killed by a signal or exiting with another code)
 
 
 def main() -> None:
@@ -67,10 +68,11 @@ def _dispatch(args: argparse.Namespace) -> None:
         sys.exit(0 if ok else 1)
 
     elif args.cmd == "forge":
-        code = forge_from_requirements(
-            args.requirements, args.out, shlex.split(args.llm_cmd)
-        )
-        sys.exit(code)
+        try:
+            llm_cmd = shlex.split(args.llm_cmd)
+        except ValueError as e:
+            raise XiryuError(f"--llm-cmd cannot be split into a command line ({e}): {args.llm_cmd!r}") from e
+        sys.exit(forge_from_requirements(args.requirements, args.out, llm_cmd))
 
     elif args.cmd == "prove":
         res = run_tt_proof(args.proof)

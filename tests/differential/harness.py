@@ -8,6 +8,8 @@ Categories
   (VACUOUS must coincide with "no state satisfies init + rules" in the reference)
   OK-ltl-bound               exact liveness violation, no lasso within the bound,
                              pipeline VERIFIED (bounded-lasso incompleteness)
+  OK-ltl-other-convention    pipeline VERIFIED; only a loop-edge T(s_N,s_l) lasso fits
+                             the bound (the selected convention is s_N == s_l)
   AMBIG-*                    disagreement explained by an undocumented choice
   MISMATCH-*                 unexplained -> compiler bug or reference bug; triage
 """
@@ -15,15 +17,12 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
-import os
 import sys
-import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 FORGE = REPO / "xiryu-forge"
-DEFAULT_CADICAL_DIR = ""  # set XIRYU_CADICAL_DIR, or put cadical on PATH
 REPROS = HERE / "repros"
 
 if str(HERE) not in sys.path:
@@ -36,35 +35,27 @@ import reference as ref  # noqa: E402
 ALT_PARSES = [("flat", "right"), ("or", "right"), ("std", "left"), ("flat", "left"), ("or", "left")]
 
 
-def setup_env(compiler_path: str | None = None, cadical_dir: str | None = None):
-    """Prepare PATH for cadical and optionally swap in an alternative compiler module
-    (used for fault-injection calibration). Returns the runner module."""
-    cdir = cadical_dir or os.environ.get("XIRYU_CADICAL_DIR", DEFAULT_CADICAL_DIR)
-    if cdir and cdir not in os.environ.get("PATH", "").split(os.pathsep):
-        os.environ["PATH"] = cdir + os.pathsep + os.environ.get("PATH", "")
+def setup_env(compiler_path: str | None = None):
+    """Return the runner module, optionally with an alternative compiler module swapped in
+    (fault-injection calibration). CaDiCaL is selected exactly as by the product
+    (`runner.find_cadical`: XIRYU_CADICAL, then `cadical` on PATH); nothing here changes
+    PATH or the environment."""
     import runner  # noqa: WPS433
 
     if compiler_path:
         spec = importlib.util.spec_from_file_location("bmc_compiler_under_test", compiler_path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        runner.compile_xry = mod.compile_xry
+        runner.compiler = mod
     else:
         import bmc_compiler
 
-        runner.compile_xry = bmc_compiler.compile_xry
+        runner.compiler = bmc_compiler
     return runner
 
 
 def run_pipeline_text(runner, text: str):
-    with tempfile.NamedTemporaryFile("w", suffix=".xry", delete=False,
-                                     dir=os.environ.get("XIRYU_DIFF_TMP")) as fh:
-        fh.write(text)
-        p = Path(fh.name)
-    try:
-        return runner.run_pipeline(p)
-    finally:
-        p.unlink(missing_ok=True)
+    return runner.verify_text(text)
 
 
 def _judge(spec, rv: dict, res) -> tuple[str, str]:
@@ -79,7 +70,7 @@ def _judge(spec, rv: dict, res) -> tuple[str, str]:
         # Only legal for a failed k-induction step after all base cases passed.
         if spec.mode != "induction" or res.phase != "inductive_step":
             return "MISMATCH-inconclusive", f"mode={spec.mode} phase={res.phase}"
-        ok, why = ref.validate_trace(spec, res.phase, res.trace, res.loop_start)
+        ok, why = ref.validate_trace(spec, res.phase, res.trace, res.loop_start, rv)
         if not ok:
             return "MISMATCH-bad-trace", f"phase={res.phase}: {why}"
         if rv["bmc_prefix"]:
@@ -90,7 +81,7 @@ def _judge(spec, rv: dict, res) -> tuple[str, str]:
         return "OK-induction-inconclusive", f"exact={rv['exact']} {why}"
     viol = res.status == "VIOLATION"
     if viol:
-        ok, why = ref.validate_trace(spec, res.phase, res.trace, res.loop_start)
+        ok, why = ref.validate_trace(spec, res.phase, res.trace, res.loop_start, rv)
         if not ok:
             return "MISMATCH-bad-trace", f"phase={res.phase}: {why}"
     else:
@@ -121,16 +112,17 @@ def _judge(spec, rv: dict, res) -> tuple[str, str]:
         if step_fail:
             return "MISMATCH-induction-step", "VERIFIED although the (k=steps+1)-induction step fails in the reference"
         return "match", ""
-    # ltl
+    # ltl: the selected convention (s_N == s_l, one query at depth N = steps) is the
+    # pass/fail oracle; the loop-edge convention T(s_N, s_l) is only a diagnostic.
     exact, bt, be = rv["exact"], rv["bounded_trans"], rv["bounded_eq"]
     if viol:
-        if not exact or ("s_N==s_l" in why and not be) or ("T(s_N,s_l)" in why and not bt):
-            return "MISMATCH-ltl-ref", f"valid lasso ({why}) but reference exact={exact} bt={bt} be={be}"
+        if not (exact and be):
+            return "MISMATCH-ltl-ref", f"valid lasso ({why}) but reference exact={exact} be={be}"
         return "match", why
-    if bt and not be:
-        return "AMBIG-ltl-loop-convention", "lasso exists with loop edge T(s_N,s_l) but not with s_N==s_l"
+    if be:
+        return "MISMATCH-ltl-missed-lasso", f"VERIFIED but a bounded s_N==s_l lasso exists (bt={bt})"
     if bt:
-        return "MISMATCH-ltl-missed-lasso", f"VERIFIED but bounded lasso exists (bt={bt} be={be})"
+        return "OK-ltl-other-convention", "only a loop-edge T(s_N,s_l) lasso fits the bound (diagnostic)"
     if exact:
         return "OK-ltl-bound", "liveness violated only by lassos longer than the bound"
     return "match", ""
