@@ -1,5 +1,7 @@
 """`prove` (xiryu-tt): positive case and ill-typed / malformed proofs that must be REJECTED."""
+import tempfile
 import unittest
+from pathlib import Path
 
 from helpers import FIXTURES, requires_tt, result_line, run_cli
 
@@ -36,6 +38,22 @@ class ProveTest(unittest.TestCase):
                 self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "REJECTED")
                 self.assertIn(reason, proc.stdout)
                 self.assertNotIn("ALL THEOREMS QED", proc.stdout)
+
+    def test_earlier_qed_lines_and_normalization_hint_shown_on_failure(self):
+        proof = (
+            "(def add (-> Nat Nat Nat)\n"
+            "  (Lam ((x Nat) (y Nat)) (NatRec (Lam _ Nat Nat) y (Lam ((_ Nat) (ih Nat)) (Succ ih)) x)))\n"
+            "(def two_plus_two (Eq Nat (App add 2 2) 5) (Refl Nat 5))\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "bad.xrytt"
+            p.write_text(proof)
+            proc = run_cli("prove", str(p))
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "REJECTED")
+        self.assertIn("QED [add]", proc.stdout)
+        self.assertIn("REJECTED [two_plus_two]: Type mismatch:", proc.stdout)
+        self.assertIn("(normalizes to: (Eq Nat 4 5))", proc.stdout)
 
 
 if __name__ == "__main__":

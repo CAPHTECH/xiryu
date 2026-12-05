@@ -90,12 +90,12 @@ Nothing was checked against the property. Two causes, distinguished by the Detai
 `meta` first runs `check`; if that is not VERIFIED it prints `FAIL: Base spec must be VERIFIED` and exits 1.
 Then it weakens the spec one line at a time and reruns: every line that starts with `rule `, `trans `, `fair `,
 `weak_fair ` or `strong_fair ` is deleted, and every `action` has its guard replaced by `true`
-(shown as `'<line>  [guard -> true]'`). Each mutant allows at least the runs of the original.
-- `PASS (caught): '<line>'` — the mutant gives VIOLATION: the line is needed for the property.
-- `WARN (redundant or weak check -> VERIFIED): '<line>'` — the property still holds without it. Possible reasons:
+(shown as `'<file>:<n>: <line>  [guard -> true]'`). Each mutant allows at least the runs of the original.
+- `PASS (caught): '<file>:<n>: <line>'` — the mutant gives VIOLATION: the line is needed for the property.
+- `WARN (redundant or weak check -> VERIFIED): '<file>:<n>: <line>'` — the property still holds without it. Possible reasons:
   the line is irrelevant to this property (common for frame conditions in the "safe" direction), another line
   implies it, the property is too weak, or the model is vacuous. A WARN is not a bug by itself; explain each one.
-- `UNDECIDED (mutant -> <STATUS>; not counted as caught): '<line>'` — the mutant was INCONCLUSIVE, VACUOUS,
+- `UNDECIDED (mutant -> <STATUS>; not counted as caught): '<file>:<n>: <line>'` — the mutant was INCONCLUSIVE, VACUOUS,
   REJECTED or a SPEC ERROR, so the deletion was not shown to matter. In induction mode a larger `steps` can let the
   base case find the mutant's violation (then it becomes PASS).
 Exit 0 only if at least one mutant was generated and every mutant was PASS. A spec with no mutable line prints
@@ -112,10 +112,11 @@ Exit 0 only if at least one mutant was generated and every mutant was PASS. A sp
 
 ## Errors are not results (exit 2, one line on stderr, no `Result:` line)
 
-`[xiryu] SPEC ERROR: line N: <msg>` means the spec was not checked at all (`line N` is the 1-based line; errors about
-the whole file, such as a missing property, have no line). Common ones:
+`[xiryu] SPEC ERROR: <file>:<n>: <msg>` means the spec was not checked at all (`<n>` is the 1-based line in that
+file, which may be an `include`d file; text read from stdin shows `line <n>:`; errors about the whole spec, such as
+a missing property, have no location). Common ones:
 
-| Message (after `SPEC ERROR: line N: `) | Cause | Fix |
+| Message (after `SPEC ERROR: <file>:<n>: `) | Cause | Fix |
 | :--- | :--- | :--- |
 | `Expected expression, got end of line` / ``Expected `)`, got end of line`` | incomplete expression (`forbid a or`, `rule (a`) | complete it |
 | ``Trailing `#` comments are not supported`` | `rule a # note` | comment on its own line |

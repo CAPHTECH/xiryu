@@ -324,7 +324,14 @@ fn def_eq(t1: &Term, t2: &Term, defs: &HashMap<String, Term>, c: &mut usize) -> 
         (Term::Type(u1), Term::Type(u2)) => u1 == u2,
         (Term::Nat, Term::Nat) | (Term::Zero, Term::Zero) => true,
         (Term::Var(x), Term::Var(y)) => x == y,
-        (Term::Succ(n1), Term::Succ(n2)) => def_eq(n1, n2, defs, c),
+        (Term::Succ(n1), Term::Succ(n2)) => {
+            let (mut a, mut b) = (n1.as_ref(), n2.as_ref());
+            while let (Term::Succ(a2), Term::Succ(b2)) = (a, b) {
+                a = a2.as_ref();
+                b = b2.as_ref();
+            }
+            def_eq(a, b, defs, c)
+        }
         (Term::App(f1, a1), Term::App(f2, a2)) => def_eq(f1, f2, defs, c) && def_eq(a1, a2, defs, c),
         (Term::Pi(x1, a1, b1), Term::Pi(x2, a2, b2)) | (Term::Lam(x1, a1, b1), Term::Lam(x2, a2, b2)) => {
             if !def_eq(a1, a2, defs, c) { return false; }
@@ -439,6 +446,21 @@ fn is_non_dep_arrow(x: &str, b: &Term) -> bool {
     !fv.contains(x)
 }
 
+fn as_nat_literal(t: &Term) -> Option<usize> {
+    let mut n = 0usize;
+    let mut cur = t;
+    loop {
+        match cur {
+            Term::Zero => return Some(n),
+            Term::Succ(inner) => {
+                n = n.checked_add(1)?;
+                cur = inner.as_ref();
+            }
+            _ => return None,
+        }
+    }
+}
+
 fn format_term(t: &Term, map: &HashMap<String, String>) -> String {
     let disp = |x: &str| -> String {
         map.get(x)
@@ -448,9 +470,15 @@ fn format_term(t: &Term, map: &HashMap<String, String>) -> String {
     match t {
         Term::Type(u) => format!("(Type {})", u),
         Term::Nat => "Nat".to_string(),
-        Term::Zero => "Zero".to_string(),
+        Term::Zero => "0".to_string(),
         Term::Var(x) => disp(x),
-        Term::Succ(n) => format!("(Succ {})", format_term(n, map)),
+        Term::Succ(inner) => {
+            if let Some(n) = as_nat_literal(t) {
+                n.to_string()
+            } else {
+                format!("(Succ {})", format_term(inner, map))
+            }
+        }
         Term::Pi(x, a, b) => {
             if is_non_dep_arrow(x, b) {
                 let mut parts = vec![format_term(a, map)];
@@ -505,6 +533,155 @@ fn format_term(t: &Term, map: &HashMap<String, String>) -> String {
     }
 }
 
+// Display-only normalization for "(normalizes to: ...)" hints in error messages. It never
+// affects acceptance. Every reduction step costs fuel, every term it builds or inspects must
+// stay within HINT_MAX_NODES nodes, and the whole result within the same node budget; when a
+// limit is hit the hint is dropped (an exponential blow-up or a long Succ chain must not turn
+// a quick REJECTED into a hang, OOM or stack overflow).
+const NORMALIZE_FUEL: usize = 10_000;
+const HINT_MAX_NODES: usize = 1_000;
+
+struct Budget {
+    fuel: usize,
+    nodes: usize,
+    aborted: bool,
+}
+
+/// true iff `t` has at most `limit` nodes (stops counting as soon as the limit is passed;
+/// recursion depth is at most `limit`).
+fn size_le(t: &Term, limit: usize) -> bool {
+    fn go(t: &Term, left: &mut usize) -> bool {
+        if *left == 0 {
+            return false;
+        }
+        *left -= 1;
+        match t {
+            Term::Type(_) | Term::Nat | Term::Zero | Term::Var(_) => true,
+            Term::Succ(a) => go(a, left),
+            Term::Pi(_, a, b) | Term::Lam(_, a, b) | Term::App(a, b) | Term::Refl(a, b) => go(a, left) && go(b, left),
+            Term::Eq(a, x, y) => go(a, left) && go(x, left) && go(y, left),
+            Term::NatRec(p, b, s, n) => go(p, left) && go(b, left) && go(s, left) && go(n, left),
+            Term::EqRec(a, x, p, px, y, e) => {
+                go(a, left) && go(x, left) && go(p, left) && go(px, left) && go(y, left) && go(e, left)
+            }
+        }
+    }
+    let mut left = limit;
+    go(t, &mut left)
+}
+
+/// Spend one reduction step on producing `next`; abort the hint if it is too large.
+fn hint_step(next: Term, b: &mut Budget) -> Option<Term> {
+    if b.fuel == 0 || b.aborted {
+        return None;
+    }
+    b.fuel -= 1;
+    if !size_le(&next, HINT_MAX_NODES) {
+        b.aborted = true;
+        return None;
+    }
+    Some(next)
+}
+
+fn whnf_hint(t: &Term, defs: &HashMap<String, Term>, c: &mut usize, b: &mut Budget) -> Term {
+    if b.fuel == 0 || b.aborted {
+        return t.clone();
+    }
+    match t {
+        Term::Var(x) => match defs.get(x) {
+            Some(d) => match hint_step(d.clone(), b) {
+                Some(d) => whnf_hint(&d, defs, c, b),
+                None => t.clone(),
+            },
+            None => t.clone(),
+        },
+        Term::App(f, a) => match whnf_hint(f, defs, c, b) {
+            Term::Lam(x, _, body) if b.fuel > 0 && !b.aborted => match hint_step(subst(&body, &x, a, c), b) {
+                Some(r) => whnf_hint(&r, defs, c, b),
+                None => t.clone(),
+            },
+            f2 => Term::App(Box::new(f2), a.clone()),
+        },
+        Term::NatRec(p, z, s, n) => match whnf_hint(n, defs, c, b) {
+            Term::Zero if b.fuel > 0 && !b.aborted => match hint_step((**z).clone(), b) {
+                Some(r) => whnf_hint(&r, defs, c, b),
+                None => t.clone(),
+            },
+            Term::Succ(k) if b.fuel > 0 && !b.aborted => {
+                let rec = Term::NatRec(p.clone(), z.clone(), s.clone(), k.clone());
+                let step = Term::App(Box::new(Term::App(s.clone(), k)), Box::new(rec));
+                match hint_step(step, b) {
+                    Some(r) => whnf_hint(&r, defs, c, b),
+                    None => t.clone(),
+                }
+            }
+            n2 => Term::NatRec(p.clone(), z.clone(), s.clone(), Box::new(n2)),
+        },
+        Term::EqRec(a, x, p, px, y, eq) => match whnf_hint(eq, defs, c, b) {
+            Term::Refl(_, _) if b.fuel > 0 && !b.aborted => match hint_step((**px).clone(), b) {
+                Some(r) => whnf_hint(&r, defs, c, b),
+                None => t.clone(),
+            },
+            eq2 => Term::EqRec(a.clone(), x.clone(), p.clone(), px.clone(), y.clone(), Box::new(eq2)),
+        },
+        _ => t.clone(),
+    }
+}
+
+fn normalize_hint(t: &Term, defs: &HashMap<String, Term>, c: &mut usize, b: &mut Budget) -> Term {
+    if b.aborted {
+        return t.clone();
+    }
+    if b.nodes == 0 {
+        b.aborted = true;
+        return t.clone();
+    }
+    b.nodes -= 1;
+    let w = whnf_hint(t, defs, c, b);
+    if b.fuel == 0 || b.aborted {
+        return w;
+    }
+    let mut n = |x: &Term, b: &mut Budget| Box::new(normalize_hint(x, defs, c, b));
+    match w {
+        Term::Type(_) | Term::Nat | Term::Zero | Term::Var(_) => w,
+        Term::Succ(a) => Term::Succ(n(&a, b)),
+        Term::Pi(x, a, body) => { let a2 = n(&a, b); Term::Pi(x, a2, n(&body, b)) }
+        Term::Lam(x, a, body) => { let a2 = n(&a, b); Term::Lam(x, a2, n(&body, b)) }
+        Term::App(f, a) => { let f2 = n(&f, b); Term::App(f2, n(&a, b)) }
+        Term::NatRec(p, z, s, k) => {
+            let (p2, z2, s2) = (n(&p, b), n(&z, b), n(&s, b));
+            Term::NatRec(p2, z2, s2, n(&k, b))
+        }
+        Term::Eq(a, x, y) => { let (a2, x2) = (n(&a, b), n(&x, b)); Term::Eq(a2, x2, n(&y, b)) }
+        Term::Refl(a, x) => { let a2 = n(&a, b); Term::Refl(a2, n(&x, b)) }
+        Term::EqRec(a, x, p, px, y, e) => {
+            let (a2, x2, p2, px2, y2) = (n(&a, b), n(&x, b), n(&p, b), n(&px, b), n(&y, b));
+            Term::EqRec(a2, x2, p2, px2, y2, n(&e, b))
+        }
+    }
+}
+
+/// The "(normalizes to: ...)" / "(partially normalized: ...)" line for `t`, or "" when the
+/// term does not reduce, or the hint would exceed its budget.
+fn reduction_hint(t: &Term, shown: &str, defs: &HashMap<String, Term>, c: &mut usize) -> String {
+    if !size_le(t, HINT_MAX_NODES) {
+        return String::new();
+    }
+    let mut b = Budget { fuel: NORMALIZE_FUEL, nodes: HINT_MAX_NODES, aborted: false };
+    let n = normalize_hint(t, defs, c, &mut b);
+    if b.aborted || !size_le(&n, HINT_MAX_NODES) {
+        return String::new();
+    }
+    let s = pretty_single(&n);
+    if s == shown {
+        String::new()
+    } else if b.fuel == 0 {
+        format!("\n            (partially normalized: {})", s)
+    } else {
+        format!("\n            (normalizes to: {})", s)
+    }
+}
+
 fn pretty_single(t: &Term) -> String {
     let map = build_display_map(&[t]);
     format_term(t, &map)
@@ -517,7 +694,11 @@ fn infer(t: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<String, Term>, c:
         Term::Zero => Ok(Term::Nat),
         Term::Var(x) => ctx.get(x).cloned().ok_or_else(|| format!("Unbound var: {}", split_internal_name(x).0)),
         Term::Succ(n) => {
-            check(n, &Term::Nat, ctx, defs, c)?;
+            let mut cur = n.as_ref();
+            while let Term::Succ(inner) = cur {
+                cur = inner.as_ref();
+            }
+            check(cur, &Term::Nat, ctx, defs, c)?;
             Ok(Term::Nat)
         }
         Term::Pi(x, a, b) => {
@@ -543,12 +724,12 @@ fn infer(t: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<String, Term>, c:
         },
         Term::NatRec(p, base, step, n) => {
             let p_ty = whnf(&infer(p, ctx, defs, c)?, defs, c);
-            match p_ty {
-                Term::Pi(_, dom, cod) if def_eq(&dom, &Term::Nat, defs, c) => match whnf(&cod, defs, c) {
+            match &p_ty {
+                Term::Pi(_, dom, cod) if def_eq(dom, &Term::Nat, defs, c) => match whnf(cod, defs, c) {
                     Term::Type(_) => {}
-                    _ => return Err("NatRec motive must return Type".into()),
+                    other => return Err(format!("NatRec motive must return Type, got {}", pretty_single(&other))),
                 },
-                _ => return Err("NatRec motive must have type Nat -> Type u".into()),
+                other => return Err(format!("NatRec motive must have type Nat -> Type u, got {}", pretty_single(other))),
             };
             check(base, &Term::App(p.clone(), Box::new(Term::Zero)), ctx, defs, c)?;
             // Binder names must not capture free variables of the motive `p`.
@@ -581,12 +762,31 @@ fn infer(t: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<String, Term>, c:
             expect_type(a, ctx, defs, c)?;
             check(x, a, ctx, defs, c)?;
             check(y, a, ctx, defs, c)?;
-            match whnf(&infer(p, ctx, defs, c)?, defs, c) {
-                Term::Pi(_, dom, cod) if def_eq(&dom, a, defs, c) => match whnf(&cod, defs, c) {
+            match &whnf(&infer(p, ctx, defs, c)?, defs, c) {
+                Term::Pi(_, dom, cod) if def_eq(dom, a, defs, c) => match whnf(cod, defs, c) {
                     Term::Type(_) => {}
-                    _ => return Err("EqRec motive must return Type".into()),
+                    other @ Term::Pi(..) => {
+                        return Err(format!(
+                            "EqRec motive must return Type, got {} (EqRec takes a 1-argument motive `(Lam z {} <Type>)`, not a path argument)",
+                            pretty_single(&other),
+                            pretty_single(a),
+                        ));
+                    }
+                    other => {
+                        return Err(format!(
+                            "EqRec motive must return Type, got {} (expected `(-> {} (Type u))`)",
+                            pretty_single(&other),
+                            pretty_single(a),
+                        ));
+                    }
                 },
-                _ => return Err("EqRec motive must have type A -> Type u".into()),
+                other => {
+                    return Err(format!(
+                        "EqRec motive must have type A -> Type u (expected domain {}, got {})",
+                        pretty_single(a),
+                        pretty_single(other),
+                    ));
+                }
             }
             check(px, &Term::App(p.clone(), x.clone()), ctx, defs, c)?;
             check(eq, &Term::Eq(a.clone(), x.clone(), y.clone()), ctx, defs, c)?;
@@ -607,11 +807,14 @@ fn check(t: &Term, expected: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<
     if def_eq(&actual, expected, defs, c) {
         Ok(())
     } else {
+        let exp_s = pretty_single(expected);
+        let act_s = pretty_single(&actual);
+        let exp_hint = reduction_hint(expected, &exp_s, defs, c);
+        let act_hint = reduction_hint(&actual, &act_s, defs, c);
         // Each line is numbered on its own: `x#1` on one line need not be `x#1` on the other.
         Err(format!(
-            "Type mismatch:\n  expected: {}\n  actual:   {}",
-            pretty_single(expected),
-            pretty_single(&actual),
+            "Type mismatch:\n  expected: {}{}\n  actual:   {}{}",
+            exp_s, exp_hint, act_s, act_hint,
         ))
     }
 }

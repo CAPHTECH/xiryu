@@ -30,11 +30,27 @@ def main() -> None:
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_check = sub.add_parser("check", help="Verify a .xry spec (BMC / k-Induction / LTL)")
-    p_check.add_argument("spec", type=Path)
+    p_check = sub.add_parser("check", help="Verify one or more .xry specs (BMC / k-Induction / LTL)")
+    p_check.add_argument("specs", nargs="+", type=Path, metavar="spec")
+    p_check.add_argument(
+        "--auto-steps",
+        nargs="?",
+        const=32,
+        type=int,
+        default=None,
+        metavar="MAX",
+        help="Automatically increase `steps` up to MAX (default: 32) on INCONCLUSIVE in `ltl_complete`/`induction`",
+    )
 
     p_meta = sub.add_parser("meta", help="Run mutation meta-verification on a .xry spec")
     p_meta.add_argument("spec", type=Path)
+    p_meta.add_argument(
+        "--depth",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Search BMC up to depth N when an `induction` mutant returns INCONCLUSIVE",
+    )
 
     p_forge = sub.add_parser("forge", help="Generate .xry from requirements.md and verify")
     p_forge.add_argument("requirements", type=Path)
@@ -66,10 +82,24 @@ def _one_line(e: Exception) -> str:
 
 def _dispatch(args: argparse.Namespace) -> None:
     if args.cmd == "check":
-        sys.exit(print_check_result(run_pipeline(args.spec)))
+        if len(args.specs) == 1:
+            sys.exit(print_check_result(run_pipeline(args.specs[0], auto_steps=args.auto_steps)))
+        worst = 0
+        for spec_path in args.specs:
+            print(f"=== {spec_path} ===")
+            try:
+                code = print_check_result(run_pipeline(spec_path, auto_steps=args.auto_steps))
+            except XrySpecError as e:
+                print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stderr)
+                code = 2
+            except XiryuError as e:
+                print(f"[xiryu] ERROR: {_one_line(e)}", file=sys.stderr)
+                code = 2
+            worst = max(worst, code)
+        sys.exit(worst)
 
     elif args.cmd == "meta":
-        ok = run_meta_verification(args.spec)
+        ok = run_meta_verification(args.spec, depth=args.depth)
         sys.exit(0 if ok else 1)
 
     elif args.cmd == "forge":

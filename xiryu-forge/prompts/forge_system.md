@@ -7,7 +7,7 @@ Do NOT include markdown code fences or explanations.
 - `steps N` : Number of transitions, non-negative integer (default 0 = static check of the initial states; `ltl` / `ltl_complete` need >= 1; `induction` accepts 0)
 - `var <name>` : Boolean variable
 - `enum <name> = v1 | v2 | v3` : Finite enum (auto-expanded to mutually exclusive vars; values must be distinct)
-- `int <name> lo..hi` : Bounded integer (auto-expanded to mutually exclusive vars; lo <= hi, bounds may be negative, e.g. `int t -2..1` with `t==-2`)
+- `int <name> lo..hi` : Bounded integer (auto-expanded to mutually exclusive vars; lo <= hi, bounds may be negative, e.g. `int t -2..1` with `t==-2`, and arithmetic/comparisons `+`, `-`, `==`, `!=`, `<`, `<=`, `>`, `>=` are supported)
 - Declare each name once; `not`, `and`, `or`, `next`, `unchanged`, `true`, `false` are reserved (also as enum values)
 - `init <expr>` : Initial state constraint at Step 0
 - `rule <expr>` : Assumption imposed at every step. It is NOT checked: use it only for domain invariants, never for the requirement being verified (put that in `forbid`). Contradictory `init`/`rule` lines make the result VACUOUS.
@@ -23,6 +23,7 @@ Do NOT include markdown code fences or explanations.
 
 ## Expressions
 - Full boolean expressions with parentheses `( ... )`, `true`, `false`, `unchanged(v1, v2)`
+- Bounded integer arithmetic (`+`, `-`) and comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), including `next.` terms (e.g. `next.fails == fails + 1`, `fails < 3`, `x + y != 2`)
 - Precedence (highest to lowest): `()` > `not` > `and` > `or` > `->` (right-assoc) > `<->` (left-assoc)
 - Literals: `v`, `not v`, `next.v`, `not next.v` (never `next.not v`), `e==val`, `e!=val`, `next.e==val`
-- One directive per line, no trailing comments; `#` starts a comment line
+- One directive per line, no trailing comments; `#` starts a comment line (`include <relative_path>` shares declarations across `.xry` files when writing modular specs)

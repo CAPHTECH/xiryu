@@ -79,9 +79,41 @@ class MetaMutantsTest(unittest.TestCase):
             "mode ltl\nsteps 2\nvar a\ninit not a\n"
             "action set: not a => next.a\naction idle: not a => true\naction stay: a => true\n"
             "weak_fair set\neventually a\n")
-        self.assertIn("'weak_fair set'", out)
+        self.assertIn("s.xry:8: weak_fair set'", out)
         self.assertIn("[guard -> true]", out)
-        self.assertIn("PASS (caught): 'weak_fair set'", out)
+        self.assertIn("PASS (caught): 's.xry:8: weak_fair set'", out)
+
+
+class IncludeAndLimitsTest(unittest.TestCase):
+    def test_duplicate_steps_is_an_error_also_across_includes(self):
+        import tempfile
+        with self.assertRaises(XrySpecError):
+            bmc_compiler.parse_spec("steps 3\nsteps 0\nvar a\nforbid a\n")
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "inc.xry").write_text("steps 0\n")
+            with self.assertRaises(XrySpecError) as cm:
+                bmc_compiler.parse_spec("steps 3\ninclude inc.xry\nvar a\nforbid a\n",
+                                        base_dir=Path(d), source_name="main.xry")
+            self.assertIn("inc.xry:1:", str(cm.exception))
+
+    def test_product_cap_error_is_not_swallowed_by_parentheses(self):
+        with self.assertRaises(XrySpecError) as cm:
+            bmc_compiler.parse_spec("int x 0..1023\nint y 0..1023\nforbid ((x + y) < 3)\n")
+        self.assertIn("combinations", str(cm.exception))
+
+    def test_include_needs_the_typed_path_to_be_a_file(self):
+        import subprocess
+        import tempfile
+        cli = Path(__file__).resolve().parent.parent / "xiryu.py"
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "decl.xry").write_text("var a\n")
+            main = Path(d, "main.xry")
+            main.write_text("include decl.xry\nforbid a and not a\n")
+            with open(main) as f:  # stdin redirected from a regular file
+                r = subprocess.run([sys.executable, str(cli), "check", "/dev/stdin"], stdin=f,
+                                   capture_output=True, text=True, cwd=d)
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            self.assertIn("requires a file-backed spec", r.stderr)
 
 
 if __name__ == "__main__":

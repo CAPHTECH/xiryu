@@ -12,6 +12,7 @@ import collections
 import copy
 import itertools
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,7 @@ import calibrate  # noqa: E402
 import gen  # noqa: E402
 import harness  # noqa: E402
 import reference as ref  # noqa: E402
+import targeted  # noqa: E402
 
 SEED = 20261205
 COUNT = 200
@@ -51,17 +53,19 @@ class Differential(unittest.TestCase):
 
     def test_examples(self):
         for p in EXAMPLES:
+            if p.name == "peterson_model.xry":
+                continue
             with self.subTest(example=p.name):
                 text = p.read_text()
                 try:
-                    ref.parse_spec(text)
+                    spec = ref.parse_spec(text, base_dir=p.parent, source_name=p.name)
                 except ref.SpecError:
-                    # e.g. self_verify/xiryu_arch.xry uses undocumented `next.not x`:
-                    # the compiler must reject it too, with a ValueError.
                     with self.assertRaises(ValueError):
-                        harness.run_pipeline_text(self.runner, text)
+                        self.runner.run_pipeline(p)
                     continue
-                cat, why, _ = harness.classify(text, self.runner)
+                rv = ref.verdicts(spec)
+                res = self.runner.run_pipeline(p)
+                cat, why = harness._judge(spec, rv, res)
                 self.assertFalse(_bad_category(cat), f"{p}: {cat} {why}")
 
     def test_repros(self):
@@ -78,7 +82,7 @@ class Differential(unittest.TestCase):
         statuses = collections.Counter()
         bad = []
         for text, meta in gen.gen_many(SEED, COUNT):
-            cat, why, res = harness.classify(text, self.runner, meta["tags"])
+            cat, why, res = harness.classify(text, self.runner, meta["tags"], meta.get("files"))
             cats[meta["mode"]][cat] += 1
             if res is not None:
                 statuses[(meta["mode"], res.status)] += 1
@@ -125,8 +129,8 @@ class CompilerFrontEnd(unittest.TestCase):
     def test_sanity_check_detects_contradictory_constraints(self):
         import runner
 
-        def sat(text):
-            cnf = self.bc.sanity_cnf(self.bc.parse_spec(text))
+        def sat(text, base_dir=None):
+            cnf = self.bc.sanity_cnf(self.bc.parse_spec(text, base_dir=base_dir))
             with tempfile.TemporaryDirectory() as d:
                 p = Path(d) / "s.cnf"
                 p.write_text(f"p cnf {cnf.num_vars} {len(cnf.clauses)}\n" +
@@ -139,8 +143,10 @@ class CompilerFrontEnd(unittest.TestCase):
         for p in EXAMPLES:
             if "self_verify" in p.name or p.name == "xiryu_arch.xry":
                 continue
+            if p.name.endswith("_model.xry"):  # include-only fragment, no property
+                continue
             with self.subTest(example=p.name):
-                self.assertTrue(sat(p.read_text()))
+                self.assertTrue(sat(p.read_text(), base_dir=p.parent))
 
 
 class DomainLimit(unittest.TestCase):
@@ -210,7 +216,7 @@ class TraceValidator(unittest.TestCase):
 
     def _violations(self, mode, n=40):
         out = []
-        for text, meta in gen.gen_many(7, 3000, probes=False, mode=mode):
+        for text, meta in gen.gen_many(7, 3000, probes=False, mode=mode, includes=False):
             spec = ref.parse_spec(text)
             res = harness.run_pipeline_text(self.runner, text)
             if res.status == "VIOLATION" and res.phase != "inductive_step" and len(res.trace) > 1:
@@ -303,7 +309,7 @@ class ReferenceSelfCheck(unittest.TestCase):
 
     def _random_spec(self, rng, mode):
         for _ in range(100):
-            text, _ = gen.gen_spec(rng, probes=False, mode=mode)
+            text, _ = gen.gen_spec(rng, probes=False, mode=mode, includes=False)
             spec = ref.parse_spec(text)
             if ref.Model(spec).M <= 12 and spec.steps <= 3:
                 return spec
@@ -359,15 +365,88 @@ class ReferenceSelfCheck(unittest.TestCase):
                             return True
                     return False
 
-                self.assertEqual(any(lasso_violates(p, False) for p in paths), v["bounded_trans"], spec)
+                fair = bool(spec.justices or spec.compassions)
+                # validate_trace checks fairness only for the selected s_N == s_l convention;
+                # the reference computes the loop-edge diagnostic only without fairness.
+                if not fair:
+                    self.assertEqual(any(lasso_violates(p, False) for p in paths), v["bounded_trans"], spec)
                 self.assertEqual(any(lasso_violates(p, True) for p in paths), v["bounded_eq"], spec)
-                # exact == bounded with a bound large enough for any simple lasso
-                big = copy.copy(spec)
-                big.steps = len(V) + 1
-                self.assertEqual(ref.ltl_verdicts(m, big.steps)["bounded_trans"], v["exact"], spec)
+                # fair-run (non-vacuity) check: a fair s_N == s_l lasso, property ignored
+                fair_run = any(p[N] == p[l] and ref._fair_loop_exists(spec, [dict(m.states[s]) for s in p], l, N)
+                               for p in paths for l in range(N))
+                self.assertEqual(fair_run, v["fair_run"], spec)
+                checked["fair_run" if fair_run else "no_fair_run"] += 1
+                if not fair:
+                    # exact == bounded with a bound large enough for any simple lasso
+                    big = copy.copy(spec)
+                    big.steps = len(V) + 1
+                    self.assertEqual(ref.ltl_verdicts(m, big.steps)["bounded_trans"], v["exact"], spec)
             checked[mode] += 1
-        for mode in gen.MODES:
+        for mode in gen.MODES[:3]:
             self.assertGreater(checked[mode], 30, checked)
+        self.assertGreater(checked["no_fair_run"], 0, checked)
+
+
+class GeneratorCoverage(unittest.TestCase):
+    """The generator produces the bounded-int and `include` forms the suite relies on."""
+
+    def test_int_and_include_forms(self):
+        seen = collections.Counter()
+        for text, meta in gen.gen_many(SEED, 600):
+            files = meta.get("files") or {"main.xry": text}
+            body = "".join(files.values())
+            decl_ints = sum(1 for l in body.splitlines() if l.startswith("int "))
+            seen["3-ints"] += decl_ints >= 3
+            seen["neg-const"] += bool(re.search(r"(==|!=|<=|>=|<|>|\+|-) -\d", body))
+            seen["paren-int"] += bool(re.search(r"\((next\.)?[nmk] [+-] ", body))
+            seen["two-var-cmp"] += any(f"next.{a} {op} {b}" in body for a in "nmk" for b in "nmk" if a != b
+                                       for op in ("==", "!="))
+            seen["arith"] += "arith" in meta["tags"]
+            if meta.get("files"):
+                seen["include"] += 1
+                seen["nested"] += any("include" in t for f, t in files.items() if f != "main.xry")
+                seen["subdir"] += any("/" in f for f in files)
+                seen["parent-dir"] += "include ../" in body
+                seen["include-invalid"] += "invalid" in meta["tags"]
+                incs = [l.split()[1] for t in files.values() for l in t.splitlines() if l.startswith("include ")]
+                seen["repeated"] += len(incs) > len(set(incs)) or len(incs) >= len(files)
+        for k in ("3-ints", "neg-const", "paren-int", "two-var-cmp", "arith", "include", "nested",
+                  "subdir", "parent-dir", "include-invalid", "repeated"):
+            self.assertGreater(seen[k], 0, (k, dict(seen)))
+
+
+class Targeted(unittest.TestCase):
+    """targeted.py: real fair counterexamples exist, so no bound 1..13 may be VERIFIED; the
+    "too strong" LTL faults L1 (drop `ph` from distinctness) and L3 (always_eventually
+    goal false from step 0) are caught by e4_fig8 resp. e7_ae_goal_in_stem."""
+
+    def test_never_verified_and_matching(self):
+        runner = harness.setup_env()
+        statuses = collections.Counter()
+        for key, text in targeted.instances().items():
+            with self.subTest(spec=key):
+                spec = ref.parse_spec(text)
+                self.assertTrue(ref.verdicts(spec)["exact"], key)
+                cat, why, res = harness.classify(text, runner, ())
+                self.assertFalse(_bad_category(cat), f"{key}: {cat} {why}")
+                self.assertNotEqual(res.status, "VERIFIED", key)
+                statuses[res.status] += 1
+        self.assertGreater(statuses["VIOLATION"], 0, statuses)
+        self.assertGreater(statuses["INCONCLUSIVE"], 0, statuses)
+
+    def test_strong_ltl_faults_caught(self):
+        cases = {"L1-distinct-drop-ph": "e4_fig8@2", "L3-ae-goal-false-from-0": "e7_ae_goal_in_stem@3",
+                 "L2-justice-at-loop-start": "e4_fig8@4", "L4-ae-drop-bv-cyc": "e7_ae_goal_in_stem@3"}
+        inst = targeted.instances()
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                for fault, key in cases.items():
+                    with self.subTest(fault=fault):
+                        runner = harness.setup_env(str(calibrate.make_faulty(fault, Path(tmp))))
+                        cat, why, _ = harness.classify(inst[key], runner, ())
+                        self.assertTrue(cat.startswith("MISMATCH"), f"{fault} on {key}: {cat} {why}")
+            finally:
+                harness.setup_env(None)
 
 
 class Calibration(unittest.TestCase):

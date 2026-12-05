@@ -40,9 +40,9 @@ class MutatorTest(unittest.TestCase):
             lines,
             [
                 "[meta] Base spec: VERIFIED",
-                "[meta] WARN (redundant or weak check -> VERIFIED): 'rule not (a and b)'",
-                "[meta] PASS (caught): 'trans next.a -> a'",
-                "[meta] PASS (caught): 'trans next.b -> a'",
+                "[meta] WARN (redundant or weak check -> VERIFIED): 'spec.xry:7: rule not (a and b)'",
+                "[meta] PASS (caught): 'spec.xry:8: trans next.a -> a'",
+                "[meta] PASS (caught): 'spec.xry:9: trans next.b -> a'",
             ],
         )
 

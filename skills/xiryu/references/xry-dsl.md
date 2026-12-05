@@ -1,7 +1,7 @@
 # `.xry` language reference (what the compiler actually accepts)
 
 Source of truth: `xiryu-forge/bmc_compiler.py`. Anything invalid is rejected with
-`[xiryu] SPEC ERROR: line N: <msg>` (exit 2, nothing verified; global mode/property errors omit `line N:` when no directive line applies).
+`[xiryu] SPEC ERROR: <file>:<line>: <msg>` (or `line N: <msg>` from stdin/in-memory text; exit 2, nothing verified; global mode/property errors omit the line prefix when no directive line applies).
 
 ## Lines
 
@@ -11,11 +11,12 @@ followed by a space.
 
 | Directive | Meaning | Notes |
 | :--- | :--- | :--- |
+| `include <relative_path>` | Inline another `.xry` file relative to this file | Cycles rejected; diamond includes deduplicated; only when the spec path is an ordinary file (not `/dev/stdin`). `mode`/`steps` once in the whole tree. `meta` mutates included lines too. Also check multiple files together via `xiryu.py check a.xry b.xry`. |
 | `mode bmc` / `induction` / `ltl` / `ltl_complete` | Verification mode | Default `bmc`. Any other word (e.g. `mode BMC`) is a SPEC ERROR. |
-| `steps N` | Number of transitions N (states 0..N) | Default 0. Non-negative integer. `ltl` and `ltl_complete` need N ≥ 1. `induction` accepts 0. |
+| `steps N` | Number of transitions N (states 0..N) | Default 0. Non-negative integer. `ltl` and `ltl_complete` need N ≥ 1. `induction` accepts 0. Pass `--auto-steps [MAX]` (default 32) to `check` to search upward on `INCONCLUSIVE` / `VACUOUS (fair_run)`. |
 | `var x` | Boolean variable | Name: letters, digits, `_` (not first a digit); not `not`/`and`/`or`/`next`/`unchanged`/`true`/`false`. Declared once. |
 | `enum s = a \| b \| c` | One-hot enum; exactly one value holds at each step | Referenced as `s==a`, `s!=a`. Values: letters, digits, `_`; 1..1024 values; no duplicates; not a reserved word. |
-| `int c lo..hi` | Bounded integer, one-hot over lo..hi | Referenced as `c==2`, `c!=2`. `lo <= hi`, at most 1024 values (`hi - lo + 1 <= 1024`); negative bounds work (`int t -2..1`). |
+| `int c lo..hi` | Bounded integer, one-hot over lo..hi | Supports `+`, `-` and comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), e.g. `next.c == c + 1`, `c < 3`. `lo <= hi`, at most 1024 values; negative bounds work (`int t -2..1`). Multi-var comparison product capped at `MAX_INT_CMP_PRODUCT` (4096). No wrap-around: an out-of-range result makes the comparison false (`next.c == c + 1` at `c == hi` = that step is impossible). |
 | `init <expr>` | Constraint at step 0 | No `next.` or `unchanged(...)`. |
 | `rule <expr>` | Assumption at **every** step 0..N | Not checked. No `next.` or `unchanged(...)`. |
 | `trans <expr>` | Constraint on transitions t → t+1 (t = 0..N-1) | `next.` and `unchanged(...)` allowed. |
@@ -33,8 +34,8 @@ are SPEC ERRORs. If `init` and the `rule`s contradict each other the result is `
 
 ## Expressions
 
-General boolean expressions are parsed with standard precedence (highest to lowest) and compiled to CNF via Tseitin encoding:
-1. `( ... )`, `true`, `false`, `unchanged(v1, v2, ...)`, literals
+General boolean and bounded-integer expressions are parsed with standard precedence (highest to lowest) and compiled to CNF via Tseitin encoding:
+1. `( ... )`, `true`, `false`, `unchanged(v1, v2, ...)`, literals, integer arithmetic/comparisons
 2. `not` (prefix, right-associative)
 3. `and` (left-associative)
 4. `or` (left-associative)
@@ -42,9 +43,13 @@ General boolean expressions are parsed with standard precedence (highest to lowe
 6. `<->` (biconditional, left-associative)
 
 - Literals: `x`, `not x`, `next.x`, `not next.x`, `s==v`, `s!=v`, `next.s==v`, `next.s!=v`, `not next.s==v`.
-  `next.not x` is a SPEC ERROR; write `not next.x`. Comparing two variables (`a==b`) is not supported.
+  `next.not x` is a SPEC ERROR; write `not next.x`. Comparing two enum/boolean variables (`s1==s2`) is not supported.
+- Integer arithmetic & comparisons: within `==`, `!=`, `<`, `<=`, `>`, `>=`, binary `+` and `-` associate
+  left-to-right over bounded `int` vars, `next.<var>`, and integer literals (e.g. `next.fails == fails + 1`,
+  `x + y != 2`, `c - 1 >= 0`).
 - `unchanged(v1, v2, ...)` enforces `v <-> next.v` for each listed variable (only allowed in `trans`, `action` effects, and fairness).
 - Several lines with the same keyword (`init`, `rule`, `trans`) are conjoined.
+- `meta --depth N`: in `induction` mode, when a mutant returns `INCONCLUSIVE`, checks BMC base cases up to depth `N` so deeper counterexamples are caught (`PASS (caught)`).
 
 ### Frame conditions with raw `trans` are your job
 
@@ -134,8 +139,8 @@ the result is a VIOLATION whose last step has both processes in `crit`.
 - `mode ltl_complete`: additionally checks that the product graph (state × property monitor × fairness
   tracker) has no simple path of length `steps`. Both UNSAT (kernel-certified) gives
   `INFINITE-STEP VERIFIED (complete LTL, steps=N)`. If the lasso search is UNSAT but such a path exists,
-  the result is `INCONCLUSIVE` (exit 3): increase `steps`. Needed `steps` grows with the reachable product
-  (Peterson below needs 13 and takes about 25 s).
+  the result is `INCONCLUSIVE` (exit 3): increase `steps` or pass `--auto-steps [MAX]` (default 32). Needed `steps` grows with the reachable product
+  (in `examples/poc_peterson/`, both `peterson_safety.xry` and `peterson_liveness.xry` share `peterson_model.xry` via `include`, and `peterson_liveness.xry` needs `steps 13`, compiling to 403 vars / 2412 clauses for `ltl_lasso` and 1029 vars / 3900 clauses for `ltl_completeness`).
 - Before the property, both modes check that **some fair lasso with exactly N transitions exists** from `init`.
   If none does (fairness that can never hold, e.g. `fair a and not a`; fairness only satisfiable on the
   stem; every run deadlocks; or N too small for any loop), the result is `VACUOUS` (exit 3), never VERIFIED.

@@ -1,11 +1,17 @@
 """Independent reference semantics for the xiryu `.xry` DSL (stdlib only).
 
 Written from docs/dsl-reference.en.md and skills/xiryu/references/xry-dsl.md
-(plus the examples), WITHOUT consulting xiryu-forge/bmc_compiler.py.
+(plus the examples), WITHOUT consulting xiryu-forge/bmc_compiler.py. Later additions
+(LF-only line splitting with forbidden control characters, reserved words as enum
+values, the ltl fair-run vacuity check) implement the documented rules; nothing is
+imported or copied from the compiler. The expression tokenizer is a regex scanner over
+the documented lexical forms (the compiler uses a hand-written character loop).
 
 The evaluator is explicit-state: it enumerates every assignment of the
-declared variables, keeps those satisfying all `rule`s, builds the transition
-relation from all `trans` lines, and answers each mode by graph search.
+declared variables, keeps those satisfying all `rule`s, builds the labeled
+transition relation from all `trans` and `action` lines, and answers each
+mode by graph search (including Emerson-Lei / Streett fair-SCC search for
+fair LTL).
 
 Semantic decisions (D*) where the docs are silent are listed in AMBIGUITIES
 and are reported by the differential runner rather than silently assumed.
@@ -15,10 +21,12 @@ from __future__ import annotations
 import itertools
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 AMBIGUITIES = {
-    "D1-precedence": "Binding of mixed `and`/`or` without parentheses and associativity of "
-                     "chained `->` are undocumented. Reference: not > and > or > -> ; `->` right-assoc.",
+    "D1-precedence": "Now documented (docs/dsl-reference.en.md, Expressions): not > and > or > -> > <->; "
+                     "`->` right-associative, `<->` left-associative. The alternative parses (`prec`, "
+                     "`imp` arguments of parse_spec) remain only as a diagnostic.",
     "D2-bmc-deadlock": "BMC 'violation within N steps': does a bad state reached at t<N count if "
                        "the run cannot be extended to N transitions (deadlock)? Reference computes "
                        "both: prefix reachability (primary; README says 'safety up to K steps') and "
@@ -37,7 +45,7 @@ AMBIGUITIES = {
                          "properties; the spec is violated if any one is.",
     "D8-next-outside-trans": "`next.` in init/rule/forbid/eventually is undefined in the docs; the "
                              "reference rejects it.",
-    "D10-mode-property": "Docs scope forbid to bmc/induction and eventually/always_eventually to ltl; "
+    "D10-mode-property": "Docs scope forbid to bmc/induction and eventually/always_eventually to ltl/ltl_complete; "
                          "the reference rejects a property used in the wrong mode instead of ignoring it.",
     "D11-no-property": "A spec without any property is rejected (the compiler used to answer "
                        "VERIFIED, e.g. for an empty file). Missing `steps` defaults to 0 as in the code.",
@@ -49,24 +57,36 @@ class SpecError(Exception):
     pass
 
 
-KEYWORDS = {"not", "and", "or", "next"}
-# docs/dsl-reference.en.md: "An `enum` or `int` may have at most 1024 values
-# (`hi - lo + 1 <= 1024`); a wider one is a spec error". Checked on the count, before a domain
-# (or any state) is built.
+KEYWORDS = {"not", "and", "or", "next", "unchanged", "true", "false"}
+MODES = ("bmc", "induction", "ltl", "ltl_complete")
 MAX_DOMAIN_VALUES = 1024
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
-# Values: enum members are [A-Za-z0-9_]+; int values may be negative (`int n -2..1`, `n==-1`).
 ATOM_RE = re.compile(rf"^(next\.)?({IDENT})(?:(==|!=)(-?[A-Za-z0-9_]+))?$")
 LINE_RE = re.compile(r"^(\w+)\s*(.*)$")
 
 
 # ---------------------------------------------------------------- AST
 @dataclass(frozen=True)
+class BoolConst:
+    value: bool
+
+
+@dataclass(frozen=True)
 class Lit:
     nxt: bool
     var: str
     op: str | None  # None for bool vars, "==" / "!=" for enum/int
     val: str | None
+
+
+@dataclass(frozen=True)
+class ActionTaken:
+    name: str
+
+
+@dataclass(frozen=True)
+class Unchanged:
+    vars: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -92,22 +112,102 @@ class Imp:
     b: object
 
 
+@dataclass(frozen=True)
+class Iff:
+    a: object
+    b: object
+
+
+@dataclass(frozen=True)
+class IntConst:
+    value: int
+
+
+@dataclass(frozen=True)
+class IntVar:
+    nxt: bool
+    var: str
+
+
+@dataclass(frozen=True)
+class IntBinOp:
+    op: str  # "+" | "-"
+    a: object
+    b: object
+
+
+@dataclass(frozen=True)
+class IntCmp:
+    op: str  # "==" | "!=" | "<" | "<=" | ">" | ">="
+    a: object
+    b: object
+
+
+@dataclass(frozen=True)
+class Action:
+    name: str
+    guard: object
+    effect: object
+    frame_vars: tuple[str, ...]
+
+
+def _int_uses_next(e) -> bool:
+    if isinstance(e, IntConst):
+        return False
+    if isinstance(e, IntVar):
+        return e.nxt
+    return _int_uses_next(e.a) or _int_uses_next(e.b)
+
+
+def _walk_int(e):
+    yield e
+    if isinstance(e, IntBinOp):
+        yield from _walk_int(e.a)
+        yield from _walk_int(e.b)
+
+
 def uses_next(e) -> bool:
+    if isinstance(e, (BoolConst, ActionTaken)):
+        return False
+    if isinstance(e, Unchanged):
+        return True
     if isinstance(e, Lit):
         return e.nxt
+    if isinstance(e, IntCmp):
+        return _int_uses_next(e.a) or _int_uses_next(e.b)
     if isinstance(e, Not):
         return uses_next(e.e)
     return uses_next(e.a) or uses_next(e.b)
 
 
+def _walk(e):
+    yield e
+    if isinstance(e, Not):
+        yield from _walk(e.e)
+    elif isinstance(e, (And, Or, Imp, Iff)):
+        yield from _walk(e.a)
+        yield from _walk(e.b)
+
+
 # ---------------------------------------------------------------- parser
+_TOKEN_RE = re.compile(r"\s*(?:(?P<op><->|->|==|!=|<=|>=|[(),+\-<>])|(?P<word>[\w.]+))")
+_CMP_OPS = ("==", "!=", "<", "<=", ">", ">=")
+_NON_VAL = {"(", ")", ",", "+", "-", "<", ">", "<=", ">=", "==", "!=", "->", "<->", "and", "or", "not"}
+
+
 def _tokenize(s: str) -> list[str]:
     toks: list[str] = []
-    for part in s.replace("(", " ( ").replace(")", " ) ").split():
-        if part.endswith("->") and part != "->":
-            toks += [part[:-2], "->"]
-        else:
-            toks.append(part)
+    pos = 0
+    end = len(s.rstrip())
+    while pos < end:
+        m = _TOKEN_RE.match(s, pos)
+        if m is None or m.end() == pos:
+            rest = s[pos:].lstrip()
+            if rest.startswith("#"):
+                raise SpecError("trailing `#` comment")
+            raise SpecError(f"unexpected character at {rest!r}")
+        toks.append(m.group("op") or m.group("word"))
+        pos = m.end()
     return toks
 
 
@@ -130,6 +230,13 @@ class _P:
             raise SpecError(f"expected {want or 'token'}, got {tok!r}")
         self.i += 1
         return tok
+
+    def iff(self):
+        a = self.imp()
+        while self.peek() == "<->":
+            self.take()
+            a = Iff(a, self.imp())
+        return a
 
     def imp(self):
         a = self.binop()
@@ -164,24 +271,127 @@ class _P:
             a = (Or if op == "or" else And)(a, self.unary())
         return a
 
+    def int_expr(self):
+        a = self.int_term()
+        while self.peek() in ("+", "-"):
+            op = self.take()
+            a = IntBinOp(op, a, self.int_term())
+        return a
+
+    def int_term(self):
+        tok = self.peek()
+        if tok == "(":
+            self.take("(")
+            e = self.int_expr()
+            self.take(")")
+            return e
+        if tok == "-":
+            self.take("-")
+            sub = self.int_term()
+            return IntConst(-sub.value) if isinstance(sub, IntConst) else IntBinOp("-", IntConst(0), sub)
+        tok = self.take()
+        if tok.isascii() and tok.isdigit():
+            return IntConst(int(tok))
+        m = re.fullmatch(rf"(next\.)?({IDENT})", tok)
+        if not m:
+            raise SpecError(f"bad int token {tok!r}")
+        nxt, var = bool(m.group(1)), m.group(2)
+        if var in KEYWORDS:
+            raise SpecError(f"keyword {var!r} in int expr")
+        return IntVar(nxt, var)
+
     def unary(self):
         tok = self.peek()
         if tok == "not":
             self.take()
             return Not(self.unary())
         if tok == "(":
+            saved = self.i
+            try:
+                lhs = self.int_expr()
+                if self.peek() in _CMP_OPS:
+                    op = self.take()
+                    rhs = self.int_expr()
+                    return IntCmp(op, lhs, rhs)
+            except SpecError:
+                pass
+            self.i = saved
             self.take()
-            e = self.imp()
+            e = self.iff()
             self.take(")")
             return e
+        if tok == "true":
+            self.take()
+            return BoolConst(True)
+        if tok == "false":
+            self.take()
+            return BoolConst(False)
+        if tok == "unchanged":
+            self.take()
+            self.take("(")
+            if self.peek() == ")":
+                raise SpecError("empty unchanged()")
+            names = []
+            while True:
+                v = self.take()
+                if not re.fullmatch(IDENT, v) or v in KEYWORDS:
+                    raise SpecError(f"bad var in unchanged(): {v!r}")
+                names.append(v)
+                if self.peek() == ",":
+                    self.take(",")
+                else:
+                    break
+            self.take(")")
+            return Unchanged(tuple(names))
+        if tok == "-" or (tok is not None and tok.isascii() and tok.isdigit()):
+            lhs = self.int_expr()
+            if self.peek() not in _CMP_OPS:
+                raise SpecError(f"expected comparison after integer expression")
+            op = self.take()
+            rhs = self.int_expr()
+            return IntCmp(op, lhs, rhs)
+        # Could be an int expression starting with `[next.]var` or a plain literal/enum comparison
+        saved = self.i
         tok = self.take()
-        m = ATOM_RE.match(tok)
+        if tok == "next.not" or tok.startswith("next.not."):
+            raise SpecError(f"bad literal {tok!r} (write `not next.x`)")
+        if self.peek() in ("+", "-", "<", "<=", ">", ">="):
+            self.i = saved
+            lhs = self.int_expr()
+            if self.peek() not in _CMP_OPS:
+                raise SpecError(f"expected comparison after integer expression")
+            op = self.take()
+            rhs = self.int_expr()
+            return IntCmp(op, lhs, rhs)
+        if self.peek() in ("==", "!="):
+            op = self.take()
+            rhs_tok = self.peek()
+            neg = False
+            if rhs_tok == "-":
+                neg = True
+                self.take("-")
+                rhs_tok = self.peek()
+            if (
+                rhs_tok in ("(", "+", "-")
+                or (rhs_tok is not None and rhs_tok.startswith("next."))
+                or self.t[self.i + 1:self.i + 2] in (["+"], ["-"])
+            ):
+                self.i = saved
+                lhs = self.int_expr()
+                op = self.take()
+                rhs = self.int_expr()
+                return IntCmp(op, lhs, rhs)
+            val = self.take()
+            val_full = f"-{val}" if neg else val
+            raw_tok = f"{tok}{op}{val_full}"
+        else:
+            raw_tok = tok
+        m = ATOM_RE.match(raw_tok)
         if not m:
-            raise SpecError(f"bad literal {tok!r}")
+            raise SpecError(f"bad literal {raw_tok!r}")
         nxt, var, op, val = bool(m.group(1)), m.group(2), m.group(3), m.group(4)
         if var in KEYWORDS:
-            raise SpecError(f"bad literal {tok!r} (keyword used as variable; e.g. `next.not x` is not "
-                            f"valid syntax, write `not next.x`)")
+            raise SpecError(f"bad literal {raw_tok!r} (keyword used as variable)")
         return Lit(nxt, var, op, val)
 
 
@@ -189,7 +399,7 @@ def parse_expr(s: str, prec: str = "std", imp: str = "right"):
     p = _P(_tokenize(s), prec, imp)
     if p.peek() is None:
         raise SpecError("empty expression")
-    e = p.imp()
+    e = p.iff()
     if p.peek() is not None:
         raise SpecError(f"trailing tokens at {p.peek()!r}")
     return e
@@ -208,38 +418,119 @@ class Spec:
     forbids: list = field(default_factory=list)
     eventually: list = field(default_factory=list)
     always_eventually: list = field(default_factory=list)  # (trigger, goal)
+    actions: list = field(default_factory=list)
+    justices: list = field(default_factory=list)
+    compassions: list = field(default_factory=list)
 
 
-def _check_lit(spec: Spec, lit: Lit):
-    if lit.var not in spec.kinds:
-        raise SpecError(f"undeclared variable {lit.var!r}")
-    kind = spec.kinds[lit.var]
-    if kind == "bool":
-        if lit.op is not None:
-            raise SpecError(f"comparison on bool var {lit.var!r}")
-    else:
-        if lit.op is None:
-            raise SpecError(f"bare {kind} var {lit.var!r} used as literal")
-        dom = spec.domains[lit.var]
-        v = int(lit.val) if kind == "int" and re.fullmatch(r"-?\d+", lit.val) else lit.val
-        if v not in dom:
-            raise SpecError(f"value {lit.val!r} not in domain of {lit.var!r}")
+def _check_expr(spec: Spec, root):
+    for node in _walk(root):
+        if isinstance(node, Lit):
+            if node.var not in spec.kinds:
+                raise SpecError(f"undeclared variable {node.var!r}")
+            kind = spec.kinds[node.var]
+            if kind == "bool":
+                if node.op is not None:
+                    raise SpecError(f"comparison on bool var {node.var!r}")
+            else:
+                if node.op is None:
+                    raise SpecError(f"bare {kind} var {node.var!r} used as literal")
+                dom = spec.domains[node.var]
+                v = int(node.val) if kind == "int" and re.fullmatch(r"-?\d+", node.val) else node.val
+                if v not in dom:
+                    # Could be comparing two int variables like `next.n == m`
+                    if kind == "int" and re.fullmatch(rf"(next\.)?({IDENT})", node.val):
+                        rnxt = node.val.startswith("next.")
+                        rvar = node.val[5:] if rnxt else node.val
+                        if spec.kinds.get(rvar) == "int":
+                            continue
+                    raise SpecError(f"value {node.val!r} not in domain of {node.var!r}")
+        elif isinstance(node, IntCmp):
+            for side in (node.a, node.b):
+                for iv in _walk_int(side):
+                    if isinstance(iv, IntVar):
+                        if iv.var not in spec.kinds:
+                            raise SpecError(f"undeclared variable {iv.var!r}")
+                        if spec.kinds[iv.var] != "int":
+                            raise SpecError(f"arithmetic/ordered comparison on {spec.kinds[iv.var]} {iv.var!r}")
+        elif isinstance(node, Unchanged):
+            for v in node.vars:
+                if v not in spec.kinds:
+                    raise SpecError(f"undeclared variable {v!r} in unchanged()")
 
 
-def _walk(e):
-    if isinstance(e, Lit):
-        yield e
-    elif isinstance(e, Not):
-        yield from _walk(e.e)
-    else:
-        yield from _walk(e.a)
-        yield from _walk(e.b)
+def _expand_includes(text: str, base_dir: Path | None, source_name: str | None) -> list[str]:
+    root_base = base_dir.resolve() if base_dir is not None else None
+    active: list[Path] = []
+    if root_base is not None and source_name is not None:
+        active.append((root_base / source_name).resolve())
+    seen_done: set[Path] = set()
+
+    def walk(src: str, cur_dir: Path | None) -> list[str]:
+        out: list[str] = []
+        for raw in spec_lines(src):
+            stripped = raw.strip()
+            if stripped == "include" or stripped.startswith("include "):
+                arg = stripped[7:].strip()
+                if not arg or "#" in arg:
+                    raise SpecError(f"bad include {raw!r}")
+                if cur_dir is None:
+                    raise SpecError("include requires file-backed spec")
+                target = (cur_dir / arg).resolve()
+                if target in active:
+                    raise SpecError(f"circular include {arg!r}")
+                if target in seen_done:
+                    continue
+                try:
+                    inc_text = target.read_bytes().decode("utf-8")
+                except (OSError, UnicodeDecodeError) as e:
+                    raise SpecError(f"cannot include {arg!r}: {e}") from e
+                active.append(target)
+                try:
+                    out.extend(walk(inc_text, target.parent))
+                finally:
+                    active.pop()
+                seen_done.add(target)
+            else:
+                out.append(raw)
+        return out
+
+    return walk(text, base_dir)
 
 
-def parse_spec(text: str, prec: str = "std", imp: str = "right") -> Spec:
+# Characters a spec line may not contain: C0 controls except tab, DEL, NEL and the
+# Unicode line/paragraph separators (they would let an editor show one line where a
+# line-splitting reader sees two).
+_FORBIDDEN_CHARS = re.compile("[\x00-\x08\x0a-\x1f\x7f\x85\u2028\u2029]")
+
+
+def spec_lines(text: str) -> list[str]:
+    """Lines are separated by LF only; one CR right before the LF (or at the end of the
+    text) belongs to the line break. Every other control character is an error."""
+    out = []
+    for piece in text.split("\n"):
+        if piece[-1:] == "\r":
+            piece = piece[:-1]
+        bad = _FORBIDDEN_CHARS.search(piece)
+        if bad:
+            raise SpecError(f"forbidden character U+{ord(bad.group()):04X}")
+        out.append(piece)
+    return out
+
+
+def parse_spec(
+    text: str,
+    prec: str = "std",
+    imp: str = "right",
+    base_dir: Path | None = None,
+    source_name: str | None = None,
+) -> Spec:
     spec = Spec()
     seen_mode = False
-    for raw in text.splitlines():
+    actions_raw: list[tuple[str, str, str]] = []
+    fair_raw: list[tuple[str, str]] = []
+
+    for raw in _expand_includes(text, base_dir, source_name):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -248,7 +539,7 @@ def parse_spec(text: str, prec: str = "std", imp: str = "right") -> Spec:
             raise SpecError(f"bad line {raw!r}")
         kw, rest = m.group(1), m.group(2).strip()
         if kw == "mode":
-            if rest not in ("bmc", "induction", "ltl"):
+            if rest not in MODES:
                 raise SpecError(f"unknown mode {rest!r}")
             if seen_mode:
                 raise SpecError("duplicate mode")
@@ -257,6 +548,8 @@ def parse_spec(text: str, prec: str = "std", imp: str = "right") -> Spec:
         elif kw == "steps":
             if not re.fullmatch(r"\d+", rest):
                 raise SpecError(f"bad steps {rest!r}")
+            if spec.steps is not None:  # docs: `steps` at most once in the whole include tree
+                raise SpecError("duplicate steps")
             spec.steps = int(rest)
         elif kw in ("var", "enum", "int"):
             if kw == "var":
@@ -273,6 +566,8 @@ def parse_spec(text: str, prec: str = "std", imp: str = "right") -> Spec:
                     raise SpecError(f"enum {name!r} has {len(vals)} values (at most {MAX_DOMAIN_VALUES})")
                 if not vals or any(not re.fullmatch(r"[A-Za-z0-9_]+", v) for v in vals) or len(set(vals)) != len(vals):
                     raise SpecError(f"bad enum values {rest!r}")
+                if KEYWORDS & set(vals):
+                    raise SpecError(f"reserved word as enum value in {rest!r}")
                 dom = tuple(vals)
             else:
                 mm = re.fullmatch(rf"({IDENT})\s+(-?\d+)\.\.(-?\d+)", rest)
@@ -289,6 +584,19 @@ def parse_spec(text: str, prec: str = "std", imp: str = "right") -> Spec:
             spec.kinds[name] = "bool" if kw == "var" else kw
             spec.domains[name] = dom
             spec.order.append(name)
+        elif kw == "action":
+            if ":" not in rest or "=>" not in rest:
+                raise SpecError(f"bad action {rest!r}")
+            aname, body = rest.split(":", 1)
+            aname = aname.strip()
+            if not re.fullmatch(IDENT, aname) or aname in KEYWORDS:
+                raise SpecError(f"bad action name {aname!r}")
+            if "=>" not in body:
+                raise SpecError(f"bad action {rest!r}")
+            g_str, e_str = body.split("=>", 1)
+            actions_raw.append((aname, g_str.strip(), e_str.strip()))
+        elif kw in ("fair", "weak_fair", "strong_fair"):
+            fair_raw.append((kw, rest))
         elif kw in ("init", "rule", "trans", "forbid", "eventually", "always_eventually"):
             e = parse_expr(rest, prec, imp)
             if kw == "trans":
@@ -305,46 +613,155 @@ def parse_spec(text: str, prec: str = "std", imp: str = "right") -> Spec:
                                    "eventually": "eventually"}[kw]).append(e)
         else:
             raise SpecError(f"unknown directive {kw!r}")
+
     if spec.steps is None:
-        # Docs give no default; the compiler uses 0. Following the code.
         spec.steps = 0
-    if not (spec.forbids or spec.eventually or spec.always_eventually):
-        raise SpecError("no property (forbid / eventually / always_eventually): nothing to verify")
-    if spec.mode in ("bmc", "induction") and (spec.eventually or spec.always_eventually):
-        raise SpecError("eventually/always_eventually are ltl-mode properties")
-    if spec.mode == "ltl" and spec.forbids:
-        raise SpecError("forbid is a bmc/induction property")
-    if spec.mode == "ltl" and spec.steps < 1:
-        # Docs also require >= 1 for induction, but the compiler accepts `steps 0`
-        # (base depth 0 + 1-step induction, which is sound); following the code here.
-        raise SpecError("steps must be >= 1 for ltl")
-    for e in itertools.chain(spec.inits, spec.rules, spec.trans, spec.forbids, spec.eventually,
-                             *spec.always_eventually):
-        for lit in _walk(e):
-            _check_lit(spec, lit)
+    if spec.mode in ("bmc", "induction"):
+        if spec.eventually or spec.always_eventually:
+            raise SpecError("eventually/always_eventually are ltl-mode properties")
+        if fair_raw:
+            raise SpecError("fair/weak_fair/strong_fair are ltl-mode directives")
+        if not spec.forbids:
+            raise SpecError("no property (forbid / eventually / always_eventually): nothing to verify")
+    else:
+        if spec.forbids:
+            raise SpecError("forbid is a bmc/induction property")
+        if spec.steps < 1:
+            raise SpecError(f"steps must be >= 1 for {spec.mode}")
+        if not (spec.eventually or spec.always_eventually):
+            raise SpecError("no property (forbid / eventually / always_eventually): nothing to verify")
+
+    actions_map: dict[str, Action] = {}
+    for aname, g_str, e_str in actions_raw:
+        if aname in spec.kinds or aname in actions_map:
+            raise SpecError(f"duplicate/colliding action {aname!r}")
+        g = parse_expr(g_str, prec, imp)
+        if uses_next(g):
+            raise SpecError(f"`next.` in action guard {aname!r}")
+        eff = parse_expr(e_str, prec, imp)
+        modified = set()
+        for node in _walk(eff):
+            if isinstance(node, Lit) and node.nxt:
+                modified.add(node.var)
+            elif isinstance(node, IntCmp):
+                for side in (node.a, node.b):
+                    for iv in _walk_int(side):
+                        if isinstance(iv, IntVar) and iv.nxt:
+                            modified.add(iv.var)
+            elif isinstance(node, Unchanged):
+                modified.update(node.vars)
+        frame = tuple(v for v in spec.order if v not in modified)
+        act = Action(aname, g, eff, frame)
+        actions_map[aname] = act
+        spec.actions.append(act)
+
+    for kw, arg in fair_raw:
+        is_ident = bool(re.fullmatch(IDENT, arg)) and arg not in KEYWORDS
+        if kw == "fair":
+            if is_ident and arg in actions_map:
+                spec.justices.append(ActionTaken(arg))
+            elif is_ident and arg not in spec.kinds:
+                raise SpecError(f"undeclared var/action {arg!r} in fair")
+            else:
+                spec.justices.append(parse_expr(arg, prec, imp))
+        elif kw == "weak_fair":
+            if is_ident and arg in actions_map:
+                act = actions_map[arg]
+                spec.justices.append(Or(Not(act.guard), ActionTaken(arg)))
+            elif is_ident:
+                raise SpecError(f"unknown action {arg!r} in weak_fair")
+            else:
+                e = parse_expr(arg, prec, imp)
+                if not isinstance(e, Imp):
+                    raise SpecError("weak_fair needs action or `<enabled> -> <taken>`")
+                spec.justices.append(Or(Not(e.a), e.b))
+        elif kw == "strong_fair":
+            if is_ident and arg in actions_map:
+                act = actions_map[arg]
+                spec.compassions.append((act.guard, ActionTaken(arg)))
+            elif is_ident:
+                raise SpecError(f"unknown action {arg!r} in strong_fair")
+            else:
+                e = parse_expr(arg, prec, imp)
+                if not isinstance(e, Imp):
+                    raise SpecError("strong_fair needs action or `<enabled> -> <taken>`")
+                spec.compassions.append((e.a, e.b))
+
+    all_exprs = list(itertools.chain(
+        spec.inits, spec.rules, spec.trans, spec.forbids, spec.eventually,
+        *(spec.always_eventually), spec.justices, *(spec.compassions),
+    ))
+    for act in spec.actions:
+        all_exprs.extend((act.guard, act.effect))
+    for e in all_exprs:
+        _check_expr(spec, e)
     return spec
 
 
 # ---------------------------------------------------------------- evaluation
+def _compile_int(e):
+    if isinstance(e, IntConst):
+        v = e.value
+        return lambda c, n: v
+    if isinstance(e, IntVar):
+        var, nxt = e.var, e.nxt
+        return (lambda c, n: n[var]) if nxt else (lambda c, n: c[var])
+    fa, fb = _compile_int(e.a), _compile_int(e.b)
+    if e.op == "+":
+        return lambda c, n: fa(c, n) + fb(c, n)
+    return lambda c, n: fa(c, n) - fb(c, n)
+
+
 def _compile(spec: Spec, e):
-    """Return f(cur, nxt) -> bool where cur/nxt are dicts name->value."""
+    """Return f(cur, nxt, act=None) -> bool where cur/nxt are dicts name->value."""
+    if isinstance(e, BoolConst):
+        val = e.value
+        return lambda c, n, a=None: val
+    if isinstance(e, ActionTaken):
+        target = e.name
+        return lambda c, n, a=None: a == target
+    if isinstance(e, Unchanged):
+        vs = e.vars
+        return lambda c, n, a=None: all(c[v] == n[v] for v in vs)
+    if isinstance(e, IntCmp):
+        fa, fb = _compile_int(e.a), _compile_int(e.b)
+        op = e.op
+        if op == "==":
+            return lambda c, n, a=None: fa(c, n) == fb(c, n)
+        if op == "!=":
+            return lambda c, n, a=None: fa(c, n) != fb(c, n)
+        if op == "<":
+            return lambda c, n, a=None: fa(c, n) < fb(c, n)
+        if op == "<=":
+            return lambda c, n, a=None: fa(c, n) <= fb(c, n)
+        if op == ">":
+            return lambda c, n, a=None: fa(c, n) > fb(c, n)
+        return lambda c, n, a=None: fa(c, n) >= fb(c, n)
     if isinstance(e, Lit):
         var, nxt = e.var, e.nxt
         if e.op is None:
-            return (lambda c, n: n[var]) if nxt else (lambda c, n: c[var])
+            return (lambda c, n, a=None: n[var]) if nxt else (lambda c, n, a=None: c[var])
+        if spec.kinds[var] == "int" and re.fullmatch(rf"(next\.)?({IDENT})", e.val) and not re.fullmatch(r"-?\d+", e.val):
+            rnxt = e.val.startswith("next.")
+            rvar = e.val[5:] if rnxt else e.val
+            if e.op == "==":
+                return lambda c, n, a=None: (n[var] if nxt else c[var]) == (n[rvar] if rnxt else c[rvar])
+            return lambda c, n, a=None: (n[var] if nxt else c[var]) != (n[rvar] if rnxt else c[rvar])
         val = int(e.val) if spec.kinds[var] == "int" else e.val
         if e.op == "==":
-            return (lambda c, n: n[var] == val) if nxt else (lambda c, n: c[var] == val)
-        return (lambda c, n: n[var] != val) if nxt else (lambda c, n: c[var] != val)
+            return (lambda c, n, a=None: n[var] == val) if nxt else (lambda c, n, a=None: c[var] == val)
+        return (lambda c, n, a=None: n[var] != val) if nxt else (lambda c, n, a=None: c[var] != val)
     if isinstance(e, Not):
         f = _compile(spec, e.e)
-        return lambda c, n: not f(c, n)
+        return lambda c, n, a=None: not f(c, n, a)
     fa, fb = _compile(spec, e.a), _compile(spec, e.b)
     if isinstance(e, And):
-        return lambda c, n: fa(c, n) and fb(c, n)
+        return lambda c, n, a=None: fa(c, n, a) and fb(c, n, a)
     if isinstance(e, Or):
-        return lambda c, n: fa(c, n) or fb(c, n)
-    return lambda c, n: (not fa(c, n)) or fb(c, n)
+        return lambda c, n, a=None: fa(c, n, a) or fb(c, n, a)
+    if isinstance(e, Imp):
+        return lambda c, n, a=None: (not fa(c, n, a)) or fb(c, n, a)
+    return lambda c, n, a=None: fa(c, n, a) == fb(c, n, a)
 
 
 def _bits(m: int):
@@ -366,6 +783,10 @@ class Model:
         rules = [_compile(spec, e) for e in spec.rules]
         inits = [_compile(spec, e) for e in spec.inits]
         trans = [_compile(spec, e) for e in spec.trans]
+        actions = [
+            (act.name, _compile(spec, act.guard), _compile(spec, act.effect), act.frame_vars)
+            for act in spec.actions
+        ]
         self.V = 0
         self.I = 0
         for i, s in enumerate(self.states):
@@ -375,13 +796,29 @@ class Model:
                     self.I |= 1 << i
         vlist = list(_bits(self.V))
         self.succ = [0] * M
+        self.edges: list[list[tuple[str | None, int]]] = [[] for _ in range(M)]
         for i in vlist:
             si = self.states[i]
             m = 0
-            for j in vlist:
-                sj = self.states[j]
-                if all(f(si, sj) for f in trans):
-                    m |= 1 << j
+            if actions:
+                for aname, gf, ef, frame in actions:
+                    if not gf(si, si):
+                        continue
+                    for j in vlist:
+                        sj = self.states[j]
+                        if (
+                            all(si[v] == sj[v] for v in frame)
+                            and ef(si, sj, aname)
+                            and all(f(si, sj, aname) for f in trans)
+                        ):
+                            self.edges[i].append((aname, j))
+                            m |= 1 << j
+            else:
+                for j in vlist:
+                    sj = self.states[j]
+                    if all(f(si, sj, None) for f in trans):
+                        self.edges[i].append((None, j))
+                        m |= 1 << j
             self.succ[i] = m
         self.index = {tuple(s[n] for n in names): i for i, s in enumerate(self.states)}
 
@@ -425,16 +862,114 @@ class Model:
         return out
 
     def gfp_infinite(self, S: int) -> int:
-        """States in S from which an infinite path staying in S exists."""
-        X = S & self.V
+        """States in S from which an infinite fair path staying in S exists."""
+        S &= self.V
+        if not self.spec.justices and not self.spec.compassions:
+            X = S
+            while True:
+                Y = 0
+                for i in _bits(X):
+                    if self.succ[i] & X:
+                        Y |= 1 << i
+                if Y == X:
+                    return X
+                X = Y
+
+        justices = [_compile(self.spec, j) for j in self.spec.justices]
+        compassions = [(_compile(self.spec, e), _compile(self.spec, t)) for e, t in self.spec.compassions]
+
+        # Build edge list inside S: (u, act_name, v)
+        s_edges: dict[int, list[tuple[str | None, int]]] = {}
+        for u in _bits(S):
+            s_edges[u] = [(act, v) for act, v in self.edges[u] if (S >> v) & 1]
+
+        fair_verts = 0
+
+        def tarjan(nodes: list[int], adj: dict[int, list[tuple[str | None, int]]]) -> list[list[int]]:
+            index = 0
+            indices: dict[int, int] = {}
+            lowlink: dict[int, int] = {}
+            on_stack: set[int] = set()
+            stack: list[int] = []
+            sccs: list[list[int]] = []
+
+            for start in nodes:
+                if start in indices:
+                    continue
+                call_stack = [(start, 0, True)]
+                while call_stack:
+                    v, ei, entering = call_stack.pop()
+                    if entering:
+                        indices[v] = lowlink[v] = index
+                        index += 1
+                        stack.append(v)
+                        on_stack.add(v)
+                    else:
+                        _, w = adj[v][ei - 1]
+                        lowlink[v] = min(lowlink[v], lowlink[w])
+                    edges_v = adj[v]
+                    while ei < len(edges_v):
+                        _, w = edges_v[ei]
+                        ei += 1
+                        if w not in indices:
+                            call_stack.append((v, ei, False))
+                            call_stack.append((w, 0, True))
+                            break
+                        elif w in on_stack:
+                            lowlink[v] = min(lowlink[v], indices[w])
+                    else:
+                        if lowlink[v] == indices[v]:
+                            comp = []
+                            while True:
+                                w = stack.pop()
+                                on_stack.remove(w)
+                                comp.append(w)
+                                if w == v:
+                                    break
+                            sccs.append(comp)
+            return sccs
+
+        def check_scc(comp: list[int], adj: dict[int, list[tuple[str | None, int]]]) -> None:
+            nonlocal fair_verts
+            cset = set(comp)
+            sub_adj = {u: [(act, v) for act, v in adj[u] if v in cset] for u in comp}
+            # Must be non-trivial
+            if len(comp) == 1 and not sub_adj[comp[0]]:
+                return
+            # Check justices
+            for jf in justices:
+                if not any(jf(self.states[u], self.states[v], act) for u in comp for act, v in sub_adj[u]):
+                    return
+            # Check compassions; if E occurs without T, drop E edges and recurse
+            for ef, tf in compassions:
+                has_t = any(tf(self.states[u], self.states[v], act) for u in comp for act, v in sub_adj[u])
+                if has_t:
+                    continue
+                has_e = any(ef(self.states[u], self.states[v], act) for u in comp for act, v in sub_adj[u])
+                if has_e:
+                    pruned = {
+                        u: [(act, v) for act, v in sub_adj[u] if not ef(self.states[u], self.states[v], act)]
+                        for u in comp
+                    }
+                    for sub in tarjan(comp, pruned):
+                        check_scc(sub, pruned)
+                    return
+            for u in comp:
+                fair_verts |= 1 << u
+
+        for scc in tarjan(list(_bits(S)), s_edges):
+            check_scc(scc, s_edges)
+
+        # Backward reachability to fair_verts within S
+        r = fair_verts
         while True:
-            Y = 0
-            for i in _bits(X):
-                if self.succ[i] & X:
-                    Y |= 1 << i
-            if Y == X:
-                return X
-            X = Y
+            nxt = r
+            for u in _bits(S & ~r):
+                if self.succ[u] & r:
+                    nxt |= 1 << u
+            if nxt == r:
+                return r
+            r = nxt
 
     def closed_walk(self, v: int, c: int, S: int) -> bool:
         layer = 1 << v
@@ -475,11 +1010,8 @@ def safety_verdicts(model: Model, steps: int) -> dict:
         "bmc_fullpath": any(F[t] & B[t] & bad for t in range(steps + 1)),
         "exact": bool(reach_all & bad),
         "bad_mask": bad,
-        # shallowest depth with a reachable bad state (prefix semantics); a BMC / base-case
-        # witness must end exactly there
         "first_bad_depth": next((t for t in range(steps + 1) if F[t] & bad), None),
     }
-    # k-induction step-case variants (k transitions, prefix states not bad, last bad)
     for kt in (steps, steps + 1):
         S = model.V & ~bad
         cur = S
@@ -507,8 +1039,7 @@ def _lasso_always_eventually(model: Model, trig: int, goal: int, N: int) -> bool
     if N < 0:
         return False
     S = model.V & ~goal
-    R = model.layers(model.I, N)  # unrestricted exact-length layers
-    # case 1: trigger at position i <= l
+    R = model.layers(model.I, N)
     for i in range(N + 1):
         U = R[i] & trig & S
         if not U:
@@ -519,7 +1050,6 @@ def _lasso_always_eventually(model: Model, trig: int, goal: int, N: int) -> bool
             for v in _bits(P[l - i]):
                 if model.closed_walk(v, c, S):
                     return True
-    # case 2: trigger strictly inside the loop (position i > l)
     for l in range(N):
         c = N - l + 1
         for v in _bits(R[l] & S):
@@ -528,25 +1058,106 @@ def _lasso_always_eventually(model: Model, trig: int, goal: int, N: int) -> bool
     return False
 
 
+def _fair_closed_walk(model: Model, start_v: int, c: int, S: int,
+                      justices, compassions, trig_mask: int | None = None) -> bool:
+    """Check if a fair closed walk of length c >= 1 exists from start_v within S.
+    If trig_mask is not None, at least one vertex in the walk must satisfy trig_mask."""
+    all_j = (1 << len(justices)) - 1
+    init_trig = True if trig_mask is None else bool((trig_mask >> start_v) & 1)
+    dp = {(start_v, 0, 0, 0, init_trig)}
+    for step in range(c):
+        nxt_dp = set()
+        for u, jm, em, tm, seen_tr in dp:
+            su = model.states[u]
+            for act, v in model.edges[u]:
+                if not ((S >> v) & 1):
+                    continue
+                sv = model.states[v]
+                jm2 = jm
+                for idx, jf in enumerate(justices):
+                    if jf(su, sv, act):
+                        jm2 |= 1 << idx
+                em2, tm2 = em, tm
+                for idx, (ef, tf) in enumerate(compassions):
+                    if ef(su, sv, act):
+                        em2 |= 1 << idx
+                    if tf(su, sv, act):
+                        tm2 |= 1 << idx
+                tr2 = seen_tr or (trig_mask is not None and step < c - 1 and bool((trig_mask >> v) & 1))
+                nxt_dp.add((v, jm2, em2, tm2, tr2))
+        dp = nxt_dp
+        if not dp:
+            return False
+    return any(
+        u == start_v and jm == all_j and (em & ~tm) == 0 and seen_tr
+        for u, jm, em, tm, seen_tr in dp
+    )
+
+
+def _fair_lasso_eq(model: Model, goal: int, N: int, trig: int | None = None) -> bool:
+    """Bounded fair lasso with s_N == s_l (l < N) at bound N."""
+    justices = [_compile(model.spec, j) for j in model.spec.justices]
+    compassions = [(_compile(model.spec, e), _compile(model.spec, t)) for e, t in model.spec.compassions]
+    S = model.V & ~goal
+    if trig is None:
+        P = model.layers(model.I, N, S)
+        for l in range(N):
+            c = N - l
+            for v in _bits(P[l]):
+                if _fair_closed_walk(model, v, c, S, justices, compassions):
+                    return True
+        return False
+    R = model.layers(model.I, N)
+    # Trigger at i <= l
+    for i in range(N):
+        U = R[i] & trig & S
+        if not U:
+            continue
+        P = model.layers(U, N - i, S)
+        for l in range(i, N):
+            c = N - l
+            for v in _bits(P[l - i]):
+                if _fair_closed_walk(model, v, c, S, justices, compassions):
+                    return True
+    # Trigger inside loop (i >= l)
+    for l in range(N):
+        c = N - l
+        for v in _bits(R[l] & S):
+            if _fair_closed_walk(model, v, c, S, justices, compassions, trig_mask=trig):
+                return True
+    return False
+
+
 def ltl_verdicts(model: Model, steps: int) -> dict:
     spec = model.spec
     exact = False
-    bt = False  # bounded, loop edge T(s_N, s_l), positions 0..N
-    be = False  # bounded, s_N == s_l with l < N  (== bt for N-1)
+    bt = False
+    be = False
+    has_fair = bool(spec.justices or spec.compassions)
     reach_all = model.reach(model.I)
     for e in spec.eventually:
         goal = model.pred_mask(e)
         X = model.gfp_infinite(model.V & ~goal)
         exact |= bool(model.I & X)
-        bt |= _lasso_eventually(model, goal, steps)
-        be |= _lasso_eventually(model, goal, steps - 1)
+        if has_fair:
+            be |= _fair_lasso_eq(model, goal, steps)
+        else:
+            bt |= _lasso_eventually(model, goal, steps)
+            be |= _lasso_eventually(model, goal, steps - 1)
     for a, b in spec.always_eventually:
         trig, goal = model.pred_mask(a), model.pred_mask(b)
         X = model.gfp_infinite(model.V & ~goal)
         exact |= bool(reach_all & trig & X)
-        bt |= _lasso_always_eventually(model, trig, goal, steps)
-        be |= _lasso_always_eventually(model, trig, goal, steps - 1)
-    return {"exact": exact, "bounded_trans": bt, "bounded_eq": be}
+        if has_fair:
+            be |= _fair_lasso_eq(model, goal, steps, trig=trig)
+        else:
+            bt |= _lasso_always_eventually(model, trig, goal, steps)
+            be |= _lasso_always_eventually(model, trig, goal, steps - 1)
+    # Fair-run (non-vacuity) check of ltl / ltl_complete: some fair lasso with exactly
+    # `steps` transitions (s_N == s_l, fairness over the loop) starts in an initial state,
+    # ignoring the properties. Without one, "no violating lasso" would hold vacuously.
+    fair_run = _fair_lasso_eq(model, 0, steps)
+    return {"exact": exact, "bounded_trans": bt, "bounded_eq": be, "fair_run": fair_run}
 
 
 def verdicts(spec: Spec) -> dict:
@@ -555,7 +1166,6 @@ def verdicts(spec: Spec) -> dict:
         v = safety_verdicts(model, spec.steps)
     else:
         v = ltl_verdicts(model, spec.steps)
-    # No state satisfies init + rules: the pipeline must report VACUOUS.
     v["vacuous"] = model.I == 0
     v["model"] = model
     return v
@@ -586,33 +1196,70 @@ def decode_trace(spec: Spec, trace: list[dict]) -> list[dict]:
     return out
 
 
-def _sat(spec, e, s, n=None):
-    return _compile(spec, e)(s, n if n is not None else s)
+def _sat(spec, e, s, n=None, act=None):
+    return _compile(spec, e)(s, n if n is not None else s, act)
 
 
 def _is_state(spec, s):
     return all(_sat(spec, r, s) for r in spec.rules)
 
 
+def _matching_actions(spec, s, n) -> list[str | None]:
+    if not spec.actions:
+        return [None] if all(_compile(spec, e)(s, n, None) for e in spec.trans) else []
+    matched = []
+    for act in spec.actions:
+        if (
+            _compile(spec, act.guard)(s, s, None)
+            and all(s[v] == n[v] for v in act.frame_vars)
+            and _compile(spec, act.effect)(s, n, act.name)
+            and all(_compile(spec, e)(s, n, act.name) for e in spec.trans)
+        ):
+            matched.append(act.name)
+    return matched
+
+
 def _step_ok(spec, s, n):
-    return all(_compile(spec, e)(s, n) for e in spec.trans)
+    return bool(_matching_actions(spec, s, n))
 
 
 def _bad(spec, s):
     return any(_sat(spec, f, s) for f in spec.forbids)
 
 
+def _fair_loop_exists(spec: Spec, st: list[dict], start_cyc: int, end_cyc: int) -> bool:
+    if not spec.justices and not spec.compassions:
+        return True
+    justices = [_compile(spec, j) for j in spec.justices]
+    compassions = [(_compile(spec, e), _compile(spec, t)) for e, t in spec.compassions]
+    all_j = (1 << len(justices)) - 1
+    states = {(0, 0, 0)}
+    for t in range(start_cyc, end_cyc):
+        acts = _matching_actions(spec, st[t], st[t + 1])
+        if not acts:
+            return False
+        nxt = set()
+        for act in acts:
+            j_step = 0
+            for idx, jf in enumerate(justices):
+                if jf(st[t], st[t + 1], act):
+                    j_step |= 1 << idx
+            e_step, t_step = 0, 0
+            for idx, (ef, tf) in enumerate(compassions):
+                if ef(st[t], st[t + 1], act):
+                    e_step |= 1 << idx
+                if tf(st[t], st[t + 1], act):
+                    t_step |= 1 << idx
+            for jm, em, tm in states:
+                nxt.add((jm | j_step, em | e_step, tm | t_step))
+        states = nxt
+    return any(jm == all_j and (em & ~tm) == 0 for jm, em, tm in states)
+
+
 def validate_trace(spec: Spec, phase: str, trace, loop_start, rv: dict | None = None,
                    convention: str = "eq") -> tuple[bool, str]:
     """Check that a VIOLATION / INCONCLUSIVE trace is a genuine witness of the pipeline's
-    selected semantics. Returns (ok, reason).
-
-    - inductive_step: exactly steps+2 states, no forbid before the last, last bad.
-    - bmc / base_case: from init, ends exactly at the oracle's first reachable bad depth.
-    - ltl: exactly steps+1 states (one lasso query at the requested bound) closed by the
-      selected convention s_N == s_l with l < N. `convention="trans"` (loop edge
-      T(s_N, s_l)) is a diagnostic used only by the reference self-check.
-    """
+    selected semantics. Returns (ok, reason)."""
     if not trace:
         return False, "empty trace"
     try:
@@ -627,7 +1274,6 @@ def validate_trace(spec: Spec, phase: str, trace, loop_start, rv: dict | None = 
             return False, f"trans violated {t}->{t + 1}"
     from_init = all(_sat(spec, e, st[0]) for e in spec.inits)
     if phase == "inductive_step":
-        # Not an execution from init: a witness that the inductive step fails.
         if len(st) != spec.steps + 2:
             return False, f"induction-step trace has {len(st)} states, expected steps+2 = {spec.steps + 2}"
         if not _bad(spec, st[-1]):
@@ -637,6 +1283,10 @@ def validate_trace(spec: Spec, phase: str, trace, loop_start, rv: dict | None = 
         return True, "induction-step cex" + (" (also from init)" if from_init else "")
     if not from_init:
         return False, "init violated at step 0"
+    if phase == "ltl_completeness":
+        if len(st) != spec.steps + 1:
+            return False, f"completeness trace has {len(st)} states, expected steps+1 = {spec.steps + 1}"
+        return True, "simple product path witness"
     if spec.mode in ("bmc", "induction"):
         if rv is None:
             rv = verdicts(spec)
@@ -648,7 +1298,7 @@ def validate_trace(spec: Spec, phase: str, trace, loop_start, rv: dict | None = 
         if depth is None or len(st) - 1 != depth:
             return False, f"trace ends at depth {len(st) - 1}, first reachable bad depth is {depth}"
         return True, f"bad at step {depth} (first reachable)"
-    # ltl lasso
+    # ltl / ltl_complete lasso
     N = len(st) - 1
     if N != spec.steps:
         return False, f"lasso has {len(st)} states, expected steps+1 = {spec.steps + 1}"
@@ -660,6 +1310,8 @@ def validate_trace(spec: Spec, phase: str, trace, loop_start, rv: dict | None = 
             diag = " (only a loop edge T(s_N,s_l) closes it)" if _step_ok(spec, st[N], st[l]) else ""
             return False, f"loop: state {N} differs from loop start {l}{diag}"
         word, start_cyc, conv = st[:N], l, "s_N==s_l"
+        if not _fair_loop_exists(spec, st, l, N):
+            return False, "lasso loop violates fairness constraint"
     else:
         if not _step_ok(spec, st[N], st[l]):
             return False, f"loop-back {N}->{l} is not a transition"

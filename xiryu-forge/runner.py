@@ -2,8 +2,9 @@ import contextlib
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import bmc_compiler as compiler  # module attribute so tests can swap in a fault-injected copy
@@ -285,19 +286,18 @@ def _read_input(path: Path) -> str:
     return _read_input_bytes(path).decode("utf-8")
 
 
-def _parse(text: str):
+def _parse(text: str, base_dir: Path | None = None, source_name: str | None = None):
     """Parse + validate once; every parse failure becomes XrySpecError (never a traceback)."""
     try:
-        return compiler.parse_spec(text)
+        return compiler.parse_spec(text, base_dir=base_dir, source_name=source_name)
     except XrySpecError:
         raise
     except (ValueError, IndexError, KeyError) as e:  # malformed input the parser did not anticipate
         raise XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
 
 
-def verify_text(text: str) -> VerifyResult:
-    """Verify exactly this spec text (no file access)."""
-    spec = _parse(text)
+def verify_spec(spec) -> VerifyResult:
+    """Verify an already-parsed Spec."""
     mode, steps = spec.mode, spec.steps
 
     # Vacuity check first: init + rules at step 0 must be satisfiable. SAT is the good
@@ -370,7 +370,8 @@ def verify_text(text: str) -> VerifyResult:
                 trace=trace,
                 detail=(
                     f"no fair lasso within {steps} steps (kernel-certified), but a simple product "
-                    f"path of length {steps} exists; increase `steps` for an unbounded LTL proof."
+                    f"path of length {steps} exists; increase `steps` (or pass `--auto-steps`) "
+                    "for an unbounded LTL proof."
                 ),
             )
         return VerifyResult(
@@ -387,9 +388,56 @@ def verify_text(text: str) -> VerifyResult:
     return VerifyResult(status="VERIFIED", mode=mode, detail=msg)
 
 
-def run_pipeline(xry_path: Path) -> VerifyResult:
+def verify_text(
+    text: str,
+    base_dir: Path | None = None,
+    source_name: str | None = None,
+    auto_steps: int | None = None,
+) -> VerifyResult:
+    """Verify exactly this spec text (resolving `include`s relative to `base_dir` if given)."""
+    spec = _parse(text, base_dir=base_dir, source_name=source_name)
+    if auto_steps is None:
+        return verify_spec(spec)
+    if auto_steps < 0:
+        raise XiryuError("--auto-steps must be a non-negative integer")
+    if spec.mode not in ("ltl_complete", "induction"):
+        raise XiryuError("--auto-steps is only supported for `mode induction` and `mode ltl_complete`")
+    start = max(spec.steps, 1 if spec.mode == "ltl_complete" else 0)
+    if auto_steps < start:
+        raise XiryuError(f"--auto-steps ({auto_steps}) must be >= starting steps ({start})")
+    for cur in range(start, auto_steps + 1):
+        res = verify_spec(replace(spec, steps=cur))
+        if res.status == "VERIFIED" and spec.mode == "induction":
+            res = replace(res, detail=f"{res.detail} at steps={cur} (--auto-steps)")
+        if (
+            res.status == "INCONCLUSIVE"
+            or (res.status == "VACUOUS" and res.phase == "fair_run")
+        ) and cur < auto_steps:
+            print(
+                f"[xiryu] steps={cur}: {res.status} ({res.phase}), trying steps={cur + 1}...",
+                file=sys.stderr,
+            )
+            continue
+        return res
+    return res  # unreachable
+
+
+def include_base(xry_path: Path) -> tuple[Path | None, str | None]:
+    """(base_dir, source_name) for resolving `include`, or (None, None) when the spec does
+    not come from an ordinary file. Decided from the path as typed: /dev/stdin, /dev/fd/N
+    and /proc/.../fd/N count as streams even when they are redirected from a regular file
+    (`is_file()` follows them to that file, and `include` would then resolve against /dev)."""
+    typed = Path(os.path.abspath(xry_path))
+    if typed.parts[:2] in (("/", "dev"), ("/", "proc")) or not xry_path.is_file():
+        return None, None
+    return xry_path.parent, xry_path.name
+
+
+def run_pipeline(xry_path: Path, auto_steps: int | None = None) -> VerifyResult:
     """Read the spec once and verify exactly the text that was read."""
-    return verify_text(_read_input(xry_path))
+    text = _read_input(xry_path)
+    base_dir, source_name = include_base(xry_path)
+    return verify_text(text, base_dir=base_dir, source_name=source_name, auto_steps=auto_steps)
 
 
 def run_tt_proof(xrytt_path: Path) -> VerifyResult:
@@ -406,7 +454,8 @@ def run_tt_proof(xrytt_path: Path) -> VerifyResult:
     if code == 0:
         return VerifyResult(status="VERIFIED", mode="tt", detail=out.strip())
     if code == 1:  # parse error, ill-typed or duplicate definition
-        return VerifyResult(status="REJECTED", mode="tt", detail=err.strip())
+        parts = [p for p in (out.strip(), err.strip()) if p]
+        return VerifyResult(status="REJECTED", mode="tt", detail="\n".join(parts))
     raise ToolError(_abnormal("xiryu-tt", code, err))
 
 

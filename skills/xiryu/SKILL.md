@@ -31,8 +31,8 @@ Only `$XIRYU/xiryu-kernel/target/debug/` is used (a `--release` build is not). M
 
 | Command | Purpose |
 | :--- | :--- |
-| `python3 "$XIRYU/xiryu.py" check <spec.xry>` | Verify a spec (mode from the file: bmc / induction / ltl / ltl_complete) |
-| `python3 "$XIRYU/xiryu.py" meta <spec.xry>` | Mutation test: delete each `rule`/`trans`/fairness line and set each `action` guard to `true`, expect VIOLATION |
+| `python3 "$XIRYU/xiryu.py" check [--auto-steps [MAX]] <spec.xry> [more.xry ...]` | Verify specs (mode from each file: bmc / induction / ltl / ltl_complete). Several files are checked independently; the exit code is the highest one. `--auto-steps` (induction / ltl_complete, default MAX 32) raises `steps` on INCONCLUSIVE or VACUOUS (fair_run) |
+| `python3 "$XIRYU/xiryu.py" meta [--depth N] <spec.xry>` | Mutation test: delete each `rule`/`trans`/fairness line and set each `action` guard to `true`, expect VIOLATION. `--depth N`: an induction mutant that is INCONCLUSIVE is re-checked by BMC up to depth N |
 | `python3 "$XIRYU/xiryu.py" prove <proof.xrytt>` | Type-check every `(def ...)` with `xiryu-tt` |
 | `python3 "$XIRYU/xiryu.py" forge <requirements.md> [-o out.xry] [--llm-cmd "CMD"]` | Pipe a prompt + requirements to an LLM CLI (default `claude -p`), write its output as `.xry`, then `check` it |
 
@@ -45,7 +45,7 @@ and review the generated spec yourself — it is untrusted output.
 | :--- | :--- | :---: | :--- |
 | check / forge | `VERIFIED` | 0 | Kernel accepted every UNSAT proof. Scope is in `Detail:`: `VERIFIED UP TO N STEPS (BMC)`, `INFINITE-STEP VERIFIED (k-Induction)`, `NO LASSO WITHIN N STEPS (bounded LTL)`, `INFINITE-STEP VERIFIED (complete LTL, steps=N)` |
 | | `VIOLATION` | 1 | Counterexample trace from `init` (solver model checked against every CNF clause, not kernel-checked); ltl traces have exactly N transitions, not necessarily the shortest lasso |
-| | `SPEC ERROR` (stderr) | 2 | Invalid `.xry` (`SPEC ERROR: line N: ...`); nothing verified (`forge`: `[forge] Generated .xry is invalid: ...`) |
+| | `SPEC ERROR` (stderr) | 2 | Invalid `.xry` (`SPEC ERROR: <file>:<line>: ...`); nothing verified (`forge`: `[forge] Generated .xry is invalid: ...`) |
 | | `ERROR` (stderr) | 2 | Missing cadical/kernel, unreadable file, solver/kernel failure (bad exit, invalid SAT model, killed); forge: unreadable requirements, unwritable `-o`, empty `--llm-cmd`, LLM command not found/failed |
 | | `INCONCLUSIVE` | 3 | induction: nothing bad within `steps`, but the inductive step failed; trace = CTI. ltl_complete: no fair lasso within `steps`, but completeness not reached; raise `steps` |
 | | `VACUOUS` | 3 | `init` + `rule`s contradictory, or (ltl modes) no fair infinite run within `steps` (kernel-certified): VERIFIED would be meaningless |
@@ -62,7 +62,9 @@ and review the generated spec yourself — it is untrusted output.
    "never, at any depth" → `mode induction`; "eventually / no livelock" → `mode ltl` (bounded) or
    `mode ltl_complete` (unbounded once `steps` is large enough). Prefer `action name: guard => effect`
    over raw `trans` for state machines: unmentioned variables keep their value automatically, but there is
-   no implicit stutter (add `action idle: true => true` if "nothing happens" is allowed). Add
+   no implicit stutter (add `action idle: true => true` if "nothing happens" is allowed). `int` supports
+   `+`/`-` and `< <= > >=` (`next.c == c + 1`; out-of-range results make the step impossible, no wrap-around).
+   Split large specs with `include <relative path>` (shared model + one property file each). Add
    `weak_fair`/`strong_fair`/`fair` only for fairness the real system guarantees, and report them as assumptions.
 2. `check`, then interpret with `references/interpreting-results.md`:
    - bmc VERIFIED = "no forbidden state within N steps" (every depth 0..N is checked). Say "up to N steps".

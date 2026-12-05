@@ -248,8 +248,8 @@ class MetaStatusTest(unittest.TestCase):
             proc.stdout.strip().splitlines(),
             [
                 "[meta] Base spec: VERIFIED",
-                "[meta] UNDECIDED (mutant -> INCONCLUSIVE; not counted as caught): 'trans next.a -> a'",
-                "[meta] UNDECIDED (mutant -> INCONCLUSIVE; not counted as caught): 'trans next.b -> a'",
+                "[meta] UNDECIDED (mutant -> INCONCLUSIVE; not counted as caught): 'spec.xry:7: trans next.a -> a'",
+                "[meta] UNDECIDED (mutant -> INCONCLUSIVE; not counted as caught): 'spec.xry:8: trans next.b -> a'",
             ],
         )
 

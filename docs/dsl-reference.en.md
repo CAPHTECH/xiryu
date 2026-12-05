@@ -3,16 +3,32 @@
 ## 1. `.xry` Specification Language (SAT / BMC / k-Induction / LTL)
 
 One directive per line; a line starting with `#` is a comment (no trailing comments). Anything that does not
-parse is a spec error with a 1-based line number: `[xiryu] SPEC ERROR: line N: <msg>` on stderr, exit 2, nothing verified.
+parse is a spec error with a 1-based line number: `[xiryu] SPEC ERROR: <file>:<line>: <msg>` (or `line N: <msg>`
+when reading from stdin / in-memory text) on stderr, exit 2, nothing verified.
 
 ### Directives
+* `include <relative_path>` — Includes another `.xry` file resolved relative to the including file's directory
+  (useful for sharing one model across separate safety and liveness property files). Cycles are rejected as spec
+  errors, repeated diamond includes are deduplicated, and `include` cannot be used when the spec path is not an ordinary
+  file (`/dev/stdin`, `/dev/fd/N`, `/proc/.../fd/N`, even if redirected from a file). `mode` and `steps` may each
+  appear once in the whole include tree (a second one, in any file, is a spec error). Error locations name the file as
+  given on the command line by its base name, and included files by their path relative to the includer
+  (e.g. `main.xry:3:` or `lib/decl.xry:2:`). `meta` mutates lines of included files too.
+  You can also run multiple specs in one command: `python3 xiryu.py check spec1.xry spec2.xry ...`.
 * `mode bmc | induction | ltl | ltl_complete` — Verification mode (default: `bmc`; any other word is a spec error).
 * `steps N` — Number of transitions $N$, a non-negative integer (default: `0`). `0` is a static check of the
   initial states. `ltl` and `ltl_complete` need $N \ge 1$. `induction` accepts `0` (then the inductive step uses one transition).
 * `var <name>` — Declares a boolean state variable.
 * `enum <name> = v1 | v2 | ...` — Declares a finite enum (one-hot encoded with mutual exclusion).
-* `int <name> lo..hi` — Declares a bounded integer (one-hot encoded; no arithmetic or `<`). `lo <= hi`; bounds
-  may be negative (`int t -2..1`, compared as `t==-2`).
+* `int <name> lo..hi` — Declares a bounded integer (one-hot encoded; `lo <= hi`, bounds may be negative, e.g.
+  `int t -2..1`). Supports bounded integer arithmetic (`+`, `-`) and comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`),
+  including `next.<var>` expressions such as `next.fails == fails + 1` or `x + y != 2`. Each atomic integer
+  comparison over multiple variables evaluates combinations bounded by `MAX_INT_CMP_PRODUCT` (4096); a larger one is a spec
+  error (`v == <expr of one other variable>` and `!=` use a direct encoding without that cap). There is no wrap-around: a
+  comparison whose arithmetic leaves the declared range of the variable it constrains is simply false, so
+  `next.c == c + 1` with `c == hi` makes that step impossible (in `ltl` a run that cannot step further is a deadlock,
+  never a counterexample). `n == 5` with 5 outside `n`'s range is a spec error, but forms such as `5 == n` or
+  `n == 4 + 1` are accepted and are false.
 * An `enum` or `int` may have at most 1024 values (`hi - lo + 1 <= 1024`); a wider one is a spec error, because
   the one-hot encoding grows quadratically (n(n-1)/2 clauses per declaration and step).
 * Names: letters, digits and `_`, not starting with a digit; `not`, `and`, `or`, `next`, `unchanged`, `true`, `false` are reserved (also as `enum` values).
@@ -64,22 +80,27 @@ parse is a spec error with a 1-based line number: `[xiryu] SPEC ERROR: line N: <
   completeness over the product graph (system state $\times$ liveness monitor $\times$ fairness obligation tracker).
   If a fair lasso exists within $N$ steps, reports `VIOLATION`. If no fair lasso exists within $N$ steps and no simple
   product path of length $N$ exists (both UNSAT and kernel-certified), reports `INFINITE-STEP VERIFIED (complete LTL, steps=N)`.
-  Otherwise reports `INCONCLUSIVE` (exit 3) with a simple product-path witness; increase `steps` until completeness holds.
+  Otherwise reports `INCONCLUSIVE` (exit 3) with a simple product-path witness; increase `steps` or pass
+  `--auto-steps [MAX]` (default `MAX=32`) to `xiryu.py check` to retry increasing bounds automatically on `INCONCLUSIVE` / `VACUOUS (fair_run)`.
+  (`--auto-steps` also works for `induction`; its VERIFIED Detail then ends with `at steps=K (--auto-steps)`.)
   As in `ltl`, runs that end in a deadlock are never counterexamples, and the result holds only under the `rule` and fairness
   assumptions.
+* `meta --depth N`: in `induction` mode, if a mutant returns `INCONCLUSIVE` at the spec's `steps`, `meta` can check
+  BMC base cases up to depth `N` so deeper counterexamples are caught (`PASS (caught)`) rather than left `UNDECIDED`.
 
 ### Expressions
-General boolean expressions are supported in `init`, `rule`, `trans`, `action`, `forbid`, `eventually`, `always_eventually`,
-and fairness directives, via Tseitin CNF compilation. Operator precedence (highest to lowest):
-1. Parentheses `( ... )`, constants `true`, `false`, `unchanged(v1, v2, ...)`, and literals
+General boolean and bounded-integer expressions are supported in `init`, `rule`, `trans`, `action`, `forbid`, `eventually`,
+`always_eventually`, and fairness directives, via Tseitin CNF compilation. Operator precedence (highest to lowest):
+1. Parentheses `( ... )`, constants `true`, `false`, `unchanged(v1, v2, ...)`, boolean/enum literals, integer arithmetic/comparisons
 2. `not` (right-associative prefix)
 3. `and` (left-associative)
 4. `or` (left-associative)
 5. `->` (right-associative implication)
 6. `<->` (left-associative biconditional)
 
-* Literals: `x`, `not x`, `next.x`, `not next.x` (not `next.not x`), `state==paid`, `state!=paid`,
-  `next.state==paid`. Comparing two variables (`a==b`) is not supported.
+Within integer comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), binary `+` and `-` associate left-to-right on bounded integer terms (`int` vars, `next.<var>`, integer constants). Unary minus is also accepted (`n == -m`, `1 - -m`).
+* Boolean & enum literals: `x`, `not x`, `next.x`, `not next.x` (not `next.not x`), `state==paid`, `state!=paid`,
+  `next.state==paid`. Comparing two enums or mixing `enum`/`bool` is not supported.
 * `unchanged(v1, v2, ...)` expands to `(v <-> next.v)` for each listed variable (only where `next.` is allowed).
 
 ---
@@ -95,6 +116,8 @@ S-expression syntax with top-level `(def <name> <type> <term>)` declarations:
   * Multi-binder `Pi` and `Lam`: `(Pi ((x A) (y B)) body)` and `(Lam ((x A) (y B)) body)`
   * Natural number literals `0`..`1024`: `0` $\equiv$ `Zero`, `2` $\equiv$ `(Succ (Succ Zero))`
 * Natural numbers: `Nat`, `Zero`, `(Succ n)`, `(NatRec P base step n)`
-* Propositional equality: `(Eq A x y)`, `(Refl A x)`, `(EqRec A x P px y eq)`
+* Propositional equality: `(Eq A x y)`, `(Refl A x)`, `(EqRec A x P px y eq)` (uses the non-dependent 1-argument motive `P : (Pi z A (Type u))`, not a 2-argument path-indexed motive; passing a 2-argument motive produces a `1-argument motive` hint)
 * Type errors are pretty-printed in surface S-expression syntax with clean variable names (shadowed binders
-  disambiguated as `name#1`, `name#2`, ...).
+  disambiguated as `name#1`, `name#2`, ...), decimal `Nat` display (`0`, `4`, `5` instead of `(Succ ...)`),
+  and `(normalizes to: ...)` hints on `Type mismatch`. When a later `def` fails in `xiryu.py prove`, earlier
+  `QED [name]` lines are still displayed before the `REJECTED` line.

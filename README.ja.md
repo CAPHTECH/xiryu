@@ -9,7 +9,7 @@
 ## 名前の由来
 
 安曇野の民話（泉小太郎伝説）に登場する **犀龍** に由来します。
-* **犀（Rhino / `xiryu-kernel` & `xiryu-tt`）:** 外部依存ゼロ・各数百行のRust製の極小検証カーネル（TCB）。全行を人が監査できる大きさです。行数（`wc -l`、コメントと空行を含む）は、`xiryu-kernel/src/main.rs` が626行で、そのうちチェッカ本体は約314行（1〜314行目）、残りは Kani のハーネスと単体テストです。`xiryu-kernel/src/bin/xiryu-tt.rs` は679行です（テストは `xiryu-kernel/tests/` にあり、この数に含みません）。形式的に検査しているのは DRAT カーネルの一部だけで、`xiryu-tt` には形式的な証明がありません（[xiryu 自身の検証](#xiryu-自身の検証chain-of-trust) を参照）。
+* **犀（Rhino / `xiryu-kernel` & `xiryu-tt`）:** 外部依存ゼロ・各数百行のRust製の極小検証カーネル（TCB）。全行を人が監査できる大きさです。行数（`wc -l`、コメントと空行を含む）は、`xiryu-kernel/src/main.rs` が626行で、そのうちチェッカ本体は約314行（1〜314行目）、残りは Kani のハーネスと単体テストです。`xiryu-kernel/src/bin/xiryu-tt.rs` は882行です（テストは `xiryu-kernel/tests/` にあり、この数に含みません）。形式的に検査しているのは DRAT カーネルの一部だけで、`xiryu-tt` には形式的な証明がありません（[xiryu 自身の検証](#xiryu-自身の検証chain-of-trust) を参照）。
 * **龍（Dragon / `xiryu-forge`）:** 対象プロジェクトの要件定義やドメインに合わせて変幻自在にDSL・エンコーダ・証明項を動的生成するAIフロントエンド。
 
 生成と検証を分離する（**de Bruijn 基準** を AI に適用する）ことで、信頼できない AI の出力から数学的な確実性を引き出します。
@@ -22,11 +22,11 @@
 | :--- | :--- | :--- |
 | **静的制約検証** | `xiryu-kernel` (DRAT) | RBAC権限ルール、ビジネスルールの矛盾・禁止状態検証 |
 | **有界モデル検査（BMC）** | `xiryu-kernel` (DRAT) | 状態遷移・業務フローの $K$ ステップ以内のバグ探索（深さ $0..K$ をすべて検査）・最短の深さの反例トレース出力 |
-| **k-帰納法（k-Induction）** | `xiryu-kernel` (DRAT) | 初期状態から**無限ステップ先まで**の安全性証明（`enum` / `int` は one-hot 展開）。帰納ステップが失敗した場合は証明とも違反ともせず `INCONCLUSIVE` と報告 |
-| **線形時相論理（LTL）** | `xiryu-kernel` (DRAT) | 公平性（`fair`, `weak_fair`, `strong_fair`）付きの有界・**無界**活性検証（`eventually`, `always_eventually`）。`mode ltl` は遷移 $N$ 回以内の公平 Lasso を探索し、`mode ltl_complete` は直積グラフの単純パス完全性検査を DRAT 証明付きで行い無界の活性を証明する |
-| **アクションと論理式** | `xiryu-forge` (Tseitin CNF) | 一般のブール式（`and`, `or`, `not`, `->`, `<->`, `()`, `true`, `false`）、`unchanged(...)`、自動フレーム条件付きの `action name: guard => effect` |
-| **メタ検証（Mutation Testing）** | `xiryu-forge/mutator.py` | ルールを意図的に欠損させ、検証器の甘さ・偽陰性を自動検知 |
-| **依存型による定理証明** | `xiryu-tt` (Dependent Types) | `NatRec` / `EqRec` による演繹的定理証明、表面構文の略記（多引数 `App`・`->`・複数束縛・整数リテラル）、読みやすい S 式エラー表示 |
+| **k-帰納法（k-Induction）** | `xiryu-kernel` (DRAT) | 初期状態から**無限ステップ先まで**の安全性証明（`enum`・有界 `int` の算術 `+`/`-` と比較 `<`/`<=`/`>`/`>=`/`==`/`!=` 対応）。帰納ステップが失敗した場合は証明とも違反ともせず `INCONCLUSIVE` と報告 |
+| **線形時相論理（LTL）** | `xiryu-kernel` (DRAT) | 公平性（`fair`, `weak_fair`, `strong_fair`）付きの有界・**無界**活性検証（`eventually`, `always_eventually`）。`mode ltl` は遷移 $N$ 回以内の公平 Lasso を探索し、`mode ltl_complete` は直積グラフの単純パス完全性検査を DRAT 証明付きで行い無界の活性を証明する（`--auto-steps` で自動増加可） |
+| **アクションと複数ファイル分割** | `xiryu-forge` (Tseitin CNF) | 一般のブール式（`and`, `or`, `not`, `->`, `<->`, `()`, `true`, `false`）、有界整数算術・比較、`unchanged(...)`、自動フレーム条件付きの `action name: guard => effect`、`include` によるモデル共有と複数 `.xry` の一括 `check` |
+| **メタ検証（Mutation Testing）** | `xiryu-forge/mutator.py` | ルールを意図的に欠損させ、検証器の甘さ・偽陰性を自動検知（`--depth N` で `induction` の `INCONCLUSIVE` ミュータントに対する深掘り BMC 検査に対応） |
+| **依存型による定理証明** | `xiryu-tt` (Dependent Types) | `NatRec` / `EqRec` による演繹的定理証明、表面構文の略記（多引数 `App`・`->`・複数束縛・10進数リテラル）、`Nat` の10進表示・`(normalizes to: ...)` ヒント・`EqRec` 1引数 motive 案内・途中失敗時の先行 `QED` 保持 |
 
 ---
 
@@ -69,14 +69,14 @@ python3 xiryu.py check examples/poc_retry/retry_limit.xry
 # 時相論理 (LTL) によるライブロック検出（意図的にバグを含む仕様） -> VIOLATION と Lasso 型トレース, 終了コード 1
 python3 xiryu.py check examples/poc_ltl/liveness_approval.xry
 
-# Peterson の相互排除安全性（action + 自動フレーム条件 + k-Induction） -> VERIFIED, 終了コード 0
-python3 xiryu.py check examples/poc_peterson/peterson_safety.xry
+# Peterson の相互排除安全性 & 無飢餓性（peterson_model.xry を include で共有して一括検査）
+python3 xiryu.py check examples/poc_peterson/peterson_safety.xry examples/poc_peterson/peterson_liveness.xry
 
-# Peterson の無飢餓性（weak_fair + 完全 LTL） -> INFINITE-STEP VERIFIED, 終了コード 0
-python3 xiryu.py check examples/poc_peterson/peterson_liveness.xry
+# INCONCLUSIVE / VACUOUS (fair_run) 時に steps を上限（既定 32）まで自動増加
+python3 xiryu.py check --auto-steps examples/poc_peterson/peterson_liveness.xry
 
-# メタ検証（ルール欠損ミューテーションテスト） -> "[meta] PASS (caught)" が 5 行, 終了コード 0
-python3 xiryu.py meta examples/poc_approval/approval.xry
+# メタ検証（ルール欠損ミューテーションテスト; --depth N で induction の深い反例も探索）
+python3 xiryu.py meta --depth 6 examples/poc_approval/approval.xry
 
 # 依存型カーネルによる数学的帰納法の定理証明 (add n 0 = n) -> VERIFIED (ALL THEOREMS QED), 終了コード 0
 python3 xiryu.py prove examples/poc_theorem/add_zero.xrytt
@@ -93,14 +93,14 @@ python3 xiryu.py forge examples/poc_approval/requirements.md -o out.xry --llm-cm
 | :--- | :--- | :---: | :--- |
 | `check`, `forge` | `VERIFIED` | 0 | すべての UNSAT 証明書を `xiryu-kernel` が受理した。範囲は `Detail:` 行に出る: `VERIFIED UP TO N STEPS (BMC)` = 遷移 N 回以内に禁止状態へ到達しない。`INFINITE-STEP VERIFIED (k-Induction)` = 任意の深さで安全。`NO LASSO WITHIN N STEPS (bounded LTL)` = 遷移 N 回以内の公平 Lasso 型反例がない（有界）。`INFINITE-STEP VERIFIED (complete LTL, steps=N)` = どの長さの公平な反例もない（直積グラフの単純パス完全性による）。`rule` と公平性の仮定のもとでの結果で、デッドロックする実行は反例にならない。 |
 | | `VIOLATION` | 1 | `init` から始まる反例トレース（ソルバのモデル。使う前に、すべての CNF 変数にちょうど1回値が割り当てられ、すべての節を満たすことを確かめるが、カーネルは検査しない）。BMC と k-帰納法のトレースは、違反する最短の深さで終わる。LTL のトレースはちょうど N 回の遷移を持ち（指定した上限。最短の Lasso とは限らない）、最後のステップは `[LOOP START]` のステップと等しい。 |
-| | `SPEC ERROR` | 2 | `.xry` が不正。stderr に `[xiryu] SPEC ERROR: line N: <メッセージ>`（行に紐づくエラーは 1-based 行番号付き）を1行出し、何も検証しない（`forge` では代わりに `[forge] Generated .xry is invalid: ...`）。 |
+| | `SPEC ERROR` | 2 | `.xry` が不正。stderr に `[xiryu] SPEC ERROR: <file>:<line>: <メッセージ>`（標準入力時は `line N: <メッセージ>`、行に紐づくエラーは 1-based 行番号付き）を1行出し、何も検証しない（`forge` では代わりに `[forge] Generated .xry is invalid: ...`）。 |
 | | `ERROR` | 2 | CaDiCaL やカーネルがない、入力ファイルを読めない、またはツールの失敗: CaDiCaL を起動できない、10/20 以外の終了コード、UTF-8 でない出力、欠けた・矛盾した・節を偽にするモデルでの SAT、証明ファイルのない UNSAT。カーネルを起動できない、シグナルで終了した、想定外の終了コード。stderr に `[xiryu] ERROR: <メッセージ>` を1行出し、`Result:` 行は出さない。`forge` は、要求ファイルを読めない、`-o` のファイルに書けない、`--llm-cmd` が空または分割できない、LLM コマンドが見つからない・失敗した・UTF-8 でない出力を返した（stdout と stderr のどちらでも）場合も同じ行を出す。 |
 | | `INCONCLUSIVE` | 3 | `induction`: `init` から `steps` 回以内の違反はない（カーネル検証済み）が、帰納ステップが失敗した（Step 0 が到達不能かもしれない CTI。補助 `forbid` を足すか `steps` を増やす）。`ltl_complete`: `steps` 以内に公平 Lasso はないが、長さ `steps` の単純直積パスがまだ存在する（`steps` を増やす）。 |
 | | `VACUOUS` | 3 | `init` と `rule` の制約が矛盾している（Step 0 での UNSAT をカーネルが検証済み）。または `ltl` / `ltl_complete` で、遷移 N 回の公平な無限実行が `init` から1つも存在しない（満たせない公平性、すべての実行のデッドロック、N が小さすぎる。カーネル検証済み）。このため VERIFIED は無意味になる。 |
 | | `REJECTED` | 4 | ソルバの UNSAT 証明書（検証フェーズまたは矛盾チェック）を `xiryu-kernel` が拒否した: 証明が UNSAT を示さない、または証明や CNF を構文解析できない（カーネルの終了コード 1 または 2）。どちらの結論も出ない。 |
 | `meta` | `[meta] ...` の各行 | 0 / 1 / 2 | ミュータントは `rule` / `trans` / `fair` / `weak_fair` / `strong_fair` の各行を消したもの、および各 `action` のガードを `true` にしたもの。0: 元の仕様が VERIFIED で、ミュータントが1つ以上あり、すべてが `VIOLATION`（`PASS (caught)`）。1: 元の仕様が VERIFIED でない（`FAIL`）、ミュータントが1つもない（`FAIL`）、またはミュータントが VERIFIED のまま（`WARN`）か `UNDECIDED`（INCONCLUSIVE / VACUOUS / REJECTED / SPEC ERROR。検出扱いにしない）。2: SPEC ERROR / ERROR。 |
 | `prove` | `VERIFIED` | 0 | すべての `(def ...)` が `xiryu-tt` で型検査に通った。 |
-| | `REJECTED` | 1 | 型検査に通らない def がある、またはファイルを構文解析できない（`prove` では REJECTED が通常の否定の答えなので 1）。 |
+| | `REJECTED` | 1 | 型検査に通らない def がある、またはファイルを構文解析できない。途中の def で失敗しても先行する `QED [name]` 行は表示される（`prove` では REJECTED が通常の否定の答えなので 1）。 |
 | | `ERROR` | 2 | `xiryu-tt` がない、ファイルを読めない、または `xiryu-tt` がシグナルで終了した・0 と 1 以外の終了コードで終わった。 |
 
 コマンドライン引数の誤り（argparse）も終了コード 2 です。

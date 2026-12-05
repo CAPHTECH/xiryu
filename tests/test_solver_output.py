@@ -99,7 +99,7 @@ class InvalidModelTest(unittest.TestCase):
         self.assertEqual((result_line(proc.stdout), proc.returncode), ("VACUOUS", 3), proc.stdout + proc.stderr)
         proc = run_with_solver("meta", META_SPEC, "absent", lie_at=0)
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-        self.assertIn("[meta] WARN (redundant or weak check -> VERIFIED): 'rule not (a and b)'", proc.stdout)
+        self.assertIn("[meta] WARN (redundant or weak check -> VERIFIED): 's.xry:7: rule not (a and b)'", proc.stdout)
 
     def test_check_phase(self):
         for lie in LIES:

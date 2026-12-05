@@ -35,10 +35,16 @@ other built-in types (no Bool, Sigma, Empty, inductive definitions).
 
 - Success: `QED [name]` per def, then `VERIFIED (ALL THEOREMS QED)`, exit 0.
 - Failure: `REJECTED [name]: Type mismatch: expected: ... actual: ...` (or `Unbound var: x`,
-  `Expected Pi type in App ...`, `NatRec motive must ...`, `duplicate definition`,
+  `Expected Pi type in App ...`, `NatRec motive must ...`, `EqRec motive must ...`, `duplicate definition`,
   `Universe level overflow`, `Parse error: Expected ')'`), exit 1.
-  Only the first failing def is reported, and on failure the earlier `QED` lines are not shown.
-  Terms in errors are pretty-printed in surface S-expression syntax (e.g. `(Eq Nat (App add m Zero) m)`).
+  Only the first failing def causes `REJECTED`, and `xiryu.py prove` still prints earlier `QED [name]`
+  lines before the `REJECTED` line.
+  Terms in errors are pretty-printed in surface S-expression syntax (e.g. `(Eq Nat (App add m 0) m)`),
+  with concrete `Nat` values displayed in decimal (`0`, `4`, `5` instead of `(Succ ...)`). On `Type mismatch`,
+  when either term reduces further, an extra `(normalizes to: ...)` hint is printed (display only, never used
+  for checking). The hint is bounded: after 10000 reduction steps it reads `(partially normalized: ...)`, and it is
+  omitted when a term would exceed 1000 nodes. Passing a 2-argument
+  path-indexed motive to `EqRec` produces a `1-argument motive` hint reminding you to use `(Lam z A <body_type>)`.
 - Unreadable file or `xiryu-tt` not built: one line `[xiryu] ERROR: ...` on stderr, exit 2 (not a REJECTED proof).
 
 ## Templates (each block was run through `prove`; result shown in the first comment)

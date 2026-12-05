@@ -446,7 +446,7 @@ fn error_messages_use_surface_syntax_and_clean_names() {
         "(def bad (Pi m Nat (Eq Nat (App add m Zero) m)) (Lam m Nat (Refl Nat m)))",
     ));
     assert_rejected(&o, "Type mismatch");
-    assert!(o.stderr.contains("(Eq Nat (App add m Zero) m)"), "stderr: {}", o.stderr);
+    assert!(o.stderr.contains("(Eq Nat (App add m 0) m)"), "stderr: {}", o.stderr);
     assert!(o.stderr.contains("(Eq Nat m m)"), "stderr: {}", o.stderr);
     assert!(!o.stderr.contains("m;"), "internal suffix leaked: {}", o.stderr);
     assert!(!o.stderr.contains("Eq("), "Rust debug leaked: {}", o.stderr);
@@ -479,4 +479,45 @@ fn arrow_binder_does_not_capture_user_underscore() {
         ),
         "Type mismatch",
     );
+}
+
+#[test]
+fn decimal_display_normalization_hints_and_motive_diagnostics() {
+    // 1. Numeric literals display as decimal and (App add 2 2) shows normalized value 4.
+    let o = tt_src(&with_add(
+        "(def two_plus_two (Eq Nat (App add 2 2) 5) (Refl Nat 5))",
+    ));
+    assert_rejected(&o, "Type mismatch");
+    assert!(o.stdout.contains("QED [add]"), "earlier QED missing: {}", o.stdout);
+    assert!(o.stderr.contains("(Eq Nat (App add 2 2) 5)"), "stderr: {}", o.stderr);
+    assert!(o.stderr.contains("(normalizes to: (Eq Nat 4 5))"), "stderr: {}", o.stderr);
+    assert!(!o.stderr.contains("(Succ "), "Succ leaked: {}", o.stderr);
+
+    // 2. When already normal, `(normalizes to: ...)` is omitted.
+    let o2 = tt_src("(def bad (Eq Nat 2 3) (Refl Nat 3))");
+    assert_rejected(&o2, "Type mismatch");
+    assert!(o2.stderr.contains("(Eq Nat 2 3)"), "stderr: {}", o2.stderr);
+    assert!(!o2.stderr.contains("normalizes to:"), "unexpected hint: {}", o2.stderr);
+
+    // 3. Dependent 2-argument EqRec motive gives the 1-argument motive hint.
+    let o3 = tt_src(
+        "(def bad (Eq Nat 0 0)
+           (EqRec Nat 0 (Lam ((y Nat) (e (Eq Nat 0 y))) (Eq Nat y 0)) (Refl Nat 0) 0 (Refl Nat 0)))",
+    );
+    assert_rejected(&o3, "EqRec motive must return Type");
+    assert!(o3.stderr.contains("1-argument motive"), "stderr: {}", o3.stderr);
+}
+
+#[test]
+fn reduction_hint_cannot_turn_a_rejection_into_a_crash_or_hang() {
+    // The "(normalizes to: ...)" hint is display-only. A long computed numeral (stack depth)
+    // and a term that doubles at every beta step (size) must still give a quick, clean
+    // REJECTED instead of a stack overflow, OOM or hang.
+    let numeral = "(def add (Pi x Nat (Pi y Nat Nat)) (Lam x Nat (Lam y Nat (NatRec (Lam _ Nat Nat) y (Lam _ Nat (Lam ih Nat (Succ ih))) x))))\n(def a2 Nat (App add 1024 1024))\n(def a3 Nat (App add a2 1024))\n(def bad (Eq Nat a3 0) (Refl Nat 0))";
+    let o = tt_src_timeout(numeral, Duration::from_secs(20));
+    assert_rejected(&o, "Type mismatch");
+    let doubling = "(def f0 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) x))\n(def f1 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f0 (Pi _ x x))))\n(def f2 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f1 (Pi _ x x))))\n(def f3 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f2 (Pi _ x x))))\n(def f4 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f3 (Pi _ x x))))\n(def f5 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f4 (Pi _ x x))))\n(def f6 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f5 (Pi _ x x))))\n(def f7 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f6 (Pi _ x x))))\n(def f8 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f7 (Pi _ x x))))\n(def f9 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f8 (Pi _ x x))))\n(def f10 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f9 (Pi _ x x))))\n(def f11 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f10 (Pi _ x x))))\n(def f12 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f11 (Pi _ x x))))\n(def f13 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f12 (Pi _ x x))))\n(def f14 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f13 (Pi _ x x))))\n(def f15 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f14 (Pi _ x x))))\n(def f16 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f15 (Pi _ x x))))\n(def f17 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f16 (Pi _ x x))))\n(def f18 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f17 (Pi _ x x))))\n(def f19 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f18 (Pi _ x x))))\n(def f20 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f19 (Pi _ x x))))\n(def f21 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f20 (Pi _ x x))))\n(def f22 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f21 (Pi _ x x))))\n(def f23 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f22 (Pi _ x x))))\n(def f24 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f23 (Pi _ x x))))\n(def f25 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f24 (Pi _ x x))))\n(def f26 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f25 (Pi _ x x))))\n(def f27 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f26 (Pi _ x x))))\n(def f28 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f27 (Pi _ x x))))\n(def f29 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f28 (Pi _ x x))))\n(def f30 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f29 (Pi _ x x))))\n(def f31 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f30 (Pi _ x x))))\n(def f32 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f31 (Pi _ x x))))\n(def f33 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f32 (Pi _ x x))))\n(def f34 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f33 (Pi _ x x))))\n(def f35 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f34 (Pi _ x x))))\n(def f36 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f35 (Pi _ x x))))\n(def f37 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f36 (Pi _ x x))))\n(def f38 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f37 (Pi _ x x))))\n(def f39 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f38 (Pi _ x x))))\n(def f40 (Pi _ (Type 0) (Type 0)) (Lam x (Type 0) (App f39 (Pi _ x x))))\n(def bad (Eq (Type 0) (Pi _ Nat Nat) (App f40 Nat)) (Refl (Type 0) Nat))";
+    let o = tt_src_timeout(doubling, Duration::from_secs(20));
+    assert_rejected(&o, "Type mismatch");
+    assert!(o.stderr.len() < 20_000, "hint not bounded: {} bytes", o.stderr.len());
 }

@@ -31,8 +31,8 @@ PROVE_EXPECTED = {
 KERNEL_EXPECTED = {
     ("poc_rbac/rbac.cnf", "poc_rbac/rbac.drat"): 0,
 }
-# Non-executable documents.
-DOCS = {"poc_approval/requirements.md"}
+# Non-executable documents / shared include fragments.
+DOCS = {"poc_approval/requirements.md", "poc_peterson/peterson_model.xry"}
 
 
 class ExampleInventoryTest(unittest.TestCase):
@@ -67,7 +67,7 @@ class CheckExamplesTest(unittest.TestCase):
         self.assertNotIn("WARN", proc.stdout)
         # The rule that used to be reported redundant must now be caught.
         self.assertIn(
-            "[meta] PASS (caught): 'trans next.approved -> submitted or approved'", proc.stdout
+            "[meta] PASS (caught): 'approval.xry:16: trans next.approved -> submitted or approved'", proc.stdout
         )
 
     def test_ltl_example_fixed_variant_verifies(self):

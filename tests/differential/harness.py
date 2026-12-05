@@ -5,19 +5,22 @@ Categories
   OK-induction-inconclusive  pipeline INCONCLUSIVE from a valid inductive-step
                              counterexample, no bad state within N steps
                              (k-induction incompleteness or a deeper violation)
-  (VACUOUS must coincide with "no state satisfies init + rules" in the reference)
+  (VACUOUS must coincide with "no state satisfies init + rules" in the reference, or, at
+   phase fair_run of ltl / ltl_complete, with "no fair lasso of exactly `steps` transitions")
   OK-ltl-bound               exact liveness violation, no lasso within the bound,
                              pipeline VERIFIED (bounded-lasso incompleteness)
   OK-ltl-other-convention    pipeline VERIFIED; only a loop-edge T(s_N,s_l) lasso fits
                              the bound (the selected convention is s_N == s_l)
-  AMBIG-*                    disagreement explained by an undocumented choice
   MISMATCH-*                 unexplained -> compiler bug or reference bug; triage
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -31,9 +34,6 @@ if str(FORGE) not in sys.path:
     sys.path.insert(0, str(FORGE))
 
 import reference as ref  # noqa: E402
-
-ALT_PARSES = [("flat", "right"), ("or", "right"), ("std", "left"), ("flat", "left"), ("or", "left")]
-
 
 def setup_env(compiler_path: str | None = None):
     """Return the runner module, optionally with an alternative compiler module swapped in
@@ -58,15 +58,51 @@ def run_pipeline_text(runner, text: str):
     return runner.verify_text(text)
 
 
+@contextlib.contextmanager
+def materialize(files: dict):
+    """Write a multi-file spec ({relative path: text}, entry `main.xry`) to a fresh
+    temporary directory (under XIRYU_DIFF_TMP if set) and yield the path of main.xry."""
+    with tempfile.TemporaryDirectory(prefix="xiryu-diff-", dir=os.environ.get("XIRYU_DIFF_TMP")) as tmp:
+        root = Path(tmp)
+        for rel, text in files.items():
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(text.encode("utf-8"))
+        yield root / "main.xry"
+
+
 def _judge(spec, rv: dict, res) -> tuple[str, str]:
-    # VACUOUS <=> no state satisfies init + rules (checked before any verdict).
+    # VACUOUS (phase sanity) <=> no state satisfies init + rules (checked before any verdict).
+    # VACUOUS (phase fair_run, ltl / ltl_complete only) <=> initial states exist but no fair
+    # lasso with exactly `steps` transitions starts in one (property ignored).
+    ltl = spec.mode in ("ltl", "ltl_complete")
     if res.status == "VACUOUS":
-        if rv["vacuous"]:
-            return "match", "vacuous"
-        return "MISMATCH-vacuous-spurious", "pipeline VACUOUS but the reference has an initial state"
+        if res.phase == "sanity":
+            if rv["vacuous"]:
+                return "match", "vacuous (no initial state)"
+            return "MISMATCH-vacuous-spurious", "pipeline VACUOUS but the reference has an initial state"
+        if res.phase == "fair_run" and ltl:
+            if rv["vacuous"]:
+                return "MISMATCH-vacuous-phase", "no initial state, but pipeline reported VACUOUS at fair_run"
+            if not rv["fair_run"]:
+                return "match", "vacuous (no fair run with `steps` transitions)"
+            return "MISMATCH-fair-run-spurious", "pipeline VACUOUS (fair_run) but the reference has a fair lasso"
+        return "MISMATCH-vacuous-phase", f"VACUOUS at phase {res.phase!r} in mode {spec.mode}"
     if rv["vacuous"]:
         return "MISMATCH-vacuous-missed", f"no initial state in the reference but pipeline={res.status}"
+    if ltl and not rv["fair_run"]:
+        return "MISMATCH-fair-run-missed", (f"no fair lasso with {spec.steps} transitions in the reference "
+                                            f"but pipeline={res.status} (phase {res.phase})")
     if res.status == "INCONCLUSIVE":
+        if spec.mode == "ltl_complete":
+            if res.phase != "ltl_completeness":
+                return "MISMATCH-inconclusive", f"mode={spec.mode} phase={res.phase}"
+            ok, why = ref.validate_trace(spec, res.phase, res.trace, res.loop_start, rv)
+            if not ok:
+                return "MISMATCH-bad-trace", f"phase={res.phase}: {why}"
+            if rv["bounded_eq"]:
+                return "MISMATCH-ltl-missed-lasso", "bounded fair lasso exists within N steps but INCONCLUSIVE"
+            return "OK-ltl-completeness-bound", f"exact={rv['exact']} {why}"
         # Only legal for a failed k-induction step after all base cases passed.
         if spec.mode != "induction" or res.phase != "inductive_step":
             return "MISMATCH-inconclusive", f"mode={spec.mode} phase={res.phase}"
@@ -112,6 +148,17 @@ def _judge(spec, rv: dict, res) -> tuple[str, str]:
         if step_fail:
             return "MISMATCH-induction-step", "VERIFIED although the (k=steps+1)-induction step fails in the reference"
         return "match", ""
+    if mode == "ltl_complete":
+        exact, be = rv["exact"], rv["bounded_eq"]
+        if viol:
+            if not (exact and be):
+                return "MISMATCH-ltl-ref", f"valid lasso ({why}) but reference exact={exact} be={be}"
+            return "match", why
+        if be:
+            return "MISMATCH-ltl-missed-lasso", f"VERIFIED but a bounded fair s_N==s_l lasso exists"
+        if exact:
+            return "MISMATCH-ltl-complete-unsound", "VERIFIED in ltl_complete although exact liveness violation exists"
+        return "match", ""
     # ltl: the selected convention (s_N == s_l, one query at depth N = steps) is the
     # pass/fail oracle; the loop-edge convention T(s_N, s_l) is only a diagnostic.
     exact, bt, be = rv["exact"], rv["bounded_trans"], rv["bounded_eq"]
@@ -128,14 +175,30 @@ def _judge(spec, rv: dict, res) -> tuple[str, str]:
     return "match", ""
 
 
-def classify(text: str, runner, tags=()) -> tuple[str, str, object]:
+def classify(text: str, runner, tags=(), files: dict | None = None) -> tuple[str, str, object]:
+    """Category of one spec. With `files` (multi-file spec, `text` == files["main.xry"])
+    the files are written to a temporary directory; the reference expands the includes
+    relative to main.xry and the pipeline reads main.xry by path (runner.run_pipeline),
+    so `include` is resolved exactly as for a spec given on the command line."""
+    if files:
+        with materialize(files) as main:
+            return _classify(text, runner, tags, main)
+    return _classify(text, runner, tags, None)
+
+
+def _classify(text: str, runner, tags, path: Path | None) -> tuple[str, str, object]:
+    base = dict(base_dir=path.parent, source_name=path.name) if path is not None else {}
+
+    def pipeline():
+        return runner.run_pipeline(path) if path is not None else run_pipeline_text(runner, text)
+
     try:
-        spec = ref.parse_spec(text)
+        spec = ref.parse_spec(text, **base)
     except ref.SpecError as e:
         if "invalid" not in tags:
             return "GEN-invalid", str(e), None
         try:
-            res = run_pipeline_text(runner, text)
+            res = pipeline()
         except ValueError as pe:
             return "OK-both-reject", f"ref: {e} | compiler: {pe}", None
         except Exception as pe:  # noqa: BLE001
@@ -143,7 +206,7 @@ def classify(text: str, runner, tags=()) -> tuple[str, str, object]:
         return "MISMATCH-accepts-invalid", f"ref: {e} | pipeline: {res.status}", res
     rv = ref.verdicts(spec)
     try:
-        res = run_pipeline_text(runner, text)
+        res = pipeline()
     except ValueError as e:
         if "undoc" in tags:
             return "OK-rejected-undoc", str(e), None
@@ -152,16 +215,9 @@ def classify(text: str, runner, tags=()) -> tuple[str, str, object]:
         return "MISMATCH-pipeline-exception", f"{type(e).__name__}: {e}", None
     if res.status == "REJECTED":
         return "MISMATCH-rejected", res.detail[:200], res
+    # Precedence and associativity are documented (not > and > or > -> > <->), so a
+    # disagreement on unparenthesised operators is a MISMATCH, never an ambiguity.
     cat, why = _judge(spec, rv, res)
-    if cat.startswith("MISMATCH") and "probe" in tags:
-        for prec, imp in ALT_PARSES:
-            try:
-                alt = ref.parse_spec(text, prec, imp)
-            except ref.SpecError:
-                continue
-            acat, _ = _judge(alt, ref.verdicts(alt), res)
-            if not acat.startswith("MISMATCH"):
-                return f"AMBIG-precedence", f"pipeline agrees with parse prec={prec} imp={imp}; {cat}: {why}", res
     return cat, why, res
 
 
@@ -174,7 +230,7 @@ def _still(text, runner, cat, tags):
 
 
 def shrink(text: str, runner, cat: str, tags=()) -> str:
-    lines = [l for l in text.splitlines() if l.strip() and not l.strip().startswith("#")]
+    lines = [l.rstrip("\r") for l in text.split("\n") if l.strip() and not l.strip().startswith("#")]
     changed = True
     while changed:
         changed = False

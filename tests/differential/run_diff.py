@@ -20,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen  # noqa: E402
 import harness  # noqa: E402
+import reference as ref  # noqa: E402
 
 _RUNNER = None
 
@@ -30,11 +31,19 @@ def _init(compiler):
     _RUNNER = harness.setup_env(compiler)
 
 
+def status_label(res) -> str:
+    if res is None:
+        return "rejected"
+    if res.phase in ("inductive_step", "sanity", "fair_run"):
+        return f"{res.status}@{res.phase}"
+    return res.status
+
+
 def _work(item):
-    text, meta = item
-    cat, why, res = harness.classify(text, _RUNNER, meta["tags"])
-    status = res.status + ("@" + res.phase if res.phase == "inductive_step" else "") if res else "rejected"
-    return meta, cat, why, text, status
+    seed, index, probes, mode = item
+    text, meta = gen.spec_at(seed, index, probes, mode)
+    cat, why, res = harness.classify(text, _RUNNER, meta["tags"], meta.get("files"))
+    return meta, cat, why, text, status_label(res)
 
 
 def main(argv=None) -> int:
@@ -47,17 +56,34 @@ def main(argv=None) -> int:
     ap.add_argument("--mode", choices=gen.MODES, default=None, help="generate only this mode")
     ap.add_argument("--save-repros", action="store_true", help="shrink and save repros")
     ap.add_argument("--max-shrink", type=int, default=3, help="repros saved per category")
+    ap.add_argument("--spec", default=None, help="differential-check a single .xry file against reference.py")
     ap.add_argument("--json", default=None)
     args = ap.parse_args(argv)
 
+    if args.spec:
+        spec_path = Path(args.spec)
+        text = spec_path.read_text(encoding="utf-8")
+        runner = harness.setup_env(args.compiler)
+        spec = ref.parse_spec(text, base_dir=spec_path.parent, source_name=spec_path.name)
+        rv = ref.verdicts(spec)
+        res = runner.run_pipeline(spec_path)
+        cat, why = harness._judge(spec, rv, res)
+        print(f"spec={args.spec} category={cat} pipeline={status_label(res)} detail={why}")
+        return 1 if cat.startswith("MISMATCH") or cat.startswith("GEN") else 0
+
     t0 = time.time()
-    items = list(gen.gen_many(args.seed, args.count, probes=not args.no_probes, mode=args.mode))
+    # specs are generated in the workers (gen.spec_at draws spec i from its own RNG)
+    items = [(args.seed, i, not args.no_probes, args.mode) for i in range(args.count)]
     by_mode = collections.defaultdict(collections.Counter)
     examples = collections.defaultdict(list)
     statuses = collections.defaultdict(collections.Counter)
+    by_tag = collections.defaultdict(collections.Counter)
     with mp.Pool(args.workers, initializer=_init, initargs=(args.compiler,)) as pool:
         for meta, cat, why, text, status in pool.imap_unordered(_work, items, chunksize=4):
             by_mode[meta["mode"]][cat] += 1
+            for tag in ("include", "arith"):
+                if tag in meta["tags"]:
+                    by_tag[tag][cat] += 1
             statuses[meta["mode"]][status] += 1
             if cat != "match" and not cat.startswith("OK-"):
                 examples[cat].append((meta, why, text))
@@ -66,19 +92,27 @@ def main(argv=None) -> int:
     print(f"seed={args.seed} count={args.count} compiler={args.compiler or 'xiryu-forge/bmc_compiler.py'} "
           f"runtime={elapsed:.1f}s")
     for mode in sorted(by_mode):
-        print(f"  {mode:10s} total={sum(by_mode[mode].values()):5d} " +
+        n = sum(by_mode[mode].values())
+        vac = sum(v for k, v in statuses[mode].items() if k.startswith("VACUOUS"))
+        print(f"  {mode:10s} total={n:5d} " +
               " ".join(f"{k}={v}" for k, v in sorted(by_mode[mode].items())))
-        print(f"  {'':10s} pipeline: " + " ".join(f"{k}={v}" for k, v in sorted(statuses[mode].items())))
+        print(f"  {'':10s} pipeline: " + " ".join(f"{k}={v}" for k, v in sorted(statuses[mode].items())) +
+              f"  (VACUOUS {100.0 * vac / max(n, 1):.1f}%)")
     total = collections.Counter()
     for c in by_mode.values():
         total.update(c)
     print("  ALL        " + " ".join(f"{k}={v}" for k, v in sorted(total.items())))
+    for tag, c in sorted(by_tag.items()):
+        print(f"  tag {tag:7s} total={sum(c.values())} " + " ".join(f"{k}={v}" for k, v in sorted(c.items())))
 
     saved = []
     if args.save_repros and examples:
         _init(args.compiler)
         for cat, exs in sorted(examples.items()):
             for meta, why, text in exs[: args.max_shrink]:
+                if meta.get("files"):  # multi-file specs are not shrunk; print the tree
+                    print(f"  {cat} (multi-file, not saved): index={meta['index']} files={meta['files']!r}")
+                    continue
                 small = harness.shrink(text, _RUNNER, cat, meta["tags"])
                 cat2, why2, _ = harness.classify(small, _RUNNER, meta["tags"])
                 p = harness.save_repro(small, cat2, why2, f"seed={args.seed} index={meta['index']}", meta["tags"])
