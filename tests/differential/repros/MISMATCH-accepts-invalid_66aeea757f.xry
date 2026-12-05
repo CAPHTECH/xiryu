@@ -1,0 +1,7 @@
+# category-when-found: MISMATCH-accepts-invalid
+# detail: ref: bad literal 'next.not' (keyword used as variable; e.g. `next.not x` is not valid syntax, write `not next.x`) | pipeline: VIOLATION
+# origin: seed=2026 index=320
+# tags: invalid
+mode bmc
+steps 0
+trans next.not b1

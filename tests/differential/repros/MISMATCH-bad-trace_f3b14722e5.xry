@@ -1,0 +1,12 @@
+# category-when-found: MISMATCH-bad-trace
+# detail: phase=ltl_lasso: lasso is genuine but no liveness property is violated on it
+# origin: seed=99 mode=ltl index=16285
+# tags: 
+mode ltl
+steps 4
+var b0
+var b1
+var b2
+init not (b0 and b2)
+trans next.b0 -> b1
+always_eventually b0 -> b1

@@ -1,4 +1,9 @@
+import re
 from dataclasses import dataclass, field
+
+MODES = ("bmc", "induction", "ltl")
+_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_NEXT_RE = re.compile(r"(?<![A-Za-z0-9_])next\.")
 
 
 @dataclass
@@ -38,6 +43,8 @@ def _expand_sugar(xry_text: str):
             continue
         if line.startswith("mode "):
             mode = line[5:].strip()
+            if mode not in MODES:
+                raise ValueError(f"Unknown mode {mode!r} (expected one of: {', '.join(MODES)})")
         elif line.startswith("steps "):
             steps = int(line[6:].strip())
         elif line.startswith("var "):
@@ -73,11 +80,26 @@ def _expand_sugar(xry_text: str):
         else:
             raise ValueError(f"Unsupported syntax: {line}")
 
+    for kind, exprs in (("init", inits), ("forbid", forbids), ("eventually", eventuallies),
+                        ("always_eventually", always_eventuallies)):
+        for expr in exprs:
+            if _NEXT_RE.search(expr):
+                raise ValueError(f"`next.` is only allowed in `trans`, not in `{kind} {expr}`")
+    for expr in rules:
+        if _NEXT_RE.search(expr):
+            raise ValueError(f"`next.` is only allowed in `trans`, not in `rule {expr}`")
+    # A property that does not belong to the selected mode would otherwise be ignored
+    # silently and the spec reported as VERIFIED.
+    if mode in ("bmc", "induction") and (eventuallies or always_eventuallies):
+        raise ValueError(f"`eventually`/`always_eventually` require `mode ltl` (mode is {mode})")
+    if mode == "ltl" and forbids:
+        raise ValueError("`forbid` is a safety property; use `mode bmc` or `mode induction`")
+
     return steps, mode, vars_list, inits, rules, transitions, forbids, eventuallies, always_eventuallies
 
 
 def _normalize_token(token: str) -> tuple[bool, bool, str]:
-    token = token.strip()
+    original = token = token.strip()
     negated = False
     if token.startswith("not "):
         negated = True
@@ -86,6 +108,8 @@ def _normalize_token(token: str) -> tuple[bool, bool, str]:
     if token.startswith("next."):
         is_next = True
         token = token[5:].strip()
+        if token.startswith("not ") or token == "not":
+            raise ValueError(f"Invalid literal {original!r}: write `not next.x`, not `next.not x`")
     if "==" in token:
         k, v = token.split("==", 1)
         token = f"{k.strip()}__{v.strip()}"
@@ -93,6 +117,11 @@ def _normalize_token(token: str) -> tuple[bool, bool, str]:
         negated = not negated
         k, v = token.split("!=", 1)
         token = f"{k.strip()}__{v.strip()}"
+    if not _NAME_RE.fullmatch(token):
+        raise ValueError(
+            f"Unsupported literal or expression form {original!r} (supported: literal, "
+            "`A or B`, `A and B -> C or D`, `not (A and B)`)"
+        )
     return negated, is_next, token
 
 
@@ -174,6 +203,12 @@ def _build_ltl_lasso_cnf(
             clauses.append([-lv, vl, -vk])
 
     clauses.append(list(loop_vars.values()))
+    # Exactly one loop start: the runner reports the first true loop variable as
+    # loop_start, which must be the loop the violated property was checked against.
+    lvs = list(loop_vars.values())
+    for i in range(len(lvs)):
+        for j in range(i + 1, len(lvs)):
+            clauses.append([-lvs[i], -lvs[j]])
 
     bad_vars: list[int] = []
 
@@ -222,6 +257,22 @@ def _build_ltl_lasso_cnf(
 def compile_xry(xry_text: str) -> tuple[str, list[tuple[str, CompiledCNF]]]:
     steps, mode, vars_list, inits, rules, transitions, forbids, eventuallies, always_eventuallies = _expand_sugar(xry_text)
 
+    # Validate every expression once, independent of `steps` (with `steps 0` the
+    # transitions would otherwise never be parsed and syntax errors would go unnoticed).
+    _, _, check_lit, _ = _build_base_system(1, vars_list, inits, rules, transitions, include_init=True)
+    for expr in forbids:
+        for tok in expr.split(" and "):
+            check_lit(0, tok)
+    for expr in eventuallies:
+        for tok in expr.split(" or "):
+            check_lit(0, tok)
+    for expr in always_eventuallies:
+        if "->" not in expr:
+            raise ValueError(f"`always_eventually` needs the form `<trig> -> <g1> or <g2> ...`: {expr!r}")
+        trig_str, goal_str = expr.split("->", 1)
+        for tok in trig_str.split(" and ") + goal_str.split(" or "):
+            check_lit(0, tok)
+
     if mode == "ltl":
         ltl_cnf = _build_ltl_lasso_cnf(
             steps, vars_list, inits, rules, transitions, eventuallies, always_eventuallies
@@ -233,15 +284,17 @@ def compile_xry(xry_text: str) -> tuple[str, list[tuple[str, CompiledCNF]]]:
             k, vars_list, inits, rules, transitions, include_init
         )
         if not inductive_step:
+            # Bad state exactly at the last step k of a k-transition run from init.
+            # Shallower depths are separate phases, so a forbidden state reached at depth
+            # t < steps is found even if the run cannot be extended to `steps` transitions.
             bad_vars = []
             for expr in forbids:
                 terms = [tok.strip() for tok in expr.split(" and ")]
-                for t in range(k + 1):
-                    bv = next_id
-                    next_id += 1
-                    bad_vars.append(bv)
-                    for term in terms:
-                        clauses.append([-bv, lit_id(t, term)])
+                bv = next_id
+                next_id += 1
+                bad_vars.append(bv)
+                for term in terms:
+                    clauses.append([-bv, lit_id(k, term)])
             clauses.append(bad_vars)
         else:
             for expr in forbids:
@@ -260,8 +313,7 @@ def compile_xry(xry_text: str) -> tuple[str, list[tuple[str, CompiledCNF]]]:
         return CompiledCNF(steps=k, vars_list=vars_list, num_vars=next_id - 1, clauses=clauses, id_map=id_map)
 
     if mode == "induction":
-        return mode, [
-            ("base_case", build_safety(steps, True, False)),
+        return mode, [("base_case", build_safety(d, True, False)) for d in range(steps + 1)] + [
             ("inductive_step", build_safety(steps + 1, False, True)),
         ]
-    return mode, [("bmc", build_safety(steps, True, False))]
+    return mode, [("bmc", build_safety(d, True, False)) for d in range(steps + 1)]

@@ -1,0 +1,10 @@
+# category-when-found: MISMATCH-accepts-invalid
+# detail: ref: `next.` outside trans: 'init next.b1' | pipeline: VIOLATION
+# origin: seed=11 index=336
+# tags: invalid
+mode ltl
+steps 1
+var b0
+var b1
+eventually b0
+init next.b1

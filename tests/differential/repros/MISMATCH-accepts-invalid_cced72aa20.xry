@@ -1,0 +1,8 @@
+# category-when-found: MISMATCH-accepts-invalid
+# detail: ref: `next.` outside trans: 'init next.b0' | pipeline: VERIFIED
+# origin: seed=11 index=105
+# tags: invalid
+mode bmc
+steps 1
+var b0
+init next.b0

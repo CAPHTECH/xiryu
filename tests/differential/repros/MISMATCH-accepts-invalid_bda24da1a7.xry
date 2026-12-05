@@ -1,0 +1,6 @@
+# category-when-found: MISMATCH-accepts-invalid
+# detail: ref: unknown mode 'bcm' | pipeline: VERIFIED
+# origin: seed=11 index=20
+# tags: invalid
+mode bcm
+steps 0
