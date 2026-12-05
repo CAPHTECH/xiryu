@@ -89,11 +89,17 @@ class VerifyResult:
     detail: str = ""
 
 
-def _run_tool(argv: list[str], tool: str, error_cls=ToolError) -> tuple[int, str, str]:
-    """Run a tool; return (exit code, stdout, stderr). A spawn failure or non-UTF-8
-    output raises `error_cls` (an ERROR), never a verdict."""
+def _run_tool(
+    argv: list[str], tool: str, error_cls=ToolError, input_bytes: bytes | None = None
+) -> tuple[int, str, str]:
+    """Run a tool, with `input_bytes` on its stdin (else no stdin); return (exit code,
+    stdout, stderr). A spawn failure or non-UTF-8 output raises `error_cls` (an ERROR),
+    never a verdict."""
     try:
-        res = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL)
+        if input_bytes is None:
+            res = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL)
+        else:
+            res = subprocess.run(argv, capture_output=True, input=input_bytes)
     except OSError as e:
         raise error_cls(f"cannot run {tool} ({argv[0]}): {e.strerror or e}") from e
     try:
@@ -198,21 +204,14 @@ def _solve_and_certify(compiled: CompiledCNF) -> tuple[str, list[dict] | None, i
 
     "SAT" is returned only for a model that satisfies every clause of `compiled`.
     "UNSAT" is returned only after the kernel accepted CaDiCaL's DRAT proof for the
-    compiled CNF itself: the kernel reads its own copy, written before solving to a
-    path the solver is not given, and compared byte for byte with the compiled CNF
-    right before the kernel runs (so rewriting the solver's input file cannot change
-    what is certified)."""
+    compiled CNF itself: the kernel reads the compiled bytes held in memory from its stdin
+    (`xiryu-kernel - <proof>`), never a CNF file, so nothing that rewrites a file (the
+    solver's input or any other) can change what is certified. The DRAT proof is read from
+    the file CaDiCaL wrote; it is untrusted input by definition."""
     data = _dimacs(compiled)
     with _private_dir() as tmp:
-        solver_dir = tmp / "solver"
-        kernel_dir = tmp / "kernel"
-        solver_dir.mkdir()
-        kernel_dir.mkdir()
-        kernel_cnf = kernel_dir / "problem.cnf"
-        kernel_cnf.write_bytes(data)
-        kernel_cnf.chmod(0o444)
-        cnf_path = solver_dir / "problem.cnf"
-        drat_path = solver_dir / "proof.drat"
+        cnf_path = tmp / "problem.cnf"
+        drat_path = tmp / "proof.drat"
         cnf_path.write_bytes(data)
 
         code, out, err = _run_tool(
@@ -226,19 +225,13 @@ def _solve_and_certify(compiled: CompiledCNF) -> tuple[str, list[dict] | None, i
             raise SolverError(f"CaDiCaL exited with code {code}" + (f": {msg}" if msg else ""))
         if not drat_path.is_file():
             raise SolverError("CaDiCaL answered UNSAT but wrote no proof file; no verdict")
-        try:
-            unchanged = kernel_cnf.read_bytes() == data
-        except OSError as e:
-            raise ToolError(f"cannot read the kernel's copy of the CNF: {e.strerror or e}") from e
-        if not unchanged:
-            raise ToolError("the kernel's copy of the CNF changed while the solver ran; no verdict")
 
         kernel = _require_kernel(KERNEL_BIN)
-        code, out, err = _run_tool([kernel, str(kernel_cnf), str(drat_path)], "xiryu-kernel")
+        code, out, err = _run_tool([kernel, "-", str(drat_path)], "xiryu-kernel", input_bytes=data)
         if code == 0:
             return "UNSAT", None, None, out.strip()
-        # 1: the proof does not establish UNSAT. 2: the CNF or DRAT file does not parse
-        # (both files exist, the CNF was just compared). Both are a refused certificate.
+        # 1: the proof does not establish UNSAT. 2: the DRAT file cannot be read or does not
+        # parse (the CNF is our own compiled bytes). Both are a refused certificate.
         if code in (1, 2):
             return "REJECTED", None, None, err.strip()
         raise ToolError(_abnormal("xiryu-kernel", code, err))

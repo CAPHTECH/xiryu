@@ -78,7 +78,10 @@ statement is false. A file with no defs is VERIFIED vacuously, so check the expe
 
 ## 5. What VERIFIED does and does not mean (trust boundary)
 
-- Trusted: the Rust kernels. `xiryu-kernel` only certifies "this CNF file is UNSAT".
+- Trusted: the Rust kernels. `xiryu-kernel` only certifies "this CNF is UNSAT"; the runner pipes it the
+  compiled CNF bytes on stdin (the solver's files are never reopened as the formula). The DRAT proof is
+  a file written by the solver and is untrusted (a bad one is REJECTED). Not defended: a same-user
+  process tampering with the kernel binary or the Python runner itself.
   Neither kernel is formally verified as a whole: `xiryu-tt` is covered by tests only, and the
   DRAT kernel has unit/CLI tests, small-bound Kani harnesses for its RUP check, and a Lean proof about
   a model of its algorithm (parsers not modelled; model-to-code link informal).

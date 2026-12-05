@@ -212,6 +212,106 @@ fn strict_drat_grammar_still_accepts_well_formed_lines() {
     assert_rejected(&kernel("p cnf 2 1\n1 2 0\n", "1 0\n0\n"), "Step 1 failed RUP check");
 }
 
+// R1 (round 2, N1): canonical token spelling. The terminator is exactly the token `0`; a nonzero
+// literal is `-?[1-9][0-9]*`. `-0`, `+0`, `00`, `+1`, `01`, `-01` used to be accepted by Rust's
+// integer parser (a proof consisting solely of `-0` was VERIFIED).
+
+const UNITS: &str = "p cnf 1 2\n1 0\n-1 0\n";
+
+#[test]
+fn drat_noncanonical_zero_is_not_a_terminator() {
+    for tok in ["-0", "+0", "00", "000", "-00"] {
+        let o = kernel(UNITS, &format!("{}\n", tok));
+        assert_input_error(&o, &format!("Invalid proof token: {}", tok));
+        let o = kernel(XOR4, &format!("2 {}\n0\n", tok));
+        assert_input_error(&o, &format!("Invalid proof literal: {}", tok));
+        let o = kernel(XOR4, &format!("2 0\nd 1 2 {}\n0\n", tok));
+        assert_input_error(&o, &format!("Invalid proof literal: {}", tok));
+    }
+    // control: the canonical terminator
+    assert_verified(&kernel(UNITS, "0\n"));
+}
+
+#[test]
+fn drat_noncanonical_nonzero_literals_are_input_errors() {
+    for tok in ["+2", "02", "-02", "+-2", "--2", "2.0", "0x2", "002"] {
+        let o = kernel(XOR4, &format!("{} 0\n0\n", tok));
+        assert_input_error(&o, &format!("Invalid proof token: {}", tok));
+        let o = kernel(XOR4, &format!("1 {} 0\n0\n", tok));
+        assert_input_error(&o, &format!("Invalid proof literal: {}", tok));
+    }
+    for tok in ["+1", "01", "-01"] {
+        let o = kernel(XOR4, &format!("2 0\nd {} 2 0\n0\n", tok));
+        assert_input_error(&o, &format!("Invalid proof literal: {}", tok));
+    }
+    // controls: canonical spellings of the same steps
+    assert_verified(&kernel(XOR4, "2 0\nd 1 2 0\n0\n"));
+    assert_verified(&kernel(XOR4, "-2 0\n0\n"));
+    assert_verified(&kernel("p cnf 10 2\n10 0\n-10 0\n", "0\n"));
+}
+
+#[test]
+fn cnf_noncanonical_tokens_are_input_errors() {
+    for tok in ["-0", "+0", "00"] {
+        let o = kernel(&format!("p cnf 1 2\n1 0\n-1 {}\n", tok), "0\n");
+        assert_input_error(&o, &format!("Invalid literal: {}", tok));
+    }
+    for tok in ["+1", "01", "-01"] {
+        let o = kernel(&format!("p cnf 1 2\n{} 0\n-1 0\n", tok), "0\n");
+        assert_input_error(&o, &format!("Invalid literal: {}", tok));
+    }
+    // control
+    assert_verified(&kernel("p cnf 1 2\n1 0\n-1 0\n", "0\n"));
+}
+
+#[test]
+fn cnf_header_must_be_exactly_p_cnf_nvars_nclauses() {
+    let body = "1 0\n-1 0\n";
+    for hdr in [
+        "p cnfx 1 2",
+        "p cnf 1 2 3",
+        "p cnf 1 2 junk",
+        "p cnf +1 2",
+        "p cnf 01 2",
+        "p cnf 1 +2",
+        "p cnf 1 02",
+        "p cnf -1 2",
+    ] {
+        let o = kernel(&format!("{}\n{}", hdr, body), "0\n");
+        assert_eq!(o.code, Some(2), "header {:?} accepted: {:?}", hdr, o);
+        assert!(o.stderr.contains("CNF Parse Error"), "{:?}", o);
+    }
+    // controls: canonical header, also with other whitespace between the tokens; zero counts
+    assert_verified(&kernel(&format!("p cnf 1 2\n{}", body), "0\n"));
+    assert_verified(&kernel(&format!("p cnf\t1   2  \n{}", body), "0\n"));
+    assert_verified(&kernel("p cnf 0 1\n0\n", ""));
+}
+
+// R2 (round 2, #4): `xiryu-kernel - <proof.drat>` reads the CNF from stdin, so a caller can hand
+// over exactly the bytes it holds in memory instead of a path that is reopened later.
+
+#[test]
+fn cnf_from_stdin_is_checked() {
+    let d = scratch_dir("kstdin");
+    let p = write(&d, "p.drat", "2 0\n0\n");
+    let dash = Path::new("-");
+    assert_verified(&run_with_stdin(KERNEL, &[dash, &p], XOR4.as_bytes(), T));
+    // what is checked is the bytes on stdin: a SAT formula with the same proof is rejected
+    let o = run_with_stdin(KERNEL, &[dash, &p], b"p cnf 2 3\n1 2 0\n-1 2 0\n1 -2 0\n", T);
+    assert_rejected(&o, "REJECTED");
+    // malformed / non-UTF-8 stdin is an input error
+    let o = run_with_stdin(KERNEL, &[dash, &p], b"p cnf 2 1\n1 2\n", T);
+    assert_input_error(&o, "CNF Parse Error");
+    let o = run_with_stdin(KERNEL, &[dash, &p], &[0x70, 0xff, 0x0a], T);
+    assert_input_error(&o, "Error reading CNF");
+    // the path form keeps working
+    let c = write(&d, "f.cnf", XOR4);
+    assert_verified(&run_with_timeout(KERNEL, &[&c, &p], T));
+    // `-` names stdin only for the CNF; as the proof argument it is just a (missing) path
+    let o = run_with_stdin(KERNEL, &[&c, dash], b"2 0\n0\n", T);
+    assert_input_error(&o, "Error reading DRAT");
+}
+
 #[test]
 fn binary_drat_is_an_input_error() {
     let d = scratch_dir("kbin");
@@ -385,4 +485,46 @@ fn cadical_round_trip_and_sat_mutations() {
     }
     eprintln!("cadical round trip: unsat={} sat={} sat-mutants={}", unsat, sat, mutants);
     assert!(unsat >= 15 && sat >= 5, "unbalanced sample: unsat={} sat={}", unsat, sat);
+}
+
+// R3 (round 2, #15): the test suite selects CaDiCaL by the same rule as
+// xiryu-forge/runner.py::find_cadical. An explicit XIRYU_CADICAL is authoritative (an invalid
+// one is never replaced by a PATH entry), a relative path is made absolute, and every
+// candidate must be an executable regular file.
+
+#[cfg(unix)]
+#[test]
+fn cadical_selection_matches_runner_find_cadical() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = scratch_dir("csel");
+    let bin = d.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let good = write(&bin, "cadical", "#!/bin/sh\nexit 0\n");
+    std::fs::set_permissions(&good, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let noexec = write(&d, "cadical-noexec", "#!/bin/sh\nexit 0\n");
+    std::fs::set_permissions(&noexec, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let path_env = bin.to_str().unwrap();
+
+    // explicit, valid, absolute -> that file
+    assert_eq!(select_cadical(Some(good.to_str().unwrap()), Some(path_env), &d), Ok(Some(good.clone())));
+    // explicit but missing / not executable / a directory -> error, even though PATH has one
+    for bad in [d.join("missing"), noexec.clone(), bin.clone()] {
+        let bad = bad.to_str().unwrap().to_string();
+        assert!(select_cadical(Some(&bad), Some(path_env), &d).is_err(), "{} fell back", bad);
+    }
+    // explicit relative path -> absolutized against the working directory
+    assert_eq!(select_cadical(Some("bin/cadical"), None, &d), Ok(Some(d.join("bin/cadical"))));
+    assert!(select_cadical(Some("bin/missing"), Some(path_env), &d).is_err());
+    // empty XIRYU_CADICAL counts as unset (Python: `if env_path:`)
+    assert_eq!(select_cadical(Some(""), Some(path_env), &d), Ok(Some(good.clone())));
+    // PATH: a non-executable `cadical` is skipped, the next executable one is taken
+    let nb = d.join("nb");
+    std::fs::create_dir_all(&nb).unwrap();
+    let ne = write(&nb, "cadical", "x");
+    std::fs::set_permissions(&ne, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let both = format!("{}:{}", nb.display(), bin.display());
+    assert_eq!(select_cadical(None, Some(&both), &d), Ok(Some(good.clone())));
+    // nothing anywhere -> Ok(None) (skip; panics only under XIRYU_REQUIRE_CADICAL=1)
+    assert_eq!(select_cadical(None, Some(nb.to_str().unwrap()), &d), Ok(None));
+    assert_eq!(select_cadical(None, None, &d), Ok(None));
 }

@@ -108,12 +108,29 @@ impl Outcome {
 
 /// Run a binary with a hard wall-clock timeout; the child is killed if it overruns.
 pub fn run_with_timeout(bin: &str, args: &[&Path], timeout: Duration) -> Outcome {
+    run_inner(bin, args, None, timeout)
+}
+
+/// Like `run_with_timeout`, with `input` written to the child's stdin (then closed).
+pub fn run_with_stdin(bin: &str, args: &[&Path], input: &[u8], timeout: Duration) -> Outcome {
+    run_inner(bin, args, Some(input.to_vec()), timeout)
+}
+
+fn run_inner(bin: &str, args: &[&Path], input: Option<Vec<u8>>, timeout: Duration) -> Outcome {
     let mut child = Command::new(bin)
         .args(args)
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn");
+    let t_in = child.stdin.take().map(|mut si| {
+        let data = input.unwrap_or_default();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = si.write_all(&data); // the child may exit early (broken pipe is fine)
+        })
+    });
     let mut so = child.stdout.take().unwrap();
     let mut se = child.stderr.take().unwrap();
     let t_out = std::thread::spawn(move || {
@@ -139,6 +156,9 @@ pub fn run_with_timeout(bin: &str, args: &[&Path], timeout: Duration) -> Outcome
         }
         std::thread::sleep(Duration::from_millis(2));
     };
+    if let Some(t) = t_in {
+        t.join().unwrap();
+    }
     Outcome {
         code: status.code(),
         timed_out,
@@ -150,21 +170,56 @@ pub fn run_with_timeout(bin: &str, args: &[&Path], timeout: Duration) -> Outcome
 pub const KERNEL: &str = env!("CARGO_BIN_EXE_xiryu-kernel");
 pub const TT: &str = env!("CARGO_BIN_EXE_xiryu-tt");
 
-/// Locate CaDiCaL: $XIRYU_CADICAL, then `cadical` on PATH.
-/// If $XIRYU_REQUIRE_CADICAL=1 and none is found, panic instead of skipping.
-pub fn cadical() -> Option<PathBuf> {
-    let mut cands: Vec<PathBuf> = Vec::new();
-    if let Ok(p) = std::env::var("XIRYU_CADICAL") {
-        cands.push(PathBuf::from(p));
+fn is_executable_file(p: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
     }
-    if let Ok(path) = std::env::var("PATH") {
-        for d in path.split(':') {
-            cands.push(Path::new(d).join("cadical"));
+    #[cfg(not(unix))]
+    {
+        p.is_file()
+    }
+}
+
+/// The selection rule of xiryu-forge/runner.py::find_cadical, as a pure function:
+/// a non-empty `explicit` ($XIRYU_CADICAL) is authoritative: it is made absolute against `cwd`
+/// and must be an executable regular file, else Err (no fallback to PATH). Otherwise the first
+/// executable `cadical` on `path` ($PATH), or Ok(None).
+pub fn select_cadical(explicit: Option<&str>, path: Option<&str>, cwd: &Path) -> Result<Option<PathBuf>, String> {
+    let absolute = |p: PathBuf| if p.is_absolute() { p } else { cwd.join(p) };
+    if let Some(e) = explicit.filter(|e| !e.is_empty()) {
+        let p = absolute(PathBuf::from(e));
+        return if is_executable_file(&p) {
+            Ok(Some(p))
+        } else {
+            Err(format!("XIRYU_CADICAL={} is not an executable file", e))
+        };
+    }
+    // shutil.which treats an empty PATH entry as the current directory.
+    Ok(path
+        .into_iter()
+        .flat_map(|p| p.split(':'))
+        .map(|d| absolute(Path::new(if d.is_empty() { "." } else { d }).join("cadical")))
+        .find(|p| is_executable_file(p)))
+}
+
+/// Locate CaDiCaL by the product rule (`select_cadical` on $XIRYU_CADICAL, $PATH).
+/// An invalid explicit $XIRYU_CADICAL or no solver at all skips (None), or panics if
+/// $XIRYU_REQUIRE_CADICAL=1.
+pub fn cadical() -> Option<PathBuf> {
+    let explicit = std::env::var("XIRYU_CADICAL").ok();
+    let path = std::env::var("PATH").ok();
+    let cwd = std::env::current_dir().expect("current directory");
+    let require = std::env::var("XIRYU_REQUIRE_CADICAL").as_deref() == Ok("1");
+    match select_cadical(explicit.as_deref(), path.as_deref(), &cwd) {
+        Ok(Some(p)) => Some(p),
+        Ok(None) if require => panic!("XIRYU_REQUIRE_CADICAL=1 but no cadical binary found"),
+        Err(e) if require => panic!("XIRYU_REQUIRE_CADICAL=1 but {}", e),
+        Ok(None) => None,
+        Err(e) => {
+            eprintln!("SKIP: {}", e);
+            None
         }
     }
-    let found = cands.into_iter().find(|p| p.is_file());
-    if found.is_none() && std::env::var("XIRYU_REQUIRE_CADICAL").as_deref() == Ok("1") {
-        panic!("XIRYU_REQUIRE_CADICAL=1 but no cadical binary found");
-    }
-    found
 }

@@ -14,8 +14,8 @@ followed by a space.
 | `mode bmc` / `mode induction` / `mode ltl` | Verification mode | Default `bmc`. Any other word (e.g. `mode BMC`) is a SPEC ERROR. |
 | `steps N` | Number of transitions N (states 0..N) | Default 0. Non-negative integer. `ltl` needs N ≥ 1. `induction` accepts 0. |
 | `var x` | Boolean variable | Name: letters, digits, `_` (not first a digit); not `not`/`and`/`or`/`next`. A name may be declared once: a second `var`/`enum`/`int` with that name is a SPEC ERROR. |
-| `enum s = a \| b \| c` | One-hot enum; exactly one value holds at each step | Referenced as `s==a`, `s!=a`. Values: letters, digits, `_`; at least one; duplicates are a SPEC ERROR. |
-| `int c lo..hi` | Bounded integer, one-hot over lo..hi | Referenced as `c==2`, `c!=2`. `lo <= hi`; negative bounds work (`int t -2..1`, `t==-2`). No arithmetic, no `<`, no `c==d`. |
+| `enum s = a \| b \| c` | One-hot enum; exactly one value holds at each step | Referenced as `s==a`, `s!=a`. Values: letters, digits, `_`; at least one, at most 1024; duplicates are a SPEC ERROR. |
+| `int c lo..hi` | Bounded integer, one-hot over lo..hi | Referenced as `c==2`, `c!=2`. `lo <= hi`, at most 1024 values (`hi - lo + 1 <= 1024`, else SPEC ERROR); negative bounds work (`int t -2..1`, `t==-2`). No arithmetic, no `<`, no `c==d`. |
 | `init <expr>` | Clause at step 0 | |
 | `rule <expr>` | Clause at **every** step 0..N | An assumption, not a checked property. No `next.`. |
 | `trans <expr>` | Clause at steps t = 0..N-1; `next.x` means step t+1 | `next.` is allowed only here. |

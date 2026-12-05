@@ -13,6 +13,8 @@ parse is a spec error: `[xiryu] SPEC ERROR: <msg>` on stderr, exit 2, nothing ve
 * `enum <name> = v1 | v2 | ...` — Declares a finite enum (one-hot encoded with mutual exclusion).
 * `int <name> lo..hi` — Declares a bounded integer (one-hot encoded; no arithmetic or `<`). `lo <= hi`; bounds
   may be negative (`int t -2..1`, compared as `t==-2`).
+* An `enum` or `int` may have at most 1024 values (`hi - lo + 1 <= 1024`); a wider one is a spec error, because
+  the one-hot encoding grows quadratically (n(n-1)/2 clauses per declaration and step).
 * Names: letters, digits and `_`, not starting with a digit; `not`, `and`, `or`, `next` are reserved. Each name
   may be declared once (a second `var`/`enum`/`int` with the same name, also of another kind, is a spec error).
   Enum values: letters, digits and `_` (may start with a digit), no duplicates, at least one value. Any spelling

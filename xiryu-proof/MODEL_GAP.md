@@ -15,6 +15,7 @@ The Rust kernel was changed after this analysis. Line numbers in §2–§4 still
 | `i32::MIN` (row 1, §4 robustness) | **fixed in Rust** | new `parse_lit` rejects `-2147483648` in CNF and DRAT. `-2147483648 0` as a proof → `DRAT Parse Error: Invalid proof token: -2147483648`, exit 2 (debug binary; no panic) |
 | R2 (`assign_lit` conflates out-of-range and conflict, row 7g) | **fixed in Rust** | `assign_lit` returns `Ok` / `Conflict` / `OutOfRange`; `OutOfRange` → `return false` (reject) at both call sites |
 | `verify`, `main` | unchanged | function bodies are textually identical at `6d4c9d7` and `cf689c7` (compared by script) |
+| Non-canonical tokens / header (round-2 review N1; later than `cf689c7`) | **fixed in Rust** | `parse_lit` accepts only `0` or `-?[1-9][0-9]*`; the header must be exactly `p cnf <nvars> <nclauses>` with canonical counts. A proof consisting of `-0` for `p cnf 1 2` / `1 0` / `-1 0` → `DRAT Parse Error: Invalid proof token: -0`, exit 2 (was `VERIFIED`). `main` additionally reads the CNF from stdin when its first argument is `-`; `verify` and `is_rup` are unchanged |
 
 What this means for the Lean model:
 

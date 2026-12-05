@@ -21,6 +21,10 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 
 MODES = ("bmc", "induction", "ltl")
+# Largest number of values of one `enum` / `int` declaration. The one-hot encoding adds
+# n*(n-1)/2 at-most-one clauses per declaration and step (523,776 at 1024), so wider
+# domains are rejected as a SPEC ERROR, checked arithmetically before anything is built.
+MAX_DOMAIN_VALUES = 1024
 # Words of the expression syntax; a declaration with one of these names would be ambiguous.
 RESERVED = frozenset({"not", "and", "or", "next"})
 
@@ -174,6 +178,15 @@ def _parse_clause(expr: str, decls: dict) -> tuple:
     return (_parse_lit(expr, decls),)
 
 
+def _check_width(name: str, width: int, line: str) -> None:
+    if width > MAX_DOMAIN_VALUES:
+        shown = line if len(line) <= 80 else line[:77] + "..."
+        count = str(width) if width < 10**15 else "too many"
+        raise XrySpecError(
+            f"{name!r} has {count} values; an enum/int may have at most {MAX_DOMAIN_VALUES}: {shown!r}"
+        )
+
+
 def _exactly_one(name: str, values) -> list:
     atoms = [(name, v) for v in values]
     clauses = [tuple((True, False, a) for a in atoms)]  # at least one
@@ -217,6 +230,7 @@ def parse_spec(xry_text: str) -> Spec:
             lhs, rhs = line[5:].split("=", 1)
             name = _decl_name(lhs, line, decls)
             vals = [v.strip() for v in rhs.split("|")]
+            _check_width(name, len(vals), line)
             for i, v in enumerate(vals):
                 # values may start with a digit (`s==1`); letters, digits and _ only
                 if not _ENUM_VALUE_RE.fullmatch(v):
@@ -230,7 +244,9 @@ def parse_spec(xry_text: str) -> Spec:
             if not m or int(m.group(2)) > int(m.group(3)):
                 raise XrySpecError(f"`int` needs the form `int <name> lo..hi` with lo <= hi: {line!r}")
             name = _decl_name(m.group(1), line, decls)
-            vals = tuple(range(int(m.group(2)), int(m.group(3)) + 1))
+            lo, hi = int(m.group(2)), int(m.group(3))
+            _check_width(name, hi - lo + 1, line)
+            vals = tuple(range(lo, hi + 1))
             decls[name] = Decl(name, "int", vals)
             one_hot += _exactly_one(name, vals)
         else:
