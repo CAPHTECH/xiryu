@@ -1,0 +1,7 @@
+horizon 3
+states s0, s1
+initial s0
+roles r
+flags x, y
+transition mk: s0 -> s0 by r set x
+forbid_flag x when !y

@@ -3,14 +3,18 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib.util
 import io
 import json
+import re
 import shutil
 import stat
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
@@ -20,6 +24,8 @@ from helpers import REPO, requires_cadical, requires_kernel, result_line, run_cl
 
 import domain_engine
 import domain_forge
+import runner
+from bmc_compiler import XrySpecError
 from runner import XiryuError
 
 APPROVAL_DIR = REPO / "domains" / "approval_flow"
@@ -46,6 +52,44 @@ def _make_fake_llm(tmp: Path, stdout_text: str, exit_code: int = 0) -> str:
     )
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
     return str(script)
+
+
+def _make_fake_llm_seq(tmp: Path, outputs: list[str]) -> str:
+    """Fake LLM answering its N-th invocation with outputs[N-1]; saves prompt N to prompt_N.txt."""
+    for n, text in enumerate(outputs, start=1):
+        (tmp / f"llm_out_{n}.txt").write_text(text, encoding="utf-8")
+    counter = tmp / "llm_calls"
+    counter.write_text("0", encoding="utf-8")
+    script = tmp / "fake_domain_llm_seq.sh"
+    script.write_text(
+        "#!/bin/sh\n"
+        f"n=$(( $(cat '{counter}') + 1 ))\n"
+        f"echo $n > '{counter}'\n"
+        f"cat > '{tmp}/prompt_'$n'.txt'\n"
+        f"cat '{tmp}/llm_out_'$n'.txt'\n",
+        encoding="utf-8",
+    )
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    return str(script)
+
+
+def _split_bundle(bundle: str) -> tuple[str, str, str]:
+    """Split a full bundle into (translator-call bundle, reference-call bundle, translator.py text)."""
+    start = bundle.index("=== FILE: reference.py ===")
+    end = bundle.index("=== END ===", start) + len("=== END ===\n")
+    t_start = bundle.index("=== FILE: translator.py ===\n") + len("=== FILE: translator.py ===\n")
+    t_end = bundle.index("=== END ===", t_start)
+    return bundle[:start] + bundle[end:], bundle[start:end], bundle[t_start:t_end]
+
+
+def _strip_bundle_file(section: str) -> str:
+    body = section.split("===\n", 1)[1]
+    return body[: body.rindex("=== END ===")]
+
+
+def _mini_domain_llm(tmp: Path, translator_bug: bool = False) -> str:
+    trans_bundle, ref_bundle, _ = _split_bundle(_mini_domain_bundle(translator_bug))
+    return _make_fake_llm_seq(tmp, [trans_bundle, ref_bundle])
 
 
 def _mini_domain_bundle(translator_bug: bool = False) -> str:
@@ -320,7 +364,7 @@ class DomainGateIntegrationTest(unittest.TestCase):
         self.assertTrue(ok1, rep1)
         self.assertNotEqual(rep1["seed"], rep1["fresh_seed"])
         self.assertEqual(rep1["total_generated"], 250)
-        self.assertEqual(len(rep1["examples"]), 15)
+        self.assertEqual(len(rep1["examples"]), 18)
         self.assertEqual(len(rep1["sufficiency"]), 59)
         for mn, smeta in rep1["sufficiency"].items():
             self.assertTrue(smeta["sufficient"], f"{mn}: {smeta}")
@@ -487,7 +531,7 @@ class DomainGateIntegrationTest(unittest.TestCase):
             req = tmp / "requirements.md"
             req.write_text("# Threshold domain\nEnsure val <= limit.\n", encoding="utf-8")
 
-            good_llm = _make_fake_llm(tmp, _mini_domain_bundle(translator_bug=False))
+            good_llm = _mini_domain_llm(tmp, translator_bug=False)
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = domain_forge.forge_domain(
@@ -495,6 +539,28 @@ class DomainGateIntegrationTest(unittest.TestCase):
                 )
             self.assertEqual(rc, 0, buf.getvalue())
             self.assertIn("without sandboxing", buf.getvalue())
+            # reference.py comes from a SEPARATE invocation whose prompt has spec.md + requirements
+            # but never translator.py (and faults.py, which quotes translator code); the translator
+            # invocation runs first, so it cannot have seen reference.py.
+            self.assertEqual((tmp / "llm_calls").read_text(encoding="utf-8").strip(), "2")
+            trans_bundle, ref_bundle, trans_text = _split_bundle(_mini_domain_bundle(False))
+            p1 = (tmp / "prompt_1.txt").read_text(encoding="utf-8")
+            p2 = (tmp / "prompt_2.txt").read_text(encoding="utf-8")
+            self.assertIn("Ensure val <= limit.", p1)
+            self.assertNotIn("SEMANTIC_MUTANTS = {", p1)
+            self.assertIn("Ensure val <= limit.", p2)
+            self.assertIn("A tiny threshold DSL", p2)  # spec.md from call 1
+            self.assertNotIn(trans_text.strip(), p2)
+            self.assertNotIn("def translate", p2)
+            for line in trans_text.splitlines():
+                if "f\"" in line or "cond" in line or "join" in line:
+                    self.assertNotIn(line.strip(), p2, line)
+            self.assertNotIn("FAULTS = {", p2)
+            self.assertNotIn("F1-off-by-one", p2)
+            self.assertEqual(
+                (domains / "mini_ok" / "reference.py").read_text(encoding="utf-8"),
+                _strip_bundle_file(ref_bundle),
+            )
             res = domain_engine.verify_domain_spec(
                 "mini_ok",
                 domains / "mini_ok" / "examples" / "ok.mini",
@@ -503,8 +569,32 @@ class DomainGateIntegrationTest(unittest.TestCase):
                 live_fresh_count=25,
             )
             self.assertEqual(res.status, "VERIFIED")
+            self.assertIn("cross-checked by independent reference: VERIFIED", res.detail)
 
-            bad_llm = _make_fake_llm(tmp, _mini_domain_bundle(translator_bug=True))
+            # A translator bundle that also supplies reference.py is refused (no single-call shortcut).
+            one_call_dir = tmp / "one_call"
+            one_call_dir.mkdir()
+            one_call = _make_fake_llm_seq(one_call_dir, [_mini_domain_bundle(False), ref_bundle])
+            with self.assertRaises(XiryuError) as cm_one:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    domain_forge.forge_domain("mini_one", req, one_call, count=50, domains_dir=domains)
+            self.assertIn("reference.py", str(cm_one.exception))
+            # The reference invocation may return only reference.py.
+            extra_dir = tmp / "extra_ref"
+            extra_dir.mkdir()
+            extra = _make_fake_llm_seq(
+                extra_dir, [trans_bundle, ref_bundle + "=== FILE: translator.py ===\nx = 1\n=== END ===\n"]
+            )
+            with self.assertRaises(XiryuError) as cm_extra:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    domain_forge.forge_domain("mini_extra", req, extra, count=50, domains_dir=domains)
+            self.assertIn("only contain reference.py", str(cm_extra.exception))
+            self.assertFalse((domains / "mini_one").exists())
+            self.assertFalse((domains / "mini_extra").exists())
+
+            bad_dir = tmp / "bad_llm"
+            bad_dir.mkdir()
+            bad_llm = _mini_domain_llm(bad_dir, translator_bug=True)
             buf_bad = io.StringIO()
             with contextlib.redirect_stdout(buf_bad):
                 rc_bad = domain_forge.forge_domain(
@@ -520,6 +610,331 @@ class DomainGateIntegrationTest(unittest.TestCase):
                     live_count=50,
                     live_fresh_count=25,
                 )
+
+
+# --- Per-instance dual verification (translator pipeline x independent reference) -------------
+#
+# Faulty translators are injected IN MEMORY (output transforms over the emitted .xry, or a
+# source-level replacement compiled into a separate module) -- never by editing translator.py,
+# whose lines faults.py freezes. Tests that need the cross-check in isolation call
+# `domain_engine._verify_specs_with_snapshot` directly or patch `_run_domain_gate_with_snapshot`
+# (TEST-ONLY gate bypass; no CLI path reaches the cross-check without a passing live gate).
+
+
+def _rw_n3(xry: str) -> str:
+    """Unlisted fault N3: counter guard `cnt_X >= 0` lowered to `false`."""
+    return re.sub(r"cnt_(\w+) >= 0", "false", xry)
+
+
+def _rw_n6(xry: str) -> str:
+    """Unlisted fault N6: counters with max >= 5 may start at 0 or 1 (`init cnt_X<=1`)."""
+    big = {m[0] for m in re.findall(r"^int (cnt_\w+) 0\.\.([5-9]|1\d)$", xry, re.M)}
+    out = []
+    for line in xry.split("\n"):
+        if line.startswith("init cnt_") and line.split()[1].split("==")[0] in big:
+            line = f"init {line.split()[1].split('==')[0]}<=1"
+        out.append(line)
+    return "\n".join(out)
+
+
+def _rw_n7(xry: str) -> str:
+    """Unlisted fault N7: guarded `forbid_flag` not checked in the initial workflow state."""
+    init = re.search(r"^init wf_state==(st_\w+)$", xry, re.M).group(1)
+    return "\n".join(
+        (line + f" and not wf_state=={init}") if re.match(r"^forbid flg_\w+ and \(", line) else line
+        for line in xry.split("\n")
+    )
+
+
+def _load_fresh(path: Path, src: str | None = None):
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / path.name
+        p.write_text(src if src is not None else path.read_text(encoding="utf-8"), encoding="utf-8")
+        return domain_engine._load_module(p, f"_xc_{path.stem}_{abs(hash(src or path.name))}")
+
+
+_FAULTS_MOD = None
+
+
+def _approval_faults():
+    global _FAULTS_MOD
+    if _FAULTS_MOD is None:
+        _FAULTS_MOD = _load_fresh(APPROVAL_DIR / "faults.py")
+    return _FAULTS_MOD
+
+
+def _faulty_translator(kind: str, arg):
+    """Return an object with `.translate` implementing the injected fault (in memory only)."""
+    trans_src = (APPROVAL_DIR / "translator.py").read_text(encoding="utf-8")
+    if kind == "output":
+        base = _load_fresh(APPROVAL_DIR / "translator.py")
+        return types.SimpleNamespace(translate=lambda text: arg(base.translate(text)))
+    old, new = arg
+    assert trans_src.count(old) == 1, old
+    return _load_fresh(APPROVAL_DIR / "translator.py", trans_src.replace(old, new, 1))
+
+
+def _snapshot(trans_mod=None, ref_mod=None) -> "domain_engine.DomainSnapshot":
+    ref_src = (APPROVAL_DIR / "reference.py").read_text(encoding="utf-8")
+    trans_src = (APPROVAL_DIR / "translator.py").read_text(encoding="utf-8")
+    return domain_engine.DomainSnapshot(
+        "approval_flow",
+        trans_src,
+        ref_src,
+        trans_mod if trans_mod is not None else _load_fresh(APPROVAL_DIR / "translator.py"),
+        ref_mod if ref_mod is not None else _load_fresh(APPROVAL_DIR / "reference.py"),
+    )
+
+
+def _repro_cases():
+    """(label, example spec, correct verdict, faulty-translator factory)."""
+    fm = _approval_faults()
+    return [
+        ("N3", "repro_N3_counter_ge_zero.aflow", "VIOLATION", lambda: _faulty_translator("output", _rw_n3)),
+        ("N6", "repro_N6_counter_init_zero_max5.aflow", "VERIFIED", lambda: _faulty_translator("output", _rw_n6)),
+        ("N7", "repro_N7_forbid_flag_guard_initial.aflow", "VIOLATION", lambda: _faulty_translator("output", _rw_n7)),
+        # `for c in tr.resets:` -> `tr.resets[1:]` (faults.py F15), compiled in memory only.
+        ("reset", "repro_reset_required.aflow", "VIOLATION",
+         lambda: _faulty_translator("source", fm.FAULTS["F15-drop-single-reset"][1][0])),
+        ("multi-clear", "repro_D1_multi_clear.aflow", "VIOLATION",
+         lambda: _faulty_translator("output", fm.FAULTS["F17-d1-multi-clear-first-only"][1])),
+        ("rb-flag-initial", "repro_D2_rb_flag_in_initial.aflow", "VIOLATION",
+         lambda: _faulty_translator("output", fm.FAULTS["F18-d2-rb-flag-skip-initial"][1])),
+    ]
+
+
+def _big_spec(n_flags: int = 12, horizon: int = 12) -> str:
+    lines = [f"horizon {horizon}", "states s0, s1, s2, s3, sink", "initial s0", "roles r",
+             "flags " + ", ".join(f"f{i}" for i in range(n_flags)), "counter c0 3", "counter c1 3"]
+    for i in range(4):
+        lines.append(f"transition mv{i}: s{i} -> s{(i + 1) % 4} by r")
+        for j in range(n_flags):
+            lines.append(f"transition st{i}_{j}: s{i} -> s{i} by r set f{j}")
+            lines.append(f"transition cl{i}_{j}: s{i} -> s{i} by r clear f{j}")
+        for j in range(2):
+            lines.append(f"transition in{i}_{j}: s{i} -> s{i} by r inc c{j}")
+            lines.append(f"transition rs{i}_{j}: s{i} -> s{i} by r reset c{j}")
+    lines.append("forbid_state sink")
+    return "\n".join(lines) + "\n"
+
+
+def _run_main_in_process(argv: list[str], snapshot) -> tuple[int, str, str]:
+    """Run xiryu.py main() in-process with the live gate patched to 'pass' with `snapshot`.
+
+    TEST-ONLY gate bypass (mock.patch); exercises the real CLI dispatch and exit codes.
+    """
+    spec = importlib.util.spec_from_file_location("_xiryu_cli_under_test", REPO / "xiryu.py")
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    fake_report = {"seed": 2026, "count": 0, "fresh_seed": 0, "fresh_count": 0, "sufficiency": {}, "faults": {}}
+    out, err = io.StringIO(), io.StringIO()
+    with mock.patch.object(
+        domain_engine, "_run_domain_gate_with_snapshot", return_value=(True, fake_report, snapshot)
+    ), mock.patch.object(sys, "argv", ["xiryu.py", *argv]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with self_raises_exit() as box:
+            cli.main()
+    return box["code"], out.getvalue(), err.getvalue()
+
+
+@contextlib.contextmanager
+def self_raises_exit():
+    box = {"code": None}
+    try:
+        yield box
+    except SystemExit as e:
+        box["code"] = e.code if isinstance(e.code, int) else (0 if e.code is None else 2)
+    else:
+        raise AssertionError("main() did not call sys.exit")
+
+
+@requires_cadical
+@requires_kernel
+class DomainCrossCheckTest(unittest.TestCase):
+    def test_correct_translator_agrees_and_detail_says_so(self):
+        snap = _snapshot()
+        for label, ex, expected, _ in _repro_cases():
+            [(_, res, err)] = domain_engine._verify_specs_with_snapshot(snap, [EX_DIR / ex])
+            self.assertIsNone(err, f"{label}: {err}")
+            self.assertEqual(res.status, expected, label)
+            self.assertIn(f"cross-checked by independent reference: {expected}", res.detail, label)
+
+    def test_faulty_translators_refused_with_domain_mismatch(self):
+        for label, ex, expected, make_faulty in _repro_cases():
+            faulty = make_faulty()
+            # Precondition: this fault really flips the pipeline verdict on this spec.
+            pipe_status, _ = domain_engine._run_pipeline_with_translator(
+                faulty, (EX_DIR / ex).read_text(encoding="utf-8")
+            )
+            self.assertNotEqual(pipe_status, expected, f"{label}: fault does not change the pipeline verdict")
+            [(_, res, err)] = domain_engine._verify_specs_with_snapshot(_snapshot(trans_mod=faulty), [EX_DIR / ex])
+            self.assertIsNone(res, f"{label}: a verdict was reported: {res}")
+            self.assertIsInstance(err, domain_engine.DomainMismatchError, f"{label}: {err!r}")
+            self.assertIn(f"translator pipeline={pipe_status}", str(err), label)
+            self.assertIn(f"reference={expected}", str(err), label)
+
+    def test_cli_exit_codes_correct_vs_faulty_translator(self):
+        for label, ex, expected, make_faulty in _repro_cases():
+            spec = str(EX_DIR / ex)
+            code_ok, out_ok, err_ok = _run_main_in_process(["check", "--domain", "approval_flow", spec], _snapshot())
+            self.assertEqual(code_ok, {"VERIFIED": 0, "VIOLATION": 1}[expected], f"{label}: {out_ok}{err_ok}")
+            self.assertEqual(result_line(out_ok), expected, label)
+            code_bad, out_bad, err_bad = _run_main_in_process(
+                ["check", "--domain", "approval_flow", spec], _snapshot(trans_mod=make_faulty())
+            )
+            self.assertEqual(code_bad, 2, f"{label}: {out_bad}{err_bad}")
+            self.assertNotIn("[xiryu] Result:", out_bad, label)
+            self.assertIn("DOMAIN MISMATCH: translator pipeline=", err_bad, label)
+            self.assertIn(f"reference={expected}", err_bad, label)
+            # `domain verify` takes the same path.
+            code_v, _, err_v = _run_main_in_process(
+                ["domain", "verify", "approval_flow", spec], _snapshot(trans_mod=make_faulty())
+            )
+            self.assertEqual(code_v, 2, label)
+            self.assertIn("DOMAIN MISMATCH", err_v, label)
+
+    def test_multi_spec_mismatch_is_isolated_and_worst_exit_is_2(self):
+        faulty = _faulty_translator("output", _rw_n3)
+        specs = [str(EX_DIR / "safe_workflow.aflow"), str(EX_DIR / "repro_N3_counter_ge_zero.aflow")]
+        code, out, err = _run_main_in_process(["check", "--domain", "approval_flow", *specs], _snapshot(trans_mod=faulty))
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("cross-checked by independent reference: VERIFIED", out)  # unaffected spec still reported
+        self.assertIn("DOMAIN MISMATCH", err)
+
+    def test_unlisted_fault_through_real_live_gate_never_exits_0(self):
+        # No gate bypass: a domain copy whose translator.py has the N3 rewrite appended as a wrapper
+        # (pattern lines untouched) and whose N3 example is removed, so the gate may pass.
+        with tempfile.TemporaryDirectory() as td:
+            domains = Path(td)
+            d = _copy_approval(domains, "n3_flow")
+            (d / "examples" / "repro_N3_counter_ge_zero.aflow").unlink()
+            man = json.loads((d / "examples" / "manifest.json").read_text(encoding="utf-8"))
+            man.pop("repro_N3_counter_ge_zero.aflow")
+            (d / "examples" / "manifest.json").write_text(json.dumps(man, indent=2), encoding="utf-8")
+            tp = d / "translator.py"
+            tp.write_text(
+                tp.read_text(encoding="utf-8")
+                + "\n\n_orig_translate_n3 = translate\n\n\ndef translate(text):\n"
+                + "    import re as _re_n3\n"
+                + "    return _re_n3.sub(r\"cnt_(\\w+) >= 0\", \"false\", _orig_translate_n3(text))\n",
+                encoding="utf-8",
+            )
+            with contextlib.redirect_stderr(io.StringIO()):
+                items = domain_engine.verify_domain_specs(
+                    "n3_flow", [EX_DIR / "repro_N3_counter_ge_zero.aflow"], domains_dir=domains
+                )
+            [(_, res, err)] = items
+            self.assertIsNone(res, f"faulty translator produced a verdict: {res}")
+            self.assertIsInstance(err, domain_engine.DomainMismatchError, repr(err))
+            self.assertIn("translator pipeline=VERIFIED", str(err))
+            self.assertIn("reference=VIOLATION", str(err))
+
+    def test_reference_budget_exceeded_is_inconclusive_never_verified(self):
+        with tempfile.TemporaryDirectory() as td:
+            big = Path(td) / "big.aflow"
+            big.write_text(_big_spec(), encoding="utf-8")
+            snap = _snapshot()
+            [(_, res, err)] = domain_engine._verify_specs_with_snapshot(snap, [big], reference_timeout=0.2)
+            self.assertIsNone(err, err)
+            self.assertEqual(res.status, "INCONCLUSIVE")
+            self.assertIn("independent reference could not confirm", res.detail)
+            self.assertIn("wall-clock limit 0.2s exceeded", res.detail)
+            self.assertIn("translator pipeline said VERIFIED", res.detail)
+            self.assertIsNone(res.trace)
+            [(_, res_m, err_m)] = domain_engine._verify_specs_with_snapshot(snap, [big], reference_memory_mb=64)
+            self.assertIsNone(err_m, err_m)
+            self.assertEqual(res_m.status, "INCONCLUSIVE")
+            self.assertIn("memory limit 64 MiB exceeded", res_m.detail)
+            code, out, err_out = _run_main_in_process(
+                ["check", "--domain", "approval_flow", "--reference-timeout", "0.2", str(big)], snap
+            )
+            self.assertEqual(code, 3, out + err_out)
+            self.assertEqual(result_line(out), "INCONCLUSIVE")
+            # With enough budget the same spec is confirmed.
+            [(_, res_ok, err_ok)] = domain_engine._verify_specs_with_snapshot(
+                snap, [big], reference_timeout=600
+            )
+            self.assertIsNone(err_ok, err_ok)
+            self.assertEqual(res_ok.status, "VERIFIED")
+            self.assertIn("cross-checked by independent reference: VERIFIED", res_ok.detail)
+
+    def test_reference_crash_refuses_without_verdict(self):
+        boom = types.SimpleNamespace(evaluate=lambda text: (_ for _ in ()).throw(RuntimeError("boom")))
+        bogus = types.SimpleNamespace(evaluate=lambda text: {"status": "MAYBE"})
+        for ref in (boom, bogus):
+            [(_, res, err)] = domain_engine._verify_specs_with_snapshot(
+                _snapshot(ref_mod=ref), [EX_DIR / "safe_workflow.aflow"]
+            )
+            self.assertIsNone(res)
+            self.assertIsInstance(err, XiryuError)
+            self.assertNotIsInstance(err, domain_engine.DomainMismatchError)
+            self.assertIn("independent reference failed", str(err))
+
+    def test_spec_error_agreement_and_disagreement(self):
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "bad.aflow"
+            bad.write_text("horizon 99\nstates a, b\ninitial a\nroles r\nforbid_state b\n", encoding="utf-8")
+            [(_, res, err)] = domain_engine._verify_specs_with_snapshot(_snapshot(), [bad])
+            self.assertIsNone(res)
+            self.assertIsInstance(err, XrySpecError)
+            self.assertIn("cross-checked by independent reference: SPEC ERROR", str(err))
+
+            def reject_all(text):
+                raise ValueError("translator rejects everything")
+
+            [(_, res2, err2)] = domain_engine._verify_specs_with_snapshot(
+                _snapshot(trans_mod=types.SimpleNamespace(translate=reject_all)), [EX_DIR / "safe_workflow.aflow"]
+            )
+            self.assertIsNone(res2)
+            self.assertIsInstance(err2, domain_engine.DomainMismatchError)
+            self.assertIn("translator pipeline=SPEC ERROR", str(err2))
+            self.assertIn("reference=VERIFIED", str(err2))
+
+    def test_inconclusive_and_vacuous_agreement_rules(self):
+        inc = runner.VerifyResult(status="INCONCLUSIVE", detail="k-induction inconclusive")
+        ref_ver = ("status", {"status": "VERIFIED"}, 0.0)
+        with self.assertRaises(domain_engine.DomainMismatchError):
+            domain_engine._cross_check("d", Path("x"), "INCONCLUSIVE", inc, None, ref_ver)
+        ok = domain_engine._cross_check(
+            "d", Path("x"), "INCONCLUSIVE", inc, None, ("status", {"status": "VERIFIED", "allow_inconclusive": True}, 0.0)
+        )
+        self.assertEqual(ok.status, "INCONCLUSIVE")
+        self.assertIn("INCONCLUSIVE allowed by reference", ok.detail)
+        vac = runner.VerifyResult(status="VACUOUS", detail="contradictory")
+        with self.assertRaises(domain_engine.DomainMismatchError):
+            domain_engine._cross_check("d", Path("x"), "VACUOUS", vac, None, ref_ver)
+        ver = runner.VerifyResult(status="VERIFIED", detail="VERIFIED UP TO 3 STEPS (BMC)")
+        with self.assertRaises(domain_engine.DomainMismatchError):
+            domain_engine._cross_check("d", Path("x"), "VERIFIED", ver, None, ("status", {"status": "VACUOUS"}, 0.0))
+        budget = domain_engine._cross_check("d", Path("x"), "VERIFIED", ver, None, ("budget", "wall-clock limit 1s exceeded", 1.0))
+        self.assertEqual(budget.status, "INCONCLUSIVE")
+
+    def test_snapshot_integrity_files_swapped_after_gate_are_not_used(self):
+        with tempfile.TemporaryDirectory() as td:
+            domains = Path(td)
+            d = _copy_approval(domains, "swap_flow")
+            ok, report, snap = domain_engine._run_domain_gate_with_snapshot(
+                "swap_flow", count=50, fresh_count=25, domains_dir=domains, quiet=True,
+                stop_on_first_fault_hit=True,
+            )
+            self.assertTrue(ok, report)
+            self.assertEqual(snap.ref_src, (APPROVAL_DIR / "reference.py").read_text(encoding="utf-8"))
+            self.assertEqual(snap.trans_src, (APPROVAL_DIR / "translator.py").read_text(encoding="utf-8"))
+            # Swap BOTH files on disk after the gate passed: a reference that always says VERIFIED
+            # and a translator that always emits a trivially safe model.
+            (d / "reference.py").write_text(
+                'SEMANTIC_MUTANTS = {}\ndef evaluate(text, mutant=None):\n    return {"status": "VERIFIED"}\n',
+                encoding="utf-8",
+            )
+            (d / "translator.py").write_text(
+                'def translate(text):\n    return "mode bmc\\nsteps 0\\nvar x\\ninit not x\\nforbid x\\n"\n',
+                encoding="utf-8",
+            )
+            [(_, res, err)] = domain_engine._verify_specs_with_snapshot(
+                snap, [EX_DIR / "unsafe_pay_without_approval.aflow"]
+            )
+            self.assertIsNone(err, err)
+            self.assertEqual(res.status, "VIOLATION")
+            self.assertIn("cross-checked by independent reference: VIOLATION", res.detail)
 
 
 if __name__ == "__main__":

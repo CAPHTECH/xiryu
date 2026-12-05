@@ -24,6 +24,8 @@ import re
 import secrets
 import sys
 import tempfile
+import time
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +48,8 @@ LIVE_GATE_FRESH_COUNT = 50
 MIN_FAULTS = 3
 MIN_SEMANTIC_MUTANTS = 3
 MIN_SUFFICIENCY_HITS = 3
+
+_SNAPSHOT_FILES = ("translator.py", "reference.py", "generator.py", "faults.py")
 
 REQUIRED_FILES = (
     "spec.md",
@@ -162,11 +166,13 @@ def _extract_regex_literals(tree: ast.AST) -> set[str]:
     return patterns
 
 
-def check_independence(domain_dir: Path) -> list[str]:
+def check_independence(domain_dir: Path, sources: dict[str, str] | None = None) -> list[str]:
     """Check independence of `reference.py` and `translator.py`.
 
     Performs static AST import/call checks plus a heuristic check that `translator.py`
     and `reference.py` do not share regex pattern literals.
+    If `sources` maps "reference.py"/"translator.py" to source text, that exact text is
+    checked instead of re-reading the files (the live gate passes its in-memory snapshot).
     """
     errors: list[str] = []
     ref_path = domain_dir / "reference.py"
@@ -175,7 +181,7 @@ def check_independence(domain_dir: Path) -> list[str]:
 
     for label, path in (("reference.py", ref_path), ("translator.py", trans_path)):
         try:
-            src = path.read_text(encoding="utf-8")
+            src = sources[label] if sources is not None else path.read_text(encoding="utf-8")
             tree = ast.parse(src, filename=str(path))
             parsed_trees[label] = tree
         except (OSError, UnicodeDecodeError, SyntaxError) as e:
@@ -558,6 +564,23 @@ def _pick_fresh_seed(fixed_seed: int) -> int:
             return cand
 
 
+@dataclass(frozen=True)
+class DomainSnapshot:
+    """The exact translator/reference that passed one live gate run (in memory).
+
+    `trans_mod` / `ref_mod` are the module objects the gate's main process loaded from the
+    snapshot bytes `trans_src` / `ref_src`; the per-instance cross-check uses these objects
+    (the reference runs in a forked child that inherits `ref_mod`; on platforms without
+    `fork` the child re-creates it from `ref_src`).
+    """
+
+    name: str
+    trans_src: str
+    ref_src: str
+    trans_mod: Any
+    ref_mod: Any
+
+
 def _run_domain_gate_with_snapshot(
     name: str,
     count: int = DEFAULT_GATE_COUNT,
@@ -568,7 +591,7 @@ def _run_domain_gate_with_snapshot(
     domains_dir: Path = DOMAINS_DIR,
     quiet: bool = False,
     stop_on_first_fault_hit: bool = False,
-) -> tuple[bool, dict, str | None]:
+) -> tuple[bool, dict, DomainSnapshot | None]:
     domain_dir = resolve_domain_dir(name, domains_dir)
     if count < MIN_GATE_COUNT:
         raise XiryuError(f"gate --count ({count}) must be >= {MIN_GATE_COUNT}")
@@ -608,7 +631,17 @@ def _run_domain_gate_with_snapshot(
             quiet,
         )
 
-    indep_errors = check_independence(domain_dir)
+    # Read every executable domain file ONCE. The gate (main process and pool workers) and the
+    # per-instance cross-check that follows execute exactly these in-memory bytes; nothing is
+    # re-read from domains/<name>/ after this point.
+    sources: dict[str, str] = {}
+    for fname in _SNAPSHOT_FILES:
+        try:
+            sources[fname] = (domain_dir / fname).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            return _fail_gate(report, f"cannot read {fname}: {e}", "structure_or_independence", quiet)
+
+    indep_errors = check_independence(domain_dir, sources)
     if indep_errors:
         return _fail_gate(report, "; ".join(indep_errors), "structure_or_independence", quiet)
 
@@ -616,24 +649,28 @@ def _run_domain_gate_with_snapshot(
     if man_errors:
         return _fail_gate(report, "; ".join(man_errors), "structure_or_independence", quiet)
 
-    # Read translator.py bytes once so the gate and subsequent verification execute the exact same code.
-    trans_orig_path = domain_dir / "translator.py"
-    try:
-        trans_src = trans_orig_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as e:
-        return _fail_gate(report, f"cannot read translator.py: {e}", "structure_or_independence", quiet)
+    trans_src = sources["translator.py"]
 
     with tempfile.TemporaryDirectory(prefix="xiryu-domain-gate-") as tmpdir:
         tmp_path = Path(tmpdir)
-        snap_trans_path = tmp_path / "translator_snapshot.py"
-        snap_trans_path.write_text(trans_src, encoding="utf-8")
-        snap_trans_path.chmod(0o444)
+        snap_paths: dict[str, Path] = {}
+        for fname, src in sources.items():
+            sp = tmp_path / f"{fname[:-3]}_snapshot.py"
+            sp.write_text(src, encoding="utf-8")
+            sp.chmod(0o444)
+            snap_paths[fname] = sp
+        snap_trans_path = snap_paths["translator.py"]
+        worker_initargs = (
+            str(snap_paths["reference.py"]),
+            str(snap_paths["generator.py"]),
+            str(snap_paths["faults.py"]),
+        )
 
         try:
-            ref_mod = _load_module(domain_dir / "reference.py", f"_domain_ref_{name}")
+            ref_mod = _load_module(snap_paths["reference.py"], f"_domain_ref_{name}")
             trans_mod = _load_module(snap_trans_path, f"_domain_trans_{name}")
-            gen_mod = _load_module(domain_dir / "generator.py", f"_domain_gen_{name}")
-            faults_mod = _load_module(domain_dir / "faults.py", f"_domain_faults_{name}")
+            gen_mod = _load_module(snap_paths["generator.py"], f"_domain_gen_{name}")
+            faults_mod = _load_module(snap_paths["faults.py"], f"_domain_faults_{name}")
         except Exception as e:
             return _fail_gate(report, f"failed to load domain module: {e}", "structure_or_independence", quiet)
 
@@ -719,22 +756,14 @@ def _run_domain_gate_with_snapshot(
             mp.Pool(
                 n_workers,
                 initializer=_init_worker,
-                initargs=(
-                    str(domain_dir / "reference.py"),
-                    str(domain_dir / "generator.py"),
-                    str(domain_dir / "faults.py"),
-                ),
+                initargs=worker_initargs,
             )
             if n_workers > 1
             else None
         )
         try:
             if pool is None:
-                _init_worker(
-                    str(domain_dir / "reference.py"),
-                    str(domain_dir / "generator.py"),
-                    str(domain_dir / "faults.py"),
-                )
+                _init_worker(*worker_initargs)
                 gen_results = [_worker_eval_generated(t) for t in gen_tasks]
             else:
                 gen_results = list(pool.imap_unordered(_worker_eval_generated, gen_tasks, chunksize=4))
@@ -922,7 +951,7 @@ def _run_domain_gate_with_snapshot(
                 f"gen={fmeta['gen_mismatches']} ex={fmeta['ex_mismatches']}) - {fmeta['description']}"
             )
 
-    return True, report, trans_src
+    return True, report, DomainSnapshot(name, trans_src, sources["reference.py"], trans_mod, ref_mod)
 
 
 def run_domain_gate(
@@ -987,31 +1016,301 @@ def check_domain_case(
     return ok
 
 
+# ---------------------------------------------------------------------------
+# Per-instance dual verification ("N-version on the actual input").
+#
+# For every spec checked by `check --domain` / `domain verify`, verdict A comes from the
+# translator pipeline (translator.py -> .xry -> bmc_compiler -> CaDiCaL -> xiryu-kernel) and
+# verdict B from reference.py's independent explicit-state semantics on the SAME text. A
+# result is printed only if A and B agree under `_judge_one` (the gate's agreement rule).
+# Disagreement -> DomainMismatchError (exit 2). Reference over budget -> INCONCLUSIVE (exit 3).
+# ---------------------------------------------------------------------------
+
+DEFAULT_REFERENCE_TIMEOUT_S = 60.0
+DEFAULT_REFERENCE_MEMORY_MB = 2048
+
+
+class DomainMismatchError(XiryuError):
+    """Translator pipeline and independent reference disagree on one spec (CLI exit 2)."""
+
+
+def _reference_child(conn, ref_mod, ref_src: str, text: str, memory_mb: int | None) -> None:
+    """Run `reference.evaluate(text)` in a child process and send one outcome tuple."""
+    try:
+        if memory_mb is not None and memory_mb > 0:
+            try:
+                import resource
+
+                limit = int(memory_mb) * 1024 * 1024
+                _, hard = resource.getrlimit(resource.RLIMIT_AS)
+                if hard != resource.RLIM_INFINITY:
+                    limit = min(limit, hard)
+                resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+            except (ImportError, ValueError, OSError):
+                pass  # no address-space limit on this platform; the wall-clock limit still applies
+        if ref_mod is None:
+            ref_mod = _load_module_from_source(ref_src, "_domain_crosscheck_ref")
+        try:
+            res = ref_mod.evaluate(text)
+        except ValueError as e:
+            conn.send(("status", {"status": "SPEC ERROR", "detail": str(e)}))
+            return
+        except MemoryError:
+            conn.send(("budget", f"memory limit {memory_mb} MiB exceeded"))
+            return
+        except RecursionError as e:
+            conn.send(("crash", f"RecursionError: {e}"))
+            return
+        if not isinstance(res, dict) or res.get("status") not in VALID_ORACLE_STATUSES:
+            conn.send(("crash", f"reference.evaluate returned invalid result: {res!r}"[:500]))
+            return
+        out: dict[str, Any] = {"status": res["status"]}
+        if res.get("allow_inconclusive"):
+            out["allow_inconclusive"] = True
+        for key in ("states_explored", "violation_depth"):
+            if isinstance(res.get(key), int):
+                out[key] = res[key]
+        if isinstance(res.get("detail"), str):
+            out["detail"] = res["detail"][:500]
+        conn.send(("status", out))
+    except MemoryError:
+        try:
+            conn.send(("budget", f"memory limit {memory_mb} MiB exceeded"))
+        except BaseException:
+            pass
+    except BaseException as e:  # reference.py is untrusted code: report, never propagate
+        try:
+            conn.send(("crash", f"{type(e).__name__}: {e}"[:500]))
+        except BaseException:
+            pass
+    finally:
+        try:
+            conn.close()
+        except BaseException:
+            pass
+
+
+def _load_module_from_source(src: str, mod_name: str):
+    with tempfile.TemporaryDirectory(prefix="xiryu-domain-ref-") as td:
+        sp = Path(td) / "reference_snapshot.py"
+        sp.write_text(src, encoding="utf-8")
+        sp.chmod(0o444)
+        return _load_module(sp, mod_name)
+
+
+def run_reference_budgeted(
+    snapshot: DomainSnapshot,
+    text: str,
+    timeout_s: float = DEFAULT_REFERENCE_TIMEOUT_S,
+    memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
+) -> tuple[str, Any, float]:
+    """Evaluate `text` with the snapshot's reference under a wall-clock + memory budget.
+
+    The budget is enforced by the engine on a child process (it does not depend on
+    reference.py cooperating). Returns (kind, payload, seconds) where kind is
+    "status" (payload: oracle dict, incl. SPEC ERROR), "budget" (payload: reason) or
+    "crash" (payload: message).
+    """
+    if timeout_s is None or timeout_s <= 0:
+        raise XiryuError("--reference-timeout must be a positive number of seconds")
+    if memory_mb is not None and memory_mb <= 0:
+        raise XiryuError("--reference-memory must be a positive number of MiB")
+    if "fork" in mp.get_all_start_methods():
+        ctx = mp.get_context("fork")
+        child_mod = snapshot.ref_mod  # inherited by the forked child: the gate's own object
+    else:  # pragma: no cover - non-POSIX
+        ctx = mp.get_context("spawn")
+        child_mod = None
+    parent_conn, child_conn = ctx.Pipe(duplex=False)
+    proc = ctx.Process(
+        target=_reference_child,
+        args=(child_conn, child_mod, snapshot.ref_src, text, memory_mb),
+        daemon=True,
+    )
+    t0 = time.monotonic()
+    proc.start()
+    child_conn.close()
+    try:
+        if parent_conn.poll(timeout_s):
+            try:
+                kind, payload = parent_conn.recv()
+            except (EOFError, OSError):
+                proc.join(5)
+                code = proc.exitcode
+                return "crash", f"reference process died without a result (exit code {code})", time.monotonic() - t0
+            proc.join(5)
+            return kind, payload, time.monotonic() - t0
+        return "budget", f"wall-clock limit {timeout_s:g}s exceeded", time.monotonic() - t0
+    finally:
+        if proc.is_alive():
+            proc.kill()
+            proc.join(5)
+        parent_conn.close()
+
+
+def _cross_check(
+    name: str,
+    spec_path: Path,
+    pipe_status: str,
+    pipe_res: VerifyResult | None,
+    pipe_err: XrySpecError | None,
+    ref_outcome: tuple[str, Any, float],
+) -> VerifyResult:
+    """Combine verdict A (pipeline) and verdict B (reference) for one spec.
+
+    Rules (documented in docs/domain-dsl.en.md "Per-instance cross-check"):
+    - reference crash / invalid result      -> XiryuError (exit 2), translator verdict NOT shown
+    - reference over budget                 -> INCONCLUSIVE (exit 3), whatever the pipeline said
+    - `_judge_one(reference, pipeline)` ok  -> the pipeline's result, detail notes the agreement
+      (both SPEC ERROR -> XrySpecError, exit 2)
+    - otherwise                             -> DomainMismatchError (exit 2)
+    """
+    kind, payload, _secs = ref_outcome
+    pipe_desc = pipe_status
+    if pipe_res is not None and pipe_res.detail:
+        pipe_desc += f" ({pipe_res.detail})"
+    elif pipe_err is not None:
+        pipe_desc += f" ({' '.join(str(pipe_err).split())})"
+    if kind == "crash":
+        raise XiryuError(
+            f"domain '{name}': independent reference failed on {spec_path} ({payload}); "
+            f"refusing to report the translator pipeline verdict ({pipe_status}) unconfirmed"
+        )
+    if kind == "budget":
+        return VerifyResult(
+            status="INCONCLUSIVE",
+            mode=pipe_res.mode if pipe_res is not None else "bmc",
+            phase="reference_budget",
+            detail=(
+                f"independent reference could not confirm within its budget ({payload}); "
+                f"translator pipeline said {pipe_desc}; not reported as a verdict "
+                f"(raise --reference-timeout / --reference-memory to retry)"
+            ),
+        )
+    oracle = payload
+    ok, why = _judge_one(oracle, pipe_status)
+    ref_status = oracle["status"]
+    if not ok:
+        ref_desc = ref_status
+        if oracle.get("detail"):
+            ref_desc += f" ({' '.join(str(oracle['detail']).split())})"
+        elif "violation_depth" in oracle:
+            ref_desc += f" (at step {oracle['violation_depth']})"
+        raise DomainMismatchError(
+            f"DOMAIN MISMATCH: translator pipeline={pipe_desc}, reference={ref_desc} "
+            f"on {spec_path} (domain '{name}'); no verdict is reported because the two independent "
+            f"implementations of spec.md disagree on this input (translator.py and/or reference.py is wrong)"
+        )
+    note = f"cross-checked by independent reference: {ref_status}"
+    if "states_explored" in oracle:
+        note += f" ({oracle['states_explored']} states explored)"
+    if pipe_status == "INCONCLUSIVE":
+        note += ", INCONCLUSIVE allowed by reference"
+    if pipe_status == "SPEC ERROR":
+        assert pipe_err is not None
+        ref_msg = " ".join(str(oracle.get("detail", "")).split())
+        raise XrySpecError(f"{pipe_err}; {note}" + (f" ({ref_msg})" if ref_msg else ""))
+    assert pipe_res is not None
+    return replace(pipe_res, detail=(f"{pipe_res.detail}; {note}" if pipe_res.detail else note))
+
+
+def _verify_specs_with_snapshot(
+    snapshot: DomainSnapshot,
+    spec_paths: list[Path],
+    emit_xry: Path | None = None,
+    auto_steps: int | None = None,
+    reference_timeout: float = DEFAULT_REFERENCE_TIMEOUT_S,
+    reference_memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
+) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
+    """Verify `spec_paths` with the translator AND the reference of `snapshot`, cross-checked.
+
+    INTERNAL: `snapshot` MUST come from a live gate run that PASSED in the same invocation
+    (`verify_domain_specs` is the only production caller). The unit tests call this directly
+    with an injected faulty translator to exercise the cross-check in isolation (test-only
+    gate bypass); no CLI path reaches it without the live gate.
+    """
+    name = snapshot.name
+    trans_mod = snapshot.trans_mod
+    results: list[tuple[Path, VerifyResult | None, Exception | None]] = []
+    for spec_path in spec_paths:
+        try:
+            text = _read_input(spec_path)
+            pipe_res: VerifyResult | None = None
+            pipe_err: XrySpecError | None = None
+            try:
+                xry_text = trans_mod.translate(text)
+            except ValueError as e:
+                pipe_err = XrySpecError(str(e))
+                xry_text = None
+            except Exception as e:
+                raise XiryuError(
+                    f"domain translator '{name}' failed unexpectedly ({type(e).__name__}: {e})"
+                ) from e
+            if pipe_err is None:
+                if not isinstance(xry_text, str):
+                    raise XiryuError(
+                        f"domain translator '{name}' returned {type(xry_text).__name__}, expected str"
+                    )
+                if emit_xry is not None:
+                    try:
+                        emit_xry.write_bytes(xry_text.encode("utf-8"))
+                    except OSError as e:
+                        raise XiryuError(
+                            f"cannot write --emit-xry {emit_xry}: {e.strerror or e}"
+                        ) from e
+                try:
+                    pipe_res = runner.verify_text(xry_text, auto_steps=auto_steps)
+                except XrySpecError as e:
+                    pipe_err = e
+            if pipe_res is not None and pipe_res.status == "REJECTED":
+                # The kernel rejected the solver's certificate: an infrastructure failure, never
+                # a verdict (exit 4). Nothing to cross-check.
+                results.append((spec_path, pipe_res, None))
+                continue
+            pipe_status = pipe_res.status if pipe_res is not None else "SPEC ERROR"
+            ref_outcome = run_reference_budgeted(
+                snapshot, text, timeout_s=reference_timeout, memory_mb=reference_memory_mb
+            )
+            results.append(
+                (spec_path, _cross_check(name, spec_path, pipe_status, pipe_res, pipe_err, ref_outcome), None)
+            )
+        except Exception as exc:
+            results.append((spec_path, None, exc))
+    return results
+
+
 def verify_domain_specs(
     name: str,
     spec_paths: list[Path],
-    domains_dir: Path = DOMAINS_DIR,
+    domains_dir: Path | None = None,
     emit_xry: Path | None = None,
     auto_steps: int | None = None,
     live_count: int = LIVE_GATE_FIXED_COUNT,
     live_fresh_count: int = LIVE_GATE_FRESH_COUNT,
+    reference_timeout: float = DEFAULT_REFERENCE_TIMEOUT_S,
+    reference_memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
 ) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
-    """Run the live acceptance gate, then verify `spec_paths` using the validated snapshot.
+    """Run the live acceptance gate, then verify AND cross-check `spec_paths` on its snapshot.
 
-    Refuses with XiryuError (CLI exit 2) if the live gate fails or any independence/manifest check fails.
-    Never reads or trusts any cached `.gate.json`.
+    Refuses with XiryuError (CLI exit 2) if the live gate fails or any independence/manifest check
+    fails. Each spec's result is reported only if the translator pipeline and the independent
+    reference agree on that spec (see `_cross_check`). Never reads or trusts any cached `.gate.json`.
     """
-    passed, report, trans_src = _run_domain_gate_with_snapshot(
+    if reference_timeout is None or reference_timeout <= 0:
+        raise XiryuError("--reference-timeout must be a positive number of seconds")
+    if reference_memory_mb is not None and reference_memory_mb <= 0:
+        raise XiryuError("--reference-memory must be a positive number of MiB")
+    passed, report, snapshot = _run_domain_gate_with_snapshot(
         name,
         count=live_count,
         seed=DEFAULT_GATE_SEED,
         fresh_seed=None,
         fresh_count=live_fresh_count,
-        domains_dir=domains_dir,
+        domains_dir=domains_dir if domains_dir is not None else DOMAINS_DIR,
         quiet=True,
         stop_on_first_fault_hit=True,
     )
-    if not passed or trans_src is None:
+    if not passed or snapshot is None:
         raise XiryuError(
             f"domain '{name}' failed live acceptance gate: {report.get('reason', 'unknown failure')}"
         )
@@ -1024,53 +1323,28 @@ def verify_domain_specs(
         f"faults={len(report['faults'])}/{len(report['faults'])})",
         file=sys.stderr,
     )
-
-    with tempfile.TemporaryDirectory(prefix="xiryu-domain-verify-") as tmpdir:
-        snap_path = Path(tmpdir) / "translator_verified.py"
-        snap_path.write_text(trans_src, encoding="utf-8")
-        snap_path.chmod(0o444)
-        trans_mod = _load_module(snap_path, f"_domain_verified_{name}_{abs(hash(trans_src))}")
-
-        results: list[tuple[Path, VerifyResult | None, Exception | None]] = []
-        for spec_path in spec_paths:
-            try:
-                text = _read_input(spec_path)
-                try:
-                    xry_text = trans_mod.translate(text)
-                except ValueError as e:
-                    raise XrySpecError(str(e)) from e
-                except Exception as e:
-                    raise XiryuError(
-                        f"domain translator '{name}' failed unexpectedly ({type(e).__name__}: {e})"
-                    ) from e
-                if not isinstance(xry_text, str):
-                    raise XiryuError(
-                        f"domain translator '{name}' returned {type(xry_text).__name__}, expected str"
-                    )
-                if emit_xry is not None:
-                    try:
-                        emit_xry.write_bytes(xry_text.encode("utf-8"))
-                    except OSError as e:
-                        raise XiryuError(
-                            f"cannot write --emit-xry {emit_xry}: {e.strerror or e}"
-                        ) from e
-                res = runner.verify_text(xry_text, auto_steps=auto_steps)
-                results.append((spec_path, res, None))
-            except Exception as exc:
-                results.append((spec_path, None, exc))
-        return results
+    return _verify_specs_with_snapshot(
+        snapshot,
+        spec_paths,
+        emit_xry=emit_xry,
+        auto_steps=auto_steps,
+        reference_timeout=reference_timeout,
+        reference_memory_mb=reference_memory_mb,
+    )
 
 
 def verify_domain_spec(
     name: str,
     spec_path: Path,
-    domains_dir: Path = DOMAINS_DIR,
+    domains_dir: Path | None = None,
     emit_xry: Path | None = None,
     auto_steps: int | None = None,
     live_count: int = LIVE_GATE_FIXED_COUNT,
     live_fresh_count: int = LIVE_GATE_FRESH_COUNT,
+    reference_timeout: float = DEFAULT_REFERENCE_TIMEOUT_S,
+    reference_memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
 ) -> VerifyResult:
-    """Run live acceptance gate and verify a single domain spec."""
+    """Run live acceptance gate and verify (with per-instance cross-check) a single domain spec."""
     items = verify_domain_specs(
         name,
         [spec_path],
@@ -1079,6 +1353,8 @@ def verify_domain_spec(
         auto_steps=auto_steps,
         live_count=live_count,
         live_fresh_count=live_fresh_count,
+        reference_timeout=reference_timeout,
+        reference_memory_mb=reference_memory_mb,
     )
     _, res, err = items[0]
     if err is not None:

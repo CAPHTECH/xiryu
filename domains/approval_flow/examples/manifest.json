@@ -58,5 +58,17 @@
   "repro_D2_rb_flag_in_initial.aflow": {
     "expected": "VIOLATION",
     "description": "Regression (D2): `require_before flag:x y` must also be enforced while in the initial state."
+  },
+  "repro_N3_counter_ge_zero.aflow": {
+    "expected": "VIOLATION",
+    "description": "Regression (N3): counter guard `c >= 0` is always true at the lower bound, so `go` reaches forbidden s1."
+  },
+  "repro_N6_counter_init_zero_max5.aflow": {
+    "expected": "VERIFIED",
+    "description": "Regression (N6): counters start at 0 even when max >= 5, so `forbid_state s0 when c == 1` is unreachable."
+  },
+  "repro_N7_forbid_flag_guard_initial.aflow": {
+    "expected": "VIOLATION",
+    "description": "Regression (N7): guarded `forbid_flag x when !y` is checked in the initial workflow state too."
   }
 }

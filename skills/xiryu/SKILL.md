@@ -31,7 +31,7 @@ Only `$XIRYU/xiryu-kernel/target/debug/` is used (a `--release` build is not). M
 
 | Command | Purpose |
 | :--- | :--- |
-| `python3 "$XIRYU/xiryu.py" check [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] <spec> [more ...]` | Verify specs (`.xry` directly, or a domain spec when `--domain NAME` runs the acceptance gate live before verifying; gate failure exits 2). `--auto-steps` applies only to `induction` / `ltl_complete` (exit 2 on `mode bmc` domains) |
+| `python3 "$XIRYU/xiryu.py" check [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] [--reference-timeout S] [--reference-memory MiB] <spec> [more ...]` | Verify specs (`.xry` directly, or a domain spec when `--domain NAME` runs the acceptance gate live, then checks each spec with both the translator pipeline and the independent `reference.py`; gate failure or `DOMAIN MISMATCH` exits 2, reference over budget exits 3 `INCONCLUSIVE`). `--auto-steps` applies only to `induction` / `ltl_complete` (exit 2 on `mode bmc` domains) |
 | `python3 "$XIRYU/xiryu.py" domain list / check / verify / new` | List, gate-test (`domain check <name>` with fixed + fresh seeds), live-gate-verify (`domain verify`), or LLM-synthesize + immediately gate-check (`domain new`, runs generated Python locally) domain DSLs under `domains/` — see `references/domain-dsl.md` |
 | `python3 "$XIRYU/xiryu.py" meta [--depth N] <spec.xry>` | Mutation test: delete each `rule`/`trans`/fairness line and set each `action` guard to `true`, expect VIOLATION. `--depth N`: an induction mutant that is INCONCLUSIVE is re-checked by BMC up to depth N |
 | `python3 "$XIRYU/xiryu.py" prove <proof.xrytt>` | Type-check every `(def ...)` with `xiryu-tt` |
@@ -51,6 +51,8 @@ and review the generated spec yourself — it is untrusted output.
 | | `INCONCLUSIVE` | 3 | induction: nothing bad within `steps`, but the inductive step failed; trace = CTI. ltl_complete: no fair lasso within `steps`, but completeness not reached; raise `steps` |
 | | `VACUOUS` | 3 | `init` + `rule`s contradictory, or (ltl modes) no fair infinite run within `steps` (kernel-certified): VERIFIED would be meaningless |
 | | `REJECTED` | 4 | Kernel refused the solver's proof: no conclusion either way |
+| check --domain / domain verify | `ERROR: DOMAIN MISMATCH: translator pipeline=A, reference=B` (stderr) | 2 | The translator pipeline and the independent `reference.py` disagree on this spec: no verdict (domain DSL bug) |
+| | `INCONCLUSIVE` + `independent reference could not confirm within its budget` | 3 | Reference exceeded `--reference-timeout` (60 s) / `--reference-memory` (2048 MiB): not verified |
 | meta | `[meta] PASS` / `WARN` / `UNDECIDED` / `FAIL` | 0 / 1 / 2 | 0 only if base VERIFIED, at least one mutant, and every mutant VIOLATION; 2 on SPEC ERROR / ERROR |
 | prove | `VERIFIED` + `QED [name]` lines | 0 | Every def type-checked |
 | prove | `REJECTED` + `REJECTED [name]: ...` / `Parse error` | 1 | First failing def; later defs were not checked |
@@ -100,6 +102,9 @@ statement is false. A file with no defs is VERIFIED vacuously, so check the expe
   the counterexample decoding — and your translation of the requirements into `.xry`.
 - So VERIFIED = "the property holds **in the model you wrote**, within the Detail's bound". It does not
   validate the model against the real system, and VIOLATION traces are not kernel-checked (replay them by hand).
+- Domain DSLs (`check --domain`): a verdict additionally means the untrusted translator pipeline and the
+  untrusted, independently written `reference.py` agreed on this exact input (Detail: `cross-checked by
+  independent reference: ...`). Both can share a misreading of the domain's `spec.md`.
 
 ## Guardrails
 

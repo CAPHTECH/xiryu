@@ -9,6 +9,8 @@ sys.path.insert(0, str(Path(__file__).parent / "xiryu-forge"))
 from bmc_compiler import XrySpecError
 from domain_engine import (
     DEFAULT_FRESH_COUNT,
+    DEFAULT_REFERENCE_MEMORY_MB,
+    DEFAULT_REFERENCE_TIMEOUT_S,
     DEFAULT_GATE_COUNT,
     DEFAULT_GATE_SEED,
     check_domain_case,
@@ -24,6 +26,8 @@ from runner import XiryuError, print_check_result, run_pipeline, run_tt_proof
 
 # Exit codes (README "Results and exit codes"):
 #   check/forge: VERIFIED 0, VIOLATION 1, SPEC ERROR / ERROR 2, INCONCLUSIVE / VACUOUS 3, REJECTED 4
+#   check --domain additionally: DOMAIN MISMATCH (translator pipeline vs independent reference) 2,
+#                reference over its budget -> INCONCLUSIVE 3
 #   meta:        0 every mutant caught, 1 otherwise (base not VERIFIED, WARN or UNDECIDED), 2 errors
 #   prove:       VERIFIED 0, REJECTED 1 (the proof term does not type-check), ERROR 2
 #                (including xiryu-tt killed by a signal or exiting with another code)
@@ -66,6 +70,7 @@ def main() -> None:
         metavar="PATH",
         help="With --domain on a single spec, write the lowered .xry IR to PATH",
     )
+    _add_reference_budget_args(p_check)
 
     p_meta = sub.add_parser("meta", help="Run mutation meta-verification on a .xry spec")
     p_meta.add_argument("spec", type=Path)
@@ -115,6 +120,7 @@ def main() -> None:
     p_dom_verify.add_argument("spec", type=Path)
     p_dom_verify.add_argument("--emit-xry", type=Path, default=None, metavar="PATH")
     p_dom_verify.add_argument("--auto-steps", nargs="?", const=32, type=int, default=None, metavar="MAX")
+    _add_reference_budget_args(p_dom_verify)
 
     p_dom_new = dom_sub.add_parser("new", help="Generate a domain DSL via LLM and run the acceptance gate")
     p_dom_new.add_argument("name", type=str)
@@ -137,6 +143,40 @@ def main() -> None:
         sys.exit(2)
 
 
+def _add_reference_budget_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--reference-timeout",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help=(
+            "Domain DSL only: wall-clock budget for the independent reference cross-check per spec "
+            f"(default: {DEFAULT_REFERENCE_TIMEOUT_S:g}); over budget -> INCONCLUSIVE (exit 3)"
+        ),
+    )
+    p.add_argument(
+        "--reference-memory",
+        type=int,
+        default=None,
+        metavar="MiB",
+        help=(
+            "Domain DSL only: address-space limit for the reference cross-check process "
+            f"(default: {DEFAULT_REFERENCE_MEMORY_MB}); over budget -> INCONCLUSIVE (exit 3)"
+        ),
+    )
+
+
+def _reference_budget(args: argparse.Namespace) -> dict:
+    return {
+        "reference_timeout": (
+            args.reference_timeout if args.reference_timeout is not None else DEFAULT_REFERENCE_TIMEOUT_S
+        ),
+        "reference_memory_mb": (
+            args.reference_memory if args.reference_memory is not None else DEFAULT_REFERENCE_MEMORY_MB
+        ),
+    }
+
+
 def _one_line(e: Exception) -> str:
     return " ".join(str(e).split())
 
@@ -148,12 +188,15 @@ def _dispatch(args: argparse.Namespace) -> None:
                 raise XiryuError("--emit-xry requires --domain")
             if len(args.specs) > 1:
                 raise XiryuError("--emit-xry can only be used with a single spec")
+        if not args.domain and (args.reference_timeout is not None or args.reference_memory is not None):
+            raise XiryuError("--reference-timeout / --reference-memory require --domain")
         if args.domain:
             items = verify_domain_specs(
                 args.domain,
                 args.specs,
                 emit_xry=args.emit_xry,
                 auto_steps=args.auto_steps,
+                **_reference_budget(args),
             )
             if len(items) == 1:
                 _, res, err = items[0]
@@ -241,7 +284,11 @@ def _dispatch(args: argparse.Namespace) -> None:
             sys.exit(0 if passed else 1)
         elif args.domain_cmd == "verify":
             res = verify_domain_spec(
-                args.name, args.spec, emit_xry=args.emit_xry, auto_steps=args.auto_steps
+                args.name,
+                args.spec,
+                emit_xry=args.emit_xry,
+                auto_steps=args.auto_steps,
+                **_reference_budget(args),
             )
             sys.exit(print_check_result(res))
         elif args.domain_cmd == "new":

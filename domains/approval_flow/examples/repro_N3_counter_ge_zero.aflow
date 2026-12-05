@@ -1,0 +1,7 @@
+horizon 3
+states s0, s1
+initial s0
+roles r
+counter c 2
+transition go: s0 -> s1 by r when c >= 0
+forbid_state s1

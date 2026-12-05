@@ -1,10 +1,80 @@
-# xiryu-domain-dsl 実装・改修・検証レポート (Round 3: D1/D2・体系的十分性・出力変換故障対応完了)
+# xiryu-domain-dsl 実装・改修・検証レポート (Round 4: 仕様ごとの二重検証 / Round 3: D1/D2・体系的十分性・出力変換故障)
 
 - Worktree: `/home/rizumita/workspace/xiryu-domain-dsl` (branch `feature/domain-dsl`, base `81806a6`, Round 2 commit `4eb8809` の改修)
 - Main worktree (`/home/rizumita/workspace/xiryu`): 無変更 (`git status -s` 空)
 - Trusted Kernel / Core Compiler (`xiryu-kernel/`, `xiryu-proof/`, `xiryu-forge/bmc_compiler.py`): 無変更 (`git diff 81806a6 -- xiryu-kernel/ xiryu-proof/ xiryu-forge/bmc_compiler.py` 空)
 
 ---
+
+## 0. Round 4: 仕様ごとの二重検証（実入力に対する N-version）
+
+ベース `45e2ddc`。関門は標本検査なので、標本に当たらない翻訳器バグ（N3 / N6 / N7 など）は関門を通り、誤った判定（N3・N7 は偽の VERIFIED、N6 は偽の VIOLATION）を出していた。そこで `check --domain` / `domain verify` では、検査対象の仕様ごとに次の 2 つを求め、一致したときだけ結果を出すようにした。
+
+- 判定 A: `translator.py` → `.xry` → `bmc_compiler` → CaDiCaL → `xiryu-kernel`（従来どおり）
+- 判定 B: 同じテキストに対する `reference.py` の `evaluate()`（子プロセスで実行し、予算を課す）
+
+### 0.1 変更点
+- `xiryu-forge/domain_engine.py`
+  - 関門は `translator.py` / `reference.py` / `generator.py` / `faults.py` を一度だけ読み、そのバイト列で独立性検査を行い、読み取り専用スナップショットだけを実行する（プールのワーカーも同じ）。関門は `DomainSnapshot`（ソースと、関門が使ったモジュールオブジェクト）を返し、照合ではそのオブジェクトをそのまま使う（参照実装は fork した子が継承）。関門と照合の間にファイルを読み直さない。
+  - `_cross_check` は関門と同じ一致規則 `_judge_one` を使う。一致したら Detail に `; cross-checked by independent reference: <STATUS> (N states explored)` を付ける。不一致なら `DomainMismatchError`（`[xiryu] ERROR: DOMAIN MISMATCH: translator pipeline=A, reference=B ...`、終了コード 2、結果行なし）。両者 SPEC ERROR なら SPEC ERROR（2）。参照実装が VERIFIED で `allow_inconclusive` を返したときだけ、パイプラインの INCONCLUSIVE を一致とみなす。REJECTED（4）は基盤の失敗なので照合しない。参照実装の異常終了や不正な戻り値は ERROR（2）で、翻訳器の判定は出さない。
+  - 予算はエンジン側で強制する（`reference.py` の協力は不要）。壁時計 `--reference-timeout`（既定 60 秒、子プロセスを kill）と、アドレス空間 `--reference-memory`（既定 2048 MiB、`RLIMIT_AS`）。超過したら INCONCLUSIVE（3）とし、Detail に `independent reference could not confirm within its budget` と書く。翻訳器だけの判定は出さない。
+  - `_verify_specs_with_snapshot` は関門通過後の段階。テストだけが直接呼ぶ（テスト専用の関門迂回で、docstring に明記）。CLI からは `verify_domain_specs`（必ずライブ関門を実行）経由でしか到達しない。
+- `xiryu.py`: `check` と `domain verify` に `--reference-timeout` / `--reference-memory` を追加した（`--domain` なしでは exit 2）。
+- `xiryu-forge/domain_forge.py` と `prompts/`: `domain new` を 2 回の LLM 呼び出しに分けた。1 回目は translator 一式（`reference.py` を含めたら拒否）。2 回目は `prompts/domain_reference_system.md` に要件と 1 回目の `spec.md` だけを付けて `reference.py` を生成する。2 回目のプロンプトには `translator.py` も `faults.py` も入れず、`reference.py` 以外のファイルを返したら拒否する。
+- `domains/approval_flow/examples/`: `repro_N3_counter_ge_zero.aflow`（VIOLATION）、`repro_N6_counter_init_zero_max5.aflow`（VERIFIED）、`repro_N7_forbid_flag_guard_initial.aflow`（VIOLATION）を追加した（計 18 例）。reset / clr / rb は `45e2ddc` の時点で `repro_reset_required` / `repro_D1_multi_clear` / `repro_D2_rb_flag_in_initial` として同梱済み（内容は同一であることを diff で確認）。
+- `tests/test_domain_dsl.py`: `DomainCrossCheckTest` 10 件を追加し、`domain new` のテストを 2 回呼び出し対応に改めた（2 回目のプロンプトに translator のテキストと `faults.py` が含まれないことを確認）。例の件数の期待値を 15 から 18 に更新した。
+- ドキュメント: `docs/domain-dsl.en.md` §3（一致規則の表、予算、意味、残るリスク）、`docs/architecture.en.md`、`skills/xiryu/SKILL.md`、`skills/xiryu/references/domain-dsl.md`、`README.md`、`README.ja.md`、`domains/approval_flow/spec.md`。
+
+### 0.2 再現ケースの前後比較（故障を入れた翻訳器）
+「前」は `45e2ddc` の CLI。故障は `translator.py` の末尾に出力変換のラッパーを足して注入した（`faults.py` が固定しているパターン行は触っていない）。「後・迂回」は関門を通過したことにして照合だけを実行したもの（テスト専用の経路）。「後・実関門」は現在の CLI に同じラッパーを入れたもの。
+
+| 再現 | 正しい翻訳器 | 前: 故障あり（実関門） | 前: 関門を迂回 | 後: 迂回 | 後: 実関門（例を保持） | 後: 実関門（その例を manifest から削除） |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| N3 | VIOLATION / 1 | **VERIFIED / 0** | VERIFIED | DOMAIN MISMATCH / 2 | 関門で拒否 / 2 | **DOMAIN MISMATCH / 2** |
+| N6 | VERIFIED / 0 | **VIOLATION / 1** | VIOLATION | DOMAIN MISMATCH / 2 | 関門で拒否 / 2 | **DOMAIN MISMATCH / 2** |
+| N7 | VIOLATION / 1 | **VERIFIED / 0** | VERIFIED | DOMAIN MISMATCH / 2 | 関門で拒否 / 2 | **DOMAIN MISMATCH / 2** |
+| reset (`tr.resets[1:]`) | VIOLATION / 1 | 関門で拒否 / 2（同梱例） | VERIFIED | DOMAIN MISMATCH / 2 | 関門で拒否 / 2 | 関門で拒否 / 2（生成 `2026:3`） |
+| clr | VIOLATION / 1 | 関門で拒否 / 2（同梱例） | VERIFIED | DOMAIN MISMATCH / 2 | 関門で拒否 / 2 | 関門で拒否 / 2（生成 `2026:1`） |
+| rb | VIOLATION / 1 | 関門で拒否 / 2（同梱例） | VERIFIED | DOMAIN MISMATCH / 2 | 関門で拒否 / 2 | 関門で拒否 / 2（生成 `2026:12`） |
+
+各セルは 1 回ずつの実行（fresh seed は毎回変わる）。reset / clr / rb は `45e2ddc` でも同梱例と `faults.py`（F15 / F17 / F18）で関門が捕まえていたので、「前」で誤った判定が出るのは関門を迂回した場合だけ。N3 / N6 / N7 は例を消すと実関門を通るが、照合が DOMAIN MISMATCH で拒否する。この経路は `test_unlisted_fault_through_real_live_gate_never_exits_0`（N3）で自動検査している。
+
+**照合の較正**: `_cross_check` の先頭で一時的にパイプラインの結果をそのまま返すようにすると、`test_faulty_translators_refused_with_domain_mismatch`、`test_cli_exit_codes_correct_vs_faulty_translator`（N3 で `0 != 2`、`Result: VERIFIED`）、`test_unlisted_fault_through_real_live_gate_never_exits_0` の 3 件が FAIL した。元に戻した後、`sha256sum` が変更前と一致することを確認した。
+
+### 0.3 参照実装の予算の実測（同梱 `reference.py`、各 1 回、Python 3.13）
+4 状態、フラグごとに自己ループの `set` / `clear`、カウンタごとに `inc` / `reset`、`horizon 12`、到達不能状態を `forbid_state`:
+
+| フラグ | カウンタ | 探索状態数 | 参照実装の時間 |
+| ---: | :--- | ---: | ---: |
+| 4（3 状態、horizon 10） | 2 × `0..3` | 760 | 0.02 秒 |
+| 8 | 2 × `0..3` | 15,618 | 0.51 秒 |
+| 10 | 2 × `0..3` | 57,884 | 2.18 秒 |
+| 12 | 2 × `0..3` | 203,534 | 8.74 秒 |
+| 16 | なし | 237,152 | 12.0 秒 |
+| 16 | 2 × `0..10` | — | 60 秒で打ち切り → INCONCLUSIVE |
+
+処理速度はおよそ 2〜3 万状態/秒。同じ 16 フラグ・2 × `0..10` の仕様に `--reference-memory 300` を指定すると `memory limit 300 MiB exceeded` で INCONCLUSIVE（exit 3）になった。同梱例は最大 9 状態。`check --domain` の 1 仕様あたりの所要時間はほぼライブ関門（約 1 秒）で決まる（下記）。
+
+### 0.4 検証（最終編集後、CaDiCaL を PATH に置いて実行。skip 0 件）
+| コマンド | 終了コード | 結果 |
+| :--- | :---: | :--- |
+| `cd xiryu-kernel && cargo build && cargo test` | 0 / 0 | 4 + 0 + 35 + 26 件合格、0 ignored |
+| `python3 -m unittest discover -s tests` | 0 | 170 件 OK（73.2 秒）、skipped 0 |
+| `python3 -m unittest discover -s tests/differential` | 0 | 16 件 OK |
+| `python3 tests/differential/run_diff.py --count 10000 --seed 2026` | 0 | `match=8520` と既知の `OK-*` 分類、不一致 0 |
+| `python3 tests/differential/calibrate.py` | 0 | — |
+| `python3 xiryu.py domain check approval_flow` | 0 | 18/18 例、250 生成で不一致 0、59/59 十分性（`min_hits=10`） |
+| 全 18 例 × 3 回 `check --domain approval_flow <例>` | 期待どおり | 54 回すべて期待どおりの判定と終了コード、Detail に照合一致の注記あり、1 回 1.02〜1.07 秒 |
+
+### 0.5 残るリスクと未確認事項
+- 2 つの実装が `spec.md` を同じように読み違えた場合（または `spec.md` 自体が誤っている場合）は検出できない。`domain new` は呼び出しを分けたが、同じ `spec.md` を読み、同じモデルが書く可能性がある。
+- `translator.py` と `reference.py` は AI が書いた Python で、サンドボックスなしでローカル実行する。予算が制限するのは時間とメモリだけ。
+- 実 LLM CLI での `domain new`（2 回呼び出し）は未確認。偽 LLM スクリプトでの確認のみ。
+- `fork` が使えない環境（spawn での再生成経路）とアドレス空間制限のない環境は未確認。
+- 一致は判定ステータスだけを比べる。VIOLATION のトレースや深さは比べない。
+
+---
+
 
 ## 1. Round 3 (D1 / D2 / 体系的十分性制約 / 失敗種別分離) の実装内容
 

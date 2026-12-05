@@ -1,6 +1,8 @@
 You are an expert formal-methods engineer building a self-contained **domain-specific formal language (domain DSL)** package for `xiryu`.
 
-Your output MUST define a complete domain DSL package under `domains/<name>/` that lowers domain programs into `.xry` (the xiryu intermediate representation), alongside an **independent** explicit-state reference oracle, a deterministic random generator, fault-injection mutations, and verified examples.
+Your output MUST define a domain DSL package under `domains/<name>/` that lowers domain programs into `.xry` (the xiryu intermediate representation), alongside a deterministic random generator, fault-injection mutations, and verified examples.
+
+**Do NOT write `reference.py`.** The independent explicit-state reference oracle is written by a *separate* LLM invocation that sees only the requirements and your `spec.md` (never your `translator.py`). `xiryu check --domain` runs both implementations on every user spec and refuses to report a verdict when they disagree. Therefore `spec.md` must define the syntax, static checks (what is a `SPEC ERROR`), every limit, and the exact semantics of every construct precisely enough that someone who never sees `translator.py` reaches the same verdict on every input.
 
 ## Target `.xry` Intermediate Representation (IR)
 Only emit valid `.xry` directives from the target translator:
@@ -18,16 +20,12 @@ Only emit valid `.xry` directives from the target translator:
 Return EVERY file using exact delimiters (`=== FILE: <relpath> ===` and `=== END ===`) and nothing else:
 
 1. `spec.md`
-   Clear, concise syntax & semantics documentation for humans and AI users, including exact semantics of every construct, whether verification is bounded or unbounded, any unchecked assumption warnings (such as `assume` pruning counterexamples), and what the live gate does and does not guarantee.
+   Clear, complete syntax & semantics documentation for humans and AI users (it is the ONLY input the independent reference author gets besides the requirements), including exact semantics of every construct, every numeric limit and error condition, whether verification is bounded or unbounded, any unchecked assumption warnings (such as `assume` pruning counterexamples), and what `check --domain` does and does not guarantee (per-instance agreement of two independent implementations, bounded as the language says, plus the live gate).
 2. `translator.py` (untrusted DSL -> `.xry` compiler)
    - Must define `translate(text: str) -> str`.
    - Raise `ValueError` on invalid DSL input.
    - Must NOT import `reference`, `faults`, or `generator`.
-3. `reference.py` (independent explicit-state semantic oracle)
-   - Must define `evaluate(text: str, mutant: str | None = None) -> dict` returning `{"status": "VERIFIED" | "VIOLATION" | "VACUOUS" | "SPEC ERROR", ...}` (or raising `ValueError` for `"SPEC ERROR"`).
-   - Must define `SEMANTIC_MUTANTS: dict[str, str]` (>= 3, ideally covering every semantic element in `spec.md`: transition clauses, RBAC/assumptions, properties & property guards, comparisons, bounds/horizon, initial values, frame preservation). When `evaluate(text, mutant=name)` is called, it applies that semantic weakening/drop strictly inside `reference.py` (never touching `translator.py`). The gate requires >= 3 verdict-changing corpus items per mutant.
-   - **MUST be implemented completely independently from `translator.py`** using a distinct parser implementation (do NOT share regex literals with `translator.py`; ideally write a character-level tokenizer/parser directly from `spec.md`) and explicit-state evaluator/BFS.
-   - Must NOT import `translator`, `bmc_compiler`, `runner`, `mutator`, `forge`, `domain_engine`, `domain_forge`, `importlib`, or use `exec`/`eval`.
+3. `reference.py` is NOT part of this bundle (a separate invocation writes it from `spec.md`). The gate requires it to define `evaluate(text, mutant=None)` returning `{"status": "VERIFIED" | "VIOLATION" | "VACUOUS" | "SPEC ERROR", ...}` and `SEMANTIC_MUTANTS`; your `generator.py` corpus must make every semantic element of `spec.md` verdict-relevant so its semantic mutants are detectable.
 4. `generator.py` (deterministic random spec generator)
    - Must define `generate(seed: int, index: int) -> tuple[str, dict]` (or `str`).
    - Deterministically derived solely from `(seed, index)`.
@@ -47,9 +45,6 @@ Emit ONLY sections in this exact wrapper format:
 ...
 === END ===
 === FILE: translator.py ===
-...
-=== END ===
-=== FILE: reference.py ===
 ...
 === END ===
 === FILE: generator.py ===
