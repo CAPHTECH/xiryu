@@ -2,8 +2,9 @@
 
   python3 -m unittest discover -s tests/differential -v
 
-Requires `cadical` on PATH (or XIRYU_CADICAL_DIR) and a built xiryu-kernel
-(`cd xiryu-kernel && cargo build`). Missing tools are a failure, not a skip.
+Requires CaDiCaL, selected exactly like the product (XIRYU_CADICAL, then `cadical` on
+PATH), and a built xiryu-kernel (`cd xiryu-kernel && cargo build`). Missing tools are a
+failure, not a skip.
 """
 from __future__ import annotations
 
@@ -11,8 +12,9 @@ import collections
 import copy
 import itertools
 import random
-import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -36,9 +38,8 @@ def _bad_category(cat: str) -> bool:
 
 class ToolsAvailable(unittest.TestCase):
     def test_tools(self):
-        harness.setup_env()
-        self.assertIsNotNone(shutil.which("cadical"), "cadical not on PATH (set XIRYU_CADICAL_DIR)")
-        import runner
+        runner = harness.setup_env()
+        runner.find_cadical()  # raises ToolNotFoundError: set XIRYU_CADICAL or put cadical on PATH
 
         self.assertTrue(Path(runner.KERNEL_BIN).exists(), f"kernel not built: {runner.KERNEL_BIN}")
 
@@ -104,7 +105,7 @@ class CompilerFrontEnd(unittest.TestCase):
 
     def _rejects(self, text, fragment):
         with self.assertRaises(self.bc.XrySpecError) as cm:
-            self.bc.compile_xry(text)
+            self.bc.parse_spec(text)
         self.assertIn(fragment, str(cm.exception))
 
     def test_rejections(self):
@@ -116,19 +117,22 @@ class CompilerFrontEnd(unittest.TestCase):
         self._rejects("var c\nvar d\nrule c==d\nforbid c\n", "comparing two variables is not supported")
         self._rejects("enum e = x | y\nrule e==z\nforbid e==x\n", "not a declared value")
         self._rejects("var a\nrule b\nforbid a\n", "Undeclared variable 'b'")
+        self._rejects("enum e = p | q | p\nforbid e==p\n", "duplicate value 'p'")
+        self._rejects("var a\nint a 0..1\nforbid a\n", "already declared")
+        self._rejects("int n 1..0\nforbid n==1\n", "lo <= hi")
         self.assertTrue(issubclass(self.bc.XrySpecError, ValueError))
 
     def test_sanity_check_detects_contradictory_constraints(self):
-        import subprocess
-        import tempfile
+        import runner
 
         def sat(text):
-            cnf = self.bc.compile_sanity_check(text)
+            cnf = self.bc.sanity_cnf(self.bc.parse_spec(text))
             with tempfile.TemporaryDirectory() as d:
                 p = Path(d) / "s.cnf"
                 p.write_text(f"p cnf {cnf.num_vars} {len(cnf.clauses)}\n" +
                              "".join(" ".join(map(str, c)) + " 0\n" for c in cnf.clauses))
-                return subprocess.run(["cadical", "-q", str(p)], capture_output=True).returncode == 10
+                # same solver selection as the product (XIRYU_CADICAL, then PATH)
+                return subprocess.run([runner.find_cadical(), "-q", str(p)], capture_output=True).returncode == 10
 
         self.assertFalse(sat("var a\nrule a\nrule not a\nforbid a\n"))
         self.assertFalse(sat("var a\ninit a\nrule not a\nforbid a\n"))
@@ -161,25 +165,28 @@ class TraceValidator(unittest.TestCase):
         rejected = collections.Counter()
         for mode in gen.MODES:
             for spec, res in self._violations(mode):
-                ok, why = ref.validate_trace(spec, res.phase, res.trace, res.loop_start)
+                rv = ref.verdicts(spec)
+                ok, why = ref.validate_trace(spec, res.phase, res.trace, res.loop_start, rv)
                 self.assertTrue(ok, why)
-                # 1. break one-hot / drop a variable
+                # 1. drop a variable
                 t = copy.deepcopy(res.trace)
                 key = next(iter(t[0]))
                 del t[0][key]
-                self.assertFalse(ref.validate_trace(spec, res.phase, t, res.loop_start)[0])
+                self.assertFalse(ref.validate_trace(spec, res.phase, t, res.loop_start, rv)[0])
                 rejected["missing-var"] += 1
+                # 1b. the trace must end exactly at the first reachable bad depth / the bound
+                self.assertFalse(ref.validate_trace(spec, res.phase, res.trace + [res.trace[-1]],
+                                                    res.loop_start, rv)[0])
+                self.assertFalse(ref.validate_trace(spec, res.phase, res.trace[:-1], res.loop_start, rv)[0])
+                rejected["length"] += 1
                 # 2. replace each step by an arbitrary state: some corruption must be rejected
                 model = ref.Model(spec)
                 any_rejected = False
                 for pos in range(len(res.trace)):
                     for st in model.states:
                         t = copy.deepcopy(res.trace)
-                        for k in t[pos]:
-                            t[pos][k] = False
-                        for n, v in st.items():
-                            t[pos][n if spec.kinds[n] == "bool" else f"{n}__{v}"] = v if spec.kinds[n] == "bool" else True
-                        if not ref.validate_trace(spec, res.phase, t, res.loop_start)[0]:
+                        t[pos] = dict(st)
+                        if not ref.validate_trace(spec, res.phase, t, res.loop_start, rv)[0]:
                             any_rejected = True
                             break
                     if any_rejected:
@@ -187,22 +194,50 @@ class TraceValidator(unittest.TestCase):
                 if any_rejected:
                     rejected["state-swap"] += 1
                 if mode == "ltl":
-                    self.assertFalse(ref.validate_trace(spec, res.phase, res.trace, None)[0])
+                    self.assertFalse(ref.validate_trace(spec, res.phase, res.trace, None, rv)[0])
                     rejected["no-loop"] += 1
+                    # moving the loop start breaks s_N == s_l (unless the states coincide)
+                    for l in range(len(res.trace) - 1):
+                        if res.trace[l] != res.trace[-1]:
+                            self.assertFalse(ref.validate_trace(spec, res.phase, res.trace, l, rv)[0])
+                            rejected["loop-moved"] += 1
         self.assertGreater(rejected["state-swap"], 50, rejected)
+        self.assertGreater(rejected["length"], 50, rejected)
         self.assertGreater(rejected["no-loop"], 10, rejected)
 
     def test_handmade(self):
         spec = ref.parse_spec("mode bmc\nsteps 2\nvar a\nvar b\ninit not a\ntrans a -> next.a\n"
                               "trans not a -> next.a\nforbid a and not b\n")
-        good = [{"a": False, "b": True}, {"a": True, "b": False}, {"a": True, "b": True}]
+        good = [{"a": False, "b": True}, {"a": True, "b": False}]
         self.assertTrue(ref.validate_trace(spec, "bmc", good, None)[0])
+        # A safety trace that continues past the forbidden state is not the pipeline's
+        # witness: it must end at the first reachable bad depth (here 1).
+        past = good + [{"a": True, "b": True}]
+        self.assertFalse(ref.validate_trace(spec, "bmc", past, None)[0])
         bad_init = [{"a": True, "b": False}] + good[1:]
         self.assertFalse(ref.validate_trace(spec, "bmc", bad_init, None)[0])
-        bad_trans = [good[0], {"a": False, "b": False}, good[2]]
+        bad_trans = [good[0], {"a": False, "b": False}]
         self.assertFalse(ref.validate_trace(spec, "bmc", bad_trans, None)[0])
-        no_bad = [good[0], {"a": True, "b": True}, good[2]]
+        no_bad = [good[0], {"a": True, "b": True}]
         self.assertFalse(ref.validate_trace(spec, "bmc", no_bad, None)[0])
+        # wrongly typed values are rejected by the decoder
+        self.assertFalse(ref.validate_trace(spec, "bmc", [{"a": 0, "b": True}, good[1]], None)[0])
+        # a CTI has exactly steps+2 states
+        ind = ref.parse_spec("mode induction\nsteps 1\nvar a\nvar b\ntrans next.b -> a\nforbid b\n")
+        cti = [{"a": True, "b": False}, {"a": True, "b": False}, {"a": False, "b": True}]
+        self.assertTrue(ref.validate_trace(ind, "inductive_step", cti, None)[0])
+        self.assertFalse(ref.validate_trace(ind, "inductive_step", cti[1:], None)[0])
+        self.assertFalse(ref.validate_trace(ind, "inductive_step", cti[:1] + cti, None)[0])
+        # LTL: the selected convention s_N == s_l is the oracle; a closing transition is not enough
+        ltl = ref.parse_spec("mode ltl\nsteps 2\nvar a\nvar g\nrule not g\ntrans a -> not next.a\n"
+                             "trans not a -> next.a\neventually g\n")
+        lasso = [{"a": False, "g": False}, {"a": True, "g": False}, {"a": False, "g": False}]
+        self.assertTrue(ref.validate_trace(ltl, "ltl_lasso", lasso, 0)[0])
+        self.assertFalse(ref.validate_trace(ltl, "ltl_lasso", lasso, 1)[0])
+        edge = ref.parse_spec("mode ltl\nsteps 1\nvar a\nvar g\nrule not g\n"
+                              "trans a -> not next.a\ntrans not a -> next.a\neventually g\n")
+        self.assertTrue(ref.validate_trace(edge, "ltl_lasso", lasso[:2], 0, convention="trans")[0])
+        self.assertFalse(ref.validate_trace(edge, "ltl_lasso", lasso[:2], 0)[0])
 
 
 class ReferenceSelfCheck(unittest.TestCase):
@@ -254,16 +289,14 @@ class ReferenceSelfCheck(unittest.TestCase):
                 self.assertEqual(prefix, v["bmc_prefix"], spec)
             else:
                 def lasso_violates(p, conv_eq):
-                    states = [m.states[s] for s in p]
-                    trace = [{**{n: st[n] for n in spec.order if spec.kinds[n] == "bool"},
-                              **{f"{n}__{st[n]}": True for n in spec.order if spec.kinds[n] != "bool"}}
-                             for st in states]
+                    trace = [dict(m.states[s]) for s in p]
                     for l in range(N + 1):
                         if conv_eq and not (l < N and p[N] == p[l]):
                             continue
                         if not conv_eq and not (m.succ[p[N]] >> p[l] & 1):
                             continue
-                        ok, why = ref.validate_trace(spec, "ltl_lasso", trace, l)
+                        ok, why = ref.validate_trace(spec, "ltl_lasso", trace, l, v,
+                                                     convention="eq" if conv_eq else "trans")
                         if ok:
                             return True
                     return False

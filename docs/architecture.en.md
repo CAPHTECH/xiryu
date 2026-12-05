@@ -17,13 +17,14 @@ Every UNSAT answer of the solver that leads to a verdict (`VERIFIED`, `INCONCLUS
 2. **`xiryu-tt` (Dependent Type Checker):** Implements a minimal Martin-Löf style type theory (`Type u`, `Pi`, `Lam`, `App`, `Nat`, `NatRec`, `Eq`, `EqRec`). Any proof term synthesized by an AI must pass type-checking to be accepted (`QED`). Binders are alpha-renamed at parse time and duplicate definitions are rejected. There is no formal proof (Lean or Kani) for `xiryu-tt`; it is checked by tests only (`xiryu-kernel/tests/tt_cli.rs`). A file with no definitions is accepted vacuously, and very deeply nested terms overflow the stack (the process aborts; the input is not accepted).
 
 ## 4. Verification Pipeline (`check`)
-1. Parse the `.xry`. Invalid input stops here: `[xiryu] SPEC ERROR: <msg>`, exit 2.
+1. Read the input once and parse + validate the `.xry` once (every literal is resolved to a typed atom: a `var`, or one value of an `enum`/`int`; each atom and step has its own CNF variable). Invalid input stops here: `[xiryu] SPEC ERROR: <msg>`, exit 2.
 2. **Vacuity check:** `init` + all `rule`s at step 0 must be satisfiable. If CaDiCaL says UNSAT and the kernel certifies it, the result is `VACUOUS` (exit 3): every property would hold vacuously.
-3. Verification phases (stop at the first SAT one):
+3. Verification phases, built lazily one at a time (a phase's CNF is constructed only when it is solved, so nothing deeper is built after the first SAT one):
    * `bmc`: one query per depth d = 0..N ("a `forbid` holds at exactly step d"), so a violation within N steps is found even if the run cannot be extended to N transitions, and the trace has the shallowest depth.
    * `induction`: the same base cases, then the inductive step (N+2 states without `init`, `forbid`s false at 0..N, some `forbid` at N+1). A base-case model is a `VIOLATION`; an inductive-step model is `INCONCLUSIVE` (counterexample to induction, possibly unreachable).
-   * `ltl`: one lasso query (states 0..N, state N equal to an earlier state). `VERIFIED` means only "no lasso within N steps".
-4. If the kernel refuses any certificate: `REJECTED` (exit 4).
+   * `ltl`: one lasso query (states 0..N, state N equal to an earlier state l, so Steps l..N-1 repeat forever). `VERIFIED` means only "no lasso within N steps"; a counterexample has exactly N transitions, not necessarily the shortest lasso.
+4. A SAT answer is used only after its model is checked against the in-memory CNF (every variable assigned exactly once, every clause satisfied); otherwise `ERROR` (exit 2). For an UNSAT answer the kernel checks its own copy of the CNF (written before solving, compared with the compiled bytes afterwards), not the solver's working file.
+5. If the kernel refuses any certificate: `REJECTED` (exit 4). A kernel that cannot be started, is killed by a signal or exits with an unexpected code is an `ERROR` (exit 2), not a rejection.
 
 The full status / exit-code table is in the README ("Results and exit codes").
 

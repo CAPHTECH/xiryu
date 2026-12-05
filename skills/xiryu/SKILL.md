@@ -44,9 +44,9 @@ and review the generated spec yourself — it is untrusted output.
 | Command | Status | Exit | Meaning |
 | :--- | :--- | :---: | :--- |
 | check / forge | `VERIFIED` | 0 | Kernel accepted every UNSAT proof. Scope is in `Detail:`: `VERIFIED UP TO N STEPS (BMC)`, `INFINITE-STEP VERIFIED (k-Induction)`, `NO LASSO WITHIN N STEPS (bounded LTL)` |
-| | `VIOLATION` | 1 | Counterexample trace from `init` (solver model, not kernel-checked) |
+| | `VIOLATION` | 1 | Counterexample trace from `init` (solver model checked against every CNF clause, not kernel-checked); ltl traces have exactly N transitions, not necessarily the shortest lasso |
 | | `SPEC ERROR` (stderr) | 2 | Invalid `.xry`; nothing verified (`forge`: `[forge] Generated .xry is invalid: ...`) |
-| | `ERROR` (stderr) | 2 | Missing cadical/kernel, unreadable file, solver failure; forge: LLM command failed |
+| | `ERROR` (stderr) | 2 | Missing cadical/kernel, unreadable file, solver/kernel failure (bad exit, invalid SAT model, killed); forge: unreadable requirements, unwritable `-o`, empty `--llm-cmd`, LLM command not found/failed |
 | | `INCONCLUSIVE` | 3 | induction only: nothing bad within `steps`, but the inductive step failed; trace = CTI |
 | | `VACUOUS` | 3 | `init` + `rule`s contradictory (kernel-certified): VERIFIED would be meaningless |
 | | `REJECTED` | 4 | Kernel refused the solver's proof: no conclusion either way |

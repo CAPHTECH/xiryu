@@ -90,19 +90,26 @@ class ForgeTest(unittest.TestCase):
         self.assertIn("[forge] Generated .xry is invalid: Unsupported syntax", proc.stdout)
         self.assertIsNone(result_line(proc.stdout))
 
+    def assert_one_line_error(self, proc, fragment):
+        # Tool failures follow the CLI error contract: one `[xiryu] ERROR:` line, exit 2.
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        lines = proc.stderr.strip().splitlines()
+        self.assertEqual(len(lines), 1, proc.stderr)
+        self.assertTrue(lines[0].startswith("[xiryu] ERROR: "), lines[0])
+        self.assertIn(fragment, lines[0])
+        self.assertIsNone(result_line(proc.stdout))
+
     def test_llm_command_failure(self):
         proc = self.forge(make_llm(self.tmp, GOOD_SPEC, exit_code=3))
-        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
-        self.assertIn("[forge] LLM command failed", proc.stdout)
-        self.assertIn("fake llm stderr", proc.stdout)
+        self.assert_one_line_error(proc, "LLM command failed")
+        self.assertIn("exited with code 3): fake llm stderr", proc.stderr)
         self.assertFalse(self.out.exists())
 
     def test_llm_command_not_found(self):
         proc = self.forge(str(self.tmp / "no-such-llm"))
-        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
-        self.assertNotIn("Traceback", proc.stderr)
-        self.assertIn("[forge] LLM command not found", proc.stdout)
-
+        self.assert_one_line_error(proc, "LLM command not found")
+        self.assertFalse(self.out.exists())
 
 if __name__ == "__main__":
     unittest.main()

@@ -27,17 +27,17 @@ COMPILER = HERE.parent.parent / "xiryu-forge" / "bmc_compiler.py"
 FAULTS = {
     "F1-drop-init": (
         "init clauses not emitted",
-        [("            clauses.append(encode_expr(0, expr))", "            pass")],
+        [("            clauses.append([lit_id(0, l) for l in clause])", "            pass")],
     ),
     "F2-trans-off-by-one": (
         "transition relation only unrolled for t < steps-1 (last step unconstrained)",
-        [("    for t in range(steps):\n        for expr in transitions:",
-          "    for t in range(steps - 1):\n        for expr in transitions:")],
+        [("    for t in range(steps):\n        for clause in spec.transitions:",
+          "    for t in range(steps - 1):\n        for clause in spec.transitions:")],
     ),
     "F3-imp-polarity": (
         "`A -> B` encoded with un-negated antecedent",
-        [("            clause = [-lit_id(t, tok) for tok in lhs.split(\" and \")]",
-          "            clause = [lit_id(t, tok) for tok in lhs.split(\" and \")]")],
+        [("        return tuple(_neg(_parse_lit(tok, decls)) for tok in lhs.split(\" and \")) + tuple(",
+          "        return tuple(_parse_lit(tok, decls) for tok in lhs.split(\" and \")) + tuple(")],
     ),
     "F4-drop-loopback": (
         "LTL loop-back equality s_l == s_N not enforced",
@@ -46,22 +46,39 @@ FAULTS = {
     ),
     "F5-rule-off-by-one": (
         "rules not enforced at the last step",
-        [("    for t in range(steps + 1):\n        for expr in rules:",
-          "    for t in range(steps):\n        for expr in rules:")],
+        [("    for t in range(steps + 1):\n        for clause in spec.rules:",
+          "    for t in range(steps):\n        for clause in spec.rules:")],
     ),
     "F6-step-no-safe-prefix": (
         "inductive step does not assume the prefix states are safe",
-        [("                for t in range(k):\n                    clauses.append([-lit_id(t, term) for term in terms])",
-          "                pass")],
+        [("            for t in range(k):\n                clauses.append([-lit_id(t, term) for term in terms])",
+          "            pass")],
     ),
     "F7-enum-at-least-one": (
         "enum/int one-hot loses its at-least-one clause",
-        [("        rules.append(\" or \".join(names))", "        pass")],
+        [("    clauses = [tuple((True, False, a) for a in atoms)]  # at least one", "    clauses = []")],
     ),
     "F8-base-depth-short": (
         "k-induction base case stops one step short (depths 0..steps-1)",
-        [("[(\"base_case\", build_safety(d, True, False)) for d in range(steps + 1)]",
-          "[(\"base_case\", build_safety(d, True, False)) for d in range(steps)]")],
+        [("    for d in range(spec.steps + 1):\n        yield base_name",
+          "    for d in range(spec.steps):\n        yield base_name")],
+    ),
+    "F9-mangled-atom-names": (
+        "CNF slots keyed by the string `name__value` again (a==_x and a_==x share a variable)",
+        [("    slot = {a: i for i, a in enumerate(spec.atoms)}\n",
+          "    slot = {}\n    for i, a in enumerate(spec.atoms):\n"
+          "        slot.setdefault(a[0] if a[1] is None else f\"{a[0]}__{a[1]}\", i)\n"),
+         ("        vid = (t + 1 if is_next else t) * width + slot[atom] + 1",
+          "        vid = (t + 1 if is_next else t) * width + slot[atom[0] if atom[1] is None "
+          "else f\"{atom[0]}__{atom[1]}\"] + 1")],
+    ),
+    "F10-duplicate-enum-value": (
+        "duplicate enum members accepted",
+        [("                if v in vals[:i]:", "                if False:")],
+    ),
+    "F11-redeclaration": (
+        "a name may be declared twice (also across var/enum/int)",
+        [("    if name in decls:\n        raise XrySpecError(", "    if False:\n        raise XrySpecError(")],
     ),
 }
 

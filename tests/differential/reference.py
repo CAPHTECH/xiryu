@@ -51,7 +51,8 @@ class SpecError(Exception):
 
 KEYWORDS = {"not", "and", "or", "next"}
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
-ATOM_RE = re.compile(rf"^(next\.)?({IDENT})(?:(==|!=)([A-Za-z0-9_]+))?$")
+# Values: enum members are [A-Za-z0-9_]+; int values may be negative (`int n -2..1`, `n==-1`).
+ATOM_RE = re.compile(rf"^(next\.)?({IDENT})(?:(==|!=)(-?[A-Za-z0-9_]+))?$")
 LINE_RE = re.compile(r"^(\w+)\s*(.*)$")
 
 
@@ -466,6 +467,9 @@ def safety_verdicts(model: Model, steps: int) -> dict:
         "bmc_fullpath": any(F[t] & B[t] & bad for t in range(steps + 1)),
         "exact": bool(reach_all & bad),
         "bad_mask": bad,
+        # shallowest depth with a reachable bad state (prefix semantics); a BMC / base-case
+        # witness must end exactly there
+        "first_bad_depth": next((t for t in range(steps + 1) if F[t] & bad), None),
     }
     # k-induction step-case variants (k transitions, prefix states not bad, last bad)
     for kt in (steps, steps + 1):
@@ -551,22 +555,25 @@ def verdicts(spec: Spec) -> dict:
 
 # ---------------------------------------------------------------- trace validation
 def decode_trace(spec: Spec, trace: list[dict]) -> list[dict]:
-    """Map pipeline trace keys (`x`, `e__v`) to reference states. Raises ValueError on
-    one-hot violations or missing variables."""
+    """Check the pipeline's trace rows ({name: bool | enum value | int value}, one key per
+    declaration) and return them as reference states. Raises ValueError on a missing or
+    extra name, a wrongly typed value or a value outside the domain."""
     out = []
     for t, row in enumerate(trace):
+        if set(row) != set(spec.order):
+            raise ValueError(f"step {t}: names {sorted(row)} != declarations {sorted(spec.order)}")
         st = {}
         for n in spec.order:
-            kind = spec.kinds[n]
+            kind, v = spec.kinds[n], row[n]
             if kind == "bool":
-                if n not in row:
-                    raise ValueError(f"step {t}: missing bool {n}")
-                st[n] = bool(row[n])
+                ok = isinstance(v, bool)
+            elif kind == "int":
+                ok = isinstance(v, int) and not isinstance(v, bool) and v in spec.domains[n]
             else:
-                on = [v for v in spec.domains[n] if row.get(f"{n}__{v}", False)]
-                if len(on) != 1:
-                    raise ValueError(f"step {t}: {n} has {len(on)} active one-hot values")
-                st[n] = on[0]
+                ok = isinstance(v, str) and v in spec.domains[n]
+            if not ok:
+                raise ValueError(f"step {t}: {kind} {n} has value {v!r}")
+            st[n] = v
         out.append(st)
     return out
 
@@ -587,8 +594,17 @@ def _bad(spec, s):
     return any(_sat(spec, f, s) for f in spec.forbids)
 
 
-def validate_trace(spec: Spec, phase: str, trace, loop_start) -> tuple[bool, str]:
-    """Check that a VIOLATION trace is a genuine witness. Returns (ok, reason)."""
+def validate_trace(spec: Spec, phase: str, trace, loop_start, rv: dict | None = None,
+                   convention: str = "eq") -> tuple[bool, str]:
+    """Check that a VIOLATION / INCONCLUSIVE trace is a genuine witness of the pipeline's
+    selected semantics. Returns (ok, reason).
+
+    - inductive_step: exactly steps+2 states, no forbid before the last, last bad.
+    - bmc / base_case: from init, ends exactly at the oracle's first reachable bad depth.
+    - ltl: exactly steps+1 states (one lasso query at the requested bound) closed by the
+      selected convention s_N == s_l with l < N. `convention="trans"` (loop edge
+      T(s_N, s_l)) is a diagnostic used only by the reference self-check.
+    """
     if not trace:
         return False, "empty trace"
     try:
@@ -604,6 +620,8 @@ def validate_trace(spec: Spec, phase: str, trace, loop_start) -> tuple[bool, str
     from_init = all(_sat(spec, e, st[0]) for e in spec.inits)
     if phase == "inductive_step":
         # Not an execution from init: a witness that the inductive step fails.
+        if len(st) != spec.steps + 2:
+            return False, f"induction-step trace has {len(st)} states, expected steps+2 = {spec.steps + 2}"
         if not _bad(spec, st[-1]):
             return False, "induction-step trace: last state not bad"
         if any(_bad(spec, s) for s in st[:-1]):
@@ -612,31 +630,39 @@ def validate_trace(spec: Spec, phase: str, trace, loop_start) -> tuple[bool, str
     if not from_init:
         return False, "init violated at step 0"
     if spec.mode in ("bmc", "induction"):
-        hits = [t for t, s in enumerate(st) if _bad(spec, s)]
-        if not hits:
-            return False, "no forbidden state on trace"
-        return True, f"bad at steps {hits}"
+        if rv is None:
+            rv = verdicts(spec)
+        depth = rv["first_bad_depth"]
+        if not _bad(spec, st[-1]):
+            return False, "last state of the trace is not forbidden"
+        if any(_bad(spec, s) for s in st[:-1]):
+            return False, "trace continues past a forbidden state"
+        if depth is None or len(st) - 1 != depth:
+            return False, f"trace ends at depth {len(st) - 1}, first reachable bad depth is {depth}"
+        return True, f"bad at step {depth} (first reachable)"
     # ltl lasso
+    N = len(st) - 1
+    if N != spec.steps:
+        return False, f"lasso has {len(st)} states, expected steps+1 = {spec.steps + 1}"
     if loop_start is None or not (0 <= loop_start < len(st)):
         return False, f"bad loop_start {loop_start!r}"
-    N, l = len(st) - 1, loop_start
-    candidates = []
-    if _step_ok(spec, st[N], st[l]):
-        candidates.append(("T(s_N,s_l)", st, st[l:]))
-    if l < N and st[N] == st[l]:
-        candidates.append(("s_N==s_l", st[:N], st[l:N]))
-    if not candidates:
-        return False, f"loop-back {N}->{l} is not a transition and states differ"
-    for conv, pfx, cyc in candidates:
-        word = pfx  # cyc is a suffix of pfx
-        start_cyc = len(pfx) - len(cyc)
-        for e in spec.eventually:
-            if not any(_sat(spec, e, s) for s in word):
-                return True, f"eventually violated, lasso {conv}"
-        for a, b in spec.always_eventually:
-            for j, s in enumerate(word):
-                if _sat(spec, a, s):
-                    later = word[min(j, start_cyc):]
-                    if not any(_sat(spec, b, x) for x in later):
-                        return True, f"always_eventually violated at {j}, lasso {conv}"
+    l = loop_start
+    if convention == "eq":
+        if not (l < N and st[N] == st[l]):
+            diag = " (only a loop edge T(s_N,s_l) closes it)" if _step_ok(spec, st[N], st[l]) else ""
+            return False, f"loop: state {N} differs from loop start {l}{diag}"
+        word, start_cyc, conv = st[:N], l, "s_N==s_l"
+    else:
+        if not _step_ok(spec, st[N], st[l]):
+            return False, f"loop-back {N}->{l} is not a transition"
+        word, start_cyc, conv = st, l, "T(s_N,s_l)"
+    for e in spec.eventually:
+        if not any(_sat(spec, e, s) for s in word):
+            return True, f"eventually violated, lasso {conv}"
+    for a, b in spec.always_eventually:
+        for j, s in enumerate(word):
+            if _sat(spec, a, s):
+                later = word[min(j, start_cyc):]
+                if not any(_sat(spec, b, x) for x in later):
+                    return True, f"always_eventually violated at {j}, lasso {conv}"
     return False, "lasso is genuine but no liveness property is violated on it"

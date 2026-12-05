@@ -8,7 +8,6 @@ xiryu-forge/runner.py) and are skipped with a message if it is absent.
 Tests that need the Rust kernels are skipped if `cargo build` has not been run.
 """
 import os
-import shutil
 import subprocess
 import sys
 import unittest
@@ -26,10 +25,14 @@ if str(REPO / "xiryu-forge") not in sys.path:
 
 
 def cadical_path() -> str | None:
-    env = os.environ.get("XIRYU_CADICAL")
-    if env:
-        return env if os.access(env, os.X_OK) else None
-    return shutil.which("cadical")
+    """The solver the product would use (runner.find_cadical: XIRYU_CADICAL, then PATH),
+    as an absolute path; None if it would report the solver missing."""
+    import runner
+
+    try:
+        return runner.find_cadical()
+    except runner.ToolNotFoundError:
+        return None
 
 
 def _executable(p: Path) -> bool:

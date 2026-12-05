@@ -29,8 +29,10 @@ are not shown; `(none)` = all false). Title line `Counterexample Trace:`.
 
 - **bmc / induction**: a real path from `init` in the model, ending at the **shallowest** depth where a
   `forbid` holds (the last step is the violating one). In induction mode a VIOLATION always comes from a base case.
-- **ltl**: `[LOOP START] Step l` marks where the cycle starts; the last step equals Step l and the run repeats
-  l..N-1 forever. The goal of the property is false at every step of the loop (and of the prefix after the trigger).
+- **ltl**: `[LOOP START] Step l` marks where the cycle starts; the last step equals Step l (the closing line
+  reads `Step N equals Step l: Steps l..N-1 repeat forever`) and the run repeats l..N-1 forever. The trace
+  always has N transitions (the requested bound), even if a shorter lasso exists: it is not a shortest
+  counterexample. The goal of the property is false at every step of the loop (and of the prefix after the trigger).
 
 ## INCONCLUSIVE (exit 3, induction only)
 

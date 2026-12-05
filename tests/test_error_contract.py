@@ -1,0 +1,256 @@
+"""Error contract: every tool spawn / IO / decode / protocol failure is one line
+`[xiryu] ERROR: <msg>` on stderr with exit 2 (never a traceback, never a verdict), and a
+kernel that dies abnormally is an ERROR, not a REJECTED certificate or proof."""
+import contextlib
+import io
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from helpers import CLI, EXAMPLES, REPO, cadical_path, requires_cadical, requires_kernel, requires_tt, result_line
+
+SPEC = str(EXAMPLES / "poc_approval/approval.xry")
+VIOLATING = "mode bmc\nsteps 1\nvar a\ninit a\nforbid a\n"
+REQ = str(EXAMPLES / "poc_approval/requirements.md")
+
+
+def script(tmp: Path, name: str, body: str) -> str:
+    p = tmp / name
+    p.write_bytes(body.encode() if isinstance(body, str) else body)
+    p.chmod(p.stat().st_mode | stat.S_IXUSR)
+    return str(p)
+
+
+def run(args, env=None, cwd=REPO):
+    return subprocess.run([sys.executable, str(CLI), *args], cwd=cwd, capture_output=True, text=True,
+                          timeout=120, env=env if env is not None else os.environ.copy())
+
+
+class ErrorAssertions(unittest.TestCase):
+    def assert_error(self, proc, fragment=""):
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        lines = proc.stderr.strip().splitlines()
+        self.assertEqual(len(lines), 1, proc.stderr)
+        self.assertTrue(lines[0].startswith("[xiryu] ERROR: "), lines[0])
+        self.assertIn(fragment, lines[0])
+        self.assertIsNone(result_line(proc.stdout))
+        self.assertIsNone(result_line(proc.stdout, "[xiryu-tt] Result: "))
+
+
+class SolverSpawnAndProtocolTest(ErrorAssertions):
+    def with_solver(self, body, args=("check", SPEC)):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = os.environ.copy()
+            env["XIRYU_CADICAL"] = script(Path(tmp), "cadical", body)
+            return run(args, env)
+
+    def test_missing_interpreter(self):
+        # executable bit set, but the interpreter does not exist: spawn fails with OSError
+        self.assert_error(self.with_solver("#!/nonexistent/interpreter\n"), "cannot run CaDiCaL")
+
+    def test_missing_interpreter_meta(self):
+        self.assert_error(self.with_solver("#!/nonexistent/interpreter\n", ("meta", SPEC)), "cannot run CaDiCaL")
+
+    def test_malformed_model_token(self):
+        self.assert_error(self.with_solver("#!/bin/sh\necho 's SATISFIABLE'\necho 'v 1 x 0'\nexit 10\n"),
+                          "model")
+
+    def test_undecodable_output(self):
+        self.assert_error(self.with_solver(b"#!/bin/sh\nprintf 's SATISFIABLE\\nv \\377 0\\n'\nexit 10\n"),
+                          "CaDiCaL")
+
+    def test_solver_killed_by_signal(self):
+        self.assert_error(self.with_solver("#!/bin/sh\nkill -9 $$\n"), "CaDiCaL")
+
+    @requires_cadical
+    @requires_kernel
+    def test_unsat_without_proof_file(self):
+        # claims UNSAT but writes no DRAT file: protocol failure, not a kernel verdict
+        self.assert_error(self.with_solver("#!/bin/sh\necho 's UNSATISFIABLE'\nexit 20\n"), "proof")
+
+
+class RelativeSolverPathTest(unittest.TestCase):
+    @requires_cadical
+    @requires_kernel
+    def test_relative_xiryu_cadical_is_resolved(self):
+        """A bare relative XIRYU_CADICAL is checked relative to cwd; the same file must be
+        run (not a PATH lookup of the same name)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "cwd").mkdir()
+            (tmp / "bin").mkdir()
+            marker = tmp / "used"
+            script(tmp / "cwd", "mysolver",
+                   f"#!/bin/sh\ntouch '{marker}'\nexec '{cadical_path()}' \"$@\"\n")
+            # a different executable with the same name on PATH that must not be used
+            script(tmp / "bin", "mysolver", "#!/bin/sh\necho 'c wrong solver' >&2\nexit 1\n")
+            env = os.environ.copy()
+            env["XIRYU_CADICAL"] = "mysolver"
+            env["PATH"] = f"{tmp / 'bin'}{os.pathsep}{env.get('PATH', '')}"
+            proc = run(["check", SPEC], env, cwd=tmp / "cwd")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(result_line(proc.stdout), "VERIFIED")
+            self.assertTrue(marker.exists())
+
+    def test_find_cadical_returns_absolute_path(self):
+        import runner
+
+        with tempfile.TemporaryDirectory() as tmp:
+            script(Path(tmp), "mysolver", "#!/bin/sh\nexit 1\n")
+            old = os.getcwd()
+            os.chdir(tmp)
+            try:
+                with mock.patch.dict(os.environ, {"XIRYU_CADICAL": "mysolver"}):
+                    found = runner.find_cadical()
+            finally:
+                os.chdir(old)
+            self.assertEqual(found, str(Path(tmp).resolve() / "mysolver"))
+
+
+class KernelAbnormalExitTest(ErrorAssertions):
+    """Drive the CLI in-process with a fake kernel binary."""
+
+    def run_main(self, argv, kernel_body, attr="KERNEL_BIN"):
+        import importlib.util
+        import runner
+
+        spec = importlib.util.spec_from_file_location("xiryu_cli", CLI)
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        out, err = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(script(Path(tmp), "fake-kernel", kernel_body))
+            with mock.patch.object(runner, attr, fake), \
+                 mock.patch.object(sys, "argv", ["xiryu", *argv]), \
+                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                with self.assertRaises(SystemExit) as cm:
+                    cli.main()
+        return subprocess.CompletedProcess(argv, cm.exception.code, out.getvalue(), err.getvalue())
+
+    @requires_cadical
+    def test_drat_kernel_killed_by_signal(self):
+        self.assert_error(self.run_main(["check", SPEC], "#!/bin/sh\nkill -9 $$\n"), "xiryu-kernel")
+
+    @requires_cadical
+    def test_drat_kernel_panic_exit(self):
+        self.assert_error(self.run_main(["check", SPEC], "#!/bin/sh\necho 'panicked' >&2\nexit 101\n"),
+                          "xiryu-kernel")
+
+    @requires_cadical
+    def test_drat_kernel_missing_interpreter(self):
+        self.assert_error(self.run_main(["check", SPEC], "#!/nonexistent/interpreter\n"), "xiryu-kernel")
+
+    def test_tt_killed_by_signal(self):
+        proof = str(EXAMPLES / "poc_theorem/add_zero.xrytt")
+        self.assert_error(self.run_main(["prove", proof], "#!/bin/sh\nkill -9 $$\n", "TT_BIN"), "xiryu-tt")
+
+    def test_tt_io_error_exit(self):
+        proof = str(EXAMPLES / "poc_theorem/add_zero.xrytt")
+        self.assert_error(self.run_main(["prove", proof], "#!/bin/sh\necho 'io' >&2\nexit 2\n", "TT_BIN"),
+                          "xiryu-tt")
+
+    def test_tt_undecodable_output(self):
+        proof = str(EXAMPLES / "poc_theorem/add_zero.xrytt")
+        self.assert_error(self.run_main(["prove", proof], b"#!/bin/sh\nprintf 'QED \\377\\n'\nexit 0\n", "TT_BIN"),
+                          "xiryu-tt")
+
+    def test_tt_rejection_is_still_rejected(self):
+        proof = str(EXAMPLES / "poc_theorem/add_zero.xrytt")
+        proc = self.run_main(["prove", proof], "#!/bin/sh\necho 'REJECTED [x]: no' >&2\nexit 1\n", "TT_BIN")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "REJECTED")
+
+
+class TempIoErrorTest(ErrorAssertions):
+    """Temporary-file IO failures (e.g. a full disk) are ERRORs, not tracebacks."""
+
+    def run_main(self, argv):
+        import importlib.util
+        import runner
+
+        spec = importlib.util.spec_from_file_location("xiryu_cli", CLI)
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        out, err = io.StringIO(), io.StringIO()
+        full = OSError(28, "No space left on device")
+        with mock.patch.object(runner.tempfile, "TemporaryDirectory", side_effect=full), \
+             mock.patch.object(sys, "argv", ["xiryu", *argv]), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as cm:
+                cli.main()
+        return subprocess.CompletedProcess(argv, cm.exception.code, out.getvalue(), err.getvalue())
+
+    @requires_cadical
+    def test_check(self):
+        self.assert_error(self.run_main(["check", SPEC]), "No space left on device")
+
+    @requires_tt
+    def test_prove(self):
+        self.assert_error(self.run_main(["prove", str(EXAMPLES / "poc_theorem/add_zero.xrytt")]),
+                          "No space left on device")
+
+
+def make_llm(tmp: Path, body: str) -> str:
+    out = tmp / "llm_out.txt"
+    out.write_text(body)
+    return script(tmp, "llm.sh", f"#!/bin/sh\ncat >/dev/null\ncat '{out}'\n")
+
+
+GOOD = "mode bmc\nsteps 1\nvar a\ninit not a\ntrans next.a -> a\nforbid a\n"
+
+
+class ForgeErrorTest(ErrorAssertions):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_missing_requirements(self):
+        proc = run(["forge", str(self.tmp / "nope.md"), "-o", str(self.tmp / "o.xry"),
+                    "--llm-cmd", make_llm(self.tmp, GOOD)])
+        self.assert_error(proc, "cannot read")
+
+    def test_unwritable_output(self):
+        proc = run(["forge", REQ, "-o", str(self.tmp / "no-such-dir" / "o.xry"),
+                    "--llm-cmd", make_llm(self.tmp, GOOD)])
+        self.assert_error(proc, "cannot write")
+
+    def test_empty_llm_cmd(self):
+        for cmd in ("", "   "):
+            with self.subTest(cmd=cmd):
+                self.assert_error(run(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", cmd]),
+                                  "--llm-cmd")
+        self.assertFalse((self.tmp / "o.xry").exists())
+
+    def test_unparsable_llm_cmd(self):
+        self.assert_error(run(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", "'unterminated"]),
+                          "--llm-cmd")
+
+    def test_llm_not_found(self):
+        self.assert_error(run(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", str(self.tmp / "nope")]),
+                          "LLM command not found")
+
+    def test_llm_undecodable_output(self):
+        llm = script(self.tmp, "llm.sh", b"#!/bin/sh\ncat >/dev/null\nprintf 'var \\377\\n'\n")
+        self.assert_error(run(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", llm]), "LLM")
+
+    def test_solver_failure_is_not_invalid_spec(self):
+        # A solver protocol failure while checking a *valid* generated spec is an ERROR,
+        # not "Generated .xry is invalid".
+        env = os.environ.copy()
+        env["XIRYU_CADICAL"] = script(self.tmp, "cadical", "#!/bin/sh\necho 's SATISFIABLE'\necho 'v 1 x 0'\nexit 10\n")
+        proc = run(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", make_llm(self.tmp, GOOD)], env)
+        self.assert_error(proc, "model")
+        self.assertNotIn("Generated .xry is invalid", proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

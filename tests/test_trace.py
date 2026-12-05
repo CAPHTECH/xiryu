@@ -35,9 +35,12 @@ def parse_trace(stdout: str):
             body = m.group(3)
             steps.append((idx, set() if body == "(none)" else set(body.split(", "))))
             continue
-        m = re.match(r"^  ---> Infinite loop back to Step (\d+) \(Liveness violated\)$", line)
+        # The lasso closes by state equality: the last state *is* the loop-start state.
+        m = re.match(r"^  ---> Step (\d+) equals Step (\d+): Steps (\d+)\.\.(\d+) repeat forever "
+                     r"\(Liveness violated\)$", line)
         if m:
-            loop_back = int(m.group(1))
+            last, loop_back, first_rep, last_rep = map(int, m.groups())
+            assert (first_rep, last_rep) == (loop_back, last - 1) and last == steps[-1][0], line
             continue
         break
     return steps, loop_marks, loop_back
@@ -65,7 +68,7 @@ class TraceShapeTest(unittest.TestCase):
         self.assertEqual(steps, [(0, set()), (1, {"a"})])
         self.assertEqual(loop_marks, [])
         self.assertIsNone(loop_back)
-        self.assertNotIn("Infinite loop", proc.stdout)
+        self.assertNotIn("repeat forever", proc.stdout)
 
     def test_ltl_violation_lasso_shape(self):
         proc = run_cli("check", "examples/poc_ltl/liveness_approval.xry")
@@ -88,6 +91,18 @@ class TraceShapeTest(unittest.TestCase):
         loop_states = set().union(*(a for _, a in steps[l:]))
         self.assertIn("status==review", loop_states)
         self.assertFalse(loop_states & {"status==approved", "status==rejected"})
+
+    def test_ltl_witness_is_at_the_requested_bound(self):
+        # Documented behaviour (README "Results and exit codes"): one lasso query at
+        # depth `steps`, so the witness has steps+1 states even when a shorter lasso
+        # (here a one-state self-loop) exists. It is not a shortest counterexample.
+        proc = self.run_spec("mode ltl\nsteps 4\nvar a\nrule not a\neventually a\n")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        steps, loop_marks, loop_back = parse_trace(proc.stdout)
+        self.assertEqual([i for i, _ in steps], [0, 1, 2, 3, 4])
+        self.assertEqual(len(loop_marks), 1)
+        self.assertEqual(loop_back, loop_marks[0])
+        self.assertIn(f"Step 4 equals Step {loop_back}", proc.stdout)
 
 
 if __name__ == "__main__":

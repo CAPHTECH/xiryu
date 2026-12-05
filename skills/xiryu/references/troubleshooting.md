@@ -28,6 +28,9 @@ All setup errors are one line on stderr starting with `[xiryu] ERROR: `, exit co
 | `[xiryu] ERROR: kernel binary not built: .../target/debug/xiryu-kernel (run ...cargo build)` (or `xiryu-tt`) | kernels not built (or only `--release`) | `(cd "$XIRYU/xiryu-kernel" && cargo build)` |
 | `[xiryu] ERROR: cannot read <path>: No such file or directory` | wrong spec/proof path (any command) | fix the path (relative to your cwd) |
 | `[xiryu] ERROR: CaDiCaL exited with code N: ...` | solver failed (not SAT/UNSAT) | inspect the message; usually a broken cadical install |
+| `[xiryu] ERROR: cannot run CaDiCaL (...)` / `CaDiCaL wrote non-UTF-8 output` | the solver file cannot be executed (e.g. a wrapper script whose interpreter is missing) or is not CaDiCaL | point `XIRYU_CADICAL` at a working cadical (a relative path is resolved against the cwd) |
+| `[xiryu] ERROR: CaDiCaL answered SAT without a valid model (...)` / `answered UNSAT but wrote no proof file` | the solver's answer is not usable (model missing, contradictory or falsifying a clause; no DRAT file): no verdict is derived from it | use a real CaDiCaL; a wrapper must pass the model (`v` lines) and the proof file through unchanged |
+| `[xiryu] ERROR: xiryu-kernel was killed by signal N` / `exited with unexpected code N` (or `xiryu-tt`) | the kernel crashed or was killed (e.g. out of memory); this is not a REJECTED certificate/proof | rerun; rebuild the kernels if it persists |
 | `usage: xiryu ... invalid choice` (exit 2) | subcommand and file passed as one quoted string, or a typo | `python3 "$XIRYU/xiryu.py" check file.xry` |
 
 The kernel is needed for every UNSAT answer, so without a built kernel almost every `check` stops with the
@@ -39,8 +42,10 @@ without the kernel, because counterexamples are not kernel-checked.
 `forge <requirements.md> [-o out.xry] [--llm-cmd "CMD"]` sends `xiryu-forge/prompts/forge_system.md` +
 the requirements on stdin to `CMD` (split with shell rules; default `claude -p`), strips lines starting with
 ```` ``` ````, writes the rest to `-o` (default `generated.xry` in the cwd, overwritten), then runs `check`
-and exits like `check` (0/1/3/4). Exit 2 if the LLM command is not found or fails, or if the generated spec is
-invalid (`[forge] Generated .xry is invalid: <msg>` on stdout). Treat the generated spec like your own draft:
+and exits like `check` (0/1/3/4). Exit 2 with one `[xiryu] ERROR: <msg>` line on stderr if the requirements
+file cannot be read, `-o` cannot be written, `--llm-cmd` is empty or cannot be split, or the LLM command is not
+found, fails or writes non-UTF-8 output (as well as for the `check` errors above); exit 2 with
+`[forge] Generated .xry is invalid: <msg>` on stdout if the generated spec is invalid. Treat the generated spec like your own draft:
 read it, fix it, and apply the VERIFIED checklist. For offline testing use a fake command:
 
 ```bash
