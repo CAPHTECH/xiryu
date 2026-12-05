@@ -4,14 +4,17 @@ from runner import _read_input, verify_text
 
 
 def run_meta_verification(xry_path: Path) -> bool:
-    """Delete each `rule`/`trans` line in turn. Only a VIOLATION (a real counterexample
-    from `init`) counts as caught. Returns True iff the base spec is VERIFIED and every
-    mutant was caught. Errors in the base spec propagate (XrySpecError / XiryuError), and
-    so do tool errors on a mutant (XiryuError).
+    """Weaken the spec one line at a time: delete each `rule` / `trans` / `fair` /
+    `weak_fair` / `strong_fair` line, and replace the guard of each `action` line with
+    `true`. Every mutant allows at least the behaviours of the base spec. Only a VIOLATION
+    (a real counterexample from `init`) counts as caught. Returns True iff the base spec
+    is VERIFIED, at least one mutant was generated, and every mutant was caught. Errors in
+    the base spec propagate (XrySpecError / XiryuError), and so do tool errors on a
+    mutant (XiryuError).
 
     The file is read once: the base verdict and every mutant come from that one snapshot."""
     text = _read_input(xry_path)
-    original_lines = text.splitlines()
+    original_lines = text.split("\n")
 
     base = verify_text(text)
     print(f"[meta] Base spec: {base.status}")
@@ -19,16 +22,28 @@ def run_meta_verification(xry_path: Path) -> bool:
         print("[meta] FAIL: Base spec must be VERIFIED before meta-check.")
         return False
 
-    target_indices = [
-        i
-        for i, line in enumerate(original_lines)
-        if line.strip().startswith(("rule ", "trans "))
-    ]
-    all_caught = True
+    mutants: list[tuple[str, str]] = []  # (description, mutated text)
+    for idx, line in enumerate(original_lines):
+        stripped = line.strip()
+        if stripped.startswith(("rule ", "trans ", "fair ", "weak_fair ", "strong_fair ")):
+            body = original_lines[:idx] + original_lines[idx + 1 :]
+            mutants.append((stripped, "\n".join(body) + "\n"))
+        elif stripped.startswith("action ") and ":" in stripped and "=>" in stripped:
+            head, rest = stripped.split(":", 1)
+            guard, effect = rest.split("=>", 1)
+            if guard.strip() == "true":
+                continue
+            weakened = f"{head}: true => {effect.strip()}"
+            body = original_lines[:idx] + [weakened] + original_lines[idx + 1 :]
+            mutants.append((f"{stripped}  [guard -> true]", "\n".join(body) + "\n"))
 
-    for idx in target_indices:
-        mutated = "\n".join(original_lines[:idx] + original_lines[idx + 1 :]) + "\n"
-        removed = original_lines[idx].strip()
+    if not mutants:
+        print("[meta] FAIL: no mutants generated (no rule / trans / action / fairness lines); "
+              "nothing was shown to matter.")
+        return False
+
+    all_caught = True
+    for removed, mutated in mutants:
         try:
             status = verify_text(mutated).status
         except XrySpecError as e:

@@ -7,11 +7,12 @@ against the declaration table to a *typed atom*:
     (name, value)  enum member (str) or int value (int) of `enum name` / `int name`
 
 Each atom gets one slot per step, so the CNF variable of (step t, atom) is
-`t * len(atoms) + slot + 1`; auxiliary variables (forbid selectors, loop selectors) come
-after all state slots. The allocation is injective by construction: no two distinct
-atoms, and no atom and auxiliary variable, share a CNF variable, whatever the spelling
-of the names (there is no string mangling such as `name__value`). `CompiledCNF.decode_state`
-is the exact inverse used to display traces.
+`t * len(atoms) + slot + 1`; auxiliary variables (action selectors, Tseitin nodes,
+forbid/loop/completeness selectors) come after all state slots. The allocation is
+injective by construction: no two distinct atoms, and no atom and auxiliary variable,
+share a CNF variable, whatever the spelling of the names (there is no string mangling
+such as `name__value`). `CompiledCNF.decode_state` is the exact inverse used to display
+traces.
 
 Phases are built lazily (`iter_phases`), one depth at a time, so a caller that stops at
 the first terminal result never constructs the deeper formulas.
@@ -20,13 +21,13 @@ import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 
-MODES = ("bmc", "induction", "ltl")
+MODES = ("bmc", "induction", "ltl", "ltl_complete")
 # Largest number of values of one `enum` / `int` declaration. The one-hot encoding adds
 # n*(n-1)/2 at-most-one clauses per declaration and step (523,776 at 1024), so wider
 # domains are rejected as a SPEC ERROR, checked arithmetically before anything is built.
 MAX_DOMAIN_VALUES = 1024
 # Words of the expression syntax; a declaration with one of these names would be ambiguous.
-RESERVED = frozenset({"not", "and", "or", "next"})
+RESERVED = frozenset({"not", "and", "or", "next", "unchanged", "true", "false"})
 
 
 class XrySpecError(ValueError):
@@ -34,14 +35,17 @@ class XrySpecError(ValueError):
     so existing `except ValueError` callers keep working."""
 
 
+def _spec_error(msg: str, line_no: int | None = None) -> XrySpecError:
+    if line_no is not None:
+        return XrySpecError(f"line {line_no}: {msg}")
+    return XrySpecError(msg)
+
+
 _NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ENUM_VALUE_RE = re.compile(r"[A-Za-z0-9_]+")
 _INT_VALUE_RE = re.compile(r"-?\d+")
-_VALUE_TOKEN_RE = re.compile(r"-?[A-Za-z0-9_]*")
-_NEXT_RE = re.compile(r"(?<![A-Za-z0-9_])next\.")
+_VALUE_TOKEN_RE = re.compile(r"-?[A-Za-z0-9_]+")
 _INT_DECL_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s+(-?\d+)\.\.(-?\d+)")
-
-_SUPPORTED_FORMS = "(supported: literal, `A or B`, `A and B -> C or D`, `not (A and B)`)"
 
 
 @dataclass(frozen=True)
@@ -51,8 +55,60 @@ class Decl:
     values: tuple = ()  # enum: member names (str); int: lo..hi (int); bool: ()
 
 
-# A literal: (positive, is_next, atom). An atom is (decl name, None | value).
-Lit = tuple
+# --------------------------------------------------------------------------- AST
+@dataclass(frozen=True)
+class BoolConst:
+    value: bool
+
+
+@dataclass(frozen=True)
+class LitNode:
+    positive: bool
+    is_next: bool
+    atom: tuple  # (decl name, None | value)
+
+
+@dataclass(frozen=True)
+class ActionTaken:
+    positive: bool
+    name: str
+
+
+@dataclass(frozen=True)
+class NotNode:
+    sub: object
+
+
+@dataclass(frozen=True)
+class AndNode:
+    items: tuple
+
+
+@dataclass(frozen=True)
+class OrNode:
+    items: tuple
+
+
+@dataclass(frozen=True)
+class ImpNode:
+    lhs: object
+    rhs: object
+
+
+@dataclass(frozen=True)
+class IffNode:
+    lhs: object
+    rhs: object
+    negated: bool = False  # used only in NNF when lhs/rhs are compound
+
+
+@dataclass(frozen=True)
+class Action:
+    name: str
+    guard: object
+    effect: object
+    frame_vars: tuple
+    line_no: int
 
 
 @dataclass
@@ -61,12 +117,15 @@ class Spec:
     steps: int
     decls: tuple
     atoms: tuple
-    inits: list  # clauses (tuples of Lit) at step 0
-    rules: list  # clauses at every step (includes the enum/int exactly-one constraints)
-    transitions: list  # clauses at t = 0..steps-1, `next.` = t+1
-    forbids: list  # each: list of Lit (conjunction)
-    eventuallies: list  # each: list of Lit (disjunction of goals)
-    always_eventuallies: list  # each: (trigger conjunction, goal disjunction)
+    inits: list
+    rules: list
+    transitions: list
+    forbids: list
+    eventuallies: list
+    always_eventuallies: list  # each: (trigger AST, goal AST)
+    actions: tuple = ()
+    justices: list = field(default_factory=list)
+    compassions: list = field(default_factory=list)
 
 
 @dataclass
@@ -99,249 +158,780 @@ class CompiledCNF:
         return state
 
 
-def _decl_name(name: str, line: str, decls: dict) -> str:
+# ----------------------------------------------------------------------- Helpers
+def _walk_ast(node) -> Iterator[object]:
+    yield node
+    if isinstance(node, NotNode):
+        yield from _walk_ast(node.sub)
+    elif isinstance(node, (AndNode, OrNode)):
+        for item in node.items:
+            yield from _walk_ast(item)
+    elif isinstance(node, (ImpNode, IffNode)):
+        yield from _walk_ast(node.lhs)
+        yield from _walk_ast(node.rhs)
+
+
+def _neg_ast(node):
+    if isinstance(node, BoolConst):
+        return BoolConst(not node.value)
+    if isinstance(node, LitNode):
+        return LitNode(not node.positive, node.is_next, node.atom)
+    if isinstance(node, ActionTaken):
+        return ActionTaken(not node.positive, node.name)
+    if isinstance(node, NotNode):
+        return node.sub
+    return NotNode(node)
+
+
+def _make_unchanged(names: list[str], decls: dict[str, Decl], line_no: int):
+    parts = []
+    for name in names:
+        decl = decls[name]
+        if decl.kind == "bool":
+            p0 = LitNode(True, False, (name, None))
+            p1 = LitNode(True, True, (name, None))
+            n0 = LitNode(False, False, (name, None))
+            n1 = LitNode(False, True, (name, None))
+            parts.append(ImpNode(p0, p1))
+            parts.append(ImpNode(n0, n1))
+        else:
+            for v in decl.values:
+                parts.append(ImpNode(LitNode(True, False, (name, v)), LitNode(True, True, (name, v))))
+    return parts[0] if len(parts) == 1 else AndNode(tuple(parts))
+
+
+# -------------------------------------------------------------------- Tokenizer
+_STOP_TWO = ("->", "==", "!=")
+
+
+def _tokenize_expr(expr: str, line_no: int) -> list[str]:
+    tokens: list[str] = []
+    i = 0
+    n = len(expr)
+    while i < n:
+        ch = expr[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == "#":
+            raise _spec_error("Trailing `#` comments are not supported", line_no)
+        if expr.startswith("<->", i):
+            tokens.append("<->")
+            i += 3
+            continue
+        if expr[i:i + 2] in _STOP_TWO:
+            tokens.append(expr[i:i + 2])
+            i += 2
+            continue
+        if ch in ("(", ")", ","):
+            tokens.append(ch)
+            i += 1
+            continue
+        if ch.isalnum() or ch in ("_", ".", "-"):
+            start = i
+            while i < n:
+                if expr[i].isspace() or expr[i] in ("(", ")", ",", "#"):
+                    break
+                if expr.startswith("<->", i) or expr[i:i + 2] in _STOP_TWO:
+                    break
+                if expr[i].isalnum() or expr[i] in ("_", ".", "-"):
+                    i += 1
+                else:
+                    raise _spec_error(f"Unexpected character {expr[i]!r} in expression {expr!r}", line_no)
+            tokens.append(expr[start:i])
+            continue
+        raise _spec_error(f"Unexpected token starting at {expr[i:]!r} in {expr!r}", line_no)
+    return tokens
+
+
+# ----------------------------------------------------------------------- Parser
+class _ExprParser:
+    def __init__(self, tokens: list[str], decls: dict[str, Decl], allow_next: bool,
+                 next_ctx: str, line_no: int):
+        self.tokens = tokens
+        self.pos = 0
+        self.decls = decls
+        self.allow_next = allow_next
+        self.next_ctx = next_ctx
+        self.line_no = line_no
+
+    def peek(self) -> str | None:
+        return self.tokens[self.pos] if self.pos < len(self.tokens) else None
+
+    def take(self, expected: str | None = None) -> str:
+        tok = self.peek()
+        if tok is None or (expected is not None and tok != expected):
+            want = f"`{expected}`" if expected is not None else "expression"
+            got = "end of line" if tok is None else repr(tok)
+            raise _spec_error(f"Expected {want}, got {got}", self.line_no)
+        self.pos += 1
+        return tok
+
+    def parse(self):
+        if self.peek() is None:
+            raise _spec_error("Empty expression", self.line_no)
+        node = self.parse_iff()
+        if self.peek() is not None:
+            raise _spec_error(f"Unexpected trailing token {self.peek()!r}", self.line_no)
+        return node
+
+    def parse_iff(self):
+        lhs = self.parse_imp()
+        while self.peek() == "<->":
+            self.take()
+            rhs = self.parse_imp()
+            lhs = IffNode(lhs, rhs)
+        return lhs
+
+    def parse_imp(self):
+        lhs = self.parse_disj()
+        if self.peek() == "->":
+            self.take()
+            rhs = self.parse_imp()
+            return ImpNode(lhs, rhs)
+        return lhs
+
+    def parse_disj(self):
+        items = [self.parse_conj()]
+        while self.peek() == "or":
+            self.take()
+            items.append(self.parse_conj())
+        return items[0] if len(items) == 1 else OrNode(tuple(items))
+
+    def parse_conj(self):
+        items = [self.parse_unary()]
+        while self.peek() == "and":
+            self.take()
+            items.append(self.parse_unary())
+        return items[0] if len(items) == 1 else AndNode(tuple(items))
+
+    def parse_unary(self):
+        if self.peek() == "not":
+            self.take()
+            return _neg_ast(self.parse_unary())
+        return self.parse_atom()
+
+    def parse_atom(self):
+        tok = self.peek()
+        if tok == "(":
+            self.take("(")
+            inner = self.parse_iff()
+            self.take(")")
+            return inner
+        if tok == "true":
+            self.take()
+            return BoolConst(True)
+        if tok == "false":
+            self.take()
+            return BoolConst(False)
+        if tok == "unchanged":
+            return self._parse_unchanged()
+        return self._parse_lit()
+
+    def _parse_unchanged(self):
+        self.take("unchanged")
+        if not self.allow_next:
+            raise _spec_error(
+                f"`unchanged(...)` is only allowed in `trans`, `action` effect, or fairness (not in `{self.next_ctx}`)",
+                self.line_no,
+            )
+        self.take("(")
+        if self.peek() == ")":
+            raise _spec_error("`unchanged(...)` requires at least one variable name", self.line_no)
+        names: list[str] = []
+        while True:
+            name_tok = self.take()
+            if name_tok.startswith("next."):
+                raise _spec_error(f"Write variable name without `next.` inside `unchanged(...)`: {name_tok!r}", self.line_no)
+            if name_tok in RESERVED or not _NAME_RE.fullmatch(name_tok):
+                raise _spec_error(f"Invalid variable name {name_tok!r} in `unchanged(...)`", self.line_no)
+            if name_tok not in self.decls:
+                raise _spec_error(f"Undeclared variable {name_tok!r} in `unchanged(...)`", self.line_no)
+            names.append(name_tok)
+            if self.peek() == ",":
+                self.take(",")
+                if self.peek() == ")":
+                    raise _spec_error("Trailing comma in `unchanged(...)`", self.line_no)
+            else:
+                break
+        self.take(")")
+        return _make_unchanged(names, self.decls, self.line_no)
+
+    def _parse_lit(self) -> LitNode:
+        tok = self.take()
+        if tok in (")", ",", "->", "<->", "==", "!=", "and", "or"):
+            raise _spec_error(f"Unsupported literal or expression form {tok!r}", self.line_no)
+        if tok == "next.not" or tok.startswith("next.not."):
+            raise _spec_error(f"Invalid literal {tok!r} (`next.not x`): write `not next.x`", self.line_no)
+        is_next = False
+        name = tok
+        if tok.startswith("next."):
+            is_next = True
+            name = tok[5:]
+            if name == "not" or not name:
+                raise _spec_error(f"Invalid literal {tok!r} (`next.not x`): write `not next.x`", self.line_no)
+            if not self.allow_next:
+                raise _spec_error(
+                    f"`next.` is only allowed in `trans`, `action` effect, or fairness (not in `{self.next_ctx}`)",
+                    self.line_no,
+                )
+        if name in RESERVED:
+            raise _spec_error(f"Reserved word {name!r} cannot be used as a variable in {tok!r}", self.line_no)
+        if not _NAME_RE.fullmatch(name):
+            raise _spec_error(f"Unsupported literal or expression form {tok!r}", self.line_no)
+
+        if self.peek() in ("==", "!="):
+            op = self.take()
+            val_tok = self.peek()
+            if val_tok is None or val_tok in ("(", ")", ",", "->", "<->", "==", "!=", "and", "or", "not"):
+                raise _spec_error(f"Expected value after `{tok}{op}`", self.line_no)
+            val_tok = self.take()
+            original = f"{tok}{op}{val_tok}"
+            decl = self.decls.get(name)
+            if decl is None:
+                raise _spec_error(f"Undeclared variable {name!r} in {original!r}", self.line_no)
+            if decl.kind == "bool":
+                raise _spec_error(
+                    f"Unknown value or unsupported comparison in {original!r}: {name!r} is a boolean `var`, "
+                    "not an enum/int (comparing two variables is not supported)",
+                    self.line_no,
+                )
+            if not _VALUE_TOKEN_RE.fullmatch(val_tok):
+                raise _spec_error(f"Unsupported literal or expression form {original!r}", self.line_no)
+            if decl.kind == "int":
+                typed = int(val_tok) if _INT_VALUE_RE.fullmatch(val_tok) else None
+            else:
+                typed = val_tok
+            if typed is None or typed not in decl.values:
+                raise _spec_error(
+                    f"Unknown value or unsupported comparison in {original!r}: {val_tok!r} is not a declared value "
+                    f"of {decl.kind} {name!r} (comparing two variables is not supported)",
+                    self.line_no,
+                )
+            return LitNode(op == "==", is_next, (name, typed))
+
+        decl = self.decls.get(name)
+        if decl is None:
+            raise _spec_error(f"Undeclared variable {name!r} in {tok!r}", self.line_no)
+        if decl.kind != "bool":
+            raise _spec_error(
+                f"{name!r} is an enum/int; compare it with a value (`{name}==v` / `{name}!=v`) in {tok!r}",
+                self.line_no,
+            )
+        return LitNode(True, is_next, (name, None))
+
+
+def _parse_expr(expr: str, decls: dict[str, Decl], allow_next: bool, next_ctx: str, line_no: int):
+    tokens = _tokenize_expr(expr, line_no)
+    return _ExprParser(tokens, decls, allow_next, next_ctx, line_no).parse()
+
+
+# ------------------------------------------------------------------ Declarations
+def _decl_name(name: str, line: str, decls: dict[str, Decl], line_no: int) -> str:
     name = name.strip()
     if not _NAME_RE.fullmatch(name):
-        raise XrySpecError(f"Invalid name {name!r} in {line!r} (use letters, digits and _)")
+        raise _spec_error(f"Invalid name {name!r} in {line!r} (use letters, digits and _)", line_no)
     if name in RESERVED:
-        raise XrySpecError(f"{name!r} is a reserved word and cannot be declared: {line!r}")
+        raise _spec_error(f"{name!r} is a reserved word and cannot be declared: {line!r}", line_no)
     if name in decls:
-        raise XrySpecError(
-            f"{name!r} is already declared ({line!r}); each var/enum/int name may be declared once"
+        raise _spec_error(
+            f"{name!r} is already declared ({line!r}); each var/enum/int name may be declared once",
+            line_no,
         )
     return name
 
 
-def _parse_lit(token: str, decls: dict) -> Lit:
-    original = token = token.strip()
-    positive = True
-    if token.startswith("not "):
-        positive = False
-        token = token[4:].strip()
-    is_next = False
-    if token.startswith("next."):
-        is_next = True
-        token = token[5:].strip()
-        if token.startswith("not ") or token == "not":
-            raise XrySpecError(f"Invalid literal {original!r}: write `not next.x`, not `next.not x`")
-    value = None
-    if "==" in token:
-        name, value = (s.strip() for s in token.split("==", 1))
-    elif "!=" in token:
-        positive = not positive
-        name, value = (s.strip() for s in token.split("!=", 1))
-    else:
-        name = token
-    if not _NAME_RE.fullmatch(name) or (value is not None and not _VALUE_TOKEN_RE.fullmatch(value)):
-        raise XrySpecError(f"Unsupported literal or expression form {original!r} {_SUPPORTED_FORMS}")
-    decl = decls.get(name)
-    if decl is None:
-        raise XrySpecError(f"Undeclared variable {name!r} in {original!r}")
-    if value is None:
-        if decl.kind != "bool":
-            raise XrySpecError(
-                f"{name!r} is an enum/int; compare it with a value (`{name}==v` / `{name}!=v`) in {original!r}"
-            )
-        return (positive, is_next, (name, None))
-    if decl.kind == "bool":
-        raise XrySpecError(
-            f"Unknown value or unsupported comparison in {original!r}: {name!r} is a boolean `var`, "
-            "not an enum/int (comparing two variables is not supported)"
-        )
-    if decl.kind == "int":
-        typed = int(value) if _INT_VALUE_RE.fullmatch(value) else None
-    else:
-        typed = value
-    if typed is None or typed not in decl.values:
-        raise XrySpecError(
-            f"Unknown value or unsupported comparison in {original!r}: {value!r} is not a declared value "
-            f"of {decl.kind} {name!r} (comparing two variables is not supported)"
-        )
-    return (positive, is_next, (name, typed))
-
-
-def _neg(lit: Lit) -> Lit:
-    return (not lit[0], lit[1], lit[2])
-
-
-def _parse_clause(expr: str, decls: dict) -> tuple:
-    """One expression -> one clause (tuple of literals)."""
-    if expr.startswith("not (") and expr.endswith(")"):
-        return tuple(_neg(_parse_lit(tok, decls)) for tok in expr[5:-1].split(" and "))
-    if "->" in expr:
-        lhs, rhs = expr.split("->", 1)
-        return tuple(_neg(_parse_lit(tok, decls)) for tok in lhs.split(" and ")) + tuple(
-            _parse_lit(tok, decls) for tok in rhs.split(" or ")
-        )
-    if " or " in expr:
-        return tuple(_parse_lit(tok, decls) for tok in expr.split(" or "))
-    return (_parse_lit(expr, decls),)
-
-
-def _check_width(name: str, width: int, line: str) -> None:
+def _check_width(name: str, width: int, line: str, line_no: int) -> None:
     if width > MAX_DOMAIN_VALUES:
         shown = line if len(line) <= 80 else line[:77] + "..."
         count = str(width) if width < 10**15 else "too many"
-        raise XrySpecError(
-            f"{name!r} has {count} values; an enum/int may have at most {MAX_DOMAIN_VALUES}: {shown!r}"
+        raise _spec_error(
+            f"{name!r} has {count} values; an enum/int may have at most {MAX_DOMAIN_VALUES}: {shown!r}",
+            line_no,
         )
 
 
 def _exactly_one(name: str, values) -> list:
     atoms = [(name, v) for v in values]
-    clauses = [tuple((True, False, a) for a in atoms)]  # at least one
+    clauses = [OrNode(tuple(LitNode(True, False, a) for a in atoms))]
     for i in range(len(atoms)):
         for j in range(i + 1, len(atoms)):
-            clauses.append(((False, False, atoms[i]), (False, False, atoms[j])))  # at most one
+            clauses.append(OrNode((LitNode(False, False, atoms[i]), LitNode(False, False, atoms[j]))))
     return clauses
+
+
+def split_spec_lines(text: str) -> list[str]:
+    """Split on `\n` only (a trailing `\r` is dropped). `str.splitlines()` would also split
+    on U+2028, \\f, \\v, \\x1c-\\x1e and \\x85, so a line that an editor shows as a single
+    comment could hide a live directive after such a character. Any control character other
+    than tab, and any Unicode line/paragraph separator, is therefore a SPEC ERROR."""
+    lines = text.split("\n")
+    out = []
+    for line_no, line in enumerate(lines, start=1):
+        if line.endswith("\r"):
+            line = line[:-1]
+        for ch in line:
+            if (ord(ch) < 32 and ch != "\t") or ch in "\x7f\x85\u2028\u2029":
+                raise _spec_error(
+                    f"control or line-separator character U+{ord(ch):04X} is not allowed", line_no
+                )
+        out.append(line)
+    return out
 
 
 def parse_spec(xry_text: str) -> Spec:
     """Parse and fully validate a spec (every expression is resolved against the
     declarations, independent of `steps`). Raises XrySpecError."""
     steps = 0
+    steps_line: int | None = None
     mode = "bmc"
+    seen_mode = False
     decls: dict[str, Decl] = {}
-    raw: dict[str, list[str]] = {k: [] for k in
-                                 ("init", "rule", "trans", "forbid", "eventually", "always_eventually")}
+    actions_raw: list[tuple[int, str, str, str]] = []
+    raw: dict[str, list[tuple[int, str]]] = {
+        k: []
+        for k in ("init", "rule", "trans", "forbid", "eventually", "always_eventually",
+                  "fair", "weak_fair", "strong_fair")
+    }
     one_hot: list = []
 
-    for line_raw in xry_text.splitlines():
+    for line_no, line_raw in enumerate(split_spec_lines(xry_text), start=1):
         line = line_raw.strip()
         if not line or line.startswith("#"):
             continue
         if line.startswith("mode "):
+            if seen_mode:
+                raise _spec_error("Duplicate `mode` directive", line_no)
+            seen_mode = True
             mode = line[5:].strip()
             if mode not in MODES:
-                raise XrySpecError(f"Unknown mode {mode!r} (expected one of: {', '.join(MODES)})")
+                raise _spec_error(f"Unknown mode {mode!r} (expected one of: {', '.join(MODES)})", line_no)
         elif line.startswith("steps "):
             arg = line[6:].strip()
             # A negative value would produce zero verification phases, i.e. VERIFIED
             # without any check, so only non-negative decimal integers are accepted.
             if not (arg.isascii() and arg.isdigit()):
-                raise XrySpecError(f"`steps` needs a non-negative integer: {line!r}")
+                raise _spec_error(f"`steps` needs a non-negative integer: {line!r}", line_no)
             steps = int(arg)
+            steps_line = line_no
         elif line.startswith("var "):
-            name = _decl_name(line[4:], line, decls)
+            name = _decl_name(line[4:], line, decls, line_no)
             decls[name] = Decl(name, "bool")
         elif line.startswith("enum "):
             if "=" not in line:
-                raise XrySpecError(f"`enum` needs the form `enum <name> = v1 | v2 ...`: {line!r}")
+                raise _spec_error(f"`enum` needs the form `enum <name> = v1 | v2 ...`: {line!r}", line_no)
             lhs, rhs = line[5:].split("=", 1)
-            name = _decl_name(lhs, line, decls)
+            name = _decl_name(lhs, line, decls, line_no)
             vals = [v.strip() for v in rhs.split("|")]
-            _check_width(name, len(vals), line)
+            _check_width(name, len(vals), line, line_no)
             for i, v in enumerate(vals):
                 # values may start with a digit (`s==1`); letters, digits and _ only
                 if not _ENUM_VALUE_RE.fullmatch(v):
-                    raise XrySpecError(f"Invalid enum value {v!r} in {line!r}")
+                    raise _spec_error(f"Invalid enum value {v!r} in {line!r}", line_no)
+                if v in RESERVED:
+                    raise _spec_error(f"{v!r} is a reserved word and cannot be an enum value: {line!r}", line_no)
                 if v in vals[:i]:
-                    raise XrySpecError(f"duplicate value {v!r} in enum {name!r}: {line!r}")
+                    raise _spec_error(f"duplicate value {v!r} in enum {name!r}: {line!r}", line_no)
             decls[name] = Decl(name, "enum", tuple(vals))
             one_hot += _exactly_one(name, vals)
         elif line.startswith("int "):
             m = _INT_DECL_RE.fullmatch(line[4:].strip())
             if not m or int(m.group(2)) > int(m.group(3)):
-                raise XrySpecError(f"`int` needs the form `int <name> lo..hi` with lo <= hi: {line!r}")
-            name = _decl_name(m.group(1), line, decls)
+                raise _spec_error(f"`int` needs the form `int <name> lo..hi` with lo <= hi: {line!r}", line_no)
+            name = _decl_name(m.group(1), line, decls, line_no)
             lo, hi = int(m.group(2)), int(m.group(3))
-            _check_width(name, hi - lo + 1, line)
+            _check_width(name, hi - lo + 1, line, line_no)
             vals = tuple(range(lo, hi + 1))
             decls[name] = Decl(name, "int", vals)
             one_hot += _exactly_one(name, vals)
+        elif line.startswith("action "):
+            body = line[7:].strip()
+            if ":" not in body:
+                raise _spec_error("`action` needs the form `action <name>: <guard> => <effect>`", line_no)
+            aname_raw, rest = body.split(":", 1)
+            aname = aname_raw.strip()
+            if not _NAME_RE.fullmatch(aname):
+                raise _spec_error(f"Invalid action name {aname!r} in {line!r}", line_no)
+            if aname in RESERVED:
+                raise _spec_error(f"{aname!r} is a reserved word and cannot be an action name: {line!r}", line_no)
+            if "=>" not in rest:
+                raise _spec_error(
+                    "`action` needs the form `action <name>: <guard> => <effect>` (use `=>` between guard and effect)",
+                    line_no,
+                )
+            guard_str, effect_str = rest.split("=>", 1)
+            actions_raw.append((line_no, aname, guard_str.strip(), effect_str.strip()))
         else:
             for kw in raw:
                 if line.startswith(kw + " "):
-                    raw[kw].append(line[len(kw) + 1:].strip())
+                    raw[kw].append((line_no, line[len(kw) + 1:].strip()))
                     break
             else:
-                raise XrySpecError(f"Unsupported syntax: {line}")
+                raise _spec_error(f"Unsupported syntax: {line}", line_no)
 
-    for kind in ("init", "forbid", "eventually", "always_eventually", "rule"):
-        for expr in raw[kind]:
-            if _NEXT_RE.search(expr):
-                raise XrySpecError(f"`next.` is only allowed in `trans`, not in `{kind} {expr}`")
-    forbids_raw, ev_raw, ae_raw = raw["forbid"], raw["eventually"], raw["always_eventually"]
-    # A property that does not belong to the selected mode would otherwise be ignored
-    # silently and the spec reported as VERIFIED.
-    if mode in ("bmc", "induction") and (ev_raw or ae_raw):
-        raise XrySpecError(f"`eventually`/`always_eventually` require `mode ltl` (mode is {mode})")
-    if mode == "ltl" and forbids_raw:
-        raise XrySpecError("`forbid` is a safety property; use `mode bmc` or `mode induction`")
-    if mode in ("bmc", "induction") and not forbids_raw:
-        # Otherwise the CNF contains an empty clause and the spec is reported VERIFIED
-        # although nothing was checked (e.g. an empty file).
-        raise XrySpecError(f"`mode {mode}` needs at least one `forbid` property; nothing to verify")
+    # Check action names against declarations and duplicates
+    seen_actions: set[str] = set()
+    for line_no, aname, _, _ in actions_raw:
+        if aname in decls:
+            raise _spec_error(f"Action name {aname!r} collides with a declared variable", line_no)
+        if aname in seen_actions:
+            raise _spec_error(f"Action {aname!r} is already declared", line_no)
+        seen_actions.add(aname)
 
-    inits = [_parse_clause(e, decls) for e in raw["init"]]
-    rules = one_hot + [_parse_clause(e, decls) for e in raw["rule"]]
-    transitions = [_parse_clause(e, decls) for e in raw["trans"]]
-    forbids = [[_parse_lit(tok, decls) for tok in e.split(" and ")] for e in forbids_raw]
-    eventuallies = [[_parse_lit(tok, decls) for tok in e.split(" or ")] for e in ev_raw]
-    always_eventuallies = []
-    for expr in ae_raw:
-        if "->" not in expr:
-            raise XrySpecError(f"`always_eventually` needs the form `<trig> -> <g1> or <g2> ...`: {expr!r}")
-        trig_str, goal_str = expr.split("->", 1)
-        always_eventuallies.append((
-            [_parse_lit(tok, decls) for tok in trig_str.split(" and ")],
-            [_parse_lit(tok, decls) for tok in goal_str.split(" or ")],
-        ))
-    if mode == "ltl":
+    forbids_raw = raw["forbid"]
+    ev_raw = raw["eventually"]
+    ae_raw = raw["always_eventually"]
+
+    # Mode / directive checks (point at the offending line)
+    if mode in ("bmc", "induction"):
+        if ev_raw:
+            raise _spec_error(f"`eventually` requires `mode ltl` or `mode ltl_complete` (mode is {mode})", ev_raw[0][0])
+        if ae_raw:
+            raise _spec_error(f"`always_eventually` requires `mode ltl` or `mode ltl_complete` (mode is {mode})", ae_raw[0][0])
+        for fkw in ("fair", "weak_fair", "strong_fair"):
+            if raw[fkw]:
+                raise _spec_error(f"`{fkw}` requires `mode ltl` or `mode ltl_complete` (mode is {mode})", raw[fkw][0][0])
+        if not forbids_raw:
+            raise _spec_error(f"`mode {mode}` needs at least one `forbid` property; nothing to verify")
+    else:
+        if forbids_raw:
+            raise _spec_error("`forbid` is a safety property; use `mode bmc` or `mode induction`", forbids_raw[0][0])
         if steps < 1:
-            raise XrySpecError("LTL mode requires steps >= 1 for lasso loop detection.")
-        if not (eventuallies or always_eventuallies):
-            raise XrySpecError("LTL mode requires at least one 'eventually' or 'always_eventually'.")
+            raise _spec_error(f"`mode {mode}` requires `steps >= 1` for lasso loop detection.", steps_line)
+        if not (ev_raw or ae_raw):
+            raise _spec_error(f"`mode {mode}` requires at least one `eventually` or `always_eventually`.")
+
+    inits = [_parse_expr(e, decls, False, "init", ln) for ln, e in raw["init"]]
+    rules = one_hot + [_parse_expr(e, decls, False, "rule", ln) for ln, e in raw["rule"]]
+    transitions = [_parse_expr(e, decls, True, "trans", ln) for ln, e in raw["trans"]]
+    forbids = [_parse_expr(e, decls, False, "forbid", ln) for ln, e in forbids_raw]
+    eventuallies = [_parse_expr(e, decls, False, "eventually", ln) for ln, e in ev_raw]
+
+    always_eventuallies = []
+    for ln, expr in ae_raw:
+        ast = _parse_expr(expr, decls, False, "always_eventually", ln)
+        if not isinstance(ast, ImpNode):
+            raise _spec_error(f"`always_eventually` needs the form `<trig> -> <goal>`: {expr!r}", ln)
+        always_eventuallies.append((ast.lhs, ast.rhs))
+
+    actions_dict: dict[str, Action] = {}
+    actions_list: list[Action] = []
+    all_decl_names = list(decls.keys())
+    for ln, aname, guard_str, effect_str in actions_raw:
+        guard_ast = _parse_expr(guard_str, decls, False, f"action {aname} guard", ln)
+        eff_ast = _parse_expr(effect_str, decls, True, f"action {aname} effect", ln)
+        modified = {
+            node.atom[0]
+            for node in _walk_ast(eff_ast)
+            if isinstance(node, LitNode) and node.is_next
+        }
+        frame_vars = tuple(v for v in all_decl_names if v not in modified)
+        if frame_vars:
+            frame_ast = _make_unchanged(list(frame_vars), decls, ln)
+            eff_ast = AndNode((eff_ast, frame_ast))
+        act = Action(aname, guard_ast, eff_ast, frame_vars, ln)
+        actions_dict[aname] = act
+        actions_list.append(act)
+
+    justices: list = []
+    compassions: list[tuple] = []
+
+    for ln, arg in raw["fair"]:
+        if _NAME_RE.fullmatch(arg):
+            if arg in actions_dict:
+                justices.append(ActionTaken(True, arg))
+                continue
+            if arg not in decls:
+                raise _spec_error(f"Undeclared variable or action {arg!r} in `fair`", ln)
+        justices.append(_parse_expr(arg, decls, True, "fair", ln))
+
+    for ln, arg in raw["weak_fair"]:
+        if _NAME_RE.fullmatch(arg):
+            if arg in actions_dict:
+                act = actions_dict[arg]
+                justices.append(OrNode((_neg_ast(act.guard), ActionTaken(True, arg))))
+                continue
+            if arg not in decls:
+                raise _spec_error(
+                    f"Unknown action {arg!r} in `weak_fair` (expected an `action` name or `<enabled> -> <taken>`)",
+                    ln,
+                )
+            raise _spec_error("`weak_fair` needs an action name or `<enabled> -> <taken>`", ln)
+        ast = _parse_expr(arg, decls, True, "weak_fair", ln)
+        if not isinstance(ast, ImpNode):
+            raise _spec_error("`weak_fair` needs an action name or `<enabled> -> <taken>`", ln)
+        justices.append(OrNode((_neg_ast(ast.lhs), ast.rhs)))
+
+    for ln, arg in raw["strong_fair"]:
+        if _NAME_RE.fullmatch(arg):
+            if arg in actions_dict:
+                act = actions_dict[arg]
+                compassions.append((act.guard, ActionTaken(True, arg)))
+                continue
+            if arg not in decls:
+                raise _spec_error(
+                    f"Unknown action {arg!r} in `strong_fair` (expected an `action` name or `<enabled> -> <taken>`)",
+                    ln,
+                )
+            raise _spec_error("`strong_fair` needs an action name or `<enabled> -> <taken>`", ln)
+        ast = _parse_expr(arg, decls, True, "strong_fair", ln)
+        if not isinstance(ast, ImpNode):
+            raise _spec_error("`strong_fair` needs an action name or `<enabled> -> <taken>`", ln)
+        compassions.append((ast.lhs, ast.rhs))
 
     decl_list = tuple(decls.values())
     atoms = tuple(
         a for d in decl_list for a in ([(d.name, None)] if d.kind == "bool" else [(d.name, v) for v in d.values])
     )
-    return Spec(mode, steps, decl_list, atoms, inits, rules, transitions, forbids, eventuallies,
-                always_eventuallies)
+    return Spec(
+        mode=mode,
+        steps=steps,
+        decls=decl_list,
+        atoms=atoms,
+        inits=inits,
+        rules=rules,
+        transitions=transitions,
+        forbids=forbids,
+        eventuallies=eventuallies,
+        always_eventuallies=always_eventuallies,
+        actions=tuple(actions_list),
+        justices=justices,
+        compassions=compassions,
+    )
 
 
+# ------------------------------------------------------------ NNF & CNF Emitter
+def _is_simple(node) -> bool:
+    return isinstance(node, (LitNode, ActionTaken))
+
+
+def _to_nnf(node, neg: bool = False):
+    if isinstance(node, BoolConst):
+        return BoolConst(not node.value if neg else node.value)
+    if isinstance(node, LitNode):
+        return LitNode(not node.positive if neg else node.positive, node.is_next, node.atom)
+    if isinstance(node, ActionTaken):
+        return ActionTaken(not node.positive if neg else node.positive, node.name)
+    if isinstance(node, NotNode):
+        return _to_nnf(node.sub, not neg)
+    if isinstance(node, ImpNode):
+        # (A -> B) == (~A | B); ~(A -> B) == (A & ~B)
+        if not neg:
+            return _make_or((_to_nnf(node.lhs, True), _to_nnf(node.rhs, False)))
+        return _make_and((_to_nnf(node.lhs, False), _to_nnf(node.rhs, True)))
+    if isinstance(node, AndNode):
+        items = tuple(_to_nnf(x, neg) for x in node.items)
+        return _make_or(items) if neg else _make_and(items)
+    if isinstance(node, OrNode):
+        items = tuple(_to_nnf(x, neg) for x in node.items)
+        return _make_and(items) if neg else _make_or(items)
+    if isinstance(node, IffNode):
+        # For simple leaves, expand directly into two small clauses/conjunctions;
+        # for compound subformulas, keep IffNode so the emitter uses Tseitin variables
+        # and avoids exponential blowup on nested equivalences.
+        if _is_simple(node.lhs) and _is_simple(node.rhs):
+            a_pos = _to_nnf(node.lhs, False)
+            a_neg = _to_nnf(node.lhs, True)
+            b_pos = _to_nnf(node.rhs, False)
+            b_neg = _to_nnf(node.rhs, True)
+            if not neg:
+                return _make_and((_make_or((a_neg, b_pos)), _make_or((a_pos, b_neg))))
+            return _make_and((_make_or((a_pos, b_pos)), _make_or((a_neg, b_neg))))
+        return IffNode(node.lhs, node.rhs, negated=neg)
+    raise TypeError(f"Unexpected AST node: {node!r}")
+
+
+def _make_and(items: tuple):
+    flat = []
+    for x in items:
+        if isinstance(x, BoolConst):
+            if not x.value:
+                return BoolConst(False)
+            continue
+        if isinstance(x, AndNode):
+            flat.extend(x.items)
+        else:
+            flat.append(x)
+    if not flat:
+        return BoolConst(True)
+    return flat[0] if len(flat) == 1 else AndNode(tuple(flat))
+
+
+def _make_or(items: tuple):
+    flat = []
+    for x in items:
+        if isinstance(x, BoolConst):
+            if x.value:
+                return BoolConst(True)
+            continue
+        if isinstance(x, OrNode):
+            flat.extend(x.items)
+        else:
+            flat.append(x)
+    if not flat:
+        return BoolConst(False)
+    return flat[0] if len(flat) == 1 else OrNode(tuple(flat))
+
+
+class _CNFEmitter:
+    def __init__(self, next_id: int, lit_id, act_id, clauses: list[list[int]]):
+        self.next_id = next_id
+        self.lit_id = lit_id
+        self.act_id = act_id
+        self.clauses = clauses
+
+    def fresh(self) -> int:
+        v = self.next_id
+        self.next_id += 1
+        return v
+
+    def _leaf_id(self, node, t: int) -> int:
+        if isinstance(node, LitNode):
+            return self.lit_id(t, node)
+        return self.act_id(t, node)
+
+    def _tseitin_bool(self, ast, t: int) -> int:
+        """Allocate fresh variable z and emit z <-> ast at step t."""
+        z = self.fresh()
+        self.emit_implies([-z], _to_nnf(ast, False), t)
+        self.emit_implies([z], _to_nnf(ast, True), t)
+        return z
+
+    def emit_implies(self, guards: list[int], nnf_node, t: int) -> None:
+        """Emit clauses enforcing (AND(-g for g in guards)) -> nnf_node at step t."""
+        if isinstance(nnf_node, BoolConst):
+            if not nnf_node.value:
+                self.clauses.append(list(guards))
+            return
+        if isinstance(nnf_node, (LitNode, ActionTaken)):
+            self.clauses.append([*guards, self._leaf_id(nnf_node, t)])
+            return
+        if isinstance(nnf_node, AndNode):
+            if len(guards) > 1 and len(nnf_node.items) > 1:
+                g = self.fresh()
+                self.clauses.append([*guards, g])
+                guards = [-g]
+            for item in nnf_node.items:
+                self.emit_implies(guards, item, t)
+            return
+        if isinstance(nnf_node, OrNode):
+            simple_lits = []
+            compounds = []
+            for item in nnf_node.items:
+                if isinstance(item, BoolConst):
+                    if item.value:
+                        return
+                elif isinstance(item, (LitNode, ActionTaken)):
+                    simple_lits.append(self._leaf_id(item, t))
+                else:
+                    compounds.append(item)
+            if not compounds:
+                self.clauses.append([*guards, *simple_lits])
+                return
+            # Compact clause distribution when RHS is a single simple conjunction
+            if (
+                len(compounds) == 1
+                and isinstance(compounds[0], AndNode)
+                and all(isinstance(c, (LitNode, ActionTaken)) for c in compounds[0].items)
+                and len(guards) + len(simple_lits) <= 4
+            ):
+                base = [*guards, *simple_lits]
+                for child in compounds[0].items:
+                    self.clauses.append([*base, self._leaf_id(child, t)])
+                return
+            z_vars = []
+            for comp in compounds:
+                z = self.fresh()
+                z_vars.append(z)
+                self.emit_implies([-z], comp, t)
+            self.clauses.append([*guards, *simple_lits, *z_vars])
+            return
+        if isinstance(nnf_node, IffNode):
+            za = self._tseitin_bool(nnf_node.lhs, t)
+            zb = self._tseitin_bool(nnf_node.rhs, t)
+            if not nnf_node.negated:
+                self.clauses.append([*guards, -za, zb])
+                self.clauses.append([*guards, za, -zb])
+            else:
+                self.clauses.append([*guards, za, zb])
+                self.clauses.append([*guards, -za, -zb])
+            return
+        raise TypeError(f"Unexpected NNF node: {nnf_node!r}")
+
+
+# --------------------------------------------------------------- CNF Builders
 def _build_base_system(steps: int, spec: Spec, include_init: bool):
-    """State variables for steps 0..steps, `init` (optional), `rule`s at every step and
-    `trans` for t = 0..steps-1. Returns (next free variable id, lit_id, clauses)."""
+    """State variables for steps 0..steps, `init` (optional), `rule`s at every step,
+    `trans` and `action`s for t = 0..steps-1.
+    Returns (next free variable id, lit_id, clauses, act_id)."""
     width = len(spec.atoms)
     slot = {a: i for i, a in enumerate(spec.atoms)}
 
-    def lit_id(t: int, lit: Lit) -> int:
-        positive, is_next, atom = lit
-        vid = (t + 1 if is_next else t) * width + slot[atom] + 1
-        return vid if positive else -vid
+    def lit_id(t: int, lit: LitNode) -> int:
+        vid = (t + 1 if lit.is_next else t) * width + slot[lit.atom] + 1
+        return vid if lit.positive else -vid
 
     clauses: list[list[int]] = []
-    if include_init:
-        for clause in spec.inits:
-            clauses.append([lit_id(0, l) for l in clause])
-    for t in range(steps + 1):
-        for clause in spec.rules:
-            clauses.append([lit_id(t, l) for l in clause])
-    for t in range(steps):
-        for clause in spec.transitions:
-            clauses.append([lit_id(t, l) for l in clause])
+    next_id = (steps + 1) * width + 1
 
-    return (steps + 1) * width + 1, lit_id, clauses
+    act_vars: dict[tuple[int, str], int] = {}
+    if spec.actions and steps > 0:
+        for t in range(steps):
+            for act in spec.actions:
+                act_vars[(t, act.name)] = next_id
+                next_id += 1
+
+    def act_id(t: int, node: ActionTaken) -> int:
+        vid = act_vars[(t, node.name)]
+        return vid if node.positive else -vid
+
+    emitter = _CNFEmitter(next_id, lit_id, act_id, clauses)
+
+    if include_init:
+        for expr in spec.inits:
+            emitter.emit_implies([], _to_nnf(expr), 0)
+    for t in range(steps + 1):
+        for expr in spec.rules:
+            emitter.emit_implies([], _to_nnf(expr), t)
+    for t in range(steps):
+        for expr in spec.transitions:
+            emitter.emit_implies([], _to_nnf(expr), t)
+        if spec.actions:
+            step_acts = [act_vars[(t, act.name)] for act in spec.actions]
+            clauses.append(step_acts)  # at least one action taken per step
+            for i in range(len(step_acts)):
+                for j in range(i + 1, len(step_acts)):
+                    clauses.append([-step_acts[i], -step_acts[j]])  # at most one action per step
+            for act in spec.actions:
+                av = act_vars[(t, act.name)]
+                emitter.emit_implies([-av], _to_nnf(act.guard), t)
+                emitter.emit_implies([-av], _to_nnf(act.effect), t)
+
+    return emitter.next_id, lit_id, clauses, act_id
 
 
 def _compiled(spec: Spec, steps: int, next_id: int, clauses, loop_vars=None) -> CompiledCNF:
-    return CompiledCNF(steps=steps, decls=spec.decls, atoms=spec.atoms, num_vars=next_id - 1,
-                       clauses=clauses, loop_vars=loop_vars or {})
+    return CompiledCNF(
+        steps=steps,
+        decls=spec.decls,
+        atoms=spec.atoms,
+        num_vars=next_id - 1,
+        clauses=clauses,
+        loop_vars=loop_vars or {},
+    )
 
 
-def _build_ltl_lasso_cnf(spec: Spec) -> CompiledCNF:
+def _build_ltl_lasso_cnf(spec: Spec, with_property: bool = True) -> CompiledCNF:
     steps = spec.steps
-    next_id, lit_id, clauses = _build_base_system(steps, spec, include_init=True)
+    next_id, lit_id, clauses, act_id = _build_base_system(steps, spec, include_init=True)
+    emitter = _CNFEmitter(next_id, lit_id, act_id, clauses)
     width = len(spec.atoms)
 
     # Lasso convention: state `steps` equals the loop-start state l < steps (every state
     # bit), so the run s_0 .. s_{steps-1} repeats s_l .. s_{steps-1} forever.
     loop_vars: dict[int, int] = {}
     for l in range(steps):
-        lv = next_id
-        next_id += 1
+        lv = emitter.fresh()
         loop_vars[l] = lv
         for i in range(width):
             vl = l * width + i + 1
@@ -357,61 +947,216 @@ def _build_ltl_lasso_cnf(spec: Spec) -> CompiledCNF:
         for j in range(i + 1, len(lvs)):
             clauses.append([-lvs[i], -lvs[j]])
 
+    # Fairness constraints over loop transitions t = l .. steps - 1
+    for justice in spec.justices:
+        j_nnf = _to_nnf(justice)
+        for l in range(steps):
+            lv = loop_vars[l]
+            j_vars = [emitter.fresh() for _ in range(l, steps)]
+            clauses.append([-lv, *j_vars])
+            for jv, t in zip(j_vars, range(l, steps)):
+                emitter.emit_implies([-jv], j_nnf, t)
+
+    for enabled, taken in spec.compassions:
+        e_neg_nnf = _to_nnf(enabled, neg=True)
+        t_pos_nnf = _to_nnf(taken, neg=False)
+        for l in range(steps):
+            lv = loop_vars[l]
+            no_e = emitter.fresh()
+            t_vars = [emitter.fresh() for _ in range(l, steps)]
+            clauses.append([-lv, no_e, *t_vars])
+            for t in range(l, steps):
+                emitter.emit_implies([-no_e], e_neg_nnf, t)
+            for tv, t in zip(t_vars, range(l, steps)):
+                emitter.emit_implies([-tv], t_pos_nnf, t)
+
+    if not with_property:
+        # Fair-run check: some fair lasso with exactly `steps` transitions exists.
+        return _compiled(spec, steps, emitter.next_id, clauses, loop_vars)
+
     bad_vars: list[int] = []
 
-    for goals in spec.eventuallies:
-        bv = next_id
-        next_id += 1
+    for goal in spec.eventuallies:
+        bv = emitter.fresh()
         bad_vars.append(bv)
+        neg_goal = _to_nnf(goal, neg=True)
         for t in range(steps + 1):
-            for g in goals:
-                clauses.append([-bv, -lit_id(t, g)])
+            emitter.emit_implies([-bv], neg_goal, t)
 
-    for trigs, goals in spec.always_eventuallies:
+    for trig, goal in spec.always_eventuallies:
+        pos_trig = _to_nnf(trig, neg=False)
+        neg_goal = _to_nnf(goal, neg=True)
         for l in range(steps):
             lv = loop_vars[l]
             for t in range(steps + 1):
-                bv = next_id
-                next_id += 1
+                bv = emitter.fresh()
                 bad_vars.append(bv)
                 clauses.append([-bv, lv])
-                for tr in trigs:
-                    clauses.append([-bv, lit_id(t, tr)])
+                emitter.emit_implies([-bv], pos_trig, t)
                 forbidden_start = min(t, l) if t >= l else t
                 for s in range(forbidden_start, steps + 1):
-                    for g in goals:
-                        clauses.append([-bv, -lit_id(s, g)])
+                    emitter.emit_implies([-bv], neg_goal, s)
 
     clauses.append(bad_vars)
-    return _compiled(spec, steps, next_id, clauses, loop_vars)
+    return _compiled(spec, steps, emitter.next_id, clauses, loop_vars)
+
+
+def _build_ltl_completeness_cnf(spec: Spec, kind: str, prop) -> CompiledCNF:
+    """Simple-path completeness check at bound `steps`: UNSAT proves that no simple path
+    of length `steps` exists in the product graph (system state x liveness monitor x
+    fairness obligation tracker), certifying that any infinite fair counterexample would
+    already have produced a fair lasso of length <= `steps`."""
+    steps = spec.steps
+    next_id, lit_id, clauses, act_id = _build_base_system(steps, spec, include_init=True)
+    emitter = _CNFEmitter(next_id, lit_id, act_id, clauses)
+    width = len(spec.atoms)
+
+    # Extra product state bits per step t in 0..steps
+    extra_bits: list[list[int]] = [[] for _ in range(steps + 1)]
+
+    # 1. Liveness monitor
+    tr: list[int] = []
+    if kind == "eventually":
+        neg_goal = _to_nnf(prop, neg=True)
+        for t in range(steps + 1):
+            emitter.emit_implies([], neg_goal, t)
+    else:
+        trig, goal = prop
+        pos_trig = _to_nnf(trig, neg=False)
+        neg_goal = _to_nnf(goal, neg=True)
+        tr = [emitter.fresh() for _ in range(steps + 1)]
+        for t in range(steps + 1):
+            extra_bits[t].append(tr[t])
+        # tr[0] -> trig@0 and not goal@0
+        emitter.emit_implies([-tr[0]], pos_trig, 0)
+        # tr[t] -> not goal@t for all t
+        for t in range(steps + 1):
+            emitter.emit_implies([-tr[t]], neg_goal, t)
+        for t in range(steps):
+            # tr[t] -> tr[t+1]
+            clauses.append([-tr[t], tr[t + 1]])
+            # (~tr[t] & tr[t+1]) -> trig@(t+1)
+            emitter.emit_implies([tr[t], -tr[t + 1]], pos_trig, t + 1)
+
+    # 2. Compassion cycle tracker (when r > 0)
+    r = len(spec.compassions)
+    m = len(spec.justices)
+    in_cyc: list[int] = []
+    avoid: list[list[int]] = []
+    if r > 0:
+        in_cyc = [emitter.fresh() for _ in range(steps + 1)]
+        avoid = [[emitter.fresh() for _ in range(r)] for _ in range(steps + 1)]
+        for t in range(steps + 1):
+            extra_bits[t].append(in_cyc[t])
+            extra_bits[t].extend(avoid[t])
+            if kind == "always_eventually":
+                clauses.append([-in_cyc[t], tr[t]])
+            for j in range(r):
+                clauses.append([in_cyc[t], -avoid[t][j]])
+        for t in range(steps):
+            clauses.append([-in_cyc[t], in_cyc[t + 1]])
+            for j in range(r):
+                clauses.append([-in_cyc[t], -avoid[t][j], avoid[t + 1][j]])
+                clauses.append([-in_cyc[t], avoid[t][j], -avoid[t + 1][j]])
+                e_neg = _to_nnf(spec.compassions[j][0], neg=True)
+                emitter.emit_implies([-in_cyc[t], -avoid[t][j]], e_neg, t)
+
+    # 3. Round-robin fairness phase counter when total obligations M = m + r >= 2
+    total_obs = m + r
+    if total_obs >= 2:
+        ph = [[emitter.fresh() for _ in range(total_obs)] for _ in range(steps + 1)]
+        for t in range(steps + 1):
+            extra_bits[t].extend(ph[t])
+            clauses.append(ph[t])  # at least one phase active
+            for i in range(total_obs):
+                for j in range(i + 1, total_obs):
+                    clauses.append([-ph[t][i], -ph[t][j]])  # at most one phase active
+        clauses.append([ph[0][0]])  # start in phase 0
+
+        # Active flag at step t: in_cyc[t] (if r > 0), else tr[t] (if always_eventually), else always True
+        act_flag: list[int] | None = in_cyc if r > 0 else (tr if kind == "always_eventually" else None)
+        if act_flag is not None:
+            for t in range(steps + 1):
+                clauses.append([act_flag[t], ph[t][0]])
+            for t in range(steps):
+                clauses.append([act_flag[t], ph[t + 1][0]])
+
+        for t in range(steps):
+            act_guard = [-act_flag[t]] if act_flag is not None else []
+            for p in range(total_obs):
+                nxt_p = (p + 1) % total_obs
+                # ph[t][p] & active -> ph[t+1][p] | ph[t+1][nxt_p]
+                clauses.append([*act_guard, -ph[t][p], ph[t + 1][p], ph[t + 1][nxt_p]])
+                if p < m:
+                    o_pos = _to_nnf(spec.justices[p], neg=False)
+                    o_neg = _to_nnf(spec.justices[p], neg=True)
+                    # Stay at p only if ~O_p; advance to nxt_p only if O_p
+                    emitter.emit_implies([*act_guard, -ph[t][p], ph[t + 1][nxt_p]], o_neg, t)
+                    emitter.emit_implies([*act_guard, -ph[t][p], ph[t + 1][p]], o_pos, t)
+                else:
+                    j = p - m
+                    t_pos = _to_nnf(spec.compassions[j][1], neg=False)
+                    t_neg = _to_nnf(spec.compassions[j][1], neg=True)
+                    # O_p = avoid[t][j] | T_j
+                    # Stay at p -> ~avoid[t][j] & ~T_j
+                    clauses.append([*act_guard, -ph[t][p], ph[t + 1][nxt_p], -avoid[t][j]])
+                    emitter.emit_implies([*act_guard, -ph[t][p], ph[t + 1][nxt_p]], t_neg, t)
+                    # Advance to nxt_p & ~avoid[t][j] -> T_j
+                    emitter.emit_implies([*act_guard, -ph[t][p], ph[t + 1][p], avoid[t][j]], t_pos, t)
+
+    # 4. Pairwise distinctness of product vertices for all 0 <= i < j <= steps
+    def vertex_bits(t: int) -> list[int]:
+        base = t * width + 1
+        return list(range(base, base + width)) + extra_bits[t]
+
+    verts = [vertex_bits(t) for t in range(steps + 1)]
+    for i in range(steps + 1):
+        vi = verts[i]
+        for j in range(i + 1, steps + 1):
+            vj = verts[j]
+            diffs = []
+            for bi, bj in zip(vi, vj):
+                d = emitter.fresh()
+                diffs.append(d)
+                # d -> (bi != bj)
+                clauses.append([-d, bi, bj])
+                clauses.append([-d, -bi, -bj])
+            clauses.append(diffs)
+
+    return _compiled(spec, steps, emitter.next_id, clauses)
 
 
 def _build_safety(spec: Spec, k: int, include_init: bool, inductive_step: bool) -> CompiledCNF:
-    next_id, lit_id, clauses = _build_base_system(k, spec, include_init)
+    next_id, lit_id, clauses, act_id = _build_base_system(k, spec, include_init)
+    emitter = _CNFEmitter(next_id, lit_id, act_id, clauses)
     if inductive_step:
         # k+1 states without init: no forbid holds at 0..k-1, some forbid holds at k.
-        for terms in spec.forbids:
+        for forbid_expr in spec.forbids:
+            neg_forbid = _to_nnf(forbid_expr, neg=True)
             for t in range(k):
-                clauses.append([-lit_id(t, term) for term in terms])
+                emitter.emit_implies([], neg_forbid, t)
     # Bad state exactly at the last step k (of a k-transition run from init in the base
     # case). Shallower depths are separate phases, so a forbidden state reached at depth
     # t < steps is found even if the run cannot be extended to `steps` transitions.
     bad_vars = []
-    for terms in spec.forbids:
-        bv = next_id
-        next_id += 1
+    for forbid_expr in spec.forbids:
+        bv = emitter.fresh()
         bad_vars.append(bv)
-        for term in terms:
-            clauses.append([-bv, lit_id(k, term)])
+        emitter.emit_implies([-bv], _to_nnf(forbid_expr, neg=False), k)
     clauses.append(bad_vars)
-    return _compiled(spec, k, next_id, clauses)
+    return _compiled(spec, k, emitter.next_id, clauses)
 
 
 def iter_phases(spec: Spec) -> Iterator[tuple[str, CompiledCNF]]:
     """Yield (phase name, CNF) lazily, in solving order. A phase is built only when the
     caller asks for it, so stopping at a terminal result skips the deeper formulas."""
-    if spec.mode == "ltl":
+    if spec.mode in ("ltl", "ltl_complete"):
         yield "ltl_lasso", _build_ltl_lasso_cnf(spec)
+        if spec.mode == "ltl_complete":
+            for goal in spec.eventuallies:
+                yield "ltl_completeness", _build_ltl_completeness_cnf(spec, "eventually", goal)
+            for ae in spec.always_eventuallies:
+                yield "ltl_completeness", _build_ltl_completeness_cnf(spec, "always_eventually", ae)
         return
     base_name = "bmc" if spec.mode == "bmc" else "base_case"
     for d in range(spec.steps + 1):
@@ -420,10 +1165,19 @@ def iter_phases(spec: Spec) -> Iterator[tuple[str, CompiledCNF]]:
         yield "inductive_step", _build_safety(spec, spec.steps + 1, False, True)
 
 
+def fair_run_cnf(spec: Spec) -> CompiledCNF:
+    """ltl / ltl_complete only: the lasso CNF without the property, i.e. "a fair lasso with
+    `steps` transitions starting in `init` exists". It is expected to be SATISFIABLE. If it
+    is UNSAT, no run checked by the lasso phase satisfies the fairness constraints (or every
+    run deadlocks within `steps`), so a "no lasso" verdict would hold vacuously. (Like
+    sanity_cnf, SAT is the good outcome, so it is not one of `iter_phases`.)"""
+    return _build_ltl_lasso_cnf(spec, with_property=False)
+
+
 def sanity_cnf(spec: Spec) -> CompiledCNF:
     """CNF of `init` and all `rule`s at step 0. It is expected to be SATISFIABLE; if it
     is UNSAT the constraints are contradictory and every safety/liveness verdict of the
     spec is vacuously VERIFIED. (The runner must interpret SAT as OK here, the opposite
     of the verification phases, so it is not one of `iter_phases`.)"""
-    next_id, _, clauses = _build_base_system(0, spec, include_init=True)
+    next_id, _, clauses, _ = _build_base_system(0, spec, include_init=True)
     return _compiled(spec, 0, next_id, clauses)

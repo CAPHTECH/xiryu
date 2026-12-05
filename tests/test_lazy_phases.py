@@ -49,10 +49,21 @@ class LazyPhaseTest(unittest.TestCase):
         self.assertEqual(res.status, "VACUOUS")
         self.assertEqual(built, [0])
 
-    def test_ltl_builds_sanity_and_one_lasso(self):
+    def test_ltl_builds_sanity_fair_run_and_one_lasso(self):
         res, built = self.run_counting("mode ltl\nsteps 3\nvar a\ninit not a\ntrans not next.a\neventually a\n")
         self.assertEqual(res.status, "VIOLATION")
-        self.assertEqual(built, [0, 3])
+        self.assertEqual(built, [0, 3, 3])  # sanity, fair-run existence, property lasso
+
+    def test_ltl_unsatisfiable_fairness_is_vacuous_not_verified(self):
+        # `fair a and not a` excludes every run: before the fair-run phase this was
+        # "INFINITE-STEP VERIFIED" (exit 0) although `eventually a` is false.
+        for mode in ("ltl", "ltl_complete"):
+            res, built = self.run_counting(
+                f"mode {mode}\nsteps 2\nvar a\nvar b\ninit not a\ntrans not next.a\n"
+                "fair b and not b\neventually a\n")
+            self.assertEqual(res.status, "VACUOUS", mode)
+            self.assertEqual(res.phase, "fair_run", mode)
+            self.assertEqual(built, [0, 2], mode)  # no property phase is built
 
     def test_verified_builds_each_depth_once(self):
         res, built = self.run_counting("mode induction\nsteps 3\nvar a\ninit not a\ntrans next.a -> a\nforbid a\n")

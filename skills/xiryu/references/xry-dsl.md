@@ -1,7 +1,7 @@
 # `.xry` language reference (what the compiler actually accepts)
 
-Source of truth: `xiryu-forge/bmc_compiler.py`. The parser is line-based and string-split based;
-anything not listed here is rejected with `[xiryu] SPEC ERROR: <msg>` (exit 2, nothing verified).
+Source of truth: `xiryu-forge/bmc_compiler.py`. Anything invalid is rejected with
+`[xiryu] SPEC ERROR: line N: <msg>` (exit 2, nothing verified; global mode/property errors omit `line N:` when no directive line applies).
 
 ## Lines
 
@@ -11,48 +11,45 @@ followed by a space.
 
 | Directive | Meaning | Notes |
 | :--- | :--- | :--- |
-| `mode bmc` / `mode induction` / `mode ltl` | Verification mode | Default `bmc`. Any other word (e.g. `mode BMC`) is a SPEC ERROR. |
-| `steps N` | Number of transitions N (states 0..N) | Default 0. Non-negative integer. `ltl` needs N ≥ 1. `induction` accepts 0. |
-| `var x` | Boolean variable | Name: letters, digits, `_` (not first a digit); not `not`/`and`/`or`/`next`. A name may be declared once: a second `var`/`enum`/`int` with that name is a SPEC ERROR. |
-| `enum s = a \| b \| c` | One-hot enum; exactly one value holds at each step | Referenced as `s==a`, `s!=a`. Values: letters, digits, `_`; at least one, at most 1024; duplicates are a SPEC ERROR. |
-| `int c lo..hi` | Bounded integer, one-hot over lo..hi | Referenced as `c==2`, `c!=2`. `lo <= hi`, at most 1024 values (`hi - lo + 1 <= 1024`, else SPEC ERROR); negative bounds work (`int t -2..1`, `t==-2`). No arithmetic, no `<`, no `c==d`. |
-| `init <expr>` | Clause at step 0 | |
-| `rule <expr>` | Clause at **every** step 0..N | An assumption, not a checked property. No `next.`. |
-| `trans <expr>` | Clause at steps t = 0..N-1; `next.x` means step t+1 | `next.` is allowed only here. |
-| `forbid <lit> and <lit> ...` | Safety property: this conjunction must never hold | bmc/induction only, and required there. Conjunction of literals only, no `or`, no `next.`. Several `forbid` lines = "none of them may ever hold". |
-| `eventually <lit> or <lit> ...` | LTL F(goal) | ltl only. |
-| `always_eventually <lit> and ... -> <lit> or ...` | LTL G(trigger → F goal) | ltl only. Trigger: conjunction; goal: disjunction. |
+| `mode bmc` / `induction` / `ltl` / `ltl_complete` | Verification mode | Default `bmc`. Any other word (e.g. `mode BMC`) is a SPEC ERROR. |
+| `steps N` | Number of transitions N (states 0..N) | Default 0. Non-negative integer. `ltl` and `ltl_complete` need N ≥ 1. `induction` accepts 0. |
+| `var x` | Boolean variable | Name: letters, digits, `_` (not first a digit); not `not`/`and`/`or`/`next`/`unchanged`/`true`/`false`. Declared once. |
+| `enum s = a \| b \| c` | One-hot enum; exactly one value holds at each step | Referenced as `s==a`, `s!=a`. Values: letters, digits, `_`; 1..1024 values; no duplicates; not a reserved word. |
+| `int c lo..hi` | Bounded integer, one-hot over lo..hi | Referenced as `c==2`, `c!=2`. `lo <= hi`, at most 1024 values (`hi - lo + 1 <= 1024`); negative bounds work (`int t -2..1`). |
+| `init <expr>` | Constraint at step 0 | No `next.` or `unchanged(...)`. |
+| `rule <expr>` | Assumption at **every** step 0..N | Not checked. No `next.` or `unchanged(...)`. |
+| `trans <expr>` | Constraint on transitions t → t+1 (t = 0..N-1) | `next.` and `unchanged(...)` allowed. |
+| `action <name>: <guard> => <effect>` | Named action with automatic frame conditions | Exactly one action runs per step. Variables not under `next.` in `<effect>` automatically stay unchanged. |
+| `fair <expr \| action>` | Justice $\mathbf{G}\mathbf{F}\, P$ | `ltl` / `ltl_complete` only. |
+| `weak_fair <action \| enabled -> taken>` | Weak fairness $\mathbf{F}\mathbf{G}\,\mathit{enabled} \to \mathbf{G}\mathbf{F}\,\mathit{taken}$ | `ltl` / `ltl_complete` only. |
+| `strong_fair <action \| enabled -> taken>` | Strong fairness $\mathbf{G}\mathbf{F}\,\mathit{enabled} \to \mathbf{G}\mathbf{F}\,\mathit{taken}$ | `ltl` / `ltl_complete` only. |
+| `forbid <expr>` | Safety property: `<expr>` must never hold | `bmc` / `induction` only, and required there. Several `forbid` lines = none may hold. |
+| `eventually <expr>` | LTL $\mathbf{F}(\mathit{goal})$ | `ltl` / `ltl_complete` only. |
+| `always_eventually <trig> -> <goal>` | LTL $\mathbf{G}(\mathit{trig} \to \mathbf{F}\,\mathit{goal})$ | `ltl` / `ltl_complete` only. |
 
-A property that does not match the mode (`forbid` in ltl, `eventually` in bmc/induction), a bmc/induction
-spec without `forbid` (including an empty file) and an ltl spec without `eventually`/`always_eventually`
+A property that does not match the mode (`forbid` in ltl/ltl_complete, `eventually`/`fair` in bmc/induction), a bmc/induction
+spec without `forbid` (including an empty file), and an ltl/ltl_complete spec without `eventually`/`always_eventually`
 are SPEC ERRORs. If `init` and the `rule`s contradict each other the result is `VACUOUS` (exit 3).
 
-## Expressions (`init` / `rule` / `trans`)
+## Expressions
 
-Each expression becomes exactly **one clause**. Only these four shapes exist:
+General boolean expressions are parsed with standard precedence (highest to lowest) and compiled to CNF via Tseitin encoding:
+1. `( ... )`, `true`, `false`, `unchanged(v1, v2, ...)`, literals
+2. `not` (prefix, right-associative)
+3. `and` (left-associative)
+4. `or` (left-associative)
+5. `->` (implication, right-associative: `a -> b -> c` is `a -> (b -> c)`)
+6. `<->` (biconditional, left-associative)
 
-| Shape | Clause |
-| :--- | :--- |
-| `L` | L |
-| `L1 or L2 or ...` | L1 ∨ L2 ∨ ... |
-| `L1 and L2 ... -> R1 or R2 ...` | ¬L1 ∨ ¬L2 ∨ ... ∨ R1 ∨ R2 ∨ ... |
-| `not (L1 and L2 and ...)` | ¬L1 ∨ ¬L2 ∨ ... (whole line must be `not ( ... )`) |
+- Literals: `x`, `not x`, `next.x`, `not next.x`, `s==v`, `s!=v`, `next.s==v`, `next.s!=v`, `not next.s==v`.
+  `next.not x` is a SPEC ERROR; write `not next.x`. Comparing two variables (`a==b`) is not supported.
+- `unchanged(v1, v2, ...)` enforces `v <-> next.v` for each listed variable (only allowed in `trans`, `action` effects, and fairness).
+- Several lines with the same keyword (`init`, `rule`, `trans`) are conjoined.
 
-- `and` only on the left of `->` or inside `not ( ... )`. `rule a and b` is a SPEC ERROR: write two lines.
-- `or` only on the right of `->` or in a plain disjunction. `not (a or b)` and `a or b -> c` are SPEC ERRORs.
-- No other parentheses, no nesting, no `true`/`false`, no `<->`, no `xor`.
-- Separators are literally ` and ` / ` or ` with spaces.
-- Several lines with the same keyword are conjoined.
-
-Literals: `x`, `not x`, `next.x`, `not next.x`, `s==v`, `s!=v`, `next.s==v`, `next.s!=v`, `not next.s==v`.
-`next.not x` is a SPEC ERROR; write `not next.x`.
-Every declared variable and every enum/int value is its own CNF variable, so any spelling is safe
-(`enum a = _x | y` and `enum a_ = x | z`, or a `var s__v` next to `enum s`, do not interfere).
-
-### Frame conditions are your job
+### Frame conditions with raw `trans` are your job
 
 A variable not constrained by any `trans` can change arbitrarily at every step. For "x keeps its value
-unless ..." write both directions, and for `int`/`enum` one line per value (`ev` is the event):
+unless ..." with raw `trans`, say so explicitly (`ev` is the event):
 
 ```xry
 # expect: VERIFIED (exit 0), Detail: VERIFIED UP TO 3 STEPS (BMC)
@@ -61,27 +58,128 @@ steps 3
 int c 0..2
 var ev
 init c==0
-trans not ev and c==0 -> next.c==0
-trans not ev and c==1 -> next.c==1
-trans not ev and c==2 -> next.c==2
+trans not ev -> unchanged(c)
 trans ev and c==0 -> next.c==1
 trans ev and c==1 -> next.c==2
 trans ev and c==2 -> next.c==2
 rule ev -> c==0
 forbid c==2
 ```
-Here `ev` can only happen while `c==0`, so `c` never reaches 2. Delete `trans not ev and c==1 -> next.c==1`
+Here `ev` can only happen while `c==0`, so `c` never reaches 2. Delete `trans not ev -> unchanged(c)`
 and the same file gives VIOLATION: without that frame line `c` can jump from 1 to 2 on its own.
 
-### Terminal states in ltl
+### `action`: automatic frame conditions
 
-bmc and induction check every depth 0..N separately, so a state without a successor does not hide
-safety violations reached before it. In ltl, a run that deadlocks is not infinite and is never a
-counterexample: give terminal states a self-loop (`trans s==done -> next.s==done`) if such runs should count.
+`action <name>: <guard> => <effect>` (name: letters, digits, `_`; declared once):
+
+- If a spec has at least one `action`, **exactly one action runs at every step** (t → t+1); its guard
+  holds at t and its effect holds on t → t+1. `trans` lines still apply to every step, in addition to the action.
+- Frame: every declared variable that does **not** appear under `next.` (or in `unchanged(...)`) anywhere
+  in `<effect>` keeps its value. The frame is computed once for the whole effect, not per `or` branch:
+  in `=> next.x or next.y` both `x` and `y` are free in either branch. Variables read only in the guard keep their value.
+- **No implicit stutter.** In a state where no action can run, the run ends (deadlock). bmc/induction
+  still check every shallower depth, but `VERIFIED UP TO N STEPS` then also covers depths no run reaches.
+  Add `action idle: true => true` if the system may also do nothing.
+- An action whose effect contradicts `trans`/`rule` silently never runs (no error, no VACUOUS in bmc/induction);
+  `meta` catches this when weakening the guard or deleting the `trans` changes the verdict.
+
+Peterson's mutual exclusion in 6 actions, proved with helper invariants:
+
+```xry
+# expect: VERIFIED (exit 0), Detail: INFINITE-STEP VERIFIED (k-Induction)
+mode induction
+steps 1
+var flag0
+var flag1
+int turn 0..1
+enum pc0 = idle | wait | crit
+enum pc1 = idle | wait | crit
+
+init not flag0 and not flag1
+init pc0==idle and pc1==idle
+init turn==0
+
+action p0_req:   pc0==idle => next.pc0==wait and next.flag0 and next.turn==1
+action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit
+action p0_exit:  pc0==crit => next.pc0==idle and not next.flag0
+
+action p1_req:   pc1==idle => next.pc1==wait and next.flag1 and next.turn==0
+action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit
+action p1_exit:  pc1==crit => next.pc1==idle and not next.flag1
+
+forbid pc0==crit and pc1==crit
+forbid pc0==idle and flag0
+forbid pc0!=idle and not flag0
+forbid pc1==idle and flag1
+forbid pc1!=idle and not flag1
+forbid pc0==crit and pc1==wait and turn==1
+forbid pc1==crit and pc0==wait and turn==0
+```
+Weaken `p0_enter`'s guard to `pc0==wait` and check only the first `forbid` with `mode bmc`, `steps 6`:
+the result is a VIOLATION whose last step has both processes in `crit`.
+
+## Liveness: `ltl`, `ltl_complete` and fairness
+
+| | Meaning |
+| :--- | :--- |
+| `eventually G` | every infinite run reaches `G` (F G) |
+| `always_eventually T -> G` | whenever `T` holds, `G` holds then or later (G(T → F G)) |
+| `fair P` | only runs where `P` holds infinitely often count (justice, GF P) |
+| `weak_fair A` / `weak_fair E -> K` | if `A`'s guard (`E`) holds continuously from some point, `A` is taken (`K` holds) infinitely often |
+| `strong_fair A` / `strong_fair E -> K` | if `A`'s guard (`E`) holds infinitely often, `A` is taken (`K` holds) infinitely often |
+
+- Counterexamples are fair lassos: a stem plus a loop that repeats forever; fairness is judged on the loop.
+- `mode ltl`: one lasso search with exactly `steps` transitions. Detail `NO LASSO WITHIN N STEPS (bounded LTL)`:
+  a counterexample needing more than N transitions is not excluded.
+- `mode ltl_complete`: additionally checks that the product graph (state × property monitor × fairness
+  tracker) has no simple path of length `steps`. Both UNSAT (kernel-certified) gives
+  `INFINITE-STEP VERIFIED (complete LTL, steps=N)`. If the lasso search is UNSAT but such a path exists,
+  the result is `INCONCLUSIVE` (exit 3): increase `steps`. Needed `steps` grows with the reachable product
+  (Peterson below needs 13 and takes about 25 s).
+- Before the property, both modes check that **some fair lasso with exactly N transitions exists** from `init`.
+  If none does (fairness that can never hold, e.g. `fair a and not a`; fairness only satisfiable on the
+  stem; every run deadlocks; or N too small for any loop), the result is `VACUOUS` (exit 3), never VERIFIED.
+- Deadlocked runs are finite and are never counterexamples: give terminal states a self-loop (or an
+  `idle` action) if "stuck forever" should count as a violation.
+- **Caveat for `weak_fair A` / `strong_fair A`:** "enabled" means `A`'s guard holds, not that `A` can
+  actually fire. If the guard can hold while the effect contradicts `trans`/`rule`, the fairness
+  assumption removes runs that are fair in the usual (TLA+) sense and VERIFIED can be wrong for your
+  intent. Make every fair action's guard imply that its effect is possible.
+
+Starvation-freedom of Peterson under weak fairness of enter/exit:
+
+```xry
+# expect: VERIFIED (exit 0), Detail: INFINITE-STEP VERIFIED (complete LTL, steps=13)
+mode ltl_complete
+steps 13
+var flag0
+var flag1
+int turn 0..1
+enum pc0 = idle | wait | crit
+enum pc1 = idle | wait | crit
+init not flag0 and not flag1
+init pc0==idle and pc1==idle
+init turn==0
+action p0_req:   pc0==idle => next.pc0==wait and next.flag0 and next.turn==1
+action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit
+action p0_exit:  pc0==crit => next.pc0==idle and not next.flag0
+action p0_stay:  pc0==idle or pc0==crit => true
+action p1_req:   pc1==idle => next.pc1==wait and next.flag1 and next.turn==0
+action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit
+action p1_exit:  pc1==crit => next.pc1==idle and not next.flag1
+action p1_stay:  pc1==idle or pc1==crit => true
+weak_fair p0_enter
+weak_fair p0_exit
+weak_fair p1_enter
+weak_fair p1_exit
+always_eventually pc0==wait -> pc0==crit
+always_eventually pc1==wait -> pc1==crit
+```
+Without the four `weak_fair` lines the result is a VIOLATION lasso (a process waits forever).
 
 ## Verified examples
 
-Each block below is run with `python3 "$XIRYU/xiryu.py" check <file>`; the `# expect:` line is the observed result.
+Each block is run with `python3 "$XIRYU/xiryu.py" check <file>`; the `# expect:` line is the observed result.
 
 Static policy (`steps 0`):
 ```xry
@@ -152,6 +250,36 @@ init st==draft
 rule st==paid
 forbid st==paid
 ```
+
+Fairness that can never hold (would otherwise "prove" anything):
+```xry
+# expect: VACUOUS (exit 3)
+mode ltl_complete
+steps 2
+var a
+var b
+init not a
+trans not next.a
+fair b and not b
+eventually a
+```
+
+Complete LTL needs `steps` at least the longest simple path that avoids the goal (here s0..s4):
+```xry
+# expect: INCONCLUSIVE (exit 3), trace: s==s0 | s==s1 | s==s2
+mode ltl_complete
+steps 2
+enum s = s0 | s1 | s2 | s3 | s4 | g
+init s==s0
+trans s==s0 -> next.s==s1 or next.s==g
+trans s==s1 -> next.s==s2
+trans s==s2 -> next.s==s3
+trans s==s3 -> next.s==s4
+trans s==s4 -> next.s==g
+trans s==g -> next.s==g
+eventually s==g
+```
+With `steps 5` the same file gives `INFINITE-STEP VERIFIED (complete LTL, steps=5)`.
 
 LTL livelock:
 ```xry

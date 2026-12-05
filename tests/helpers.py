@@ -54,7 +54,7 @@ requires_tt = unittest.skipUnless(
 
 # What each kernel answers to `--protocol` (runner.KERNEL_PROTOCOL). A fake kernel script
 # must answer it too, or the runner refuses it as stale before reading any verdict.
-PROTOCOL_LINES = {"KERNEL_BIN": "xiryu-kernel protocol 2", "TT_BIN": "xiryu-tt protocol 1"}
+PROTOCOL_LINES = {"KERNEL_BIN": "xiryu-kernel protocol 2", "TT_BIN": "xiryu-tt protocol 2"}
 
 
 def speaks_protocol(script, attr: str = "KERNEL_BIN"):

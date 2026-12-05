@@ -2,7 +2,7 @@
 speak the current protocol.
 
 Both kernels answer `--protocol` with one exact line and exit 0 (`xiryu-kernel protocol 2`,
-`xiryu-tt protocol 1`). The runner asks each binary once per run, before it interprets any
+`xiryu-tt protocol 2`). The runner asks each binary once per run, before it interprets any
 certificate or proof. Anything else (an old binary, which prints its usage for a single
 argument and exits 2; a different version; extra output) is
 `[xiryu] ERROR: kernel binary is stale or incompatible; ...` with exit 2.
@@ -172,6 +172,7 @@ class StaleDratKernelTest(ProtocolHarness):
             ("old-version", "echo 'xiryu-kernel protocol 1'"),
             ("newer-version", "echo 'xiryu-kernel protocol 3'"),
             ("other-tool", "echo 'xiryu-tt protocol 2'"),
+            ("old-tt-in-kernel-slot", "echo 'xiryu-tt protocol 1'"),
             ("extra-line", "echo 'xiryu-kernel protocol 2'; echo extra"),
             ("no-newline", "printf 'xiryu-kernel protocol 2'"),
             ("nonzero-exit", "echo 'xiryu-kernel protocol 2'; exit 1"),
@@ -231,7 +232,7 @@ class RealKernelsAnswerTest(unittest.TestCase):
         import subprocess
 
         r = subprocess.run([str(TT_BIN), "--protocol"], capture_output=True, stdin=subprocess.DEVNULL)
-        self.assertEqual((r.returncode, r.stdout), (0, b"xiryu-tt protocol 1\n"), r.stderr)
+        self.assertEqual((r.returncode, r.stdout), (0, b"xiryu-tt protocol 2\n"), r.stderr)
 
 
 if __name__ == "__main__":

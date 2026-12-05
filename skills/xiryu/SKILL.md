@@ -31,8 +31,8 @@ Only `$XIRYU/xiryu-kernel/target/debug/` is used (a `--release` build is not). M
 
 | Command | Purpose |
 | :--- | :--- |
-| `python3 "$XIRYU/xiryu.py" check <spec.xry>` | Verify a spec (mode from the file: bmc / induction / ltl) |
-| `python3 "$XIRYU/xiryu.py" meta <spec.xry>` | Mutation test: delete each `rule`/`trans` line, expect VIOLATION |
+| `python3 "$XIRYU/xiryu.py" check <spec.xry>` | Verify a spec (mode from the file: bmc / induction / ltl / ltl_complete) |
+| `python3 "$XIRYU/xiryu.py" meta <spec.xry>` | Mutation test: delete each `rule`/`trans`/fairness line and set each `action` guard to `true`, expect VIOLATION |
 | `python3 "$XIRYU/xiryu.py" prove <proof.xrytt>` | Type-check every `(def ...)` with `xiryu-tt` |
 | `python3 "$XIRYU/xiryu.py" forge <requirements.md> [-o out.xry] [--llm-cmd "CMD"]` | Pipe a prompt + requirements to an LLM CLI (default `claude -p`), write its output as `.xry`, then `check` it |
 
@@ -43,14 +43,14 @@ and review the generated spec yourself — it is untrusted output.
 
 | Command | Status | Exit | Meaning |
 | :--- | :--- | :---: | :--- |
-| check / forge | `VERIFIED` | 0 | Kernel accepted every UNSAT proof. Scope is in `Detail:`: `VERIFIED UP TO N STEPS (BMC)`, `INFINITE-STEP VERIFIED (k-Induction)`, `NO LASSO WITHIN N STEPS (bounded LTL)` |
+| check / forge | `VERIFIED` | 0 | Kernel accepted every UNSAT proof. Scope is in `Detail:`: `VERIFIED UP TO N STEPS (BMC)`, `INFINITE-STEP VERIFIED (k-Induction)`, `NO LASSO WITHIN N STEPS (bounded LTL)`, `INFINITE-STEP VERIFIED (complete LTL, steps=N)` |
 | | `VIOLATION` | 1 | Counterexample trace from `init` (solver model checked against every CNF clause, not kernel-checked); ltl traces have exactly N transitions, not necessarily the shortest lasso |
-| | `SPEC ERROR` (stderr) | 2 | Invalid `.xry`; nothing verified (`forge`: `[forge] Generated .xry is invalid: ...`) |
+| | `SPEC ERROR` (stderr) | 2 | Invalid `.xry` (`SPEC ERROR: line N: ...`); nothing verified (`forge`: `[forge] Generated .xry is invalid: ...`) |
 | | `ERROR` (stderr) | 2 | Missing cadical/kernel, unreadable file, solver/kernel failure (bad exit, invalid SAT model, killed); forge: unreadable requirements, unwritable `-o`, empty `--llm-cmd`, LLM command not found/failed |
-| | `INCONCLUSIVE` | 3 | induction only: nothing bad within `steps`, but the inductive step failed; trace = CTI |
-| | `VACUOUS` | 3 | `init` + `rule`s contradictory (kernel-certified): VERIFIED would be meaningless |
+| | `INCONCLUSIVE` | 3 | induction: nothing bad within `steps`, but the inductive step failed; trace = CTI. ltl_complete: no fair lasso within `steps`, but completeness not reached; raise `steps` |
+| | `VACUOUS` | 3 | `init` + `rule`s contradictory, or (ltl modes) no fair infinite run within `steps` (kernel-certified): VERIFIED would be meaningless |
 | | `REJECTED` | 4 | Kernel refused the solver's proof: no conclusion either way |
-| meta | `[meta] PASS` / `WARN` / `UNDECIDED` / `FAIL` | 0 / 1 / 2 | 0 only if base VERIFIED and every mutant VIOLATION; 2 on SPEC ERROR / ERROR |
+| meta | `[meta] PASS` / `WARN` / `UNDECIDED` / `FAIL` | 0 / 1 / 2 | 0 only if base VERIFIED, at least one mutant, and every mutant VIOLATION; 2 on SPEC ERROR / ERROR |
 | prove | `VERIFIED` + `QED [name]` lines | 0 | Every def type-checked |
 | prove | `REJECTED` + `REJECTED [name]: ...` / `Parse error` | 1 | First failing def; later defs were not checked |
 | prove | `ERROR` (stderr) | 2 | Missing `xiryu-tt` or unreadable file |
@@ -59,12 +59,20 @@ and review the generated spec yourself — it is untrusted output.
 
 1. Write the spec (syntax: `references/xry-dsl.md`). Pick the mode:
    static rules → `mode bmc`, `steps 0`; "can this go wrong within K steps" → `mode bmc`, `steps K`;
-   "never, at any depth" → `mode induction`; "eventually / no livelock" → `mode ltl` (bounded).
+   "never, at any depth" → `mode induction`; "eventually / no livelock" → `mode ltl` (bounded) or
+   `mode ltl_complete` (unbounded once `steps` is large enough). Prefer `action name: guard => effect`
+   over raw `trans` for state machines: unmentioned variables keep their value automatically, but there is
+   no implicit stutter (add `action idle: true => true` if "nothing happens" is allowed). Add
+   `weak_fair`/`strong_fair`/`fair` only for fairness the real system guarantees, and report them as assumptions.
 2. `check`, then interpret with `references/interpreting-results.md`:
    - bmc VERIFIED = "no forbidden state within N steps" (every depth 0..N is checked). Say "up to N steps".
    - induction INCONCLUSIVE = no proof and no real counterexample. Add a helper invariant **as an extra
      `forbid`** (it gets proved too) that excludes the CTI's Step 0, or raise `steps`; never as `rule`.
-   - ltl VERIFIED = no lasso counterexample within N steps; no fairness; not a full liveness proof.
+   - ltl VERIFIED = no fair lasso counterexample within N steps; not a full liveness proof.
+   - ltl_complete VERIFIED = no fair counterexample at any length, under the fairness lines. INCONCLUSIVE:
+     raise `steps`. VACUOUS: no fair run exists within `steps` (fairness unsatisfiable, deadlock, or `steps` too small).
+   - `weak_fair A`/`strong_fair A` treat "A's guard holds" as "A is enabled": make each fair action's guard
+     imply its effect is possible, or VERIFIED can rest on runs being wrongly excluded.
 3. Sanity-check before reporting VERIFIED: contradictory `init`/`rule` are caught as VACUOUS, but a target
    made unreachable by over-strong `trans`/`rule` is not. Run a reachability probe (temporarily
    `forbid <state you expect to be reachable>` → must give VIOLATION) and `meta`; explain every WARN/UNDECIDED.

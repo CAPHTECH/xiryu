@@ -74,7 +74,7 @@ def find_cadical() -> str:
 # anything else does not speak the argv/stdin protocol this runner uses: e.g. the path-only
 # xiryu-kernel before protocol 2 would open a *file* named `-` instead of reading the
 # compiled CNF from stdin, so its verdict could be about a different formula.
-KERNEL_PROTOCOL = {"xiryu-kernel": "xiryu-kernel protocol 2", "xiryu-tt": "xiryu-tt protocol 1"}
+KERNEL_PROTOCOL = {"xiryu-kernel": "xiryu-kernel protocol 2", "xiryu-tt": "xiryu-tt protocol 2"}
 STALE_KERNEL_MSG = "kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build"
 
 # Binaries that passed the handshake in this run, keyed by path and file identity (a rebuilt
@@ -317,6 +317,27 @@ def verify_text(text: str) -> VerifyResult:
             ),
         )
 
+    # ltl / ltl_complete: a fair infinite run must exist within the bound, otherwise "no
+    # fair lasso violates the property" is vacuous (contradictory or unreachable fairness,
+    # or every run deadlocks). SAT is the good outcome; UNSAT is kernel-certified.
+    if mode in ("ltl", "ltl_complete"):
+        fair_status, _, _, fair_detail = _solve_and_certify(compiler.fair_run_cnf(spec))
+        if fair_status == "REJECTED":
+            return VerifyResult(status="REJECTED", mode=mode, phase="fair_run", detail=fair_detail)
+        if fair_status == "UNSAT":
+            return VerifyResult(
+                status="VACUOUS",
+                mode=mode,
+                phase="fair_run",
+                detail=(
+                    f"no fair infinite run (lasso) with {steps} transitions exists from init "
+                    f"(kernel-certified: {fair_detail}), so nothing was checked against the property "
+                    "and VERIFIED would be meaningless. Causes: fairness that cannot hold on any "
+                    "loop, every run deadlocks, or `steps` too small for a fair loop. Check "
+                    "fair/weak_fair/strong_fair, rule and deadlocks, or increase `steps`."
+                ),
+            )
+
     # Build, solve and discard one phase at a time; stop at the first terminal result
     # (iter_phases is lazy, so deeper phases are never constructed after it).
     for phase_name, compiled in compiler.iter_phases(spec):
@@ -341,11 +362,24 @@ def verify_text(text: str) -> VerifyResult:
                     "state. Add a helper `forbid` that excludes its Step 0, or increase `steps`."
                 ),
             )
+        if phase_name == "ltl_completeness":
+            return VerifyResult(
+                status="INCONCLUSIVE",
+                mode=mode,
+                phase=phase_name,
+                trace=trace,
+                detail=(
+                    f"no fair lasso within {steps} steps (kernel-certified), but a simple product "
+                    f"path of length {steps} exists; increase `steps` for an unbounded LTL proof."
+                ),
+            )
         return VerifyResult(
             status="VIOLATION", mode=mode, phase=phase_name, trace=trace, loop_start=loop_start
         )
     if mode == "induction":
         msg = "INFINITE-STEP VERIFIED (k-Induction)"
+    elif mode == "ltl_complete":
+        msg = f"INFINITE-STEP VERIFIED (complete LTL, steps={steps})"
     elif mode == "ltl":
         msg = f"NO LASSO WITHIN {steps} STEPS (bounded LTL)"
     else:
@@ -377,6 +411,7 @@ def run_tt_proof(xrytt_path: Path) -> VerifyResult:
 
 
 CTI_TITLE = "Counterexample-to-Induction (CTI) Trace (Step 0 may be unreachable):"
+COMPLETENESS_TITLE = "Simple Product Path Witness (completeness bound not yet reached):"
 
 
 def _format_state(state: dict) -> str:
@@ -414,7 +449,10 @@ def print_check_result(res: VerifyResult) -> int:
     """Print a `check` result in the CLI format; return its exit code."""
     print(f"[xiryu] Result: {res.status}")
     if res.trace:
-        title = CTI_TITLE if res.status == "INCONCLUSIVE" else "Counterexample Trace:"
+        if res.status == "INCONCLUSIVE":
+            title = COMPLETENESS_TITLE if res.phase == "ltl_completeness" else CTI_TITLE
+        else:
+            title = "Counterexample Trace:"
         print(format_trace(res.trace, res.loop_start, title))
     if res.detail:
         print(f"[xiryu] Detail: {res.detail}")

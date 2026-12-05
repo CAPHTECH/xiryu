@@ -246,7 +246,7 @@ fn usage_and_missing_file_exit_2() {
 fn protocol_handshake_is_one_exact_line() {
     let o = run_with_timeout(TT, &[std::path::Path::new("--protocol")], T);
     assert_eq!(o.code, Some(0), "{:?}", o);
-    assert_eq!(o.stdout, "xiryu-tt protocol 1\n");
+    assert_eq!(o.stdout, "xiryu-tt protocol 2\n");
     assert!(o.stderr.is_empty(), "{:?}", o);
     let d = scratch_dir("ttproto");
     write(&d, "--protocol", "(def a Nat Zero)\n");
@@ -410,4 +410,73 @@ fn expensive_invalid_equation_is_not_accepted() {
     let o = tt_src_timeout(&src, Duration::from_secs(15));
     eprintln!("expensive case: code={:?} timed_out={}", o.code, o.timed_out);
     assert!(!o.accepted() && !o.stdout.contains("VERIFIED (ALL"), "{:?}", o);
+}
+
+// ------------------------------------------------------------------ shorthands & readable errors
+
+#[test]
+fn surface_shorthands_work_and_invalid_forms_reject() {
+    let proof = "
+    (def add (-> Nat Nat Nat)
+      (Lam ((x Nat) (y Nat))
+        (NatRec (Lam _ Nat Nat) y (Lam ((_ Nat) (ih Nat)) (Succ ih)) x)))
+    (def two_plus_two (Eq Nat (App add 2 2) 4) (Refl Nat 4))
+    (def zero_eq (Eq Nat 0 Zero) (Refl Nat 0))
+    (def multi_pi (Pi ((x Nat) (y Nat)) (Eq Nat (App add x y) (App add x y)))
+      (Lam ((x Nat) (y Nat)) (Refl Nat (App add x y))))
+    ";
+    assert_qed(&tt_src(proof), &["add", "two_plus_two", "zero_eq", "multi_pi"]);
+
+    // Numeric literal upper bound (1024 allowed, 1025 rejected)
+    assert_qed(&tt_src("(def big Nat 1024)"), &["big"]);
+    assert_rejected(&tt_src("(def too_big Nat 1025)"), "Natural number literal too large");
+
+    // Malformed shorthands must be rejected cleanly
+    assert_rejected(&tt_src("(def bad Nat (App add))"), "Parse error");
+    assert_rejected(&tt_src("(def bad (Type 0) (-> Nat))"), "Parse error");
+    assert_rejected(&tt_src("(def bad (Type 0) (Lam () Nat))"), "Expected at least one");
+    assert_rejected(&tt_src("(def 0 Nat Zero)"), "Expected (def name type term)");
+    assert_rejected(&tt_src("(def bad (-> Nat Nat) (Lam 0 Nat Zero))"), "Expected var");
+}
+
+#[test]
+fn error_messages_use_surface_syntax_and_clean_names() {
+    // 1. Unshadowed binder name `m` must not appear as `m;109` or Rust Debug syntax.
+    let o = tt_src(&with_add(
+        "(def bad (Pi m Nat (Eq Nat (App add m Zero) m)) (Lam m Nat (Refl Nat m)))",
+    ));
+    assert_rejected(&o, "Type mismatch");
+    assert!(o.stderr.contains("(Eq Nat (App add m Zero) m)"), "stderr: {}", o.stderr);
+    assert!(o.stderr.contains("(Eq Nat m m)"), "stderr: {}", o.stderr);
+    assert!(!o.stderr.contains("m;"), "internal suffix leaked: {}", o.stderr);
+    assert!(!o.stderr.contains("Eq("), "Rust debug leaked: {}", o.stderr);
+    assert!(!o.stderr.contains("Var("), "Rust debug leaked: {}", o.stderr);
+    assert!(!o.stderr.contains("App("), "Rust debug leaked: {}", o.stderr);
+
+    // 2. Shadowed binder `A` in `Pi` is disambiguated cleanly as `A#1` vs `A#2` (not `A;1`).
+    let o = tt_src(
+        "(def coerce (Pi A (Type 0) (Pi x A (Pi A (Type 0) A)))
+           (Lam A (Type 0) (Lam x A (Lam A (Type 0) x))))",
+    );
+    assert_rejected(&o, "Type mismatch");
+    assert!(o.stderr.contains("A#1"), "expected disambiguated A#1 in {}", o.stderr);
+    assert!(o.stderr.contains("A#2"), "expected disambiguated A#2 in {}", o.stderr);
+    assert!(!o.stderr.contains(";"), "internal suffix leaked: {}", o.stderr);
+}
+
+#[test]
+fn arrow_binder_does_not_capture_user_underscore() {
+    // `(-> A B)` is non-dependent: a user `_` inside B refers to the global def, not to
+    // the arrow's binder. Before the fix the arrow bound the surface name `_`.
+    assert_qed(
+        &tt_src("(def _ Nat 1)\n(def g (-> Nat (Eq Nat _ 1)) (Lam x Nat (Refl Nat 1)))"),
+        &["_", "g"],
+    );
+    // Read as written, this says (Nat -> 0 = 0) -> 1 = 0, which is false: must be rejected.
+    assert_rejected(
+        &tt_src(
+            "(def _ Nat 0)\n(def oops (-> (-> Nat (Eq Nat _ 0)) (Eq Nat 1 0))\n  (Lam h (Pi n Nat (Eq Nat n 0)) (App h 1)))",
+        ),
+        "Type mismatch",
+    );
 }

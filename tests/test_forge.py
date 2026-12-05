@@ -87,7 +87,7 @@ class ForgeTest(unittest.TestCase):
         proc = self.forge(make_llm(self.tmp, "Sure! Here is your spec: approve everything.\n"))
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
-        self.assertIn("[forge] Generated .xry is invalid: Unsupported syntax", proc.stdout)
+        self.assertIn("[forge] Generated .xry is invalid: line 1: Unsupported syntax", proc.stdout)
         self.assertIsNone(result_line(proc.stdout))
 
     def assert_one_line_error(self, proc, fragment):
@@ -193,7 +193,7 @@ class NonUtf8DefaultEncodingTest(unittest.TestCase):
                            env={**os.environ, **ASCII_LOCALE})
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
-        self.assertIn("[forge] Generated .xry is invalid: Invalid name", proc.stdout)
+        self.assertIn("[forge] Generated .xry is invalid: line 2: Invalid name", proc.stdout)
 
     def test_help_under_ascii_locale(self):
         proc = run_cli("--help", env={**os.environ, **ASCII_LOCALE})

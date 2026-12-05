@@ -31,10 +31,12 @@ fn tokenize(s: &str) -> Vec<String> {
     tokens
 }
 
-/// Binder / definition names: any token except the parentheses.
+const MAX_NAT_LITERAL: usize = 1024;
+
+/// Binder / definition names: any non-numeric token except the parentheses.
 fn parse_name(tokens: &[String], pos: &mut usize) -> Result<String, String> {
     let x = tokens.get(*pos).ok_or("Expected var")?;
-    if x == "(" || x == ")" {
+    if x == "(" || x == ")" || x.chars().all(|c| c.is_ascii_digit()) {
         return Err(format!("Expected var, got '{}'", x));
     }
     *pos += 1;
@@ -56,22 +58,77 @@ fn parse_term(tokens: &[String], pos: &mut usize) -> Result<Term, String> {
                     *pos += 1;
                     Term::Type(lvl)
                 }
-                "Pi" => {
-                    let x = parse_name(tokens, pos)?;
-                    let a = parse_term(tokens, pos)?;
-                    let b = parse_term(tokens, pos)?;
-                    Term::Pi(x, Box::new(a), Box::new(b))
+                "Pi" | "Lam" => {
+                    if tokens.get(*pos).map(|s| s.as_str()) == Some("(") {
+                        *pos += 1;
+                        let mut binders = Vec::new();
+                        while tokens.get(*pos).map(|s| s.as_str()) == Some("(") {
+                            *pos += 1;
+                            let x = parse_name(tokens, pos)?;
+                            let a = parse_term(tokens, pos)?;
+                            if tokens.get(*pos).map(|s| s.as_str()) != Some(")") {
+                                return Err("Expected ')'".into());
+                            }
+                            *pos += 1;
+                            binders.push((x, a));
+                        }
+                        if binders.is_empty() {
+                            return Err("Expected at least one (name Type) binder".into());
+                        }
+                        if tokens.get(*pos).map(|s| s.as_str()) != Some(")") {
+                            return Err("Expected ')'".into());
+                        }
+                        *pos += 1;
+                        let mut acc = parse_term(tokens, pos)?;
+                        for (x, a) in binders.into_iter().rev() {
+                            acc = if head == "Pi" {
+                                Term::Pi(x, Box::new(a), Box::new(acc))
+                            } else {
+                                Term::Lam(x, Box::new(a), Box::new(acc))
+                            };
+                        }
+                        acc
+                    } else {
+                        let x = parse_name(tokens, pos)?;
+                        let a = parse_term(tokens, pos)?;
+                        let b = parse_term(tokens, pos)?;
+                        if head == "Pi" {
+                            Term::Pi(x, Box::new(a), Box::new(b))
+                        } else {
+                            Term::Lam(x, Box::new(a), Box::new(b))
+                        }
+                    }
                 }
-                "Lam" => {
-                    let x = parse_name(tokens, pos)?;
-                    let a = parse_term(tokens, pos)?;
-                    let b = parse_term(tokens, pos)?;
-                    Term::Lam(x, Box::new(a), Box::new(b))
+                "->" => {
+                    let mut tys = Vec::new();
+                    tys.push(parse_term(tokens, pos)?);
+                    tys.push(parse_term(tokens, pos)?);
+                    while tokens.get(*pos).map(|s| s.as_str()) != Some(")") {
+                        if tokens.get(*pos).is_none() {
+                            return Err("Unexpected EOF".into());
+                        }
+                        tys.push(parse_term(tokens, pos)?);
+                    }
+                    let mut acc = tys.pop().unwrap();
+                    for ty in tys.into_iter().rev() {
+                        // "_;" contains `;`, which no user token can, so the arrow binder never
+                        // captures a user name (a user `_` in A2..R stays free).
+                        acc = Term::Pi("_;".to_string(), Box::new(ty), Box::new(acc));
+                    }
+                    acc
                 }
                 "App" => {
-                    let f = parse_term(tokens, pos)?;
-                    let a = parse_term(tokens, pos)?;
-                    Term::App(Box::new(f), Box::new(a))
+                    let mut acc = parse_term(tokens, pos)?;
+                    let first = parse_term(tokens, pos)?;
+                    acc = Term::App(Box::new(acc), Box::new(first));
+                    while tokens.get(*pos).map(|s| s.as_str()) != Some(")") {
+                        if tokens.get(*pos).is_none() {
+                            return Err("Unexpected EOF".into());
+                        }
+                        let arg = parse_term(tokens, pos)?;
+                        acc = Term::App(Box::new(acc), Box::new(arg));
+                    }
+                    acc
                 }
                 "Succ" => Term::Succ(Box::new(parse_term(tokens, pos)?)),
                 "NatRec" => {
@@ -110,7 +167,22 @@ fn parse_term(tokens: &[String], pos: &mut usize) -> Result<Term, String> {
             Ok(res)
         }
         ")" => Err("Unexpected ')'".into()),
-        other => Ok(Term::Var(other.to_string())),
+        other => {
+            if other.chars().all(|c| c.is_ascii_digit()) {
+                let n = other
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|&v| v <= MAX_NAT_LITERAL)
+                    .ok_or_else(|| format!("Natural number literal too large (max {})", MAX_NAT_LITERAL))?;
+                let mut acc = Term::Zero;
+                for _ in 0..n {
+                    acc = Term::Succ(Box::new(acc));
+                }
+                Ok(acc)
+            } else {
+                Ok(Term::Var(other.to_string()))
+            }
+        }
     }
 }
 
@@ -277,12 +349,173 @@ fn def_eq(t1: &Term, t2: &Term, defs: &HashMap<String, Term>, c: &mut usize) -> 
     }
 }
 
+fn split_internal_name(name: &str) -> (&str, bool) {
+    match name.split_once(';') {
+        Some((base, _)) => (base, true),
+        None => (name, false),
+    }
+}
+
+fn push_unique(vec: &mut Vec<String>, val: &str) {
+    if !vec.iter().any(|s| s == val) {
+        vec.push(val.to_string());
+    }
+}
+
+fn collect_names(t: &Term, seen: &mut HashMap<String, Vec<String>>) {
+    match t {
+        Term::Type(_) | Term::Nat | Term::Zero => {}
+        Term::Var(x) => {
+            let (base, _) = split_internal_name(x);
+            push_unique(seen.entry(base.to_string()).or_default(), x);
+        }
+        Term::Pi(x, a, b) | Term::Lam(x, a, b) => {
+            collect_names(a, seen);
+            let (base, _) = split_internal_name(x);
+            push_unique(seen.entry(base.to_string()).or_default(), x);
+            collect_names(b, seen);
+        }
+        Term::App(f, a) => {
+            collect_names(f, seen);
+            collect_names(a, seen);
+        }
+        Term::Succ(n) => collect_names(n, seen),
+        Term::NatRec(p, b, s, n) => {
+            collect_names(p, seen);
+            collect_names(b, seen);
+            collect_names(s, seen);
+            collect_names(n, seen);
+        }
+        Term::Eq(a, x, y) => {
+            collect_names(a, seen);
+            collect_names(x, seen);
+            collect_names(y, seen);
+        }
+        Term::Refl(a, x) => {
+            collect_names(a, seen);
+            collect_names(x, seen);
+        }
+        Term::EqRec(a, x, p, px, y, eq) => {
+            collect_names(a, seen);
+            collect_names(x, seen);
+            collect_names(p, seen);
+            collect_names(px, seen);
+            collect_names(y, seen);
+            collect_names(eq, seen);
+        }
+    }
+}
+
+fn build_display_map(terms: &[&Term]) -> HashMap<String, String> {
+    let mut seen: HashMap<String, Vec<String>> = HashMap::new();
+    for t in terms {
+        collect_names(t, &mut seen);
+    }
+    let mut map = HashMap::new();
+    for (base, variants) in seen {
+        if variants.len() == 1 {
+            map.insert(variants[0].clone(), base);
+        } else {
+            let mut idx = 1usize;
+            for v in variants {
+                if !split_internal_name(&v).1 {
+                    map.insert(v, base.clone());
+                } else {
+                    map.insert(v, format!("{}#{}", base, idx));
+                    idx += 1;
+                }
+            }
+        }
+    }
+    map
+}
+
+fn is_non_dep_arrow(x: &str, b: &Term) -> bool {
+    if split_internal_name(x).0 != "_" {
+        return false;
+    }
+    let mut fv = HashSet::new();
+    free_vars(b, &mut fv);
+    !fv.contains(x)
+}
+
+fn format_term(t: &Term, map: &HashMap<String, String>) -> String {
+    let disp = |x: &str| -> String {
+        map.get(x)
+            .cloned()
+            .unwrap_or_else(|| split_internal_name(x).0.to_string())
+    };
+    match t {
+        Term::Type(u) => format!("(Type {})", u),
+        Term::Nat => "Nat".to_string(),
+        Term::Zero => "Zero".to_string(),
+        Term::Var(x) => disp(x),
+        Term::Succ(n) => format!("(Succ {})", format_term(n, map)),
+        Term::Pi(x, a, b) => {
+            if is_non_dep_arrow(x, b) {
+                let mut parts = vec![format_term(a, map)];
+                let mut cur = b.as_ref();
+                while let Term::Pi(x2, a2, b2) = cur {
+                    if is_non_dep_arrow(x2, b2) {
+                        parts.push(format_term(a2, map));
+                        cur = b2.as_ref();
+                    } else {
+                        break;
+                    }
+                }
+                parts.push(format_term(cur, map));
+                format!("(-> {})", parts.join(" "))
+            } else {
+                format!("(Pi {} {} {})", disp(x), format_term(a, map), format_term(b, map))
+            }
+        }
+        Term::Lam(x, a, b) => {
+            format!("(Lam {} {} {})", disp(x), format_term(a, map), format_term(b, map))
+        }
+        Term::App(f, a) => {
+            let mut args = vec![a.as_ref()];
+            let mut head = f.as_ref();
+            while let Term::App(f2, a2) = head {
+                args.push(a2.as_ref());
+                head = f2.as_ref();
+            }
+            args.reverse();
+            let mut s = format!("(App {}", format_term(head, map));
+            for arg in args {
+                s.push(' ');
+                s.push_str(&format_term(arg, map));
+            }
+            s.push(')');
+            s
+        }
+        Term::NatRec(p, b, s, n) => format!(
+            "(NatRec {} {} {} {})",
+            format_term(p, map), format_term(b, map), format_term(s, map), format_term(n, map)
+        ),
+        Term::Eq(a, x, y) => format!(
+            "(Eq {} {} {})",
+            format_term(a, map), format_term(x, map), format_term(y, map)
+        ),
+        Term::Refl(a, x) => format!("(Refl {} {})", format_term(a, map), format_term(x, map)),
+        Term::EqRec(a, x, p, px, y, eq) => format!(
+            "(EqRec {} {} {} {} {} {})",
+            format_term(a, map), format_term(x, map), format_term(p, map),
+            format_term(px, map), format_term(y, map), format_term(eq, map)
+        ),
+    }
+}
+
+fn pretty_single(t: &Term) -> String {
+    let map = build_display_map(&[t]);
+    format_term(t, &map)
+}
+
 fn infer(t: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<String, Term>, c: &mut usize) -> Result<Term, String> {
     match t {
         Term::Type(u) => u.checked_add(1).map(Term::Type).ok_or_else(|| "Universe level overflow".to_string()),
         Term::Nat => Ok(Term::Type(0)),
         Term::Zero => Ok(Term::Nat),
-        Term::Var(x) => ctx.get(x).cloned().ok_or_else(|| format!("Unbound var: {}", x)),
+        Term::Var(x) => ctx.get(x).cloned().ok_or_else(|| format!("Unbound var: {}", split_internal_name(x).0)),
         Term::Succ(n) => {
             check(n, &Term::Nat, ctx, defs, c)?;
             Ok(Term::Nat)
@@ -306,7 +539,7 @@ fn infer(t: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<String, Term>, c:
                 check(a, &dom, ctx, defs, c)?;
                 Ok(subst(&cod, &x, a, c))
             }
-            other => Err(format!("Expected Pi type in App, got {:?}", other)),
+            other => Err(format!("Expected Pi type in App, got {}", pretty_single(&other))),
         },
         Term::NatRec(p, base, step, n) => {
             let p_ty = whnf(&infer(p, ctx, defs, c)?, defs, c);
@@ -365,7 +598,7 @@ fn infer(t: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<String, Term>, c:
 fn expect_type(t: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<String, Term>, c: &mut usize) -> Result<usize, String> {
     match whnf(&infer(t, ctx, defs, c)?, defs, c) {
         Term::Type(u) => Ok(u),
-        other => Err(format!("Expected Type, got {:?}", other)),
+        other => Err(format!("Expected Type, got {}", pretty_single(&other))),
     }
 }
 
@@ -374,13 +607,18 @@ fn check(t: &Term, expected: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<
     if def_eq(&actual, expected, defs, c) {
         Ok(())
     } else {
-        Err(format!("Type mismatch:\n  expected: {:?}\n  actual:   {:?}", expected, actual))
+        // Each line is numbered on its own: `x#1` on one line need not be `x#1` on the other.
+        Err(format!(
+            "Type mismatch:\n  expected: {}\n  actual:   {}",
+            pretty_single(expected),
+            pretty_single(&actual),
+        ))
     }
 }
 
 /// The caller-facing protocol, answered by `xiryu-tt --protocol` (a proof file literally named
 /// `--protocol` is passed as `./--protocol`).
-const PROTOCOL: &str = "xiryu-tt protocol 1";
+const PROTOCOL: &str = "xiryu-tt protocol 2";
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -407,7 +645,7 @@ fn main() {
         }
         pos += 2;
         let name = match tokens.get(pos).map(|s| s.as_str()) {
-            Some(n) if n != "(" && n != ")" => n.to_string(),
+            Some(n) if n != "(" && n != ")" && !n.chars().all(|c| c.is_ascii_digit()) => n.to_string(),
             _ => {
                 eprintln!("Expected (def name type term)");
                 process::exit(1);

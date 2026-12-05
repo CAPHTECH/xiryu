@@ -26,13 +26,22 @@ All setup errors are one line on stderr starting with `[xiryu] ERROR: `, exit co
 | `[xiryu] ERROR: CaDiCaL SAT solver not found on PATH; install it (...) or set XIRYU_CADICAL ...` | no cadical | `sudo apt install cadical` / `brew install cadical`, or `export XIRYU_CADICAL=/path/to/cadical` |
 | `[xiryu] ERROR: XIRYU_CADICAL=<path> is not an executable file; ...` | wrong `XIRYU_CADICAL` (it is not ignored in favour of PATH) | fix or `unset XIRYU_CADICAL` |
 | `[xiryu] ERROR: kernel binary not built: .../target/debug/xiryu-kernel (run ...cargo build)` (or `xiryu-tt`) | kernels not built (or only `--release`) | `(cd "$XIRYU/xiryu-kernel" && cargo build)` |
-| `[xiryu] ERROR: kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build (...)` | the kernel in `target/debug/` was built from older sources (or is not a xiryu kernel): it did not answer `--protocol` with exactly `xiryu-kernel protocol 2` / `xiryu-tt protocol 1`. No verdict was read from it | `(cd "$XIRYU/xiryu-kernel" && cargo build)`; check with `"$XIRYU/xiryu-kernel/target/debug/xiryu-kernel" --protocol` |
+| `[xiryu] ERROR: kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build (...)` | the kernel in `target/debug/` was built from older sources (or is not a xiryu kernel): it did not answer `--protocol` with exactly `xiryu-kernel protocol 2` / `xiryu-tt protocol 2`. No verdict was read from it | `(cd "$XIRYU/xiryu-kernel" && cargo build)`; check with `"$XIRYU/xiryu-kernel/target/debug/xiryu-kernel" --protocol` |
 | `[xiryu] ERROR: cannot read <path>: No such file or directory` | wrong spec/proof path (any command) | fix the path (relative to your cwd) |
 | `[xiryu] ERROR: CaDiCaL exited with code N: ...` | solver failed (not SAT/UNSAT) | inspect the message; usually a broken cadical install |
 | `[xiryu] ERROR: cannot run CaDiCaL (...)` / `CaDiCaL wrote non-UTF-8 output` | the solver file cannot be executed (e.g. a wrapper script whose interpreter is missing) or is not CaDiCaL | point `XIRYU_CADICAL` at a working cadical (a relative path is resolved against the cwd) |
 | `[xiryu] ERROR: CaDiCaL answered SAT without a valid model (...)` / `answered UNSAT but wrote no proof file` | the solver's answer is not usable (model missing, contradictory or falsifying a clause; no DRAT file): no verdict is derived from it | use a real CaDiCaL; a wrapper must pass the model (`v` lines) and the proof file through unchanged |
 | `[xiryu] ERROR: xiryu-kernel was killed by signal N` / `exited with unexpected code N` (or `xiryu-tt`) | the kernel crashed or was killed (e.g. out of memory); this is not a REJECTED certificate/proof | rerun; rebuild the kernels if it persists |
 | `usage: xiryu ... invalid choice` (exit 2) | subcommand and file passed as one quoted string, or a typo | `python3 "$XIRYU/xiryu.py" check file.xry` |
+
+Not errors, but common surprises:
+
+| Symptom | Cause | Fix |
+| :--- | :--- | :--- |
+| `ltl_complete` stays `INCONCLUSIVE` as `steps` grows, or each run takes minutes | the bound needed is the longest simple path in state × monitor × fairness tracker; it grows with the reachable state space and the number of fairness lines (Peterson: `steps 13`, about 25 s) | shrink the model (fewer values per `int`/`enum`, drop irrelevant variables), or report the bounded result of `mode ltl` honestly |
+| `ltl` / `ltl_complete` gives `VACUOUS` with `no fair infinite run (lasso) ...` | unsatisfiable fairness, every run deadlocks (with `action`s: no action can run), or `steps` too small for a fair loop | see interpreting-results.md, VACUOUS |
+| `[meta] FAIL: no mutants generated ...` (exit 1) | the spec has no `rule`/`trans`/`action`/fairness line to weaken | nothing to mutation-test; use a reachability probe instead |
+| `prove` stops with the stale-kernel ERROR after updating xiryu | `xiryu-tt` must now answer `xiryu-tt protocol 2` (the shorthand syntax changed the protocol) | `(cd "$XIRYU/xiryu-kernel" && cargo build)` |
 
 The kernel is needed for every UNSAT answer, so without a built kernel almost every `check` stops with the
 kernel ERROR. A run whose first queries are SAT (e.g. a violation at step 0) can still print VIOLATION

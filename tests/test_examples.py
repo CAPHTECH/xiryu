@@ -20,6 +20,8 @@ CHECK_EXPECTED = {
     "poc_retry/retry_limit.xry": ("VERIFIED", "INFINITE-STEP VERIFIED (k-Induction)", 0),
     # Deliberately buggy demo (see the comment in the file): review can loop forever.
     "poc_ltl/liveness_approval.xry": ("VIOLATION", None, 1),
+    "poc_peterson/peterson_safety.xry": ("VERIFIED", "INFINITE-STEP VERIFIED (k-Induction)", 0),
+    "poc_peterson/peterson_liveness.xry": ("VERIFIED", "INFINITE-STEP VERIFIED (complete LTL, steps=13)", 0),
     "self_verify/xiryu_arch.xry": ("VERIFIED", "VERIFIED UP TO 2 STEPS (BMC)", 0),
 }
 PROVE_EXPECTED = {

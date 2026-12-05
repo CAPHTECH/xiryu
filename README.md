@@ -9,7 +9,7 @@
 ## Concept & Name Origin
 
 Named after **Sairyu (犀龍)**, the legendary Rhino-Dragon from the folklore of Azumino, Nagano, Japan:
-* **Rhino (`xiryu-kernel` & `xiryu-tt`):** Minimal (a few hundred lines each), zero-dependency Rust proof checkers forming the Trusted Computing Base (TCB), small enough to be audited line by line. Line counts (`wc -l`, including comments and blank lines): `xiryu-kernel/src/main.rs` has 626 lines, of which about 314 (lines 1–314) are the checker itself and the rest are Kani harnesses and unit tests; `xiryu-kernel/src/bin/xiryu-tt.rs` has 441 lines (its tests live in `xiryu-kernel/tests/`, not counted). Only parts of the DRAT kernel are formally checked, and `xiryu-tt` has no formal proof (see [Self-Verification](#self-verification--chain-of-trust)).
+* **Rhino (`xiryu-kernel` & `xiryu-tt`):** Minimal (a few hundred lines each), zero-dependency Rust proof checkers forming the Trusted Computing Base (TCB), small enough to be audited line by line. Line counts (`wc -l`, including comments and blank lines): `xiryu-kernel/src/main.rs` has 626 lines, of which about 314 (lines 1–314) are the checker itself and the rest are Kani harnesses and unit tests; `xiryu-kernel/src/bin/xiryu-tt.rs` has 679 lines (its tests live in `xiryu-kernel/tests/`, not counted). Only parts of the DRAT kernel are formally checked, and `xiryu-tt` has no formal proof (see [Self-Verification](#self-verification--chain-of-trust)).
 * **Dragon (`xiryu-forge`):** Untrusted AI-assisted frontend that translates natural language requirements into domain-specific formal languages (`.xry`) or dependent-type proof terms (`.xrytt`).
 
 By separating synthesis from verification (the **de Bruijn criterion** applied to AI), `xiryu` extracts mathematical certainty from untrusted AI outputs.
@@ -23,9 +23,10 @@ By separating synthesis from verification (the **de Bruijn criterion** applied t
 | **Static Constraint Verification** | `xiryu-kernel` (DRAT) | RBAC policies, feature-flag conflicts, business rule consistency |
 | **Bounded Model Checking (BMC)** | `xiryu-kernel` (DRAT) | State-transition safety within $K$ steps (every depth $0..K$ is checked) with shortest-depth counterexample traces |
 | **k-Induction** | `xiryu-kernel` (DRAT) | **Infinite-step** safety proofs with `enum` and bounded `int` (one-hot); a failed inductive step is reported `INCONCLUSIVE`, never as a proof or a violation |
-| **Linear Temporal Logic (LTL)** | `xiryu-kernel` (DRAT) | **Bounded** liveness checking (`eventually`, `always_eventually`): searches lasso-shaped counterexamples with at most $N$ transitions; no lasso within $N$ is not a full liveness proof. A reported lasso always has exactly $N$ transitions (one query at the requested bound), not necessarily the shortest one |
+| **Linear Temporal Logic (LTL)** | `xiryu-kernel` (DRAT) | Fair bounded & **unbounded** liveness (`eventually`, `always_eventually`, `fair`, `weak_fair`, `strong_fair`): `mode ltl` searches fair lassos within $N$ transitions; `mode ltl_complete` adds a DRAT-certified simple product-path completeness check for `INFINITE-STEP VERIFIED` proofs |
+| **Action Modeling & Expressions** | `xiryu-forge` (Tseitin CNF) | Full boolean expressions (`and`, `or`, `not`, `->`, `<->`, `()`, `true`, `false`), `unchanged(...)`, and `action name: guard => effect` with automatic frame conditions |
 | **Meta-Verification** | `xiryu-forge/mutator.py` | Mutation testing of specs/rules to catch weak or vacuous checks |
-| **Dependent-Type Theorem Proving** | `xiryu-tt` (Type Theory) | Deductive proofs with mathematical induction (`NatRec`) and equality (`EqRec`) |
+| **Dependent-Type Theorem Proving** | `xiryu-tt` (Type Theory) | Deductive proofs with `NatRec`, `EqRec`, surface shorthands (`App`, `->`, multi-binders, numeric literals), and readable S-expression diagnostics |
 
 ---
 
@@ -50,7 +51,7 @@ Do this before running any `xiryu.py` command. `xiryu.py` uses only the debug bi
 (a `--release` build alone is not enough); if they are missing it prints a one-line `[xiryu] ERROR` and exits with code 2.
 Rebuild after every source update: before it gives a kernel any certificate or proof, each run asks it once for its
 protocol (`xiryu-kernel --protocol` must print exactly `xiryu-kernel protocol 2`, `xiryu-tt --protocol` exactly
-`xiryu-tt protocol 1`, exit 0). A binary built from older sources answers differently (the path-only kernel prints its
+`xiryu-tt protocol 2`, exit 0). A binary built from older sources answers differently (the path-only kernel prints its
 usage), and xiryu stops with `[xiryu] ERROR: kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build`
 (exit 2) instead of reading a verdict from it.
 
@@ -69,6 +70,12 @@ python3 xiryu.py check examples/poc_retry/retry_limit.xry
 # LTL livelock detection (intentionally buggy spec) -> VIOLATION with a lasso trace, exit 1
 python3 xiryu.py check examples/poc_ltl/liveness_approval.xry
 
+# Peterson's mutual exclusion safety (action + auto-frame + k-Induction) -> VERIFIED, exit 0
+python3 xiryu.py check examples/poc_peterson/peterson_safety.xry
+
+# Peterson's starvation-freedom (weak_fair + complete LTL) -> INFINITE-STEP VERIFIED, exit 0
+python3 xiryu.py check examples/poc_peterson/peterson_liveness.xry
+
 # Meta-verification (mutation testing)           -> 5x "[meta] PASS (caught)", exit 0
 python3 xiryu.py meta examples/poc_approval/approval.xry
 
@@ -85,14 +92,14 @@ Read the status line (`[xiryu] Result: ...`), not only the exit code.
 
 | Command | Status | Exit | Meaning |
 | :--- | :--- | :---: | :--- |
-| `check`, `forge` | `VERIFIED` | 0 | Every UNSAT certificate was accepted by `xiryu-kernel`. The `Detail:` line states the scope: `VERIFIED UP TO N STEPS (BMC)` = no forbidden state is reachable within N transitions; `INFINITE-STEP VERIFIED (k-Induction)` = at any depth; `NO LASSO WITHIN N STEPS (bounded LTL)` = no lasso-shaped counterexample with at most N transitions (bounded; not a full liveness proof). |
+| `check`, `forge` | `VERIFIED` | 0 | Every UNSAT certificate was accepted by `xiryu-kernel`. The `Detail:` line states the scope: `VERIFIED UP TO N STEPS (BMC)` = no forbidden state is reachable within N transitions; `INFINITE-STEP VERIFIED (k-Induction)` = safety at any depth; `NO LASSO WITHIN N STEPS (bounded LTL)` = no fair lasso within N transitions (bounded); `INFINITE-STEP VERIFIED (complete LTL, steps=N)` = no fair counterexample of any length (simple product-path completeness), under the `rule` and fairness assumptions; deadlocking runs are never counterexamples. |
 | | `VIOLATION` | 1 | Counterexample trace starting from `init` (solver model; before it is used it must assign every CNF variable exactly once and satisfy every clause, but it is not kernel-checked). BMC / k-induction traces end at the shallowest violating step. LTL traces have exactly N transitions (the requested bound, not necessarily the shortest lasso); the last step equals the `[LOOP START]` step. |
-| | `SPEC ERROR` | 2 | Invalid `.xry`: one line `[xiryu] SPEC ERROR: <msg>` on stderr, nothing verified. (`forge` prints `[forge] Generated .xry is invalid: <msg>` instead.) |
+| | `SPEC ERROR` | 2 | Invalid `.xry`: one line `[xiryu] SPEC ERROR: line N: <msg>` (with 1-based line number when tied to a directive) on stderr, nothing verified. (`forge` prints `[forge] Generated .xry is invalid: ...` instead.) |
 | | `ERROR` | 2 | Missing CaDiCaL / kernel, unreadable input file, or a tool failure: CaDiCaL cannot be started, exits with a code other than 10/20, writes non-UTF-8 output, answers SAT with a missing, contradictory or clause-falsifying model, or answers UNSAT without a proof file; a kernel cannot be started, is killed by a signal or exits with an unexpected code. One line `[xiryu] ERROR: <msg>` on stderr, no `Result:` line. `forge` uses the same line for an unreadable requirements file, an unwritable `-o` file, an empty or unparsable `--llm-cmd`, and an LLM command that is not found, fails or writes non-UTF-8 output (on stdout or stderr). |
-| | `INCONCLUSIVE` | 3 | k-induction only: no violation within `steps` from `init` (kernel-certified), but the inductive step failed. The printed trace is a counterexample to induction (CTI) whose Step 0 may be unreachable. Add helper `forbid` invariants that exclude it, or increase `steps`. |
-| | `VACUOUS` | 3 | The `init` + `rule` constraints are contradictory (kernel-certified UNSAT at step 0), so any VERIFIED would be meaningless. |
+| | `INCONCLUSIVE` | 3 | `induction`: no violation within `steps` from `init` (kernel-certified), but the inductive step failed (CTI trace whose Step 0 may be unreachable; add helper `forbid` invariants or increase `steps`). `ltl_complete`: no fair lasso within `steps`, but a simple product path of length `steps` still exists (increase `steps`). |
+| | `VACUOUS` | 3 | The `init` + `rule` constraints are contradictory (kernel-certified UNSAT at step 0), or, in `ltl` / `ltl_complete`, no fair infinite run with N transitions exists from `init` (fairness that cannot hold, every run deadlocks, or N too small; kernel-certified). Any VERIFIED would be meaningless. |
 | | `REJECTED` | 4 | `xiryu-kernel` refused the solver's UNSAT certificate (of a verification phase or of the vacuity check): the proof does not establish UNSAT, or the proof/CNF does not parse (kernel exit 1 or 2). No conclusion either way. |
-| `meta` | `[meta] ...` lines | 0 / 1 / 2 | 0: base spec VERIFIED and every mutant is a `VIOLATION` (`PASS (caught)`). 1: base not VERIFIED (`FAIL`), or a mutant still VERIFIED (`WARN`) or `UNDECIDED` (INCONCLUSIVE / VACUOUS / REJECTED / SPEC ERROR; not counted as caught). 2: SPEC ERROR / ERROR. |
+| `meta` | `[meta] ...` lines | 0 / 1 / 2 | Mutants: each `rule` / `trans` / `fair` / `weak_fair` / `strong_fair` line deleted, each `action` guard replaced by `true`. 0: base spec VERIFIED, at least one mutant, and every mutant is a `VIOLATION` (`PASS (caught)`). 1: base not VERIFIED (`FAIL`), no mutant generated (`FAIL`), or a mutant still VERIFIED (`WARN`) or `UNDECIDED` (INCONCLUSIVE / VACUOUS / REJECTED / SPEC ERROR; not counted as caught). 2: SPEC ERROR / ERROR. |
 | `prove` | `VERIFIED` | 0 | Every `(def ...)` type-checked in `xiryu-tt`. |
 | | `REJECTED` | 1 | A def did not type-check or the file did not parse (here REJECTED is the normal negative answer, hence exit 1). |
 | | `ERROR` | 2 | Missing `xiryu-tt`, unreadable file, or `xiryu-tt` killed by a signal / exiting with a code other than 0 or 1. |
@@ -146,6 +153,22 @@ The CaDiCaL round-trip test in `cargo test` is skipped (with a `SKIP:` message) 
 
 `xiryu-kernel` checks DRAT proofs using RUP steps only; RAT steps are not supported. This affects completeness (a valid proof
 that needs RAT would be `REJECTED`), not soundness. CaDiCaL's proofs for xiryu's CNFs have been accepted in the test suite.
+
+### Encoder Trust Boundary & Differential Testing
+
+`xiryu-kernel` guarantees that a **compiled CNF** is UNSAT; it does not check that `.xry` was translated faithfully by the untrusted Python compiler (`xiryu-forge/bmc_compiler.py`). To test the encoder itself against an independent explicit-state oracle (`tests/differential/reference.py`, with Tarjan/Emerson-Lei fair-SCC checking):
+
+```bash
+# Built-in pure-Python CDCL differential tests (runs even without CaDiCaL)
+python3 -m unittest tests/test_encoder_differential.py -v
+
+# Differential-check a single .xry spec against the explicit-state oracle (requires CaDiCaL)
+python3 tests/differential/run_diff.py --spec examples/poc_peterson/peterson_safety.xry
+
+# Randomized differential fuzzing + fault-injection calibration (requires CaDiCaL)
+python3 -m unittest discover -s tests/differential -v
+python3 tests/differential/calibrate.py --count 2000 --seed 3
+```
 
 ---
 

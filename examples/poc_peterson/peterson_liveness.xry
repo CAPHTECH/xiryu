@@ -1,0 +1,36 @@
+# Peterson's Mutual Exclusion Algorithm — Starvation-Freedom (Complete Fair LTL)
+# Nondeterministic interleaving with `weak_fair` on enter/exit actions.
+# Using `mode ltl_complete` at `steps 13`, UNSAT of both the fair-lasso search
+# and the simple product-path completeness check proves unbounded starvation-freedom.
+# Removing the `weak_fair` assumptions yields a VIOLATION starvation lasso.
+
+mode ltl_complete
+steps 13
+
+var flag0
+var flag1
+int turn 0..1
+enum pc0 = idle | wait | crit
+enum pc1 = idle | wait | crit
+
+init not flag0 and not flag1
+init pc0==idle and pc1==idle
+init turn==0
+
+action p0_req:   pc0==idle => next.pc0==wait and next.flag0 and next.turn==1
+action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit
+action p0_exit:  pc0==crit => next.pc0==idle and not next.flag0
+action p0_stay:  pc0==idle or pc0==crit => true
+
+action p1_req:   pc1==idle => next.pc1==wait and next.flag1 and next.turn==0
+action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit
+action p1_exit:  pc1==crit => next.pc1==idle and not next.flag1
+action p1_stay:  pc1==idle or pc1==crit => true
+
+weak_fair p0_enter
+weak_fair p0_exit
+weak_fair p1_enter
+weak_fair p1_exit
+
+always_eventually pc0==wait -> pc0==crit
+always_eventually pc1==wait -> pc1==crit
