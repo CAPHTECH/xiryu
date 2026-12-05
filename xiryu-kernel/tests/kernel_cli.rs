@@ -1,0 +1,360 @@
+//! End-to-end tests for the `xiryu-kernel` DRAT/RUP checker binary.
+//! Contract under test: exit 0 + stdout "VERIFIED (UNSAT)" on success, exit 1 + "REJECTED: ..."
+//! on stderr for a bad proof, exit 2 for usage/IO/parse errors.
+
+mod common;
+use common::*;
+use std::path::Path;
+use std::time::Duration;
+
+const T: Duration = Duration::from_secs(20);
+
+/// x1..x2 all four binary clauses: UNSAT, but nothing propagates without a lemma.
+const XOR4: &str = "p cnf 2 4\n1 2 0\n-1 2 0\n1 -2 0\n-1 -2 0\n";
+
+fn kernel(cnf: &str, drat: &str) -> Outcome {
+    let d = scratch_dir("k");
+    let c = write(&d, "f.cnf", cnf);
+    let p = write(&d, "p.drat", drat);
+    run_with_timeout(KERNEL, &[&c, &p], T)
+}
+
+fn assert_verified(o: &Outcome) {
+    assert_eq!(o.code, Some(0), "expected VERIFIED, got {:?}", o);
+    assert_eq!(o.stdout.trim(), "VERIFIED (UNSAT)");
+}
+
+fn assert_rejected(o: &Outcome, reason: &str) {
+    assert_eq!(o.code, Some(1), "expected REJECTED (exit 1), got {:?}", o);
+    assert!(o.stdout.is_empty(), "nothing on stdout when rejecting: {:?}", o);
+    assert!(o.stderr.contains("REJECTED"), "{:?}", o);
+    assert!(o.stderr.contains(reason), "expected reason {:?} in {:?}", reason, o.stderr);
+}
+
+fn assert_input_error(o: &Outcome, reason: &str) {
+    assert_eq!(o.code, Some(2), "expected input error (exit 2), got {:?}", o);
+    assert!(o.stdout.is_empty(), "{:?}", o);
+    assert!(o.stderr.contains(reason), "expected reason {:?} in {:?}", reason, o.stderr);
+}
+
+// ---------------------------------------------------------------- accepted
+
+#[test]
+fn accepts_lemma_then_empty_clause() {
+    assert_verified(&kernel(XOR4, "2 0\n0\n"));
+}
+
+#[test]
+fn accepts_direct_unit_conflict() {
+    assert_verified(&kernel("p cnf 1 2\n1 0\n-1 0\n", "0\n"));
+}
+
+#[test]
+fn accepts_cnf_with_empty_clause_and_empty_proof() {
+    assert_verified(&kernel("p cnf 1 2\n1 0\n0\n", ""));
+}
+
+#[test]
+fn accepts_proof_with_sound_deletion_and_comments() {
+    assert_verified(&kernel(XOR4, "c lemma\n2 0\nd 1 2 0\n\n0\n"));
+}
+
+// ---------------------------------------------------------------- rejected proofs
+
+#[test]
+fn rejects_empty_clause_only_without_propagation() {
+    // XOR4 is UNSAT but the empty clause is not RUP w.r.t. it directly.
+    assert_rejected(&kernel(XOR4, "0\n"), "Step 1 failed RUP check");
+}
+
+#[test]
+fn rejects_non_rup_clause() {
+    assert_rejected(&kernel("p cnf 2 1\n1 2 0\n", "1 0\n0\n"), "Step 1 failed RUP check");
+}
+
+#[test]
+fn rejects_proof_for_satisfiable_formula() {
+    // Step 1 (lemma 2) is valid RUP; the empty clause is not: the formula is SAT (x2 = true).
+    assert_rejected(&kernel("p cnf 2 2\n1 2 0\n-1 2 0\n", "2 0\n0\n"), "Step 2 failed RUP check");
+}
+
+#[test]
+fn rejects_use_of_deleted_clause() {
+    // Deleting (1 2) first makes the lemma (2) non-RUP.
+    assert_rejected(&kernel(XOR4, "d 1 2 0\n2 0\n0\n"), "Step 2 failed RUP check");
+}
+
+#[test]
+fn rejects_proof_without_empty_clause() {
+    assert_rejected(&kernel(XOR4, "2 0\n"), "Proof ended without deriving empty clause");
+}
+
+#[test]
+fn rejects_empty_cnf_and_empty_proof() {
+    assert_rejected(&kernel("", ""), "Proof ended without deriving empty clause");
+}
+
+#[test]
+fn rejects_empty_cnf_with_empty_clause_proof() {
+    assert_rejected(&kernel("", "0\n"), "Step 1 failed RUP check");
+}
+
+#[test]
+fn rejects_unsat_cnf_with_empty_or_comment_only_proof() {
+    assert_rejected(&kernel(XOR4, ""), "Proof ended without deriving empty clause");
+    assert_rejected(&kernel(XOR4, "c nothing here\n"), "Proof ended without deriving empty clause");
+}
+
+#[test]
+fn rejects_out_of_range_proof_literals_on_sat_formula() {
+    // Literals above the header's variable count are accepted leniently (num_vars is bumped),
+    // but they must never help to "prove" a satisfiable formula.
+    assert_rejected(&kernel("p cnf 1 1\n1 0\n", "5 0\n-5 0\n0\n"), "Step 1 failed RUP check");
+    assert_rejected(&kernel("p cnf 2 2\n1 2 0\n-1 3 0\n", "0\n"), "Step 1 failed RUP check");
+}
+
+#[test]
+fn rejects_tautology_and_duplicate_literal_tricks_on_sat_formula() {
+    // A tautology is RUP-valid (and harmless); a duplicate-literal clause is not a tautology.
+    assert_rejected(&kernel("p cnf 2 1\n1 2 0\n", "1 -1 0\n0\n"), "Step 2 failed RUP check");
+    assert_rejected(&kernel("p cnf 2 1\n1 2 0\n", "-1 -1 0\n"), "Step 1 failed RUP check");
+}
+
+// ---------------------------------------------------------------- malformed input (exit 2)
+
+#[test]
+fn malformed_cnf_headers_are_input_errors() {
+    assert_input_error(&kernel("p cnf x 2\n1 0\n", "0\n"), "Invalid var count");
+    assert_input_error(&kernel("p cnf 3\n1 0\n", "0\n"), "Invalid DIMACS header");
+    assert_input_error(&kernel("p dnf 1 1\n1 0\n", "0\n"), "Invalid literal");
+}
+
+#[test]
+fn malformed_literals_are_input_errors() {
+    assert_input_error(&kernel("p cnf 1 1\n1 x 0\n", "0\n"), "Invalid literal");
+    assert_input_error(&kernel(XOR4, "2 y 0\n0\n"), "Invalid proof literal");
+    assert_input_error(&kernel(XOR4, "e 2 0\n0\n"), "Invalid proof token");
+    // Not representable as a positive i32 variable.
+    assert_input_error(&kernel("p cnf 1 1\n2147483648 0\n", "0\n"), "Invalid literal");
+}
+
+#[test]
+fn i32_min_literal_is_an_input_error_not_a_panic() {
+    // -2147483648 has no positive counterpart in i32; negating it overflowed (panic in debug).
+    let o = kernel("p cnf 1 1\n1 0\n", "-2147483648 0\n0\n");
+    assert_input_error(&o, "Invalid proof token: -2147483648");
+    let o = kernel("p cnf 1 1\n1 0\n", "1 -2147483648 0\n0\n");
+    assert_input_error(&o, "Invalid proof literal: -2147483648");
+    let o = kernel("p cnf 1 1\n-2147483648 0\n", "0\n");
+    assert_input_error(&o, "Invalid literal: -2147483648");
+}
+
+#[test]
+fn cnf_last_clause_without_terminating_zero_is_an_input_error() {
+    // Intended formula: ... (-1 -2 3) which is SAT (x1=x2=x3=1). Truncated mid-clause to (-1 -2)
+    // the formula becomes UNSAT and a valid proof exists for the *truncated* text.
+    let truncated = "p cnf 3 4\n1 2 0\n-1 2 0\n1 -2 0\n-1 -2";
+    let o = kernel(truncated, "2 0\n0\n");
+    assert_input_error(&o, "CNF Parse Error");
+    // Control: the same clauses properly terminated are UNSAT and verified.
+    assert_verified(&kernel("p cnf 3 4\n1 2 0\n-1 2 0\n1 -2 0\n-1 -2 0\n", "2 0\n0\n"));
+}
+
+#[test]
+fn cnf_clause_count_must_match_header() {
+    // R1 (lean-proof team): a stray "0" line adds an empty clause the header does not announce;
+    // the file contradicts its own header and was VERIFIED with an empty proof.
+    assert_input_error(&kernel("p cnf 2 1\n1 2 0\n0\n", ""), "Clause count mismatch");
+    // appended clauses make the formula stronger than declared -> reject
+    assert_input_error(&kernel("p cnf 1 1\n1 0\n-1 0\n", "0\n"), "Clause count mismatch");
+    // missing clauses
+    assert_input_error(&kernel("p cnf 2 5\n1 2 0\n-1 2 0\n1 -2 0\n-1 -2 0\n", "2 0\n0\n"), "Clause count mismatch");
+    assert_input_error(&kernel("p cnf 2 x\n1 2 0\n", "0\n"), "Invalid clause count");
+    assert_input_error(&kernel("p cnf 1 1\np cnf 1 1\n1 0\n", "0\n"), "Duplicate DIMACS header");
+    // controls: matching counts verify; a header-less CNF keeps working (pre-existing leniency)
+    assert_verified(&kernel("p cnf 2 2\n1 2 0\n0\n", ""));
+    assert_verified(&kernel("1 0\n-1 0\n", "0\n"));
+}
+
+#[test]
+fn drat_lines_without_terminating_zero_are_per_line_clauses() {
+    // Documented (pre-existing) leniency: a DRAT line is one clause even without its 0.
+    // Every added clause is still RUP-checked, so this cannot accept a bogus proof.
+    assert_verified(&kernel(XOR4, "2\n0\n"));
+    assert_rejected(&kernel("p cnf 2 1\n1 2 0\n", "1\n0\n"), "Step 1 failed RUP check");
+}
+
+#[test]
+fn binary_drat_is_an_input_error() {
+    let d = scratch_dir("kbin");
+    let c = write(&d, "f.cnf", XOR4);
+    let p = d.join("p.drat");
+    std::fs::write(&p, [0x61u8, 0x82, 0x01, 0x00]).unwrap();
+    let o = run_with_timeout(KERNEL, &[&c, &p], T);
+    assert_input_error(&o, "Error reading DRAT");
+}
+
+#[test]
+fn usage_and_missing_files_are_input_errors() {
+    let o = run_with_timeout(KERNEL, &[], T);
+    assert_input_error(&o, "Usage");
+    let d = scratch_dir("kmiss");
+    let c = write(&d, "f.cnf", XOR4);
+    let o = run_with_timeout(KERNEL, &[&c, &d.join("nope.drat")], T);
+    assert_input_error(&o, "Error reading DRAT");
+    let o = run_with_timeout(KERNEL, &[&d.join("nope.cnf"), &c], T);
+    assert_input_error(&o, "Error reading CNF");
+}
+
+// ---------------------------------------------------------------- brute-force oracle fuzz (binary level)
+
+/// Random DRAT text over `n` vars that tends to contain RUP-valid steps (resolvents),
+/// deletions, junk, duplicates and the empty clause.
+fn random_drat(rng: &mut Rng, n: usize, cnf: &[Clause]) -> String {
+    let mut s = String::new();
+    let steps = 1 + rng.below(8);
+    for _ in 0..steps {
+        match rng.below(6) {
+            0 | 1 => {
+                // resolvent of two formula clauses on a clashing literal (often RUP)
+                let a = &cnf[rng.below(cnf.len() as u64) as usize];
+                let b = &cnf[rng.below(cnf.len() as u64) as usize];
+                let mut r: Vec<i32> = Vec::new();
+                if let Some(&p) = a.iter().find(|&&l| b.contains(&-l)) {
+                    r.extend(a.iter().filter(|&&l| l != p));
+                    r.extend(b.iter().filter(|&&l| l != -p));
+                } else {
+                    r.extend(a.iter().take(1));
+                }
+                for l in r {
+                    s.push_str(&format!("{} ", l));
+                }
+                s.push_str("0\n");
+            }
+            2 => {
+                let c = &cnf[rng.below(cnf.len() as u64) as usize];
+                s.push_str("d ");
+                for l in c {
+                    s.push_str(&format!("{} ", l));
+                }
+                s.push_str("0\n");
+            }
+            3 => {
+                let len = 1 + rng.below(3);
+                for _ in 0..len {
+                    s.push_str(&format!("{} ", rng.lit(n as u64 + 1)));
+                }
+                s.push_str("0\n");
+            }
+            _ => s.push_str("0\n"),
+        }
+    }
+    s.push_str("0\n");
+    s
+}
+
+#[test]
+fn oracle_fuzz_never_verifies_satisfiable_formula_binary() {
+    let mut rng = Rng::new(0x5EED_0001);
+    let mut sat_cases = 0;
+    let mut nonempty_steps_accepted = 0;
+    for _ in 0..900 {
+        let n = 1 + rng.below(10) as usize;
+        let m = 1 + rng.below(4 * n as u64 + 2) as usize;
+        let cnf = random_cnf(&mut rng, n, m, 3);
+        if brute_force_model(n, &cnf).is_none() {
+            continue;
+        }
+        sat_cases += 1;
+        let drat = random_drat(&mut rng, n, &cnf);
+        let o = kernel(&cnf_text(n, &cnf), &drat);
+        assert_ne!(
+            o.code,
+            Some(0),
+            "UNSOUND: VERIFIED a satisfiable formula\nCNF:\n{}\nDRAT:\n{}",
+            cnf_text(n, &cnf),
+            drat
+        );
+        assert_eq!(o.code, Some(1), "unexpected exit: {:?}", o);
+        if !o.stderr.contains("Step 1 failed") {
+            nonempty_steps_accepted += 1;
+        }
+    }
+    // Calibration guards: the fuzz must actually exercise SAT formulas and get past step 1.
+    assert!(sat_cases > 300, "only {} SAT cases", sat_cases);
+    assert!(nonempty_steps_accepted > 50, "only {} proofs got past step 1", nonempty_steps_accepted);
+}
+
+// ---------------------------------------------------------------- CaDiCaL round trip
+
+fn run_cadical(cadical: &Path, cnf: &Path, drat: &Path) -> i32 {
+    // Same flags as xiryu-forge/runner.py (text DRAT).
+    let st = std::process::Command::new(cadical)
+        .arg("--no-binary")
+        .arg("-q")
+        .arg(cnf)
+        .arg(drat)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    st.code().unwrap()
+}
+
+#[test]
+fn cadical_round_trip_and_sat_mutations() {
+    let Some(cad) = cadical() else {
+        eprintln!("SKIP: cadical not found (set XIRYU_CADICAL)");
+        return;
+    };
+    let mut rng = Rng::new(0xCAD1_CA1);
+    let (mut unsat, mut sat, mut mutants) = (0, 0, 0);
+    for i in 0..60 {
+        let n = 4 + rng.below(9) as usize; // 4..=12 vars
+        // exact 3-SAT around the phase transition (ratio 3.0 .. 7.0)
+        let m = (n as f64 * (3.0 + rng.below(40) as f64 / 10.0)) as usize;
+        let cnf: Vec<Clause> = (0..m).map(|_| (0..3).map(|_| rng.lit(n as u64)).collect()).collect();
+        let d = scratch_dir("cad");
+        let cp = write(&d, "f.cnf", &cnf_text(n, &cnf));
+        let dp = d.join("p.drat");
+        let rc = run_cadical(&cad, &cp, &dp);
+        let model = brute_force_model(n, &cnf);
+        match rc {
+            20 => {
+                assert!(model.is_none(), "cadical UNSAT but brute force found a model (case {})", i);
+                unsat += 1;
+                let o = run_with_timeout(KERNEL, &[&cp, &dp], T);
+                assert_verified(&o);
+                // Mutation: drop clauses until the formula is SAT; the same proof must now fail.
+                let mut weaker = cnf.clone();
+                while brute_force_model(n, &weaker).is_none() {
+                    let k = rng.below(weaker.len() as u64) as usize;
+                    weaker.swap_remove(k);
+                }
+                let wp = write(&d, "weak.cnf", &cnf_text(n, &weaker));
+                let o = run_with_timeout(KERNEL, &[&wp, &dp], T);
+                assert_ne!(o.code, Some(0), "UNSOUND: proof accepted for SAT mutant (case {})", i);
+                assert_eq!(o.code, Some(1), "{:?}", o);
+                mutants += 1;
+                // Mutation: flip one literal sign in the formula; if that makes it SAT, reject.
+                let mut flipped = cnf.clone();
+                let ci = rng.below(flipped.len() as u64) as usize;
+                let li = rng.below(flipped[ci].len() as u64) as usize;
+                flipped[ci][li] = -flipped[ci][li];
+                if brute_force_model(n, &flipped).is_some() {
+                    let fp = write(&d, "flip.cnf", &cnf_text(n, &flipped));
+                    let o = run_with_timeout(KERNEL, &[&fp, &dp], T);
+                    assert_ne!(o.code, Some(0), "UNSOUND: proof accepted for flipped SAT mutant (case {})", i);
+                    mutants += 1;
+                }
+            }
+            10 => {
+                assert!(model.is_some(), "cadical SAT but brute force says UNSAT (case {})", i);
+                sat += 1;
+            }
+            other => panic!("cadical exit {}", other),
+        }
+    }
+    eprintln!("cadical round trip: unsat={} sat={} sat-mutants={}", unsat, sat, mutants);
+    assert!(unsat >= 15 && sat >= 5, "unbalanced sample: unsat={} sat={}", unsat, sat);
+}

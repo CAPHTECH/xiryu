@@ -31,6 +31,16 @@ fn tokenize(s: &str) -> Vec<String> {
     tokens
 }
 
+/// Binder / definition names: any token except the parentheses.
+fn parse_name(tokens: &[String], pos: &mut usize) -> Result<String, String> {
+    let x = tokens.get(*pos).ok_or("Expected var")?;
+    if x == "(" || x == ")" {
+        return Err(format!("Expected var, got '{}'", x));
+    }
+    *pos += 1;
+    Ok(x.clone())
+}
+
 fn parse_term(tokens: &[String], pos: &mut usize) -> Result<Term, String> {
     let tok = tokens.get(*pos).ok_or("Unexpected EOF")?.as_str();
     *pos += 1;
@@ -47,15 +57,13 @@ fn parse_term(tokens: &[String], pos: &mut usize) -> Result<Term, String> {
                     Term::Type(lvl)
                 }
                 "Pi" => {
-                    let x = tokens.get(*pos).ok_or("Expected var")?.clone();
-                    *pos += 1;
+                    let x = parse_name(tokens, pos)?;
                     let a = parse_term(tokens, pos)?;
                     let b = parse_term(tokens, pos)?;
                     Term::Pi(x, Box::new(a), Box::new(b))
                 }
                 "Lam" => {
-                    let x = tokens.get(*pos).ok_or("Expected var")?.clone();
-                    *pos += 1;
+                    let x = parse_name(tokens, pos)?;
                     let a = parse_term(tokens, pos)?;
                     let b = parse_term(tokens, pos)?;
                     Term::Lam(x, Box::new(a), Box::new(b))
@@ -101,7 +109,38 @@ fn parse_term(tokens: &[String], pos: &mut usize) -> Result<Term, String> {
             *pos += 1;
             Ok(res)
         }
+        ")" => Err("Unexpected ')'".into()),
         other => Ok(Term::Var(other.to_string())),
+    }
+}
+
+/// Give every binder a globally unique name `x;N` and rename its bound occurrences.
+/// `;` starts a comment in the surface syntax, so no user token (def name or free
+/// variable) can ever equal a generated name. This rules out (a) capture through the
+/// name-keyed context when a binder shadows another one, and (b) delta-unfolding a
+/// lambda-bound variable that happens to share its name with a global definition.
+fn rename_binders(t: &Term, scope: &HashMap<String, String>, c: &mut usize) -> Term {
+    let r = |t: &Term, c: &mut usize| Box::new(rename_binders(t, scope, c));
+    match t {
+        Term::Type(u) => Term::Type(*u),
+        Term::Nat => Term::Nat,
+        Term::Zero => Term::Zero,
+        Term::Var(x) => Term::Var(scope.get(x).cloned().unwrap_or_else(|| x.clone())),
+        Term::Pi(x, a, b) | Term::Lam(x, a, b) => {
+            let a2 = r(a, c);
+            *c += 1;
+            let nx = format!("{};{}", x, *c);
+            let mut inner = scope.clone();
+            inner.insert(x.clone(), nx.clone());
+            let b2 = Box::new(rename_binders(b, &inner, c));
+            if matches!(t, Term::Pi(..)) { Term::Pi(nx, a2, b2) } else { Term::Lam(nx, a2, b2) }
+        }
+        Term::App(f, a) => Term::App(r(f, c), r(a, c)),
+        Term::Succ(n) => Term::Succ(r(n, c)),
+        Term::NatRec(p, b, s, n) => Term::NatRec(r(p, c), r(b, c), r(s, c), r(n, c)),
+        Term::Eq(a, x, y) => Term::Eq(r(a, c), r(x, c), r(y, c)),
+        Term::Refl(a, x) => Term::Refl(r(a, c), r(x, c)),
+        Term::EqRec(a, x, p, px, y, eq) => Term::EqRec(r(a, c), r(x, c), r(p, c), r(px, c), r(y, c), r(eq, c)),
     }
 }
 
@@ -143,7 +182,7 @@ fn subst(t: &Term, var: &str, val: &Term, counter: &mut usize) -> Term {
             free_vars(val, &mut fv);
             if fv.contains(x) {
                 *counter += 1;
-                let nx = format!("{}_{}", x, *counter);
+                let nx = format!("{};{}", x, *counter);
                 let b_ren = subst(b, x, &Term::Var(nx.clone()), counter);
                 Term::Pi(nx, a2, Box::new(subst(&b_ren, var, val, counter)))
             } else {
@@ -157,7 +196,7 @@ fn subst(t: &Term, var: &str, val: &Term, counter: &mut usize) -> Term {
             free_vars(val, &mut fv);
             if fv.contains(x) {
                 *counter += 1;
-                let nx = format!("{}_{}", x, *counter);
+                let nx = format!("{};{}", x, *counter);
                 let b_ren = subst(b, x, &Term::Var(nx.clone()), counter);
                 Term::Lam(nx, a2, Box::new(subst(&b_ren, var, val, counter)))
             } else {
@@ -218,7 +257,7 @@ fn def_eq(t1: &Term, t2: &Term, defs: &HashMap<String, Term>, c: &mut usize) -> 
         (Term::Pi(x1, a1, b1), Term::Pi(x2, a2, b2)) | (Term::Lam(x1, a1, b1), Term::Lam(x2, a2, b2)) => {
             if !def_eq(a1, a2, defs, c) { return false; }
             *c += 1;
-            let fresh = Term::Var(format!("_eq_{}", *c));
+            let fresh = Term::Var(format!("_eq;{}", *c));
             let nb1 = subst(b1, x1, &fresh, c);
             let nb2 = subst(b2, x2, &fresh, c);
             def_eq(&nb1, &nb2, defs, c)
@@ -240,7 +279,7 @@ fn def_eq(t1: &Term, t2: &Term, defs: &HashMap<String, Term>, c: &mut usize) -> 
 
 fn infer(t: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<String, Term>, c: &mut usize) -> Result<Term, String> {
     match t {
-        Term::Type(u) => Ok(Term::Type(u + 1)),
+        Term::Type(u) => u.checked_add(1).map(Term::Type).ok_or_else(|| "Universe level overflow".to_string()),
         Term::Nat => Ok(Term::Type(0)),
         Term::Zero => Ok(Term::Nat),
         Term::Var(x) => ctx.get(x).cloned().ok_or_else(|| format!("Unbound var: {}", x)),
@@ -279,11 +318,15 @@ fn infer(t: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<String, Term>, c:
                 _ => return Err("NatRec motive must have type Nat -> Type u".into()),
             };
             check(base, &Term::App(p.clone(), Box::new(Term::Zero)), ctx, defs, c)?;
+            // Binder names must not capture free variables of the motive `p`.
+            *c += 1;
+            let k = format!("_k;{}", *c);
+            let ih = format!("_ih;{}", *c);
             let step_ty = Term::Pi(
-                "_k".into(), Box::new(Term::Nat),
+                k.clone(), Box::new(Term::Nat),
                 Box::new(Term::Pi(
-                    "_ih".into(), Box::new(Term::App(p.clone(), Box::new(Term::Var("_k".into())))),
-                    Box::new(Term::App(p.clone(), Box::new(Term::Succ(Box::new(Term::Var("_k".into())))))),
+                    ih, Box::new(Term::App(p.clone(), Box::new(Term::Var(k.clone())))),
+                    Box::new(Term::App(p.clone(), Box::new(Term::Succ(Box::new(Term::Var(k)))))),
                 )),
             );
             check(step, &step_ty, ctx, defs, c)?;
@@ -354,16 +397,29 @@ fn main() {
             process::exit(1);
         }
         pos += 2;
-        let name = tokens[pos].clone();
+        let name = match tokens.get(pos).map(|s| s.as_str()) {
+            Some(n) if n != "(" && n != ")" => n.to_string(),
+            _ => {
+                eprintln!("Expected (def name type term)");
+                process::exit(1);
+            }
+        };
         pos += 1;
         let ty = parse_term(&tokens, &mut pos).unwrap_or_else(|e| { eprintln!("Parse error: {}", e); process::exit(1); });
         let body = parse_term(&tokens, &mut pos).unwrap_or_else(|e| { eprintln!("Parse error: {}", e); process::exit(1); });
+        let ty = rename_binders(&ty, &HashMap::new(), &mut counter);
+        let body = rename_binders(&body, &HashMap::new(), &mut counter);
         if tokens.get(pos).map(|s| s.as_str()) != Some(")") {
             eprintln!("Expected ')' after def");
             process::exit(1);
         }
         pos += 1;
 
+        if ctx.contains_key(&name) {
+            // Redefinition would silently change the meaning of earlier theorem statements.
+            eprintln!("REJECTED [{}]: duplicate definition", name);
+            process::exit(1);
+        }
         if let Err(e) = expect_type(&ty, &ctx, &defs, &mut counter).and_then(|_| check(&body, &ty, &ctx, &defs, &mut counter)) {
             eprintln!("REJECTED [{}]: {}", name, e);
             process::exit(1);
