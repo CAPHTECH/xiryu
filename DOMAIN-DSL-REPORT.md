@@ -1,8 +1,43 @@
-# xiryu-domain-dsl 実装・改修・検証レポート (Round 7: semantics() の関門照合・サイズ網羅 / Round 6: 仕様ごとの 1 ステップ翻訳検証 / Round 5: 信頼できないコードの終了経路・反例照合 / Round 4: 仕様ごとの二重検証 / Round 3: D1/D2・体系的十分性・出力変換故障)
+# xiryu-domain-dsl 実装・改修・検証レポート (Round 8: 2 実装だけの判定の明示・サイズ包絡・深さ照合 / Round 7: semantics() の関門照合・サイズ網羅 / Round 6: 仕様ごとの 1 ステップ翻訳検証 / Round 5: 信頼できないコードの終了経路・反例照合 / Round 4: 仕様ごとの二重検証 / Round 3: D1/D2・体系的十分性・出力変換故障)
 
 - Worktree: `/home/rizumita/workspace/xiryu-domain-dsl` (branch `feature/domain-dsl`, base `81806a6`, Round 2 commit `4eb8809` の改修)
 - Main worktree (`/home/rizumita/workspace/xiryu`): 無変更 (`git status -s` 空)
 - Trusted Kernel / Core Compiler (`xiryu-kernel/`, `xiryu-proof/`, `xiryu-forge/bmc_compiler.py`): 無変更 (`git diff 81806a6 -- xiryu-kernel/ xiryu-proof/ xiryu-forge/bmc_compiler.py` 空)
+
+---
+
+## 00000. Round 8: レビュー（bf54dbd）への対応
+
+レビューは、同じ誤りを translator と `semantics()` の両方に入れた場合（`evaluate()` は正しいまま）にだけ誤った判定が出ることを示した。利用者の決定: BFS が予算超過のときの TV だけの判定は残すが、弱い判定だとはっきり示す。ドキュメントは実際の保証に合わせる。
+
+| 項目 | 対応 | テスト |
+| :--- | :--- | :--- |
+| 1 TV だけの判定の明示 | ドメインの結果には必ず `[xiryu] Assurance: <水準> (...)` 行を `Result:` の直後に出す。水準は `translator+semantics+evaluate`（通常）、`translator+evaluate`（TV なし）、`translator+semantics`（BFS 予算超過。2 実装だけの一致）、`none`（判定ではない INCONCLUSIVE）。2 実装だけの判定は Result 行も `VERIFIED (2-implementation agreement; explicit reference skipped)`（VIOLATION も同様）。終了コードは変えない。`--require-reference` を足した（予算超過なら `INCONCLUSIVE`、終了 3）。docs/domain-dsl.en.md §3.2、skills（SKILL.md、domain-dsl.md、interpreting-results.md）、README.md / README.ja.md に書いた | `AssuranceLabelTest`（3 件）、`TVLargeSpecTest` |
+| 2 ドキュメントの正直さ | 予算超過の仕様で判定が誤るのは translator と `semantics()` が同じ誤りをしたとき（別々に書かれた 2 つの AI プログラムの相関した誤り）で、関門の標本による `evaluate()` との比較ではそれを排除できないと書いた。docs §4 3b の「位置依存の誤りはコーパスで確かめられる」と spec.md の「すべての位置が判定に効く」を、実際に示していること（初期値・フレーム・値や遷移の存在・horizon の位置ごとの変異）に直した。Round 7 の「残ること」を書き直した | — |
+| 3 `domain.json` の網羅の下限とサイズ包絡 | TV が required なら、各目標は `min(ENGINE_COVERAGE_MIN[key], コーパスが実際に達した最大値)` 以上でなければ関門が失敗する（エンジン最小値 bool 8、int 2、int_max 4、enum 8、horizon 8、遷移 8）。関門の報告に `coverage.exercised`（実際に達した最大サイズ）と `coverage.envelope`（宣言した目標）を記録し、`domain check` も表示する。BFS が予算超過で TV が通っても、仕様のサイズ指標のどれかが包絡（宣言した目標）を超えれば判定を出さず `INCONCLUSIVE`（終了 3、理由つき）。位置変異に `drop-int-value`（int の値 k+1 を消す）と `truncate-horizon`（horizon を k に切る）を足した（approval_flow で 69 → 91 個、すべて 3 本以上で区別）。horizon の目標が 0 なら遷移関係の変異は検査しない。mini テスト用ドメインの `domain.json` に `int_vars: 1` を足した（下限を満たすため） | `GateRoundCTest`（`{}` と horizon 2 で失敗、報告の記録）、`test_domain_dsl` の大きな仕様（包絡外で INCONCLUSIVE、`--emit-xry` を書かない） |
+| 4 関門の `_judge_one` が違反の深さを見ない | `_run_pipeline_full` がパイプラインの最短違反ステップ（`_trace_depth`）も返し、`_judge_depth` が `evaluate()` の `violation_depth` と比べる。同梱例、生成コーパス、故障注入の判定、`--case` の再現で使う | `GateRoundCTest.test_gate_compares_violation_depth`（`evaluate()` の深さだけ 1 ずらした reference で `verdict_mismatch`、`at step` 付き） |
+| 5 `os._exit` の危険 | 関門での同梱例の `semantics()` 検査をプールのワーカーで実行する。ワーカーが結果なしで死んだら（ワーカー集合の変化）直ちに関門を失敗にし、プールの作業全体に 900 秒の壁時計上限（`GATE_POOL_TIMEOUT_S`）を設けた（終了 2）。README.md の「exit 0/1 は照合済みの判定からだけ」に、メインプロセスで動くコードの意図的な悪意（`translate()` 内の `os._exit(0)` など）は対象外と書き足した | `GateRoundCTest`（generate の `os._exit` と無限待ち、例の `semantics()` の `os._exit` を別プロセスで） |
+| 6 ドキュメントとコードの不一致 | 「15 transitions」は spec.md の宣言上限ではない（spec.md は遷移数もカウンタ数も制限しない）。関門の選んだ大きさとして書き直し、包絡を超える仕様は 2 実装だけの判定を受けないと書いた。「8 roles」は coverage のキーではない（ロールは Side B のデータに遷移の有無としてしか現れない）。コードに合わせ、キーは足していない | — |
+
+**レビューの証人の再実行**（レビューの `var/<slip>/` の注入部分を現在のコードの translator.py と reference.py の末尾に足したコピーで、各 1 回。`--reference-timeout 1`）:
+
+| 誤り | 全関門 | 証人（遷移 16） | 遷移 15 版（`s12` を除いた） | 正しい `evaluate()` |
+| :--- | :--- | :--- | :--- | :--- |
+| deny-guarded | 通過 | `INCONCLUSIVE`（終了 3、`transitions 16 > 15`） | `VIOLATION (2-implementation ...)`、終了 1 | VERIFIED（2.2 秒） |
+| forbid-mixed-flip | 通過 | `INCONCLUSIVE`（終了 3） | `VERIFIED (2-implementation ...)`、終了 0 | VIOLATION（1.6 秒） |
+| guard-3rd | 通過 | `INCONCLUSIVE`（終了 3） | `VIOLATION (2-implementation ...)`、終了 1 | VERIFIED（2.3 秒） |
+| max10-le | 通過 | `INCONCLUSIVE`（終了 3） | `VERIFIED (2-implementation ...)`、終了 0 | VIOLATION（2.1 秒） |
+| rb-flag-late | 通過 | `INCONCLUSIVE`（終了 3） | `VERIFIED (2-implementation ...)`、終了 0 | VIOLATION（1.6 秒） |
+
+つまり、関門はこれらの共有された誤りを今も見逃し、証人が INCONCLUSIVE になるのは遷移が包絡を 1 つ超えるからにすぎない。包絡内の遷移 15 版では 5 件とも**誤った判定**が出る（ただし `translator+semantics` の印付き）。既定の予算（60 秒）では 5 件とも BFS が答えて `DOMAIN MISMATCH`（終了 2）になった。
+
+**較正（作業ツリーのコピーで無効化して該当テストを実行。作業ツリー自体は変えていない）**: ラベルを出さない → `AssuranceLabelTest` 2 件失敗。`--require-reference` を無視 → 1 件失敗。包絡の検査を外す → 包絡外のテスト 2 件失敗。下限の検査を外す → 下限テスト 2 サブテスト失敗。関門で深さを比べない → 深さテストが失敗（`verdict_mismatch` ではなく `semantics_mismatch`）。死んだワーカーの検出を外す → `dies` サブテスト失敗（60 秒の上限で止まる）。同梱例の `semantics()` をメインプロセスで実行 → `os._exit` のテスト失敗（関門のプロセスが終了 0 で消える）。壁時計上限を外す（テストの待ちを 1 回 20 秒にした版）→ `hangs` サブテスト失敗（関門が通ってしまう）。
+
+**関門の時間（32 コアのマシン、各 1 回）**: 同梱例 1 本の `check --domain` 全体 2.5〜2.7 秒（Round 7 は 2.7〜2.8 秒）。`domain check approval_flow`（150 + 100 本、全故障、位置変異 91 個）20 秒（Round 7 は 18〜20 秒）。
+
+**検証（最終のコード変更後、CaDiCaL を PATH に置いて実行。skip 0 件）**: `cargo build` 0、`cargo test` 0（26 + 4 + 35）、`unittest discover -s tests` 0（220 件、213 秒）、`tests/differential` 0（16 件）、`run_diff.py --count 10000 --seed 2026` 0、`calibrate.py` 0、`domain check approval_flow` 0（260 本で `semantics()` 一致・TV PASS、位置変異 91/91、意味変異 59/59、故障 18/18）、同梱例 20 本の `check --domain` はすべて期待どおり。テストの出力に Python 3.13 の `DeprecationWarning: This process ... is multi-threaded, use of fork()` が 1 回出る（ワーカーが死ぬテストで、`mp.Pool` が死んだワーカーを補充するときと推測 [R]。未確認 [U]）。
+
+**残ること**: 予算超過の仕様での判定は translator と `semantics()` の一致だけに乗る（印付き）。上のとおり、関門の標本が踏まない共有の誤りは実際に誤った判定を出す。拒みたい場合は `--require-reference` を使うか、`[xiryu] Assurance: translator+semantics` を判定として扱わない。メインプロセスで動くドメインのコード（`translate()`、同梱例の `evaluate()`、モジュールの読み込み）の `os._exit` などの意図的な悪意は対象外のまま。
 
 ---
 
@@ -32,7 +67,7 @@
 
 **検証（最終編集後、CaDiCaL を PATH に置いて実行。skip 0 件）**: `cargo build` 0、`cargo test` 0（26 + 4 + 35）、`unittest discover -s tests` 0（211 件）、`tests/differential` 0（16 件）、`run_diff.py --count 10000 --seed 2026` 0、`calibrate.py` 0、`domain check approval_flow` 0（260 本で `semantics()` 一致・TV PASS、網羅 69/69、意味変異 59/59、故障 18/18）、同梱例 20 本の `check --domain` はすべて期待どおり（各 2.7〜2.8 秒）。
 
-**残ること**: `semantics()` と `evaluate()` の食い違いが関門コーパスの網羅（組合せ、`coverage` を超える位置やサイズ）の外にしか現れず、しかもその仕様で BFS が予算超過なら、誤った TV 由来の判定になりうる。`semantics()` と `evaluate()` は構文解析器を共有するので、構文解析の誤りは両者で共有され、この照合では見えない（translator との TV では見える）。
+**残ること（Round 8 のレビューを受けて書き直した）**: BFS が予算超過の仕様では、判定は translator と `semantics()` の 2 実装の一致だけに乗る。誤った判定になるのは、この 2 つが**同じ誤り**をしたとき、つまり別々に書かれた 2 つの AI プログラム（同じ `spec.md` を読み、同じモデルから来うる）の相関した誤りのときで、TV はそれを見ない（両者が一致するので PASS）。関門の `semantics()` と `evaluate()` の照合は**標本**（同梱例と生成コーパス）の上でしか行わないので、標本が踏まない形の共有の誤りは排除できない。位置変異が示すのは「初期値・フレーム・値や遷移の存在」の位置ごとの誤りを標本が見分けることだけで、ガード・効果・性質の中の位置（3 つ目のガード原子、フラグとカウンタを混ぜたガードの極性、カウンタ上限での比較など）は標本がたまたま踏む範囲でしか確かめていない。上の「位置依存の誤りはコーパスで確かめられる」「すべての位置が判定に効く」という書き方は言い過ぎだった（Round 8 で docs と spec.md を直した）。実際、Round 8 のレビュー（bf54dbd）は同じ誤りを translator と `semantics()` に入れた 12 種のうち 5 種が全関門を通り、予算超過の手作りの仕様で誤った判定を出すことを示した（受け取った報告。再実行の結果は Round 8 の節）。`semantics()` と `evaluate()` は構文解析器を共有するので、構文解析の誤りは両者で共有され、この照合では見えない（translator との TV では見える）。
 
 ---
 

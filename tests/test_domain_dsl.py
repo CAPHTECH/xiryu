@@ -100,7 +100,7 @@ def _mini_domain_bundle(translator_bug: bool = False) -> str:
 A tiny threshold DSL (`limit N`, `val N`). Bounded 0-step check.
 === END ===
 === FILE: domain.json ===
-{{"translation_validation": "required", "coverage": {{"int_max": 5}}}}
+{{"translation_validation": "required", "coverage": {{"int_vars": 1, "int_max": 5}}}}
 === END ===
 === FILE: translator.py ===
 from __future__ import annotations
@@ -704,10 +704,23 @@ def _faulty_translator(kind: str, arg):
     return _load_fresh(APPROVAL_DIR / "translator.py", trans_src.replace(old, new, 1))
 
 
-def _snapshot(trans_mod=None, ref_mod=None, ref_src=None, tv_required: bool = False) -> "domain_engine.DomainSnapshot":
+# A size envelope larger than any spec used here (models a gate whose corpus exercised these sizes).
+WIDE_ENVELOPE = {k: 10_000 for k in ("bool_vars", "int_vars", "int_max", "enum_values", "horizon", "transitions")}
+
+
+def _shipped_envelope() -> dict:
+    cfg, errs = domain_engine._load_domain_config(APPROVAL_DIR)
+    assert not errs, errs
+    return dict(cfg.coverage)
+
+
+def _snapshot(
+    trans_mod=None, ref_mod=None, ref_src=None, tv_required: bool = False, envelope: dict | None | str = "shipped"
+) -> "domain_engine.DomainSnapshot":
     """`ref_src` is what the cross-check runs (fresh module in the child); `ref_mod` is unused by it.
     `tv_required=False` models a domain whose domain.json makes translation validation optional (the
-    shipped approval_flow declares it required; see test_domain_tv.TVRequiredTest)."""
+    shipped approval_flow declares it required; see test_domain_tv.TVRequiredTest). `envelope` is the
+    size envelope the live gate would record ("shipped": approval_flow's domain.json coverage)."""
     if ref_src is None:
         ref_src = (APPROVAL_DIR / "reference.py").read_text(encoding="utf-8")
     trans_src = (APPROVAL_DIR / "translator.py").read_text(encoding="utf-8")
@@ -718,6 +731,7 @@ def _snapshot(trans_mod=None, ref_mod=None, ref_src=None, tv_required: bool = Fa
         trans_mod if trans_mod is not None else _load_fresh(APPROVAL_DIR / "translator.py"),
         ref_mod if ref_mod is not None else _load_fresh(APPROVAL_DIR / "reference.py"),
         tv_required=tv_required,
+        size_envelope=_shipped_envelope() if envelope == "shipped" else envelope,
     )
 
 
@@ -941,11 +955,20 @@ class DomainCrossCheckTest(unittest.TestCase):
             )
             self.assertEqual(code, 2, out + err_out)
             self.assertNotIn("[xiryu] Result:", out)
-            # With TV (the shipped reference) the over-budget spec gets the TV-backed verdict.
-            [(_, res_tv, err_tv)] = domain_engine._verify_specs_with_snapshot(_snapshot(), [big], reference_timeout=0.2)
+            # With TV (the shipped reference) the over-budget spec gets the TV-backed verdict if it is
+            # inside the gate's size envelope; this spec (116 transitions) is not inside the shipped one.
+            [(_, res_tv, err_tv)] = domain_engine._verify_specs_with_snapshot(
+                _snapshot(envelope=WIDE_ENVELOPE), [big], reference_timeout=0.2
+            )
             self.assertIsNone(err_tv, err_tv)
             self.assertEqual(res_tv.status, "VERIFIED")
+            self.assertEqual(res_tv.assurance, "tv")
             self.assertIn("explicit reference skipped (over budget)", res_tv.detail)
+            [(_, res_env, err_env)] = domain_engine._verify_specs_with_snapshot(_snapshot(), [big], reference_timeout=0.2)
+            self.assertIsNone(err_env, err_env)
+            self.assertEqual((res_env.status, res_env.assurance), ("INCONCLUSIVE", "none"))
+            self.assertIn("larger than the sizes the acceptance gate exercised", res_env.detail)
+            self.assertIn("transitions 116 > 15", res_env.detail)
             # With enough budget the same spec is confirmed.
             [(_, res_ok, err_ok)] = domain_engine._verify_specs_with_snapshot(
                 snap, [big], reference_timeout=600
@@ -1241,11 +1264,19 @@ class DomainTraceCrossCheckTest(unittest.TestCase):
             # Reference over budget but TV passed: a verdict, so the .xry is written.
             out_tv = Path(td) / "tv.xry"
             [(_, res_d, err_d)] = domain_engine._verify_specs_with_snapshot(
-                _snapshot(), [big], emit_xry=out_tv, reference_timeout=0.2
+                _snapshot(envelope=WIDE_ENVELOPE), [big], emit_xry=out_tv, reference_timeout=0.2
             )
             self.assertIsNone(err_d, err_d)
             self.assertEqual(res_d.status, "VERIFIED")
             self.assertTrue(out_tv.is_file())
+            # ...but not when the spec is outside the size envelope (INCONCLUSIVE is not a verdict).
+            out_env = Path(td) / "env.xry"
+            [(_, res_e, err_e)] = domain_engine._verify_specs_with_snapshot(
+                _snapshot(), [big], emit_xry=out_env, reference_timeout=0.2
+            )
+            self.assertIsNone(err_e, err_e)
+            self.assertEqual(res_e.status, "INCONCLUSIVE")
+            self.assertFalse(out_env.exists())
 
 
 if __name__ == "__main__":

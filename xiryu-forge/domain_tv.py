@@ -852,7 +852,12 @@ POSITION_MUTANT_KINDS = (
     ("havoc-int", "int_vars", "every transition leaves the next value of the k-th int variable unconstrained"),
     ("drop-enum-value", "enum_values", "the k-th value of every enum variable does not exist"),
     ("drop-transition", "transitions", "the k-th transition never fires"),
+    ("drop-int-value", "int_max", "the value k+1 of every int variable does not exist"),
+    ("truncate-horizon", "horizon", "the horizon is cut to k steps"),
 )
+# Kinds that only act through the transition relation: checked only if the declared horizon
+# coverage is >= 1 (with a horizon target of 0 no spec inside the size envelope takes a step).
+TRANSITION_MUTANT_KINDS = frozenset({"havoc-bool", "havoc-int", "drop-transition"})
 
 
 def size_metrics(sem: BSemantics) -> dict:
@@ -923,6 +928,32 @@ def mutate_semantics(sem: BSemantics, kind: str, pos: int) -> BSemantics | None:
             tuple(_replace(t, rel=_map_expr(t.rel, fn)) for t in sem.transitions),
             _map_expr(sem.bad, fn),
         )
+    if kind == "drop-int-value":
+        ints = [v for v in sem.vars if v.kind == "int" and (pos + 1) in v.values]
+        if not ints:
+            return None
+        gone_i = {v.name: pos + 1 for v in ints}
+
+        def fn_i(a):
+            return _FALSE if gone_i.get(a[1], _UNSET) == a[2] else a
+
+        new_vars_i = tuple(
+            _replace(v, values=tuple(x for x in v.values if x != gone_i[v.name])) if v.name in gone_i else v
+            for v in sem.vars
+        )
+        return BSemantics(
+            sem.horizon,
+            new_vars_i,
+            {v.name: v for v in new_vars_i},
+            _map_expr(sem.init, fn_i),
+            _map_expr(sem.assume, fn_i),
+            tuple(_replace(t, rel=_map_expr(t.rel, fn_i)) for t in sem.transitions),
+            _map_expr(sem.bad, fn_i),
+        )
+    if kind == "truncate-horizon":
+        if pos >= sem.horizon:
+            return None
+        return _replace(sem, horizon=pos)
     if kind == "drop-transition":
         if pos >= len(sem.transitions):
             return None

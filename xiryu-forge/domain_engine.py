@@ -347,6 +347,15 @@ GATE_EXPLORE_MAX_STATES = 200_000
 # bounds the parent-side work of decoding and validating it (docs/domain-dsl.en.md section 3.1).
 _MAX_SEMANTICS_JSON = 64 * 1024 * 1024
 GATE_MUTANT_MAX_STATES = 20_000
+# Engine-side floor of domain.json `coverage` when translation validation is required: every key's
+# target must be >= min(ENGINE_COVERAGE_MIN[key], the largest value of that metric among the
+# corpus programs the gate accepted). The declared targets are also the size envelope inside which
+# a spec may get a translation-validation-only verdict (docs/domain-dsl.en.md section 3.1).
+ENGINE_COVERAGE_MIN = {"bool_vars": 8, "int_vars": 2, "int_max": 4, "enum_values": 8, "horizon": 8, "transitions": 8}
+# Wall-clock limit for all pool work of one gate run; past it the gate fails (exit 2). A pool worker
+# killed by untrusted code (e.g. os._exit) loses its task; that is detected directly (worker set
+# changed) and also fails the gate.
+GATE_POOL_TIMEOUT_S = 900.0
 
 
 @dataclass(frozen=True)
@@ -393,6 +402,18 @@ def _load_domain_config(domain_dir: Path) -> tuple[DomainConfig | None, list[str
     return DomainConfig(tv == TV_REQUIRED, {k: clean.get(k, 0) for k in domain_tv.COVERAGE_KEYS}), []
 
 
+def _judge_depth(oracle: dict, pipe_status: str, pipe_depth: int | None) -> tuple[bool, str]:
+    """`_judge_one`, and for an agreed VIOLATION the pipeline's shallowest violating step (when the
+    pipeline gives one, see `_trace_depth`) must equal the oracle's integer `violation_depth`."""
+    ok, why = _judge_one(oracle, pipe_status)
+    if not ok or pipe_status != "VIOLATION" or pipe_depth is None:
+        return ok, why
+    ora_depth = oracle.get("violation_depth")
+    if isinstance(ora_depth, int) and not isinstance(ora_depth, bool) and ora_depth != pipe_depth:
+        return False, f"oracle=VIOLATION at step {ora_depth}, pipeline=VIOLATION at step {pipe_depth}"
+    return ok, why
+
+
 def _judge_one(oracle: dict, pipe_status: str) -> tuple[bool, str]:
     ora_status = oracle.get("status")
     if ora_status not in VALID_ORACLE_STATUSES:
@@ -429,7 +450,7 @@ def _run_oracle(ref_mod, text: str, mutant: str | None = None) -> tuple[dict | N
 def _run_pipeline_with_translator(
     trans_mod, text: str, output_transform=None
 ) -> tuple[str, str]:
-    status, detail, _xry = _run_pipeline_with_xry(trans_mod, text, output_transform)
+    status, detail, _xry, _depth = _run_pipeline_full(trans_mod, text, output_transform)
     return status, detail
 
 
@@ -437,23 +458,31 @@ def _run_pipeline_with_xry(
     trans_mod, text: str, output_transform=None
 ) -> tuple[str, str, str | None]:
     """(pipeline status, detail, the .xry text if the pipeline verified it, else None)."""
+    status, detail, xry, _depth = _run_pipeline_full(trans_mod, text, output_transform)
+    return status, detail, xry
+
+
+def _run_pipeline_full(
+    trans_mod, text: str, output_transform=None
+) -> tuple[str, str, str | None, int | None]:
+    """(pipeline status, detail, .xry text or None, shallowest violating step or None)."""
     try:
         xry_text = trans_mod.translate(text)
         if output_transform is not None:
             xry_text = output_transform(xry_text)
     except ValueError as e:
-        return "SPEC ERROR", str(e), None
+        return "SPEC ERROR", str(e), None, None
     except BaseException as e:  # incl. SystemExit / KeyboardInterrupt from untrusted code
-        return "TRANSLATOR_CRASH", _describe_exc(e), None
+        return "TRANSLATOR_CRASH", _describe_exc(e), None, None
     if not isinstance(xry_text, str):
-        return "TRANSLATOR_CRASH", f"translate returned {type(xry_text).__name__}, expected str", None
+        return "TRANSLATOR_CRASH", f"translate returned {type(xry_text).__name__}, expected str", None, None
     try:
         res = runner.verify_text(xry_text)
-        return res.status, res.detail or "", xry_text
+        return res.status, res.detail or "", xry_text, _trace_depth(res)
     except XrySpecError as e:
-        return "SPEC ERROR", str(e), None
+        return "SPEC ERROR", str(e), None, None
     except XiryuError as e:
-        return "ERROR", str(e), None
+        return "ERROR", str(e), None, None
 
 
 def _semantics_of(ref_mod, text: str) -> tuple[str, Any]:
@@ -597,12 +626,22 @@ def _worker_eval_generated_impl(task: tuple) -> tuple[int, int, str, str, str, d
     if ref_err is not None:
         return seed, index, "ORACLE_ERROR", "SPEC ERROR", ref_err, None
 
-    pipe_status, pipe_detail, xry_text = _run_pipeline_with_xry(trans_mod, text)
-    ok, why = _judge_one(oracle, pipe_status)
+    pipe_status, pipe_detail, xry_text, pipe_depth = _run_pipeline_full(trans_mod, text)
+    ok, why = _judge_depth(oracle, pipe_status, pipe_depth)
     if not ok:
         return seed, index, "MISMATCH", oracle["status"], why + (f" ({pipe_detail})" if pipe_detail else ""), None
     cat, detail, info = _check_program_semantics(ref_mod, text, oracle, pipe_status, xry_text, tv_required)
     return seed, index, ("match" if cat == "ok" else cat), oracle["status"], detail, info
+
+
+def _worker_eval_example_semantics(task: tuple) -> tuple[str, str, dict | None]:
+    """`_check_program_semantics` of one shipped example, in a pool worker (so untrusted
+    semantics() code does not run in the gate's main process)."""
+    try:
+        ex_text, oracle, pipe_status, ex_xry, tv_required = task
+        return _check_program_semantics(_WORKER_STATE["ref"], ex_text, oracle, pipe_status, ex_xry, tv_required)
+    except BaseException as e:
+        return "SEMANTICS_ERROR", _worker_error(e), None
 
 
 def _worker_eval_fault(task: tuple) -> dict[str, Any]:
@@ -644,8 +683,8 @@ def _worker_eval_fault_impl(task: tuple) -> dict[str, Any]:
                 gen_mismatches += 1
                 first_detail = first_detail or f"seed={seed} idx={i}: {ref_err}"
             else:
-                pipe_status, _ = _run_pipeline_with_translator(trans_mod, text, out_transform)
-                ok, why = _judge_one(oracle, pipe_status)
+                pipe_status, _d, _x, pipe_depth = _run_pipeline_full(trans_mod, text, out_transform)
+                ok, why = _judge_depth(oracle, pipe_status, pipe_depth)
                 if not ok:
                     gen_mismatches += 1
                     first_detail = first_detail or f"seed={seed} idx={i}: {why}"
@@ -663,8 +702,8 @@ def _worker_eval_fault_impl(task: tuple) -> dict[str, Any]:
             ex_mismatches += 1
             first_detail = first_detail or f"example {ex_name}: {ref_err}"
         else:
-            pipe_status, _ = _run_pipeline_with_translator(trans_mod, ex_text, out_transform)
-            ok, why = _judge_one(oracle, pipe_status)
+            pipe_status, _d, _x, pipe_depth = _run_pipeline_full(trans_mod, ex_text, out_transform)
+            ok, why = _judge_depth(oracle, pipe_status, pipe_depth)
             if not ok:
                 ex_mismatches += 1
                 first_detail = first_detail or f"example {ex_name}: {why}"
@@ -799,13 +838,35 @@ _SEM_FAILURE_KIND = {
 }
 
 
-def _check_size_coverage(report: dict, config: DomainConfig, program_info: dict, pool) -> str:
-    """Size coverage (domain.json `coverage`): (a) for every target, at least MIN_SUFFICIENCY_HITS
-    accepted corpus programs reach it; (b) for every position below the target, the generic
-    position mutant of semantics() at that position (`domain_tv.POSITION_MUTANT_KINDS`) changes the
-    interpreted verdict or shallowest depth on at least MIN_SUFFICIENCY_HITS programs.
-    Returns "" or the failure reason; fills report["coverage"]."""
+def _check_size_coverage(report: dict, config: DomainConfig, program_info: dict, run_map) -> str:
+    """Size coverage (domain.json `coverage`): (0) if translation validation is required, every
+    target is at least the engine floor min(ENGINE_COVERAGE_MIN[key], largest value exercised by
+    the accepted corpus); (a) for every target, at least MIN_SUFFICIENCY_HITS accepted corpus
+    programs reach it; (b) for every position below the target, the generic position mutant of
+    semantics() at that position (`domain_tv.POSITION_MUTANT_KINDS`) changes the interpreted
+    verdict or shallowest depth on at least MIN_SUFFICIENCY_HITS programs (transition-relation
+    mutants only if the horizon target is >= 1).
+    Returns "" or the failure reason; fills report["coverage"] ("exercised": the largest size of
+    each metric among accepted programs; "envelope": the declared targets, i.e. the sizes inside
+    which a translation-validation-only verdict may be given)."""
     cov = config.coverage
+    exercised = {
+        key: max((inf["metrics"][key] for _t, inf in program_info.values()), default=0)
+        for key in domain_tv.COVERAGE_KEYS
+    }
+    report["coverage"]["exercised"] = exercised
+    report["coverage"]["envelope"] = dict(cov)
+    if config.tv_required:
+        low = []
+        for key in domain_tv.COVERAGE_KEYS:
+            floor = min(ENGINE_COVERAGE_MIN[key], exercised[key])
+            if cov.get(key, 0) < floor:
+                low.append(f"{key} {cov.get(key, 0)} < {floor}")
+        if low:
+            return (
+                "domain.json coverage is below the engine floor (translation_validation required; floor = "
+                "min(engine minimum, largest size the corpus exercises)): " + ", ".join(low)
+            )
     sizes: dict[str, dict] = {}
     short: list[str] = []
     for key in domain_tv.COVERAGE_KEYS:
@@ -823,6 +884,8 @@ def _check_size_coverage(report: dict, config: DomainConfig, program_info: dict,
     labels = []
     ordered = sorted(program_info.items(), key=lambda kv: kv[1][1]["states"])
     for kind, key, _desc in domain_tv.POSITION_MUTANT_KINDS:
+        if kind in domain_tv.TRANSITION_MUTANT_KINDS and cov.get("horizon", 0) < 1:
+            continue
         for pos in range(cov.get(key, 0)):
             cands = [
                 (pid, text, (inf["status"], inf["depth"]))
@@ -831,7 +894,7 @@ def _check_size_coverage(report: dict, config: DomainConfig, program_info: dict,
             ]
             tasks.append((kind, pos, cands, MIN_SUFFICIENCY_HITS))
             labels.append(f"{kind}#{pos}")
-    outs = [_worker_eval_position_mutant(t) for t in tasks] if pool is None else pool.map(_worker_eval_position_mutant, tasks)
+    outs = run_map(_worker_eval_position_mutant, tasks)
     positions: dict[str, int] = {}
     missed: list[str] = []
     for label, out in zip(labels, outs):
@@ -850,6 +913,10 @@ def _check_size_coverage(report: dict, config: DomainConfig, program_info: dict,
 
 
 _FAULT_CHUNK = 25
+
+
+class _GatePoolTimeout(Exception):
+    """The gate's pool work exceeded GATE_POOL_TIMEOUT_S, or a pool worker died."""
 
 
 def _pick_fresh_seed(fixed_seed: int) -> int:
@@ -877,6 +944,10 @@ class DomainSnapshot:
     ref_mod: Any
     # domain.json `translation_validation: required`: every verdict needs a passing TV.
     tv_required: bool = False
+    # domain.json `coverage` targets the gate verified (the size envelope): a spec whose size
+    # metrics exceed any of them gets no translation-validation-only verdict. None: no envelope
+    # is known, so no translation-validation-only verdict at all.
+    size_envelope: dict | None = None
 
 
 def _run_domain_gate_with_snapshot(name: str, *args, quiet: bool = False, **kwargs) -> tuple[bool, dict, DomainSnapshot | None]:
@@ -1060,8 +1131,8 @@ def _run_domain_gate_with_snapshot_impl(
                     "verdict_mismatch",
                     quiet,
                 )
-            pipe_status, pipe_detail, ex_xry = _run_pipeline_with_xry(trans_mod, ex_text)
-            ok, why = _judge_one(oracle, pipe_status)
+            pipe_status, pipe_detail, ex_xry, ex_depth = _run_pipeline_full(trans_mod, ex_text)
+            ok, why = _judge_depth(oracle, pipe_status, ex_depth)
             if not ok:
                 return _fail_gate(
                     report,
@@ -1090,24 +1161,49 @@ def _run_domain_gate_with_snapshot_impl(
             if n_workers > 1
             else None
         )
+        deadline = time.monotonic() + GATE_POOL_TIMEOUT_S
+        pool_timed_out = False
+        # mp.Pool silently replaces a worker that died (e.g. os._exit in domain code) and its task
+        # is lost: a changed set of worker processes means a worker died.
+        initial_workers = {w.pid for w in getattr(pool, "_pool", ())} if pool is not None else set()
+
+        def run_map(fn, tasks, chunksize=None):
+            # All pool work shares one wall-clock deadline; a dead worker fails the gate at once.
+            if pool is None:
+                return [fn(t) for t in tasks]
+            async_res = pool.map_async(fn, tasks, chunksize=chunksize)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise _GatePoolTimeout(f"gate worker pool did not finish within {GATE_POOL_TIMEOUT_S:g}s")
+                async_res.wait(min(remaining, 0.5))
+                if async_res.ready():
+                    return async_res.get()
+                workers_now = getattr(pool, "_pool", None)
+                if workers_now is not None and (
+                    {w.pid for w in workers_now} != initial_workers
+                    or any(w.exitcode is not None for w in workers_now)
+                ):
+                    raise _GatePoolTimeout("a gate worker process died without a result")
+
         try:
             if pool is None:
                 _init_worker(*worker_initargs)
-                gen_results = [_worker_eval_generated(t) for t in gen_tasks]
-            else:
-                gen_results = list(pool.imap_unordered(_worker_eval_generated, gen_tasks, chunksize=4))
-                gen_results.sort(key=lambda r: (0 if r[0] == seed else 1, r[1]))
+            gen_results = run_map(_worker_eval_generated, gen_tasks, chunksize=4)
+            gen_results.sort(key=lambda r: (0 if r[0] == seed else 1, r[1]))
 
             # 2. Baseline generated differential check (verdict_mismatch).
             verdict_counts: collections.Counter[str] = collections.Counter()
             # Verdict-level failures first (examples were checked above), then semantics()/TV.
             gen_results.sort(key=lambda r: 1 if r[2] in _SEM_FAILURE_KIND else 0)
-            for ex_name, ex_text, oracle, pipe_status, ex_xry in example_sem_inputs if all(
+            verdicts_ok = all(
                 r[2] not in ("MISMATCH", "GEN_ERROR", "ORACLE_ERROR", "WORKER_ERROR") for r in gen_results
-            ) else ():
-                cat, sdetail, sinfo = _check_program_semantics(
-                    ref_mod, ex_text, oracle, pipe_status, ex_xry, config.tv_required
-                )
+            )
+            ex_sem_outs = run_map(
+                _worker_eval_example_semantics,
+                [(t, o, ps, x, config.tv_required) for _n, t, o, ps, x in example_sem_inputs] if verdicts_ok else [],
+            )
+            for (ex_name, ex_text, _o, _ps, _x), (cat, sdetail, sinfo) in zip(example_sem_inputs, ex_sem_outs):
                 if cat != "ok":
                     return _fail_gate(report, f"example {ex_name}: {cat} {sdetail}", _SEM_FAILURE_KIND[cat], quiet)
                 if sinfo is not None:
@@ -1149,10 +1245,7 @@ def _run_domain_gate_with_snapshot_impl(
                 (mn, seed_batches, example_pairs, baseline_statuses, seed)
                 for mn, _ in sem_items
             ]
-            if pool is None:
-                suff_outs = [_worker_eval_sufficiency(t) for t in suff_tasks]
-            else:
-                suff_outs = pool.map(_worker_eval_sufficiency, suff_tasks)
+            suff_outs = run_map(_worker_eval_sufficiency, suff_tasks)
 
             insufficient: list[str] = []
             for (mn, desc), sout in zip(sem_items, suff_outs):
@@ -1182,7 +1275,7 @@ def _run_domain_gate_with_snapshot_impl(
                 )
 
             # 3b. Size coverage of semantics() / the translator (generic, from domain.json).
-            cov_fail = _check_size_coverage(report, config, program_info, pool)
+            cov_fail = _check_size_coverage(report, config, program_info, run_map)
             if cov_fail:
                 return _fail_gate(report, cov_fail, "corpus_insufficient", quiet)
 
@@ -1253,10 +1346,7 @@ def _run_domain_gate_with_snapshot_impl(
                 for _, _, mpath, out_fn_name in fault_specs
                 for batches, ex_items in chunks
             ]
-            if pool is None:
-                flat_outs = [_worker_eval_fault(t) for t in fault_tasks]
-            else:
-                flat_outs = pool.map(_worker_eval_fault, fault_tasks)
+            flat_outs = run_map(_worker_eval_fault, fault_tasks)
             fault_outs = []
             for fi in range(len(fault_specs)):
                 parts = flat_outs[fi * len(chunks):(fi + 1) * len(chunks)]
@@ -1270,9 +1360,20 @@ def _run_domain_gate_with_snapshot_impl(
                 if err:
                     agg["error"] = err
                 fault_outs.append(agg)
+        except _GatePoolTimeout as e:
+            pool_timed_out = True
+            return _fail_gate(
+                report,
+                f"{e} (e.g. domain code called os._exit or never returned); no verdict",
+                "structure_or_independence",
+                quiet,
+            )
         finally:
             if pool is not None:
-                pool.close()
+                if pool_timed_out:
+                    pool.terminate()
+                else:
+                    pool.close()
                 pool.join()
 
     for (fname, _, _, _), fout in zip(fault_specs, fault_outs):
@@ -1331,6 +1432,13 @@ def _run_domain_gate_with_snapshot_impl(
                 "[domain] Size coverage: "
                 + ", ".join(f"{k}>={m['target']}: {m['programs']} programs" for k, m in sizes.items())
             )
+        if "envelope" in report["coverage"]:
+            print(
+                "[domain] Size envelope for translation-validation-only verdicts (domain.json coverage): "
+                + ", ".join(f"{k}<={v}" for k, v in report["coverage"]["envelope"].items())
+                + "; largest sizes exercised: "
+                + ", ".join(f"{k}={v}" for k, v in report["coverage"]["exercised"].items())
+            )
         positions = report["coverage"].get("positions", {})
         if positions:
             print(
@@ -1354,7 +1462,8 @@ def _run_domain_gate_with_snapshot_impl(
             )
 
     return True, report, DomainSnapshot(
-        name, trans_src, sources["reference.py"], trans_mod, ref_mod, tv_required=config.tv_required
+        name, trans_src, sources["reference.py"], trans_mod, ref_mod, tv_required=config.tv_required,
+        size_envelope=dict(config.coverage),
     )
 
 
@@ -1414,8 +1523,8 @@ def check_domain_case(
     if ref_err is not None:
         print(f"[domain] CASE MISMATCH seed={seed} index={index}: ORACLE ERROR: {ref_err}")
         return False
-    pipe_status, pipe_detail, xry_text = _run_pipeline_with_xry(trans_mod, text)
-    ok, why = _judge_one(oracle, pipe_status)
+    pipe_status, pipe_detail, xry_text, pipe_depth = _run_pipeline_full(trans_mod, text)
+    ok, why = _judge_depth(oracle, pipe_status, pipe_depth)
     if ok:
         config, _cfg_err = _load_domain_config(domain_dir)
         try:
@@ -1449,7 +1558,10 @@ def check_domain_case(
 # ROOT INVARIANT (domain mode): the CLI exits 0 or 1 ONLY from a printed, checked verdict (cross-
 # checked by the reference and/or backed by a passing translation validation). Every other path --
 # any Exception or BaseException from translator/reference/gate/engine -- ends in a non-verdict
-# exit (2; 3 only for an agreed VACUOUS/INCONCLUSIVE) with a one-line message.
+# exit (2; 3 for an agreed VACUOUS/INCONCLUSIVE or an over-budget spec refused a
+# translation-validation-only verdict) with a one-line message. Out of scope: untrusted domain code
+# that ends the main process itself (e.g. os._exit) while it runs there (translator.translate,
+# the gate's evaluate() of the examples).
 # ---------------------------------------------------------------------------
 
 DEFAULT_REFERENCE_TIMEOUT_S = 60.0
@@ -1476,7 +1588,8 @@ class DomainVerifyResult(VerifyResult):
     reference_witness: list[dict] | None = None
     # Title printed above `reference_witness` (None: REFERENCE_WITNESS_TITLE).
     witness_title: str | None = None
-    # Which independent assurance backs this result: "tv+reference", "tv" or "reference".
+    # Which independent assurance backs this result: "tv+reference", "tv", "reference", or "none"
+    # (a non-verdict INCONCLUSIVE); printed as the mandatory `[xiryu] Assurance:` line.
     assurance: str = "reference"
     # Outcome of the per-instance 1-step translation validation (domain_tv.TV_*), if it ran.
     tv_status: str | None = None
@@ -1826,13 +1939,38 @@ def format_reference_witness(witness: list[dict], title: str = REFERENCE_WITNESS
     return "\n".join(lines)
 
 
+# `[xiryu] Assurance: <level> (<explanation>)`, printed for every domain result right after the
+# Result line. <level> is machine-greppable; exit codes do not depend on it.
+ASSURANCE_LINES = {
+    "tv+reference": "translator+semantics+evaluate (translator, semantics() and evaluate() agree on this spec)",
+    "reference": (
+        "translator+evaluate (translator pipeline and evaluate() agree on this spec; "
+        "translation validation not applied)"
+    ),
+    "tv": (
+        "translator+semantics (translator and semantics() only: 2 independent implementations agree on this "
+        "spec; the explicit reference evaluate() was not run to completion on it, so a mistake shared by "
+        "translator.py and semantics() would not be caught)"
+    ),
+    "none": "none (not a verdict)",
+}
+# Suffix of the Result line of a translation-validation-only verdict.
+TV_ONLY_RESULT_SUFFIX = " (2-implementation agreement; explicit reference skipped)"
+
+
 def print_domain_check_result(res: VerifyResult) -> int:
     """Print a cross-checked domain result; return its exit code.
 
     The reference's witness is printed as the counterexample; the translator's `.xry` trace is
-    printed only under a title saying it is NOT independently confirmed.
+    printed only under a title saying it is NOT independently confirmed. Every domain result
+    carries an `[xiryu] Assurance:` line; a translation-validation-only verdict (the explicit
+    reference over budget) also says so on its Result line.
     """
-    print(f"[xiryu] Result: {res.status}")
+    is_domain = isinstance(res, DomainVerifyResult)
+    suffix = TV_ONLY_RESULT_SUFFIX if is_domain and res.assurance == "tv" else ""
+    print(f"[xiryu] Result: {res.status}{suffix}")
+    if is_domain:
+        print(f"[xiryu] Assurance: {ASSURANCE_LINES.get(res.assurance, res.assurance)}")
     if isinstance(res, DomainVerifyResult):
         if res.reference_witness:
             print(format_reference_witness(res.reference_witness, res.witness_title or REFERENCE_WITNESS_TITLE))
@@ -1852,7 +1990,10 @@ def print_domain_check_result(res: VerifyResult) -> int:
 # - TV FAIL (a SAT obligation or a broken correspondence) -> DOMAIN MISMATCH (exit 2), whatever
 #   the explicit reference says (its outcome is appended to the message for diagnosis).
 # - TV PASS -> the explicit reference still runs under its budget; if it answers, both must agree
-#   (`_cross_check`); if it is over budget, the pipeline verdict is reported on the strength of TV.
+#   (`_cross_check`); if it is over budget, the pipeline verdict is reported on the strength of TV
+#   (Result line suffix TV_ONLY_RESULT_SUFFIX, `[xiryu] Assurance: translator+semantics`), unless
+#   --require-reference is given or the spec is outside the gate's size envelope (then a
+#   non-verdict INCONCLUSIVE, exit 3).
 # - TV NOT_APPLICABLE / ERROR -> a verdict only if the explicit reference agrees within its
 #   budget; over budget -> no verdict (exit 2).
 # ---------------------------------------------------------------------------
@@ -1942,6 +2083,7 @@ def _verify_one_spec(
     auto_steps: int | None,
     reference_timeout: float,
     reference_memory_mb: int | None,
+    require_reference: bool = False,
 ) -> VerifyResult:
     name = snapshot.name
     trans_mod = snapshot.trans_mod
@@ -2006,7 +2148,7 @@ def _verify_one_spec(
             f"(per the independently parsed semantics); {ref_note}"
         )
     if ref_outcome[0] == "budget":
-        res = _tv_only_result(name, spec_path, pipe_res, pipe_status, tv, ref_outcome)
+        res = _tv_only_result(name, spec_path, pipe_res, pipe_status, tv, ref_outcome, snapshot, require_reference)
     else:
         res = _cross_check(name, spec_path, pipe_status, pipe_res, pipe_err, ref_outcome)
         res.detail = f"{res.detail}; {_tv_note(tv)}"
@@ -2029,8 +2171,12 @@ def _tv_only_result(
     pipe_status: str,
     tv: domain_tv.TVResult,
     ref_outcome: tuple[str, Any, float],
+    snapshot: DomainSnapshot | None = None,
+    require_reference: bool = False,
 ) -> DomainVerifyResult:
-    """The explicit reference is over budget: report the pipeline verdict only if TV passed."""
+    """The explicit reference is over budget: report the pipeline verdict only if TV passed, the
+    spec is inside the gate's size envelope and --require-reference was not given (those two give
+    a non-verdict INCONCLUSIVE, exit 3)."""
     budget_msg = ref_outcome[1]
     if tv.status != domain_tv.TV_PASS or pipe_res is None:
         what = "not applicable" if tv.status == domain_tv.TV_NOT_APPLICABLE else "did not run to completion"
@@ -2038,6 +2184,33 @@ def _tv_only_result(
             f"domain '{name}': no verdict for {spec_path}: translation validation {what} ({tv.reason}) "
             f"and the independent reference could not confirm within its budget ({budget_msg}); "
             f"translator pipeline said {pipe_status} (raise --reference-timeout / --reference-memory to retry)"
+        )
+
+    def no_verdict(why: str) -> DomainVerifyResult:
+        return DomainVerifyResult(
+            status="INCONCLUSIVE",
+            mode=pipe_res.mode,
+            phase="reference_budget",
+            detail=(
+                f"{why}; the explicit reference evaluate() could not confirm within its budget ({budget_msg}); "
+                f"translator pipeline said {pipe_status} and 1-step translation validation passed ({tv.summary()}), "
+                f"but that is not reported as a verdict (raise --reference-timeout / --reference-memory to retry)"
+            ),
+            assurance="none",
+            tv_status=tv.status,
+        )
+
+    if require_reference:
+        return no_verdict("--require-reference: a verdict needs the explicit reference")
+    envelope = snapshot.size_envelope if snapshot is not None else None
+    if envelope is None:
+        return no_verdict("no size envelope from the acceptance gate")
+    metrics = domain_tv.size_metrics(tv.semantics)
+    beyond = [f"{k} {metrics[k]} > {envelope.get(k, 0)}" for k in domain_tv.COVERAGE_KEYS if metrics[k] > envelope.get(k, 0)]
+    if beyond:
+        return no_verdict(
+            "the spec is larger than the sizes the acceptance gate exercised (domain.json coverage: "
+            + ", ".join(beyond) + ")"
         )
     note = (
         "1-step translation validated (DRAT-certified); explicit reference skipped (over budget)"
@@ -2078,6 +2251,7 @@ def _verify_specs_with_snapshot(
     auto_steps: int | None = None,
     reference_timeout: float = DEFAULT_REFERENCE_TIMEOUT_S,
     reference_memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
+    require_reference: bool = False,
 ) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
     """Verify `spec_paths` with the translator AND the reference of `snapshot`, cross-checked.
 
@@ -2093,7 +2267,8 @@ def _verify_specs_with_snapshot(
     for spec_path in spec_paths:
         try:
             res = _verify_one_spec(
-                snapshot, spec_path, emit_xry, auto_steps, reference_timeout, reference_memory_mb
+                snapshot, spec_path, emit_xry, auto_steps, reference_timeout, reference_memory_mb,
+                require_reference,
             )
             results.append((spec_path, res, None))
         except (XiryuError, XrySpecError) as exc:
@@ -2119,6 +2294,7 @@ def verify_domain_specs(
     live_fresh_count: int = LIVE_GATE_FRESH_COUNT,
     reference_timeout: float = DEFAULT_REFERENCE_TIMEOUT_S,
     reference_memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
+    require_reference: bool = False,
 ) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
     """Run the live acceptance gate, then verify AND cross-check `spec_paths` on its snapshot.
 
@@ -2162,6 +2338,7 @@ def verify_domain_specs(
         auto_steps=auto_steps,
         reference_timeout=reference_timeout,
         reference_memory_mb=reference_memory_mb,
+        require_reference=require_reference,
     )
 
 
@@ -2175,6 +2352,7 @@ def verify_domain_spec(
     live_fresh_count: int = LIVE_GATE_FRESH_COUNT,
     reference_timeout: float = DEFAULT_REFERENCE_TIMEOUT_S,
     reference_memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
+    require_reference: bool = False,
 ) -> VerifyResult:
     """Run live acceptance gate and verify (with per-instance cross-check) a single domain spec."""
     items = verify_domain_specs(
@@ -2187,6 +2365,7 @@ def verify_domain_spec(
         live_fresh_count=live_fresh_count,
         reference_timeout=reference_timeout,
         reference_memory_mb=reference_memory_mb,
+        require_reference=require_reference,
     )
     _, res, err = items[0]
     if err is not None:

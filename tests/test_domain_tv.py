@@ -10,12 +10,14 @@ from __future__ import annotations
 import json
 import random
 import re
+import subprocess
 import sys
 import tempfile
 import time
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
@@ -401,7 +403,8 @@ class TVPolicyTest(unittest.TestCase):
             ["check", "--domain", "approval_flow", "--reference-timeout", "0.5", trace_spec], _snapshot(ref_src=_SLOW_REF_SRC)
         )
         self.assertEqual(code, 1, out + err)
-        self.assertEqual(result_line(out), "VIOLATION")
+        self.assertEqual(result_line(out), "VIOLATION (2-implementation agreement; explicit reference skipped)")
+        self.assertEqual(result_line(out, "[xiryu] Assurance: ").split(" ")[0], "translator+semantics")
         self.assertIn(domain_engine.TV_REPLAY_TITLE, out)
         self.assertIn("Step 1: --u by r1--> state=c", out)
         self.assertIn("Step 2: --v by r1--> state=b", out)
@@ -582,19 +585,99 @@ class SideBEncoderDifferentialTest(unittest.TestCase):
 @requires_cadical
 @requires_kernel
 class TVLargeSpecTest(unittest.TestCase):
-    def test_large_spec_gets_verdict_with_tv_while_reference_over_budget(self):
-        # 16 flags, 2 counters 0..10, horizon 12, 152 transitions: the explicit BFS cannot finish.
+    def test_spec_outside_the_size_envelope_gets_no_tv_only_verdict(self):
+        # 16 flags, 2 counters 0..10, horizon 12, 152 transitions: the explicit BFS cannot finish and
+        # the spec is larger than the gate exercised (domain.json coverage: transitions <= 15).
         with tempfile.TemporaryDirectory() as td:
             spec = _write(Path(td), "large.aflow", _large_spec())
             t0 = time.monotonic()
             p = run_cli("check", "--domain", "approval_flow", "--reference-timeout", "3", str(spec))
             secs = time.monotonic() - t0
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(result_line(p.stdout), "VERIFIED")
-        self.assertIn("1-step translation validated (DRAT-certified); explicit reference skipped (over budget)", p.stdout)
-        self.assertIn("152 obligations kernel-checked", p.stdout)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertEqual(result_line(p.stdout), "INCONCLUSIVE")
+        self.assertEqual(result_line(p.stdout, "[xiryu] Assurance: "), "none (not a verdict)")
+        self.assertRegex(p.stdout, r"larger than the sizes the acceptance gate exercised \(domain.json coverage: transitions \d+ > 15\)")
+        self.assertIn("1-step translation validation passed (152 obligations kernel-checked", p.stdout)
         self.assertIn("wall-clock limit 3s exceeded", p.stdout)
         print(f"\n[tv-large] check --domain (live gate + pipeline + TV + 3 s reference budget): {secs:.1f}s", file=sys.stderr)
+
+    def test_large_spec_inside_the_envelope_gets_labelled_tv_only_verdict(self):
+        # 13 flags, 2 counters 0..10, horizon 12, 15 transitions: inside the envelope; evaluate()
+        # needs a few seconds (about 213k states), more than the 1 s budget.
+        with tempfile.TemporaryDirectory() as td:
+            spec = _write(Path(td), "env15.aflow", _ENV15)
+            p = run_cli("check", "--domain", "approval_flow", "--reference-timeout", "1", str(spec))
+            p_req = run_cli("check", "--domain", "approval_flow", "--reference-timeout", "1", "--require-reference", str(spec))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(result_line(p.stdout), "VERIFIED (2-implementation agreement; explicit reference skipped)")
+        self.assertTrue(result_line(p.stdout, "[xiryu] Assurance: ").startswith("translator+semantics (translator and semantics() only"))
+        self.assertIn("explicit reference skipped (over budget)", p.stdout)
+        self.assertEqual(p_req.returncode, 3, p_req.stdout + p_req.stderr)
+        self.assertEqual(result_line(p_req.stdout), "INCONCLUSIVE")
+        self.assertIn("--require-reference: a verdict needs the explicit reference", p_req.stdout)
+
+
+_ENV15 = "\n".join(
+    ["horizon 12", "states q0, q1", "initial q0", "roles r", "flags " + ", ".join(f"b{i}" for i in range(13)),
+     "counter c0 10", "counter c1 10"]
+    + [f"transition s{i}: q0 -> q0 by r set b{i}" for i in range(13)]
+    + ["transition i0: q0 -> q0 by r inc c0", "transition i1: q0 -> q0 by r inc c1", "forbid_state q1"]
+) + "\n"
+
+
+@requires_cadical
+@requires_kernel
+class AssuranceLabelTest(unittest.TestCase):
+    """The mandatory `[xiryu] Assurance:` line and the Result-line label of TV-only verdicts."""
+
+    def test_cross_checked_verdict_labels(self):
+        code, out, err = _run_main_in_process(
+            ["check", "--domain", "approval_flow", str(EX_DIR / "unsafe_pay_without_approval.aflow")], _snapshot()
+        )
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(result_line(out), "VIOLATION")
+        self.assertEqual(
+            result_line(out, "[xiryu] Assurance: "),
+            "translator+semantics+evaluate (translator, semantics() and evaluate() agree on this spec)",
+        )
+        code2, out2, err2 = _run_main_in_process(
+            ["check", "--domain", "approval_flow", str(EX_DIR / "safe_workflow.aflow")], _snapshot(ref_src=_NO_SEM_REF_SRC)
+        )
+        self.assertEqual(code2, 0, out2 + err2)
+        self.assertEqual(result_line(out2), "VERIFIED")
+        self.assertTrue(result_line(out2, "[xiryu] Assurance: ").startswith("translator+evaluate "))
+
+    def test_tv_only_verdict_labels_and_require_reference(self):
+        argv = ["check", "--domain", "approval_flow", "--reference-timeout", "0.5", str(EX_DIR / "safe_workflow.aflow")]
+        code, out, err = _run_main_in_process(argv, _snapshot(ref_src=_SLOW_REF_SRC))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(result_line(out), "VERIFIED (2-implementation agreement; explicit reference skipped)")
+        self.assertEqual(sum(1 for ln in out.splitlines() if ln.startswith("[xiryu] Assurance: ")), 1, out)
+        self.assertTrue(result_line(out, "[xiryu] Assurance: ").startswith("translator+semantics ("), out)
+        self.assertIn("the explicit reference evaluate() was not run to completion on it", out)
+        code_r, out_r, err_r = _run_main_in_process(argv[:1] + ["--require-reference"] + argv[1:], _snapshot(ref_src=_SLOW_REF_SRC))
+        self.assertEqual(code_r, 3, out_r + err_r)
+        self.assertEqual(result_line(out_r), "INCONCLUSIVE")
+        self.assertEqual(result_line(out_r, "[xiryu] Assurance: "), "none (not a verdict)")
+        self.assertIn("--require-reference", out_r)
+        # With the reference inside its budget the flag changes nothing.
+        code_ok, out_ok, err_ok = _run_main_in_process(
+            ["check", "--domain", "approval_flow", "--require-reference", str(EX_DIR / "safe_workflow.aflow")], _snapshot()
+        )
+        self.assertEqual(code_ok, 0, out_ok + err_ok)
+        self.assertEqual(result_line(out_ok), "VERIFIED")
+        # The flag needs --domain.
+        p = run_cli("check", "--require-reference", str(EX_DIR / "safe_workflow.aflow"))
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("require --domain", p.stderr)
+
+    def test_no_envelope_means_no_tv_only_verdict(self):
+        [(_, res, err)] = domain_engine._verify_specs_with_snapshot(
+            _snapshot(ref_src=_SLOW_REF_SRC, envelope=None), [EX_DIR / "safe_workflow.aflow"], reference_timeout=0.5
+        )
+        self.assertIsNone(err, err)
+        self.assertEqual((res.status, res.assurance), ("INCONCLUSIVE", "none"))
+        self.assertIn("no size envelope", res.detail)
 
 
 if __name__ == "__main__":
@@ -720,6 +803,119 @@ class TVGateSemanticsTest(unittest.TestCase):
             ok3, rep3 = _live_gate(domains3, "badcfg_flow")
             self.assertFalse(ok3, rep3)
             self.assertIn("translation_validation", rep3["reason"])
+
+
+# evaluate() reports every violation one step deeper than it is (semantics() unchanged).
+_REF_DEPTH_PLUS_ONE = (
+    "\n\n_dp_orig_evaluate = evaluate\n\n\ndef evaluate(text, mutant=None):\n"
+    "    res = _dp_orig_evaluate(text, mutant=mutant)\n"
+    "    if res.get('status') == 'VIOLATION' and isinstance(res.get('violation_depth'), int):\n"
+    "        res = dict(res, violation_depth=res['violation_depth'] + 1)\n"
+    "    return res\n"
+)
+
+
+@requires_cadical
+@requires_kernel
+class GateRoundCTest(unittest.TestCase):
+    def test_gate_compares_violation_depth(self):
+        self.assertEqual(
+            domain_engine._judge_depth({"status": "VIOLATION", "violation_depth": 3}, "VIOLATION", 2),
+            (False, "oracle=VIOLATION at step 3, pipeline=VIOLATION at step 2"),
+        )
+        self.assertTrue(domain_engine._judge_depth({"status": "VIOLATION", "violation_depth": 2}, "VIOLATION", 2)[0])
+        self.assertTrue(domain_engine._judge_depth({"status": "VIOLATION"}, "VIOLATION", 2)[0])
+        with tempfile.TemporaryDirectory() as td:
+            domains = Path(td)
+            d = _copy_approval(domains, "depth_flow")
+            (d / "reference.py").write_text(_REF_SRC + _REF_DEPTH_PLUS_ONE, encoding="utf-8")
+            ok, rep = _live_gate(domains, "depth_flow")
+            self.assertFalse(ok, rep)
+            self.assertEqual(rep["failure_kind"], "verdict_mismatch", rep)
+            self.assertRegex(rep["reason"], r"oracle=VIOLATION at step (\d+), pipeline=VIOLATION at step \d+")
+
+    def test_tv_required_with_empty_or_low_coverage_fails_the_gate(self):
+        for i, cov in enumerate(({}, {"bool_vars": 16, "int_vars": 3, "int_max": 10, "enum_values": 16, "horizon": 2, "transitions": 15})):
+            with self.subTest(cov=cov), tempfile.TemporaryDirectory() as td:
+                cfg = json.dumps({"translation_validation": "required", "coverage": cov})
+                domains = _domain_variant(td, f"cov{i}_flow", cfg=cfg)
+                ok, rep = _live_gate(domains, f"cov{i}_flow")
+                self.assertFalse(ok, rep)
+                self.assertEqual(rep["failure_kind"], "corpus_insufficient", rep)
+                self.assertIn("below the engine floor", rep["reason"])
+                self.assertIn("horizon", rep["reason"])
+                self.assertEqual(rep["coverage"]["exercised"]["horizon"], 12)
+
+    def test_shipped_gate_records_exercised_sizes_and_envelope(self):
+        ok, rep = _live_gate(REPO / "domains", "approval_flow")
+        self.assertTrue(ok, rep.get("reason"))
+        cfg, _ = domain_engine._load_domain_config(APPROVAL_DIR)
+        self.assertEqual(rep["coverage"]["envelope"], cfg.coverage)
+        for k, v in cfg.coverage.items():
+            self.assertGreaterEqual(rep["coverage"]["exercised"][k], v, k)
+            self.assertGreaterEqual(v, domain_engine.ENGINE_COVERAGE_MIN[k], k)
+        self.assertIn("truncate-horizon#11", rep["coverage"]["positions"])
+        self.assertIn("drop-int-value#9", rep["coverage"]["positions"])
+
+    def test_dead_or_hung_gate_worker_fails_the_gate(self):
+        for label, body, timeout in (
+            ("dies", "import os as _o; _o._exit(0)", 60.0),
+            ("hangs", "import time as _t; _t.sleep(3600)", 3.0),
+        ):
+            with self.subTest(label), tempfile.TemporaryDirectory() as td:
+                domains = Path(td)
+                d = _copy_approval(domains, f"{label}_flow")
+                g = d / "generator.py"
+                g.write_text(
+                    g.read_text(encoding="utf-8")
+                    + "\n\n_orig_generate_w = generate\n\n\ndef generate(seed, index):\n"
+                    + "    import multiprocessing as _mp\n"
+                    + f"    if index == 7 and _mp.parent_process() is not None:\n        {body}\n"
+                    + "    return _orig_generate_w(seed, index)\n",
+                    encoding="utf-8",
+                )
+                t0 = time.monotonic()
+                with mock.patch.object(domain_engine, "GATE_POOL_TIMEOUT_S", timeout):
+                    ok, rep = domain_engine.run_domain_gate(
+                        f"{label}_flow", count=domain_engine.LIVE_GATE_FIXED_COUNT,
+                        fresh_count=domain_engine.LIVE_GATE_FRESH_COUNT, domains_dir=domains, quiet=True, workers=2,
+                    )
+                self.assertFalse(ok, rep)
+                self.assertEqual(rep["failure_kind"], "structure_or_independence", rep)
+                self.assertIn("no verdict", rep["reason"])
+                self.assertIn("did not finish within 3s" if label == "hangs" else "died without a result", rep["reason"])
+                self.assertLess(time.monotonic() - t0, 50)
+
+    def test_os_exit_in_example_semantics_fails_the_gate_not_the_process(self):
+        # semantics() ends its process on one shipped example only (`bypass_pay` occurs in no
+        # generated program). The gate runs it in a pool worker, so the gate fails (exit 2 in the
+        # CLI) instead of the process ending with status 0. Run in a subprocess: a regression would
+        # end that process, not the test runner.
+        with tempfile.TemporaryDirectory() as td:
+            domains = Path(td)
+            d = _copy_approval(domains, "osx_flow")
+            (d / "reference.py").write_text(
+                _REF_SRC + "\n\n_osx_orig = semantics\n\n\ndef semantics(text):\n"
+                "    if 'bypass_pay' in text:\n        import os\n        os._exit(0)\n    return _osx_orig(text)\n",
+                encoding="utf-8",
+            )
+            code = (
+                "import sys, json; sys.path.insert(0, sys.argv[1]); import domain_engine as de; from pathlib import Path\n"
+                "ok, rep = de.run_domain_gate('osx_flow', count=de.LIVE_GATE_FIXED_COUNT, fresh_count=de.LIVE_GATE_FRESH_COUNT,"
+                " domains_dir=Path(sys.argv[2]), quiet=True, workers=2)\n"
+                "print('GATE', json.dumps([ok, rep.get('failure_kind'), rep.get('reason')]))\n"
+            )
+            p = subprocess.run(
+                [sys.executable, "-c", code, str(REPO / "xiryu-forge"), str(domains)],
+                capture_output=True, text=True, timeout=300,
+            )
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        line = next((ln for ln in p.stdout.splitlines() if ln.startswith("GATE ")), None)
+        self.assertIsNotNone(line, f"the gate process ended early: {p.stdout!r} {p.stderr[-2000:]!r}")
+        ok, kind, reason = json.loads(line[5:])
+        self.assertFalse(ok)
+        self.assertEqual(kind, "structure_or_independence")
+        self.assertIn("died without a result", reason)
 
 
 _AUX = lambda x: x.replace("mode bmc\n", "mode bmc\nvar aux_latch\n")  # noqa: E731

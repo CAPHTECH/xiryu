@@ -37,7 +37,15 @@ are not shown; `(none)` = all false). Title line `Counterexample Trace:`. Domain
 the independent reference's path in domain terms (`Counterexample from the independent reference (domain terms):`) and
 the translator's `.xry` trace under `Translator-level .xry trace (NOT independently confirmed):` — report the former. If the
 reference was over budget (verdict backed by translation validation), the path appears under `Counterexample (translator .xry
-trace, replayed step by step against the independent semantics; domain terms):` — report that one.
+trace, replayed step by step against the independent semantics; domain terms):` — report that one, and say the verdict is
+the weaker 2-implementation one.
+
+Domain results also carry a mandatory `[xiryu] Assurance: <level> (...)` line right after `[xiryu] Result:`; quote it.
+`translator+semantics+evaluate`: translator, `reference.py`'s `semantics()` and its explicit search `evaluate()` agree on
+the spec. `translator+evaluate`: no translation validation, explicit search only. `translator+semantics`: the explicit search
+was over budget; only the translator and `semantics()` agree (a mistake both make the same way is not caught), and the
+Result line reads `VERIFIED (2-implementation agreement; explicit reference skipped)` / `VIOLATION (...)` with the usual
+exit code 0 / 1. `none`: `INCONCLUSIVE` (exit 3; over budget and outside the gate's size envelope, or `--require-reference`).
 
 - **bmc / induction**: a real path from `init` in the model, ending at the **shallowest** depth where a
   `forbid` holds (the last step is the violating one). In induction mode a VIOLATION always comes from a base case.

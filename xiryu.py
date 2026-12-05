@@ -28,7 +28,10 @@ from runner import XiryuError, print_check_result, run_pipeline, run_tt_proof
 #   check/forge: VERIFIED 0, VIOLATION 1, SPEC ERROR / ERROR 2, INCONCLUSIVE / VACUOUS 3, REJECTED 4
 #   check --domain additionally: DOMAIN MISMATCH (1-step translation validation failed, or translator
 #                pipeline vs independent reference disagree) 2; reference over its budget -> the
-#                verdict only if translation validation passed, otherwise no verdict (ERROR 2)
+#                verdict only if translation validation passed (Result line suffixed "(2-implementation
+#                agreement; explicit reference skipped)", `[xiryu] Assurance: translator+semantics`),
+#                INCONCLUSIVE 3 under --require-reference or outside the gate's size envelope,
+#                otherwise no verdict (ERROR 2). Every domain result has an `[xiryu] Assurance:` line.
 #   meta:        0 every mutant caught, 1 otherwise (base not VERIFIED, WARN or UNDECIDED), 2 errors
 #   prove:       VERIFIED 0, REJECTED 1 (the proof term does not type-check), ERROR 2
 #                (including xiryu-tt killed by a signal or exiting with another code)
@@ -152,8 +155,10 @@ def _add_reference_budget_args(p: argparse.ArgumentParser) -> None:
         metavar="SECONDS",
         help=(
             "Domain DSL only: wall-clock budget for the independent reference's explicit search "
-            f"(evaluate) per spec (default: {DEFAULT_REFERENCE_TIMEOUT_S:g}); over budget -> verdict only "
-            "if 1-step translation validation passed, otherwise no verdict (exit 2). The reference's "
+            f"(evaluate) per spec (default: {DEFAULT_REFERENCE_TIMEOUT_S:g}); over budget -> a weaker, labelled "
+            "2-implementation verdict if 1-step translation validation passed and the spec is inside the "
+            "gate's size envelope (otherwise INCONCLUSIVE, exit 3), no verdict (exit 2) if translation "
+            "validation did not pass. The reference's "
             f"semantics() for translation validation gets max(this, {DEFAULT_REFERENCE_TIMEOUT_S:g}) seconds"
         ),
     )
@@ -167,10 +172,19 @@ def _add_reference_budget_args(p: argparse.ArgumentParser) -> None:
             f"(default: {DEFAULT_REFERENCE_MEMORY_MB}); over budget -> as for --reference-timeout"
         ),
     )
+    p.add_argument(
+        "--require-reference",
+        action="store_true",
+        help=(
+            "Domain DSL only: never report a translation-validation-only verdict; a spec whose explicit "
+            "reference (evaluate) is over budget is INCONCLUSIVE (exit 3) instead"
+        ),
+    )
 
 
 def _reference_budget(args: argparse.Namespace) -> dict:
     return {
+        "require_reference": bool(getattr(args, "require_reference", False)),
         "reference_timeout": (
             args.reference_timeout if args.reference_timeout is not None else DEFAULT_REFERENCE_TIMEOUT_S
         ),
@@ -248,8 +262,10 @@ def _dispatch(args: argparse.Namespace) -> None:
                 raise XiryuError("--emit-xry requires --domain")
             if len(args.specs) > 1:
                 raise XiryuError("--emit-xry can only be used with a single spec")
-        if not args.domain and (args.reference_timeout is not None or args.reference_memory is not None):
-            raise XiryuError("--reference-timeout / --reference-memory require --domain")
+        if not args.domain and (
+            args.reference_timeout is not None or args.reference_memory is not None or args.require_reference
+        ):
+            raise XiryuError("--reference-timeout / --reference-memory / --require-reference require --domain")
         if args.domain:
             sys.exit(_domain_guard(lambda: _check_domain_specs(args, args.specs, multi=len(args.specs) > 1)))
         if len(args.specs) == 1:
