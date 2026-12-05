@@ -1,0 +1,72 @@
+{
+  "count": 200,
+  "domain": "approval_flow",
+  "examples": {
+    "deny_blocks_bypass.aflow": "VERIFIED",
+    "safe_workflow.aflow": "VERIFIED",
+    "unsafe_pay_without_approval.aflow": "VIOLATION",
+    "vacuous_assumption.aflow": "VACUOUS"
+  },
+  "faults": {
+    "F1-drop-when-guard": {
+      "description": "omits `when` guard clauses from generated actions",
+      "detected": true,
+      "mismatches": 47
+    },
+    "F2-drop-deny-role": {
+      "description": "ignores `deny <role> <transition>` RBAC restrictions",
+      "detected": true,
+      "mismatches": 37
+    },
+    "F3-drop-set-flag": {
+      "description": "omits `set` flag effects from actions",
+      "detected": true,
+      "mismatches": 32
+    },
+    "F4-drop-clear-flag": {
+      "description": "omits `clear` flag effects from actions",
+      "detected": true,
+      "mismatches": 8
+    },
+    "F5-inc-no-add": {
+      "description": "leaves `inc <counter>` counter unchanged instead of adding 1",
+      "detected": true,
+      "mismatches": 10
+    },
+    "F6-flip-require-before": {
+      "description": "inverts `require_before` polarity (forbids having the required flag instead of lacking it)",
+      "detected": true,
+      "mismatches": 36
+    },
+    "F7-cmp-lt-to-le": {
+      "description": "weakens `<` counter comparison in guards to `<=`",
+      "detected": true,
+      "mismatches": 8
+    },
+    "F8-horizon-short": {
+      "description": "lowers `horizon` to `horizon - 1` steps",
+      "detected": true,
+      "mismatches": 6
+    }
+  },
+  "files_sha256": {
+    "examples/deny_blocks_bypass.aflow": "eb4290cf81e62817964869336324827a564c0a251a104eb3fc5d0ded7fc48269",
+    "examples/manifest.json": "cf3fbe4e5d10bd0577102c858639da819ec3c00a1a44eb41da2e59b8c27a5ac2",
+    "examples/safe_workflow.aflow": "c73bb84036aa8fd3bbb9946656d638755023ed8e687d62665fccf5538ed3655f",
+    "examples/unsafe_pay_without_approval.aflow": "120542b1dc7fbab85959815369575ea00bcb8a36a5539693c2b26bca62a5070f",
+    "examples/vacuous_assumption.aflow": "429d628c4aa6a77bbb593643a4316f42b6773751c9d7d0410ae250b7ba05c4d0",
+    "faults.py": "3abdc5e6a922a4c07c040881bb1c700d88acd4e49e0afaefc63d5b99aee55f8a",
+    "generator.py": "cfe98b99f6d661e3c043e8d06d85fb0ee3a6e7a901a55e23c490850776096cd3",
+    "reference.py": "1dd3f8b062bfa2fd62ce355099a8e0ae46e72edcaf671ae5858a70669833b631",
+    "spec.md": "9dd462e0c825ef698cc54443bd4fa2bfaad96f88dfb1147a6c759bfdda53a6ef",
+    "translator.py": "64e5181710a7de905136fd966289c064f85e10ba68e7d65814b89078a653753c"
+  },
+  "seed": 2026,
+  "status": "PASSED",
+  "verdict_counts": {
+    "SPEC ERROR": 10,
+    "VACUOUS": 10,
+    "VERIFIED": 121,
+    "VIOLATION": 59
+  }
+}

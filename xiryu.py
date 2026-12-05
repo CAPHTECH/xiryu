@@ -7,6 +7,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent / "xiryu-forge"))
 
 from bmc_compiler import XrySpecError
+from domain_engine import (
+    DEFAULT_GATE_COUNT,
+    DEFAULT_GATE_SEED,
+    list_domains,
+    run_domain_gate,
+    verify_domain_spec,
+)
+from domain_forge import forge_domain
 from forge import forge_from_requirements
 from mutator import run_meta_verification
 from runner import XiryuError, print_check_result, run_pipeline, run_tt_proof
@@ -41,6 +49,20 @@ def main() -> None:
         metavar="MAX",
         help="Automatically increase `steps` up to MAX (default: 32) on INCONCLUSIVE in `ltl_complete`/`induction`",
     )
+    p_check.add_argument(
+        "--domain",
+        type=str,
+        default=None,
+        metavar="NAME",
+        help="Verify spec(s) using an accepted domain DSL under domains/NAME",
+    )
+    p_check.add_argument(
+        "--emit-xry",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="With --domain on a single spec, write the lowered .xry IR to PATH",
+    )
 
     p_meta = sub.add_parser("meta", help="Run mutation meta-verification on a .xry spec")
     p_meta.add_argument("spec", type=Path)
@@ -65,6 +87,31 @@ def main() -> None:
     p_prove = sub.add_parser("prove", help="Check a dependent-type theorem proof (.xrytt) via xiryu-tt")
     p_prove.add_argument("proof", type=Path)
 
+    p_domain = sub.add_parser("domain", help="Manage, gate-check, forge, and verify domain DSLs")
+    dom_sub = p_domain.add_subparsers(dest="domain_cmd", required=True)
+
+    dom_sub.add_parser("list", help="List domains and acceptance gate status")
+
+    p_dom_check = dom_sub.add_parser("check", help="Run the differential + fault-injection acceptance gate")
+    p_dom_check.add_argument("name", type=str)
+    p_dom_check.add_argument("--count", type=int, default=DEFAULT_GATE_COUNT)
+    p_dom_check.add_argument("--seed", type=int, default=DEFAULT_GATE_SEED)
+    p_dom_check.add_argument("--workers", type=int, default=None)
+
+    p_dom_verify = dom_sub.add_parser("verify", help="Verify a spec using an accepted domain DSL")
+    p_dom_verify.add_argument("name", type=str)
+    p_dom_verify.add_argument("spec", type=Path)
+    p_dom_verify.add_argument("--emit-xry", type=Path, default=None, metavar="PATH")
+    p_dom_verify.add_argument("--auto-steps", nargs="?", const=32, type=int, default=None, metavar="MAX")
+
+    p_dom_new = dom_sub.add_parser("new", help="Generate a domain DSL via LLM and run the acceptance gate")
+    p_dom_new.add_argument("name", type=str)
+    p_dom_new.add_argument("requirements", type=Path)
+    p_dom_new.add_argument("--llm-cmd", type=str, default="claude -p")
+    p_dom_new.add_argument("--count", type=int, default=DEFAULT_GATE_COUNT)
+    p_dom_new.add_argument("--seed", type=int, default=DEFAULT_GATE_SEED)
+    p_dom_new.add_argument("--force", action="store_true")
+
     args = parser.parse_args()
     try:
         _dispatch(args)
@@ -80,15 +127,30 @@ def _one_line(e: Exception) -> str:
     return " ".join(str(e).split())
 
 
+def _run_check_one(spec_path: Path, args: argparse.Namespace) -> int:
+    if args.domain:
+        res = verify_domain_spec(
+            args.domain, spec_path, emit_xry=args.emit_xry, auto_steps=args.auto_steps
+        )
+    else:
+        res = run_pipeline(spec_path, auto_steps=args.auto_steps)
+    return print_check_result(res)
+
+
 def _dispatch(args: argparse.Namespace) -> None:
     if args.cmd == "check":
+        if args.emit_xry is not None:
+            if not args.domain:
+                raise XiryuError("--emit-xry requires --domain")
+            if len(args.specs) > 1:
+                raise XiryuError("--emit-xry can only be used with a single spec")
         if len(args.specs) == 1:
-            sys.exit(print_check_result(run_pipeline(args.specs[0], auto_steps=args.auto_steps)))
+            sys.exit(_run_check_one(args.specs[0], args))
         worst = 0
         for spec_path in args.specs:
             print(f"=== {spec_path} ===")
             try:
-                code = print_check_result(run_pipeline(spec_path, auto_steps=args.auto_steps))
+                code = _run_check_one(spec_path, args)
             except XrySpecError as e:
                 print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stderr)
                 code = 2
@@ -115,6 +177,37 @@ def _dispatch(args: argparse.Namespace) -> None:
         if res.detail:
             print(res.detail)
         sys.exit(0 if res.status == "VERIFIED" else 1)
+
+    elif args.cmd == "domain":
+        if args.domain_cmd == "list":
+            rows = list_domains()
+            if not rows:
+                print("(no domains found)")
+            else:
+                for dname, st, reason in rows:
+                    print(f"{dname}: {st} ({reason})")
+            sys.exit(0)
+        elif args.domain_cmd == "check":
+            passed, _ = run_domain_gate(
+                args.name, count=args.count, seed=args.seed, workers=args.workers
+            )
+            sys.exit(0 if passed else 1)
+        elif args.domain_cmd == "verify":
+            res = verify_domain_spec(
+                args.name, args.spec, emit_xry=args.emit_xry, auto_steps=args.auto_steps
+            )
+            sys.exit(print_check_result(res))
+        elif args.domain_cmd == "new":
+            sys.exit(
+                forge_domain(
+                    args.name,
+                    args.requirements,
+                    args.llm_cmd,
+                    count=args.count,
+                    seed=args.seed,
+                    force=args.force,
+                )
+            )
 
 
 if __name__ == "__main__":

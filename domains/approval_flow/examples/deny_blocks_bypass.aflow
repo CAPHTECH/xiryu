@@ -1,0 +1,13 @@
+# Bypass transition exists in the model, but RBAC `deny` disables it.
+horizon 4
+states draft, approved, paid
+initial draft
+roles clerk, manager
+flags mgr_approved
+
+transition approve: draft -> approved by manager set mgr_approved
+transition bypass_pay: draft -> paid by clerk
+transition normal_pay: approved -> paid by clerk when mgr_approved
+
+deny clerk bypass_pay
+require_before state:paid mgr_approved

@@ -7,6 +7,7 @@ When an AI generates both a specification/implementation and a custom verifier f
 
 | Layer | Component | Trust Level | Responsibility |
 | :--- | :--- | :--- | :--- |
+| **Domain Layer (Optional)** | `domains/<name>/` (`domain_engine.py`, `domain_forge.py`) | **Untrusted (Gated)** | Translates domain-specific syntax into `.xry` IR. Refused unless `.gate.json` confirms 0 discrepancies vs. independent `reference.py` and 100% fault-injection detection. |
 | **Frontend (Dragon)** | `xiryu-forge` | **Untrusted** | Translates requirements into `.xry` / `.xrytt`, compiles to CNF, runs SAT solvers, reconstructs counterexamples, runs mutation tests. |
 | **Backend (Rhino)** | `xiryu-kernel`, `xiryu-tt` | **Trusted (TCB)** | Zero-dependency Rust checkers that mechanically validate DRAT certificates or dependent-type proof terms. |
 

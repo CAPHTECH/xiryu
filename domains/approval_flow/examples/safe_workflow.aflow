@@ -1,0 +1,18 @@
+# Safe approval workflow with rejection resets, manager approval, and RBAC.
+horizon 5
+states draft, submitted, approved, paid
+initial draft
+roles clerk, manager, auditor
+flags submitted_ok, mgr_approved
+counter rejections 3
+
+transition submit: draft -> submitted by clerk when rejections < 2 set submitted_ok
+transition reject: submitted -> draft by manager clear submitted_ok, mgr_approved inc rejections
+transition approve: submitted -> approved by manager when submitted_ok set mgr_approved
+transition pay: approved -> paid by clerk when mgr_approved and rejections < 3
+transition audit_reset: draft -> draft by auditor reset rejections
+
+# Every payment requires prior manager approval and submission.
+require_before state:paid mgr_approved
+require_before state:paid submitted_ok
+forbid_state paid when !mgr_approved

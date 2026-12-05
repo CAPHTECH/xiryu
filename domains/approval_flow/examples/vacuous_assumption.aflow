@@ -1,0 +1,10 @@
+# Vacuous assumption: `assume mgr_approved` contradicts initial `mgr_approved == false`.
+horizon 3
+states draft, paid
+initial draft
+roles clerk
+flags mgr_approved
+
+assume mgr_approved
+transition pay: draft -> paid by clerk
+forbid_state paid

@@ -1,0 +1,18 @@
+{
+  "safe_workflow.aflow": {
+    "expected": "VERIFIED",
+    "description": "Multi-stage approval flow with rejection counter and RBAC satisfies payment invariants."
+  },
+  "unsafe_pay_without_approval.aflow": {
+    "expected": "VIOLATION",
+    "description": "Unguarded skip_to_pay transition allows reaching paid without mgr_approved."
+  },
+  "deny_blocks_bypass.aflow": {
+    "expected": "VERIFIED",
+    "description": "RBAC `deny clerk bypass_pay` prevents unauthorized draft -> paid shortcut."
+  },
+  "vacuous_assumption.aflow": {
+    "expected": "VACUOUS",
+    "description": "Contradictory `assume mgr_approved` at step 0 yields VACUOUS."
+  }
+}

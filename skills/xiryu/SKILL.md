@@ -31,7 +31,8 @@ Only `$XIRYU/xiryu-kernel/target/debug/` is used (a `--release` build is not). M
 
 | Command | Purpose |
 | :--- | :--- |
-| `python3 "$XIRYU/xiryu.py" check [--auto-steps [MAX]] <spec.xry> [more.xry ...]` | Verify specs (mode from each file: bmc / induction / ltl / ltl_complete). Several files are checked independently; the exit code is the highest one. `--auto-steps` (induction / ltl_complete, default MAX 32) raises `steps` on INCONCLUSIVE or VACUOUS (fair_run) |
+| `python3 "$XIRYU/xiryu.py" check [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] <spec> [more ...]` | Verify specs (`.xry` directly, or a domain spec when `--domain NAME` is given; unaccepted/stale domains exit 2). `--auto-steps` (induction / ltl_complete, default MAX 32) raises `steps` on INCONCLUSIVE or VACUOUS (fair_run) |
+| `python3 "$XIRYU/xiryu.py" domain list / check / verify / new` | Manage, gate-test (`domain check <name>`), verify through (`domain verify`), or LLM-synthesize (`domain new`) domain DSLs under `domains/` — see `references/domain-dsl.md` |
 | `python3 "$XIRYU/xiryu.py" meta [--depth N] <spec.xry>` | Mutation test: delete each `rule`/`trans`/fairness line and set each `action` guard to `true`, expect VIOLATION. `--depth N`: an induction mutant that is INCONCLUSIVE is re-checked by BMC up to depth N |
 | `python3 "$XIRYU/xiryu.py" prove <proof.xrytt>` | Type-check every `(def ...)` with `xiryu-tt` |
 | `python3 "$XIRYU/xiryu.py" forge <requirements.md> [-o out.xry] [--llm-cmd "CMD"]` | Pipe a prompt + requirements to an LLM CLI (default `claude -p`), write its output as `.xry`, then `check` it |

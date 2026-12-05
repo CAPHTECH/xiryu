@@ -1,0 +1,81 @@
+"""Fault-injection suite for calibrating the `approval_flow` acceptance gate."""
+from __future__ import annotations
+
+FAULTS: dict[str, tuple[str, list[tuple[str, str]]]] = {
+    "F1-drop-when-guard": (
+        "omits `when` guard clauses from generated actions",
+        [
+            (
+                "            if tr.guard:\n                guard_parts.extend(_xry_atom(a) for a in tr.guard)",
+                "            if False:\n                pass",
+            )
+        ],
+    ),
+    "F2-drop-deny-role": (
+        "ignores `deny <role> <transition>` RBAC restrictions",
+        [
+            (
+                '            if (tr.role, tr.name) in denied_pairs:\n                lines.append(f"action act_{tr.name}: false => true")\n                continue',
+                "            if False:\n                pass",
+            )
+        ],
+    ),
+    "F3-drop-set-flag": (
+        "omits `set` flag effects from actions",
+        [
+            (
+                '            for f in tr.sets:\n                eff_parts.append(f"next.flg_{f}")',
+                "            for f in tr.sets:\n                pass",
+            )
+        ],
+    ),
+    "F4-drop-clear-flag": (
+        "omits `clear` flag effects from actions",
+        [
+            (
+                '            for f in tr.clears:\n                eff_parts.append(f"not next.flg_{f}")',
+                "            for f in tr.clears:\n                pass",
+            )
+        ],
+    ),
+    "F5-inc-no-add": (
+        "leaves `inc <counter>` counter unchanged instead of adding 1",
+        [
+            (
+                '            for c in tr.incs:\n                eff_parts.append(f"next.cnt_{c} == cnt_{c} + 1")',
+                '            for c in tr.incs:\n                eff_parts.append(f"next.cnt_{c} == cnt_{c}")',
+            )
+        ],
+    ),
+    "F6-flip-require-before": (
+        "inverts `require_before` polarity (forbids having the required flag instead of lacking it)",
+        [
+            (
+                '    for kind, target, req_flag in spec.require_befores:\n'
+                '        lhs = f"wf_state==st_{target}" if kind == "state" else f"flg_{target}"\n'
+                '        lines.append(f"forbid {lhs} and not flg_{req_flag}")',
+                '    for kind, target, req_flag in spec.require_befores:\n'
+                '        lhs = f"wf_state==st_{target}" if kind == "state" else f"flg_{target}"\n'
+                '        lines.append(f"forbid {lhs} and flg_{req_flag}")',
+            )
+        ],
+    ),
+    "F7-cmp-lt-to-le": (
+        "weakens `<` counter comparison in guards to `<=`",
+        [
+            (
+                '    op_str = atom.op\n    return f"cnt_{atom.name} {op_str} {atom.rhs}"',
+                '    op_str = "<=" if atom.op == "<" else atom.op\n    return f"cnt_{atom.name} {op_str} {atom.rhs}"',
+            )
+        ],
+    ),
+    "F8-horizon-short": (
+        "lowers `horizon` to `horizon - 1` steps",
+        [
+            (
+                '        f"steps {spec.horizon}",',
+                '        f"steps {max(0, spec.horizon - 1)}",',
+            )
+        ],
+    ),
+}

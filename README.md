@@ -2,7 +2,7 @@
 
 **A hybrid formal verification framework where an Untrusted AI (Dragon) dynamically generates domain-specific specifications and proofs, while minimal, zero-dependency Trusted Kernels (Rhino) mechanically audit every result.**
 
-[日本語 README](README.ja.md) | [Architecture](docs/architecture.en.md) | [DSL Reference](docs/dsl-reference.en.md) | [AI Agent Skill](skills/xiryu/SKILL.md)
+[日本語 README](README.ja.md) | [Architecture](docs/architecture.en.md) | [DSL Reference](docs/dsl-reference.en.md) | [Domain DSLs](docs/domain-dsl.en.md) | [AI Agent Skill](skills/xiryu/SKILL.md)
 
 ---
 
@@ -27,6 +27,7 @@ By separating synthesis from verification (the **de Bruijn criterion** applied t
 | **Action Modeling & Modular Specs** | `xiryu-forge` (Tseitin CNF) | Full boolean expressions (`and`, `or`, `not`, `->`, `<->`, `()`, `true`, `false`), bounded `int` arithmetic/comparisons, `unchanged(...)`, `action name: guard => effect` with automatic frames, and multi-file `include` / `check spec1.xry spec2.xry` |
 | **Meta-Verification** | `xiryu-forge/mutator.py` | Mutation testing of specs/rules to catch weak or vacuous checks (`--depth N` extends BMC search for `INCONCLUSIVE` induction mutants) |
 | **Dependent-Type Theorem Proving** | `xiryu-tt` (Type Theory) | Deductive proofs with `NatRec`, `EqRec`, surface shorthands (`App`, `->`, multi-binders, decimal numeric literals), `(normalizes to: ...)` hints, `1-argument motive` EqRec diagnostics, and preserved `QED` output on partial failure |
+| **Domain DSLs (`.xry` IR)** | `domain_engine.py` + `domains/<name>/` | Project-specific DSLs (`domains/approval_flow/` shipped) lowered to `.xry` and protected by a differential + fault-injection acceptance gate (`domain check`, `domain new`, `domain verify` / `check --domain`) |
 
 ---
 
@@ -84,6 +85,12 @@ python3 xiryu.py prove examples/poc_theorem/add_zero.xrytt
 
 # Forge .xry from natural language requirements and verify (calls a real LLM; exit code as for check)
 python3 xiryu.py forge examples/poc_approval/requirements.md -o out.xry --llm-cmd "claude -p"
+
+# Domain DSLs: check gate, verify via domain DSL, or forge a new domain DSL (see docs/domain-dsl.en.md)
+python3 xiryu.py domain check approval_flow
+python3 xiryu.py domain verify approval_flow domains/approval_flow/examples/safe_workflow.aflow
+python3 xiryu.py check --domain approval_flow domains/approval_flow/examples/safe_workflow.aflow
+python3 xiryu.py domain new my_domain requirements.md --llm-cmd "claude -p"
 ```
 
 ### Results and exit codes
@@ -107,6 +114,7 @@ Read the status line (`[xiryu] Result: ...`), not only the exit code.
 Command-line usage errors (argparse) also exit 2.
 
 Every input file is read exactly once and the verdict is about exactly those bytes: `check`, `meta` and `prove` also work on a pipe (`... | python3 xiryu.py prove /dev/stdin`); `meta` verifies and mutates the same snapshot; `prove` gives `xiryu-tt` a private read-only copy of the bytes it read. For each UNSAT claim the runner pipes the compiled CNF bytes it holds in memory to the kernel's stdin (`xiryu-kernel - proof.drat`), only after the binary has answered the `--protocol` handshake (an older path-only kernel would open a file named `-` instead), so no file (the solver's input or any other) is reopened as the formula and rewriting files cannot change what is certified. The DRAT proof is still a file the kernel reads after the solver exits; it is untrusted by definition, and a modified proof can only be refused, not make a satisfiable CNF pass. Remaining trust assumptions: the kernel binary in `xiryu-kernel/target/debug/` and the Python runner that compiles and pipes the CNF are not tampered with (CaDiCaL runs as the same user and is not sandboxed), and the `.xry`-to-CNF translation (Python, untrusted) is not certified: a kernel-accepted proof certifies only that this CNF is UNSAT. `forge` writes the generated spec to `-o` as the UTF-8 bytes of exactly the text it verified.
+For **domain DSLs** (`domains/<name>/`), passing `domain check` is **not** a formal proof that `translator.py` is bug-free on arbitrary inputs: it certifies only zero verdict discrepancies against the independent `reference.py` oracle on the shipped examples and `generator.py` sample (`count` specs) and non-zero detection for every fault in `faults.py` (see [docs/domain-dsl.en.md](docs/domain-dsl.en.md)). Any unaccepted or modified (`STALE`) domain is refused by `domain verify` / `check --domain` with exit 2.
 
 ### 3. Run the Tests
 
