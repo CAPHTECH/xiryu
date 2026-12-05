@@ -1,0 +1,13 @@
+# category-when-found: MISMATCH-bmc-deadlock-unsound (labelled AMBIG-bmc-deadlock before the README "up to K steps" ruling)
+# detail: bad state reachable only on runs that cannot be extended to N steps
+# origin: skill-audit t3/deadlock_hides.xry
+# tags: 
+steps 2
+var bad
+var dead
+init not bad
+init not dead
+trans next.bad
+trans next.dead
+trans dead -> not next.dead
+forbid bad

@@ -1,0 +1,7 @@
+# category-when-found: MISMATCH-accepts-invalid
+# detail: ref: no property (forbid / eventually / always_eventually): nothing to verify | pipeline: VERIFIED
+# origin: skill-audit t1/noforbid.xry
+# tags: invalid
+var a
+var b
+rule a -> b

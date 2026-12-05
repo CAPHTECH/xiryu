@@ -79,7 +79,9 @@ def _judge(spec, rv: dict, res) -> tuple[str, str]:
         if viol == exp:
             return "match", why
         if not viol and exp and not rv["bmc_fullpath"]:
-            return "AMBIG-bmc-deadlock", "bad state reachable only on runs that cannot be extended to N steps"
+            # README: "safety up to K steps" -> a bad state reached at depth <= K counts even if
+            # the run cannot be extended to K transitions.
+            return "MISMATCH-bmc-deadlock-unsound", "VERIFIED but bad state reachable within N steps on a run that cannot be extended to N"
         return "MISMATCH-bmc", f"pipeline={res.status} prefix={exp} fullpath={rv['bmc_fullpath']}"
     if mode == "induction":
         exact = rv["exact"]

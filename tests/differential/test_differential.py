@@ -92,6 +92,53 @@ class Differential(unittest.TestCase):
             self.assertGreater(statuses[(mode, "VIOLATION")], 0, mode)
 
 
+class CompilerFrontEnd(unittest.TestCase):
+    """Rejections and the vacuity hook added after the skill-audit triage."""
+
+    @classmethod
+    def setUpClass(cls):
+        harness.setup_env()
+        import bmc_compiler
+
+        cls.bc = bmc_compiler
+
+    def _rejects(self, text, fragment):
+        with self.assertRaises(self.bc.XrySpecError) as cm:
+            self.bc.compile_xry(text)
+        self.assertIn(fragment, str(cm.exception))
+
+    def test_rejections(self):
+        self._rejects("", "needs at least one `forbid`")
+        self._rejects("var a\nvar b\nrule a -> b\n", "needs at least one `forbid`")
+        self._rejects("mode BMC\nvar a\nforbid a\n", "Unknown mode")
+        self._rejects("var a\nrule a -> next.a\nforbid a\n", "only allowed in `trans`")
+        self._rejects("steps 1\nvar a\nforbid next.a\n", "only allowed in `trans`")
+        self._rejects("var c\nvar d\nrule c==d\nforbid c\n", "comparing two variables is not supported")
+        self._rejects("enum e = x | y\nrule e==z\nforbid e==x\n", "not a declared value")
+        self._rejects("var a\nrule b\nforbid a\n", "Undeclared variable 'b'")
+        self.assertTrue(issubclass(self.bc.XrySpecError, ValueError))
+
+    def test_sanity_check_detects_contradictory_constraints(self):
+        import subprocess
+        import tempfile
+
+        def sat(text):
+            cnf = self.bc.compile_sanity_check(text)
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / "s.cnf"
+                p.write_text(f"p cnf {cnf.num_vars} {len(cnf.clauses)}\n" +
+                             "".join(" ".join(map(str, c)) + " 0\n" for c in cnf.clauses))
+                return subprocess.run(["cadical", "-q", str(p)], capture_output=True).returncode == 10
+
+        self.assertFalse(sat("var a\nrule a\nrule not a\nforbid a\n"))
+        self.assertFalse(sat("var a\ninit a\nrule not a\nforbid a\n"))
+        for p in EXAMPLES:
+            if "self_verify" in p.name or p.name == "xiryu_arch.xry":
+                continue
+            with self.subTest(example=p.name):
+                self.assertTrue(sat(p.read_text()))
+
+
 class TraceValidator(unittest.TestCase):
     """The validator must reject corrupted witnesses (it is not a rubber stamp)."""
 

@@ -152,7 +152,7 @@ def gen_spec(rng: random.Random, probes: bool = True, mode: str | None = None) -
     if probes and rng.random() < 0.04:
         # specs the docs make invalid; both sides must reject them
         tags.add("invalid")
-        k = rng.randint(0, 4)
+        k = rng.randint(0, 5)
         if k == 0:
             lines.append(f"init next.{rng.choice(V.bools)}")
         elif k == 1:
@@ -161,8 +161,10 @@ def gen_spec(rng: random.Random, probes: bool = True, mode: str | None = None) -
             lines.append(f"trans {rng.choice(V.bools)} -> next.not {rng.choice(V.bools)}")
         elif k == 3:  # property of another mode (docs: forbid for bmc/induction, eventually for ltl)
             lines.append(f"eventually {rng.choice(V.bools)}" if mode != "ltl" else f"forbid {rng.choice(V.bools)}")
-        else:
+        elif k == 4:
             lines[1] = "mode bcm"
+        else:  # no property at all
+            lines = [l for l in lines if l.split()[0] not in ("forbid", "eventually", "always_eventually")]
     return "\n".join(lines) + "\n", {"mode": mode, "tags": sorted(tags)}
 
 

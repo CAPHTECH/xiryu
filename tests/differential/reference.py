@@ -21,7 +21,8 @@ AMBIGUITIES = {
                      "chained `->` are undocumented. Reference: not > and > or > -> ; `->` right-assoc.",
     "D2-bmc-deadlock": "BMC 'violation within N steps': does a bad state reached at t<N count if "
                        "the run cannot be extended to N transitions (deadlock)? Reference computes "
-                       "both: prefix reachability (primary) and full-length-path semantics.",
+                       "both: prefix reachability (primary; README says 'safety up to K steps') and "
+                       "full-length-path semantics (what the original compiler implemented).",
     "D3-induction-result": "k-induction is incomplete: a failing inductive step on a safe system is "
                            "reported by the pipeline as VIOLATION. Reference judges `induction` "
                            "against exact reachability and classifies step-only failures separately.",
@@ -38,6 +39,8 @@ AMBIGUITIES = {
                              "reference rejects it.",
     "D10-mode-property": "Docs scope forbid to bmc/induction and eventually/always_eventually to ltl; "
                          "the reference rejects a property used in the wrong mode instead of ignoring it.",
+    "D11-no-property": "A spec without any property is rejected (the compiler used to answer "
+                       "VERIFIED, e.g. for an empty file). Missing `steps` defaults to 0 as in the code.",
     "D9-next-not": "`next.not x` is undocumented (doc form is `not next.x`); the reference rejects it.",
 }
 
@@ -294,7 +297,10 @@ def parse_spec(text: str, prec: str = "std", imp: str = "right") -> Spec:
         else:
             raise SpecError(f"unknown directive {kw!r}")
     if spec.steps is None:
-        raise SpecError("missing steps")
+        # Docs give no default; the compiler uses 0. Following the code.
+        spec.steps = 0
+    if not (spec.forbids or spec.eventually or spec.always_eventually):
+        raise SpecError("no property (forbid / eventually / always_eventually): nothing to verify")
     if spec.mode in ("bmc", "induction") and (spec.eventually or spec.always_eventually):
         raise SpecError("eventually/always_eventually are ltl-mode properties")
     if spec.mode == "ltl" and spec.forbids:

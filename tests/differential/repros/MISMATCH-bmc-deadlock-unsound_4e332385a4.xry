@@ -1,4 +1,4 @@
-# category-when-found: AMBIG-bmc-deadlock
+# category-when-found: MISMATCH-bmc-deadlock-unsound (labelled AMBIG-bmc-deadlock before the README "up to K steps" ruling)
 # detail: bad state reachable only on runs that cannot be extended to N steps
 # origin: seed=11 index=118
 # tags: 
