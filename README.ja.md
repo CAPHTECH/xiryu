@@ -27,7 +27,7 @@
 | **アクションと複数ファイル分割** | `xiryu-forge` (Tseitin CNF) | 一般のブール式（`and`, `or`, `not`, `->`, `<->`, `()`, `true`, `false`）、有界整数算術・比較、`unchanged(...)`、自動フレーム条件付きの `action name: guard => effect`、`include` によるモデル共有と複数 `.xry` の一括 `check` |
 | **メタ検証（Mutation Testing）** | `xiryu-forge/mutator.py` | ルールを意図的に欠損させ、検証器の甘さ・偽陰性を自動検知（`--depth N` で `induction` の `INCONCLUSIVE` ミュータントに対する深掘り BMC 検査に対応） |
 | **依存型による定理証明** | `xiryu-tt` (Dependent Types) | `NatRec` / `EqRec` による演繹的定理証明、表面構文の略記（多引数 `App`・`->`・複数束縛・10進数リテラル）、`Nat` の10進表示・`(normalizes to: ...)` ヒント・`EqRec` 1引数 motive 案内・途中失敗時の先行 `QED` 保持 |
-| **ドメイン特化 DSL (`.xry` IR)** | `domain_engine.py` + `domains/<name>/` | プロジェクト専用の DSL（同梱: `domains/approval_flow/`）を `.xry` にコンパイルし、差分テスト＋故障注入ゲート（`domain check` / `domain new`）を通したものだけ `domain verify` / `check --domain` で検証実行 |
+| **ドメイン特化 DSL (`.xry` IR)** | `domain_engine.py` + `domains/<name>/` | プロジェクト専用の DSL（同梱 `domains/approval_flow/` は `horizon` ステップまでの有界 BMC）を `.xry` にコンパイルし、毎回ライブ実行する差分テスト（固定＋毎回新規シード）と `faults.py` 故障注入ゲート（`domain check` / `domain new` / `domain verify` / `check --domain`）を通過したスナップショットだけで検証実行 |
 
 ---
 
@@ -113,7 +113,7 @@ python3 xiryu.py domain new my_domain requirements.md --llm-cmd "claude -p"
 コマンドライン引数の誤り（argparse）も終了コード 2 です。
 
 入力ファイルはちょうど1回だけ読み、結果はその読んだバイト列についてのものです。`check`、`meta`、`prove` はパイプでも動きます（`... | python3 xiryu.py prove /dev/stdin`）。`meta` は同じスナップショットを検証し、そこからミュータントを作ります。`prove` は読んだバイト列の読み取り専用コピーを `xiryu-tt` に渡します。UNSAT の主張ごとに、ランナーはメモリ上に保持したコンパイル済み CNF のバイト列をカーネルの標準入力に渡します（`xiryu-kernel - proof.drat`）。渡すのは、そのバイナリが `--protocol` の問い合わせに正しく答えた後だけです（パスしか受け付けない旧カーネルは、代わりに `-` という名前のファイルを開いてしまいます）。式としてファイルを開き直すことはないので、ソルバの入力ファイルや他のファイルを書き換えても検証対象は変わりません。DRAT 証明は、ソルバの終了後にカーネルが読むファイルのままです。証明はもともと信頼しない入力で、書き換えられても拒否されるだけで、充足可能な CNF が通ることはありません。残る信頼の前提は次のとおりです。`xiryu-kernel/target/debug/` のカーネルと、CNF をコンパイルして渡す Python のランナーが改ざんされていないこと（CaDiCaL は同じユーザーで動き、隔離していません）。また `.xry` から CNF への変換（Python、信頼しない層）は検証されず、カーネルが受理した証明が示すのは「この CNF が UNSAT」であることだけです。`forge` は生成した仕様を、検証したテキストそのものの UTF-8 バイト列として `-o` に書きます。
-ドメイン DSL（`domains/<name>/`）についても、`domain check` の合格は **translator が常に正しいことの証明ではなく**、「この生成器（`generator.py` のサンプル `count` 件と同梱例）および故障注入（`faults.py`）の範囲で、独立オラクル `reference.py` との食い違いと見逃しがゼロだった」ことだけを示します（詳細は [docs/domain-dsl.en.md](docs/domain-dsl.en.md)）。ゲート未通過・改変済み（`STALE`）のドメイン DSL では `domain verify` / `check --domain` は終了コード 2 で拒否されます。
+ドメイン DSL（`domains/<name>/`）についても、ファイル上の `.gate.json` 等は信頼せず、`domain verify` / `check --domain` は毎回**その場でライブに関門を実行して合格した `translator.py` スナップショットだけ**を使用します。関門通過は **translator が全入力で正しいことの形式証明ではなく**、「同梱例および固定＋新規シードの `generator.py` 出力に対する `reference.py` との不一致ゼロ、かつ `faults.py` に列挙した故障の検出」だけを示します（独立性検査の正規表現重複検査等も発見的です）。`approval_flow` の `VERIFIED` は `horizon` ステップまでの有界検査であり、関門および `domain new`（生成直後に自動で関門を実行）は AI が書いた Python（`translator.py` / `reference.py` / `generator.py` / `faults.py`）をサンドボックスなしでローカル実行します（詳細は [docs/domain-dsl.en.md](docs/domain-dsl.en.md)）。
 
 ### 3. テストの実行
 

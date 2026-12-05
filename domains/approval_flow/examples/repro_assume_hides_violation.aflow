@@ -1,0 +1,8 @@
+horizon 3
+states draft, paid
+initial draft
+roles clerk
+flags paid_flag
+assume !paid_flag
+transition pay: draft -> paid by clerk set paid_flag
+forbid_state paid

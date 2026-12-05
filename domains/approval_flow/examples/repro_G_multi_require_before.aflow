@@ -1,0 +1,8 @@
+horizon 1
+states draft, paid
+initial draft
+roles clerk
+flags approved, submitted
+transition pay: draft -> paid by clerk set submitted
+require_before state:paid approved
+require_before state:paid submitted

@@ -14,5 +14,37 @@
   "vacuous_assumption.aflow": {
     "expected": "VACUOUS",
     "description": "Contradictory `assume mgr_approved` at step 0 yields VACUOUS."
+  },
+  "repro_A_horizon_7.aflow": {
+    "expected": "VIOLATION",
+    "description": "Regression: horizon > 6 (horizon 7) catches deeper violations."
+  },
+  "repro_B_deny_other_role.aflow": {
+    "expected": "VIOLATION",
+    "description": "Regression: `deny manager pay` does not block transition performed by `clerk`."
+  },
+  "repro_C_inc_max1.aflow": {
+    "expected": "VIOLATION",
+    "description": "Regression: counter with max=1 increments from 0 to 1."
+  },
+  "repro_D_assume_midpath.aflow": {
+    "expected": "VERIFIED",
+    "description": "Regression: `assume !f` prunes transition setting `f` on step 1."
+  },
+  "repro_F_multi_inc.aflow": {
+    "expected": "VIOLATION",
+    "description": "Regression: multi-counter `inc a, b` increments second counter `b` as well."
+  },
+  "repro_G_multi_require_before.aflow": {
+    "expected": "VIOLATION",
+    "description": "Regression: multiple `require_before` constraints on the same target are all enforced."
+  },
+  "repro_H_multi_atom_forbid.aflow": {
+    "expected": "VERIFIED",
+    "description": "Regression: multi-atom property guard `when a and b` evaluates all atoms."
+  },
+  "repro_assume_hides_violation.aflow": {
+    "expected": "VERIFIED",
+    "description": "Regression: demonstrates `assume` pruning reachable bad states (use carefully like `.xry` `rule`)."
   }
 }

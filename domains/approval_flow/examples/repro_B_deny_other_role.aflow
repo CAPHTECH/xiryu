@@ -1,0 +1,7 @@
+horizon 1
+states draft, paid
+initial draft
+roles clerk, manager
+transition pay: draft -> paid by clerk
+deny manager pay
+forbid_state paid

@@ -8,11 +8,14 @@ sys.path.insert(0, str(Path(__file__).parent / "xiryu-forge"))
 
 from bmc_compiler import XrySpecError
 from domain_engine import (
+    DEFAULT_FRESH_COUNT,
     DEFAULT_GATE_COUNT,
     DEFAULT_GATE_SEED,
+    check_domain_case,
     list_domains,
     run_domain_gate,
     verify_domain_spec,
+    verify_domain_specs,
 )
 from domain_forge import forge_domain
 from forge import forge_from_requirements
@@ -96,9 +99,18 @@ def main() -> None:
     p_dom_check.add_argument("name", type=str)
     p_dom_check.add_argument("--count", type=int, default=DEFAULT_GATE_COUNT)
     p_dom_check.add_argument("--seed", type=int, default=DEFAULT_GATE_SEED)
+    p_dom_check.add_argument("--fresh-seed", type=int, default=None)
+    p_dom_check.add_argument("--fresh-count", type=int, default=DEFAULT_FRESH_COUNT)
     p_dom_check.add_argument("--workers", type=int, default=None)
+    p_dom_check.add_argument(
+        "--case",
+        type=str,
+        default=None,
+        metavar="SEED:INDEX",
+        help="Reproduce a single generated case SEED:INDEX against reference and translator",
+    )
 
-    p_dom_verify = dom_sub.add_parser("verify", help="Verify a spec using an accepted domain DSL")
+    p_dom_verify = dom_sub.add_parser("verify", help="Run live acceptance gate and verify a domain spec")
     p_dom_verify.add_argument("name", type=str)
     p_dom_verify.add_argument("spec", type=Path)
     p_dom_verify.add_argument("--emit-xry", type=Path, default=None, metavar="PATH")
@@ -110,6 +122,8 @@ def main() -> None:
     p_dom_new.add_argument("--llm-cmd", type=str, default="claude -p")
     p_dom_new.add_argument("--count", type=int, default=DEFAULT_GATE_COUNT)
     p_dom_new.add_argument("--seed", type=int, default=DEFAULT_GATE_SEED)
+    p_dom_new.add_argument("--fresh-seed", type=int, default=None)
+    p_dom_new.add_argument("--fresh-count", type=int, default=DEFAULT_FRESH_COUNT)
     p_dom_new.add_argument("--force", action="store_true")
 
     args = parser.parse_args()
@@ -127,16 +141,6 @@ def _one_line(e: Exception) -> str:
     return " ".join(str(e).split())
 
 
-def _run_check_one(spec_path: Path, args: argparse.Namespace) -> int:
-    if args.domain:
-        res = verify_domain_spec(
-            args.domain, spec_path, emit_xry=args.emit_xry, auto_steps=args.auto_steps
-        )
-    else:
-        res = run_pipeline(spec_path, auto_steps=args.auto_steps)
-    return print_check_result(res)
-
-
 def _dispatch(args: argparse.Namespace) -> None:
     if args.cmd == "check":
         if args.emit_xry is not None:
@@ -144,13 +148,42 @@ def _dispatch(args: argparse.Namespace) -> None:
                 raise XiryuError("--emit-xry requires --domain")
             if len(args.specs) > 1:
                 raise XiryuError("--emit-xry can only be used with a single spec")
+        if args.domain:
+            items = verify_domain_specs(
+                args.domain,
+                args.specs,
+                emit_xry=args.emit_xry,
+                auto_steps=args.auto_steps,
+            )
+            if len(items) == 1:
+                _, res, err = items[0]
+                if err is not None:
+                    raise err
+                assert res is not None
+                sys.exit(print_check_result(res))
+            worst = 0
+            for spec_path, res, err in items:
+                print(f"=== {spec_path} ===")
+                if isinstance(err, XrySpecError):
+                    print(f"[xiryu] SPEC ERROR: {_one_line(err)}", file=sys.stderr)
+                    code = 2
+                elif isinstance(err, XiryuError):
+                    print(f"[xiryu] ERROR: {_one_line(err)}", file=sys.stderr)
+                    code = 2
+                elif err is not None:
+                    raise err
+                else:
+                    assert res is not None
+                    code = print_check_result(res)
+                worst = max(worst, code)
+            sys.exit(worst)
         if len(args.specs) == 1:
-            sys.exit(_run_check_one(args.specs[0], args))
+            sys.exit(print_check_result(run_pipeline(args.specs[0], auto_steps=args.auto_steps)))
         worst = 0
         for spec_path in args.specs:
             print(f"=== {spec_path} ===")
             try:
-                code = _run_check_one(spec_path, args)
+                code = print_check_result(run_pipeline(spec_path, auto_steps=args.auto_steps))
             except XrySpecError as e:
                 print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stderr)
                 code = 2
@@ -188,8 +221,22 @@ def _dispatch(args: argparse.Namespace) -> None:
                     print(f"{dname}: {st} ({reason})")
             sys.exit(0)
         elif args.domain_cmd == "check":
+            if args.case is not None:
+                if ":" not in args.case:
+                    raise XiryuError("--case must have the form SEED:INDEX")
+                s_str, i_str = args.case.split(":", 1)
+                try:
+                    c_seed, c_idx = int(s_str), int(i_str)
+                except ValueError as e:
+                    raise XiryuError(f"invalid --case {args.case!r}: expected SEED:INDEX integers") from e
+                sys.exit(0 if check_domain_case(args.name, c_seed, c_idx) else 1)
             passed, _ = run_domain_gate(
-                args.name, count=args.count, seed=args.seed, workers=args.workers
+                args.name,
+                count=args.count,
+                seed=args.seed,
+                fresh_seed=args.fresh_seed,
+                fresh_count=args.fresh_count,
+                workers=args.workers,
             )
             sys.exit(0 if passed else 1)
         elif args.domain_cmd == "verify":
@@ -205,6 +252,8 @@ def _dispatch(args: argparse.Namespace) -> None:
                     args.llm_cmd,
                     count=args.count,
                     seed=args.seed,
+                    fresh_seed=args.fresh_seed,
+                    fresh_count=args.fresh_count,
                     force=args.force,
                 )
             )

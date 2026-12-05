@@ -18,25 +18,26 @@ Only emit valid `.xry` directives from the target translator:
 Return EVERY file using exact delimiters (`=== FILE: <relpath> ===` and `=== END ===`) and nothing else:
 
 1. `spec.md`
-   Clear, concise syntax & semantics documentation for humans and AI users, including an explicit note on what the acceptance gate does and does not guarantee.
+   Clear, concise syntax & semantics documentation for humans and AI users, including exact semantics of every construct, whether verification is bounded or unbounded, any unchecked assumption warnings (such as `assume` pruning counterexamples), and what the live gate does and does not guarantee.
 2. `translator.py` (untrusted DSL -> `.xry` compiler)
    - Must define `translate(text: str) -> str`.
    - Raise `ValueError` on invalid DSL input.
    - Must NOT import `reference`, `faults`, or `generator`.
 3. `reference.py` (independent explicit-state semantic oracle)
    - Must define `evaluate(text: str) -> dict` returning `{"status": "VERIFIED" | "VIOLATION" | "VACUOUS" | "SPEC ERROR", ...}` (or raising `ValueError` for `"SPEC ERROR"`).
-   - **MUST be implemented completely independently from `translator.py`** (own parser + own explicit-state evaluator/BFS).
+   - **MUST be implemented completely independently from `translator.py`** using a distinct parser implementation (do NOT share regex literals with `translator.py`; ideally write a character-level tokenizer/parser directly from `spec.md`) and explicit-state evaluator/BFS.
    - Must NOT import `translator`, `bmc_compiler`, `runner`, `mutator`, `forge`, `domain_engine`, `domain_forge`, `importlib`, or use `exec`/`eval`.
 4. `generator.py` (deterministic random spec generator)
    - Must define `generate(seed: int, index: int) -> tuple[str, dict]` (or `str`).
    - Deterministically derived solely from `(seed, index)`.
-   - Must generate diverse valid (and optionally targeted invalid) domain programs exercising EVERY construct in your DSL so that both `VERIFIED` and `VIOLATION` verdicts appear with non-zero frequency and every injected fault triggers mismatches.
+   - Must cover the **full syntax and semantic edge cases** of `spec.md` (omitted optional directives, boundary counts 0 and max, multi-item clauses, multi-atom guards, comment/blank lines, spacing variants, depth-0 violations, reserved-looking names) so that both `VERIFIED` and `VIOLATION` verdicts appear with non-zero frequency and every injected fault triggers mismatches.
 5. `faults.py` (fault-injection suite for calibrating the gate)
-   - Must define `FAULTS: dict[str, tuple[str, list[tuple[str, str]]]]` with at least 3 meaningful faults (4-8 recommended).
-   - Each `(old, new)` replacement MUST match `translator.py` **exactly once** (`src.count(old) == 1`) and represent a realistic semantic bug in `translator.py` (e.g., dropping a guard, inverting a condition, omitting a frame/effect, off-by-one bound) rather than a syntax error.
+   - Must define `FAULTS: dict[str, tuple[str, list[tuple[str, str]]]]` with at least 3 meaningful faults (6-14 recommended).
+   - Each `(old, new)` replacement MUST match `translator.py` **exactly once** (`src.count(old) == 1`) and represent a realistic semantic bug in `translator.py` (e.g., dropping a guard, ignoring a role/clause tail, capping horizon, deduplicating multiple properties) rather than a syntax error.
 6. `examples/manifest.json` + shipped example files under `examples/`
    - JSON object mapping relative filenames (e.g. `"safe.dsl"`) to `{"expected": "VERIFIED" | "VIOLATION" | "VACUOUS", "description": "..."}`.
    - Include at least one `"VERIFIED"` and one `"VIOLATION"` example. Every file in `examples/` must be listed in `examples/manifest.json`.
+   - Do NOT emit `.gate.json`; the acceptance gate always runs live when verifying specs.
 
 ## Output Format (STRICT)
 Emit ONLY sections in this exact wrapper format:

@@ -8,9 +8,11 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 from domain_engine import (
+    DEFAULT_FRESH_COUNT,
     DEFAULT_GATE_COUNT,
     DEFAULT_GATE_SEED,
     DOMAINS_DIR,
+    MIN_FRESH_COUNT,
     MIN_GATE_COUNT,
     REQUIRED_FILES,
     run_domain_gate,
@@ -101,13 +103,17 @@ def forge_domain(
     llm_cmd_str: str,
     count: int = DEFAULT_GATE_COUNT,
     seed: int = DEFAULT_GATE_SEED,
+    fresh_seed: int | None = None,
+    fresh_count: int | None = None,
     force: bool = False,
     domains_dir: Path = DOMAINS_DIR,
 ) -> int:
-    """Invoke `llm_cmd_str` with requirements, materialize `domains/<name>/`, and run its gate."""
+    """Invoke `llm_cmd_str` with requirements, materialize `domains/<name>/`, and run the gate."""
     validate_domain_name(name)
     if count < MIN_GATE_COUNT:
         raise XiryuError(f"gate --count ({count}) must be >= {MIN_GATE_COUNT}")
+    if fresh_count is not None and fresh_count < MIN_FRESH_COUNT:
+        raise XiryuError(f"gate --fresh-count ({fresh_count}) must be >= {MIN_FRESH_COUNT}")
     try:
         llm_cmd = shlex.split(llm_cmd_str)
     except ValueError as e:
@@ -160,6 +166,18 @@ def forge_domain(
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(content.encode("utf-8"))
     print(f"[domain-forge] Wrote {len(files)} files to {domain_dir}")
+    print(
+        "[domain-forge] WARNING: Immediately running the acceptance gate, which executes "
+        "AI-generated Python (translator.py, reference.py, generator.py, faults.py) "
+        "locally without sandboxing."
+    )
 
-    passed, _ = run_domain_gate(name, count=count, seed=seed, domains_dir=domains_dir)
+    passed, _ = run_domain_gate(
+        name,
+        count=count,
+        seed=seed,
+        fresh_seed=fresh_seed,
+        fresh_count=fresh_count if fresh_count is not None else (DEFAULT_FRESH_COUNT if count == DEFAULT_GATE_COUNT else None),
+        domains_dir=domains_dir,
+    )
     return 0 if passed else 1

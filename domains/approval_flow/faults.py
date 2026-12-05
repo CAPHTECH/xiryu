@@ -78,4 +78,66 @@ FAULTS: dict[str, tuple[str, list[tuple[str, str]]]] = {
             )
         ],
     ),
+    "F9-horizon-cap6": (
+        "caps `horizon` at `min(horizon, 6)`",
+        [
+            (
+                '        f"steps {spec.horizon}",',
+                '        f"steps {min(spec.horizon, 6)}",',
+            )
+        ],
+    ),
+    "F10-deny-ignores-role": (
+        "disables transition whenever any role is denied on that transition name",
+        [
+            (
+                "            if (tr.role, tr.name) in denied_pairs:",
+                "            if any(tn == tr.name for _, tn in denied_pairs):",
+            )
+        ],
+    ),
+    "F11-assume-init-only": (
+        "enforces `assume` only at step 0 (`init`) instead of every step (`rule`)",
+        [
+            (
+                '        lines.append(f"rule {_xry_guard(ag)}")',
+                '        lines.append(f"init {_xry_guard(ag)}")',
+            )
+        ],
+    ),
+    "F12-multi-inc-first-only": (
+        "drops all counters after the first in multi-item `inc c1, c2`",
+        [
+            (
+                "            for c in tr.incs:\n                cmax",
+                "            for c in tr.incs[:1]:\n                cmax",
+            ),
+            (
+                "            for c in tr.incs:\n                eff_parts",
+                "            for c in tr.incs[:1]:\n                eff_parts",
+            ),
+        ],
+    ),
+    "F13-require-before-dedup-per-target": (
+        "keeps only one `require_before` constraint per target",
+        [
+            (
+                "    for kind, target, req_flag in spec.require_befores:",
+                "    for kind, target, req_flag in {(k, t): (k, t, r) for k, t, r in spec.require_befores}.values():",
+            )
+        ],
+    ),
+    "F14-forbid-guard-first-atom-only": (
+        "drops all guard atoms after the first in `forbid_state` / `forbid_flag`",
+        [
+            (
+                '            lines.append(f"forbid wf_state==st_{st} and ({_xry_guard(g)})")',
+                '            lines.append(f"forbid wf_state==st_{st} and ({_xry_guard(g[:1])})")',
+            ),
+            (
+                '            lines.append(f"forbid flg_{fl} and ({_xry_guard(g)})")',
+                '            lines.append(f"forbid flg_{fl} and ({_xry_guard(g[:1])})")',
+            ),
+        ],
+    ),
 }

@@ -1,6 +1,9 @@
-"""Tests for domain DSLs, acceptance gate enforcement, self-calibration, and `domain new`."""
+"""Tests for live-gated domain DSLs, B1-B5 invariants, self-calibration, and `domain new`."""
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import io
 import json
 import shutil
 import stat
@@ -49,7 +52,7 @@ def _mini_domain_bundle(translator_bug: bool = False) -> str:
     extra_trans = "true" if translator_bug else "gt"
     return f"""=== FILE: spec.md ===
 # Mini Gate Domain
-A tiny threshold DSL (`limit N`, `val N`, `check`).
+A tiny threshold DSL (`limit N`, `val N`). Bounded 0-step check.
 === END ===
 === FILE: translator.py ===
 from __future__ import annotations
@@ -144,48 +147,23 @@ val 4
 
 
 class DomainGateUnitTest(unittest.TestCase):
-    def test_gate_status_missing_unverified_and_stale(self):
+    def test_no_gate_receipt_shipped_and_static_status_is_readiness_only(self):
+        self.assertFalse((APPROVAL_DIR / ".gate.json").exists())
+        st, reason = domain_engine.check_domain_structure("approval_flow")
+        self.assertEqual(st, "READY", reason)
+
         with tempfile.TemporaryDirectory() as td:
             domains = Path(td)
-            st, _, _ = domain_engine.check_gate_status("missing_dom", domains)
-            self.assertEqual(st, "MISSING")
+            self.assertEqual(domain_engine.check_domain_structure("missing", domains)[0], "MISSING")
+            d = _copy_approval(domains, "broken")
+            (d / "faults.py").unlink()
+            self.assertEqual(domain_engine.check_domain_structure("broken", domains)[0], "INVALID")
 
-            d = _copy_approval(domains, "unverified_dom")
-            st, reason, _ = domain_engine.check_gate_status("unverified_dom", domains)
-            self.assertEqual(st, "UNVERIFIED", reason)
+    def test_independence_ast_and_shared_regex_heuristic(self):
+        self.assertEqual(domain_engine.check_independence(APPROVAL_DIR), [])
+        # Shipped reference.py must stay completely free of `import re`.
+        self.assertNotIn("import re", (APPROVAL_DIR / "reference.py").read_text(encoding="utf-8"))
 
-            with self.assertRaises(XiryuError):
-                domain_engine.verify_domain_spec("unverified_dom", EX_DIR / "safe_workflow.aflow", domains)
-
-            # Craft a receipt matching current hashes, then mutate translator.py -> STALE
-            hashes = domain_engine.compute_domain_hashes(d)
-            receipt = {
-                "domain": "unverified_dom",
-                "status": "PASSED",
-                "count": 60,
-                "seed": 2026,
-                "examples": {"safe_workflow.aflow": "VERIFIED"},
-                "verdict_counts": {"VERIFIED": 30, "VIOLATION": 30},
-                "faults": {
-                    f"F{i}": {"description": "d", "detected": True, "mismatches": 1}
-                    for i in range(3)
-                },
-                "files_sha256": hashes,
-            }
-            (d / ".gate.json").write_text(json.dumps(receipt), encoding="utf-8")
-            st, _, _ = domain_engine.check_gate_status("unverified_dom", domains)
-            self.assertEqual(st, "ACCEPTED")
-
-            (d / "translator.py").write_text(
-                (d / "translator.py").read_text(encoding="utf-8") + "\n# edited\n",
-                encoding="utf-8",
-            )
-            st, _, _ = domain_engine.check_gate_status("unverified_dom", domains)
-            self.assertEqual(st, "STALE")
-            with self.assertRaises(XiryuError):
-                domain_engine.verify_domain_spec("unverified_dom", EX_DIR / "safe_workflow.aflow", domains)
-
-    def test_independence_ast_checks(self):
         with tempfile.TemporaryDirectory() as td:
             domains = Path(td)
             d = _copy_approval(domains, "bad_ref")
@@ -203,6 +181,16 @@ class DomainGateUnitTest(unittest.TestCase):
             errs2 = domain_engine.check_independence(d2)
             self.assertTrue(any("eval" in e for e in errs2), errs2)
 
+            d3 = _copy_approval(domains, "shared_regex")
+            ref3 = d3 / "reference.py"
+            ref3.write_text(
+                'import re\n_COPY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")\n'
+                + ref3.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            errs3 = domain_engine.check_independence(d3)
+            self.assertTrue(any("heuristic" in e and "regex" in e for e in errs3), errs3)
+
     def test_bundle_parser_and_forge_error_contracts(self):
         with self.assertRaises(XiryuError):
             domain_forge.parse_domain_bundle("no file markers here")
@@ -219,7 +207,7 @@ class DomainGateUnitTest(unittest.TestCase):
             with self.assertRaises(XiryuError):
                 domain_forge.forge_domain("mini_fail", req, llm_fail, count=50, domains_dir=tmp / "doms")
 
-    def test_cli_refuses_unaccepted_domain_and_bad_flags(self):
+    def test_cli_refuses_missing_domain_and_bad_flags(self):
         proc = run_cli("domain", "verify", "no_such_domain", str(EX_DIR / "safe_workflow.aflow"))
         self.assertEqual(proc.returncode, 2)
         self.assertIn("[xiryu] ERROR:", proc.stderr)
@@ -232,15 +220,18 @@ class DomainGateUnitTest(unittest.TestCase):
         self.assertEqual(proc3.returncode, 2)
         self.assertIn("--emit-xry requires --domain", proc3.stderr)
 
+        proc4 = run_cli("domain", "check", "approval_flow", "--case", "bad")
+        self.assertEqual(proc4.returncode, 2)
+        self.assertIn("SEED:INDEX", proc4.stderr)
+
 
 @requires_cadical
 @requires_kernel
 class DomainGateIntegrationTest(unittest.TestCase):
-    def test_shipped_approval_flow_verify_and_check_cli(self):
-        # Shipped `approval_flow` must be ACCEPTED and verify examples identically via both commands.
+    def test_shipped_approval_flow_live_gate_verify_and_check_cli(self):
         lst = run_cli("domain", "list")
         self.assertEqual(lst.returncode, 0, lst.stdout + lst.stderr)
-        self.assertIn("approval_flow: ACCEPTED", lst.stdout)
+        self.assertIn("approval_flow: READY", lst.stdout)
 
         safe = EX_DIR / "safe_workflow.aflow"
         unsafe = EX_DIR / "unsafe_pay_without_approval.aflow"
@@ -251,6 +242,7 @@ class DomainGateIntegrationTest(unittest.TestCase):
             p_ok = run_cli("domain", "verify", "approval_flow", str(safe), "--emit-xry", str(emitted))
             self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
             self.assertEqual(result_line(p_ok.stdout), "VERIFIED")
+            self.assertIn("Live gate PASSED: approval_flow", p_ok.stderr)
             self.assertTrue(emitted.is_file())
             p_raw = run_cli("check", str(emitted))
             self.assertEqual(p_raw.returncode, 0, p_raw.stdout + p_raw.stderr)
@@ -265,40 +257,88 @@ class DomainGateIntegrationTest(unittest.TestCase):
         self.assertEqual(p_vac.returncode, 3, p_vac.stdout + p_vac.stderr)
         self.assertEqual(result_line(p_vac.stdout), "VACUOUS")
 
-        # Multi-file check --domain takes the worst exit code (max of 0 and 1 -> 1)
+        # Passing --auto-steps on a mode bmc domain exits 2 cleanly (never silently verified).
+        p_auto = run_cli("domain", "verify", "approval_flow", str(safe), "--auto-steps")
+        self.assertEqual(p_auto.returncode, 2)
+        self.assertIn("--auto-steps", p_auto.stderr)
+
+        # Multi-file check --domain runs gate once and returns worst exit code (1).
         p_multi = run_cli("check", "--domain", "approval_flow", str(safe), str(unsafe))
         self.assertEqual(p_multi.returncode, 1, p_multi.stdout + p_multi.stderr)
 
-    def test_gate_passes_and_self_calibrates_against_translator_and_fault_defects(self):
+    def test_b1_forged_gate_receipt_and_tampered_translator_always_refused(self):
+        # B1 regression: sabotaging translator.py and forging `.gate.json` with valid SHA-256 hashes
+        # MUST NOT allow verification to succeed (live gate catches sabotage and refuses with exit 2 / XiryuError).
         with tempfile.TemporaryDirectory() as td:
             domains = Path(td)
-            # 1. Clean copy passes gate at count=60 and writes .gate.json
-            clean_dir = _copy_approval(domains, "clean_flow")
-            ok, rep = domain_engine.run_domain_gate(
-                "clean_flow", count=60, seed=2026, domains_dir=domains, quiet=True
+            d = _copy_approval(domains, "tampered_flow")
+            tp = d / "translator.py"
+            src = tp.read_text(encoding="utf-8")
+            sabotaged = src.replace(
+                'lines.append(f"forbid wf_state==st_{st}")',
+                'lines.append("forbid false")',
             )
-            self.assertTrue(ok, rep)
-            self.assertTrue((clean_dir / ".gate.json").is_file())
-            self.assertEqual(domain_engine.check_gate_status("clean_flow", domains)[0], "ACCEPTED")
+            self.assertNotEqual(src, sabotaged)
+            tp.write_text(sabotaged, encoding="utf-8")
 
-            # 2. Calibrate: injecting a bug into translator.py makes the gate FAIL and removes receipt
+            # Forge a .gate.json with matching SHA-256 of every tampered file.
+            hashes = {}
+            for p in sorted(d.rglob("*")):
+                if p.is_file() and "__pycache__" not in p.parts:
+                    hashes[p.relative_to(d).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
+            forged = {
+                "domain": "tampered_flow",
+                "status": "PASSED",
+                "count": 200,
+                "seed": 2026,
+                "verdict_counts": {"VERIFIED": 150, "VIOLATION": 50},
+                "faults": {f"F{i}": {"detected": True, "mismatches": 1} for i in range(3)},
+                "files_sha256": hashes,
+            }
+            (d / ".gate.json").write_text(json.dumps(forged), encoding="utf-8")
+
+            with self.assertRaises(XiryuError) as cm:
+                domain_engine.verify_domain_spec(
+                    "tampered_flow", EX_DIR / "unsafe_pay_without_approval.aflow", domains_dir=domains
+                )
+            self.assertIn("failed live acceptance gate", str(cm.exception))
+
+    def test_b2_b3_gate_fresh_seeds_all_14_faults_and_repro(self):
+        # Full gate pass on approval_flow with count=150 + fresh_count=100 must use distinct fresh seeds,
+        # hit 0 mismatches across 250 generated specs + all 12 examples, and detect ALL 14 faults on generator specs.
+        ok1, rep1 = domain_engine.run_domain_gate("approval_flow", count=150, seed=2026, fresh_count=100, quiet=True)
+        self.assertTrue(ok1, rep1)
+        self.assertNotEqual(rep1["seed"], rep1["fresh_seed"])
+        self.assertEqual(rep1["total_generated"], 250)
+        self.assertEqual(len(rep1["examples"]), 12)
+        self.assertEqual(len(rep1["faults"]), 14)
+        for fname, fmeta in rep1["faults"].items():
+            self.assertTrue(fmeta["detected"], fname)
+            self.assertGreater(fmeta["gen_mismatches"], 0, f"{fname} must be caught by generator.py too")
+
+        ok2, rep2 = domain_engine.run_domain_gate("approval_flow", count=50, seed=2026, fresh_count=25, quiet=True)
+        self.assertTrue(ok2, rep2)
+        self.assertNotEqual(rep1["fresh_seed"], rep2["fresh_seed"])
+
+    def test_gate_self_calibrates_against_translator_and_fault_defects(self):
+        with tempfile.TemporaryDirectory() as td:
+            domains = Path(td)
+            # 1. Injecting a semantic translator bug fails baseline differential and emits repro SEED:INDEX.
             buggy_dir = _copy_approval(domains, "buggy_flow")
-            shutil.copy2(clean_dir / ".gate.json", buggy_dir / ".gate.json")
-            src = (buggy_dir / "translator.py").read_text(encoding="utf-8")
-            (buggy_dir / "translator.py").write_text(
-                src.replace(
-                    'f"steps {spec.horizon}",',
-                    'f"steps {max(0, spec.horizon - 1)}",',
+            tp = buggy_dir / "translator.py"
+            tp.write_text(
+                tp.read_text(encoding="utf-8").replace(
+                    'for f in spec.flags:\n        lines.append(f"init not flg_{f}")',
+                    "for f in []:\n        lines.append(f)",
                 ),
                 encoding="utf-8",
             )
             ok_bug, rep_bug = domain_engine.run_domain_gate(
-                "buggy_flow", count=60, seed=2026, domains_dir=domains, quiet=True
+                "buggy_flow", count=60, seed=2026, fresh_count=30, domains_dir=domains, quiet=True
             )
             self.assertFalse(ok_bug, rep_bug)
-            self.assertFalse((buggy_dir / ".gate.json").exists())
 
-            # 3. Calibrate: adding an ineffective fault (missed by suite) makes the gate FAIL
+            # 2. Adding an ineffective fault (missed by suite) makes the gate FAIL.
             weak_faults_dir = _copy_approval(domains, "missed_fault_flow")
             faults_p = weak_faults_dir / "faults.py"
             faults_p.write_text(
@@ -307,23 +347,23 @@ class DomainGateIntegrationTest(unittest.TestCase):
                 encoding="utf-8",
             )
             ok_weak, rep_weak = domain_engine.run_domain_gate(
-                "missed_fault_flow", count=60, seed=2026, domains_dir=domains, quiet=True
+                "missed_fault_flow", count=60, seed=2026, fresh_count=30, domains_dir=domains, quiet=True
             )
             self.assertFalse(ok_weak, rep_weak)
             self.assertIn("F_NOOP", rep_weak.get("reason", ""))
 
-            # 4. Calibrate: dropping below MIN_FAULTS makes the gate FAIL
+            # 3. Dropping below MIN_FAULTS makes the gate FAIL.
             few_faults_dir = _copy_approval(domains, "few_faults_flow")
             (few_faults_dir / "faults.py").write_text(
                 'FAULTS = {"F1": ("only one", [(\'f"steps {spec.horizon}",\', \'f"steps {max(0, spec.horizon - 1)}",\')])}\n',
                 encoding="utf-8",
             )
             ok_few, rep_few = domain_engine.run_domain_gate(
-                "few_faults_flow", count=60, seed=2026, domains_dir=domains, quiet=True
+                "few_faults_flow", count=60, seed=2026, fresh_count=30, domains_dir=domains, quiet=True
             )
             self.assertFalse(ok_few, rep_few)
 
-    def test_domain_new_with_fake_llm_good_and_bad(self):
+    def test_domain_new_prints_warning_runs_gate_and_enforces_result(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             domains = tmp / "domains"
@@ -331,24 +371,37 @@ class DomainGateIntegrationTest(unittest.TestCase):
             req.write_text("# Threshold domain\nEnsure val <= limit.\n", encoding="utf-8")
 
             good_llm = _make_fake_llm(tmp, _mini_domain_bundle(translator_bug=False))
-            rc = domain_forge.forge_domain(
-                "mini_ok", req, good_llm, count=50, seed=7, domains_dir=domains
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = domain_forge.forge_domain(
+                    "mini_ok", req, good_llm, count=50, seed=7, fresh_count=25, domains_dir=domains
+                )
+            self.assertEqual(rc, 0, buf.getvalue())
+            self.assertIn("without sandboxing", buf.getvalue())
+            res = domain_engine.verify_domain_spec(
+                "mini_ok",
+                domains / "mini_ok" / "examples" / "ok.mini",
+                domains_dir=domains,
+                live_count=50,
+                live_fresh_count=25,
             )
-            self.assertEqual(rc, 0)
-            self.assertEqual(domain_engine.check_gate_status("mini_ok", domains)[0], "ACCEPTED")
-            ok_ex = domains / "mini_ok" / "examples" / "ok.mini"
-            res = domain_engine.verify_domain_spec("mini_ok", ok_ex, domains_dir=domains)
             self.assertEqual(res.status, "VERIFIED")
 
             bad_llm = _make_fake_llm(tmp, _mini_domain_bundle(translator_bug=True))
-            rc_bad = domain_forge.forge_domain(
-                "mini_bad", req, bad_llm, count=50, seed=7, domains_dir=domains
-            )
-            self.assertEqual(rc_bad, 1)
-            self.assertEqual(domain_engine.check_gate_status("mini_bad", domains)[0], "UNVERIFIED")
+            buf_bad = io.StringIO()
+            with contextlib.redirect_stdout(buf_bad):
+                rc_bad = domain_forge.forge_domain(
+                    "mini_bad", req, bad_llm, count=50, seed=7, fresh_count=25, domains_dir=domains
+                )
+            self.assertEqual(rc_bad, 1, buf_bad.getvalue())
+            self.assertIn("without sandboxing", buf_bad.getvalue())
             with self.assertRaises(XiryuError):
                 domain_engine.verify_domain_spec(
-                    "mini_bad", domains / "mini_bad" / "examples" / "ok.mini", domains_dir=domains
+                    "mini_bad",
+                    domains / "mini_bad" / "examples" / "ok.mini",
+                    domains_dir=domains,
+                    live_count=50,
+                    live_fresh_count=25,
                 )
 
 

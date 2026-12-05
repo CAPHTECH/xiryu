@@ -23,8 +23,8 @@ Each `.aflow` file is lowered by `translator.py` into `.xry` intermediate repres
 | `transition <name>: <src> -> <dst> by <role> [clauses...]` | No | Named workflow step moving from `<src>` to `<dst>` performed by `<role>`. Unmodified flags/counters keep their values automatically |
 | `forbid_state <state> [when <guard>]` | >= 1 prop | Safety property: `<state>` (with `<guard>` if given) must never be reachable within `horizon` steps |
 | `forbid_flag <flag> [when <guard>]` | >= 1 prop | Safety property: `<flag>` (with `<guard>` if given) must never hold within `horizon` steps |
-| `require_before state:<S> <flag>` | >= 1 prop | Ordering property: reaching state `<S>` while `<flag>` is `false` is forbidden |
-| `require_before flag:<f1> <f2>` | >= 1 prop | Ordering property: `<f1>` becoming `true` while `<f2>` is `false` is forbidden |
+| `require_before state:<S> <flag>` | >= 1 prop | Safety property: any reachable state in `<S>` where `<flag>` is `false` is forbidden |
+| `require_before flag:<f1> <f2>` | >= 1 prop | Safety property: any reachable state where `<f1>` is `true` and `<f2>` is `false` is forbidden |
 
 ## Guards & Transition Clauses
 
@@ -41,5 +41,11 @@ Each `.aflow` file is lowered by `translator.py` into `.xry` intermediate repres
 - A transition cannot both `set` and `clear` the same flag, nor both `inc` and `reset` the same counter.
 - Denied transitions (`deny <role> <transition>`) never fire. Deadlocking states do not stutter implicitly.
 
+## Semantics & Warnings
+
+- **`assume` warning**: `assume <guard>` is an **unchecked global assumption** (lowered to `.xry` `rule`) enforced at every step `0..N`. Any state or transition whose target violates an `assume` is excluded from exploration — so an overly strong or incorrect `assume` can **hide real violations** (see `examples/repro_assume_hides_violation.aflow`). Only add `assume` for constraints guaranteed by the environment.
+- **Bounded verification**: `approval_flow` lowers to `.xry` `mode bmc`, so `VERIFIED` guarantees safety **only within `horizon` transitions** (`0..N` steps), not for unbounded executions.
+
 ## Guarantee Scope
-Passing `xiryu.py domain check approval_flow` means ZERO verdict discrepancies were found against the independent explicit-state BFS oracle (`reference.py`) across the shipped examples and deterministic generated programs, and EVERY fault in `faults.py` was caught. This provides empirical confidence within the generator and fault suite, **not** a mathematical proof that `translator.py` is bug-free on arbitrary `.aflow` inputs. Once lowered to `.xry`, UNSAT certificates are still mechanically checked by `xiryu-kernel`.
+Passing the live acceptance gate (`xiryu.py domain check approval_flow`, or the automatic live gate on `domain verify` / `check --domain`) means ZERO verdict discrepancies were found against the independent explicit-state BFS oracle (`reference.py`) across the shipped examples and the tested generated sample (fixed + fresh seeds), and EVERY fault listed in `faults.py` was detected. This provides empirical evidence within `generator.py` and the specific faults in `faults.py`, **not** a mathematical proof that `translator.py` is bug-free on arbitrary `.aflow` inputs. Once lowered to `.xry`, UNSAT certificates are still mechanically checked by `xiryu-kernel`.
+Note that running the gate executes `translator.py`, `reference.py`, `generator.py`, and `faults.py` locally without sandboxing.

@@ -1,21 +1,26 @@
-"""Domain DSL runtime, differential acceptance gate, and receipt verification.
+"""Domain DSL runtime, live differential acceptance gate, and independence checks.
 
 A domain DSL package under `domains/<name>/` lowers domain-specific specs into `.xry` IR,
 then verifies them via the existing trusted pipeline (`bmc_compiler` -> CaDiCaL -> `xiryu-kernel`).
-Every accepted domain must pass a differential + fault-injection acceptance gate backed by a
-content-hashed `.gate.json` receipt before `domain verify` or `check --domain` will run specs
-through it.
+
+Security & trust boundary:
+- There is NO trusted persisted receipt (`.gate.json` is not used or trusted for authorization).
+  `domain verify` and `check --domain` run the acceptance gate live in the same invocation and
+  execute only the exact in-memory `translator.py` bytes validated by that gate run.
+- `run_domain_gate` always tests BOTH a fixed deterministic seed and a fresh random seed per
+  invocation, printing both seeds and reproducing instructions on any mismatch.
+- `check_independence` performs static AST import/call checks plus a heuristic check that
+  `translator.py` and `reference.py` do not share regex pattern literals.
 """
 from __future__ import annotations
 
 import ast
 import collections
-import hashlib
 import importlib.util
 import json
 import multiprocessing as mp
-import os
 import re
+import secrets
 import sys
 import tempfile
 from pathlib import Path
@@ -29,8 +34,14 @@ DOMAINS_DIR = Path(__file__).resolve().parent.parent / "domains"
 DOMAIN_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 
 MIN_GATE_COUNT = 50
-DEFAULT_GATE_COUNT = 200
+MIN_FRESH_COUNT = 25
+DEFAULT_GATE_COUNT = 150
+DEFAULT_FRESH_COUNT = 100
 DEFAULT_GATE_SEED = 2026
+
+LIVE_GATE_FIXED_COUNT = 100
+LIVE_GATE_FRESH_COUNT = 50
+
 MIN_FAULTS = 3
 
 REQUIRED_FILES = (
@@ -57,6 +68,19 @@ _FORBIDDEN_REF_IMPORTS = frozenset(
 )
 _FORBIDDEN_TRANS_IMPORTS = frozenset({"reference", "faults", "generator"})
 _FORBIDDEN_CALLS = frozenset({"exec", "eval", "__import__"})
+_RE_PATTERN_FUNCS = frozenset(
+    {
+        "re.compile",
+        "re.match",
+        "re.fullmatch",
+        "re.search",
+        "re.split",
+        "re.findall",
+        "re.finditer",
+        "re.sub",
+        "re.subn",
+    }
+)
 
 
 def validate_domain_name(name: str) -> str:
@@ -70,33 +94,6 @@ def validate_domain_name(name: str) -> str:
 def resolve_domain_dir(name: str, domains_dir: Path = DOMAINS_DIR) -> Path:
     validate_domain_name(name)
     return domains_dir / name
-
-
-def _iter_domain_files(domain_dir: Path) -> list[tuple[str, Path]]:
-    """Deterministic list of (posix_rel_path, abs_path) hashed into `.gate.json`."""
-    entries: dict[str, Path] = {}
-    for rel in REQUIRED_FILES:
-        p = domain_dir / rel
-        if p.is_file():
-            entries[rel] = p
-    ex_dir = domain_dir / "examples"
-    if ex_dir.is_dir():
-        for p in sorted(ex_dir.rglob("*")):
-            if not p.is_file():
-                continue
-            if "__pycache__" in p.parts or p.name == ".DS_Store":
-                continue
-            rel = p.relative_to(domain_dir).as_posix()
-            entries[rel] = p
-    return sorted(entries.items())
-
-
-def compute_domain_hashes(domain_dir: Path) -> dict[str, str]:
-    """Compute SHA-256 digests of all domain package files covered by `.gate.json`."""
-    hashes: dict[str, str] = {}
-    for rel, p in _iter_domain_files(domain_dir):
-        hashes[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
-    return hashes
 
 
 def _missing_required_files(domain_dir: Path) -> list[str]:
@@ -136,16 +133,48 @@ def _call_name(node: ast.Call) -> str:
     return ""
 
 
+def _extract_regex_literals(tree: ast.AST) -> set[str]:
+    """Heuristic extraction of regex pattern strings passed to `re.*` calls."""
+    str_bindings: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            tgt = node.targets[0]
+            if (
+                isinstance(tgt, ast.Name)
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+            ):
+                str_bindings[tgt.id] = node.value.value
+
+    patterns: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            cname = _call_name(node)
+            if cname in _RE_PATTERN_FUNCS and node.args:
+                arg0 = node.args[0]
+                if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                    patterns.add(arg0.value)
+                elif isinstance(arg0, ast.Name) and arg0.id in str_bindings:
+                    patterns.add(str_bindings[arg0.id])
+    return patterns
+
+
 def check_independence(domain_dir: Path) -> list[str]:
-    """Verify via AST inspection that `reference.py` and `translator.py` are independent."""
+    """Check independence of `reference.py` and `translator.py`.
+
+    Performs static AST import/call checks plus a heuristic check that `translator.py`
+    and `reference.py` do not share regex pattern literals.
+    """
     errors: list[str] = []
     ref_path = domain_dir / "reference.py"
     trans_path = domain_dir / "translator.py"
+    parsed_trees: dict[str, ast.AST] = {}
 
     for label, path in (("reference.py", ref_path), ("translator.py", trans_path)):
         try:
             src = path.read_text(encoding="utf-8")
             tree = ast.parse(src, filename=str(path))
+            parsed_trees[label] = tree
         except (OSError, UnicodeDecodeError, SyntaxError) as e:
             errors.append(f"{label} could not be parsed: {e}")
             continue
@@ -168,71 +197,38 @@ def check_independence(domain_dir: Path) -> list[str]:
                 elif isinstance(node, ast.Constant) and isinstance(node.value, str):
                     if "translator.py" in node.value:
                         errors.append("reference.py must not reference 'translator.py'")
+
+    if "reference.py" in parsed_trees and "translator.py" in parsed_trees:
+        ref_res = _extract_regex_literals(parsed_trees["reference.py"])
+        trans_res = _extract_regex_literals(parsed_trees["translator.py"])
+        shared = sorted(ref_res & trans_res)
+        if shared:
+            preview = ", ".join(repr(s) for s in shared[:3])
+            errors.append(
+                f"heuristic check failed: translator.py and reference.py share regex literal(s): {preview}"
+            )
+
     return errors
 
 
-def _validate_receipt_structure(receipt: Any, domain_dir: Path) -> tuple[str, str]:
-    if not isinstance(receipt, dict):
-        return "UNVERIFIED", ".gate.json must be a JSON object"
-    if receipt.get("status") != "PASSED":
-        return "UNVERIFIED", f".gate.json status is {receipt.get('status')!r}, expected 'PASSED'"
-    count = receipt.get("count")
-    if not isinstance(count, int) or count < MIN_GATE_COUNT:
-        return "UNVERIFIED", f".gate.json count {count!r} is below minimum {MIN_GATE_COUNT}"
-    verdict_counts = receipt.get("verdict_counts")
-    if not isinstance(verdict_counts, dict):
-        return "UNVERIFIED", ".gate.json missing verdict_counts"
-    if verdict_counts.get("VERIFIED", 0) <= 0 or verdict_counts.get("VIOLATION", 0) <= 0:
-        return (
-            "UNVERIFIED",
-            ".gate.json verdict_counts must include both VERIFIED (>0) and VIOLATION (>0)",
-        )
-    faults = receipt.get("faults")
-    if not isinstance(faults, dict) or len(faults) < MIN_FAULTS:
-        return "UNVERIFIED", f".gate.json requires at least {MIN_FAULTS} faults"
-    for fname, fmeta in faults.items():
-        if not isinstance(fmeta, dict) or not fmeta.get("detected") or fmeta.get("mismatches", 0) <= 0:
-            return "UNVERIFIED", f".gate.json fault {fname!r} is not marked detected with mismatches > 0"
-    recorded_hashes = receipt.get("files_sha256")
-    if not isinstance(recorded_hashes, dict):
-        return "UNVERIFIED", ".gate.json missing files_sha256"
-    current_hashes = compute_domain_hashes(domain_dir)
-    if recorded_hashes != current_hashes:
-        changed = sorted(
-            k for k in (set(recorded_hashes) | set(current_hashes))
-            if recorded_hashes.get(k) != current_hashes.get(k)
-        )
-        preview = ", ".join(changed[:4]) + ("..." if len(changed) > 4 else "")
-        return "STALE", f"files changed since gate passed ({preview})"
-    return "ACCEPTED", f"gate PASSED (count={count}, faults={len(faults)})"
+def check_domain_structure(name: str, domains_dir: Path = DOMAINS_DIR) -> tuple[str, str]:
+    """Static readiness check only (no trust in any cached `.gate.json`).
 
-
-def check_gate_status(
-    name: str, domains_dir: Path = DOMAINS_DIR
-) -> tuple[str, str, dict | None]:
-    """Inspect a domain package and its `.gate.json` receipt.
-
-    Returns (status, reason, receipt) where status is one of:
-    'ACCEPTED', 'UNVERIFIED', 'STALE', 'MISSING'.
+    Returns ('READY' | 'INVALID' | 'MISSING', reason).
     """
     domain_dir = resolve_domain_dir(name, domains_dir)
     if not domain_dir.is_dir():
-        return "MISSING", f"domain directory does not exist: {domain_dir}", None
+        return "MISSING", f"domain directory does not exist: {domain_dir}"
     missing = _missing_required_files(domain_dir)
     if missing:
-        return "UNVERIFIED", f"missing required file(s): {', '.join(missing)}", None
+        return "INVALID", f"missing required file(s): {', '.join(missing)}"
     indep_errors = check_independence(domain_dir)
     if indep_errors:
-        return "UNVERIFIED", f"independence check failed: {indep_errors[0]}", None
-    gate_path = domain_dir / ".gate.json"
-    if not gate_path.is_file():
-        return "UNVERIFIED", "missing .gate.json (acceptance gate has not passed)", None
-    try:
-        receipt = json.loads(gate_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-        return "UNVERIFIED", f"unreadable .gate.json ({e})", None
-    status, reason = _validate_receipt_structure(receipt, domain_dir)
-    return status, reason, receipt
+        return "INVALID", indep_errors[0]
+    _, man_errors = _load_examples_manifest(domain_dir)
+    if man_errors:
+        return "INVALID", man_errors[0]
+    return "READY", "static checks passed; acceptance gate runs live on domain check / verify"
 
 
 def list_domains(domains_dir: Path = DOMAINS_DIR) -> list[tuple[str, str, str]]:
@@ -246,7 +242,7 @@ def list_domains(domains_dir: Path = DOMAINS_DIR) -> list[tuple[str, str, str]]:
         if not DOMAIN_NAME_RE.fullmatch(p.name):
             out.append((p.name, "INVALID", "directory name does not match ^[a-z][a-z0-9_-]{0,63}$"))
             continue
-        st, reason, _ = check_gate_status(p.name, domains_dir)
+        st, reason = check_domain_structure(p.name, domains_dir)
         out.append((p.name, st, reason))
     return out
 
@@ -267,8 +263,7 @@ def _load_module(path: Path, mod_name: str):
 
 
 def _load_examples_manifest(domain_dir: Path) -> tuple[dict[str, tuple[str, str]], list[str]]:
-    """Validate `examples/manifest.json` against the files in `examples/`.
-    Returns ({rel_name: (expected_status, text)}, error_messages)."""
+    """Validate `examples/manifest.json` against the files in `examples/`."""
     errors: list[str] = []
     ex_dir = domain_dir / "examples"
     manifest_path = ex_dir / "manifest.json"
@@ -328,7 +323,6 @@ def _judge_one(oracle: dict, pipe_status: str) -> tuple[bool, str]:
         return (pipe_status == "VACUOUS"), f"oracle=VACUOUS, pipeline={pipe_status}"
     if ora_status == "VIOLATION":
         return (pipe_status == "VIOLATION"), f"oracle=VIOLATION, pipeline={pipe_status}"
-    # ora_status == "VERIFIED"
     if pipe_status == "VERIFIED":
         return True, "match"
     if pipe_status == "INCONCLUSIVE" and oracle.get("allow_inconclusive"):
@@ -386,7 +380,7 @@ def _get_translator(trans_path_str: str):
     return _WORKER_STATE["trans"]
 
 
-def _worker_eval_generated(task: tuple[str, int, int]) -> tuple[int, str, str, str]:
+def _worker_eval_generated(task: tuple[str, int, int]) -> tuple[int, int, str, str, str]:
     trans_path_str, seed, index = task
     ref_mod = _WORKER_STATE["ref"]
     gen_mod = _WORKER_STATE["gen"]
@@ -396,94 +390,124 @@ def _worker_eval_generated(task: tuple[str, int, int]) -> tuple[int, str, str, s
         out = gen_mod.generate(seed, index)
         text = out[0] if isinstance(out, tuple) else out
         if not isinstance(text, str):
-            return index, "GEN_ERROR", "SPEC ERROR", f"generator returned {type(text).__name__}"
+            return seed, index, "GEN_ERROR", "SPEC ERROR", f"generator returned {type(text).__name__}"
     except Exception as e:
-        return index, "GEN_ERROR", "SPEC ERROR", f"generator raised {type(e).__name__}: {e}"
+        return seed, index, "GEN_ERROR", "SPEC ERROR", f"generator raised {type(e).__name__}: {e}"
 
     oracle, ref_err = _run_oracle(ref_mod, text)
     if ref_err is not None:
-        return index, "ORACLE_ERROR", "SPEC ERROR", ref_err
+        return seed, index, "ORACLE_ERROR", "SPEC ERROR", ref_err
 
     pipe_status, pipe_detail = _run_pipeline_with_translator(trans_mod, text)
     ok, why = _judge_one(oracle, pipe_status)
-    return index, ("match" if ok else "MISMATCH"), oracle["status"], (
-        why if not ok else ""
-    ) + (f" ({pipe_detail})" if not ok and pipe_detail else "")
+    return (
+        seed,
+        index,
+        ("match" if ok else "MISMATCH"),
+        oracle["status"],
+        ("" if ok else why + (f" ({pipe_detail})" if pipe_detail else "")),
+    )
 
 
-def _worker_eval_fault(task: tuple[str, int, int, list[tuple[str, str]]]) -> dict[str, Any]:
-    trans_path_str, seed, count, example_items = task
+def _worker_eval_fault(task: tuple) -> dict[str, Any]:
+    if isinstance(task[1], int):
+        trans_path_str, seed_i, count_i, example_items = task
+        seed_batches = [(seed_i, count_i)]
+        stop_early = False
+    else:
+        trans_path_str, seed_batches, example_items, stop_early = task
     ref_mod = _WORKER_STATE["ref"]
     gen_mod = _WORKER_STATE["gen"]
     trans_mod = _get_translator(trans_path_str)
 
-    mismatches = 0
+    gen_mismatches = 0
+    ex_mismatches = 0
     first_detail = ""
+
+    for seed, cnt in seed_batches:
+        for i in range(cnt):
+            out = gen_mod.generate(seed, i)
+            text = out[0] if isinstance(out, tuple) else out
+            oracle, ref_err = _run_oracle(ref_mod, text)
+            if ref_err is not None:
+                gen_mismatches += 1
+                first_detail = first_detail or f"seed={seed} idx={i}: {ref_err}"
+            else:
+                pipe_status, _ = _run_pipeline_with_translator(trans_mod, text)
+                ok, why = _judge_one(oracle, pipe_status)
+                if not ok:
+                    gen_mismatches += 1
+                    first_detail = first_detail or f"seed={seed} idx={i}: {why}"
+            if stop_early and gen_mismatches > 0:
+                return {
+                    "mismatches": gen_mismatches + ex_mismatches,
+                    "gen_mismatches": gen_mismatches,
+                    "ex_mismatches": ex_mismatches,
+                    "first_detail": first_detail,
+                }
+
     for ex_name, ex_text in example_items:
         oracle, ref_err = _run_oracle(ref_mod, ex_text)
         if ref_err is not None:
-            mismatches += 1
+            ex_mismatches += 1
             first_detail = first_detail or f"example {ex_name}: {ref_err}"
-            continue
-        pipe_status, _ = _run_pipeline_with_translator(trans_mod, ex_text)
-        ok, why = _judge_one(oracle, pipe_status)
-        if not ok:
-            mismatches += 1
-            first_detail = first_detail or f"example {ex_name}: {why}"
+        else:
+            pipe_status, _ = _run_pipeline_with_translator(trans_mod, ex_text)
+            ok, why = _judge_one(oracle, pipe_status)
+            if not ok:
+                ex_mismatches += 1
+                first_detail = first_detail or f"example {ex_name}: {why}"
+        if stop_early and ex_mismatches > 0:
+            break
 
-    for i in range(count):
-        out = gen_mod.generate(seed, i)
-        text = out[0] if isinstance(out, tuple) else out
-        oracle, ref_err = _run_oracle(ref_mod, text)
-        if ref_err is not None:
-            mismatches += 1
-            first_detail = first_detail or f"seed={seed} idx={i}: {ref_err}"
-            continue
-        pipe_status, _ = _run_pipeline_with_translator(trans_mod, text)
-        ok, why = _judge_one(oracle, pipe_status)
-        if not ok:
-            mismatches += 1
-            first_detail = first_detail or f"seed={seed} idx={i}: {why}"
-
-    return {"mismatches": mismatches, "first_detail": first_detail}
+    return {
+        "mismatches": gen_mismatches + ex_mismatches,
+        "gen_mismatches": gen_mismatches,
+        "ex_mismatches": ex_mismatches,
+        "first_detail": first_detail,
+    }
 
 
-def _fail_gate(
-    domain_dir: Path, report: dict, reason: str, quiet: bool = False
-) -> tuple[bool, dict]:
-    gate_path = domain_dir / ".gate.json"
-    if gate_path.exists():
-        try:
-            gate_path.unlink()
-        except OSError:
-            pass
+def _fail_gate(report: dict, reason: str, quiet: bool = False) -> tuple[bool, dict, None]:
     report["status"] = "FAILED"
     report["reason"] = reason
     if not quiet:
-        print(f"[domain] FAIL ({report.get('domain', domain_dir.name)}): {reason}")
-    return False, report
+        print(f"[domain] FAIL ({report.get('domain', '?')}): {reason}")
+    return False, report, None
 
 
-def run_domain_gate(
+def _pick_fresh_seed(fixed_seed: int) -> int:
+    while True:
+        cand = secrets.randbits(31) | 1
+        if cand != fixed_seed:
+            return cand
+
+
+def _run_domain_gate_with_snapshot(
     name: str,
     count: int = DEFAULT_GATE_COUNT,
     seed: int = DEFAULT_GATE_SEED,
+    fresh_seed: int | None = None,
+    fresh_count: int | None = None,
     workers: int | None = None,
     domains_dir: Path = DOMAINS_DIR,
     quiet: bool = False,
-) -> tuple[bool, dict]:
-    """Run the differential + fault-injection acceptance gate on `domains/<name>/`.
-
-    Writes `<domain_dir>/.gate.json` on pass and deletes any stale receipt on failure.
-    Raises XiryuError/ToolNotFoundError/ToolError on missing CaDiCaL/kernel or bad arguments.
-    """
+    stop_on_first_fault_hit: bool = False,
+) -> tuple[bool, dict, str | None]:
     domain_dir = resolve_domain_dir(name, domains_dir)
     if count < MIN_GATE_COUNT:
         raise XiryuError(f"gate --count ({count}) must be >= {MIN_GATE_COUNT}")
+    eff_fresh_count = (
+        fresh_count
+        if fresh_count is not None
+        else (DEFAULT_FRESH_COUNT if count == DEFAULT_GATE_COUNT else max(MIN_FRESH_COUNT, count // 2))
+    )
+    if eff_fresh_count < MIN_FRESH_COUNT:
+        raise XiryuError(f"gate --fresh-count ({eff_fresh_count}) must be >= {MIN_FRESH_COUNT}")
+    eff_fresh_seed = _pick_fresh_seed(seed) if fresh_seed is None else fresh_seed
     if not domain_dir.is_dir():
         raise XiryuError(f"domain {name!r} does not exist: {domain_dir}")
 
-    # Verify solver + trusted kernel availability/protocol upfront (exit 2 if missing/stale).
     runner.find_cadical()
     runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
 
@@ -491,6 +515,9 @@ def run_domain_gate(
         "domain": name,
         "count": count,
         "seed": seed,
+        "fresh_seed": eff_fresh_seed,
+        "fresh_count": eff_fresh_count,
+        "total_generated": count + eff_fresh_count,
         "examples": {},
         "verdict_counts": {},
         "faults": {},
@@ -498,93 +525,98 @@ def run_domain_gate(
 
     missing = _missing_required_files(domain_dir)
     if missing:
-        return _fail_gate(domain_dir, report, f"missing required file(s): {', '.join(missing)}", quiet)
+        return _fail_gate(report, f"missing required file(s): {', '.join(missing)}", quiet)
 
     indep_errors = check_independence(domain_dir)
     if indep_errors:
-        return _fail_gate(domain_dir, report, "; ".join(indep_errors), quiet)
+        return _fail_gate(report, "; ".join(indep_errors), quiet)
 
     manifest_items, man_errors = _load_examples_manifest(domain_dir)
     if man_errors:
-        return _fail_gate(domain_dir, report, "; ".join(man_errors), quiet)
+        return _fail_gate(report, "; ".join(man_errors), quiet)
 
+    # Read translator.py bytes once so the gate and subsequent verification execute the exact same code.
+    trans_orig_path = domain_dir / "translator.py"
     try:
-        ref_mod = _load_module(domain_dir / "reference.py", f"_domain_ref_{name}")
-        trans_mod = _load_module(domain_dir / "translator.py", f"_domain_trans_{name}")
-        gen_mod = _load_module(domain_dir / "generator.py", f"_domain_gen_{name}")
-        faults_mod = _load_module(domain_dir / "faults.py", f"_domain_faults_{name}")
-    except Exception as e:
-        return _fail_gate(domain_dir, report, f"failed to load domain module: {e}", quiet)
+        trans_src = trans_orig_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        return _fail_gate(report, f"cannot read translator.py: {e}", quiet)
 
-    for mod_label, fn_name, mod in (
-        ("reference.py", "evaluate", ref_mod),
-        ("translator.py", "translate", trans_mod),
-        ("generator.py", "generate", gen_mod),
-    ):
-        if not callable(getattr(mod, fn_name, None)):
-            return _fail_gate(domain_dir, report, f"{mod_label} must define callable {fn_name}()", quiet)
-
-    faults_dict = getattr(faults_mod, "FAULTS", None)
-    if not isinstance(faults_dict, dict) or len(faults_dict) < MIN_FAULTS:
-        return _fail_gate(
-            domain_dir,
-            report,
-            f"faults.py must define FAULTS dict with at least {MIN_FAULTS} entries",
-            quiet,
-        )
-
-    # 1. Check shipped examples against both reference and translator pipeline.
-    for ex_name, (expected, ex_text) in sorted(manifest_items.items()):
-        oracle, ref_err = _run_oracle(ref_mod, ex_text)
-        if ref_err is not None:
-            return _fail_gate(domain_dir, report, f"example {ex_name}: {ref_err}", quiet)
-        if oracle["status"] != expected:
-            return _fail_gate(
-                domain_dir,
-                report,
-                f"example {ex_name}: reference returned {oracle['status']}, expected {expected}",
-                quiet,
-            )
-        pipe_status, pipe_detail = _run_pipeline_with_translator(trans_mod, ex_text)
-        ok, why = _judge_one(oracle, pipe_status)
-        if not ok:
-            return _fail_gate(
-                domain_dir,
-                report,
-                f"example {ex_name}: {why}" + (f" ({pipe_detail})" if pipe_detail else ""),
-                quiet,
-            )
-        report["examples"][ex_name] = expected
-
-    # 2. Validate fault patterns before launching parallel runs.
-    trans_path = domain_dir / "translator.py"
-    trans_src = trans_path.read_text(encoding="utf-8")
-    fault_specs: list[tuple[str, str, str]] = []
     with tempfile.TemporaryDirectory(prefix="xiryu-domain-gate-") as tmpdir:
         tmp_path = Path(tmpdir)
+        snap_trans_path = tmp_path / "translator_snapshot.py"
+        snap_trans_path.write_text(trans_src, encoding="utf-8")
+        snap_trans_path.chmod(0o444)
+
+        try:
+            ref_mod = _load_module(domain_dir / "reference.py", f"_domain_ref_{name}")
+            trans_mod = _load_module(snap_trans_path, f"_domain_trans_{name}")
+            gen_mod = _load_module(domain_dir / "generator.py", f"_domain_gen_{name}")
+            faults_mod = _load_module(domain_dir / "faults.py", f"_domain_faults_{name}")
+        except Exception as e:
+            return _fail_gate(report, f"failed to load domain module: {e}", quiet)
+
+        for mod_label, fn_name, mod in (
+            ("reference.py", "evaluate", ref_mod),
+            ("translator.py", "translate", trans_mod),
+            ("generator.py", "generate", gen_mod),
+        ):
+            if not callable(getattr(mod, fn_name, None)):
+                return _fail_gate(report, f"{mod_label} must define callable {fn_name}()", quiet)
+
+        faults_dict = getattr(faults_mod, "FAULTS", None)
+        if not isinstance(faults_dict, dict) or len(faults_dict) < MIN_FAULTS:
+            return _fail_gate(
+                report,
+                f"faults.py must define FAULTS dict with at least {MIN_FAULTS} entries",
+                quiet,
+            )
+
+        # 1. Check shipped examples against both reference and translator snapshot.
+        for ex_name, (expected, ex_text) in sorted(manifest_items.items()):
+            oracle, ref_err = _run_oracle(ref_mod, ex_text)
+            if ref_err is not None:
+                return _fail_gate(report, f"example {ex_name}: {ref_err}", quiet)
+            if oracle["status"] != expected:
+                return _fail_gate(
+                    report,
+                    f"example {ex_name}: reference returned {oracle['status']}, expected {expected}",
+                    quiet,
+                )
+            pipe_status, pipe_detail = _run_pipeline_with_translator(trans_mod, ex_text)
+            ok, why = _judge_one(oracle, pipe_status)
+            if not ok:
+                return _fail_gate(
+                    report,
+                    f"example {ex_name}: {why}" + (f" ({pipe_detail})" if pipe_detail else ""),
+                    quiet,
+                )
+            report["examples"][ex_name] = expected
+
+        # 2. Validate fault patterns against the snapshot before launching parallel workers.
+        fault_specs: list[tuple[str, str, str]] = []
         for fname, entry in faults_dict.items():
             if not isinstance(entry, tuple) or len(entry) != 2:
                 return _fail_gate(
-                    domain_dir, report, f"fault {fname!r} must be (description, [(old, new), ...])", quiet
+                    report, f"fault {fname!r} must be (description, [(old, new), ...])", quiet
                 )
             desc, replacements = entry
             if not isinstance(replacements, (list, tuple)) or not replacements:
-                return _fail_gate(domain_dir, report, f"fault {fname!r} has empty replacements", quiet)
+                return _fail_gate(report, f"fault {fname!r} has empty replacements", quiet)
             mutated_src = trans_src
             for pair in replacements:
                 if not isinstance(pair, (list, tuple)) or len(pair) != 2:
                     return _fail_gate(
-                        domain_dir, report, f"fault {fname!r} has malformed replacement {pair!r}", quiet
+                        report, f"fault {fname!r} has malformed replacement {pair!r}", quiet
                     )
                 old, new = pair
                 if not isinstance(old, str) or not isinstance(new, str) or old == new:
                     return _fail_gate(
-                        domain_dir, report, f"fault {fname!r} replacement must change code: {pair!r}", quiet
+                        report, f"fault {fname!r} replacement must change code: {pair!r}", quiet
                     )
                 occurrences = mutated_src.count(old)
                 if occurrences != 1:
                     return _fail_gate(
-                        domain_dir,
                         report,
                         f"fault {fname!r} pattern matched {occurrences} times in translator.py (expected 1): {old!r}",
                         quiet,
@@ -594,6 +626,13 @@ def run_domain_gate(
             mutated_path = tmp_path / f"translator_{safe_fname}.py"
             mutated_path.write_text(mutated_src, encoding="utf-8")
             fault_specs.append((str(fname), str(desc), str(mutated_path)))
+
+        seed_batches = [(seed, count), (eff_fresh_seed, eff_fresh_count)]
+        gen_tasks = [
+            (str(snap_trans_path), s, i)
+            for s, cnt in seed_batches
+            for i in range(cnt)
+        ]
 
         n_workers = workers if workers is not None else min(16, max(1, mp.cpu_count()))
         pool = (
@@ -608,21 +647,18 @@ def run_domain_gate(
         try:
             if pool is None:
                 _init_worker(str(domain_dir / "reference.py"), str(domain_dir / "generator.py"))
-                gen_results = [
-                    _worker_eval_generated((str(trans_path), seed, i)) for i in range(count)
-                ]
+                gen_results = [_worker_eval_generated(t) for t in gen_tasks]
             else:
-                tasks = [(str(trans_path), seed, i) for i in range(count)]
-                gen_results = list(pool.imap_unordered(_worker_eval_generated, tasks, chunksize=4))
-                gen_results.sort(key=lambda r: r[0])
+                gen_results = list(pool.imap_unordered(_worker_eval_generated, gen_tasks, chunksize=4))
+                gen_results.sort(key=lambda r: (0 if r[0] == seed else 1, r[1]))
 
             verdict_counts: collections.Counter[str] = collections.Counter()
-            for idx, cat, ora_status, detail in gen_results:
+            for item_seed, idx, cat, ora_status, detail in gen_results:
                 if cat != "match":
+                    repro = f"repro: python3 xiryu.py domain check {name} --case {item_seed}:{idx}"
                     return _fail_gate(
-                        domain_dir,
                         report,
-                        f"generated spec seed={seed} index={idx}: {cat} {detail}".strip(),
+                        f"generated spec seed={item_seed} index={idx}: {cat} {detail} ({repro})".strip(),
                         quiet,
                     )
                 verdict_counts[ora_status] += 1
@@ -630,14 +666,16 @@ def run_domain_gate(
             report["verdict_counts"] = dict(sorted(verdict_counts.items()))
             if verdict_counts.get("VERIFIED", 0) <= 0 or verdict_counts.get("VIOLATION", 0) <= 0:
                 return _fail_gate(
-                    domain_dir,
                     report,
                     f"generator must produce both VERIFIED and VIOLATION cases; got {dict(verdict_counts)}",
                     quiet,
                 )
 
             example_pairs = [(k, v[1]) for k, v in sorted(manifest_items.items())]
-            fault_tasks = [(mpath, seed, count, example_pairs) for _, _, mpath in fault_specs]
+            fault_tasks = [
+                (mpath, seed_batches, example_pairs, stop_on_first_fault_hit)
+                for _, _, mpath in fault_specs
+            ]
             if pool is None:
                 fault_outs = [_worker_eval_fault(t) for t in fault_tasks]
             else:
@@ -650,30 +688,33 @@ def run_domain_gate(
     missed_faults: list[str] = []
     for (fname, desc, _), fout in zip(fault_specs, fault_outs):
         mism = fout["mismatches"]
+        gen_mism = fout["gen_mismatches"]
+        ex_mism = fout["ex_mismatches"]
         detected = mism > 0
         report["faults"][fname] = {
             "description": desc,
             "detected": detected,
             "mismatches": mism,
+            "gen_mismatches": gen_mism,
+            "ex_mismatches": ex_mism,
         }
         if not detected:
             missed_faults.append(fname)
 
     if missed_faults:
         return _fail_gate(
-            domain_dir,
             report,
             f"fault(s) NOT detected: {', '.join(missed_faults)}",
             quiet,
         )
 
     report["status"] = "PASSED"
-    report["files_sha256"] = compute_domain_hashes(domain_dir)
-    gate_path = domain_dir / ".gate.json"
-    gate_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
     if not quiet:
-        print(f"[domain] Gate PASSED: {name} (seed={seed}, count={count})")
+        print(
+            f"[domain] Gate PASSED: {name} "
+            f"(fixed_seed={seed} n={count}, fresh_seed={eff_fresh_seed} n={eff_fresh_count}, "
+            f"total_generated={count + eff_fresh_count})"
+        )
         print(
             "[domain] Examples: "
             + ", ".join(f"{k}={v}" for k, v in sorted(report["examples"].items()))
@@ -684,11 +725,146 @@ def run_domain_gate(
         )
         for fname, fmeta in report["faults"].items():
             print(
-                f"  [fault] {fname}: DETECTED (mismatches={fmeta['mismatches']}) - {fmeta['description']}"
+                f"  [fault] {fname}: DETECTED (mismatches={fmeta['mismatches']} "
+                f"gen={fmeta['gen_mismatches']} ex={fmeta['ex_mismatches']}) - {fmeta['description']}"
             )
-        print(f"[domain] Receipt written: {gate_path}")
 
-    return True, report
+    return True, report, trans_src
+
+
+def run_domain_gate(
+    name: str,
+    count: int = DEFAULT_GATE_COUNT,
+    seed: int = DEFAULT_GATE_SEED,
+    fresh_seed: int | None = None,
+    fresh_count: int | None = None,
+    workers: int | None = None,
+    domains_dir: Path = DOMAINS_DIR,
+    quiet: bool = False,
+) -> tuple[bool, dict]:
+    """Run the differential + fault-injection acceptance gate on `domains/<name>/`.
+
+    Always tests both a fixed seed and a fresh random seed per run.
+    Raises XiryuError/ToolNotFoundError/ToolError on missing CaDiCaL/kernel or bad arguments.
+    """
+    passed, report, _ = _run_domain_gate_with_snapshot(
+        name,
+        count=count,
+        seed=seed,
+        fresh_seed=fresh_seed,
+        fresh_count=fresh_count,
+        workers=workers,
+        domains_dir=domains_dir,
+        quiet=quiet,
+        stop_on_first_fault_hit=False,
+    )
+    return passed, report
+
+
+def check_domain_case(
+    name: str, seed: int, index: int, domains_dir: Path = DOMAINS_DIR
+) -> bool:
+    """Reproduce and compare a single generated `(seed, index)` case for `domains/<name>/`."""
+    domain_dir = resolve_domain_dir(name, domains_dir)
+    if not domain_dir.is_dir():
+        raise XiryuError(f"domain {name!r} does not exist: {domain_dir}")
+    missing = _missing_required_files(domain_dir)
+    if missing:
+        raise XiryuError(f"domain {name!r} missing file(s): {', '.join(missing)}")
+    runner.find_cadical()
+    runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+
+    ref_mod = _load_module(domain_dir / "reference.py", f"_domain_case_ref_{name}")
+    trans_mod = _load_module(domain_dir / "translator.py", f"_domain_case_trans_{name}")
+    gen_mod = _load_module(domain_dir / "generator.py", f"_domain_case_gen_{name}")
+
+    out = gen_mod.generate(seed, index)
+    text = out[0] if isinstance(out, tuple) else out
+    oracle, ref_err = _run_oracle(ref_mod, text)
+    if ref_err is not None:
+        print(f"[domain] CASE MISMATCH seed={seed} index={index}: ORACLE ERROR: {ref_err}")
+        return False
+    pipe_status, pipe_detail = _run_pipeline_with_translator(trans_mod, text)
+    ok, why = _judge_one(oracle, pipe_status)
+    tag = "MATCH" if ok else "MISMATCH"
+    print(f"[domain] Case {tag}: {name} seed={seed} index={index} oracle={oracle['status']} pipeline={pipe_status}")
+    if not ok:
+        print(f"[domain] Detail: {why}" + (f" ({pipe_detail})" if pipe_detail else ""))
+    print(text.rstrip())
+    return ok
+
+
+def verify_domain_specs(
+    name: str,
+    spec_paths: list[Path],
+    domains_dir: Path = DOMAINS_DIR,
+    emit_xry: Path | None = None,
+    auto_steps: int | None = None,
+    live_count: int = LIVE_GATE_FIXED_COUNT,
+    live_fresh_count: int = LIVE_GATE_FRESH_COUNT,
+) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
+    """Run the live acceptance gate, then verify `spec_paths` using the validated snapshot.
+
+    Refuses with XiryuError (CLI exit 2) if the live gate fails or any independence/manifest check fails.
+    Never reads or trusts any cached `.gate.json`.
+    """
+    passed, report, trans_src = _run_domain_gate_with_snapshot(
+        name,
+        count=live_count,
+        seed=DEFAULT_GATE_SEED,
+        fresh_seed=None,
+        fresh_count=live_fresh_count,
+        domains_dir=domains_dir,
+        quiet=True,
+        stop_on_first_fault_hit=True,
+    )
+    if not passed or trans_src is None:
+        raise XiryuError(
+            f"domain '{name}' failed live acceptance gate: {report.get('reason', 'unknown failure')}"
+        )
+
+    print(
+        f"[domain] Live gate PASSED: {name} "
+        f"(fixed_seed={report['seed']} n={report['count']}, "
+        f"fresh_seed={report['fresh_seed']} n={report['fresh_count']}, "
+        f"faults={len(report['faults'])}/{len(report['faults'])})",
+        file=sys.stderr,
+    )
+
+    with tempfile.TemporaryDirectory(prefix="xiryu-domain-verify-") as tmpdir:
+        snap_path = Path(tmpdir) / "translator_verified.py"
+        snap_path.write_text(trans_src, encoding="utf-8")
+        snap_path.chmod(0o444)
+        trans_mod = _load_module(snap_path, f"_domain_verified_{name}_{abs(hash(trans_src))}")
+
+        results: list[tuple[Path, VerifyResult | None, Exception | None]] = []
+        for spec_path in spec_paths:
+            try:
+                text = _read_input(spec_path)
+                try:
+                    xry_text = trans_mod.translate(text)
+                except ValueError as e:
+                    raise XrySpecError(str(e)) from e
+                except Exception as e:
+                    raise XiryuError(
+                        f"domain translator '{name}' failed unexpectedly ({type(e).__name__}: {e})"
+                    ) from e
+                if not isinstance(xry_text, str):
+                    raise XiryuError(
+                        f"domain translator '{name}' returned {type(xry_text).__name__}, expected str"
+                    )
+                if emit_xry is not None:
+                    try:
+                        emit_xry.write_bytes(xry_text.encode("utf-8"))
+                    except OSError as e:
+                        raise XiryuError(
+                            f"cannot write --emit-xry {emit_xry}: {e.strerror or e}"
+                        ) from e
+                res = runner.verify_text(xry_text, auto_steps=auto_steps)
+                results.append((spec_path, res, None))
+            except Exception as exc:
+                results.append((spec_path, None, exc))
+        return results
 
 
 def verify_domain_spec(
@@ -697,30 +873,21 @@ def verify_domain_spec(
     domains_dir: Path = DOMAINS_DIR,
     emit_xry: Path | None = None,
     auto_steps: int | None = None,
+    live_count: int = LIVE_GATE_FIXED_COUNT,
+    live_fresh_count: int = LIVE_GATE_FRESH_COUNT,
 ) -> VerifyResult:
-    """Lower a domain spec to `.xry` and verify it via the trusted pipeline.
-
-    Refuses with XiryuError (CLI exit 2) unless the domain's acceptance gate status is 'ACCEPTED'.
-    """
-    status, reason, _ = check_gate_status(name, domains_dir)
-    if status != "ACCEPTED":
-        raise XiryuError(
-            f"domain '{name}' is {status} ({reason}); run `python3 xiryu.py domain check {name}` first"
-        )
-    domain_dir = resolve_domain_dir(name, domains_dir)
-    text = _read_input(spec_path)
-    trans_mod = _load_module(domain_dir / "translator.py", f"_domain_verify_{name}")
-    try:
-        xry_text = trans_mod.translate(text)
-    except ValueError as e:
-        raise XrySpecError(str(e)) from e
-    except Exception as e:
-        raise XiryuError(f"domain translator '{name}' failed unexpectedly ({type(e).__name__}: {e})") from e
-    if not isinstance(xry_text, str):
-        raise XiryuError(f"domain translator '{name}' returned {type(xry_text).__name__}, expected str")
-    if emit_xry is not None:
-        try:
-            emit_xry.write_bytes(xry_text.encode("utf-8"))
-        except OSError as e:
-            raise XiryuError(f"cannot write --emit-xry {emit_xry}: {e.strerror or e}") from e
-    return runner.verify_text(xry_text, auto_steps=auto_steps)
+    """Run live acceptance gate and verify a single domain spec."""
+    items = verify_domain_specs(
+        name,
+        [spec_path],
+        domains_dir=domains_dir,
+        emit_xry=emit_xry,
+        auto_steps=auto_steps,
+        live_count=live_count,
+        live_fresh_count=live_fresh_count,
+    )
+    _, res, err = items[0]
+    if err is not None:
+        raise err
+    assert res is not None
+    return res

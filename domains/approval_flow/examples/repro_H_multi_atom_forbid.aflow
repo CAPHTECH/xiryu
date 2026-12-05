@@ -1,0 +1,7 @@
+horizon 1
+states s0, s1
+initial s0
+roles r
+flags a, b
+transition t: s0 -> s1 by r set a
+forbid_state s1 when a and b

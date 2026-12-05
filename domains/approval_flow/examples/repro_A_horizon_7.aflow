@@ -1,0 +1,12 @@
+horizon 7
+states s0, s1, s2, s3, s4, s5, s6, s7
+initial s0
+roles r
+transition t0: s0 -> s1 by r
+transition t1: s1 -> s2 by r
+transition t2: s2 -> s3 by r
+transition t3: s3 -> s4 by r
+transition t4: s4 -> s5 by r
+transition t5: s5 -> s6 by r
+transition t6: s6 -> s7 by r
+forbid_state s7

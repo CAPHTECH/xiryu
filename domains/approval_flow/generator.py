@@ -1,4 +1,4 @@
-"""Deterministic random `.aflow` generator for differential gate testing."""
+"""Deterministic full-coverage `.aflow` generator for acceptance gate differential testing."""
 from __future__ import annotations
 
 import hashlib
@@ -10,241 +10,335 @@ def _rng_for(seed: int, index: int) -> random.Random:
     return random.Random(int.from_bytes(digest[:8], "big"))
 
 
-def _rand_guard_atom(rng: random.Random, flags: list[str], counters: list[tuple[str, int]]) -> str:
-    if counters and rng.random() < 0.45:
+def _rand_guard_atom(
+    rng: random.Random, flags: list[str], counters: list[tuple[str, int]], compact: bool = False
+) -> str | None:
+    if counters and (not flags or rng.random() < 0.48):
         cname, cmax = rng.choice(counters)
         op = rng.choice(["<", "<=", "==", "!=", ">", ">="])
         rhs = rng.randint(0, cmax)
-        return f"{cname} {op} {rhs}"
+        sp = "" if compact and rng.random() < 0.4 else " "
+        return f"{cname}{sp}{op}{sp}{rhs}"
+    if not flags:
+        return None
     fl = rng.choice(flags)
-    return f"!{fl}" if rng.random() < 0.4 else fl
+    if rng.random() < 0.42:
+        return ("! " if compact and rng.random() < 0.25 else "!") + fl
+    return fl
 
 
-def generate(seed: int, index: int) -> tuple[str, dict]:
-    """Deterministically generate `(aflow_text, meta)` for `(seed, index)`."""
-    rng = _rng_for(seed, index)
+def _targeted_probe(rng: random.Random, index: int) -> tuple[str, dict] | None:
+    """Deterministic targeted shapes exercising every spec.md feature & boundary."""
+    mod = index % 25
 
-    # Periodic invalid/vacuous probes so error handling and vacuity checks stay tested.
-    mod = index % 20
-    if mod == 17:
-        # Invalid spec: undeclared flag in `when` or `set`+`clear` collision
-        if index % 40 == 17:
-            text = "\n".join(
-                [
-                    "horizon 2",
-                    "states s0, s1",
-                    "initial s0",
-                    "roles clerk",
-                    "flags ok",
-                    "transition t0: s0 -> s1 by clerk when missing_flag",
-                    "forbid_state s1",
-                ]
-            ) + "\n"
+    if mod == 2:
+        # Invalid spec probes (bad syntax/semantics must raise ValueError in both ref and translator)
+        kind = (index // 25) % 4
+        if kind == 0:
+            body = "horizon 2\nstates s0, s1\ninitial s0\nroles clerk\nflags ok\ntransition t0: s0 -> s1 by clerk when missing\nforbid_state s1\n"
+        elif kind == 1:
+            body = "horizon 2\nstates s0, s1\ninitial s0\nroles clerk\nflags ok\ntransition t0: s0 -> s1 by clerk set ok clear ok\nforbid_state s1\n"
+        elif kind == 2:
+            body = "horizon 13\nstates s0, s1\ninitial s0\nroles clerk\nforbid_state s1\n"
         else:
-            text = "\n".join(
-                [
-                    "horizon 2",
-                    "states s0, s1",
-                    "initial s0",
-                    "roles clerk",
-                    "flags ok",
-                    "transition t0: s0 -> s1 by clerk set ok clear ok",
-                    "forbid_state s1",
-                ]
-            ) + "\n"
-        return text, {"kind": "invalid"}
-
-    if mod == 19:
-        # Vacuous spec: contradicts initial flags or initial counter=0
-        cmax = rng.randint(2, 4)
-        cond = f"cnt >= {rng.randint(1, cmax)}" if rng.random() < 0.5 else "approved"
-        text = "\n".join(
-            [
-                f"horizon {rng.randint(2, 4)}",
-                "states draft, paid",
-                "initial draft",
-                "roles clerk",
-                "flags approved",
-                f"counter cnt {cmax}",
-                f"assume {cond}",
-                "transition pay: draft -> paid by clerk",
-                "forbid_state paid",
-            ]
-        ) + "\n"
-        return text, {"kind": "vacuous"}
-
-    # Targeted boundary pattern every 10th index so exact-horizon / clear / cmp / inc / deny stay hit.
-    if mod in (2, 7):
-        horizon = rng.randint(3, 5)
-        n_states = horizon + 1
-        states = [f"s{i}" for i in range(n_states)]
-        cmax = max(3, horizon)
-        lines = [
-            f"horizon {horizon}",
-            "states " + ", ".join(states),
-            "initial s0",
-            "roles clerk, manager, auditor",
-            "flags signed, cleared_ok, risky",
-            f"counter hops {cmax}",
-        ]
-        # Build step-by-step chain reaching final state at exactly `horizon` steps.
-        clear_step = rng.choice([True, False])
-        use_lt_guard = rng.choice([True, False])
-        for step_i in range(horizon):
-            role = ["clerk", "manager", "auditor"][step_i % 3]
-            clauses = []
-            if step_i == 0:
-                clauses.append("set signed, cleared_ok")
-                clauses.append("inc hops")
-            elif step_i == 1 and clear_step:
-                clauses.append("clear cleared_ok")
-                clauses.append("inc hops")
-            else:
-                if use_lt_guard:
-                    clauses.append(f"when hops < {step_i}")
-                else:
-                    clauses.append("when signed")
-                clauses.append("inc hops")
-            lines.append(f"transition step_{step_i}: s{step_i} -> s{step_i + 1} by {role} " + " ".join(clauses))
-        # Optional shortcut guarded by deny or when !cleared_ok
-        lines.append("transition shortcut: s0 -> " + states[-1] + " by clerk set risky")
-        if rng.random() < 0.7:
-            lines.append("deny clerk shortcut")
-        prop_choice = rng.randint(0, 3)
-        if prop_choice == 0:
-            lines.append(f"forbid_state {states[-1]}")
-        elif prop_choice == 1:
-            lines.append(f"require_before state:{states[-1]} cleared_ok")
-        elif prop_choice == 2:
-            lines.append("forbid_flag cleared_ok when hops >= 2")
-        else:
-            lines.append("forbid_flag risky")
-        return "\n".join(lines) + "\n", {"kind": "targeted_boundary"}
+            body = "horizon 2\nstates s0, s1\ninitial s0\nroles clerk\ncounter c 2\ntransition t0: s0 -> s1 by clerk inc c reset c\nforbid_state s1\n"
+        return body, {"kind": "invalid"}
 
     if mod == 5:
-        # Clear + inc boundary: clearing `ok` prevents step_2 unless F4 drops `clear`;
-        # `when tries < 1` after `inc tries` separates `<` vs `<=` (F7) and `inc` vs no-op (F5).
-        use_lt_check = (index // 20) % 2 == 0
+        # Clear + inc + `<` comparison boundary (catches F4, F5, F7, F12)
+        variant = (index // 25) % 3
         lines = [
+            "# targeted counter and clear boundary",
+            "",
             "horizon 3",
             "states s0, s1, s2, s3",
             "initial s0",
             "roles clerk, manager",
             "flags ok, done_flag",
-            "counter tries 3",
-            "transition t0: s0 -> s1 by clerk set ok inc tries",
+            "counter c0 1",
+            "counter c1 7",
+            "transition t0: s0 -> s1 by clerk set ok inc c0, c1",
             "transition t1: s1 -> s2 by manager clear ok",
         ]
-        if use_lt_check:
-            lines.append("transition t2: s2 -> s3 by manager when tries < 1 set done_flag")
+        if variant == 0:
+            lines.append("transition t2: s2 -> s3 by manager when c1<1 set done_flag")
             lines.append("forbid_state s3")
-        else:
-            lines.append("transition t2: s2 -> s3 by clerk when tries == 1 and ok set done_flag")
+        elif variant == 1:
+            lines.append("transition t2: s2 -> s3 by clerk when c1==1 and ok set done_flag")
             lines.append("forbid_flag done_flag")
-        return "\n".join(lines) + "\n", {"kind": "targeted_clear_inc_lt"}
+        else:
+            lines.append("forbid_state s1 when c1 == 1 and ok")
+        return "\n".join(lines) + "\n", {"kind": "clear_multi_inc_cmp"}
 
-    # General randomized workflow
-    horizon = rng.randint(2, 6)
-    num_states = rng.randint(3, 5)
-    state_pool = ["draft", "submitted", "review", "approved", "paid", "rejected", "archived"]
-    states = state_pool[:num_states]
-    initial = states[0]
+    if mod == 7:
+        # Deep horizon 7..12 chain reaching states[-1] at exact depth (catches A=F9, F8, plus large state counts)
+        h = 7 + ((index // 25) % 6)  # 7..12 inclusive
+        states = [f"q{k}" for k in range(h + 1)]
+        lines = [
+            f"horizon {h}",
+            "states " + ", ".join(states),
+            "initial q0",
+            "roles r0, r1",
+            "flags f0, f1, f2, f3, f4",
+            "counter hops 10",
+        ]
+        for step_i in range(h):
+            role = "r0" if step_i % 2 == 0 else "r1"
+            lines.append(
+                f"transition st_{step_i}: q{step_i} -> q{step_i + 1} by {role} set f0 inc hops"
+            )
+        # Transition out of the last state too
+        lines.append(f"transition back: {states[-1]} -> q0 by r0 reset hops clear f0")
+        lines.append(f"forbid_state {states[-1]}")
+        return "\n".join(lines) + "\n", {"kind": f"deep_horizon_{h}"}
 
-    role_pool = ["clerk", "manager", "auditor"]
-    roles = role_pool[: rng.randint(2, 3)]
+    if mod == 11:
+        # Deny matching vs DIFFERENT role + multiple require_before on SAME target + multi-atom forbid guard
+        # Catches F2, B=F10, G=F13, H=F14, F6
+        sub = (index // 25) % 4
+        if sub == 0:
+            return "\n".join([
+                "horizon 2",
+                "states draft, paid",
+                "initial draft",
+                "roles clerk, manager",
+                "transition pay: draft -> paid by clerk",
+                "deny manager pay",
+                "forbid_state paid",
+            ]) + "\n", {"kind": "deny_other_role"}
+        elif sub == 1:
+            return "\n".join([
+                "horizon 2",
+                "states draft, paid",
+                "initial draft",
+                "roles clerk",
+                "flags f_first, f_second",
+                "transition pay: draft -> paid by clerk set f_first",
+                "require_before state:paid f_second",
+                "require_before state:paid f_first",
+            ]) + "\n", {"kind": "multi_require_before"}
+        elif sub == 2:
+            return "\n".join([
+                "horizon 2",
+                "states s0, s1",
+                "initial s0",
+                "roles r0",
+                "flags a, b, c, d, e",
+                "transition go: s0 -> s1 by r0 set a, c, d",
+                "forbid_state s1 when a and b",
+                "forbid_flag c when d and e",
+            ]) + "\n", {"kind": "multi_atom_forbid"}
+        else:
+            return "\n".join([
+                "horizon 2",
+                "states draft, paid",
+                "initial draft",
+                "roles clerk, manager",
+                "transition pay: draft -> paid by clerk",
+                "deny clerk pay",
+                "forbid_state paid",
+            ]) + "\n", {"kind": "deny_same_role"}
 
-    flag_pool = ["submitted", "reviewed", "mgr_ok", "audit_ok", "escalated", "revoked"]
-    flags = flag_pool[: rng.randint(2, 4)]
+    if mod == 15:
+        # Mid-path pruning assume + multiple assumes + depth-0 / horizon-0 / 0-transitions / omitted horizon
+        sub = (index // 25) % 4
+        if sub == 0:
+            # Non-trivial assume pruning mid-path step + multiple assumes (catches D=F11, E)
+            return "\n".join([
+                "horizon 3",
+                "states s0, s1, s2",
+                "initial s0",
+                "roles clerk",
+                "flags blocked, ready",
+                "counter c 6",
+                "assume !blocked",
+                "assume c < 2",
+                "transition go1: s0 -> s1 by clerk set blocked inc c",
+                "transition go2: s0 -> s2 by clerk set ready inc c",
+                "forbid_state s1",
+            ]) + "\n", {"kind": "assume_midpath"}
+        elif sub == 1:
+            # Depth-0 / horizon 0 check with 0 flags & 0 transitions
+            return "\n".join([
+                "horizon 0",
+                "states s0, s1",
+                "initial s0",
+                "roles clerk",
+                "forbid_state s0",
+            ]) + "\n", {"kind": "horizon0_zero_trans_depth0"}
+        elif sub == 2:
+            # Vacuous assume contradicting initial counter==0
+            return "\n".join([
+                "horizon 2",
+                "states s0, s1",
+                "initial s0",
+                "roles clerk",
+                "counter c 1",
+                "assume c == 1",
+                "transition go: s0 -> s1 by clerk inc c",
+                "forbid_state s1",
+            ]) + "\n", {"kind": "vacuous_init"}
+        else:
+            # Omitted horizon (default 5) reaching depth 5
+            return "\n".join([
+                "states s0, s1, s2, s3, s4, s5",
+                "initial s0",
+                "roles clerk",
+                "transition t0: s0 -> s1 by clerk",
+                "transition t1: s1 -> s2 by clerk",
+                "transition t2: s2 -> s3 by clerk",
+                "transition t3: s3 -> s4 by clerk",
+                "transition t4: s4 -> s5 by clerk",
+                "forbid_state s5",
+            ]) + "\n", {"kind": "omitted_horizon_default5"}
+
+    return None
+
+
+def generate(seed: int, index: int) -> tuple[str, dict]:
+    """Deterministically generate diverse `.aflow` specs covering all of `spec.md`."""
+    rng = _rng_for(seed, index)
+    probe = _targeted_probe(rng, index)
+    if probe is not None:
+        return probe
+
+    num_states = rng.randint(2, 9)
+    states = [f"q{k}" for k in range(num_states)]
+    if rng.random() < 0.12:
+        cand = rng.choice(["not", "true", "next", "and"])
+        if cand not in states:
+            states[rng.randrange(num_states)] = cand
+    initial = rng.choice(states)
+
+    roles = [f"r{k}" for k in range(rng.randint(1, 4))]
+
+    nf = rng.choice([0, 1, 2, 3, 5, 6])
+    flags = [f"f{k}" for k in range(nf)]
+    if flags and rng.random() < 0.12:
+        cand = rng.choice(["not", "true", "false", "next", "or", "unchanged"])
+        if cand not in flags:
+            flags[0] = cand
 
     counters: list[tuple[str, int]] = []
-    if rng.random() < 0.85:
-        counters.append(("retries", rng.randint(2, 4)))
-    if rng.random() < 0.4:
-        counters.append(("level", rng.randint(2, 3)))
+    for k in range(rng.randint(0, 3)):
+        counters.append((f"c{k}", rng.choice([1, 1, 2, 4, 6, 8, 10])))
 
-    lines = [
-        f"horizon {horizon}",
-        "states " + ", ".join(states),
-        f"initial {initial}",
-        "roles " + ", ".join(roles),
-        "flags " + ", ".join(flags),
-    ]
+    hz = rng.choice([None, 0, 1, 2, 3, 4, 5, 7, 9, 12])
+    lines: list[str] = []
+    if rng.random() < 0.35:
+        lines.append("# generated workflow")
+        lines.append("")
+    if hz is not None:
+        lines.append(f"horizon {hz}")
+    lines.append("states " + ", ".join(states))
+    lines.append(f"initial {initial}")
+    lines.append("roles " + ", ".join(roles))
+    if flags:
+        lines.append("flags " + ", ".join(flags))
     for cname, cmax in counters:
         lines.append(f"counter {cname} {cmax}")
 
-    if rng.random() < 0.25 and counters:
-        cname, cmax = counters[0]
-        lines.append(f"assume {cname} <= {cmax}")
-
-    n_trans = rng.randint(3, 7)
-    tr_infos: list[tuple[str, str]] = []
-    for ti in range(n_trans):
-        tname = f"tr_{ti}"
-        if ti == 0:
-            src, dst = states[0], states[1]
-        elif ti < num_states - 1 and rng.random() < 0.7:
-            src, dst = states[ti], states[ti + 1]
+    # 0..3 assumes (mostly preserving initial state, occasionally arbitrary)
+    for _ in range(rng.choice([0, 0, 1, 2, 3])):
+        if rng.random() < 0.15:
+            g_atoms = [a for a in (_rand_guard_atom(rng, flags, counters, True) for _ in range(rng.randint(1, 3))) if a]
         else:
-            src = rng.choice(states[:-1])
-            dst = rng.choice(states[1:])
+            g_atoms = []
+            for _ in range(rng.randint(1, 2)):
+                if counters and (not flags or rng.random() < 0.5):
+                    cn, cm = rng.choice(counters)
+                    g_atoms.append(rng.choice([f"{cn} <= {rng.randint(0, cm)}", f"{cn} < {rng.randint(1, cm)}", f"{cn} != {rng.randint(1, cm)}", f"{cn} == 0"]))
+                elif flags:
+                    g_atoms.append(f"!{rng.choice(flags)}")
+        if g_atoms:
+            lines.append("assume " + " and ".join(g_atoms))
+
+    nt = 0 if rng.random() < 0.08 else rng.randint(1, 8)
+    tr_roles: list[tuple[str, str]] = []
+    for ti in range(nt):
+        if ti == 0 and num_states >= 2:
+            src = initial
+            dst = states[-1] if rng.random() < 0.3 else rng.choice(states)
+        elif ti == nt - 1 and rng.random() < 0.4:
+            # Explicit outgoing edge from last declared state
+            src = states[-1]
+            dst = rng.choice(states)
+        else:
+            src = rng.choice(states)
+            dst = rng.choice(states)
         role = rng.choice(roles)
-        tr_infos.append((tname, role))
+        tname = f"tr_{ti}"
+        tr_roles.append((tname, role))
 
-        clauses: list[str] = []
+        parts: dict[str, str] = {}
         if rng.random() < 0.65:
-            n_atoms = rng.randint(1, 2)
-            atoms = [_rand_guard_atom(rng, flags, counters) for _ in range(n_atoms)]
-            clauses.append("when " + " and ".join(atoms))
+            n_atoms = rng.randint(1, 4)
+            atoms = [a for a in (_rand_guard_atom(rng, flags, counters, True) for _ in range(n_atoms)) if a]
+            if atoms:
+                parts["when"] = " and ".join(atoms)
+        if flags and rng.random() < 0.65:
+            sets = rng.sample(flags, rng.randint(1, min(3, len(flags))))
+            parts["set"] = ", ".join(sets)
+            rem = [f for f in flags if f not in sets]
+            if rem and rng.random() < 0.45:
+                parts["clear"] = ", ".join(rng.sample(rem, rng.randint(1, min(2, len(rem)))))
+        elif flags and rng.random() < 0.35:
+            parts["clear"] = ", ".join(rng.sample(flags, rng.randint(1, min(2, len(flags)))))
 
-        chosen_sets = rng.sample(flags, k=rng.randint(1, min(2, len(flags)))) if rng.random() < 0.75 else []
-        rem_flags = [f for f in flags if f not in chosen_sets]
-        chosen_clears = (
-            rng.sample(rem_flags, k=1) if rem_flags and rng.random() < 0.45 else []
-        )
-        if chosen_sets:
-            clauses.append("set " + ", ".join(chosen_sets))
-        if chosen_clears:
-            clauses.append("clear " + ", ".join(chosen_clears))
+        if counters and rng.random() < 0.6:
+            inc_cs = rng.sample([c for c, _ in counters], rng.randint(1, len(counters)))
+            parts["inc"] = ", ".join(inc_cs)
+            rem_c = [c for c, _ in counters if c not in inc_cs]
+            if rem_c and rng.random() < 0.4:
+                parts["reset"] = ", ".join(rng.sample(rem_c, rng.randint(1, len(rem_c))))
+        elif counters and rng.random() < 0.35:
+            parts["reset"] = ", ".join(rng.sample([c for c, _ in counters], rng.randint(1, len(counters))))
 
-        if counters:
-            c_names = [c for c, _ in counters]
-            inc_c = rng.sample(c_names, k=1) if rng.random() < 0.6 else []
-            rem_c = [c for c in c_names if c not in inc_c]
-            reset_c = rng.sample(rem_c, k=1) if rem_c and rng.random() < 0.35 else []
-            if inc_c:
-                clauses.append("inc " + ", ".join(inc_c))
-            if reset_c:
-                clauses.append("reset " + ", ".join(reset_c))
+        cl_keys = list(parts)
+        rng.shuffle(cl_keys)
+        tail = " ".join(f"{k} {parts[k]}" for k in cl_keys)
+        lines.append(f"transition {tname}: {src} -> {dst} by {role}" + (f" {tail}" if tail else ""))
 
-        tail = (" " + " ".join(clauses)) if clauses else ""
-        lines.append(f"transition {tname}: {src} -> {dst} by {role}{tail}")
+    for tname, tr_role in tr_roles:
+        r = rng.random()
+        if r < 0.15:
+            lines.append(f"deny {tr_role} {tname}")
+        elif r < 0.35 and len(roles) >= 2:
+            other = rng.choice([x for x in roles if x != tr_role])
+            lines.append(f"deny {other} {tname}")
 
-    for tname, role in tr_infos:
-        if rng.random() < 0.25:
-            lines.append(f"deny {role} {tname}")
-
-    # Emit 1-2 properties
-    n_props = rng.randint(1, 2)
-    for _ in range(n_props):
-        kind = rng.choice(["forbid_state", "forbid_flag", "require_state", "require_flag"])
-        if kind == "forbid_state":
-            st = rng.choice(states[1:])
-            if rng.random() < 0.5:
-                lines.append(f"forbid_state {st} when {_rand_guard_atom(rng, flags, counters)}")
-            else:
-                lines.append(f"forbid_state {st}")
-        elif kind == "forbid_flag":
+    props = 0
+    for _ in range(rng.randint(1, 3)):
+        kind = rng.choice(["fs", "ff", "rs", "rf"])
+        if kind == "fs":
+            st = initial if rng.random() < 0.2 else rng.choice(states)
+            if (flags or counters) and rng.random() < 0.55:
+                atoms = [a for a in (_rand_guard_atom(rng, flags, counters, True) for _ in range(rng.randint(1, 3))) if a]
+                if atoms:
+                    lines.append(f"forbid_state {st} when " + " and ".join(atoms))
+                    props += 1
+                    continue
+            lines.append(f"forbid_state {st}")
+            props += 1
+        elif kind == "ff" and flags:
             fl = rng.choice(flags)
-            if rng.random() < 0.5:
-                lines.append(f"forbid_flag {fl} when {_rand_guard_atom(rng, flags, counters)}")
-            else:
-                lines.append(f"forbid_flag {fl}")
-        elif kind == "require_state":
-            st = rng.choice(states[1:])
-            req = rng.choice(flags)
-            lines.append(f"require_before state:{st} {req}")
-        else:
-            f1, f2 = rng.sample(flags, 2)
-            lines.append(f"require_before flag:{f1} {f2}")
+            if (flags or counters) and rng.random() < 0.55:
+                atoms = [a for a in (_rand_guard_atom(rng, flags, counters, True) for _ in range(rng.randint(1, 3))) if a]
+                if atoms:
+                    lines.append(f"forbid_flag {fl} when " + " and ".join(atoms))
+                    props += 1
+                    continue
+            lines.append(f"forbid_flag {fl}")
+            props += 1
+        elif kind == "rs" and flags:
+            st = initial if rng.random() < 0.15 else rng.choice(states)
+            lines.append(f"require_before state:{st} {rng.choice(flags)}")
+            props += 1
+        elif kind == "rf" and flags:
+            lines.append(f"require_before flag:{rng.choice(flags)} {rng.choice(flags)}")
+            props += 1
+
+    if props == 0:
+        lines.append(f"forbid_state {rng.choice(states)}")
 
     return "\n".join(lines) + "\n", {"kind": "random"}

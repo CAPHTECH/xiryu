@@ -11,51 +11,57 @@ and then reuses the verified `.xry -> bmc_compiler -> CaDiCaL -> xiryu-kernel` p
 
 ## 1. Domain Package Layout (`domains/<name>/`)
 
-Each domain package lives under `domains/<name>/` and contains six required artifacts plus `.gate.json`:
+Each domain package lives under `domains/<name>/` and contains six required components:
 
-| File | Role | Trust / Independence Rule |
+| File | Role | Independence / Check |
 | :--- | :--- | :--- |
-| `spec.md` | Human- and AI-readable syntax & semantics reference | Documents all constructs and guarantee limits |
+| `spec.md` | Human- and AI-readable syntax & semantics reference | Documents all constructs, bounded/unbounded scope, and assumptions |
 | `translator.py` | Untrusted compiler: `translate(text: str) -> str` producing `.xry` | Must not import `reference`, `faults`, or `generator` |
-| `reference.py` | Independent explicit-state oracle: `evaluate(text: str) -> dict` | AST-checked not to import `translator`, `bmc_compiler`, `runner`, `mutator`, `forge`, `importlib`, or `exec`/`eval` |
-| `generator.py` | Deterministic program generator: `generate(seed: int, index: int)` | Must produce diverse cases hitting both `VERIFIED` and `VIOLATION` |
+| `reference.py` | Independent explicit-state oracle: `evaluate(text: str) -> dict` | AST-checked not to import `translator`, `bmc_compiler`, `runner`, `mutator`, `forge`, `importlib`, or `exec`/`eval`; **heuristic** check rejects shared regex pattern literals with `translator.py` |
+| `generator.py` | Deterministic program generator: `generate(seed: int, index: int)` | Must cover `spec.md` syntax/semantics and hit both `VERIFIED` and `VIOLATION` |
 | `faults.py` | Fault-injection patterns `FAULTS: dict[str, tuple[str, list[tuple[str, str]]]]` | At least 3 faults; each `(old, new)` pattern must match `translator.py` exactly once |
 | `examples/manifest.json` + examples | Shipped examples with `"expected"` verdicts | Must cover every file in `examples/` and include both `VERIFIED` and `VIOLATION` |
-| `.gate.json` | Content-hashed gate receipt written only on pass | Covers SHA-256 of all files above; any modification marks the domain `STALE` |
+
+There is **no** trusted persisted receipt file (no `.gate.json`): an untrusted artifact on disk could be rewritten to match a sabotaged translator. Instead, `domain verify` and `check --domain` run the acceptance gate **live** in the same process and execute only the exact in-memory `translator.py` snapshot validated by that gate run.
 
 ---
 
-## 2. CLI Commands
+## 2. CLI Commands & Local Execution Warning
+
+> **Security Warning:** Running `domain check`, `domain verify`, `check --domain`, or `domain new` executes the domain's Python modules (`translator.py`, `reference.py`, `generator.py`, `faults.py` — including AI-generated code) **locally without sandboxing**. `domain new` runs the acceptance gate automatically immediately after writing generated files to `domains/<name>/` (and prints this warning beforehand).
 
 ```bash
-# List domains and gate status (ACCEPTED / UNVERIFIED / STALE / MISSING)
+# List domains and static structural readiness (READY / INVALID)
 python3 xiryu.py domain list
 
-# Run the acceptance gate (examples + N generated differential checks + fault injection)
+# Run the acceptance gate (examples + fixed & fresh seed generated checks + all faults)
 python3 xiryu.py domain check approval_flow
-python3 xiryu.py domain check approval_flow --count 200 --seed 2026
+python3 xiryu.py domain check approval_flow --count 150 --seed 2026 --fresh-count 100
 
-# Verify a domain spec (refuses with exit 2 unless gate status is ACCEPTED)
+# Reproduce a single generated (seed, index) case
+python3 xiryu.py domain check approval_flow --case 2026:5
+
+# Run the live acceptance gate, then verify a domain spec (refuses with exit 2 if gate fails)
 python3 xiryu.py domain verify approval_flow domains/approval_flow/examples/safe_workflow.aflow
 python3 xiryu.py check --domain approval_flow domains/approval_flow/examples/safe_workflow.aflow --emit-xry /tmp/out.xry
 
-# AI-synthesize a new domain package under domains/<name>/ and immediately gate-check it
+# AI-synthesize a new domain package under domains/<name>/ and immediately run the gate
 python3 xiryu.py domain new <name> <requirements.md> --llm-cmd "claude -p"
 ```
 
-### Exit Codes
-- `domain check`: `0` gate passed & `.gate.json` written, `1` gate failed (receipt removed), `2` missing CaDiCaL/kernel or bad arguments.
-- `domain new`: `0` generated & gate passed, `1` generated but gate failed (domain remains unverified), `2` LLM/bundle error or bad arguments.
-- `domain verify` / `check --domain`: `0`/`1`/`3`/`4` same as `check`, or `2` (`ERROR`) if the domain is `UNVERIFIED`, `STALE`, or `MISSING` (never exits `0` on an unaccepted domain).
+### Exit Codes & Options
+- `domain check`: `0` gate passed, `1` gate failed, `2` missing CaDiCaL/kernel or bad arguments. Runs BOTH the fixed `--seed` (`--count` specs, default `150` from `2026`) AND a fresh random `--fresh-seed` (`--fresh-count` specs, default `100`) on every run, and prints both seeds.
+- `domain new`: `0` generated & gate passed, `1` generated but gate failed, `2` LLM/bundle error or bad arguments.
+- `domain verify` / `check --domain`: runs the live acceptance gate (`fixed=100, fresh=50` + all examples + all faults) first; exits `2` (`ERROR`) if the live gate fails, otherwise `0`/`1`/`3`/`4` as for `check`. `--auto-steps` applies only if the domain lowers to `mode induction` or `mode ltl_complete` (passing `--auto-steps` to a `mode bmc` domain such as `approval_flow` exits `2`).
 
 ---
 
 ## 3. Guarantee Scope (Important)
 
-Passing `xiryu.py domain check <name>` is **NOT** a mathematical proof that `translator.py` is bug-free for all possible inputs.
-
-What a `PASSED` gate certifies is empirical within bounded evidence:
-1. All shipped examples in `examples/manifest.json` gave the expected verdict in both `reference.py` and `translator.py -> .xry -> CaDiCaL -> xiryu-kernel`.
-2. Across all `count` deterministic programs from `generator.py` (`>= 50`, default `200`), there were **zero** verdict discrepancies between `reference.py` and the `.xry` pipeline (including both `VERIFIED` and `VIOLATION` coverage).
-3. Every injected bug in `faults.py` (`>= 3`) caused at least one detectable discrepancy (`mismatches > 0`), calibrating that the generator + oracle suite is sensitive to translation defects.
-4. Once lowered to `.xry`, UNSAT certificates are still mechanically verified by `xiryu-kernel` (and the `.xry -> CNF` compiler remains calibrated by `tests/differential/`).
+- **Bounded vs. Unbounded:** A domain DSL inherits its temporal scope from the `.xry` mode it emits. For example, `approval_flow` lowers to `mode bmc`, so `VERIFIED` means **bounded safety up to `horizon` transitions** (`0..N` steps), NOT unbounded proof.
+- **What the gate proves and does not prove:** Passing `domain check <name>` (or the live gate) is **NOT** a mathematical proof that `translator.py` is bug-free on all possible inputs. It establishes only bounded empirical evidence:
+  1. All shipped examples in `examples/manifest.json` gave the expected verdict in both `reference.py` and `translator.py -> .xry -> CaDiCaL -> xiryu-kernel`.
+  2. Across both the fixed-seed and fresh-seed programs generated by `generator.py`, there were **zero** verdict discrepancies between `reference.py` and the `.xry` pipeline (with both `VERIFIED` and `VIOLATION` covered).
+  3. Every **specific fault listed in `faults.py`** caused at least one detectable discrepancy (`mismatches > 0`), showing that the oracle + generator suite detects *those* faults (not necessarily arbitrary unlisted translation bugs).
+  4. `check_independence` AST checks (including the shared regex-literal check) are **heuristic**: they catch obvious code/regex copying between `translator.py` and `reference.py`, not subtle shared semantic misunderstandings of `spec.md`.
+  5. Once lowered to `.xry`, UNSAT certificates are still mechanically verified by `xiryu-kernel` (and the `.xry -> CNF` compiler remains calibrated by `tests/differential/`).

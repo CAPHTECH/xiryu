@@ -1,4 +1,4 @@
-# xiryu-domain-dsl 実装・検証レポート
+# xiryu-domain-dsl 実装・改修・検証レポート
 
 - Worktree: `/home/rizumita/workspace/xiryu-domain-dsl` (branch `feature/domain-dsl`, base `81806a6`)
 - Main worktree (`/home/rizumita/workspace/xiryu`): 無変更 (`git status -s` 空)
@@ -6,106 +6,108 @@
 
 ---
 
-## 1. 実装概要
+## 1. レビュー指摘（B1〜B5）への改修内容
 
-1. **受け入れゲート & ドメイン実行系 (`xiryu-forge/domain_engine.py`)**
-   - ドメイン DSL パッケージ (`domains/<name>/`) を `.xry` IR にコンパイルし、既存の `bmc_compiler -> CaDiCaL -> xiryu-kernel` 経路で検証。
-   - **独立性チェック (`check_independence`)**: AST 解析により、`reference.py` が `translator` / `bmc_compiler` / `runner` / `mutator` / `forge` / `importlib` / `exec` / `eval` 等を参照しないこと、`translator.py` が `reference` / `faults` / `generator` を import しないことを検証。
-   - **受け入れゲート (`run_domain_gate`)**:
-     1. `examples/manifest.json` の全件について、`reference.py` と `translator.py -> .xry -> CaDiCaL -> xiryu-kernel` がともに期待判定と一致（`VERIFIED` と `VIOLATION` を各 1 件以上必須）。
-     2. `generator.py` の `count` 件（最小 50、既定 200）で `reference.py` とパイプラインの判定不一致が 0 件、かつ `VERIFIED` / `VIOLATION` が各 1 件以上出現。
-     3. `faults.py` の全故障（3 件以上、完全一致 1 箇所置換）を注入し、全件で `mismatches > 0` で検出されることを検証。1 件でも見逃したら不合格（exit 1、`.gate.json` 削除）。
-     4. 全ファイル（`spec.md`, `translator.py`, `reference.py`, `generator.py`, `faults.py`, `examples/*`）の SHA-256 を含む `.gate.json` を出力。
-   - **ゲート強制 (`verify_domain_spec`)**: `.gate.json` が無い (`UNVERIFIED`)、ハッシュ不一致 (`STALE`)、必須ファイル欠損・独立性違反・存在しないドメイン (`MISSING`) の場合は `[xiryu] ERROR: ...` を出して終了コード `2` で拒否し、検証を実行しない（終了コード `0` を返さない）。
+1. **B1（信頼できる根拠を改ざん可能なファイルに置かない）**
+   - `domains/approval_flow/.gate.json` を廃止・削除し、`.gate.json` を読み書きして合格を免除する仕組みを完全に撤廃しました。
+   - `domain verify` / `check --domain` は、**同一実行内で毎回ライブに関門を実行**（固定シード 100 件＋毎回新規ランダムシード 50 件＋同梱 12 例＋`faults.py` 全 14 故障）し、その関門を通過したメモリ上の `translator.py` スナップショットそのものを使って対象仕様を変換・検証します（約 3.4 秒）。
+   - 関門不合格・静的検査エラー時は `[xiryu] ERROR: ...` を出力して **終了コード `2`** で拒否し、決して `0` (`VERIFIED`) を返しません。
 
-2. **AI ドメイン生成入口 (`xiryu-forge/domain_forge.py`, `xiryu-forge/prompts/domain_forge_system.md`)**
-   - `xiryu.py domain new <name> <requirements.md> --llm-cmd ...` で LLM にドメイン DSL パッケージ一式を生成させ、パス検証のうえ `domains/<name>/` に展開し、そのまま受け入れゲート (`run_domain_gate`) を実行（合格時のみ exit 0 / 未合格時は exit 1 で `.gate.json` なし）。
+2. **B2（生成器の全域カバー・全 6 故障追加・回帰例追加）**
+   - `domains/approval_flow/generator.py` を全面強化し、`horizon` 0〜12 および省略（既定 5）、深さ 0 違反、経路途中で枝を刈る非自明 `assume` と複数 `assume`、遷移 `role` と異なる `role` への `deny`、複数項目の `inc` / `clear` / `reset` / `set`、3 atom 以上の遷移ガードと 2 atom 以上の性質ガード、同一ターゲットへの複数 `require_before`、`counter max` 1 と 6〜10、flag 0 個および 5 個以上、state 7 個以上、最後の状態から出る遷移、遷移 0 本、コメント行・空行・スペースなし演算子 (`c<1`)・予約語風識別子をすべて生成するようにしました。
+   - レビューで指摘された 6 故障 (`A, B, D, F, G, H`) を `domains/approval_flow/faults.py` に追加（`F9`〜`F14`、全 14 故障、各パターンは `translator.py` に完全一致 1 回）。全 14 故障が **生成器単独（`gen_mismatches > 0`）** でも検出されます。
+   - `t/repro/*.aflow` 全 8 件を `domains/approval_flow/examples/`（計 12 例）および `examples/manifest.json` に回帰例として組み込みました。
 
-3. **CLI 統合 (`xiryu.py`)**
-   - `domain list` / `domain check <name>` / `domain verify <name> <spec>` / `domain new <name> <requirements.md>`
-   - `check --domain <name> [--emit-xry PATH]`
+3. **B3（毎回新規シード＋再現手順出力）**
+   - `domain check`（およびライブ関門）は毎回 **固定シード (`--seed`, 既定 `2026`) と新規ランダムシード (`--fresh-seed`, 未指定時は `secrets.randbits(31)`) の両方** を実行し、両方のシード値を表示します。
+   - 不一致時は失敗した `seed` と `index`、および再現コマンド `python3 xiryu.py domain check <name> --case <seed>:<index>` を出力し、`--case SEED:INDEX` で単一ケースを即再現できるようにしました。
 
-4. **具体ドメイン DSL: `domains/approval_flow/` (`.aflow`)**
-   - 承認ワークフロー向け DSL（状態遷移、ロール権限 `deny`、真偽値フラグ `set`/`clear`、有界カウンタ `inc`/`reset` と比較演算、`assume`、`forbid_state`/`forbid_flag`/`require_before`）。
+4. **B4（`reference.py` フロントエンドの完全独立再実装＋発見的正規表現検査）**
+   - `domains/approval_flow/reference.py` から正規表現を全廃し（`import re` なし）、`spec.md` の構文定義のみに基づく**文字単位字句解析器＋再帰下降パーサ**および明示状態 BFS 評価系として独立に書き直しました。
+   - `xiryu-forge/domain_engine.py` の `check_independence` に、`translator.py` と `reference.py` が同じ正規表現リテラル文字列を `re.*` 呼び出しで共有していないかを検査する**発見的チェック**を追加し、その旨を文書に明記しました。
 
----
-
-## 2. 作成・変更したファイル
-
-### 新規作成
-- `xiryu-forge/domain_engine.py`
-- `xiryu-forge/domain_forge.py`
-- `xiryu-forge/prompts/domain_forge_system.md`
-- `domains/approval_flow/spec.md`
-- `domains/approval_flow/translator.py`
-- `domains/approval_flow/reference.py`
-- `domains/approval_flow/generator.py`
-- `domains/approval_flow/faults.py`
-- `domains/approval_flow/examples/manifest.json`
-- `domains/approval_flow/examples/safe_workflow.aflow`
-- `domains/approval_flow/examples/unsafe_pay_without_approval.aflow`
-- `domains/approval_flow/examples/deny_blocks_bypass.aflow`
-- `domains/approval_flow/examples/vacuous_assumption.aflow`
-- `domains/approval_flow/.gate.json`
-- `tests/test_domain_dsl.py`
-- `docs/domain-dsl.en.md`
-- `skills/xiryu/references/domain-dsl.md`
-- `DOMAIN-DSL-REPORT.md`
-
-### 変更
-- `xiryu.py`
-- `docs/architecture.en.md`
-- `README.md`
-- `README.ja.md`
-- `skills/xiryu/SKILL.md`
+5. **B5（文書とコード・保証範囲の一致）**
+   - `approval_flow` (`mode bmc`) の `VERIFIED` が `horizon` ステップまでの**有界検証**であることを `docs/domain-dsl.en.md`・`skills/xiryu/references/domain-dsl.md`・`domains/approval_flow/spec.md`・`README.md`・`README.ja.md` に明記しました。
+   - `--auto-steps` が `mode bmc` ドメインでは終了コード `2` になることを明記し、`skills/xiryu/references/domain-dsl.md` の誤案内を修正しました。
+   - 故障検出の保証を「`faults.py` に列挙された特定の故障についてだけ」に限定して記述しました（`docs/domain-dsl.en.md` §3、`docs/architecture.en.md` 等）。
+   - `domains/approval_flow/spec.md` の `require_before flag:<f1> <f2>` の記述を実装どおりの到達状態条件に揃え、`assume` が到達不能化により違反を隠しうる警告（`.xry` の `rule` と同様）を追記しました。
+   - 関門および `domain new` が AI 生成 Python (`translator.py` / `reference.py` / `generator.py` / `faults.py`) をサンドボックスなしでローカル実行すること、`domain new` が書き込み直後に関門を自動実行することを警告表示と文書に明記しました。
 
 ---
 
-## 3. ゲート結果 (`approval_flow`)
+## 2. B1・B2 修正前後の校正比較
 
-`python3 xiryu.py domain check approval_flow` (`seed=2026`, `count=200`) の結果:
+### B1: `.gate.json` 改ざん＋`translator.py` 破壊 (`bad.aflow` に対する検証)
+- **修正前 (`53e3fc5`)**: `translator.py` の `forbid wf_state==st_{st}` を `forbid false` に改ざんし、`.gate.json` の `files_sha256` を `compute_domain_hashes` で書き換えると、`verify_domain_spec` / `check --domain` が **`VERIFIED VERIFIED UP TO 4 STEPS (BMC)` (exit 0)** を返した。
+- **修正後**: 同じ改ざん・偽 `.gate.json` 作成に対して、`python3 xiryu.py check --domain ... bad.aflow` は **exit `2`** (`[xiryu] ERROR: domain '...' failed live acceptance gate: example repro_A_horizon_7.aflow: oracle=VIOLATION, pipeline=VERIFIED`) で拒否し、単体テスト `test_b1_forged_gate_receipt_and_tampered_translator_always_refused` も合格。
 
-- **判定**: `PASSED` (exit 0)
-- **同梱例 (`examples/manifest.json`)**: 4/4 一致
-  - `safe_workflow.aflow`: `VERIFIED`
-  - `unsafe_pay_without_approval.aflow`: `VIOLATION`
-  - `deny_blocks_bypass.aflow`: `VERIFIED`
-  - `vacuous_assumption.aflow`: `VACUOUS`
-- **ランダム＋境界生成 200 件**: **200/200 一致（不一致 0 件）**
-  - 内訳: `VERIFIED=121`, `VIOLATION=59`, `VACUOUS=10`, `SPEC ERROR=10`
-- **故障注入 (`faults.py`, 全 8 種すべて検出)**:
-  - `F1-drop-when-guard`: `DETECTED (mismatches=47)`
-  - `F2-drop-deny-role`: `DETECTED (mismatches=37)`
-  - `F3-drop-set-flag`: `DETECTED (mismatches=32)`
-  - `F4-drop-clear-flag`: `DETECTED (mismatches=8)`
-  - `F5-inc-no-add`: `DETECTED (mismatches=10)`
-  - `F6-flip-require-before`: `DETECTED (mismatches=36)`
-  - `F7-cmp-lt-to-le`: `DETECTED (mismatches=8)`
-  - `F8-horizon-short`: `DETECTED (mismatches=6)`
+### B2: `t/runfaults.py`（レビュー役 8 故障 `A..H` の検出数比較）
+
+| 故障 | 修正前 (`53e3fc5`) | 修正後 |
+| :--- | :---: | :---: |
+| `A-horizon-cap6` | `0`（見逃し） | **`7`** (`seed=2026 idx=7`) |
+| `B-deny-ignores-role` | `0`（見逃し） | **`7`** (`seed=2026 idx=11`) |
+| `C-inc-bound-off-by-one` | `2` | **`8`** (`seed=2026 idx=55`) |
+| `D-assume-init-only` | `0`（見逃し） | **`9`** (`seed=2026 idx=15`) |
+| `E-assume-as-forbid` | `11` | **`40`** (`seed=2026 idx=10`) |
+| `F-multi-inc-first-only` | `0`（見逃し） | **`6`** (`seed=2026 idx=5`) |
+| `G-require-before-dedup-per-target` | `0`（見逃し） | **`3`** (`seed=2026 idx=36`) |
+| `H-forbid-guard-first-atom-only` | `0`（見逃し） | **`5`** (`seed=2026 idx=24`) |
 
 ---
 
-## 4. 実行コマンドと検証結果（CaDiCaL 有効）
+## 3. ゲート結果 (`python3 xiryu.py domain check approval_flow`)
 
-`export PATH=/tmp/claude-1000/s/239836389636/scratchpad/cadical/root/usr/bin:$PATH` を設定した状態で実行（**CaDiCaL 依存テストの skip は 0 件**）。
+- **終了コード**: `0` (`PASSED`)
+- **使用シード・生成件数**: `fixed_seed=2026 (n=150)`, `fresh_seed=949628635 (n=100)`, 計 `250` 件（**不一致 0 件**）
+- **生成結果内訳**: `SPEC ERROR=10, VACUOUS=35, VERIFIED=126, VIOLATION=79`
+- **同梱例 (`examples/manifest.json`, 12/12 一致)**: `safe_workflow`, `unsafe_pay_without_approval`, `deny_blocks_bypass`, `vacuous_assumption` + `repro_{A,B,C,D,F,G,H,assume_hides_violation}`
+- **全 14 故障検出結果（すべて `gen >= 3`）**:
+  - `F1-drop-when-guard`: `17` (`gen=17 ex=0`)
+  - `F2-drop-deny-role`: `4` (`gen=3 ex=1`)
+  - `F3-drop-set-flag`: `18` (`gen=16 ex=2`)
+  - `F4-drop-clear-flag`: `3` (`gen=3 ex=0`)
+  - `F5-inc-no-add`: `12` (`gen=10 ex=2`)
+  - `F6-flip-require-before`: `30` (`gen=27 ex=3`)
+  - `F7-cmp-lt-to-le`: `4` (`gen=4 ex=0`)
+  - `F8-horizon-short`: `15` (`gen=11 ex=4`)
+  - `F9-horizon-cap6`: `9` (`gen=8 ex=1`)
+  - `F10-deny-ignores-role`: `9` (`gen=8 ex=1`)
+  - `F11-assume-init-only`: `10` (`gen=8 ex=2`)
+  - `F12-multi-inc-first-only`: `8` (`gen=7 ex=1`)
+  - `F13-require-before-dedup-per-target`: `4` (`gen=3 ex=1`)
+  - `F14-forbid-guard-first-atom-only`: `6` (`gen=5 ex=1`)
+
+---
+
+## 4. 必須検証コマンド実行結果（CaDiCaL 有効・skip 0 件）
+
+`export PATH=/tmp/claude-1000/s/239836389636/scratchpad/cadical/root/usr/bin:$PATH` の下で実行。
 
 | コマンド | 終了コード | 結果概要 |
 | :--- | :---: | :--- |
-| `cd xiryu-kernel && cargo build && XIRYU_REQUIRE_CADICAL=1 cargo test` | `0` | unit 4 + `kernel_cli` 35（CaDiCaL 往復含む）+ `tt_cli` 26 = 65 件全合格 |
-| `python3 xiryu.py domain check approval_flow` | `0` | 200/200 一致・8/8 故障検出・`.gate.json` 生成 |
-| `python3 -m unittest discover -s tests -v` | `0` | 157 件実行・全合格（**0 skipped**、`test_domain_dsl.py` 含む） |
-| `python3 -m unittest discover -s tests/differential -v` | `0` | 16 件実行・全合格（200 シード差分＋35 故障キャリブレーション） |
-| `python3 tests/differential/run_diff.py --count 10000 --seed 2026` | `0` | 10,000 件実行 (`runtime=56.7s`)、`match=8520`、残りは既知の `OK-*` 分類、不一致 0 件 |
-| `python3 tests/differential/calibrate.py` | `0` | `seed=3, count=2000` (`runtime=75.1s`)、`baseline mismatches=0`、全 35 故障 `DETECTED` |
-| `python3 xiryu.py domain list` / `domain verify` / `check --domain` | `0` / `1` / `3` | `safe_workflow`/`deny_blocks_bypass`=0 (`VERIFIED`), `unsafe_pay_without_approval`=1 (`VIOLATION`), `vacuous_assumption`=3 (`VACUOUS`) |
-| ゲート自己校正チェック（一時コピーへの注入・CLI 実行） | 期待通り失敗 | (a) 無効故障 `F_NOOP` 追加で `domain check` exit 1 (`fault(s) NOT detected: F_NOOP`)<br>(b) 故障数不足 (`< 3`) で exit 1<br>(c) `translator.py` バグ注入で exit 1 (`example vacuous_assumption.aflow: oracle=VACUOUS, pipeline=VIOLATION`)<br>(d) 未通過/STALE ドメインに対する `domain verify` / `check --domain` は exit 2 で拒否 |
+| `cd xiryu-kernel && cargo build && XIRYU_REQUIRE_CADICAL=1 cargo test` | `0` | 65 件全合格（unit 4 + `kernel_cli` 35 + `tt_cli` 26、0 skipped） |
+| `python3 -m unittest discover -s tests -v` | `0` | **159 件**全合格（`49.518s`、**0 skipped**、`test_domain_dsl.py` 9 件含む） |
+| `python3 -m unittest discover -s tests/differential -v` | `0` | **16 件**全合格（`63.501s`） |
+| `python3 tests/differential/run_diff.py --count 10000 --seed 2026` | `0` | `runtime=49.8s`、`match=8520` + 既知 `OK-*` 分類、不一致 **0 件** |
+| `python3 tests/differential/calibrate.py` | `0` | `seed=3 count=2000` (`runtime=73.5s`)、`baseline mismatches=0`、全 35 故障 `DETECTED` |
+| `python3 xiryu.py domain check approval_flow` | `0` | 250/250 生成 + 12/12 例一致、14/14 故障検出 |
+| `WT=/home/rizumita/workspace/xiryu-domain-dsl python3 /tmp/claude-1000/s/239836389636/scratchpad/rev-dom/t/fuzz.py 3000` | `0` | `VACUOUS->VACUOUS: 277`, `VERIFIED->VERIFIED: 2076`, `VIOLATION->VIOLATION: 647`、**`mismatches: 0`** |
+| `WT=/home/rizumita/workspace/xiryu-domain-dsl python3 /tmp/claude-1000/s/239836389636/scratchpad/rev-dom/t/runfaults.py` | `0` | レビュー役 8 故障 `A..H` すべて検出（`7, 7, 8, 9, 40, 6, 3, 5`） |
+| ライブ `domain verify` 時間計測 (`safe_workflow.aflow`) | `0` | `real 3.421s`（ライブ関門 `100+50` 件 + 14 故障 + `VERIFIED UP TO 5 STEPS (BMC)`） |
 
 ---
 
-## 5. 保証範囲と未検証の点
+## 5. 主要変更・追加ファイル一覧
+- `xiryu-forge/domain_engine.py`, `xiryu-forge/domain_forge.py`, `xiryu-forge/prompts/domain_forge_system.md`, `xiryu.py`
+- `domains/approval_flow/` (`spec.md`, `translator.py`, `reference.py`, `generator.py`, `faults.py`, `examples/manifest.json` + 12 例 `.aflow` ファイル、`.gate.json` 削除)
+- `tests/test_domain_dsl.py`
+- `docs/domain-dsl.en.md`, `docs/architecture.en.md`, `skills/xiryu/SKILL.md`, `skills/xiryu/references/domain-dsl.md`, `README.md`, `README.ja.md`
+- `DOMAIN-DSL-REPORT.md`
 
-- **保証範囲**: 受け入れゲート通過は **`translator.py` がすべての入力で正しいことの形式証明ではありません**。「この `generator.py` が生成した範囲（`count` 件）と同梱 `examples` で `reference.py` との食い違いが 0 件であり、`faults.py` に列挙した故障を見逃さなかった」ことのみを保証します。`.xry` IR 以降の CNF の UNSAT 性は従来どおり `xiryu-kernel` が検査します。
-- **未検証の点**:
-  1. `domain new` について、ローカルの偽 LLM スクリプトを用いた生成〜ゲート検査・拒否動作は検証済みですが、**実際の外部商用 LLM CLI (`claude -p` 等) とのライブ結合**は未検証です（外部 API 非呼び出しのため）。
-  2. `generator.py` で生成していない極端なサイズ（例: `horizon` 12 付近での複雑な多重カウンタ組み合わせ）での性能・スケーリングは限定的サンプルでの確認にとどまります。
-  3. 独立性検査 (`check_independence`) は静的 AST 検査であり、`translator.py` と独立に書かれた `reference.py` 自体に意味論的誤り（仕様解釈そのものの取り違え）が両方に同時に入った場合はゲートで検出できません。
+---
+
+## 6. 未検証の点と保証限界
+1. `domain new` について、ローカルの偽 LLM スクリプトを用いた生成〜警告表示〜関門実行〜拒否/受理はテスト済みですが、**外部の実商用 LLM CLI (`claude -p` 等) とのライブ結合**は未検証です。
+2. 独立性検査（AST import/call + 正規表現リテラル重複チェック）は**発見的手法**であり、`spec.md` の概念的な解釈違いが `translator.py` と `reference.py` の両方に入った場合は検出できません。
+3. 関門通過は `translator.py` の全入力に対する正しさの証明ではなく、`generator.py`・同梱例・`faults.py` に列挙された故障集合に対する有界な経験的検査にとどまります。

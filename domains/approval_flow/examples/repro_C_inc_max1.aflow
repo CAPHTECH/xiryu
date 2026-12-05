@@ -1,0 +1,7 @@
+horizon 2
+states s0, s1
+initial s0
+roles r
+counter c 1
+transition t: s0 -> s1 by r inc c
+forbid_state s1 when c == 1

@@ -1,16 +1,183 @@
-"""Independent explicit-state BFS semantic oracle for `.aflow` (approval_flow DSL)."""
+"""Independent explicit-state BFS semantic oracle for `.aflow` (approval_flow DSL).
+
+Implemented from scratch directly from `spec.md` using a character-level lexer and
+recursive-descent parser (no regular expressions, no imports from compiler internals).
+"""
 from __future__ import annotations
 
 import collections
-import re
 
-_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_INT_RE = re.compile(r"^(0|[1-9][0-9]*)$")
-_CMP_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(<=|>=|==|!=|<|>)\s*(-?[0-9]+)$")
-_TR_RE = re.compile(
-    r"^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*->\s*([A-Za-z_][A-Za-z0-9_]*)\s+by\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(.*))?$"
-)
-_CLAUSE_KW = ("when", "set", "clear", "inc", "reset")
+_CLAUSE_KEYWORDS = frozenset({"when", "set", "clear", "inc", "reset"})
+_CMP_OPS = frozenset({"==", "!=", "<", "<=", ">", ">="})
+
+
+def _is_ident_start(ch: str) -> bool:
+    return ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ch == "_"
+
+
+def _is_ident_cont(ch: str) -> bool:
+    return _is_ident_start(ch) or ("0" <= ch <= "9")
+
+
+def _tokenize_line(line: str, line_no: int) -> list[tuple[str, object]]:
+    """Character-by-character lexer for one logical `.aflow` line."""
+    tokens: list[tuple[str, object]] = []
+    n = len(line)
+    i = 0
+    while i < n:
+        ch = line[i]
+        if ch in (" ", "\t"):
+            i += 1
+            continue
+        if ch == ":":
+            tokens.append(("COLON", ":"))
+            i += 1
+        elif ch == ",":
+            tokens.append(("COMMA", ","))
+            i += 1
+        elif ch == "-" and i + 1 < n and line[i + 1] == ">":
+            tokens.append(("ARROW", "->"))
+            i += 2
+        elif ch == "!":
+            if i + 1 < n and line[i + 1] == "=":
+                tokens.append(("OP", "!="))
+                i += 2
+            else:
+                tokens.append(("BANG", "!"))
+                i += 1
+        elif ch in ("=", "<", ">"):
+            if i + 1 < n and line[i + 1] == "=":
+                tokens.append(("OP", ch + "="))
+                i += 2
+            elif ch == "=":
+                raise ValueError(f"line {line_no}: unexpected '=' (expected '==')")
+            else:
+                tokens.append(("OP", ch))
+                i += 1
+        elif ch == "-" and i + 1 < n and ("0" <= line[i + 1] <= "9"):
+            j = i + 1
+            while j < n and ("0" <= line[j] <= "9"):
+                j += 1
+            tokens.append(("INT", int(line[i:j])))
+            i = j
+        elif "0" <= ch <= "9":
+            j = i
+            while j < n and ("0" <= line[j] <= "9"):
+                j += 1
+            raw_num = line[i:j]
+            if len(raw_num) > 1 and raw_num.startswith("0"):
+                raise ValueError(f"line {line_no}: leading zeros in integer {raw_num!r}")
+            tokens.append(("INT", int(raw_num)))
+            i = j
+        elif _is_ident_start(ch):
+            j = i + 1
+            while j < n and _is_ident_cont(line[j]):
+                j += 1
+            tokens.append(("IDENT", line[i:j]))
+            i = j
+        else:
+            raise ValueError(f"line {line_no}: unexpected character {ch!r}")
+    return tokens
+
+
+class _TokenCursor:
+    def __init__(self, tokens: list[tuple[str, object]], line_no: int):
+        self.tokens = tokens
+        self.pos = 0
+        self.line_no = line_no
+
+    def has_more(self) -> bool:
+        return self.pos < len(self.tokens)
+
+    def peek(self) -> tuple[str, object] | None:
+        return self.tokens[self.pos] if self.pos < len(self.tokens) else None
+
+    def next(self) -> tuple[str, object]:
+        if self.pos >= len(self.tokens):
+            raise ValueError(f"line {self.line_no}: unexpected end of line")
+        tok = self.tokens[self.pos]
+        self.pos += 1
+        return tok
+
+    def expect_ident(self, what: str) -> str:
+        kind, val = self.next()
+        if kind != "IDENT":
+            raise ValueError(f"line {self.line_no}: expected {what} identifier, got {kind} {val!r}")
+        return str(val)
+
+    def expect_int(self, what: str) -> int:
+        kind, val = self.next()
+        if kind != "INT":
+            raise ValueError(f"line {self.line_no}: expected {what} integer, got {kind} {val!r}")
+        return int(val)
+
+    def expect_kind(self, expected_kind: str) -> object:
+        kind, val = self.next()
+        if kind != expected_kind:
+            raise ValueError(f"line {self.line_no}: expected {expected_kind}, got {kind} {val!r}")
+        return val
+
+    def expect_eol(self) -> None:
+        if self.has_more():
+            kind, val = self.peek()
+            raise ValueError(f"line {self.line_no}: unexpected trailing token {val!r}")
+
+    def parse_csv_idents(self, what: str) -> list[str]:
+        items: list[str] = []
+        first = self.expect_ident(what)
+        items.append(first)
+        while self.peek() == ("COMMA", ","):
+            self.next()
+            nxt = self.expect_ident(what)
+            if nxt in items:
+                raise ValueError(f"line {self.line_no}: duplicate {what} {nxt!r}")
+            items.append(nxt)
+        return items
+
+
+def _parse_guard_tokens(
+    cur: _TokenCursor, flags: set[str], counters: dict[str, int], stop_at_clauses: bool = False
+) -> list[tuple]:
+    atoms: list[tuple] = []
+    while True:
+        tok = cur.peek()
+        if tok is None:
+            raise ValueError(f"line {cur.line_no}: expected guard atom")
+        if tok[0] == "BANG":
+            cur.next()
+            fname = cur.expect_ident("flag")
+            if fname not in flags:
+                raise ValueError(f"line {cur.line_no}: undeclared flag {fname!r}")
+            atoms.append(("flag", fname, False))
+        elif tok[0] == "IDENT":
+            name = cur.expect_ident("flag or counter")
+            nxt = cur.peek()
+            if nxt is not None and nxt[0] == "OP":
+                op = str(cur.next()[1])
+                if op not in _CMP_OPS:
+                    raise ValueError(f"line {cur.line_no}: invalid comparison op {op!r}")
+                rhs = cur.expect_int("counter comparison bound")
+                if name not in counters:
+                    raise ValueError(f"line {cur.line_no}: undeclared counter {name!r}")
+                cmax = counters[name]
+                if rhs < 0 or rhs > cmax:
+                    raise ValueError(f"line {cur.line_no}: value {rhs} outside 0..{cmax}")
+                atoms.append(("cmp", name, op, rhs))
+            else:
+                if name not in flags:
+                    raise ValueError(f"line {cur.line_no}: undeclared flag {name!r}")
+                atoms.append(("flag", name, True))
+        else:
+            raise ValueError(f"line {cur.line_no}: invalid guard token {tok!r}")
+
+        nxt = cur.peek()
+        if nxt == ("IDENT", "and"):
+            cur.next()
+            continue
+        if stop_at_clauses and nxt is not None and nxt[0] == "IDENT" and nxt[1] in _CLAUSE_KEYWORDS:
+            break
+        break
+    return atoms
 
 
 def _eval_cmp(lhs: int, op: str, rhs: int) -> bool:
@@ -29,43 +196,6 @@ def _eval_cmp(lhs: int, op: str, rhs: int) -> bool:
     raise ValueError(f"unsupported comparison operator {op!r}")
 
 
-def _parse_ident_list(raw: str, what: str) -> list[str]:
-    out = [p.strip() for p in raw.split(",")]
-    if not out or any(not _IDENT_RE.fullmatch(x) for x in out):
-        raise ValueError(f"invalid {what} list: {raw!r}")
-    if len(set(out)) != len(out):
-        raise ValueError(f"duplicate identifier in {what} list: {raw!r}")
-    return out
-
-
-def _parse_guard(expr: str, flags: set[str], counters: dict[str, int]) -> list[tuple]:
-    parts = [p.strip() for p in re.split(r"\s+and\s+", expr.strip())]
-    if not parts or any(not p for p in parts):
-        raise ValueError(f"empty guard in {expr!r}")
-    parsed: list[tuple] = []
-    for p in parts:
-        if p.startswith("!"):
-            fn = p[1:].strip()
-            if fn not in flags:
-                raise ValueError(f"unknown flag {fn!r}")
-            parsed.append(("flag", fn, False))
-        else:
-            m = _CMP_RE.fullmatch(p)
-            if m:
-                cn, op, v_s = m.group(1), m.group(2), m.group(3)
-                if cn not in counters:
-                    raise ValueError(f"unknown counter {cn!r}")
-                v = int(v_s)
-                if v < 0 or v > counters[cn]:
-                    raise ValueError(f"counter value {v} outside 0..{counters[cn]}")
-                parsed.append(("cmp", cn, op, v))
-            elif p in flags:
-                parsed.append(("flag", p, True))
-            else:
-                raise ValueError(f"invalid guard term {p!r}")
-    return parsed
-
-
 def _check_guard(
     guard: list[tuple], flag_vals: dict[str, bool], cnt_vals: dict[str, int]
 ) -> bool:
@@ -81,9 +211,9 @@ def _check_guard(
 
 
 def evaluate(text: str) -> dict:
-    """Explicitly parse and BFS-evaluate an `.aflow` spec up to its horizon."""
+    """Parse `.aflow` via recursive descent from `spec.md` and evaluate via BFS."""
     if "\r" in text:
-        raise ValueError("CR characters not allowed")
+        raise ValueError("approval_flow: CR characters are not supported")
 
     horizon = 5
     horizon_seen = False
@@ -93,79 +223,89 @@ def evaluate(text: str) -> dict:
     flags: list[str] = []
     flags_seen = False
     counters: dict[str, int] = {}
-    assume_exprs: list[str] = []
-    deny_exprs: list[tuple[str, str]] = []
-    tr_exprs: list[str] = []
-    fs_exprs: list[str] = []
-    ff_exprs: list[str] = []
-    rb_exprs: list[str] = []
 
-    for ln, raw in enumerate(text.split("\n"), start=1):
-        line = raw.strip()
-        if not line or line.startswith("#"):
+    raw_assumes: list[_TokenCursor] = []
+    raw_denies: list[tuple[int, str, str]] = []
+    raw_transitions: list[_TokenCursor] = []
+    raw_fs: list[_TokenCursor] = []
+    raw_ff: list[_TokenCursor] = []
+    raw_rb: list[tuple[int, str, str, str]] = []
+
+    for line_no, raw in enumerate(text.split("\n"), start=1):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
             continue
-        if line.startswith("horizon "):
+        tokens = _tokenize_line(stripped, line_no)
+        cur = _TokenCursor(tokens, line_no)
+        kw = cur.expect_ident("directive keyword")
+
+        if kw == "horizon":
             if horizon_seen:
-                raise ValueError(f"line {ln}: duplicate horizon")
-            s = line[8:].strip()
-            if not _INT_RE.fullmatch(s) or not (0 <= int(s) <= 12):
-                raise ValueError(f"line {ln}: invalid horizon {s!r}")
-            horizon = int(s)
+                raise ValueError(f"line {line_no}: duplicate horizon")
+            h = cur.expect_int("horizon")
+            cur.expect_eol()
+            if h < 0 or h > 12:
+                raise ValueError(f"line {line_no}: horizon {h} outside 0..12")
+            horizon = h
             horizon_seen = True
-        elif line.startswith("states "):
+        elif kw == "states":
             if states is not None:
-                raise ValueError(f"line {ln}: duplicate states")
-            states = _parse_ident_list(line[7:], "states")
+                raise ValueError(f"line {line_no}: duplicate states")
+            states = cur.parse_csv_idents("state")
+            cur.expect_eol()
             if not (2 <= len(states) <= 16):
-                raise ValueError(f"line {ln}: states count out of range")
-        elif line.startswith("initial "):
+                raise ValueError(f"line {line_no}: states count {len(states)} outside 2..16")
+        elif kw == "initial":
             if initial is not None:
-                raise ValueError(f"line {ln}: duplicate initial")
-            s = line[8:].strip()
-            if not _IDENT_RE.fullmatch(s):
-                raise ValueError(f"line {ln}: invalid initial {s!r}")
-            initial = s
-        elif line.startswith("roles "):
+                raise ValueError(f"line {line_no}: duplicate initial")
+            initial = cur.expect_ident("initial state")
+            cur.expect_eol()
+        elif kw == "roles":
             if roles is not None:
-                raise ValueError(f"line {ln}: duplicate roles")
-            roles = _parse_ident_list(line[6:], "roles")
+                raise ValueError(f"line {line_no}: duplicate roles")
+            roles = cur.parse_csv_idents("role")
+            cur.expect_eol()
             if not (1 <= len(roles) <= 8):
-                raise ValueError(f"line {ln}: roles count out of range")
-        elif line.startswith("flags "):
+                raise ValueError(f"line {line_no}: roles count {len(roles)} outside 1..8")
+        elif kw == "flags":
             if flags_seen:
-                raise ValueError(f"line {ln}: duplicate flags")
-            flags = _parse_ident_list(line[6:], "flags")
+                raise ValueError(f"line {line_no}: duplicate flags")
+            flags = cur.parse_csv_idents("flag")
+            cur.expect_eol()
             if len(flags) > 16:
-                raise ValueError(f"line {ln}: too many flags")
+                raise ValueError(f"line {line_no}: flags count {len(flags)} > 16")
             flags_seen = True
-        elif line.startswith("counter "):
-            toks = line[8:].strip().split()
-            if len(toks) != 2 or not _IDENT_RE.fullmatch(toks[0]) or not _INT_RE.fullmatch(toks[1]):
-                raise ValueError(f"line {ln}: bad counter syntax")
-            cmax = int(toks[1])
-            if not (1 <= cmax <= 10) or toks[0] in counters:
-                raise ValueError(f"line {ln}: invalid counter {toks!r}")
-            counters[toks[0]] = cmax
-        elif line.startswith("assume "):
-            body = line[7:].strip()
-            if not body:
-                raise ValueError(f"line {ln}: empty assume")
-            assume_exprs.append(body)
-        elif line.startswith("deny "):
-            toks = line[5:].strip().split()
-            if len(toks) != 2 or not all(_IDENT_RE.fullmatch(t) for t in toks):
-                raise ValueError(f"line {ln}: bad deny syntax")
-            deny_exprs.append((toks[0], toks[1]))
-        elif line.startswith("transition "):
-            tr_exprs.append(line[11:].strip())
-        elif line.startswith("forbid_state "):
-            fs_exprs.append(line[13:].strip())
-        elif line.startswith("forbid_flag "):
-            ff_exprs.append(line[12:].strip())
-        elif line.startswith("require_before "):
-            rb_exprs.append(line[15:].strip())
+        elif kw == "counter":
+            cname = cur.expect_ident("counter name")
+            cmax = cur.expect_int("counter max")
+            cur.expect_eol()
+            if not (1 <= cmax <= 10) or cname in counters:
+                raise ValueError(f"line {line_no}: invalid counter {cname!r} max={cmax}")
+            counters[cname] = cmax
+        elif kw == "assume":
+            if not cur.has_more():
+                raise ValueError(f"line {line_no}: empty assume")
+            raw_assumes.append(cur)
+        elif kw == "deny":
+            role = cur.expect_ident("role")
+            tname = cur.expect_ident("transition")
+            cur.expect_eol()
+            raw_denies.append((line_no, role, tname))
+        elif kw == "transition":
+            raw_transitions.append(cur)
+        elif kw == "forbid_state":
+            raw_fs.append(cur)
+        elif kw == "forbid_flag":
+            raw_ff.append(cur)
+        elif kw == "require_before":
+            kind = cur.expect_ident("target kind")
+            cur.expect_kind("COLON")
+            target = cur.expect_ident("target name")
+            req_flag = cur.expect_ident("required flag")
+            cur.expect_eol()
+            raw_rb.append((line_no, kind, target, req_flag))
         else:
-            raise ValueError(f"line {ln}: unknown directive {line!r}")
+            raise ValueError(f"line {line_no}: unrecognized directive {kw!r}")
 
     if states is None or initial is None or roles is None:
         raise ValueError("missing required states/initial/roles declaration")
@@ -174,98 +314,110 @@ def evaluate(text: str) -> dict:
     flag_set = set(flags)
     if flag_set & set(counters):
         raise ValueError("flag/counter name collision")
-
     state_set = set(states)
     role_set = set(roles)
-    assumes = [_parse_guard(e, flag_set, counters) for e in assume_exprs]
+
+    assumes: list[list[tuple]] = []
+    for cur in raw_assumes:
+        g = _parse_guard_tokens(cur, flag_set, counters)
+        cur.expect_eol()
+        assumes.append(g)
 
     parsed_trs = []
     tr_names: set[str] = set()
-    for body in tr_exprs:
-        m = _TR_RE.fullmatch(body)
-        if not m:
-            raise ValueError(f"malformed transition: {body!r}")
-        tname, src, dst, role, tail = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5) or ""
+    for cur in raw_transitions:
+        ln = cur.line_no
+        tname = cur.expect_ident("transition name")
+        cur.expect_kind("COLON")
+        src = cur.expect_ident("source state")
+        cur.expect_kind("ARROW")
+        dst = cur.expect_ident("target state")
+        by_kw = cur.expect_ident("'by'")
+        if by_kw != "by":
+            raise ValueError(f"line {ln}: expected 'by', got {by_kw!r}")
+        role = cur.expect_ident("role")
         if tname in tr_names or src not in state_set or dst not in state_set or role not in role_set:
-            raise ValueError(f"invalid transition header in {body!r}")
+            raise ValueError(f"line {ln}: invalid transition {tname!r}")
         tr_names.add(tname)
 
-        clauses: dict[str, list[str]] = {}
-        cur: str | None = None
-        for tok in tail.split():
-            if tok in _CLAUSE_KW:
-                if tok in clauses:
-                    raise ValueError(f"duplicate clause {tok!r} in {tname!r}")
-                cur = tok
-                clauses[cur] = []
-            else:
-                if cur is None:
-                    raise ValueError(f"unexpected token {tok!r} in {tname!r}")
-                clauses[cur].append(tok)
-        for kw, toks in clauses.items():
-            if not toks:
-                raise ValueError(f"empty clause {kw!r} in {tname!r}")
+        seen_clauses: set[str] = set()
+        guard: list[tuple] = []
+        sets: list[str] = []
+        clears: list[str] = []
+        incs: list[str] = []
+        resets: list[str] = []
 
-        guard = _parse_guard(" ".join(clauses["when"]), flag_set, counters) if "when" in clauses else []
-        sets = _parse_ident_list(" ".join(clauses["set"]), "set") if "set" in clauses else []
-        clears = _parse_ident_list(" ".join(clauses["clear"]), "clear") if "clear" in clauses else []
-        incs = _parse_ident_list(" ".join(clauses["inc"]), "inc") if "inc" in clauses else []
-        resets = _parse_ident_list(" ".join(clauses["reset"]), "reset") if "reset" in clauses else []
+        while cur.has_more():
+            ckw = cur.expect_ident("transition clause keyword")
+            if ckw not in _CLAUSE_KEYWORDS:
+                raise ValueError(f"line {ln}: unknown transition clause {ckw!r}")
+            if ckw in seen_clauses:
+                raise ValueError(f"line {ln}: duplicate transition clause {ckw!r}")
+            seen_clauses.add(ckw)
+            if ckw == "when":
+                guard = _parse_guard_tokens(cur, flag_set, counters, stop_at_clauses=True)
+            elif ckw == "set":
+                sets = cur.parse_csv_idents("flag")
+            elif ckw == "clear":
+                clears = cur.parse_csv_idents("flag")
+            elif ckw == "inc":
+                incs = cur.parse_csv_idents("counter")
+            elif ckw == "reset":
+                resets = cur.parse_csv_idents("counter")
 
         if any(f not in flag_set for f in sets + clears) or (set(sets) & set(clears)):
-            raise ValueError(f"invalid set/clear flags in {tname!r}")
+            raise ValueError(f"line {ln}: invalid set/clear flags in {tname!r}")
         if any(c not in counters for c in incs + resets) or (set(incs) & set(resets)):
-            raise ValueError(f"invalid inc/reset counters in {tname!r}")
+            raise ValueError(f"line {ln}: invalid inc/reset counters in {tname!r}")
 
         parsed_trs.append((tname, src, dst, role, guard, sets, clears, incs, resets))
 
-    denied = set()
-    for r, tn in deny_exprs:
-        if r not in role_set or tn not in tr_names:
-            raise ValueError(f"unknown role/transition in deny {r} {tn}")
-        denied.add((r, tn))
+    denied: set[tuple[str, str]] = set()
+    for ln, role, tname in raw_denies:
+        if role not in role_set or tname not in tr_names:
+            raise ValueError(f"line {ln}: unknown role/transition in deny {role} {tname}")
+        denied.add((role, tname))
 
-    forbidden_checks = []
-    for body in fs_exprs:
-        if " when " in body:
-            st_s, g_s = body.split(" when ", 1)
-            g = _parse_guard(g_s, flag_set, counters)
-        else:
-            st_s, g = body, []
-        st = st_s.strip()
+    forbidden_checks: list[tuple[str, str, list[tuple]]] = []
+    for cur in raw_fs:
+        st = cur.expect_ident("forbid_state target")
         if st not in state_set:
-            raise ValueError(f"unknown forbid_state {st!r}")
+            raise ValueError(f"line {cur.line_no}: unknown forbid_state {st!r}")
+        g: list[tuple] = []
+        if cur.has_more():
+            wkw = cur.expect_ident("'when'")
+            if wkw != "when":
+                raise ValueError(f"line {cur.line_no}: expected 'when', got {wkw!r}")
+            g = _parse_guard_tokens(cur, flag_set, counters)
+        cur.expect_eol()
         forbidden_checks.append(("state", st, g))
 
-    for body in ff_exprs:
-        if " when " in body:
-            fl_s, g_s = body.split(" when ", 1)
-            g = _parse_guard(g_s, flag_set, counters)
-        else:
-            fl_s, g = body, []
-        fl = fl_s.strip()
+    for cur in raw_ff:
+        fl = cur.expect_ident("forbid_flag target")
         if fl not in flag_set:
-            raise ValueError(f"unknown forbid_flag {fl!r}")
+            raise ValueError(f"line {cur.line_no}: unknown forbid_flag {fl!r}")
+        g = []
+        if cur.has_more():
+            wkw = cur.expect_ident("'when'")
+            if wkw != "when":
+                raise ValueError(f"line {cur.line_no}: expected 'when', got {wkw!r}")
+            g = _parse_guard_tokens(cur, flag_set, counters)
+        cur.expect_eol()
         forbidden_checks.append(("flag", fl, g))
 
-    for body in rb_exprs:
-        toks = body.split()
-        if len(toks) != 2 or ":" not in toks[0]:
-            raise ValueError(f"bad require_before {body!r}")
-        kind, target = toks[0].split(":", 1)
-        req = toks[1].strip()
+    for ln, kind, target, req in raw_rb:
         if req not in flag_set:
-            raise ValueError(f"unknown require_before flag {req!r}")
+            raise ValueError(f"line {ln}: unknown require_before flag {req!r}")
         if kind == "state":
             if target not in state_set:
-                raise ValueError(f"unknown require_before state {target!r}")
+                raise ValueError(f"line {ln}: unknown require_before state {target!r}")
             forbidden_checks.append(("state", target, [("flag", req, False)]))
         elif kind == "flag":
             if target not in flag_set:
-                raise ValueError(f"unknown require_before flag {target!r}")
+                raise ValueError(f"line {ln}: unknown require_before flag {target!r}")
             forbidden_checks.append(("flag", target, [("flag", req, False)]))
         else:
-            raise ValueError(f"unknown require_before kind {kind!r}")
+            raise ValueError(f"line {ln}: unknown require_before kind {kind!r}")
 
     if not forbidden_checks:
         raise ValueError("no safety property declared")

@@ -1,0 +1,8 @@
+horizon 1
+states s0, s1
+initial s0
+roles r
+flags f
+assume !f
+transition t: s0 -> s1 by r set f
+forbid_state s1
