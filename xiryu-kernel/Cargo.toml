@@ -14,3 +14,7 @@ path = "src/bin/xiryu-tt.rs"
 
 [dependencies]
 # Trusted Computing Base: zero external dependencies
+
+[lints.rust]
+# `cfg(kani)` gates the Kani proof harnesses; normal builds stay zero-dependency.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
