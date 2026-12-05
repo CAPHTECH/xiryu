@@ -3,6 +3,7 @@ name = "xiryu-kernel"
 version = "0.3.0"
 edition = "2021"
 description = "Minimal zero-dependency Trusted Computing Base (DRAT & Dependent Type proof checkers) for xiryu"
+license = "Apache-2.0"
 
 [[bin]]
 name = "xiryu-kernel"

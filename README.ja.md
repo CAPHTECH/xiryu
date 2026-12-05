@@ -9,7 +9,7 @@
 ## 名前の由来
 
 安曇野の民話（泉小太郎伝説）に登場する **犀龍** に由来します。
-* **犀（Rhino / `xiryu-kernel` & `xiryu-tt`）:** 外部依存ゼロ・各数百行（`xiryu-kernel` 約280行、`xiryu-tt` 約380行）のRust単一バイナリで構成された、堅牢で全行監査可能な極小検証カーネル（TCB）。
+* **犀（Rhino / `xiryu-kernel` & `xiryu-tt`）:** 外部依存ゼロ・各数百行のRust製の極小検証カーネル（TCB）。全行を人が監査できる大きさです。行数（`wc -l`、コメントと空行を含む）は、`xiryu-kernel/src/main.rs` が547行で、そのうちチェッカ本体は約260行、残りは Kani のハーネスと単体テストです。`xiryu-kernel/src/bin/xiryu-tt.rs` は432行です（テストは `xiryu-kernel/tests/` にあり、この数に含みません）。形式的に検査しているのは DRAT カーネルの一部だけで、`xiryu-tt` には形式的な証明がありません（[xiryu 自身の検証](#xiryu-自身の検証chain-of-trust) を参照）。
 * **龍（Dragon / `xiryu-forge`）:** 対象プロジェクトの要件定義やドメインに合わせて変幻自在にDSL・エンコーダ・証明項を動的生成するAIフロントエンド。
 
 生成と検証を分離する（**de Bruijn 基準** を AI に適用する）ことで、信頼できない AI の出力から数学的な確実性を引き出します。
@@ -45,6 +45,9 @@ cd xiryu-kernel
 cargo build
 cd ..
 ```
+
+`xiryu.py` のどのコマンドを使う前にも、これを実行してください。`xiryu.py` が使うのは `xiryu-kernel/target/debug/` の
+デバッグビルドだけです（`--release` でビルドしただけでは足りません）。見つからない場合は1行の `[xiryu] ERROR` を出して終了コード2で終了します。
 
 ### 2. 各種検証の実行
 
@@ -101,12 +104,33 @@ python3 -m unittest discover -s tests -v
 
 CaDiCaL が `XIRYU_CADICAL` と `PATH` のどちらからも見つからない場合、CaDiCaL を使うテストはメッセージ付きでスキップされます。`cargo build` 前は、カーネルを使うテストがスキップされます。`forge` のテストはローカルの偽 LLM スクリプトを使い、実際の LLM は呼びません。
 
+Rust のカーネルには、別に単体テストと CLI テストがあります（追加の依存はありません）。
+
+```bash
+cd xiryu-kernel
+cargo test
+```
+
+`cargo test` のうち CaDiCaL との往復テストは、CaDiCaL が見つからなければ `SKIP:` のメッセージを出してスキップされます。`XIRYU_REQUIRE_CADICAL=1` を設定すると、スキップせず失敗にします。
+
 ---
 
 ## xiryu 自身の検証（Chain of Trust）
 
 1. **アーキテクチャの自己検証:** `python3 xiryu.py check examples/self_verify/xiryu_arch.xry`（VERIFIED UP TO 2 STEPS。信頼の連鎖を抽象化したモデルで、`meta` はすべての `rule`/`trans` 行の欠損を検出する）
-2. **Rust実装のメモリ安全性・有界健全性（Kani）:** `cd xiryu-kernel && cargo kani`
+2. **RUP 検査の中核の有界検査（Kani）:** `cd xiryu-kernel && cargo kani`
+   （Kani 0.68.0 / CBMC 6.11.0 で実行。導入は `cargo install --locked kani-verifier && cargo kani setup`）。
+   3つのハーネスが検査するのは `is_rup`（証明の1ステップを単位伝播で確かめる関数）だけで、範囲も小さく限っています。
+   * `prove_is_rup_safety_and_bounded_soundness`: 変数3個、2リテラルの節2個、2リテラルの目標節。
+     `is_rup` が受理したら、節をすべて満たすどの割り当てでも目標節が成り立つ。
+   * `prove_is_rup_sound_3v_3c_2l`: 同じ性質を、変数3個、2リテラル以下の節3個、2リテラル以下の目標節で確かめる。
+   * `prove_is_rup_no_panic_arbitrary_literals`: 変数3個で、リテラルは任意の `i32`（0 と `i32::MIN` を含む）。
+     パニックや範囲外アクセスが起きず、範囲外のリテラルを含む目標節は受理されない。
+
+   Kani は、これらのハーネスが通るコードでのパニックと算術オーバーフローも検査します。`verify()`（追加・削除のループ）、
+   CNF/DRAT のパーサ、`main`、`xiryu-tt` は**対象外**で、これらはテスト（`cargo test`）だけで確かめています。
+   メモリ: 何も付けない `cargo kani` はハーネスを1つずつ実行します。そのまま使ってください（`-j` を付けない）。
+   並列に実行したときは最大で約82 GBのメモリを使いました。1つずつの実行は、仮想メモリ25 GBの制限の下で約3分でした。
 3. **健全性の数学的証明（Lean 4 / sorry なし）:** `cd xiryu-proof && lean XiryuSoundness.lean`
    （ツールチェーンは `xiryu-proof/lean-toolchain` で `leanprover/lean4:v4.36.0` に固定。elan を使う場合は、固定が効くようにこのディレクトリで実行する）。
    証明しているのは、抽象的な DRAT/RUP チェッカの健全性（正しい証明があれば CNF は UNSAT）と、実装レベルのアルゴリズムを

@@ -4,6 +4,36 @@ Scope: `xiryu-proof/XiryuSoundness.lean` (Lean) against `xiryu-kernel/src/main.r
 commit `6d4c9d7`). Labels: **[R]** = my inference (with the condition under which it would be wrong);
 **[U]** = not verified. Everything else was observed (command + exit code given).
 
+## Status update: Rust kernel at merge commit `cf689c7`
+
+The Rust kernel was changed after this analysis. Line numbers in §2–§4 still refer to `6d4c9d7`.
+
+| Item | Status at `cf689c7` | Evidence |
+|---|---|---|
+| R1 (header clause count not checked; stray `0` line) | **fixed in Rust** | `parse_cnf` rejects a clause count that differs from the header. `sat_trailing0.cnf` (§4) + empty proof → `CNF Parse Error: Clause count mismatch: header says 1, found 2`, exit 2 |
+| Last clause without terminating `0` (row 5) | **fixed in Rust** | `p cnf 2 1` / `1 2` → `CNF Parse Error: Last clause is not terminated by 0`, exit 2 |
+| `i32::MIN` (row 1, §4 robustness) | **fixed in Rust** | new `parse_lit` rejects `-2147483648` in CNF and DRAT. `-2147483648 0` as a proof → `DRAT Parse Error: Invalid proof token: -2147483648`, exit 2 (debug binary; no panic) |
+| R2 (`assign_lit` conflates out-of-range and conflict, row 7g) | **fixed in Rust** | `assign_lit` returns `Ok` / `Conflict` / `OutOfRange`; `OutOfRange` → `return false` (reject) at both call sites |
+| `verify`, `main` | unchanged | function bodies are textually identical at `6d4c9d7` and `cf689c7` (compared by script) |
+
+What this means for the Lean model:
+
+* The parser changes (`parse_lit`, `parse_cnf`, `parse_drat`) do not affect the Lean proof: the Lean model does
+  not model parsing (rows 5–6 stay "not modeled"). The fixes make the Rust parsers stricter; they are covered by
+  tests (`cargo test`), not by Lean or Kani.
+* `is_rup`: the only change is that `OutOfRange` now returns `false` instead of `true`. [R] This is
+  behaviour-preserving for every input, not only reachable ones: at both call sites the literal is range-checked
+  (`return false`) just before `assign_lit` is called, so `OutOfRange` cannot occur. The rust-kernel team also
+  reports it as behaviour-preserving on reachable inputs. Wrong if a path reaches `assign_lit` without that check.
+  The Lean `rupCheck` has no range checks (row 7f), so row 7g no longer describes a latent hazard in Rust.
+* Differential test (§3) re-run on the `cf689c7` release binary, same script, seed 7, 1500 cases: Rust accepted 699
+  and rejected 801 (the same verdicts as at `6d4c9d7`; the generated cases were identical), Lean `verifyImpl 100`
+  gave the same verdict in **1500/1500** cases, and 0 accepted formulas were satisfiable. The comparison still
+  reports 16 mismatches against the "deletion is a no-op" model mutant, so it can detect divergence.
+* `cd xiryu-proof && lean XiryuSoundness.lean` → exit 0 (Lean 4.36.0). The Lean file was not changed.
+* Kani (§5.4): the rust-kernel team reports `cargo kani` → 3 harnesses SUCCESSFUL (Kani 0.68.0 / CBMC 6.11.0).
+  They cover `is_rup` only, at 3 variables; `verify()` and the parsers are not covered. Not re-run here [U].
+
 ## 0. What is checked, and how
 
 | Item | Evidence |
@@ -78,7 +108,7 @@ The release binary and Lean `#eval verifyImpl 100 …` on the same lists:
 No case was found where the binary accepts a formula that is satisfiable **as parsed**. 0/1500 random cases;
 the i32::MIN corner analysed in row 1 was tried and rejected.
 
-**R1, DIMACS parsing (outside the Lean model): a lone `0` line, or a doubled `0`, is an empty clause, and the header clause count is not checked.**
+**R1, DIMACS parsing (outside the Lean model): a lone `0` line, or a doubled `0`, is an empty clause, and the header clause count is not checked.** *(Fixed in Rust at `cf689c7`; see the status update at the top.)*
 
 ```
 $ printf 'p cnf 2 1\n1 2 0\n0\n' > sat_trailing0.cnf ; : > empty.drat
@@ -93,11 +123,11 @@ that a file that *disagrees with its own header* is accepted. That is the shape 
 [R] Relevant only if something upstream can emit such a file. `xiryu-forge/runner.py:_write_cnf` was **not** audited [U].
 Suggested fix (for the Rust owner): reject when the parsed clause count ≠ the header count.
 
-**R2, latent: the `assign_lit` error conflation (row 7g).** Unreachable today, but if the range guards are
+**R2, latent: the `assign_lit` error conflation (row 7g).** *(Fixed in Rust at `cf689c7`.)* Unreachable today, but if the range guards are
 removed, out-of-range literals become "conflict ⇒ accept". Suggested fix: make out-of-range a hard
 error separate from conflict.
 
-**Not soundness, robustness:** `-2147483648` in a proof panics the **debug** binary (exit 101). `xiryu-forge/runner.py:7`
+**Not soundness, robustness:** `-2147483648` in a proof panics the **debug** binary (exit 101) *(fixed at `cf689c7`: rejected at parse, exit 2)*. `xiryu-forge/runner.py:7`
 uses `target/debug`, and treats any non-zero exit as REJECTED. A huge header var count (`p cnf 10000000000 …`)
 allocates that many bytes before checking [R, not run].
 
@@ -106,7 +136,7 @@ allocates that many bytes before checking [R, not run].
 1. That `main.rs` computes `verifyImpl`. The link is the table above plus differential testing. There is no extraction or refinement proof.
 2. Parsing: DIMACS and DRAT text → lists (rows 5–6, R1), the `i32` encoding and overflow (row 1), I/O.
 3. Termination, completeness, or that valid DRAT proofs are accepted. RAT is unsupported (row 12), deletions with reordered literals are ignored (row 9), binary DRAT is rejected.
-4. Absence of panics or OOM. That is Kani's claim (`cargo kani`, bounded, **not run here** [U]).
+4. Absence of panics or OOM. Kani covers only `is_rup` at small bounds (status update at the top); `verify()`, the parsers and OOM are not covered by Kani.
 5. That the CNF is a faithful encoding of the `.xry` property (xiryu-forge compiler). "UNSAT" is about the CNF file only.
 6. Rust compiler, std (`Vec::swap_remove`, `str::parse`), OS. Lean side: trust in the Lean kernel and `propext`/`Quot.sound`.
 

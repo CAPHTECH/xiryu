@@ -31,7 +31,8 @@ other built-in types (no Bool, Sigma, Empty, inductive definitions).
 
 - Success: `QED [name]` per def, then `VERIFIED (ALL THEOREMS QED)`, exit 0.
 - Failure: `REJECTED [name]: Type mismatch: expected: ... actual: ...` (or `Unbound var: x`,
-  `Expected Pi type in App ...`, `NatRec motive must ...`, `Parse error: Expected ')'`), exit 1.
+  `Expected Pi type in App ...`, `NatRec motive must ...`, `duplicate definition`,
+  `Universe level overflow`, `Parse error: Expected ')'`), exit 1.
   Only the first failing def is reported, and on failure the earlier `QED` lines are not shown.
   Terms in errors are printed in Rust debug form, e.g. `Eq(Nat, Succ(Zero), Zero)`.
 - Unreadable file or `xiryu-tt` not built: one line `[xiryu] ERROR: ...` on stderr, exit 2 (not a REJECTED proof).
@@ -77,17 +78,34 @@ A false statement is rejected (expected):
 (def two_eq_one (Eq Nat (Succ (Succ Zero)) (Succ Zero)) (Refl Nat (Succ Zero)))
 ```
 
-## Kernel soundness bug: never reuse a def name as a binder
+## Binders, duplicate defs, empty files
 
-The checker unfolds a variable by **name** whenever a def with that name exists, even if the variable is
-a bound `Pi`/`Lam` variable. This proves `1 = 0` (observed: `VERIFIED (ALL THEOREMS QED)`):
+Binders are alpha-renamed at parse time to unique internal names `x;N` (`;` starts a comment, so no
+user token can collide with them). A `Pi`/`Lam` variable that reuses a def name, or shadows another
+binder, refers to the binder. Earlier versions unfolded such a variable as the def and proved `1 = 0`
+with the file below; that bug is fixed and the file is now rejected:
 ```lisp
-; expect: VERIFIED (exit 0) -- unsound, do not imitate
+; expect: REJECTED (exit 1): REJECTED [all_zero]: Type mismatch
 (def z Nat Zero)
 (def all_zero (Pi z Nat (Eq Nat z Zero))
   (Lam z Nat (App (Lam h (Eq Nat z Zero) h) (Refl Nat z))))
 (def one_eq_zero (Eq Nat (Succ Zero) Zero) (App all_zero (Succ Zero)))
 ```
-Rules for proofs you write or accept: every binder name (`Pi`/`Lam` variable) must differ from every def
-name in the file; also avoid binder names `_k`, `_ih` and names starting with `_eq_` (used internally).
-A VERIFIED result for a file that breaks these rules proves nothing.
+Because of the renaming, error messages show bound variables as `Var("z;2")`.
+
+A second def with the same name is rejected (redefinition would change earlier statements):
+```lisp
+; expect: REJECTED (exit 1): REJECTED [a]: duplicate definition
+(def a Nat Zero)
+(def a Nat (Succ Zero))
+```
+
+A file with no defs (empty, or only comments) is VERIFIED vacuously; it proves nothing. Check that
+the `QED [name]` lines you expect are present:
+```lisp
+; expect: VERIFIED (exit 0)
+```
+
+Other limits: a universe level that would overflow is rejected (`Universe level overflow`). Very deeply
+nested terms (e.g. 200,000 nested `Succ`) overflow the checker's stack; the process aborts and `prove`
+reports `REJECTED`, exit 1 (it is never accepted).
