@@ -1,0 +1,5 @@
+; NEGATIVE: references an undefined identifier `mul`. Must be REJECTED.
+
+(def uses_unknown
+  (Pi n Nat (Eq Nat (App (App mul n) Zero) Zero))
+  (Lam n Nat (Refl Nat Zero)))

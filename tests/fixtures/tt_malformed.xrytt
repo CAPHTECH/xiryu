@@ -1,0 +1,5 @@
+; NEGATIVE: malformed syntax (unbalanced parentheses). Must be REJECTED.
+
+(def broken
+  (Pi n Nat (Eq Nat n n)
+  (Lam n Nat (Refl Nat n))

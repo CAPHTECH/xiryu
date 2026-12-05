@@ -34,7 +34,9 @@ By separating synthesis from verification (the **de Bruijn criterion** applied t
 ### Prerequisites
 * Rust (`cargo`)
 * Python 3.10+
-* CaDiCaL SAT solver (`brew install cadical` on macOS)
+* CaDiCaL SAT solver (`brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu)
+  * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` on `PATH`
+    (e.g. `export XIRYU_CADICAL=/opt/cadical/bin/cadical`). If it is not found, xiryu prints a one-line error and exits with code 2.
 
 ### 1. Build the Trusted Kernels
 
@@ -56,7 +58,7 @@ python3 xiryu.py check examples/poc_approval/approval.xry
 # Infinite-step safety proof (k-Induction)
 python3 xiryu.py check examples/poc_retry/retry_limit.xry
 
-# LTL Liveness & livelock detection
+# LTL Liveness & livelock detection (intentionally buggy spec: expect VIOLATION, exit code 1)
 python3 xiryu.py check examples/poc_ltl/liveness_approval.xry
 
 # Meta-verification (mutation testing)
@@ -68,6 +70,16 @@ python3 xiryu.py prove examples/poc_theorem/add_zero.xrytt
 # Forge .xry from natural language requirements and verify
 python3 xiryu.py forge examples/poc_approval/requirements.md -o out.xry --llm-cmd "claude -p"
 ```
+
+### 3. Run the Tests
+
+The test suite uses only the Python standard library (`unittest`). Build the kernels first, then run from the repository root:
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+Tests that need CaDiCaL are skipped (with a message) if it cannot be found via `XIRYU_CADICAL` or `PATH`; tests that need the kernels are skipped if `cargo build` has not been run. `forge` tests use a fake local LLM script and never call a real LLM.
 
 ---
 

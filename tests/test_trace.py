@@ -1,0 +1,89 @@
+"""Shape and content of VIOLATION counterexample traces printed by `check`."""
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import requires_cadical, requires_kernel, result_line, run_cli
+
+STEP_RE = re.compile(r"^(  \[LOOP START\] |               )Step (\d+): (.*)$")
+
+# Fully determined trace: a is false at step 0 and forced true afterwards.
+DETERMINISTIC_BMC = """mode bmc
+steps 2
+var a
+var b
+init not a
+init not b
+trans a -> next.a
+trans not a -> next.a
+trans next.b -> b
+forbid a
+"""
+
+
+def parse_trace(stdout: str):
+    lines = stdout.splitlines()
+    start = lines.index("Counterexample Trace:")
+    steps, loop_marks, loop_back = [], [], None
+    for line in lines[start + 1:]:
+        m = STEP_RE.match(line)
+        if m:
+            idx = int(m.group(2))
+            if m.group(1).strip() == "[LOOP START]":
+                loop_marks.append(idx)
+            body = m.group(3)
+            steps.append((idx, set() if body == "(none)" else set(body.split(", "))))
+            continue
+        m = re.match(r"^  ---> Infinite loop back to Step (\d+) \(Liveness violated\)$", line)
+        if m:
+            loop_back = int(m.group(1))
+            continue
+        break
+    return steps, loop_marks, loop_back
+
+
+@requires_cadical
+@requires_kernel
+class TraceShapeTest(unittest.TestCase):
+    def run_spec(self, text: str):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "spec.xry"
+            p.write_text(text)
+            return run_cli("check", str(p))
+
+    def test_bmc_violation_exact_trace(self):
+        proc = self.run_spec(DETERMINISTIC_BMC)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(result_line(proc.stdout), "VIOLATION")
+        steps, loop_marks, loop_back = parse_trace(proc.stdout)
+        self.assertEqual(steps, [(0, set()), (1, {"a"}), (2, {"a"})])
+        self.assertEqual(loop_marks, [])
+        self.assertIsNone(loop_back)
+        self.assertNotIn("Infinite loop", proc.stdout)
+
+    def test_ltl_violation_lasso_shape(self):
+        proc = run_cli("check", "examples/poc_ltl/liveness_approval.xry")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(result_line(proc.stdout), "VIOLATION")
+        steps, loop_marks, loop_back = parse_trace(proc.stdout)
+        # steps 4 -> states 0..4, in order
+        self.assertEqual([i for i, _ in steps], [0, 1, 2, 3, 4])
+        statuses = ["status==" + s for s in ("draft", "review", "approved", "rejected")]
+        for i, active in steps:
+            # enum rendering uses `==` and exactly one value is active per step
+            self.assertEqual(len(active), 1, f"step {i}: {active}")
+            self.assertIn(next(iter(active)), statuses)
+        self.assertEqual(steps[0][1], {"status==draft"})
+        self.assertEqual(len(loop_marks), 1)
+        self.assertEqual(loop_back, loop_marks[0])
+        l = loop_marks[0]
+        # lasso: last state equals loop-start state, and the loop never reaches a goal
+        self.assertEqual(steps[-1][1], steps[l][1])
+        loop_states = set().union(*(a for _, a in steps[l:]))
+        self.assertIn("status==review", loop_states)
+        self.assertFalse(loop_states & {"status==approved", "status==rejected"})
+
+
+if __name__ == "__main__":
+    unittest.main()

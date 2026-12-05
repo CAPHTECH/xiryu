@@ -1,0 +1,100 @@
+"""`forge` with a fake LLM command (a local script). Never calls a real LLM or the network."""
+import os
+import stat
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import EXAMPLES, requires_cadical, requires_kernel, result_line, run_cli
+
+REQ = str(EXAMPLES / "poc_approval/requirements.md")
+
+GOOD_SPEC = """mode bmc
+steps 3
+var submitted
+var approved
+var paid
+init not submitted
+init not approved
+init not paid
+trans next.approved -> submitted or approved
+trans next.paid -> approved
+trans approved -> next.approved
+forbid paid and not approved
+"""
+
+# Missing `trans next.paid -> approved`: payment without approval is reachable.
+BAD_SPEC = GOOD_SPEC.replace("trans next.paid -> approved\n", "")
+
+
+def make_llm(tmp: Path, body: str, exit_code: int = 0) -> str:
+    """Script that records its stdin (the prompt) and prints `body`."""
+    out_file = tmp / "llm_output.txt"
+    out_file.write_text(body)
+    script = tmp / "fake_llm.sh"
+    script.write_text(
+        "#!/bin/sh\n"
+        f"cat > '{tmp}/prompt.txt'\n"
+        f"cat '{out_file}'\n"
+        "echo 'fake llm stderr' >&2\n"
+        f"exit {exit_code}\n"
+    )
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    return str(script)
+
+
+class ForgeTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.out = self.tmp / "generated.xry"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def forge(self, llm: str):
+        return run_cli("forge", REQ, "-o", str(self.out), "--llm-cmd", llm)
+
+    @requires_cadical
+    @requires_kernel
+    def test_success_path_strips_code_fences(self):
+        llm = make_llm(self.tmp, "```xry\n" + GOOD_SPEC + "```\n")
+        proc = self.forge(llm)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(result_line(proc.stdout), "VERIFIED")
+        self.assertEqual(self.out.read_text(), GOOD_SPEC)
+        prompt = (self.tmp / "prompt.txt").read_text()
+        self.assertIn("# Requirements", prompt)
+        self.assertIn((EXAMPLES / "poc_approval/requirements.md").read_text().strip(), prompt)
+
+    @requires_cadical
+    @requires_kernel
+    def test_violating_spec_reports_trace(self):
+        proc = self.forge(make_llm(self.tmp, BAD_SPEC))
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(result_line(proc.stdout), "VIOLATION")
+        self.assertIn("Counterexample Trace:", proc.stdout)
+
+    def test_garbage_output_is_clean_error(self):
+        proc = self.forge(make_llm(self.tmp, "Sure! Here is your spec: approve everything.\n"))
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertIn("[forge] Generated .xry is invalid: Unsupported syntax", proc.stdout)
+        self.assertIsNone(result_line(proc.stdout))
+
+    def test_llm_command_failure(self):
+        proc = self.forge(make_llm(self.tmp, GOOD_SPEC, exit_code=3))
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("[forge] LLM command failed", proc.stdout)
+        self.assertIn("fake llm stderr", proc.stdout)
+        self.assertFalse(self.out.exists())
+
+    def test_llm_command_not_found(self):
+        proc = self.forge(str(self.tmp / "no-such-llm"))
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertIn("[forge] LLM command not found", proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

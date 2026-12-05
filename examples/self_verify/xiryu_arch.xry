@@ -16,7 +16,7 @@ init not final_verified
 rule not (has_bug and valid_proof)
 
 trans has_bug -> next.has_bug
-trans not has_bug -> next.not has_bug
+trans not has_bug -> not next.has_bug
 trans next.kernel_ok -> valid_proof
 trans next.final_verified -> kernel_ok
 trans next.final_verified -> meta_ok

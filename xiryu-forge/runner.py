@@ -1,3 +1,5 @@
+import os
+import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -6,6 +8,37 @@ from bmc_compiler import CompiledCNF, compile_xry
 
 KERNEL_BIN = Path(__file__).parent.parent / "xiryu-kernel/target/debug/xiryu-kernel"
 TT_BIN = Path(__file__).parent.parent / "xiryu-kernel/target/debug/xiryu-tt"
+
+CADICAL_INSTALL_HINT = (
+    "install it (Debian/Ubuntu: `sudo apt install cadical`, macOS: `brew install cadical`) "
+    "or set XIRYU_CADICAL to the cadical binary path"
+)
+
+
+class ToolNotFoundError(RuntimeError):
+    """A required external binary (CaDiCaL or a kernel) is missing."""
+
+
+def find_cadical() -> str:
+    env_path = os.environ.get("XIRYU_CADICAL")
+    if env_path:
+        if os.path.isfile(env_path) and os.access(env_path, os.X_OK):
+            return env_path
+        raise ToolNotFoundError(
+            f"XIRYU_CADICAL={env_path} is not an executable file; {CADICAL_INSTALL_HINT}"
+        )
+    found = shutil.which("cadical")
+    if found is None:
+        raise ToolNotFoundError(f"CaDiCaL SAT solver not found on PATH; {CADICAL_INSTALL_HINT}")
+    return found
+
+
+def _require_kernel(bin_path: Path) -> str:
+    if not (bin_path.is_file() and os.access(bin_path, os.X_OK)):
+        raise ToolNotFoundError(
+            f"kernel binary not built: {bin_path} (run `cd xiryu-kernel && cargo build`)"
+        )
+    return str(bin_path)
 
 
 @dataclass
@@ -54,7 +87,7 @@ def _verify_single(compiled: CompiledCNF) -> tuple[str, list[dict[str, bool]] | 
         _write_cnf(cnf_path, compiled)
 
         solver_res = subprocess.run(
-            ["cadical", "--no-binary", str(cnf_path), str(drat_path)],
+            [find_cadical(), "--no-binary", str(cnf_path), str(drat_path)],
             capture_output=True,
             text=True,
         )
@@ -65,7 +98,7 @@ def _verify_single(compiled: CompiledCNF) -> tuple[str, list[dict[str, bool]] | 
             raise RuntimeError(f"CaDiCaL error: {solver_res.stderr}")
 
         kernel_res = subprocess.run(
-            [str(KERNEL_BIN), str(cnf_path), str(drat_path)],
+            [_require_kernel(KERNEL_BIN), str(cnf_path), str(drat_path)],
             capture_output=True,
             text=True,
         )
@@ -98,7 +131,7 @@ def run_pipeline(xry_path: Path) -> VerifyResult:
 
 def run_tt_proof(xrytt_path: Path) -> VerifyResult:
     res = subprocess.run(
-        [str(TT_BIN), str(xrytt_path)],
+        [_require_kernel(TT_BIN), str(xrytt_path)],
         capture_output=True,
         text=True,
     )

@@ -1,0 +1,16 @@
+; NEGATIVE: add n Zero = n is NOT definitional (add recurses on its first arg),
+; so plain Refl is a wrong proof term. Must be REJECTED.
+
+(def add
+  (Pi x Nat (Pi y Nat Nat))
+  (Lam x Nat
+    (Lam y Nat
+      (NatRec
+        (Lam _ Nat Nat)
+        y
+        (Lam _ Nat (Lam ih Nat (Succ ih)))
+        x))))
+
+(def add_zero_right_bad
+  (Pi n Nat (Eq Nat (App (App add n) Zero) n))
+  (Lam n Nat (Refl Nat n)))
