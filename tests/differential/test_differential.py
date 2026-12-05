@@ -143,6 +143,64 @@ class CompilerFrontEnd(unittest.TestCase):
                 self.assertTrue(sat(p.read_text()))
 
 
+class DomainLimit(unittest.TestCase):
+    """R3-4: the reference enforces the documented 1024-value limit of one enum/int itself
+    (docs/dsl-reference.en.md), before it builds a domain. Both front ends are compared at
+    1024 and 1025 values by parsing only: no state graph or transition is enumerated."""
+
+    @classmethod
+    def setUpClass(cls):
+        harness.setup_env()
+        import bmc_compiler
+
+        cls.bc = bmc_compiler
+
+    def both(self, text):
+        """(reference accepts, compiler accepts)"""
+        try:
+            ref.parse_spec(text)
+            r = True
+        except ref.SpecError:
+            r = False
+        try:
+            self.bc.parse_spec(text)
+            c = True
+        except self.bc.XrySpecError:
+            c = False
+        return r, c
+
+    def test_boundary_agrees(self):
+        cases = {
+            "int n 0..1023": True, "int n -5..1018": True, "int n 1..1024": True,
+            "int n 0..1024": False, "int n -1..1023": False, "int n 1..1025": False,
+            "enum e = " + " | ".join(f"v{i}" for i in range(1024)): True,
+            "enum e = " + " | ".join(f"v{i}" for i in range(1025)): False,
+        }
+        for decl, ok in cases.items():
+            first = "v0" if decl.startswith("enum") else "1"
+            name = "e" if decl.startswith("enum") else "n"
+            with self.subTest(decl=decl[:24]):
+                self.assertEqual(self.both(f"mode bmc\nsteps 0\n{decl}\nforbid {name}=={first}\n"), (ok, ok))
+
+    def test_oversized_input_rejected_without_building_a_domain(self):
+        # Under a 512 MiB address space, building the 10^9-value range would fail with
+        # MemoryError instead of a SpecError; a 4000-digit bound cannot be a range at all.
+        code = (
+            "import resource, sys\n"
+            f"sys.path.insert(0, {str(HERE)!r})\n"
+            "import reference as ref\n"
+            "resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20))\n"
+            "for hi in ('1000000000', '9' * 4000):\n"
+            "    try:\n"
+            "        ref.parse_spec(f'int n 0..{hi}\\nforbid n==0\\n')\n"
+            "    except ref.SpecError as e:\n"
+            "        print('SPEC ERROR', e)\n"
+        )
+        proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.count("SPEC ERROR"), 2, proc.stdout + proc.stderr)
+
+
 class TraceValidator(unittest.TestCase):
     """The validator must reject corrupted witnesses (it is not a rubber stamp)."""
 

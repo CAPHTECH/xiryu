@@ -126,7 +126,10 @@ fn rejects_tautology_and_duplicate_literal_tricks_on_sat_formula() {
 fn malformed_cnf_headers_are_input_errors() {
     assert_input_error(&kernel("p cnf x 2\n1 0\n", "0\n"), "Invalid var count");
     assert_input_error(&kernel("p cnf 3\n1 0\n", "0\n"), "Invalid DIMACS header");
-    assert_input_error(&kernel("p dnf 1 1\n1 0\n", "0\n"), "Invalid literal");
+    // first token `p` makes it a header (R3-2), so a non-`cnf` format is an invalid header
+    assert_input_error(&kernel("p dnf 1 1\n1 0\n", "0\n"), "Invalid DIMACS header");
+    // a first token that merely starts with `p` is still a (bad) literal
+    assert_input_error(&kernel("pcnf 1 1\n1 0\n", "0\n"), "Invalid literal: pcnf");
 }
 
 #[test]
@@ -285,6 +288,17 @@ fn cnf_header_must_be_exactly_p_cnf_nvars_nclauses() {
     assert_verified(&kernel(&format!("p cnf 1 2\n{}", body), "0\n"));
     assert_verified(&kernel(&format!("p cnf\t1   2  \n{}", body), "0\n"));
     assert_verified(&kernel("p cnf 0 1\n0\n", ""));
+    // R3-2: the header is recognized by its first token `p`, so any whitespace between `p` and
+    // `cnf` (a tab, repeated spaces) is still a header, not an invalid literal `p`
+    for hdr in ["p\tcnf 1 2", "p  cnf 1 2", "p \t cnf\t1\t2", "  p\t\tcnf   1 2\t"] {
+        assert_verified(&kernel(&format!("{}\n{}", hdr, body), "0\n"));
+    }
+    // ...and the counts are still checked for those spellings
+    for hdr in ["p\tcnf 1 3", "p  cnf 01 2", "p\tcnfx 1 2", "p\tcnf 1 2 3", "p\tdnf 1 2", "p", "p\t1 2"] {
+        let o = kernel(&format!("{}\n{}", hdr, body), "0\n");
+        assert_eq!(o.code, Some(2), "header {:?} accepted: {:?}", hdr, o);
+        assert!(o.stderr.contains("CNF Parse Error"), "{:?}", o);
+    }
 }
 
 // R2 (round 2, #4): `xiryu-kernel - <proof.drat>` reads the CNF from stdin, so a caller can hand
@@ -320,6 +334,23 @@ fn binary_drat_is_an_input_error() {
     std::fs::write(&p, [0x61u8, 0x82, 0x01, 0x00]).unwrap();
     let o = run_with_timeout(KERNEL, &[&c, &p], T);
     assert_input_error(&o, "Error reading DRAT");
+}
+
+// R3-1: `--protocol` names the caller-facing protocol (2: `-` reads the CNF from stdin). The
+// path-only kernel before it printed its usage for one argument, so a runner can tell them apart.
+#[test]
+fn protocol_handshake_is_one_exact_line() {
+    let o = run_with_timeout(KERNEL, &[std::path::Path::new("--protocol")], T);
+    assert_eq!(o.code, Some(0), "{:?}", o);
+    assert_eq!(o.stdout, "xiryu-kernel protocol 2\n");
+    assert!(o.stderr.is_empty(), "{:?}", o);
+    // only as the single argument
+    let d = scratch_dir("kproto");
+    let p = write(&d, "p.drat", "0\n");
+    let o = run_with_timeout(KERNEL, &[std::path::Path::new("--protocol"), &p], T);
+    assert_input_error(&o, "Error reading CNF");
+    let o = run_with_timeout(KERNEL, &[std::path::Path::new("--protocolx")], T);
+    assert_input_error(&o, "Usage");
 }
 
 #[test]
@@ -526,5 +557,57 @@ fn cadical_selection_matches_runner_find_cadical() {
     assert_eq!(select_cadical(None, Some(&both), &d), Ok(Some(good.clone())));
     // nothing anywhere -> Ok(None) (skip; panics only under XIRYU_REQUIRE_CADICAL=1)
     assert_eq!(select_cadical(None, Some(nb.to_str().unwrap()), &d), Ok(None));
-    assert_eq!(select_cadical(None, None, &d), Ok(None));
+    assert_eq!(select_cadical_in(None, None, &d, nb.to_str().unwrap()), Ok(None));
+}
+
+// R3-3: the rule is "can this user execute it" (os.access(X_OK)), not "is some x bit set", and
+// an unset PATH falls back to the default search path like shutil.which (an empty PATH is no
+// search at all).
+
+#[cfg(unix)]
+#[test]
+fn cadical_selection_uses_this_users_execute_permission() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let d = scratch_dir("cperm");
+    let (own, bin) = (d.join("own"), d.join("bin"));
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    let good = write(&bin, "cadical", "#!/bin/sh\nexit 0\n");
+    std::fs::set_permissions(&good, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // owned by us, execute bit only for "others": the owner may not execute it
+    let other_x = write(&own, "cadical", "#!/bin/sh\nexit 0\n");
+    std::fs::set_permissions(&other_x, std::fs::Permissions::from_mode(0o001)).unwrap();
+    if std::fs::metadata(&other_x).unwrap().uid() == 0 {
+        eprintln!("SKIP: running as root, which may execute a mode-0001 file");
+        return;
+    }
+    let both = format!("{}:{}", own.display(), bin.display());
+    assert_eq!(select_cadical(None, Some(&both), &d), Ok(Some(good.clone())));
+    assert!(select_cadical(Some(other_x.to_str().unwrap()), Some(&both), &d).is_err());
+    // control: the same file with the owner's execute bit is taken first
+    std::fs::set_permissions(&other_x, std::fs::Permissions::from_mode(0o100)).unwrap();
+    assert_eq!(select_cadical(None, Some(&both), &d), Ok(Some(other_x.clone())));
+    assert_eq!(select_cadical(Some(other_x.to_str().unwrap()), None, &d), Ok(Some(other_x.clone())));
+}
+
+#[cfg(unix)]
+#[test]
+fn cadical_selection_with_unset_or_empty_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = scratch_dir("cpath");
+    let bin = d.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let good = write(&bin, "cadical", "#!/bin/sh\nexit 0\n");
+    std::fs::set_permissions(&good, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let def = bin.to_str().unwrap();
+    // PATH unset -> the default search path
+    assert_eq!(select_cadical_in(None, None, &d, def), Ok(Some(good.clone())));
+    // PATH="" -> no search (shutil.which returns None), even with a `cadical` in the cwd
+    let here = write(&d, "cadical", "#!/bin/sh\nexit 0\n");
+    std::fs::set_permissions(&here, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(select_cadical_in(None, Some(""), &d, def), Ok(None));
+    // ...whereas PATH=":" searches the current directory
+    assert_eq!(select_cadical_in(None, Some(":"), &d, def), Ok(Some(here.clone())));
+    // the default is shutil.which's: os.confstr("CS_PATH") (= os.defpath) on Linux and macOS
+    assert_eq!(DEFAULT_PATH, "/bin:/usr/bin");
 }

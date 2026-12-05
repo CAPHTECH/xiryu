@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import CLI, KERNEL_BIN, requires_cadical, requires_kernel, result_line, run_cli
+from helpers import CLI, KERNEL_BIN, requires_cadical, requires_kernel, result_line, run_cli, speaks_protocol
 
 CTI_TITLE = "Counterexample-to-Induction (CTI) Trace (Step 0 may be unreachable):"
 
@@ -200,7 +200,7 @@ class RejectedExitCodeTest(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with tempfile.TemporaryDirectory() as tmp:
             fake = Path(tmp) / "fake-kernel"
-            fake.write_text(kernel_script.replace("@TMP@", tmp))
+            fake.write_text(speaks_protocol(kernel_script.replace("@TMP@", tmp)))
             fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
             path = write(tmp, spec_text)
             with mock.patch.object(runner, "KERNEL_BIN", fake), \

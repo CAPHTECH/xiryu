@@ -70,11 +70,41 @@ def find_cadical() -> str:
     return os.path.abspath(found)
 
 
-def _require_kernel(bin_path: Path) -> str:
+# The exact line each kernel prints for `--protocol` (and exit 0). A binary that answers
+# anything else does not speak the argv/stdin protocol this runner uses: e.g. the path-only
+# xiryu-kernel before protocol 2 would open a *file* named `-` instead of reading the
+# compiled CNF from stdin, so its verdict could be about a different formula.
+KERNEL_PROTOCOL = {"xiryu-kernel": "xiryu-kernel protocol 2", "xiryu-tt": "xiryu-tt protocol 1"}
+STALE_KERNEL_MSG = "kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build"
+
+# Binaries that passed the handshake in this run, keyed by path and file identity (a rebuilt
+# or replaced binary is asked again).
+_protocol_ok: set[tuple] = set()
+
+
+def _require_kernel(bin_path: Path, tool: str) -> str:
+    """The kernel's path, after it answered `--protocol` with the expected line (once per
+    run). Raised before any certificate or proof is given to it, so no verdict is ever read
+    from a binary that does not speak the current protocol."""
     if not (bin_path.is_file() and os.access(bin_path, os.X_OK)):
         raise ToolNotFoundError(
             f"kernel binary not built: {bin_path} (run `cd xiryu-kernel && cargo build`)"
         )
+    try:
+        st = bin_path.stat()
+    except OSError as e:
+        raise ToolError(f"cannot run {tool} ({bin_path}): {e.strerror or e}") from e
+    key = (str(bin_path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    if key not in _protocol_ok:
+        expected = KERNEL_PROTOCOL[tool]
+        code, out, _ = _run_tool([str(bin_path), "--protocol"], tool)
+        if code != 0 or out != expected + "\n":
+            got = _last_line(out) or "no protocol line"
+            raise ToolError(
+                f"{STALE_KERNEL_MSG} ({bin_path}: `--protocol` gave exit {code} and {got!r}, "
+                f"expected {expected!r})"
+            )
+        _protocol_ok.add(key)
     return str(bin_path)
 
 
@@ -226,7 +256,7 @@ def _solve_and_certify(compiled: CompiledCNF) -> tuple[str, list[dict] | None, i
         if not drat_path.is_file():
             raise SolverError("CaDiCaL answered UNSAT but wrote no proof file; no verdict")
 
-        kernel = _require_kernel(KERNEL_BIN)
+        kernel = _require_kernel(KERNEL_BIN, "xiryu-kernel")
         code, out, err = _run_tool([kernel, "-", str(drat_path)], "xiryu-kernel", input_bytes=data)
         if code == 0:
             return "UNSAT", None, None, out.strip()
@@ -333,7 +363,7 @@ def run_tt_proof(xrytt_path: Path) -> VerifyResult:
     bytes. (xiryu-tt opening the path itself would re-read it: a pipe such as /dev/stdin
     would then be at EOF, and a file replaced in between would be checked instead.)"""
     data = _read_input_bytes(xrytt_path)  # unreadable file: ERROR (exit 2), not a REJECTED proof
-    tt = _require_kernel(TT_BIN)
+    tt = _require_kernel(TT_BIN, "xiryu-tt")
     with _private_dir() as tmp:
         snap = tmp / "proof.xrytt"
         snap.write_bytes(data)

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import KERNEL_BIN, requires_cadical, requires_kernel
+from helpers import KERNEL_BIN, requires_cadical, requires_kernel, speaks_protocol
 
 # UNSAT, but the empty clause is NOT derivable by unit propagation alone.
 UNSAT_CNF = "p cnf 2 4\n1 2 0\n1 -2 0\n-1 2 0\n-1 -2 0\n"
@@ -54,7 +54,7 @@ class RunnerTrustsOnlyKernelTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             fake = Path(tmp) / "fake-kernel"
-            fake.write_text("#!/bin/sh\necho 'REJECTED: fake' >&2\nexit 1\n")
+            fake.write_text(speaks_protocol("#!/bin/sh\necho 'REJECTED: fake' >&2\nexit 1\n"))
             fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
             spec = Path(tmp) / "s.xry"
             spec.write_text("mode bmc\nsteps 1\nvar a\ninit not a\ntrans next.a -> a\nforbid a\n")
