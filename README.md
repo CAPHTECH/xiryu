@@ -9,7 +9,7 @@
 ## Concept & Name Origin
 
 Named after **Sairyu (犀龍)**, the legendary Rhino-Dragon from the folklore of Azumino, Nagano, Japan:
-* **Rhino (`xiryu-kernel` & `xiryu-tt`):** Minimal (a few hundred lines each: ~280 LOC for `xiryu-kernel`, ~380 LOC for `xiryu-tt`), zero-dependency Rust proof checkers forming the Trusted Computing Base (TCB). Small enough to be fully audited by humans and formally verified.
+* **Rhino (`xiryu-kernel` & `xiryu-tt`):** Minimal (a few hundred lines each), zero-dependency Rust proof checkers forming the Trusted Computing Base (TCB), small enough to be audited line by line. Line counts (`wc -l`, including comments and blank lines): `xiryu-kernel/src/main.rs` has 547 lines, of which about 260 are the checker itself and the rest are Kani harnesses and unit tests; `xiryu-kernel/src/bin/xiryu-tt.rs` has 432 lines (its tests live in `xiryu-kernel/tests/`, not counted). Only parts of the DRAT kernel are formally checked, and `xiryu-tt` has no formal proof (see [Self-Verification](#self-verification--chain-of-trust)).
 * **Dragon (`xiryu-forge`):** Untrusted AI-assisted frontend that translates natural language requirements into domain-specific formal languages (`.xry`) or dependent-type proof terms (`.xrytt`).
 
 By separating synthesis from verification (the **de Bruijn criterion** applied to AI), `xiryu` extracts mathematical certainty from untrusted AI outputs.
@@ -45,6 +45,9 @@ cd xiryu-kernel
 cargo build
 cd ..
 ```
+
+Do this before running any `xiryu.py` command. `xiryu.py` uses only the debug binaries in `xiryu-kernel/target/debug/`
+(a `--release` build alone is not enough); if they are missing it prints a one-line `[xiryu] ERROR` and exits with code 2.
 
 ### 2. Run Verification Examples
 
@@ -101,12 +104,33 @@ python3 -m unittest discover -s tests -v
 
 Tests that need CaDiCaL are skipped (with a message) if it cannot be found via `XIRYU_CADICAL` or `PATH`; tests that need the kernels are skipped if `cargo build` has not been run. `forge` tests use a fake local LLM script and never call a real LLM.
 
+The Rust kernels have their own unit and CLI tests (no extra dependencies):
+
+```bash
+cd xiryu-kernel
+cargo test
+```
+
+The CaDiCaL round-trip test in `cargo test` is skipped (with a `SKIP:` message) if CaDiCaL is not found; set `XIRYU_REQUIRE_CADICAL=1` to make it fail instead.
+
 ---
 
 ## Self-Verification & Chain of Trust
 
 1. **Architecture Self-Check:** `python3 xiryu.py check examples/self_verify/xiryu_arch.xry` (VERIFIED UP TO 2 STEPS; an abstract model of the trust chain, and `meta` on it catches every `rule`/`trans` line)
-2. **Rust Memory Safety & Bounded Soundness (Kani):** `cd xiryu-kernel && cargo kani`
+2. **Bounded checks of the RUP core (Kani):** `cd xiryu-kernel && cargo kani`
+   (tested with Kani 0.68.0 / CBMC 6.11.0; install with `cargo install --locked kani-verifier && cargo kani setup`).
+   Three harnesses check only `is_rup` (the unit-propagation check of one proof step), at small bounds:
+   * `prove_is_rup_safety_and_bounded_soundness`: 3 variables, 2 clauses of 2 literals, a 2-literal target;
+     if `is_rup` accepts, the target holds in every assignment that satisfies the clauses.
+   * `prove_is_rup_sound_3v_3c_2l`: the same property for 3 variables, 3 clauses of up to 2 literals and a target of up to 2 literals.
+   * `prove_is_rup_no_panic_arbitrary_literals`: arbitrary `i32` literals (including 0 and `i32::MIN`) with 3 variables;
+     no panic or out-of-bounds access, and a target with an out-of-range literal is never accepted.
+
+   Kani also checks for panics and arithmetic overflow in the code these harnesses reach. It does **not** cover `verify()`
+   (the add/delete loop), the CNF/DRAT parsers, `main`, or `xiryu-tt`; those are covered by tests only (`cargo test`).
+   Memory: plain `cargo kani` runs the harnesses one at a time; keep it that way (do not pass `-j`). Running them in
+   parallel used up to about 82 GB of RAM; a sequential run took about 3 minutes under a 25 GB virtual-memory limit.
 3. **Mathematical Soundness Proof (Lean 4, zero `sorry`):** `cd xiryu-proof && lean XiryuSoundness.lean`
    (the toolchain is pinned in `xiryu-proof/lean-toolchain` to `leanprover/lean4:v4.36.0`; with elan, run it from that directory so the pin applies).
    It proves soundness of the abstract DRAT/RUP checker (a valid proof implies the CNF is UNSAT) and of a Lean model of the

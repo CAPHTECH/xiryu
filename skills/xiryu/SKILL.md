@@ -74,11 +74,14 @@ and review the generated spec yourself — it is untrusted output.
 
 Write `(def name Type term)` forms (`references/xrytt-tt.md` has templates that pass), run `prove`,
 fix the first `REJECTED [name]` and rerun. REJECTED means the proof term did not check — not that the
-statement is false. Never reuse a def name as a binder name (see the soundness bug in that reference).
+statement is false. A file with no defs is VERIFIED vacuously, so check the expected `QED [name]` lines.
 
 ## 5. What VERIFIED does and does not mean (trust boundary)
 
 - Trusted: the Rust kernels. `xiryu-kernel` only certifies "this CNF file is UNSAT".
+  Neither kernel is formally verified as a whole: `xiryu-tt` is covered by tests only, and the
+  DRAT kernel has unit/CLI tests, small-bound Kani harnesses for its RUP check, and a Lean proof about
+  a model of its algorithm (parsers not modelled; model-to-code link informal).
 - Untrusted: everything in Python — parsing `.xry`, the CNF encoding, the induction/lasso construction,
   the counterexample decoding — and your translation of the requirements into `.xry`.
 - So VERIFIED = "the property holds **in the model you wrote**, within the Detail's bound". It does not
