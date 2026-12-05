@@ -54,6 +54,7 @@ _SNAPSHOT_FILES = ("translator.py", "reference.py", "generator.py", "faults.py")
 
 REQUIRED_FILES = (
     "spec.md",
+    "domain.json",
     "translator.py",
     "reference.py",
     "generator.py",
@@ -336,6 +337,62 @@ def _load_examples_manifest(domain_dir: Path) -> tuple[dict[str, tuple[str, str]
     return manifest_files, errors
 
 
+TV_REQUIRED = "required"
+TV_OPTIONAL = "optional"
+_MAX_COVERAGE_TARGET = 10_000
+# Largest number of domain states the gate's Side B interpreter may visit for one corpus program
+# (baseline) or one position mutant of it (mutants exceeding it count as "not distinguished").
+GATE_EXPLORE_MAX_STATES = 200_000
+# Largest JSON text accepted from reference.semantics(). Together with domain_tv.MAX_EXPR_NODES it
+# bounds the parent-side work of decoding and validating it (docs/domain-dsl.en.md section 3.1).
+_MAX_SEMANTICS_JSON = 64 * 1024 * 1024
+GATE_MUTANT_MAX_STATES = 20_000
+
+
+@dataclass(frozen=True)
+class DomainConfig:
+    """`domains/<name>/domain.json`: the domain's declarations for the engine."""
+
+    tv_required: bool
+    coverage: dict
+
+
+def _load_domain_config(domain_dir: Path) -> tuple[DomainConfig | None, list[str]]:
+    """Validate `domain.json`:
+    {"translation_validation": "required" | "optional",
+     "coverage": {"bool_vars": N, "int_vars": N, "int_max": N, "enum_values": N, "horizon": N, "transitions": N}}
+    (coverage keys optional, default 0 = no requirement)."""
+    path = domain_dir / "domain.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        return None, [f"cannot parse domain.json: {e}"]
+    if not isinstance(raw, dict):
+        return None, ["domain.json must be a JSON object"]
+    errors: list[str] = []
+    extra = sorted(set(raw) - {"translation_validation", "coverage"})
+    if extra:
+        errors.append(f"domain.json has unknown key(s): {', '.join(map(str, extra))}")
+    tv = raw.get("translation_validation")
+    if tv not in (TV_REQUIRED, TV_OPTIONAL):
+        errors.append('domain.json `translation_validation` must be "required" or "optional"')
+    cov = raw.get("coverage", {})
+    if not isinstance(cov, dict):
+        errors.append("domain.json `coverage` must be an object")
+        cov = {}
+    clean: dict[str, int] = {}
+    for k, v in cov.items():
+        if k not in domain_tv.COVERAGE_KEYS:
+            errors.append(f"domain.json coverage key {k!r} is unknown (known: {', '.join(domain_tv.COVERAGE_KEYS)})")
+        elif not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= _MAX_COVERAGE_TARGET:
+            errors.append(f"domain.json coverage {k!r} must be an integer in 0..{_MAX_COVERAGE_TARGET}")
+        else:
+            clean[k] = v
+    if errors:
+        return None, errors
+    return DomainConfig(tv == TV_REQUIRED, {k: clean.get(k, 0) for k in domain_tv.COVERAGE_KEYS}), []
+
+
 def _judge_one(oracle: dict, pipe_status: str) -> tuple[bool, str]:
     ora_status = oracle.get("status")
     if ora_status not in VALID_ORACLE_STATUSES:
@@ -372,23 +429,113 @@ def _run_oracle(ref_mod, text: str, mutant: str | None = None) -> tuple[dict | N
 def _run_pipeline_with_translator(
     trans_mod, text: str, output_transform=None
 ) -> tuple[str, str]:
+    status, detail, _xry = _run_pipeline_with_xry(trans_mod, text, output_transform)
+    return status, detail
+
+
+def _run_pipeline_with_xry(
+    trans_mod, text: str, output_transform=None
+) -> tuple[str, str, str | None]:
+    """(pipeline status, detail, the .xry text if the pipeline verified it, else None)."""
     try:
         xry_text = trans_mod.translate(text)
         if output_transform is not None:
             xry_text = output_transform(xry_text)
     except ValueError as e:
-        return "SPEC ERROR", str(e)
+        return "SPEC ERROR", str(e), None
     except BaseException as e:  # incl. SystemExit / KeyboardInterrupt from untrusted code
-        return "TRANSLATOR_CRASH", _describe_exc(e)
+        return "TRANSLATOR_CRASH", _describe_exc(e), None
     if not isinstance(xry_text, str):
-        return "TRANSLATOR_CRASH", f"translate returned {type(xry_text).__name__}, expected str"
+        return "TRANSLATOR_CRASH", f"translate returned {type(xry_text).__name__}, expected str", None
     try:
         res = runner.verify_text(xry_text)
-        return res.status, res.detail or ""
+        return res.status, res.detail or "", xry_text
     except XrySpecError as e:
-        return "SPEC ERROR", str(e)
+        return "SPEC ERROR", str(e), None
     except XiryuError as e:
-        return "ERROR", str(e)
+        return "ERROR", str(e), None
+
+
+def _semantics_of(ref_mod, text: str) -> tuple[str, Any]:
+    """Run `reference.semantics(text)` in-process (gate only) and validate it like the per-spec
+    path does (JSON round trip, size limit, `domain_tv.parse_semantics`).
+    Returns ("ok", BSemantics) | ("spec_error", message) | ("error", message)."""
+    try:
+        raw = ref_mod.semantics(text)
+    except ValueError as e:
+        return "spec_error", str(e)
+    except BaseException as e:  # untrusted code
+        return "error", f"reference.semantics raised {_describe_exc(e)}"
+    try:
+        payload = json.dumps(raw, allow_nan=False)
+    except (TypeError, ValueError, RecursionError) as e:
+        return "error", f"reference.semantics returned data that is not plain JSON ({_describe_exc(e)})"
+    if len(payload) > _MAX_SEMANTICS_JSON:
+        return "error", f"reference.semantics returned more than {_MAX_SEMANTICS_JSON // (1024 * 1024)} MiB of data"
+    try:
+        return "ok", domain_tv.parse_semantics(json.loads(payload))
+    except (domain_tv.SemanticsError, ValueError, TypeError, RecursionError) as e:
+        return "error", f"reference.semantics returned invalid semantics ({_describe_exc(e)})"
+
+
+def _check_program_semantics(
+    ref_mod, text: str, oracle: dict, pipe_status: str, xry_text: str | None, tv_required: bool
+) -> tuple[str, str, dict | None]:
+    """Gate check of one corpus program beyond the verdict comparison:
+    (1) `semantics()` must accept exactly the programs `evaluate()` accepts, and the engine's
+        generic explicit-state reading of it (`domain_tv.explore`) must give `evaluate()`'s verdict
+        and shallowest violating depth;
+    (2) the translator's `.xry` must pass translation validation against it (NOT_APPLICABLE is
+        accepted only if the domain declares translation validation optional).
+    Returns (category, detail, info) with category "ok" | "SEMANTICS_MISMATCH" | "SEMANTICS_ERROR"
+    | "TV_FAIL"; info = {"metrics", "states", "status", "depth"} for accepted programs."""
+    kind, val = _semantics_of(ref_mod, text)
+    ora = oracle["status"]
+    if kind == "error":
+        return "SEMANTICS_ERROR", val, None
+    if kind == "spec_error":
+        if ora == "SPEC ERROR":
+            return "ok", "", None
+        return "SEMANTICS_MISMATCH", f"semantics() rejects the program (ValueError: {val}) but evaluate() says {ora}", None
+    sem = val
+    if ora == "SPEC ERROR":
+        return "SEMANTICS_MISMATCH", "semantics() accepts the program but evaluate() says SPEC ERROR", None
+    try:
+        x = domain_tv.explore(sem, GATE_EXPLORE_MAX_STATES)
+    except domain_tv.ExploreBudget as e:
+        return "SEMANTICS_ERROR", f"the engine's interpreter of semantics() exceeded its budget ({e}); keep corpus programs small", None
+    ora_depth = oracle.get("violation_depth") if ora == "VIOLATION" else None
+    if ora == "VIOLATION" and (not isinstance(ora_depth, int) or isinstance(ora_depth, bool)):
+        return (
+            "SEMANTICS_ERROR",
+            "evaluate() returned VIOLATION without an integer violation_depth (needed to compare the "
+            "shallowest violating step with semantics())",
+            None,
+        )
+    if x.status != ora or (ora == "VIOLATION" and x.depth != ora_depth):
+        def desc(st, d):
+            return f"{st} at step {d}" if st == "VIOLATION" else st
+        return (
+            "SEMANTICS_MISMATCH",
+            f"semantics() read by the engine's explicit-state interpreter gives {desc(x.status, x.depth)} "
+            f"but evaluate() gives {desc(ora, ora_depth)}",
+            None,
+        )
+    info = {"metrics": domain_tv.size_metrics(sem), "states": x.states, "status": x.status, "depth": x.depth}
+    if xry_text is not None and pipe_status != "SPEC ERROR":
+        try:
+            spec = runner._parse(xry_text)
+            tv = domain_tv.validate_translation(sem, spec)
+        except (XiryuError, XrySpecError, ValueError, KeyError, RecursionError) as e:
+            return "TV_FAIL", f"translation validation could not run ({_describe_exc(e)})", info
+        if tv.status == domain_tv.TV_NOT_APPLICABLE and not tv_required:
+            info["tv"] = tv.status
+        elif tv.status != domain_tv.TV_PASS:
+            req = " (domain.json: translation_validation required)" if tv.status == domain_tv.TV_NOT_APPLICABLE else ""
+            return "TV_FAIL", f"translation validation {tv.status}{req}: {tv.reason}", info
+        else:
+            info["tv"] = tv.status
+    return "ok", "", info
 
 
 _WORKER_STATE: dict[str, Any] = {}
@@ -424,15 +571,16 @@ def _get_translator(trans_path_str: str):
     return _WORKER_STATE["trans"]
 
 
-def _worker_eval_generated(task: tuple[str, int, int]) -> tuple[int, int, str, str, str]:
+def _worker_eval_generated(task: tuple) -> tuple[int, int, str, str, str, dict | None]:
     try:
         return _worker_eval_generated_impl(task)
     except BaseException as e:  # SystemExit/KeyboardInterrupt from untrusted code must not kill the worker
-        return task[1], task[2], "WORKER_ERROR", "SPEC ERROR", _worker_error(e)
+        return task[1], task[2], "WORKER_ERROR", "SPEC ERROR", _worker_error(e), None
 
 
-def _worker_eval_generated_impl(task: tuple[str, int, int]) -> tuple[int, int, str, str, str]:
-    trans_path_str, seed, index = task
+def _worker_eval_generated_impl(task: tuple) -> tuple[int, int, str, str, str, dict | None]:
+    trans_path_str, seed, index = task[:3]
+    tv_required = bool(task[3]) if len(task) > 3 else False
     ref_mod = _WORKER_STATE["ref"]
     gen_mod = _WORKER_STATE["gen"]
     trans_mod = _get_translator(trans_path_str)
@@ -441,23 +589,20 @@ def _worker_eval_generated_impl(task: tuple[str, int, int]) -> tuple[int, int, s
         out = gen_mod.generate(seed, index)
         text = out[0] if isinstance(out, tuple) else out
         if not isinstance(text, str):
-            return seed, index, "GEN_ERROR", "SPEC ERROR", f"generator returned {type(text).__name__}"
+            return seed, index, "GEN_ERROR", "SPEC ERROR", f"generator returned {type(text).__name__}", None
     except BaseException as e:
-        return seed, index, "GEN_ERROR", "SPEC ERROR", f"generator raised {_describe_exc(e)}"
+        return seed, index, "GEN_ERROR", "SPEC ERROR", f"generator raised {_describe_exc(e)}", None
 
     oracle, ref_err = _run_oracle(ref_mod, text)
     if ref_err is not None:
-        return seed, index, "ORACLE_ERROR", "SPEC ERROR", ref_err
+        return seed, index, "ORACLE_ERROR", "SPEC ERROR", ref_err, None
 
-    pipe_status, pipe_detail = _run_pipeline_with_translator(trans_mod, text)
+    pipe_status, pipe_detail, xry_text = _run_pipeline_with_xry(trans_mod, text)
     ok, why = _judge_one(oracle, pipe_status)
-    return (
-        seed,
-        index,
-        ("match" if ok else "MISMATCH"),
-        oracle["status"],
-        ("" if ok else why + (f" ({pipe_detail})" if pipe_detail else "")),
-    )
+    if not ok:
+        return seed, index, "MISMATCH", oracle["status"], why + (f" ({pipe_detail})" if pipe_detail else ""), None
+    cat, detail, info = _check_program_semantics(ref_mod, text, oracle, pipe_status, xry_text, tv_required)
+    return seed, index, ("match" if cat == "ok" else cat), oracle["status"], detail, info
 
 
 def _worker_eval_fault(task: tuple) -> dict[str, Any]:
@@ -489,8 +634,9 @@ def _worker_eval_fault_impl(task: tuple) -> dict[str, Any]:
     ex_mismatches = 0
     first_detail = ""
 
-    for seed, cnt in seed_batches:
-        for i in range(cnt):
+    for batch in seed_batches:
+        seed, start, stop = batch if len(batch) == 3 else (batch[0], 0, batch[1])
+        for i in range(start, stop):
             out = gen_mod.generate(seed, i)
             text = out[0] if isinstance(out, tuple) else out
             oracle, ref_err = _run_oracle(ref_mod, text)
@@ -592,6 +738,46 @@ def _worker_eval_sufficiency_impl(
     }
 
 
+def _worker_eval_position_mutant(task: tuple) -> dict[str, Any]:
+    try:
+        return _worker_eval_position_mutant_impl(task)
+    except BaseException as e:
+        return {"hits": 0, "error": _worker_error(e)}
+
+
+def _worker_eval_position_mutant_impl(task: tuple) -> dict[str, Any]:
+    """Count corpus programs on which the position mutant (kind, pos) of semantics() changes the
+    interpreted verdict or shallowest depth; stop at `need` hits. `candidates` are
+    (program_id, text_or_None, baseline (status, depth)); generated programs are regenerated."""
+    kind, pos, candidates, need = task
+    ref_mod = _WORKER_STATE["ref"]
+    gen_mod = _WORKER_STATE["gen"]
+    cache = _WORKER_STATE.setdefault("sem_cache", {})
+    hits = 0
+    for pid, text, baseline in candidates:
+        sem = cache.get(pid)
+        if sem is None:
+            if text is None:
+                out = gen_mod.generate(pid[1], pid[2])
+                text = out[0] if isinstance(out, tuple) else out
+            kind_s, sem = _semantics_of(ref_mod, text)
+            if kind_s != "ok":
+                return {"hits": hits, "error": f"semantics() of {pid}: {sem}"}
+            cache[pid] = sem
+        mutated = domain_tv.mutate_semantics(sem, kind, pos)
+        if mutated is None:
+            continue
+        try:
+            x = domain_tv.explore(mutated, GATE_MUTANT_MAX_STATES)
+        except domain_tv.ExploreBudget:
+            continue
+        if (x.status, x.depth) != tuple(baseline):
+            hits += 1
+            if hits >= need:
+                break
+    return {"hits": hits, "error": ""}
+
+
 def _fail_gate(
     report: dict,
     reason: str,
@@ -604,6 +790,66 @@ def _fail_gate(
     if not quiet:
         print(f"[domain] FAIL [{failure_kind}] ({report.get('domain', '?')}): {reason}")
     return False, report, None
+
+
+_SEM_FAILURE_KIND = {
+    "SEMANTICS_MISMATCH": "semantics_mismatch",
+    "SEMANTICS_ERROR": "semantics_mismatch",
+    "TV_FAIL": "translation_validation",
+}
+
+
+def _check_size_coverage(report: dict, config: DomainConfig, program_info: dict, pool) -> str:
+    """Size coverage (domain.json `coverage`): (a) for every target, at least MIN_SUFFICIENCY_HITS
+    accepted corpus programs reach it; (b) for every position below the target, the generic
+    position mutant of semantics() at that position (`domain_tv.POSITION_MUTANT_KINDS`) changes the
+    interpreted verdict or shallowest depth on at least MIN_SUFFICIENCY_HITS programs.
+    Returns "" or the failure reason; fills report["coverage"]."""
+    cov = config.coverage
+    sizes: dict[str, dict] = {}
+    short: list[str] = []
+    for key in domain_tv.COVERAGE_KEYS:
+        target = cov.get(key, 0)
+        if target <= 0:
+            continue
+        n = sum(1 for _t, inf in program_info.values() if inf["metrics"][key] >= target)
+        sizes[key] = {"target": target, "programs": n}
+        if n < MIN_SUFFICIENCY_HITS:
+            short.append(f"{key} >= {target} ({n}/{MIN_SUFFICIENCY_HITS} programs)")
+    report["coverage"]["sizes"] = sizes
+    if short:
+        return "size coverage failed (corpus programs at the sizes declared in domain.json): " + ", ".join(short)
+    tasks = []
+    labels = []
+    ordered = sorted(program_info.items(), key=lambda kv: kv[1][1]["states"])
+    for kind, key, _desc in domain_tv.POSITION_MUTANT_KINDS:
+        for pos in range(cov.get(key, 0)):
+            cands = [
+                (pid, text, (inf["status"], inf["depth"]))
+                for pid, (text, inf) in ordered
+                if inf["metrics"][key] > pos
+            ]
+            tasks.append((kind, pos, cands, MIN_SUFFICIENCY_HITS))
+            labels.append(f"{kind}#{pos}")
+    outs = [_worker_eval_position_mutant(t) for t in tasks] if pool is None else pool.map(_worker_eval_position_mutant, tasks)
+    positions: dict[str, int] = {}
+    missed: list[str] = []
+    for label, out in zip(labels, outs):
+        if out.get("error"):
+            return f"position mutant {label}: {out['error']}"
+        positions[label] = out["hits"]
+        if out["hits"] < MIN_SUFFICIENCY_HITS:
+            missed.append(f"{label} ({out['hits']}/{MIN_SUFFICIENCY_HITS})")
+    report["coverage"]["positions"] = positions
+    if missed:
+        return (
+            "size coverage failed (position mutants of semantics() not distinguished by the corpus): "
+            + ", ".join(missed)
+        )
+    return ""
+
+
+_FAULT_CHUNK = 25
 
 
 def _pick_fresh_seed(fixed_seed: int) -> int:
@@ -629,6 +875,8 @@ class DomainSnapshot:
     ref_src: str
     trans_mod: Any
     ref_mod: Any
+    # domain.json `translation_validation: required`: every verdict needs a passing TV.
+    tv_required: bool = False
 
 
 def _run_domain_gate_with_snapshot(name: str, *args, quiet: bool = False, **kwargs) -> tuple[bool, dict, DomainSnapshot | None]:
@@ -687,6 +935,9 @@ def _run_domain_gate_with_snapshot_impl(
         "verdict_counts": {},
         "sufficiency": {},
         "faults": {},
+        "semantics_checked": 0,
+        "tv_passed": 0,
+        "coverage": {},
     }
 
     missing = _missing_required_files(domain_dir)
@@ -715,6 +966,10 @@ def _run_domain_gate_with_snapshot_impl(
     manifest_items, man_errors = _load_examples_manifest(domain_dir)
     if man_errors:
         return _fail_gate(report, "; ".join(man_errors), "structure_or_independence", quiet)
+    config, cfg_errors = _load_domain_config(domain_dir)
+    if cfg_errors or config is None:
+        return _fail_gate(report, "; ".join(cfg_errors), "structure_or_independence", quiet)
+    report["translation_validation"] = TV_REQUIRED if config.tv_required else TV_OPTIONAL
 
     trans_src = sources["translator.py"]
 
@@ -743,6 +998,7 @@ def _run_domain_gate_with_snapshot_impl(
 
         for mod_label, fn_name, mod in (
             ("reference.py", "evaluate", ref_mod),
+            ("reference.py", "semantics", ref_mod),
             ("translator.py", "translate", trans_mod),
             ("generator.py", "generate", gen_mod),
         ):
@@ -786,6 +1042,11 @@ def _run_domain_gate_with_snapshot_impl(
 
         # 1. Baseline shipped examples differential check (BEFORE fault pattern matching).
         baseline_statuses: dict[tuple, str] = {}
+        # Accepted programs: id -> (text or None for generated ones, semantics-check info).
+        program_info: dict[tuple, tuple[str | None, dict]] = {}
+        # semantics()/TV checks of the examples run after every verdict comparison (so a verdict
+        # mismatch is always reported as such, before any semantics or TV finding).
+        example_sem_inputs: list[tuple] = []
         for ex_name, (expected, ex_text) in sorted(manifest_items.items()):
             oracle, ref_err = _run_oracle(ref_mod, ex_text)
             if ref_err is not None:
@@ -799,7 +1060,7 @@ def _run_domain_gate_with_snapshot_impl(
                     "verdict_mismatch",
                     quiet,
                 )
-            pipe_status, pipe_detail = _run_pipeline_with_translator(trans_mod, ex_text)
+            pipe_status, pipe_detail, ex_xry = _run_pipeline_with_xry(trans_mod, ex_text)
             ok, why = _judge_one(oracle, pipe_status)
             if not ok:
                 return _fail_gate(
@@ -808,12 +1069,13 @@ def _run_domain_gate_with_snapshot_impl(
                     "verdict_mismatch",
                     quiet,
                 )
+            example_sem_inputs.append((ex_name, ex_text, oracle, pipe_status, ex_xry))
             report["examples"][ex_name] = expected
             baseline_statuses[("ex", ex_name)] = oracle["status"]
 
         seed_batches = [(seed, count), (eff_fresh_seed, eff_fresh_count)]
         gen_tasks = [
-            (str(snap_trans_path), s, i)
+            (str(snap_trans_path), s, i, config.tv_required)
             for s, cnt in seed_batches
             for i in range(cnt)
         ]
@@ -838,10 +1100,22 @@ def _run_domain_gate_with_snapshot_impl(
 
             # 2. Baseline generated differential check (verdict_mismatch).
             verdict_counts: collections.Counter[str] = collections.Counter()
-            for item_seed, idx, cat, ora_status, detail in gen_results:
+            # Verdict-level failures first (examples were checked above), then semantics()/TV.
+            gen_results.sort(key=lambda r: 1 if r[2] in _SEM_FAILURE_KIND else 0)
+            for ex_name, ex_text, oracle, pipe_status, ex_xry in example_sem_inputs if all(
+                r[2] not in ("MISMATCH", "GEN_ERROR", "ORACLE_ERROR", "WORKER_ERROR") for r in gen_results
+            ) else ():
+                cat, sdetail, sinfo = _check_program_semantics(
+                    ref_mod, ex_text, oracle, pipe_status, ex_xry, config.tv_required
+                )
+                if cat != "ok":
+                    return _fail_gate(report, f"example {ex_name}: {cat} {sdetail}", _SEM_FAILURE_KIND[cat], quiet)
+                if sinfo is not None:
+                    program_info[("ex", ex_name)] = (ex_text, sinfo)
+            for item_seed, idx, cat, ora_status, detail, sinfo in gen_results:
                 if cat != "match":
                     repro = f"repro: python3 xiryu.py domain check {name} --case {item_seed}:{idx}"
-                    fkind = (
+                    fkind = _SEM_FAILURE_KIND.get(cat) or (
                         "structure_or_independence"
                         if cat in ("GEN_ERROR", "ORACLE_ERROR", "WORKER_ERROR")
                         else "verdict_mismatch"
@@ -854,6 +1128,10 @@ def _run_domain_gate_with_snapshot_impl(
                     )
                 verdict_counts[ora_status] += 1
                 baseline_statuses[("gen", item_seed, idx)] = ora_status
+                if sinfo is not None:
+                    program_info[("gen", item_seed, idx)] = (None, sinfo)
+            report["semantics_checked"] = len(program_info)
+            report["tv_passed"] = sum(1 for _t, inf in program_info.values() if inf.get("tv") == domain_tv.TV_PASS)
 
             report["verdict_counts"] = dict(sorted(verdict_counts.items()))
             if verdict_counts.get("VERIFIED", 0) <= 0 or verdict_counts.get("VIOLATION", 0) <= 0:
@@ -902,6 +1180,11 @@ def _run_domain_gate_with_snapshot_impl(
                     "corpus_insufficient",
                     quiet,
                 )
+
+            # 3b. Size coverage of semantics() / the translator (generic, from domain.json).
+            cov_fail = _check_size_coverage(report, config, program_info, pool)
+            if cov_fail:
+                return _fail_gate(report, cov_fail, "corpus_insufficient", quiet)
 
             # 4. Validate faults.py patterns / output-transforms AFTER baseline differential + sufficiency.
             # Failures here indicate faults.py maintenance issues, NEVER semantic fault detection.
@@ -953,15 +1236,40 @@ def _run_domain_gate_with_snapshot_impl(
                 mutated_path.write_text(mutated_src, encoding="utf-8")
                 fault_specs.append((str(fname), str(desc), str(mutated_path), None))
 
-            # 5. Execute fault injection across corpus + examples.
+            # 5. Execute fault injection across corpus + examples. Without early stopping each
+            # fault's corpus is split into chunks (examples in the first) to use all workers.
+            if stop_on_first_fault_hit:
+                chunks = [(list(seed_batches), example_pairs)]
+            else:
+                step = _FAULT_CHUNK
+                chunks = [
+                    ([(s_, lo, min(lo + step, cnt_))], [])
+                    for s_, cnt_ in seed_batches
+                    for lo in range(0, cnt_, step)
+                ]
+                chunks[0] = (chunks[0][0], example_pairs)
             fault_tasks = [
-                (mpath, out_fn_name, seed_batches, example_pairs, stop_on_first_fault_hit)
+                (mpath, out_fn_name, batches, ex_items, stop_on_first_fault_hit)
                 for _, _, mpath, out_fn_name in fault_specs
+                for batches, ex_items in chunks
             ]
             if pool is None:
-                fault_outs = [_worker_eval_fault(t) for t in fault_tasks]
+                flat_outs = [_worker_eval_fault(t) for t in fault_tasks]
             else:
-                fault_outs = pool.map(_worker_eval_fault, fault_tasks)
+                flat_outs = pool.map(_worker_eval_fault, fault_tasks)
+            fault_outs = []
+            for fi in range(len(fault_specs)):
+                parts = flat_outs[fi * len(chunks):(fi + 1) * len(chunks)]
+                agg: dict[str, Any] = {
+                    "mismatches": sum(o.get("mismatches", 0) for o in parts),
+                    "gen_mismatches": sum(o.get("gen_mismatches", 0) for o in parts),
+                    "ex_mismatches": sum(o.get("ex_mismatches", 0) for o in parts),
+                    "first_detail": next((o["first_detail"] for o in parts if o.get("first_detail")), ""),
+                }
+                err = next((o["error"] for o in parts if o.get("error")), "")
+                if err:
+                    agg["error"] = err
+                fault_outs.append(agg)
         finally:
             if pool is not None:
                 pool.close()
@@ -1012,6 +1320,23 @@ def _run_domain_gate_with_snapshot_impl(
             "[domain] Generated verdicts (0 mismatches): "
             + ", ".join(f"{k}={v}" for k, v in sorted(report["verdict_counts"].items()))
         )
+        print(
+            f"[domain] semantics() vs evaluate(): {report['semantics_checked']} accepted programs agree "
+            f"(verdict + shallowest depth); translation validation ({report['translation_validation']}): "
+            f"{report['tv_passed']} PASS"
+        )
+        sizes = report["coverage"].get("sizes", {})
+        if sizes:
+            print(
+                "[domain] Size coverage: "
+                + ", ".join(f"{k}>={m['target']}: {m['programs']} programs" for k, m in sizes.items())
+            )
+        positions = report["coverage"].get("positions", {})
+        if positions:
+            print(
+                f"[domain] Position mutants of semantics(): {len(positions)}/{len(positions)} distinguished "
+                f"(>= {MIN_SUFFICIENCY_HITS} programs each)"
+            )
         min_hits = min((m["hits"] for m in report["sufficiency"].values()), default=0)
         print(
             f"[domain] Corpus sufficiency: {len(report['sufficiency'])}/{len(report['sufficiency'])} "
@@ -1028,7 +1353,9 @@ def _run_domain_gate_with_snapshot_impl(
                 f"gen={fmeta['gen_mismatches']} ex={fmeta['ex_mismatches']}) - {fmeta['description']}"
             )
 
-    return True, report, DomainSnapshot(name, trans_src, sources["reference.py"], trans_mod, ref_mod)
+    return True, report, DomainSnapshot(
+        name, trans_src, sources["reference.py"], trans_mod, ref_mod, tv_required=config.tv_required
+    )
 
 
 def run_domain_gate(
@@ -1087,8 +1414,18 @@ def check_domain_case(
     if ref_err is not None:
         print(f"[domain] CASE MISMATCH seed={seed} index={index}: ORACLE ERROR: {ref_err}")
         return False
-    pipe_status, pipe_detail = _run_pipeline_with_translator(trans_mod, text)
+    pipe_status, pipe_detail, xry_text = _run_pipeline_with_xry(trans_mod, text)
     ok, why = _judge_one(oracle, pipe_status)
+    if ok:
+        config, _cfg_err = _load_domain_config(domain_dir)
+        try:
+            cat, why, _info = _check_program_semantics(
+                ref_mod, text, oracle, pipe_status, xry_text, bool(config and config.tv_required)
+            )
+        except BaseException as e:  # untrusted code
+            cat, why = "SEMANTICS_ERROR", _describe_exc(e)
+        ok = cat == "ok"
+        pipe_detail = "" if ok else cat
     tag = "MATCH" if ok else "MISMATCH"
     print(f"[domain] Case {tag}: {name} seed={seed} index={index} oracle={oracle['status']} pipeline={pipe_status}")
     if not ok:
@@ -1145,6 +1482,11 @@ class DomainVerifyResult(VerifyResult):
     tv_status: str | None = None
 
 
+def _printable_value(v: Any) -> Any:
+    """Strings from untrusted domain code are printed with control characters escaped."""
+    return domain_tv.printable(v) if isinstance(v, str) else v
+
+
 def _sanitize_witness(w: Any, depth: Any) -> list[dict] | None | str:
     """Return a plain-data copy of a reference witness, None if absent, or an error string."""
     if w is None:
@@ -1156,26 +1498,24 @@ def _sanitize_witness(w: Any, depth: Any) -> list[dict] | None | str:
         if not isinstance(step, dict):
             return "witness steps must be dicts"
         clean: dict[str, Any] = {}
+        pr = _printable_value
         for k, v in step.items():
             if not isinstance(k, str):
                 return "witness keys must be strings"
             if isinstance(v, (str, int, bool)) or v is None:
-                clean[k] = v
+                clean[pr(k)] = pr(v)
             elif isinstance(v, (list, tuple)) and all(isinstance(x, (str, int, bool)) for x in v):
-                clean[k] = list(v)
+                clean[pr(k)] = [pr(x) for x in v]
             elif isinstance(v, dict) and all(
                 isinstance(a, str) and isinstance(b, (str, int, bool)) for a, b in v.items()
             ):
-                clean[k] = dict(v)
+                clean[pr(k)] = {pr(a): pr(b) for a, b in v.items()}
             else:
                 return f"witness value for {k!r} is not plain data"
         out.append(clean)
     if isinstance(depth, int) and len(out) != depth + 1:
         return f"witness has {len(out)} steps but violation_depth={depth}"
     return out
-
-
-_MAX_SEMANTICS_JSON = 256 * 1024 * 1024
 
 
 def _reference_child(conn, ref_src: str, text: str, memory_mb: int | None, func: str = "evaluate") -> None:
@@ -1214,7 +1554,7 @@ def _reference_child(conn, ref_src: str, text: str, memory_mb: int | None, func:
             try:
                 sem = sem_fn(text)
             except ValueError as e:
-                conn.send(("status", {"status": "SPEC ERROR", "detail": str(e)[:500]}))
+                conn.send(("status", {"status": "SPEC ERROR", "detail": domain_tv.printable(str(e)[:500])}))
                 return
             try:
                 payload = json.dumps(sem, allow_nan=False)
@@ -1222,14 +1562,14 @@ def _reference_child(conn, ref_src: str, text: str, memory_mb: int | None, func:
                 conn.send(("crash", f"reference.semantics returned data that is not plain JSON ({_describe_exc(e)})"[:500]))
                 return
             if len(payload) > _MAX_SEMANTICS_JSON:
-                conn.send(("crash", "reference.semantics returned more than 256 MiB of data"))
+                conn.send(("crash", f"reference.semantics returned more than {_MAX_SEMANTICS_JSON // (1024 * 1024)} MiB of data"))
                 return
             conn.send(("semantics", payload))
             return
         try:
             res = ref_mod.evaluate(text)
         except ValueError as e:
-            conn.send(("status", {"status": "SPEC ERROR", "detail": str(e)[:500]}))
+            conn.send(("status", {"status": "SPEC ERROR", "detail": domain_tv.printable(str(e)[:500])}))
             return
         if not isinstance(res, dict) or res.get("status") not in VALID_ORACLE_STATUSES:
             conn.send(("crash", f"reference.evaluate returned invalid result: {res!r}"[:500]))
@@ -1241,7 +1581,7 @@ def _reference_child(conn, ref_src: str, text: str, memory_mb: int | None, func:
             if isinstance(res.get(key), int) and not isinstance(res.get(key), bool):
                 out[key] = res[key]
         if isinstance(res.get("detail"), str):
-            out["detail"] = res["detail"][:500]
+            out["detail"] = domain_tv.printable(res["detail"][:500])
         if res["status"] == "VIOLATION":
             w = _sanitize_witness(res.get("witness"), out.get("violation_depth"))
             if isinstance(w, str):
@@ -1332,6 +1672,8 @@ def run_reference_budgeted(
         if kind not in allowed:
             return "crash", f"reference process sent an unexpected message {kind!r}", time.monotonic() - t0
         proc.join(5)
+        if kind in ("crash", "budget", "absent") and isinstance(payload, str):
+            payload = domain_tv.printable(payload)
         return kind, payload, time.monotonic() - t0
     except XiryuError:
         raise
@@ -1367,8 +1709,10 @@ def _cross_check(
 
     Rules (documented in docs/domain-dsl.en.md "Per-instance cross-check"):
     - reference crash / invalid result      -> XiryuError (exit 2), translator verdict NOT shown
-    - reference over budget                 -> INCONCLUSIVE (exit 3), whatever the pipeline said
-      (`_verify_one_spec` handles the budget itself: verdict only with a passing TV, else exit 2)
+    - reference over budget                 -> not decided here. `_verify_one_spec` never passes a
+      budget outcome to this function: it calls `_tv_only_result` instead (the verdict only with a
+      passing TV, otherwise no verdict, exit 2). A budget outcome given directly (unit tests only)
+      yields a non-verdict INCONCLUSIVE placeholder (phase "reference_budget"), never a verdict.
     - `_judge_one(reference, pipeline)` ok  -> the pipeline's verdict, detail notes the agreement
       (both SPEC ERROR -> XrySpecError, exit 2); for VIOLATION in bmc/induction mode the pipeline's
       shallowest violating step must equal the reference's `violation_depth`
@@ -1642,6 +1986,18 @@ def _verify_one_spec(
     ref_outcome = run_reference_budgeted(
         snapshot, text, timeout_s=reference_timeout, memory_mb=reference_memory_mb
     )
+    if snapshot.tv_required and pipe_res is not None and tv.status == domain_tv.TV_NOT_APPLICABLE:
+        # domain.json declares TV required: a translation that escapes it (e.g. by declaring an
+        # auxiliary state variable) is refused, never silently cross-checked by the BFS alone.
+        raise DomainMismatchError(
+            f"DOMAIN MISMATCH: translation validation is required for domain '{name}' (domain.json) but "
+            f"is not applicable on {spec_path} ({tv.reason}); no verdict is reported"
+        )
+    if snapshot.tv_required and pipe_res is not None and tv.status == domain_tv.TV_ERROR:
+        raise XiryuError(
+            f"domain '{name}': no verdict for {spec_path}: translation validation is required (domain.json) "
+            f"but did not run to completion ({tv.reason}); translator pipeline said {pipe_status}"
+        )
     if tv.status == domain_tv.TV_FAIL:
         ref_note = _reference_summary_for_mismatch(name, spec_path, pipe_status, pipe_res, pipe_err, ref_outcome)
         raise DomainMismatchError(
@@ -1794,6 +2150,8 @@ def verify_domain_specs(
         f"(fixed_seed={report['seed']} n={report['count']}, "
         f"fresh_seed={report['fresh_seed']} n={report['fresh_count']}, "
         f"sufficiency={len(report['sufficiency'])}/{len(report['sufficiency'])}, "
+        f"semantics={report.get('semantics_checked', 0)} programs, tv_pass={report.get('tv_passed', 0)}, "
+        f"positions={len(report.get('coverage', {}).get('positions', {}))}, "
         f"faults={len(report['faults'])}/{len(report['faults'])})",
         file=sys.stderr,
     )

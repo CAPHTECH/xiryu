@@ -1,8 +1,38 @@
-# xiryu-domain-dsl 実装・改修・検証レポート (Round 6: 仕様ごとの 1 ステップ翻訳検証 / Round 5: 信頼できないコードの終了経路・反例照合 / Round 4: 仕様ごとの二重検証 / Round 3: D1/D2・体系的十分性・出力変換故障)
+# xiryu-domain-dsl 実装・改修・検証レポート (Round 7: semantics() の関門照合・サイズ網羅 / Round 6: 仕様ごとの 1 ステップ翻訳検証 / Round 5: 信頼できないコードの終了経路・反例照合 / Round 4: 仕様ごとの二重検証 / Round 3: D1/D2・体系的十分性・出力変換故障)
 
 - Worktree: `/home/rizumita/workspace/xiryu-domain-dsl` (branch `feature/domain-dsl`, base `81806a6`, Round 2 commit `4eb8809` の改修)
 - Main worktree (`/home/rizumita/workspace/xiryu`): 無変更 (`git status -s` 空)
 - Trusted Kernel / Core Compiler (`xiryu-kernel/`, `xiryu-proof/`, `xiryu-forge/bmc_compiler.py`): 無変更 (`git diff 81806a6 -- xiryu-kernel/ xiryu-proof/ xiryu-forge/bmc_compiler.py` 空)
+
+---
+
+## 0000. Round 7: TV レビュー（7f7ca92）への対応
+
+レビューでは、TV そのものの穴は見つからなかった（新しい lowering・構文解析の故障 14 件はすべて検出）。指摘は、TV が頼る `semantics()` が `evaluate()` と照合されていないことなど 5 点。
+
+| 指摘 | 対応 | テスト |
+| :--- | :--- | :--- |
+| 1 MAJOR: `semantics()` が `evaluate()` と照合されない。BFS が予算超過だと判定は `semantics()` だけに乗る（wt2: `semantics()` と translator がともに 13 番目のフラグを初期化しない → `big13.aflow` で誤った VIOLATION） | (a) `semantics()` と新しい `domain.json` を必須にした（なければ関門が構造エラー。`domain new` の束にも `domain.json` を加えた）。(b) 関門は同梱例と生成プログラムのすべてで、`semantics()` のデータを汎用の明示状態インタプリタ（`domain_tv.explore`。`reference.py` とも CNF エンコーダともコードを共有しない）で読み、判定と最短違反ステップが `evaluate()` と一致することを要求する。translator の `.xry` もすべてのプログラムで TV に合格する必要がある。食い違いは `seed:index` 付きで `semantics_mismatch` / `translation_validation` として失敗する。(c) サイズ網羅: `domain.json` の `coverage`（approval_flow: フラグ 16、カウンタ 3、カウンタ上限 10、状態 16、horizon 12、遷移 15）に達するプログラムがそれぞれ 3 本以上あること、上限までの位置ごとの汎用変異（k 番目の bool / int を初期状態で自由にする、各遷移の後で自由にする、k 番目の enum 値を消す、k 番目の遷移を無効にする。計 69 個）が 3 本以上のプログラムで判定か最短深さを変えることを要求する。generator には上限サイズで到達状態の少ないプログラムを 5 種類（mod 16, 17, 19, 20, 22）加えた。(e) ドキュメントに残る範囲を書いた | `TVGateSemanticsTest`（wt2 の再現で関門が失敗し `check --domain` も通らない、`semantics()` だけの故障が `seed=… index=…: SEMANTICS_MISMATCH`、サイズ用プログラムを抜いた generator で網羅が失敗、位置変異、例でのインタプリタ一致、`semantics()`・`domain.json` の必須化） |
+| 2 MINOR: 補助宣言を足せば TV を「not applicable」で逃れられる | `domain.json` の `translation_validation: "required"`（approval_flow は required）。required の場合、仕様ごとの not applicable は `DOMAIN MISMATCH`（終了 2）、TV ERROR は判定なし（終了 2）。関門でも not applicable は失敗。spec.md の「ほかに何も現れてはならない」を実際の検査内容に合わせて書き直した | `TVRequiredTest` |
+| 3 MINOR: `semantics()` 出力の親プロセス側検証の上限 | JSON を 256 MiB から 64 MiB に下げた。式ノード 200 万・深さ 100 の上限は従来どおり。上限付近（38 MiB、200 万ノード）で JSON 復号 0.25 秒 + 検証 0.93 秒（1 回計測）。その後の TV のソルバ・カーネル呼び出しには独自の時間上限がない（パイプラインの BMC と同じ）ことを明記。`--reference-timeout` は `evaluate()` 用で、`semantics()` には max(それ, 60 秒) を与えることを CLI ヘルプとドキュメントに書いた | — |
+| 4 ドキュメントとコードの不一致 | `--emit-xry` は TV に基づく判定のときも書く（ドキュメントをコードに合わせた）、終了 0 の意味、spec.md Guarantee Scope 冒頭、`_cross_check` の docstring、spec.md の top-level `trans`（エンジンは受け付けて各 action に連言する）を修正 | — |
+| 5 [U]: ラベルの制御文字 | `semantics()` のラベル、reference の witness・detail・エラーメッセージの非印字文字（改行、ESC、bidi 制御など）を `\u{..}` にエスケープしてから表示する | `TVLabelSanitizingTest` |
+
+ほかに: horizon 0 では遷移の責務を生成しない（どのステップも取られないため。対応関係の検査は残す）。関門の故障注入フェーズは、早期打ち切りのない `domain check` では故障ごとのコーパスを 25 本ずつに分けて並列化した。関門の順序は、判定の比較をすべて済ませてから `semantics()`・TV の検査をする（判定の食い違いは従来どおり `verdict_mismatch` として報告される）。
+
+**較正（無効化して再実行し、元に戻して `cmp` で一致を確認）**
+- `semantics()` と `evaluate()` の比較だけを無効化: `semantics()` だけの故障のテストが失敗（wt2 は translator 側の判定の食い違いでなお検出）。
+- 修正前の状態（`semantics()`・TV の関門検査なし、サイズ用プログラムなし、網羅要求なし）: wt2 のテストと `semantics()` だけの故障のテストがともに失敗（関門が通る）。
+- 関門での TV を無効化: 補助宣言を足した translator のテストが失敗。
+- 仕様ごとの required 処理を無効化: required の 2 テストが失敗。
+
+**実際の CLI**: レビューの wt2（reference と translator を差し替えたドメイン）で `check --domain … big13.aflow --reference-timeout 2` は終了 2、`failed live acceptance gate: generated spec seed=2026 index=16: MISMATCH oracle=VERIFIED, pipeline=VIOLATION`（1 回）。
+
+**関門の時間（32 コアのマシン、各 1 回）**: ライブ関門 0.94 秒 → 2.5 秒（同梱例 1 本の `check --domain` 全体: 1.1 秒 → 2.8 秒）。`domain check approval_flow`（150 + 100 本、全故障）: 11.4 秒 → 18〜20 秒。増分の大半は、故障注入フェーズで上限サイズのプログラムに対して回すパイプラインの BMC。
+
+**検証（最終編集後、CaDiCaL を PATH に置いて実行。skip 0 件）**: `cargo build` 0、`cargo test` 0（26 + 4 + 35）、`unittest discover -s tests` 0（211 件）、`tests/differential` 0（16 件）、`run_diff.py --count 10000 --seed 2026` 0、`calibrate.py` 0、`domain check approval_flow` 0（260 本で `semantics()` 一致・TV PASS、網羅 69/69、意味変異 59/59、故障 18/18）、同梱例 20 本の `check --domain` はすべて期待どおり（各 2.7〜2.8 秒）。
+
+**残ること**: `semantics()` と `evaluate()` の食い違いが関門コーパスの網羅（組合せ、`coverage` を超える位置やサイズ）の外にしか現れず、しかもその仕様で BFS が予算超過なら、誤った TV 由来の判定になりうる。`semantics()` と `evaluate()` は構文解析器を共有するので、構文解析の誤りは両者で共有され、この照合では見えない（translator との TV では見える）。
 
 ---
 

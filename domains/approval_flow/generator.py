@@ -301,6 +301,9 @@ def _targeted_probe(rng: random.Random, index: int) -> tuple[str, dict] | None:
             "forbid_flag c when d and e",
         ]) + "\n", {"kind": "multi_atom_forbid"}
 
+    if mod in (16, 17, 19, 20, 22):
+        return _size_limit_probe(mod, index)
+
     if mod == 15:
         # Mid-path pruning assume + multiple assumes + depth-0 / 0-transitions / omitted horizon
         sub = (index // 25) % 4
@@ -363,6 +366,52 @@ def _targeted_probe(rng: random.Random, index: int) -> tuple[str, dict] | None:
             ]) + "\n", {"kind": "omitted_horizon_default5"}
 
     return None
+
+
+def _size_limit_probe(mod: int, index: int) -> tuple[str, dict]:
+    """Programs at the declaration limits of spec.md (16 states, 8 roles, 16 flags, counters with
+    max 10, horizon 12, 15 transitions) whose reachable state space stays tiny, so that every flag /
+    counter / state / transition POSITION up to the limits is verdict-relevant somewhere in the
+    corpus (the gate's size coverage)."""
+    states = [f"q{k}" for k in range(16)]
+    roles = [f"r{k}" for k in range(8)]
+    flags = [f"f{k}" for k in range(16)]
+    head = ["horizon 12", "states " + ", ".join(states)]
+    tail_roles = ["roles " + ", ".join(roles), "flags " + ", ".join(flags)]
+    # Flags are declared only where every flag is guarded by a property: an unguarded, never-used
+    # flag would make the reference's frame mutants explore 2^16 flag valuations.
+    if mod == 16:
+        # VERIFIED: every flag stays false and every counter stays 0; each one is guarded by a property.
+        # Horizon 2 is enough for the frames (the horizon limit is covered by the other probes).
+        lines = ["horizon 2", head[1], "initial q0"] + tail_roles + [f"counter c{k} 10" for k in range(3)]
+        lines += [f"transition idle{k}: q0 -> q0 by {roles[k]}" for k in range(8)]
+        lines += [f"forbid_flag {f}" for f in flags]
+        lines += [f"forbid_state q0 when c{k} == 10" for k in range(3)]
+        return "\n".join(lines) + "\n", {"kind": "limits_frames"}
+    if mod in (17, 19):
+        # VIOLATION at depth 8 along one window of a 15-transition chain over 16 states; the two
+        # windows (q0..q8 and q7..q15) together make every state and transition position
+        # verdict-relevant. Each window has its own index class, so it occurs in every gate corpus.
+        lo = 0 if mod == 17 else 7
+        lines = ["horizon 8", head[1], f"initial q{lo}", tail_roles[0]]
+        lines += [f"transition t{k}: q{k} -> q{k + 1} by {roles[k % 8]}" for k in range(15)]
+        lines.append(f"forbid_state q{lo + 8}")
+        return "\n".join(lines) + "\n", {"kind": f"limits_chain_q{lo}"}
+    if mod == 20:
+        # VIOLATION at depth 6: a set/clear relay over six flags (high or low indices).
+        lo = 10 if (index // 25) % 2 == 0 else 0
+        lines = ["horizon 6", head[1], "initial q0"] + tail_roles
+        lines.append(f"transition w{lo}: q0 -> q0 by r0 set f{lo}")
+        for k in range(lo + 1, lo + 6):
+            lines.append(f"transition w{k}: q0 -> q0 by {roles[k % 8]} when f{k - 1} set f{k} clear f{k - 1}")
+        lines += [f"forbid_flag f{k}" for k in range(16) if not lo <= k < lo + 5]
+        return "\n".join(lines) + "\n", {"kind": f"limits_flag_relay_{lo}"}
+    # mod 22: VIOLATION at depth 12: counters climb to their maximum 10 (the `inc` bound), then on.
+    lines = head + ["initial q0", tail_roles[0]] + [f"counter c{k} 10" for k in range(3)]
+    lines.append("transition tick: q0 -> q0 by r0 inc c0, c1")
+    lines.append("transition tock: q0 -> q0 by r1 when c0 == 10 and c1 >= 10 inc c2")
+    lines.append("forbid_state q0 when c2 == 2")
+    return "\n".join(lines) + "\n", {"kind": "limits_counters"}
 
 
 def generate(seed: int, index: int) -> tuple[str, dict]:

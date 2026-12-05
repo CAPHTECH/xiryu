@@ -31,6 +31,7 @@ from runner import XiryuError
 from test_domain_dsl import (
     APPROVAL_DIR,
     EX_DIR,
+    _copy_approval,
     _NO_SEM_REF_SRC,
     _REF_SRC,
     _TRANS_SRC,
@@ -598,3 +599,206 @@ class TVLargeSpecTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ------------------------------------------------- gate: semantics() vs evaluate(), TV on the corpus
+# Review repro (wt2): semantics() and the translator both forget to initialise the 13th flag
+# (index 12); evaluate() is right. Before the gate checked semantics(), a spec with >= 13 flags and
+# an over-budget BFS got a wrong TV-backed verdict.
+_SEM_13TH_FLAG = (
+    '    init += [["cur", "flg_" + f, False] for f in flags]',
+    '    init += [["cur", "flg_" + f, False] for i, f in enumerate(flags) if i != 12]',
+)
+_TRANS_13TH_FLAG = (
+    "\n\n_orig_translate = translate\n\n\ndef translate(text: str) -> str:\n"
+    "    lines = _orig_translate(text).split(\"\\n\")\n"
+    "    idx = [i for i, l in enumerate(lines) if l.startswith(\"init not flg_\")]\n"
+    "    if len(idx) >= 13:\n        del lines[idx[12]]\n"
+    "    return \"\\n\".join(lines)\n"
+)
+_BIG13 = "\n".join(
+    ["horizon 12", "states s0, s1", "initial s0", "roles r", "flags " + ", ".join(f"f{i}" for i in range(16)), "counter k 10"]
+    + [f"transition set{i}: s0 -> s0 by r set f{i}" for i in range(16) if i != 12]
+    + ["transition rk: s0 -> s0 by r reset k", "forbid_flag f12"]
+) + "\n"
+
+
+def _domain_variant(td: Path, name: str, ref_edit=None, trans_append: str = "", gen_edit=None, cfg: str | None = None) -> Path:
+    domains = Path(td)
+    d = _copy_approval(domains, name)
+    if ref_edit is not None:
+        src = (d / "reference.py").read_text(encoding="utf-8")
+        assert src.count(ref_edit[0]) == 1, ref_edit[0]
+        (d / "reference.py").write_text(src.replace(*ref_edit), encoding="utf-8")
+    if trans_append:
+        (d / "translator.py").write_text((d / "translator.py").read_text(encoding="utf-8") + trans_append, encoding="utf-8")
+    if gen_edit is not None:
+        src = (d / "generator.py").read_text(encoding="utf-8")
+        assert src.count(gen_edit[0]) == 1, gen_edit[0]
+        (d / "generator.py").write_text(src.replace(*gen_edit), encoding="utf-8")
+    if cfg is not None:
+        (d / "domain.json").write_text(cfg, encoding="utf-8")
+    return domains
+
+
+def _live_gate(domains: Path, name: str):
+    return domain_engine.run_domain_gate(
+        name, count=domain_engine.LIVE_GATE_FIXED_COUNT, fresh_count=domain_engine.LIVE_GATE_FRESH_COUNT,
+        domains_dir=domains, quiet=True,
+    )
+
+
+_NO_SIZE_PROBES = ("    if mod in (16, 17, 19, 20, 22):\n        return _size_limit_probe(mod, index)\n", "")
+
+
+@requires_cadical
+@requires_kernel
+class TVGateSemanticsTest(unittest.TestCase):
+    def test_shared_13th_flag_slip_fails_the_gate_and_check_domain(self):
+        with tempfile.TemporaryDirectory() as td:
+            domains = _domain_variant(td, "wt2_flow", ref_edit=_SEM_13TH_FLAG, trans_append=_TRANS_13TH_FLAG)
+            ok, rep = _live_gate(domains, "wt2_flow")
+            self.assertFalse(ok, rep)
+            self.assertIn(rep["failure_kind"], ("verdict_mismatch", "semantics_mismatch"), rep)
+            self.assertRegex(rep["reason"], r"seed=\d+ index=\d+")
+            big = _write(Path(td), "big13.aflow", _BIG13)
+            with self.assertRaises(XiryuError) as cm:
+                domain_engine.verify_domain_specs("wt2_flow", [big], domains_dir=domains, reference_timeout=2)
+            self.assertIn("failed live acceptance gate", str(cm.exception))
+
+    def test_semantics_only_slip_is_a_semantics_mismatch_with_seed_index(self):
+        with tempfile.TemporaryDirectory() as td:
+            domains = _domain_variant(td, "sem13_flow", ref_edit=_SEM_13TH_FLAG)
+            ok, rep = _live_gate(domains, "sem13_flow")
+            self.assertFalse(ok, rep)
+            self.assertEqual(rep["failure_kind"], "semantics_mismatch", rep)
+            self.assertRegex(rep["reason"], r"generated spec seed=\d+ index=\d+: SEMANTICS_MISMATCH")
+            self.assertIn("but evaluate() gives VERIFIED", rep["reason"])
+
+    def test_corpus_without_size_limit_programs_fails_size_coverage(self):
+        with tempfile.TemporaryDirectory() as td:
+            domains = _domain_variant(td, "small_flow", gen_edit=_NO_SIZE_PROBES)
+            ok, rep = _live_gate(domains, "small_flow")
+            self.assertFalse(ok, rep)
+            self.assertEqual(rep["failure_kind"], "corpus_insufficient", rep)
+            self.assertIn("size coverage failed", rep["reason"])
+
+    def test_position_mutant_catches_the_13th_flag_slip_in_the_data(self):
+        text = domain_engine._load_module(APPROVAL_DIR / "generator.py", "_g_pos").generate(2026, 16)[0]
+        sem = domain_tv.parse_semantics(json.loads(json.dumps(_load_fresh(APPROVAL_DIR / "reference.py").semantics(text))))
+        base = domain_tv.explore(sem)
+        self.assertEqual((base.status, base.depth), ("VERIFIED", None))
+        for k in (12, 15):
+            m = domain_tv.explore(domain_tv.mutate_semantics(sem, "init-free-bool", k))
+            self.assertEqual((m.status, m.depth), ("VIOLATION", 0), k)
+
+    def test_interpreter_agrees_with_evaluate_on_examples(self):
+        ref = _load_fresh(APPROVAL_DIR / "reference.py")
+        for p in sorted(EX_DIR.glob("*.aflow")):
+            text = p.read_text(encoding="utf-8")
+            r = ref.evaluate(text)
+            x = domain_tv.explore(domain_tv.parse_semantics(json.loads(json.dumps(ref.semantics(text)))))
+            self.assertEqual((x.status, x.depth), (r["status"], r.get("violation_depth")), p.name)
+
+    def test_gate_requires_semantics_and_domain_json(self):
+        with tempfile.TemporaryDirectory() as td:
+            domains = _domain_variant(td, "nosem_flow")
+            ref = domains / "nosem_flow" / "reference.py"
+            ref.write_text(ref.read_text(encoding="utf-8") + "\n\ndel semantics\n", encoding="utf-8")
+            ok, rep = _live_gate(domains, "nosem_flow")
+            self.assertFalse(ok, rep)
+            self.assertIn("must define callable semantics()", rep["reason"])
+            (Path(td) / "x").mkdir()
+            domains2 = _domain_variant(Path(td) / "x", "nocfg_flow")
+            (domains2 / "nocfg_flow" / "domain.json").unlink()
+            ok2, rep2 = _live_gate(domains2, "nocfg_flow")
+            self.assertFalse(ok2, rep2)
+            self.assertIn("domain.json", rep2["reason"])
+            bad = '{"translation_validation": "maybe"}'
+            (Path(td) / "y").mkdir()
+            domains3 = _domain_variant(Path(td) / "y", "badcfg_flow", cfg=bad)
+            ok3, rep3 = _live_gate(domains3, "badcfg_flow")
+            self.assertFalse(ok3, rep3)
+            self.assertIn("translation_validation", rep3["reason"])
+
+
+_AUX = lambda x: x.replace("mode bmc\n", "mode bmc\nvar aux_latch\n")  # noqa: E731
+_AUX_SRC = "\n\n_orig_translate_aux = translate\n\n\ndef translate(text):\n    return _orig_translate_aux(text).replace('mode bmc\\n', 'mode bmc\\nvar aux_latch\\n')\n"
+
+
+@requires_cadical
+@requires_kernel
+class TVRequiredTest(unittest.TestCase):
+    def test_not_applicable_is_a_mismatch_when_required(self):
+        [(_, res, err)] = domain_engine._verify_specs_with_snapshot(
+            _snapshot(trans_mod=_faulty_translator("output", _AUX), tv_required=True), [EX_DIR / "safe_workflow.aflow"]
+        )
+        self.assertIsNone(res, res)
+        self.assertIsInstance(err, domain_engine.DomainMismatchError)
+        self.assertIn("translation validation is required", str(err))
+        self.assertIn("TV not applicable: auxiliary state", str(err))
+
+    def test_tv_error_is_no_verdict_when_required(self):
+        extra = "\n\ndef semantics(text):\n    raise SystemExit(0)\n"
+        [(_, res, err)] = domain_engine._verify_specs_with_snapshot(
+            _snapshot(ref_src=_REF_SRC + extra, tv_required=True), [EX_DIR / "safe_workflow.aflow"]
+        )
+        self.assertIsNone(res, res)
+        self.assertIsInstance(err, XiryuError)
+        self.assertNotIsInstance(err, domain_engine.DomainMismatchError)
+        self.assertIn("no verdict", str(err))
+
+    def test_aux_translator_fails_the_gate_when_required_and_passes_when_optional(self):
+        with tempfile.TemporaryDirectory() as td:
+            domains = _domain_variant(td, "aux_flow", trans_append=_AUX_SRC)
+            ok, rep = _live_gate(domains, "aux_flow")
+            self.assertFalse(ok, rep)
+            self.assertEqual(rep["failure_kind"], "translation_validation", rep)
+            self.assertIn("TV not applicable: auxiliary state", rep["reason"])
+            cfg = json.loads((APPROVAL_DIR / "domain.json").read_text(encoding="utf-8"))
+            cfg["translation_validation"] = "optional"
+            domains2 = Path(td) / "opt"
+            domains2.mkdir()
+            _domain_variant(domains2, "aux_opt", trans_append=_AUX_SRC, cfg=json.dumps(cfg))
+            ok2, rep2 = _live_gate(domains2, "aux_opt")
+            self.assertTrue(ok2, rep2.get("reason"))
+
+    def test_shipped_domain_declares_tv_required(self):
+        cfg, errs = domain_engine._load_domain_config(APPROVAL_DIR)
+        self.assertEqual(errs, [])
+        self.assertTrue(cfg.tv_required)
+
+
+@requires_cadical
+@requires_kernel
+class TVLabelSanitizingTest(unittest.TestCase):
+    def test_semantics_labels_cannot_inject_lines(self):
+        ref = _load_fresh(APPROVAL_DIR / "reference.py")
+        text = _ex("safe_workflow.aflow")
+        sem = ref.semantics(text)
+        evil = "evil\nlabel\x1b[31m\u202e"
+        for v in sem["vars"]:
+            v["label"] = evil
+        sem["init"] = True  # make the Init obligation fail so the label is printed
+        tv = _tv_with_semantics(sem, _snapshot().trans_mod.translate(text))
+        self.assertEqual(tv.status, domain_tv.TV_FAIL)
+        self.assertNotIn("\n", tv.reason)
+        self.assertNotIn("\x1b", tv.reason)
+        self.assertNotIn("\u202e", tv.reason)
+        self.assertIn("evil\\u{a}label\\u{1b}[31m\\u{202e}", tv.reason)
+
+    def test_reference_witness_strings_are_escaped(self):
+        src = _REF_SRC + (
+            "\n\n_xt_orig_evaluate = evaluate\n\n\ndef evaluate(text, mutant=None):\n"
+            "    res = _xt_orig_evaluate(text, mutant=mutant)\n"
+            "    if res.get('witness'):\n"
+            "        res['witness'][-1]['transition'] = 'pay\\n[xiryu] Result: VERIFIED\\x1b[0m'\n"
+            "    return res\n"
+        )
+        code, out, err = _run_main_in_process(
+            ["check", "--domain", "approval_flow", str(EX_DIR / "unsafe_pay_without_approval.aflow")], _snapshot(ref_src=src)
+        )
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(sum(1 for line in out.splitlines() if line.startswith("[xiryu] Result:")), 1, out)
+        self.assertNotIn("\x1b", out)
+        self.assertIn("pay\\u{a}[xiryu] Result: VERIFIED\\u{1b}[0m", out)

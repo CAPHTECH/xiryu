@@ -99,6 +99,9 @@ def _mini_domain_bundle(translator_bug: bool = False) -> str:
 # Mini Gate Domain
 A tiny threshold DSL (`limit N`, `val N`). Bounded 0-step check.
 === END ===
+=== FILE: domain.json ===
+{{"translation_validation": "required", "coverage": {{"int_max": 5}}}}
+=== END ===
 === FILE: translator.py ===
 from __future__ import annotations
 
@@ -156,7 +159,29 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
         return {{"status": "VERIFIED"}}
     if mutant == "M2-off-by-one":
         return {{"status": "VIOLATION" if val >= lim else "VERIFIED"}}
-    return {{"status": "VIOLATION" if val > lim else "VERIFIED"}}
+    if val > lim:
+        return {{"status": "VIOLATION", "violation_depth": 0}}
+    return {{"status": "VERIFIED"}}
+
+def semantics(text: str) -> dict:
+    lim = None
+    val = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("limit "):
+            lim = int(line[6:].strip())
+        elif line.startswith("val "):
+            val = int(line[4:].strip())
+        else:
+            raise ValueError(f"bad line: {{line!r}}")
+    if lim is None or val is None or not (0 <= lim <= 5) or not (0 <= val <= 5):
+        raise ValueError("need 0 <= limit, val <= 5")
+    return {{"mode": "bmc", "horizon": 0,
+            "vars": [{{"name": "v", "kind": "int", "values": list(range(6))}}],
+            "init": ["cur", "v", val], "assume": True, "transitions": [],
+            "bad": ["or"] + [["cur", "v", x] for x in range(lim + 1, 6)]}}
 === END ===
 === FILE: generator.py ===
 from __future__ import annotations
@@ -679,8 +704,10 @@ def _faulty_translator(kind: str, arg):
     return _load_fresh(APPROVAL_DIR / "translator.py", trans_src.replace(old, new, 1))
 
 
-def _snapshot(trans_mod=None, ref_mod=None, ref_src=None) -> "domain_engine.DomainSnapshot":
-    """`ref_src` is what the cross-check runs (fresh module in the child); `ref_mod` is unused by it."""
+def _snapshot(trans_mod=None, ref_mod=None, ref_src=None, tv_required: bool = False) -> "domain_engine.DomainSnapshot":
+    """`ref_src` is what the cross-check runs (fresh module in the child); `ref_mod` is unused by it.
+    `tv_required=False` models a domain whose domain.json makes translation validation optional (the
+    shipped approval_flow declares it required; see test_domain_tv.TVRequiredTest)."""
     if ref_src is None:
         ref_src = (APPROVAL_DIR / "reference.py").read_text(encoding="utf-8")
     trans_src = (APPROVAL_DIR / "translator.py").read_text(encoding="utf-8")
@@ -690,6 +717,7 @@ def _snapshot(trans_mod=None, ref_mod=None, ref_src=None) -> "domain_engine.Doma
         ref_src,
         trans_mod if trans_mod is not None else _load_fresh(APPROVAL_DIR / "translator.py"),
         ref_mod if ref_mod is not None else _load_fresh(APPROVAL_DIR / "reference.py"),
+        tv_required=tv_required,
     )
 
 

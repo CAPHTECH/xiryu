@@ -46,7 +46,7 @@ def _sanitize_relpath(raw_path: str) -> str:
     norm = p.as_posix()
     if norm == ".gate.json":
         raise XiryuError("LLM bundle cannot supply '.gate.json'")
-    allowed_top = {"spec.md", "translator.py", "reference.py", "generator.py", "faults.py"}
+    allowed_top = {"spec.md", "domain.json", "translator.py", "reference.py", "generator.py", "faults.py"}
     if norm not in allowed_top and parts[0] != "examples":
         raise XiryuError(
             f"unexpected file {norm!r} in LLM bundle (allowed: {sorted(allowed_top)} and examples/*)"

@@ -151,9 +151,10 @@ def _add_reference_budget_args(p: argparse.ArgumentParser) -> None:
         default=None,
         metavar="SECONDS",
         help=(
-            "Domain DSL only: wall-clock budget for the independent reference cross-check per spec "
-            f"(default: {DEFAULT_REFERENCE_TIMEOUT_S:g}); over budget -> verdict only if 1-step "
-            "translation validation passed, otherwise no verdict (exit 2)"
+            "Domain DSL only: wall-clock budget for the independent reference's explicit search "
+            f"(evaluate) per spec (default: {DEFAULT_REFERENCE_TIMEOUT_S:g}); over budget -> verdict only "
+            "if 1-step translation validation passed, otherwise no verdict (exit 2). The reference's "
+            f"semantics() for translation validation gets max(this, {DEFAULT_REFERENCE_TIMEOUT_S:g}) seconds"
         ),
     )
     p.add_argument(
@@ -162,7 +163,7 @@ def _add_reference_budget_args(p: argparse.ArgumentParser) -> None:
         default=None,
         metavar="MiB",
         help=(
-            "Domain DSL only: address-space limit for the reference cross-check process "
+            "Domain DSL only: address-space limit for each reference process (evaluate and semantics) "
             f"(default: {DEFAULT_REFERENCE_MEMORY_MB}); over budget -> as for --reference-timeout"
         ),
     )

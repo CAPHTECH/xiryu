@@ -96,12 +96,21 @@ def _is_name(x: Any) -> bool:
     )
 
 
+def printable(x: str) -> str:
+    """`x` with every non-printable character (control characters, newlines, bidi/format
+    characters, line/paragraph separators, ...) replaced by a visible escape, so that text from
+    untrusted domain code cannot forge or hide lines in the CLI output."""
+    if x.isprintable():
+        return x
+    return "".join(ch if ch.isprintable() else f"\\u{{{ord(ch):x}}}" for ch in x)
+
+
 def _plain_label(x: Any, default: str) -> str:
     if x is None:
         return default
     if not isinstance(x, str) or len(x) > MAX_NAME_LEN:
         raise SemanticsError(f"label {x!r} must be a string of at most {MAX_NAME_LEN} characters")
-    return x
+    return printable(x)
 
 
 def _is_enum_value(x: Any) -> bool:
@@ -533,7 +542,11 @@ def validate_translation(sem: BSemantics, spec: bc.Spec) -> TVResult:
         ("Init", "init", 1, bc._make_and(tuple(spec.inits)), sem.init, ""),
         ("Assume", "rule", 1, bc._make_and(tuple(spec.rules)), sem.assume, ""),
     ]
-    if spec.actions:
+    if sem.horizon == 0:
+        # No step is ever taken (BMC phase 0 only): the step relation cannot affect the verdict,
+        # so no Trans obligation is needed (the correspondence above is still required).
+        pass
+    elif spec.actions:
         for t in sem.transitions:
             a = acts[t.name]
             jobs.append(
@@ -608,3 +621,312 @@ def replay_trace(sem: BSemantics, trace: list[dict]) -> list[dict]:
     if not eval_b(sem.bad, trace[-1], None):
         raise ValueError("the last step is not a bad state of the independent semantics")
     return out
+
+
+# ------------------------------------------------- Explicit-state interpreter of Side B
+# A generic explicit-state reading of the Side B data, used by the acceptance gate to check
+# `semantics()` against the reference's own `evaluate()` on every corpus program (verdict and
+# shallowest violating depth). It shares no code with any domain's reference.py and does not use
+# the CNF encoders above. Semantics (the bounded reading that TV equates with the `.xry`, see
+# docs/domain-dsl.en.md section 3.1): a violation at depth d is a sequence s_0..s_d of domain
+# states with Init(s_0), Assume(s_i) for every i <= d, for each step one transition t with
+# T_t(s_i, s_i+1), and Bad(s_d); VACUOUS if no state satisfies Init and Assume; VERIFIED if no
+# violation exists at any depth 0..horizon.
+class ExploreBudget(Exception):
+    """The explicit-state interpreter exceeded its state budget."""
+
+
+def _subst(e: tuple, layer: str, s: dict) -> tuple:
+    """Replace the `layer` atoms of `e` by their values in `s`, folding constants."""
+    op = e[0]
+    if op == "const":
+        return e
+    if op == layer:
+        return _TRUE if s[e[1]] == e[2] else _FALSE
+    if op in ("cur", "next"):
+        return e
+    if op == "not":
+        x = _subst(e[1], layer, s)
+        if x[0] == "const":
+            return _FALSE if x[1] else _TRUE
+        return ("not", x)
+    is_and = op == "and"
+    items: list[tuple] = []
+    for sub in e[1]:
+        y = _subst(sub, layer, s)
+        if y[0] == "const":
+            if y[1] != is_and:  # False in an and / True in an or decides
+                return y
+            continue
+        if y[0] == op:
+            items.extend(y[1])
+        else:
+            items.append(y)
+    if not items:
+        return _TRUE if is_and else _FALSE
+    if len(items) == 1:
+        return items[0]
+    return (op, tuple(items))
+
+
+def _eval3(e: tuple, layer: str, asg: dict):
+    """Three-valued value of `e` (atoms of `layer` only) under the partial assignment `asg`."""
+    op = e[0]
+    if op == "const":
+        return e[1]
+    if op == layer:
+        v = asg.get(e[1], _UNSET)
+        return None if v is _UNSET else v == e[2]
+    if op in ("cur", "next"):
+        raise ValueError(f"unexpected {op} atom")
+    if op == "not":
+        x = _eval3(e[1], layer, asg)
+        return None if x is None else not x
+    unknown = False
+    for sub in e[1]:
+        y = _eval3(sub, layer, asg)
+        if y is None:
+            unknown = True
+        elif y == (op == "or"):
+            return y
+    return None if unknown else (op == "and")
+
+
+_UNSET = object()
+
+
+def _atom_vars(e: tuple, layer: str, out: set) -> set:
+    op = e[0]
+    if op == layer:
+        out.add(e[1])
+    elif op == "not":
+        _atom_vars(e[1], layer, out)
+    elif op in ("and", "or"):
+        for sub in e[1]:
+            _atom_vars(sub, layer, out)
+    return out
+
+
+def _models(sem: BSemantics, e: tuple, layer: str, cap: int) -> list[dict]:
+    """All assignments of the domain variables (layer `layer`) satisfying `e` (no other atoms)."""
+    if e[0] == "const" and not e[1]:
+        return []
+    dom = {v.name: list(v.values) for v in sem.vars}
+    conj = e[1] if e[0] == "and" else (() if e[0] == "const" else (e,))
+    rest: list[tuple] = []
+    for c in conj:
+        if c[0] == layer:
+            dom[c[1]] = [c[2]] if c[2] in dom[c[1]] else []
+        elif c[0] == "not" and c[1][0] == layer:
+            dom[c[1][1]] = [x for x in dom[c[1][1]] if x != c[1][2]]
+        else:
+            rest.append(c)
+    if any(not d for d in dom.values()):
+        return []
+    # Group the remaining conjuncts into components over shared variables.
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        while parent.get(x, x) != x:
+            x = parent[x]
+        return x
+
+    cvars = []
+    for c in rest:
+        vs = sorted(_atom_vars(c, layer, set()))
+        cvars.append(vs)
+        for a in vs[1:]:
+            ra, rb = find(vs[0]), find(a)
+            if ra != rb:
+                parent[rb] = ra
+    groups: dict[str, list[int]] = {}
+    for i, vs in enumerate(cvars):
+        if not vs:
+            if not _eval3(rest[i], layer, {}):
+                return []
+            continue
+        groups.setdefault(find(vs[0]), []).append(i)
+    constrained: set[str] = set()
+    parts: list[list[dict]] = []
+    for idxs in groups.values():
+        gvars = sorted({v for i in idxs for v in cvars[i]})
+        constrained.update(gvars)
+        gcon = [rest[i] for i in idxs]
+        sols: list[dict] = []
+        asg: dict = {}
+
+        def search(k: int) -> None:
+            if k == len(gvars):
+                sols.append(dict(asg))
+                if len(sols) > cap:
+                    raise ExploreBudget(f"more than {cap} assignments")
+                return
+            name = gvars[k]
+            for val in dom[name]:
+                asg[name] = val
+                if all(_eval3(c, layer, asg) is not False for c in gcon):
+                    search(k + 1)
+                del asg[name]
+
+        search(0)
+        if not sols:
+            return []
+        parts.append(sols)
+    for v in sem.vars:
+        if v.name not in constrained:
+            parts.append([{v.name: x} for x in dom[v.name]])
+    total = 1
+    for p_ in parts:
+        total *= len(p_)
+        if total > cap:
+            raise ExploreBudget(f"more than {cap} assignments")
+    out: list[dict] = [{}]
+    for p_ in parts:
+        out = [{**a, **b} for a in out for b in p_]
+    return out
+
+
+@dataclass
+class ExploreResult:
+    status: str  # "VERIFIED" | "VIOLATION" | "VACUOUS"
+    depth: int | None
+    states: int
+
+
+def explore(sem: BSemantics, max_states: int = 200_000) -> ExploreResult:
+    """Breadth-first explicit-state reading of the Side B data (see the comment above)."""
+    names = [v.name for v in sem.vars]
+    key = lambda st: tuple(st[n] for n in names)  # noqa: E731
+    init_expr = _fold(("and", (sem.init, sem.assume)))
+    init_states = _models(sem, init_expr, "cur", max_states)
+    if not init_states:
+        return ExploreResult("VACUOUS", None, 0)
+    seen = set()
+    frontier = []
+    for st in init_states:
+        k = key(st)
+        if k in seen:
+            continue
+        seen.add(k)
+        if eval_b(sem.bad, st, None):
+            return ExploreResult("VIOLATION", 0, len(seen))
+        frontier.append(st)
+    for depth in range(1, sem.horizon + 1):
+        nxt = []
+        for st in frontier:
+            for t in sem.transitions:
+                res = _subst(t.rel, "cur", st)
+                for st2 in _models(sem, res, "next", max_states):
+                    k = key(st2)
+                    if k in seen or not eval_b(sem.assume, st2, None):
+                        continue
+                    seen.add(k)
+                    if len(seen) > max_states:
+                        raise ExploreBudget(f"more than {max_states} states")
+                    if eval_b(sem.bad, st2, None):
+                        return ExploreResult("VIOLATION", depth, len(seen))
+                    nxt.append(st2)
+        if not nxt:
+            break
+        frontier = nxt
+    return ExploreResult("VERIFIED", None, len(seen))
+
+
+def _fold(e: tuple) -> tuple:
+    """Constant-fold `e` (no substitution)."""
+    return _subst(e, "_none_", {})
+
+
+# ------------------------------------------------ Size metrics and position mutants
+# Used by the acceptance gate's size coverage: the corpus must contain programs at the domain's
+# declared sizes, and for every position up to those sizes a generic mutation of the Side B data
+# at that position must change the interpreted verdict (or shallowest depth) on some corpus
+# programs, so that position-dependent slips (e.g. "the 13th flag is not initialised") in
+# semantics() or in the translator cannot hide in positions the corpus never exercises.
+COVERAGE_KEYS = ("bool_vars", "int_vars", "int_max", "enum_values", "horizon", "transitions")
+POSITION_MUTANT_KINDS = (
+    # (kind, coverage key giving the number of positions, description)
+    ("init-free-bool", "bool_vars", "Init leaves the k-th bool variable unconstrained"),
+    ("havoc-bool", "bool_vars", "every transition leaves the next value of the k-th bool variable unconstrained"),
+    ("init-free-int", "int_vars", "Init leaves the k-th int variable unconstrained"),
+    ("havoc-int", "int_vars", "every transition leaves the next value of the k-th int variable unconstrained"),
+    ("drop-enum-value", "enum_values", "the k-th value of every enum variable does not exist"),
+    ("drop-transition", "transitions", "the k-th transition never fires"),
+)
+
+
+def size_metrics(sem: BSemantics) -> dict:
+    ints = [v for v in sem.vars if v.kind == "int"]
+    enums = [v for v in sem.vars if v.kind == "enum"]
+    return {
+        "bool_vars": sum(1 for v in sem.vars if v.kind == "bool"),
+        "int_vars": len(ints),
+        "int_max": max((max(v.values) for v in ints), default=0),
+        "enum_values": max((len(v.values) for v in enums), default=0),
+        "horizon": sem.horizon,
+        "transitions": len(sem.transitions),
+    }
+
+
+def _map_expr(e: tuple, fn) -> tuple:
+    """Bottom-up rewrite of atoms with `fn(atom) -> expr`."""
+    op = e[0]
+    if op in ("cur", "next"):
+        return fn(e)
+    if op == "const":
+        return e
+    if op == "not":
+        return ("not", _map_expr(e[1], fn))
+    return (op, tuple(_map_expr(x, fn) for x in e[1]))
+
+
+def _exists(e: tuple, layer: str, var: BVar) -> tuple:
+    """Existential quantification of `var`'s `layer` value in `e`."""
+    return ("or", tuple(
+        _map_expr(e, lambda a, x=x: (_TRUE if a[2] == x else _FALSE) if a[0] == layer and a[1] == var.name else a)
+        for x in var.values
+    ))
+
+
+def mutate_semantics(sem: BSemantics, kind: str, pos: int) -> BSemantics | None:
+    """The position mutant `kind` at position `pos`, or None if `sem` has no such position."""
+    from dataclasses import replace as _replace
+
+    if kind in ("init-free-bool", "havoc-bool", "init-free-int", "havoc-int"):
+        want = "bool" if kind.endswith("bool") else "int"
+        vs = [v for v in sem.vars if v.kind == want]
+        if pos >= len(vs):
+            return None
+        var = vs[pos]
+        if kind.startswith("init-free"):
+            return _replace(sem, init=_exists(sem.init, "cur", var))
+        return _replace(sem, transitions=tuple(_replace(t, rel=_exists(t.rel, "next", var)) for t in sem.transitions))
+    if kind == "drop-enum-value":
+        enums = [v for v in sem.vars if v.kind == "enum" and pos < len(v.values)]
+        if not enums:
+            return None
+        gone = {v.name: v.values[pos] for v in enums}
+
+        def fn(a):
+            return _FALSE if gone.get(a[1], _UNSET) == a[2] else a
+
+        new_vars = tuple(
+            _replace(v, values=tuple(x for x in v.values if x != gone[v.name])) if v.name in gone else v
+            for v in sem.vars
+        )
+        return BSemantics(
+            sem.horizon,
+            new_vars,
+            {v.name: v for v in new_vars},
+            _map_expr(sem.init, fn),
+            _map_expr(sem.assume, fn),
+            tuple(_replace(t, rel=_map_expr(t.rel, fn)) for t in sem.transitions),
+            _map_expr(sem.bad, fn),
+        )
+    if kind == "drop-transition":
+        if pos >= len(sem.transitions):
+            return None
+        trs = list(sem.transitions)
+        trs[pos] = _replace(trs[pos], rel=_FALSE)
+        return _replace(sem, transitions=tuple(trs))
+    raise ValueError(f"unknown position mutant {kind!r}")

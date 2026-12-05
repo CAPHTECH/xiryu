@@ -108,7 +108,9 @@ statement is false. A file with no defs is VERIFIED vacuously, so check the expe
   and/or the reference's explicit search agreed (Detail: `cross-checked by independent reference: ...`; for
   VIOLATION also on the shallowest step). Say which one the Detail shows. Quote the domain-level
   counterexample; a `.xry` trace labelled NOT independently confirmed is the translator's word only. The
-  translator and the reference can still share a misreading of the domain's `spec.md`.
+  translator and the reference can still share a misreading of the domain's `spec.md`. A
+  `TV not applicable` translation is refused (`DOMAIN MISMATCH`) for domains whose `domain.json` says
+  translation validation is `required` (the shipped `approval_flow`).
 
 ## Guardrails
 
