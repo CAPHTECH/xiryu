@@ -26,8 +26,10 @@ def forge_from_requirements(
         raise ToolError(f"LLM command not found: {llm_cmd[0]}") from e
     except OSError as e:
         raise ToolError(f"cannot run LLM command {llm_cmd[0]}: {e.strerror or e}") from e
+    # Both streams are decoded strictly, as for every other tool (runner._run_tool):
+    # non-UTF-8 stdout or stderr is an ERROR, whatever the exit code.
     try:
-        stdout, stderr = proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8", "replace")
+        stdout, stderr = proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
     except UnicodeDecodeError as e:
         raise ToolError(f"LLM command wrote non-UTF-8 output: {llm_cmd[0]}") from e
     if proc.returncode != 0:
@@ -37,14 +39,17 @@ def forge_from_requirements(
 
     lines = [l for l in stdout.strip().splitlines() if not l.strip().startswith("```")]
     generated = "\n".join(lines) + "\n"
+    # The file gets the UTF-8 bytes of exactly the text verified below (never the platform
+    # default encoding), so `check` on it reads the same text back.
+    data = generated.encode("utf-8")
     try:
-        out_xry_path.write_text(generated)
+        out_xry_path.write_bytes(data)
     except OSError as e:
         raise InputFileError(f"cannot write {out_xry_path}: {e.strerror or e}") from e
     print(f"[forge] Wrote: {out_xry_path}")
 
     try:
-        res = verify_text(generated)
+        res = verify_text(data.decode("utf-8"))
     except XrySpecError as e:
         print(f"[forge] Generated .xry is invalid: {e}")
         return 2

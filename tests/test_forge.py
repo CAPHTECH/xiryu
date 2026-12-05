@@ -111,5 +111,94 @@ class ForgeTest(unittest.TestCase):
         self.assert_one_line_error(proc, "LLM command not found")
         self.assertFalse(self.out.exists())
 
+    # R4 (round 2, N3/N4): the -o file holds the UTF-8 bytes of exactly the verified text,
+    # whatever the platform default encoding; LLM stdout and stderr are both decoded strictly.
+
+    def raw_llm(self, stdout: bytes, stderr: bytes = b"") -> str:
+        (self.tmp / "out.bin").write_bytes(stdout)
+        (self.tmp / "err.bin").write_bytes(stderr)
+        script = self.tmp / "raw_llm.sh"
+        script.write_text(
+            "#!/bin/sh\ncat > /dev/null\n"
+            f"cat '{self.tmp}/out.bin'\ncat '{self.tmp}/err.bin' >&2\n",
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+        return str(script)
+
+    @requires_cadical
+    @requires_kernel
+    def test_non_ascii_comment_round_trips_under_any_default_encoding(self):
+        spec = GOOD_SPEC + "# café ✓ 犀龍\n"
+        for label, extra in (("utf-8 default", {}), ("ascii default", ASCII_LOCALE)):
+            with self.subTest(label):
+                if self.out.exists():
+                    self.out.unlink()
+                env = {**os.environ, **extra}
+                proc = run_cli("forge", REQ, "-o", str(self.out), "--llm-cmd",
+                               self.raw_llm(spec.encode("utf-8")), env=env)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(result_line(proc.stdout), "VERIFIED")
+                self.assertEqual(self.out.read_bytes(), spec.encode("utf-8"))
+                again = run_cli("check", str(self.out), env=env)
+                self.assertEqual((again.returncode, result_line(again.stdout)), (0, "VERIFIED"),
+                                 again.stdout + again.stderr)
+
+    def test_non_utf8_llm_stdout_is_error(self):
+        proc = self.forge(self.raw_llm(GOOD_SPEC.encode() + b"# caf\xe9\n"))
+        self.assert_one_line_error(proc, "non-UTF-8")
+        self.assertFalse(self.out.exists())
+
+    def test_non_utf8_llm_stderr_is_error(self):
+        proc = self.forge(self.raw_llm(GOOD_SPEC.encode(), b"warn \xff\n"))
+        self.assert_one_line_error(proc, "non-UTF-8")
+        self.assertFalse(self.out.exists())
+
+    def test_utf8_llm_stderr_is_fine(self):
+        # control for the test above: valid UTF-8 diagnostics do not affect the run
+        proc = self.forge(self.raw_llm(b"not a spec\n", "警告\n".encode("utf-8")))
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("[forge] Generated .xry is invalid", proc.stdout)
+
+
+# A platform whose default (locale) encoding is ASCII, not UTF-8: C locale with UTF-8 mode
+# and locale coercion disabled.
+ASCII_LOCALE = {"LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0",
+                "PYTHONIOENCODING": ""}
+
+
+class NonUtf8DefaultEncodingTest(unittest.TestCase):
+    """Non-ASCII text in messages never turns the one-line error contract into a traceback."""
+
+    def test_spec_error_with_non_ascii_text_under_ascii_locale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = Path(tmp) / "s.xry"
+            spec.write_bytes("mode bmc\nvar café\n".encode("utf-8"))
+            proc = run_cli("check", str(spec), env={**os.environ, **ASCII_LOCALE})
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        lines = proc.stderr.strip().splitlines()
+        self.assertEqual(len(lines), 1, proc.stderr)
+        self.assertTrue(lines[0].startswith("[xiryu] SPEC ERROR: "), lines[0])
+
+    def test_forge_invalid_non_ascii_spec_under_ascii_locale(self):
+        # `[forge] Generated .xry is invalid: ...` goes to stdout and echoes the bad text
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "out.bin").write_bytes("mode bmc\nvar café\n".encode("utf-8"))
+            script = t / "llm.sh"
+            script.write_text(f"#!/bin/sh\ncat > /dev/null\ncat '{t}/out.bin'\n", encoding="utf-8")
+            script.chmod(0o755)
+            proc = run_cli("forge", REQ, "-o", str(t / "g.xry"), "--llm-cmd", str(script),
+                           env={**os.environ, **ASCII_LOCALE})
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertIn("[forge] Generated .xry is invalid: Invalid name", proc.stdout)
+
+    def test_help_under_ascii_locale(self):
+        proc = run_cli("--help", env={**os.environ, **ASCII_LOCALE})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("usage: xiryu", proc.stdout)
+
 if __name__ == "__main__":
     unittest.main()

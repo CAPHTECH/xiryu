@@ -19,6 +19,11 @@ from runner import XiryuError, print_check_result, run_pipeline, run_tt_proof
 
 
 def main() -> None:
+    # Messages may echo non-ASCII spec text; on a console whose encoding cannot represent it
+    # print an escape instead of failing with UnicodeEncodeError (a traceback, not exit 2).
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(
         prog="xiryu",
         description="xiryu (犀龍): AI-forged DSFL + Minimal Trusted Proof Kernels (DRAT & Dependent Types)",

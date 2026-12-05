@@ -41,10 +41,10 @@ without the kernel, because counterexamples are not kernel-checked.
 
 `forge <requirements.md> [-o out.xry] [--llm-cmd "CMD"]` sends `xiryu-forge/prompts/forge_system.md` +
 the requirements on stdin to `CMD` (split with shell rules; default `claude -p`), strips lines starting with
-```` ``` ````, writes the rest to `-o` (default `generated.xry` in the cwd, overwritten), then runs `check`
+```` ``` ````, writes the rest to `-o` as UTF-8 (default `generated.xry` in the cwd, overwritten), then runs `check`
 and exits like `check` (0/1/3/4). Exit 2 with one `[xiryu] ERROR: <msg>` line on stderr if the requirements
 file cannot be read, `-o` cannot be written, `--llm-cmd` is empty or cannot be split, or the LLM command is not
-found, fails or writes non-UTF-8 output (as well as for the `check` errors above); exit 2 with
+found, fails or writes non-UTF-8 output on stdout or stderr (as well as for the `check` errors above); exit 2 with
 `[forge] Generated .xry is invalid: <msg>` on stdout if the generated spec is invalid. Treat the generated spec like your own draft:
 read it, fix it, and apply the VERIFIED checklist. For offline testing use a fake command:
 

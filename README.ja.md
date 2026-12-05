@@ -9,7 +9,7 @@
 ## 名前の由来
 
 安曇野の民話（泉小太郎伝説）に登場する **犀龍** に由来します。
-* **犀（Rhino / `xiryu-kernel` & `xiryu-tt`）:** 外部依存ゼロ・各数百行のRust製の極小検証カーネル（TCB）。全行を人が監査できる大きさです。行数（`wc -l`、コメントと空行を含む）は、`xiryu-kernel/src/main.rs` が580行で、そのうちチェッカ本体は約268行（1〜268行目）、残りは Kani のハーネスと単体テストです。`xiryu-kernel/src/bin/xiryu-tt.rs` は432行です（テストは `xiryu-kernel/tests/` にあり、この数に含みません）。形式的に検査しているのは DRAT カーネルの一部だけで、`xiryu-tt` には形式的な証明がありません（[xiryu 自身の検証](#xiryu-自身の検証chain-of-trust) を参照）。
+* **犀（Rhino / `xiryu-kernel` & `xiryu-tt`）:** 外部依存ゼロ・各数百行のRust製の極小検証カーネル（TCB）。全行を人が監査できる大きさです。行数（`wc -l`、コメントと空行を含む）は、`xiryu-kernel/src/main.rs` が614行で、そのうちチェッカ本体は約302行（1〜302行目）、残りは Kani のハーネスと単体テストです。`xiryu-kernel/src/bin/xiryu-tt.rs` は432行です（テストは `xiryu-kernel/tests/` にあり、この数に含みません）。形式的に検査しているのは DRAT カーネルの一部だけで、`xiryu-tt` には形式的な証明がありません（[xiryu 自身の検証](#xiryu-自身の検証chain-of-trust) を参照）。
 * **龍（Dragon / `xiryu-forge`）:** 対象プロジェクトの要件定義やドメインに合わせて変幻自在にDSL・エンコーダ・証明項を動的生成するAIフロントエンド。
 
 生成と検証を分離する（**de Bruijn 基準** を AI に適用する）ことで、信頼できない AI の出力から数学的な確実性を引き出します。
@@ -83,7 +83,7 @@ python3 xiryu.py forge examples/poc_approval/requirements.md -o out.xry --llm-cm
 | `check`, `forge` | `VERIFIED` | 0 | すべての UNSAT 証明書を `xiryu-kernel` が受理した。範囲は `Detail:` 行に出る: `VERIFIED UP TO N STEPS (BMC)` = 遷移 N 回以内に禁止状態へ到達しない。`INFINITE-STEP VERIFIED (k-Induction)` = 任意の深さで到達しない。`NO LASSO WITHIN N STEPS (bounded LTL)` = 遷移 N 回以内の Lasso 型反例がない（有界であり、活性の完全な証明ではない）。 |
 | | `VIOLATION` | 1 | `init` から始まる反例トレース（ソルバのモデル。使う前に、すべての CNF 変数にちょうど1回値が割り当てられ、すべての節を満たすことを確かめるが、カーネルは検査しない）。BMC と k-帰納法のトレースは、違反する最短の深さで終わる。LTL のトレースはちょうど N 回の遷移を持ち（指定した上限。最短の Lasso とは限らない）、最後のステップは `[LOOP START]` のステップと等しい。 |
 | | `SPEC ERROR` | 2 | `.xry` が不正。stderr に `[xiryu] SPEC ERROR: <メッセージ>` を1行出し、何も検証しない（`forge` では代わりに `[forge] Generated .xry is invalid: <メッセージ>`）。 |
-| | `ERROR` | 2 | CaDiCaL やカーネルがない、入力ファイルを読めない、またはツールの失敗: CaDiCaL を起動できない、10/20 以外の終了コード、UTF-8 でない出力、欠けた・矛盾した・節を偽にするモデルでの SAT、証明ファイルのない UNSAT。カーネルを起動できない、シグナルで終了した、想定外の終了コード。stderr に `[xiryu] ERROR: <メッセージ>` を1行出し、`Result:` 行は出さない。`forge` は、要求ファイルを読めない、`-o` のファイルに書けない、`--llm-cmd` が空または分割できない、LLM コマンドが見つからない・失敗した・UTF-8 でない出力を返した場合も同じ行を出す。 |
+| | `ERROR` | 2 | CaDiCaL やカーネルがない、入力ファイルを読めない、またはツールの失敗: CaDiCaL を起動できない、10/20 以外の終了コード、UTF-8 でない出力、欠けた・矛盾した・節を偽にするモデルでの SAT、証明ファイルのない UNSAT。カーネルを起動できない、シグナルで終了した、想定外の終了コード。stderr に `[xiryu] ERROR: <メッセージ>` を1行出し、`Result:` 行は出さない。`forge` は、要求ファイルを読めない、`-o` のファイルに書けない、`--llm-cmd` が空または分割できない、LLM コマンドが見つからない・失敗した・UTF-8 でない出力を返した（stdout と stderr のどちらでも）場合も同じ行を出す。 |
 | | `INCONCLUSIVE` | 3 | k-帰納法のみ。`init` から `steps` 回以内の違反はない（カーネル検証済み）が、帰納ステップが失敗した。表示されるトレースは帰納法の反例（CTI）で、Step 0 は到達不能な状態かもしれない。その状態を除く補助の `forbid` 不変条件を足すか、`steps` を増やす。 |
 | | `VACUOUS` | 3 | `init` と `rule` の制約が矛盾している（Step 0 での UNSAT をカーネルが検証済み）。このため VERIFIED は無意味になる。 |
 | | `REJECTED` | 4 | ソルバの UNSAT 証明書（検証フェーズまたは矛盾チェック）を `xiryu-kernel` が拒否した: 証明が UNSAT を示さない、または証明や CNF を構文解析できない（カーネルの終了コード 1 または 2）。どちらの結論も出ない。 |
@@ -94,7 +94,7 @@ python3 xiryu.py forge examples/poc_approval/requirements.md -o out.xry --llm-cm
 
 コマンドライン引数の誤り（argparse）も終了コード 2 です。
 
-入力ファイルはちょうど1回だけ読み、結果はその読んだバイト列についてのものです。`check`、`meta`、`prove` はパイプでも動きます（`... | python3 xiryu.py prove /dev/stdin`）。`meta` は同じスナップショットを検証し、そこからミュータントを作ります。`prove` は読んだバイト列の読み取り専用コピーを `xiryu-tt` に渡します。UNSAT の主張ごとに、カーネルはコンパイル済み CNF の専用コピーを検査します。このコピーはソルバの実行前に書き、実行後にコンパイル済みの式とバイト単位で比較するので、ソルバが入力ファイルを書き換えても検証対象は変わりません。ただしカーネルが受理した証明が示すのは「この CNF が UNSAT」であることだけで、`.xry` から CNF への変換（Python、信頼しない層）は検証されません。
+入力ファイルはちょうど1回だけ読み、結果はその読んだバイト列についてのものです。`check`、`meta`、`prove` はパイプでも動きます（`... | python3 xiryu.py prove /dev/stdin`）。`meta` は同じスナップショットを検証し、そこからミュータントを作ります。`prove` は読んだバイト列の読み取り専用コピーを `xiryu-tt` に渡します。UNSAT の主張ごとに、ランナーはメモリ上に保持したコンパイル済み CNF のバイト列をカーネルの標準入力に渡します（`xiryu-kernel - proof.drat`）。式としてファイルを開き直すことはないので、ソルバの入力ファイルや他のファイルを書き換えても検証対象は変わりません。DRAT 証明は、ソルバの終了後にカーネルが読むファイルのままです。証明はもともと信頼しない入力で、書き換えられても拒否されるだけで、充足可能な CNF が通ることはありません。残る信頼の前提は次のとおりです。`xiryu-kernel/target/debug/` のカーネルと、CNF をコンパイルして渡す Python のランナーが改ざんされていないこと（CaDiCaL は同じユーザーで動き、隔離していません）。また `.xry` から CNF への変換（Python、信頼しない層）は検証されず、カーネルが受理した証明が示すのは「この CNF が UNSAT」であることだけです。`forge` は生成した仕様を、検証したテキストそのものの UTF-8 バイト列として `-o` に書きます。
 
 ### 3. テストの実行
 

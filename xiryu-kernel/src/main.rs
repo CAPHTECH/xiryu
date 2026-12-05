@@ -1,14 +1,39 @@
 use std::env;
 use std::fs;
+use std::io::{self, Read};
 use std::process;
 
 type Lit = i32;
 type Clause = Vec<Lit>;
 
-/// Parse one DIMACS literal. `i32::MIN` is rejected: its variable (2^31) has no positive
-/// literal in `i32`, and negating it overflows (panic in debug, wrap-around in release).
+/// Canonical decimal digits: `0`, or a nonzero digit followed by digits (no sign, no
+/// leading zero).
+fn is_canonical_digits(s: &str) -> bool {
+    match s.as_bytes() {
+        [b'0'] => true,
+        [b'1'..=b'9', rest @ ..] => rest.iter().all(u8::is_ascii_digit),
+        _ => false,
+    }
+}
+
+/// Parse one DIMACS literal, canonical spelling only: exactly `0` (the terminator), or
+/// `-?[1-9][0-9]*`. `-0`, `+0`, `00`, `+1`, `01`, `-01` are rejected, so the terminator is a
+/// token, not any text that happens to denote zero. `i32::MIN` is rejected: its variable
+/// (2^31) has no positive literal in `i32`, and negating it overflows.
 fn parse_lit(tok: &str) -> Option<Lit> {
+    let digits = tok.strip_prefix('-').unwrap_or(tok);
+    if !is_canonical_digits(digits) || tok == "-0" {
+        return None;
+    }
     tok.parse::<Lit>().ok().filter(|&l| l != Lit::MIN)
+}
+
+/// A header count: canonical non-negative decimal.
+fn parse_count(tok: &str) -> Option<usize> {
+    if !is_canonical_digits(tok) {
+        return None;
+    }
+    tok.parse().ok()
 }
 
 #[derive(Debug)]
@@ -29,15 +54,16 @@ fn parse_cnf(content: &str) -> Result<(usize, Vec<Clause>), String> {
             continue;
         }
         if line.starts_with("p cnf") {
+            // Exactly `p cnf <nvars> <nclauses>` (any whitespace between the four tokens).
             let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() < 4 {
+            if parts.len() != 4 || parts[1] != "cnf" {
                 return Err("Invalid DIMACS header".into());
             }
             if header_clauses.is_some() {
                 return Err("Duplicate DIMACS header".into());
             }
-            num_vars = parts[2].parse().map_err(|_| "Invalid var count")?;
-            header_clauses = Some(parts[3].parse().map_err(|_| "Invalid clause count")?);
+            num_vars = parse_count(parts[2]).ok_or("Invalid var count")?;
+            header_clauses = Some(parse_count(parts[3]).ok_or("Invalid clause count")?);
             continue;
         }
         for tok in line.split_whitespace() {
@@ -232,11 +258,19 @@ fn verify(mut num_vars: usize, mut clauses: Vec<Clause>, steps: Vec<ProofStep>) 
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() != 3 {
-        eprintln!("Usage: xiryu-kernel <formula.cnf> <proof.drat>");
+        eprintln!("Usage: xiryu-kernel <formula.cnf | -> <proof.drat>   (`-`: read the CNF from stdin)");
         process::exit(2);
     }
 
-    let cnf_str = fs::read_to_string(&args[1]).unwrap_or_else(|e| {
+    // `-` reads the CNF from stdin, so a caller can pass the exact bytes it holds instead of
+    // a path that is opened again later. The proof is always a path (it is untrusted input).
+    let cnf_read = if args[1] == "-" {
+        let mut s = String::new();
+        io::stdin().read_to_string(&mut s).map(|_| s)
+    } else {
+        fs::read_to_string(&args[1])
+    };
+    let cnf_str = cnf_read.unwrap_or_else(|e| {
         eprintln!("Error reading CNF: {}", e);
         process::exit(2);
     });

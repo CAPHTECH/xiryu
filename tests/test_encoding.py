@@ -5,6 +5,8 @@ mangling mapped `a==_x` and `a_==x` to the same bit), duplicate / empty declarat
 SPEC ERRORs, signed `int` ranges work end to end, and trace decoding inverts the encoding.
 """
 import random
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -180,6 +182,63 @@ class AllocationTest(unittest.TestCase):
         (decl,) = spec.decls
         self.assertEqual(decl.values, (-2, -1, 0, 1))
         self.assertEqual([a for a in bc.sanity_cnf(spec).atoms], [("n", v) for v in (-2, -1, 0, 1)])
+
+
+class DomainWidthLimitTest(unittest.TestCase):
+    """R5 (round 2, N2): an int range / enum wider than bmc_compiler.MAX_DOMAIN_VALUES is a
+    SPEC ERROR (exit 2), detected arithmetically before the domain is materialized."""
+
+    def setUp(self):
+        import bmc_compiler as bc
+        self.bc = bc
+        self.max = bc.MAX_DOMAIN_VALUES
+
+    def test_limit_is_documented_value(self):
+        self.assertEqual(self.max, 1024)
+
+    def test_boundary(self):
+        bc, m = self.bc, self.max
+        ok = [f"int n 0..{m - 1}\nforbid n==0\n", f"int n -5..{m - 6}\nforbid n==0\n",
+              "enum e = " + " | ".join(f"v{i}" for i in range(m)) + "\nforbid e==v0\n"]
+        for text in ok:
+            self.assertEqual(len(bc.parse_spec(text).decls[0].values), m)
+        bad = [f"int n 0..{m}\nforbid n==0\n", f"int n -1..{m - 1}\nforbid n==0\n",
+               "enum e = " + " | ".join(f"v{i}" for i in range(m + 1)) + "\nforbid e==v0\n"]
+        for text in bad:
+            with self.assertRaisesRegex(bc.XrySpecError, f"{m + 1} values.*at most {m}"):
+                bc.parse_spec(text)
+
+    def test_huge_ranges_are_spec_errors_on_the_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for rng in ("0..9223372036854775807", "-9223372036854775808..9223372036854775807",
+                        "0.." + "9" * 4000):
+                with self.subTest(rng=rng[:30]):
+                    proc = run_cli("check", write(tmp, f"int n {rng}\nforbid n==0\n"))
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertNotIn("Traceback", proc.stderr)
+                    lines = proc.stderr.strip().splitlines()
+                    self.assertEqual(len(lines), 1, proc.stderr)
+                    self.assertTrue(lines[0].startswith("[xiryu] SPEC ERROR: "), lines[0])
+                    self.assertIn("at most", lines[0])
+
+    def test_huge_range_is_rejected_without_allocating(self):
+        # Under a 512 MiB address-space limit: materializing 10^9 values (or even the
+        # pairwise one-hot clauses of a far smaller domain) would raise MemoryError.
+        code = (
+            "import resource, sys\n"
+            f"sys.path.insert(0, {str(Path(__file__).resolve().parent.parent / 'xiryu-forge')!r})\n"
+            "import bmc_compiler as bc\n"
+            "resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20))\n"
+            "for text in ('int n 0..1000000000\\nforbid n==0\\n',\n"
+            "             'int n 0..99999999999999999999\\nforbid n==0\\n'):\n"
+            "    try:\n"
+            "        bc.parse_spec(text)\n"
+            "    except bc.XrySpecError as e:\n"
+            "        print('SPEC ERROR', e)\n"
+        )
+        proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.count("SPEC ERROR"), 2, proc.stdout + proc.stderr)
 
 
 if __name__ == "__main__":
