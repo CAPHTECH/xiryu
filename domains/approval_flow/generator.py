@@ -45,30 +45,81 @@ def _targeted_probe(rng: random.Random, index: int) -> tuple[str, dict] | None:
         return body, {"kind": "invalid"}
 
     if mod == 5:
-        # Clear + inc + `<` comparison boundary (catches F4, F5, F7, F12)
-        variant = (index // 25) % 3
-        lines = [
-            "# targeted counter and clear boundary",
-            "",
+        # Reset-dependent and reset-exactness probes (catches M05, F15, F16, M02, M04)
+        if (index // 25) % 2 == 0:
+            return "\n".join([
+                "# reset required after setting f",
+                "horizon 5",
+                "states s0, s1",
+                "initial s0",
+                "roles r",
+                "flags f",
+                "counter c 2",
+                "transition up: s0 -> s0 by r inc c",
+                "transition mark: s0 -> s0 by r when c == 2 set f",
+                "transition rst: s0 -> s0 by r reset c",
+                "transition go: s0 -> s1 by r when f and c == 0",
+                "forbid_state s1",
+            ]) + "\n", {"kind": "reset_required"}
+        return "\n".join([
+            "# reset must force c == 0, not <= 1",
             "horizon 3",
             "states s0, s1, s2, s3",
             "initial s0",
-            "roles clerk, manager",
-            "flags ok, done_flag",
+            "roles r",
+            "counter c 2",
+            "transition t0: s0 -> s1 by r inc c",
+            "transition t1: s1 -> s2 by r reset c",
+            "transition t2: s2 -> s3 by r when c == 1",
+            "forbid_state s3",
+        ]) + "\n", {"kind": "reset_exact_zero"}
+
+    if mod == 18:
+        # Tight VERIFIED boundaries: == (M17), != (M18), < (M19), > (M21), inc max bound (M06)
+        return "\n".join([
+            "horizon 2",
+            "states s0, s1, s_bad",
+            "initial s0",
+            "roles r",
+            "counter c 1",
+            "transition up: s0 -> s1 by r inc c",
+            "transition bad_eq: s0 -> s_bad by r when c == 1",
+            "transition bad_ne: s1 -> s_bad by r when c != 1",
+            "transition bad_lt: s1 -> s_bad by r when c < 1",
+            "transition bad_gt: s1 -> s_bad by r when c > 1",
+            "transition bad_inc: s1 -> s_bad by r inc c",
+            "forbid_state s_bad",
+        ]) + "\n", {"kind": "cmp_upper_boundaries"}
+
+    if mod == 21:
+        # Tight VIOLATION boundaries: <= (M20), >= (M22), multi-item inc (F12, M04)
+        return "\n".join([
+            "horizon 2",
+            "states s0, s1, s2",
+            "initial s0",
+            "roles r",
             "counter c0 1",
-            "counter c1 7",
-            "transition t0: s0 -> s1 by clerk set ok inc c0, c1",
-            "transition t1: s1 -> s2 by manager clear ok",
-        ]
-        if variant == 0:
-            lines.append("transition t2: s2 -> s3 by manager when c1<1 set done_flag")
-            lines.append("forbid_state s3")
-        elif variant == 1:
-            lines.append("transition t2: s2 -> s3 by clerk when c1==1 and ok set done_flag")
-            lines.append("forbid_flag done_flag")
-        else:
-            lines.append("forbid_state s1 when c1 == 1 and ok")
-        return "\n".join(lines) + "\n", {"kind": "clear_multi_inc_cmp"}
+            "counter c1 3",
+            "transition step0: s0 -> s1 by r inc c0, c1",
+            "transition step1: s1 -> s2 by r when c1 <= 1 and c1 >= 1",
+            "forbid_state s2",
+        ]) + "\n", {"kind": "cmp_lower_boundaries_multi_inc"}
+
+    if mod == 23:
+        # Frame preservation (M27, M28) + clear (M03) + guarded forbid_flag (M15) — every index hit
+        return "\n".join([
+            "horizon 2",
+            "states s0, s1, s2",
+            "initial s0",
+            "roles r",
+            "flags f_set, stay_false, blocked_flag",
+            "counter stay_zero 2",
+            "transition t0: s0 -> s1 by r set f_set, blocked_flag",
+            "transition t1: s1 -> s2 by r clear blocked_flag",
+            "forbid_flag stay_false",
+            "forbid_flag blocked_flag when stay_zero == 1",
+            "forbid_state s2 when blocked_flag",
+        ]) + "\n", {"kind": "frame_clear_and_flag_guard"}
 
     if mod == 7:
         # Deep horizon 7..12 chain reaching states[-1] at exact depth (catches A=F9, F8, plus large state counts)
@@ -92,55 +143,70 @@ def _targeted_probe(rng: random.Random, index: int) -> tuple[str, dict] | None:
         lines.append(f"forbid_state {states[-1]}")
         return "\n".join(lines) + "\n", {"kind": f"deep_horizon_{h}"}
 
+    if mod == 9:
+        # Unguarded forbid_flag violation (hits M12, U4 >= 4 in 0..99)
+        return "\n".join([
+            "horizon 1",
+            "states s0, s1",
+            "initial s0",
+            "roles r",
+            "flags set_me",
+            "transition t0: s0 -> s1 by r set set_me",
+            "forbid_flag set_me",
+        ]) + "\n", {"kind": "forbid_flag_violation"}
+
     if mod == 11:
-        # Deny matching vs DIFFERENT role + multiple require_before on SAME target + multi-atom forbid guard
-        # Catches F2, B=F10, G=F13, H=F14, F6
-        sub = (index // 25) % 4
-        if sub == 0:
-            return "\n".join([
-                "horizon 2",
-                "states draft, paid",
-                "initial draft",
-                "roles clerk, manager",
-                "transition pay: draft -> paid by clerk",
-                "deny manager pay",
-                "forbid_state paid",
-            ]) + "\n", {"kind": "deny_other_role"}
-        elif sub == 1:
-            return "\n".join([
-                "horizon 2",
-                "states draft, paid",
-                "initial draft",
-                "roles clerk",
-                "flags f_first, f_second",
-                "transition pay: draft -> paid by clerk set f_first",
-                "require_before state:paid f_second",
-                "require_before state:paid f_first",
-            ]) + "\n", {"kind": "multi_require_before"}
-        elif sub == 2:
-            return "\n".join([
-                "horizon 2",
-                "states s0, s1",
-                "initial s0",
-                "roles r0",
-                "flags a, b, c, d, e",
-                "transition go: s0 -> s1 by r0 set a, c, d",
-                "forbid_state s1 when a and b",
-                "forbid_flag c when d and e",
-            ]) + "\n", {"kind": "multi_atom_forbid"}
-        else:
-            return "\n".join([
-                "horizon 2",
-                "states draft, paid",
-                "initial draft",
-                "roles clerk, manager",
-                "transition pay: draft -> paid by clerk",
-                "deny clerk pay",
-                "forbid_state paid",
-            ]) + "\n", {"kind": "deny_same_role"}
+        # Deny on DIFFERENT role (hits M08, F10=B >= 4 in 0..99)
+        return "\n".join([
+            "horizon 2",
+            "states draft, paid",
+            "initial draft",
+            "roles clerk, manager",
+            "transition pay: draft -> paid by clerk",
+            "deny manager pay",
+            "forbid_state paid",
+        ]) + "\n", {"kind": "deny_other_role"}
+
+    if mod == 14:
+        # Multiple require_before on SAME target (hits M13, F13=G >= 4 in 0..99)
+        return "\n".join([
+            "horizon 2",
+            "states draft, paid",
+            "initial draft",
+            "roles clerk",
+            "flags f_first, f_second",
+            "transition pay: draft -> paid by clerk set f_first",
+            "require_before state:paid f_second",
+            "require_before state:paid f_first",
+        ]) + "\n", {"kind": "multi_require_before"}
+
+    if mod == 13:
+        # Strict RBAC deny blocks sole path (hits M07, F2 >= 4 in 0..99)
+        return "\n".join([
+            "horizon 2",
+            "states draft, paid",
+            "initial draft",
+            "roles clerk, manager",
+            "transition pay: draft -> paid by clerk",
+            "deny clerk pay",
+            "forbid_state paid",
+        ]) + "\n", {"kind": "deny_same_role"}
+
+    if mod == 24:
+        # Multi-atom forbid guards on both forbid_state & forbid_flag (hits M14, M16, F14 >= 4 in 0..99)
+        return "\n".join([
+            "horizon 2",
+            "states s0, s1",
+            "initial s0",
+            "roles r0",
+            "flags a, b, c, d, e",
+            "transition go: s0 -> s1 by r0 set a, c, d",
+            "forbid_state s1 when a and b",
+            "forbid_flag c when d and e",
+        ]) + "\n", {"kind": "multi_atom_forbid"}
 
     if mod == 15:
-        # Mid-path pruning assume + multiple assumes + depth-0 / horizon-0 / 0-transitions / omitted horizon
+        # Mid-path pruning assume + multiple assumes + depth-0 / 0-transitions / omitted horizon
         sub = (index // 25) % 4
         if sub == 0:
             # Non-trivial assume pruning mid-path step + multiple assumes (catches D=F11, E)
@@ -158,16 +224,24 @@ def _targeted_probe(rng: random.Random, index: int) -> tuple[str, dict] | None:
                 "forbid_state s1",
             ]) + "\n", {"kind": "assume_midpath"}
         elif sub == 1:
-            # Depth-0 / horizon 0 check with 0 flags & 0 transitions
+            # 0-transitions at horizon 2 forbidding non-initial s1 (requires `trans false` in IR, catches U5)
             return "\n".join([
-                "horizon 0",
+                "horizon 2",
                 "states s0, s1",
                 "initial s0",
                 "roles clerk",
-                "forbid_state s0",
-            ]) + "\n", {"kind": "horizon0_zero_trans_depth0"}
+                "forbid_state s1",
+            ]) + "\n", {"kind": "zero_trans_horizon2"}
         elif sub == 2:
-            # Vacuous assume contradicting initial counter==0
+            # Vacuous assume contradicting initial counter==0 AND horizon-0 depth-0 variant
+            if (index // 100) % 2 == 0:
+                return "\n".join([
+                    "horizon 0",
+                    "states s0, s1",
+                    "initial s0",
+                    "roles clerk",
+                    "forbid_state s0",
+                ]) + "\n", {"kind": "horizon0_depth0"}
             return "\n".join([
                 "horizon 2",
                 "states s0, s1",

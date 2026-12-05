@@ -46,5 +46,9 @@
   "repro_assume_hides_violation.aflow": {
     "expected": "VERIFIED",
     "description": "Regression: demonstrates `assume` pruning reachable bad states (use carefully like `.xry` `rule`)."
+  },
+  "repro_reset_required.aflow": {
+    "expected": "VIOLATION",
+    "description": "Regression: reaching s1 requires incrementing c to 2, setting f, then resetting c to 0."
   }
 }

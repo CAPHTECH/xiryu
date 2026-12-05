@@ -84,7 +84,13 @@ def translate(text: str) -> str:
 === FILE: reference.py ===
 from __future__ import annotations
 
-def evaluate(text: str) -> dict:
+SEMANTIC_MUTANTS = {{
+    "M1-always-safe": "ignore property condition",
+    "M2-off-by-one": "treat > as >=",
+    "M3-no-range-check": "skip 0..5 range check",
+}}
+
+def evaluate(text: str, mutant: str | None = None) -> dict:
     lim = None
     val = None
     for raw in text.splitlines():
@@ -97,8 +103,14 @@ def evaluate(text: str) -> dict:
             val = int(line[4:].strip())
         else:
             raise ValueError(f"bad line: {{line!r}}")
-    if lim is None or val is None or not (0 <= lim <= 5) or not (0 <= val <= 5):
+    if lim is None or val is None:
+        raise ValueError("missing limit or val")
+    if mutant != "M3-no-range-check" and (not (0 <= lim <= 5) or not (0 <= val <= 5)):
         raise ValueError("need 0 <= limit, val <= 5")
+    if mutant == "M1-always-safe":
+        return {{"status": "VERIFIED"}}
+    if mutant == "M2-off-by-one":
+        return {{"status": "VIOLATION" if val >= lim else "VERIFIED"}}
     return {{"status": "VIOLATION" if val > lim else "VERIFIED"}}
 === END ===
 === FILE: generator.py ===
@@ -303,15 +315,17 @@ class DomainGateIntegrationTest(unittest.TestCase):
                 )
             self.assertIn("failed live acceptance gate", str(cm.exception))
 
-    def test_b2_b3_gate_fresh_seeds_all_14_faults_and_repro(self):
-        # Full gate pass on approval_flow with count=150 + fresh_count=100 must use distinct fresh seeds,
-        # hit 0 mismatches across 250 generated specs + all 12 examples, and detect ALL 14 faults on generator specs.
+    def test_b2_b3_gate_fresh_seeds_all_16_faults_and_28_semantic_mutants(self):
         ok1, rep1 = domain_engine.run_domain_gate("approval_flow", count=150, seed=2026, fresh_count=100, quiet=True)
         self.assertTrue(ok1, rep1)
         self.assertNotEqual(rep1["seed"], rep1["fresh_seed"])
         self.assertEqual(rep1["total_generated"], 250)
-        self.assertEqual(len(rep1["examples"]), 12)
-        self.assertEqual(len(rep1["faults"]), 14)
+        self.assertEqual(len(rep1["examples"]), 13)
+        self.assertEqual(len(rep1["sufficiency"]), 28)
+        for mn, smeta in rep1["sufficiency"].items():
+            self.assertTrue(smeta["sufficient"], f"{mn}: {smeta}")
+            self.assertGreaterEqual(smeta["hits"], 3, f"{mn}: {smeta}")
+        self.assertEqual(len(rep1["faults"]), 16)
         for fname, fmeta in rep1["faults"].items():
             self.assertTrue(fmeta["detected"], fname)
             self.assertGreater(fmeta["gen_mismatches"], 0, f"{fname} must be caught by generator.py too")
@@ -362,6 +376,74 @@ class DomainGateIntegrationTest(unittest.TestCase):
                 "few_faults_flow", count=60, seed=2026, fresh_count=30, domains_dir=domains, quiet=True
             )
             self.assertFalse(ok_few, rep_few)
+
+            # 4. C1 calibration: removing reset coverage causes sufficiency check to fail and name M05-tr-drop-reset.
+            no_reset_dir = _copy_approval(domains, "no_reset_flow")
+            gen_src = (no_reset_dir / "generator.py").read_text(encoding="utf-8")
+            (no_reset_dir / "generator.py").write_text(
+                gen_src.replace('lines.append("reset " + ", ".join(reset_c))', "pass")
+                .replace("mod == 5", "False")
+                .replace("reset hops", ""),
+                encoding="utf-8",
+            )
+            ex_dir = no_reset_dir / "examples"
+            (ex_dir / "repro_reset_required.aflow").unlink()
+            man = json.loads((ex_dir / "manifest.json").read_text(encoding="utf-8"))
+            man.pop("repro_reset_required.aflow", None)
+            (ex_dir / "manifest.json").write_text(json.dumps(man, indent=2), encoding="utf-8")
+            ok_no_rst, rep_no_rst = domain_engine.run_domain_gate(
+                "no_reset_flow", count=60, seed=2026, fresh_count=30, domains_dir=domains, quiet=True
+            )
+            self.assertFalse(ok_no_rst, rep_no_rst)
+            self.assertIn("M05-tr-drop-reset", rep_no_rst.get("reason", ""))
+
+    def test_c1_unlisted_translator_bugs_caught_by_verdict_mismatch(self):
+        unlisted_bugs = [
+            (
+                "U1-init-flag-omitted",
+                '    for f in spec.flags:\n        lines.append(f"init not flg_{f}")',
+                '    for f in []:\n        lines.append(f"init not flg_{f}")',
+            ),
+            (
+                "U2-init-counter-omitted",
+                '    for cname in spec.counters:\n        lines.append(f"init cnt_{cname}==0")',
+                '    for cname in []:\n        lines.append(f"init cnt_{cname}==0")',
+            ),
+            (
+                "U3-drop-transition-src-state",
+                '            guard_parts = [f"wf_state==st_{tr.src}"]',
+                '            guard_parts = ["true"]',
+            ),
+            (
+                "U4-drop-forbid-flag",
+                '        else:\n            lines.append(f"forbid flg_{fl}")',
+                '        else:\n            pass',
+            ),
+            (
+                "U5-zero-transitions-unconstrained",
+                '    if not spec.transitions:\n        lines.append("trans false")',
+                '    if not spec.transitions:\n        pass',
+            ),
+            (
+                "U6-drop-flag-negation",
+                '        return f"not flg_{atom.name}" if atom.negated else f"flg_{atom.name}"',
+                '        return f"flg_{atom.name}"',
+            ),
+        ]
+        orig_src = (APPROVAL_DIR / "translator.py").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as td:
+            domains = Path(td)
+            for bname, old, new in unlisted_bugs:
+                self.assertEqual(orig_src.count(old), 1, bname)
+                d = _copy_approval(domains, f"bug_{bname.lower().replace('-', '_')}")
+                (d / "translator.py").write_text(orig_src.replace(old, new, 1), encoding="utf-8")
+                ok, rep = domain_engine.run_domain_gate(
+                    d.name, count=100, seed=2026, fresh_count=50, domains_dir=domains, quiet=True
+                )
+                self.assertFalse(ok, f"{bname} unexpectedly passed gate")
+                reason = rep.get("reason", "")
+                self.assertIn("oracle=", reason, f"{bname} failed for unexpected reason: {reason}")
+                self.assertNotIn("pattern matched", reason, bname)
 
     def test_domain_new_prints_warning_runs_gate_and_enforces_result(self):
         with tempfile.TemporaryDirectory() as td:

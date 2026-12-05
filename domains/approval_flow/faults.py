@@ -140,4 +140,22 @@ FAULTS: dict[str, tuple[str, list[tuple[str, str]]]] = {
             ),
         ],
     ),
+    "F15-drop-single-reset": (
+        "ignores the first counter in `reset` clauses (`tr.resets[1:]`)",
+        [
+            (
+                '            for c in tr.resets:\n                eff_parts.append(f"next.cnt_{c} == 0")',
+                '            for c in tr.resets[1:]:\n                eff_parts.append(f"next.cnt_{c} == 0")',
+            )
+        ],
+    ),
+    "F16-reset-weak-le1": (
+        "weakens `reset` post-value from `== 0` to `<= 1`",
+        [
+            (
+                '                eff_parts.append(f"next.cnt_{c} == 0")',
+                '                eff_parts.append(f"next.cnt_{c} <= 1")',
+            )
+        ],
+    ),
 }

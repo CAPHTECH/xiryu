@@ -1,0 +1,11 @@
+horizon 5
+states s0, s1
+initial s0
+roles r
+flags f
+counter c 2
+transition up: s0 -> s0 by r inc c
+transition mark: s0 -> s0 by r when c == 2 set f
+transition rst: s0 -> s0 by r reset c
+transition go: s0 -> s1 by r when f and c == 0
+forbid_state s1

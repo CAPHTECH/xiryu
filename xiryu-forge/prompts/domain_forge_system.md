@@ -24,7 +24,8 @@ Return EVERY file using exact delimiters (`=== FILE: <relpath> ===` and `=== END
    - Raise `ValueError` on invalid DSL input.
    - Must NOT import `reference`, `faults`, or `generator`.
 3. `reference.py` (independent explicit-state semantic oracle)
-   - Must define `evaluate(text: str) -> dict` returning `{"status": "VERIFIED" | "VIOLATION" | "VACUOUS" | "SPEC ERROR", ...}` (or raising `ValueError` for `"SPEC ERROR"`).
+   - Must define `evaluate(text: str, mutant: str | None = None) -> dict` returning `{"status": "VERIFIED" | "VIOLATION" | "VACUOUS" | "SPEC ERROR", ...}` (or raising `ValueError` for `"SPEC ERROR"`).
+   - Must define `SEMANTIC_MUTANTS: dict[str, str]` (>= 3, ideally covering every semantic element in `spec.md`: transition clauses, RBAC/assumptions, properties & property guards, comparisons, bounds/horizon, initial values, frame preservation). When `evaluate(text, mutant=name)` is called, it applies that semantic weakening/drop strictly inside `reference.py` (never touching `translator.py`). The gate requires >= 3 verdict-changing corpus items per mutant.
    - **MUST be implemented completely independently from `translator.py`** using a distinct parser implementation (do NOT share regex literals with `translator.py`; ideally write a character-level tokenizer/parser directly from `spec.md`) and explicit-state evaluator/BFS.
    - Must NOT import `translator`, `bmc_compiler`, `runner`, `mutator`, `forge`, `domain_engine`, `domain_forge`, `importlib`, or use `exec`/`eval`.
 4. `generator.py` (deterministic random spec generator)

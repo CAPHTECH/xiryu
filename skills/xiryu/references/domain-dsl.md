@@ -26,5 +26,5 @@ Located at `domains/approval_flow/` (language reference in `domains/approval_flo
 
 When reporting results from `domain verify` or `check --domain`:
 - **Bounded scope (`approval_flow`):** state clearly that `VERIFIED` holds within `horizon` steps (BMC).
-- **Live gate != correctness proof of `translator.py`.** There is no trusted `.gate.json`; the gate runs live on every verification, checking 0 mismatches on examples + fixed/fresh generated specs and detection of the **specific faults listed in `faults.py`**.
+- **Live gate != correctness proof of `translator.py`.** There is no trusted `.gate.json`; the gate runs live on every verification, checking 0 mismatches on examples + fixed/fresh generated specs, **corpus sufficiency** (`>= 3` verdict-changing programs for every semantic mutant in `reference.py`'s `SEMANTIC_MUTANTS`, which guarantees individual listed elements affect verdicts but not arbitrary element combinations or unlisted behaviors), and detection of the **specific faults listed in `faults.py`**.
 - `check_independence` (AST import/call + shared regex-literal checks) is **heuristic**; it cannot detect shared conceptual misinterpretations of `spec.md` present in both `translator.py` and `reference.py`.

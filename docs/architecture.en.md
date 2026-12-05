@@ -7,7 +7,7 @@ When an AI generates both a specification/implementation and a custom verifier f
 
 | Layer | Component | Trust Level | Responsibility |
 | :--- | :--- | :--- | :--- |
-| **Domain Layer (Optional)** | `domains/<name>/` (`domain_engine.py`, `domain_forge.py`) | **Untrusted (Live-Gated)** | Translates domain-specific syntax into `.xry` IR. Every `domain verify` / `check --domain` runs the differential + fault-injection gate live (fixed + fresh seeds, zero trusted `.gate.json`, heuristic AST/regex independence checks, detection of every fault listed in `faults.py`) before executing the validated translator snapshot. Executes domain Python locally without sandboxing. |
+| **Domain Layer (Optional)** | `domains/<name>/` (`domain_engine.py`, `domain_forge.py`) | **Untrusted (Live-Gated)** | Translates domain-specific syntax into `.xry` IR. Every `domain verify` / `check --domain` runs the differential + `SEMANTIC_MUTANTS` corpus sufficiency (`>= 3` verdict-changing programs per listed semantic element) + `faults.py` injection gate live (fixed + fresh seeds, zero trusted `.gate.json`, heuristic AST/regex independence checks) before executing the validated translator snapshot. Executes domain Python locally without sandboxing. |
 | **Frontend (Dragon)** | `xiryu-forge` | **Untrusted** | Translates requirements into `.xry` / `.xrytt`, compiles to CNF, runs SAT solvers, reconstructs counterexamples, runs mutation tests. |
 | **Backend (Rhino)** | `xiryu-kernel`, `xiryu-tt` | **Trusted (TCB)** | Zero-dependency Rust checkers that mechanically validate DRAT certificates or dependent-type proof terms. |
 

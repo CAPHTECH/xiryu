@@ -17,6 +17,7 @@ from __future__ import annotations
 import ast
 import collections
 import importlib.util
+import inspect
 import json
 import multiprocessing as mp
 import re
@@ -43,6 +44,8 @@ LIVE_GATE_FIXED_COUNT = 100
 LIVE_GATE_FRESH_COUNT = 50
 
 MIN_FAULTS = 3
+MIN_SEMANTIC_MUTANTS = 3
+MIN_SUFFICIENCY_HITS = 3
 
 REQUIRED_FILES = (
     "spec.md",
@@ -330,9 +333,9 @@ def _judge_one(oracle: dict, pipe_status: str) -> tuple[bool, str]:
     return False, f"oracle=VERIFIED, pipeline={pipe_status}"
 
 
-def _run_oracle(ref_mod, text: str) -> tuple[dict | None, str | None]:
+def _run_oracle(ref_mod, text: str, mutant: str | None = None) -> tuple[dict | None, str | None]:
     try:
-        res = ref_mod.evaluate(text)
+        res = ref_mod.evaluate(text) if mutant is None else ref_mod.evaluate(text, mutant=mutant)
     except ValueError as e:
         return {"status": "SPEC ERROR", "detail": str(e)}, None
     except Exception as e:
@@ -468,6 +471,56 @@ def _worker_eval_fault(task: tuple) -> dict[str, Any]:
     }
 
 
+def _worker_eval_sufficiency(
+    task: tuple[str, list[tuple[int, int]], list[tuple[str, str]], dict[tuple, str], int],
+) -> dict[str, Any]:
+    mname, seed_batches, example_items, baseline_statuses, fixed_seed = task
+    ref_mod = _WORKER_STATE["ref"]
+    gen_mod = _WORKER_STATE["gen"]
+
+    fixed_hits = 0
+    fresh_hits = 0
+    ex_hits = 0
+    error = ""
+
+    for s, cnt in seed_batches:
+        for i in range(cnt):
+            base_st = baseline_statuses.get(("gen", s, i))
+            if base_st is None:
+                continue
+            out = gen_mod.generate(s, i)
+            text = out[0] if isinstance(out, tuple) else out
+            oracle, err = _run_oracle(ref_mod, text, mutant=mname)
+            if err is not None:
+                error = error or f"{mname} on seed={s} index={i}: {err}"
+                continue
+            if oracle["status"] != base_st:
+                if s == fixed_seed:
+                    fixed_hits += 1
+                else:
+                    fresh_hits += 1
+
+    for ex_name, ex_text in example_items:
+        base_st = baseline_statuses.get(("ex", ex_name))
+        if base_st is None:
+            continue
+        oracle, err = _run_oracle(ref_mod, ex_text, mutant=mname)
+        if err is not None:
+            error = error or f"{mname} on example {ex_name}: {err}"
+            continue
+        if oracle["status"] != base_st:
+            ex_hits += 1
+
+    total = fixed_hits + fresh_hits + ex_hits
+    return {
+        "hits": total,
+        "fixed_hits": fixed_hits,
+        "fresh_hits": fresh_hits,
+        "ex_hits": ex_hits,
+        "error": error,
+    }
+
+
 def _fail_gate(report: dict, reason: str, quiet: bool = False) -> tuple[bool, dict, None]:
     report["status"] = "FAILED"
     report["reason"] = reason
@@ -520,6 +573,7 @@ def _run_domain_gate_with_snapshot(
         "total_generated": count + eff_fresh_count,
         "examples": {},
         "verdict_counts": {},
+        "sufficiency": {},
         "faults": {},
     }
 
@@ -564,6 +618,25 @@ def _run_domain_gate_with_snapshot(
             if not callable(getattr(mod, fn_name, None)):
                 return _fail_gate(report, f"{mod_label} must define callable {fn_name}()", quiet)
 
+        sig = inspect.signature(ref_mod.evaluate)
+        accepts_mutant = (
+            "mutant" in sig.parameters
+            or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        )
+        if not accepts_mutant:
+            return _fail_gate(
+                report,
+                "reference.py evaluate() must accept optional keyword argument `mutant: str | None = None`",
+                quiet,
+            )
+        sem_mutants = getattr(ref_mod, "SEMANTIC_MUTANTS", None)
+        if not isinstance(sem_mutants, dict) or len(sem_mutants) < MIN_SEMANTIC_MUTANTS:
+            return _fail_gate(
+                report,
+                f"reference.py must define SEMANTIC_MUTANTS dict with at least {MIN_SEMANTIC_MUTANTS} entries",
+                quiet,
+            )
+
         faults_dict = getattr(faults_mod, "FAULTS", None)
         if not isinstance(faults_dict, dict) or len(faults_dict) < MIN_FAULTS:
             return _fail_gate(
@@ -573,6 +646,7 @@ def _run_domain_gate_with_snapshot(
             )
 
         # 1. Check shipped examples against both reference and translator snapshot.
+        baseline_statuses: dict[tuple, str] = {}
         for ex_name, (expected, ex_text) in sorted(manifest_items.items()):
             oracle, ref_err = _run_oracle(ref_mod, ex_text)
             if ref_err is not None:
@@ -592,6 +666,7 @@ def _run_domain_gate_with_snapshot(
                     quiet,
                 )
             report["examples"][ex_name] = expected
+            baseline_statuses[("ex", ex_name)] = oracle["status"]
 
         # 2. Validate fault patterns against the snapshot before launching parallel workers.
         fault_specs: list[tuple[str, str, str]] = []
@@ -662,6 +737,7 @@ def _run_domain_gate_with_snapshot(
                         quiet,
                     )
                 verdict_counts[ora_status] += 1
+                baseline_statuses[("gen", item_seed, idx)] = ora_status
 
             report["verdict_counts"] = dict(sorted(verdict_counts.items()))
             if verdict_counts.get("VERIFIED", 0) <= 0 or verdict_counts.get("VIOLATION", 0) <= 0:
@@ -672,6 +748,41 @@ def _run_domain_gate_with_snapshot(
                 )
 
             example_pairs = [(k, v[1]) for k, v in sorted(manifest_items.items())]
+            # 3. Translator-independent corpus sufficiency check via semantic mutants on reference.py.
+            sem_items = [(str(mn), str(md)) for mn, md in sem_mutants.items()]
+            suff_tasks = [
+                (mn, seed_batches, example_pairs, baseline_statuses, seed)
+                for mn, _ in sem_items
+            ]
+            if pool is None:
+                suff_outs = [_worker_eval_sufficiency(t) for t in suff_tasks]
+            else:
+                suff_outs = pool.map(_worker_eval_sufficiency, suff_tasks)
+
+            insufficient: list[str] = []
+            for (mn, desc), sout in zip(sem_items, suff_outs):
+                if sout["error"]:
+                    return _fail_gate(report, f"semantic mutant {mn}: {sout['error']}", quiet)
+                hits = sout["hits"]
+                ok_suff = hits >= MIN_SUFFICIENCY_HITS
+                report["sufficiency"][mn] = {
+                    "description": desc,
+                    "hits": hits,
+                    "fixed_hits": sout["fixed_hits"],
+                    "fresh_hits": sout["fresh_hits"],
+                    "ex_hits": sout["ex_hits"],
+                    "sufficient": ok_suff,
+                }
+                if not ok_suff:
+                    insufficient.append(f"{mn} ({hits}/{MIN_SUFFICIENCY_HITS})")
+            if insufficient:
+                return _fail_gate(
+                    report,
+                    f"corpus sufficiency check failed (need >= {MIN_SUFFICIENCY_HITS} verdict-changing programs per semantic mutant): "
+                    + ", ".join(insufficient),
+                    quiet,
+                )
+
             fault_tasks = [
                 (mpath, seed_batches, example_pairs, stop_on_first_fault_hit)
                 for _, _, mpath in fault_specs
@@ -723,6 +834,16 @@ def _run_domain_gate_with_snapshot(
             "[domain] Generated verdicts (0 mismatches): "
             + ", ".join(f"{k}={v}" for k, v in sorted(report["verdict_counts"].items()))
         )
+        min_hits = min((m["hits"] for m in report["sufficiency"].values()), default=0)
+        print(
+            f"[domain] Corpus sufficiency: {len(report['sufficiency'])}/{len(report['sufficiency'])} "
+            f"semantic mutants >= {MIN_SUFFICIENCY_HITS} hits (min_hits={min_hits})"
+        )
+        for mn, smeta in report["sufficiency"].items():
+            print(
+                f"  [sufficiency] {mn}: hits={smeta['hits']} "
+                f"(fixed={smeta['fixed_hits']} fresh={smeta['fresh_hits']} ex={smeta['ex_hits']}) - {smeta['description']}"
+            )
         for fname, fmeta in report["faults"].items():
             print(
                 f"  [fault] {fname}: DETECTED (mismatches={fmeta['mismatches']} "
@@ -827,6 +948,7 @@ def verify_domain_specs(
         f"[domain] Live gate PASSED: {name} "
         f"(fixed_seed={report['seed']} n={report['count']}, "
         f"fresh_seed={report['fresh_seed']} n={report['fresh_count']}, "
+        f"sufficiency={len(report['sufficiency'])}/{len(report['sufficiency'])}, "
         f"faults={len(report['faults'])}/{len(report['faults'])})",
         file=sys.stderr,
     )

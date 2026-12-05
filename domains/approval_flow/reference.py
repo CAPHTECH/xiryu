@@ -10,6 +10,37 @@ import collections
 _CLAUSE_KEYWORDS = frozenset({"when", "set", "clear", "inc", "reset"})
 _CMP_OPS = frozenset({"==", "!=", "<", "<=", ">", ">="})
 
+SEMANTIC_MUTANTS: dict[str, str] = {
+    "M01-tr-drop-when": "ignore transition `when` guards",
+    "M02-tr-drop-set": "ignore transition `set` flag effects",
+    "M03-tr-drop-clear": "ignore transition `clear` flag effects",
+    "M04-tr-drop-inc": "ignore transition `inc` counter increments",
+    "M05-tr-drop-reset": "ignore transition `reset` counter resets",
+    "M06-tr-drop-inc-bound": "allow `inc` at counter max (saturating instead of blocking transition)",
+    "M07-deny-drop": "ignore `deny` RBAC directives",
+    "M08-deny-ignore-role": "apply `deny` to any role on the named transition",
+    "M09-assume-drop": "ignore `assume` constraints completely",
+    "M10-assume-init-only": "check `assume` only at step 0, not on transition targets",
+    "M11-prop-drop-forbid-state": "ignore `forbid_state` properties",
+    "M12-prop-drop-forbid-flag": "ignore `forbid_flag` properties",
+    "M13-prop-drop-require-before": "ignore `require_before` properties",
+    "M14-prop-drop-forbid-state-guard": "ignore `when` guards on `forbid_state`",
+    "M15-prop-drop-forbid-flag-guard": "ignore `when` guards on `forbid_flag`",
+    "M16-prop-forbid-guard-first-atom": "keep only the first atom of property `when` guards",
+    "M17-cmp-eq-to-le": "weaken guard comparison `==` to `<=`",
+    "M18-cmp-ne-always-true": "weaken guard comparison `!=` to always true",
+    "M19-cmp-lt-to-le": "weaken guard comparison `<` to `<=`",
+    "M20-cmp-le-to-lt": "strengthen guard comparison `<=` to `<`",
+    "M21-cmp-gt-to-ge": "weaken guard comparison `>` to `>=`",
+    "M22-cmp-ge-to-gt": "strengthen guard comparison `>=` to `>`",
+    "M23-horizon-short": "reduce effective `horizon` by 1",
+    "M24-init-state-free": "leave initial workflow state unconstrained across all declared states",
+    "M25-init-flag-free": "allow initial boolean flags to start true",
+    "M26-init-counter-free": "allow initial counters to start non-zero",
+    "M27-frame-flag-drop": "allow unmodified boolean flags to change value across transitions",
+    "M28-frame-counter-drop": "allow unmodified integer counters to change value across transitions",
+}
+
 
 def _is_ident_start(ch: str) -> bool:
     return ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ch == "_"
@@ -180,7 +211,19 @@ def _parse_guard_tokens(
     return atoms
 
 
-def _eval_cmp(lhs: int, op: str, rhs: int) -> bool:
+def _eval_cmp(lhs: int, op: str, rhs: int, mutant: str | None = None) -> bool:
+    if mutant == "M17-cmp-eq-to-le" and op == "==":
+        return lhs <= rhs
+    if mutant == "M18-cmp-ne-always-true" and op == "!=":
+        return True
+    if mutant == "M19-cmp-lt-to-le" and op == "<":
+        return lhs <= rhs
+    if mutant == "M20-cmp-le-to-lt" and op == "<=":
+        return lhs < rhs
+    if mutant == "M21-cmp-gt-to-ge" and op == ">":
+        return lhs >= rhs
+    if mutant == "M22-cmp-ge-to-gt" and op == ">=":
+        return lhs > rhs
     if op == "==":
         return lhs == rhs
     if op == "!=":
@@ -197,7 +240,7 @@ def _eval_cmp(lhs: int, op: str, rhs: int) -> bool:
 
 
 def _check_guard(
-    guard: list[tuple], flag_vals: dict[str, bool], cnt_vals: dict[str, int]
+    guard: list[tuple], flag_vals: dict[str, bool], cnt_vals: dict[str, int], mutant: str | None = None
 ) -> bool:
     for item in guard:
         if item[0] == "flag":
@@ -205,13 +248,15 @@ def _check_guard(
                 return False
         else:
             _, cn, op, rhs = item
-            if not _eval_cmp(cnt_vals[cn], op, rhs):
+            if not _eval_cmp(cnt_vals[cn], op, rhs, mutant):
                 return False
     return True
 
 
-def evaluate(text: str) -> dict:
+def evaluate(text: str, mutant: str | None = None) -> dict:
     """Parse `.aflow` via recursive descent from `spec.md` and evaluate via BFS."""
+    if mutant is not None and mutant not in SEMANTIC_MUTANTS:
+        raise ValueError(f"unknown semantic mutant {mutant!r}")
     if "\r" in text:
         raise ValueError("approval_flow: CR characters are not supported")
 
@@ -378,7 +423,7 @@ def evaluate(text: str) -> dict:
             raise ValueError(f"line {ln}: unknown role/transition in deny {role} {tname}")
         denied.add((role, tname))
 
-    forbidden_checks: list[tuple[str, str, list[tuple]]] = []
+    forbidden_checks: list[tuple[str, str, str, list[tuple]]] = []
     for cur in raw_fs:
         st = cur.expect_ident("forbid_state target")
         if st not in state_set:
@@ -390,7 +435,7 @@ def evaluate(text: str) -> dict:
                 raise ValueError(f"line {cur.line_no}: expected 'when', got {wkw!r}")
             g = _parse_guard_tokens(cur, flag_set, counters)
         cur.expect_eol()
-        forbidden_checks.append(("state", st, g))
+        forbidden_checks.append(("fs", "state", st, g))
 
     for cur in raw_ff:
         fl = cur.expect_ident("forbid_flag target")
@@ -403,7 +448,7 @@ def evaluate(text: str) -> dict:
                 raise ValueError(f"line {cur.line_no}: expected 'when', got {wkw!r}")
             g = _parse_guard_tokens(cur, flag_set, counters)
         cur.expect_eol()
-        forbidden_checks.append(("flag", fl, g))
+        forbidden_checks.append(("ff", "flag", fl, g))
 
     for ln, kind, target, req in raw_rb:
         if req not in flag_set:
@@ -411,11 +456,11 @@ def evaluate(text: str) -> dict:
         if kind == "state":
             if target not in state_set:
                 raise ValueError(f"line {ln}: unknown require_before state {target!r}")
-            forbidden_checks.append(("state", target, [("flag", req, False)]))
+            forbidden_checks.append(("rb", "state", target, [("flag", req, False)]))
         elif kind == "flag":
             if target not in flag_set:
                 raise ValueError(f"line {ln}: unknown require_before flag {target!r}")
-            forbidden_checks.append(("flag", target, [("flag", req, False)]))
+            forbidden_checks.append(("rb", "flag", target, [("flag", req, False)]))
         else:
             raise ValueError(f"line {ln}: unknown require_before kind {kind!r}")
 
@@ -424,6 +469,8 @@ def evaluate(text: str) -> dict:
 
     flag_order = tuple(flags)
     cnt_order = tuple(counters.keys())
+    eff_horizon = max(0, horizon - 1) if mutant == "M23-horizon-short" else horizon
+    denied_names = {tn for _, tn in denied}
 
     def encode_state(st: str, fdict: dict[str, bool], cdict: dict[str, int]) -> tuple:
         return (st, tuple(fdict[f] for f in flag_order), tuple(cdict[c] for c in cnt_order))
@@ -433,61 +480,127 @@ def evaluate(text: str) -> dict:
         return st, dict(zip(flag_order, fb)), dict(zip(cnt_order, cv))
 
     def assumes_hold(fdict: dict[str, bool], cdict: dict[str, int]) -> bool:
-        return all(_check_guard(ag, fdict, cdict) for ag in assumes)
+        if mutant == "M09-assume-drop":
+            return True
+        return all(_check_guard(ag, fdict, cdict, mutant) for ag in assumes)
 
     def is_forbidden(st: str, fdict: dict[str, bool], cdict: dict[str, int]) -> bool:
-        for kind, target, g in forbidden_checks:
+        for origin, kind, target, g in forbidden_checks:
+            if mutant == "M11-prop-drop-forbid-state" and origin == "fs":
+                continue
+            if mutant == "M12-prop-drop-forbid-flag" and origin == "ff":
+                continue
+            if mutant == "M13-prop-drop-require-before" and origin == "rb":
+                continue
+            eff_g = g
+            if mutant == "M14-prop-drop-forbid-state-guard" and origin == "fs":
+                eff_g = []
+            elif mutant == "M15-prop-drop-forbid-flag-guard" and origin == "ff":
+                eff_g = []
+            elif mutant == "M16-prop-forbid-guard-first-atom" and origin in ("fs", "ff"):
+                eff_g = g[:1]
             if kind == "state":
-                if st == target and _check_guard(g, fdict, cdict):
+                if st == target and _check_guard(eff_g, fdict, cdict, mutant):
                     return True
             else:
-                if fdict[target] and _check_guard(g, fdict, cdict):
+                if fdict[target] and _check_guard(eff_g, fdict, cdict, mutant):
                     return True
         return False
 
-    init_flags = {f: False for f in flag_order}
-    init_cnts = {c: 0 for c in cnt_order}
-    if not assumes_hold(init_flags, init_cnts):
-        return {"status": "VACUOUS", "states_explored": 0}
+    init_states_list = states if mutant == "M24-init-state-free" else [initial]
+    base_flags = {f: False for f in flag_order}
+    init_flag_variants = [base_flags]
+    if mutant == "M25-init-flag-free":
+        for f in flag_order:
+            d_f = dict(base_flags)
+            d_f[f] = True
+            init_flag_variants.append(d_f)
+    base_cnts = {c: 0 for c in cnt_order}
+    init_cnt_variants = [base_cnts]
+    if mutant == "M26-init-counter-free":
+        for c in cnt_order:
+            for val in (1, counters[c]):
+                d_c = dict(base_cnts)
+                d_c[c] = val
+                init_cnt_variants.append(d_c)
 
-    init_key = encode_state(initial, init_flags, init_cnts)
-    best_depth = {init_key: 0}
-    queue = collections.deque([(init_key, 0)])
+    best_depth: dict[tuple, int] = {}
+    queue: collections.deque[tuple[tuple, int]] = collections.deque()
+    for s0 in init_states_list:
+        for f0 in init_flag_variants:
+            for c0 in init_cnt_variants:
+                if assumes_hold(f0, c0):
+                    k0 = encode_state(s0, f0, c0)
+                    if k0 not in best_depth:
+                        best_depth[k0] = 0
+                        queue.append((k0, 0))
+
+    if not queue:
+        return {"status": "VACUOUS", "states_explored": 0}
 
     while queue:
         key, depth = queue.popleft()
         st, fdict, cdict = decode_state(key)
         if is_forbidden(st, fdict, cdict):
             return {"status": "VIOLATION", "states_explored": len(best_depth), "violation_depth": depth}
-        if depth >= horizon:
+        if depth >= eff_horizon:
             continue
 
         for tname, src, dst, role, guard, sets, clears, incs, resets in parsed_trs:
-            if (role, tname) in denied or st != src:
+            if mutant != "M07-deny-drop":
+                if mutant == "M08-deny-ignore-role":
+                    if tname in denied_names:
+                        continue
+                elif (role, tname) in denied:
+                    continue
+            if st != src:
                 continue
-            if not _check_guard(guard, fdict, cdict):
+            if mutant != "M01-tr-drop-when" and not _check_guard(guard, fdict, cdict, mutant):
                 continue
-            if any(cdict[c] >= counters[c] for c in incs):
+            if mutant != "M06-tr-drop-inc-bound" and any(cdict[c] >= counters[c] for c in incs):
                 continue
 
             nf = dict(fdict)
-            for f in sets:
-                nf[f] = True
-            for f in clears:
-                nf[f] = False
+            if mutant != "M02-tr-drop-set":
+                for f in sets:
+                    nf[f] = True
+            if mutant != "M03-tr-drop-clear":
+                for f in clears:
+                    nf[f] = False
             nc = dict(cdict)
-            for c in incs:
-                nc[c] += 1
-            for c in resets:
-                nc[c] = 0
+            if mutant != "M04-tr-drop-inc":
+                for c in incs:
+                    nc[c] = min(counters[c], nc[c] + 1)
+            if mutant != "M05-tr-drop-reset":
+                for c in resets:
+                    nc[c] = 0
 
-            if not assumes_hold(nf, nc):
-                continue
+            succs = [(nf, nc)]
+            if mutant == "M27-frame-flag-drop":
+                touched_f = set(sets) | set(clears)
+                for uf in flag_order:
+                    if uf not in touched_f:
+                        nf2 = dict(nf)
+                        nf2[uf] = not nf2[uf]
+                        succs.append((nf2, nc))
+            elif mutant == "M28-frame-counter-drop":
+                touched_c = set(incs) | set(resets)
+                for uc in cnt_order:
+                    if uc not in touched_c:
+                        cmax = counters[uc]
+                        cur_v = nc[uc]
+                        for cand_v in ((cur_v + 1) % (cmax + 1), cmax if cur_v == 0 else 0):
+                            nc2 = dict(nc)
+                            nc2[uc] = cand_v
+                            succs.append((nf, nc2))
 
-            nkey = encode_state(dst, nf, nc)
-            nd = depth + 1
-            if nkey not in best_depth or nd < best_depth[nkey]:
-                best_depth[nkey] = nd
-                queue.append((nkey, nd))
+            for sf, sc in succs:
+                if mutant != "M10-assume-init-only" and not assumes_hold(sf, sc):
+                    continue
+                nkey = encode_state(dst, sf, sc)
+                nd = depth + 1
+                if nkey not in best_depth or nd < best_depth[nkey]:
+                    best_depth[nkey] = nd
+                    queue.append((nkey, nd))
 
     return {"status": "VERIFIED", "states_explored": len(best_depth)}

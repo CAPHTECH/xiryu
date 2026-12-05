@@ -1,4 +1,4 @@
-# xiryu-domain-dsl 実装・改修・検証レポート
+# xiryu-domain-dsl 実装・改修・検証レポート (Round 2: C1 対応完了)
 
 - Worktree: `/home/rizumita/workspace/xiryu-domain-dsl` (branch `feature/domain-dsl`, base `81806a6`)
 - Main worktree (`/home/rizumita/workspace/xiryu`): 無変更 (`git status -s` 空)
@@ -6,108 +6,114 @@
 
 ---
 
-## 1. レビュー指摘（B1〜B5）への改修内容
+## 1. Round 2 (C1: 翻訳器非依存のコーパス十分性検査) の実装
 
-1. **B1（信頼できる根拠を改ざん可能なファイルに置かない）**
-   - `domains/approval_flow/.gate.json` を廃止・削除し、`.gate.json` を読み書きして合格を免除する仕組みを完全に撤廃しました。
-   - `domain verify` / `check --domain` は、**同一実行内で毎回ライブに関門を実行**（固定シード 100 件＋毎回新規ランダムシード 50 件＋同梱 12 例＋`faults.py` 全 14 故障）し、その関門を通過したメモリ上の `translator.py` スナップショットそのものを使って対象仕様を変換・検証します（約 3.4 秒）。
-   - 関門不合格・静的検査エラー時は `[xiryu] ERROR: ...` を出力して **終了コード `2`** で拒否し、決して `0` (`VERIFIED`) を返しません。
+1. **関門への十分性検査組込み (`xiryu-forge/domain_engine.py`)**
+   - `reference.py` に `SEMANTIC_MUTANTS: dict[str, str]`（3 種以上）と `evaluate(text: str, mutant: str | None = None) -> dict` を必須化し、`domain check` および `domain verify` / `check --domain` のライブ関門の両方で、各意味変異につき `MIN_SUFFICIENCY_HITS = 3` 件以上の「元の `reference.py` と判定が変わるプログラム」がコーパス（固定 seed + 新規 seed + 同梱例）に含まれることを要求するようにしました。
+   - 1 つでも 3 件未満の変異があれば関門を不合格（`exit 1`、`domain verify` / `check --domain` は `exit 2`）にし、不足した変異名と件数を表示します。
 
-2. **B2（生成器の全域カバー・全 6 故障追加・回帰例追加）**
-   - `domains/approval_flow/generator.py` を全面強化し、`horizon` 0〜12 および省略（既定 5）、深さ 0 違反、経路途中で枝を刈る非自明 `assume` と複数 `assume`、遷移 `role` と異なる `role` への `deny`、複数項目の `inc` / `clear` / `reset` / `set`、3 atom 以上の遷移ガードと 2 atom 以上の性質ガード、同一ターゲットへの複数 `require_before`、`counter max` 1 と 6〜10、flag 0 個および 5 個以上、state 7 個以上、最後の状態から出る遷移、遷移 0 本、コメント行・空行・スペースなし演算子 (`c<1`)・予約語風識別子をすべて生成するようにしました。
-   - レビューで指摘された 6 故障 (`A, B, D, F, G, H`) を `domains/approval_flow/faults.py` に追加（`F9`〜`F14`、全 14 故障、各パターンは `translator.py` に完全一致 1 回）。全 14 故障が **生成器単独（`gen_mismatches > 0`）** でも検出されます。
-   - `t/repro/*.aflow` 全 8 件を `domains/approval_flow/examples/`（計 12 例）および `examples/manifest.json` に回帰例として組み込みました。
+2. **28 種の意味変異 (`domains/approval_flow/reference.py`)**
+   - 正規表現ゼロ・独立字句解析／再帰下降パーサ＋BFS 評価系を保ったまま、C1 が要求する全意味要素に対応する `M01`〜`M28` を実装しました:
+     - 遷移の各節 (`M01` when / `M02` set / `M03` clear / `M04` inc / `M05` reset / `M06` inc 上限)
+     - RBAC / 前提 (`M07` deny 無視 / `M08` deny ロール無視 / `M09` assume 無視 / `M10` assume を init のみに適用)
+     - 性質と性質ガード (`M11` forbid_state / `M12` forbid_flag / `M13` require_before / `M14` forbid_state guard / `M15` forbid_flag guard / `M16` 性質ガード先頭 atom のみ)
+     - 全 6 比較演算子 (`M17` `==`→`<=`, `M18` `!=`→真, `M19` `<`→`<=`, `M20` `<=`→`<`, `M21` `>`→`>=`, `M22` `>=`→`>`)
+     - 境界・初期状態 (`M23` horizon-1 / `M24` 初期状態自由 / `M25` 初期 flag 自由 / `M26` 初期 counter 自由)
+     - フレーム条件 (`M27` 未変更 flag ドリフト / `M28` 未変更 counter ドリフト)
 
-3. **B3（毎回新規シード＋再現手順出力）**
-   - `domain check`（およびライブ関門）は毎回 **固定シード (`--seed`, 既定 `2026`) と新規ランダムシード (`--fresh-seed`, 未指定時は `secrets.randbits(31)`) の両方** を実行し、両方のシード値を表示します。
-   - 不一致時は失敗した `seed` と `index`、および再現コマンド `python3 xiryu.py domain check <name> --case <seed>:<index>` を出力し、`--case SEED:INDEX` で単一ケースを即再現できるようにしました。
-
-4. **B4（`reference.py` フロントエンドの完全独立再実装＋発見的正規表現検査）**
-   - `domains/approval_flow/reference.py` から正規表現を全廃し（`import re` なし）、`spec.md` の構文定義のみに基づく**文字単位字句解析器＋再帰下降パーサ**および明示状態 BFS 評価系として独立に書き直しました。
-   - `xiryu-forge/domain_engine.py` の `check_independence` に、`translator.py` と `reference.py` が同じ正規表現リテラル文字列を `re.*` 呼び出しで共有していないかを検査する**発見的チェック**を追加し、その旨を文書に明記しました。
-
-5. **B5（文書とコード・保証範囲の一致）**
-   - `approval_flow` (`mode bmc`) の `VERIFIED` が `horizon` ステップまでの**有界検証**であることを `docs/domain-dsl.en.md`・`skills/xiryu/references/domain-dsl.md`・`domains/approval_flow/spec.md`・`README.md`・`README.ja.md` に明記しました。
-   - `--auto-steps` が `mode bmc` ドメインでは終了コード `2` になることを明記し、`skills/xiryu/references/domain-dsl.md` の誤案内を修正しました。
-   - 故障検出の保証を「`faults.py` に列挙された特定の故障についてだけ」に限定して記述しました（`docs/domain-dsl.en.md` §3、`docs/architecture.en.md` 等）。
-   - `domains/approval_flow/spec.md` の `require_before flag:<f1> <f2>` の記述を実装どおりの到達状態条件に揃え、`assume` が到達不能化により違反を隠しうる警告（`.xry` の `rule` と同様）を追記しました。
-   - 関門および `domain new` が AI 生成 Python (`translator.py` / `reference.py` / `generator.py` / `faults.py`) をサンドボックスなしでローカル実行すること、`domain new` が書き込み直後に関門を自動実行することを警告表示と文書に明記しました。
+3. **`generator.py`・`faults.py`・`examples/`・文書の強化**
+   - `domains/approval_flow/generator.py` に `reset` 必須・`reset == 0` 精密判定、`inc` 上限、全 6 比較演算子の厳密境界、`forbid_flag` 違反、0 遷移 (`horizon 2`, `forbid_state s1`)、未変更変数のフレーム保存などを追加し、`M01`〜`M28` 全種が固定 `100` 件の範囲だけで余裕をもって `>= 3` 件（全 28 変異の最小ヒット数 `min_hits=10`）に達するようにしました。
+   - `/tmp/.../dsl2/reset.aflow` を `domains/approval_flow/examples/repro_reset_required.aflow`（`VIOLATION`）として追加し、`examples/manifest.json` に計 13 例を登録しました。
+   - `domains/approval_flow/faults.py` に C1 の 2 故障 `F15-drop-single-reset` と `F16-reset-weak-le1` を追加し、全 16 故障すべて `gen >= 5`（全体 `gen_mismatches > 0`）で検出されることを確認しました。
+   - `docs/domain-dsl.en.md`, `domains/approval_flow/spec.md`, `docs/architecture.en.md`, `skills/xiryu/references/domain-dsl.md`, `README.md`, `README.ja.md`, `xiryu-forge/prompts/domain_forge_system.md` に十分性検査の保証対象・非保証対象（要素組み合わせ・未列挙意味）を明記しました。
 
 ---
 
-## 2. B1・B2 修正前後の校正比較
+## 2. C1 修正前後の比較・校正結果
 
-### B1: `.gate.json` 改ざん＋`translator.py` 破壊 (`bad.aflow` に対する検証)
-- **修正前 (`53e3fc5`)**: `translator.py` の `forbid wf_state==st_{st}` を `forbid false` に改ざんし、`.gate.json` の `files_sha256` を `compute_domain_hashes` で書き換えると、`verify_domain_spec` / `check --domain` が **`VERIFIED VERIFIED UP TO 4 STEPS (BMC)` (exit 0)** を返した。
-- **修正後**: 同じ改ざん・偽 `.gate.json` 作成に対して、`python3 xiryu.py check --domain ... bad.aflow` は **exit `2`** (`[xiryu] ERROR: domain '...' failed live acceptance gate: example repro_A_horizon_7.aflow: oracle=VIOLATION, pipeline=VERIFIED`) で拒否し、単体テスト `test_b1_forged_gate_receipt_and_tampered_translator_always_refused` も合格。
+### (a) `4177175` コーパスに対する翻訳器非依存・十分性検査（修正前 vs 修正後）
+- **修正前 (`4177175`)**: 固定 `seed=2026 (n=150)` + `fresh_seed=777 (n=50)` + 旧 12 例で `SEMANTIC_MUTANTS` を評価すると、以下の 5 変異が 3 件未満となり**不合格**:
+  - `M05-tr-drop-reset (0/3)`、`M06-tr-drop-inc-bound (2/3)`、`M18-cmp-ne-always-true (0/3)`、`M21-cmp-gt-to-ge (0/3)`、`M22-cmp-ge-to-gt (0/3)`
+- **修正後**: 28/28 変異すべて合格（最小ヒット `min_hits=10`, 以下 `domain check approval_flow` での全件内訳）:
+  - `M01-tr-drop-when`: `23` (`fixed=14 fresh=9 ex=0`)
+  - `M02-tr-drop-set`: `28` (`fixed=16 fresh=9 ex=3`)
+  - `M03-tr-drop-clear`: `10` (`fixed=6 fresh=4 ex=0`)
+  - `M04-tr-drop-inc`: `31` (`fixed=18 fresh=10 ex=3`)
+  - `M05-tr-drop-reset`: `11` (`fixed=6 fresh=4 ex=1`)
+  - `M06-tr-drop-inc-bound`: `12` (`fixed=8 fresh=4 ex=0`)
+  - `M07-deny-drop`: `11` (`fixed=6 fresh=4 ex=1`)
+  - `M08-deny-ignore-role`: `17` (`fixed=10 fresh=6 ex=1`)
+  - `M09-assume-drop`: `31` (`fixed=19 fresh=9 ex=3`)
+  - `M10-assume-init-only`: `10` (`fixed=5 fresh=3 ex=2`)
+  - `M11-prop-drop-forbid-state`: `54` (`fixed=30 fresh=19 ex=5`)
+  - `M12-prop-drop-forbid-flag`: `15` (`fixed=9 fresh=6 ex=0`)
+  - `M13-prop-drop-require-before`: `29` (`fixed=14 fresh=13 ex=2`)
+  - `M14-prop-drop-forbid-state-guard`: `33` (`fixed=17 fresh=14 ex=2`)
+  - `M15-prop-drop-forbid-flag-guard`: `22` (`fixed=14 fresh=8 ex=0`)
+  - `M16-prop-forbid-guard-first-atom`: `12` (`fixed=7 fresh=4 ex=1`)
+  - `M17-cmp-eq-to-le`: `28` (`fixed=17 fresh=11 ex=0`)
+  - `M18-cmp-ne-always-true`: `10` (`fixed=6 fresh=4 ex=0`)
+  - `M19-cmp-lt-to-le`: `12` (`fixed=6 fresh=6 ex=0`)
+  - `M20-cmp-le-to-lt`: `11` (`fixed=6 fresh=5 ex=0`)
+  - `M21-cmp-gt-to-ge`: `10` (`fixed=6 fresh=4 ex=0`)
+  - `M22-cmp-ge-to-gt`: `11` (`fixed=6 fresh=5 ex=0`)
+  - `M23-horizon-short`: `42` (`fixed=21 fresh=16 ex=5`)
+  - `M24-init-state-free`: `77` (`fixed=49 fresh=24 ex=4`)
+  - `M25-init-flag-free`: `52` (`fixed=28 fresh=22 ex=2`)
+  - `M26-init-counter-free`: `21` (`fixed=13 fresh=8 ex=0`)
+  - `M27-frame-flag-drop`: `30` (`fixed=15 fresh=12 ex=3`)
+  - `M28-frame-counter-drop`: `10` (`fixed=6 fresh=4 ex=0`)
 
-### B2: `t/runfaults.py`（レビュー役 8 故障 `A..H` の検出数比較）
+### (b) `faults.py` に未登録の新しい翻訳器バグ 6 件の校正（すべて「判定食い違い」のみで検出）
+（`faults.py` の置換文字列と一切重複せず、全件 `pattern matched 0 times` ではなく実判定の不一致で失敗）
 
-| 故障 | 修正前 (`53e3fc5`) | 修正後 |
-| :--- | :---: | :---: |
-| `A-horizon-cap6` | `0`（見逃し） | **`7`** (`seed=2026 idx=7`) |
-| `B-deny-ignores-role` | `0`（見逃し） | **`7`** (`seed=2026 idx=11`) |
-| `C-inc-bound-off-by-one` | `2` | **`8`** (`seed=2026 idx=55`) |
-| `D-assume-init-only` | `0`（見逃し） | **`9`** (`seed=2026 idx=15`) |
-| `E-assume-as-forbid` | `11` | **`40`** (`seed=2026 idx=10`) |
-| `F-multi-inc-first-only` | `0`（見逃し） | **`6`** (`seed=2026 idx=5`) |
-| `G-require-before-dedup-per-target` | `0`（見逃し） | **`3`** (`seed=2026 idx=36`) |
-| `H-forbid-guard-first-atom-only` | `0`（見逃し） | **`5`** (`seed=2026 idx=24`) |
+| 未登録バグ | 故障内容 | 検出した検査 | 不一致内容 |
+| :--- | :--- | :--- | :--- |
+| `U1-init-flag-omitted` | 初期 `init not flg_{f}` を省略 | 同梱例 (`examples`) | `repro_H_multi_atom_forbid.aflow`: `oracle=VERIFIED, pipeline=VIOLATION` |
+| `U2-init-counter-omitted` | 初期 `init cnt_{cname}==0` を省略 | 生成 (固定 seed) | `seed=2026 index=18`: `oracle=VERIFIED, pipeline=VIOLATION` |
+| `U3-drop-transition-src-state` | 遷移の `wf_state==st_{tr.src}` ガードを削除 | 生成 (固定 seed) | `seed=2026 index=4`: `oracle=VERIFIED, pipeline=VIOLATION` |
+| `U4-drop-forbid-flag` | ガードなし `forbid_flag` 出力を省略 | 生成 (固定 seed) | `seed=2026 index=9`: `oracle=VIOLATION, pipeline=SPEC ERROR` |
+| `U5-zero-transitions-unconstrained` | 0 遷移時の `trans false` を省略 | 生成 (固定 seed) | `seed=2026 index=40`: `oracle=VERIFIED, pipeline=VIOLATION` |
+| `U6-drop-flag-negation` | `!<flag>` の否定 `not` を脱落 | 同梱例 (`examples`) | `repro_D_assume_midpath.aflow`: `oracle=VERIFIED, pipeline=VACUOUS` |
+
+### (c) `faults.py` 全 16 故障の検出数 (`domain check approval_flow`, `250` 生成 + `13` 例)
+- `F1-drop-when-guard`: `23` (`gen=23 ex=0`)
+- `F2-drop-deny-role`: `11` (`gen=10 ex=1`)
+- `F3-drop-set-flag`: `28` (`gen=25 ex=3`)
+- `F4-drop-clear-flag`: `10` (`gen=10 ex=0`)
+- `F5-inc-no-add`: `31` (`gen=28 ex=3`)
+- `F6-flip-require-before`: `22` (`gen=19 ex=3`)
+- `F7-cmp-lt-to-le`: `12` (`gen=12 ex=0`)
+- `F8-horizon-short`: `42` (`gen=37 ex=5`)
+- `F9-horizon-cap6`: `9` (`gen=8 ex=1`)
+- `F10-deny-ignores-role`: `17` (`gen=16 ex=1`)
+- `F11-assume-init-only`: `10` (`gen=8 ex=2`)
+- `F12-multi-inc-first-only`: `11` (`gen=10 ex=1`)
+- `F13-require-before-dedup-per-target`: `11` (`gen=10 ex=1`)
+- `F14-forbid-guard-first-atom-only`: `12` (`gen=11 ex=1`)
+- `F15-drop-single-reset`: `11` (`gen=10 ex=1`)
+- `F16-reset-weak-le1`: `5` (`gen=5 ex=0`)
 
 ---
 
-## 3. ゲート結果 (`python3 xiryu.py domain check approval_flow`)
-
-- **終了コード**: `0` (`PASSED`)
-- **使用シード・生成件数**: `fixed_seed=2026 (n=150)`, `fresh_seed=949628635 (n=100)`, 計 `250` 件（**不一致 0 件**）
-- **生成結果内訳**: `SPEC ERROR=10, VACUOUS=35, VERIFIED=126, VIOLATION=79`
-- **同梱例 (`examples/manifest.json`, 12/12 一致)**: `safe_workflow`, `unsafe_pay_without_approval`, `deny_blocks_bypass`, `vacuous_assumption` + `repro_{A,B,C,D,F,G,H,assume_hides_violation}`
-- **全 14 故障検出結果（すべて `gen >= 3`）**:
-  - `F1-drop-when-guard`: `17` (`gen=17 ex=0`)
-  - `F2-drop-deny-role`: `4` (`gen=3 ex=1`)
-  - `F3-drop-set-flag`: `18` (`gen=16 ex=2`)
-  - `F4-drop-clear-flag`: `3` (`gen=3 ex=0`)
-  - `F5-inc-no-add`: `12` (`gen=10 ex=2`)
-  - `F6-flip-require-before`: `30` (`gen=27 ex=3`)
-  - `F7-cmp-lt-to-le`: `4` (`gen=4 ex=0`)
-  - `F8-horizon-short`: `15` (`gen=11 ex=4`)
-  - `F9-horizon-cap6`: `9` (`gen=8 ex=1`)
-  - `F10-deny-ignores-role`: `9` (`gen=8 ex=1`)
-  - `F11-assume-init-only`: `10` (`gen=8 ex=2`)
-  - `F12-multi-inc-first-only`: `8` (`gen=7 ex=1`)
-  - `F13-require-before-dedup-per-target`: `4` (`gen=3 ex=1`)
-  - `F14-forbid-guard-first-atom-only`: `6` (`gen=5 ex=1`)
-
----
-
-## 4. 必須検証コマンド実行結果（CaDiCaL 有効・skip 0 件）
+## 3. 必須検証コマンド・10 回連続実行結果（CaDiCaL 有効・skip 0 件）
 
 `export PATH=/tmp/claude-1000/s/239836389636/scratchpad/cadical/root/usr/bin:$PATH` の下で実行。
 
 | コマンド | 終了コード | 結果概要 |
 | :--- | :---: | :--- |
 | `cd xiryu-kernel && cargo build && XIRYU_REQUIRE_CADICAL=1 cargo test` | `0` | 65 件全合格（unit 4 + `kernel_cli` 35 + `tt_cli` 26、0 skipped） |
-| `python3 -m unittest discover -s tests -v` | `0` | **159 件**全合格（`49.518s`、**0 skipped**、`test_domain_dsl.py` 9 件含む） |
-| `python3 -m unittest discover -s tests/differential -v` | `0` | **16 件**全合格（`63.501s`） |
-| `python3 tests/differential/run_diff.py --count 10000 --seed 2026` | `0` | `runtime=49.8s`、`match=8520` + 既知 `OK-*` 分類、不一致 **0 件** |
-| `python3 tests/differential/calibrate.py` | `0` | `seed=3 count=2000` (`runtime=73.5s`)、`baseline mismatches=0`、全 35 故障 `DETECTED` |
-| `python3 xiryu.py domain check approval_flow` | `0` | 250/250 生成 + 12/12 例一致、14/14 故障検出 |
+| `python3 -m unittest discover -s tests -v` | `0` | **160 件**全合格（`47.252s`、**0 skipped**、`test_domain_dsl.py` 10 件含む） |
+| `python3 -m unittest discover -s tests/differential -v` | `0` | **16 件**全合格（`63.655s`） |
+| `python3 tests/differential/run_diff.py --count 10000 --seed 2026` | `0` | `runtime=49.1s`、`match=8520` + 既知 `OK-*` 分類、不一致 **0 件** |
+| `python3 tests/differential/calibrate.py` | `0` | `seed=3 count=2000` (`runtime=73.6s`)、`baseline mismatches=0`、全 35 故障 `DETECTED` |
+| `python3 xiryu.py domain check approval_flow` | `0` | 250/250 生成 + 13/13 例一致、28/28 十分性合格 (`min_hits=10`)、16/16 故障検出 |
 | `WT=/home/rizumita/workspace/xiryu-domain-dsl python3 /tmp/claude-1000/s/239836389636/scratchpad/rev-dom/t/fuzz.py 3000` | `0` | `VACUOUS->VACUOUS: 277`, `VERIFIED->VERIFIED: 2076`, `VIOLATION->VIOLATION: 647`、**`mismatches: 0`** |
-| `WT=/home/rizumita/workspace/xiryu-domain-dsl python3 /tmp/claude-1000/s/239836389636/scratchpad/rev-dom/t/runfaults.py` | `0` | レビュー役 8 故障 `A..H` すべて検出（`7, 7, 8, 9, 40, 6, 3, 5`） |
-| ライブ `domain verify` 時間計測 (`safe_workflow.aflow`) | `0` | `real 3.421s`（ライブ関門 `100+50` 件 + 14 故障 + `VERIFIED UP TO 5 STEPS (BMC)`） |
+| `check --domain approval_flow safe_workflow.aflow` 10 回連続 | `0` × 10 | 全 10 回 `exit=0`、`sufficiency=28/28`・`faults=16/16`、経過時間 `1.09s`〜`1.69s`（毎回別の `fresh_seed`） |
 
 ---
 
-## 5. 主要変更・追加ファイル一覧
-- `xiryu-forge/domain_engine.py`, `xiryu-forge/domain_forge.py`, `xiryu-forge/prompts/domain_forge_system.md`, `xiryu.py`
-- `domains/approval_flow/` (`spec.md`, `translator.py`, `reference.py`, `generator.py`, `faults.py`, `examples/manifest.json` + 12 例 `.aflow` ファイル、`.gate.json` 削除)
-- `tests/test_domain_dsl.py`
-- `docs/domain-dsl.en.md`, `docs/architecture.en.md`, `skills/xiryu/SKILL.md`, `skills/xiryu/references/domain-dsl.md`, `README.md`, `README.ja.md`
-- `DOMAIN-DSL-REPORT.md`
-
----
-
-## 6. 未検証の点と保証限界
-1. `domain new` について、ローカルの偽 LLM スクリプトを用いた生成〜警告表示〜関門実行〜拒否/受理はテスト済みですが、**外部の実商用 LLM CLI (`claude -p` 等) とのライブ結合**は未検証です。
-2. 独立性検査（AST import/call + 正規表現リテラル重複チェック）は**発見的手法**であり、`spec.md` の概念的な解釈違いが `translator.py` と `reference.py` の両方に入った場合は検出できません。
-3. 関門通過は `translator.py` の全入力に対する正しさの証明ではなく、`generator.py`・同梱例・`faults.py` に列挙された故障集合に対する有界な経験的検査にとどまります。
+## 4. 未検証の点と保証限界
+1. **十分性検査 (`SEMANTIC_MUTANTS`) の限界**: 列挙された 28 個の単独意味要素が判定を変えることを保証しますが、複数要素の複雑な組み合わせ固有のバグや、`SEMANTIC_MUTANTS` に列挙されていない意味論の取り違えは保証しません。
+2. **独立性検査の限界**: AST import/call・正規表現共有禁止検査は発見的手法であり、`translator.py` と `reference.py` の双方で `spec.md` の仕様解釈を共有して誤った場合は検出できません。
+3. **実 LLM CLI 結合**: `domain new` はローカル偽 LLM スクリプトでの生成〜警告〜関門〜拒否／受理のみ検証済みで、外部の商用 LLM CLI との実結合は未検証です。
