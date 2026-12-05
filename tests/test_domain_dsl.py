@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
 import shutil
 import stat
@@ -21,7 +22,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import REPO, requires_cadical, requires_kernel, result_line, run_cli
+from helpers import KERNEL_BIN, REPO, cadical_path, requires_cadical, requires_kernel, result_line, run_cli, speaks_protocol
 
 import domain_engine
 import domain_forge
@@ -841,7 +842,7 @@ def _boom_specs(td: Path) -> dict[str, Path]:
     return {"boom": boom, "safe": EX_DIR / "safe_workflow.aflow", "unsafe": EX_DIR / "unsafe_pay_without_approval.aflow"}
 
 
-def _run_cli_domains(domains: Path, *argv: str, timeout: int = 300) -> subprocess.CompletedProcess:
+def _run_cli_domains(domains: Path, *argv: str, env: dict | None = None, timeout: int = 300) -> subprocess.CompletedProcess:
     """Real `xiryu.py` process whose DOMAINS_DIR points at `domains` (real live gate, no bypass)."""
     code = (
         "import runpy, sys\n"
@@ -853,7 +854,12 @@ def _run_cli_domains(domains: Path, *argv: str, timeout: int = 300) -> subproces
         f"runpy.run_path({str(REPO / 'xiryu.py')!r}, run_name='__main__')\n"
     )
     return subprocess.run(
-        [sys.executable, "-c", code, *argv], cwd=REPO, capture_output=True, text=True, timeout=timeout
+        [sys.executable, "-c", code, *argv],
+        cwd=REPO,
+        env=env if env is not None else os.environ.copy(),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
     )
 
 
@@ -908,7 +914,10 @@ class DomainCrossCheckTest(unittest.TestCase):
         code, out, err = _run_main_in_process(["check", "--domain", "approval_flow", *specs], _snapshot(trans_mod=faulty))
         self.assertEqual(code, 2, out + err)
         self.assertIn("cross-checked by independent reference: VERIFIED", out)  # unaffected spec still reported
-        self.assertIn("DOMAIN MISMATCH", err)
+        self.assertIn("DOMAIN MISMATCH", out)
+        self.assertNotIn("DOMAIN MISMATCH", err)
+        self.assertIn(f"[xiryu] Summary: {specs[0]}: VERIFIED (exit 0)", out)
+        self.assertIn(f"[xiryu] Summary: {specs[1]}: DOMAIN MISMATCH (exit 2)", out)
 
     def test_unlisted_fault_through_real_live_gate_never_exits_0(self):
         # No gate bypass: a domain copy whose translator.py has the N3 rewrite appended as a wrapper
@@ -1089,10 +1098,11 @@ class DomainCrossCheckTest(unittest.TestCase):
 class DomainUntrustedExitTest(unittest.TestCase):
     """ROOT INVARIANT: in domain mode the CLI exits 0 or 1 ONLY from a printed, cross-checked verdict."""
 
-    def _assert_no_verdict_exit(self, code, out, err, label):
+    def _assert_no_verdict_exit(self, code, out, err, label, multi: bool = False):
         self.assertEqual(code, 2, f"{label}: exit {code}\n{out}\n{err}")
-        self.assertIn("[xiryu] ERROR:", err, label)
-        self.assertNotIn("Traceback", err, label)
+        stream = out if multi else err
+        self.assertIn("[xiryu] ERROR:", stream, label)
+        self.assertNotIn("Traceback", out + err, label)
 
     def test_translator_base_exceptions_in_cross_check_single_and_multi(self):
         with tempfile.TemporaryDirectory() as td:
@@ -1109,7 +1119,7 @@ class DomainUntrustedExitTest(unittest.TestCase):
                     ["check", "--domain", "approval_flow", str(sp["safe"]), str(sp["unsafe"]), str(sp["boom"])],
                     _snapshot(trans_mod=faulty),
                 )
-                self._assert_no_verdict_exit(code_m, out_m, err_m, f"translator {exc} multi")
+                self._assert_no_verdict_exit(code_m, out_m, err_m, f"translator {exc} multi", multi=True)
                 self.assertEqual(out_m.count("[xiryu] Result:"), 2, out_m)
                 code_v, out_v, err_v = _run_main_in_process(["domain", "verify", "approval_flow", str(sp["boom"])], _snapshot(trans_mod=faulty))
                 self._assert_no_verdict_exit(code_v, out_v, err_v, f"translator {exc} domain verify")
@@ -1126,7 +1136,7 @@ class DomainUntrustedExitTest(unittest.TestCase):
                 code_m, out_m, err_m = _run_main_in_process(
                     ["check", "--domain", "approval_flow", str(sp["unsafe"]), str(sp["boom"])], snap
                 )
-                self._assert_no_verdict_exit(code_m, out_m, err_m, f"reference {exc} multi")
+                self._assert_no_verdict_exit(code_m, out_m, err_m, f"reference {exc} multi", multi=True)
 
     def test_base_exceptions_during_real_live_gate(self):
         cases = [
@@ -1164,7 +1174,7 @@ class DomainUntrustedExitTest(unittest.TestCase):
             (d / "translator.py").write_text(_TRANS_SRC + _raiser_wrapper("translate", "SystemExit(0)"), encoding="utf-8")
             p = _run_cli_domains(domains, "check", "--domain", "marker_flow", str(sp["unsafe"]), str(sp["boom"]))
             self.assertIn("Live gate PASSED", p.stderr)
-            self._assert_no_verdict_exit(p.returncode, p.stdout, p.stderr, "translator marker SystemExit(0)")
+            self._assert_no_verdict_exit(p.returncode, p.stdout, p.stderr, "translator marker SystemExit(0)", multi=True)
             self.assertIn("[xiryu] Result: VIOLATION", p.stdout)  # the other spec still got its verdict
 
     def test_non_xiryu_errors_in_cross_check_exit_2(self):
@@ -1189,7 +1199,7 @@ class DomainUntrustedExitTest(unittest.TestCase):
                 code_m, out_m, err_m = _run_main_in_process(["check", "--domain", "approval_flow", spec, spec], _snapshot())
             self._assert_no_verdict_exit(code, out, err, label)
             self.assertIn("cannot run the independent reference cross-check", err, label)
-            self._assert_no_verdict_exit(code_m, out_m, err_m, label + " multi")
+            self._assert_no_verdict_exit(code_m, out_m, err_m, label + " multi", multi=True)
         # Any other exception type escaping the engine is mapped too.
         with mock.patch.object(domain_engine, "run_reference_budgeted", side_effect=ZeroDivisionError("x")):
             code, out, err = _run_main_in_process(["check", "--domain", "approval_flow", spec], _snapshot())
@@ -1523,6 +1533,284 @@ class DomainUsabilityTest(unittest.TestCase):
             self.assertEqual(sum(1 for ln in revil.stdout.splitlines() if ln == "[xiryu] Result: VERIFIED"), 0, revil.stdout)
             self.assertNotIn("\x1b", revil.stdout + revil.stderr)
             self.assertIn("\\u{a}[xiryu] Result: VERIFIED\\u{a}\\u{1b}[31m.aflow", revil.stdout)
+
+
+@requires_cadical
+@requires_kernel
+class DomainSpeedAndMultiOutputTest(unittest.TestCase):
+    def _env(self, cache_dir: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
+        env = os.environ.copy()
+        env["XIRYU_CACHE_DIR"] = str(cache_dir)
+        if extra:
+            env.update(extra)
+        return env
+
+    def test_gate_cache_hit_and_no_cache_flag(self):
+        unsafe = EX_DIR / "unsafe_pay_without_approval.aflow"
+        with tempfile.TemporaryDirectory() as td:
+            cache_dir = Path(td) / "gate_cache"
+            env = self._env(cache_dir)
+
+            # Without --domain, --no-cache is refused cleanly.
+            p_bad = run_cli("check", "--no-cache", str(REPO / "examples/poc_rbac/policy.xry"), env=env)
+            self.assertEqual(p_bad.returncode, 2, p_bad.stdout + p_bad.stderr)
+            self.assertIn("--no-cache", p_bad.stderr)
+            self.assertIn("require --domain", p_bad.stderr)
+
+            # 1. Cold run populates HMAC-authenticated cache outside the repo.
+            p1 = run_cli("check", "--domain", "approval_flow", str(unsafe), env=env)
+            self.assertEqual(p1.returncode, 1, p1.stdout + p1.stderr)
+            self.assertIn("Live gate PASSED: approval_flow", p1.stderr)
+            self.assertNotIn("cached", p1.stderr)
+            m1 = re.search(r"fresh_seed=(\d+)", p1.stderr)
+            self.assertIsNotNone(m1, p1.stderr)
+            fs1 = m1.group(1)
+
+            self.assertEqual(stat.S_IMODE(cache_dir.stat().st_mode), 0o700)
+            key_path = cache_dir / "hmac.key"
+            self.assertTrue(key_path.is_file())
+            self.assertEqual(stat.S_IMODE(key_path.stat().st_mode), 0o600)
+            recs = list(cache_dir.glob("gate_approval_flow_*.json"))
+            self.assertEqual(len(recs), 1)
+
+            # 2. Warm run reuses cache and prints cached status, timestamp, and seeds.
+            p2 = run_cli("check", "--domain", "approval_flow", str(unsafe), env=env)
+            self.assertEqual(p2.returncode, 1, p2.stdout + p2.stderr)
+            self.assertIn("Live gate PASSED: approval_flow (cached;", p2.stderr)
+            self.assertIn("seed=2026", p2.stderr)
+            self.assertIn(f"fresh_seed={fs1}", p2.stderr)
+            self.assertRegex(p2.stderr, r"verified at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+            self.assertIn("[xiryu] Result: VIOLATION", p2.stdout)
+
+            # Concise gate line remains <= 110 chars even when cached, and -v prints cached timestamp + fixed_seed.
+            gate_lines = [ln for ln in p2.stderr.splitlines() if "Live gate PASSED:" in ln]
+            self.assertEqual(len(gate_lines), 1)
+            self.assertLessEqual(len(gate_lines[0]), 110, gate_lines[0])
+            p2v = run_cli("domain", "verify", "approval_flow", "-v", str(unsafe), env=env)
+            self.assertEqual(p2v.returncode, 1, p2v.stdout + p2v.stderr)
+            self.assertIn("cached ", p2v.stderr)
+            self.assertIn("fixed_seed=2026", p2v.stderr)
+
+            # 3. --no-cache forces a live gate run with a new random fresh_seed.
+            p3 = run_cli("check", "--domain", "approval_flow", "--no-cache", str(unsafe), env=env)
+            self.assertEqual(p3.returncode, 1, p3.stdout + p3.stderr)
+            self.assertNotIn("cached", p3.stderr)
+            m3 = re.search(r"fresh_seed=(\d+)", p3.stderr)
+            self.assertIsNotNone(m3, p3.stderr)
+            self.assertNotEqual(m3.group(1), fs1)
+
+    def test_cache_invalidation_on_one_byte_change_and_b1_tamper_refused(self):
+        unsafe = EX_DIR / "unsafe_pay_without_approval.aflow"
+        real_cadical = cadical_path()
+        self.assertIsNotNone(real_cadical)
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            cache_dir = td_p / "cache"
+            domains = td_p / "domains"
+            domains.mkdir()
+            d = _copy_approval(domains, "cache_flow")
+
+            cad_wrap = td_p / "cadical_wrap.sh"
+            cad_wrap.write_text(f"#!/bin/sh\n#a\nexec '{real_cadical}' \"$@\"\n", encoding="utf-8")
+            cad_wrap.chmod(0o755)
+            env = self._env(cache_dir, {"XIRYU_CADICAL": str(cad_wrap)})
+
+            # Warm cache on clean copied domain.
+            p1 = _run_cli_domains(domains, "check", "--domain", "cache_flow", str(unsafe), env=env)
+            self.assertEqual(p1.returncode, 1, p1.stdout + p1.stderr)
+            self.assertNotIn("cached", p1.stderr)
+
+            p2 = _run_cli_domains(domains, "check", "--domain", "cache_flow", str(unsafe), env=env)
+            self.assertEqual(p2.returncode, 1, p2.stdout + p2.stderr)
+            self.assertIn("cached;", p2.stderr)
+
+            # 1-byte edit to any domain file invalidates cache.
+            spec_p = d / "spec.md"
+            spec_p.write_bytes(spec_p.read_bytes() + b" ")
+            p3 = _run_cli_domains(domains, "check", "--domain", "cache_flow", str(unsafe), env=env)
+            self.assertEqual(p3.returncode, 1, p3.stdout + p3.stderr)
+            self.assertNotIn("cached", p3.stderr)
+            p4 = _run_cli_domains(domains, "check", "--domain", "cache_flow", str(unsafe), env=env)
+            self.assertIn("cached;", p4.stderr)
+
+            # 1-byte change to CaDiCaL binary invalidates cache.
+            cad_wrap.write_text(f"#!/bin/sh\n#b\nexec '{real_cadical}' \"$@\"\n", encoding="utf-8")
+            p5 = _run_cli_domains(domains, "check", "--domain", "cache_flow", str(unsafe), env=env)
+            self.assertEqual(p5.returncode, 1, p5.stdout + p5.stderr)
+            self.assertNotIn("cached", p5.stderr)
+
+            # 1-byte change to xiryu-kernel binary invalidates cache.
+            kern_wrap = td_p / "kernel_wrap.sh"
+            kern_wrap.write_text(
+                speaks_protocol(f"#!/bin/sh\n#a\nexec '{KERNEL_BIN}' \"$@\"\n"), encoding="utf-8"
+            )
+            kern_wrap.chmod(0o755)
+            with mock.patch.object(runner, "KERNEL_BIN", kern_wrap), mock.patch.dict(os.environ, env):
+                buf_err = io.StringIO()
+                with contextlib.redirect_stderr(buf_err):
+                    domain_engine.verify_domain_spec("cache_flow", unsafe, domains_dir=domains)
+                self.assertNotIn("cached", buf_err.getvalue())
+
+                buf_err_warm = io.StringIO()
+                with contextlib.redirect_stderr(buf_err_warm):
+                    domain_engine.verify_domain_spec("cache_flow", unsafe, domains_dir=domains)
+                self.assertIn("cached;", buf_err_warm.getvalue())
+
+                kern_wrap.write_text(
+                    speaks_protocol(f"#!/bin/sh\n#b\nexec '{KERNEL_BIN}' \"$@\"\n"), encoding="utf-8"
+                )
+                buf_err_k = io.StringIO()
+                with contextlib.redirect_stderr(buf_err_k):
+                    domain_engine.verify_domain_spec("cache_flow", unsafe, domains_dir=domains)
+                self.assertNotIn("cached", buf_err_k.getvalue())
+
+            # 1-byte change to engine Python code invalidates cache.
+            repo_copy = td_p / "repo_copy"
+            shutil.copytree(
+                REPO / "xiryu-forge",
+                repo_copy / "xiryu-forge",
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
+            shutil.copy2(REPO / "xiryu.py", repo_copy / "xiryu.py")
+            shutil.copytree(d, repo_copy / "domains" / "cache_flow")
+            (repo_copy / "xiryu-kernel").mkdir()
+            (repo_copy / "xiryu-kernel" / "target").symlink_to(REPO / "xiryu-kernel" / "target")
+            eng_env = self._env(td_p / "eng_cache", {"XIRYU_CADICAL": str(cad_wrap)})
+            pr1 = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "cache_flow", str(unsafe)],
+                cwd=repo_copy, env=eng_env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(pr1.returncode, 1, pr1.stdout + pr1.stderr)
+            self.assertNotIn("cached", pr1.stderr)
+            pr2 = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "cache_flow", str(unsafe)],
+                cwd=repo_copy, env=eng_env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(pr2.returncode, 1, pr2.stdout + pr2.stderr)
+            self.assertIn("cached;", pr2.stderr)
+            de_copy = repo_copy / "xiryu-forge" / "domain_engine.py"
+            de_copy.write_bytes(de_copy.read_bytes() + b" ")
+            pr3 = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "cache_flow", str(unsafe)],
+                cwd=repo_copy, env=eng_env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(pr3.returncode, 1, pr3.stdout + pr3.stderr)
+            self.assertNotIn("cached", pr3.stderr)
+
+            # B1 regression: sabotage translator.py + forge .gate.json AND forge cache JSON without hmac.key.
+            prev_recs = sorted(cache_dir.glob("gate_cache_flow_*.json"))
+            self.assertTrue(prev_recs)
+            prev_raw = json.loads(prev_recs[0].read_text(encoding="utf-8"))
+
+            tp = d / "translator.py"
+            tp.write_text(
+                tp.read_text(encoding="utf-8").replace(
+                    'lines.append(f"forbid wf_state==st_{st}")',
+                    'lines.append("forbid false")',
+                ),
+                encoding="utf-8",
+            )
+            hashes = {
+                p.relative_to(d).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(d.rglob("*")) if p.is_file() and "__pycache__" not in p.parts
+            }
+            (d / ".gate.json").write_text(
+                json.dumps({"domain": "cache_flow", "status": "PASSED", "files_sha256": hashes}),
+                encoding="utf-8",
+            )
+            dom_files = domain_engine._read_domain_tree(d)
+            sabotaged_fp = domain_engine._compute_gate_fingerprint(
+                "cache_flow",
+                dom_files,
+                domain_engine.LIVE_GATE_FIXED_COUNT,
+                domain_engine.LIVE_GATE_FRESH_COUNT,
+                domain_engine.DEFAULT_GATE_SEED,
+                str(KERNEL_BIN),
+                str(cad_wrap),
+            )
+            forged_payload = dict(prev_raw["payload"])
+            forged_payload["fingerprint"] = sabotaged_fp
+            forged_rec = cache_dir / f"gate_cache_flow_{sabotaged_fp[:16]}.json"
+            forged_rec.write_text(
+                json.dumps({"payload": forged_payload, "mac": prev_raw["mac"]}),
+                encoding="utf-8",
+            )
+            p_b1 = _run_cli_domains(domains, "check", "--domain", "cache_flow", str(unsafe), env=env)
+            self.assertEqual(p_b1.returncode, 2, p_b1.stdout + p_b1.stderr)
+            self.assertIn("failed live acceptance gate", p_b1.stderr)
+            self.assertNotIn("[xiryu] Result:", p_b1.stdout)
+
+            # Weak permissions on hmac.key cause cache rejection (live re-run).
+            (cache_dir / "hmac.key").chmod(0o644)
+            p_perm = run_cli("check", "--domain", "approval_flow", str(unsafe), env=env)
+            self.assertEqual(p_perm.returncode, 1, p_perm.stdout + p_perm.stderr)
+            self.assertNotIn("cached", p_perm.stderr)
+
+    def test_s2_multi_spec_header_alignment_and_summary(self):
+        safe = EX_DIR / "safe_workflow.aflow"
+        unsafe = EX_DIR / "unsafe_pay_without_approval.aflow"
+        typo_src = (
+            "horizon 2\nstates draft, ordered\ninitial draft\nroles requester\n"
+            "flags approved\ntransition sub: draft -> ordered by requestor\nforbid_state ordered\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            cache_dir = td_p / "cache"
+            env = self._env(cache_dir)
+            typo_p = td_p / "typo.aflow"
+            typo_p.write_text(typo_src, encoding="utf-8")
+            missing_p = td_p / "missing.aflow"
+
+            # Put typo FIRST to verify SPEC ERROR stays under its own header (never floated before headers on stderr).
+            p = run_cli("check", "--domain", "approval_flow", str(typo_p), str(safe), str(unsafe), str(missing_p), env=env)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertNotIn("[xiryu] SPEC ERROR:", p.stderr)
+            self.assertNotIn("[xiryu] ERROR:", p.stderr)
+            self.assertIn("Live gate PASSED: approval_flow", p.stderr)
+
+            headers = [f"=== {sp} ===" for sp in (typo_p, safe, unsafe, missing_p)]
+            positions = [p.stdout.index(h) for h in headers]
+            self.assertEqual(positions, sorted(positions), p.stdout)
+            sec_typo = p.stdout[positions[0]:positions[1]]
+            sec_safe = p.stdout[positions[1]:positions[2]]
+            sec_unsafe = p.stdout[positions[2]:positions[3]]
+            sec_missing = p.stdout[positions[3]:]
+            self.assertIn(f"[xiryu] SPEC ERROR: {typo_p}:6:", sec_typo)
+            self.assertIn("[xiryu] Result: VERIFIED", sec_safe)
+            self.assertIn("[xiryu] Result: VIOLATION", sec_unsafe)
+            self.assertIn("[xiryu] ERROR: cannot read", sec_missing)
+
+            expected_summary = [
+                f"[xiryu] Summary: {typo_p}: SPEC ERROR (exit 2)",
+                f"[xiryu] Summary: {safe}: VERIFIED (exit 0)",
+                f"[xiryu] Summary: {unsafe}: VIOLATION (exit 1)",
+                f"[xiryu] Summary: {missing_p}: ERROR (exit 2)",
+            ]
+            summary_lines = [ln for ln in p.stdout.splitlines() if ln.startswith("[xiryu] Summary: ")]
+            self.assertEqual(summary_lines, expected_summary, p.stdout)
+
+            # Plain `check` multi-spec follows the same header alignment and Summary format.
+            bad_xry = td_p / "bad.xry"
+            bad_xry.write_text("var a\nforbid unknown\n", encoding="utf-8")
+            ok_xry = td_p / "ok.xry"
+            ok_xry.write_text("mode bmc\nsteps 1\nvar a\ninit not a\ntrans next.a -> a\nforbid a\n", encoding="utf-8")
+            viol_xry = td_p / "viol\n[xiryu] Result: VERIFIED\x1b[31m.xry"
+            viol_xry.write_text("mode bmc\nsteps 1\nvar a\ninit not a\nforbid a\n", encoding="utf-8")
+            pc = run_cli("check", str(bad_xry), str(ok_xry), str(viol_xry), env=env)
+            self.assertEqual(pc.returncode, 2, pc.stdout + pc.stderr)
+            self.assertEqual(pc.stderr, "", pc.stderr)
+            esc_viol = domain_tv.printable(str(viol_xry))
+            self.assertIn(f"=== {bad_xry} ===\n[xiryu] SPEC ERROR:", pc.stdout)
+            c_summary = [ln for ln in pc.stdout.splitlines() if ln.startswith("[xiryu] Summary: ")]
+            self.assertEqual(
+                c_summary,
+                [
+                    f"[xiryu] Summary: {bad_xry}: SPEC ERROR (exit 2)",
+                    f"[xiryu] Summary: {ok_xry}: VERIFIED (exit 0)",
+                    f"[xiryu] Summary: {esc_viol}: VIOLATION (exit 1)",
+                ],
+            )
+            self.assertNotIn("\x1b", pc.stdout)
 
 
 if __name__ == "__main__":

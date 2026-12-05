@@ -14,6 +14,7 @@ from domain_engine import (
     DEFAULT_REFERENCE_TIMEOUT_S,
     DEFAULT_GATE_COUNT,
     DEFAULT_GATE_SEED,
+    DomainMismatchError,
     check_domain_case,
     list_domains,
     print_domain_check_result,
@@ -81,6 +82,11 @@ def main() -> None:
         action="store_true",
         help="Domain DSL only: print detailed live gate summary and unconfirmed .xry trace on VIOLATION",
     )
+    p_check.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Domain DSL only: bypass the cached acceptance gate and re-run it live",
+    )
     _add_reference_budget_args(p_check)
 
     p_meta = sub.add_parser("meta", help="Run mutation meta-verification on a .xry spec")
@@ -136,6 +142,11 @@ def main() -> None:
         "--verbose",
         action="store_true",
         help="Print detailed live gate summary and unconfirmed .xry trace on VIOLATION",
+    )
+    p_dom_verify.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Bypass the cached acceptance gate and re-run it live",
     )
     _add_reference_budget_args(p_dom_verify)
 
@@ -236,33 +247,44 @@ def _domain_guard(fn) -> int:
 
 def _check_domain_specs(args: argparse.Namespace, specs: list, multi: bool) -> int:
     verbose = bool(getattr(args, "verbose", False))
+    use_cache = not bool(getattr(args, "no_cache", False))
     items = verify_domain_specs(
         args.domain,
         specs,
         emit_xry=args.emit_xry,
         auto_steps=args.auto_steps,
         verbose=verbose,
+        use_cache=use_cache,
         **_reference_budget(args),
     )
+    err_stream = sys.stdout if multi else sys.stderr
     worst = 0
+    summary: list[tuple[str, str, int]] = []
     for spec_path, res, err in items:
+        safe_path = domain_tv.printable(str(spec_path))
         if multi:
-            print(f"=== {domain_tv.printable(str(spec_path))} ===")
+            print(f"=== {safe_path} ===")
         if isinstance(err, XrySpecError):
-            print(f"[xiryu] SPEC ERROR: {_one_line(err)}", file=sys.stderr)
-            code = 2
+            print(f"[xiryu] SPEC ERROR: {_one_line(err)}", file=err_stream)
+            status_label, code = "SPEC ERROR", 2
         elif err is not None:
             # XiryuError (incl. DOMAIN MISMATCH) or anything else: never a verdict
-            print(f"[xiryu] ERROR: {_one_line(err)}", file=sys.stderr)
+            print(f"[xiryu] ERROR: {_one_line(err)}", file=err_stream)
+            status_label = "DOMAIN MISMATCH" if isinstance(err, DomainMismatchError) else "ERROR"
             code = 2
         elif res is None:
-            print("[xiryu] ERROR: no result", file=sys.stderr)
-            code = 2
+            print("[xiryu] ERROR: no result", file=err_stream)
+            status_label, code = "ERROR", 2
         else:
             code = print_domain_check_result(res, verbose=verbose)
+            status_label = res.status
         # Multi-spec: numeric maximum, as for plain `check` (so 3/4 can mask a 2). Exit 0 only if
         # every spec is VERIFIED; 1 only if every spec is VERIFIED or VIOLATION.
         worst = max(worst, code)
+        summary.append((safe_path, status_label, code))
+    if multi:
+        for safe_path, status_label, code in summary:
+            print(f"[xiryu] Summary: {safe_path}: {status_label} (exit {code})")
     return worst
 
 
@@ -282,26 +304,34 @@ def _dispatch(args: argparse.Namespace) -> None:
             or args.reference_memory is not None
             or args.require_reference
             or args.verbose
+            or args.no_cache
         ):
             raise XiryuError(
-                "--reference-timeout / --reference-memory / --require-reference / --verbose require --domain"
+                "--reference-timeout / --reference-memory / --require-reference / --no-cache / --verbose require --domain"
             )
         if args.domain:
             sys.exit(_domain_guard(lambda: _check_domain_specs(args, args.specs, multi=len(args.specs) > 1)))
         if len(args.specs) == 1:
             sys.exit(print_check_result(run_pipeline(args.specs[0], auto_steps=args.auto_steps)))
         worst = 0
+        summary: list[tuple[str, str, int]] = []
         for spec_path in args.specs:
-            print(f"=== {domain_tv.printable(str(spec_path))} ===")
+            safe_path = domain_tv.printable(str(spec_path))
+            print(f"=== {safe_path} ===")
             try:
-                code = print_check_result(run_pipeline(spec_path, auto_steps=args.auto_steps))
+                res = run_pipeline(spec_path, auto_steps=args.auto_steps)
+                code = print_check_result(res)
+                status_label = res.status
             except XrySpecError as e:
-                print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stderr)
-                code = 2
+                print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stdout)
+                status_label, code = "SPEC ERROR", 2
             except XiryuError as e:
-                print(f"[xiryu] ERROR: {_one_line(e)}", file=sys.stderr)
-                code = 2
+                print(f"[xiryu] ERROR: {_one_line(e)}", file=sys.stdout)
+                status_label, code = "ERROR", 2
             worst = max(worst, code)
+            summary.append((safe_path, status_label, code))
+        for safe_path, status_label, code in summary:
+            print(f"[xiryu] Summary: {safe_path}: {status_label} (exit {code})")
         sys.exit(worst)
 
     elif args.cmd == "meta":

@@ -16,12 +16,19 @@ from __future__ import annotations
 
 import ast
 import collections
+from datetime import datetime, timezone
+import hashlib
+import hmac
 import importlib.util
 import inspect
 import json
 import multiprocessing as mp
+import os
+import pickle
 import re
 import secrets
+import signal
+import stat
 import sys
 import tempfile
 import time
@@ -290,23 +297,38 @@ def _load_module(path: Path, mod_name: str):
     return mod
 
 
-def _load_examples_manifest(domain_dir: Path) -> tuple[dict[str, tuple[str, str]], list[str]]:
+def _load_examples_manifest(
+    domain_dir: Path, preloaded_files: dict[str, bytes] | None = None
+) -> tuple[dict[str, tuple[str, str]], list[str]]:
     """Validate `examples/manifest.json` against the files in `examples/`."""
     errors: list[str] = []
     ex_dir = domain_dir / "examples"
     manifest_path = ex_dir / "manifest.json"
     try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if preloaded_files is not None:
+            raw_bytes = preloaded_files.get("examples/manifest.json")
+            if raw_bytes is None:
+                raise FileNotFoundError(manifest_path)
+            raw = json.loads(raw_bytes.decode("utf-8"))
+        else:
+            raw = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         return {}, [f"cannot parse examples/manifest.json: {e}"]
     if not isinstance(raw, dict) or not raw:
         return {}, ["examples/manifest.json must be a non-empty JSON object"]
 
-    actual_files = {
-        p.relative_to(ex_dir).as_posix()
-        for p in ex_dir.rglob("*")
-        if p.is_file() and p.name != "manifest.json" and "__pycache__" not in p.parts and p.name != ".DS_Store"
-    }
+    if preloaded_files is not None:
+        actual_files = {
+            rel[len("examples/"):]
+            for rel in preloaded_files
+            if rel.startswith("examples/") and rel != "examples/manifest.json"
+        }
+    else:
+        actual_files = {
+            p.relative_to(ex_dir).as_posix()
+            for p in ex_dir.rglob("*")
+            if p.is_file() and p.name != "manifest.json" and "__pycache__" not in p.parts and p.name != ".DS_Store"
+        }
     manifest_files: dict[str, tuple[str, str]] = {}
     for key, val in raw.items():
         expected = val.get("expected") if isinstance(val, dict) else val
@@ -321,10 +343,21 @@ def _load_examples_manifest(domain_dir: Path) -> tuple[dict[str, tuple[str, str]
         except ValueError:
             errors.append(f"examples/manifest.json entry {key!r} escapes examples/")
             continue
-        if rel == "manifest.json" or not target.is_file():
-            errors.append(f"examples/manifest.json references missing file {key!r}")
-            continue
-        manifest_files[rel] = (expected, target.read_text(encoding="utf-8"))
+        if preloaded_files is not None:
+            ex_bytes = preloaded_files.get(f"examples/{rel}")
+            if rel == "manifest.json" or ex_bytes is None:
+                errors.append(f"examples/manifest.json references missing file {key!r}")
+                continue
+            try:
+                manifest_files[rel] = (expected, ex_bytes.decode("utf-8"))
+            except UnicodeDecodeError as e:
+                errors.append(f"cannot decode example {key!r}: {e}")
+                continue
+        else:
+            if rel == "manifest.json" or not target.is_file():
+                errors.append(f"examples/manifest.json references missing file {key!r}")
+                continue
+            manifest_files[rel] = (expected, target.read_text(encoding="utf-8"))
 
     unlisted = sorted(actual_files - set(manifest_files))
     if unlisted:
@@ -374,14 +407,22 @@ class DomainConfig:
     coverage: dict
 
 
-def _load_domain_config(domain_dir: Path) -> tuple[DomainConfig | None, list[str]]:
+def _load_domain_config(
+    domain_dir: Path, preloaded_files: dict[str, bytes] | None = None
+) -> tuple[DomainConfig | None, list[str]]:
     """Validate `domain.json`:
     {"translation_validation": "required" | "optional",
      "coverage": {"bool_vars": N, "int_vars": N, "int_max": N, "enum_values": N, "horizon": N, "transitions": N}}
     (coverage keys optional, default 0 = no requirement)."""
     path = domain_dir / "domain.json"
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        if preloaded_files is not None:
+            raw_bytes = preloaded_files.get("domain.json")
+            if raw_bytes is None:
+                raise FileNotFoundError(path)
+            raw = json.loads(raw_bytes.decode("utf-8"))
+        else:
+            raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         return None, [f"cannot parse domain.json: {e}"]
     if not isinstance(raw, dict):
@@ -642,6 +683,46 @@ def _worker_eval_generated_impl(task: tuple) -> tuple[int, int, str, str, str, d
     return seed, index, ("match" if cat == "ok" else cat), oracle["status"], detail, info
 
 
+def _worker_eval_example_verdict(task: tuple) -> tuple[Any, ...]:
+    """Verify one shipped example's oracle, translator pipeline, depth, and semantics/TV."""
+    try:
+        return _worker_eval_example_verdict_impl(task)
+    except BaseException as e:
+        return task[0], "WORKER_ERROR", _worker_error(e), None, None
+
+
+def _worker_eval_example_verdict_impl(task: tuple) -> tuple[Any, ...]:
+    ex_name, expected, ex_text, trans_path_str, tv_required = task
+    ref_mod = _WORKER_STATE["ref"]
+    trans_mod = _get_translator(trans_path_str)
+    oracle, ref_err = _run_oracle(ref_mod, ex_text)
+    if ref_err is not None:
+        return ex_name, "ORACLE_ERROR", ref_err, None, None
+    if oracle["status"] != expected:
+        return (
+            ex_name,
+            "EXPECTED_MISMATCH",
+            f"reference returned {oracle['status']}, expected {expected}",
+            None,
+            None,
+        )
+    pipe_status, pipe_detail, ex_xry, ex_depth = _run_pipeline_full(trans_mod, ex_text)
+    ok, why = _judge_depth(oracle, pipe_status, ex_depth)
+    if not ok:
+        return (
+            ex_name,
+            "MISMATCH",
+            why + (f" ({pipe_detail})" if pipe_detail else ""),
+            None,
+            None,
+        )
+    try:
+        sem_out = _check_program_semantics(ref_mod, ex_text, oracle, pipe_status, ex_xry, tv_required)
+    except BaseException as e:
+        sem_out = ("SEMANTICS_ERROR", _worker_error(e), None)
+    return ex_name, "ok", oracle["status"], ex_text, sem_out
+
+
 def _worker_eval_example_semantics(task: tuple) -> tuple[str, str, dict | None]:
     """`_check_program_semantics` of one shipped example, in a pool worker (so untrusted
     semantics() code does not run in the gate's main process)."""
@@ -681,6 +762,32 @@ def _worker_eval_fault_impl(task: tuple) -> dict[str, Any]:
     ex_mismatches = 0
     first_detail = ""
 
+    def eval_examples() -> bool:
+        nonlocal ex_mismatches, first_detail
+        for ex_name, ex_text in example_items:
+            oracle, ref_err = _run_oracle(ref_mod, ex_text)
+            if ref_err is not None:
+                ex_mismatches += 1
+                first_detail = first_detail or f"example {ex_name}: {ref_err}"
+            else:
+                pipe_status, _d, _x, pipe_depth = _run_pipeline_full(trans_mod, ex_text, out_transform)
+                ok, why = _judge_depth(oracle, pipe_status, pipe_depth)
+                if not ok:
+                    ex_mismatches += 1
+                    first_detail = first_detail or f"example {ex_name}: {why}"
+            if stop_early and ex_mismatches > 0:
+                return True
+        return False
+
+    # With early stopping, check fast examples before generated probes so common faults return at once.
+    if stop_early and eval_examples():
+        return {
+            "mismatches": gen_mismatches + ex_mismatches,
+            "gen_mismatches": gen_mismatches,
+            "ex_mismatches": ex_mismatches,
+            "first_detail": first_detail,
+        }
+
     for batch in seed_batches:
         seed, start, stop = batch if len(batch) == 3 else (batch[0], 0, batch[1])
         for i in range(start, stop):
@@ -704,19 +811,8 @@ def _worker_eval_fault_impl(task: tuple) -> dict[str, Any]:
                     "first_detail": first_detail,
                 }
 
-    for ex_name, ex_text in example_items:
-        oracle, ref_err = _run_oracle(ref_mod, ex_text)
-        if ref_err is not None:
-            ex_mismatches += 1
-            first_detail = first_detail or f"example {ex_name}: {ref_err}"
-        else:
-            pipe_status, _d, _x, pipe_depth = _run_pipeline_full(trans_mod, ex_text, out_transform)
-            ok, why = _judge_depth(oracle, pipe_status, pipe_depth)
-            if not ok:
-                ex_mismatches += 1
-                first_detail = first_detail or f"example {ex_name}: {why}"
-        if stop_early and ex_mismatches > 0:
-            break
+    if not stop_early:
+        eval_examples()
 
     return {
         "mismatches": gen_mismatches + ex_mismatches,
@@ -909,7 +1005,7 @@ def _check_size_coverage(report: dict, config: DomainConfig, program_info: dict,
             ]
             tasks.append((kind, pos, cands, MIN_SUFFICIENCY_HITS))
             labels.append(f"{kind}#{pos}")
-    outs = run_map(_worker_eval_position_mutant, tasks)
+    outs = run_map(_worker_eval_position_mutant, tasks, chunksize=1)
     positions: dict[str, int] = {}
     missed: list[str] = []
     for label, out in zip(labels, outs):
@@ -982,6 +1078,9 @@ def _run_domain_gate_with_snapshot(name: str, *args, quiet: bool = False, **kwar
         )
 
 
+_REAL_RUN_DOMAIN_GATE_WITH_SNAPSHOT = _run_domain_gate_with_snapshot
+
+
 def _run_domain_gate_with_snapshot_impl(
     name: str,
     count: int = DEFAULT_GATE_COUNT,
@@ -992,6 +1091,7 @@ def _run_domain_gate_with_snapshot_impl(
     domains_dir: Path = DOMAINS_DIR,
     quiet: bool = False,
     stop_on_first_fault_hit: bool = False,
+    preloaded_files: dict[str, bytes] | None = None,
 ) -> tuple[bool, dict, DomainSnapshot | None]:
     domain_dir = resolve_domain_dir(name, domains_dir)
     if count < MIN_GATE_COUNT:
@@ -1026,7 +1126,10 @@ def _run_domain_gate_with_snapshot_impl(
         "coverage": {},
     }
 
-    missing = _missing_required_files(domain_dir)
+    if preloaded_files is not None:
+        missing = [rel for rel in REQUIRED_FILES if rel not in preloaded_files]
+    else:
+        missing = _missing_required_files(domain_dir)
     if missing:
         return _fail_gate(
             report,
@@ -1041,18 +1144,21 @@ def _run_domain_gate_with_snapshot_impl(
     sources: dict[str, str] = {}
     for fname in _SNAPSHOT_FILES:
         try:
-            sources[fname] = (domain_dir / fname).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as e:
+            if preloaded_files is not None:
+                sources[fname] = preloaded_files[fname].decode("utf-8")
+            else:
+                sources[fname] = (domain_dir / fname).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError, KeyError) as e:
             return _fail_gate(report, f"cannot read {fname}: {e}", "structure_or_independence", quiet)
 
     indep_errors = check_independence(domain_dir, sources)
     if indep_errors:
         return _fail_gate(report, "; ".join(indep_errors), "structure_or_independence", quiet)
 
-    manifest_items, man_errors = _load_examples_manifest(domain_dir)
+    manifest_items, man_errors = _load_examples_manifest(domain_dir, preloaded_files=preloaded_files)
     if man_errors:
         return _fail_gate(report, "; ".join(man_errors), "structure_or_independence", quiet)
-    config, cfg_errors = _load_domain_config(domain_dir)
+    config, cfg_errors = _load_domain_config(domain_dir, preloaded_files=preloaded_files)
     if cfg_errors or config is None:
         return _fail_gate(report, "; ".join(cfg_errors), "structure_or_independence", quiet)
     report["translation_validation"] = TV_REQUIRED if config.tv_required else TV_OPTIONAL
@@ -1126,39 +1232,6 @@ def _run_domain_gate_with_snapshot_impl(
                 quiet,
             )
 
-        # 1. Baseline shipped examples differential check (BEFORE fault pattern matching).
-        baseline_statuses: dict[tuple, str] = {}
-        # Accepted programs: id -> (text or None for generated ones, semantics-check info).
-        program_info: dict[tuple, tuple[str | None, dict]] = {}
-        # semantics()/TV checks of the examples run after every verdict comparison (so a verdict
-        # mismatch is always reported as such, before any semantics or TV finding).
-        example_sem_inputs: list[tuple] = []
-        for ex_name, (expected, ex_text) in sorted(manifest_items.items()):
-            oracle, ref_err = _run_oracle(ref_mod, ex_text)
-            if ref_err is not None:
-                return _fail_gate(
-                    report, f"example {ex_name}: {ref_err}", "structure_or_independence", quiet
-                )
-            if oracle["status"] != expected:
-                return _fail_gate(
-                    report,
-                    f"example {ex_name}: reference returned {oracle['status']}, expected {expected}",
-                    "verdict_mismatch",
-                    quiet,
-                )
-            pipe_status, pipe_detail, ex_xry, ex_depth = _run_pipeline_full(trans_mod, ex_text)
-            ok, why = _judge_depth(oracle, pipe_status, ex_depth)
-            if not ok:
-                return _fail_gate(
-                    report,
-                    f"example {ex_name}: {why}" + (f" ({pipe_detail})" if pipe_detail else ""),
-                    "verdict_mismatch",
-                    quiet,
-                )
-            example_sem_inputs.append((ex_name, ex_text, oracle, pipe_status, ex_xry))
-            report["examples"][ex_name] = expected
-            baseline_statuses[("ex", ex_name)] = oracle["status"]
-
         seed_batches = [(seed, count), (eff_fresh_seed, eff_fresh_count)]
         gen_tasks = [
             (str(snap_trans_path), s, i, config.tv_required)
@@ -1166,7 +1239,7 @@ def _run_domain_gate_with_snapshot_impl(
             for i in range(cnt)
         ]
 
-        n_workers = workers if workers is not None else min(16, max(1, mp.cpu_count()))
+        n_workers = workers if workers is not None else min(32, max(1, mp.cpu_count()))
         pool = (
             mp.Pool(
                 n_workers,
@@ -1204,7 +1277,29 @@ def _run_domain_gate_with_snapshot_impl(
         try:
             if pool is None:
                 _init_worker(*worker_initargs)
-            gen_results = run_map(_worker_eval_generated, gen_tasks, chunksize=4)
+
+            # 1. Baseline shipped examples differential check (in pool workers, checked BEFORE generated specs).
+            baseline_statuses: dict[tuple, str] = {}
+            program_info: dict[tuple, tuple[str | None, dict]] = {}
+            sorted_examples = sorted(manifest_items.items())
+            ex_tasks = [
+                (ex_name, expected, ex_text, str(snap_trans_path), config.tv_required)
+                for ex_name, (expected, ex_text) in sorted_examples
+            ]
+            ex_outs = run_map(_worker_eval_example_verdict, ex_tasks, chunksize=1)
+            ex_sem_results: list[tuple[str, str, tuple[str, str, dict | None]]] = []
+            for (ex_name, (expected, _)), (_out_name, status, detail_or_ora, ex_text, sem_out) in zip(
+                sorted_examples, ex_outs
+            ):
+                if status in ("ORACLE_ERROR", "WORKER_ERROR"):
+                    return _fail_gate(report, f"example {ex_name}: {detail_or_ora}", "structure_or_independence", quiet)
+                if status in ("EXPECTED_MISMATCH", "MISMATCH"):
+                    return _fail_gate(report, f"example {ex_name}: {detail_or_ora}", "verdict_mismatch", quiet)
+                report["examples"][ex_name] = expected
+                baseline_statuses[("ex", ex_name)] = detail_or_ora
+                ex_sem_results.append((ex_name, ex_text, sem_out))
+
+            gen_results = run_map(_worker_eval_generated, gen_tasks, chunksize=1)
             gen_results.sort(key=lambda r: (0 if r[0] == seed else 1, r[1]))
 
             # 2. Baseline generated differential check (verdict_mismatch).
@@ -1214,15 +1309,12 @@ def _run_domain_gate_with_snapshot_impl(
             verdicts_ok = all(
                 r[2] not in ("MISMATCH", "GEN_ERROR", "ORACLE_ERROR", "WORKER_ERROR") for r in gen_results
             )
-            ex_sem_outs = run_map(
-                _worker_eval_example_semantics,
-                [(t, o, ps, x, config.tv_required) for _n, t, o, ps, x in example_sem_inputs] if verdicts_ok else [],
-            )
-            for (ex_name, ex_text, _o, _ps, _x), (cat, sdetail, sinfo) in zip(example_sem_inputs, ex_sem_outs):
-                if cat != "ok":
-                    return _fail_gate(report, f"example {ex_name}: {cat} {sdetail}", _SEM_FAILURE_KIND[cat], quiet)
-                if sinfo is not None:
-                    program_info[("ex", ex_name)] = (ex_text, sinfo)
+            if verdicts_ok:
+                for ex_name, ex_text, (cat, sdetail, sinfo) in ex_sem_results:
+                    if cat != "ok":
+                        return _fail_gate(report, f"example {ex_name}: {cat} {sdetail}", _SEM_FAILURE_KIND[cat], quiet)
+                    if sinfo is not None:
+                        program_info[("ex", ex_name)] = (ex_text, sinfo)
             for item_seed, idx, cat, ora_status, detail, sinfo in gen_results:
                 if cat != "match":
                     repro = f"repro: python3 xiryu.py domain check {name} --case {item_seed}:{idx}"
@@ -1253,14 +1345,14 @@ def _run_domain_gate_with_snapshot_impl(
                     quiet,
                 )
 
-            example_pairs = [(k, v[1]) for k, v in sorted(manifest_items.items())]
+            example_pairs = [(k, v[1]) for k, v in sorted_examples]
             # 3. Translator-independent corpus sufficiency check via semantic mutants on reference.py.
             sem_items = [(str(mn), str(md)) for mn, md in sem_mutants.items()]
             suff_tasks = [
                 (mn, seed_batches, example_pairs, baseline_statuses, seed)
                 for mn, _ in sem_items
             ]
-            suff_outs = run_map(_worker_eval_sufficiency, suff_tasks)
+            suff_outs = run_map(_worker_eval_sufficiency, suff_tasks, chunksize=1)
 
             insufficient: list[str] = []
             for (mn, desc), sout in zip(sem_items, suff_outs):
@@ -1746,22 +1838,14 @@ def _load_module_from_source(src: str, mod_name: str):
         return _load_module(sp, mod_name)
 
 
-def run_reference_budgeted(
+def _start_reference_budgeted(
     snapshot: DomainSnapshot,
     text: str,
     timeout_s: float = DEFAULT_REFERENCE_TIMEOUT_S,
     memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
     func: str = "evaluate",
-) -> tuple[str, Any, float]:
-    """Evaluate `text` with the snapshot's reference under a wall-clock + memory budget.
-
-    The budget is enforced by the engine on a child process (it does not depend on
-    reference.py cooperating). Returns (kind, payload, seconds) where kind is
-    "status" (payload: oracle dict, incl. SPEC ERROR), "budget" (payload: reason) or
-    "crash" (payload: message); for `func="semantics"` also "semantics" (payload: JSON text)
-    and "absent". Never raises for anything the child does; failures to start the child
-    (e.g. OSError: EAGAIN) raise XiryuError.
-    """
+) -> tuple[Any, Any, float, float, int | None, str]:
+    """Start `_reference_child` in a forked/spawned process and return a handle for `_finish_reference_budgeted`."""
     if func not in ("evaluate", "semantics"):
         raise XiryuError(f"unknown reference entry point {func!r}")
     if timeout_s is None or timeout_s <= 0:
@@ -1781,7 +1865,34 @@ def run_reference_budgeted(
         )
         proc.start()
         child_conn.close()
-        if not parent_conn.poll(timeout_s):
+        return proc, parent_conn, t0, timeout_s, memory_mb, func
+    except XiryuError:
+        if parent_conn is not None:
+            parent_conn.close()
+        raise
+    except Exception as e:
+        try:
+            if proc is not None and proc.is_alive():
+                proc.kill()
+                proc.join(5)
+        except Exception:
+            pass
+        if parent_conn is not None:
+            parent_conn.close()
+        raise XiryuError(f"cannot run the independent reference cross-check: {_describe_exc(e)}") from None
+
+
+def _finish_reference_budgeted(
+    handle: tuple[Any, Any, float, float, int | None, str],
+    cancel: bool = False,
+) -> tuple[str, Any, float]:
+    """Wait for a started reference child up to its remaining budget, or kill it if `cancel=True`."""
+    proc, parent_conn, t0, timeout_s, memory_mb, func = handle
+    try:
+        if cancel:
+            return "budget", "cancelled", time.monotonic() - t0
+        remaining = max(0.0, timeout_s - (time.monotonic() - t0))
+        if not parent_conn.poll(remaining):
             return "budget", f"wall-clock limit {timeout_s:g}s exceeded", time.monotonic() - t0
         try:
             kind, payload = parent_conn.recv()
@@ -1816,6 +1927,30 @@ def run_reference_budgeted(
             pass
         if parent_conn is not None:
             parent_conn.close()
+
+
+def run_reference_budgeted(
+    snapshot: DomainSnapshot,
+    text: str,
+    timeout_s: float = DEFAULT_REFERENCE_TIMEOUT_S,
+    memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
+    func: str = "evaluate",
+) -> tuple[str, Any, float]:
+    """Evaluate `text` with the snapshot's reference under a wall-clock + memory budget.
+
+    The budget is enforced by the engine on a child process (it does not depend on
+    reference.py cooperating). Returns (kind, payload, seconds) where kind is
+    "status" (payload: oracle dict, incl. SPEC ERROR), "budget" (payload: reason) or
+    "crash" (payload: message); for `func="semantics"` also "semantics" (payload: JSON text)
+    and "absent". Never raises for anything the child does; failures to start the child
+    (e.g. OSError: EAGAIN) raise XiryuError.
+    """
+    return _finish_reference_budgeted(
+        _start_reference_budgeted(snapshot, text, timeout_s=timeout_s, memory_mb=memory_mb, func=func)
+    )
+
+
+_REAL_RUN_REFERENCE_BUDGETED = run_reference_budgeted
 
 
 def _trace_depth(res: VerifyResult) -> int | None:
@@ -2026,26 +2161,12 @@ def print_domain_check_result(res: VerifyResult, verbose: bool = False) -> int:
 # ---------------------------------------------------------------------------
 
 
-def run_translation_validation(
-    snapshot: DomainSnapshot,
-    text: str,
-    xry_text: str,
-    timeout_s: float = DEFAULT_REFERENCE_TIMEOUT_S,
-    memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
+def _eval_tv_from_sem_outcome(
+    spec: Any,
+    sem_outcome: tuple[str, Any, float],
+    t0: float,
 ) -> domain_tv.TVResult:
-    """Obtain the reference's symbolic semantics (budgeted child process, plain JSON data) and
-    validate the translator's `.xry` against it, obligation by obligation (kernel-certified).
-
-    Never returns PASS unless every obligation's UNSAT was accepted by xiryu-kernel. Failures to
-    start the child raise XiryuError (as for the explicit reference)."""
-    t0 = time.monotonic()
-    try:
-        spec = runner._parse(xry_text)
-    except XrySpecError as e:
-        return domain_tv.TVResult(domain_tv.TV_NOT_APPLICABLE, f"the .xry does not parse ({e})")
-    kind, payload, _secs = run_reference_budgeted(
-        snapshot, text, timeout_s=timeout_s, memory_mb=memory_mb, func="semantics"
-    )
+    kind, payload, _secs = sem_outcome
     if kind == "absent":
         return domain_tv.TVResult(domain_tv.TV_NOT_APPLICABLE, f"TV not applicable: {payload}")
     if kind in ("budget", "crash"):
@@ -2068,6 +2189,29 @@ def run_translation_validation(
         return domain_tv.TVResult(domain_tv.TV_ERROR, f"translation validation could not run ({_describe_exc(e)})", semantics=sem)
     res.seconds = time.monotonic() - t0
     return res
+
+
+def run_translation_validation(
+    snapshot: DomainSnapshot,
+    text: str,
+    xry_text: str,
+    timeout_s: float = DEFAULT_REFERENCE_TIMEOUT_S,
+    memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
+) -> domain_tv.TVResult:
+    """Obtain the reference's symbolic semantics (budgeted child process, plain JSON data) and
+    validate the translator's `.xry` against it, obligation by obligation (kernel-certified).
+
+    Never returns PASS unless every obligation's UNSAT was accepted by xiryu-kernel. Failures to
+    start the child raise XiryuError (as for the explicit reference)."""
+    t0 = time.monotonic()
+    try:
+        spec = runner._parse(xry_text)
+    except XrySpecError as e:
+        return domain_tv.TVResult(domain_tv.TV_NOT_APPLICABLE, f"the .xry does not parse ({e})")
+    sem_outcome = run_reference_budgeted(
+        snapshot, text, timeout_s=timeout_s, memory_mb=memory_mb, func="semantics"
+    )
+    return _eval_tv_from_sem_outcome(spec, sem_outcome, t0)
 
 
 def _tv_note(tv: domain_tv.TVResult) -> str:
@@ -2101,6 +2245,57 @@ def _reference_summary_for_mismatch(
         f"the explicit reference happens to agree with the translator pipeline's verdict on this spec "
         f"({pipe_status}), but the lowered transition system is not the spec's"
     )
+
+
+def _finalize_spec_verdict(
+    snapshot: DomainSnapshot,
+    spec_path: Path,
+    xry_text: str | None,
+    pipe_res: VerifyResult | None,
+    pipe_err: XrySpecError | None,
+    tv: domain_tv.TVResult,
+    ref_outcome: tuple[str, Any, float],
+    emit_xry: Path | None,
+    require_reference: bool,
+) -> VerifyResult:
+    name = snapshot.name
+    if pipe_res is not None and pipe_res.status == "REJECTED":
+        return pipe_res
+    pipe_status = pipe_res.status if pipe_res is not None else "SPEC ERROR"
+    if snapshot.tv_required and pipe_res is not None and tv.status == domain_tv.TV_NOT_APPLICABLE:
+        # domain.json declares TV required: a translation that escapes it (e.g. by declaring an
+        # auxiliary state variable) is refused, never silently cross-checked by the BFS alone.
+        raise DomainMismatchError(
+            f"DOMAIN MISMATCH: translation validation is required for domain '{name}' (domain.json) but "
+            f"is not applicable on {domain_tv.printable(str(spec_path))} ({tv.reason}); no verdict is reported"
+        )
+    if snapshot.tv_required and pipe_res is not None and tv.status == domain_tv.TV_ERROR:
+        raise XiryuError(
+            f"domain '{name}': no verdict for {domain_tv.printable(str(spec_path))}: translation validation is required (domain.json) "
+            f"but did not run to completion ({tv.reason}); translator pipeline said {pipe_status}"
+        )
+    if tv.status == domain_tv.TV_FAIL:
+        ref_note = _reference_summary_for_mismatch(name, spec_path, pipe_status, pipe_res, pipe_err, ref_outcome)
+        raise DomainMismatchError(
+            f"DOMAIN MISMATCH: 1-step translation validation failed on {domain_tv.printable(str(spec_path))} (domain '{name}'): "
+            f"{tv.reason}; no verdict is reported because the translator's .xry does not mean the spec "
+            f"(per the independently parsed semantics); {ref_note}"
+        )
+    if ref_outcome[0] == "budget":
+        res = _tv_only_result(name, spec_path, pipe_res, pipe_status, tv, ref_outcome, snapshot, require_reference)
+    else:
+        res = _cross_check(name, spec_path, pipe_status, pipe_res, pipe_err, ref_outcome)
+        res.detail = f"{res.detail}; {_tv_note(tv)}"
+        res.tv_status = tv.status
+        res.assurance = "tv+reference" if tv.status == domain_tv.TV_PASS else "reference"
+    if emit_xry is not None and res.phase != "reference_budget" and isinstance(xry_text, str):
+        # Written only after the two implementations agreed. The file carries only the
+        # translator's word: the kernel certifies this .xry, not that it means the .aflow.
+        try:
+            emit_xry.write_bytes(xry_text.encode("utf-8"))
+        except OSError as e:
+            raise XiryuError(f"cannot write --emit-xry {emit_xry}: {e.strerror or e}") from e
+    return res
 
 
 def _verify_one_spec(
@@ -2139,7 +2334,6 @@ def _verify_one_spec(
         # The kernel rejected the solver's certificate: an infrastructure failure, never a
         # verdict (exit 4). Nothing to cross-check; --emit-xry is not written.
         return pipe_res
-    pipe_status = pipe_res.status if pipe_res is not None else "SPEC ERROR"
     if pipe_res is not None:
         # semantics() is a cheap 1-step construction: it gets at least the default budget, so a
         # small --reference-timeout (meant for the explicit BFS) does not starve it.
@@ -2155,40 +2349,9 @@ def _verify_one_spec(
     ref_outcome = run_reference_budgeted(
         snapshot, text, timeout_s=reference_timeout, memory_mb=reference_memory_mb
     )
-    if snapshot.tv_required and pipe_res is not None and tv.status == domain_tv.TV_NOT_APPLICABLE:
-        # domain.json declares TV required: a translation that escapes it (e.g. by declaring an
-        # auxiliary state variable) is refused, never silently cross-checked by the BFS alone.
-        raise DomainMismatchError(
-            f"DOMAIN MISMATCH: translation validation is required for domain '{name}' (domain.json) but "
-            f"is not applicable on {domain_tv.printable(str(spec_path))} ({tv.reason}); no verdict is reported"
-        )
-    if snapshot.tv_required and pipe_res is not None and tv.status == domain_tv.TV_ERROR:
-        raise XiryuError(
-            f"domain '{name}': no verdict for {domain_tv.printable(str(spec_path))}: translation validation is required (domain.json) "
-            f"but did not run to completion ({tv.reason}); translator pipeline said {pipe_status}"
-        )
-    if tv.status == domain_tv.TV_FAIL:
-        ref_note = _reference_summary_for_mismatch(name, spec_path, pipe_status, pipe_res, pipe_err, ref_outcome)
-        raise DomainMismatchError(
-            f"DOMAIN MISMATCH: 1-step translation validation failed on {domain_tv.printable(str(spec_path))} (domain '{name}'): "
-            f"{tv.reason}; no verdict is reported because the translator's .xry does not mean the spec "
-            f"(per the independently parsed semantics); {ref_note}"
-        )
-    if ref_outcome[0] == "budget":
-        res = _tv_only_result(name, spec_path, pipe_res, pipe_status, tv, ref_outcome, snapshot, require_reference)
-    else:
-        res = _cross_check(name, spec_path, pipe_status, pipe_res, pipe_err, ref_outcome)
-        res.detail = f"{res.detail}; {_tv_note(tv)}"
-        res.tv_status = tv.status
-        res.assurance = "tv+reference" if tv.status == domain_tv.TV_PASS else "reference"
-    if emit_xry is not None and res.phase != "reference_budget" and isinstance(xry_text, str):
-        # Written only after the two implementations agreed. The file carries only the
-        # translator's word: the kernel certifies this .xry, not that it means the .aflow.
-        try:
-            emit_xry.write_bytes(xry_text.encode("utf-8"))
-        except OSError as e:
-            raise XiryuError(f"cannot write --emit-xry {emit_xry}: {e.strerror or e}") from e
-    return res
+    return _finalize_spec_verdict(
+        snapshot, spec_path, xry_text, pipe_res, pipe_err, tv, ref_outcome, emit_xry, require_reference
+    )
 
 
 def _tv_only_result(
@@ -2271,6 +2434,363 @@ def _tv_only_result(
     )
 
 
+def _spawn_fork_task(fn, *args) -> tuple[int, int]:
+    """Run `fn(*args)` in a forked child process (single-threaded parent) and return `(pid, read_fd)`."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    r_fd, w_fd = os.pipe()
+    try:
+        pid = os.fork()
+    except BaseException:
+        os.close(r_fd)
+        os.close(w_fd)
+        raise
+    if pid == 0:
+        os.close(r_fd)
+        try:
+            payload = pickle.dumps(("ok", fn(*args)))
+        except BaseException as e:
+            payload = pickle.dumps(("err", e))
+        try:
+            view = memoryview(payload)
+            sent = 0
+            while sent < len(view):
+                sent += os.write(w_fd, view[sent:])
+        finally:
+            os.close(w_fd)
+            os._exit(0)
+    os.close(w_fd)
+    return pid, r_fd
+
+
+def _collect_fork_task(pid: int, r_fd: int) -> Any:
+    """Read result from `(pid, r_fd)`, wait on `pid`, and return or re-raise."""
+    chunks: list[bytes] = []
+    try:
+        while True:
+            chunk = os.read(r_fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(r_fd)
+        _, status = os.waitpid(pid, 0)
+    if not chunks:
+        raise XiryuError(f"verification child exited without a result (status {status})")
+    tag, val = pickle.loads(b"".join(chunks))
+    if tag == "err":
+        raise val
+    return val
+
+
+def _kill_fork_task(pid: int, r_fd: int) -> None:
+    try:
+        os.close(r_fd)
+    except OSError:
+        pass
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except (ProcessLookupError, OSError):
+        pass
+    try:
+        os.waitpid(pid, 0)
+    except ChildProcessError:
+        pass
+
+
+def _tv_validate_child(sem: dict, spec: Any) -> tuple[str, str, list, float]:
+    res = domain_tv.validate_translation(sem, spec)
+    return res.status, res.reason, res.obligations, res.seconds
+
+
+def _verify_bmc_phases_collect(entry: dict[str, Any]) -> VerifyResult:
+    """Collect forked `bmc` phase tasks in exact order (sanity, then step 0..steps)."""
+    spec = entry["spec"]
+    sanity_task = entry["sanity_task"]
+    entry["sanity_task"] = None
+    phase_tasks: list[tuple[str, tuple[int, int] | None]] = entry["phase_tasks"]
+
+    def kill_remaining(start_idx: int = 0) -> None:
+        for i in range(start_idx, len(phase_tasks)):
+            pname, task = phase_tasks[i]
+            if task is not None:
+                _kill_fork_task(*task)
+                phase_tasks[i] = (pname, None)
+
+    sanity_status, _, _, sanity_detail = _collect_fork_task(*sanity_task)
+    if sanity_status == "REJECTED":
+        kill_remaining(0)
+        return VerifyResult(status="REJECTED", mode="bmc", phase="sanity", detail=sanity_detail)
+    if sanity_status == "UNSAT":
+        kill_remaining(0)
+        return VerifyResult(
+            status="VACUOUS",
+            mode="bmc",
+            phase="sanity",
+            detail=(
+                "init + rule constraints are contradictory (no initial state exists; "
+                f"kernel-certified: {sanity_detail}), so VERIFIED would be meaningless"
+            ),
+        )
+    for idx, (phase_name, task) in enumerate(phase_tasks):
+        assert task is not None
+        phase_tasks[idx] = (phase_name, None)
+        status, trace, loop_start, detail = _collect_fork_task(*task)
+        if status == "UNSAT":
+            continue
+        kill_remaining(idx + 1)
+        if status == "REJECTED":
+            return VerifyResult(status="REJECTED", mode="bmc", phase=phase_name, detail=detail)
+        return VerifyResult(status="VIOLATION", mode="bmc", phase=phase_name, trace=trace, loop_start=loop_start)
+    return VerifyResult(status="VERIFIED", mode="bmc", detail=f"VERIFIED UP TO {spec.steps} STEPS (BMC)")
+
+
+def _verify_specs_batch_parallel(
+    snapshot: DomainSnapshot,
+    batch: list[Path],
+    emit_xry: Path | None,
+    reference_timeout: float,
+    reference_memory_mb: int | None,
+    require_reference: bool,
+) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
+    """Verify a batch of domain specs with forked parallel BMC phases, TV, and references (zero threads)."""
+    entries: list[dict[str, Any]] = []
+    need_tools = False
+    for spec_path in batch:
+        entry: dict[str, Any] = {
+            "path": spec_path,
+            "text": None,
+            "xry_text": None,
+            "spec": None,
+            "pipe_res": None,
+            "pipe_err": None,
+            "tv": None,
+            "eval_handle": None,
+            "sem_handle": None,
+            "sanity_task": None,
+            "phase_tasks": [],
+            "pipe_task": None,
+            "tv_task": None,
+            "sem": None,
+            "tv_t0": 0.0,
+            "fatal_err": None,
+        }
+        try:
+            text = _read_input(spec_path)
+            entry["text"] = text
+            try:
+                xry_text = snapshot.trans_mod.translate(text)
+            except ValueError as e:
+                entry["pipe_err"] = XrySpecError(_format_domain_spec_error(spec_path, str(e)))
+            except BaseException as e:
+                raise XiryuError(
+                    f"domain translator '{snapshot.name}' failed unexpectedly ({_describe_exc(e)})"
+                ) from None
+            if entry["pipe_err"] is None:
+                if not isinstance(xry_text, str):
+                    raise XiryuError(
+                        f"domain translator '{snapshot.name}' returned {type(xry_text).__name__}, expected str"
+                    )
+                entry["xry_text"] = xry_text
+                try:
+                    entry["spec"] = runner._parse(xry_text)
+                    need_tools = True
+                except XrySpecError as e:
+                    entry["pipe_err"] = e
+        except (XiryuError, XrySpecError) as exc:
+            entry["fatal_err"] = exc
+        except BaseException as exc:
+            entry["fatal_err"] = XiryuError(
+                f"domain '{snapshot.name}' verification of {domain_tv.printable(str(spec_path))} failed: {_describe_exc(exc)}"
+            )
+        entries.append(entry)
+
+    try:
+        if need_tools:
+            runner.find_cadical()
+            runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+
+        # Keep the parent 100% single-threaded: start reference processes and forked BMC phase children.
+        active_with_spec: list[dict[str, Any]] = []
+        for entry in entries:
+            if entry["fatal_err"] is not None:
+                continue
+            try:
+                entry["eval_handle"] = _start_reference_budgeted(
+                    snapshot,
+                    entry["text"],
+                    timeout_s=reference_timeout,
+                    memory_mb=reference_memory_mb,
+                    func="evaluate",
+                )
+                if entry["spec"] is not None:
+                    entry["tv_t0"] = time.monotonic()
+                    entry["sem_handle"] = _start_reference_budgeted(
+                        snapshot,
+                        entry["text"],
+                        timeout_s=max(reference_timeout, DEFAULT_REFERENCE_TIMEOUT_S),
+                        memory_mb=reference_memory_mb,
+                        func="semantics",
+                    )
+                    spec = entry["spec"]
+                    if spec.mode == "bmc" and spec.steps >= 2:
+                        entry["sanity_task"] = _spawn_fork_task(
+                            runner._solve_and_certify, runner.compiler.sanity_cnf(spec)
+                        )
+                        phase_tasks: list[tuple[str, tuple[int, int] | None]] = []
+                        for pname, compiled in runner.compiler.iter_phases(spec):
+                            phase_tasks.append((pname, _spawn_fork_task(runner._solve_and_certify, compiled)))
+                            del compiled
+                        entry["phase_tasks"] = phase_tasks
+                    else:
+                        entry["pipe_task"] = _spawn_fork_task(runner.verify_spec, spec)
+                    active_with_spec.append(entry)
+                else:
+                    entry["tv"] = domain_tv.TVResult(
+                        domain_tv.TV_NOT_APPLICABLE, "the translator produced no valid .xry"
+                    )
+            except (XiryuError, XrySpecError) as exc:
+                entry["fatal_err"] = exc
+            except BaseException as exc:
+                entry["fatal_err"] = XiryuError(
+                    f"domain '{snapshot.name}' verification of {domain_tv.printable(str(entry['path']))} failed: {_describe_exc(exc)}"
+                )
+
+        # Evaluate semantics() and launch/run TV while the BMC & evaluate children execute in parallel.
+        parallel_tv = len(active_with_spec) > 1
+        for entry in active_with_spec:
+            if entry["fatal_err"] is not None:
+                continue
+            try:
+                sem_handle = entry["sem_handle"]
+                entry["sem_handle"] = None
+                sem_outcome = _finish_reference_budgeted(sem_handle)
+                if not parallel_tv:
+                    entry["tv"] = _eval_tv_from_sem_outcome(entry["spec"], sem_outcome, entry["tv_t0"])
+                else:
+                    kind, payload, _ = sem_outcome
+                    if kind == "semantics":
+                        try:
+                            sem = domain_tv.parse_semantics(json.loads(payload))
+                            entry["sem"] = sem
+                            entry["tv_task"] = _spawn_fork_task(_tv_validate_child, sem, entry["spec"])
+                        except (domain_tv.SemanticsError, ValueError, TypeError, RecursionError) as e:
+                            entry["tv"] = domain_tv.TVResult(
+                                domain_tv.TV_ERROR,
+                                f"reference.semantics returned invalid semantics ({_describe_exc(e)})",
+                            )
+                    else:
+                        entry["tv"] = _eval_tv_from_sem_outcome(entry["spec"], sem_outcome, entry["tv_t0"])
+            except (XiryuError, XrySpecError) as exc:
+                entry["fatal_err"] = exc
+            except BaseException as exc:
+                entry["fatal_err"] = XiryuError(
+                    f"domain '{snapshot.name}' verification of {domain_tv.printable(str(entry['path']))} failed: {_describe_exc(exc)}"
+                )
+
+        for entry in active_with_spec:
+            if entry["fatal_err"] is not None:
+                continue
+            try:
+                if entry["tv_task"] is not None:
+                    tv_task = entry["tv_task"]
+                    entry["tv_task"] = None
+                    try:
+                        st, reason, obls, _secs = _collect_fork_task(*tv_task)
+                        tv_res = domain_tv.TVResult(
+                            st, reason, obligations=obls,
+                            seconds=time.monotonic() - entry["tv_t0"], semantics=entry["sem"],
+                        )
+                    except (XiryuError, ValueError, KeyError, RecursionError) as e:
+                        tv_res = domain_tv.TVResult(
+                            domain_tv.TV_ERROR,
+                            f"translation validation could not run ({_describe_exc(e)})",
+                            semantics=entry["sem"],
+                        )
+                    entry["tv"] = tv_res
+                if entry["pipe_task"] is not None:
+                    pipe_task = entry["pipe_task"]
+                    entry["pipe_task"] = None
+                    entry["pipe_res"] = _collect_fork_task(*pipe_task)
+                else:
+                    entry["pipe_res"] = _verify_bmc_phases_collect(entry)
+            except (XiryuError, XrySpecError) as exc:
+                entry["fatal_err"] = exc
+            except BaseException as exc:
+                entry["fatal_err"] = XiryuError(
+                    f"domain '{snapshot.name}' verification of {domain_tv.printable(str(entry['path']))} failed: {_describe_exc(exc)}"
+                )
+
+        results: list[tuple[Path, VerifyResult | None, Exception | None]] = []
+        for entry in entries:
+            spec_path = entry["path"]
+            if entry["fatal_err"] is not None:
+                if entry["eval_handle"] is not None:
+                    try:
+                        _finish_reference_budgeted(entry["eval_handle"], cancel=True)
+                    except Exception:
+                        pass
+                    entry["eval_handle"] = None
+                results.append((spec_path, None, entry["fatal_err"]))
+                continue
+            pipe_res = entry["pipe_res"]
+            if pipe_res is not None and pipe_res.status == "REJECTED":
+                if entry["eval_handle"] is not None:
+                    try:
+                        _finish_reference_budgeted(entry["eval_handle"], cancel=True)
+                    except Exception:
+                        pass
+                    entry["eval_handle"] = None
+                results.append((spec_path, pipe_res, None))
+                continue
+            try:
+                eval_handle = entry["eval_handle"]
+                entry["eval_handle"] = None
+                ref_outcome = _finish_reference_budgeted(eval_handle)
+                res = _finalize_spec_verdict(
+                    snapshot,
+                    spec_path,
+                    entry["xry_text"],
+                    pipe_res,
+                    entry["pipe_err"],
+                    entry["tv"],
+                    ref_outcome,
+                    emit_xry,
+                    require_reference,
+                )
+                results.append((spec_path, res, None))
+            except (XiryuError, XrySpecError) as exc:
+                results.append((spec_path, None, exc))
+            except BaseException as exc:
+                results.append(
+                    (
+                        spec_path,
+                        None,
+                        XiryuError(
+                            f"domain '{snapshot.name}' verification of {domain_tv.printable(str(spec_path))} failed: {_describe_exc(exc)}"
+                        ),
+                    )
+                )
+        return results
+    finally:
+        for entry in entries:
+            for tkey in ("sanity_task", "pipe_task", "tv_task"):
+                if entry[tkey] is not None:
+                    _kill_fork_task(*entry[tkey])
+                    entry[tkey] = None
+            for idx, (pname, ptask) in enumerate(entry["phase_tasks"]):
+                if ptask is not None:
+                    _kill_fork_task(*ptask)
+                    entry["phase_tasks"][idx] = (pname, None)
+            for hkey in ("eval_handle", "sem_handle"):
+                if entry[hkey] is not None:
+                    try:
+                        _finish_reference_budgeted(entry[hkey], cancel=True)
+                    except Exception:
+                        pass
+                    entry[hkey] = None
+
+
 def _verify_specs_with_snapshot(
     snapshot: DomainSnapshot,
     spec_paths: list[Path],
@@ -2290,6 +2810,26 @@ def _verify_specs_with_snapshot(
     Every error is returned as an XiryuError or XrySpecError (never another exception type and
     never a BaseException such as SystemExit raised by untrusted code).
     """
+    if auto_steps is None and hasattr(os, "fork") and run_reference_budgeted is _REAL_RUN_REFERENCE_BUDGETED and spec_paths:
+        batch_size = (
+            1
+            if (len(spec_paths) == 1 or reference_timeout < 5.0 or emit_xry is not None)
+            else min(len(spec_paths), 6)
+        )
+        all_results: list[tuple[Path, VerifyResult | None, Exception | None]] = []
+        for lo in range(0, len(spec_paths), batch_size):
+            all_results.extend(
+                _verify_specs_batch_parallel(
+                    snapshot,
+                    spec_paths[lo : lo + batch_size],
+                    emit_xry,
+                    reference_timeout,
+                    reference_memory_mb,
+                    require_reference,
+                )
+            )
+        return all_results
+
     results: list[tuple[Path, VerifyResult | None, Exception | None]] = []
     for spec_path in spec_paths:
         try:
@@ -2311,6 +2851,371 @@ def _verify_specs_with_snapshot(
     return results
 
 
+# ---------------------------------------------------------------------------
+# Authenticated user-local gate cache (`~/.cache/xiryu/gate_cache`).
+#
+# Stores HMAC-SHA256-authenticated gate pass metadata outside the repository under a per-user
+# 0700 directory with a 0600 secret key (`hmac.key`), keyed on a cryptographic fingerprint of:
+#   - every file under domains/<name>/,
+#   - all Python code under xiryu-forge/ plus xiryu.py,
+#   - the xiryu-kernel and cadical binaries actually invoked, and
+#   - Python version/platform and gate configuration parameters.
+# ---------------------------------------------------------------------------
+
+GATE_CACHE_SCHEMA_VERSION = 1
+_GATE_CACHE_KEY_FILE = "hmac.key"
+_GATE_CACHE_KEY_BYTES = 32
+
+
+def _resolve_gate_cache_dir() -> Path:
+    env_dir = os.environ.get("XIRYU_CACHE_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir)
+    xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg_cache:
+        return Path(xdg_cache) / "xiryu" / "gate_cache"
+    return Path.home() / ".cache" / "xiryu" / "gate_cache"
+
+
+def _is_owned_private(st: os.stat_result) -> bool:
+    if hasattr(os, "getuid") and st.st_uid != os.getuid():
+        return False
+    return (st.st_mode & 0o077) == 0
+
+
+def _ensure_secure_cache_dir(cache_dir: Path, create: bool) -> bool:
+    try:
+        if create and not cache_dir.exists() and not cache_dir.is_symlink():
+            os.makedirs(cache_dir, mode=0o700, exist_ok=True)
+            os.chmod(cache_dir, 0o700)
+        st = os.lstat(cache_dir)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(st.st_mode):
+        return False
+    return _is_owned_private(st)
+
+
+def _load_or_create_hmac_key(cache_dir: Path, create: bool) -> bytes | None:
+    key_path = cache_dir / _GATE_CACHE_KEY_FILE
+    try:
+        st = os.lstat(key_path)
+    except FileNotFoundError:
+        if not create:
+            return None
+        try:
+            fd = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            pass
+        except OSError:
+            return None
+        else:
+            key = secrets.token_bytes(_GATE_CACHE_KEY_BYTES)
+            try:
+                os.write(fd, key)
+            finally:
+                os.close(fd)
+            return key
+        try:
+            st = os.lstat(key_path)
+        except OSError:
+            return None
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode) or not _is_owned_private(st):
+        return None
+    try:
+        key = key_path.read_bytes()
+    except OSError:
+        return None
+    return key if len(key) == _GATE_CACHE_KEY_BYTES else None
+
+
+def _read_domain_tree(domain_dir: Path) -> dict[str, bytes] | None:
+    """Read all regular files under `domain_dir` into `{rel_posix: bytes}`; reject symlinks."""
+    if not domain_dir.is_dir() or domain_dir.is_symlink():
+        return None
+    files: dict[str, bytes] = {}
+    try:
+        for root, dirnames, filenames in os.walk(domain_dir, followlinks=False):
+            root_p = Path(root)
+            kept_dirs: list[str] = []
+            for dname in sorted(dirnames):
+                if dname == "__pycache__":
+                    continue
+                if (root_p / dname).is_symlink():
+                    return None
+                kept_dirs.append(dname)
+            dirnames[:] = kept_dirs
+            for fname in sorted(filenames):
+                if fname == ".DS_Store":
+                    continue
+                fp = root_p / fname
+                try:
+                    st = os.lstat(fp)
+                except OSError:
+                    return None
+                if not stat.S_ISREG(st.st_mode):
+                    return None
+                rel = fp.relative_to(domain_dir).as_posix()
+                files[rel] = fp.read_bytes()
+    except OSError:
+        return None
+    return files
+
+
+def _hash_chunk(h: Any, tag: str, data: bytes) -> None:
+    tb = tag.encode("utf-8")
+    h.update(len(tb).to_bytes(8, "big"))
+    h.update(tb)
+    h.update(len(data).to_bytes(8, "big"))
+    h.update(data)
+
+
+def _compute_gate_fingerprint(
+    name: str,
+    domain_files: dict[str, bytes],
+    live_count: int,
+    live_fresh_count: int,
+    seed: int,
+    kernel_path: str,
+    cadical_path: str,
+) -> str:
+    h = hashlib.sha256()
+    meta = {
+        "schema": GATE_CACHE_SCHEMA_VERSION,
+        "domain": name,
+        "count": live_count,
+        "fresh_count": live_fresh_count,
+        "seed": seed,
+        "min_sufficiency_hits": MIN_SUFFICIENCY_HITS,
+        "min_faults": MIN_FAULTS,
+        "min_semantic_mutants": MIN_SEMANTIC_MUTANTS,
+        "explore_max_states": GATE_EXPLORE_MAX_STATES,
+        "mutant_max_states": GATE_MUTANT_MAX_STATES,
+        "engine_coverage_min": dict(sorted(ENGINE_COVERAGE_MIN.items())),
+        "python_version": sys.version,
+        "platform": sys.platform,
+    }
+    _hash_chunk(h, "meta", _canonical_json_bytes(meta))
+    for rel, data in sorted(domain_files.items()):
+        _hash_chunk(h, f"domain:{rel}", data)
+
+    forge_dir = Path(__file__).resolve().parent
+    cli_path = forge_dir.parent / "xiryu.py"
+    engine_files: list[tuple[str, Path]] = []
+    for py_path in sorted(forge_dir.rglob("*.py")):
+        if "__pycache__" in py_path.parts:
+            continue
+        engine_files.append((f"xiryu-forge/{py_path.relative_to(forge_dir).as_posix()}", py_path))
+    if cli_path.is_file():
+        engine_files.append(("xiryu.py", cli_path))
+    for label, py_path in engine_files:
+        _hash_chunk(h, f"code:{label}", py_path.read_bytes())
+
+    _hash_chunk(h, "bin:xiryu-kernel", Path(kernel_path).resolve().read_bytes())
+    _hash_chunk(h, "bin:cadical", Path(cadical_path).resolve().read_bytes())
+    return h.hexdigest()
+
+
+def _canonical_json_bytes(obj: dict[str, Any]) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def _cache_record_path(cache_dir: Path, name: str, fingerprint: str) -> Path:
+    return cache_dir / f"gate_{name}_{fingerprint[:16]}.json"
+
+
+def _try_load_cached_gate(
+    name: str,
+    domain_dir: Path,
+    domain_files: dict[str, bytes],
+    fingerprint: str,
+    live_count: int,
+    live_fresh_count: int,
+    seed: int,
+) -> tuple[dict[str, Any], DomainSnapshot] | None:
+    cache_dir = _resolve_gate_cache_dir()
+    if not _ensure_secure_cache_dir(cache_dir, create=False):
+        return None
+    key = _load_or_create_hmac_key(cache_dir, create=False)
+    if key is None:
+        return None
+    rec_path = _cache_record_path(cache_dir, name, fingerprint)
+    try:
+        st = os.lstat(rec_path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode) or (hasattr(os, "getuid") and st.st_uid != os.getuid()):
+        return None
+    try:
+        raw = json.loads(rec_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    payload = raw.get("payload")
+    mac = raw.get("mac")
+    if not isinstance(payload, dict) or not isinstance(mac, str):
+        return None
+    try:
+        expected_mac = hmac.new(key, _canonical_json_bytes(payload), hashlib.sha256).hexdigest()
+    except (TypeError, ValueError):
+        return None
+    if not hmac.compare_digest(expected_mac, mac):
+        return None
+
+    if (
+        payload.get("version") != GATE_CACHE_SCHEMA_VERSION
+        or payload.get("domain") != name
+        or payload.get("fingerprint") != fingerprint
+        or payload.get("count") != live_count
+        or payload.get("fresh_count") != live_fresh_count
+        or payload.get("seed") != seed
+        or not isinstance(payload.get("timestamp_utc"), str)
+        or not isinstance(payload.get("fresh_seed"), int)
+        or isinstance(payload.get("fresh_seed"), bool)
+        or not isinstance(payload.get("tv_required"), bool)
+        or not isinstance(payload.get("size_envelope"), dict)
+    ):
+        return None
+
+    for req in REQUIRED_FILES:
+        if req not in domain_files:
+            return None
+    try:
+        sources = {fname: domain_files[fname].decode("utf-8") for fname in _SNAPSHOT_FILES}
+    except (KeyError, UnicodeDecodeError):
+        return None
+    cfg, cfg_errors = _load_domain_config(domain_dir, preloaded_files=domain_files)
+    if cfg_errors or cfg is None:
+        return None
+    if cfg.tv_required != payload["tv_required"] or dict(cfg.coverage) != payload["size_envelope"]:
+        return None
+    try:
+        trans_mod = _load_module_from_source(sources["translator.py"], f"_domain_trans_{name}")
+    except BaseException:
+        return None
+    snap = DomainSnapshot(
+        name,
+        sources["translator.py"],
+        sources["reference.py"],
+        trans_mod,
+        None,
+        tv_required=cfg.tv_required,
+        size_envelope=dict(cfg.coverage),
+    )
+    return payload, snap
+
+
+def _save_cached_gate(
+    name: str,
+    fingerprint: str,
+    report: dict[str, Any],
+    snapshot: DomainSnapshot,
+) -> None:
+    cache_dir = _resolve_gate_cache_dir()
+    if not _ensure_secure_cache_dir(cache_dir, create=True):
+        return
+    key = _load_or_create_hmac_key(cache_dir, create=True)
+    if key is None:
+        return
+    payload: dict[str, Any] = {
+        "version": GATE_CACHE_SCHEMA_VERSION,
+        "domain": name,
+        "fingerprint": fingerprint,
+        "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "seed": int(report["seed"]),
+        "fresh_seed": int(report["fresh_seed"]),
+        "count": int(report["count"]),
+        "fresh_count": int(report["fresh_count"]),
+        "total_generated": int(report.get("total_generated", report["count"] + report["fresh_count"])),
+        "examples_count": len(report.get("examples", {})),
+        "faults_count": len(report.get("faults", {})),
+        "sufficiency_count": len(report.get("sufficiency", {})),
+        "positions_count": len(report.get("coverage", {}).get("positions", {})),
+        "semantics_checked": int(report.get("semantics_checked", 0)),
+        "tv_passed": int(report.get("tv_passed", 0)),
+        "tv_required": bool(snapshot.tv_required),
+        "size_envelope": dict(snapshot.size_envelope or {}),
+    }
+    mac = hmac.new(key, _canonical_json_bytes(payload), hashlib.sha256).hexdigest()
+    record = json.dumps({"payload": payload, "mac": mac}, sort_keys=True, separators=(",", ":"))
+    rec_path = _cache_record_path(cache_dir, name, fingerprint)
+    tmp_path = cache_dir / f".tmp_{rec_path.name}_{os.getpid()}_{secrets.token_hex(4)}"
+    try:
+        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, record.encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(str(tmp_path), str(rec_path))
+    except OSError:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _print_domain_gate_summary(
+    name: str,
+    meta: dict[str, Any],
+    verbose: bool,
+    cached: bool,
+) -> None:
+    seed = meta.get("seed", DEFAULT_GATE_SEED)
+    fresh_seed = meta.get("fresh_seed", "?")
+    cnt = meta.get("count", 0)
+    fcnt = meta.get("fresh_count", 0)
+    total_gen = meta.get("total_generated", (cnt + fcnt) if isinstance(cnt, int) and isinstance(fcnt, int) else "?")
+    sem_n = meta.get("semantics_checked", 0)
+    tv_n = meta.get("tv_passed", 0)
+    tv_str = f"tv={tv_n}/{sem_n}" if sem_n else "tv=none"
+    if cached:
+        ts = meta.get("timestamp_utc", "?")
+        suf_n = meta.get("sufficiency_count", 0)
+        pos_n = meta.get("positions_count", 0)
+        flt_n = meta.get("faults_count", 0)
+        if verbose:
+            print(
+                f"[domain] Live gate PASSED: {name} "
+                f"(cached {ts}, fixed_seed={seed} n={cnt}, fresh_seed={fresh_seed} n={fcnt}, "
+                f"sufficiency={suf_n}/{suf_n}, semantics={sem_n} programs, tv_pass={tv_n}, "
+                f"positions={pos_n}, faults={flt_n}/{flt_n})",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"[domain] Live gate PASSED: {name} "
+                f"(cached; fresh_seed={fresh_seed}, {total_gen} gen, {flt_n} faults, {tv_str})",
+                file=sys.stderr,
+            )
+            print(
+                f"[domain] Gate cache: verified at {ts} (seed={seed}, fresh_seed={fresh_seed}; --no-cache to re-run)",
+                file=sys.stderr,
+            )
+        return
+
+    ex_n = len(meta.get("examples", {}))
+    flt_n = len(meta.get("faults", {}))
+    suf_n = len(meta.get("sufficiency", {}))
+    pos_n = len(meta.get("coverage", {}).get("positions", {}))
+    if verbose:
+        print(
+            f"[domain] Live gate PASSED: {name} "
+            f"(fixed_seed={seed} n={cnt}, fresh_seed={fresh_seed} n={fcnt}, "
+            f"sufficiency={suf_n}/{suf_n}, semantics={sem_n} programs, tv_pass={tv_n}, "
+            f"positions={pos_n}, faults={flt_n}/{flt_n})",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            f"[domain] Live gate PASSED: {name} "
+            f"(fresh_seed={fresh_seed}, {total_gen} gen, {ex_n} ex, {flt_n} faults, {tv_str})",
+            file=sys.stderr,
+        )
+
+
 def verify_domain_specs(
     name: str,
     spec_paths: list[Path],
@@ -2323,54 +3228,70 @@ def verify_domain_specs(
     reference_memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
     require_reference: bool = False,
     verbose: bool = False,
+    use_cache: bool = True,
 ) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
-    """Run the live acceptance gate, then verify AND cross-check `spec_paths` on its snapshot.
+    """Run (or verify an authenticated user-local cache of) the acceptance gate, then verify AND
+    cross-check `spec_paths` on its snapshot.
 
     Refuses with XiryuError (CLI exit 2) if the live gate fails or any independence/manifest check
     fails. Each spec's result is reported only if the translator pipeline and the independent
-    reference agree on that spec (see `_cross_check`). Never reads or trusts any cached `.gate.json`.
+    reference agree on that spec (see `_cross_check`). Never reads or trusts any repo-local `.gate.json`.
     """
     if reference_timeout is None or reference_timeout <= 0:
         raise XiryuError("--reference-timeout must be a positive number of seconds")
     if reference_memory_mb is not None and reference_memory_mb <= 0:
         raise XiryuError("--reference-memory must be a positive number of MiB")
-    passed, report, snapshot = _run_domain_gate_with_snapshot(
-        name,
-        count=live_count,
-        seed=DEFAULT_GATE_SEED,
-        fresh_seed=None,
-        fresh_count=live_fresh_count,
-        domains_dir=domains_dir if domains_dir is not None else DOMAINS_DIR,
-        quiet=True,
-        stop_on_first_fault_hit=True,
-    )
-    if not passed or snapshot is None:
-        raise XiryuError(
-            f"domain '{name}' failed live acceptance gate: {report.get('reason', 'unknown failure')}"
-        )
+    eff_domains_dir = domains_dir if domains_dir is not None else DOMAINS_DIR
+    domain_dir = resolve_domain_dir(name, eff_domains_dir)
 
-    if verbose:
-        print(
-            f"[domain] Live gate PASSED: {name} "
-            f"(fixed_seed={report['seed']} n={report['count']}, "
-            f"fresh_seed={report['fresh_seed']} n={report['fresh_count']}, "
-            f"sufficiency={len(report['sufficiency'])}/{len(report['sufficiency'])}, "
-            f"semantics={report.get('semantics_checked', 0)} programs, tv_pass={report.get('tv_passed', 0)}, "
-            f"positions={len(report.get('coverage', {}).get('positions', {}))}, "
-            f"faults={len(report['faults'])}/{len(report['faults'])})",
-            file=sys.stderr,
-        )
+    cached_meta: dict[str, Any] | None = None
+    snapshot: DomainSnapshot | None = None
+    domain_files: dict[str, bytes] | None = None
+    fingerprint: str | None = None
+
+    gate_mocked = _run_domain_gate_with_snapshot is not _REAL_RUN_DOMAIN_GATE_WITH_SNAPSHOT
+    if use_cache and not gate_mocked and domain_dir.is_dir():
+        cadical_path = runner.find_cadical()
+        kernel_path = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+        domain_files = _read_domain_tree(domain_dir)
+        if domain_files is not None:
+            fingerprint = _compute_gate_fingerprint(
+                name,
+                domain_files,
+                live_count,
+                live_fresh_count,
+                DEFAULT_GATE_SEED,
+                kernel_path,
+                cadical_path,
+            )
+            hit = _try_load_cached_gate(
+                name, domain_dir, domain_files, fingerprint, live_count, live_fresh_count, DEFAULT_GATE_SEED
+            )
+            if hit is not None:
+                cached_meta, snapshot = hit
+
+    if snapshot is not None and cached_meta is not None:
+        _print_domain_gate_summary(name, cached_meta, verbose=verbose, cached=True)
     else:
-        total_gen = report.get("total_generated", report.get("count", 0) + report.get("fresh_count", 0))
-        sem_n = report.get("semantics_checked", 0)
-        tv_n = report.get("tv_passed", 0)
-        tv_str = f"tv={tv_n}/{sem_n}" if sem_n else "tv=none"
-        print(
-            f"[domain] Live gate PASSED: {name} "
-            f"(fresh_seed={report.get('fresh_seed', '?')}, {total_gen} gen, "
-            f"{len(report.get('examples', {}))} ex, {len(report.get('faults', {}))} faults, {tv_str})",
-            file=sys.stderr,
+        passed, report, snapshot = _run_domain_gate_with_snapshot(
+            name,
+            count=live_count,
+            seed=DEFAULT_GATE_SEED,
+            fresh_seed=None,
+            fresh_count=live_fresh_count,
+            domains_dir=eff_domains_dir,
+            quiet=True,
+            stop_on_first_fault_hit=True,
+            preloaded_files=domain_files,
         )
+        if not passed or snapshot is None:
+            raise XiryuError(
+                f"domain '{name}' failed live acceptance gate: {report.get('reason', 'unknown failure')}"
+            )
+        if use_cache and fingerprint is not None:
+            _save_cached_gate(name, fingerprint, report, snapshot)
+        _print_domain_gate_summary(name, report, verbose=verbose, cached=False)
+
     return _verify_specs_with_snapshot(
         snapshot,
         spec_paths,
@@ -2394,8 +3315,9 @@ def verify_domain_spec(
     reference_memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
     require_reference: bool = False,
     verbose: bool = False,
+    use_cache: bool = True,
 ) -> VerifyResult:
-    """Run live acceptance gate and verify (with per-instance cross-check) a single domain spec."""
+    """Run live (or cached) acceptance gate and verify (with per-instance cross-check) a single domain spec."""
     items = verify_domain_specs(
         name,
         [spec_path],
@@ -2408,6 +3330,7 @@ def verify_domain_spec(
         reference_memory_mb=reference_memory_mb,
         require_reference=require_reference,
         verbose=verbose,
+        use_cache=use_cache,
     )
     _, res, err = items[0]
     if err is not None:
