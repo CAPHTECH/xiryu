@@ -1,0 +1,17 @@
+# Approval & Payment Flow (Bounded Model Checking: 3 steps)
+mode bmc
+steps 3
+
+var submitted
+var approved
+var paid
+
+init not submitted
+init not approved
+init not paid
+
+trans next.approved -> submitted or approved
+trans next.paid -> approved
+trans approved -> next.approved
+
+forbid paid and not approved

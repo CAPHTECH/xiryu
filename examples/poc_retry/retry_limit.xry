@@ -1,0 +1,23 @@
+# Infinite-step Safety Proof via k-Induction
+mode induction
+steps 1
+
+enum state = idle | processing | locked | paid
+int retries 0..3
+
+init state==idle
+init retries==0
+
+rule state==locked -> retries==3
+rule retries==3 -> state==locked
+
+trans retries==0 -> next.retries==0 or next.retries==1
+trans retries==1 -> next.retries==1 or next.retries==2
+trans retries==2 -> next.retries==2 or next.retries==3
+trans retries==3 -> next.retries==3
+
+trans state==locked -> next.state==locked
+trans next.state==paid -> state==processing
+trans next.state==paid -> not retries==3
+
+forbid retries==3 and state==paid

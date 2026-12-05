@@ -1,0 +1,32 @@
+; Theorem Proof in xiryu-tt: forall n : Nat, add n Zero = n
+
+(def add
+  (Pi x Nat (Pi y Nat Nat))
+  (Lam x Nat
+    (Lam y Nat
+      (NatRec
+        (Lam _ Nat Nat)
+        y
+        (Lam _ Nat (Lam ih Nat (Succ ih)))
+        x))))
+
+(def add_zero_left
+  (Pi n Nat (Eq Nat (App (App add Zero) n) n))
+  (Lam n Nat (Refl Nat n)))
+
+(def add_zero_right
+  (Pi n Nat (Eq Nat (App (App add n) Zero) n))
+  (Lam n Nat
+    (NatRec
+      (Lam k Nat (Eq Nat (App (App add k) Zero) k))
+      (Refl Nat Zero)
+      (Lam k Nat
+        (Lam ih (Eq Nat (App (App add k) Zero) k)
+          (EqRec
+            Nat
+            (App (App add k) Zero)
+            (Lam z Nat (Eq Nat (Succ (App (App add k) Zero)) (Succ z)))
+            (Refl Nat (Succ (App (App add k) Zero)))
+            k
+            ih)))
+      n)))

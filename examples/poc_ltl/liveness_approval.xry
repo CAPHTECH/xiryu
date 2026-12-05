@@ -1,0 +1,15 @@
+# LTL Liveness Verification (Lasso Loop Detection)
+mode ltl
+steps 4
+
+enum status = draft | review | approved | rejected
+
+init status==draft
+
+trans status==draft -> next.status==draft or next.status==review
+# Buggy version: allows staying in review forever (remove 'next.status==review or ' to fix)
+trans status==review -> next.status==review or next.status==approved or next.status==rejected
+trans status==approved -> next.status==approved
+trans status==rejected -> next.status==rejected
+
+always_eventually status==review -> status==approved or status==rejected

@@ -1,0 +1,16 @@
+[package]
+name = "xiryu-kernel"
+version = "0.3.0"
+edition = "2021"
+description = "Minimal zero-dependency Trusted Computing Base (DRAT & Dependent Type proof checkers) for xiryu"
+
+[[bin]]
+name = "xiryu-kernel"
+path = "src/main.rs"
+
+[[bin]]
+name = "xiryu-tt"
+path = "src/bin/xiryu-tt.rs"
+
+[dependencies]
+# Trusted Computing Base: zero external dependencies

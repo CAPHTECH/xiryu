@@ -1,0 +1,24 @@
+# Self-Verification of xiryu Trust Boundary
+mode bmc
+steps 2
+
+var has_bug
+var solver_unsat
+var valid_proof
+var kernel_ok
+var meta_ok
+var final_verified
+
+init not kernel_ok
+init not meta_ok
+init not final_verified
+
+rule not (has_bug and valid_proof)
+
+trans has_bug -> next.has_bug
+trans not has_bug -> next.not has_bug
+trans next.kernel_ok -> valid_proof
+trans next.final_verified -> kernel_ok
+trans next.final_verified -> meta_ok
+
+forbid has_bug and final_verified

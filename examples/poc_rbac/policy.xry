@@ -1,0 +1,11 @@
+# Static RBAC Policy Verification
+steps 0
+
+var is_guest
+var is_admin
+var can_delete_db
+
+rule not (is_guest and is_admin)
+rule can_delete_db -> is_admin
+
+forbid is_guest and can_delete_db
