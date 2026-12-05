@@ -93,7 +93,7 @@ original never checked with "Lean 4 core only".
 
 ## 3. Differential test (model ⇄ binary)
 
-`/tmp/claude-1000/s/239836389636/scratchpad/lean-proof/scripts/difftest.py` (scratch, not committed): 1500 random cases (seed 7;
+A throwaway differential script (not committed): 1500 random cases (seed 7;
 2–5 variables, 2–16 clauses of width 1–3 incl. duplicate/tautological literals; proofs are either random
 add/delete steps, some deletions with literals reordered, or CaDiCaL 1.7.3 `--no-binary` proofs, half of them mutated).
 The release binary and Lean `#eval verifyImpl 100 …` on the same lists:

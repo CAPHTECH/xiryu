@@ -150,16 +150,13 @@ pub fn run_with_timeout(bin: &str, args: &[&Path], timeout: Duration) -> Outcome
 pub const KERNEL: &str = env!("CARGO_BIN_EXE_xiryu-kernel");
 pub const TT: &str = env!("CARGO_BIN_EXE_xiryu-tt");
 
-/// Locate CaDiCaL: $XIRYU_CADICAL, then the known scratch install, then `cadical` on PATH.
+/// Locate CaDiCaL: $XIRYU_CADICAL, then `cadical` on PATH.
 /// If $XIRYU_REQUIRE_CADICAL=1 and none is found, panic instead of skipping.
 pub fn cadical() -> Option<PathBuf> {
     let mut cands: Vec<PathBuf> = Vec::new();
     if let Ok(p) = std::env::var("XIRYU_CADICAL") {
         cands.push(PathBuf::from(p));
     }
-    cands.push(PathBuf::from(
-        "/tmp/claude-1000/s/239836389636/scratchpad/cadical/root/usr/bin/cadical",
-    ));
     if let Ok(path) = std::env::var("PATH") {
         for d in path.split(':') {
             cands.push(Path::new(d).join("cadical"));

@@ -23,7 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 FORGE = REPO / "xiryu-forge"
-DEFAULT_CADICAL_DIR = "/tmp/claude-1000/s/239836389636/scratchpad/cadical/root/usr/bin"
+DEFAULT_CADICAL_DIR = ""  # set XIRYU_CADICAL_DIR, or put cadical on PATH
 REPROS = HERE / "repros"
 
 if str(HERE) not in sys.path:
