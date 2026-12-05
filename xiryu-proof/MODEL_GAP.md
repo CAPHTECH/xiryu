@@ -34,6 +34,37 @@ What this means for the Lean model:
 * Kani (§5.4): the rust-kernel team reports `cargo kani` → 3 harnesses SUCCESSFUL (Kani 0.68.0 / CBMC 6.11.0).
   They cover `is_rup` only, at 3 variables; `verify()` and the parsers are not covered. Not re-run here [U].
 
+## Status update: strict DRAT grammar, `is_rup` target validation (parent `cba0a97`)
+
+Review findings #5 and #14. Line numbers in §2–§4 still refer to `6d4c9d7`; row 6 below is superseded.
+
+| Item | Change | Evidence |
+|---|---|---|
+| `parse_drat` (row 6) | **stricter.** One grammar: every non-empty, non-comment line is `[d] lit* 0`, i.e. exactly one terminating `0` as the last token, and every token goes through `parse_lit`. A line without its `0` (`2`, `d 1 2`, `d`, a truncated last line) or with any token after the `0` (`2 0 3`, `2 0 junk`, `2 0 -2147483648`, `0 2 0`, `0 0`) is `DRAT Parse Error`, exit 2. Before: the unterminated line was a step, tokens after the first `0` were not parsed, and a leading `0` was skipped (`0 2 0` was the lemma `2`) | `tests/kernel_cli.rs`: `drat_line_without_terminating_zero_is_an_input_error`, `drat_tokens_after_terminating_zero_are_input_errors` (both failed on the old parser with exit 0 `VERIFIED`), control `strict_drat_grammar_still_accepts_well_formed_lines` |
+| `is_rup` target (row 7a/7f) | **validation order.** The whole target is range-checked before the assumption loop, so a complementary pair (or any conflict) can no longer return `true` before a later out-of-range literal is seen. Before: `is_rup(2, [[1,2]], [1,-1,0])` was `true` | unit test `is_rup_rejects_out_of_range_target_literal_in_any_position` (failed on the old code with that target) |
+
+What this means for the Lean model:
+
+* Parsing is still not modeled (rows 5–6). The parser change only removes accepted proof texts. [R] On a
+  well-formed line `[d] l1 … lk 0` the old and new parsers build the same step, so every text the new parser
+  accepts yields the same step list as before. Wrong if some well-formed line was parsed differently by the old
+  parser (none found by reading both).
+* `is_rup`'s accept set on in-range targets is **unchanged** [R]: for an in-range target the new pre-check never
+  fires, and the per-literal range check it replaced was never taken; the rest of the function is identical.
+  Only out-of-range targets after a conflict change (`true` → `false`). These are unreachable from the CLI,
+  because `verify` sizes `num_vars` over all proof literals (row 7f). The Lean `rupCheck` has no range checks, so
+  the Lean model is unaffected.
+* Differential check: the 1500 cases of §3 (same files) re-run on the new **debug** binary give the same verdict
+  as the old Rust binary in 1500/1500 (699 accept / 801 reject, 0 accepted satisfiable). Since the old verdicts
+  agreed with Lean `verifyImpl 100` in 1500/1500, and neither the Lean file nor the cases changed, Lean was not
+  re-run. This includes the CaDiCaL `--no-binary` proofs, so they still parse under the strict grammar.
+* Kani: `cargo kani --harness <h>` run one at a time under `ulimit -v 25000000` (Kani 0.68.0 / CBMC 6.11.0), all exit 0:
+  `prove_is_rup_safety_and_bounded_soundness` (6 s), `prove_is_rup_sound_3v_3c_2l` (46 s),
+  `prove_is_rup_no_panic_arbitrary_literals` with the **target extended to length ≤ 3** (arbitrary `i32`
+  literals, 2 clauses of ≤ 2, `num_vars = 3`; 215 s). Calibration: with the target pre-check removed, that
+  harness fails (`out-of-range target literal accepted`, exit 1). Bounds stay as stated: 3 variables, targets
+  ≤ 3 literals; longer targets, `verify()` and the parsers are covered by tests only.
+
 ## 0. What is checked, and how
 
 | Item | Evidence |
@@ -75,7 +106,7 @@ original never checked with "Lean 4 core only".
 | 3 | `evalLit v l = (v l.var == l.pos)` (l.33) | `lit > 0` ↔ positive (l.98, l.128) | match | |
 | 4 | `Clause := List Lit`, `CNF := List Clause` (l.29–30), duplicates/tautologies allowed | `Vec<i32>`, `Vec<Clause>` (l.6), same | match | |
 | 5 | DIMACS → `CNF`: **not modeled** | `parse_cnf` (l.14–49) | **not modeled** | Lines starting `c` skipped (l.21); `p cnf` header: var count used only as a lower bound; **clause count never checked**; any other tokens on the header line are dropped (l.24–31); `0` ends a clause, so a lone `0` is an **empty clause** (l.34–35); a last clause without `0` is still kept (l.45–47). See risk R1 |
-| 6 | DRAT text → `List ProofStep`: **not modeled** | `parse_drat` (l.51–87) | **not modeled** | One step per line; `d` must be the first token (l.63); tokens after the first `0` on a line are **silently ignored** (l.74–76); a line with no `0` is still a step; binary DRAT fails (UTF-8 read or token parse, exit 2). Ignoring tokens only drops lemmas, so it is sound **[R]** (wrong only if a dropped token could change the meaning of a *kept* step, which it cannot) |
+| 6 | DRAT text → `List ProofStep`: **not modeled** | `parse_drat` (l.51–87) | **not modeled** | *(Superseded after `cba0a97`: strict `[d] lit* 0` grammar, see the status update at the top. As of `6d4c9d7`:)* One step per line; `d` must be the first token (l.63); tokens after the first `0` on a line are **silently ignored** (l.74–76); a line with no `0` is still a step; binary DRAT fails (UTF-8 read or token parse, exit 2). Ignoring tokens only drops lemmas, so it is sound **[R]** (wrong only if a dropped token could change the meaning of a *kept* step, which it cannot) |
 | 7 | `IsRUP f c := DerivesContra f (c.map neg)` (l.93), relational | `is_rup` (l.90–156), algorithmic | **Part 1: not modeled. Part 2: modeled + proved** | `rupCheck` (l.327) mirrors the algorithm. `rupCheck_sound` proves `rupCheck = true → IsRUP` |
 | 7a | `rupCheck` complement test → `contra_lit` | assumption loop (l.106–114): assign `-lit`, `Err` (opposite already set) → `true` | match | tautological lemma accepted in both (`example` l.469) |
 | 7b | `scanClause` (l.195): satisfied if any literal ∈ p; else filter not-false literals: `[]`→conflict, `[u]`→unit, else skip | inner scan (l.118–151): `satisfied` + `break`; `unassigned_count` counts **with multiplicity**; 0 → `return true`; 1 → assign | match | `[u,u]` with u unassigned is **not** a unit in either (count 2 / filter `[u,u]`). Rust stops at the first true literal. That only changes the count when the clause is satisfied anyway |
