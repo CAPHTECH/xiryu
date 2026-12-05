@@ -15,8 +15,8 @@ from domain_engine import (
     DEFAULT_GATE_SEED,
     check_domain_case,
     list_domains,
+    print_domain_check_result,
     run_domain_gate,
-    verify_domain_spec,
     verify_domain_specs,
 )
 from domain_forge import forge_domain
@@ -177,7 +177,64 @@ def _reference_budget(args: argparse.Namespace) -> dict:
     }
 
 
-def _one_line(e: Exception) -> str:
+def _domain_guard(fn) -> int:
+    """Run a domain-mode action and return its exit code.
+
+    ROOT INVARIANT: in domain mode the CLI exits 0 or 1 ONLY from a printed, cross-checked
+    verdict. Any exception -- or BaseException such as SystemExit / KeyboardInterrupt raised by
+    untrusted domain code -- becomes a one-line message and exit 2 (never a traceback, never
+    the untrusted code's own exit status).
+    """
+    try:
+        return fn()
+    except XrySpecError as e:
+        print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stderr)
+        return 2
+    except XiryuError as e:
+        print(f"[xiryu] ERROR: {_one_line(e)}", file=sys.stderr)
+        return 2
+    except BaseException as e:
+        msg = _one_line(e)
+        print(
+            f"[xiryu] ERROR: domain verification aborted ({type(e).__name__}"
+            + (f": {msg}" if msg else "")
+            + "); no verdict",
+            file=sys.stderr,
+        )
+        return 2
+
+
+def _check_domain_specs(args: argparse.Namespace, specs: list, multi: bool) -> int:
+    items = verify_domain_specs(
+        args.domain,
+        specs,
+        emit_xry=args.emit_xry,
+        auto_steps=args.auto_steps,
+        **_reference_budget(args),
+    )
+    worst = 0
+    for spec_path, res, err in items:
+        if multi:
+            print(f"=== {spec_path} ===")
+        if isinstance(err, XrySpecError):
+            print(f"[xiryu] SPEC ERROR: {_one_line(err)}", file=sys.stderr)
+            code = 2
+        elif err is not None:
+            # XiryuError (incl. DOMAIN MISMATCH) or anything else: never a verdict
+            print(f"[xiryu] ERROR: {_one_line(err)}", file=sys.stderr)
+            code = 2
+        elif res is None:
+            print("[xiryu] ERROR: no result", file=sys.stderr)
+            code = 2
+        else:
+            code = print_domain_check_result(res)
+        # Multi-spec: numeric maximum, as for plain `check` (so 3/4 can mask a 2). Exit 0 only if
+        # every spec is VERIFIED; 1 only if every spec is VERIFIED or VIOLATION.
+        worst = max(worst, code)
+    return worst
+
+
+def _one_line(e: BaseException) -> str:
     return " ".join(str(e).split())
 
 
@@ -191,35 +248,7 @@ def _dispatch(args: argparse.Namespace) -> None:
         if not args.domain and (args.reference_timeout is not None or args.reference_memory is not None):
             raise XiryuError("--reference-timeout / --reference-memory require --domain")
         if args.domain:
-            items = verify_domain_specs(
-                args.domain,
-                args.specs,
-                emit_xry=args.emit_xry,
-                auto_steps=args.auto_steps,
-                **_reference_budget(args),
-            )
-            if len(items) == 1:
-                _, res, err = items[0]
-                if err is not None:
-                    raise err
-                assert res is not None
-                sys.exit(print_check_result(res))
-            worst = 0
-            for spec_path, res, err in items:
-                print(f"=== {spec_path} ===")
-                if isinstance(err, XrySpecError):
-                    print(f"[xiryu] SPEC ERROR: {_one_line(err)}", file=sys.stderr)
-                    code = 2
-                elif isinstance(err, XiryuError):
-                    print(f"[xiryu] ERROR: {_one_line(err)}", file=sys.stderr)
-                    code = 2
-                elif err is not None:
-                    raise err
-                else:
-                    assert res is not None
-                    code = print_check_result(res)
-                worst = max(worst, code)
-            sys.exit(worst)
+            sys.exit(_domain_guard(lambda: _check_domain_specs(args, args.specs, multi=len(args.specs) > 1)))
         if len(args.specs) == 1:
             sys.exit(print_check_result(run_pipeline(args.specs[0], auto_steps=args.auto_steps)))
         worst = 0
@@ -272,36 +301,36 @@ def _dispatch(args: argparse.Namespace) -> None:
                     c_seed, c_idx = int(s_str), int(i_str)
                 except ValueError as e:
                     raise XiryuError(f"invalid --case {args.case!r}: expected SEED:INDEX integers") from e
-                sys.exit(0 if check_domain_case(args.name, c_seed, c_idx) else 1)
-            passed, _ = run_domain_gate(
-                args.name,
-                count=args.count,
-                seed=args.seed,
-                fresh_seed=args.fresh_seed,
-                fresh_count=args.fresh_count,
-                workers=args.workers,
-            )
-            sys.exit(0 if passed else 1)
-        elif args.domain_cmd == "verify":
-            res = verify_domain_spec(
-                args.name,
-                args.spec,
-                emit_xry=args.emit_xry,
-                auto_steps=args.auto_steps,
-                **_reference_budget(args),
-            )
-            sys.exit(print_check_result(res))
-        elif args.domain_cmd == "new":
-            sys.exit(
-                forge_domain(
+                sys.exit(_domain_guard(lambda: 0 if check_domain_case(args.name, c_seed, c_idx) else 1))
+
+            def _gate() -> int:
+                passed, _ = run_domain_gate(
                     args.name,
-                    args.requirements,
-                    args.llm_cmd,
                     count=args.count,
                     seed=args.seed,
                     fresh_seed=args.fresh_seed,
                     fresh_count=args.fresh_count,
-                    force=args.force,
+                    workers=args.workers,
+                )
+                return 0 if passed else 1
+
+            sys.exit(_domain_guard(_gate))
+        elif args.domain_cmd == "verify":
+            args.domain = args.name
+            sys.exit(_domain_guard(lambda: _check_domain_specs(args, [args.spec], multi=False)))
+        elif args.domain_cmd == "new":
+            sys.exit(
+                _domain_guard(
+                    lambda: forge_domain(
+                        args.name,
+                        args.requirements,
+                        args.llm_cmd,
+                        count=args.count,
+                        seed=args.seed,
+                        fresh_seed=args.fresh_seed,
+                        fresh_count=args.fresh_count,
+                        force=args.force,
+                    )
                 )
             )
 

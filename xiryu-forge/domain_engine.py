@@ -90,6 +90,19 @@ _RE_PATTERN_FUNCS = frozenset(
 )
 
 
+class UntrustedCodeError(RuntimeError):
+    """Untrusted domain code (translator/reference/generator/faults) raised a BaseException
+    that is not an Exception (SystemExit, KeyboardInterrupt, GeneratorExit, ...).
+
+    It is converted to this ordinary exception so it can never escape as the CLI's exit status.
+    """
+
+
+def _describe_exc(e: BaseException) -> str:
+    msg = " ".join(str(e).split())
+    return f"{type(e).__name__}" + (f": {msg[:300]}" if msg else "")
+
+
 def validate_domain_name(name: str) -> str:
     if not isinstance(name, str) or not DOMAIN_NAME_RE.fullmatch(name):
         raise XiryuError(
@@ -268,6 +281,9 @@ def _load_module(path: Path, mod_name: str):
     except Exception:
         sys.modules.pop(mod_name, None)
         raise
+    except BaseException as e:  # SystemExit / KeyboardInterrupt raised by untrusted module code
+        sys.modules.pop(mod_name, None)
+        raise UntrustedCodeError(f"{path.name}: module code raised {_describe_exc(e)}") from None
     return mod
 
 
@@ -344,8 +360,8 @@ def _run_oracle(ref_mod, text: str, mutant: str | None = None) -> tuple[dict | N
         res = ref_mod.evaluate(text) if mutant is None else ref_mod.evaluate(text, mutant=mutant)
     except ValueError as e:
         return {"status": "SPEC ERROR", "detail": str(e)}, None
-    except Exception as e:
-        return None, f"reference.evaluate raised {type(e).__name__}: {e}"
+    except BaseException as e:  # incl. SystemExit / KeyboardInterrupt from untrusted code
+        return None, f"reference.evaluate raised {_describe_exc(e)}"
     if not isinstance(res, dict) or res.get("status") not in VALID_ORACLE_STATUSES:
         return None, f"reference.evaluate returned invalid result: {res!r}"
     return res, None
@@ -360,8 +376,8 @@ def _run_pipeline_with_translator(
             xry_text = output_transform(xry_text)
     except ValueError as e:
         return "SPEC ERROR", str(e)
-    except Exception as e:
-        return "TRANSLATOR_CRASH", f"{type(e).__name__}: {e}"
+    except BaseException as e:  # incl. SystemExit / KeyboardInterrupt from untrusted code
+        return "TRANSLATOR_CRASH", _describe_exc(e)
     if not isinstance(xry_text, str):
         return "TRANSLATOR_CRASH", f"translate returned {type(xry_text).__name__}, expected str"
     try:
@@ -379,15 +395,23 @@ _WORKER_STATE: dict[str, Any] = {}
 def _init_worker(ref_path_str: str, gen_path_str: str, faults_path_str: str | None = None):
     sys.dont_write_bytecode = True
     _WORKER_STATE.clear()
-    _WORKER_STATE["ref"] = _load_module(Path(ref_path_str), "_domain_gate_ref")
-    _WORKER_STATE["gen"] = _load_module(Path(gen_path_str), "_domain_gate_gen")
-    _WORKER_STATE["faults"] = (
-        _load_module(Path(faults_path_str), "_domain_gate_faults")
-        if faults_path_str is not None
-        else None
-    )
     _WORKER_STATE["trans_path"] = None
     _WORKER_STATE["trans"] = None
+    try:
+        _WORKER_STATE["ref"] = _load_module(Path(ref_path_str), "_domain_gate_ref")
+        _WORKER_STATE["gen"] = _load_module(Path(gen_path_str), "_domain_gate_gen")
+        _WORKER_STATE["faults"] = (
+            _load_module(Path(faults_path_str), "_domain_gate_faults")
+            if faults_path_str is not None
+            else None
+        )
+    except BaseException as e:  # never let untrusted module code kill/abort a pool worker
+        _WORKER_STATE["init_error"] = f"loading domain modules in gate worker raised {_describe_exc(e)}"
+
+
+def _worker_error(e: BaseException) -> str:
+    init_err = _WORKER_STATE.get("init_error")
+    return init_err or f"gate worker: untrusted domain code raised {_describe_exc(e)}"
 
 
 def _get_translator(trans_path_str: str):
@@ -399,6 +423,13 @@ def _get_translator(trans_path_str: str):
 
 
 def _worker_eval_generated(task: tuple[str, int, int]) -> tuple[int, int, str, str, str]:
+    try:
+        return _worker_eval_generated_impl(task)
+    except BaseException as e:  # SystemExit/KeyboardInterrupt from untrusted code must not kill the worker
+        return task[1], task[2], "WORKER_ERROR", "SPEC ERROR", _worker_error(e)
+
+
+def _worker_eval_generated_impl(task: tuple[str, int, int]) -> tuple[int, int, str, str, str]:
     trans_path_str, seed, index = task
     ref_mod = _WORKER_STATE["ref"]
     gen_mod = _WORKER_STATE["gen"]
@@ -409,8 +440,8 @@ def _worker_eval_generated(task: tuple[str, int, int]) -> tuple[int, int, str, s
         text = out[0] if isinstance(out, tuple) else out
         if not isinstance(text, str):
             return seed, index, "GEN_ERROR", "SPEC ERROR", f"generator returned {type(text).__name__}"
-    except Exception as e:
-        return seed, index, "GEN_ERROR", "SPEC ERROR", f"generator raised {type(e).__name__}: {e}"
+    except BaseException as e:
+        return seed, index, "GEN_ERROR", "SPEC ERROR", f"generator raised {_describe_exc(e)}"
 
     oracle, ref_err = _run_oracle(ref_mod, text)
     if ref_err is not None:
@@ -428,6 +459,13 @@ def _worker_eval_generated(task: tuple[str, int, int]) -> tuple[int, int, str, s
 
 
 def _worker_eval_fault(task: tuple) -> dict[str, Any]:
+    try:
+        return _worker_eval_fault_impl(task)
+    except BaseException as e:
+        return {"mismatches": 0, "gen_mismatches": 0, "ex_mismatches": 0, "first_detail": "", "error": _worker_error(e)}
+
+
+def _worker_eval_fault_impl(task: tuple) -> dict[str, Any]:
     out_transform = None
     if len(task) == 4 and isinstance(task[1], int):
         trans_path_str, seed_i, count_i, example_items = task
@@ -494,6 +532,15 @@ def _worker_eval_fault(task: tuple) -> dict[str, Any]:
 
 
 def _worker_eval_sufficiency(
+    task: tuple[str, list[tuple[int, int]], list[tuple[str, str]], dict[tuple, str], int],
+) -> dict[str, Any]:
+    try:
+        return _worker_eval_sufficiency_impl(task)
+    except BaseException as e:
+        return {"hits": 0, "fixed_hits": 0, "fresh_hits": 0, "ex_hits": 0, "error": _worker_error(e)}
+
+
+def _worker_eval_sufficiency_impl(
     task: tuple[str, list[tuple[int, int]], list[tuple[str, str]], dict[tuple, str], int],
 ) -> dict[str, Any]:
     mname, seed_batches, example_items, baseline_statuses, fixed_seed = task
@@ -569,9 +616,10 @@ class DomainSnapshot:
     """The exact translator/reference that passed one live gate run (in memory).
 
     `trans_mod` / `ref_mod` are the module objects the gate's main process loaded from the
-    snapshot bytes `trans_src` / `ref_src`; the per-instance cross-check uses these objects
-    (the reference runs in a forked child that inherits `ref_mod`; on platforms without
-    `fork` the child re-creates it from `ref_src`).
+    snapshot bytes `trans_src` / `ref_src`. The per-instance cross-check runs `trans_mod` (the
+    gate's own translator object) and creates a FRESH reference module from `ref_src` inside the
+    budgeted child process, so translator code that ran in the parent cannot have patched the
+    reference object. `ref_mod` is not used by the cross-check.
     """
 
     name: str
@@ -581,7 +629,24 @@ class DomainSnapshot:
     ref_mod: Any
 
 
-def _run_domain_gate_with_snapshot(
+def _run_domain_gate_with_snapshot(name: str, *args, quiet: bool = False, **kwargs) -> tuple[bool, dict, DomainSnapshot | None]:
+    """Run the live gate; any non-XiryuError exception or BaseException (e.g. SystemExit raised by
+    untrusted domain code) becomes a FAILED gate (CLI exit 2), never an escaping exit status."""
+    try:
+        return _run_domain_gate_with_snapshot_impl(name, *args, quiet=quiet, **kwargs)
+    except XiryuError:
+        raise
+    except BaseException as e:
+        report: dict[str, Any] = {"domain": name}
+        return _fail_gate(
+            report,
+            f"gate aborted: {_describe_exc(e)} (raised by untrusted domain code or an internal error)",
+            "structure_or_independence",
+            quiet,
+        )
+
+
+def _run_domain_gate_with_snapshot_impl(
     name: str,
     count: int = DEFAULT_GATE_COUNT,
     seed: int = DEFAULT_GATE_SEED,
@@ -774,7 +839,11 @@ def _run_domain_gate_with_snapshot(
             for item_seed, idx, cat, ora_status, detail in gen_results:
                 if cat != "match":
                     repro = f"repro: python3 xiryu.py domain check {name} --case {item_seed}:{idx}"
-                    fkind = "structure_or_independence" if cat in ("GEN_ERROR", "ORACLE_ERROR") else "verdict_mismatch"
+                    fkind = (
+                        "structure_or_independence"
+                        if cat in ("GEN_ERROR", "ORACLE_ERROR", "WORKER_ERROR")
+                        else "verdict_mismatch"
+                    )
                     return _fail_gate(
                         report,
                         f"generated spec seed={item_seed} index={idx}: {cat} {detail} ({repro})".strip(),
@@ -896,6 +965,12 @@ def _run_domain_gate_with_snapshot(
                 pool.close()
                 pool.join()
 
+    for (fname, _, _, _), fout in zip(fault_specs, fault_outs):
+        if fout.get("error"):
+            return _fail_gate(
+                report, f"fault {fname}: {fout['error']}", "structure_or_independence", quiet
+            )
+
     missed_faults: list[str] = []
     for (fname, desc, _, _), fout in zip(fault_specs, fault_outs):
         mism = fout["mismatches"]
@@ -961,7 +1036,7 @@ def run_domain_gate(
     fresh_seed: int | None = None,
     fresh_count: int | None = None,
     workers: int | None = None,
-    domains_dir: Path = DOMAINS_DIR,
+    domains_dir: Path | None = None,
     quiet: bool = False,
 ) -> tuple[bool, dict]:
     """Run the differential + fault-injection acceptance gate on `domains/<name>/`.
@@ -976,7 +1051,7 @@ def run_domain_gate(
         fresh_seed=fresh_seed,
         fresh_count=fresh_count,
         workers=workers,
-        domains_dir=domains_dir,
+        domains_dir=domains_dir if domains_dir is not None else DOMAINS_DIR,
         quiet=quiet,
         stop_on_first_fault_hit=False,
     )
@@ -984,10 +1059,10 @@ def run_domain_gate(
 
 
 def check_domain_case(
-    name: str, seed: int, index: int, domains_dir: Path = DOMAINS_DIR
+    name: str, seed: int, index: int, domains_dir: Path | None = None
 ) -> bool:
     """Reproduce and compare a single generated `(seed, index)` case for `domains/<name>/`."""
-    domain_dir = resolve_domain_dir(name, domains_dir)
+    domain_dir = resolve_domain_dir(name, domains_dir if domains_dir is not None else DOMAINS_DIR)
     if not domain_dir.is_dir():
         raise XiryuError(f"domain {name!r} does not exist: {domain_dir}")
     missing = _missing_required_files(domain_dir)
@@ -996,12 +1071,16 @@ def check_domain_case(
     runner.find_cadical()
     runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
 
-    ref_mod = _load_module(domain_dir / "reference.py", f"_domain_case_ref_{name}")
-    trans_mod = _load_module(domain_dir / "translator.py", f"_domain_case_trans_{name}")
-    gen_mod = _load_module(domain_dir / "generator.py", f"_domain_case_gen_{name}")
-
-    out = gen_mod.generate(seed, index)
-    text = out[0] if isinstance(out, tuple) else out
+    try:
+        ref_mod = _load_module(domain_dir / "reference.py", f"_domain_case_ref_{name}")
+        trans_mod = _load_module(domain_dir / "translator.py", f"_domain_case_trans_{name}")
+        gen_mod = _load_module(domain_dir / "generator.py", f"_domain_case_gen_{name}")
+        out = gen_mod.generate(seed, index)
+        text = out[0] if isinstance(out, tuple) else out
+        if not isinstance(text, str):
+            raise TypeError(f"generator returned {type(text).__name__}")
+    except BaseException as e:  # untrusted module code / generator: never an escaping exit status
+        raise XiryuError(f"domain '{name}' case {seed}:{index}: {_describe_exc(e)}") from None
     oracle, ref_err = _run_oracle(ref_mod, text)
     if ref_err is not None:
         print(f"[domain] CASE MISMATCH seed={seed} index={index}: ORACLE ERROR: {ref_err}")
@@ -1022,21 +1101,80 @@ def check_domain_case(
 # For every spec checked by `check --domain` / `domain verify`, verdict A comes from the
 # translator pipeline (translator.py -> .xry -> bmc_compiler -> CaDiCaL -> xiryu-kernel) and
 # verdict B from reference.py's independent explicit-state semantics on the SAME text. A
-# result is printed only if A and B agree under `_judge_one` (the gate's agreement rule).
+# result is printed only if A and B agree under `_judge_one` (the gate's agreement rule) and,
+# for VIOLATION in `bmc`/`induction` mode, on the shallowest violating step.
 # Disagreement -> DomainMismatchError (exit 2). Reference over budget -> INCONCLUSIVE (exit 3).
+#
+# ROOT INVARIANT (domain mode): the CLI exits 0 or 1 ONLY from a printed, cross-checked verdict.
+# Every other path -- any Exception or BaseException from translator/reference/gate/engine --
+# ends in a non-verdict exit (2, or 3 for the reference budget) with a one-line message.
 # ---------------------------------------------------------------------------
 
 DEFAULT_REFERENCE_TIMEOUT_S = 60.0
 DEFAULT_REFERENCE_MEMORY_MB = 2048
+_CHILD_MEMORY_RESERVE_BYTES = 16 * 1024 * 1024
+_MAX_WITNESS_STEPS = 10_000
 
 
 class DomainMismatchError(XiryuError):
     """Translator pipeline and independent reference disagree on one spec (CLI exit 2)."""
 
 
-def _reference_child(conn, ref_mod, ref_src: str, text: str, memory_mb: int | None) -> None:
-    """Run `reference.evaluate(text)` in a child process and send one outcome tuple."""
+@dataclass
+class DomainVerifyResult(VerifyResult):
+    """A cross-checked domain verdict.
+
+    `trace` is always None here so that no caller prints the translator's `.xry` trace as a
+    confirmed counterexample; it is kept in `translator_trace` (NOT independently confirmed).
+    `reference_witness` is the reference's own path to the violation, in domain terms.
+    """
+
+    translator_trace: list[dict] | None = None
+    translator_loop_start: int | None = None
+    reference_witness: list[dict] | None = None
+
+
+def _sanitize_witness(w: Any, depth: Any) -> list[dict] | None | str:
+    """Return a plain-data copy of a reference witness, None if absent, or an error string."""
+    if w is None:
+        return None
+    if not isinstance(w, list) or not w or len(w) > _MAX_WITNESS_STEPS:
+        return "witness must be a non-empty list"
+    out: list[dict] = []
+    for step in w:
+        if not isinstance(step, dict):
+            return "witness steps must be dicts"
+        clean: dict[str, Any] = {}
+        for k, v in step.items():
+            if not isinstance(k, str):
+                return "witness keys must be strings"
+            if isinstance(v, (str, int, bool)) or v is None:
+                clean[k] = v
+            elif isinstance(v, (list, tuple)) and all(isinstance(x, (str, int, bool)) for x in v):
+                clean[k] = list(v)
+            elif isinstance(v, dict) and all(
+                isinstance(a, str) and isinstance(b, (str, int, bool)) for a, b in v.items()
+            ):
+                clean[k] = dict(v)
+            else:
+                return f"witness value for {k!r} is not plain data"
+        out.append(clean)
+    if isinstance(depth, int) and len(out) != depth + 1:
+        return f"witness has {len(out)} steps but violation_depth={depth}"
+    return out
+
+
+def _reference_child(conn, ref_src: str, text: str, memory_mb: int | None) -> None:
+    """Run `reference.evaluate(text)` in a child process and send one outcome tuple.
+
+    The reference module is created FRESH in this child from the gate-validated snapshot bytes
+    (`ref_src`), so code that ran earlier in the parent (e.g. translator.py) cannot have patched
+    the module object the gate used.
+    """
+    reserve = None
     try:
+        # A small reserve freed on MemoryError, so the budget outcome can still be reported.
+        reserve = bytearray(_CHILD_MEMORY_RESERVE_BYTES)
         if memory_mb is not None and memory_mb > 0:
             try:
                 import resource
@@ -1048,18 +1186,11 @@ def _reference_child(conn, ref_mod, ref_src: str, text: str, memory_mb: int | No
                 resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
             except (ImportError, ValueError, OSError):
                 pass  # no address-space limit on this platform; the wall-clock limit still applies
-        if ref_mod is None:
-            ref_mod = _load_module_from_source(ref_src, "_domain_crosscheck_ref")
+        ref_mod = _load_module_from_source(ref_src, "_domain_crosscheck_ref")
         try:
             res = ref_mod.evaluate(text)
         except ValueError as e:
-            conn.send(("status", {"status": "SPEC ERROR", "detail": str(e)}))
-            return
-        except MemoryError:
-            conn.send(("budget", f"memory limit {memory_mb} MiB exceeded"))
-            return
-        except RecursionError as e:
-            conn.send(("crash", f"RecursionError: {e}"))
+            conn.send(("status", {"status": "SPEC ERROR", "detail": str(e)[:500]}))
             return
         if not isinstance(res, dict) or res.get("status") not in VALID_ORACLE_STATUSES:
             conn.send(("crash", f"reference.evaluate returned invalid result: {res!r}"[:500]))
@@ -1068,22 +1199,32 @@ def _reference_child(conn, ref_mod, ref_src: str, text: str, memory_mb: int | No
         if res.get("allow_inconclusive"):
             out["allow_inconclusive"] = True
         for key in ("states_explored", "violation_depth"):
-            if isinstance(res.get(key), int):
+            if isinstance(res.get(key), int) and not isinstance(res.get(key), bool):
                 out[key] = res[key]
         if isinstance(res.get("detail"), str):
             out["detail"] = res["detail"][:500]
+        if res["status"] == "VIOLATION":
+            w = _sanitize_witness(res.get("witness"), out.get("violation_depth"))
+            if isinstance(w, str):
+                conn.send(("crash", f"reference.evaluate returned an invalid witness: {w}"))
+                return
+            if w is not None:
+                out["witness"] = w
         conn.send(("status", out))
     except MemoryError:
+        reserve = None
         try:
             conn.send(("budget", f"memory limit {memory_mb} MiB exceeded"))
         except BaseException:
             pass
     except BaseException as e:  # reference.py is untrusted code: report, never propagate
+        reserve = None
         try:
-            conn.send(("crash", f"{type(e).__name__}: {e}"[:500]))
+            conn.send(("crash", f"reference raised {_describe_exc(e)}"[:500]))
         except BaseException:
             pass
     finally:
+        del reserve
         try:
             conn.close()
         except BaseException:
@@ -1109,43 +1250,65 @@ def run_reference_budgeted(
     The budget is enforced by the engine on a child process (it does not depend on
     reference.py cooperating). Returns (kind, payload, seconds) where kind is
     "status" (payload: oracle dict, incl. SPEC ERROR), "budget" (payload: reason) or
-    "crash" (payload: message).
+    "crash" (payload: message). Never raises for anything the child does; failures to
+    start the child (e.g. OSError: EAGAIN) raise XiryuError.
     """
     if timeout_s is None or timeout_s <= 0:
         raise XiryuError("--reference-timeout must be a positive number of seconds")
     if memory_mb is not None and memory_mb <= 0:
         raise XiryuError("--reference-memory must be a positive number of MiB")
-    if "fork" in mp.get_all_start_methods():
-        ctx = mp.get_context("fork")
-        child_mod = snapshot.ref_mod  # inherited by the forked child: the gate's own object
-    else:  # pragma: no cover - non-POSIX
-        ctx = mp.get_context("spawn")
-        child_mod = None
-    parent_conn, child_conn = ctx.Pipe(duplex=False)
-    proc = ctx.Process(
-        target=_reference_child,
-        args=(child_conn, child_mod, snapshot.ref_src, text, memory_mb),
-        daemon=True,
-    )
+    ctx = mp.get_context("fork" if "fork" in mp.get_all_start_methods() else "spawn")
     t0 = time.monotonic()
-    proc.start()
-    child_conn.close()
+    proc = None
+    parent_conn = None
     try:
-        if parent_conn.poll(timeout_s):
-            try:
-                kind, payload = parent_conn.recv()
-            except (EOFError, OSError):
-                proc.join(5)
-                code = proc.exitcode
-                return "crash", f"reference process died without a result (exit code {code})", time.monotonic() - t0
+        parent_conn, child_conn = ctx.Pipe(duplex=False)
+        proc = ctx.Process(
+            target=_reference_child,
+            args=(child_conn, snapshot.ref_src, text, memory_mb),
+            daemon=True,
+        )
+        proc.start()
+        child_conn.close()
+        if not parent_conn.poll(timeout_s):
+            return "budget", f"wall-clock limit {timeout_s:g}s exceeded", time.monotonic() - t0
+        try:
+            kind, payload = parent_conn.recv()
+        except (EOFError, OSError):
             proc.join(5)
-            return kind, payload, time.monotonic() - t0
-        return "budget", f"wall-clock limit {timeout_s:g}s exceeded", time.monotonic() - t0
+            code = proc.exitcode
+            if code not in (0, None) and memory_mb:
+                return (
+                    "budget",
+                    f"reference process died without a result under the {memory_mb} MiB memory limit "
+                    f"(exit code {code}; presumed memory exhaustion)",
+                    time.monotonic() - t0,
+                )
+            return "crash", f"reference process died without a result (exit code {code})", time.monotonic() - t0
+        if kind not in ("status", "budget", "crash"):
+            return "crash", f"reference process sent an unexpected message {kind!r}", time.monotonic() - t0
+        proc.join(5)
+        return kind, payload, time.monotonic() - t0
+    except XiryuError:
+        raise
+    except Exception as e:  # OSError on fork/pipe, UnpicklingError on recv, ...
+        raise XiryuError(f"cannot run the independent reference cross-check: {_describe_exc(e)}") from None
     finally:
-        if proc.is_alive():
-            proc.kill()
-            proc.join(5)
-        parent_conn.close()
+        try:
+            if proc is not None and proc.is_alive():
+                proc.kill()
+                proc.join(5)
+        except Exception:
+            pass
+        if parent_conn is not None:
+            parent_conn.close()
+
+
+def _trace_depth(res: VerifyResult) -> int | None:
+    """Depth of the pipeline's counterexample when it is the shallowest one (bmc / induction)."""
+    if res.trace and res.mode in ("bmc", "induction") and res.loop_start is None:
+        return len(res.trace) - 1
+    return None
 
 
 def _cross_check(
@@ -1155,14 +1318,15 @@ def _cross_check(
     pipe_res: VerifyResult | None,
     pipe_err: XrySpecError | None,
     ref_outcome: tuple[str, Any, float],
-) -> VerifyResult:
+) -> DomainVerifyResult:
     """Combine verdict A (pipeline) and verdict B (reference) for one spec.
 
     Rules (documented in docs/domain-dsl.en.md "Per-instance cross-check"):
     - reference crash / invalid result      -> XiryuError (exit 2), translator verdict NOT shown
     - reference over budget                 -> INCONCLUSIVE (exit 3), whatever the pipeline said
-    - `_judge_one(reference, pipeline)` ok  -> the pipeline's result, detail notes the agreement
-      (both SPEC ERROR -> XrySpecError, exit 2)
+    - `_judge_one(reference, pipeline)` ok  -> the pipeline's verdict, detail notes the agreement
+      (both SPEC ERROR -> XrySpecError, exit 2); for VIOLATION in bmc/induction mode the pipeline's
+      shallowest violating step must equal the reference's `violation_depth`
     - otherwise                             -> DomainMismatchError (exit 2)
     """
     kind, payload, _secs = ref_outcome
@@ -1177,7 +1341,7 @@ def _cross_check(
             f"refusing to report the translator pipeline verdict ({pipe_status}) unconfirmed"
         )
     if kind == "budget":
-        return VerifyResult(
+        return DomainVerifyResult(
             status="INCONCLUSIVE",
             mode=pipe_res.mode if pipe_res is not None else "bmc",
             phase="reference_budget",
@@ -1190,18 +1354,35 @@ def _cross_check(
     oracle = payload
     ok, why = _judge_one(oracle, pipe_status)
     ref_status = oracle["status"]
+    ref_desc = ref_status
+    if oracle.get("detail"):
+        ref_desc += f" ({' '.join(str(oracle['detail']).split())})"
+    elif "violation_depth" in oracle:
+        ref_desc += f" (at step {oracle['violation_depth']})"
     if not ok:
-        ref_desc = ref_status
-        if oracle.get("detail"):
-            ref_desc += f" ({' '.join(str(oracle['detail']).split())})"
-        elif "violation_depth" in oracle:
-            ref_desc += f" (at step {oracle['violation_depth']})"
         raise DomainMismatchError(
             f"DOMAIN MISMATCH: translator pipeline={pipe_desc}, reference={ref_desc} "
             f"on {spec_path} (domain '{name}'); no verdict is reported because the two independent "
             f"implementations of spec.md disagree on this input (translator.py and/or reference.py is wrong)"
         )
     note = f"cross-checked by independent reference: {ref_status}"
+    if pipe_status == "VIOLATION":
+        assert pipe_res is not None
+        pipe_depth = _trace_depth(pipe_res)
+        ref_depth = oracle.get("violation_depth")
+        if pipe_depth is not None and isinstance(ref_depth, int):
+            if pipe_depth != ref_depth:
+                raise DomainMismatchError(
+                    f"DOMAIN MISMATCH: translator pipeline=VIOLATION at step {pipe_depth}, "
+                    f"reference=VIOLATION at step {ref_depth} (shallowest violating step differs) "
+                    f"on {spec_path} (domain '{name}'); no verdict is reported because the two "
+                    f"independent implementations of spec.md disagree on this input"
+                )
+            note += f" at step {ref_depth} (shallowest violating step agrees)"
+        elif pipe_depth is None:
+            note += " (violation step not compared: the pipeline trace is not a shortest trace in this mode)"
+        else:
+            note += " (violation step not compared: reference returned no violation_depth)"
     if "states_explored" in oracle:
         note += f" ({oracle['states_explored']} states explored)"
     if pipe_status == "INCONCLUSIVE":
@@ -1211,7 +1392,112 @@ def _cross_check(
         ref_msg = " ".join(str(oracle.get("detail", "")).split())
         raise XrySpecError(f"{pipe_err}; {note}" + (f" ({ref_msg})" if ref_msg else ""))
     assert pipe_res is not None
-    return replace(pipe_res, detail=(f"{pipe_res.detail}; {note}" if pipe_res.detail else note))
+    return DomainVerifyResult(
+        status=pipe_res.status,
+        mode=pipe_res.mode,
+        phase=pipe_res.phase,
+        trace=None,
+        loop_start=None,
+        detail=(f"{pipe_res.detail}; {note}" if pipe_res.detail else note),
+        translator_trace=pipe_res.trace,
+        translator_loop_start=pipe_res.loop_start,
+        reference_witness=oracle.get("witness") if pipe_status == "VIOLATION" else None,
+    )
+
+
+REFERENCE_WITNESS_TITLE = "Counterexample from the independent reference (domain terms):"
+TRANSLATOR_TRACE_TITLE = "Translator-level .xry trace (NOT independently confirmed):"
+
+
+def format_reference_witness(witness: list[dict]) -> str:
+    lines = [REFERENCE_WITNESS_TITLE]
+    for i, step in enumerate(witness):
+        n = step.get("step", i)
+        parts: list[str] = []
+        if step.get("transition") is not None:
+            via = f"--{step['transition']}"
+            if step.get("role") is not None:
+                via += f" by {step['role']}"
+            parts.append(via + "-->")
+        for k, v in step.items():
+            if k in ("step", "transition", "role"):
+                continue
+            if isinstance(v, list):
+                v = "{" + ", ".join(str(x) for x in v) + "}"
+            elif isinstance(v, dict):
+                v = "{" + ", ".join(f"{a}={b}" for a, b in v.items()) + "}"
+            parts.append(f"{k}={v}")
+        lines.append(f"  Step {n}: " + " ".join(parts))
+    return "\n".join(lines)
+
+
+def print_domain_check_result(res: VerifyResult) -> int:
+    """Print a cross-checked domain result; return its exit code.
+
+    The reference's witness is printed as the counterexample; the translator's `.xry` trace is
+    printed only under a title saying it is NOT independently confirmed.
+    """
+    print(f"[xiryu] Result: {res.status}")
+    if isinstance(res, DomainVerifyResult):
+        if res.reference_witness:
+            print(format_reference_witness(res.reference_witness))
+        if res.translator_trace:
+            print(runner.format_trace(res.translator_trace, res.translator_loop_start, TRANSLATOR_TRACE_TITLE))
+    elif res.trace:  # not produced by the cross-check (e.g. REJECTED passthrough has no trace)
+        print(runner.format_trace(res.trace, res.loop_start, TRANSLATOR_TRACE_TITLE))
+    if res.detail:
+        print(f"[xiryu] Detail: {res.detail}")
+    return runner.CHECK_EXIT_CODES[res.status]
+
+
+def _verify_one_spec(
+    snapshot: DomainSnapshot,
+    spec_path: Path,
+    emit_xry: Path | None,
+    auto_steps: int | None,
+    reference_timeout: float,
+    reference_memory_mb: int | None,
+) -> VerifyResult:
+    name = snapshot.name
+    trans_mod = snapshot.trans_mod
+    text = _read_input(spec_path)
+    pipe_res: VerifyResult | None = None
+    pipe_err: XrySpecError | None = None
+    xry_text: Any = None
+    try:
+        xry_text = trans_mod.translate(text)
+    except ValueError as e:
+        pipe_err = XrySpecError(str(e))
+    except BaseException as e:  # incl. SystemExit / KeyboardInterrupt raised by translator.py
+        raise XiryuError(
+            f"domain translator '{name}' failed unexpectedly ({_describe_exc(e)})"
+        ) from None
+    if pipe_err is None:
+        if not isinstance(xry_text, str):
+            raise XiryuError(
+                f"domain translator '{name}' returned {type(xry_text).__name__}, expected str"
+            )
+        try:
+            pipe_res = runner.verify_text(xry_text, auto_steps=auto_steps)
+        except XrySpecError as e:
+            pipe_err = e
+    if pipe_res is not None and pipe_res.status == "REJECTED":
+        # The kernel rejected the solver's certificate: an infrastructure failure, never a
+        # verdict (exit 4). Nothing to cross-check; --emit-xry is not written.
+        return pipe_res
+    pipe_status = pipe_res.status if pipe_res is not None else "SPEC ERROR"
+    ref_outcome = run_reference_budgeted(
+        snapshot, text, timeout_s=reference_timeout, memory_mb=reference_memory_mb
+    )
+    res = _cross_check(name, spec_path, pipe_status, pipe_res, pipe_err, ref_outcome)
+    if emit_xry is not None and res.phase != "reference_budget" and isinstance(xry_text, str):
+        # Written only after the two implementations agreed. The file carries only the
+        # translator's word: the kernel certifies this .xry, not that it means the .aflow.
+        try:
+            emit_xry.write_bytes(xry_text.encode("utf-8"))
+        except OSError as e:
+            raise XiryuError(f"cannot write --emit-xry {emit_xry}: {e.strerror or e}") from e
+    return res
 
 
 def _verify_specs_with_snapshot(
@@ -1228,54 +1514,27 @@ def _verify_specs_with_snapshot(
     (`verify_domain_specs` is the only production caller). The unit tests call this directly
     with an injected faulty translator to exercise the cross-check in isolation (test-only
     gate bypass); no CLI path reaches it without the live gate.
+
+    Every error is returned as an XiryuError or XrySpecError (never another exception type and
+    never a BaseException such as SystemExit raised by untrusted code).
     """
-    name = snapshot.name
-    trans_mod = snapshot.trans_mod
     results: list[tuple[Path, VerifyResult | None, Exception | None]] = []
     for spec_path in spec_paths:
         try:
-            text = _read_input(spec_path)
-            pipe_res: VerifyResult | None = None
-            pipe_err: XrySpecError | None = None
-            try:
-                xry_text = trans_mod.translate(text)
-            except ValueError as e:
-                pipe_err = XrySpecError(str(e))
-                xry_text = None
-            except Exception as e:
-                raise XiryuError(
-                    f"domain translator '{name}' failed unexpectedly ({type(e).__name__}: {e})"
-                ) from e
-            if pipe_err is None:
-                if not isinstance(xry_text, str):
-                    raise XiryuError(
-                        f"domain translator '{name}' returned {type(xry_text).__name__}, expected str"
-                    )
-                if emit_xry is not None:
-                    try:
-                        emit_xry.write_bytes(xry_text.encode("utf-8"))
-                    except OSError as e:
-                        raise XiryuError(
-                            f"cannot write --emit-xry {emit_xry}: {e.strerror or e}"
-                        ) from e
-                try:
-                    pipe_res = runner.verify_text(xry_text, auto_steps=auto_steps)
-                except XrySpecError as e:
-                    pipe_err = e
-            if pipe_res is not None and pipe_res.status == "REJECTED":
-                # The kernel rejected the solver's certificate: an infrastructure failure, never
-                # a verdict (exit 4). Nothing to cross-check.
-                results.append((spec_path, pipe_res, None))
-                continue
-            pipe_status = pipe_res.status if pipe_res is not None else "SPEC ERROR"
-            ref_outcome = run_reference_budgeted(
-                snapshot, text, timeout_s=reference_timeout, memory_mb=reference_memory_mb
+            res = _verify_one_spec(
+                snapshot, spec_path, emit_xry, auto_steps, reference_timeout, reference_memory_mb
             )
-            results.append(
-                (spec_path, _cross_check(name, spec_path, pipe_status, pipe_res, pipe_err, ref_outcome), None)
-            )
-        except Exception as exc:
+            results.append((spec_path, res, None))
+        except (XiryuError, XrySpecError) as exc:
             results.append((spec_path, None, exc))
+        except BaseException as exc:
+            results.append(
+                (
+                    spec_path,
+                    None,
+                    XiryuError(f"domain '{snapshot.name}' verification of {spec_path} failed: {_describe_exc(exc)}"),
+                )
+            )
     return results
 
 

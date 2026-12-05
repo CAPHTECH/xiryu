@@ -70,5 +70,13 @@
   "repro_N7_forbid_flag_guard_initial.aflow": {
     "expected": "VIOLATION",
     "description": "Regression (N7): guarded `forbid_flag x when !y` is checked in the initial workflow state too."
+  },
+  "repro_X4_deny_third_role.aflow": {
+    "expected": "VERIFIED",
+    "description": "Regression (review X4): `deny r3 t` blocks the only path even when r3 is the 3rd declared role."
+  },
+  "repro_X4_deny_detour_trace.aflow": {
+    "expected": "VIOLATION",
+    "description": "Regression (review X4 trace): the denied shortcut t is unusable, so the shallowest violation is the 2-step detour u, v (violation step is cross-checked)."
   }
 }

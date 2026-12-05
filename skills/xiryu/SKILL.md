@@ -104,7 +104,8 @@ statement is false. A file with no defs is VERIFIED vacuously, so check the expe
   validate the model against the real system, and VIOLATION traces are not kernel-checked (replay them by hand).
 - Domain DSLs (`check --domain`): a verdict additionally means the untrusted translator pipeline and the
   untrusted, independently written `reference.py` agreed on this exact input (Detail: `cross-checked by
-  independent reference: ...`). Both can share a misreading of the domain's `spec.md`.
+  independent reference: ...`; for VIOLATION also on the shallowest step). Quote the reference's domain-level
+  counterexample; the `.xry` trace printed after it is labelled NOT independently confirmed. Both can share a misreading of the domain's `spec.md`.
 
 ## Guardrails
 

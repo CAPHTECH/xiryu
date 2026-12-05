@@ -299,6 +299,38 @@ def _check_guard(
     return True
 
 
+def _witness_path(
+    key: tuple,
+    parent: dict,
+    flag_order: tuple[str, ...],
+    cnt_order: tuple[str, ...],
+) -> list[dict]:
+    """Rebuild the BFS path to `key` as domain-level steps (state, true flags, counters)."""
+    chain: list[tuple[tuple, str | None, str | None]] = []
+    cur: tuple | None = key
+    while cur is not None:
+        link = parent[cur]
+        if link is None:
+            chain.append((cur, None, None))
+            break
+        prev, tname, role = link
+        chain.append((cur, tname, role))
+        cur = prev
+    chain.reverse()
+    steps: list[dict] = []
+    for i, (k, tname, role) in enumerate(chain):
+        st, fb, cv = k
+        step: dict = {"step": i}
+        if tname is not None:
+            step["transition"] = tname
+            step["role"] = role
+        step["state"] = st
+        step["flags"] = [f for f, v in zip(flag_order, fb) if v]
+        step["counters"] = dict(zip(cnt_order, cv))
+        steps.append(step)
+    return steps
+
+
 def evaluate(text: str, mutant: str | None = None) -> dict:
     """Parse `.aflow` via recursive descent from `spec.md` and evaluate via BFS."""
     if mutant is not None and mutant not in SEMANTIC_MUTANTS:
@@ -614,6 +646,8 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
                 init_cnt_variants.append(d_c)
 
     best_depth: dict[tuple, int] = {}
+    # parent[key] = (predecessor key, transition name, role); initial states map to None.
+    parent: dict[tuple, tuple[tuple, str, str] | None] = {}
     queue: collections.deque[tuple[tuple, int]] = collections.deque()
     for s0 in init_states_list:
         for f0 in init_flag_variants:
@@ -622,6 +656,7 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
                     k0 = encode_state(s0, f0, c0)
                     if k0 not in best_depth:
                         best_depth[k0] = 0
+                        parent[k0] = None
                         queue.append((k0, 0))
 
     if not queue:
@@ -631,7 +666,14 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
         key, depth = queue.popleft()
         st, fdict, cdict = decode_state(key)
         if is_forbidden(st, depth, fdict, cdict):
-            return {"status": "VIOLATION", "states_explored": len(best_depth), "violation_depth": depth}
+            # Breadth-first order pops states in nondecreasing depth, so `depth` is the
+            # shallowest step at which any reachable state violates a property.
+            return {
+                "status": "VIOLATION",
+                "states_explored": len(best_depth),
+                "violation_depth": depth,
+                "witness": _witness_path(key, parent, flag_order, cnt_order),
+            }
         if depth >= eff_horizon:
             continue
 
@@ -724,6 +766,7 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
                 nd = depth + 1
                 if nkey not in best_depth or nd < best_depth[nkey]:
                     best_depth[nkey] = nd
+                    parent[nkey] = (key, tname, role)
                     queue.append((nkey, nd))
 
     return {"status": "VERIFIED", "states_explored": len(best_depth)}

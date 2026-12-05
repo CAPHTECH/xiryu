@@ -1,10 +1,56 @@
-# xiryu-domain-dsl 実装・改修・検証レポート (Round 4: 仕様ごとの二重検証 / Round 3: D1/D2・体系的十分性・出力変換故障)
+# xiryu-domain-dsl 実装・改修・検証レポート (Round 5: 信頼できないコードの終了経路・反例照合 / Round 4: 仕様ごとの二重検証 / Round 3: D1/D2・体系的十分性・出力変換故障)
 
 - Worktree: `/home/rizumita/workspace/xiryu-domain-dsl` (branch `feature/domain-dsl`, base `81806a6`, Round 2 commit `4eb8809` の改修)
 - Main worktree (`/home/rizumita/workspace/xiryu`): 無変更 (`git status -s` 空)
 - Trusted Kernel / Core Compiler (`xiryu-kernel/`, `xiryu-proof/`, `xiryu-forge/bmc_compiler.py`): 無変更 (`git diff 81806a6 -- xiryu-kernel/ xiryu-proof/ xiryu-forge/bmc_compiler.py` 空)
 
 ---
+
+## 00. Round 5: レビュー指摘（962f645）への対応
+
+**守る不変条件**: ドメインモード（`check --domain` / `domain verify`）で CLI が 0 または 1 で終わるのは、照合済みの判定を表示したときだけ。それ以外の経路は、translator / reference / generator / faults のコード（モジュールのトップレベルも含む）、関門、エンジンのどこで起きた例外や `BaseException` であっても、1 行のメッセージを出して判定なしの終了コード（2、予算超過なら 3）で終える。トレースバックで終わったり、信頼できないコードの終了コードをそのまま返したりしない。`docs/domain-dsl.en.md` §3 の "Root invariant" に明記し、テストした。
+
+| 指摘 | 対応 | テスト |
+| :--- | :--- | :--- |
+| 1 BLOCKER: `SystemExit` / `KeyboardInterrupt` がそのまま終了コードになる | 信頼できないコードの呼び出し箇所をすべて `BaseException` で受ける。対象は `_load_module`（モジュールコード）、`_run_oracle`、`_run_pipeline_with_translator`、プールのワーカー 3 種と初期化（ワーカーは死なずにエラー結果を返す）、`check_domain_case`、照合段階の `translate()`、子プロセス内の `evaluate()`。さらに関門全体（`_run_domain_gate_with_snapshot` が失敗扱いにする）と CLI のドメイン分岐（`_domain_guard`）にも外側の受け皿を置いた | `DomainUntrustedExitTest`: 照合段階での translator / reference の `SystemExit(0)`・`SystemExit(1)`・`KeyboardInterrupt`（単一 / 複数仕様 / `domain verify`）、実関門での translator・reference・generator（プールのワーカー）・faults（モジュールコード）、関門を通過した後に印の付いた仕様でだけ発生する `SystemExit(0)`、`domain check` が 0 にならないこと |
+| 2 MAJOR: `XiryuError` 以外の例外がトレースバックで exit 1 になる | `run_reference_budgeted` は起動・受信の失敗（OSError / UnpicklingError など）を `XiryuError` に変換する。`_verify_specs_with_snapshot` は `XiryuError` / `XrySpecError` 以外を必ず `XiryuError` に変換する。CLI は種類を問わず exit 2 | fork の `EAGAIN`、`recv` の `UnpicklingError`、任意の例外（`ZeroDivisionError`）、単一 / 複数仕様 |
+| 3 MAJOR: VIOLATION のトレースが照合されていない | `reference.py` の BFS が最短の違反ステップと自分の経路（`witness`）を返すようにした。bmc / induction では、パイプラインの最短違反ステップ（トレース長）と reference の `violation_depth` が一致しなければ DOMAIN MISMATCH。表示する反例は reference の経路（ドメインの用語）で、`.xry` トレースは `Translator-level .xry trace (NOT independently confirmed):` として出す。`DomainVerifyResult.trace` は常に None にした（`print_check_result` で誤ったラベルが付かないように） | `DomainTraceCrossCheckTest`（X4 相当の故障で深さ 1 対 2 → MISMATCH、正しい翻訳器では u, v の経路を表示、depth を返さない reference では「not compared」と明示）。例に `repro_X4_deny_detour_trace.aflow`（VIOLATION）と `repro_X4_deny_third_role.aflow`（VERIFIED）を追加して 20 例 |
+| 4 MINOR: メモリ超過が ERROR になることがある | 子プロセスに 16 MiB の予備を確保し、`MemoryError` のときに解放してから報告する。結果なしで落ちた場合は、メモリ制限が有効で終了コードが 0 以外なら INCONCLUSIVE（メモリ枯渇とみなす）、それ以外は ERROR。どちらも判定ではない | `os._exit(3)` → INCONCLUSIVE、`os._exit(0)` → ERROR |
+| 5 MINOR: `--emit-xry` が照合前に書かれる | 一致した後でだけ書く（MISMATCH / 予算超過 / クラッシュ / REJECTED では書かない）。ドキュメントに「翻訳器の言い分だけを運ぶ」と明記 | MISMATCH と予算超過では作られず、一致したときは作られる |
+| 6 MINOR: 複数仕様の終了コード | 通常の `check` と同じ数値の最大値のまま。3 / 4 が 2 を隠しうることと、0 / 1 の意味（全仕様が照合済みの判定）をドキュメントに明記 | — |
+| 7 MINOR [R]: translator が reference のモジュールを書き換えうる | reference は子プロセスの中で、スナップショットのバイト列から新しいモジュールとして作る（関門のモジュールオブジェクトは使わない）。意図的な悪意（`os._exit`、エンジンのメモリ上での改変）は対象外として残存リスクに書いた | `ref_mod` を嘘をつくオブジェクトに差し替えても、`ref_src` に従った判定になる |
+| 8 ドキュメントとコードの不一致 | 故障の検出は生成コーパスと同梱例の合計で数える（`gen + ex > 0`）ことをドキュメントと spec.md に反映。reference の禁止 import の一覧（`faults`、`domain_engine`、`domain_forge`、`domains.*`、`__import__`、`importlib.*` の呼び出し、文字列 `translator.py`）を補った | — |
+
+ほかに: `run_domain_gate` / `check_domain_case` の既定 `domains_dir` を呼び出し時に解決するようにした（テストのサブプロセスから実関門で検査するため）。プロンプト `domain_reference_system.md` で `violation_depth`（最短）と `witness` を必須にした。既存テストのうち 3 件の期待値を契約の変更に合わせて改めた: 例の件数を 20 に、VIOLATION の表示を「`Counterexample Trace:` がないこと、reference の反例と未確認ラベルがあること」に、reference のクラッシュ注入を `ref_src` 経由に（照合は `ref_src` から読み込むため）。
+
+### 00.1 較正（962f645 のエンジンに新テストを当てる）
+`git archive 962f645` に新しいテスト、例、`reference.py` だけを重ねて `DomainUntrustedExitTest` と `DomainTraceCrossCheckTest` を実行し、9 件中 9 件が FAIL または ERROR になった。主な内容: translator の `SystemExit(0)` → exit 0、reference の `SystemExit(0)` → exit 1、実関門での translator の `SystemExit(0)` → exit 0、fork の `EAGAIN` → `BlockingIOError` のトレースバック、X4 の深さ違い → `VIOLATION` を表示、MISMATCH でも `--emit-xry` が書かれる。修正後は全件合格した。
+
+### 00.2 レビュー用ツールでの再確認（rx-tools の wrapper / refwrap を末尾に足したツリー、各 1 回）
+| ケース | 結果 |
+| :--- | :--- |
+| `RX_FAULT=X4`、`trace.aflow` | 前（962f645）: exit 1。拒否された 1 ステップのトレースに "cross-checked" が付いていた → 後: exit 2 `DOMAIN MISMATCH: translator pipeline=VIOLATION at step 1, reference=VIOLATION at step 2` |
+| `RX_FAULT=X4`、`X4.aflow` | exit 2 `DOMAIN MISMATCH: translator pipeline=VIOLATION, reference=VERIFIED` |
+| `iso.py`（X4） | trace: correct=VIOLATION、ref=VIOLATION、faulty=VIOLATION（判定は同じで深さが違う）。X4: correct=VERIFIED、ref=VERIFIED、faulty=VIOLATION |
+| Z1 / Z2 / Z3（印の付いた仕様で translator が `SystemExit(0)` / `sys.exit(1)` / `KeyboardInterrupt`） | 前（962f645、Z1）: exit 0（結果行なし） → 後: 単一 exit 2、VIOLATION の仕様と組み合わせた複数でも exit 2 |
+| Z4（translator が常に `SystemExit(0)`） | 関門で拒否、exit 2 |
+| R8（reference が常に `SystemExit(0)`） | 関門で拒否、exit 2 |
+| R9（照合段階で reference が例外） | exit 2 `independent reference failed` |
+| `forkfail.py` | exit 2 `cannot run the independent reference cross-check: BlockingIOError` |
+
+X4 の 2 行は、`repro_X4_*` を例に加える前のツリーで測った。加えた後の最終ツリーでは、`trace.aflow` も `X4.aflow` も関門の段階で拒否される（exit 2、`example repro_X4_deny_third_role.aflow: oracle=VERIFIED, pipeline=VIOLATION`）。深さによる照合そのものは、関門を迂回する `test_violation_depth_mismatch_is_refused` で検査している。最終ツリーでの再実行結果: Z1（複数仕様）exit 2、R8 exit 2、forkfail exit 2。
+
+### 00.3 検証（最終編集後、CaDiCaL を PATH に置いて実行。skip 0 件）
+| コマンド | 終了コード | 結果 |
+| :--- | :---: | :--- |
+| `cd xiryu-kernel && cargo build && cargo test` | 0 / 0 | 4 + 0 + 35 + 26 件合格、0 ignored |
+| `python3 -m unittest discover -s tests` | 0 | 181 件 OK（82.4 秒）、skipped 0 |
+| `python3 -m unittest discover -s tests/differential` | 0 | 16 件 OK |
+| `python3 tests/differential/run_diff.py --count 10000 --seed 2026` | 0 | `match=8520` と既知の `OK-*` 分類 |
+| `python3 tests/differential/calibrate.py` | 0 | — |
+| `python3 xiryu.py domain check approval_flow` | 0 | 20/20 例、250 生成で不一致 0、59/59 十分性（`min_hits=10`）、18/18 故障 |
+| 全 20 例 × 3 回 `check --domain` | 期待どおり | 60 回すべて期待どおりの判定と終了コード、照合一致の注記あり。VIOLATION ではすべて reference の反例と「shallowest violating step agrees」が出た。1 回 1.05〜1.22 秒 |
+
 
 ## 0. Round 4: 仕様ごとの二重検証（実入力に対する N-version）
 

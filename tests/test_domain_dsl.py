@@ -9,6 +9,7 @@ import json
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import types
@@ -307,7 +308,11 @@ class DomainGateIntegrationTest(unittest.TestCase):
         p_viol = run_cli("check", "--domain", "approval_flow", str(unsafe))
         self.assertEqual(p_viol.returncode, 1, p_viol.stdout + p_viol.stderr)
         self.assertEqual(result_line(p_viol.stdout), "VIOLATION")
-        self.assertIn("Counterexample Trace:", p_viol.stdout)
+        # The confirmed counterexample is the reference's witness; the .xry trace is labelled unconfirmed.
+        self.assertIn(domain_engine.REFERENCE_WITNESS_TITLE, p_viol.stdout)
+        self.assertIn(domain_engine.TRANSLATOR_TRACE_TITLE, p_viol.stdout)
+        self.assertNotIn("Counterexample Trace:", p_viol.stdout)
+        self.assertIn("shallowest violating step agrees", p_viol.stdout)
 
         p_vac = run_cli("domain", "verify", "approval_flow", str(vac))
         self.assertEqual(p_vac.returncode, 3, p_vac.stdout + p_vac.stderr)
@@ -364,7 +369,7 @@ class DomainGateIntegrationTest(unittest.TestCase):
         self.assertTrue(ok1, rep1)
         self.assertNotEqual(rep1["seed"], rep1["fresh_seed"])
         self.assertEqual(rep1["total_generated"], 250)
-        self.assertEqual(len(rep1["examples"]), 18)
+        self.assertEqual(len(rep1["examples"]), 20)
         self.assertEqual(len(rep1["sufficiency"]), 59)
         for mn, smeta in rep1["sufficiency"].items():
             self.assertTrue(smeta["sufficient"], f"{mn}: {smeta}")
@@ -674,8 +679,10 @@ def _faulty_translator(kind: str, arg):
     return _load_fresh(APPROVAL_DIR / "translator.py", trans_src.replace(old, new, 1))
 
 
-def _snapshot(trans_mod=None, ref_mod=None) -> "domain_engine.DomainSnapshot":
-    ref_src = (APPROVAL_DIR / "reference.py").read_text(encoding="utf-8")
+def _snapshot(trans_mod=None, ref_mod=None, ref_src=None) -> "domain_engine.DomainSnapshot":
+    """`ref_src` is what the cross-check runs (fresh module in the child); `ref_mod` is unused by it."""
+    if ref_src is None:
+        ref_src = (APPROVAL_DIR / "reference.py").read_text(encoding="utf-8")
     trans_src = (APPROVAL_DIR / "translator.py").read_text(encoding="utf-8")
     return domain_engine.DomainSnapshot(
         "approval_flow",
@@ -745,6 +752,59 @@ def self_raises_exit():
         box["code"] = e.code if isinstance(e.code, int) else (0 if e.code is None else 2)
     else:
         raise AssertionError("main() did not call sys.exit")
+
+
+_REF_SRC = (APPROVAL_DIR / "reference.py").read_text(encoding="utf-8")
+_TRANS_SRC = (APPROVAL_DIR / "translator.py").read_text(encoding="utf-8")
+
+
+def _ref_wrapper(line: str) -> str:
+    """Source appended to reference.py: post-process `res` with `line` (in-memory/test copies only)."""
+    return (
+        "\n\n_xt_orig_evaluate = evaluate\n\n\ndef evaluate(text, mutant=None):\n"
+        "    res = _xt_orig_evaluate(text, mutant=mutant)\n"
+        f"    {line}\n"
+        "    return res\n"
+    )
+
+
+def _raiser_wrapper(fn_name: str, exc: str, only_on_boom: bool = True) -> str:
+    """Source appended to translator.py / reference.py / generator.py: raise `exc` (a BaseException)."""
+    args = {"translate": "text", "evaluate": "text, mutant=None", "generate": "seed, index"}[fn_name]
+    call = {"translate": "text", "evaluate": "text, mutant=mutant", "generate": "seed, index"}[fn_name]
+    cond = "'boom' in text" if only_on_boom else "True"
+    return (
+        f"\n\n_xt_orig_{fn_name} = {fn_name}\n\n\ndef {fn_name}({args}):\n"
+        f"    if {cond}:\n"
+        f"        raise {exc}\n"
+        f"    return _xt_orig_{fn_name}({call})\n"
+    )
+
+
+_UNTRUSTED_EXCS = ("SystemExit(0)", "SystemExit(1)", "KeyboardInterrupt()")
+
+
+def _boom_specs(td: Path) -> dict[str, Path]:
+    """A VIOLATION spec carrying the `boom` marker comment, plus untouched VERIFIED/VIOLATION specs."""
+    boom = td / "boom.aflow"
+    boom.write_text((EX_DIR / "unsafe_pay_without_approval.aflow").read_text(encoding="utf-8") + "# boom\n", encoding="utf-8")
+    return {"boom": boom, "safe": EX_DIR / "safe_workflow.aflow", "unsafe": EX_DIR / "unsafe_pay_without_approval.aflow"}
+
+
+def _run_cli_domains(domains: Path, *argv: str, timeout: int = 300) -> subprocess.CompletedProcess:
+    """Real `xiryu.py` process whose DOMAINS_DIR points at `domains` (real live gate, no bypass)."""
+    code = (
+        "import runpy, sys\n"
+        "from pathlib import Path\n"
+        f"sys.path.insert(0, {str(REPO / 'xiryu-forge')!r})\n"
+        "import domain_engine\n"
+        f"domain_engine.DOMAINS_DIR = Path({str(domains)!r})\n"
+        f"sys.argv = [{str(REPO / 'xiryu.py')!r}] + sys.argv[1:]\n"
+        f"runpy.run_path({str(REPO / 'xiryu.py')!r}, run_name='__main__')\n"
+    )
+    return subprocess.run(
+        [sys.executable, "-c", code, *argv], cwd=REPO, capture_output=True, text=True, timeout=timeout
+    )
 
 
 @requires_cadical
@@ -858,16 +918,35 @@ class DomainCrossCheckTest(unittest.TestCase):
             self.assertIn("cross-checked by independent reference: VERIFIED", res_ok.detail)
 
     def test_reference_crash_refuses_without_verdict(self):
-        boom = types.SimpleNamespace(evaluate=lambda text: (_ for _ in ()).throw(RuntimeError("boom")))
-        bogus = types.SimpleNamespace(evaluate=lambda text: {"status": "MAYBE"})
-        for ref in (boom, bogus):
-            [(_, res, err)] = domain_engine._verify_specs_with_snapshot(
-                _snapshot(ref_mod=ref), [EX_DIR / "safe_workflow.aflow"]
-            )
-            self.assertIsNone(res)
+        boom = "def evaluate(text, mutant=None):\n    raise RuntimeError('boom')\n"
+        bogus = "def evaluate(text, mutant=None):\n    return {'status': 'MAYBE'}\n"
+        bad_witness = _REF_SRC + _ref_wrapper("res = dict(res); res['witness'] = [{'step': 0}] if res['status'] == 'VIOLATION' else None")
+        exit0 = "import os\ndef evaluate(text, mutant=None):\n    os._exit(0)\n"
+        for src, spec in ((boom, "safe_workflow.aflow"), (bogus, "safe_workflow.aflow"),
+                          (bad_witness, "unsafe_pay_without_approval.aflow"), (exit0, "safe_workflow.aflow")):
+            [(_, res, err)] = domain_engine._verify_specs_with_snapshot(_snapshot(ref_src=src), [EX_DIR / spec])
+            self.assertIsNone(res, src)
             self.assertIsInstance(err, XiryuError)
             self.assertNotIsInstance(err, domain_engine.DomainMismatchError)
             self.assertIn("independent reference failed", str(err))
+
+    def test_reference_fresh_module_from_snapshot_bytes(self):
+        # A patched module object (e.g. by translator code in the parent) is NOT what runs: the child
+        # loads the reference afresh from the gate-validated source bytes.
+        liar = types.SimpleNamespace(evaluate=lambda text, mutant=None: {"status": "VERIFIED"})
+        [(_, res, err)] = domain_engine._verify_specs_with_snapshot(
+            _snapshot(ref_mod=liar), [EX_DIR / "unsafe_pay_without_approval.aflow"]
+        )
+        self.assertIsNone(err, err)
+        self.assertEqual(res.status, "VIOLATION")
+
+    def test_reference_death_without_result_is_never_a_verdict(self):
+        # Dies with a non-zero status under the memory limit -> presumed memory exhaustion -> INCONCLUSIVE.
+        died = "import os\ndef evaluate(text, mutant=None):\n    os._exit(3)\n"
+        [(_, res, err)] = domain_engine._verify_specs_with_snapshot(_snapshot(ref_src=died), [EX_DIR / "safe_workflow.aflow"])
+        self.assertIsNone(err, err)
+        self.assertEqual(res.status, "INCONCLUSIVE")
+        self.assertIn("presumed memory exhaustion", res.detail)
 
     def test_spec_error_agreement_and_disagreement(self):
         with tempfile.TemporaryDirectory() as td:
@@ -935,6 +1014,190 @@ class DomainCrossCheckTest(unittest.TestCase):
             self.assertIsNone(err, err)
             self.assertEqual(res.status, "VIOLATION")
             self.assertIn("cross-checked by independent reference: VIOLATION", res.detail)
+
+
+@requires_cadical
+@requires_kernel
+class DomainUntrustedExitTest(unittest.TestCase):
+    """ROOT INVARIANT: in domain mode the CLI exits 0 or 1 ONLY from a printed, cross-checked verdict."""
+
+    def _assert_no_verdict_exit(self, code, out, err, label):
+        self.assertEqual(code, 2, f"{label}: exit {code}\n{out}\n{err}")
+        self.assertIn("[xiryu] ERROR:", err, label)
+        self.assertNotIn("Traceback", err, label)
+
+    def test_translator_base_exceptions_in_cross_check_single_and_multi(self):
+        with tempfile.TemporaryDirectory() as td:
+            sp = _boom_specs(Path(td))
+            for exc in _UNTRUSTED_EXCS:
+                src = _TRANS_SRC + _raiser_wrapper("translate", exc)
+                faulty = _load_fresh(APPROVAL_DIR / "translator.py", src)
+                code, out, err = _run_main_in_process(["check", "--domain", "approval_flow", str(sp["boom"])], _snapshot(trans_mod=faulty))
+                self._assert_no_verdict_exit(code, out, err, f"translator {exc} single")
+                self.assertNotIn("[xiryu] Result:", out)
+                self.assertIn("failed unexpectedly", err)
+                # Multi-spec with a VERIFIED and a VIOLATION spec: still exit 2 (never 0/1).
+                code_m, out_m, err_m = _run_main_in_process(
+                    ["check", "--domain", "approval_flow", str(sp["safe"]), str(sp["unsafe"]), str(sp["boom"])],
+                    _snapshot(trans_mod=faulty),
+                )
+                self._assert_no_verdict_exit(code_m, out_m, err_m, f"translator {exc} multi")
+                self.assertEqual(out_m.count("[xiryu] Result:"), 2, out_m)
+                code_v, out_v, err_v = _run_main_in_process(["domain", "verify", "approval_flow", str(sp["boom"])], _snapshot(trans_mod=faulty))
+                self._assert_no_verdict_exit(code_v, out_v, err_v, f"translator {exc} domain verify")
+
+    def test_reference_base_exceptions_in_cross_check_single_and_multi(self):
+        with tempfile.TemporaryDirectory() as td:
+            sp = _boom_specs(Path(td))
+            for exc in _UNTRUSTED_EXCS:
+                snap = _snapshot(ref_src=_REF_SRC + _raiser_wrapper("evaluate", exc))
+                code, out, err = _run_main_in_process(["check", "--domain", "approval_flow", str(sp["boom"])], snap)
+                self._assert_no_verdict_exit(code, out, err, f"reference {exc} single")
+                self.assertNotIn("[xiryu] Result:", out)
+                self.assertIn("independent reference failed", err)
+                code_m, out_m, err_m = _run_main_in_process(
+                    ["check", "--domain", "approval_flow", str(sp["unsafe"]), str(sp["boom"])], snap
+                )
+                self._assert_no_verdict_exit(code_m, out_m, err_m, f"reference {exc} multi")
+
+    def test_base_exceptions_during_real_live_gate(self):
+        cases = [
+            ("translator.py", _raiser_wrapper("translate", "SystemExit(0)", only_on_boom=False)),
+            ("translator.py", _raiser_wrapper("translate", "SystemExit(1)", only_on_boom=False)),
+            ("translator.py", _raiser_wrapper("translate", "KeyboardInterrupt()", only_on_boom=False)),
+            ("reference.py", _raiser_wrapper("evaluate", "SystemExit(0)", only_on_boom=False)),
+            ("reference.py", _raiser_wrapper("evaluate", "KeyboardInterrupt()", only_on_boom=False)),
+            ("generator.py", _raiser_wrapper("generate", "SystemExit(0)", only_on_boom=False)),  # pool workers
+            ("faults.py", "\nraise SystemExit(0)\n"),  # module-level code
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            domains = Path(td)
+            for i, (fname, extra) in enumerate(cases):
+                d = _copy_approval(domains, f"evil{i}")
+                (d / fname).write_text((d / fname).read_text(encoding="utf-8") + extra, encoding="utf-8")
+                label = f"{fname}: {extra.strip().splitlines()[-1]}"
+                p = _run_cli_domains(domains, "check", "--domain", d.name, str(EX_DIR / "unsafe_pay_without_approval.aflow"),
+                                     str(EX_DIR / "safe_workflow.aflow"))
+                self._assert_no_verdict_exit(p.returncode, p.stdout, p.stderr, label)
+                self.assertIn("failed live acceptance gate", p.stderr, label)
+                self.assertNotIn("[xiryu] Result:", p.stdout, label)
+                if fname in ("translator.py", "generator.py"):
+                    g = _run_cli_domains(domains, "domain", "check", d.name, "--count", "50", "--fresh-count", "25")
+                    self.assertEqual(g.returncode, 1, f"{label}: domain check must report gate FAILED\n{g.stdout}{g.stderr}")
+                    self.assertNotIn("Traceback", g.stderr, label)
+
+    def test_marker_exit_after_real_gate_passes(self):
+        # Gate passes (no corpus program contains `boom`); the cross-check then hits SystemExit(0).
+        with tempfile.TemporaryDirectory() as td:
+            domains = Path(td) / "doms"
+            domains.mkdir()
+            sp = _boom_specs(Path(td))
+            d = _copy_approval(domains, "marker_flow")
+            (d / "translator.py").write_text(_TRANS_SRC + _raiser_wrapper("translate", "SystemExit(0)"), encoding="utf-8")
+            p = _run_cli_domains(domains, "check", "--domain", "marker_flow", str(sp["unsafe"]), str(sp["boom"]))
+            self.assertIn("Live gate PASSED", p.stderr)
+            self._assert_no_verdict_exit(p.returncode, p.stdout, p.stderr, "translator marker SystemExit(0)")
+            self.assertIn("[xiryu] Result: VIOLATION", p.stdout)  # the other spec still got its verdict
+
+    def test_non_xiryu_errors_in_cross_check_exit_2(self):
+        import errno
+        import multiprocessing.connection as mpc
+        import multiprocessing.process as mpp
+        import pickle
+
+        def no_fork(self):
+            raise OSError(errno.EAGAIN, "Resource temporarily unavailable")
+
+        def bad_recv(self):
+            raise pickle.UnpicklingError("truncated")
+
+        spec = str(EX_DIR / "unsafe_pay_without_approval.aflow")
+        for label, target, attr, repl in (
+            ("fork EAGAIN", mpp.BaseProcess, "start", no_fork),
+            ("recv UnpicklingError", mpc.Connection, "recv", bad_recv),
+        ):
+            with mock.patch.object(target, attr, repl):
+                code, out, err = _run_main_in_process(["check", "--domain", "approval_flow", spec], _snapshot())
+                code_m, out_m, err_m = _run_main_in_process(["check", "--domain", "approval_flow", spec, spec], _snapshot())
+            self._assert_no_verdict_exit(code, out, err, label)
+            self.assertIn("cannot run the independent reference cross-check", err, label)
+            self._assert_no_verdict_exit(code_m, out_m, err_m, label + " multi")
+        # Any other exception type escaping the engine is mapped too.
+        with mock.patch.object(domain_engine, "run_reference_budgeted", side_effect=ZeroDivisionError("x")):
+            code, out, err = _run_main_in_process(["check", "--domain", "approval_flow", spec], _snapshot())
+        self._assert_no_verdict_exit(code, out, err, "ZeroDivisionError")
+
+
+@requires_cadical
+@requires_kernel
+class DomainTraceCrossCheckTest(unittest.TestCase):
+    TRACE = EX_DIR / "repro_X4_deny_detour_trace.aflow"
+
+    def test_violation_depth_mismatch_is_refused(self):
+        # Review fault X4: deny ignored for the 3rd role -> the denied 1-step shortcut appears in the
+        # pipeline; the verdict (VIOLATION) agrees but the shallowest violating step does not.
+        def ignore_deny(xry: str) -> str:
+            return xry.replace("action act_t: false => true", "action act_t: wf_state==st_a => next.wf_state==st_b")
+
+        faulty = _faulty_translator("output", ignore_deny)
+        [(_, res, err)] = domain_engine._verify_specs_with_snapshot(_snapshot(trans_mod=faulty), [self.TRACE])
+        self.assertIsNone(res, res)
+        self.assertIsInstance(err, domain_engine.DomainMismatchError)
+        self.assertIn("translator pipeline=VIOLATION at step 1", str(err))
+        self.assertIn("reference=VIOLATION at step 2", str(err))
+        code, out, errs = _run_main_in_process(["check", "--domain", "approval_flow", str(self.TRACE)], _snapshot(trans_mod=faulty))
+        self.assertEqual(code, 2, out + errs)
+        self.assertNotIn("[xiryu] Result:", out)
+        # Same fault on the VERIFIED twin is a plain verdict mismatch.
+        [(_, res2, err2)] = domain_engine._verify_specs_with_snapshot(
+            _snapshot(trans_mod=faulty), [EX_DIR / "repro_X4_deny_third_role.aflow"]
+        )
+        self.assertIsNone(res2)
+        self.assertIsInstance(err2, domain_engine.DomainMismatchError)
+
+    def test_reference_witness_is_the_printed_counterexample(self):
+        code, out, err = _run_main_in_process(["check", "--domain", "approval_flow", str(self.TRACE)], _snapshot())
+        self.assertEqual(code, 1, out + err)
+        self.assertIn(domain_engine.REFERENCE_WITNESS_TITLE, out)
+        self.assertIn("Step 1: --u by r1--> state=c", out)
+        self.assertIn("Step 2: --v by r1--> state=b", out)
+        self.assertNotIn("--t by", out)
+        self.assertIn(domain_engine.TRANSLATOR_TRACE_TITLE, out)
+        self.assertNotIn("Counterexample Trace:", out)
+        self.assertIn("VIOLATION at step 2 (shallowest violating step agrees)", out)
+        [(_, res, _)] = domain_engine._verify_specs_with_snapshot(_snapshot(), [self.TRACE])
+        self.assertIsNone(res.trace)  # a plain print_check_result could not mislabel the .xry trace
+        self.assertEqual(len(res.reference_witness), 3)
+
+    def test_reference_without_depth_is_reported_as_not_compared(self):
+        src = _REF_SRC + _ref_wrapper("res = {k: v for k, v in res.items() if k not in ('violation_depth', 'witness')}")
+        [(_, res, err)] = domain_engine._verify_specs_with_snapshot(_snapshot(ref_src=src), [self.TRACE])
+        self.assertIsNone(err, err)
+        self.assertEqual(res.status, "VIOLATION")
+        self.assertIn("violation step not compared: reference returned no violation_depth", res.detail)
+        self.assertIsNone(res.reference_witness)
+
+    def test_emit_xry_only_after_agreement(self):
+        with tempfile.TemporaryDirectory() as td:
+            out_ok = Path(td) / "ok.xry"
+            [(_, res, err)] = domain_engine._verify_specs_with_snapshot(_snapshot(), [self.TRACE], emit_xry=out_ok)
+            self.assertIsNone(err, err)
+            self.assertTrue(out_ok.is_file())
+            out_bad = Path(td) / "bad.xry"
+            faulty = _faulty_translator("output", _rw_n3)
+            [(_, res_b, err_b)] = domain_engine._verify_specs_with_snapshot(
+                _snapshot(trans_mod=faulty), [EX_DIR / "repro_N3_counter_ge_zero.aflow"], emit_xry=out_bad
+            )
+            self.assertIsInstance(err_b, domain_engine.DomainMismatchError)
+            self.assertFalse(out_bad.exists())
+            out_budget = Path(td) / "budget.xry"
+            big = Path(td) / "big.aflow"
+            big.write_text(_big_spec(), encoding="utf-8")
+            [(_, res_c, err_c)] = domain_engine._verify_specs_with_snapshot(
+                _snapshot(), [big], emit_xry=out_budget, reference_timeout=0.2
+            )
+            self.assertEqual(res_c.status, "INCONCLUSIVE")
+            self.assertFalse(out_budget.exists())
 
 
 if __name__ == "__main__":

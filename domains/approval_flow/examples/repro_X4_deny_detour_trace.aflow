@@ -1,0 +1,8 @@
+states a, b, c
+initial a
+roles r1, r2, r3
+transition t: a -> b by r3
+transition u: a -> c by r1
+transition v: c -> b by r1
+deny r3 t
+forbid_state b
