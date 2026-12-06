@@ -603,5 +603,343 @@ eventually delivered
             self.assertEqual(res_retry.tv_status, domain_tv.TV_PASS)
 
 
+class WaveARegressionsTest(unittest.TestCase):
+    """Regression tests for Wave A review fixes on declarative_domain, cluster.toml, and outbox."""
+
+    def test_reject_mangled_double_underscore_names_and_refs(self):
+        cluster = dd.load_declarative_schema(dd.TEMPLATES_DIR / "cluster.toml")
+        bad_specs = [
+            "var a__b\nnever a__b\n",
+            "flags f__1\nnever f__1\n",
+            "counter c__1 2\nnever c__1 > 0\n",
+            "int x__1 0..2\nnever x__1 == 0\n",
+            "enum e__1 = a | b\nnever e__1 == a\n",
+            "enum e = a__1 | b\nnever e == b\n",
+            "pool p__1 2 { f: bool }\nnever p__1[0].f\n",
+            "pool p 2 { f__1: bool }\nnever p[0].f__1\n",
+            "queue q__1 cap 2 of (ev)\nnever q__1.empty\n",
+            "bag b__1 cap 2 of (ev)\nnever b__1.empty\n",
+            "action a__1: true => true\nvar v\nnever v\n",
+            "pool p 2 { f: bool = false }\nnever forall(v__1 in p: v__1.f)\n",
+            "queue q cap 2 of (ev)\nnever q__len == 1\n",
+            "queue q cap 2 of (ev)\nnever q__slot_0 == ev\n",
+            "bag b cap 2 of (ev)\nnever b__len == 1\n",
+            "bag b cap 2 of (ev)\nnever b__cnt_ev > 0\n",
+            "pool p 2 { f: bool = false }\nnever p__0__f\n",
+            "pool p 2 { f: bool = false }\naction a: true => next(p__0__f)\nnever p[0].f\n",
+            "pool p 2 { f: bool = false }\naction a: true => unchanged(p__0__f)\nnever p[0].f\n",
+            "queue q cap 2 of (ev)\naction a: true => unchanged(q__len)\nnever q.empty\n",
+        ]
+        for bad in bad_specs:
+            with self.assertRaises(bc.XrySpecError, msg=bad):
+                dd.parse_declarative_spec(cluster, bad)
+
+        with tempfile.TemporaryDirectory() as td:
+            sp = _write_schema(
+                Path(td),
+                '[domain]\nname = "sm_mangle"\nextends = "state_machine"\n[features]\nqueues = true\npools = true\n',
+            )
+            sm = dd.load_declarative_schema(sp)
+            for bad in (
+                "states s__0, s1\ninitial s__0\nnever true\n",
+                "states s0, s1\ninitial s0\ntransition t__1: s0 -> s1\nnever true\n",
+                "states s0, s1\ninitial s0\npool p 2 { f: bool = false }\ntransition t: s0 -> s1 set p__0__f\nnever true\n",
+            ):
+                with self.assertRaises(bc.XrySpecError, msg=bad):
+                    dd.parse_declarative_spec(sm, bad)
+
+    def test_limit_loopholes_bag_items_and_expanded_vars(self):
+        cluster = dd.load_declarative_schema(dd.TEMPLATES_DIR / "cluster.toml")
+
+        # 17 items exceeds default max_bag_items=16; 300-item bag fails fast
+        bag_17 = "bag b cap 2 of (" + ", ".join(f"i{k}" for k in range(17)) + ")\nnever b.empty\n"
+        with self.assertRaises(bc.XrySpecError) as ctx17:
+            dd.parse_declarative_spec(cluster, bag_17)
+        self.assertIn("max_bag_items", str(ctx17.exception))
+
+        bag_300 = "bag b cap 2 of (" + ", ".join(f"i{k}" for k in range(300)) + ")\nnever b.empty\n"
+        with self.assertRaises(bc.XrySpecError) as ctx300:
+            dd.parse_declarative_spec(cluster, bag_300)
+        self.assertIn("max_bag_items", str(ctx300.exception))
+
+        # 128-int pool (4 pools * 8 slots * 4 int fields) fails fast against max_ints=32
+        pool_128 = "\n".join(
+            f"pool p{k} 8 {{ i0: int 0..2; i1: int 0..2; i2: int 0..2; i3: int 0..2 }}"
+            for k in range(4)
+        ) + "\nnever true\n"
+        with self.assertRaises(bc.XrySpecError) as ctx_ints:
+            dd.parse_declarative_spec(cluster, pool_128)
+        self.assertIn("max_ints", str(ctx_ints.exception))
+
+        # Pool-expanded bools and enums and queue slots count toward max_flags / max_enums
+        with tempfile.TemporaryDirectory() as td:
+            sp = _write_schema(
+                Path(td),
+                """[domain]
+name = "tight_limits"
+extends = "protocol"
+[features]
+pools = true
+queues = true
+bags = true
+[limits]
+max_flags = 4
+max_ints = 4
+max_enums = 3
+max_bag_items = 8
+""",
+            )
+            tight = dd.load_declarative_schema(sp)
+            with self.assertRaises(bc.XrySpecError) as cf:
+                dd.parse_declarative_spec(tight, "pool p 5 { b: bool = false }\nnever p[0].b\n")
+            self.assertIn("max_flags", str(cf.exception))
+
+            with self.assertRaises(bc.XrySpecError) as ce:
+                dd.parse_declarative_spec(tight, "queue q cap 4 of (a, b)\nnever q.empty\n")
+            self.assertIn("max_enums", str(ce.exception))
+
+            with self.assertRaises(bc.XrySpecError) as cb:
+                dd.parse_declarative_spec(tight, "bag b cap 2 of (i0, i1, i2, i3)\nnever b.empty\n")
+            self.assertIn("max_ints", str(cb.exception))
+
+    def test_parameterized_transition_at_user_hint_and_concrete_instance(self):
+        with tempfile.TemporaryDirectory() as td:
+            sp = _write_schema(
+                Path(td),
+                """[domain]
+name = "param_user_fair"
+extends = "state_machine"
+[features]
+roles = true
+users = true
+pools = true
+[limits]
+max_roles = 4
+max_users = 4
+""",
+            )
+            schema = dd.load_declarative_schema(sp)
+            for fk in ("fair", "weak_fair", "strong_fair"):
+                bad_spec = f"""mode ltl_complete
+steps 1
+states s0, s1
+initial s0
+roles r
+user alice: r
+pool p 2 {{ done: bool = false }}
+transition step(n in p): * -> * by r set n.done
+{fk} step@alice
+eventually forall(n in p: n.done)
+"""
+                with self.assertRaises(bc.XrySpecError) as ctx:
+                    dd.parse_declarative_spec(schema, bad_spec)
+                self.assertIn("step__0@alice", str(ctx.exception))
+
+
+@requires_cadical
+@requires_kernel
+class WaveATVRegressionsTest(unittest.TestCase):
+    """End-to-end 1-step DRAT TV + explicit cross-check regressions for Wave A."""
+
+    def test_outbox_without_assume_verifies_and_catches_drop(self):
+        cluster = dd.load_declarative_schema(dd.TEMPLATES_DIR / "cluster.toml")
+        outbox_path = Path(__file__).resolve().parent.parent / "examples/infra/outbox_network_safe.dsl"
+        outbox_text = outbox_path.read_text(encoding="utf-8")
+        self.assertNotIn("assume", outbox_text)
+
+        res_ok = dd._verify_one_declarative(
+            cluster,
+            outbox_text,
+            base_dir=outbox_path.parent,
+            source_name=str(outbox_path),
+            emit_xry_path=None,
+            auto_steps=None,
+            require_reference=True,
+            reference_timeout=30.0,
+            max_states=dd.DEFAULT_EXPLICIT_MAX_STATES,
+        )
+        self.assertEqual(res_ok.status, "VERIFIED", res_ok.detail)
+        self.assertEqual(res_ok.tv_status, domain_tv.TV_PASS)
+
+        # Adding `action lose: drop net ev` must now catch VIOLATION instead of being masked!
+        outbox_with_lose = outbox_text.replace("mode induction\nsteps 1", "mode induction\nsteps 3").replace(
+            "action deliver:",
+            "action lose: drop net ev\naction deliver:",
+        )
+        res_bad = dd._verify_one_declarative(
+            cluster,
+            outbox_with_lose,
+            base_dir=None,
+            source_name="outbox_with_lose.dsl",
+            emit_xry_path=None,
+            auto_steps=None,
+            require_reference=True,
+            reference_timeout=30.0,
+            max_states=dd.DEFAULT_EXPLICIT_MAX_STATES,
+        )
+        self.assertEqual(res_bad.status, "VIOLATION", res_bad.detail)
+        self.assertEqual(res_bad.tv_status, domain_tv.TV_PASS)
+
+    def test_next_container_queries_preserve_auto_framing(self):
+        with tempfile.TemporaryDirectory() as td:
+            sp = _write_schema(
+                Path(td),
+                """[domain]
+name = "frame_test"
+extends = "state_machine"
+[features]
+queues = true
+bags = true
+""",
+            )
+            schema = dd.load_declarative_schema(sp)
+            spec_txt = """
+mode bmc
+steps 3
+states s0, s1
+initial s0
+var flag
+queue q cap 2 of (ev)
+bag b cap 2 of (ev)
+transition push_q: s0 -> s0 when q.empty enqueue q ev
+transition push_b: s0 -> s0 when b.empty enqueue b ev
+transition check_q_empty: s0 -> s1 do next.q.empty or next.flag
+transition check_q_nonempty: s0 -> s1 do (not next.q.empty) and next.q.len == 1
+transition check_b_has: s0 -> s1 do next.b.has(ev) or next.flag
+never (q.len == 1 and q.head != ev) or (q.len == 0 and q.contains(ev)) or (b.len != b.count(ev))
+"""
+            res = dd._verify_one_declarative(
+                schema,
+                spec_txt,
+                base_dir=None,
+                source_name="frame_regression.dsl",
+                emit_xry_path=None,
+                auto_steps=None,
+                require_reference=True,
+                reference_timeout=30.0,
+                max_states=dd.DEFAULT_EXPLICIT_MAX_STATES,
+            )
+            self.assertEqual(res.status, "VERIFIED", res.detail)
+            self.assertEqual(res.tv_status, domain_tv.TV_PASS)
+
+            # Also check explicit reachable states never contain phantom (q__len=1, q__slot_0=none)
+            decl_spec = dd.parse_declarative_spec(schema, spec_txt)
+            sem = domain_tv.parse_semantics(dd.build_semantics(decl_spec))
+            # Check in `action` style as well (including combining enqueue + do next.q.len)
+            cluster = dd.load_declarative_schema(dd.TEMPLATES_DIR / "cluster.toml")
+            act_spec = """
+mode bmc
+steps 2
+var flag
+queue q cap 2 of (ev)
+action chk: true => next.q.empty or next.flag
+action chk_len: true => next.q.len == 0 or next.flag
+action push_check: when q.empty enqueue q ev do next.q.len == 1
+never (q.len == 1 and q.head != ev)
+"""
+            res_act = dd._verify_one_declarative(
+                cluster,
+                act_spec,
+                base_dir=None,
+                source_name="act_frame.dsl",
+                emit_xry_path=None,
+                auto_steps=None,
+                require_reference=True,
+                reference_timeout=30.0,
+                max_states=dd.DEFAULT_EXPLICIT_MAX_STATES,
+            )
+            self.assertEqual(res_act.status, "VERIFIED", res_act.detail)
+            self.assertEqual(res_act.tv_status, domain_tv.TV_PASS)
+            self.assertTrue(len(sem.vars) >= 5)
+
+    def test_constant_folded_count_passes_tv_and_explore(self):
+        cluster = dd.load_declarative_schema(dd.TEMPLATES_DIR / "cluster.toml")
+        spec_ok = """
+mode induction
+steps 1
+pool p 3 { f: bool = false }
+action a: count(i in p: true) >= 2 => next(p[0].f)
+invariant count(i in p: true) >= 2 and count(i in p: false) == 0 and not (count(i in p: i.f) >= 4)
+"""
+        res_ok = dd._verify_one_declarative(
+            cluster,
+            spec_ok,
+            base_dir=None,
+            source_name="const_count_ok.dsl",
+            emit_xry_path=None,
+            auto_steps=None,
+            require_reference=True,
+            reference_timeout=30.0,
+            max_states=dd.DEFAULT_EXPLICIT_MAX_STATES,
+        )
+        self.assertEqual(res_ok.status, "VERIFIED", res_ok.detail)
+        self.assertEqual(res_ok.tv_status, domain_tv.TV_PASS)
+
+        spec_viol = """
+mode bmc
+steps 1
+pool p 3 { f: bool = false }
+action a: true => next(p[0].f)
+never count(i in p: true) >= 2 and count(i in p: false) == 0
+"""
+        res_viol = dd._verify_one_declarative(
+            cluster,
+            spec_viol,
+            base_dir=None,
+            source_name="const_count_viol.dsl",
+            emit_xry_path=None,
+            auto_steps=None,
+            require_reference=True,
+            reference_timeout=30.0,
+            max_states=dd.DEFAULT_EXPLICIT_MAX_STATES,
+        )
+        self.assertEqual(res_viol.status, "VIOLATION", res_viol.detail)
+        self.assertEqual(res_viol.tv_status, domain_tv.TV_PASS)
+
+    def test_concrete_param_instance_at_user_fairness_tv(self):
+        with tempfile.TemporaryDirectory() as td:
+            sp = _write_schema(
+                Path(td),
+                """[domain]
+name = "param_user_ok"
+extends = "state_machine"
+[features]
+roles = true
+users = true
+pools = true
+[limits]
+max_roles = 4
+max_users = 4
+""",
+            )
+            schema = dd.load_declarative_schema(sp)
+            spec_ok = """
+mode ltl_complete
+steps 1
+states s0, s1
+initial s0
+roles r
+user alice: r
+pool p 2 { done: bool = false }
+transition step(n in p): * -> * by r set n.done
+weak_fair step__0@alice
+weak_fair step__1@alice
+eventually forall(n in p: n.done)
+"""
+            res = dd._verify_one_declarative(
+                schema,
+                spec_ok,
+                base_dir=None,
+                source_name="param_user_ok.dsl",
+                emit_xry_path=None,
+                auto_steps=4,
+                require_reference=True,
+                reference_timeout=30.0,
+                max_states=dd.DEFAULT_EXPLICIT_MAX_STATES,
+            )
+            self.assertEqual(res.status, "VERIFIED", res.detail)
+            self.assertEqual(res.tv_status, domain_tv.TV_PASS)
+
+
 if __name__ == "__main__":
     unittest.main()

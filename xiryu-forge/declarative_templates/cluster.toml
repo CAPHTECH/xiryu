@@ -22,6 +22,7 @@ max_queues = 4
 max_queue_cap = 6
 max_bags = 4
 max_bag_cap = 6
+max_bag_items = 16
 
 [features]
 pools = true
@@ -139,7 +140,6 @@ action commit: when not committed and outbox.empty and net.empty enqueue outbox 
 action ship: when outbox.head == ev and not net.full dequeue outbox ev enqueue net ev
 action dup: duplicate net ev
 action deliver: when not acked dequeue net ev set acked
-assume committed -> (acked or not outbox.empty or net.has(ev))
 no_data_loss committed and not acked and outbox.empty and net.empty
 """
 

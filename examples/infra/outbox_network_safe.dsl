@@ -15,5 +15,4 @@ action ship: when outbox.head == ev and not net.full dequeue outbox ev enqueue n
 action dup: duplicate net ev
 action deliver: when not acked dequeue net ev set acked
 
-assume committed -> (acked or not outbox.empty or net.has(ev))
 no_data_loss committed and not acked and outbox.empty and net.empty

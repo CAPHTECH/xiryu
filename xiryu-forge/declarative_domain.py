@@ -74,6 +74,7 @@ DEFAULT_LIMITS: dict[str, int] = {
     "max_queue_cap": 6,
     "max_bags": 4,
     "max_bag_cap": 6,
+    "max_bag_items": 16,
 }
 
 DEFAULT_FEATURES: dict[str, Any] = {
@@ -721,6 +722,8 @@ class VarDecl:
     kind: str  # "state" | "flag" | "var" | "counter" | "int" | "enum" | "record"
     values: tuple = ()  # for state/enum/record: domain strings; for counter/int: tuple(range(lo, hi+1))
     xry_values: tuple = ()  # corresponding xry value names (or ints)
+    is_internal: bool = False
+    is_container_internal: bool = False
 
 
 @dataclass(frozen=True)
@@ -808,6 +811,11 @@ def _spec_err(msg: str, line_no: int | None = None, file: str | None = None) -> 
     if file:
         return bc.XrySpecError(f"{file}: {msg}")
     return bc.XrySpecError(msg)
+
+
+def _reject_double_underscore(name: str, what: str, ln: int | None, fn: str | None) -> None:
+    if "__" in name:
+        raise _spec_err(f"{what} {name!r} must not contain '__' (reserved for internal lowered names)", ln, fn)
 
 
 def _did_you_mean(word: str, candidates: Any) -> str:
@@ -1114,6 +1122,10 @@ class _ExprParser:
         if base == "next" and self._peek(1) is not None and self._peek(1).kind in ("DOT", "LPAREN"):
             raise self._err("nested `next` is not allowed")
         self._pop()
+        if "__" in base:
+            raise self._err(
+                f"identifier {base!r} must not contain '__' (internal lowered names cannot be referenced directly)"
+            )
 
         res: tuple[str, Any]
         if base in self.bound_vars:
@@ -1250,8 +1262,14 @@ class _ExprParser:
                 suffix = f".{nt.text}" if nt is not None and nt.kind == "IDENT" else "."
                 raise self._err(f"invalid dotted identifier {(base + suffix)!r}")
             decl = self.decl_by_domain.get(base)
-            if decl is None:
-                cands = set(self.decl_by_domain) | set(self.pools) | set(self.queues) | set(self.bags) | {"true", "false"}
+            if decl is None or decl.is_internal:
+                cands = (
+                    {d.domain_name for d in self.decl_by_domain.values() if not d.is_internal}
+                    | set(self.pools)
+                    | set(self.queues)
+                    | set(self.bags)
+                    | {"true", "false"}
+                )
                 raise self._err(f"unknown identifier {base!r}" + _did_you_mean(base, cands))
             res = ("decl", decl)
 
@@ -1275,6 +1293,8 @@ class _ExprParser:
             raise self._err(f"`{kind_kw}` expected bound variable name")
         self._pop()
         vname = vt.text
+        if "__" in vname:
+            raise self._err(f"`{kind_kw}` variable {vname!r} must not contain '__'")
         bad_names = (
             _RESERVED_BASE
             | {"in", "forall", "exists", "count", "actor", "none", "has_role", "state"}
@@ -1399,9 +1419,6 @@ class _ExprParser:
         return f"{self.fn}: " if self.fn else ""
 
     def _queue_head_expr(self, qname: str, item: str, positive: bool, is_next: bool) -> BoolExpr:
-        if is_next:
-            self.modified_xry.add(self.decl_by_domain[f"{qname}__len"].xry_name)
-            self.modified_xry.add(self.decl_by_domain[f"{qname}__slot_0"].xry_name)
         head_eq = BAnd(
             (
                 IntCmp(">", IVar(f"{qname}__len", is_next=is_next), IConst(0)),
@@ -1604,8 +1621,6 @@ class _ExprParser:
 
             if ref_kind == "queue_empty":
                 q = self.queues[ref_val]
-                if is_next:
-                    self.modified_xry.add(self.decl_by_domain[f"{q.name}__len"].xry_name)
                 nxt_tok = self._peek()
                 if nxt_tok is not None and nxt_tok.kind == "OP" and nxt_tok.text in ("==", "!=", "<", "<=", ">", ">="):
                     raise self._err(f"boolean `{q.name}.empty` cannot be compared with `{nxt_tok.text}`")
@@ -1613,8 +1628,6 @@ class _ExprParser:
 
             if ref_kind == "queue_full":
                 q = self.queues[ref_val]
-                if is_next:
-                    self.modified_xry.add(self.decl_by_domain[f"{q.name}__len"].xry_name)
                 nxt_tok = self._peek()
                 if nxt_tok is not None and nxt_tok.kind == "OP" and nxt_tok.text in ("==", "!=", "<", "<=", ">", ">="):
                     raise self._err(f"boolean `{q.name}.full` cannot be compared with `{nxt_tok.text}`")
@@ -1637,10 +1650,6 @@ class _ExprParser:
             if ref_kind == "queue_contains":
                 qname, item = ref_val
                 q = self.queues[qname]
-                if is_next:
-                    self.modified_xry.add(self.decl_by_domain[f"{qname}__len"].xry_name)
-                    for k in range(q.cap):
-                        self.modified_xry.add(self.decl_by_domain[f"{qname}__slot_{k}"].xry_name)
                 nxt_tok = self._peek()
                 if nxt_tok is not None and nxt_tok.kind == "OP" and nxt_tok.text in ("==", "!=", "<", "<=", ">", ">="):
                     raise self._err(f"boolean `{qname}.contains(...)` cannot be compared with `{nxt_tok.text}`")
@@ -1657,8 +1666,6 @@ class _ExprParser:
 
             if ref_kind == "bag_empty":
                 b = self.bags[ref_val]
-                if is_next:
-                    self.modified_xry.add(self.decl_by_domain[f"{b.name}__len"].xry_name)
                 nxt_tok = self._peek()
                 if nxt_tok is not None and nxt_tok.kind == "OP" and nxt_tok.text in ("==", "!=", "<", "<=", ">", ">="):
                     raise self._err(f"boolean `{b.name}.empty` cannot be compared with `{nxt_tok.text}`")
@@ -1666,8 +1673,6 @@ class _ExprParser:
 
             if ref_kind == "bag_full":
                 b = self.bags[ref_val]
-                if is_next:
-                    self.modified_xry.add(self.decl_by_domain[f"{b.name}__len"].xry_name)
                 nxt_tok = self._peek()
                 if nxt_tok is not None and nxt_tok.kind == "OP" and nxt_tok.text in ("==", "!=", "<", "<=", ">", ">="):
                     raise self._err(f"boolean `{b.name}.full` cannot be compared with `{nxt_tok.text}`")
@@ -1675,8 +1680,6 @@ class _ExprParser:
 
             if ref_kind == "bag_has":
                 bname, item = ref_val
-                if is_next:
-                    self.modified_xry.add(self.decl_by_domain[f"{bname}__cnt_{item}"].xry_name)
                 nxt_tok = self._peek()
                 if nxt_tok is not None and nxt_tok.kind == "OP" and nxt_tok.text in ("==", "!=", "<", "<=", ">", ">="):
                     raise self._err(f"boolean `{bname}.has(...)` cannot be compared with `{nxt_tok.text}`")
@@ -1810,7 +1813,7 @@ class _ExprParser:
                     f"{desc!r} is not an integer/counter variable"
                     + _did_you_mean(desc, [k for k, d in self.decl_by_domain.items() if d.kind in ("counter", "int")])
                 )
-            if is_next:
+            if is_next and not ref_val.is_container_internal:
                 self.modified_xry.add(ref_val.xry_name)
             return IVar(ref_val.domain_name, is_next=is_next)
         raise self._err(f"expected integer term, got {t.text!r}")
@@ -2037,6 +2040,7 @@ def parse_declarative_spec(
         fname = fname_raw.strip()
         if not _IDENT_RE.fullmatch(fname):
             raise _spec_err(f"invalid field name {fname!r} in pool {pname!r}", fln, ffn)
+        _reject_double_underscore(fname, f"pool {pname!r} field", fln, ffn)
         type_part = ftype_raw
         def_part: str | None = None
         if "=" in ftype_raw:
@@ -2058,6 +2062,8 @@ def parse_declarative_spec(
             vals = [v.strip() for v in m_enum.group(1).split(",") if v.strip()] if m_enum.group(1).strip() else []
             if not vals or any(not re.fullmatch(r"[A-Za-z0-9_]+", v) for v in vals):
                 raise _spec_err(f"pool {pname!r} field {fname!r}: invalid enum values in {type_part!r}", fln, ffn)
+            for v in vals:
+                _reject_double_underscore(v, f"pool {pname!r} field {fname!r} enum value", fln, ffn)
             if len(set(vals)) != len(vals):
                 raise _spec_err(f"pool {pname!r} field {fname!r}: duplicate enum value", fln, ffn)
             if len(vals) > schema.limits["max_enum_values"] or len(vals) > bc.MAX_DOMAIN_VALUES:
@@ -2186,6 +2192,8 @@ def parse_declarative_spec(
                 raise _spec_err(f"duplicate `{head}` declaration", ln, fn)
             seen_states_dir = True
             slist = _parse_ident_list(rest, head, ln, fn)
+            for s in slist:
+                _reject_double_underscore(s, "state", ln, fn)
             if len(slist) < 2:
                 raise _spec_err(f"`{head}` requires at least 2 states", ln, fn)
             if len(slist) > schema.limits["max_states"]:
@@ -2205,6 +2213,8 @@ def parse_declarative_spec(
                 raise _spec_err(f"duplicate `{head}` declaration", ln, fn)
             seen_roles_dir = True
             rlist = _parse_ident_list(rest, head, ln, fn)
+            for r in rlist:
+                _reject_double_underscore(r, "role", ln, fn)
             if len(rlist) > schema.limits["max_roles"]:
                 raise _spec_err(f"too many roles ({len(rlist)} > max_roles={schema.limits['max_roles']})", ln, fn)
             if len(set(rlist)) != len(rlist):
@@ -2232,6 +2242,8 @@ def parse_declarative_spec(
                 raise _spec_err(f"duplicate `{head}` declaration", ln, fn)
             seen_records_dir = True
             reclist = _parse_ident_list(rest, head, ln, fn)
+            for rec in reclist:
+                _reject_double_underscore(rec, "record slot", ln, fn)
             if len(set(reclist)) != len(reclist):
                 raise _spec_err(f"duplicate record slot in `{head}`", ln, fn)
             records = reclist
@@ -2242,18 +2254,21 @@ def parse_declarative_spec(
         elif canon == "flags":
             flist = _parse_ident_list(rest, head, ln, fn)
             for fl in flist:
+                _reject_double_underscore(fl, "flag", ln, fn)
                 if fl in flags:
                     raise _spec_err(f"duplicate flag {fl!r}", ln, fn)
                 flags.append(fl)
         elif canon == "var":
             if not _IDENT_RE.fullmatch(rest):
                 raise _spec_err(f"invalid bool variable name {rest!r}", ln, fn)
+            _reject_double_underscore(rest, "bool variable", ln, fn)
             vars_bool.append(rest)
         elif canon == "counter":
             m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\s+(?:0\.\.)?(\d+)", rest)
             if not m:
                 raise _spec_err(f"`{head}` needs `<name> <max>` (or `<name> 0..<max>`), got {rest!r}", ln, fn)
             cname, hi = m.group(1), int(m.group(2))
+            _reject_double_underscore(cname, "counter", ln, fn)
             if hi < 1:
                 raise _spec_err(f"`{head}` {cname!r} max must be >= 1, got {hi}", ln, fn)
             width = hi + 1
@@ -2267,6 +2282,7 @@ def parse_declarative_spec(
             if not m or int(m.group(2)) > int(m.group(3)):
                 raise _spec_err(f"`{head}` needs `<name> lo..hi` with lo <= hi, got {rest!r}", ln, fn)
             iname, lo, hi = m.group(1), int(m.group(2)), int(m.group(3))
+            _reject_double_underscore(iname, "int", ln, fn)
             width = hi - lo + 1
             if width > schema.limits["max_int_width"] or width > bc.MAX_DOMAIN_VALUES:
                 raise _spec_err(
@@ -2280,9 +2296,12 @@ def parse_declarative_spec(
             ename = ename_raw.strip()
             if not _IDENT_RE.fullmatch(ename):
                 raise _spec_err(f"invalid enum name {ename!r}", ln, fn)
+            _reject_double_underscore(ename, "enum", ln, fn)
             vals = [v.strip() for v in vals_raw.split("|")]
             if not vals or any(not re.fullmatch(r"[A-Za-z0-9_]+", v) for v in vals):
                 raise _spec_err(f"invalid enum values in `{line}`", ln, fn)
+            for v in vals:
+                _reject_double_underscore(v, f"enum {ename!r} value", ln, fn)
             if len(set(vals)) != len(vals):
                 raise _spec_err(f"duplicate value in enum {ename!r}", ln, fn)
             if len(vals) > schema.limits["max_enum_values"] or len(vals) > bc.MAX_DOMAIN_VALUES:
@@ -2302,6 +2321,7 @@ def parse_declarative_spec(
             pname, size_str = hdr_toks
             if not _IDENT_RE.fullmatch(pname):
                 raise _spec_err(f"invalid pool name {pname!r}", ln, fn)
+            _reject_double_underscore(pname, "pool", ln, fn)
             if pname in pools:
                 raise _spec_err(f"duplicate pool {pname!r}", ln, fn)
             if not (size_str.isascii() and size_str.isdigit()):
@@ -2378,6 +2398,7 @@ def parse_declarative_spec(
             if not m_q:
                 raise _spec_err(f"`{head}` needs `<name> cap <C> of (v1, v2, ...)`, got {rest!r}", ln, fn)
             qname, qcap = m_q.group(1), int(m_q.group(2))
+            _reject_double_underscore(qname, "queue", ln, fn)
             if qname in queues:
                 raise _spec_err(f"duplicate queue {qname!r}", ln, fn)
             if qcap < 1 or qcap > schema.limits["max_queue_cap"]:
@@ -2399,6 +2420,8 @@ def parse_declarative_spec(
                 raise _spec_err(f"invalid item list in queue {qname!r}: {rest!r}", ln, fn)
             if "none" in raw_items_q:
                 raise _spec_err(f"queue {qname!r} item list must not contain reserved sentinel 'none'", ln, fn)
+            for v in raw_items_q:
+                _reject_double_underscore(v, f"queue {qname!r} item", ln, fn)
             if len(set(raw_items_q)) != len(raw_items_q):
                 raise _spec_err(f"duplicate item in queue {qname!r}", ln, fn)
             if len(raw_items_q) + 1 > schema.limits["max_enum_values"] or len(raw_items_q) + 1 > bc.MAX_DOMAIN_VALUES:
@@ -2413,6 +2436,7 @@ def parse_declarative_spec(
             if not m_b:
                 raise _spec_err(f"`{head}` needs `<name> cap <C> of (v1, v2, ...)`, got {rest!r}", ln, fn)
             bname, bcap = m_b.group(1), int(m_b.group(2))
+            _reject_double_underscore(bname, "bag", ln, fn)
             if bname in bags:
                 raise _spec_err(f"duplicate bag {bname!r}", ln, fn)
             if bcap < 1 or bcap > schema.limits["max_bag_cap"]:
@@ -2432,8 +2456,16 @@ def parse_declarative_spec(
             raw_items_b = [v.strip() for v in m_b.group(3).split(",")] if m_b.group(3).strip() else []
             if not raw_items_b or any(not re.fullmatch(r"[A-Za-z0-9_]+", v) for v in raw_items_b):
                 raise _spec_err(f"invalid item list in bag {bname!r}: {rest!r}", ln, fn)
+            for v in raw_items_b:
+                _reject_double_underscore(v, f"bag {bname!r} item", ln, fn)
             if len(set(raw_items_b)) != len(raw_items_b):
                 raise _spec_err(f"duplicate item in bag {bname!r}", ln, fn)
+            if len(raw_items_b) > schema.limits["max_bag_items"]:
+                raise _spec_err(
+                    f"bag {bname!r} has too many item types ({len(raw_items_b)} > max_bag_items={schema.limits['max_bag_items']})",
+                    ln,
+                    fn,
+                )
             bags[bname] = BagDef(bname, bcap, tuple(raw_items_b))
         else:
             if not rest:
@@ -2461,19 +2493,28 @@ def parse_declarative_spec(
     if records and not users:
         raise _spec_err(f"`{schema.keywords['records']}` requires at least one `{schema.keywords['user']}`", None, source_name)
 
-    if len(flags) + len(vars_bool) > schema.limits["max_flags"]:
+    pool_flags = sum(p.size for p in pools.values() for pf in p.fields if pf.kind == "bool")
+    pool_ints = sum(p.size for p in pools.values() for pf in p.fields if pf.kind == "int")
+    pool_enums = sum(p.size for p in pools.values() for pf in p.fields if pf.kind == "enum")
+    queue_ints = len(queues)
+    queue_enums = sum(q.cap for q in queues.values())
+    bag_ints = sum(1 + len(b.items) for b in bags.values())
+
+    total_flags = len(flags) + len(vars_bool) + pool_flags
+    if total_flags > schema.limits["max_flags"]:
         raise _spec_err(
-            f"too many boolean variables ({len(flags) + len(vars_bool)} > max_flags={schema.limits['max_flags']})",
+            f"too many boolean variables ({total_flags} > max_flags={schema.limits['max_flags']})",
             None,
             source_name,
         )
-    if len(counters) + len(ints) > schema.limits["max_ints"]:
+    total_ints = len(counters) + len(ints) + pool_ints + queue_ints + bag_ints
+    if total_ints > schema.limits["max_ints"]:
         raise _spec_err(
-            f"too many integer variables ({len(counters) + len(ints)} > max_ints={schema.limits['max_ints']})",
+            f"too many integer variables ({total_ints} > max_ints={schema.limits['max_ints']})",
             None,
             source_name,
         )
-    total_enums = (1 if states else 0) + len(records) + len(enums)
+    total_enums = (1 if states else 0) + len(records) + len(enums) + pool_enums + queue_enums
     if total_enums > schema.limits["max_enums"]:
         raise _spec_err(
             f"too many enum variables ({total_enums} > max_enums={schema.limits['max_enums']})", None, source_name
@@ -2548,30 +2589,54 @@ def parse_declarative_spec(
                 dn = f"{pname}__{idx}__{pf.name}"
                 xn = f"pl_{len(pname)}_{pname}__{idx}__{pf.name}"
                 if pf.kind == "bool":
-                    _add_decl(VarDecl(dn, xn, "var"))
+                    _add_decl(VarDecl(dn, xn, "var", is_internal=True))
                 elif pf.kind == "enum":
-                    _add_decl(VarDecl(dn, xn, "enum", pf.values, tuple(f"ev_{v}" for v in pf.values)))
+                    _add_decl(VarDecl(dn, xn, "enum", pf.values, tuple(f"ev_{v}" for v in pf.values), is_internal=True))
                 else:
                     vals = tuple(range(pf.values[0], pf.values[1] + 1))
-                    _add_decl(VarDecl(dn, xn, "int", vals, vals))
+                    _add_decl(VarDecl(dn, xn, "int", vals, vals, is_internal=True))
 
     for qname, q in queues.items():
         _check_container_name(qname, "queue")
         if qname in bags:
             raise _spec_err(f"queue {qname!r} collides with bag name", None, source_name)
         len_vals = tuple(range(0, q.cap + 1))
-        _add_decl(VarDecl(f"{qname}__len", f"q_{len(qname)}_{qname}__len", "int", len_vals, len_vals))
+        _add_decl(
+            VarDecl(f"{qname}__len", f"q_{len(qname)}_{qname}__len", "int", len_vals, len_vals, is_internal=True, is_container_internal=True)
+        )
         slot_vals = ("none", *q.items)
         slot_xvals = tuple(f"ev_{v}" for v in slot_vals)
         for k in range(q.cap):
-            _add_decl(VarDecl(f"{qname}__slot_{k}", f"q_{len(qname)}_{qname}__slot_{k}", "enum", slot_vals, slot_xvals))
+            _add_decl(
+                VarDecl(
+                    f"{qname}__slot_{k}",
+                    f"q_{len(qname)}_{qname}__slot_{k}",
+                    "enum",
+                    slot_vals,
+                    slot_xvals,
+                    is_internal=True,
+                    is_container_internal=True,
+                )
+            )
 
     for bname, b in bags.items():
         _check_container_name(bname, "bag")
         cnt_vals = tuple(range(0, b.cap + 1))
-        _add_decl(VarDecl(f"{bname}__len", f"b_{len(bname)}_{bname}__len", "int", cnt_vals, cnt_vals))
+        _add_decl(
+            VarDecl(f"{bname}__len", f"b_{len(bname)}_{bname}__len", "int", cnt_vals, cnt_vals, is_internal=True, is_container_internal=True)
+        )
         for item in b.items:
-            _add_decl(VarDecl(f"{bname}__cnt_{item}", f"b_{len(bname)}_{bname}__cnt_{item}", "int", cnt_vals, cnt_vals))
+            _add_decl(
+                VarDecl(
+                    f"{bname}__cnt_{item}",
+                    f"b_{len(bname)}_{bname}__cnt_{item}",
+                    "int",
+                    cnt_vals,
+                    cnt_vals,
+                    is_internal=True,
+                    is_container_internal=True,
+                )
+            )
 
     if not decls:
         raise _spec_err("spec declares no state variables", None, source_name)
@@ -2670,6 +2735,7 @@ def parse_declarative_spec(
         tuple[int, str | None, str, str, str, str, tuple[str, ...], BoolExpr, list[BoolExpr], set[str], tuple[str, ...]]
     ] = []
     raw_actions: list[tuple[str, ActionDef]] = []  # (parent_name, ActionDef)
+    param_tr_instances: dict[str, list[str]] = {}
 
     def _parse_tr_params(raw_hdr: str, kind_kw: str, ln: int | None, fn: str | None) -> tuple[str, list[tuple[str, str]]]:
         s = raw_hdr.strip()
@@ -2691,6 +2757,7 @@ def parse_declarative_spec(
             if not mp:
                 raise _spec_err(f"`{kind_kw}` {base_name!r} parameter must have `<var> in <pool>`, got {part.strip()!r}", ln, fn)
             vname, pname = mp.group(1), mp.group(2)
+            _reject_double_underscore(vname, f"`{kind_kw}` parameter", ln, fn)
             if vname in seen_pv:
                 raise _spec_err(f"duplicate parameter {vname!r} in `{kind_kw}` {base_name!r}", ln, fn)
             if (
@@ -2717,6 +2784,7 @@ def parse_declarative_spec(
         if "." not in tok and "[" not in tok:
             if not _IDENT_RE.fullmatch(tok):
                 raise _spec_err(f"invalid identifier {tok!r} in `{what}`", ln, fn)
+            _reject_double_underscore(tok, f"`{what}` target", ln, fn)
             return tok
         m_idx = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\[\s*(-?\d+)\s*\]\.([A-Za-z_][A-Za-z0-9_]*)", tok)
         if m_idx:
@@ -2976,8 +3044,9 @@ def parse_declarative_spec(
             raise _spec_err(f"`{schema.keywords['transition']}` needs `<name>: <src> -> <dst> ...`", ln, fn)
         tname_raw, rest_tr = body.split(":", 1)
         tname, tr_params = _parse_tr_params(tname_raw, schema.keywords["transition"], ln, fn)
-        if not _IDENT_RE.fullmatch(tname) or (users and "__" in tname):
+        if not _IDENT_RE.fullmatch(tname):
             raise _spec_err(f"invalid transition name {tname!r}", ln, fn)
+        _reject_double_underscore(tname, "transition name", ln, fn)
         if (
             tname in seen_tr_names
             or tname in seen_inst_names
@@ -3041,6 +3110,8 @@ def parse_declarative_spec(
         for combo in combos:
             bound = {vn: (pn, idx) for (vn, pn), idx in zip(tr_params, combo)}
             inst_name = tname if not tr_params else f"{tname}__{'__'.join(str(idx) for idx in combo)}"
+            if tr_params:
+                param_tr_instances.setdefault(tname, []).append(inst_name)
             if inst_name in seen_inst_names or (tr_params and (inst_name in seen_tr_names or inst_name in decl_by_domain)):
                 raise _spec_err(f"expanded transition name {inst_name!r} collides", ln, fn)
             seen_inst_names.add(inst_name)
@@ -3077,8 +3148,9 @@ def parse_declarative_spec(
             raise _spec_err(f"`{schema.keywords['action']}` needs `<name>: <guard> => <effect>`", ln, fn)
         aname_raw, rest_a = body.split(":", 1)
         aname, act_params = _parse_tr_params(aname_raw, schema.keywords["action"], ln, fn)
-        if not _IDENT_RE.fullmatch(aname) or (users and "__" in aname):
+        if not _IDENT_RE.fullmatch(aname):
             raise _spec_err(f"invalid action name {aname!r}", ln, fn)
+        _reject_double_underscore(aname, "action name", ln, fn)
         if (
             aname in seen_tr_names
             or aname in seen_inst_names
@@ -3113,6 +3185,8 @@ def parse_declarative_spec(
         for combo in combos:
             bound = {vn: (pn, idx) for (vn, pn), idx in zip(act_params, combo)}
             inst_name = aname if not act_params else f"{aname}__{'__'.join(str(idx) for idx in combo)}"
+            if act_params:
+                param_tr_instances.setdefault(aname, []).append(inst_name)
             if inst_name in seen_inst_names or (act_params and (inst_name in seen_tr_names or inst_name in decl_by_domain)):
                 raise _spec_err(f"expanded action name {inst_name!r} collides", ln, fn)
             seen_inst_names.add(inst_name)
@@ -3294,23 +3368,26 @@ def parse_declarative_spec(
                     raise _spec_err(f"`{mname}`: unknown state {arg!r}" + _did_you_mean(arg, states), ln, fn)
                 subs[p.name] = arg
             elif p.kind == "flag":
+                _reject_double_underscore(arg, f"`{mname}` flag/bool", ln, fn)
                 d = decl_by_domain.get(arg)
-                if d is None or d.kind not in ("flag", "var"):
+                if d is None or d.kind not in ("flag", "var") or d.is_internal:
                     raise _spec_err(
                         f"`{mname}`: unknown flag/bool {arg!r}"
-                        + _did_you_mean(arg, [k for k, v in decl_by_domain.items() if v.kind in ("flag", "var")]),
+                        + _did_you_mean(arg, [k for k, v in decl_by_domain.items() if v.kind in ("flag", "var") and not v.is_internal]),
                         ln,
                         fn,
                     )
                 subs[p.name] = arg
             elif p.kind == "int":
+                _reject_double_underscore(arg, f"`{mname}` int/counter", ln, fn)
                 d = decl_by_domain.get(arg)
-                if d is None or d.kind not in ("counter", "int"):
+                if d is None or d.kind not in ("counter", "int") or d.is_internal:
                     raise _spec_err(f"`{mname}`: unknown int/counter {arg!r}", ln, fn)
                 subs[p.name] = arg
             elif p.kind == "enum":
+                _reject_double_underscore(arg, f"`{mname}` enum", ln, fn)
                 d = decl_by_domain.get(arg)
-                if d is None or d.kind != "enum":
+                if d is None or d.kind != "enum" or d.is_internal:
                     raise _spec_err(f"`{mname}`: unknown enum {arg!r}", ln, fn)
                 subs[p.name] = arg
             elif p.kind == "record":
@@ -3345,14 +3422,16 @@ def parse_declarative_spec(
                     subs[p.name] = f"state == {st_name}"
                 elif arg.startswith("flag:"):
                     fl_name = arg[5:]
+                    _reject_double_underscore(fl_name, f"`{mname}` flag", ln, fn)
                     d = decl_by_domain.get(fl_name)
-                    if d is None or d.kind not in ("flag", "var"):
+                    if d is None or d.kind not in ("flag", "var") or d.is_internal:
                         raise _spec_err(f"`{mname}`: unknown flag {fl_name!r}", ln, fn)
                     subs[p.name] = fl_name
                 else:
+                    _reject_double_underscore(arg, f"`{mname}` state or flag", ln, fn)
                     in_s = arg in state_set
                     d = decl_by_domain.get(arg)
-                    in_f = d is not None and d.kind in ("flag", "var")
+                    in_f = d is not None and d.kind in ("flag", "var") and not d.is_internal
                     if in_s and in_f:
                         raise _spec_err(f"`{mname}`: {arg!r} is both a state and a flag; use `state:{arg}` or `flag:{arg}`", ln, fn)
                     if in_s:
@@ -3439,6 +3518,27 @@ def parse_declarative_spec(
         `.xry` action names (empty tuple if defined transition has 0 eligible actions), else None."""
         if "@" in arg:
             tn, un = arg.split("@", 1)
+            if tn in param_tr_instances:
+                insts = param_tr_instances[tn]
+                valid_for_user = [inst for inst in insts if f"act_{len(inst)}_{inst}__{un}" in action_xry_set]
+                if not users:
+                    raise _spec_err(
+                        f"parameterized action/transition {tn!r} does not support `@{un}` without `{schema.keywords['user']}`; "
+                        f"use `{tn}` for all instances or `{insts[0]}`",
+                        ln,
+                        fn,
+                    )
+                example = (
+                    f"{valid_for_user[0]}@{un}"
+                    if valid_for_user
+                    else (f"{insts[0]}@{un}" if un in user_set else f"{insts[0]}@<user>")
+                )
+                raise _spec_err(
+                    f"parameterized transition {tn!r} cannot use `{tn}@{un}`; "
+                    f"use `{tn}` for all instances/users or a concrete expanded instance like `{example}`",
+                    ln,
+                    fn,
+                )
             if tn not in transition_meta:
                 raise _spec_err(f"unknown transition {tn!r}" + _did_you_mean(tn, transition_meta), ln, fn)
             if un not in user_set:
@@ -3658,6 +3758,16 @@ def emit_xry(spec: DeclarativeSpec) -> str:
         for act in spec.actions:
             g = _expr_to_xry(act.guard, spec)
             ef = _expr_to_xry(act.effect, spec)
+            mod_set = set(act.modified)
+            unframed_container = [
+                d.xry_name
+                for d in spec.decls
+                if d.is_container_internal
+                and d.xry_name not in mod_set
+                and re.search(rf"\bnext\.{re.escape(d.xry_name)}\b", ef)
+            ]
+            if unframed_container:
+                ef = f"({ef} and unchanged({', '.join(unframed_container)}))"
             lines.append(f"action {act.xry_name}: {g} => {ef}")
     elif not spec.raw_trans:
         lines.append("trans false")
