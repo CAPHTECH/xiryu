@@ -109,7 +109,11 @@ class RefineCLI(unittest.TestCase):
                 self.assertEqual(res.stdout.splitlines()[0], f"REFINEMENT VIOLATION: {name}")
                 self.assertIn("  s = {", res.stdout)
                 self.assertEqual("  s' = {" in res.stdout, name.startswith("DRuleStep"))
-                self.assertIn("strengthen", res.stdout)
+                if name == "DRuleInit":
+                    self.assertIn("This initial state does not satisfy the design rules.", res.stdout)
+                    self.assertNotIn("strengthen", res.stdout)
+                else:
+                    self.assertIn("strengthen", res.stdout)
 
     def test_design_rule_induction_without_actions(self):
         d = "var p\ninit not p\nrule not p\ntrans next.p\nforbid false\n"

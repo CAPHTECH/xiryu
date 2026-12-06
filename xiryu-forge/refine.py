@@ -290,7 +290,9 @@ def run(design_path: Path, req_path: Path, map_path: Path) -> int:
                 lines.append(f"  {label} = {json.dumps(state, sort_keys=True)}")
                 if result.mapped is not None:
                     lines.append(f"  map({label}) = {json.dumps(result.mapped[i], sort_keys=True)}")
-            if result.mapped is None:
+            if result.name == "DRuleInit":
+                lines.append("  This initial state does not satisfy the design rules.")
+            elif result.mapped is None:
                 lines.append("  Design rules are not inductive; strengthen them with an inductive invariant, "
                              "or revise the initial states or transitions.")
             print("\n".join(lines))
