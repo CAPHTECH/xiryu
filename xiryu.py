@@ -284,7 +284,7 @@ def _check_domain_specs(args: argparse.Namespace, specs: list, multi: bool) -> i
         summary.append((safe_path, status_label, code))
     if multi:
         for safe_path, status_label, code in summary:
-            print(f"[xiryu] Summary: {safe_path}: {status_label} (exit {code})")
+            print(f"[xiryu] Summary: exit {code} {status_label}: {safe_path}")
     return worst
 
 
@@ -331,7 +331,7 @@ def _dispatch(args: argparse.Namespace) -> None:
             worst = max(worst, code)
             summary.append((safe_path, status_label, code))
         for safe_path, status_label, code in summary:
-            print(f"[xiryu] Summary: {safe_path}: {status_label} (exit {code})")
+            print(f"[xiryu] Summary: exit {code} {status_label}: {safe_path}")
         sys.exit(worst)
 
     elif args.cmd == "meta":

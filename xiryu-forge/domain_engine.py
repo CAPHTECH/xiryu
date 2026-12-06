@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import collections
+import contextlib
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -27,9 +28,13 @@ import os
 import pickle
 import re
 import secrets
+import select
+import shutil
 import signal
 import stat
+import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 from dataclasses import dataclass, replace
@@ -279,7 +284,162 @@ def list_domains(domains_dir: Path = DOMAINS_DIR) -> list[tuple[str, str, str]]:
     return out
 
 
-def _load_module(path: Path, mod_name: str):
+_STDLIB_MODULES: frozenset[str] = getattr(
+    sys, "stdlib_module_names", frozenset()
+)
+_STDLIB_PREFIXES: tuple[str, ...] = tuple(
+    sorted(
+        {
+            p
+            for p in (
+                os.path.realpath(os.path.dirname(os.__file__)),
+                sysconfig.get_path("stdlib") and os.path.realpath(sysconfig.get_path("stdlib")),
+                sysconfig.get_path("platstdlib") and os.path.realpath(sysconfig.get_path("platstdlib")),
+            )
+            if p
+        }
+    )
+)
+_FORGE_DIR_REAL: str = os.path.realpath(Path(__file__).resolve().parent)
+_FORBIDDEN_CACHE_MODS = frozenset({"ctypes", "importlib", "subprocess", "socket"})
+_FORBIDDEN_CACHE_CALLS = frozenset({"exec", "eval", "__import__", "open", "os.open"})
+
+_AUDIT_HOOK_INSTALLED = False
+_AUDIT_DEPTH = 0
+_IN_AUDIT_HOOK = False
+_AUDIT_ALLOWED_DIRS: tuple[str, ...] = ()
+_AUDIT_VIOLATIONS: list[str] = []
+_AUDIT_BLOCKED_EVENTS = frozenset(
+    {
+        "subprocess.Popen",
+        "os.system",
+        "os.posix_spawn",
+        "os.exec",
+        "socket.connect",
+        "ctypes.dlopen",
+        "os.listdir",
+        "os.scandir",
+        "glob.glob",
+    }
+)
+
+
+def _path_under_prefixes(real_path: str, prefixes: tuple[str, ...]) -> bool:
+    for p in prefixes:
+        if not p:
+            continue
+        if real_path == p or real_path.startswith(p + os.sep):
+            return True
+    return False
+
+
+def _record_audit_violation(msg: str) -> None:
+    if msg not in _AUDIT_VIOLATIONS and len(_AUDIT_VIOLATIONS) < 16:
+        _AUDIT_VIOLATIONS.append(msg)
+
+
+def _domain_audit_hook(event: str, args: tuple) -> None:
+    global _IN_AUDIT_HOOK
+    if _AUDIT_DEPTH <= 0 or _IN_AUDIT_HOOK:
+        return
+    _IN_AUDIT_HOOK = True
+    try:
+        if event == "import":
+            mod_name = str(args[0]) if args else ""
+            root = mod_name.split(".")[0]
+            if root and root not in _STDLIB_MODULES and not root.startswith("_domain_"):
+                _record_audit_violation(f"imported non-stdlib module {mod_name!r}")
+                return
+            filename = args[1] if len(args) > 1 else None
+            if isinstance(filename, (str, bytes)):
+                try:
+                    real = os.path.realpath(os.fsdecode(filename))
+                except (OSError, UnicodeDecodeError):
+                    _record_audit_violation(f"imported unreadable module path for {mod_name!r}")
+                    return
+                if real != "frozen" and not _path_under_prefixes(real, _STDLIB_PREFIXES + _AUDIT_ALLOWED_DIRS):
+                    _record_audit_violation(f"imported external file {real!r}")
+        elif event == "open":
+            path = args[0] if args else None
+            if isinstance(path, int):
+                _record_audit_violation(f"opened raw file descriptor {path}")
+                return
+            if isinstance(path, (str, bytes, os.PathLike)):
+                try:
+                    raw_s = os.fsdecode(path)
+                    real = os.path.realpath(raw_s)
+                except (OSError, UnicodeDecodeError):
+                    _record_audit_violation("opened undecodable file path")
+                    return
+                if not _path_under_prefixes(real, _STDLIB_PREFIXES + _AUDIT_ALLOWED_DIRS):
+                    _record_audit_violation(f"opened external file {raw_s!r}")
+        elif event in _AUDIT_BLOCKED_EVENTS:
+            _record_audit_violation(f"executed uncacheable operation {event}")
+    finally:
+        _IN_AUDIT_HOOK = False
+
+
+def _ensure_audit_hook() -> None:
+    global _AUDIT_HOOK_INSTALLED
+    if not _AUDIT_HOOK_INSTALLED:
+        sys.addaudithook(_domain_audit_hook)
+        _AUDIT_HOOK_INSTALLED = True
+
+
+@contextlib.contextmanager
+def _audit_domain_scope(allowed_dirs: tuple[str, ...] = ()):
+    global _AUDIT_DEPTH, _AUDIT_ALLOWED_DIRS
+    _ensure_audit_hook()
+    prev_dirs = _AUDIT_ALLOWED_DIRS
+    before_mods = set(sys.modules)
+    _AUDIT_ALLOWED_DIRS = tuple(dict.fromkeys(prev_dirs + tuple(os.path.realpath(d) for d in allowed_dirs if d)))
+    _AUDIT_DEPTH += 1
+    try:
+        yield
+    finally:
+        _AUDIT_DEPTH -= 1
+        after_mods = set(sys.modules) - before_mods
+        for mname in sorted(after_mods):
+            mod = sys.modules.get(mname)
+            mfile = getattr(mod, "__file__", None)
+            root = mname.split(".")[0]
+            if mname.startswith("_domain_"):
+                if isinstance(mfile, str) and not _path_under_prefixes(os.path.realpath(mfile), _AUDIT_ALLOWED_DIRS):
+                    _record_audit_violation(f"snapshot module {mname!r} resolved outside snapshot dir")
+                continue
+            if root not in _STDLIB_MODULES:
+                _record_audit_violation(f"loaded non-stdlib module {mname!r}")
+                continue
+            if isinstance(mfile, str) and not _path_under_prefixes(os.path.realpath(mfile), _STDLIB_PREFIXES + _AUDIT_ALLOWED_DIRS):
+                _record_audit_violation(f"module {mname!r} loaded outside stdlib ({mfile})")
+        _AUDIT_ALLOWED_DIRS = prev_dirs
+
+
+def _check_static_cacheability(sources: dict[str, str]) -> str:
+    """Reject caching if snapshot files use non-stdlib imports, dynamic code loading, or external I/O."""
+    for fname in _SNAPSHOT_FILES:
+        src = sources.get(fname, "")
+        try:
+            tree = ast.parse(src, filename=fname)
+        except SyntaxError as e:
+            return f"{fname} has syntax error ({e})"
+        for mod in sorted(_imported_roots(tree)):
+            base = mod.split(".")[0]
+            if base in _FORBIDDEN_CACHE_MODS or mod in _FORBIDDEN_CACHE_MODS:
+                return f"{fname} imports uncacheable module {mod!r}"
+            if _STDLIB_MODULES and base not in _STDLIB_MODULES:
+                return f"{fname} imports non-stdlib module {mod!r}"
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level > 0:
+                return f"{fname} uses relative import"
+            if isinstance(node, ast.Call):
+                cname = _call_name(node)
+                if cname in _FORBIDDEN_CACHE_CALLS or cname.startswith("importlib.") or cname.startswith("ctypes."):
+                    return f"{fname} calls uncacheable operation {cname!r}"
+    return ""
+
+
+def _load_module(path: Path, mod_name: str, audit_dirs: tuple[str, ...] | None = None):
     sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location(mod_name, str(path))
     if spec is None or spec.loader is None:
@@ -287,7 +447,9 @@ def _load_module(path: Path, mod_name: str):
     mod = importlib.util.module_from_spec(spec)
     sys.modules[mod_name] = mod
     try:
-        spec.loader.exec_module(mod)
+        ctx = _audit_domain_scope(audit_dirs) if audit_dirs is not None else contextlib.nullcontext()
+        with ctx:
+            spec.loader.exec_module(mod)
     except Exception:
         sys.modules.pop(mod_name, None)
         raise
@@ -484,16 +646,57 @@ def _judge_one(oracle: dict, pipe_status: str) -> tuple[bool, str]:
     return False, f"oracle=VERIFIED, pipeline={pipe_status}"
 
 
-def _run_oracle(ref_mod, text: str, mutant: str | None = None) -> tuple[dict | None, str | None]:
-    try:
-        res = ref_mod.evaluate(text) if mutant is None else ref_mod.evaluate(text, mutant=mutant)
-    except ValueError as e:
-        return {"status": "SPEC ERROR", "detail": str(e)}, None
-    except BaseException as e:  # incl. SystemExit / KeyboardInterrupt from untrusted code
-        return None, f"reference.evaluate raised {_describe_exc(e)}"
-    if not isinstance(res, dict) or res.get("status") not in VALID_ORACLE_STATUSES:
-        return None, f"reference.evaluate returned invalid result: {res!r}"
-    return res, None
+def _call_untrusted(audit_dirs: tuple[str, ...] | None, fn, *args, **kwargs):
+    if audit_dirs is None:
+        return fn(*args, **kwargs)
+    with _audit_domain_scope(audit_dirs):
+        return fn(*args, **kwargs)
+
+
+def _worker_audit_dirs() -> tuple[str, ...] | None:
+    return _WORKER_STATE.get("audit_dirs")
+
+
+def _worker_audit_violation() -> str:
+    return _AUDIT_VIOLATIONS[0] if _AUDIT_VIOLATIONS else ""
+
+
+def _run_oracle(
+    ref_mod,
+    text: str,
+    mutant: str | None = None,
+    *,
+    check_determinism: bool = False,
+    audit_dirs: tuple[str, ...] | None = None,
+) -> tuple[dict | None, str | None]:
+    def run_once() -> tuple[dict | None, str | None, bool]:
+        try:
+            res = _call_untrusted(
+                audit_dirs,
+                (lambda: ref_mod.evaluate(text) if mutant is None else ref_mod.evaluate(text, mutant=mutant)),
+            )
+        except ValueError as e:
+            return {"status": "SPEC ERROR", "detail": str(e)}, None, True
+        except BaseException as e:  # incl. SystemExit / KeyboardInterrupt from untrusted code
+            return None, f"reference.evaluate raised {_describe_exc(e)}", False
+        if not isinstance(res, dict) or res.get("status") not in VALID_ORACLE_STATUSES:
+            return None, f"reference.evaluate returned invalid result: {res!r}", False
+        return res, None, False
+
+    res1, err1, is_spec_err1 = run_once()
+    if err1 is not None or not check_determinism:
+        return res1, err1
+    res2, err2, is_spec_err2 = run_once()
+    if err2 is not None:
+        return None, err2
+    assert res1 is not None and res2 is not None
+    if is_spec_err1 != is_spec_err2:
+        return None, "non-deterministic reference.evaluate() (SPEC ERROR inconsistent across repeated calls)"
+    sig1 = (res1.get("status"), res1.get("violation_depth"), bool(res1.get("allow_inconclusive")), res1.get("witness"))
+    sig2 = (res2.get("status"), res2.get("violation_depth"), bool(res2.get("allow_inconclusive")), res2.get("witness"))
+    if sig1 != sig2:
+        return None, "non-deterministic reference.evaluate() output across repeated calls on identical input"
+    return res1, None
 
 
 def _run_pipeline_with_translator(
@@ -512,19 +715,46 @@ def _run_pipeline_with_xry(
 
 
 def _run_pipeline_full(
-    trans_mod, text: str, output_transform=None
+    trans_mod,
+    text: str,
+    output_transform=None,
+    *,
+    check_determinism: bool = False,
+    audit_dirs: tuple[str, ...] | None = None,
 ) -> tuple[str, str, str | None, int | None]:
     """(pipeline status, detail, .xry text or None, shallowest violating step or None)."""
-    try:
-        xry_text = trans_mod.translate(text)
-        if output_transform is not None:
-            xry_text = output_transform(xry_text)
-    except ValueError as e:
-        return "SPEC ERROR", str(e), None, None
-    except BaseException as e:  # incl. SystemExit / KeyboardInterrupt from untrusted code
-        return "TRANSLATOR_CRASH", _describe_exc(e), None, None
-    if not isinstance(xry_text, str):
-        return "TRANSLATOR_CRASH", f"translate returned {type(xry_text).__name__}, expected str", None, None
+    def translate_once() -> tuple[str, Any]:
+        try:
+            xry_val = _call_untrusted(audit_dirs, trans_mod.translate, text)
+            if output_transform is not None:
+                xry_val = _call_untrusted(audit_dirs, output_transform, xry_val)
+            return "ok", xry_val
+        except ValueError as e:
+            return "spec_error", str(e)
+        except BaseException as e:  # incl. SystemExit / KeyboardInterrupt from untrusted code
+            return "crash", _describe_exc(e)
+
+    kind1, val1 = translate_once()
+    if kind1 == "crash":
+        return "TRANSLATOR_CRASH", val1, None, None
+    if kind1 == "ok" and not isinstance(val1, str):
+        return "TRANSLATOR_CRASH", f"translate returned {type(val1).__name__}, expected str", None, None
+    if check_determinism:
+        kind2, val2 = translate_once()
+        if kind2 == "crash":
+            return "TRANSLATOR_CRASH", val2, None, None
+        if kind2 == "ok" and not isinstance(val2, str):
+            return "TRANSLATOR_CRASH", f"translate returned {type(val2).__name__}, expected str", None, None
+        if kind1 != kind2 or (kind1 == "ok" and val1 != val2):
+            return (
+                "TRANSLATOR_CRASH",
+                "non-deterministic translator.translate() output across repeated calls on identical input",
+                None,
+                None,
+            )
+    if kind1 == "spec_error":
+        return "SPEC ERROR", val1, None, None
+    xry_text = val1
     try:
         res = runner.verify_text(xry_text)
         return res.status, res.detail or "", xry_text, _trace_depth(res)
@@ -534,30 +764,58 @@ def _run_pipeline_full(
         return "ERROR", str(e), None, None
 
 
-def _semantics_of(ref_mod, text: str) -> tuple[str, Any]:
+def _semantics_of(
+    ref_mod,
+    text: str,
+    *,
+    check_determinism: bool = False,
+    audit_dirs: tuple[str, ...] | None = None,
+) -> tuple[str, Any]:
     """Run `reference.semantics(text)` in-process (gate only) and validate it like the per-spec
     path does (JSON round trip, size limit, `domain_tv.parse_semantics`).
     Returns ("ok", BSemantics) | ("spec_error", message) | ("error", message)."""
+    def sem_once() -> tuple[str, Any]:
+        try:
+            raw = _call_untrusted(audit_dirs, ref_mod.semantics, text)
+        except ValueError as e:
+            return "spec_error", str(e)
+        except BaseException as e:  # untrusted code
+            return "error", f"reference.semantics raised {_describe_exc(e)}"
+        try:
+            payload = json.dumps(raw, sort_keys=True, allow_nan=False)
+        except (TypeError, ValueError, RecursionError) as e:
+            return "error", f"reference.semantics returned data that is not plain JSON ({_describe_exc(e)})"
+        if len(payload) > _MAX_SEMANTICS_JSON:
+            return "error", f"reference.semantics returned more than {_MAX_SEMANTICS_JSON // (1024 * 1024)} MiB of data"
+        return "json", payload
+
+    k1, v1 = sem_once()
+    if k1 == "error":
+        return k1, v1
+    if check_determinism:
+        k2, v2 = sem_once()
+        if k2 == "error":
+            return k2, v2
+        if k1 != k2 or (k1 == "json" and v1 != v2):
+            return "error", "non-deterministic reference.semantics() output across repeated calls on identical input"
+    if k1 == "spec_error":
+        return k1, v1
     try:
-        raw = ref_mod.semantics(text)
-    except ValueError as e:
-        return "spec_error", str(e)
-    except BaseException as e:  # untrusted code
-        return "error", f"reference.semantics raised {_describe_exc(e)}"
-    try:
-        payload = json.dumps(raw, allow_nan=False)
-    except (TypeError, ValueError, RecursionError) as e:
-        return "error", f"reference.semantics returned data that is not plain JSON ({_describe_exc(e)})"
-    if len(payload) > _MAX_SEMANTICS_JSON:
-        return "error", f"reference.semantics returned more than {_MAX_SEMANTICS_JSON // (1024 * 1024)} MiB of data"
-    try:
-        return "ok", domain_tv.parse_semantics(json.loads(payload))
+        return "ok", domain_tv.parse_semantics(json.loads(v1))
     except (domain_tv.SemanticsError, ValueError, TypeError, RecursionError) as e:
         return "error", f"reference.semantics returned invalid semantics ({_describe_exc(e)})"
 
 
 def _check_program_semantics(
-    ref_mod, text: str, oracle: dict, pipe_status: str, xry_text: str | None, tv_required: bool
+    ref_mod,
+    text: str,
+    oracle: dict,
+    pipe_status: str,
+    xry_text: str | None,
+    tv_required: bool,
+    *,
+    check_determinism: bool = False,
+    audit_dirs: tuple[str, ...] | None = None,
 ) -> tuple[str, str, dict | None]:
     """Gate check of one corpus program beyond the verdict comparison:
     (1) `semantics()` must accept exactly the programs `evaluate()` accepts, and the engine's
@@ -567,7 +825,7 @@ def _check_program_semantics(
         accepted only if the domain declares translation validation optional).
     Returns (category, detail, info) with category "ok" | "SEMANTICS_MISMATCH" | "SEMANTICS_ERROR"
     | "TV_FAIL"; info = {"metrics", "states", "status", "depth"} for accepted programs."""
-    kind, val = _semantics_of(ref_mod, text)
+    kind, val = _semantics_of(ref_mod, text, check_determinism=check_determinism, audit_dirs=audit_dirs)
     ora = oracle["status"]
     if kind == "error":
         return "SEMANTICS_ERROR", val, None
@@ -619,16 +877,26 @@ def _check_program_semantics(
 _WORKER_STATE: dict[str, Any] = {}
 
 
-def _init_worker(ref_path_str: str, gen_path_str: str, faults_path_str: str | None = None):
+def _init_worker(
+    ref_path_str: str,
+    gen_path_str: str,
+    faults_path_str: str | None = None,
+    audit_dir_str: str | None = None,
+):
     sys.dont_write_bytecode = True
+    _AUDIT_VIOLATIONS.clear()
     _WORKER_STATE.clear()
     _WORKER_STATE["trans_path"] = None
     _WORKER_STATE["trans"] = None
+    audit_dirs = (audit_dir_str,) if audit_dir_str else None
+    _WORKER_STATE["audit_dirs"] = audit_dirs
+    if audit_dirs is not None:
+        _ensure_audit_hook()
     try:
-        _WORKER_STATE["ref"] = _load_module(Path(ref_path_str), "_domain_gate_ref")
-        _WORKER_STATE["gen"] = _load_module(Path(gen_path_str), "_domain_gate_gen")
+        _WORKER_STATE["ref"] = _load_module(Path(ref_path_str), "_domain_gate_ref", audit_dirs=audit_dirs)
+        _WORKER_STATE["gen"] = _load_module(Path(gen_path_str), "_domain_gate_gen", audit_dirs=audit_dirs)
         _WORKER_STATE["faults"] = (
-            _load_module(Path(faults_path_str), "_domain_gate_faults")
+            _load_module(Path(faults_path_str), "_domain_gate_faults", audit_dirs=audit_dirs)
             if faults_path_str is not None
             else None
         )
@@ -644,43 +912,58 @@ def _worker_error(e: BaseException) -> str:
 def _get_translator(trans_path_str: str):
     if _WORKER_STATE.get("trans_path") != trans_path_str:
         mod_id = abs(hash(trans_path_str))
-        _WORKER_STATE["trans"] = _load_module(Path(trans_path_str), f"_domain_gate_trans_{mod_id}")
+        _WORKER_STATE["trans"] = _load_module(
+            Path(trans_path_str), f"_domain_gate_trans_{mod_id}", audit_dirs=_worker_audit_dirs()
+        )
         _WORKER_STATE["trans_path"] = trans_path_str
     return _WORKER_STATE["trans"]
 
 
-def _worker_eval_generated(task: tuple) -> tuple[int, int, str, str, str, dict | None]:
+def _worker_eval_generated(task: tuple) -> tuple[int, int, str, str, str, dict | None, str]:
     try:
         return _worker_eval_generated_impl(task)
     except BaseException as e:  # SystemExit/KeyboardInterrupt from untrusted code must not kill the worker
-        return task[1], task[2], "WORKER_ERROR", "SPEC ERROR", _worker_error(e), None
+        return task[1], task[2], "WORKER_ERROR", "SPEC ERROR", _worker_error(e), None, _worker_audit_violation()
 
 
-def _worker_eval_generated_impl(task: tuple) -> tuple[int, int, str, str, str, dict | None]:
+def _worker_eval_generated_impl(task: tuple) -> tuple[int, int, str, str, str, dict | None, str]:
     trans_path_str, seed, index = task[:3]
     tv_required = bool(task[3]) if len(task) > 3 else False
+    audit_dirs = _worker_audit_dirs()
     ref_mod = _WORKER_STATE["ref"]
     gen_mod = _WORKER_STATE["gen"]
     trans_mod = _get_translator(trans_path_str)
 
     try:
-        out = gen_mod.generate(seed, index)
-        text = out[0] if isinstance(out, tuple) else out
-        if not isinstance(text, str):
-            return seed, index, "GEN_ERROR", "SPEC ERROR", f"generator returned {type(text).__name__}", None
+        out1 = _call_untrusted(audit_dirs, gen_mod.generate, seed, index)
+        text1 = out1[0] if isinstance(out1, tuple) else out1
+        if not isinstance(text1, str):
+            return seed, index, "GEN_ERROR", "SPEC ERROR", f"generator returned {type(text1).__name__}", None, _worker_audit_violation()
+        out2 = _call_untrusted(audit_dirs, gen_mod.generate, seed, index)
+        text2 = out2[0] if isinstance(out2, tuple) else out2
+        if not isinstance(text2, str) or text2 != text1:
+            return seed, index, "GEN_ERROR", "SPEC ERROR", "non-deterministic generator.generate() output across repeated calls", None, _worker_audit_violation()
+        text = text1
     except BaseException as e:
-        return seed, index, "GEN_ERROR", "SPEC ERROR", f"generator raised {_describe_exc(e)}", None
+        return seed, index, "GEN_ERROR", "SPEC ERROR", f"generator raised {_describe_exc(e)}", None, _worker_audit_violation()
 
-    oracle, ref_err = _run_oracle(ref_mod, text)
+    oracle, ref_err = _run_oracle(ref_mod, text, check_determinism=True, audit_dirs=audit_dirs)
     if ref_err is not None:
-        return seed, index, "ORACLE_ERROR", "SPEC ERROR", ref_err, None
+        return seed, index, "ORACLE_ERROR", "SPEC ERROR", ref_err, None, _worker_audit_violation()
 
-    pipe_status, pipe_detail, xry_text, pipe_depth = _run_pipeline_full(trans_mod, text)
+    pipe_status, pipe_detail, xry_text, pipe_depth = _run_pipeline_full(
+        trans_mod, text, check_determinism=True, audit_dirs=audit_dirs
+    )
+    if pipe_status == "TRANSLATOR_CRASH":
+        return seed, index, "WORKER_ERROR", oracle["status"], pipe_detail, None, _worker_audit_violation()
     ok, why = _judge_depth(oracle, pipe_status, pipe_depth)
     if not ok:
-        return seed, index, "MISMATCH", oracle["status"], why + (f" ({pipe_detail})" if pipe_detail else ""), None
-    cat, detail, info = _check_program_semantics(ref_mod, text, oracle, pipe_status, xry_text, tv_required)
-    return seed, index, ("match" if cat == "ok" else cat), oracle["status"], detail, info
+        return seed, index, "MISMATCH", oracle["status"], why + (f" ({pipe_detail})" if pipe_detail else ""), None, _worker_audit_violation()
+    cat, detail, info = _check_program_semantics(
+        ref_mod, text, oracle, pipe_status, xry_text, tv_required,
+        check_determinism=True, audit_dirs=audit_dirs,
+    )
+    return seed, index, ("match" if cat == "ok" else cat), oracle["status"], detail, info, _worker_audit_violation()
 
 
 def _worker_eval_example_verdict(task: tuple) -> tuple[Any, ...]:
@@ -688,16 +971,17 @@ def _worker_eval_example_verdict(task: tuple) -> tuple[Any, ...]:
     try:
         return _worker_eval_example_verdict_impl(task)
     except BaseException as e:
-        return task[0], "WORKER_ERROR", _worker_error(e), None, None
+        return task[0], "WORKER_ERROR", _worker_error(e), None, None, _worker_audit_violation()
 
 
 def _worker_eval_example_verdict_impl(task: tuple) -> tuple[Any, ...]:
     ex_name, expected, ex_text, trans_path_str, tv_required = task
+    audit_dirs = _worker_audit_dirs()
     ref_mod = _WORKER_STATE["ref"]
     trans_mod = _get_translator(trans_path_str)
-    oracle, ref_err = _run_oracle(ref_mod, ex_text)
+    oracle, ref_err = _run_oracle(ref_mod, ex_text, check_determinism=True, audit_dirs=audit_dirs)
     if ref_err is not None:
-        return ex_name, "ORACLE_ERROR", ref_err, None, None
+        return ex_name, "ORACLE_ERROR", ref_err, None, None, _worker_audit_violation()
     if oracle["status"] != expected:
         return (
             ex_name,
@@ -705,8 +989,13 @@ def _worker_eval_example_verdict_impl(task: tuple) -> tuple[Any, ...]:
             f"reference returned {oracle['status']}, expected {expected}",
             None,
             None,
+            _worker_audit_violation(),
         )
-    pipe_status, pipe_detail, ex_xry, ex_depth = _run_pipeline_full(trans_mod, ex_text)
+    pipe_status, pipe_detail, ex_xry, ex_depth = _run_pipeline_full(
+        trans_mod, ex_text, check_determinism=True, audit_dirs=audit_dirs
+    )
+    if pipe_status == "TRANSLATOR_CRASH":
+        return ex_name, "WORKER_ERROR", pipe_detail, None, None, _worker_audit_violation()
     ok, why = _judge_depth(oracle, pipe_status, ex_depth)
     if not ok:
         return (
@@ -715,12 +1004,16 @@ def _worker_eval_example_verdict_impl(task: tuple) -> tuple[Any, ...]:
             why + (f" ({pipe_detail})" if pipe_detail else ""),
             None,
             None,
+            _worker_audit_violation(),
         )
     try:
-        sem_out = _check_program_semantics(ref_mod, ex_text, oracle, pipe_status, ex_xry, tv_required)
+        sem_out = _check_program_semantics(
+            ref_mod, ex_text, oracle, pipe_status, ex_xry, tv_required,
+            check_determinism=True, audit_dirs=audit_dirs,
+        )
     except BaseException as e:
         sem_out = ("SEMANTICS_ERROR", _worker_error(e), None)
-    return ex_name, "ok", oracle["status"], ex_text, sem_out
+    return ex_name, "ok", oracle["status"], ex_text, sem_out, _worker_audit_violation()
 
 
 def _worker_eval_example_semantics(task: tuple) -> tuple[str, str, dict | None]:
@@ -737,7 +1030,14 @@ def _worker_eval_fault(task: tuple) -> dict[str, Any]:
     try:
         return _worker_eval_fault_impl(task)
     except BaseException as e:
-        return {"mismatches": 0, "gen_mismatches": 0, "ex_mismatches": 0, "first_detail": "", "error": _worker_error(e)}
+        return {
+            "mismatches": 0,
+            "gen_mismatches": 0,
+            "ex_mismatches": 0,
+            "first_detail": "",
+            "error": _worker_error(e),
+            "audit_violation": _worker_audit_violation(),
+        }
 
 
 def _worker_eval_fault_impl(task: tuple) -> dict[str, Any]:
@@ -754,6 +1054,7 @@ def _worker_eval_fault_impl(task: tuple) -> dict[str, Any]:
                 entry = faults_mod.FAULTS.get(fault_name)
                 if entry is not None and callable(entry[1]):
                     out_transform = entry[1]
+    audit_dirs = _worker_audit_dirs()
     ref_mod = _WORKER_STATE["ref"]
     gen_mod = _WORKER_STATE["gen"]
     trans_mod = _get_translator(trans_path_str)
@@ -765,12 +1066,14 @@ def _worker_eval_fault_impl(task: tuple) -> dict[str, Any]:
     def eval_examples() -> bool:
         nonlocal ex_mismatches, first_detail
         for ex_name, ex_text in example_items:
-            oracle, ref_err = _run_oracle(ref_mod, ex_text)
+            oracle, ref_err = _run_oracle(ref_mod, ex_text, audit_dirs=audit_dirs)
             if ref_err is not None:
                 ex_mismatches += 1
                 first_detail = first_detail or f"example {ex_name}: {ref_err}"
             else:
-                pipe_status, _d, _x, pipe_depth = _run_pipeline_full(trans_mod, ex_text, out_transform)
+                pipe_status, _d, _x, pipe_depth = _run_pipeline_full(
+                    trans_mod, ex_text, out_transform, audit_dirs=audit_dirs
+                )
                 ok, why = _judge_depth(oracle, pipe_status, pipe_depth)
                 if not ok:
                     ex_mismatches += 1
@@ -786,19 +1089,22 @@ def _worker_eval_fault_impl(task: tuple) -> dict[str, Any]:
             "gen_mismatches": gen_mismatches,
             "ex_mismatches": ex_mismatches,
             "first_detail": first_detail,
+            "audit_violation": _worker_audit_violation(),
         }
 
     for batch in seed_batches:
         seed, start, stop = batch if len(batch) == 3 else (batch[0], 0, batch[1])
         for i in range(start, stop):
-            out = gen_mod.generate(seed, i)
+            out = _call_untrusted(audit_dirs, gen_mod.generate, seed, i)
             text = out[0] if isinstance(out, tuple) else out
-            oracle, ref_err = _run_oracle(ref_mod, text)
+            oracle, ref_err = _run_oracle(ref_mod, text, audit_dirs=audit_dirs)
             if ref_err is not None:
                 gen_mismatches += 1
                 first_detail = first_detail or f"seed={seed} idx={i}: {ref_err}"
             else:
-                pipe_status, _d, _x, pipe_depth = _run_pipeline_full(trans_mod, text, out_transform)
+                pipe_status, _d, _x, pipe_depth = _run_pipeline_full(
+                    trans_mod, text, out_transform, audit_dirs=audit_dirs
+                )
                 ok, why = _judge_depth(oracle, pipe_status, pipe_depth)
                 if not ok:
                     gen_mismatches += 1
@@ -809,6 +1115,7 @@ def _worker_eval_fault_impl(task: tuple) -> dict[str, Any]:
                     "gen_mismatches": gen_mismatches,
                     "ex_mismatches": ex_mismatches,
                     "first_detail": first_detail,
+                    "audit_violation": _worker_audit_violation(),
                 }
 
     if not stop_early:
@@ -819,6 +1126,7 @@ def _worker_eval_fault_impl(task: tuple) -> dict[str, Any]:
         "gen_mismatches": gen_mismatches,
         "ex_mismatches": ex_mismatches,
         "first_detail": first_detail,
+        "audit_violation": _worker_audit_violation(),
     }
 
 
@@ -828,13 +1136,21 @@ def _worker_eval_sufficiency(
     try:
         return _worker_eval_sufficiency_impl(task)
     except BaseException as e:
-        return {"hits": 0, "fixed_hits": 0, "fresh_hits": 0, "ex_hits": 0, "error": _worker_error(e)}
+        return {
+            "hits": 0,
+            "fixed_hits": 0,
+            "fresh_hits": 0,
+            "ex_hits": 0,
+            "error": _worker_error(e),
+            "audit_violation": _worker_audit_violation(),
+        }
 
 
 def _worker_eval_sufficiency_impl(
     task: tuple[str, list[tuple[int, int]], list[tuple[str, str]], dict[tuple, str], int],
 ) -> dict[str, Any]:
     mname, seed_batches, example_items, baseline_statuses, fixed_seed = task
+    audit_dirs = _worker_audit_dirs()
     ref_mod = _WORKER_STATE["ref"]
     gen_mod = _WORKER_STATE["gen"]
 
@@ -849,12 +1165,12 @@ def _worker_eval_sufficiency_impl(
             base_st = baseline_statuses.get(("gen", s, i))
             if base_st is None:
                 continue
-            out = gen_mod.generate(s, i)
+            out = _call_untrusted(audit_dirs, gen_mod.generate, s, i)
             text = out[0] if isinstance(out, tuple) else out
             if text in seen_texts:
                 continue
             seen_texts.add(text)
-            oracle, err = _run_oracle(ref_mod, text, mutant=mname)
+            oracle, err = _run_oracle(ref_mod, text, mutant=mname, audit_dirs=audit_dirs)
             if err is not None:
                 error = error or f"{mname} on seed={s} index={i}: {err}"
                 continue
@@ -871,7 +1187,7 @@ def _worker_eval_sufficiency_impl(
         if ex_text in seen_texts:
             continue
         seen_texts.add(ex_text)
-        oracle, err = _run_oracle(ref_mod, ex_text, mutant=mname)
+        oracle, err = _run_oracle(ref_mod, ex_text, mutant=mname, audit_dirs=audit_dirs)
         if err is not None:
             error = error or f"{mname} on example {ex_name}: {err}"
             continue
@@ -885,6 +1201,7 @@ def _worker_eval_sufficiency_impl(
         "fresh_hits": fresh_hits,
         "ex_hits": ex_hits,
         "error": error,
+        "audit_violation": _worker_audit_violation(),
     }
 
 
@@ -892,7 +1209,7 @@ def _worker_eval_position_mutant(task: tuple) -> dict[str, Any]:
     try:
         return _worker_eval_position_mutant_impl(task)
     except BaseException as e:
-        return {"hits": 0, "error": _worker_error(e)}
+        return {"hits": 0, "error": _worker_error(e), "audit_violation": _worker_audit_violation()}
 
 
 def _worker_eval_position_mutant_impl(task: tuple) -> dict[str, Any]:
@@ -900,6 +1217,7 @@ def _worker_eval_position_mutant_impl(task: tuple) -> dict[str, Any]:
     interpreted verdict or shallowest depth; stop at `need` hits. `candidates` are
     (program_id, text_or_None, baseline (status, depth)); generated programs are regenerated."""
     kind, pos, candidates, need = task
+    audit_dirs = _worker_audit_dirs()
     ref_mod = _WORKER_STATE["ref"]
     gen_mod = _WORKER_STATE["gen"]
     cache = _WORKER_STATE.setdefault("sem_cache", {})
@@ -908,11 +1226,11 @@ def _worker_eval_position_mutant_impl(task: tuple) -> dict[str, Any]:
         sem = cache.get(pid)
         if sem is None:
             if text is None:
-                out = gen_mod.generate(pid[1], pid[2])
+                out = _call_untrusted(audit_dirs, gen_mod.generate, pid[1], pid[2])
                 text = out[0] if isinstance(out, tuple) else out
-            kind_s, sem = _semantics_of(ref_mod, text)
+            kind_s, sem = _semantics_of(ref_mod, text, audit_dirs=audit_dirs)
             if kind_s != "ok":
-                return {"hits": hits, "error": f"semantics() of {pid}: {sem}"}
+                return {"hits": hits, "error": f"semantics() of {pid}: {sem}", "audit_violation": _worker_audit_violation()}
             cache[pid] = sem
         mutated = domain_tv.mutate_semantics(sem, kind, pos)
         if mutated is None:
@@ -925,7 +1243,7 @@ def _worker_eval_position_mutant_impl(task: tuple) -> dict[str, Any]:
             hits += 1
             if hits >= need:
                 break
-    return {"hits": hits, "error": ""}
+    return {"hits": hits, "error": "", "audit_violation": _worker_audit_violation()}
 
 
 def _fail_gate(
@@ -1021,6 +1339,17 @@ def _check_size_coverage(report: dict, config: DomainConfig, program_info: dict,
             + ", ".join(missed)
         )
     return ""
+
+
+def _collect_worker_audit_reasons(outs: list[Any], audit_reasons: list[str]) -> None:
+    for item in outs:
+        reason = ""
+        if isinstance(item, dict):
+            reason = item.get("audit_violation", "") or ""
+        elif isinstance(item, tuple) and len(item) >= 6:
+            reason = item[-1] if isinstance(item[-1], str) else ""
+        if reason and reason not in audit_reasons:
+            audit_reasons.append(reason)
 
 
 _FAULT_CHUNK = 25
@@ -1163,10 +1492,17 @@ def _run_domain_gate_with_snapshot_impl(
         return _fail_gate(report, "; ".join(cfg_errors), "structure_or_independence", quiet)
     report["translation_validation"] = TV_REQUIRED if config.tv_required else TV_OPTIONAL
 
+    audit_reasons: list[str] = []
+    static_inelig = _check_static_cacheability(sources)
+    if static_inelig:
+        audit_reasons.append(static_inelig)
+
     trans_src = sources["translator.py"]
 
     with tempfile.TemporaryDirectory(prefix="xiryu-domain-gate-") as tmpdir:
         tmp_path = Path(tmpdir)
+        snap_dir_real = str(tmp_path.resolve())
+        main_audit_dirs = (snap_dir_real,)
         snap_paths: dict[str, Path] = {}
         for fname, src in sources.items():
             sp = tmp_path / f"{fname[:-3]}_snapshot.py"
@@ -1178,15 +1514,21 @@ def _run_domain_gate_with_snapshot_impl(
             str(snap_paths["reference.py"]),
             str(snap_paths["generator.py"]),
             str(snap_paths["faults.py"]),
+            snap_dir_real,
         )
 
+        _AUDIT_VIOLATIONS.clear()
+        _ensure_audit_hook()
         try:
-            ref_mod = _load_module(snap_paths["reference.py"], f"_domain_ref_{name}")
-            trans_mod = _load_module(snap_trans_path, f"_domain_trans_{name}")
-            gen_mod = _load_module(snap_paths["generator.py"], f"_domain_gen_{name}")
-            faults_mod = _load_module(snap_paths["faults.py"], f"_domain_faults_{name}")
+            ref_mod = _load_module(snap_paths["reference.py"], f"_domain_ref_{name}", audit_dirs=main_audit_dirs)
+            trans_mod = _load_module(snap_trans_path, f"_domain_trans_{name}", audit_dirs=main_audit_dirs)
+            gen_mod = _load_module(snap_paths["generator.py"], f"_domain_gen_{name}", audit_dirs=main_audit_dirs)
+            faults_mod = _load_module(snap_paths["faults.py"], f"_domain_faults_{name}", audit_dirs=main_audit_dirs)
         except Exception as e:
             return _fail_gate(report, f"failed to load domain module: {e}", "structure_or_independence", quiet)
+        for av in _AUDIT_VIOLATIONS:
+            if av not in audit_reasons:
+                audit_reasons.append(av)
 
         for mod_label, fn_name, mod in (
             ("reference.py", "evaluate", ref_mod),
@@ -1287,8 +1629,9 @@ def _run_domain_gate_with_snapshot_impl(
                 for ex_name, (expected, ex_text) in sorted_examples
             ]
             ex_outs = run_map(_worker_eval_example_verdict, ex_tasks, chunksize=1)
+            _collect_worker_audit_reasons(ex_outs, audit_reasons)
             ex_sem_results: list[tuple[str, str, tuple[str, str, dict | None]]] = []
-            for (ex_name, (expected, _)), (_out_name, status, detail_or_ora, ex_text, sem_out) in zip(
+            for (ex_name, (expected, _)), (_out_name, status, detail_or_ora, ex_text, sem_out, _av) in zip(
                 sorted_examples, ex_outs
             ):
                 if status in ("ORACLE_ERROR", "WORKER_ERROR"):
@@ -1300,6 +1643,7 @@ def _run_domain_gate_with_snapshot_impl(
                 ex_sem_results.append((ex_name, ex_text, sem_out))
 
             gen_results = run_map(_worker_eval_generated, gen_tasks, chunksize=1)
+            _collect_worker_audit_reasons(gen_results, audit_reasons)
             gen_results.sort(key=lambda r: (0 if r[0] == seed else 1, r[1]))
 
             # 2. Baseline generated differential check (verdict_mismatch).
@@ -1315,7 +1659,7 @@ def _run_domain_gate_with_snapshot_impl(
                         return _fail_gate(report, f"example {ex_name}: {cat} {sdetail}", _SEM_FAILURE_KIND[cat], quiet)
                     if sinfo is not None:
                         program_info[("ex", ex_name)] = (ex_text, sinfo)
-            for item_seed, idx, cat, ora_status, detail, sinfo in gen_results:
+            for item_seed, idx, cat, ora_status, detail, sinfo, _av in gen_results:
                 if cat != "match":
                     repro = f"repro: python3 xiryu.py domain check {name} --case {item_seed}:{idx}"
                     fkind = _SEM_FAILURE_KIND.get(cat) or (
@@ -1353,6 +1697,7 @@ def _run_domain_gate_with_snapshot_impl(
                 for mn, _ in sem_items
             ]
             suff_outs = run_map(_worker_eval_sufficiency, suff_tasks, chunksize=1)
+            _collect_worker_audit_reasons(suff_outs, audit_reasons)
 
             insufficient: list[str] = []
             for (mn, desc), sout in zip(sem_items, suff_outs):
@@ -1454,6 +1799,7 @@ def _run_domain_gate_with_snapshot_impl(
                 for batches, ex_items in chunks
             ]
             flat_outs = run_map(_worker_eval_fault, fault_tasks)
+            _collect_worker_audit_reasons(flat_outs, audit_reasons)
             fault_outs = []
             for fi in range(len(fault_specs)):
                 parts = flat_outs[fi * len(chunks):(fi + 1) * len(chunks)]
@@ -1513,6 +1859,8 @@ def _run_domain_gate_with_snapshot_impl(
             quiet,
         )
 
+    if audit_reasons:
+        report["cache_ineligible_reason"] = audit_reasons[0]
     report["status"] = "PASSED"
     if not quiet:
         print(
@@ -1838,6 +2186,19 @@ def _load_module_from_source(src: str, mod_name: str):
         return _load_module(sp, mod_name)
 
 
+def _self_vm_size_kb() -> int | None:
+    """Return current process virtual address space size in KiB from /proc/self/status, or None."""
+    try:
+        for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
+            if line.startswith("VmSize:"):
+                parts = line.split()
+                if len(parts) >= 2:
+                    return int(parts[1])
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def _start_reference_budgeted(
     snapshot: DomainSnapshot,
     text: str,
@@ -1852,7 +2213,15 @@ def _start_reference_budgeted(
         raise XiryuError("--reference-timeout must be a positive number of seconds")
     if memory_mb is not None and memory_mb <= 0:
         raise XiryuError("--reference-memory must be a positive number of MiB")
-    ctx = mp.get_context("fork" if "fork" in mp.get_all_start_methods() else "spawn")
+    methods = mp.get_all_start_methods()
+    use_spawn = (
+        memory_mb is not None
+        and memory_mb > 0
+        and "spawn" in methods
+        and (vm_kb := _self_vm_size_kb()) is not None
+        and vm_kb * 1024 >= int(memory_mb) * 1024 * 1024 // 2
+    )
+    ctx = mp.get_context("spawn" if use_spawn else ("fork" if "fork" in methods else "spawn"))
     t0 = time.monotonic()
     proc = None
     parent_conn = None
@@ -2434,38 +2803,58 @@ def _tv_only_result(
     )
 
 
-def _spawn_fork_task(fn, *args) -> tuple[int, int]:
-    """Run `fn(*args)` in a forked child process (single-threaded parent) and return `(pid, read_fd)`."""
+def _spawn_fork_task(fn, *args) -> tuple[int, int, str]:
+    """Run `fn(*args)` in a forked child process (own session/pgid and TMPDIR); return `(pid, read_fd, tmp_dir)`."""
     sys.stdout.flush()
     sys.stderr.flush()
+    tmp_dir = tempfile.mkdtemp(prefix="xiryu-phase-")
     r_fd, w_fd = os.pipe()
     try:
         pid = os.fork()
     except BaseException:
         os.close(r_fd)
         os.close(w_fd)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
         raise
     if pid == 0:
-        os.close(r_fd)
+        exit_code = 1
         try:
-            payload = pickle.dumps(("ok", fn(*args)))
-        except BaseException as e:
-            payload = pickle.dumps(("err", e))
-        try:
+            try:
+                os.close(r_fd)
+            except OSError:
+                pass
+            try:
+                os.setsid()
+            except OSError:
+                pass
+            os.environ["TMPDIR"] = tmp_dir
+            tempfile.tempdir = tmp_dir
+            try:
+                val = fn(*args)
+                payload = pickle.dumps(("ok", val))
+            except BaseException as e:
+                try:
+                    payload = pickle.dumps(("err", e))
+                except BaseException:
+                    payload = pickle.dumps(("err", XiryuError(f"verification child failed: {_describe_exc(e)}")))
             view = memoryview(payload)
             sent = 0
             while sent < len(view):
                 sent += os.write(w_fd, view[sent:])
-        finally:
             os.close(w_fd)
-            os._exit(0)
+            exit_code = 0
+        except BaseException:
+            exit_code = 1
+        finally:
+            os._exit(exit_code)
     os.close(w_fd)
-    return pid, r_fd
+    return pid, r_fd, tmp_dir
 
 
-def _collect_fork_task(pid: int, r_fd: int) -> Any:
-    """Read result from `(pid, r_fd)`, wait on `pid`, and return or re-raise."""
+def _collect_fork_task(pid: int, r_fd: int, tmp_dir: str) -> Any:
+    """Read result from `(pid, r_fd)`, wait on `pid`, remove `tmp_dir`, and return or re-raise."""
     chunks: list[bytes] = []
+    status = 0
     try:
         while True:
             chunk = os.read(r_fd, 65536)
@@ -2473,8 +2862,15 @@ def _collect_fork_task(pid: int, r_fd: int) -> Any:
                 break
             chunks.append(chunk)
     finally:
-        os.close(r_fd)
-        _, status = os.waitpid(pid, 0)
+        try:
+            os.close(r_fd)
+        except OSError:
+            pass
+        try:
+            _, status = os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
+        shutil.rmtree(tmp_dir, ignore_errors=True)
     if not chunks:
         raise XiryuError(f"verification child exited without a result (status {status})")
     tag, val = pickle.loads(b"".join(chunks))
@@ -2483,19 +2879,23 @@ def _collect_fork_task(pid: int, r_fd: int) -> Any:
     return val
 
 
-def _kill_fork_task(pid: int, r_fd: int) -> None:
+def _kill_fork_task(pid: int, r_fd: int, tmp_dir: str) -> None:
     try:
         os.close(r_fd)
     except OSError:
         pass
     try:
-        os.kill(pid, signal.SIGKILL)
-    except (ProcessLookupError, OSError):
-        pass
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, OSError):
+            pass
     try:
         os.waitpid(pid, 0)
     except ChildProcessError:
         pass
+    shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def _tv_validate_child(sem: dict, spec: Any) -> tuple[str, str, list, float]:
@@ -2503,12 +2903,29 @@ def _tv_validate_child(sem: dict, spec: Any) -> tuple[str, str, list, float]:
     return res.status, res.reason, res.obligations, res.seconds
 
 
-def _verify_bmc_phases_collect(entry: dict[str, Any]) -> VerifyResult:
+def _take_task_result(
+    task_tuple: tuple[int, int, str],
+    slot_key: tuple[int, str],
+    precollected: dict[tuple[int, str], tuple[str, Any]],
+) -> Any:
+    if slot_key in precollected:
+        tag, val = precollected.pop(slot_key)
+        if tag == "err":
+            raise val
+        return val
+    return _collect_fork_task(*task_tuple)
+
+
+def _verify_bmc_phases_collect(
+    entry_idx: int,
+    entry: dict[str, Any],
+    precollected: dict[tuple[int, str], tuple[str, Any]],
+) -> VerifyResult:
     """Collect forked `bmc` phase tasks in exact order (sanity, then step 0..steps)."""
     spec = entry["spec"]
     sanity_task = entry["sanity_task"]
     entry["sanity_task"] = None
-    phase_tasks: list[tuple[str, tuple[int, int] | None]] = entry["phase_tasks"]
+    phase_tasks: list[tuple[str, tuple[int, int, str] | None]] = entry["phase_tasks"]
 
     def kill_remaining(start_idx: int = 0) -> None:
         for i in range(start_idx, len(phase_tasks)):
@@ -2517,7 +2934,10 @@ def _verify_bmc_phases_collect(entry: dict[str, Any]) -> VerifyResult:
                 _kill_fork_task(*task)
                 phase_tasks[i] = (pname, None)
 
-    sanity_status, _, _, sanity_detail = _collect_fork_task(*sanity_task)
+    if sanity_task is not None:
+        sanity_status, _, _, sanity_detail = _take_task_result(sanity_task, (entry_idx, "sanity"), precollected)
+    else:
+        sanity_status, _, _, sanity_detail = _take_task_result((-1, -1, ""), (entry_idx, "sanity"), precollected)
     if sanity_status == "REJECTED":
         kill_remaining(0)
         return VerifyResult(status="REJECTED", mode="bmc", phase="sanity", detail=sanity_detail)
@@ -2533,9 +2953,12 @@ def _verify_bmc_phases_collect(entry: dict[str, Any]) -> VerifyResult:
             ),
         )
     for idx, (phase_name, task) in enumerate(phase_tasks):
-        assert task is not None
         phase_tasks[idx] = (phase_name, None)
-        status, trace, loop_start, detail = _collect_fork_task(*task)
+        skey = (entry_idx, f"phase:{idx}")
+        if task is not None:
+            status, trace, loop_start, detail = _take_task_result(task, skey, precollected)
+        else:
+            status, trace, loop_start, detail = _take_task_result((-1, -1, ""), skey, precollected)
         if status == "UNSAT":
             continue
         kill_remaining(idx + 1)
@@ -2556,6 +2979,9 @@ def _verify_specs_batch_parallel(
     """Verify a batch of domain specs with forked parallel BMC phases, TV, and references (zero threads)."""
     entries: list[dict[str, Any]] = []
     need_tools = False
+    n_cpus = max(1, mp.cpu_count() or 1)
+    eval_concurrent = (reference_timeout >= 5.0 and n_cpus >= 3)
+
     for spec_path in batch:
         entry: dict[str, Any] = {
             "path": spec_path,
@@ -2597,6 +3023,8 @@ def _verify_specs_batch_parallel(
                     need_tools = True
                 except XrySpecError as e:
                     entry["pipe_err"] = e
+        except KeyboardInterrupt:
+            raise
         except (XiryuError, XrySpecError) as exc:
             entry["fatal_err"] = exc
         except BaseException as exc:
@@ -2605,24 +3033,70 @@ def _verify_specs_batch_parallel(
             )
         entries.append(entry)
 
+    in_flight: list[tuple[tuple[int, str], tuple[int, int, str]]] = []
+    precollected: dict[tuple[int, str], tuple[str, Any]] = {}
+
+    def _clear_slot_ref(skey: tuple[int, str]) -> None:
+        e_idx, tag = skey
+        e_obj = entries[e_idx]
+        if tag == "sanity":
+            e_obj["sanity_task"] = None
+        elif tag == "pipe":
+            e_obj["pipe_task"] = None
+        elif tag == "tv":
+            e_obj["tv_task"] = None
+        elif tag.startswith("phase:"):
+            p_i = int(tag.split(":", 1)[1])
+            pname = e_obj["phase_tasks"][p_i][0]
+            e_obj["phase_tasks"][p_i] = (pname, None)
+
+    def _wait_if_busy(max_conc: int) -> None:
+        while len(in_flight) >= max_conc:
+            fds = [t[1] for _, t in in_flight]
+            readable, _, _ = select.select(fds, [], [])
+            ready_fd = readable[0]
+            for pos, (skey, task_tuple) in enumerate(in_flight):
+                if task_tuple[1] == ready_fd:
+                    in_flight.pop(pos)
+                    _clear_slot_ref(skey)
+                    try:
+                        precollected[skey] = ("ok", _collect_fork_task(*task_tuple))
+                    except KeyboardInterrupt:
+                        raise
+                    except BaseException as exc:
+                        precollected[skey] = ("err", exc)
+                    break
+
+    def _spawn_throttled(e_idx: int, tag: str, fn, *args, max_conc: int) -> tuple[int, int, str]:
+        _wait_if_busy(max_conc)
+        t = _spawn_fork_task(fn, *args)
+        in_flight.append(((e_idx, tag), t))
+        return t
+
     try:
         if need_tools:
             runner.find_cadical()
             runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
 
-        # Keep the parent 100% single-threaded: start reference processes and forked BMC phase children.
-        active_with_spec: list[dict[str, Any]] = []
-        for entry in entries:
+        # Reserve cores for concurrent reference processes so reference BFS is not starved on low-CPU hosts.
+        valid_entries = [e for e in entries if e["fatal_err"] is None]
+        reserved_eval = len(valid_entries) if eval_concurrent else 0
+        reserved_sem = sum(1 for e in valid_entries if e["spec"] is not None)
+        max_fork_conc = max(1, n_cpus - min(n_cpus - 1, reserved_eval + min(2, reserved_sem)))
+
+        active_with_spec: list[tuple[int, dict[str, Any]]] = []
+        for idx, entry in enumerate(entries):
             if entry["fatal_err"] is not None:
                 continue
             try:
-                entry["eval_handle"] = _start_reference_budgeted(
-                    snapshot,
-                    entry["text"],
-                    timeout_s=reference_timeout,
-                    memory_mb=reference_memory_mb,
-                    func="evaluate",
-                )
+                if eval_concurrent:
+                    entry["eval_handle"] = _start_reference_budgeted(
+                        snapshot,
+                        entry["text"],
+                        timeout_s=reference_timeout,
+                        memory_mb=reference_memory_mb,
+                        func="evaluate",
+                    )
                 if entry["spec"] is not None:
                     entry["tv_t0"] = time.monotonic()
                     entry["sem_handle"] = _start_reference_budgeted(
@@ -2634,21 +3108,31 @@ def _verify_specs_batch_parallel(
                     )
                     spec = entry["spec"]
                     if spec.mode == "bmc" and spec.steps >= 2:
-                        entry["sanity_task"] = _spawn_fork_task(
-                            runner._solve_and_certify, runner.compiler.sanity_cnf(spec)
+                        entry["sanity_task"] = _spawn_throttled(
+                            idx, "sanity", runner._solve_and_certify, runner.compiler.sanity_cnf(spec),
+                            max_conc=max_fork_conc,
                         )
-                        phase_tasks: list[tuple[str, tuple[int, int] | None]] = []
-                        for pname, compiled in runner.compiler.iter_phases(spec):
-                            phase_tasks.append((pname, _spawn_fork_task(runner._solve_and_certify, compiled)))
+                        for p_i, (pname, compiled) in enumerate(runner.compiler.iter_phases(spec)):
+                            # Placeholder registered before spawn so iter_phases/fork failure cleans prior children.
+                            entry["phase_tasks"].append((pname, None))
+                            task_t = _spawn_throttled(
+                                idx, f"phase:{p_i}", runner._solve_and_certify, compiled,
+                                max_conc=max_fork_conc,
+                            )
+                            entry["phase_tasks"][p_i] = (pname, task_t)
                             del compiled
-                        entry["phase_tasks"] = phase_tasks
                     else:
-                        entry["pipe_task"] = _spawn_fork_task(runner.verify_spec, spec)
-                    active_with_spec.append(entry)
+                        entry["pipe_task"] = _spawn_throttled(
+                            idx, "pipe", runner.verify_spec, spec,
+                            max_conc=max_fork_conc,
+                        )
+                    active_with_spec.append((idx, entry))
                 else:
                     entry["tv"] = domain_tv.TVResult(
                         domain_tv.TV_NOT_APPLICABLE, "the translator produced no valid .xry"
                     )
+            except KeyboardInterrupt:
+                raise
             except (XiryuError, XrySpecError) as exc:
                 entry["fatal_err"] = exc
             except BaseException as exc:
@@ -2656,9 +3140,9 @@ def _verify_specs_batch_parallel(
                     f"domain '{snapshot.name}' verification of {domain_tv.printable(str(entry['path']))} failed: {_describe_exc(exc)}"
                 )
 
-        # Evaluate semantics() and launch/run TV while the BMC & evaluate children execute in parallel.
+        # Evaluate semantics() and launch/run TV while BMC children execute in parallel.
         parallel_tv = len(active_with_spec) > 1
-        for entry in active_with_spec:
+        for idx, entry in active_with_spec:
             if entry["fatal_err"] is not None:
                 continue
             try:
@@ -2673,7 +3157,9 @@ def _verify_specs_batch_parallel(
                         try:
                             sem = domain_tv.parse_semantics(json.loads(payload))
                             entry["sem"] = sem
-                            entry["tv_task"] = _spawn_fork_task(_tv_validate_child, sem, entry["spec"])
+                            entry["tv_task"] = _spawn_throttled(
+                                idx, "tv", _tv_validate_child, sem, entry["spec"], max_conc=max_fork_conc
+                            )
                         except (domain_tv.SemanticsError, ValueError, TypeError, RecursionError) as e:
                             entry["tv"] = domain_tv.TVResult(
                                 domain_tv.TV_ERROR,
@@ -2681,6 +3167,8 @@ def _verify_specs_batch_parallel(
                             )
                     else:
                         entry["tv"] = _eval_tv_from_sem_outcome(entry["spec"], sem_outcome, entry["tv_t0"])
+            except KeyboardInterrupt:
+                raise
             except (XiryuError, XrySpecError) as exc:
                 entry["fatal_err"] = exc
             except BaseException as exc:
@@ -2688,19 +3176,25 @@ def _verify_specs_batch_parallel(
                     f"domain '{snapshot.name}' verification of {domain_tv.printable(str(entry['path']))} failed: {_describe_exc(exc)}"
                 )
 
-        for entry in active_with_spec:
+        # Collect TV and BMC results (draining `in_flight` refs cleanly).
+        for idx, entry in active_with_spec:
             if entry["fatal_err"] is not None:
                 continue
             try:
-                if entry["tv_task"] is not None:
+                tv_skey = (idx, "tv")
+                if entry["tv_task"] is not None or tv_skey in precollected:
                     tv_task = entry["tv_task"]
                     entry["tv_task"] = None
+                    in_flight[:] = [(k, t) for k, t in in_flight if k != tv_skey]
                     try:
-                        st, reason, obls, _secs = _collect_fork_task(*tv_task)
+                        t_arg = tv_task if tv_task is not None else (-1, -1, "")
+                        st, reason, obls, _secs = _take_task_result(t_arg, tv_skey, precollected)
                         tv_res = domain_tv.TVResult(
                             st, reason, obligations=obls,
                             seconds=time.monotonic() - entry["tv_t0"], semantics=entry["sem"],
                         )
+                    except KeyboardInterrupt:
+                        raise
                     except (XiryuError, ValueError, KeyError, RecursionError) as e:
                         tv_res = domain_tv.TVResult(
                             domain_tv.TV_ERROR,
@@ -2708,12 +3202,18 @@ def _verify_specs_batch_parallel(
                             semantics=entry["sem"],
                         )
                     entry["tv"] = tv_res
-                if entry["pipe_task"] is not None:
+                pipe_skey = (idx, "pipe")
+                if entry["pipe_task"] is not None or pipe_skey in precollected:
                     pipe_task = entry["pipe_task"]
                     entry["pipe_task"] = None
-                    entry["pipe_res"] = _collect_fork_task(*pipe_task)
+                    in_flight[:] = [(k, t) for k, t in in_flight if k != pipe_skey]
+                    t_arg = pipe_task if pipe_task is not None else (-1, -1, "")
+                    entry["pipe_res"] = _take_task_result(t_arg, pipe_skey, precollected)
                 else:
-                    entry["pipe_res"] = _verify_bmc_phases_collect(entry)
+                    in_flight[:] = [(k, t) for k, t in in_flight if k[0] != idx]
+                    entry["pipe_res"] = _verify_bmc_phases_collect(idx, entry, precollected)
+            except KeyboardInterrupt:
+                raise
             except (XiryuError, XrySpecError) as exc:
                 entry["fatal_err"] = exc
             except BaseException as exc:
@@ -2744,9 +3244,27 @@ def _verify_specs_batch_parallel(
                 results.append((spec_path, pipe_res, None))
                 continue
             try:
-                eval_handle = entry["eval_handle"]
-                entry["eval_handle"] = None
-                ref_outcome = _finish_reference_budgeted(eval_handle)
+                if eval_concurrent:
+                    eval_handle = entry["eval_handle"]
+                    entry["eval_handle"] = None
+                    ref_outcome = _finish_reference_budgeted(eval_handle)
+                    # If parallel contention caused a wall-clock timeout, verify once uncontended.
+                    if ref_outcome[0] == "budget" and "wall-clock" in str(ref_outcome[1]):
+                        ref_outcome = run_reference_budgeted(
+                            snapshot,
+                            entry["text"],
+                            timeout_s=reference_timeout,
+                            memory_mb=reference_memory_mb,
+                            func="evaluate",
+                        )
+                else:
+                    ref_outcome = run_reference_budgeted(
+                        snapshot,
+                        entry["text"],
+                        timeout_s=reference_timeout,
+                        memory_mb=reference_memory_mb,
+                        func="evaluate",
+                    )
                 res = _finalize_spec_verdict(
                     snapshot,
                     spec_path,
@@ -2759,6 +3277,8 @@ def _verify_specs_batch_parallel(
                     require_reference,
                 )
                 results.append((spec_path, res, None))
+            except KeyboardInterrupt:
+                raise
             except (XiryuError, XrySpecError) as exc:
                 results.append((spec_path, None, exc))
             except BaseException as exc:
@@ -2778,10 +3298,10 @@ def _verify_specs_batch_parallel(
                 if entry[tkey] is not None:
                     _kill_fork_task(*entry[tkey])
                     entry[tkey] = None
-            for idx, (pname, ptask) in enumerate(entry["phase_tasks"]):
+            for idx_p, (pname, ptask) in enumerate(entry["phase_tasks"]):
                 if ptask is not None:
                     _kill_fork_task(*ptask)
-                    entry["phase_tasks"][idx] = (pname, None)
+                    entry["phase_tasks"][idx_p] = (pname, None)
             for hkey in ("eval_handle", "sem_handle"):
                 if entry[hkey] is not None:
                     try:
@@ -2810,11 +3330,12 @@ def _verify_specs_with_snapshot(
     Every error is returned as an XiryuError or XrySpecError (never another exception type and
     never a BaseException such as SystemExit raised by untrusted code).
     """
+    n_cpus = max(1, mp.cpu_count() or 1)
     if auto_steps is None and hasattr(os, "fork") and run_reference_budgeted is _REAL_RUN_REFERENCE_BUDGETED and spec_paths:
         batch_size = (
             1
-            if (len(spec_paths) == 1 or reference_timeout < 5.0 or emit_xry is not None)
-            else min(len(spec_paths), 6)
+            if (len(spec_paths) == 1 or reference_timeout < 5.0 or emit_xry is not None or n_cpus < 8)
+            else min(len(spec_paths), 6, max(1, n_cpus // 4))
         )
         all_results: list[tuple[Path, VerifyResult | None, Exception | None]] = []
         for lo in range(0, len(spec_paths), batch_size):
@@ -2838,6 +3359,8 @@ def _verify_specs_with_snapshot(
                 require_reference,
             )
             results.append((spec_path, res, None))
+        except KeyboardInterrupt:
+            raise
         except (XiryuError, XrySpecError) as exc:
             results.append((spec_path, None, exc))
         except BaseException as exc:
@@ -2856,15 +3379,20 @@ def _verify_specs_with_snapshot(
 #
 # Stores HMAC-SHA256-authenticated gate pass metadata outside the repository under a per-user
 # 0700 directory with a 0600 secret key (`hmac.key`), keyed on a cryptographic fingerprint of:
-#   - every file under domains/<name>/,
+#   - every regular file under domains/<name>/ (symlinks disable caching),
 #   - all Python code under xiryu-forge/ plus xiryu.py,
-#   - the xiryu-kernel and cadical binaries actually invoked, and
-#   - Python version/platform and gate configuration parameters.
+#   - native ELF xiryu-kernel, cadical, and python binaries plus resolved shared libraries (ldd),
+#   - all environment variables except (`_`, `OLDPWD`, `XIRYU_CACHE_DIR`), and
+#   - Python version/platform, gate configuration, and cache TTL (`DEFAULT_GATE_CACHE_TTL_S`).
 # ---------------------------------------------------------------------------
 
-GATE_CACHE_SCHEMA_VERSION = 1
+GATE_CACHE_SCHEMA_VERSION = 2
+DEFAULT_GATE_CACHE_TTL_S = 24 * 3600
 _GATE_CACHE_KEY_FILE = "hmac.key"
 _GATE_CACHE_KEY_BYTES = 32
+# Shell/runner artifacts excluded from cache key: `_` (last arg set by caller's shell), `OLDPWD`
+# (previous shell cwd), and `XIRYU_CACHE_DIR` (location of the cache store itself).
+_ENV_FINGERPRINT_EXCLUDE = frozenset({"_", "OLDPWD", "XIRYU_CACHE_DIR"})
 
 
 def _resolve_gate_cache_dir() -> Path:
@@ -2877,64 +3405,79 @@ def _resolve_gate_cache_dir() -> Path:
     return Path.home() / ".cache" / "xiryu" / "gate_cache"
 
 
-def _is_owned_private(st: os.stat_result) -> bool:
+def _is_owned_private(st: os.stat_result) -> tuple[bool, str]:
     if hasattr(os, "getuid") and st.st_uid != os.getuid():
-        return False
-    return (st.st_mode & 0o077) == 0
+        return False, f"owner uid {st.st_uid} != current uid {os.getuid()}"
+    mode = stat.S_IMODE(st.st_mode)
+    if (mode & 0o077) != 0:
+        return False, f"permissions {oct(mode)} are too open (must not allow group/world access)"
+    return True, ""
 
 
-def _ensure_secure_cache_dir(cache_dir: Path, create: bool) -> bool:
+def _ensure_secure_cache_dir(cache_dir: Path, create: bool) -> tuple[bool, str]:
     try:
         if create and not cache_dir.exists() and not cache_dir.is_symlink():
             os.makedirs(cache_dir, mode=0o700, exist_ok=True)
             os.chmod(cache_dir, 0o700)
         st = os.lstat(cache_dir)
-    except OSError:
-        return False
+    except FileNotFoundError:
+        return False, ""
+    except OSError as e:
+        return False, f"cache dir {cache_dir} cannot be inspected ({e.strerror or e})"
     if not stat.S_ISDIR(st.st_mode):
-        return False
-    return _is_owned_private(st)
+        return False, f"cache dir {cache_dir} is a symlink or non-directory"
+    ok, why = _is_owned_private(st)
+    if not ok:
+        return False, f"cache dir {cache_dir} {why}"
+    return True, ""
 
 
-def _load_or_create_hmac_key(cache_dir: Path, create: bool) -> bytes | None:
+def _load_or_create_hmac_key(cache_dir: Path, create: bool) -> tuple[bytes | None, str]:
     key_path = cache_dir / _GATE_CACHE_KEY_FILE
     try:
         st = os.lstat(key_path)
     except FileNotFoundError:
         if not create:
-            return None
+            return None, ""
         try:
             fd = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
             pass
-        except OSError:
-            return None
+        except OSError as e:
+            return None, f"cannot create HMAC key {key_path} ({e.strerror or e})"
         else:
             key = secrets.token_bytes(_GATE_CACHE_KEY_BYTES)
             try:
                 os.write(fd, key)
             finally:
                 os.close(fd)
-            return key
+            return key, ""
         try:
             st = os.lstat(key_path)
-        except OSError:
-            return None
-    except OSError:
-        return None
-    if not stat.S_ISREG(st.st_mode) or not _is_owned_private(st):
-        return None
+        except OSError as e:
+            return None, f"cannot inspect HMAC key {key_path} ({e.strerror or e})"
+    except OSError as e:
+        return None, f"cannot inspect HMAC key {key_path} ({e.strerror or e})"
+    if not stat.S_ISREG(st.st_mode):
+        return None, f"HMAC key {key_path} is a symlink or non-regular file"
+    ok, why = _is_owned_private(st)
+    if not ok:
+        return None, f"HMAC key {key_path} {why}"
     try:
         key = key_path.read_bytes()
-    except OSError:
-        return None
-    return key if len(key) == _GATE_CACHE_KEY_BYTES else None
+    except OSError as e:
+        return None, f"cannot read HMAC key {key_path} ({e.strerror or e})"
+    if len(key) != _GATE_CACHE_KEY_BYTES:
+        return None, f"HMAC key {key_path} has invalid length ({len(key)} bytes)"
+    return key, ""
 
 
-def _read_domain_tree(domain_dir: Path) -> dict[str, bytes] | None:
+def _read_domain_tree_checked(domain_dir: Path) -> tuple[dict[str, bytes] | None, str]:
     """Read all regular files under `domain_dir` into `{rel_posix: bytes}`; reject symlinks."""
-    if not domain_dir.is_dir() or domain_dir.is_symlink():
-        return None
+    if not domain_dir.is_dir():
+        return None, ""
+    if domain_dir.is_symlink():
+        return None, f"domain directory {domain_dir} is a symlink"
     files: dict[str, bytes] = {}
     try:
         for root, dirnames, filenames in os.walk(domain_dir, followlinks=False):
@@ -2943,8 +3486,9 @@ def _read_domain_tree(domain_dir: Path) -> dict[str, bytes] | None:
             for dname in sorted(dirnames):
                 if dname == "__pycache__":
                     continue
-                if (root_p / dname).is_symlink():
-                    return None
+                dp = root_p / dname
+                if dp.is_symlink():
+                    return None, f"domain directory contains symlink {dp.relative_to(domain_dir).as_posix()!r}"
                 kept_dirs.append(dname)
             dirnames[:] = kept_dirs
             for fname in sorted(filenames):
@@ -2953,15 +3497,94 @@ def _read_domain_tree(domain_dir: Path) -> dict[str, bytes] | None:
                 fp = root_p / fname
                 try:
                     st = os.lstat(fp)
-                except OSError:
-                    return None
+                except OSError as e:
+                    return None, f"cannot stat domain file {fp.name}: {e.strerror or e}"
                 if not stat.S_ISREG(st.st_mode):
-                    return None
+                    return None, f"domain contains symlink or non-regular file {fp.relative_to(domain_dir).as_posix()!r}"
                 rel = fp.relative_to(domain_dir).as_posix()
                 files[rel] = fp.read_bytes()
-    except OSError:
-        return None
+    except OSError as e:
+        return None, f"cannot read domain directory: {e.strerror or e}"
+    return files, ""
+
+
+def _read_domain_tree(domain_dir: Path) -> dict[str, bytes] | None:
+    files, _ = _read_domain_tree_checked(domain_dir)
     return files
+
+
+def _is_native_binary(data: bytes) -> bool:
+    if sys.platform.startswith("linux"):
+        return data.startswith(b"\x7fELF")
+    if sys.platform == "darwin":
+        return data[:4] in (
+            b"\xcf\xfa\xed\xfe",
+            b"\xfe\xed\xfa\xcf",
+            b"\xce\xfa\xed\xfe",
+            b"\xfe\xed\xfa\xce",
+            b"\xca\xfe\xba\xbe",
+            b"\xbe\xba\xfe\xca",
+        )
+    return False
+
+
+def _resolve_shared_libs(bin_paths: list[Path]) -> tuple[list[Path] | None, str]:
+    """Resolve dynamic shared library paths for native executables; refuse unresolvable binaries."""
+    libs: set[Path] = set()
+    if not sys.platform.startswith("linux"):
+        if sys.platform == "darwin":
+            for bp in bin_paths:
+                try:
+                    res = subprocess.run(["otool", "-L", str(bp)], capture_output=True, text=True)
+                except OSError as e:
+                    return None, f"cannot run otool on {bp.name}: {e.strerror or e}"
+                if res.returncode != 0:
+                    return None, f"otool failed on {bp.name}"
+                for line in res.stdout.splitlines()[1:]:
+                    tok = line.strip().split(" ", 1)[0]
+                    if tok.startswith("@"):
+                        return None, f"unresolved rpath library {tok!r} for {bp.name}"
+                    if tok.startswith("/"):
+                        rp = Path(tok).resolve()
+                        if not rp.is_file():
+                            return None, f"missing shared library {tok!r} for {bp.name}"
+                        libs.add(rp)
+            return sorted(libs), ""
+        return None, f"shared library inspection not supported on platform {sys.platform!r}"
+
+    for bp in bin_paths:
+        try:
+            res = subprocess.run(["ldd", str(bp)], capture_output=True, text=True)
+        except OSError as e:
+            return None, f"cannot resolve shared libraries via ldd for {bp.name} ({e.strerror or e})"
+        if res.returncode != 0:
+            # Static ELF binaries return code 1 ("not a dynamic executable") on some ldd versions.
+            combined = (res.stdout + "\n" + res.stderr).lower()
+            if "not a dynamic executable" in combined or "statically linked" in combined:
+                continue
+            return None, f"cannot resolve shared libraries for {bp.name} (ldd exited {res.returncode})"
+        for line in res.stdout.splitlines():
+            s = line.strip()
+            if not s or "not a dynamic executable" in s.lower() or "statically linked" in s.lower():
+                continue
+            if "not found" in s:
+                return None, f"unresolved shared library for {bp.name}: {s}"
+            lib_tok: str | None = None
+            if "=>" in s:
+                rhs = s.split("=>", 1)[1].strip()
+                first = rhs.split()[0] if rhs else ""
+                if first.startswith("/"):
+                    lib_tok = first
+                elif "linux-vdso.so" not in s and not first.startswith("(0x"):
+                    return None, f"unresolved shared library path for {bp.name}: {s}"
+            elif s.startswith("/"):
+                lib_tok = s.split()[0]
+            if lib_tok is not None:
+                rp = Path(lib_tok).resolve()
+                if not rp.is_file():
+                    return None, f"shared library {lib_tok!r} for {bp.name} is not a regular file"
+                libs.add(rp)
+    return sorted(libs), ""
 
 
 def _hash_chunk(h: Any, tag: str, data: bytes) -> None:
@@ -2980,8 +3603,28 @@ def _compute_gate_fingerprint(
     seed: int,
     kernel_path: str,
     cadical_path: str,
-) -> str:
+) -> tuple[str | None, str]:
+    cadical_p = Path(cadical_path).resolve()
+    kernel_p = Path(kernel_path).resolve()
+    python_p = Path(sys.executable).resolve()
+    bin_bytes: list[tuple[str, Path, bytes]] = []
+    for tag, bp in (("xiryu-kernel", kernel_p), ("cadical", cadical_p), ("python", python_p)):
+        try:
+            data = bp.read_bytes()
+        except OSError as e:
+            return None, f"cannot read {tag} binary {bp}: {e.strerror or e}"
+        if not _is_native_binary(data):
+            return None, f"{tag} ({bp}) is not a native binary (wrapper scripts are not cached)"
+        bin_bytes.append((tag, bp, data))
+
+    shared_libs, lib_err = _resolve_shared_libs([kernel_p, cadical_p, python_p])
+    if shared_libs is None:
+        return None, lib_err
+
     h = hashlib.sha256()
+    env_filtered = {
+        k: v for k, v in sorted(os.environ.items()) if k not in _ENV_FINGERPRINT_EXCLUDE
+    }
     meta = {
         "schema": GATE_CACHE_SCHEMA_VERSION,
         "domain": name,
@@ -2996,6 +3639,7 @@ def _compute_gate_fingerprint(
         "engine_coverage_min": dict(sorted(ENGINE_COVERAGE_MIN.items())),
         "python_version": sys.version,
         "platform": sys.platform,
+        "env": env_filtered,
     }
     _hash_chunk(h, "meta", _canonical_json_bytes(meta))
     for rel, data in sorted(domain_files.items()):
@@ -3013,9 +3657,14 @@ def _compute_gate_fingerprint(
     for label, py_path in engine_files:
         _hash_chunk(h, f"code:{label}", py_path.read_bytes())
 
-    _hash_chunk(h, "bin:xiryu-kernel", Path(kernel_path).resolve().read_bytes())
-    _hash_chunk(h, "bin:cadical", Path(cadical_path).resolve().read_bytes())
-    return h.hexdigest()
+    for tag, bp, data in bin_bytes:
+        _hash_chunk(h, f"bin:{tag}:{bp}", data)
+    for lp in shared_libs:
+        try:
+            _hash_chunk(h, f"shlib:{lp}", lp.read_bytes())
+        except OSError as e:
+            return None, f"cannot read shared library {lp}: {e.strerror or e}"
+    return h.hexdigest(), ""
 
 
 def _canonical_json_bytes(obj: dict[str, Any]) -> bytes:
@@ -3034,37 +3683,42 @@ def _try_load_cached_gate(
     live_count: int,
     live_fresh_count: int,
     seed: int,
-) -> tuple[dict[str, Any], DomainSnapshot] | None:
+    cache_ttl_s: float = DEFAULT_GATE_CACHE_TTL_S,
+) -> tuple[tuple[dict[str, Any], DomainSnapshot] | None, str]:
     cache_dir = _resolve_gate_cache_dir()
-    if not _ensure_secure_cache_dir(cache_dir, create=False):
-        return None
-    key = _load_or_create_hmac_key(cache_dir, create=False)
+    ok_dir, dir_why = _ensure_secure_cache_dir(cache_dir, create=False)
+    if not ok_dir:
+        return None, dir_why
+    key, key_why = _load_or_create_hmac_key(cache_dir, create=False)
     if key is None:
-        return None
+        return None, key_why
     rec_path = _cache_record_path(cache_dir, name, fingerprint)
     try:
         st = os.lstat(rec_path)
-    except OSError:
-        return None
+    except FileNotFoundError:
+        return None, ""
+    except OSError as e:
+        return None, f"cannot inspect cache record {rec_path.name}: {e.strerror or e}"
     if not stat.S_ISREG(st.st_mode) or (hasattr(os, "getuid") and st.st_uid != os.getuid()):
-        return None
+        return None, f"cache record {rec_path.name} is a symlink or owned by another user"
     try:
         raw = json.loads(rec_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        return None, f"cache record {rec_path.name} is unreadable or corrupt ({e})"
     if not isinstance(raw, dict):
-        return None
+        return None, f"cache record {rec_path.name} has invalid JSON shape"
     payload = raw.get("payload")
     mac = raw.get("mac")
     if not isinstance(payload, dict) or not isinstance(mac, str):
-        return None
+        return None, f"cache record {rec_path.name} missing payload/mac"
     try:
         expected_mac = hmac.new(key, _canonical_json_bytes(payload), hashlib.sha256).hexdigest()
     except (TypeError, ValueError):
-        return None
+        return None, f"cache record {rec_path.name} contains uncanonical data"
     if not hmac.compare_digest(expected_mac, mac):
-        return None
+        return None, f"cache record {rec_path.name} failed HMAC verification"
 
+    created_ep = payload.get("created_epoch")
     if (
         payload.get("version") != GATE_CACHE_SCHEMA_VERSION
         or payload.get("domain") != name
@@ -3073,29 +3727,38 @@ def _try_load_cached_gate(
         or payload.get("fresh_count") != live_fresh_count
         or payload.get("seed") != seed
         or not isinstance(payload.get("timestamp_utc"), str)
+        or not isinstance(created_ep, (int, float))
+        or isinstance(created_ep, bool)
         or not isinstance(payload.get("fresh_seed"), int)
         or isinstance(payload.get("fresh_seed"), bool)
         or not isinstance(payload.get("tv_required"), bool)
         or not isinstance(payload.get("size_envelope"), dict)
     ):
-        return None
+        return None, f"cache record {rec_path.name} metadata mismatch"
+
+    age = time.time() - float(created_ep)
+    if age < -60 or age > cache_ttl_s:
+        return None, f"cached gate expired (age {int(max(0.0, age))}s > TTL {int(cache_ttl_s)}s)"
 
     for req in REQUIRED_FILES:
         if req not in domain_files:
-            return None
+            return None, ""
     try:
         sources = {fname: domain_files[fname].decode("utf-8") for fname in _SNAPSHOT_FILES}
     except (KeyError, UnicodeDecodeError):
-        return None
+        return None, ""
+    static_why = _check_static_cacheability(sources)
+    if static_why:
+        return None, static_why
     cfg, cfg_errors = _load_domain_config(domain_dir, preloaded_files=domain_files)
     if cfg_errors or cfg is None:
-        return None
+        return None, ""
     if cfg.tv_required != payload["tv_required"] or dict(cfg.coverage) != payload["size_envelope"]:
-        return None
+        return None, ""
     try:
         trans_mod = _load_module_from_source(sources["translator.py"], f"_domain_trans_{name}")
     except BaseException:
-        return None
+        return None, ""
     snap = DomainSnapshot(
         name,
         sources["translator.py"],
@@ -3105,7 +3768,7 @@ def _try_load_cached_gate(
         tv_required=cfg.tv_required,
         size_envelope=dict(cfg.coverage),
     )
-    return payload, snap
+    return (payload, snap), ""
 
 
 def _save_cached_gate(
@@ -3113,18 +3776,21 @@ def _save_cached_gate(
     fingerprint: str,
     report: dict[str, Any],
     snapshot: DomainSnapshot,
-) -> None:
+) -> str:
     cache_dir = _resolve_gate_cache_dir()
-    if not _ensure_secure_cache_dir(cache_dir, create=True):
-        return
-    key = _load_or_create_hmac_key(cache_dir, create=True)
+    ok_dir, dir_why = _ensure_secure_cache_dir(cache_dir, create=True)
+    if not ok_dir:
+        return dir_why
+    key, key_why = _load_or_create_hmac_key(cache_dir, create=True)
     if key is None:
-        return
+        return key_why
+    now_ep = time.time()
     payload: dict[str, Any] = {
         "version": GATE_CACHE_SCHEMA_VERSION,
         "domain": name,
         "fingerprint": fingerprint,
-        "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "created_epoch": round(now_ep, 3),
+        "timestamp_utc": datetime.fromtimestamp(now_ep, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "seed": int(report["seed"]),
         "fresh_seed": int(report["fresh_seed"]),
         "count": int(report["count"]),
@@ -3150,11 +3816,13 @@ def _save_cached_gate(
         finally:
             os.close(fd)
         os.replace(str(tmp_path), str(rec_path))
-    except OSError:
+        return ""
+    except OSError as e:
         try:
             tmp_path.unlink(missing_ok=True)
         except OSError:
             pass
+        return f"cannot write cache record ({e.strerror or e})"
 
 
 def _print_domain_gate_summary(
@@ -3229,6 +3897,7 @@ def verify_domain_specs(
     require_reference: bool = False,
     verbose: bool = False,
     use_cache: bool = True,
+    cache_ttl_s: float = DEFAULT_GATE_CACHE_TTL_S,
 ) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
     """Run (or verify an authenticated user-local cache of) the acceptance gate, then verify AND
     cross-check `spec_paths` on its snapshot.
@@ -3248,14 +3917,31 @@ def verify_domain_specs(
     snapshot: DomainSnapshot | None = None
     domain_files: dict[str, bytes] | None = None
     fingerprint: str | None = None
+    skip_notes: list[str] = []
+
+    def note_skip(why: str) -> None:
+        if why and why not in skip_notes:
+            skip_notes.append(why)
 
     gate_mocked = _run_domain_gate_with_snapshot is not _REAL_RUN_DOMAIN_GATE_WITH_SNAPSHOT
-    if use_cache and not gate_mocked and domain_dir.is_dir():
-        cadical_path = runner.find_cadical()
-        kernel_path = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
-        domain_files = _read_domain_tree(domain_dir)
-        if domain_files is not None:
-            fingerprint = _compute_gate_fingerprint(
+    if not gate_mocked and domain_dir.is_dir():
+        domain_files, tree_why = _read_domain_tree_checked(domain_dir)
+        if domain_files is None:
+            note_skip(tree_why)
+
+    if use_cache and not gate_mocked and domain_files is not None:
+        try:
+            snap_srcs = {fn: domain_files[fn].decode("utf-8") for fn in _SNAPSHOT_FILES if fn in domain_files}
+        except UnicodeDecodeError as e:
+            snap_srcs = {}
+            note_skip(f"cannot decode domain file: {e}")
+        static_why = _check_static_cacheability(snap_srcs) if len(snap_srcs) == len(_SNAPSHOT_FILES) else ""
+        if static_why:
+            note_skip(static_why)
+        else:
+            cadical_path = runner.find_cadical()
+            kernel_path = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+            fingerprint, fp_why = _compute_gate_fingerprint(
                 name,
                 domain_files,
                 live_count,
@@ -3264,11 +3950,23 @@ def verify_domain_specs(
                 kernel_path,
                 cadical_path,
             )
-            hit = _try_load_cached_gate(
-                name, domain_dir, domain_files, fingerprint, live_count, live_fresh_count, DEFAULT_GATE_SEED
-            )
-            if hit is not None:
-                cached_meta, snapshot = hit
+            if fingerprint is None:
+                note_skip(fp_why)
+            else:
+                hit, load_why = _try_load_cached_gate(
+                    name,
+                    domain_dir,
+                    domain_files,
+                    fingerprint,
+                    live_count,
+                    live_fresh_count,
+                    DEFAULT_GATE_SEED,
+                    cache_ttl_s=cache_ttl_s,
+                )
+                if hit is not None:
+                    cached_meta, snapshot = hit
+                else:
+                    note_skip(load_why)
 
     if snapshot is not None and cached_meta is not None:
         _print_domain_gate_summary(name, cached_meta, verbose=verbose, cached=True)
@@ -3288,8 +3986,15 @@ def verify_domain_specs(
             raise XiryuError(
                 f"domain '{name}' failed live acceptance gate: {report.get('reason', 'unknown failure')}"
             )
-        if use_cache and fingerprint is not None:
-            _save_cached_gate(name, fingerprint, report, snapshot)
+        inelig = report.get("cache_ineligible_reason", "")
+        if use_cache:
+            if inelig:
+                note_skip(inelig)
+            elif fingerprint is not None:
+                save_why = _save_cached_gate(name, fingerprint, report, snapshot)
+                note_skip(save_why)
+            if skip_notes:
+                print(f"[domain] Gate cache skipped: {skip_notes[0]}", file=sys.stderr)
         _print_domain_gate_summary(name, report, verbose=verbose, cached=False)
 
     return _verify_specs_with_snapshot(
@@ -3316,6 +4021,7 @@ def verify_domain_spec(
     require_reference: bool = False,
     verbose: bool = False,
     use_cache: bool = True,
+    cache_ttl_s: float = DEFAULT_GATE_CACHE_TTL_S,
 ) -> VerifyResult:
     """Run live (or cached) acceptance gate and verify (with per-instance cross-check) a single domain spec."""
     items = verify_domain_specs(
@@ -3331,6 +4037,7 @@ def verify_domain_spec(
         require_reference=require_reference,
         verbose=verbose,
         use_cache=use_cache,
+        cache_ttl_s=cache_ttl_s,
     )
     _, res, err = items[0]
     if err is not None:
