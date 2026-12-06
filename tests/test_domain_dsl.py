@@ -2319,6 +2319,27 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                     self.assertEqual(left_tmp, [], f"leaked temp dirs after {sig.name}: {left_tmp}")
                     self.assertEqual(marked_pids(mark), [], f"leaked child processes after {sig.name}")
 
+            # Live gate (--no-cache): SIGTERM while the mp.Pool runs. The pool's worker handler
+            # must not replace killed workers with orphans that hold the caller's pipes.
+            for delay in (0.8, 1.6, 2.4):
+                with self.subTest(phase="live gate", delay=delay):
+                    mark = f"XIRYU_TEST_MARK={os.getpid()}_gate_{delay}"
+                    p = subprocess.Popen(
+                        [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", "--no-cache",
+                         str(EX_DIR / "safe_workflow.aflow")],
+                        cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        env=dict(env, XIRYU_TEST_MARK=mark.split("=", 1)[1]),
+                        start_new_session=True,
+                    )
+                    time.sleep(delay)
+                    os.kill(p.pid, signal.SIGTERM)
+                    out, _ = p.communicate(timeout=30)
+                    self.assertEqual(p.returncode, -signal.SIGTERM.value, out.decode(errors="replace"))
+                    time.sleep(1.0)
+                    self.assertEqual(marked_pids(mark), [], "leaked processes after SIGTERM in the live gate")
+                    left_tmp = [x.name for x in tdir.iterdir() if x.name.startswith("xiryu-")]
+                    self.assertEqual(left_tmp, [], f"leaked temp dirs after SIGTERM in the live gate: {left_tmp}")
+
     def test_m1_m2_env_curation_effective_cpu_and_solo_retry(self):
         # 1. m1: unrelated TMPDIR/SHLVL reuse cache; PYTHONPATH invalidates cache.
         safe = EX_DIR / "safe_workflow.aflow"

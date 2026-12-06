@@ -331,6 +331,39 @@ def _tracked_tempdir(prefix: str):
         shutil.rmtree(d, ignore_errors=True)
 
 
+def _descendants() -> list[int]:
+    """PIDs of every live descendant of this process (Linux /proc; empty elsewhere).
+
+    Children in their own sessions (fork tasks, reference children, solver subprocesses started
+    with a new session) are not reachable by a process-group kill of their parent, so the
+    termination path walks the parent links instead."""
+    me = os.getpid()
+    parent_of: dict[int, int] = {}
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return []
+    for d in names:
+        if not d.isdigit():
+            continue
+        try:
+            with open(f"/proc/{d}/stat", "rb") as fh:
+                stat_s = fh.read()
+            parent_of[int(d)] = int(stat_s[stat_s.rindex(b")") + 2:].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+    children: dict[int, list[int]] = {}
+    for pid, ppid in parent_of.items():
+        children.setdefault(ppid, []).append(pid)
+    out: list[int] = []
+    stack = list(children.get(me, ()))
+    while stack:
+        pid = stack.pop()
+        out.append(pid)
+        stack.extend(children.get(pid, ()))
+    return out
+
+
 def _terminate_now(signum: int) -> None:
     """SIGTERM/SIGHUP handler body: SIGKILL every tracked child (fork tasks and reference children
     in their own sessions, probe sessions, gate pool workers), reap them, remove tracked temp dirs,
@@ -357,6 +390,13 @@ def _terminate_now(signum: int) -> None:
                 pass
 
     try:
+        # Snapshot and kill the whole descendant tree before anything else: once a parent is
+        # killed its children are reparented and can no longer be found by walking from here.
+        for pid in _descendants():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
         for pid, _r_fd, _tmp in list(_ACTIVE_FORK_TASKS):
             if pid > 0:
                 _kill_group(pid)
@@ -369,15 +409,42 @@ def _terminate_now(signum: int) -> None:
         for pgid in list(_ACTIVE_PGIDS):
             _kill_group(pgid)
             pids.append(pgid)
+        # mp.Pool's worker-handler thread replaces dead workers; stop it first (as
+        # Pool._terminate_pool does) so killed workers are not replaced behind our back.
         for pool in list(_ACTIVE_GATE_POOLS):
-            for w in list(getattr(pool, "_pool", ()) or ()):
-                pid = getattr(w, "pid", None)
-                if pid:
+            for attr in ("_worker_handler", "_task_handler"):
+                th = getattr(pool, attr, None)
+                if th is not None:
+                    try:
+                        th._state = "TERMINATE"
+                    except Exception:
+                        pass
+        # Then SIGKILL every descendant (pool workers incl. replacements made meanwhile, solver
+        # subprocesses, untracked stragglers) until none is left for a few rounds.
+        quiet_rounds = 0
+        sweep_deadline = time.monotonic() + 3.0
+        while quiet_rounds < 3 and time.monotonic() < sweep_deadline:
+            found = False
+            for pool in list(_ACTIVE_GATE_POOLS):
+                for w in list(getattr(pool, "_pool", ()) or ()):
+                    pid = getattr(w, "pid", None)
+                    if pid and pid not in pids:
+                        try:
+                            os.kill(pid, signal.SIGKILL)
+                        except OSError:
+                            pass
+                        pids.append(pid)
+                        found = True
+            for pid in _descendants():
+                if pid not in pids:
                     try:
                         os.kill(pid, signal.SIGKILL)
                     except OSError:
                         pass
                     pids.append(pid)
+                    found = True
+            quiet_rounds = 0 if found else quiet_rounds + 1
+            time.sleep(0.02)
         deadline = time.monotonic() + 5.0
         pending = set(pids)
         while pending and time.monotonic() < deadline:
@@ -428,9 +495,20 @@ def _install_termination_handlers():
                 installed.append((sig, prev))
         except (ValueError, OSError):
             pass
+    # Temp files this process creates through `tempfile` (e.g. runner's solver dirs) go under one
+    # tracked root, so a termination removes them even though their owners never get to clean up.
+    run_root = ""
+    prev_tempdir = tempfile.tempdir
+    if installed:
+        run_root = _mkdtemp_tracked("xiryu-domain-run-")
+        tempfile.tempdir = run_root
     try:
         yield
     finally:
+        if run_root:
+            tempfile.tempdir = prev_tempdir
+            _ACTIVE_TEMP_DIRS.discard(run_root)
+            shutil.rmtree(run_root, ignore_errors=True)
         for sig, prev in reversed(installed):
             try:
                 signal.signal(sig, prev)
@@ -2085,18 +2163,20 @@ def _check_hashseed_determinism(
     try:
         for hs in _HASHSEED_PROBE_SEEDS:
             env = dict(base_env, PYTHONHASHSEED=hs)
-            with _termination_blocked():
-                p = subprocess.Popen(
-                    [sys.executable, "-c", _HASHSEED_PROBE_CODE],
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    env=env,
-                    start_new_session=True,
-                )
-                procs.append((hs, p))
-                _ACTIVE_PGIDS.add(p.pid)
+            # Not under _termination_blocked(): a blocked mask survives exec. A probe started
+            # just before a termination signal and not yet tracked reads EOF on stdin once this
+            # process is gone and exits by itself (it is also caught by the direct-child sweep).
+            p = subprocess.Popen(
+                [sys.executable, "-c", _HASHSEED_PROBE_CODE],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+                start_new_session=True,
+            )
+            procs.append((hs, p))
+            _ACTIVE_PGIDS.add(p.pid)
         digests: dict[str, dict] = {}
         for hs, p in procs:
             try:
@@ -3205,13 +3285,11 @@ def _finish_reference_budgeted(
     except Exception as e:  # OSError on fork/pipe, UnpicklingError on recv, ...
         raise XiryuError(f"cannot run the independent reference cross-check: {_describe_exc(e)}") from None
     finally:
-        _ACTIVE_REF_HANDLES.discard((proc, parent_conn))
+        # Kill first, untrack after: a signal in between must still find the child.
         try:
             pfd = parent_conn.fileno() if parent_conn is not None else -1
         except Exception:
             pfd = -1
-        if pfd >= 0:
-            _ACTIVE_PARENT_PIPE_FDS.discard(pfd)
         try:
             if proc is not None and proc.is_alive():
                 pid = getattr(proc, "pid", None)
@@ -3227,6 +3305,9 @@ def _finish_reference_budgeted(
                 proc.join(5)
         except Exception:
             pass
+        _ACTIVE_REF_HANDLES.discard((proc, parent_conn))
+        if pfd >= 0:
+            _ACTIVE_PARENT_PIPE_FDS.discard(pfd)
         if parent_conn is not None:
             parent_conn.close()
         if ref_dir:
@@ -3843,13 +3924,7 @@ def _collect_fork_task(pid: int, r_fd: int, tmp_dir: str) -> Any:
 
 
 def _kill_fork_task(pid: int, r_fd: int, tmp_dir: str) -> None:
-    _ACTIVE_FORK_TASKS.discard((pid, r_fd, tmp_dir))
-    if r_fd >= 0:
-        _ACTIVE_PARENT_PIPE_FDS.discard(r_fd)
-        try:
-            os.close(r_fd)
-        except OSError:
-            pass
+    # Kill first, untrack after: a signal in between must still find the child.
     if pid > 0:
         try:
             os.killpg(pid, signal.SIGKILL)
@@ -3861,6 +3936,13 @@ def _kill_fork_task(pid: int, r_fd: int, tmp_dir: str) -> None:
         try:
             os.waitpid(pid, 0)
         except ChildProcessError:
+            pass
+    _ACTIVE_FORK_TASKS.discard((pid, r_fd, tmp_dir))
+    if r_fd >= 0:
+        _ACTIVE_PARENT_PIPE_FDS.discard(r_fd)
+        try:
+            os.close(r_fd)
+        except OSError:
             pass
     if tmp_dir:
         _ACTIVE_TEMP_DIRS.discard(tmp_dir)
