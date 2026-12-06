@@ -2416,135 +2416,169 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
         self.assertEqual(len(solo_runs), 2, events)
         self.assertLess(max(eval_finishes), min(solo_runs), f"solo retry started before all handles finished: {events}")
 
-    def test_addr_dependence_rejected_and_benign_cases_cacheable(self):
+    def test_addr_no_false_positives_or_mro_regression(self):
         base_srcs = {
             fname: (APPROVAL_DIR / fname).read_text(encoding="utf-8")
             for fname in domain_engine._SNAPSHOT_FILES
         }
 
-        # 1. Static checks block hash(), object(), object.__hash__/__repr__, and 3-arg type(),
-        # while allowing object.__setattr__, class C(object), and str/int/tuple sets & dicts.
+        # 1. F4: custom hash((...)), _MISSING = object(), isinstance(x, object), lookup-only
+        # identity sets, and str/int/tuple sets & dicts remain statically cacheable.
         for label, snip in (
-            ("hash()", "\n_H = hash('x')\n"),
-            ("object()", "\n_O = object()\n"),
-            ("object.__hash__", "\n_OH = object.__hash__\n"),
-            ("object.__repr__", "\n_OR = object.__repr__\n"),
-            ("3-arg type()", "\n_T = type('Dyn', (), {})\n"),
-        ):
-            with self.subTest(static_bad=label):
-                mut = dict(base_srcs)
-                mut["translator.py"] = mut["translator.py"] + snip
-                self.assertNotEqual(domain_engine._check_static_cacheability(mut), "")
-
-        for label, snip in (
+            ("custom hash((self.a,))", (
+                "\nclass _Pair:\n    def __init__(self, a): self.a = a\n"
+                "    def __hash__(self): return hash((self.a,))\n"
+                "    def __eq__(self, o): return isinstance(o, _Pair) and self.a == o.a\n"
+            )),
+            ("object() sentinel and isinstance", (
+                "\n_MISSING = object()\n"
+                "def _is_obj(x):\n    return x is not _MISSING and isinstance(x, object)\n"
+            )),
+            ("fp_common lookup identity set", (
+                "\nclass _Line:\n    def __init__(self, s): self.s = s\n"
+                "def _count_lines(txt):\n    seen = set()\n    for r in txt.splitlines(): seen.add(_Line(r))\n    return len(seen)\n"
+            )),
             ("str/int/tuple set & dict", "\n_OK_S = {('a', i) for i in range(4)}\n_OK_D = {k: len(k) for k in _OK_S}\n"),
-            ("class C(object) unused", "\nclass _PlainObj(object):\n    def __init__(self, n):\n        self.n = n\n"),
-            ("dataclass + Enum + NamedTuple", (
-                "\nimport dataclasses, enum\nfrom typing import NamedTuple\n"
-                "@dataclasses.dataclass(frozen=True)\nclass _FD:\n    k: str\n"
-                "@dataclasses.dataclass\nclass _MD:\n    k: str\n"
-                "class _En(enum.Enum):\n    A = 1\n"
-                "class _NT(NamedTuple):\n    k: str\n"
-                "_U1 = {_FD('a'), _En.A, _NT('b')}\n_U2 = repr(_MD('x'))\n"
-            )),
-            ("custom __hash__ and __repr__", (
-                "\nclass _Cust:\n    def __init__(self, n): self.n = n\n"
-                "    def __hash__(self): return self.n\n"
-                "    def __eq__(self, o): return isinstance(o, _Cust) and self.n == o.n\n"
-                "    def __repr__(self): return f'_Cust({self.n})'\n"
-                "_U = repr(next(iter({_Cust(1)})))\n"
-            )),
         ):
             with self.subTest(static_ok=label):
                 mut = dict(base_srcs)
                 mut["translator.py"] = mut["translator.py"] + snip
                 self.assertEqual(domain_engine._check_static_cacheability(mut), "")
 
-        # 2. Runtime _AddressGuardBase catches default hash()/repr() on plain user classes during
-        # live gate (skipping cache) and on cached snapshots, without false positives on benign classes.
+        # 2. F1/F2/F4 E2E: fp_rare, fp_common, and mro_mixin keep 04804bd semantics and cacheability.
         safe_spec = EX_DIR / "safe_workflow.aflow"
-        for label, snip in (
-            ("plain class in set", "\nclass _Tag:\n    def __init__(self, n): self.n = n\n_S = [t.n for t in {_Tag(i) for i in range(4)}]\n"),
-            ("plain class default repr", "\nclass _Box: pass\n_R = repr(_Box())\n"),
-        ):
-            with self.subTest(runtime_bad=label), tempfile.TemporaryDirectory() as td:
-                td_p = Path(td)
-                repo_copy, dom = self._make_mini_repo(td_p)
-                tp = dom / "translator.py"
-                tp.write_text(tp.read_text(encoding="utf-8") + snip, encoding="utf-8")
-                cdir = td_p / "cache"
-                env = dict(self._env(cdir), PYTHONHASHSEED="0")
-                p = subprocess.run(
-                    [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe_spec)],
-                    cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
-                )
-                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-                self.assertIn("Gate cache skipped:", p.stderr)
-                self.assertEqual(list(cdir.glob("gate_*.json")) if cdir.exists() else [], [])
+        sod_spec = EX_DIR / "sod_self_approval_violation.aflow"
 
-        # Hidden address-dependent branch inside cached snapshot triggers UntrustedCodeError.
-        hidden_src = base_srcs["translator.py"].replace(
-            "def translate(text: str) -> str:\n",
-            "class _HiddenBox:\n    pass\n\ndef translate(text: str) -> str:\n    _ = repr(_HiddenBox())\n",
-        )
-        mod = domain_engine._load_module_from_source(hidden_src, "_addr_hidden_test", enforce_audit=True)
-        cached_snap = domain_engine.DomainSnapshot(
-            "approval_flow", hidden_src, base_srcs["reference.py"], mod, None,
-            tv_required=True, size_envelope=dict(_snapshot().size_envelope or {}), from_cache=True,
-        )
-        with self.assertRaises(XiryuError) as cm:
-            domain_engine._verify_one_spec(cached_snap, safe_spec, None, None, 10.0, 2048)
-        self.assertIn("domain purity violation", str(cm.exception))
-
-        # Benign dataclasses / Enum / custom hash+repr / unused plain class remain cacheable.
-        with tempfile.TemporaryDirectory() as td:
+        # F1: fp_rare (lookup-only dict of plain class on a rare branch -> warm rc == nocache rc == 0).
+        with self.subTest(e2e="fp_rare"), tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             repo_copy, dom = self._make_mini_repo(td_p)
-            benign_snip = (
-                "\nimport dataclasses, enum\n"
-                "class _UnusedCursor:\n    pass\n"
-                "@dataclasses.dataclass(frozen=True)\nclass _BAtom:\n    x: str\n"
-                "class _BEnum(enum.Enum):\n    X = 1\n"
-                "_B_OK = ({_BAtom('a'), _BEnum.X}, repr(_BAtom('a')))\n"
+            note_hook = (
+                "\nclass _Note:\n    def __init__(self, b): self.b = b\n"
+                "def _collect_notes(txt):\n    d = {}\n"
+                "    for l in txt.split('\\n'):\n        if l.startswith('#!note '): d[_Note(l[7:])] = len(l)\n"
+                "    return len(d)\n"
             )
             tp = dom / "translator.py"
-            tp.write_text(tp.read_text(encoding="utf-8") + benign_snip, encoding="utf-8")
+            tp.write_text(
+                tp.read_text(encoding="utf-8").replace(
+                    "def translate(text: str) -> str:\n",
+                    note_hook + "def translate(text: str) -> str:\n    _collect_notes(text)\n",
+                ),
+                encoding="utf-8",
+            )
+            rare_spec = td_p / "safe_note.aflow"
+            rare_spec.write_text("#!note hello\n" + safe_spec.read_text(encoding="utf-8"), encoding="utf-8")
+            cdir = td_p / "cache"
+            env = dict(self._env(cdir), PYTHONHASHSEED="0")
+            pc = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe_spec)],
+                cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
+            )
+            pw = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(rare_spec)],
+                cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
+            )
+            pnc = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--no-cache", "--domain", "approval_flow", str(rare_spec)],
+                cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(pc.returncode, 0, pc.stdout + pc.stderr)
+            self.assertEqual(pw.returncode, 0, pw.stdout + pw.stderr)
+            self.assertEqual(pnc.returncode, 0, pnc.stdout + pnc.stderr)
+            self.assertIn("cached;", pw.stderr)
+
+        # F4: fp_common (lookup-only identity set on every translate call stays cacheable).
+        with self.subTest(e2e="fp_common"), tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            repo_copy, dom = self._make_mini_repo(td_p)
+            line_hook = (
+                "\nclass _Line:\n    def __init__(self, b): self.b = b\n"
+                "def _count_lines(txt):\n    s = set()\n"
+                "    for l in txt.split('\\n'): s.add(_Line(l))\n    return len(s)\n"
+            )
+            tp = dom / "translator.py"
+            tp.write_text(
+                tp.read_text(encoding="utf-8").replace(
+                    "def translate(text: str) -> str:\n",
+                    line_hook + "def translate(text: str) -> str:\n    _count_lines(text)\n",
+                ),
+                encoding="utf-8",
+            )
             cdir = td_p / "cache"
             env = dict(self._env(cdir), PYTHONHASHSEED="0")
             p1 = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe_spec)],
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(sod_spec)],
                 cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
             )
-            self.assertEqual(p1.returncode, 0, p1.stdout + p1.stderr)
-            self.assertNotIn("Gate cache skipped:", p1.stderr)
-            self.assertEqual(len(list(cdir.glob("gate_*.json"))), 1)
             p2 = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe_spec)],
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(sod_spec)],
                 cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
             )
-            self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+            self.assertEqual(p1.returncode, 1, p1.stdout + p1.stderr)
+            self.assertEqual(p2.returncode, 1, p2.stdout + p2.stderr)
+            self.assertNotIn("Gate cache skipped:", p1.stderr)
             self.assertIn("cached;", p2.stderr)
 
-        # 3. Full-corpus multi-layout probe catches both function-set address bugs and bugs that
-        # appear only at generated index >= 10 or in semantics(), while accepting benign reordering.
+        # F2: mro_mixin (`class _Name(_Labelled, str)` preserves str.__hash__/eq and caches cleanly).
+        with self.subTest(e2e="mro_mixin"), tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            repo_copy, dom = self._make_mini_repo(td_p)
+            tp = dom / "translator.py"
+            t_src = tp.read_text(encoding="utf-8")
+            t_src = t_src.replace(
+                "def translate(text: str) -> str:\n",
+                "class _Labelled:\n    def kind(self): return 'name'\nclass _Name(_Labelled, str):\n    pass\n\ndef translate(text: str) -> str:\n",
+            ).replace(
+                "denied_pairs = set(spec.denies)",
+                "denied_pairs = {(_Name(a), _Name(b)) for a, b in spec.denies}",
+            )
+            tp.write_text(t_src, encoding="utf-8")
+            cdir = td_p / "cache"
+            env = dict(self._env(cdir), PYTHONHASHSEED="0")
+            p1 = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(sod_spec)],
+                cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
+            )
+            p2 = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(sod_spec)],
+                cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(p1.returncode, 1, p1.stdout + p1.stderr)
+            self.assertEqual(p2.returncode, 1, p2.stdout + p2.stderr)
+            self.assertIn("cached;", p2.stderr)
+
+    def test_addr_multiproc_probe_catches_address_and_gate_drift(self):
+        base_srcs = {
+            fname: (APPROVAL_DIR / fname).read_text(encoding="utf-8")
+            for fname in domain_engine._SNAPSHOT_FILES
+        }
         examples = sorted((p.name, p.read_text(encoding="utf-8")) for p in EX_DIR.glob("*.aflow"))
-        fn_set_trans = base_srcs["translator.py"].replace(
-            "def translate(text: str) -> str:\n",
-            "def _p0(): pass\ndef _p1(): pass\ndef _p2(): pass\ndef _p3(): pass\n"
-            "def _p4(): pass\ndef _p5(): pass\n"
-            "_FN_PICK = next(iter({_p0, _p1, _p2, _p3, _p4, _p5}))\n"
-            "def translate(text: str) -> str:\n"
-            "    if _FN_PICK in (_p0, _p2, _p4):\n"
-            "        text = '\\n'.join(l for l in text.splitlines() if not l.strip().startswith('separate '))\n",
-        )
-        # Generated index 15 case: only triggers beyond index 10.
-        gen_mod = _snapshot()
         import importlib.util as _iu
         gsp = _iu.spec_from_file_location("_probe_gen_mod", str(APPROVAL_DIR / "generator.py"))
         gm = _iu.module_from_spec(gsp); gsp.loader.exec_module(gm)
         idx15_out = gm.generate(2026, 15)
         idx15_txt = idx15_out[0] if isinstance(idx15_out, tuple) else idx15_out
         marker_line = next(l.strip() for l in idx15_txt.splitlines() if l.strip().startswith("forbid_"))
+
+        fn_set_trans = base_srcs["translator.py"].replace(
+            "def translate(text: str) -> str:\n",
+            "def _p0(): pass\ndef _p1(): pass\ndef _p2(): pass\ndef _p3(): pass\n"
+            "def _p4(): pass\ndef _p5(): pass\ndef _p6(): pass\ndef _p7(): pass\n"
+            "_FN_PICK = next(iter({_p0, _p1, _p2, _p3, _p4, _p5, _p6, _p7}))\n"
+            "def translate(text: str) -> str:\n"
+            "    if _FN_PICK is _p2:\n"
+            "        text = '\\n'.join(l for l in text.splitlines() if not l.strip().startswith('separate '))\n",
+        )
+        exc_set_trans = base_srcs["translator.py"].replace(
+            "def translate(text: str) -> str:\n",
+            "class _Tag(Exception):\n    def __init__(self, k): self.k = k\n"
+            "_TAGS = [_Tag(i) for i in range(8)]\n"
+            "_EXC_PICK = next(iter(set(_TAGS))).k\n"
+            "def translate(text: str) -> str:\n"
+            "    if _EXC_PICK == 2:\n"
+            "        text = '\\n'.join(l for l in text.splitlines() if not l.strip().startswith('separate '))\n",
+        )
         late_trans = base_srcs["translator.py"].replace(
             "def translate(text: str) -> str:\n",
             "def translate(text: str) -> str:\n"
@@ -2557,18 +2591,102 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             "    if next(iter({'drop', 'keep', 'b1', 'b2'})) == 'drop':\n"
             "        text = '\\n'.join(l for l in text.splitlines() if 'skip_to_pay' not in l)\n",
         )
-        for label, tr_s, rf_s, cnt, expect_kind in (
-            ("fn-set address bug", fn_set_trans, base_srcs["reference.py"], 5, "verdict_mismatch"),
-            ("late generated index=15 bug", late_trans, base_srcs["reference.py"], 20, "verdict_mismatch"),
-            ("semantics verdict drift", base_srcs["translator.py"], sem_drift, 5, "verdict_mismatch"),
-        ):
+        mut_drift = base_srcs["reference.py"].replace(
+            "def evaluate(text: str, mutant: str | None = None) -> dict:\n",
+            "def evaluate(text: str, mutant: str | None = None) -> dict:\n"
+            "    if mutant == 'M01-tr-drop-when' and next(iter({'drop', 'keep', 'c1', 'c2'})) == 'drop':\n"
+            "        return {'status': 'SPEC ERROR'}\n",
+        )
+        flt_drift = base_srcs["faults.py"] + (
+            "\n_FLT_DROP = next(iter({'drop', 'keep', 'd1', 'd2'})) == 'drop'\n"
+            "def _dyn_flt(xry):\n"
+            "    if _FLT_DROP:\n"
+            "        return '\\n'.join(l for l in xry.splitlines() if not l.startswith('forbid '))\n"
+            "    return xry\n"
+            "FAULTS['Z-dyn'] = ('dyn', _dyn_flt)\n"
+        )
+
+        cases = (
+            ("fn_set_byp_fn_2", fn_set_trans, base_srcs["reference.py"], base_srcs["faults.py"], 5),
+            ("exc_set_byp_exc_2", exc_set_trans, base_srcs["reference.py"], base_srcs["faults.py"], 5),
+            ("late_generated_idx15", late_trans, base_srcs["reference.py"], base_srcs["faults.py"], 20),
+            ("semantics_verdict_drift", base_srcs["translator.py"], sem_drift, base_srcs["faults.py"], 5),
+            ("evaluate_mutant_drift", base_srcs["translator.py"], mut_drift, base_srcs["faults.py"], 5),
+            ("faults_drift", base_srcs["translator.py"], base_srcs["reference.py"], flt_drift, 5),
+        )
+        for label, tr_s, rf_s, fl_s, cnt in cases:
             with self.subTest(probe=label), tempfile.TemporaryDirectory() as td:
                 d = Path(td)
                 (d / "translator_snapshot.py").write_text(tr_s, encoding="utf-8")
                 (d / "reference_snapshot.py").write_text(rf_s, encoding="utf-8")
                 (d / "generator_snapshot.py").write_text(base_srcs["generator.py"], encoding="utf-8")
+                (d / "faults_snapshot.py").write_text(fl_s, encoding="utf-8")
                 kind, msg = domain_engine._check_hashseed_determinism(d, examples, 2026, cnt)
-                self.assertEqual(kind, expect_kind, msg)
+                self.assertEqual(kind, "verdict_mismatch", msg)
+
+        with self.subTest(probe="gate_baseline_vs_probe"), tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "translator_snapshot.py").write_text(base_srcs["translator.py"], encoding="utf-8")
+            (d / "reference_snapshot.py").write_text(base_srcs["reference.py"], encoding="utf-8")
+            (d / "generator_snapshot.py").write_text(base_srcs["generator.py"], encoding="utf-8")
+            (d / "faults_snapshot.py").write_text(base_srcs["faults.py"], encoding="utf-8")
+            ex0_name, ex0_txt = examples[0]
+            k0 = hashlib.sha256(ex0_txt.encode("utf-8")).hexdigest()[:16]
+            fake_gb = {
+                "rows": {k0: [f"example {ex0_name}", "ValueError", ["ok", "VERIFIED", None], "ValueError"]},
+                "mutants": {},
+                "faults": {},
+            }
+            kind, msg = domain_engine._check_hashseed_determinism(d, examples, 2026, 2, gate_baseline=fake_gb)
+            self.assertEqual(kind, "verdict_mismatch", msg)
+
+    def test_addr_probe_incomplete_fails_closed_for_cache(self):
+        with self.subTest(mode="cli_e2e"), tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            repo_copy, dom = self._make_mini_repo(td_p)
+            rp = dom / "reference.py"
+            rp.write_text(
+                rp.read_text(encoding="utf-8").replace(
+                    "def evaluate(text: str, mutant: str | None = None) -> dict:\n",
+                    "if next(iter({'k0', 'k1', 'k2', 'k3'})) == 'k3':\n    raise SystemExit(0)\n"
+                    "def evaluate(text: str, mutant: str | None = None) -> dict:\n",
+                ),
+                encoding="utf-8",
+            )
+            cdir = td_p / "cache"
+            env = dict(self._env(cdir), PYTHONHASHSEED="0")
+            p = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(EX_DIR / "safe_workflow.aflow")],
+                cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("Gate cache skipped:", p.stderr)
+            self.assertIn("incomplete", p.stderr)
+            self.assertEqual(list(cdir.glob("gate_*.json")) if cdir.exists() else [], [])
+
+        base_srcs = {
+            fname: (APPROVAL_DIR / fname).read_text(encoding="utf-8")
+            for fname in domain_engine._SNAPSHOT_FILES
+        }
+        examples = sorted((p.name, p.read_text(encoding="utf-8")) for p in EX_DIR.glob("*.aflow"))
+        with self.subTest(mode="direct_probe"), tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            ref_exit = base_srcs["reference.py"].replace(
+                "def evaluate(text: str, mutant: str | None = None) -> dict:\n",
+                "import os as _os\nif _os.environ.get('PYTHONHASHSEED') == '3':\n    _os._exit(0)\n"
+                "def evaluate(text: str, mutant: str | None = None) -> dict:\n",
+            )
+            (d / "translator_snapshot.py").write_text(base_srcs["translator.py"], encoding="utf-8")
+            (d / "reference_snapshot.py").write_text(ref_exit, encoding="utf-8")
+            (d / "generator_snapshot.py").write_text(base_srcs["generator.py"], encoding="utf-8")
+            (d / "faults_snapshot.py").write_text(base_srcs["faults.py"], encoding="utf-8")
+            reasons: list[str] = []
+            kind, msg = domain_engine._check_hashseed_determinism(
+                d, examples, 2026, 2, cache_reasons=reasons, extra_rounds=0,
+            )
+            self.assertEqual(kind, "", msg)
+            self.assertTrue(reasons, "incomplete probe must fail closed for caching")
+            self.assertTrue(any("incomplete" in r for r in reasons), reasons)
 
 
 if __name__ == "__main__":
