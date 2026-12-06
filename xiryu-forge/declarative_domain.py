@@ -46,7 +46,7 @@ _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _DOMAIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 _RESERVED_BASE = frozenset({"not", "and", "or", "next", "unchanged", "true", "false"})
-_CLAUSE_KEYWORDS = frozenset({"when", "set", "clear", "inc", "dec", "reset", "record", "clear_record", "do"})
+_CLAUSE_KEYWORDS = frozenset({"when", "set", "clear", "inc", "dec", "reset", "record", "clear_record", "do", "havoc"})
 _QUEUE_CLAUSE_KEYWORDS = frozenset({"enqueue", "dequeue"})
 _BAG_CLAUSE_KEYWORDS = frozenset({"enqueue", "dequeue", "drop", "duplicate"})
 _VALID_PARAM_TYPES = frozenset(
@@ -83,6 +83,7 @@ DEFAULT_FEATURES: dict[str, Any] = {
     "roles": False,
     "users": False,
     "flags": True,
+    "flags_init_false": True,
     "vars": True,
     "ints": True,
     "enums": True,
@@ -119,9 +120,11 @@ CANONICAL_KEYWORDS: tuple[str, ...] = (
     "bag",
     "init",
     "assume",
+    "rule",
     "deny",
     "transition",
     "action",
+    "havoc",
     "trans",
     "forbid",
     "eventually",
@@ -145,7 +148,7 @@ class PropertyParam:
 @dataclass(frozen=True)
 class PropertyMacro:
     name: str
-    kind: str  # "forbid" | "eventually" | "always_eventually"
+    kind: str  # "forbid" | "eventually" | "always_eventually" | "assume" | "init"
     params: tuple[PropertyParam, ...]
     optional_when: bool
     distinct_params: tuple[tuple[str, str], ...]
@@ -239,7 +242,7 @@ def _active_directives(features: dict[str, Any]) -> set[str]:
     if features["init"]:
         active.add("init")
     if features["assume"]:
-        active.add("assume")
+        active.update({"assume", "rule"})
     if features["actions"]:
         if features["state_machine"]:
             active.add("transition")
@@ -423,6 +426,16 @@ def load_declarative_schema(schema_path: Path) -> DeclarativeSchema:
             other = surface_to_canonical[surf]
             raise XiryuError(f"{schema_path}: duplicate surface keyword {surf!r} for `{other}` and `{canon}`")
         surface_to_canonical[surf] = canon
+    havoc_surf = keywords["havoc"]
+    other_clause_kws = set(_CLAUSE_KEYWORDS - {"havoc"})
+    if features["queues"]:
+        other_clause_kws |= _QUEUE_CLAUSE_KEYWORDS
+    if features["bags"]:
+        other_clause_kws |= _BAG_CLAUSE_KEYWORDS
+    if havoc_surf in other_clause_kws:
+        raise XiryuError(
+            f"{schema_path}: `keywords.havoc` ({havoc_surf!r}) collides with clause keyword {havoc_surf!r}"
+        )
 
     properties: dict[str, PropertyMacro] = {}
     raw_props = raw.get("properties", {})
@@ -438,9 +451,10 @@ def load_declarative_schema(schema_path: Path) -> DeclarativeSchema:
         if not isinstance(pspec, dict):
             raise XiryuError(f"{schema_path}: `[properties.{pname}]` must be a table")
         pkind = pspec.get("kind")
-        if pkind not in ("forbid", "eventually", "always_eventually"):
+        if pkind not in ("forbid", "eventually", "always_eventually", "assume", "init"):
             raise XiryuError(
-                f"{schema_path}: `[properties.{pname}].kind` must be 'forbid', 'eventually', or 'always_eventually'"
+                f"{schema_path}: `[properties.{pname}].kind` must be "
+                "'forbid', 'eventually', 'always_eventually', 'assume', or 'init'"
             )
         opt_when = pspec.get("optional_when", False)
         if not isinstance(opt_when, bool):
@@ -478,7 +492,7 @@ def load_declarative_schema(schema_path: Path) -> DeclarativeSchema:
                     )
             return tmpl
 
-        if pkind in ("forbid", "eventually"):
+        if pkind in ("forbid", "eventually", "assume", "init"):
             expr_t = _check_tmpl(pspec.get("expr"), "expr")
             properties[pname] = PropertyMacro(
                 pname, pkind, tuple(params), opt_when, tuple(distinct_pairs), expr=expr_t
@@ -1883,10 +1897,11 @@ def _parse_transition_clauses(
     fn: str | None,
     *,
     container_kws: frozenset[str] = frozenset(),
+    havoc_kw: str = "havoc",
 ) -> tuple[dict[str, str], list[tuple[str, str]]]:
-    """Split `<when|set|clear|inc|dec|reset|record|clear_record|do|enqueue|dequeue|drop|duplicate> ...` clauses at paren depth 0."""
+    """Split `<when|set|clear|inc|dec|reset|record|clear_record|do|havoc|enqueue|dequeue|drop|duplicate> ...` clauses at paren depth 0."""
     # Find spans of clause keywords separated by whitespace outside parentheses.
-    allowed_kws = _CLAUSE_KEYWORDS | container_kws
+    allowed_kws = (_CLAUSE_KEYWORDS - {"havoc"}) | {havoc_kw} | container_kws
     spans: list[tuple[int, int, str]] = []
     depth = 0
     i = 0
@@ -1928,9 +1943,10 @@ def _parse_transition_clauses(
         if kw in container_kws:
             container_ops.append((kw, val))
         else:
-            if kw in clauses:
+            norm_kw = "havoc" if kw == havoc_kw else kw
+            if norm_kw in clauses:
                 raise _spec_err(f"duplicate `{kw}` clause in transition", ln, fn)
-            clauses[kw] = val
+            clauses[norm_kw] = val
     return clauses, container_ops
 
 
@@ -2016,7 +2032,6 @@ def parse_declarative_spec(
         k: []
         for k in (
             "init",
-            "assume",
             "deny",
             "transition",
             "action",
@@ -2029,6 +2044,7 @@ def parse_declarative_spec(
             "strong_fair",
         )
     }
+    assume_items: list[tuple[int, str | None, str, str]] = []
     macro_calls: list[tuple[int, str | None, str, str]] = []
 
     all_active_surfaces = set(schema.surface_to_canonical) | set(schema.properties)
@@ -2151,7 +2167,8 @@ def parse_declarative_spec(
         canon = schema.surface_to_canonical.get(head)
         if canon is None:
             if head in schema.properties:
-                if not rest:
+                macro_def = schema.properties[head]
+                if not rest and macro_def.params:
                     raise _spec_err(f"`{head}` requires arguments", ln, fn)
                 macro_calls.append((ln, fn, head, rest))
                 continue
@@ -2467,6 +2484,10 @@ def parse_declarative_spec(
                     fn,
                 )
             bags[bname] = BagDef(bname, bcap, tuple(raw_items_b))
+        elif canon in ("assume", "rule"):
+            if not rest:
+                raise _spec_err(f"`{head}` requires an argument", ln, fn)
+            assume_items.append((ln, fn, head, rest))
         else:
             if not rest:
                 raise _spec_err(f"`{head}` requires an argument", ln, fn)
@@ -2537,7 +2558,8 @@ def parse_declarative_spec(
     )
     if schema.features["state_machine"]:
         reserved_vars.add("state")
-        reserved_vars.update(_CLAUSE_KEYWORDS)
+        reserved_vars.update(_CLAUSE_KEYWORDS - {"havoc"})
+        reserved_vars.add(schema.keywords["havoc"])
         reserved_vars.update(active_container_kws)
 
     def _add_decl(d: VarDecl) -> None:
@@ -2688,8 +2710,9 @@ def parse_declarative_spec(
     inits: list[BoolExpr] = []
     if initial_state is not None:
         inits.append(StateEq(initial_state, positive=True))
-    for f in flags:
-        inits.append(BoolRef(f, positive=False))
+    if schema.features["flags_init_false"]:
+        for f in flags:
+            inits.append(BoolRef(f, positive=False))
     for cname, lo, hi in counters:
         init_v = 0 if lo <= 0 <= hi else lo
         inits.append(IntCmp("==", IVar(cname), IConst(init_v)))
@@ -2719,13 +2742,13 @@ def parse_declarative_spec(
         e_ast, _ = _parse_expr(e_str, ln, fn, schema.keywords["init"])
         inits.append(e_ast)
 
-    # Assumptions (`assume` + `[defaults].assumes`)
+    # Assumptions (`assume` / `rule` + `[defaults].assumes`)
     assumes: list[BoolExpr] = []
     for e_str in schema.defaults_assumes:
         e_ast, _ = _parse_expr(e_str, None, str(schema.path), "defaults.assumes")
         assumes.append(e_ast)
-    for ln, fn, e_str in raw_items["assume"]:
-        e_ast, _ = _parse_expr(e_str, ln, fn, schema.keywords["assume"])
+    for ln, fn, kw_used, e_str in assume_items:
+        e_ast, _ = _parse_expr(e_str, ln, fn, kw_used)
         assumes.append(e_ast)
 
     # Parse `transition` and `action` declarations
@@ -3037,6 +3060,42 @@ def parse_declarative_spec(
             mod_xry.update(do_mods)
             eff_parts.append(do_expr)
 
+        if "havoc" in clauses:
+            havoc_kw_surf = schema.keywords["havoc"]
+            explicit_mod_xry = set(mod_xry)
+            havoc_targets = _parse_target_list(clauses["havoc"], havoc_kw_surf, bound_vars, ln, fn)
+            for hname in havoc_targets:
+                hd = decl_by_domain.get(hname)
+                if (
+                    hd is None
+                    or hd.is_container_internal
+                    or hd.kind not in ("flag", "var", "counter", "int", "enum", "record")
+                ):
+                    if hname in pools or hname in queues or hname in bags:
+                        raise _spec_err(
+                            f"{who_label}: `{havoc_kw_surf}` cannot target container/pool {hname!r} directly; use `<pool>[idx].<field>`",
+                            ln,
+                            fn,
+                        )
+                    cands = [
+                        k
+                        for k, d in decl_by_domain.items()
+                        if not d.is_internal and d.kind in ("flag", "var", "counter", "int", "enum", "record")
+                    ]
+                    raise _spec_err(
+                        f"{who_label}: `{havoc_kw_surf}` target {hname!r} is not a mutable state variable"
+                        + (_did_you_mean(hname, cands) if hd is None else ""),
+                        ln,
+                        fn,
+                    )
+                if hd.xry_name in explicit_mod_xry:
+                    raise _spec_err(
+                        f"{who_label}: variable {hname!r} cannot be both explicitly updated and in `{havoc_kw_surf}`",
+                        ln,
+                        fn,
+                    )
+                mod_xry.add(hd.xry_name)
+
         return rec_slots
 
     for ln, fn, body in raw_items["transition"]:
@@ -3078,7 +3137,7 @@ def parse_declarative_spec(
         if tail.startswith("by ") or tail == "by":
             after_by = tail[2:].strip()
             clause_pos = len(after_by)
-            for kw in _CLAUSE_KEYWORDS | active_container_kws:
+            for kw in (_CLAUSE_KEYWORDS - {"havoc"}) | {schema.keywords["havoc"]} | active_container_kws:
                 m_kw = re.search(rf"(?:^|\s){kw}(?:\s|$)", after_by)
                 if m_kw and m_kw.start() < clause_pos:
                     clause_pos = m_kw.start()
@@ -3099,7 +3158,9 @@ def parse_declarative_spec(
         elif roles:
             raise _spec_err(f"transition {tname!r} requires `by <role>`", ln, fn)
 
-        clauses, container_ops = _parse_transition_clauses(tail, ln, fn, container_kws=active_container_kws)
+        clauses, container_ops = _parse_transition_clauses(
+            tail, ln, fn, container_kws=active_container_kws, havoc_kw=schema.keywords["havoc"]
+        )
         combos = list(itertools.product(*(range(pools[pn].size) for _vn, pn in tr_params))) if tr_params else [()]
         if len(parsed_transitions) + len(combos) > schema.limits["max_transitions"] and not users:
             raise _spec_err(
@@ -3174,10 +3235,14 @@ def parse_declarative_spec(
 
         has_arrow = "=>" in rest_a
         if not has_arrow:
-            if not (schema.features["queues"] or schema.features["bags"]) or not rest_a.strip():
+            if not rest_a.strip():
                 raise _spec_err(f"`{schema.keywords['action']}` needs `<name>: <guard> => <effect>`", ln, fn)
             clauses_a, container_ops_a = _parse_transition_clauses(
-                rest_a.strip(), ln, fn, container_kws=active_container_kws
+                rest_a.strip(),
+                ln,
+                fn,
+                container_kws=active_container_kws,
+                havoc_kw=schema.keywords["havoc"],
             )
             if not clauses_a and not container_ops_a:
                 raise _spec_err(f"`{schema.keywords['action']}` needs `<name>: <guard> => <effect>`", ln, fn)
@@ -3465,7 +3530,7 @@ def parse_declarative_spec(
 
         if mname not in used_macros:
             used_macros.append(mname)
-        ev_expr = _expand(macro.expr) if macro.kind in ("forbid", "eventually") else None
+        ev_expr = _expand(macro.expr) if macro.kind in ("forbid", "eventually", "assume", "init") else None
         ae_pair = (_expand(macro.trigger), _expand(macro.goal)) if macro.kind == "always_eventually" else None
         if mname in disabled_macros:
             skipped_macro_kind = True
@@ -3476,6 +3541,12 @@ def parse_declarative_spec(
         elif macro.kind == "eventually":
             assert ev_expr is not None
             eventuallies.append(ev_expr)
+        elif macro.kind == "assume":
+            assert ev_expr is not None
+            assumes.append(ev_expr)
+        elif macro.kind == "init":
+            assert ev_expr is not None
+            inits.append(ev_expr)
         else:
             assert ae_pair is not None
             always_eventuallies.append(ae_pair)
@@ -3768,6 +3839,25 @@ def emit_xry(spec: DeclarativeSpec) -> str:
             ]
             if unframed_container:
                 ef = f"({ef} and unchanged({', '.join(unframed_container)}))"
+            havoc_tauts: list[str] = []
+            for d in spec.decls:
+                if d.is_container_internal or d.xry_name not in mod_set:
+                    continue
+                if re.search(rf"\bnext\.{re.escape(d.xry_name)}\b", ef):
+                    continue
+                if re.search(rf"\bunchanged\([^)]*\b{re.escape(d.xry_name)}\b", ef):
+                    continue
+                if d.kind in ("flag", "var"):
+                    havoc_tauts.append(f"(next.{d.xry_name} or not next.{d.xry_name})")
+                elif d.kind in ("counter", "int"):
+                    lo = d.values[0]
+                    havoc_tauts.append(f"(next.{d.xry_name} == {lo} or next.{d.xry_name} != {lo})")
+                else:
+                    xv0 = d.xry_values[0]
+                    havoc_tauts.append(f"(next.{d.xry_name}=={xv0} or next.{d.xry_name}!={xv0})")
+            if havoc_tauts:
+                taut_str = " and ".join(havoc_tauts)
+                ef = taut_str if ef == "true" else f"({ef} and {taut_str})"
             lines.append(f"action {act.xry_name}: {g} => {ef}")
     elif not spec.raw_trans:
         lines.append("trans false")
@@ -4391,6 +4481,7 @@ def run_declarative_gate(schema_path: Path) -> tuple[bool, dict[str, Any]]:
     passed_expects: set[str] = set()
     used_in_examples: set[str] = set()
     violation_examples_by_macro: dict[str, list[SchemaExample]] = {}
+    verified_examples_by_macro: dict[str, list[SchemaExample]] = {}
 
     if not schema.examples:
         msg = "declarative schema must define [[examples]] with at least one VERIFIED and one VIOLATION case"
@@ -4458,6 +4549,8 @@ def run_declarative_gate(schema_path: Path) -> tuple[bool, dict[str, Any]]:
                 used_in_examples.add(mname)
                 if ex.expect == "VIOLATION":
                     violation_examples_by_macro.setdefault(mname, []).append(ex)
+                elif ex.expect == "VERIFIED":
+                    verified_examples_by_macro.setdefault(mname, []).append(ex)
             print(f"[domain]   example {ex.name}: ok ({res.status}; {res.detail})")
 
     if schema.examples and not ({"VERIFIED", "VIOLATION"} <= passed_expects):
@@ -4471,6 +4564,39 @@ def run_declarative_gate(schema_path: Path) -> tuple[bool, dict[str, Any]]:
             msg = f"custom macro {pname!r} is not exercised by any passing [[examples]] entry"
             report["failures"].append(msg)
             print(f"[domain]   FAIL: {msg}")
+            continue
+        macro_obj = schema.properties[pname]
+        if macro_obj.kind in ("assume", "init"):
+            ver_exs = verified_examples_by_macro.get(pname, [])
+            if not ver_exs:
+                msg = f"custom macro {pname!r} ({macro_obj.kind}) has no VERIFIED example confirming it is non-vacuous"
+                report["failures"].append(msg)
+                print(f"[domain]   FAIL: {msg}")
+                continue
+            caught = False
+            for vex in ver_exs:
+                mut_res = _verify_one_declarative(
+                    schema,
+                    vex.spec,
+                    base_dir=schema.path.parent,
+                    source_name=f"{schema.path.name}#macro_check:{pname}:{vex.name}",
+                    emit_xry_path=None,
+                    auto_steps=vex.auto_steps,
+                    require_reference=False,
+                    reference_timeout=60.0,
+                    max_states=DEFAULT_EXPLICIT_MAX_STATES,
+                    disabled_macros=frozenset({pname}),
+                )
+                if mut_res.status != "VERIFIED":
+                    caught = True
+                    break
+            if not caught:
+                msg = (
+                    f"custom macro {pname!r} appears vacuous/dead: "
+                    "disabling it did not change its VERIFIED example"
+                )
+                report["failures"].append(msg)
+                print(f"[domain]   FAIL: {msg}")
             continue
         viol_exs = violation_examples_by_macro.get(pname, [])
         if not viol_exs:
