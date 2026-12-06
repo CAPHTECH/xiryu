@@ -5,16 +5,30 @@ import sys
 
 
 def _needs_fixed_hashseed(argv: list[str]) -> bool:
-    if sys.flags.hash_randomization == 0 or os.environ.get("_XIRYU_HASHSEED_REEXEC") == "1":
+    # -E / -I ignore PYTHONHASHSEED, so a re-exec could not fix it (the cache is then skipped).
+    if (
+        sys.flags.hash_randomization == 0
+        or sys.flags.ignore_environment
+        or os.environ.get("_XIRYU_HASHSEED_REEXEC") == "1"
+    ):
         return False
     first_pos = next((a for a in argv if not a.startswith("-")), "")
-    return first_pos == "domain" or any(a == "--domain" or a.startswith("--domain=") for a in argv)
+    # argparse accepts unambiguous prefixes (`--dom approval_flow`, `--doma=...`).
+    return first_pos == "domain" or any(
+        len(a.split("=", 1)[0]) >= 3 and "--domain".startswith(a.split("=", 1)[0]) for a in argv
+    )
 
 
 if __name__ == "__main__" and _needs_fixed_hashseed(sys.argv[1:]):
+    import subprocess as _subprocess
+
     os.environ["PYTHONHASHSEED"] = "0"
     os.environ["_XIRYU_HASHSEED_REEXEC"] = "1"
-    os.execv(sys.executable, [sys.executable, *sys.argv])
+    # Keep the interpreter flags (-O, -X, -W, -s, ...) of the original invocation.
+    os.execv(
+        sys.executable,
+        [sys.executable, *_subprocess._args_from_interpreter_flags(), *sys.argv],
+    )
 
 os.environ.pop("_XIRYU_HASHSEED_REEXEC", None)
 

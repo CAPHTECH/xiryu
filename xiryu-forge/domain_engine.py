@@ -127,6 +127,9 @@ _ACTIVE_FORK_TASKS: set[tuple[int, int, str]] = set()
 _ACTIVE_REF_HANDLES: set[tuple[Any, Any]] = set()
 _ACTIVE_GATE_POOLS: list[Any] = []
 _ACTIVE_TEMP_DIRS: set[str] = set()
+# Subprocess sessions (pgid == pid) to SIGKILL on termination (hash-seed probes).
+_ACTIVE_PGIDS: set[int] = set()
+_TERM_SIGNALS = tuple(s for s in (getattr(signal, 'SIGTERM', None), getattr(signal, 'SIGHUP', None)) if s is not None)
 
 
 def _effective_cpu_count() -> int:
@@ -221,6 +224,26 @@ def _reset_child_signals() -> None:
                 signal.signal(sig, signal.SIG_DFL)
             except (ValueError, OSError):
                 pass
+    # A child forked inside `_termination_blocked()` inherits the blocked mask.
+    if hasattr(signal, "pthread_sigmask") and _TERM_SIGNALS:
+        try:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, _TERM_SIGNALS)
+        except (ValueError, OSError):
+            pass
+
+
+@contextlib.contextmanager
+def _termination_blocked():
+    """Hold SIGTERM/SIGHUP while a child is created and registered, so the termination handler
+    never runs between fork and registration (that child would be missed and orphaned)."""
+    if not (hasattr(signal, "pthread_sigmask") and _TERM_SIGNALS):
+        yield
+        return
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, _TERM_SIGNALS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
 
 
 def _terminate_gate_pool(pool: Any) -> None:
@@ -290,13 +313,109 @@ def _cleanup_active_children() -> None:
 atexit.register(_cleanup_active_children)
 
 
+def _mkdtemp_tracked(prefix: str) -> str:
+    """mkdtemp + register in `_ACTIVE_TEMP_DIRS` with no termination window in between."""
+    with _termination_blocked():
+        d = tempfile.mkdtemp(prefix=prefix)
+        _ACTIVE_TEMP_DIRS.add(d)
+    return d
+
+
+@contextlib.contextmanager
+def _tracked_tempdir(prefix: str):
+    d = _mkdtemp_tracked(prefix)
+    try:
+        yield d
+    finally:
+        _ACTIVE_TEMP_DIRS.discard(d)
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _terminate_now(signum: int) -> None:
+    """SIGTERM/SIGHUP handler body: SIGKILL every tracked child (fork tasks and reference children
+    in their own sessions, probe sessions, gate pool workers), reap them, remove tracked temp dirs,
+    then end this process by the same signal. Never returns and never raises."""
+    global _AUDIT_DEPTH, _AUDIT_ENFORCE_DEPTH, _IN_AUDIT_HOOK
+    # The signal can land inside an enforced domain-purity audit scope; the cleanup below
+    # (os.scandir in rmtree, ...) must not be vetoed by that hook.
+    _AUDIT_DEPTH = 0
+    _AUDIT_ENFORCE_DEPTH = 0
+    _IN_AUDIT_HOOK = True
+    try:
+        os.write(2, f"[xiryu] ERROR: terminated by signal {signum}\n".encode())
+    except OSError:
+        pass
+    pids: list[int] = []
+
+    def _kill_group(pid: int) -> None:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+    try:
+        for pid, _r_fd, _tmp in list(_ACTIVE_FORK_TASKS):
+            if pid > 0:
+                _kill_group(pid)
+                pids.append(pid)
+        for proc, _conn in list(_ACTIVE_REF_HANDLES):
+            pid = getattr(proc, "pid", None)
+            if pid:
+                _kill_group(pid)
+                pids.append(pid)
+        for pgid in list(_ACTIVE_PGIDS):
+            _kill_group(pgid)
+            pids.append(pgid)
+        for pool in list(_ACTIVE_GATE_POOLS):
+            for w in list(getattr(pool, "_pool", ()) or ()):
+                pid = getattr(w, "pid", None)
+                if pid:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    pids.append(pid)
+        deadline = time.monotonic() + 5.0
+        pending = set(pids)
+        while pending and time.monotonic() < deadline:
+            for pid in list(pending):
+                try:
+                    done, _st = os.waitpid(pid, os.WNOHANG)
+                except ChildProcessError:
+                    done = pid
+                except OSError:
+                    done = pid
+                if done:
+                    pending.discard(pid)
+            if pending:
+                time.sleep(0.01)
+        for tdir in list(_ACTIVE_TEMP_DIRS) + [t for _p, _r, t in list(_ACTIVE_FORK_TASKS) if t]:
+            try:
+                shutil.rmtree(tdir, ignore_errors=True)
+            except BaseException:
+                pass
+    finally:
+        try:
+            signal.signal(signum, signal.SIG_DFL)
+            if hasattr(signal, "pthread_sigmask"):
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, (signum,))
+            os.kill(os.getpid(), signum)
+        finally:
+            os._exit(128 + signum)
+
+
 @contextlib.contextmanager
 def _install_termination_handlers():
     """Convert SIGTERM/SIGHUP into `_TerminationSignal` cleanly so process groups and tempdirs clean up."""
     installed: list[tuple[int, Any]] = []
 
     def _on_sig(signum: int, _frame: Any) -> None:
-        raise _TerminationSignal(signum)
+        # Do NOT raise: untrusted-code wrappers catch BaseException, so an exception could be
+        # swallowed and the run would continue to a verdict (exit 0). Clean up and die instead.
+        _terminate_now(signum)
 
     for sig_name in ("SIGTERM", "SIGHUP"):
         sig = getattr(signal, sig_name, None)
@@ -1905,33 +2024,38 @@ ref_m = load("reference_snapshot.py", "_hs_ref")
 trans_m = load("translator_snapshot.py", "_hs_trans")
 gen_m = load("generator_snapshot.py", "_hs_gen")
 rows = {}
-texts = list(cfg["examples"])
+texts = [(f"example {name}", txt) for name, txt in cfg["examples"]]
 for i in range(cfg["n_gen"]):
     try:
         g = gen_m.generate(cfg["seed"], i)
         txt = g[0] if isinstance(g, tuple) else g
     except BaseException as err:
-        rows[f"gen_err:{i}"] = ("exc", type(err).__name__, str(err))
         continue
-    if not isinstance(txt, str):
-        rows[f"gen_err:{i}"] = ("bad_type", type(txt).__name__)
-        continue
-    texts.append((f"gen:{i}", txt))
+    if isinstance(txt, str):
+        texts.append((f"generated program (seed={cfg['seed']}, index={i})", txt))
+def outcome(label, fn, txt):
+    if fn is None:
+        return "absent"
+    try:
+        res = fn(txt)
+    except ValueError:
+        return "ValueError"
+    except BaseException as err:
+        return type(err).__name__
+    if label == "evaluate" and isinstance(res, dict):
+        return [res.get("status"), res.get("violation_depth")]
+    return "ok"
+# Only observable verdict-level behaviour is compared (verdict, violation depth, which entry point
+# rejects the input). Declaration order in the .xry text or the wording of an error message may
+# legitimately follow set order; the CLI pins PYTHONHASHSEED=0 anyway.
 for key, txt in texts:
-    rec = [txt]
-    for label, fn in (("t", trans_m.translate), ("e", ref_m.evaluate), ("s", getattr(ref_m, "semantics", None))):
-        if fn is None:
-            rec.append((label, "absent"))
-            continue
-        try:
-            rec.append((label, "ok", fn(txt)))
-        except ValueError as err:
-            rec.append((label, "ve", str(err)))
-        except BaseException as err:
-            rec.append((label, "exc", type(err).__name__, str(err)))
-    rows[key] = rec
-digest = hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":"), default=repr).encode("utf-8")).hexdigest()
-sys.stdout.write(digest)
+    k = hashlib.sha256(txt.encode("utf-8")).hexdigest()[:16]
+    rows[k] = [key] + [
+        outcome(label, fn, txt)
+        for label, fn in (("translate", trans_m.translate), ("evaluate", ref_m.evaluate),
+                          ("semantics", getattr(ref_m, "semantics", None)))
+    ]
+sys.stdout.write(json.dumps(rows, sort_keys=True))
 """
 
 
@@ -1961,17 +2085,19 @@ def _check_hashseed_determinism(
     try:
         for hs in _HASHSEED_PROBE_SEEDS:
             env = dict(base_env, PYTHONHASHSEED=hs)
-            p = subprocess.Popen(
-                [sys.executable, "-c", _HASHSEED_PROBE_CODE],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                env=env,
-                start_new_session=True,
-            )
-            procs.append((hs, p))
-        digests: dict[str, str] = {}
+            with _termination_blocked():
+                p = subprocess.Popen(
+                    [sys.executable, "-c", _HASHSEED_PROBE_CODE],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    env=env,
+                    start_new_session=True,
+                )
+                procs.append((hs, p))
+                _ACTIVE_PGIDS.add(p.pid)
+        digests: dict[str, dict] = {}
         for hs, p in procs:
             try:
                 out, err = p.communicate(input=payload, timeout=30)
@@ -1980,15 +2106,36 @@ def _check_hashseed_determinism(
             if p.returncode != 0:
                 msg = " ".join((err or out).split())[:300]
                 return "structure_or_independence", f"domain code failed under PYTHONHASHSEED={hs}: {msg or f'exit {p.returncode}'}"
-            digests[hs] = out.strip()
-        ref_d = digests.get(_HASHSEED_PROBE_SEEDS[0], "")
-        for hs in _HASHSEED_PROBE_SEEDS[1:]:
-            if digests.get(hs, "") != ref_d:
-                return (
-                    "verdict_mismatch",
-                    f"non-deterministic domain output across PYTHONHASHSEED (seed={_HASHSEED_PROBE_SEEDS[0]} vs seed={hs}; "
-                    "remove unordered set/dict iteration order dependencies)",
-                )
+            if not out.strip():
+                # Domain code ended the probe process itself (e.g. os._exit(0)); the gate's own
+                # checks report that with a precise reason, so this seed just adds no evidence.
+                continue
+            try:
+                digests[hs] = json.loads(out)
+            except ValueError:
+                return "structure_or_independence", f"domain hash-seed determinism probe (PYTHONHASHSEED={hs}) gave no result"
+        seeds_seen = [hs for hs in _HASHSEED_PROBE_SEEDS if hs in digests]
+        if len(seeds_seen) < 2:
+            return "", ""
+        hs0 = seeds_seen[0]
+        ref_rows = digests[hs0]
+        for hs in seeds_seen[1:]:
+            rows = digests[hs]
+            # Programs are keyed by text, so a generator that orders its output differently is
+            # compared on the programs both runs produced.
+            for k in sorted(set(ref_rows) & set(rows)):
+                if rows[k] != ref_rows[k]:
+                    a, b = ref_rows[k], rows[k]
+                    diff = [
+                        f"{fn}: {x} vs {y}"
+                        for fn, x, y in zip(("translate", "evaluate", "semantics"), a[1:], b[1:])
+                        if x != y
+                    ]
+                    return (
+                        "verdict_mismatch",
+                        f"domain verdict depends on PYTHONHASHSEED on {a[0]} ({'; '.join(diff)}; "
+                        f"seed={hs0} vs seed={hs}; remove unordered set/dict iteration order dependencies)",
+                    )
         return "", ""
     finally:
         for _hs, p in procs:
@@ -2004,6 +2151,7 @@ def _check_hashseed_determinism(
                     p.wait(timeout=5)
                 except Exception:
                     pass
+            _ACTIVE_PGIDS.discard(p.pid)
 
 
 @dataclass(frozen=True)
@@ -2139,8 +2287,7 @@ def _run_domain_gate_with_snapshot_impl(
     if static_inelig:
         audit_reasons.append(static_inelig)
 
-    with tempfile.TemporaryDirectory(prefix="xiryu-domain-gate-") as tmpdir:
-        _ACTIVE_TEMP_DIRS.add(tmpdir)
+    with _tracked_tempdir("xiryu-domain-gate-") as tmpdir:
         try:
             return _run_gate_body_in_tmpdir(
                 name, count, seed, eff_fresh_count, eff_fresh_seed, workers, quiet,
@@ -2262,17 +2409,18 @@ def _run_gate_body_in_tmpdir(
         worker_tmp = tmp_path / "_tmp"
         worker_tmp.mkdir(exist_ok=True)
         n_workers = workers if workers is not None else min(32, max(1, _effective_cpu_count()))
-        pool = (
-            mp.Pool(
-                n_workers,
-                initializer=_init_worker,
-                initargs=worker_initargs + (str(worker_tmp),),
+        with _termination_blocked():
+            pool = (
+                mp.Pool(
+                    n_workers,
+                    initializer=_init_worker,
+                    initargs=worker_initargs + (str(worker_tmp),),
+                )
+                if n_workers > 1
+                else None
             )
-            if n_workers > 1
-            else None
-        )
-        if pool is not None:
-            _ACTIVE_GATE_POOLS.append(pool)
+            if pool is not None:
+                _ACTIVE_GATE_POOLS.append(pool)
         deadline = time.monotonic() + GATE_POOL_TIMEOUT_S
         pool_completed = False
         # mp.Pool silently replaces a worker that died (e.g. os._exit in domain code) and its task
@@ -2903,7 +3051,7 @@ def _reference_child(
 
 
 def _load_module_from_source(src: str, mod_name: str, *, enforce_audit: bool = False):
-    with tempfile.TemporaryDirectory(prefix="xiryu-domain-ref-") as td:
+    with _tracked_tempdir("xiryu-domain-ref-") as td:
         sp = Path(td) / "reference_snapshot.py"
         sp.write_text(src, encoding="utf-8")
         sp.chmod(0o444)
@@ -2954,14 +3102,17 @@ def _start_reference_budgeted(
     pconn_fd = -1
     ref_dir = ""
     try:
-        ref_dir = tempfile.mkdtemp(prefix="xiryu-domain-ref-")
-        _ACTIVE_TEMP_DIRS.add(ref_dir)
+        ref_dir = _mkdtemp_tracked("xiryu-domain-ref-")
         ref_file = Path(ref_dir) / "reference_snapshot.py"
         ref_file.write_text(snapshot.ref_src, encoding="utf-8")
         ref_file.chmod(0o444)
 
         parent_conn, child_conn = ctx.Pipe(duplex=False)
-        inherited_fds = tuple(_ACTIVE_PARENT_PIPE_FDS) if start_method == "fork" else ()
+        # A forked child must also close the parent's end of its own pipe, or a child whose
+        # parent died blocks forever writing a large payload (it holds the read end itself).
+        inherited_fds = (
+            tuple(_ACTIVE_PARENT_PIPE_FDS) + (parent_conn.fileno(),) if start_method == "fork" else ()
+        )
         proc = ctx.Process(
             target=_reference_child,
             args=(
@@ -2976,15 +3127,16 @@ def _start_reference_budgeted(
             ),
             daemon=True,
         )
-        proc.start()
+        with _termination_blocked():
+            proc.start()
+            _ACTIVE_REF_HANDLES.add((proc, parent_conn))
+            try:
+                pconn_fd = parent_conn.fileno()
+            except Exception:
+                pconn_fd = -1
+            if pconn_fd >= 0:
+                _ACTIVE_PARENT_PIPE_FDS.add(pconn_fd)
         child_conn.close()
-        try:
-            pconn_fd = parent_conn.fileno()
-        except Exception:
-            pconn_fd = -1
-        if pconn_fd >= 0:
-            _ACTIVE_PARENT_PIPE_FDS.add(pconn_fd)
-        _ACTIVE_REF_HANDLES.add((proc, parent_conn))
         return proc, parent_conn, t0, timeout_s, memory_mb, func, ref_dir
     except (XiryuError, KeyboardInterrupt, _TerminationSignal):
         if parent_conn is not None:
@@ -3595,13 +3747,15 @@ def _spawn_fork_task(fn, *args) -> tuple[int, int, str]:
     """Run `fn(*args)` in a forked child process (own session/pgid, clean FDs, TMPDIR); return `(pid, read_fd, tmp_dir)`."""
     sys.stdout.flush()
     sys.stderr.flush()
-    tmp_dir = tempfile.mkdtemp(prefix="xiryu-phase-")
-    _ACTIVE_TEMP_DIRS.add(tmp_dir)
+    tmp_dir = _mkdtemp_tracked("xiryu-phase-")
     r_fd, w_fd = os.pipe()
     fds_to_close = tuple(_ACTIVE_PARENT_PIPE_FDS)
+    blocked = _termination_blocked()
+    blocked.__enter__()
     try:
         pid = os.fork()
     except BaseException:
+        blocked.__exit__(None, None, None)
         _ACTIVE_TEMP_DIRS.discard(tmp_dir)
         os.close(r_fd)
         os.close(w_fd)
@@ -3642,10 +3796,13 @@ def _spawn_fork_task(fn, *args) -> tuple[int, int, str]:
             exit_code = 1
         finally:
             os._exit(exit_code)
-    os.close(w_fd)
-    task = (pid, r_fd, tmp_dir)
-    _ACTIVE_PARENT_PIPE_FDS.add(r_fd)
-    _ACTIVE_FORK_TASKS.add(task)
+    try:
+        os.close(w_fd)
+        task = (pid, r_fd, tmp_dir)
+        _ACTIVE_PARENT_PIPE_FDS.add(r_fd)
+        _ACTIVE_FORK_TASKS.add(task)
+    finally:
+        blocked.__exit__(None, None, None)
     return task
 
 
@@ -4202,7 +4359,8 @@ def _verify_specs_with_snapshot(
 #   - all Python code under xiryu-forge/ plus xiryu.py,
 #   - native ELF/Mach-O xiryu-kernel, cadical, and python binaries plus resolved shared libraries,
 #   - curated runtime environment variables affecting Python/linker/kernel/CaDiCaL behavior, and
-#   - Python version/platform, gate configuration, fixed PYTHONHASHSEED=0, and cache TTL.
+#   - Python version/platform, interpreter flags (sys.flags, -W, -X), gate configuration and
+#     fixed PYTHONHASHSEED=0 (the TTL is checked when a record is loaded, not hashed).
 # ---------------------------------------------------------------------------
 
 GATE_CACHE_SCHEMA_VERSION = 3
@@ -4478,6 +4636,10 @@ def _compute_gate_fingerprint(
         "engine_coverage_min": dict(sorted(ENGINE_COVERAGE_MIN.items())),
         "python_version": sys.version,
         "platform": sys.platform,
+        # Interpreter flags change behaviour (-O strips asserts, -X options, warning filters).
+        "python_flags": [[f, getattr(sys.flags, f)] for f in sorted(dir(sys.flags)) if not f.startswith(("_", "n_")) and f not in ("count", "index")],
+        "python_warnoptions": list(sys.warnoptions),
+        "python_xoptions": sorted((str(k), str(v)) for k, v in sys._xoptions.items()),
         "env": env_filtered,
     }
     _hash_chunk(h, "meta", _canonical_json_bytes(meta))

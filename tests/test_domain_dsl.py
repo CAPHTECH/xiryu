@@ -2213,6 +2213,41 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             domain_engine._verify_one_spec(cached_snap_ref, safe_spec, None, None, 10.0, 2048)
         self.assertIn("domain purity violation", str(cm_r.exception))
 
+    def test_b2_hashseed_probe_compares_verdicts_not_text(self):
+        """The multi-seed probe rejects verdicts that depend on PYTHONHASHSEED, but not output
+        that merely follows set order (declaration order, error wording)."""
+        srcs = {f: (APPROVAL_DIR / f).read_text(encoding="utf-8") for f in domain_engine._SNAPSHOT_FILES}
+        examples = sorted(
+            (p.name, p.read_text(encoding="utf-8")) for p in EX_DIR.glob("*.aflow")
+        )
+        set_order = srcs["translator.py"].replace(
+            "    for f in spec.flags:\n        lines.append(f\"var flg_{f}\")",
+            "    for f in set(spec.flags):\n        lines.append(f\"var flg_{f}\")",
+        )
+        self.assertNotEqual(set_order, srcs["translator.py"])
+        verdict_dep = srcs["reference.py"].replace(
+            "def evaluate(text: str, mutant: str | None = None) -> dict:\n",
+            "def evaluate(text: str, mutant: str | None = None) -> dict:\n"
+            "    if next(iter({'drop', 'keep', 'x1', 'x2', 'x3'})) == 'drop':\n"
+            "        text = '\\n'.join(l for l in text.splitlines() if 'skip_to_pay' not in l)\n",
+        )
+        self.assertNotEqual(verdict_dep, srcs["reference.py"])
+        for label, trans, ref, expect_kind in (
+            ("shipped", srcs["translator.py"], srcs["reference.py"], ""),
+            ("set-ordered declarations", set_order, srcs["reference.py"], ""),
+            ("hash-dependent verdict", srcs["translator.py"], verdict_dep, "verdict_mismatch"),
+        ):
+            with self.subTest(domain=label), tempfile.TemporaryDirectory() as td:
+                d = Path(td)
+                (d / "translator_snapshot.py").write_text(trans, encoding="utf-8")
+                (d / "reference_snapshot.py").write_text(ref, encoding="utf-8")
+                (d / "generator_snapshot.py").write_text(srcs["generator.py"], encoding="utf-8")
+                kind, msg = domain_engine._check_hashseed_determinism(d, examples, 2026, 10)
+                self.assertEqual(kind, expect_kind, msg)
+                if expect_kind:
+                    self.assertIn("evaluate:", msg)
+                    self.assertIn("unsafe_pay_without_approval.aflow", msg)
+
     def test_m1_sigterm_and_sighup_cleanup_no_leaks(self):
         heavy_spec = (
             "horizon 12\nstates a, b, c\ninitial a\nroles r\n"
@@ -2246,26 +2281,43 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             )
             self.assertEqual(p_prime.returncode, 0, p_prime.stdout + p_prime.stderr)
 
-            for sig in (signal.SIGTERM, signal.SIGHUP):
-                with self.subTest(sig=sig.name):
+            def marked_pids(mark: str) -> list[int]:
+                # Children call setsid(), so process-group checks cannot see them: find every
+                # descendant by an environment marker instead (fork children keep the environ).
+                found = []
+                for d in os.listdir("/proc"):
+                    if d.isdigit():
+                        try:
+                            if mark.encode() in Path(f"/proc/{d}/environ").read_bytes():
+                                found.append(int(d))
+                        except OSError:
+                            pass
+                return found
+
+            # delay 0: the signal lands as the first temp dir appears (cached translator loading
+            # under the purity audit, where a raised exception used to be swallowed -> exit 0).
+            for sig, delay in ((signal.SIGTERM, 0.0), (signal.SIGTERM, 0.3), (signal.SIGHUP, 0.0), (signal.SIGHUP, 0.3)):
+                with self.subTest(sig=sig.name, delay=delay):
+                    mark = f"XIRYU_TEST_MARK={os.getpid()}_{sig.value}_{delay}"
                     p = subprocess.Popen(
                         [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", *specs],
-                        cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                        cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        env=dict(env, XIRYU_TEST_MARK=mark.split("=", 1)[1]),
                         start_new_session=True,
                     )
                     deadline = time.monotonic() + 10.0
                     while time.monotonic() < deadline:
                         if any(tdir.iterdir()):
                             break
-                        time.sleep(0.05)
-                    pgid = p.pid
+                        time.sleep(0.005)
+                    time.sleep(delay)
                     os.kill(p.pid, sig)
-                    out, _ = p.communicate(timeout=10)
+                    out, _ = p.communicate(timeout=30)
                     self.assertEqual(p.returncode, -sig.value, out.decode(errors="replace"))
+                    time.sleep(0.5)
                     left_tmp = [x.name for x in tdir.iterdir() if x.name.startswith("xiryu-")]
                     self.assertEqual(left_tmp, [], f"leaked temp dirs after {sig.name}: {left_tmp}")
-                    pg_check = subprocess.run(["pgrep", "-g", str(pgid)], capture_output=True, text=True)
-                    self.assertNotEqual(pg_check.returncode, 0, f"leaked pgid members: {pg_check.stdout}")
+                    self.assertEqual(marked_pids(mark), [], f"leaked child processes after {sig.name}")
 
     def test_m1_m2_env_curation_effective_cpu_and_solo_retry(self):
         # 1. m1: unrelated TMPDIR/SHLVL reuse cache; PYTHONPATH invalidates cache.
