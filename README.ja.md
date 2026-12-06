@@ -111,6 +111,7 @@ python3 xiryu.py domain new my_domain requirements.md --llm-cmd "claude -p"
 | | `ERROR: DOMAIN MISMATCH: ...` | 2 | `translator pipeline=A, reference=B` は判定の食い違い、`1-step translation validation failed ...` は生成された遷移系そのものの食い違い（ドメインの用語で書いた反例 `s`, `s'` 付き）。どちらも結果は出さない（`translator.py` と `reference.py` の少なくとも一方の誤り）。ライブ関門の不合格や `reference.py` の異常終了も終了コード 2。 |
 | | `ERROR: ... no verdict ... could not confirm within its budget` | 2 | `reference.py` の探索が `--reference-timeout`（既定 60 秒）または `--reference-memory`（既定 2048 MiB）を超え、しかも翻訳検証に合格していない（または使えない）。翻訳検証に合格している場合は上の 2 行を参照。 |
 | `meta` | `[meta] ...` の各行 | 0 / 1 / 2 | ミュータントは `rule` / `trans` / `fair` / `weak_fair` / `strong_fair` の各行を消したもの、および各 `action` のガードを `true` にしたもの。0: 元の仕様が VERIFIED で、ミュータントが1つ以上あり、すべてが `VIOLATION`（`PASS (caught)`）。1: 元の仕様が VERIFIED でない（`FAIL`）、ミュータントが1つもない（`FAIL`）、またはミュータントが VERIFIED のまま（`WARN`）か `UNDECIDED`（INCONCLUSIVE / VACUOUS / REJECTED / SPEC ERROR。検出扱いにしない）。2: SPEC ERROR / ERROR。 |
+| `refine design.xry req.xry map.txt` | `REFINES` / `REFINEMENT VIOLATION` / エラー | 0 / 1 / 2 | [安全性の詳細化](docs/refinement.en.md)を検査する。抽象状態が変わらないステップを許し、カーネルが受理した DRAT 証明か、再評価した反例を根拠に判定する。 |
 | `prove` | `VERIFIED` | 0 | すべての `(def ...)` が `xiryu-tt` で型検査に通った。 |
 | | `REJECTED` | 1 | 型検査に通らない def がある、またはファイルを構文解析できない。途中の def で失敗しても先行する `QED [name]` 行は表示される（`prove` では REJECTED が通常の否定の答えなので 1）。 |
 | | `ERROR` | 2 | `xiryu-tt` がない、ファイルを読めない、または `xiryu-tt` がシグナルで終了した・0 と 1 以外の終了コードで終わった。 |

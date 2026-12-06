@@ -145,6 +145,11 @@ def main() -> None:
     p_prove = sub.add_parser("prove", help="Check a dependent-type theorem proof (.xrytt) via xiryu-tt")
     p_prove.add_argument("proof", type=Path)
 
+    p_refine = sub.add_parser("refine", help="Check stuttering safety refinement between .xry specs")
+    p_refine.add_argument("design", type=Path)
+    p_refine.add_argument("requirements", type=Path)
+    p_refine.add_argument("mapping", type=Path)
+
     p_domain = sub.add_parser("domain", help="Manage, gate-check, forge, and verify domain DSLs")
     dom_sub = p_domain.add_subparsers(dest="domain_cmd", required=True)
 
@@ -392,6 +397,14 @@ def _dispatch(args: argparse.Namespace) -> None:
         if res.detail:
             print(res.detail)
         sys.exit(0 if res.status == "VERIFIED" else 1)
+
+    elif args.cmd == "refine":
+        import refine
+
+        try:
+            sys.exit(refine.run(args.design, args.requirements, args.mapping))
+        except (RecursionError, MemoryError) as e:
+            raise XiryuError(f"refine: resource limit ({type(e).__name__}); no verdict") from e
 
     elif args.cmd == "domain":
         if args.domain_cmd == "list":

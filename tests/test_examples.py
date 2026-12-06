@@ -27,6 +27,8 @@ CHECK_EXPECTED = {
 PROVE_EXPECTED = {
     "poc_theorem/add_zero.xrytt": ["QED [add]", "QED [add_zero_left]", "QED [add_zero_right]"],
 }
+# Inputs exercised together by tests/test_refine.py.
+REFINE_EXAMPLE = {"refine/design.xry", "refine/requirements.xry", "refine/map.txt"}
 # Raw CNF/DRAT pairs checked directly by the kernel.
 KERNEL_EXPECTED = {
     ("poc_rbac/rbac.cnf", "poc_rbac/rbac.drat"): 0,
@@ -38,7 +40,7 @@ DOCS = {"poc_approval/requirements.md", "poc_peterson/peterson_model.xry"}
 class ExampleInventoryTest(unittest.TestCase):
     def test_every_example_file_has_an_expectation(self):
         found = {str(p.relative_to(EXAMPLES)) for p in EXAMPLES.rglob("*") if p.is_file()}
-        known = set(CHECK_EXPECTED) | set(PROVE_EXPECTED) | DOCS
+        known = set(CHECK_EXPECTED) | set(PROVE_EXPECTED) | REFINE_EXAMPLE | DOCS
         for cnf, drat in KERNEL_EXPECTED:
             known |= {cnf, drat}
         self.assertEqual(found, known, "add new example files to the tables in this test")

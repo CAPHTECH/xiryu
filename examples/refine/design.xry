@@ -1,0 +1,19 @@
+mode bmc
+steps 6
+enum phase = draft | manager_review | finance_review | approved | paid
+var manager_ok
+var finance_ok
+int returns 0..2
+
+init phase==draft and not manager_ok and not finance_ok and returns==0
+rule (phase==draft or phase==manager_review) -> (not manager_ok and not finance_ok)
+rule phase==finance_review -> (manager_ok and not finance_ok)
+rule phase==approved -> (manager_ok and finance_ok)
+
+action send: phase==draft => next.phase==manager_review
+action manager_pass: phase==manager_review => next.phase==finance_review and next.manager_ok
+action send_back: phase==finance_review and returns<2 => next.phase==manager_review and not next.manager_ok and next.returns==returns+1
+action finance_pass: phase==finance_review => next.phase==approved and next.finance_ok
+action pay: phase==approved => next.phase==paid
+
+forbid phase==paid and not (manager_ok and finance_ok)

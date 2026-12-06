@@ -1,0 +1,3 @@
+# Both review states are abstractly submitted; the return counter is internal.
+stage := case (phase==draft) -> draft | (phase==manager_review or phase==finance_review) -> submitted | (phase==approved) -> approved | (phase==paid) -> paid
+authorized := manager_ok and finance_ok

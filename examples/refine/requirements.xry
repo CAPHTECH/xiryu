@@ -1,0 +1,13 @@
+mode induction
+steps 1
+enum stage = draft | submitted | approved | paid
+var authorized
+
+init stage==draft and not authorized
+rule stage==approved -> authorized
+
+action submit: stage==draft => next.stage==submitted
+action approve: stage==submitted => next.stage==approved and next.authorized
+action pay: stage==approved => next.stage==paid
+
+forbid stage==paid and not authorized
