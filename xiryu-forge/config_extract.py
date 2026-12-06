@@ -3,7 +3,7 @@
 Extracts security and availability properties from:
   - Docker Compose (`compose`): YAML or JSON
   - Kubernetes manifests (`k8s`): multi-doc YAML or JSON (Deployment, StatefulSet,
-    Service, NetworkPolicy, PodDisruptionBudget, List)
+    Service, Ingress, NetworkPolicy, PodDisruptionBudget, List)
   - Terraform plans (`terraform`): `terraform show -json` plan JSON
 
 Emits bounded `.dsl` `var`/`int`/`assume` (and optional `pool`) declarations with a
@@ -13,6 +13,7 @@ static or dynamic verification specs.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import ipaddress
 import json
 import math
 import re
@@ -52,14 +53,31 @@ _DSL_RESERVED_WORDS: frozenset[str] = frozenset({
 
 _DB_PORTS: frozenset[int] = frozenset({1433, 1521, 3306, 5432, 6379, 9042, 27017})
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1", "[::1]", "localhost"})
-_PUBLIC_CIDRS: frozenset[str] = frozenset({"0.0.0.0/0", "::/0"})
+_FULL_IPV4_NET = ipaddress.IPv4Network("0.0.0.0/0")
+_FULL_IPV6_NET = ipaddress.IPv6Network("::/0")
+
+
+def _validate_raw_name(name: str, kind: str = "identifier") -> str:
+    """Reject non-strings, newlines, and control characters in resource/service names."""
+    if not isinstance(name, str):
+        raise XiryuError(f"{kind} must be a string, got {type(name).__name__}")
+    if any(
+        ord(ch) < 32 or ord(ch) == 127 or (0x80 <= ord(ch) <= 0x9F) or ch in ("\u2028", "\u2029")
+        for ch in name
+    ):
+        raise XiryuError(f"{kind} {name!r} contains disallowed control or newline characters")
+    return name
+
+
+def _sanitize_comment(text: str) -> str:
+    """Strip control and newline characters from emitted `.dsl` comment text."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+", " ", str(text)).strip()
 
 
 # --------------------------------------------------------------------- Identifier Sanitizer
 def _dsl_ident(name: str) -> str:
     """Return a deterministic lowercase `.dsl` identifier that avoids reserved keywords."""
-    if not isinstance(name, str):
-        raise XiryuError(f"identifier source must be a string, got {type(name).__name__}")
+    _validate_raw_name(name, "identifier source")
     cleaned = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
     if not cleaned:
         cleaned = "item"
@@ -70,15 +88,16 @@ def _dsl_ident(name: str) -> str:
     return cleaned
 
 
-def _unique_ident(raw_name: str, used: set[str]) -> str:
-    base = _dsl_ident(raw_name)
-    cand = base
-    idx = 2
-    while cand in used:
-        cand = f"{base}_{idx}"
-        idx += 1
-    used.add(cand)
-    return cand
+def _register_ident(raw_name: str, used: dict[str, str], *, kind: str = "resource") -> str:
+    """Sanitize `raw_name` to a `.dsl` identifier and fail closed on collisions."""
+    ident = _dsl_ident(raw_name)
+    prev = used.get(ident)
+    if prev is not None:
+        raise XiryuError(
+            f"{kind} name {raw_name!r} collides with {prev!r} (both sanitize to DSL identifier {ident!r})"
+        )
+    used[ident] = raw_name
+    return ident
 
 
 # --------------------------------------------------------------------- Strict YAML-Subset Parser
@@ -91,12 +110,39 @@ class _LogicalLine:
     has_block_scalar: bool = False
 
 
-def _strip_yaml_comment(line: str, line_no: int) -> tuple[str, int, int]:
+def _starts_single_quote(text: str, idx: int, *, in_flow: bool = False) -> bool:
+    """Return True only when `'` at `idx` opens a single-quoted scalar token."""
+    if idx == 0:
+        return True
+    prev = text[idx - 1]
+    if prev.isspace():
+        return True
+    if in_flow and prev in "[:,{[":
+        return True
+    return False
+
+
+def _at_value_start(prefix: str, line_no: int) -> bool:
+    """Return True if `prefix` ends right where a YAML node/value begins."""
+    s = prefix.lstrip(" ")
+    while _is_seq_line(s):
+        s = s[1:].lstrip(" ")
+    if not s:
+        return True
+    sr = s.rstrip(" ")
+    if sr.endswith(":") and len(s) > len(sr):
+        colon_idx = _find_mapping_colon(sr, line_no)
+        return colon_idx == len(sr) - 1
+    return False
+
+
+def _strip_yaml_comment(line: str, line_no: int, *, in_flow: bool = False) -> tuple[str, int, int]:
     """Strip `# ...` comments outside quotes, returning `(stripped_text, bracket_depth, brace_depth)`."""
     in_single = False
     in_double = False
     bracket_depth = 0
     brace_depth = 0
+    flow_active = in_flow
     i = 0
     n = len(line)
     while i < n:
@@ -116,18 +162,28 @@ def _strip_yaml_comment(line: str, line_no: int) -> tuple[str, int, int]:
             if ch == '"':
                 in_double = False
         else:
-            if ch == "'":
+            if ch == "'" and _starts_single_quote(line, i, in_flow=flow_active):
                 in_single = True
             elif ch == '"':
                 in_double = True
             elif ch == "[":
-                bracket_depth += 1
+                if flow_active or _at_value_start(line[:i], line_no):
+                    flow_active = True
+                    bracket_depth += 1
             elif ch == "]":
-                bracket_depth -= 1
+                if flow_active:
+                    bracket_depth -= 1
+                    if not in_flow and bracket_depth == 0 and brace_depth == 0:
+                        flow_active = False
             elif ch == "{":
-                brace_depth += 1
+                if flow_active or _at_value_start(line[:i], line_no):
+                    flow_active = True
+                    brace_depth += 1
             elif ch == "}":
-                brace_depth -= 1
+                if flow_active:
+                    brace_depth -= 1
+                    if not in_flow and bracket_depth == 0 and brace_depth == 0:
+                        flow_active = False
             elif ch == "#" and (i == 0 or line[i - 1].isspace()):
                 line = line[:i]
                 break
@@ -231,6 +287,10 @@ def _parse_scalar(raw: str, line_no: int) -> Any:
             raise XiryuError(f"YAML parse error at line {line_no}: unexpected trailing text {rest!r} after quoted string")
         return val
     _check_unsupported_token_prefix(s, line_no)
+    if re.search(r":\s", s):
+        raise XiryuError(
+            f"YAML parse error at line {line_no}: ambiguous unquoted ': ' inside scalar value {s!r}"
+        )
     if s in ("null", "Null", "NULL", "~"):
         return None
     if s in ("true", "True", "TRUE"):
@@ -281,7 +341,7 @@ class _FlowParser:
             return val
         start = self.pos
         while self.pos < self.n and self.text[self.pos] not in stop_chars and self.text[self.pos] not in "[]{}":
-            if self.text[self.pos] in ('"', "'"):
+            if self.text[self.pos] == '"':
                 raise XiryuError(f"YAML parse error at line {self.line_no}: unexpected quote inside unquoted value")
             self.pos += 1
         raw = self.text[start : self.pos].strip()
@@ -424,7 +484,7 @@ def _find_mapping_colon(text: str, line_no: int) -> int | None:
             if ch == '"':
                 in_double = False
         else:
-            if ch == "'":
+            if ch == "'" and _starts_single_quote(text, i, in_flow=(b_depth > 0 or c_depth > 0)):
                 in_single = True
             elif ch == '"':
                 in_double = True
@@ -531,6 +591,8 @@ def _consume_block_scalar(
 
 def _preprocess_documents(text: str) -> list[list[_LogicalLine]]:
     """Split a YAML stream into documents of logical lines, stripping comments and handling `---`/`...`."""
+    if text.startswith("\ufeff"):
+        text = text[1:]
     norm = text.replace("\r\n", "\n").replace("\r", "\n")
     raw_lines = [(idx + 1, line) for idx, line in enumerate(norm.split("\n"))]
 
@@ -603,7 +665,7 @@ def _preprocess_documents(text: str) -> list[list[_LogicalLine]]:
                 nx_ws = nx_raw[: len(nx_raw) - len(nx_raw.lstrip(" \t"))]
                 if "\t" in nx_ws:
                     raise XiryuError(f"YAML parse error at line {nx_ln}: tabs are not allowed for YAML indentation")
-                nx_clean, nb, nc = _strip_yaml_comment(nx_raw, nx_ln)
+                nx_clean, nb, nc = _strip_yaml_comment(nx_raw, nx_ln, in_flow=True)
                 nx_trim = nx_clean.strip()
                 if nx_trim in ("---", "...") and (len(nx_clean) - len(nx_clean.lstrip(" "))) == 0:
                     raise XiryuError(f"YAML parse error at line {start_ln}: unclosed flow collection before {nx_trim!r}")
@@ -782,29 +844,29 @@ def parse_yaml_docs(text: str) -> list[Any]:
 
 # --------------------------------------------------------------------- Format Detection
 _K8S_WORKLOAD_KINDS = frozenset({"Deployment", "StatefulSet"})
-_K8S_RECOGNIZED_KINDS = frozenset({
+_K8S_SUPPORTED_KINDS = frozenset({
     "Deployment",
     "StatefulSet",
     "Service",
+    "Ingress",
     "NetworkPolicy",
     "PodDisruptionBudget",
+})
+_K8S_LIST_KINDS = frozenset({
     "List",
     "DeploymentList",
     "StatefulSetList",
     "ServiceList",
+    "IngressList",
     "NetworkPolicyList",
     "PodDisruptionBudgetList",
-    "DaemonSet",
-    "Pod",
-    "Ingress",
-    "ConfigMap",
-    "Secret",
-    "Namespace",
-    "ServiceAccount",
 })
+_K8S_RECOGNIZED_KINDS = _K8S_SUPPORTED_KINDS | _K8S_LIST_KINDS
 
 
 def _try_parse_json_or_yaml(text: str) -> list[Any]:
+    if text.startswith("\ufeff"):
+        text = text[1:]
     stripped = text.lstrip()
     if stripped.startswith("{") or stripped.startswith("["):
         try:
@@ -828,6 +890,8 @@ def _is_k8s_doc(doc: Any) -> bool:
 
 def detect_format(text: str, filename: str = "") -> str:
     """Auto-detect config format (`'compose' | 'k8s' | 'terraform'`), or raise `XiryuError`."""
+    if isinstance(text, str) and text.startswith("\ufeff"):
+        text = text[1:]
     if not isinstance(text, str) or not text.strip():
         raise XiryuError(f"cannot detect config format{f' for {filename!r}' if filename else ''}: empty input")
 
@@ -875,7 +939,7 @@ def _int_assume(name: str, lo: int, hi: int, value: int) -> list[str]:
 
 def _render_header(fmt: str, max_replicas: int) -> list[str]:
     return [
-        f"# Generated by xiryu domain extract --format {fmt}",
+        _sanitize_comment(f"# Generated by xiryu.py domain extract {fmt} <file>"),
         f"# max_replicas: {max_replicas}",
     ]
 
@@ -908,7 +972,18 @@ def _compose_has_healthcheck(svc: dict[str, Any]) -> bool:
         return False
     if hc.get("disable") is True:
         return False
-    return bool(hc.get("test")) or len(hc) > 0
+    test = hc.get("test")
+    if isinstance(test, str):
+        s = test.strip()
+        return bool(s) and s != "NONE"
+    if isinstance(test, list):
+        if not test:
+            return False
+        first = test[0]
+        if isinstance(first, str) and first.strip() == "NONE":
+            return False
+        return True
+    return False
 
 
 def _compose_replicas(svc: dict[str, Any], svc_name: str, max_replicas: int) -> int:
@@ -957,11 +1032,15 @@ def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = Fals
         raise XiryuError("Docker Compose config must define a non-empty `services:` mapping")
 
     # Deterministically assign unique sanitized identifiers sorted by sanitized key then raw name.
-    used_idents: set[str] = set()
-    raw_sorted = sorted(services.keys(), key=lambda k: (_dsl_ident(str(k)), str(k)))
+    for raw_key in services.keys():
+        if not isinstance(raw_key, str) or not raw_key:
+            raise XiryuError(f"Docker Compose service name must be a non-empty string, got {raw_key!r}")
+        _validate_raw_name(raw_key, "Docker Compose service name")
+    used_idents: dict[str, str] = {}
+    raw_sorted = sorted(services.keys(), key=lambda k: (_dsl_ident(k), k))
     svc_idents: dict[str, str] = {}
     for raw_name in raw_sorted:
-        svc_idents[raw_name] = _unique_ident(str(raw_name), used_idents)
+        svc_idents[raw_name] = _register_ident(raw_name, used_idents, kind="Docker Compose service")
 
     lines = _render_header("compose", max_replicas)
     any_public = False
@@ -977,20 +1056,30 @@ def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = Fals
         else:
             raise XiryuError(f"Docker Compose service {raw_name!r} must be a mapping")
 
+        if "extends" in svc_cfg:
+            raise XiryuError(
+                f"Docker Compose service {raw_name!r} uses unsupported `extends` key"
+            )
+
         s = svc_idents[raw_name]
         replicas = _compose_replicas(svc_cfg, raw_name, max_replicas)
+
+        network_mode = svc_cfg.get("network_mode")
+        if network_mode is not None and not isinstance(network_mode, str):
+            raise XiryuError(f"Docker Compose service {raw_name!r} `network_mode` must be a string")
+        is_host_net = isinstance(network_mode, str) and network_mode.strip().lower() == "host"
 
         ports = svc_cfg.get("ports") or []
         if not isinstance(ports, list):
             raise XiryuError(f"Docker Compose service {raw_name!r} `ports` must be a list")
-        is_public = any(_compose_port_is_public(p, raw_name) for p in ports)
+        is_public = is_host_net or any(_compose_port_is_public(p, raw_name) for p in ports)
         if is_public:
             any_public = True
 
         has_hc = _compose_has_healthcheck(svc_cfg)
         restart_always = svc_cfg.get("restart") == "always"
 
-        svc_lines.append(f"# service: {raw_name}")
+        svc_lines.append(f"# service: {_sanitize_comment(raw_name)}")
         svc_lines.extend(_bool_assume(f"svc_{s}_present", True))
         svc_lines.extend(_int_assume(f"cfg_{s}_replicas", 0, max_replicas, replicas))
         svc_lines.extend(_bool_assume(f"svc_{s}_public", is_public))
@@ -998,8 +1087,17 @@ def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = Fals
         svc_lines.extend(_bool_assume(f"svc_{s}_restart_always", restart_always))
 
         deps = _compose_depends_on(svc_cfg, raw_name)
-        dep_idents = sorted({svc_idents.get(d, _dsl_ident(d)) for d in deps})
-        for d_ident in dep_idents:
+        dep_map: dict[str, str] = {}
+        for d in deps:
+            _validate_raw_name(d, "Docker Compose dependency")
+            d_ident = svc_idents[d] if d in svc_idents else _dsl_ident(d)
+            prev_dep = dep_map.get(d_ident)
+            if prev_dep is not None and prev_dep != d:
+                raise XiryuError(
+                    f"Docker Compose dependency {d!r} collides with {prev_dep!r} (both sanitize to {d_ident!r})"
+                )
+            dep_map[d_ident] = d
+        for d_ident in sorted(dep_map.keys()):
             svc_lines.extend(_bool_assume(f"svc_{s}_depends_on_{d_ident}", True))
 
         pool_rows.append((len(pool_rows), True, is_public, has_hc, restart_always, replicas))
@@ -1038,7 +1136,7 @@ def _flatten_k8s_docs(docs: list[Any]) -> list[dict[str, Any]]:
         kind = doc.get("kind")
         if not isinstance(kind, str) or not kind:
             raise XiryuError("Kubernetes manifest is missing required `kind` field")
-        if kind == "List" or kind.endswith("List"):
+        if kind in _K8S_LIST_KINDS:
             items = doc.get("items")
             if items is None:
                 continue
@@ -1050,13 +1148,12 @@ def _flatten_k8s_docs(docs: list[Any]) -> list[dict[str, Any]]:
     return out
 
 
-def _parse_k8s_int_or_pct(val: Any, total: int, *, round_up: bool, field_name: str, max_replicas: int) -> int:
+def _parse_k8s_int_or_pct_raw(val: Any, *, field_name: str) -> tuple[int, bool]:
+    """Parse a non-negative K8s integer or percentage string, returning `(value, is_pct)`."""
     if isinstance(val, int) and not isinstance(val, bool):
         if val < 0:
             raise XiryuError(f"Kubernetes {field_name} cannot be negative ({val})")
-        if val > max_replicas:
-            raise XiryuError(f"Kubernetes {field_name}={val} exceeds max_replicas={max_replicas}")
-        return val
+        return val, False
     if isinstance(val, str) and val.strip().endswith("%"):
         pct_str = val.strip()[:-1]
         if not _INT_RE.fullmatch(pct_str):
@@ -1064,12 +1161,20 @@ def _parse_k8s_int_or_pct(val: Any, total: int, *, round_up: bool, field_name: s
         pct = int(pct_str)
         if pct < 0 or pct > 100:
             raise XiryuError(f"Kubernetes {field_name} percentage out of range: {val!r}")
-        raw = (total * pct) / 100.0
-        computed = math.ceil(raw) if round_up else math.floor(raw)
-        if computed > max_replicas:
-            raise XiryuError(f"Kubernetes {field_name}={computed} exceeds max_replicas={max_replicas}")
-        return computed
+        return pct, True
     raise XiryuError(f"Kubernetes {field_name} must be an integer or percentage string, got {val!r}")
+
+
+def _parse_k8s_int_or_pct(val: Any, total: int, *, round_up: bool, field_name: str, max_replicas: int) -> int:
+    parsed, is_pct = _parse_k8s_int_or_pct_raw(val, field_name=field_name)
+    if not is_pct:
+        computed = parsed
+    else:
+        raw = (total * parsed) / 100.0
+        computed = math.ceil(raw) if round_up else math.floor(raw)
+    if computed > max_replicas:
+        raise XiryuError(f"Kubernetes {field_name}={computed} exceeds max_replicas={max_replicas}")
+    return computed
 
 
 def _labels_match(selector_labels: dict[str, Any], target_labels: dict[str, Any]) -> bool:
@@ -1099,6 +1204,107 @@ def _is_default_deny_ingress(spec: dict[str, Any]) -> bool:
     return False
 
 
+def _has_allow_all_ingress_rule(spec: dict[str, Any]) -> bool:
+    """Return True if a NetworkPolicy defines an ingress rule without restricting `from` sources."""
+    policy_types = spec.get("policyTypes")
+    ingress_rules = spec.get("ingress")
+    if isinstance(policy_types, list) and "Ingress" not in policy_types and ingress_rules is None:
+        return False
+    if not isinstance(ingress_rules, list) or not ingress_rules:
+        return False
+    for rule in ingress_rules:
+        if not isinstance(rule, dict):
+            raise XiryuError("Kubernetes NetworkPolicy `ingress` entries must be mappings")
+        from_list = rule.get("from")
+        if from_list is None or from_list == []:
+            return True
+        if not isinstance(from_list, list):
+            raise XiryuError("Kubernetes NetworkPolicy `ingress[].from` must be a list")
+        for peer in from_list:
+            if not isinstance(peer, dict):
+                raise XiryuError("Kubernetes NetworkPolicy `ingress[].from[]` must be a mapping")
+            if len(peer) == 0:
+                return True
+            ipb = peer.get("ipBlock")
+            if isinstance(ipb, dict):
+                cidr = ipb.get("cidr")
+                if isinstance(cidr, str) and _cidr_list_is_public([cidr]):
+                    return True
+    return False
+
+
+def _k8s_ingress_is_public(spec: dict[str, Any]) -> bool:
+    rules = spec.get("rules")
+    if rules is not None and not isinstance(rules, list):
+        raise XiryuError("Kubernetes Ingress `spec.rules` must be a list")
+    if isinstance(rules, list) and len(rules) > 0:
+        return True
+    for key in ("defaultBackend", "backend"):
+        b = spec.get(key)
+        if b is not None and not isinstance(b, dict):
+            raise XiryuError(f"Kubernetes Ingress `spec.{key}` must be a mapping")
+        if isinstance(b, dict) and len(b) > 0:
+            return True
+    return False
+
+
+def _k8s_pod_spec_has_host_exposure(pod_spec: Any, kind: str, name: str) -> bool:
+    if pod_spec is None:
+        return False
+    if not isinstance(pod_spec, dict):
+        raise XiryuError(f"Kubernetes {kind} {name!r} `template.spec` must be a mapping")
+    if pod_spec.get("hostNetwork") is True:
+        return True
+    for c_key in ("containers", "initContainers", "ephemeralContainers"):
+        c_list = pod_spec.get(c_key)
+        if c_list is None:
+            continue
+        if not isinstance(c_list, list):
+            raise XiryuError(f"Kubernetes {kind} {name!r} `{c_key}` must be a list")
+        for c in c_list:
+            if not isinstance(c, dict):
+                continue
+            ports = c.get("ports")
+            if ports is None:
+                continue
+            if not isinstance(ports, list):
+                raise XiryuError(f"Kubernetes {kind} {name!r} container `ports` must be a list")
+            for p in ports:
+                if not isinstance(p, dict):
+                    continue
+                hp = p.get("hostPort")
+                if (isinstance(hp, int) and not isinstance(hp, bool) and hp > 0) or (
+                    isinstance(hp, str) and hp.strip() not in ("", "0")
+                ):
+                    return True
+    return False
+
+
+def _k8s_pdb_is_effective(spec: dict[str, Any], replicas: int, pdb_name: str) -> bool:
+    raw_min = spec.get("minAvailable")
+    raw_max = spec.get("maxUnavailable")
+    if raw_min is not None and raw_max is not None:
+        raise XiryuError(
+            f"Kubernetes PodDisruptionBudget {pdb_name!r} cannot specify both `minAvailable` and `maxUnavailable`"
+        )
+    if raw_min is not None:
+        val, _is_pct = _parse_k8s_int_or_pct_raw(
+            raw_min, field_name=f"PodDisruptionBudget {pdb_name!r} minAvailable"
+        )
+        return val > 0
+    if raw_max is not None:
+        val, is_pct = _parse_k8s_int_or_pct_raw(
+            raw_max, field_name=f"PodDisruptionBudget {pdb_name!r} maxUnavailable"
+        )
+        if is_pct:
+            if val >= 100:
+                return False
+            computed = math.ceil((replicas * val) / 100.0)
+            return computed < replicas
+        return val < replicas
+    return False
+
+
 def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -> str:
     """Extract Kubernetes manifests (multi-doc YAML or JSON) into `.dsl` declarations."""
     _validate_max_replicas(max_replicas)
@@ -1107,46 +1313,64 @@ def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -
     if not manifests:
         raise XiryuError("Kubernetes config contains no manifest resources")
 
-    workloads: list[tuple[str, str, dict[str, Any], dict[str, Any]]] = []
-    services: list[tuple[str, dict[str, Any]]] = []
-    pdbs: list[tuple[str, dict[str, Any]]] = []
-    netpols: list[tuple[str, dict[str, Any]]] = []
+    workloads: list[tuple[str, str, str, dict[str, Any], dict[str, Any]]] = []
+    services: list[tuple[str, str, dict[str, Any]]] = []
+    ingresses: list[tuple[str, str, dict[str, Any]]] = []
+    pdbs: list[tuple[str, str, dict[str, Any]]] = []
+    netpols: list[tuple[str, str, dict[str, Any]]] = []
 
     for m in manifests:
         kind = m["kind"]
+        if kind not in _K8S_SUPPORTED_KINDS:
+            raise XiryuError(
+                f"unsupported Kubernetes kind {kind!r} "
+                f"(supported: {', '.join(sorted(_K8S_SUPPORTED_KINDS))})"
+            )
         meta = m.get("metadata")
-        name = meta.get("name") if isinstance(meta, dict) else None
+        if meta is not None and not isinstance(meta, dict):
+            raise XiryuError(f"Kubernetes {kind} `metadata` must be a mapping")
+        raw_name = meta.get("name") if isinstance(meta, dict) else None
+        if raw_name is not None:
+            _validate_raw_name(raw_name, f"Kubernetes {kind} name")
+        raw_ns = meta.get("namespace") if isinstance(meta, dict) else None
+        if raw_ns is not None:
+            _validate_raw_name(raw_ns, f"Kubernetes {kind} namespace")
+            ns = raw_ns.strip()
+            if not ns:
+                raise XiryuError(f"Kubernetes {kind} has empty `metadata.namespace`")
+        else:
+            ns = "default"
+
         spec = m.get("spec")
         if spec is None:
             spec = {}
         if not isinstance(spec, dict):
             raise XiryuError(f"Kubernetes {kind} `spec` must be a mapping")
+
         if kind in _K8S_WORKLOAD_KINDS:
-            if not isinstance(name, str) or not name.strip():
+            if not isinstance(raw_name, str) or not raw_name.strip():
                 raise XiryuError(f"Kubernetes {kind} requires `metadata.name`")
-            workloads.append((kind, name.strip(), m, spec))
+            workloads.append((kind, raw_name.strip(), ns, m, spec))
         elif kind == "Service":
-            svc_name = name.strip() if isinstance(name, str) and name.strip() else f"service_{len(services)}"
-            services.append((svc_name, spec))
+            svc_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else f"service_{len(services)}"
+            services.append((svc_name, ns, spec))
+        elif kind == "Ingress":
+            ing_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else f"ingress_{len(ingresses)}"
+            ingresses.append((ing_name, ns, spec))
         elif kind == "PodDisruptionBudget":
-            pdb_name = name.strip() if isinstance(name, str) and name.strip() else f"pdb_{len(pdbs)}"
-            pdbs.append((pdb_name, spec))
+            pdb_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else f"pdb_{len(pdbs)}"
+            pdbs.append((pdb_name, ns, spec))
         elif kind == "NetworkPolicy":
-            np_name = name.strip() if isinstance(name, str) and name.strip() else f"netpol_{len(netpols)}"
-            netpols.append((np_name, spec))
+            np_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else f"netpol_{len(netpols)}"
+            netpols.append((np_name, ns, spec))
 
-    if not (workloads or services or pdbs or netpols):
-        raise XiryuError(
-            "Kubernetes config contains no supported resources "
-            "(Deployment, StatefulSet, Service, PodDisruptionBudget, NetworkPolicy)"
-        )
-
-    used_w_idents: set[str] = set()
-    workloads_sorted = sorted(workloads, key=lambda x: (_dsl_ident(x[1]), x[1], x[0]))
+    used_w_idents: dict[str, str] = {}
+    workloads_sorted = sorted(workloads, key=lambda x: (_dsl_ident(x[1]), x[1], x[2], x[0]))
     workload_infos: list[dict[str, Any]] = []
+    has_public_ingress = False
 
-    for kind, name, m, spec in workloads_sorted:
-        w = _unique_ident(name, used_w_idents)
+    for kind, name, ns, _m, spec in workloads_sorted:
+        w = _register_ident(name, used_w_idents, kind=f"Kubernetes {kind}")
         replicas = spec.get("replicas", 1)
         if replicas is None:
             replicas = 1
@@ -1171,22 +1395,32 @@ def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -
                 raise XiryuError(f"Kubernetes {kind} {name!r} `rollingUpdate` must be a mapping")
             raw_mu = ru.get("maxUnavailable")
             if raw_mu is None:
-                # Kubernetes Deployment default maxUnavailable is 25% (rounded down).
-                max_unavail = (replicas * 25) // 100
+                if kind == "StatefulSet":
+                    max_unavail = 1
+                else:
+                    # Kubernetes Deployment default maxUnavailable is 25% (rounded down).
+                    max_unavail = (replicas * 25) // 100
             else:
                 max_unavail = _parse_k8s_int_or_pct(
                     raw_mu, replicas, round_up=False, field_name=f"{kind} {name!r} maxUnavailable", max_replicas=max_replicas
                 )
 
-        tpl = spec.get("template") or {}
-        tpl_meta = tpl.get("metadata") if isinstance(tpl, dict) else {}
+        tpl = spec.get("template")
+        if tpl is not None and not isinstance(tpl, dict):
+            raise XiryuError(f"Kubernetes {kind} {name!r} `template` must be a mapping")
+        tpl_dict = tpl if isinstance(tpl, dict) else {}
+        tpl_meta = tpl_dict.get("metadata")
         tpl_labels = tpl_meta.get("labels") if isinstance(tpl_meta, dict) else {}
         if not isinstance(tpl_labels, dict):
             tpl_labels = {}
 
+        if _k8s_pod_spec_has_host_exposure(tpl_dict.get("spec"), kind, name):
+            has_public_ingress = True
+
         workload_infos.append({
             "kind": kind,
             "raw_name": name,
+            "namespace": ns,
             "ident": w,
             "replicas": replicas,
             "max_unavailable": max_unavail,
@@ -1194,11 +1428,10 @@ def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -
             "has_pdb": False,
         })
 
-    # Service exposure
+    # Service & Ingress & host exposure
     has_loadbalancer = False
     has_nodeport = False
-    has_public_ingress = False
-    for _svc_name, spec in services:
+    for _svc_name, _svc_ns, spec in services:
         stype = spec.get("type") or "ClusterIP"
         ext_ips = spec.get("externalIPs") or []
         if stype == "LoadBalancer":
@@ -1210,24 +1443,64 @@ def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -
         if isinstance(ext_ips, list) and len(ext_ips) > 0:
             has_public_ingress = True
 
-    # NetworkPolicy coverage
+    for _ing_name, _ing_ns, spec in ingresses:
+        if _k8s_ingress_is_public(spec):
+            has_public_ingress = True
+
+    # NetworkPolicy coverage (namespace-aware composition, fail-closed on allow-all overrides)
     has_network_policy = len(netpols) > 0
-    default_deny_ingress = any(_is_default_deny_ingress(spec) for _np_name, spec in netpols)
+    if not netpols:
+        default_deny_ingress = False
+    else:
+        target_namespaces = (
+            {wi["namespace"] for wi in workload_infos}
+            if workload_infos
+            else {np_ns for _np_name, np_ns, _spec in netpols}
+        )
+        default_deny_ingress = bool(target_namespaces)
+        for ns in target_namespaces:
+            ns_specs = [spec for _np_name, np_ns, spec in netpols if np_ns == ns]
+            has_deny = any(_is_default_deny_ingress(spec) for spec in ns_specs)
+            has_allow_all = any(_has_allow_all_ingress_rule(spec) for spec in ns_specs)
+            if not (has_deny and not has_allow_all):
+                default_deny_ingress = False
+                break
 
     # PodDisruptionBudget
-    has_pdb = len(pdbs) > 0
-    used_pdb_idents: set[str] = set()
+    used_pdb_idents: dict[str, str] = {}
+    used_pdb_vars: dict[str, str] = {}
     pdb_entries: list[tuple[str, str, int | None]] = []
-    for pdb_name, spec in sorted(pdbs, key=lambda x: (_dsl_ident(x[0]), x[0])):
-        p_ident = _unique_ident(pdb_name, used_pdb_idents)
-        sel = spec.get("selector") or {}
-        match_labels = sel.get("matchLabels") if isinstance(sel, dict) else {}
-        matched_replicas = 1
+    any_standalone_effective_pdb = False
+    for pdb_name, pdb_ns, spec in sorted(pdbs, key=lambda x: (_dsl_ident(x[0]), x[0], x[1])):
+        p_ident = _register_ident(pdb_name, used_pdb_idents, kind="Kubernetes PodDisruptionBudget")
+        sel = spec.get("selector")
+        if sel is not None and not isinstance(sel, dict):
+            raise XiryuError(f"Kubernetes PodDisruptionBudget {pdb_name!r} `selector` must be a mapping")
+        match_labels = sel.get("matchLabels") if isinstance(sel, dict) else None
+        match_all_in_ns = isinstance(sel, dict) and len(sel) == 0
+
+        matched_workloads: list[dict[str, Any]] = []
         if isinstance(match_labels, dict) and match_labels:
             for wi in workload_infos:
-                if _labels_match(match_labels, wi["labels"]):
-                    wi["has_pdb"] = True
-                    matched_replicas = wi["replicas"]
+                if wi["namespace"] == pdb_ns and _labels_match(match_labels, wi["labels"]):
+                    matched_workloads.append(wi)
+        elif match_all_in_ns:
+            for wi in workload_infos:
+                if wi["namespace"] == pdb_ns:
+                    matched_workloads.append(wi)
+
+        matched_replicas = 1
+        for wi in matched_workloads:
+            matched_replicas = wi["replicas"]
+            if _k8s_pdb_is_effective(spec, wi["replicas"], pdb_name):
+                wi["has_pdb"] = True
+        if not workload_infos:
+            if _k8s_pdb_is_effective(spec, 1, pdb_name):
+                any_standalone_effective_pdb = True
+        else:
+            # Validate PDB fields even if no workload matched.
+            _k8s_pdb_is_effective(spec, matched_replicas, pdb_name)
+
         raw_min_avail = spec.get("minAvailable")
         min_avail: int | None = None
         if raw_min_avail is not None:
@@ -1238,7 +1511,24 @@ def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -
                 field_name=f"PodDisruptionBudget {pdb_name!r} minAvailable",
                 max_replicas=max_replicas,
             )
+            var_name = (
+                f"cfg_{p_ident}_min_available"
+                if p_ident.endswith("_pdb")
+                else f"cfg_{p_ident}_pdb_min_available"
+            )
+            prev_pdb = used_pdb_vars.get(var_name)
+            if prev_pdb is not None:
+                raise XiryuError(
+                    f"Kubernetes PodDisruptionBudget {pdb_name!r} collides with {prev_pdb!r} on {var_name!r}"
+                )
+            used_pdb_vars[var_name] = pdb_name
         pdb_entries.append((pdb_name, p_ident, min_avail))
+
+    has_pdb = (
+        any(wi["has_pdb"] for wi in workload_infos)
+        if workload_infos
+        else any_standalone_effective_pdb
+    )
 
     lines = _render_header("k8s", max_replicas)
     lines.extend(_bool_assume("has_loadbalancer", has_loadbalancer))
@@ -1250,14 +1540,14 @@ def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -
 
     for wi in workload_infos:
         w = wi["ident"]
-        lines.append(f"# {wi['kind']}: {wi['raw_name']}")
+        lines.append(f"# {wi['kind']}: {_sanitize_comment(wi['raw_name'])}")
         lines.extend(_int_assume(f"cfg_{w}_replicas", 0, max_replicas, wi["replicas"]))
         lines.extend(_int_assume(f"cfg_{w}_max_unavailable", 0, max_replicas, wi["max_unavailable"]))
         lines.extend(_bool_assume(f"cfg_{w}_has_pdb", wi["has_pdb"]))
 
     for pdb_name, p_ident, min_avail in pdb_entries:
         if min_avail is not None:
-            lines.append(f"# PodDisruptionBudget: {pdb_name}")
+            lines.append(f"# PodDisruptionBudget: {_sanitize_comment(pdb_name)}")
             var_name = (
                 f"cfg_{p_ident}_min_available"
                 if p_ident.endswith("_pdb")
@@ -1338,6 +1628,50 @@ _TF_COUNT_ATTRS = (
 )
 
 
+_TF_SECURITY_UNKNOWN_FIELDS: frozenset[str] = frozenset({
+    "publicly_accessible",
+    "associate_public_ip_address",
+    "encrypted",
+    "storage_encrypted",
+    "ingress",
+    "cidr_blocks",
+    "ipv6_cidr_blocks",
+    "cidr_ipv4",
+    "cidr_ipv6",
+    "source_ranges",
+    "security_rule",
+    "source_address_prefix",
+    "source_address_prefixes",
+})
+
+
+def _has_unknown_true(val: Any) -> bool:
+    if val is True:
+        return True
+    if isinstance(val, dict):
+        return any(_has_unknown_true(v) for v in val.values())
+    if isinstance(val, list):
+        return any(_has_unknown_true(v) for v in val)
+    return False
+
+
+def _find_unknown_security_field(obj: Any, path: str = "") -> str | None:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            cur_path = f"{path}.{k}" if path else str(k)
+            if k in _TF_SECURITY_UNKNOWN_FIELDS and _has_unknown_true(v):
+                return cur_path
+            nested = _find_unknown_security_field(v, cur_path)
+            if nested is not None:
+                return nested
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            nested = _find_unknown_security_field(item, f"{path}[{idx}]")
+            if nested is not None:
+                return nested
+    return None
+
+
 def _collect_tf_resources(module: dict[str, Any], prefix: str = "") -> list[tuple[str, dict[str, Any]]]:
     out: list[tuple[str, dict[str, Any]]] = []
     resources = module.get("resources") or []
@@ -1356,6 +1690,8 @@ def _collect_tf_resources(module: dict[str, Any], prefix: str = "") -> list[tupl
         if not isinstance(child, dict):
             raise XiryuError("Terraform plan `child_modules` entry must be a JSON object")
         addr = child.get("address")
+        if addr is not None:
+            _validate_raw_name(str(addr), "Terraform module address")
         child_prefix = addr.removeprefix("module.") if isinstance(addr, str) and addr else f"mod_{idx}"
         full_prefix = f"{prefix}_{child_prefix}" if prefix else child_prefix
         out.extend(_collect_tf_resources(child, full_prefix))
@@ -1363,7 +1699,9 @@ def _collect_tf_resources(module: dict[str, Any], prefix: str = "") -> list[tupl
 
 
 def _port_range_includes_db(from_port: Any, to_port: Any) -> bool:
-    if not isinstance(from_port, int) or not isinstance(to_port, int):
+    if not isinstance(from_port, int) or isinstance(from_port, bool):
+        return False
+    if not isinstance(to_port, int) or isinstance(to_port, bool):
         return False
     if from_port == 0 and to_port == 0:
         return True
@@ -1376,15 +1714,71 @@ def _port_range_includes_db(from_port: Any, to_port: Any) -> bool:
 def _cidr_list_is_public(cidrs: Any) -> bool:
     if not isinstance(cidrs, list):
         return False
-    return any(isinstance(c, str) and c.strip() in _PUBLIC_CIDRS for c in cidrs)
+    v4_nets: list[ipaddress.IPv4Network] = []
+    v6_nets: list[ipaddress.IPv6Network] = []
+    for raw in cidrs:
+        if not isinstance(raw, str):
+            continue
+        s = raw.strip()
+        if not s:
+            continue
+        try:
+            net = ipaddress.ip_network(s, strict=False)
+        except ValueError:
+            continue
+        if isinstance(net, ipaddress.IPv4Network):
+            v4_nets.append(net)
+        else:
+            v6_nets.append(net)
+    if v4_nets and any(net == _FULL_IPV4_NET for net in ipaddress.collapse_addresses(v4_nets)):
+        return True
+    if v6_nets and any(net == _FULL_IPV6_NET for net in ipaddress.collapse_addresses(v6_nets)):
+        return True
+    return False
+
+
+def _rule_cidrs(rule: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    for key in ("cidr_blocks", "ipv6_cidr_blocks"):
+        vals = rule.get(key)
+        if isinstance(vals, list):
+            out.extend(v for v in vals if isinstance(v, str))
+    return out
+
+
+def _tf_sg_rule_touches_db(rule: dict[str, Any]) -> bool:
+    proto = str(rule.get("protocol") if rule.get("protocol") is not None else rule.get("ip_protocol") or "").strip()
+    if proto == "-1":
+        return True
+    return _port_range_includes_db(rule.get("from_port"), rule.get("to_port"))
 
 
 def _tf_check_sg_ingress_rule(rule: dict[str, Any]) -> tuple[bool, bool]:
     """Return `(is_public_ingress, touches_db_port)` for a security group ingress rule."""
-    pub = _cidr_list_is_public(rule.get("cidr_blocks")) or _cidr_list_is_public(rule.get("ipv6_cidr_blocks"))
+    pub = _cidr_list_is_public(_rule_cidrs(rule))
     if not pub:
         return False, False
-    return True, _port_range_includes_db(rule.get("from_port"), rule.get("to_port"))
+    return True, _tf_sg_rule_touches_db(rule)
+
+
+def _azure_port_spec_includes_db(port_spec: Any) -> bool:
+    if isinstance(port_spec, int) and not isinstance(port_spec, bool):
+        return port_spec in _DB_PORTS
+    if isinstance(port_spec, str):
+        ps = port_spec.strip()
+        if ps == "*":
+            return True
+        if "-" in ps:
+            a, b = ps.split("-", 1)
+            a_s, b_s = a.strip(), b.strip()
+            if a_s.isdigit() and b_s.isdigit():
+                return _port_range_includes_db(int(a_s), int(b_s))
+        elif ps.isdigit():
+            return int(ps) in _DB_PORTS
+        return False
+    if isinstance(port_spec, list):
+        return any(_azure_port_spec_includes_db(item) for item in port_spec)
+    return False
 
 
 def _tf_check_firewall_ports(ports: Any) -> bool:
@@ -1408,6 +1802,8 @@ def _tf_check_firewall_ports(ports: Any) -> bool:
 def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -> str:
     """Extract Terraform plan JSON (`planned_values.root_module`) into `.dsl` declarations."""
     _validate_max_replicas(max_replicas)
+    if isinstance(text, str) and text.startswith("\ufeff"):
+        text = text[1:]
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
@@ -1415,6 +1811,33 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
 
     if not isinstance(data, dict):
         raise XiryuError("Terraform plan must be a JSON object")
+
+    # Fail closed if security-relevant attributes are unknown at plan time.
+    resource_changes = data.get("resource_changes")
+    if resource_changes is not None:
+        if not isinstance(resource_changes, list):
+            raise XiryuError("Terraform plan `resource_changes` must be a JSON array")
+        for rc in resource_changes:
+            if not isinstance(rc, dict):
+                raise XiryuError("Terraform plan `resource_changes` entry must be a JSON object")
+            if rc.get("mode") == "data":
+                continue
+            change = rc.get("change")
+            if not isinstance(change, dict):
+                continue
+            actions = change.get("actions")
+            if actions == ["delete"]:
+                continue
+            after_unknown = change.get("after_unknown")
+            if isinstance(after_unknown, dict):
+                bad_field = _find_unknown_security_field(after_unknown)
+                if bad_field is not None:
+                    addr = rc.get("address") or rc.get("name") or "<unknown>"
+                    raise XiryuError(
+                        f"Terraform resource {addr!r} has unknown security-relevant attribute "
+                        f"{bad_field!r} in `change.after_unknown`"
+                    )
+
     pv = data.get("planned_values")
     if not isinstance(pv, dict) or not isinstance(pv.get("root_module"), dict):
         raise XiryuError("Terraform plan JSON must contain `planned_values.root_module`")
@@ -1422,6 +1845,12 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
     collected = _collect_tf_resources(pv["root_module"])
     if not collected:
         raise XiryuError("Terraform plan contains no managed resources in `planned_values.root_module`")
+
+    for _prefix, res in collected:
+        for key in ("type", "name", "address"):
+            val = res.get(key)
+            if val is not None:
+                _validate_raw_name(str(val), f"Terraform resource {key}")
 
     collected.sort(
         key=lambda item: (
@@ -1440,6 +1869,8 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
 
     public_sg_ids: set[str] = set()
     db_sg_refs: set[str] = set()
+    sg_all_cidrs: dict[str, list[str]] = {}
+    sg_db_cidrs: dict[str, list[str]] = {}
 
     # Group resources by `(prefix, type, name)` so `count`-indexed resources aggregate cleanly.
     grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
@@ -1473,9 +1904,14 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
         # 2. Security group / firewall ingress rules
         if rtype == "aws_security_group":
             ingress_list = values.get("ingress") or []
+            sg_key = str(values.get("id") or res.get("address") or rname)
             if isinstance(ingress_list, list):
                 for rule in ingress_list:
                     if isinstance(rule, dict):
+                        cidrs = _rule_cidrs(rule)
+                        sg_all_cidrs.setdefault(sg_key, []).extend(cidrs)
+                        if _tf_sg_rule_touches_db(rule):
+                            sg_db_cidrs.setdefault(sg_key, []).extend(cidrs)
                         pub, db_port = _tf_check_sg_ingress_rule(rule)
                         if pub:
                             has_public_ingress = True
@@ -1488,6 +1924,11 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
 
         elif rtype == "aws_security_group_rule":
             if values.get("type") == "ingress":
+                sg_key = str(values.get("security_group_id") or res.get("address") or rname)
+                cidrs = _rule_cidrs(values)
+                sg_all_cidrs.setdefault(sg_key, []).extend(cidrs)
+                if _tf_sg_rule_touches_db(values):
+                    sg_db_cidrs.setdefault(sg_key, []).extend(cidrs)
                 pub, db_port = _tf_check_sg_ingress_rule(values)
                 if pub:
                     has_public_ingress = True
@@ -1499,17 +1940,23 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                         public_db_exposed = True
 
         elif rtype == "aws_vpc_security_group_ingress_rule":
-            c4 = values.get("cidr_ipv4")
-            c6 = values.get("cidr_ipv6")
-            if (isinstance(c4, str) and c4.strip() in _PUBLIC_CIDRS) or (
-                isinstance(c6, str) and c6.strip() in _PUBLIC_CIDRS
-            ):
+            cidrs: list[str] = []
+            for key in ("cidr_ipv4", "cidr_ipv6"):
+                val = values.get(key)
+                if isinstance(val, str) and val.strip():
+                    cidrs.append(val.strip())
+            sg_key = str(values.get("security_group_id") or res.get("address") or rname)
+            sg_all_cidrs.setdefault(sg_key, []).extend(cidrs)
+            touches_db = _tf_sg_rule_touches_db(values)
+            if touches_db:
+                sg_db_cidrs.setdefault(sg_key, []).extend(cidrs)
+            if _cidr_list_is_public(cidrs):
                 has_public_ingress = True
                 res_public = True
                 sg_id = values.get("security_group_id")
                 if isinstance(sg_id, str):
                     public_sg_ids.add(sg_id)
-                if _port_range_includes_db(values.get("from_port"), values.get("to_port")):
+                if touches_db:
                     public_db_exposed = True
 
         elif rtype == "google_compute_firewall":
@@ -1525,21 +1972,30 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
 
         elif rtype in ("azurerm_network_security_rule", "azurerm_network_security_group"):
             rules = [values] if rtype == "azurerm_network_security_rule" else (values.get("security_rule") or [])
+            nsg_key = str(values.get("network_security_group_name") or res.get("address") or rname)
             if isinstance(rules, list):
                 for rule in rules:
                     if not isinstance(rule, dict):
                         continue
-                    if rule.get("direction") == "Inbound" and rule.get("access") == "Allow":
+                    direction = str(rule.get("direction") or "").strip().lower()
+                    access = str(rule.get("access") or "").strip().lower()
+                    if direction == "inbound" and access == "allow":
                         prefixes: list[str] = []
                         if isinstance(rule.get("source_address_prefix"), str):
-                            prefixes.append(rule["source_address_prefix"])
+                            prefixes.append(rule["source_address_prefix"].strip())
                         if isinstance(rule.get("source_address_prefixes"), list):
-                            prefixes.extend(str(x) for x in rule["source_address_prefixes"])
-                        if any(p in ("*", "0.0.0.0/0", "::/0", "Internet") for p in prefixes):
+                            prefixes.extend(str(x).strip() for x in rule["source_address_prefixes"])
+                        touches_db = (
+                            _azure_port_spec_includes_db(rule.get("destination_port_range"))
+                            or _azure_port_spec_includes_db(rule.get("destination_port_ranges"))
+                        )
+                        sg_all_cidrs.setdefault(nsg_key, []).extend(prefixes)
+                        if touches_db:
+                            sg_db_cidrs.setdefault(nsg_key, []).extend(prefixes)
+                        if any(p.lower() in ("*", "internet") for p in prefixes) or _cidr_list_is_public(prefixes):
                             has_public_ingress = True
                             res_public = True
-                            dpr = rule.get("destination_port_range")
-                            if dpr == "*" or (isinstance(dpr, str) and dpr.isdigit() and int(dpr) in _DB_PORTS):
+                            if touches_db:
                                 public_db_exposed = True
 
         if rtype in _TF_DB_TYPES:
@@ -1572,11 +2028,19 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
         if rtype in _TF_COUNT_TYPES or rtype in _TF_STORAGE_TYPES:
             pool_rows.append((res_public, res_encrypted, 1))
 
+    for sg_key, cidrs in sg_all_cidrs.items():
+        if _cidr_list_is_public(cidrs):
+            has_public_ingress = True
+            public_sg_ids.add(sg_key)
+    for sg_key, cidrs in sg_db_cidrs.items():
+        if _cidr_list_is_public(cidrs):
+            public_db_exposed = True
+
     if public_sg_ids & db_sg_refs:
         public_db_exposed = True
 
     # 4. Deterministic instance / replica counts
-    used_count_idents: set[str] = set()
+    used_count_idents: dict[str, str] = {}
     count_decls: list[tuple[str, int]] = []
     sorted_groups = sorted(
         grouped.items(),
@@ -1604,7 +2068,7 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 f"Terraform resource {rname!r} has count={cnt} exceeding max_replicas={max_replicas}"
             )
         raw_ident = f"{prefix}_{rname}" if prefix else rname
-        ident = _unique_ident(raw_ident, used_count_idents)
+        ident = _register_ident(raw_ident, used_count_idents, kind="Terraform resource")
         count_decls.append((ident, cnt))
 
     lines = _render_header("terraform", max_replicas)

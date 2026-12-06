@@ -150,6 +150,95 @@ class YamlSubsetParserTest(unittest.TestCase):
                     ce.parse_yaml_docs(payload)
                 self.assertIn(expected_line, str(ctx.exception))
 
+    def test_blocker_b1_plain_scalar_brackets_do_not_swallow_keys(self):
+        yml = textwrap.dedent(
+            """\
+            services:
+              db:
+                command: echo [
+                ports:
+                  - "5432:5432"
+              worker:
+                command: echo {unclosed
+                restart: always
+            """
+        )
+        out = ce.extract_compose(yml)
+        self.assertIn("assume has_public_port", out)
+        self.assertIn("assume svc_db_public", out)
+        self.assertIn("assume svc_worker_restart_always", out)
+
+        docs = ce.parse_yaml_docs(
+            textwrap.dedent(
+                """\
+                plain_bracket: echo [hello
+                plain_brace: echo {world
+                seq_plain:
+                  - echo [item
+                  - [1, 2
+                    ]
+                  - env: {
+                      K: "v ["
+                    }
+                """
+            )
+        )
+        self.assertEqual(
+            docs,
+            [
+                {
+                    "plain_bracket": "echo [hello",
+                    "plain_brace": "echo {world",
+                    "seq_plain": ["echo [item", [1, 2], {"env": {"K": "v ["}}],
+                }
+            ],
+        )
+
+    def test_yaml_bom_apostrophes_and_ambiguous_colons(self):
+        bom_yml = "\ufeffservices:\n  api:\n    command: don't fail # comment\n    deploy:\n      replicas: 2\n"
+        out = ce.extract_compose(bom_yml)
+        self.assertIn("assume cfg_api_replicas == 2", out)
+
+        docs = ce.parse_yaml_docs(
+            "\ufeff"
+            + textwrap.dedent(
+                """\
+                msg: don't stop # trailing comment
+                don't: 1
+                quoted_single: 'it''s # not a comment'
+                flow_items: [don't, won't, 'can''t # keep', 'x']
+                quoted_colon: "a: b: c"
+                single_colon: 'x: y: z'
+                block_colon: |
+                  echo a: b
+                """
+            )
+        )
+        self.assertEqual(
+            docs,
+            [
+                {
+                    "msg": "don't stop",
+                    "don't": 1,
+                    "quoted_single": "it's # not a comment",
+                    "flow_items": ["don't", "won't", "can't # keep", "x"],
+                    "quoted_colon": "a: b: c",
+                    "single_colon": "x: y: z",
+                    "block_colon": "echo a: b\n",
+                }
+            ],
+        )
+
+        for bad in (
+            "a: b: c\n",
+            "items:\n  - a: b: c\n",
+            "items: [a: b]\n",
+            "obj: {a: b: c}\n",
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(XiryuError):
+                    ce.parse_yaml_docs(bad)
+
 
 class IdentifierSanitizerTest(unittest.TestCase):
     def test_sanitizes_and_avoids_reserved_keywords(self):
@@ -168,13 +257,66 @@ class IdentifierSanitizerTest(unittest.TestCase):
             self.assertNotEqual(ident, kw)
             self.assertRegex(ident, r"^[a-z_][a-z0-9_]*$")
 
+    def test_rejects_control_chars_and_newlines_in_names(self):
+        for bad_name in ("web\nassume false", "web\rassume false", "web\x00x", "web\t1"):
+            with self.subTest(bad_name=bad_name):
+                with self.assertRaises(XiryuError):
+                    ce._dsl_ident(bad_name)
+                with self.assertRaises(XiryuError):
+                    ce.extract_compose(json.dumps({"services": {bad_name: {"restart": "always"}}}))
+                with self.assertRaises(XiryuError):
+                    ce.extract_k8s(
+                        json.dumps(
+                            {
+                                "apiVersion": "v1",
+                                "kind": "Service",
+                                "metadata": {"name": bad_name},
+                                "spec": {"type": "ClusterIP"},
+                            }
+                        )
+                    )
+                with self.assertRaises(XiryuError):
+                    ce.extract_k8s(
+                        json.dumps(
+                            {
+                                "apiVersion": "apps/v1",
+                                "kind": "Deployment",
+                                "metadata": {"name": "web", "namespace": bad_name},
+                                "spec": {"replicas": 1},
+                            }
+                        )
+                    )
+                with self.assertRaises(XiryuError):
+                    ce.extract_terraform(
+                        json.dumps(
+                            {
+                                "planned_values": {
+                                    "root_module": {
+                                        "resources": [
+                                            {
+                                                "address": "aws_instance.app",
+                                                "mode": "managed",
+                                                "type": "aws_instance",
+                                                "name": bad_name,
+                                                "values": {},
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        )
+                    )
+
+        self.assertEqual(ce._sanitize_comment("ok\nassume false\r\t!"), "ok assume false !")
+
 
 class ComposeExtractorTest(unittest.TestCase):
     def test_safe_and_unsafe_compose_fixtures(self):
         safe_out = ce.extract_compose((FIXTURES_DIR / "compose_safe.yml").read_text(encoding="utf-8"))
         unsafe_out = ce.extract_compose((FIXTURES_DIR / "compose_unsafe.yml").read_text(encoding="utf-8"))
 
-        self.assertTrue(safe_out.startswith("# Generated by xiryu domain extract --format compose"))
+        self.assertTrue(safe_out.startswith("# Generated by xiryu.py domain extract compose <file>"))
+        self.assertNotIn("--format", safe_out)
         self.assertIn("assume not has_public_port", safe_out)
         self.assertIn("assume cfg_api_replicas == 2", safe_out)
         self.assertIn("assume svc_api_healthcheck", safe_out)
@@ -216,13 +358,50 @@ class ComposeExtractorTest(unittest.TestCase):
 
     def test_compose_collision_disambiguation_and_max_replicas(self):
         yml = "services:\n  api-1:\n    deploy:\n      replicas: 2\n  api_1:\n    deploy:\n      replicas: 1\n"
-        out = ce.extract_compose(yml, max_replicas=4)
-        self.assertIn("var svc_api_1_present", out)
-        self.assertIn("var svc_api_1_2_present", out)
+        with self.assertRaises(XiryuError):
+            ce.extract_compose(yml, max_replicas=4)
 
         too_many = "services:\n  web:\n    deploy:\n      replicas: 5\n"
         with self.assertRaises(XiryuError):
             ce.extract_compose(too_many, max_replicas=4)
+
+    def test_compose_fail_closed_network_mode_healthcheck_and_extends(self):
+        host_yml = textwrap.dedent(
+            """\
+            services:
+              db:
+                image: postgres:16
+                network_mode: host
+                healthcheck:
+                  test: ["NONE"]
+              api:
+                image: app:1
+                healthcheck:
+                  test: "NONE"
+              worker:
+                image: worker:1
+                healthcheck:
+                  interval: 10s
+            """
+        )
+        out = ce.extract_compose(host_yml)
+        self.assertIn("assume has_public_port", out)
+        self.assertIn("assume svc_db_public", out)
+        self.assertIn("assume not svc_db_healthcheck", out)
+        self.assertIn("assume not svc_api_healthcheck", out)
+        self.assertIn("assume not svc_worker_healthcheck", out)
+
+        extends_yml = textwrap.dedent(
+            """\
+            services:
+              api:
+                extends:
+                  file: base.yml
+                  service: api
+            """
+        )
+        with self.assertRaises(XiryuError):
+            ce.extract_compose(extends_yml)
 
 
 class K8sExtractorTest(unittest.TestCase):
@@ -247,6 +426,8 @@ class K8sExtractorTest(unittest.TestCase):
         self.assertIn("assume not default_deny_ingress", unsafe_out)
         self.assertIn("assume not has_pdb", unsafe_out)
         self.assertIn("assume cfg_web_api_replicas == 1", unsafe_out)
+        self.assertTrue(safe_out.startswith("# Generated by xiryu.py domain extract k8s <file>"))
+        self.assertNotIn("--format", safe_out)
 
     def test_k8s_list_statefulset_nodeport_pct_and_pools(self):
         k8s_list = {
@@ -320,6 +501,342 @@ class K8sExtractorTest(unittest.TestCase):
         self.assertIn("assume has_network_policy", out)
         self.assertIn("assume not default_deny_ingress", out)
 
+    def test_k8s_ingress_host_network_and_host_port(self):
+        ing_yml = textwrap.dedent(
+            """\
+            apiVersion: networking.k8s.io/v1
+            kind: Ingress
+            metadata:
+              name: web-ing
+            spec:
+              rules:
+                - host: example.com
+            """
+        )
+        self.assertIn("assume has_public_ingress", ce.extract_k8s(ing_yml))
+
+        default_backend_ing = textwrap.dedent(
+            """\
+            apiVersion: networking.k8s.io/v1
+            kind: Ingress
+            metadata:
+              name: db-ing
+            spec:
+              defaultBackend:
+                service:
+                  name: web
+            """
+        )
+        self.assertIn("assume has_public_ingress", ce.extract_k8s(default_backend_ing))
+
+        host_net_yml = textwrap.dedent(
+            """\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: agent
+            spec:
+              replicas: 2
+              template:
+                spec:
+                  hostNetwork: true
+                  containers:
+                    - name: agent
+                      image: agent:1
+            """
+        )
+        self.assertIn("assume has_public_ingress", ce.extract_k8s(host_net_yml))
+
+        host_port_yml = textwrap.dedent(
+            """\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: proxy
+            spec:
+              replicas: 2
+              template:
+                spec:
+                  containers:
+                    - name: proxy
+                      image: proxy:1
+                      ports:
+                        - containerPort: 80
+                          hostPort: 80
+            """
+        )
+        self.assertIn("assume has_public_ingress", ce.extract_k8s(host_port_yml))
+
+    def test_k8s_rejects_unsupported_kinds_and_collisions(self):
+        for kind, api_ver in (
+            ("DaemonSet", "apps/v1"),
+            ("Pod", "v1"),
+            ("Job", "batch/v1"),
+            ("CronJob", "batch/v1"),
+            ("ConfigMap", "v1"),
+            ("DaemonSetList", "apps/v1"),
+        ):
+            doc = {
+                "apiVersion": api_ver,
+                "kind": kind,
+                "metadata": {"name": "x"},
+                "spec": {},
+            }
+            with self.subTest(kind=kind):
+                with self.assertRaises(XiryuError):
+                    ce.extract_k8s(json.dumps(doc))
+
+        # Mixed supported + unsupported kind must fail closed instead of skipping.
+        mixed = textwrap.dedent(
+            """\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web
+            spec:
+              replicas: 2
+            ---
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: rogue
+            spec:
+              hostNetwork: true
+            """
+        )
+        with self.assertRaises(XiryuError):
+            ce.extract_k8s(mixed)
+
+        # Sanitized name collision in K8s workloads and PDBs
+        collide_workloads = textwrap.dedent(
+            """\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web-1
+            spec:
+              replicas: 2
+            ---
+            apiVersion: apps/v1
+            kind: StatefulSet
+            metadata:
+              name: web_1
+            spec:
+              replicas: 2
+            """
+        )
+        with self.assertRaises(XiryuError):
+            ce.extract_k8s(collide_workloads)
+
+    def test_k8s_netpol_namespace_and_allow_all_composition(self):
+        # Missing default-deny in ns-b
+        missing_ns = textwrap.dedent(
+            """\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web-a
+              namespace: ns-a
+            spec:
+              replicas: 2
+            ---
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web-b
+              namespace: ns-b
+            spec:
+              replicas: 2
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: deny-a
+              namespace: ns-a
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress: []
+            """
+        )
+        self.assertIn("assume not default_deny_ingress", ce.extract_k8s(missing_ns))
+
+        # Allow-all override `ingress: [{}]` in same namespace
+        allow_all_override = textwrap.dedent(
+            """\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web-a
+              namespace: ns-a
+            spec:
+              replicas: 2
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: deny-a
+              namespace: ns-a
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress: []
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: open-a
+              namespace: ns-a
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress:
+                - {}
+            """
+        )
+        self.assertIn("assume not default_deny_ingress", ce.extract_k8s(allow_all_override))
+
+        # Rule missing `from` restriction (`ports` only) also overrides default-deny
+        missing_from = textwrap.dedent(
+            """\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web-a
+              namespace: ns-a
+            spec:
+              replicas: 2
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: deny-a
+              namespace: ns-a
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress: []
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: allow-port-only
+              namespace: ns-a
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress:
+                - ports:
+                    - port: 8080
+            """
+        )
+        self.assertIn("assume not default_deny_ingress", ce.extract_k8s(missing_from))
+
+        # Both namespaces have default-deny and only restricted `from` policies -> True
+        safe_multi_ns = textwrap.dedent(
+            """\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web-a
+              namespace: ns-a
+            spec:
+              replicas: 2
+            ---
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web-b
+              namespace: ns-b
+            spec:
+              replicas: 2
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: deny-a
+              namespace: ns-a
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress: []
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: allow-from-gw
+              namespace: ns-a
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress:
+                - from:
+                    - podSelector:
+                        matchLabels:
+                          role: gw
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: deny-b
+              namespace: ns-b
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress: []
+            """
+        )
+        self.assertIn("assume default_deny_ingress", ce.extract_k8s(safe_multi_ns))
+
+    def test_k8s_pdb_effectiveness_and_statefulset_default_max_unavailable(self):
+        def _pdb_case(pdb_spec: dict) -> str:
+            docs = [
+                {
+                    "apiVersion": "apps/v1",
+                    "kind": "StatefulSet",
+                    "metadata": {"name": "db"},
+                    "spec": {
+                        "replicas": 3,
+                        "template": {"metadata": {"labels": {"app": "db"}}},
+                    },
+                },
+                {
+                    "apiVersion": "policy/v1",
+                    "kind": "PodDisruptionBudget",
+                    "metadata": {"name": "db-pdb"},
+                    "spec": {**pdb_spec, "selector": {"matchLabels": {"app": "db"}}},
+                },
+            ]
+            return ce.extract_k8s(json.dumps({"apiVersion": "v1", "kind": "List", "items": docs}))
+
+        # StatefulSet default maxUnavailable is 1 (not floor(3 * 0.25) = 0).
+        out_min0 = _pdb_case({"minAvailable": 0})
+        self.assertIn("assume cfg_db_max_unavailable == 1", out_min0)
+        self.assertIn("assume not has_pdb", out_min0)
+        self.assertIn("assume not cfg_db_has_pdb", out_min0)
+
+        for non_protective in (
+            {"minAvailable": "0%"},
+            {"maxUnavailable": "100%"},
+            {"maxUnavailable": 3},
+            {"maxUnavailable": 5},
+        ):
+            with self.subTest(pdb=non_protective):
+                out = _pdb_case(non_protective)
+                self.assertIn("assume not has_pdb", out)
+                self.assertIn("assume not cfg_db_has_pdb", out)
+
+        for protective in (
+            {"minAvailable": 1},
+            {"minAvailable": "50%"},
+            {"maxUnavailable": 1},
+            {"maxUnavailable": "50%"},
+        ):
+            with self.subTest(pdb=protective):
+                out = _pdb_case(protective)
+                self.assertIn("assume has_pdb", out)
+                self.assertIn("assume cfg_db_has_pdb", out)
+
 
 class TerraformExtractorTest(unittest.TestCase):
     def test_safe_and_unsafe_terraform_fixtures(self):
@@ -338,6 +855,8 @@ class TerraformExtractorTest(unittest.TestCase):
         self.assertIn("assume has_unencrypted_storage", unsafe_out)
         self.assertIn("assume publicly_accessible", unsafe_out)
         self.assertIn("assume cfg_app_count == 1", unsafe_out)
+        self.assertTrue(safe_out.startswith("# Generated by xiryu.py domain extract terraform <file>"))
+        self.assertNotIn("--format", safe_out)
 
     def test_terraform_ipv6_nested_modules_and_max_replicas(self):
         plan = {
@@ -376,6 +895,247 @@ class TerraformExtractorTest(unittest.TestCase):
 
         with self.assertRaises(XiryuError):
             ce.extract_terraform(json.dumps(plan), max_replicas=2)
+
+    def test_terraform_cidr_collapse_after_unknown_all_proto_and_azure_ranges(self):
+        # 1. Union CIDR covers (0.0.0.0/1 + 128.0.0.0/1, ::/1 + 8000::/1, 0::0/0)
+        split_v4_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_vpc_security_group_ingress_rule.half1",
+                            "mode": "managed",
+                            "type": "aws_vpc_security_group_ingress_rule",
+                            "name": "half1",
+                            "values": {
+                                "security_group_id": "sg-1",
+                                "ip_protocol": "-1",
+                                "cidr_ipv4": "0.0.0.0/1",
+                            },
+                        },
+                        {
+                            "address": "aws_vpc_security_group_ingress_rule.half2",
+                            "mode": "managed",
+                            "type": "aws_vpc_security_group_ingress_rule",
+                            "name": "half2",
+                            "values": {
+                                "security_group_id": "sg-1",
+                                "ip_protocol": "-1",
+                                "cidr_ipv4": "128.0.0.0/1",
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_v4 = ce.extract_terraform(json.dumps(split_v4_plan))
+        self.assertIn("assume has_public_ingress", out_v4)
+        self.assertIn("assume public_db_exposed", out_v4)
+
+        split_v6_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group.v6",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "v6",
+                            "values": {
+                                "ingress": [
+                                    {
+                                        "from_port": 5432,
+                                        "to_port": 5432,
+                                        "protocol": "tcp",
+                                        "ipv6_cidr_blocks": ["::/1", "8000::/1"],
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                }
+            }
+        }
+        out_v6 = ce.extract_terraform(json.dumps(split_v6_plan))
+        self.assertIn("assume has_public_ingress", out_v6)
+        self.assertIn("assume public_db_exposed", out_v6)
+
+        uncompressed_v6_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_vpc_security_group_ingress_rule.all_proto",
+                            "mode": "managed",
+                            "type": "aws_vpc_security_group_ingress_rule",
+                            "name": "all_proto",
+                            "values": {"cidr_ipv6": "0::0/0", "ip_protocol": "-1"},
+                        }
+                    ]
+                }
+            }
+        }
+        out_all = ce.extract_terraform(json.dumps(uncompressed_v6_plan))
+        self.assertIn("assume has_public_ingress", out_all)
+        self.assertIn("assume public_db_exposed", out_all)
+
+        # 2. Azure NSG port ranges (covering DB ports vs non-DB range)
+        azure_db_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_network_security_group.nsg",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "nsg",
+                            "values": {
+                                "security_rule": [
+                                    {
+                                        "direction": "Inbound",
+                                        "access": "Allow",
+                                        "source_address_prefix": "*",
+                                        "destination_port_range": "5430-5440",
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                }
+            }
+        }
+        out_az_db = ce.extract_terraform(json.dumps(azure_db_plan))
+        self.assertIn("assume has_public_ingress", out_az_db)
+        self.assertIn("assume public_db_exposed", out_az_db)
+
+        azure_non_db_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_network_security_group.nsg",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "nsg",
+                            "values": {
+                                "security_rule": [
+                                    {
+                                        "direction": "Inbound",
+                                        "access": "Allow",
+                                        "source_address_prefix": "Internet",
+                                        "destination_port_ranges": ["80", "8000-8080"],
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                }
+            }
+        }
+        out_az_web = ce.extract_terraform(json.dumps(azure_non_db_plan))
+        self.assertIn("assume has_public_ingress", out_az_web)
+        self.assertIn("assume not public_db_exposed", out_az_web)
+
+        # 3. `resource_changes[*].change.after_unknown` rejects unknown security attrs, allows id/arn
+        for unknown_obj in (
+            {"publicly_accessible": True},
+            {"encrypted": True},
+            {"storage_encrypted": True},
+            {"ingress": True},
+            {"ingress": [{"cidr_blocks": [True]}]},
+            {"cidr_blocks": [True]},
+            {"ipv6_cidr_blocks": True},
+            {"security_rule": [{"source_address_prefix": True}]},
+        ):
+            with self.subTest(after_unknown=unknown_obj):
+                plan = {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_db_instance.primary",
+                                    "mode": "managed",
+                                    "type": "aws_db_instance",
+                                    "name": "primary",
+                                    "values": {"publicly_accessible": False, "storage_encrypted": True},
+                                }
+                            ]
+                        }
+                    },
+                    "resource_changes": [
+                        {
+                            "address": "aws_db_instance.primary",
+                            "mode": "managed",
+                            "type": "aws_db_instance",
+                            "name": "primary",
+                            "change": {"actions": ["create"], "after_unknown": unknown_obj},
+                        }
+                    ],
+                }
+                with self.assertRaises(XiryuError):
+                    ce.extract_terraform(json.dumps(plan))
+
+        # Known security attrs + unknown id/arn must pass
+        ok_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_db_instance.primary",
+                            "mode": "managed",
+                            "type": "aws_db_instance",
+                            "name": "primary",
+                            "values": {"publicly_accessible": False, "storage_encrypted": True},
+                        }
+                    ]
+                }
+            },
+            "resource_changes": [
+                {
+                    "address": "aws_db_instance.primary",
+                    "mode": "managed",
+                    "type": "aws_db_instance",
+                    "name": "primary",
+                    "change": {
+                        "actions": ["create"],
+                        "after_unknown": {
+                            "id": True,
+                            "arn": True,
+                            "publicly_accessible": False,
+                            "storage_encrypted": False,
+                            "ingress": [],
+                        },
+                    },
+                }
+            ],
+        }
+        self.assertIn("assume not publicly_accessible", ce.extract_terraform("\ufeff" + json.dumps(ok_plan)))
+
+        # Colliding Terraform resource names rejected
+        tf_collide = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_instance.app_1",
+                            "mode": "managed",
+                            "type": "aws_instance",
+                            "name": "app-1",
+                            "values": {},
+                        },
+                        {
+                            "address": "aws_db_instance.app_1",
+                            "mode": "managed",
+                            "type": "aws_db_instance",
+                            "name": "app_1",
+                            "values": {"storage_encrypted": True},
+                        },
+                    ]
+                }
+            }
+        }
+        with self.assertRaises(XiryuError):
+            ce.extract_terraform(json.dumps(tf_collide))
 
 
 class TopLevelApiAndDslIntegrationTest(unittest.TestCase):
