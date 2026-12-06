@@ -100,7 +100,7 @@ def main() -> None:
         type=str,
         default=None,
         metavar="NAME",
-        help="Verify spec(s) using an accepted domain DSL under domains/NAME",
+        help="Verify spec(s) using an accepted DSFL under domains/NAME",
     )
     p_check.add_argument(
         "--emit-xry",
@@ -113,12 +113,12 @@ def main() -> None:
         "-v",
         "--verbose",
         action="store_true",
-        help="Domain DSL only: print detailed live gate summary and unconfirmed .xry trace on VIOLATION",
+        help="DSFL only: print detailed live gate summary and unconfirmed .xry trace on VIOLATION",
     )
     p_check.add_argument(
         "--no-cache",
         action="store_true",
-        help="Domain DSL only: bypass the cached acceptance gate and re-run it live",
+        help="DSFL only: bypass the cached acceptance gate and re-run it live",
     )
     _add_reference_budget_args(p_check)
 
@@ -150,7 +150,7 @@ def main() -> None:
     p_refine.add_argument("requirements", type=Path)
     p_refine.add_argument("mapping", type=Path)
 
-    p_domain = sub.add_parser("domain", help="Manage, gate-check, forge, and verify domain DSLs")
+    p_domain = sub.add_parser("domain", help="Manage, gate-check, forge, and verify DSFLs")
     dom_sub = p_domain.add_subparsers(dest="domain_cmd", required=True)
 
     dom_sub.add_parser("list", help="List domains and acceptance gate status")
@@ -188,7 +188,7 @@ def main() -> None:
     )
     _add_reference_budget_args(p_dom_verify)
 
-    p_dom_new = dom_sub.add_parser("new", help="Generate a domain DSL via LLM and run the acceptance gate")
+    p_dom_new = dom_sub.add_parser("new", help="Generate a DSFL via LLM and run the acceptance gate")
     p_dom_new.add_argument("name", type=str)
     p_dom_new.add_argument("requirements", type=Path)
     p_dom_new.add_argument("--llm-cmd", type=str, default="claude -p")
@@ -222,7 +222,7 @@ def _add_reference_budget_args(p: argparse.ArgumentParser) -> None:
         default=None,
         metavar="SECONDS",
         help=(
-            "Domain DSL only: wall-clock budget for the independent reference's explicit search "
+            "DSFL only: wall-clock budget for the independent reference's explicit search "
             f"(evaluate) per spec (default: {DEFAULT_REFERENCE_TIMEOUT_S:g}); over budget -> a weaker, labelled "
             "2-implementation verdict if 1-step translation validation passed and the spec is inside the "
             "gate's size envelope (otherwise INCONCLUSIVE, exit 3), no verdict (exit 2) if translation "
@@ -236,7 +236,7 @@ def _add_reference_budget_args(p: argparse.ArgumentParser) -> None:
         default=None,
         metavar="MiB",
         help=(
-            "Domain DSL only: address-space limit for each reference process (evaluate and semantics) "
+            "DSFL only: address-space limit for each reference process (evaluate and semantics) "
             f"(default: {DEFAULT_REFERENCE_MEMORY_MB}); over budget -> as for --reference-timeout"
         ),
     )
@@ -244,7 +244,7 @@ def _add_reference_budget_args(p: argparse.ArgumentParser) -> None:
         "--require-reference",
         action="store_true",
         help=(
-            "Domain DSL only: never report a translation-validation-only verdict; a spec whose explicit "
+            "DSFL only: never report a translation-validation-only verdict; a spec whose explicit "
             "reference (evaluate) is over budget is INCONCLUSIVE (exit 3) instead"
         ),
     )

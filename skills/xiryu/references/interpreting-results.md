@@ -33,7 +33,7 @@ Facts that follow from the encoding:
 ## VIOLATION (exit 1)
 
 Trace format: one line per step with the variables that are **true** (`s==v` for enums/ints; false booleans
-are not shown; `(none)` = all false). Title line `Counterexample Trace:`. Domain DSLs (`check --domain`) print instead
+are not shown; `(none)` = all false). Title line `Counterexample Trace:`. DSFLs (`check --domain`) print instead
 the independent reference's path in domain terms (`Counterexample from the independent reference (domain terms):`) and
 the translator's `.xry` trace under `Translator-level .xry trace (NOT independently confirmed):` — report the former. If the
 reference was over budget (verdict backed by translation validation), the path appears under `Counterexample (translator .xry

@@ -1,4 +1,4 @@
-# `approval_flow` Domain DSL Specification (`.aflow`)
+# `approval_flow` DSFL Specification (`.aflow`)
 
 A domain-specific formal language for finite-horizon safety verification of multi-stage approval workflows with role-based permissions (`deny`), named users holding multiple roles (`user`), actor tracking (`records` / `record` / `clear_record`), separation of duties (`actor != <slot>`, `separate`), boolean flags, bounded counters, and global assumptions.
 

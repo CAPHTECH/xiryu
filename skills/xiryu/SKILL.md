@@ -32,7 +32,7 @@ Only `$XIRYU/xiryu-kernel/target/debug/` is used (a `--release` build is not). M
 | Command | Purpose |
 | :--- | :--- |
 | `python3 "$XIRYU/xiryu.py" check [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] [-v\|--verbose] [--no-cache] [--reference-timeout S] [--reference-memory MiB] [--require-reference] <spec> [more ...]` | Verify specs (`.xry` directly, or a domain spec when `--domain NAME` runs the acceptance gate live, then checks each spec with both the translator pipeline and the independent `reference.py`, and proves the `.xry` 1-step equivalent to the reference's own semantics; gate failure or `DOMAIN MISMATCH` exits 2; reference over budget gives only a labelled 2-implementation verdict, and only if that translation validation passed and the spec is within the gate's size envelope (else `INCONCLUSIVE` exit 3, or exit 2 without a passing translation validation); `--require-reference` refuses 2-implementation verdicts). `--auto-steps` applies only to `induction` / `ltl_complete` (exit 2 on `mode bmc` domains) |
-| `python3 "$XIRYU/xiryu.py" domain list / check / verify / new` | List, gate-test (`domain check <name>` with fixed + fresh seeds), live-gate-verify (`domain verify`), or LLM-synthesize + immediately gate-check (`domain new`, runs generated Python locally) domain DSLs under `domains/` — see `references/domain-dsl.md` |
+| `python3 "$XIRYU/xiryu.py" domain list / check / verify / new` | List, gate-test (`domain check <name>` with fixed + fresh seeds), live-gate-verify (`domain verify`), or LLM-synthesize + immediately gate-check (`domain new`, runs generated Python locally) DSFLs under `domains/` — see `references/domain-dsl.md` |
 | `python3 "$XIRYU/xiryu.py" meta [--depth N] <spec.xry>` | Mutation test: delete each `rule`/`trans`/fairness line and set each `action` guard to `true`, expect VIOLATION. `--depth N`: an induction mutant that is INCONCLUSIVE is re-checked by BMC up to depth N |
 | `python3 "$XIRYU/xiryu.py" prove <proof.xrytt>` | Type-check every `(def ...)` with `xiryu-tt` |
 | `python3 "$XIRYU/xiryu.py" forge <requirements.md> [-o out.xry] [--llm-cmd "CMD"]` | Pipe a prompt + requirements to an LLM CLI (default `claude -p`), write its output as `.xry`, then `check` it |
@@ -53,7 +53,7 @@ With several specs in one `check` (plain or `--domain`), each spec's result or e
 | | `INCONCLUSIVE` | 3 | induction: nothing bad within `steps`, but the inductive step failed; trace = CTI. ltl_complete: no fair lasso within `steps`, but completeness not reached; raise `steps` |
 | | `VACUOUS` | 3 | `init` + `rule`s contradictory, or (ltl modes) no fair infinite run within `steps` (kernel-certified): VERIFIED would be meaningless |
 | | `REJECTED` | 4 | Kernel refused the solver's proof: no conclusion either way |
-| check --domain / domain verify | `ERROR: DOMAIN MISMATCH: translator pipeline=A, reference=B` or `ERROR: DOMAIN MISMATCH: 1-step translation validation failed ...` (stderr) | 2 | The translator pipeline and the independent `reference.py` disagree on this spec (verdict, or the lowered transition system itself, with a domain-level witness): no verdict (domain DSL bug) |
+| check --domain / domain verify | `ERROR: DOMAIN MISMATCH: translator pipeline=A, reference=B` or `ERROR: DOMAIN MISMATCH: 1-step translation validation failed ...` (stderr) | 2 | The translator pipeline and the independent `reference.py` disagree on this spec (verdict, or the lowered transition system itself, with a domain-level witness): no verdict (DSFL bug) |
 | | `VERIFIED` / `VIOLATION` + `[xiryu] Assurance: <level> (...)` | 0 / 1 | Quote the Assurance line: `translator+semantics+evaluate` (normal), `translator+evaluate` (no translation validation), `translator+semantics` = **weaker**: reference over budget, Result line reads `VERIFIED (2-implementation agreement; explicit reference skipped)`; a mistake shared by translator and `semantics()` is not caught |
 | | `INCONCLUSIVE` + `[xiryu] Assurance: none` | 3 | Reference over budget, translation validation passed, but the spec is larger than the gate's size envelope or `--require-reference` was given: not a verdict |
 | | `ERROR: ... no verdict ... could not confirm within its budget` | 2 | Reference exceeded `--reference-timeout` (60 s) / `--reference-memory` (2048 MiB) and translation validation did not pass: not verified |
@@ -106,7 +106,7 @@ statement is false. A file with no defs is VERIFIED vacuously, so check the expe
   the counterexample decoding — and your translation of the requirements into `.xry`.
 - So VERIFIED = "the property holds **in the model you wrote**, within the Detail's bound". It does not
   validate the model against the real system, and VIOLATION traces are not kernel-checked (replay them by hand).
-- Domain DSLs (`check --domain`): a verdict additionally means that, on this exact input, the translator's
+- DSFLs (`check --domain`): a verdict additionally means that, on this exact input, the translator's
   `.xry` was proved 1-step equivalent (kernel-certified) to the semantics the independently written
   `reference.py` builds with its own parser (Detail: `1-step translation validated (DRAT-certified; ...)`),
   and/or the reference's explicit search agreed (Detail: `cross-checked by independent reference: ...`; for

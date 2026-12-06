@@ -1,4 +1,4 @@
-"""Per-instance 1-step translation validation (TV) for domain DSLs.
+"""Per-instance 1-step translation validation (TV) for DSFLs.
 
 For one user spec, the translator's `.xry` (Side A, parsed and Tseitin-encoded by `bmc_compiler`,
 the same code that unrolls it for BMC) is compared with an independent symbolic 1-step semantics

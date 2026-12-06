@@ -1,4 +1,4 @@
-"""Tests for live-gated domain DSLs, B1-B5 invariants, self-calibration, and `domain new`."""
+"""Tests for live-gated DSFLs, B1-B5 invariants, self-calibration, and `domain new`."""
 from __future__ import annotations
 
 import contextlib

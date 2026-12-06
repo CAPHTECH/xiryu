@@ -1,4 +1,4 @@
-"""Per-instance 1-step translation validation (TV) for domain DSLs (xiryu-forge/domain_tv.py).
+"""Per-instance 1-step translation validation (TV) for DSFLs (xiryu-forge/domain_tv.py).
 
 Faulty translators are injected IN MEMORY (output transforms or source replacements compiled into
 a separate module) and the live gate is bypassed with the existing TEST-ONLY hooks

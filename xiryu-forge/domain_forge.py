@@ -1,4 +1,4 @@
-"""LLM-assisted generator (`domain new`) for domain DSL packages under `domains/<name>/`."""
+"""LLM-assisted generator (`domain new`) for DSFL packages under `domains/<name>/`."""
 from __future__ import annotations
 
 import re

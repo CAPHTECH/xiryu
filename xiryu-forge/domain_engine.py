@@ -1,6 +1,6 @@
-"""Domain DSL runtime, live differential acceptance gate, and independence checks.
+"""DSFL runtime, live differential acceptance gate, and independence checks.
 
-A domain DSL package under `domains/<name>/` lowers domain-specific specs into `.xry` IR,
+A DSFL package under `domains/<name>/` lowers domain-specific specs into `.xry` IR,
 then verifies them via the existing trusted pipeline (`bmc_compiler` -> CaDiCaL -> `xiryu-kernel`).
 
 Security & trust boundary:
