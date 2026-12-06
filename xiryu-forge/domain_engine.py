@@ -15,6 +15,7 @@ Security & trust boundary:
 from __future__ import annotations
 
 import ast
+import atexit
 import collections
 import contextlib
 from datetime import datetime, timezone
@@ -39,7 +40,7 @@ import tempfile
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 import domain_tv
 import runner
@@ -111,6 +112,211 @@ class UntrustedCodeError(RuntimeError):
 
     It is converted to this ordinary exception so it can never escape as the CLI's exit status.
     """
+
+
+class _TerminationSignal(BaseException):
+    """Raised on SIGTERM / SIGHUP so child process groups and tempdirs are cleaned up before exit."""
+
+    def __init__(self, signum: int) -> None:
+        self.signum = signum
+        super().__init__(f"terminated by signal {signum}")
+
+
+_ACTIVE_PARENT_PIPE_FDS: set[int] = set()
+_ACTIVE_FORK_TASKS: set[tuple[int, int, str]] = set()
+_ACTIVE_REF_HANDLES: set[tuple[Any, Any]] = set()
+_ACTIVE_GATE_POOLS: list[Any] = []
+_ACTIVE_TEMP_DIRS: set[str] = set()
+
+
+def _effective_cpu_count() -> int:
+    """Return usable CPU count honoring scheduler affinity (`os.process_cpu_count` / `sched_getaffinity`) and cgroup quotas."""
+    if hasattr(os, "process_cpu_count"):
+        raw = os.process_cpu_count()
+        avail = raw if isinstance(raw, int) and raw > 0 else 1
+    elif hasattr(os, "sched_getaffinity"):
+        try:
+            avail = len(os.sched_getaffinity(0)) or 1
+        except OSError:
+            avail = mp.cpu_count() or 1
+    else:
+        avail = mp.cpu_count() or 1
+
+    # Honor Linux cgroup v2 (`cpu.max`) and v1 (`cpu.cfs_quota_us` / `cpu.cfs_period_us`) quotas.
+    cg_rel = ""
+    try:
+        for line in Path("/proc/self/cgroup").read_text(encoding="utf-8").splitlines():
+            parts = line.split(":", 2)
+            if len(parts) == 3 and (parts[1] == "" or "cpu" in parts[1].split(",")):
+                cg_rel = parts[2].strip()
+                break
+    except OSError:
+        cg_rel = ""
+    rel_sub = cg_rel.lstrip("/")
+    v2_candidates = [Path("/sys/fs/cgroup") / rel_sub / "cpu.max", Path("/sys/fs/cgroup/cpu.max")]
+    for p in v2_candidates:
+        try:
+            toks = p.read_text(encoding="utf-8").strip().split()
+            if len(toks) == 2 and toks[0] != "max":
+                quota, period = int(toks[0]), int(toks[1])
+                if quota > 0 and period > 0:
+                    avail = min(avail, max(1, quota // period))
+                break
+        except (OSError, ValueError):
+            continue
+    else:
+        v1_pairs = [
+            (Path("/sys/fs/cgroup/cpu") / rel_sub / "cpu.cfs_quota_us", Path("/sys/fs/cgroup/cpu") / rel_sub / "cpu.cfs_period_us"),
+            (Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us"), Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us")),
+        ]
+        for q_p, per_p in v1_pairs:
+            try:
+                quota = int(q_p.read_text(encoding="utf-8").strip())
+                period = int(per_p.read_text(encoding="utf-8").strip())
+                if quota > 0 and period > 0:
+                    avail = min(avail, max(1, quota // period))
+                break
+            except (OSError, ValueError):
+                continue
+    return max(1, avail)
+
+
+def _close_inherited_fds(keep_fds: Iterable[int], extra_fds: Iterable[int]) -> None:
+    keep = set(keep_fds)
+    for fd in extra_fds:
+        if fd >= 0 and fd not in keep:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _redirect_stdio_to_devnull(keep_fds: Iterable[int]) -> None:
+    """Detach child stdin/stdout/stderr from parent pipes so SIGTERM never leaves caller pipes open."""
+    keep = set(keep_fds)
+    try:
+        devnull = os.open(os.devnull, os.O_RDWR)
+    except OSError:
+        return
+    try:
+        for fd in (0, 1, 2):
+            if fd not in keep and fd != devnull:
+                try:
+                    os.dup2(devnull, fd)
+                except OSError:
+                    pass
+    finally:
+        if devnull not in keep and devnull > 2:
+            try:
+                os.close(devnull)
+            except OSError:
+                pass
+
+
+def _reset_child_signals() -> None:
+    for sig_name in ("SIGINT", "SIGTERM", "SIGHUP"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            try:
+                signal.signal(sig, signal.SIG_DFL)
+            except (ValueError, OSError):
+                pass
+
+
+def _terminate_gate_pool(pool: Any) -> None:
+    """Terminate an mp.Pool reliably even if a worker hasn't reset SIGTERM yet or ignores it."""
+    try:
+        pool.terminate()
+    except Exception:
+        pass
+    deadline = time.monotonic() + 2.0
+    for w in list(getattr(pool, "_pool", ()) or ()):
+        rem = max(0.0, deadline - time.monotonic())
+        try:
+            w.join(rem)
+        except Exception:
+            pass
+        try:
+            if w.is_alive():
+                w.kill()
+        except Exception:
+            pass
+    try:
+        pool.join()
+    except Exception:
+        pass
+
+
+def _cleanup_active_children() -> None:
+    """Terminate all active forked/spawned child process groups, pools, and temp dirs."""
+    for task in list(_ACTIVE_FORK_TASKS):
+        _ACTIVE_FORK_TASKS.discard(task)
+        _kill_fork_task(*task)
+    for proc, parent_conn in list(_ACTIVE_REF_HANDLES):
+        _ACTIVE_REF_HANDLES.discard((proc, parent_conn))
+        try:
+            fd = parent_conn.fileno()
+            _ACTIVE_PARENT_PIPE_FDS.discard(fd)
+        except Exception:
+            pass
+        try:
+            pid = getattr(proc, "pid", None)
+            if pid and proc.is_alive():
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                proc.join(5)
+        except Exception:
+            pass
+        try:
+            parent_conn.close()
+        except Exception:
+            pass
+    for pool in list(_ACTIVE_GATE_POOLS):
+        try:
+            _ACTIVE_GATE_POOLS.remove(pool)
+        except ValueError:
+            pass
+        _terminate_gate_pool(pool)
+    for tdir in list(_ACTIVE_TEMP_DIRS):
+        _ACTIVE_TEMP_DIRS.discard(tdir)
+        shutil.rmtree(tdir, ignore_errors=True)
+
+
+atexit.register(_cleanup_active_children)
+
+
+@contextlib.contextmanager
+def _install_termination_handlers():
+    """Convert SIGTERM/SIGHUP into `_TerminationSignal` cleanly so process groups and tempdirs clean up."""
+    installed: list[tuple[int, Any]] = []
+
+    def _on_sig(signum: int, _frame: Any) -> None:
+        raise _TerminationSignal(signum)
+
+    for sig_name in ("SIGTERM", "SIGHUP"):
+        sig = getattr(signal, sig_name, None)
+        if sig is None:
+            continue
+        try:
+            prev = signal.getsignal(sig)
+            if prev == signal.SIG_DFL:
+                signal.signal(sig, _on_sig)
+                installed.append((sig, prev))
+        except (ValueError, OSError):
+            pass
+    try:
+        yield
+    finally:
+        for sig, prev in reversed(installed):
+            try:
+                signal.signal(sig, prev)
+            except (ValueError, OSError):
+                pass
 
 
 def _describe_exc(e: BaseException) -> str:
@@ -300,12 +506,85 @@ _STDLIB_PREFIXES: tuple[str, ...] = tuple(
         }
     )
 )
-_FORGE_DIR_REAL: str = os.path.realpath(Path(__file__).resolve().parent)
-_FORBIDDEN_CACHE_MODS = frozenset({"ctypes", "importlib", "subprocess", "socket"})
-_FORBIDDEN_CACHE_CALLS = frozenset({"exec", "eval", "__import__", "open", "os.open"})
+DOMAIN_PYTHONHASHSEED = "0"
+# Pure standard-library allowlist permitted for cached domain modules. Excludes all OS/filesystem/
+# process/time/network/reflection modules (os, pathlib, io, sys, time, datetime, socket, subprocess,
+# ctypes, importlib, tempfile, threading, multiprocessing, etc.) so cached domain code is a pure
+# function of spec text (with `json` restricted to loads/dumps and `random` restricted to explicitly
+# seeded `Random(seed)` instances).
+_PURE_STDLIB_MODULES: frozenset[str] = frozenset(
+    {
+        "__future__",
+        "re",
+        "difflib",
+        "dataclasses",
+        "collections",
+        "itertools",
+        "functools",
+        "math",
+        "string",
+        "typing",
+        "enum",
+        "heapq",
+        "bisect",
+        "copy",
+        "fractions",
+        "hashlib",
+        "json",
+        "random",
+    }
+)
+_PURE_STDLIB_ALLOWED_PATHS: frozenset[str] = _PURE_STDLIB_MODULES | frozenset({"collections.abc"})
+_PURE_JSON_ATTRS: frozenset[str] = frozenset({"loads", "dumps", "JSONDecodeError", "JSONDecoder", "JSONEncoder"})
+_PURE_RANDOM_ATTRS: frozenset[str] = frozenset({"Random"})
+_FORBIDDEN_CACHE_NAMES: frozenset[str] = frozenset(
+    {
+        "open",
+        "exec",
+        "eval",
+        "compile",
+        "__import__",
+        "input",
+        "breakpoint",
+        "id",
+        "globals",
+        "locals",
+        "vars",
+        "getattr",
+        "setattr",
+        "delattr",
+        "__builtins__",
+        "__loader__",
+        "__spec__",
+        "__file__",
+        "__cached__",
+    }
+)
+_FORBIDDEN_CACHE_DUNDER_ATTRS: frozenset[str] = frozenset(
+    {
+        "__subclasses__",
+        "__globals__",
+        "__builtins__",
+        "__import__",
+        "__loader__",
+        "__spec__",
+        "__code__",
+        "__closure__",
+        "__dict__",
+        "__mro__",
+        "__bases__",
+        "__class__",
+        "__getattribute__",
+        "__reduce__",
+        "__reduce_ex__",
+        "__file__",
+    }
+)
+_PURE_STDLIB_PREIMPORTED = False
 
 _AUDIT_HOOK_INSTALLED = False
 _AUDIT_DEPTH = 0
+_AUDIT_ENFORCE_DEPTH = 0
 _IN_AUDIT_HOOK = False
 _AUDIT_ALLOWED_DIRS: tuple[str, ...] = ()
 _AUDIT_VIOLATIONS: list[str] = []
@@ -324,6 +603,16 @@ _AUDIT_BLOCKED_EVENTS = frozenset(
 )
 
 
+def _preimport_pure_stdlib() -> None:
+    """Eagerly import allowlisted pure stdlib modules before audited domain execution."""
+    global _PURE_STDLIB_PREIMPORTED
+    if _PURE_STDLIB_PREIMPORTED:
+        return
+    for mod_name in sorted(_PURE_STDLIB_ALLOWED_PATHS):
+        __import__(mod_name)
+    _PURE_STDLIB_PREIMPORTED = True
+
+
 def _path_under_prefixes(real_path: str, prefixes: tuple[str, ...]) -> bool:
     for p in prefixes:
         if not p:
@@ -336,6 +625,8 @@ def _path_under_prefixes(real_path: str, prefixes: tuple[str, ...]) -> bool:
 def _record_audit_violation(msg: str) -> None:
     if msg not in _AUDIT_VIOLATIONS and len(_AUDIT_VIOLATIONS) < 16:
         _AUDIT_VIOLATIONS.append(msg)
+    if _AUDIT_ENFORCE_DEPTH > 0:
+        raise UntrustedCodeError(f"domain purity violation: {msg}")
 
 
 def _domain_audit_hook(event: str, args: tuple) -> None:
@@ -346,9 +637,8 @@ def _domain_audit_hook(event: str, args: tuple) -> None:
     try:
         if event == "import":
             mod_name = str(args[0]) if args else ""
-            root = mod_name.split(".")[0]
-            if root and root not in _STDLIB_MODULES and not root.startswith("_domain_"):
-                _record_audit_violation(f"imported non-stdlib module {mod_name!r}")
+            if mod_name not in _PURE_STDLIB_ALLOWED_PATHS and not mod_name.startswith("_domain_"):
+                _record_audit_violation(f"imported module {mod_name!r} outside pure stdlib allowlist")
                 return
             filename = args[1] if len(args) > 1 else None
             if isinstance(filename, (str, bytes)):
@@ -387,59 +677,219 @@ def _ensure_audit_hook() -> None:
 
 
 @contextlib.contextmanager
-def _audit_domain_scope(allowed_dirs: tuple[str, ...] = ()):
-    global _AUDIT_DEPTH, _AUDIT_ALLOWED_DIRS
+def _audit_domain_scope(allowed_dirs: tuple[str, ...] = (), *, enforce: bool = False):
+    global _AUDIT_DEPTH, _AUDIT_ENFORCE_DEPTH, _AUDIT_ALLOWED_DIRS
+    import builtins as _builtins
+
+    _preimport_pure_stdlib()
     _ensure_audit_hook()
     prev_dirs = _AUDIT_ALLOWED_DIRS
     before_mods = set(sys.modules)
+    if enforce:
+        _AUDIT_VIOLATIONS.clear()
     _AUDIT_ALLOWED_DIRS = tuple(dict.fromkeys(prev_dirs + tuple(os.path.realpath(d) for d in allowed_dirs if d)))
+    installed_import = False
+    orig_import = _builtins.__import__
+    if _AUDIT_DEPTH == 0:
+        def _guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if _AUDIT_DEPTH > 0 and not _IN_AUDIT_HOOK:
+                caller_fn = ""
+                try:
+                    caller_fn = sys._getframe(1).f_code.co_filename
+                except (ValueError, AttributeError):
+                    caller_fn = ""
+                is_importlib_io = name == "_io" and caller_fn.startswith("<frozen importlib")
+                if not is_importlib_io:
+                    if level != 0:
+                        _record_audit_violation(f"used relative import (level={level}) for {name!r}")
+                    elif name not in _PURE_STDLIB_ALLOWED_PATHS and not str(name).startswith("_domain_"):
+                        _record_audit_violation(f"imported module {name!r} outside pure stdlib allowlist")
+                    elif name == "json" and fromlist:
+                        for item in fromlist:
+                            if item not in _PURE_JSON_ATTRS:
+                                _record_audit_violation(f"imported disallowed json.{item}")
+                    elif name == "random" and fromlist:
+                        for item in fromlist:
+                            if item not in _PURE_RANDOM_ATTRS:
+                                _record_audit_violation(f"imported disallowed random.{item}")
+            return orig_import(name, globals, locals, fromlist, level)
+
+        _builtins.__import__ = _guarded_import
+        installed_import = True
     _AUDIT_DEPTH += 1
+    if enforce:
+        _AUDIT_ENFORCE_DEPTH += 1
     try:
         yield
     finally:
+        if enforce:
+            _AUDIT_ENFORCE_DEPTH -= 1
         _AUDIT_DEPTH -= 1
+        if installed_import:
+            _builtins.__import__ = orig_import
         after_mods = set(sys.modules) - before_mods
         for mname in sorted(after_mods):
             mod = sys.modules.get(mname)
             mfile = getattr(mod, "__file__", None)
-            root = mname.split(".")[0]
             if mname.startswith("_domain_"):
                 if isinstance(mfile, str) and not _path_under_prefixes(os.path.realpath(mfile), _AUDIT_ALLOWED_DIRS):
-                    _record_audit_violation(f"snapshot module {mname!r} resolved outside snapshot dir")
+                    msg = f"snapshot module {mname!r} resolved outside snapshot dir"
+                    if msg not in _AUDIT_VIOLATIONS:
+                        _AUDIT_VIOLATIONS.append(msg)
                 continue
-            if root not in _STDLIB_MODULES:
-                _record_audit_violation(f"loaded non-stdlib module {mname!r}")
+            if mname not in _PURE_STDLIB_ALLOWED_PATHS:
+                msg = f"loaded module {mname!r} outside pure stdlib allowlist"
+                if msg not in _AUDIT_VIOLATIONS:
+                    _AUDIT_VIOLATIONS.append(msg)
                 continue
             if isinstance(mfile, str) and not _path_under_prefixes(os.path.realpath(mfile), _STDLIB_PREFIXES + _AUDIT_ALLOWED_DIRS):
-                _record_audit_violation(f"module {mname!r} loaded outside stdlib ({mfile})")
+                msg = f"module {mname!r} loaded outside stdlib ({mfile})"
+                if msg not in _AUDIT_VIOLATIONS:
+                    _AUDIT_VIOLATIONS.append(msg)
         _AUDIT_ALLOWED_DIRS = prev_dirs
+        if enforce and _AUDIT_VIOLATIONS:
+            raise UntrustedCodeError(f"domain purity violation: {_AUDIT_VIOLATIONS[0]}")
+
+
+def _has_explicit_nonzero_seed(call: ast.Call) -> bool:
+    """Return True if a `Random(...)` call supplies an explicit non-None seed."""
+    if call.args:
+        a0 = call.args[0]
+        if isinstance(a0, ast.Starred):
+            return False
+        if isinstance(a0, ast.Constant) and a0.value is None:
+            return False
+        return True
+    for kw in call.keywords:
+        if kw.arg == "x":
+            if isinstance(kw.value, ast.Constant) and kw.value.value is None:
+                return False
+            return True
+    return False
+
+
+def _annotation_node_ids(tree: ast.AST) -> set[int]:
+    ids: set[int] = set()
+
+    def mark(sub: ast.AST | None) -> None:
+        if sub is None:
+            return
+        for ch in ast.walk(sub):
+            ids.add(id(ch))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg) and node.annotation is not None:
+            mark(node.annotation)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.returns is not None:
+            mark(node.returns)
+        elif isinstance(node, ast.AnnAssign) and node.annotation is not None:
+            mark(node.annotation)
+    return ids
 
 
 def _check_static_cacheability(sources: dict[str, str]) -> str:
-    """Reject caching if snapshot files use non-stdlib imports, dynamic code loading, or external I/O."""
+    """Enforce the pure stdlib allowlist and block dynamic I/O/reflection/unseeded randomness."""
     for fname in _SNAPSHOT_FILES:
         src = sources.get(fname, "")
         try:
             tree = ast.parse(src, filename=fname)
         except SyntaxError as e:
             return f"{fname} has syntax error ({e})"
-        for mod in sorted(_imported_roots(tree)):
-            base = mod.split(".")[0]
-            if base in _FORBIDDEN_CACHE_MODS or mod in _FORBIDDEN_CACHE_MODS:
-                return f"{fname} imports uncacheable module {mod!r}"
-            if _STDLIB_MODULES and base not in _STDLIB_MODULES:
-                return f"{fname} imports non-stdlib module {mod!r}"
+
+        ann_ids = _annotation_node_ids(tree)
+        json_aliases: set[str] = set()
+        random_aliases: set[str] = set()
+        random_ctor_names: set[str] = set()
+        approved_attr_ids: set[int] = set()
+        approved_ctor_ids: set[int] = set()
+
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.level > 0:
-                return f"{fname} uses relative import"
-            if isinstance(node, ast.Call):
-                cname = _call_name(node)
-                if cname in _FORBIDDEN_CACHE_CALLS or cname.startswith("importlib.") or cname.startswith("ctypes."):
-                    return f"{fname} calls uncacheable operation {cname!r}"
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name not in _PURE_STDLIB_ALLOWED_PATHS:
+                        return f"{fname} imports module {alias.name!r} outside pure stdlib allowlist"
+                    bound = alias.asname or alias.name.split(".")[0]
+                    if alias.name == "json":
+                        json_aliases.add(bound)
+                    elif alias.name == "random":
+                        random_aliases.add(bound)
+            elif isinstance(node, ast.ImportFrom):
+                if node.level > 0:
+                    return f"{fname} uses relative import"
+                mod = node.module or ""
+                if mod not in _PURE_STDLIB_ALLOWED_PATHS:
+                    return f"{fname} imports module {mod!r} outside pure stdlib allowlist"
+                for alias in node.names:
+                    if alias.name == "*":
+                        return f"{fname} uses wildcard import from {mod!r}"
+                    if mod == "json" and alias.name not in _PURE_JSON_ATTRS:
+                        return f"{fname} imports disallowed json.{alias.name} (only loads/dumps allowed)"
+                    if mod == "random":
+                        if alias.name not in _PURE_RANDOM_ATTRS:
+                            return f"{fname} imports disallowed random.{alias.name} (only seeded Random allowed)"
+                        random_ctor_names.add(alias.asname or alias.name)
+            elif isinstance(node, ast.Name):
+                if node.id in _FORBIDDEN_CACHE_NAMES:
+                    return f"{fname} references uncacheable identifier {node.id!r}"
+            elif isinstance(node, ast.Attribute):
+                if node.attr in _FORBIDDEN_CACHE_DUNDER_ATTRS:
+                    return f"{fname} accesses uncacheable attribute {node.attr!r}"
+            elif isinstance(node, ast.Call):
+                fn = node.func
+                if isinstance(fn, ast.Attribute) and fn.attr == "seed":
+                    if not _has_explicit_nonzero_seed(node):
+                        return f"{fname} calls .seed() without an explicit non-None seed"
+                if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name):
+                    if fn.value.id in json_aliases:
+                        if fn.attr not in _PURE_JSON_ATTRS:
+                            return f"{fname} calls disallowed {fn.value.id}.{fn.attr}"
+                        approved_attr_ids.add(id(fn))
+                    if fn.value.id in random_aliases:
+                        if fn.attr != "Random":
+                            return f"{fname} calls disallowed {fn.value.id}.{fn.attr} (only seeded Random(seed) allowed)"
+                        if not _has_explicit_nonzero_seed(node):
+                            return f"{fname} calls {fn.value.id}.Random() without an explicit non-None seed"
+                        approved_attr_ids.add(id(fn))
+                elif isinstance(fn, ast.Name) and fn.id in random_ctor_names:
+                    if not _has_explicit_nonzero_seed(node):
+                        return f"{fname} calls {fn.id}() without an explicit non-None seed"
+                    approved_ctor_ids.add(id(fn))
+
+        # Reject bare module references or unapproved attribute/ctor aliasing (outside type annotations).
+        for node in ast.walk(tree):
+            if id(node) in ann_ids:
+                continue
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                if node.value.id in json_aliases and id(node) not in approved_attr_ids:
+                    if node.attr not in _PURE_JSON_ATTRS:
+                        return f"{fname} accesses disallowed json.{node.attr}"
+                    approved_attr_ids.add(id(node))
+                if node.value.id in random_aliases:
+                    if node.attr != "Random":
+                        return f"{fname} accesses disallowed {node.value.id}.{node.attr}"
+                    if id(node) not in approved_attr_ids:
+                        return f"{fname} references {node.value.id}.Random outside an explicitly seeded constructor call"
+            elif isinstance(node, ast.Name):
+                if node.id in random_ctor_names and id(node) not in approved_ctor_ids:
+                    return f"{fname} references {node.id!r} outside an explicitly seeded constructor call"
+                if isinstance(getattr(node, "ctx", None), ast.Store) and (node.id in json_aliases or node.id in random_aliases):
+                    return f"{fname} reassigns allowlisted module alias {node.id!r}"
+        # Reject passing bare `json` or `random` module objects anywhere except as direct Attribute base.
+        parent_map: dict[int, ast.AST] = {}
+        for p in ast.walk(tree):
+            for ch in ast.iter_child_nodes(p):
+                parent_map[id(ch)] = p
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and (node.id in json_aliases or node.id in random_aliases):
+                if id(node) in ann_ids:
+                    continue
+                par = parent_map.get(id(node))
+                if not (isinstance(par, ast.Attribute) and par.value is node):
+                    return f"{fname} passes or stores module {node.id!r} as a bare object"
     return ""
 
 
-def _load_module(path: Path, mod_name: str, audit_dirs: tuple[str, ...] | None = None):
+def _load_module(path: Path, mod_name: str, audit_dirs: tuple[str, ...] | None = None, *, enforce_audit: bool = False):
     sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location(mod_name, str(path))
     if spec is None or spec.loader is None:
@@ -447,7 +897,11 @@ def _load_module(path: Path, mod_name: str, audit_dirs: tuple[str, ...] | None =
     mod = importlib.util.module_from_spec(spec)
     sys.modules[mod_name] = mod
     try:
-        ctx = _audit_domain_scope(audit_dirs) if audit_dirs is not None else contextlib.nullcontext()
+        ctx = (
+            _audit_domain_scope(audit_dirs, enforce=enforce_audit)
+            if audit_dirs is not None
+            else contextlib.nullcontext()
+        )
         with ctx:
             spec.loader.exec_module(mod)
     except Exception:
@@ -646,10 +1100,10 @@ def _judge_one(oracle: dict, pipe_status: str) -> tuple[bool, str]:
     return False, f"oracle=VERIFIED, pipeline={pipe_status}"
 
 
-def _call_untrusted(audit_dirs: tuple[str, ...] | None, fn, *args, **kwargs):
+def _call_untrusted(audit_dirs: tuple[str, ...] | None, fn, *args, enforce: bool = False, **kwargs):
     if audit_dirs is None:
         return fn(*args, **kwargs)
-    with _audit_domain_scope(audit_dirs):
+    with _audit_domain_scope(audit_dirs, enforce=enforce):
         return fn(*args, **kwargs)
 
 
@@ -882,14 +1336,24 @@ def _init_worker(
     gen_path_str: str,
     faults_path_str: str | None = None,
     audit_dir_str: str | None = None,
+    worker_tmp_str: str | None = None,
 ):
+    _reset_child_signals()
+    if worker_tmp_str:
+        _ACTIVE_PARENT_PIPE_FDS.clear()
+        _ACTIVE_FORK_TASKS.clear()
+        _ACTIVE_REF_HANDLES.clear()
+        _ACTIVE_GATE_POOLS.clear()
+        _ACTIVE_TEMP_DIRS.clear()
+        os.environ["TMPDIR"] = worker_tmp_str
+        tempfile.tempdir = worker_tmp_str
     sys.dont_write_bytecode = True
     _AUDIT_VIOLATIONS.clear()
     _WORKER_STATE.clear()
     _WORKER_STATE["trans_path"] = None
     _WORKER_STATE["trans"] = None
     audit_dirs = (audit_dir_str,) if audit_dir_str else None
-    _WORKER_STATE["audit_dirs"] = audit_dirs
+    _WORKER_STATE["audit_dirs"] = () if audit_dir_str else None
     if audit_dirs is not None:
         _ensure_audit_hook()
     try:
@@ -912,8 +1376,9 @@ def _worker_error(e: BaseException) -> str:
 def _get_translator(trans_path_str: str):
     if _WORKER_STATE.get("trans_path") != trans_path_str:
         mod_id = abs(hash(trans_path_str))
+        trans_dir = (str(Path(trans_path_str).resolve().parent),)
         _WORKER_STATE["trans"] = _load_module(
-            Path(trans_path_str), f"_domain_gate_trans_{mod_id}", audit_dirs=_worker_audit_dirs()
+            Path(trans_path_str), f"_domain_gate_trans_{mod_id}", audit_dirs=trans_dir
         )
         _WORKER_STATE["trans_path"] = trans_path_str
     return _WORKER_STATE["trans"]
@@ -1366,6 +1831,123 @@ def _pick_fresh_seed(fixed_seed: int) -> int:
             return cand
 
 
+_HASHSEED_PROBE_SEEDS = ("0", "1", "2", "3", "4", "5", "6", "7")
+_HASHSEED_PROBE_CODE = """
+import hashlib, importlib.util, json, sys
+sys.dont_write_bytecode = True
+cfg = json.loads(sys.stdin.read())
+sdir = cfg["snap_dir"]
+def load(fname, name):
+    sp = importlib.util.spec_from_file_location(name, f"{sdir}/{fname}")
+    mod = importlib.util.module_from_spec(sp)
+    sys.modules[name] = mod
+    sp.loader.exec_module(mod)
+    return mod
+ref_m = load("reference_snapshot.py", "_hs_ref")
+trans_m = load("translator_snapshot.py", "_hs_trans")
+gen_m = load("generator_snapshot.py", "_hs_gen")
+rows = {}
+texts = list(cfg["examples"])
+for i in range(cfg["n_gen"]):
+    try:
+        g = gen_m.generate(cfg["seed"], i)
+        txt = g[0] if isinstance(g, tuple) else g
+    except BaseException as err:
+        rows[f"gen_err:{i}"] = ("exc", type(err).__name__, str(err))
+        continue
+    if not isinstance(txt, str):
+        rows[f"gen_err:{i}"] = ("bad_type", type(txt).__name__)
+        continue
+    texts.append((f"gen:{i}", txt))
+for key, txt in texts:
+    rec = [txt]
+    for label, fn in (("t", trans_m.translate), ("e", ref_m.evaluate), ("s", getattr(ref_m, "semantics", None))):
+        if fn is None:
+            rec.append((label, "absent"))
+            continue
+        try:
+            rec.append((label, "ok", fn(txt)))
+        except ValueError as err:
+            rec.append((label, "ve", str(err)))
+        except BaseException as err:
+            rec.append((label, "exc", type(err).__name__, str(err)))
+    rows[key] = rec
+digest = hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":"), default=repr).encode("utf-8")).hexdigest()
+sys.stdout.write(digest)
+"""
+
+
+def _check_hashseed_determinism(
+    snap_dir: Path,
+    examples: list[tuple[str, str]],
+    seed: int,
+    count: int,
+) -> tuple[str, str]:
+    """Run domain code in fresh subprocesses with different PYTHONHASHSEED values to catch hash-order bugs.
+
+    Returns `(failure_kind, message)` or `("", "")` if all subprocesses agreed.
+    """
+    payload = json.dumps(
+        {
+            "snap_dir": str(snap_dir),
+            "examples": examples,
+            "seed": seed,
+            "n_gen": min(10, count),
+        }
+    )
+    procs: list[tuple[str, subprocess.Popen]] = []
+    probe_tmp = snap_dir / "_tmp"
+    probe_tmp.mkdir(exist_ok=True)
+    base_env = {k: v for k, v in os.environ.items() if k != "PYTHONHASHSEED"}
+    base_env["TMPDIR"] = str(probe_tmp)
+    try:
+        for hs in _HASHSEED_PROBE_SEEDS:
+            env = dict(base_env, PYTHONHASHSEED=hs)
+            p = subprocess.Popen(
+                [sys.executable, "-c", _HASHSEED_PROBE_CODE],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+                start_new_session=True,
+            )
+            procs.append((hs, p))
+        digests: dict[str, str] = {}
+        for hs, p in procs:
+            try:
+                out, err = p.communicate(input=payload, timeout=30)
+            except subprocess.TimeoutExpired:
+                return "structure_or_independence", f"domain hash-seed determinism probe (PYTHONHASHSEED={hs}) timed out"
+            if p.returncode != 0:
+                msg = " ".join((err or out).split())[:300]
+                return "structure_or_independence", f"domain code failed under PYTHONHASHSEED={hs}: {msg or f'exit {p.returncode}'}"
+            digests[hs] = out.strip()
+        ref_d = digests.get(_HASHSEED_PROBE_SEEDS[0], "")
+        for hs in _HASHSEED_PROBE_SEEDS[1:]:
+            if digests.get(hs, "") != ref_d:
+                return (
+                    "verdict_mismatch",
+                    f"non-deterministic domain output across PYTHONHASHSEED (seed={_HASHSEED_PROBE_SEEDS[0]} vs seed={hs}; "
+                    "remove unordered set/dict iteration order dependencies)",
+                )
+        return "", ""
+    finally:
+        for _hs, p in procs:
+            if p.poll() is None:
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    try:
+                        p.kill()
+                    except Exception:
+                        pass
+                try:
+                    p.wait(timeout=5)
+                except Exception:
+                    pass
+
+
 @dataclass(frozen=True)
 class DomainSnapshot:
     """The exact translator/reference that passed one live gate run (in memory).
@@ -1388,6 +1970,8 @@ class DomainSnapshot:
     # metrics exceed any of them gets no translation-validation-only verdict. None: no envelope
     # is known, so no translation-validation-only verdict at all.
     size_envelope: dict | None = None
+    # True when loaded from cache (enforces runtime audit allowlist on translator/reference calls).
+    from_cache: bool = False
 
 
 def _run_domain_gate_with_snapshot(name: str, *args, quiet: bool = False, **kwargs) -> tuple[bool, dict, DomainSnapshot | None]:
@@ -1395,7 +1979,7 @@ def _run_domain_gate_with_snapshot(name: str, *args, quiet: bool = False, **kwar
     untrusted domain code) becomes a FAILED gate (CLI exit 2), never an escaping exit status."""
     try:
         return _run_domain_gate_with_snapshot_impl(name, *args, quiet=quiet, **kwargs)
-    except XiryuError:
+    except (XiryuError, _TerminationSignal):
         raise
     except BaseException as e:
         report: dict[str, Any] = {"domain": name}
@@ -1497,9 +2081,35 @@ def _run_domain_gate_with_snapshot_impl(
     if static_inelig:
         audit_reasons.append(static_inelig)
 
-    trans_src = sources["translator.py"]
-
     with tempfile.TemporaryDirectory(prefix="xiryu-domain-gate-") as tmpdir:
+        _ACTIVE_TEMP_DIRS.add(tmpdir)
+        try:
+            return _run_gate_body_in_tmpdir(
+                name, count, seed, eff_fresh_count, eff_fresh_seed, workers, quiet,
+                stop_on_first_fault_hit, report, sources, manifest_items, config, audit_reasons, tmpdir,
+            )
+        finally:
+            _ACTIVE_TEMP_DIRS.discard(tmpdir)
+
+
+def _run_gate_body_in_tmpdir(
+    name: str,
+    count: int,
+    seed: int,
+    eff_fresh_count: int,
+    eff_fresh_seed: int,
+    workers: int | None,
+    quiet: bool,
+    stop_on_first_fault_hit: bool,
+    report: dict[str, Any],
+    sources: dict[str, str],
+    manifest_items: dict[str, tuple[str, str]],
+    config: DomainConfig,
+    audit_reasons: list[str],
+    tmpdir: str,
+) -> tuple[bool, dict, DomainSnapshot | None]:
+    if True:
+        trans_src = sources["translator.py"]
         tmp_path = Path(tmpdir)
         snap_dir_real = str(tmp_path.resolve())
         main_audit_dirs = (snap_dir_real,)
@@ -1575,24 +2185,38 @@ def _run_domain_gate_with_snapshot_impl(
             )
 
         seed_batches = [(seed, count), (eff_fresh_seed, eff_fresh_count)]
+        sorted_examples = sorted(manifest_items.items())
+        hs_kind, hs_msg = _check_hashseed_determinism(
+            tmp_path,
+            [(ex_name, ex_text) for ex_name, (_exp, ex_text) in sorted_examples],
+            seed,
+            count,
+        )
+        if hs_kind:
+            return _fail_gate(report, hs_msg, hs_kind, quiet)
+
         gen_tasks = [
             (str(snap_trans_path), s, i, config.tv_required)
             for s, cnt in seed_batches
             for i in range(cnt)
         ]
 
-        n_workers = workers if workers is not None else min(32, max(1, mp.cpu_count()))
+        worker_tmp = tmp_path / "_tmp"
+        worker_tmp.mkdir(exist_ok=True)
+        n_workers = workers if workers is not None else min(32, max(1, _effective_cpu_count()))
         pool = (
             mp.Pool(
                 n_workers,
                 initializer=_init_worker,
-                initargs=worker_initargs,
+                initargs=worker_initargs + (str(worker_tmp),),
             )
             if n_workers > 1
             else None
         )
+        if pool is not None:
+            _ACTIVE_GATE_POOLS.append(pool)
         deadline = time.monotonic() + GATE_POOL_TIMEOUT_S
-        pool_timed_out = False
+        pool_completed = False
         # mp.Pool silently replaces a worker that died (e.g. os._exit in domain code) and its task
         # is lost: a changed set of worker processes means a worker died.
         initial_workers = {w.pid for w in getattr(pool, "_pool", ())} if pool is not None else set()
@@ -1813,8 +2437,8 @@ def _run_domain_gate_with_snapshot_impl(
                 if err:
                     agg["error"] = err
                 fault_outs.append(agg)
+            pool_completed = True
         except _GatePoolTimeout as e:
-            pool_timed_out = True
             return _fail_gate(
                 report,
                 f"{e} (e.g. domain code called os._exit or never returned); no verdict",
@@ -1823,11 +2447,15 @@ def _run_domain_gate_with_snapshot_impl(
             )
         finally:
             if pool is not None:
-                if pool_timed_out:
-                    pool.terminate()
-                else:
+                try:
+                    _ACTIVE_GATE_POOLS.remove(pool)
+                except ValueError:
+                    pass
+                if pool_completed:
                     pool.close()
-                pool.join()
+                    pool.join()
+                else:
+                    _terminate_gate_pool(pool)
 
     for (fname, _, _, _), fout in zip(fault_specs, fault_outs):
         if fout.get("error"):
@@ -1937,18 +2565,19 @@ def run_domain_gate(
     Always tests both a fixed seed and a fresh random seed per run.
     Raises XiryuError/ToolNotFoundError/ToolError on missing CaDiCaL/kernel or bad arguments.
     """
-    passed, report, _ = _run_domain_gate_with_snapshot(
-        name,
-        count=count,
-        seed=seed,
-        fresh_seed=fresh_seed,
-        fresh_count=fresh_count,
-        workers=workers,
-        domains_dir=domains_dir if domains_dir is not None else DOMAINS_DIR,
-        quiet=quiet,
-        stop_on_first_fault_hit=False,
-    )
-    return passed, report
+    with _install_termination_handlers():
+        passed, report, _ = _run_domain_gate_with_snapshot(
+            name,
+            count=count,
+            seed=seed,
+            fresh_seed=fresh_seed,
+            fresh_count=fresh_count,
+            workers=workers,
+            domains_dir=domains_dir if domains_dir is not None else DOMAINS_DIR,
+            quiet=quiet,
+            stop_on_first_fault_hit=False,
+        )
+        return passed, report
 
 
 def check_domain_case(
@@ -2086,7 +2715,16 @@ def _sanitize_witness(w: Any, depth: Any) -> list[dict] | None | str:
     return out
 
 
-def _reference_child(conn, ref_src: str, text: str, memory_mb: int | None, func: str = "evaluate") -> None:
+def _reference_child(
+    conn,
+    ref_src: str,
+    text: str,
+    memory_mb: int | None,
+    func: str = "evaluate",
+    enforce_purity: bool = False,
+    inherited_fds: tuple[int, ...] = (),
+    ref_file: str | None = None,
+) -> None:
     """Run `reference.evaluate(text)` (or `reference.semantics(text)`) in a child process and
     send one outcome tuple.
 
@@ -2095,9 +2733,27 @@ def _reference_child(conn, ref_src: str, text: str, memory_mb: int | None, func:
     the semantics is serialised to JSON in the child so only plain data reaches the parent.
 
     The reference module is created FRESH in this child from the gate-validated snapshot bytes
-    (`ref_src`), so code that ran earlier in the parent (e.g. translator.py) cannot have patched
-    the module object the gate used.
+    (`ref_src` / `ref_file`), so code that ran earlier in the parent (e.g. translator.py) cannot
+    have patched the module object the gate used.
     """
+    _reset_child_signals()
+    try:
+        os.setsid()
+    except OSError:
+        pass
+    try:
+        conn_fd = conn.fileno()
+    except Exception:
+        conn_fd = -1
+    if inherited_fds:
+        _close_inherited_fds((conn_fd,), inherited_fds)
+    _ACTIVE_PARENT_PIPE_FDS.clear()
+    _ACTIVE_FORK_TASKS.clear()
+    _ACTIVE_REF_HANDLES.clear()
+    _ACTIVE_GATE_POOLS.clear()
+    _ACTIVE_TEMP_DIRS.clear()
+    _redirect_stdio_to_devnull((conn_fd,))
+
     reserve = None
     try:
         # A small reserve freed on MemoryError, so the budget outcome can still be reported.
@@ -2113,14 +2769,23 @@ def _reference_child(conn, ref_src: str, text: str, memory_mb: int | None, func:
                 resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
             except (ImportError, ValueError, OSError):
                 pass  # no address-space limit on this platform; the wall-clock limit still applies
-        ref_mod = _load_module_from_source(ref_src, "_domain_crosscheck_ref")
+        if enforce_purity:
+            _preimport_pure_stdlib()
+        if ref_file is not None:
+            ref_p = Path(ref_file)
+            audit_dirs = (str(ref_p.parent.resolve()),) if enforce_purity else None
+            ref_mod = _load_module(ref_p, "_domain_crosscheck_ref", audit_dirs=audit_dirs, enforce_audit=enforce_purity)
+        else:
+            ref_mod = _load_module_from_source(ref_src, "_domain_crosscheck_ref", enforce_audit=enforce_purity)
+        call_ctx = (lambda: _audit_domain_scope((), enforce=True)) if enforce_purity else contextlib.nullcontext
         if func == "semantics":
             sem_fn = getattr(ref_mod, "semantics", None)
             if not callable(sem_fn):
                 conn.send(("absent", "reference.py defines no semantics(text)"))
                 return
             try:
-                sem = sem_fn(text)
+                with call_ctx():
+                    sem = sem_fn(text)
             except ValueError as e:
                 conn.send(("status", {"status": "SPEC ERROR", "detail": domain_tv.printable(str(e)[:500])}))
                 return
@@ -2135,7 +2800,8 @@ def _reference_child(conn, ref_src: str, text: str, memory_mb: int | None, func:
             conn.send(("semantics", payload))
             return
         try:
-            res = ref_mod.evaluate(text)
+            with call_ctx():
+                res = ref_mod.evaluate(text)
         except ValueError as e:
             conn.send(("status", {"status": "SPEC ERROR", "detail": domain_tv.printable(str(e)[:500])}))
             return
@@ -2178,12 +2844,13 @@ def _reference_child(conn, ref_src: str, text: str, memory_mb: int | None, func:
             pass
 
 
-def _load_module_from_source(src: str, mod_name: str):
+def _load_module_from_source(src: str, mod_name: str, *, enforce_audit: bool = False):
     with tempfile.TemporaryDirectory(prefix="xiryu-domain-ref-") as td:
         sp = Path(td) / "reference_snapshot.py"
         sp.write_text(src, encoding="utf-8")
         sp.chmod(0o444)
-        return _load_module(sp, mod_name)
+        audit_dirs = (str(Path(td).resolve()),) if enforce_audit else None
+        return _load_module(sp, mod_name, audit_dirs=audit_dirs, enforce_audit=enforce_audit)
 
 
 def _self_vm_size_kb() -> int | None:
@@ -2205,7 +2872,7 @@ def _start_reference_budgeted(
     timeout_s: float = DEFAULT_REFERENCE_TIMEOUT_S,
     memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
     func: str = "evaluate",
-) -> tuple[Any, Any, float, float, int | None, str]:
+) -> tuple[Any, Any, float, float, int | None, str, str]:
     """Start `_reference_child` in a forked/spawned process and return a handle for `_finish_reference_budgeted`."""
     if func not in ("evaluate", "semantics"):
         raise XiryuError(f"unknown reference entry point {func!r}")
@@ -2221,25 +2888,58 @@ def _start_reference_budgeted(
         and (vm_kb := _self_vm_size_kb()) is not None
         and vm_kb * 1024 >= int(memory_mb) * 1024 * 1024 // 2
     )
-    ctx = mp.get_context("spawn" if use_spawn else ("fork" if "fork" in methods else "spawn"))
+    start_method = "spawn" if use_spawn else ("fork" if "fork" in methods else "spawn")
+    ctx = mp.get_context(start_method)
     t0 = time.monotonic()
     proc = None
     parent_conn = None
+    pconn_fd = -1
+    ref_dir = ""
     try:
+        ref_dir = tempfile.mkdtemp(prefix="xiryu-domain-ref-")
+        _ACTIVE_TEMP_DIRS.add(ref_dir)
+        ref_file = Path(ref_dir) / "reference_snapshot.py"
+        ref_file.write_text(snapshot.ref_src, encoding="utf-8")
+        ref_file.chmod(0o444)
+
         parent_conn, child_conn = ctx.Pipe(duplex=False)
+        inherited_fds = tuple(_ACTIVE_PARENT_PIPE_FDS) if start_method == "fork" else ()
         proc = ctx.Process(
             target=_reference_child,
-            args=(child_conn, snapshot.ref_src, text, memory_mb, func),
+            args=(
+                child_conn,
+                snapshot.ref_src,
+                text,
+                memory_mb,
+                func,
+                bool(getattr(snapshot, "from_cache", False)),
+                inherited_fds,
+                str(ref_file),
+            ),
             daemon=True,
         )
         proc.start()
         child_conn.close()
-        return proc, parent_conn, t0, timeout_s, memory_mb, func
-    except XiryuError:
+        try:
+            pconn_fd = parent_conn.fileno()
+        except Exception:
+            pconn_fd = -1
+        if pconn_fd >= 0:
+            _ACTIVE_PARENT_PIPE_FDS.add(pconn_fd)
+        _ACTIVE_REF_HANDLES.add((proc, parent_conn))
+        return proc, parent_conn, t0, timeout_s, memory_mb, func, ref_dir
+    except (XiryuError, KeyboardInterrupt, _TerminationSignal):
         if parent_conn is not None:
+            if pconn_fd >= 0:
+                _ACTIVE_PARENT_PIPE_FDS.discard(pconn_fd)
             parent_conn.close()
+        if ref_dir:
+            _ACTIVE_TEMP_DIRS.discard(ref_dir)
+            shutil.rmtree(ref_dir, ignore_errors=True)
         raise
     except Exception as e:
+        if proc is not None:
+            _ACTIVE_REF_HANDLES.discard((proc, parent_conn))
         try:
             if proc is not None and proc.is_alive():
                 proc.kill()
@@ -2247,16 +2947,23 @@ def _start_reference_budgeted(
         except Exception:
             pass
         if parent_conn is not None:
+            if pconn_fd >= 0:
+                _ACTIVE_PARENT_PIPE_FDS.discard(pconn_fd)
             parent_conn.close()
+        if ref_dir:
+            _ACTIVE_TEMP_DIRS.discard(ref_dir)
+            shutil.rmtree(ref_dir, ignore_errors=True)
         raise XiryuError(f"cannot run the independent reference cross-check: {_describe_exc(e)}") from None
 
 
 def _finish_reference_budgeted(
-    handle: tuple[Any, Any, float, float, int | None, str],
+    handle: tuple[Any, Any, float, float, int | None, str, str],
     cancel: bool = False,
 ) -> tuple[str, Any, float]:
     """Wait for a started reference child up to its remaining budget, or kill it if `cancel=True`."""
-    proc, parent_conn, t0, timeout_s, memory_mb, func = handle
+    proc, parent_conn, t0, timeout_s, memory_mb, func, ref_dir = (
+        handle if len(handle) == 7 else (*handle, "")
+    )
     try:
         if cancel:
             return "budget", "cancelled", time.monotonic() - t0
@@ -2283,19 +2990,38 @@ def _finish_reference_budgeted(
         if kind in ("crash", "budget", "absent") and isinstance(payload, str):
             payload = domain_tv.printable(payload)
         return kind, payload, time.monotonic() - t0
-    except XiryuError:
+    except (XiryuError, KeyboardInterrupt, _TerminationSignal):
         raise
     except Exception as e:  # OSError on fork/pipe, UnpicklingError on recv, ...
         raise XiryuError(f"cannot run the independent reference cross-check: {_describe_exc(e)}") from None
     finally:
+        _ACTIVE_REF_HANDLES.discard((proc, parent_conn))
+        try:
+            pfd = parent_conn.fileno() if parent_conn is not None else -1
+        except Exception:
+            pfd = -1
+        if pfd >= 0:
+            _ACTIVE_PARENT_PIPE_FDS.discard(pfd)
         try:
             if proc is not None and proc.is_alive():
-                proc.kill()
+                pid = getattr(proc, "pid", None)
+                killed = False
+                if isinstance(pid, int) and pid > 0:
+                    try:
+                        os.killpg(pid, signal.SIGKILL)
+                        killed = True
+                    except (ProcessLookupError, PermissionError, OSError):
+                        pass
+                if not killed:
+                    proc.kill()
                 proc.join(5)
         except Exception:
             pass
         if parent_conn is not None:
             parent_conn.close()
+        if ref_dir:
+            _ACTIVE_TEMP_DIRS.discard(ref_dir)
+            shutil.rmtree(ref_dir, ignore_errors=True)
 
 
 def run_reference_budgeted(
@@ -2683,7 +3409,11 @@ def _verify_one_spec(
     pipe_err: XrySpecError | None = None
     xry_text: Any = None
     try:
-        xry_text = trans_mod.translate(text)
+        if getattr(snapshot, "from_cache", False):
+            with _audit_domain_scope((), enforce=True):
+                xry_text = trans_mod.translate(text)
+        else:
+            xry_text = trans_mod.translate(text)
     except ValueError as e:
         pipe_err = XrySpecError(_format_domain_spec_error(spec_path, str(e)))
     except BaseException as e:  # incl. SystemExit / KeyboardInterrupt raised by translator.py
@@ -2804,14 +3534,17 @@ def _tv_only_result(
 
 
 def _spawn_fork_task(fn, *args) -> tuple[int, int, str]:
-    """Run `fn(*args)` in a forked child process (own session/pgid and TMPDIR); return `(pid, read_fd, tmp_dir)`."""
+    """Run `fn(*args)` in a forked child process (own session/pgid, clean FDs, TMPDIR); return `(pid, read_fd, tmp_dir)`."""
     sys.stdout.flush()
     sys.stderr.flush()
     tmp_dir = tempfile.mkdtemp(prefix="xiryu-phase-")
+    _ACTIVE_TEMP_DIRS.add(tmp_dir)
     r_fd, w_fd = os.pipe()
+    fds_to_close = tuple(_ACTIVE_PARENT_PIPE_FDS)
     try:
         pid = os.fork()
     except BaseException:
+        _ACTIVE_TEMP_DIRS.discard(tmp_dir)
         os.close(r_fd)
         os.close(w_fd)
         shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -2819,14 +3552,18 @@ def _spawn_fork_task(fn, *args) -> tuple[int, int, str]:
     if pid == 0:
         exit_code = 1
         try:
-            try:
-                os.close(r_fd)
-            except OSError:
-                pass
+            _reset_child_signals()
             try:
                 os.setsid()
             except OSError:
                 pass
+            _close_inherited_fds((w_fd,), (r_fd,) + fds_to_close)
+            _ACTIVE_PARENT_PIPE_FDS.clear()
+            _ACTIVE_FORK_TASKS.clear()
+            _ACTIVE_REF_HANDLES.clear()
+            _ACTIVE_GATE_POOLS.clear()
+            _ACTIVE_TEMP_DIRS.clear()
+            _redirect_stdio_to_devnull((w_fd,))
             os.environ["TMPDIR"] = tmp_dir
             tempfile.tempdir = tmp_dir
             try:
@@ -2848,11 +3585,16 @@ def _spawn_fork_task(fn, *args) -> tuple[int, int, str]:
         finally:
             os._exit(exit_code)
     os.close(w_fd)
-    return pid, r_fd, tmp_dir
+    task = (pid, r_fd, tmp_dir)
+    _ACTIVE_PARENT_PIPE_FDS.add(r_fd)
+    _ACTIVE_FORK_TASKS.add(task)
+    return task
 
 
 def _collect_fork_task(pid: int, r_fd: int, tmp_dir: str) -> Any:
     """Read result from `(pid, r_fd)`, wait on `pid`, remove `tmp_dir`, and return or re-raise."""
+    if pid <= 0 or r_fd < 0:
+        raise XiryuError("internal error: invalid verification child task handle")
     chunks: list[bytes] = []
     status = 0
     try:
@@ -2862,15 +3604,21 @@ def _collect_fork_task(pid: int, r_fd: int, tmp_dir: str) -> Any:
                 break
             chunks.append(chunk)
     finally:
-        try:
-            os.close(r_fd)
-        except OSError:
-            pass
-        try:
-            _, status = os.waitpid(pid, 0)
-        except ChildProcessError:
-            pass
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        _ACTIVE_FORK_TASKS.discard((pid, r_fd, tmp_dir))
+        _ACTIVE_PARENT_PIPE_FDS.discard(r_fd)
+        if r_fd >= 0:
+            try:
+                os.close(r_fd)
+            except OSError:
+                pass
+        if pid > 0:
+            try:
+                _, status = os.waitpid(pid, 0)
+            except ChildProcessError:
+                pass
+        if tmp_dir:
+            _ACTIVE_TEMP_DIRS.discard(tmp_dir)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
     if not chunks:
         raise XiryuError(f"verification child exited without a result (status {status})")
     tag, val = pickle.loads(b"".join(chunks))
@@ -2880,22 +3628,28 @@ def _collect_fork_task(pid: int, r_fd: int, tmp_dir: str) -> Any:
 
 
 def _kill_fork_task(pid: int, r_fd: int, tmp_dir: str) -> None:
-    try:
-        os.close(r_fd)
-    except OSError:
-        pass
-    try:
-        os.killpg(pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError, OSError):
+    _ACTIVE_FORK_TASKS.discard((pid, r_fd, tmp_dir))
+    if r_fd >= 0:
+        _ACTIVE_PARENT_PIPE_FDS.discard(r_fd)
         try:
-            os.kill(pid, signal.SIGKILL)
-        except (ProcessLookupError, OSError):
+            os.close(r_fd)
+        except OSError:
             pass
-    try:
-        os.waitpid(pid, 0)
-    except ChildProcessError:
-        pass
-    shutil.rmtree(tmp_dir, ignore_errors=True)
+    if pid > 0:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, OSError):
+                pass
+        try:
+            os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
+    if tmp_dir:
+        _ACTIVE_TEMP_DIRS.discard(tmp_dir)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def _tv_validate_child(sem: dict, spec: Any) -> tuple[str, str, list, float]:
@@ -2904,7 +3658,7 @@ def _tv_validate_child(sem: dict, spec: Any) -> tuple[str, str, list, float]:
 
 
 def _take_task_result(
-    task_tuple: tuple[int, int, str],
+    task_tuple: tuple[int, int, str] | None,
     slot_key: tuple[int, str],
     precollected: dict[tuple[int, str], tuple[str, Any]],
 ) -> Any:
@@ -2913,6 +3667,8 @@ def _take_task_result(
         if tag == "err":
             raise val
         return val
+    if task_tuple is None or task_tuple[0] <= 0 or task_tuple[1] < 0:
+        raise XiryuError(f"missing verification child task handle for {slot_key[1]}")
     return _collect_fork_task(*task_tuple)
 
 
@@ -2934,10 +3690,7 @@ def _verify_bmc_phases_collect(
                 _kill_fork_task(*task)
                 phase_tasks[i] = (pname, None)
 
-    if sanity_task is not None:
-        sanity_status, _, _, sanity_detail = _take_task_result(sanity_task, (entry_idx, "sanity"), precollected)
-    else:
-        sanity_status, _, _, sanity_detail = _take_task_result((-1, -1, ""), (entry_idx, "sanity"), precollected)
+    sanity_status, _, _, sanity_detail = _take_task_result(sanity_task, (entry_idx, "sanity"), precollected)
     if sanity_status == "REJECTED":
         kill_remaining(0)
         return VerifyResult(status="REJECTED", mode="bmc", phase="sanity", detail=sanity_detail)
@@ -2955,10 +3708,7 @@ def _verify_bmc_phases_collect(
     for idx, (phase_name, task) in enumerate(phase_tasks):
         phase_tasks[idx] = (phase_name, None)
         skey = (entry_idx, f"phase:{idx}")
-        if task is not None:
-            status, trace, loop_start, detail = _take_task_result(task, skey, precollected)
-        else:
-            status, trace, loop_start, detail = _take_task_result((-1, -1, ""), skey, precollected)
+        status, trace, loop_start, detail = _take_task_result(task, skey, precollected)
         if status == "UNSAT":
             continue
         kill_remaining(idx + 1)
@@ -2979,8 +3729,9 @@ def _verify_specs_batch_parallel(
     """Verify a batch of domain specs with forked parallel BMC phases, TV, and references (zero threads)."""
     entries: list[dict[str, Any]] = []
     need_tools = False
-    n_cpus = max(1, mp.cpu_count() or 1)
+    n_cpus = _effective_cpu_count()
     eval_concurrent = (reference_timeout >= 5.0 and n_cpus >= 3)
+    enforce_purity = bool(getattr(snapshot, "from_cache", False))
 
     for spec_path in batch:
         entry: dict[str, Any] = {
@@ -2992,6 +3743,7 @@ def _verify_specs_batch_parallel(
             "pipe_err": None,
             "tv": None,
             "eval_handle": None,
+            "eval_outcome": None,
             "sem_handle": None,
             "sanity_task": None,
             "phase_tasks": [],
@@ -3005,7 +3757,11 @@ def _verify_specs_batch_parallel(
             text = _read_input(spec_path)
             entry["text"] = text
             try:
-                xry_text = snapshot.trans_mod.translate(text)
+                if enforce_purity:
+                    with _audit_domain_scope((), enforce=True):
+                        xry_text = snapshot.trans_mod.translate(text)
+                else:
+                    xry_text = snapshot.trans_mod.translate(text)
             except ValueError as e:
                 entry["pipe_err"] = XrySpecError(_format_domain_spec_error(spec_path, str(e)))
             except BaseException as e:
@@ -3023,7 +3779,7 @@ def _verify_specs_batch_parallel(
                     need_tools = True
                 except XrySpecError as e:
                     entry["pipe_err"] = e
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, _TerminationSignal):
             raise
         except (XiryuError, XrySpecError) as exc:
             entry["fatal_err"] = exc
@@ -3061,7 +3817,7 @@ def _verify_specs_batch_parallel(
                     _clear_slot_ref(skey)
                     try:
                         precollected[skey] = ("ok", _collect_fork_task(*task_tuple))
-                    except KeyboardInterrupt:
+                    except (KeyboardInterrupt, _TerminationSignal):
                         raise
                     except BaseException as exc:
                         precollected[skey] = ("err", exc)
@@ -3131,7 +3887,7 @@ def _verify_specs_batch_parallel(
                     entry["tv"] = domain_tv.TVResult(
                         domain_tv.TV_NOT_APPLICABLE, "the translator produced no valid .xry"
                     )
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, _TerminationSignal):
                 raise
             except (XiryuError, XrySpecError) as exc:
                 entry["fatal_err"] = exc
@@ -3167,7 +3923,7 @@ def _verify_specs_batch_parallel(
                             )
                     else:
                         entry["tv"] = _eval_tv_from_sem_outcome(entry["spec"], sem_outcome, entry["tv_t0"])
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, _TerminationSignal):
                 raise
             except (XiryuError, XrySpecError) as exc:
                 entry["fatal_err"] = exc
@@ -3187,13 +3943,12 @@ def _verify_specs_batch_parallel(
                     entry["tv_task"] = None
                     in_flight[:] = [(k, t) for k, t in in_flight if k != tv_skey]
                     try:
-                        t_arg = tv_task if tv_task is not None else (-1, -1, "")
-                        st, reason, obls, _secs = _take_task_result(t_arg, tv_skey, precollected)
+                        st, reason, obls, _secs = _take_task_result(tv_task, tv_skey, precollected)
                         tv_res = domain_tv.TVResult(
                             st, reason, obligations=obls,
                             seconds=time.monotonic() - entry["tv_t0"], semantics=entry["sem"],
                         )
-                    except KeyboardInterrupt:
+                    except (KeyboardInterrupt, _TerminationSignal):
                         raise
                     except (XiryuError, ValueError, KeyError, RecursionError) as e:
                         tv_res = domain_tv.TVResult(
@@ -3207,12 +3962,11 @@ def _verify_specs_batch_parallel(
                     pipe_task = entry["pipe_task"]
                     entry["pipe_task"] = None
                     in_flight[:] = [(k, t) for k, t in in_flight if k != pipe_skey]
-                    t_arg = pipe_task if pipe_task is not None else (-1, -1, "")
-                    entry["pipe_res"] = _take_task_result(t_arg, pipe_skey, precollected)
+                    entry["pipe_res"] = _take_task_result(pipe_task, pipe_skey, precollected)
                 else:
                     in_flight[:] = [(k, t) for k, t in in_flight if k[0] != idx]
                     entry["pipe_res"] = _verify_bmc_phases_collect(idx, entry, precollected)
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, _TerminationSignal):
                 raise
             except (XiryuError, XrySpecError) as exc:
                 entry["fatal_err"] = exc
@@ -3221,43 +3975,44 @@ def _verify_specs_batch_parallel(
                     f"domain '{snapshot.name}' verification of {domain_tv.printable(str(entry['path']))} failed: {_describe_exc(exc)}"
                 )
 
+        # Pass 1: finish/cancel EVERY concurrent reference child before any uncontended solo run/retry,
+        # so siblings never contend with one another during retries.
+        for entry in entries:
+            eval_handle = entry["eval_handle"]
+            entry["eval_handle"] = None
+            if eval_handle is None:
+                continue
+            pipe_res = entry["pipe_res"]
+            cancel = entry["fatal_err"] is not None or (pipe_res is not None and pipe_res.status == "REJECTED")
+            try:
+                entry["eval_outcome"] = _finish_reference_budgeted(eval_handle, cancel=cancel)
+            except (KeyboardInterrupt, _TerminationSignal):
+                raise
+            except (XiryuError, XrySpecError) as exc:
+                if entry["fatal_err"] is None:
+                    entry["fatal_err"] = exc
+            except BaseException as exc:
+                if entry["fatal_err"] is None:
+                    entry["fatal_err"] = XiryuError(
+                        f"domain '{snapshot.name}' verification of {domain_tv.printable(str(entry['path']))} failed: {_describe_exc(exc)}"
+                    )
+
+        # Pass 2: uncontended solo reference run / retry (zero concurrent children alive), then finalize.
         results: list[tuple[Path, VerifyResult | None, Exception | None]] = []
         for entry in entries:
             spec_path = entry["path"]
             if entry["fatal_err"] is not None:
-                if entry["eval_handle"] is not None:
-                    try:
-                        _finish_reference_budgeted(entry["eval_handle"], cancel=True)
-                    except Exception:
-                        pass
-                    entry["eval_handle"] = None
                 results.append((spec_path, None, entry["fatal_err"]))
                 continue
             pipe_res = entry["pipe_res"]
             if pipe_res is not None and pipe_res.status == "REJECTED":
-                if entry["eval_handle"] is not None:
-                    try:
-                        _finish_reference_budgeted(entry["eval_handle"], cancel=True)
-                    except Exception:
-                        pass
-                    entry["eval_handle"] = None
                 results.append((spec_path, pipe_res, None))
                 continue
             try:
-                if eval_concurrent:
-                    eval_handle = entry["eval_handle"]
-                    entry["eval_handle"] = None
-                    ref_outcome = _finish_reference_budgeted(eval_handle)
-                    # If parallel contention caused a wall-clock timeout, verify once uncontended.
-                    if ref_outcome[0] == "budget" and "wall-clock" in str(ref_outcome[1]):
-                        ref_outcome = run_reference_budgeted(
-                            snapshot,
-                            entry["text"],
-                            timeout_s=reference_timeout,
-                            memory_mb=reference_memory_mb,
-                            func="evaluate",
-                        )
-                else:
+                ref_outcome = entry["eval_outcome"]
+                if not eval_concurrent or ref_outcome is None or (
+                    ref_outcome[0] == "budget" and "wall-clock" in str(ref_outcome[1])
+                ):
                     ref_outcome = run_reference_budgeted(
                         snapshot,
                         entry["text"],
@@ -3277,7 +4032,7 @@ def _verify_specs_batch_parallel(
                     require_reference,
                 )
                 results.append((spec_path, res, None))
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, _TerminationSignal):
                 raise
             except (XiryuError, XrySpecError) as exc:
                 results.append((spec_path, None, exc))
@@ -3330,8 +4085,14 @@ def _verify_specs_with_snapshot(
     Every error is returned as an XiryuError or XrySpecError (never another exception type and
     never a BaseException such as SystemExit raised by untrusted code).
     """
-    n_cpus = max(1, mp.cpu_count() or 1)
-    if auto_steps is None and hasattr(os, "fork") and run_reference_budgeted is _REAL_RUN_REFERENCE_BUDGETED and spec_paths:
+    n_cpus = _effective_cpu_count()
+    if (
+        auto_steps is None
+        and n_cpus >= 2
+        and hasattr(os, "fork")
+        and run_reference_budgeted is _REAL_RUN_REFERENCE_BUDGETED
+        and spec_paths
+    ):
         batch_size = (
             1
             if (len(spec_paths) == 1 or reference_timeout < 5.0 or emit_xry is not None or n_cpus < 8)
@@ -3359,7 +4120,7 @@ def _verify_specs_with_snapshot(
                 require_reference,
             )
             results.append((spec_path, res, None))
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, _TerminationSignal):
             raise
         except (XiryuError, XrySpecError) as exc:
             results.append((spec_path, None, exc))
@@ -3381,18 +4142,40 @@ def _verify_specs_with_snapshot(
 # 0700 directory with a 0600 secret key (`hmac.key`), keyed on a cryptographic fingerprint of:
 #   - every regular file under domains/<name>/ (symlinks disable caching),
 #   - all Python code under xiryu-forge/ plus xiryu.py,
-#   - native ELF xiryu-kernel, cadical, and python binaries plus resolved shared libraries (ldd),
-#   - all environment variables except (`_`, `OLDPWD`, `XIRYU_CACHE_DIR`), and
-#   - Python version/platform, gate configuration, and cache TTL (`DEFAULT_GATE_CACHE_TTL_S`).
+#   - native ELF/Mach-O xiryu-kernel, cadical, and python binaries plus resolved shared libraries,
+#   - curated runtime environment variables affecting Python/linker/kernel/CaDiCaL behavior, and
+#   - Python version/platform, gate configuration, fixed PYTHONHASHSEED=0, and cache TTL.
 # ---------------------------------------------------------------------------
 
-GATE_CACHE_SCHEMA_VERSION = 2
+GATE_CACHE_SCHEMA_VERSION = 3
 DEFAULT_GATE_CACHE_TTL_S = 24 * 3600
 _GATE_CACHE_KEY_FILE = "hmac.key"
 _GATE_CACHE_KEY_BYTES = 32
-# Shell/runner artifacts excluded from cache key: `_` (last arg set by caller's shell), `OLDPWD`
-# (previous shell cwd), and `XIRYU_CACHE_DIR` (location of the cache store itself).
-_ENV_FINGERPRINT_EXCLUDE = frozenset({"_", "OLDPWD", "XIRYU_CACHE_DIR"})
+# Curated environment variables that can change engine, Python, kernel, or CaDiCaL behavior.
+# Pure domain code cannot access os.environ, so unrelated vars (TMPDIR, SHLVL, PWD, etc.) do not
+# trigger unnecessary cache misses.
+_ENV_FINGERPRINT_KEYS = frozenset(
+    {
+        "XIRYU_CADICAL",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LANG",
+        "ASAN_OPTIONS",
+        "UBSAN_OPTIONS",
+        "TSAN_OPTIONS",
+        "MALLOC_OPTIONS",
+        "GLIBC_TUNABLES",
+    }
+)
+_ENV_FINGERPRINT_PREFIXES = ("PYTHON", "LD_", "DYLD_")
+
+
+def _curated_fingerprint_env() -> dict[str, str]:
+    return {
+        k: v
+        for k, v in sorted(os.environ.items())
+        if k in _ENV_FINGERPRINT_KEYS or k.startswith(_ENV_FINGERPRINT_PREFIXES)
+    }
 
 
 def _resolve_gate_cache_dir() -> Path:
@@ -3622,9 +4405,7 @@ def _compute_gate_fingerprint(
         return None, lib_err
 
     h = hashlib.sha256()
-    env_filtered = {
-        k: v for k, v in sorted(os.environ.items()) if k not in _ENV_FINGERPRINT_EXCLUDE
-    }
+    env_filtered = _curated_fingerprint_env()
     meta = {
         "schema": GATE_CACHE_SCHEMA_VERSION,
         "domain": name,
@@ -3756,7 +4537,9 @@ def _try_load_cached_gate(
     if cfg.tv_required != payload["tv_required"] or dict(cfg.coverage) != payload["size_envelope"]:
         return None, ""
     try:
-        trans_mod = _load_module_from_source(sources["translator.py"], f"_domain_trans_{name}")
+        trans_mod = _load_module_from_source(sources["translator.py"], f"_domain_trans_{name}", enforce_audit=True)
+    except UntrustedCodeError as e:
+        return None, str(e)
     except BaseException:
         return None, ""
     snap = DomainSnapshot(
@@ -3767,6 +4550,7 @@ def _try_load_cached_gate(
         None,
         tv_required=cfg.tv_required,
         size_envelope=dict(cfg.coverage),
+        from_cache=True,
     )
     return (payload, snap), ""
 
@@ -3906,6 +4690,39 @@ def verify_domain_specs(
     fails. Each spec's result is reported only if the translator pipeline and the independent
     reference agree on that spec (see `_cross_check`). Never reads or trusts any repo-local `.gate.json`.
     """
+    with _install_termination_handlers():
+        return _verify_domain_specs_impl(
+            name,
+            spec_paths,
+            domains_dir=domains_dir,
+            emit_xry=emit_xry,
+            auto_steps=auto_steps,
+            live_count=live_count,
+            live_fresh_count=live_fresh_count,
+            reference_timeout=reference_timeout,
+            reference_memory_mb=reference_memory_mb,
+            require_reference=require_reference,
+            verbose=verbose,
+            use_cache=use_cache,
+            cache_ttl_s=cache_ttl_s,
+        )
+
+
+def _verify_domain_specs_impl(
+    name: str,
+    spec_paths: list[Path],
+    domains_dir: Path | None = None,
+    emit_xry: Path | None = None,
+    auto_steps: int | None = None,
+    live_count: int = LIVE_GATE_FIXED_COUNT,
+    live_fresh_count: int = LIVE_GATE_FRESH_COUNT,
+    reference_timeout: float = DEFAULT_REFERENCE_TIMEOUT_S,
+    reference_memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
+    require_reference: bool = False,
+    verbose: bool = False,
+    use_cache: bool = True,
+    cache_ttl_s: float = DEFAULT_GATE_CACHE_TTL_S,
+) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
     if reference_timeout is None or reference_timeout <= 0:
         raise XiryuError("--reference-timeout must be a positive number of seconds")
     if reference_memory_mb is not None and reference_memory_mb <= 0:
@@ -3929,7 +4746,11 @@ def verify_domain_specs(
         if domain_files is None:
             note_skip(tree_why)
 
-    if use_cache and not gate_mocked and domain_files is not None:
+    hashseed_fixed = (sys.flags.hash_randomization == 0 and os.environ.get("PYTHONHASHSEED") == DOMAIN_PYTHONHASHSEED)
+    if use_cache and not gate_mocked and not hashseed_fixed:
+        note_skip(f"PYTHONHASHSEED is not fixed to {DOMAIN_PYTHONHASHSEED}")
+
+    if use_cache and not gate_mocked and hashseed_fixed and domain_files is not None:
         try:
             snap_srcs = {fn: domain_files[fn].decode("utf-8") for fn in _SNAPSHOT_FILES if fn in domain_files}
         except UnicodeDecodeError as e:

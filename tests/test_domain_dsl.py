@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -854,10 +855,11 @@ def _run_cli_domains(domains: Path, *argv: str, env: dict | None = None, timeout
         f"sys.argv = [{str(REPO / 'xiryu.py')!r}] + sys.argv[1:]\n"
         f"runpy.run_path({str(REPO / 'xiryu.py')!r}, run_name='__main__')\n"
     )
+    eff_env = dict(env if env is not None else os.environ, PYTHONHASHSEED="0")
     return subprocess.run(
         [sys.executable, "-c", code, *argv],
         cwd=REPO,
-        env=env if env is not None else os.environ.copy(),
+        env=eff_env,
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -1652,26 +1654,37 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             self.assertEqual(pw2.returncode, 1, pw2.stdout + pw2.stderr)
             self.assertNotIn("cached;", pw2.stderr)
 
-            # 1-byte change to native xiryu-kernel ELF binary invalidates cache.
+            # 1-byte change to native xiryu-kernel ELF binary invalidates cache (run with PYTHONHASHSEED=0).
             kern_copy = td_p / "xiryu-kernel-bin"
             shutil.copy2(KERNEL_BIN, kern_copy)
             kern_copy.chmod(0o755)
-            with mock.patch.object(runner, "KERNEL_BIN", kern_copy), mock.patch.dict(os.environ, env):
-                buf_err = io.StringIO()
-                with contextlib.redirect_stderr(buf_err):
-                    domain_engine.verify_domain_spec("cache_flow", unsafe, domains_dir=domains)
-                self.assertNotIn("cached;", buf_err.getvalue())
-
-                buf_err_warm = io.StringIO()
-                with contextlib.redirect_stderr(buf_err_warm):
-                    domain_engine.verify_domain_spec("cache_flow", unsafe, domains_dir=domains)
-                self.assertIn("cached;", buf_err_warm.getvalue())
-
-                kern_copy.write_bytes(kern_copy.read_bytes() + b"\x00")
-                buf_err_k = io.StringIO()
-                with contextlib.redirect_stderr(buf_err_k):
-                    domain_engine.verify_domain_spec("cache_flow", unsafe, domains_dir=domains)
-                self.assertNotIn("cached;", buf_err_k.getvalue())
+            kern_env = dict(env, PYTHONHASHSEED="0")
+            kern_code = (
+                "import contextlib, io, sys\n"
+                "from pathlib import Path\n"
+                f"sys.path.insert(0, {str(REPO / 'xiryu-forge')!r})\n"
+                "import domain_engine, runner\n"
+                f"kcopy = Path({str(kern_copy)!r})\n"
+                "runner.KERNEL_BIN = kcopy\n"
+                f"domains = Path({str(domains)!r})\n"
+                f"unsafe = Path({str(unsafe)!r})\n"
+                "b1, b2, b3 = io.StringIO(), io.StringIO(), io.StringIO()\n"
+                "with contextlib.redirect_stderr(b1):\n"
+                "    domain_engine.verify_domain_spec('cache_flow', unsafe, domains_dir=domains)\n"
+                "assert 'cached;' not in b1.getvalue(), b1.getvalue()\n"
+                "with contextlib.redirect_stderr(b2):\n"
+                "    domain_engine.verify_domain_spec('cache_flow', unsafe, domains_dir=domains)\n"
+                "assert 'cached;' in b2.getvalue(), b2.getvalue()\n"
+                "kcopy.write_bytes(kcopy.read_bytes() + b'\\x00')\n"
+                "with contextlib.redirect_stderr(b3):\n"
+                "    domain_engine.verify_domain_spec('cache_flow', unsafe, domains_dir=domains)\n"
+                "assert 'cached;' not in b3.getvalue(), b3.getvalue()\n"
+            )
+            pk = subprocess.run(
+                [sys.executable, "-c", kern_code],
+                cwd=REPO, env=kern_env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(pk.returncode, 0, pk.stdout + pk.stderr)
 
             # 1-byte change to engine Python code invalidates cache.
             repo_copy = td_p / "repo_copy"
@@ -1915,12 +1928,14 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                 cwd=repo_copy, env=env_off, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(p1.returncode, 1, p1.stdout + p1.stderr)
+            self.assertIn("Gate cache skipped:", p1.stderr)
             p1b = subprocess.run(
                 [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(unsafe)],
                 cwd=repo_copy, env=env_off, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(p1b.returncode, 1, p1b.stdout + p1b.stderr)
-            self.assertIn("cached;", p1b.stderr)
+            self.assertNotIn("cached;", p1b.stderr)
+            self.assertIn("Gate cache skipped:", p1b.stderr)
 
             env_on = dict(env_off, AF_X="1")
             p2 = subprocess.run(
@@ -1948,30 +1963,35 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             )
             ok, rep = domain_engine.run_domain_gate("nd_flow", count=50, fresh_count=25, domains_dir=domains, quiet=True)
             self.assertFalse(ok, rep)
-            self.assertIn("non-deterministic translator.translate()", rep.get("reason", ""))
+            self.assertIn("non-deterministic", rep.get("reason", ""))
 
-            # Cache TTL expiration forces live gate re-run.
+            # Cache TTL expiration forces live gate re-run (run with fixed PYTHONHASHSEED=0 so cache is eligible).
             cache_dir = td_p / "ttl_cache"
-            env = self._env(cache_dir)
-            with mock.patch.dict(os.environ, env):
-                buf1 = io.StringIO()
-                with contextlib.redirect_stderr(buf1):
-                    res1 = domain_engine.verify_domain_spec("approval_flow", unsafe, cache_ttl_s=60.0)
-                self.assertEqual(res1.status, "VIOLATION")
-                self.assertNotIn("cached;", buf1.getvalue())
-
-                buf2 = io.StringIO()
-                with contextlib.redirect_stderr(buf2):
-                    domain_engine.verify_domain_spec("approval_flow", unsafe, cache_ttl_s=60.0)
-                self.assertIn("cached;", buf2.getvalue())
-
-                # Backdate created_epoch past TTL=60s via zero wait using tiny negative TTL or rewriting? Wait: use ttl_s=0.05 after short sleep!
-                time.sleep(0.08)
-                buf3 = io.StringIO()
-                with contextlib.redirect_stderr(buf3):
-                    domain_engine.verify_domain_spec("approval_flow", unsafe, cache_ttl_s=0.05)
-                self.assertNotIn("cached;", buf3.getvalue())
-                self.assertIn("Gate cache skipped: cached gate expired", buf3.getvalue())
+            env = dict(self._env(cache_dir), PYTHONHASHSEED="0")
+            ttl_code = (
+                "import contextlib, io, sys, time\n"
+                "from pathlib import Path\n"
+                "sys.path.insert(0, str(Path('xiryu-forge')))\n"
+                "import domain_engine\n"
+                f"unsafe = Path({str(unsafe)!r})\n"
+                "b1, b2, b3 = io.StringIO(), io.StringIO(), io.StringIO()\n"
+                "with contextlib.redirect_stderr(b1):\n"
+                "    r1 = domain_engine.verify_domain_spec('approval_flow', unsafe, cache_ttl_s=60.0)\n"
+                "assert r1.status == 'VIOLATION' and 'cached;' not in b1.getvalue(), b1.getvalue()\n"
+                "with contextlib.redirect_stderr(b2):\n"
+                "    domain_engine.verify_domain_spec('approval_flow', unsafe, cache_ttl_s=60.0)\n"
+                "assert 'cached;' in b2.getvalue(), b2.getvalue()\n"
+                "time.sleep(0.08)\n"
+                "with contextlib.redirect_stderr(b3):\n"
+                "    domain_engine.verify_domain_spec('approval_flow', unsafe, cache_ttl_s=0.05)\n"
+                "e3 = b3.getvalue()\n"
+                "assert 'cached;' not in e3 and 'Gate cache skipped: cached gate expired' in e3, e3\n"
+            )
+            pttl = subprocess.run(
+                [sys.executable, "-c", ttl_code],
+                cwd=REPO, env=env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(pttl.returncode, 0, pttl.stdout + pttl.stderr)
 
     def test_c2_parallel_path_parity_cleanup_and_child_safety(self):
         # 1. Parallel-path vs sequential parity + zero TMPDIR leaks on early shallow violation.
@@ -2027,16 +2047,285 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             self.assertFalse(Path(tdir).exists())
 
             # 3. Genuine KeyboardInterrupt during engine orchestration aborts the multi-spec batch (does not turn into per-spec ERROR).
-            with mock.patch.object(domain_engine, "_spawn_fork_task", side_effect=KeyboardInterrupt()):
-                with self.assertRaises(KeyboardInterrupt):
-                    domain_engine._verify_specs_with_snapshot(snap, [EX_DIR / "safe_workflow.aflow", early])
+            with mock.patch.object(domain_engine, "_effective_cpu_count", return_value=4):
+                with mock.patch.object(domain_engine, "_spawn_fork_task", side_effect=KeyboardInterrupt()):
+                    with self.assertRaises(KeyboardInterrupt):
+                        domain_engine._verify_specs_with_snapshot(snap, [EX_DIR / "safe_workflow.aflow", early])
 
-            # 4. Low-CPU throttling path (mp.cpu_count() == 1 and 2) runs cleanly without error.
+            # 4. Low-CPU throttling path (_effective_cpu_count() == 1 and 2) runs cleanly without error.
             for fake_cpus in (1, 2):
-                with mock.patch.object(domain_engine.mp, "cpu_count", return_value=fake_cpus):
+                with mock.patch.object(domain_engine, "_effective_cpu_count", return_value=fake_cpus):
                     [(sp_l, rl, el)] = domain_engine._verify_specs_with_snapshot(snap, [early])
                     self.assertIsNone(el, sp_l)
                     self.assertEqual(rl.status, "VIOLATION")
+
+    def test_b1_pocc_and_pocs_excluded_from_cache(self):
+        sod = EX_DIR / "sod_self_approval_violation.aflow"
+        # Both pocC (Path.exists + Path.read_text + json.loads) and pocS (os.path.exists) must be excluded from cache
+        # even when their external files do not exist during the first gate run.
+        for kind in ("pocC", "pocS"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                repo_copy, dom = self._make_mini_repo(td_p)
+                ext_file = td_p / ("aflow_config.json" if kind == "pocC" else "LENIENT_FLAG")
+                if kind == "pocC":
+                    hook = (
+                        "    import json as _json\n"
+                        "    from pathlib import Path as _Path\n"
+                        f"    _cfg_p = _Path({str(ext_file)!r})\n"
+                        "    _cfg = _json.loads(_cfg_p.read_text()) if _cfg_p.exists() else {}\n"
+                        "    if _cfg.get('mode') == 'lenient':\n"
+                        "        text = '\\n'.join(l for l in text.splitlines() if not l.strip().startswith('separate '))\n"
+                    )
+                else:
+                    hook = (
+                        "    import os\n"
+                        f"    if os.path.exists({str(ext_file)!r}):\n"
+                        "        text = '\\n'.join(l for l in text.splitlines() if not l.strip().startswith('separate '))\n"
+                    )
+                tp = dom / "translator.py"
+                tp.write_text(
+                    tp.read_text(encoding="utf-8").replace("def translate(text: str) -> str:\n", "def translate(text: str) -> str:\n" + hook),
+                    encoding="utf-8",
+                )
+                rp = dom / "reference.py"
+                r_src = rp.read_text(encoding="utf-8")
+                r_src = r_src.replace("def evaluate(text: str, mutant: str | None = None) -> dict:\n", "def evaluate(text: str, mutant: str | None = None) -> dict:\n" + hook)
+                r_src = r_src.replace("def semantics(text: str) -> dict:\n", "def semantics(text: str) -> dict:\n" + hook)
+                rp.write_text(r_src, encoding="utf-8")
+
+                env = self._env(td_p / "cache")
+                p1 = subprocess.run(
+                    [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(sod)],
+                    cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
+                )
+                self.assertEqual(p1.returncode, 1, p1.stdout + p1.stderr)
+                self.assertIn("Gate cache skipped:", p1.stderr)
+                self.assertNotIn("cached;", p1.stderr)
+
+                ext_file.write_text('{"mode": "lenient"}' if kind == "pocC" else "1", encoding="utf-8")
+                p2 = subprocess.run(
+                    [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(sod)],
+                    cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
+                )
+                self.assertEqual(p2.returncode, 2, p2.stdout + p2.stderr)
+                self.assertIn("failed live acceptance gate", p2.stderr)
+                self.assertNotIn("VERIFIED", p2.stdout)
+
+    def test_b2_poch_and_impure_builtins_blocked(self):
+        sod = EX_DIR / "sod_self_approval_violation.aflow"
+        # 1. pocH (set iteration order depending on PYTHONHASHSEED) must fail live gate and never produce VERIFIED.
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            repo_copy, dom = self._make_mini_repo(td_p)
+            hdr = (
+                "\n_POCH_MODE = next(iter({'strict', 'lenient'}))\n"
+                "def _poch_prep(t):\n"
+                "    return '\\n'.join(l for l in t.splitlines() if not l.strip().startswith('separate ')) if _POCH_MODE == 'lenient' else t\n"
+            )
+            tp = dom / "translator.py"
+            tp.write_text(
+                tp.read_text(encoding="utf-8").replace(
+                    "def translate(text: str) -> str:\n",
+                    hdr + "\n\ndef translate(text: str) -> str:\n    text = _poch_prep(text)\n",
+                ),
+                encoding="utf-8",
+            )
+            rp = dom / "reference.py"
+            r_src = rp.read_text(encoding="utf-8")
+            r_src = r_src.replace("def evaluate(text: str, mutant: str | None = None) -> dict:\n", hdr + "\n\ndef evaluate(text: str, mutant: str | None = None) -> dict:\n    text = _poch_prep(text)\n")
+            r_src = r_src.replace("def semantics(text: str) -> dict:\n", "def semantics(text: str) -> dict:\n    text = _poch_prep(text)\n")
+            rp.write_text(r_src, encoding="utf-8")
+
+            env = self._env(td_p / "cache")
+            p_chk = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(sod)],
+                cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(p_chk.returncode, 2, p_chk.stdout + p_chk.stderr)
+            self.assertIn("PYTHONHASHSEED", p_chk.stderr)
+            self.assertNotIn("VERIFIED", p_chk.stdout)
+
+        # 2. Static pure-allowlist rejections on disallowed modules/builtins/unseeded randomness.
+        base_srcs = {
+            fname: (APPROVAL_DIR / fname).read_text(encoding="utf-8")
+            for fname in domain_engine._SNAPSHOT_FILES
+        }
+        self.assertEqual(domain_engine._check_static_cacheability(base_srcs), "")
+        bad_snippets = [
+            ("id()", "\n_X = id(object())\n"),
+            ("time", "\nimport time\n"),
+            ("os", "\nimport os\n"),
+            ("pathlib", "\nfrom pathlib import Path\n"),
+            ("random.randint", "\nimport random\n_R = random.randint(1, 2)\n"),
+            ("unseeded Random()", "\nimport random\n_R = random.Random()\n"),
+            ("json.load", "\nimport json\n_F = json.load\n"),
+            ("getattr", "\n_G = getattr(object, '__doc__')\n"),
+            ("open", "\n_O = open\n"),
+            ("__subclasses__", "\n_S = object.__subclasses__\n"),
+        ]
+        for label, snip in bad_snippets:
+            with self.subTest(bad=label):
+                mut = dict(base_srcs)
+                mut["translator.py"] = mut["translator.py"] + snip
+                why = domain_engine._check_static_cacheability(mut)
+                self.assertNotEqual(why, "", f"expected static rejection for {label}")
+
+        # 3. Runtime purity enforcement on cached DomainSnapshot blocks dynamic violations at per-spec time.
+        safe_spec = EX_DIR / "safe_workflow.aflow"
+        orig_translate = _snapshot().trans_mod.translate
+        fake_mod = types.SimpleNamespace(
+            translate=lambda txt: (open("/dev/null", encoding="utf-8").close(), orig_translate(txt))[1],
+        )
+        cached_snap = domain_engine.DomainSnapshot(
+            "approval_flow", base_srcs["translator.py"], base_srcs["reference.py"], fake_mod, None,
+            tv_required=True, size_envelope=dict(_snapshot().size_envelope or {}), from_cache=True,
+        )
+        with self.assertRaises(XiryuError) as cm_t:
+            domain_engine._verify_one_spec(cached_snap, safe_spec, None, None, 10.0, 2048)
+        self.assertIn("domain purity violation", str(cm_t.exception))
+
+        evil_ref = base_srcs["reference.py"].replace(
+            "def evaluate(text: str, mutant: str | None = None) -> dict:\n",
+            "def evaluate(text: str, mutant: str | None = None) -> dict:\n    import time\n",
+        )
+        cached_snap_ref = domain_engine.DomainSnapshot(
+            "approval_flow", base_srcs["translator.py"], evil_ref, _snapshot().trans_mod, None,
+            tv_required=True, size_envelope=dict(_snapshot().size_envelope or {}), from_cache=True,
+        )
+        with self.assertRaises(XiryuError) as cm_r:
+            domain_engine._verify_one_spec(cached_snap_ref, safe_spec, None, None, 10.0, 2048)
+        self.assertIn("domain purity violation", str(cm_r.exception))
+
+    def test_m1_sigterm_and_sighup_cleanup_no_leaks(self):
+        heavy_spec = (
+            "horizon 12\nstates a, b, c\ninitial a\nroles r\n"
+            + "flags " + ", ".join(f"f{i}" for i in range(14)) + "\n"
+            + "counter k 6\ncounter m 6\n"
+            + "\n".join(
+                f"transition s{i}: a -> a by r when !f{i} set f{i}\n"
+                f"transition c{i}: a -> a by r when f{i} clear f{i} inc k"
+                for i in range(14)
+            )
+            + "\ntransition go: a -> b by r when k < 6 inc m\n"
+            + "transition back: b -> a by r when m < 6\n"
+            + "transition fin: b -> c by r when f0 and f1 and f2\n"
+            + "forbid_state c when !f0\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            specs = []
+            for idx in range(4):
+                sp = td_p / f"heavy_{idx}.aflow"
+                sp.write_text(heavy_spec, encoding="utf-8")
+                specs.append(str(sp))
+            cdir = td_p / "cache"
+            tdir = td_p / "tmp"
+            tdir.mkdir()
+            env = dict(self._env(cdir), TMPDIR=str(tdir), PYTHONHASHSEED="0")
+            # Prime cache on cheap spec first.
+            p_prime = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(EX_DIR / "safe_workflow.aflow")],
+                cwd=REPO, env=env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(p_prime.returncode, 0, p_prime.stdout + p_prime.stderr)
+
+            for sig in (signal.SIGTERM, signal.SIGHUP):
+                with self.subTest(sig=sig.name):
+                    p = subprocess.Popen(
+                        [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", *specs],
+                        cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                        start_new_session=True,
+                    )
+                    deadline = time.monotonic() + 10.0
+                    while time.monotonic() < deadline:
+                        if any(tdir.iterdir()):
+                            break
+                        time.sleep(0.05)
+                    pgid = p.pid
+                    os.kill(p.pid, sig)
+                    out, _ = p.communicate(timeout=10)
+                    self.assertEqual(p.returncode, -sig.value, out.decode(errors="replace"))
+                    left_tmp = [x.name for x in tdir.iterdir() if x.name.startswith("xiryu-")]
+                    self.assertEqual(left_tmp, [], f"leaked temp dirs after {sig.name}: {left_tmp}")
+                    pg_check = subprocess.run(["pgrep", "-g", str(pgid)], capture_output=True, text=True)
+                    self.assertNotEqual(pg_check.returncode, 0, f"leaked pgid members: {pg_check.stdout}")
+
+    def test_m1_m2_env_curation_effective_cpu_and_solo_retry(self):
+        # 1. m1: unrelated TMPDIR/SHLVL reuse cache; PYTHONPATH invalidates cache.
+        safe = EX_DIR / "safe_workflow.aflow"
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            t1, t2 = td_p / "t1", td_p / "t2"
+            t1.mkdir(); t2.mkdir()
+            env1 = dict(self._env(td_p / "cache"), TMPDIR=str(t1), SHLVL="1", PYTHONHASHSEED="0")
+            env1.pop("PYTHONPATH", None)
+            p1 = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe)],
+                cwd=REPO, env=env1, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(p1.returncode, 0, p1.stdout + p1.stderr)
+            self.assertNotIn("cached;", p1.stderr)
+
+            env2 = dict(env1, TMPDIR=str(t2), SHLVL="99")
+            p2 = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe)],
+                cwd=REPO, env=env2, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+            self.assertIn("cached;", p2.stderr)
+
+            env3 = dict(env2, PYTHONPATH=str(td_p))
+            p3 = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe)],
+                cwd=REPO, env=env3, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(p3.returncode, 0, p3.stdout + p3.stderr)
+            self.assertNotIn("cached;", p3.stderr)
+
+        # 2. m2: _take_task_result never calls os.waitpid(-1) on missing/invalid handle.
+        with mock.patch.object(os, "waitpid", side_effect=AssertionError("waitpid must not be called")) as m_wp:
+            for bad_t in (None, (-1, -1, "")):
+                with self.assertRaises(XiryuError):
+                    domain_engine._take_task_result(bad_t, (0, "sanity"), {})
+            m_wp.assert_not_called()
+
+        # 3. M2: _effective_cpu_count honors process_cpu_count / sched_getaffinity and solo retry waits for Pass 1.
+        with mock.patch.object(os, "process_cpu_count", return_value=2, create=True):
+            self.assertGreaterEqual(domain_engine._effective_cpu_count(), 1)
+            self.assertLessEqual(domain_engine._effective_cpu_count(), 2)
+
+        events: list[tuple[str, str]] = []
+        snap = _snapshot()
+        specs = [EX_DIR / "safe_workflow.aflow", EX_DIR / "purchase_safe.aflow"]
+
+        def fake_start(sn, text, timeout_s=60.0, memory_mb=2048, func="evaluate"):
+            events.append(("start", func))
+            return ("h", len(events), func)
+
+        def fake_finish(handle, cancel=False):
+            _, hid, func = handle
+            events.append((f"finish:{'cancel' if cancel else 'ok'}", func))
+            if func == "semantics":
+                return ("absent", "mocked", 0.01)
+            return ("budget", "wall-clock limit 5s exceeded", 5.0)
+
+        def fake_solo(sn, text, timeout_s=60.0, memory_mb=2048, func="evaluate"):
+            events.append(("solo", func))
+            return ("status", {"status": "VERIFIED", "states_explored": 9}, 0.05)
+
+        with mock.patch.object(domain_engine, "_effective_cpu_count", return_value=4), \
+             mock.patch.object(domain_engine, "_start_reference_budgeted", side_effect=fake_start), \
+             mock.patch.object(domain_engine, "_finish_reference_budgeted", side_effect=fake_finish), \
+             mock.patch.object(domain_engine, "run_reference_budgeted", side_effect=fake_solo), \
+             mock.patch.object(domain_engine, "_REAL_RUN_REFERENCE_BUDGETED", fake_solo):
+            out_batch = domain_engine._verify_specs_batch_parallel(snap, specs, None, 5.0, 2048, False)
+        self.assertEqual(len(out_batch), 2)
+        eval_finishes = [i for i, e in enumerate(events) if e[0].startswith("finish:") and e[1] == "evaluate"]
+        solo_runs = [i for i, e in enumerate(events) if e == ("solo", "evaluate")]
+        self.assertEqual(len(eval_finishes), 2, events)
+        self.assertEqual(len(solo_runs), 2, events)
+        self.assertLess(max(eval_finishes), min(solo_runs), f"solo retry started before all handles finished: {events}")
 
 
 if __name__ == "__main__":

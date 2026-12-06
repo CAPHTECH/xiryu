@@ -1,12 +1,31 @@
 #!/usr/bin/env python3
+import os
+import signal
+import sys
+
+
+def _needs_fixed_hashseed(argv: list[str]) -> bool:
+    if sys.flags.hash_randomization == 0 or os.environ.get("_XIRYU_HASHSEED_REEXEC") == "1":
+        return False
+    first_pos = next((a for a in argv if not a.startswith("-")), "")
+    return first_pos == "domain" or any(a == "--domain" or a.startswith("--domain=") for a in argv)
+
+
+if __name__ == "__main__" and _needs_fixed_hashseed(sys.argv[1:]):
+    os.environ["PYTHONHASHSEED"] = "0"
+    os.environ["_XIRYU_HASHSEED_REEXEC"] = "1"
+    os.execv(sys.executable, [sys.executable, *sys.argv])
+
+os.environ.pop("_XIRYU_HASHSEED_REEXEC", None)
+
 import argparse
 import shlex
-import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "xiryu-forge"))
 
 from bmc_compiler import XrySpecError
+import domain_engine
 import domain_tv
 from domain_engine import (
     DEFAULT_FRESH_COUNT,
@@ -163,6 +182,12 @@ def main() -> None:
     args = parser.parse_args()
     try:
         _dispatch(args)
+    except domain_engine._TerminationSignal as e:
+        domain_engine._cleanup_active_children()
+        print(f"[xiryu] ERROR: terminated by signal {e.signum}", file=sys.stderr, flush=True)
+        signal.signal(e.signum, signal.SIG_DFL)
+        os.kill(os.getpid(), e.signum)
+        sys.exit(128 + e.signum)
     except XrySpecError as e:
         print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stderr)
         sys.exit(2)
@@ -228,6 +253,8 @@ def _domain_guard(fn) -> int:
     """
     try:
         return fn()
+    except domain_engine._TerminationSignal:
+        raise
     except XrySpecError as e:
         print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stderr)
         return 2
