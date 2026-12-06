@@ -2416,6 +2416,160 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
         self.assertEqual(len(solo_runs), 2, events)
         self.assertLess(max(eval_finishes), min(solo_runs), f"solo retry started before all handles finished: {events}")
 
+    def test_addr_dependence_rejected_and_benign_cases_cacheable(self):
+        base_srcs = {
+            fname: (APPROVAL_DIR / fname).read_text(encoding="utf-8")
+            for fname in domain_engine._SNAPSHOT_FILES
+        }
+
+        # 1. Static checks block hash(), object(), object.__hash__/__repr__, and 3-arg type(),
+        # while allowing object.__setattr__, class C(object), and str/int/tuple sets & dicts.
+        for label, snip in (
+            ("hash()", "\n_H = hash('x')\n"),
+            ("object()", "\n_O = object()\n"),
+            ("object.__hash__", "\n_OH = object.__hash__\n"),
+            ("object.__repr__", "\n_OR = object.__repr__\n"),
+            ("3-arg type()", "\n_T = type('Dyn', (), {})\n"),
+        ):
+            with self.subTest(static_bad=label):
+                mut = dict(base_srcs)
+                mut["translator.py"] = mut["translator.py"] + snip
+                self.assertNotEqual(domain_engine._check_static_cacheability(mut), "")
+
+        for label, snip in (
+            ("str/int/tuple set & dict", "\n_OK_S = {('a', i) for i in range(4)}\n_OK_D = {k: len(k) for k in _OK_S}\n"),
+            ("class C(object) unused", "\nclass _PlainObj(object):\n    def __init__(self, n):\n        self.n = n\n"),
+            ("dataclass + Enum + NamedTuple", (
+                "\nimport dataclasses, enum\nfrom typing import NamedTuple\n"
+                "@dataclasses.dataclass(frozen=True)\nclass _FD:\n    k: str\n"
+                "@dataclasses.dataclass\nclass _MD:\n    k: str\n"
+                "class _En(enum.Enum):\n    A = 1\n"
+                "class _NT(NamedTuple):\n    k: str\n"
+                "_U1 = {_FD('a'), _En.A, _NT('b')}\n_U2 = repr(_MD('x'))\n"
+            )),
+            ("custom __hash__ and __repr__", (
+                "\nclass _Cust:\n    def __init__(self, n): self.n = n\n"
+                "    def __hash__(self): return self.n\n"
+                "    def __eq__(self, o): return isinstance(o, _Cust) and self.n == o.n\n"
+                "    def __repr__(self): return f'_Cust({self.n})'\n"
+                "_U = repr(next(iter({_Cust(1)})))\n"
+            )),
+        ):
+            with self.subTest(static_ok=label):
+                mut = dict(base_srcs)
+                mut["translator.py"] = mut["translator.py"] + snip
+                self.assertEqual(domain_engine._check_static_cacheability(mut), "")
+
+        # 2. Runtime _AddressGuardBase catches default hash()/repr() on plain user classes during
+        # live gate (skipping cache) and on cached snapshots, without false positives on benign classes.
+        safe_spec = EX_DIR / "safe_workflow.aflow"
+        for label, snip in (
+            ("plain class in set", "\nclass _Tag:\n    def __init__(self, n): self.n = n\n_S = [t.n for t in {_Tag(i) for i in range(4)}]\n"),
+            ("plain class default repr", "\nclass _Box: pass\n_R = repr(_Box())\n"),
+        ):
+            with self.subTest(runtime_bad=label), tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                repo_copy, dom = self._make_mini_repo(td_p)
+                tp = dom / "translator.py"
+                tp.write_text(tp.read_text(encoding="utf-8") + snip, encoding="utf-8")
+                cdir = td_p / "cache"
+                env = dict(self._env(cdir), PYTHONHASHSEED="0")
+                p = subprocess.run(
+                    [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe_spec)],
+                    cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
+                )
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.assertIn("Gate cache skipped:", p.stderr)
+                self.assertEqual(list(cdir.glob("gate_*.json")) if cdir.exists() else [], [])
+
+        # Hidden address-dependent branch inside cached snapshot triggers UntrustedCodeError.
+        hidden_src = base_srcs["translator.py"].replace(
+            "def translate(text: str) -> str:\n",
+            "class _HiddenBox:\n    pass\n\ndef translate(text: str) -> str:\n    _ = repr(_HiddenBox())\n",
+        )
+        mod = domain_engine._load_module_from_source(hidden_src, "_addr_hidden_test", enforce_audit=True)
+        cached_snap = domain_engine.DomainSnapshot(
+            "approval_flow", hidden_src, base_srcs["reference.py"], mod, None,
+            tv_required=True, size_envelope=dict(_snapshot().size_envelope or {}), from_cache=True,
+        )
+        with self.assertRaises(XiryuError) as cm:
+            domain_engine._verify_one_spec(cached_snap, safe_spec, None, None, 10.0, 2048)
+        self.assertIn("domain purity violation", str(cm.exception))
+
+        # Benign dataclasses / Enum / custom hash+repr / unused plain class remain cacheable.
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            repo_copy, dom = self._make_mini_repo(td_p)
+            benign_snip = (
+                "\nimport dataclasses, enum\n"
+                "class _UnusedCursor:\n    pass\n"
+                "@dataclasses.dataclass(frozen=True)\nclass _BAtom:\n    x: str\n"
+                "class _BEnum(enum.Enum):\n    X = 1\n"
+                "_B_OK = ({_BAtom('a'), _BEnum.X}, repr(_BAtom('a')))\n"
+            )
+            tp = dom / "translator.py"
+            tp.write_text(tp.read_text(encoding="utf-8") + benign_snip, encoding="utf-8")
+            cdir = td_p / "cache"
+            env = dict(self._env(cdir), PYTHONHASHSEED="0")
+            p1 = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe_spec)],
+                cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(p1.returncode, 0, p1.stdout + p1.stderr)
+            self.assertNotIn("Gate cache skipped:", p1.stderr)
+            self.assertEqual(len(list(cdir.glob("gate_*.json"))), 1)
+            p2 = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe_spec)],
+                cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+            self.assertIn("cached;", p2.stderr)
+
+        # 3. Full-corpus multi-layout probe catches both function-set address bugs and bugs that
+        # appear only at generated index >= 10 or in semantics(), while accepting benign reordering.
+        examples = sorted((p.name, p.read_text(encoding="utf-8")) for p in EX_DIR.glob("*.aflow"))
+        fn_set_trans = base_srcs["translator.py"].replace(
+            "def translate(text: str) -> str:\n",
+            "def _p0(): pass\ndef _p1(): pass\ndef _p2(): pass\ndef _p3(): pass\n"
+            "def _p4(): pass\ndef _p5(): pass\n"
+            "_FN_PICK = next(iter({_p0, _p1, _p2, _p3, _p4, _p5}))\n"
+            "def translate(text: str) -> str:\n"
+            "    if _FN_PICK in (_p0, _p2, _p4):\n"
+            "        text = '\\n'.join(l for l in text.splitlines() if not l.strip().startswith('separate '))\n",
+        )
+        # Generated index 15 case: only triggers beyond index 10.
+        gen_mod = _snapshot()
+        import importlib.util as _iu
+        gsp = _iu.spec_from_file_location("_probe_gen_mod", str(APPROVAL_DIR / "generator.py"))
+        gm = _iu.module_from_spec(gsp); gsp.loader.exec_module(gm)
+        idx15_out = gm.generate(2026, 15)
+        idx15_txt = idx15_out[0] if isinstance(idx15_out, tuple) else idx15_out
+        marker_line = next(l.strip() for l in idx15_txt.splitlines() if l.strip().startswith("forbid_"))
+        late_trans = base_srcs["translator.py"].replace(
+            "def translate(text: str) -> str:\n",
+            "def translate(text: str) -> str:\n"
+            f"    if {idx15_txt!r}.strip() == text.strip() and next(iter({{'drop', 'keep', 'a1', 'a2'}})) == 'drop':\n"
+            f"        text = '\\n'.join(l for l in text.splitlines() if l.strip() != {marker_line!r})\n",
+        )
+        sem_drift = base_srcs["reference.py"].replace(
+            "def semantics(text: str) -> dict:\n",
+            "def semantics(text: str) -> dict:\n"
+            "    if next(iter({'drop', 'keep', 'b1', 'b2'})) == 'drop':\n"
+            "        text = '\\n'.join(l for l in text.splitlines() if 'skip_to_pay' not in l)\n",
+        )
+        for label, tr_s, rf_s, cnt, expect_kind in (
+            ("fn-set address bug", fn_set_trans, base_srcs["reference.py"], 5, "verdict_mismatch"),
+            ("late generated index=15 bug", late_trans, base_srcs["reference.py"], 20, "verdict_mismatch"),
+            ("semantics verdict drift", base_srcs["translator.py"], sem_drift, 5, "verdict_mismatch"),
+        ):
+            with self.subTest(probe=label), tempfile.TemporaryDirectory() as td:
+                d = Path(td)
+                (d / "translator_snapshot.py").write_text(tr_s, encoding="utf-8")
+                (d / "reference_snapshot.py").write_text(rf_s, encoding="utf-8")
+                (d / "generator_snapshot.py").write_text(base_srcs["generator.py"], encoding="utf-8")
+                kind, msg = domain_engine._check_hashseed_determinism(d, examples, 2026, cnt)
+                self.assertEqual(kind, expect_kind, msg)
+
 
 if __name__ == "__main__":
     unittest.main()

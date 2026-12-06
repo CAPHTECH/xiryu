@@ -744,6 +744,7 @@ _FORBIDDEN_CACHE_NAMES: frozenset[str] = frozenset(
         "input",
         "breakpoint",
         "id",
+        "hash",
         "globals",
         "locals",
         "vars",
@@ -912,6 +913,27 @@ def _ensure_audit_hook() -> None:
         _AUDIT_HOOK_INSTALLED = True
 
 
+class _AddressGuardBase:
+    """Injected base class for plain domain classes so default address-dependent
+    `object.__hash__` and `object.__repr__` uses are detected at runtime."""
+
+    __slots__ = ()
+
+    def __hash__(self) -> int:
+        if _AUDIT_DEPTH > 0 and not _IN_AUDIT_HOOK:
+            _record_audit_violation(
+                f"class {type(self).__name__!r} uses default address-based object.__hash__"
+            )
+        return object.__hash__(self)
+
+    def __repr__(self) -> str:
+        if _AUDIT_DEPTH > 0 and not _IN_AUDIT_HOOK:
+            _record_audit_violation(
+                f"class {type(self).__name__!r} uses default address-based object.__repr__"
+            )
+        return object.__repr__(self)
+
+
 @contextlib.contextmanager
 def _audit_domain_scope(allowed_dirs: tuple[str, ...] = (), *, enforce: bool = False):
     global _AUDIT_DEPTH, _AUDIT_ENFORCE_DEPTH, _AUDIT_ALLOWED_DIRS
@@ -926,6 +948,7 @@ def _audit_domain_scope(allowed_dirs: tuple[str, ...] = (), *, enforce: bool = F
     _AUDIT_ALLOWED_DIRS = tuple(dict.fromkeys(prev_dirs + tuple(os.path.realpath(d) for d in allowed_dirs if d)))
     installed_import = False
     orig_import = _builtins.__import__
+    orig_build_class = _builtins.__build_class__
     if _AUDIT_DEPTH == 0:
         def _guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
             if _AUDIT_DEPTH > 0 and not _IN_AUDIT_HOOK:
@@ -950,7 +973,14 @@ def _audit_domain_scope(allowed_dirs: tuple[str, ...] = (), *, enforce: bool = F
                                 _record_audit_violation(f"imported disallowed random.{item}")
             return orig_import(name, globals, locals, fromlist, level)
 
+        def _guarded_build_class(func, name, *bases, **kwds):
+            if _AUDIT_DEPTH > 0 and not _IN_AUDIT_HOOK and "metaclass" not in kwds:
+                if not bases or bases == (object,):
+                    return orig_build_class(func, name, _AddressGuardBase, **kwds)
+            return orig_build_class(func, name, *bases, **kwds)
+
         _builtins.__import__ = _guarded_import
+        _builtins.__build_class__ = _guarded_build_class
         installed_import = True
     _AUDIT_DEPTH += 1
     if enforce:
@@ -963,6 +993,7 @@ def _audit_domain_scope(allowed_dirs: tuple[str, ...] = (), *, enforce: bool = F
         _AUDIT_DEPTH -= 1
         if installed_import:
             _builtins.__import__ = orig_import
+            _builtins.__build_class__ = orig_build_class
         after_mods = set(sys.modules) - before_mods
         for mname in sorted(after_mods):
             mod = sys.modules.get(mname)
@@ -1082,6 +1113,9 @@ def _check_static_cacheability(sources: dict[str, str]) -> str:
                     return f"{fname} accesses uncacheable attribute {node.attr!r}"
             elif isinstance(node, ast.Call):
                 fn = node.func
+                if isinstance(fn, ast.Name) and fn.id == "type":
+                    if len(node.args) != 1 or node.keywords:
+                        return f"{fname} calls dynamic 3-arg type() (uncacheable)"
                 if isinstance(fn, ast.Attribute) and fn.attr == "seed":
                     if not _has_explicit_nonzero_seed(node):
                         return f"{fname} calls .seed() without an explicit non-None seed"
@@ -1141,6 +1175,17 @@ def _check_static_cacheability(sources: dict[str, str]) -> str:
                 return f"{fname} passes or stores module {node.id!r} as a bare object"
             if not _module_public_attr_ok(module_aliases[node.id], par.attr):
                 return f"{fname} accesses non-public or module-valued {module_aliases[node.id]}.{par.attr}"
+        # Restrict `object` to `object.__setattr__` (used by frozen dataclasses) and `class C(object):`;
+        # block `object()`, `object.__hash__`, `object.__repr__`, and bare `object` aliasing.
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Name) and node.id == "object") or id(node) in ann_ids:
+                continue
+            par = parent_map.get(id(node))
+            if isinstance(par, ast.Attribute) and par.value is node and par.attr == "__setattr__":
+                continue
+            if isinstance(par, ast.ClassDef) and node in par.bases:
+                continue
+            return f"{fname} uses uncacheable builtin 'object' (only object.__setattr__ and class base allowed)"
     return ""
 
 
@@ -2086,11 +2131,29 @@ def _pick_fresh_seed(fixed_seed: int) -> int:
             return cand
 
 
-_HASHSEED_PROBE_SEEDS = ("0", "1", "2", "3", "4", "5", "6", "7")
+_HASHSEED_PROBE_SPECS = (
+    ("0", 0), ("0", 1), ("0", 2),
+    ("1", 3), ("2", 4), ("3", 5), ("4", 6), ("5", 7), ("6", 8), ("7", 9),
+)
 _HASHSEED_PROBE_CODE = """
-import hashlib, importlib.util, json, sys
+import hashlib, importlib.util, json, pathlib, sys
 sys.dont_write_bytecode = True
-cfg = json.loads(sys.stdin.read())
+cfg = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+sys.path.insert(0, cfg["forge_dir"])
+import domain_tv
+
+pad_idx = int(cfg.get("pad_idx", 0))
+if pad_idx > 0:
+    _junk = []
+    for _j in range(pad_idx * 137):
+        _junk.append(bytearray(16 + ((_j * 29) % 512)))
+        if (_j & 3) == 0:
+            _junk.append(object())
+        if (_j & 7) == 0:
+            _junk.append({str(_j): _j})
+    del _junk[::2]
+    globals()["_HEAP_PAD_KEEPALIVE"] = _junk
+
 sdir = cfg["snap_dir"]
 def load(fname, name):
     sp = importlib.util.spec_from_file_location(name, f"{sdir}/{fname}")
@@ -2102,16 +2165,19 @@ ref_m = load("reference_snapshot.py", "_hs_ref")
 trans_m = load("translator_snapshot.py", "_hs_trans")
 gen_m = load("generator_snapshot.py", "_hs_gen")
 rows = {}
+xry_map = {}
 texts = [(f"example {name}", txt) for name, txt in cfg["examples"]]
-for i in range(cfg["n_gen"]):
-    try:
-        g = gen_m.generate(cfg["seed"], i)
-        txt = g[0] if isinstance(g, tuple) else g
-    except BaseException as err:
-        continue
-    if isinstance(txt, str):
-        texts.append((f"generated program (seed={cfg['seed']}, index={i})", txt))
-def outcome(label, fn, txt):
+for s, cnt in cfg["batches"]:
+    for i in range(cnt):
+        try:
+            g = gen_m.generate(s, i)
+            txt = g[0] if isinstance(g, tuple) else g
+        except BaseException:
+            continue
+        if isinstance(txt, str):
+            texts.append((f"generated program (seed={s}, index={i})", txt))
+max_states = int(cfg["max_states"])
+def outcome(label, fn, txt, key_hash):
     if fn is None:
         return "absent"
     try:
@@ -2120,21 +2186,51 @@ def outcome(label, fn, txt):
         return "ValueError"
     except BaseException as err:
         return type(err).__name__
+    if label == "translate" and isinstance(res, str):
+        xry_map[key_hash] = res
+        raw_h = hashlib.sha256(res.encode("utf-8")).hexdigest()[:16]
+        norm_h = hashlib.sha256("\\n".join(sorted(res.splitlines())).encode("utf-8")).hexdigest()[:16]
+        return ["ok", raw_h, norm_h]
     if label == "evaluate" and isinstance(res, dict):
-        return [res.get("status"), res.get("violation_depth")]
+        return ["ok", res.get("status"), res.get("violation_depth")]
+    if label == "semantics":
+        try:
+            sem = domain_tv.parse_semantics(res)
+            ex = domain_tv.explore(sem, max_states)
+            return ["ok", ex.status, ex.depth]
+        except domain_tv.ExploreBudget:
+            return "ExploreBudget"
+        except (domain_tv.SemanticsError, ValueError, KeyError, TypeError, RecursionError):
+            return "SemanticsInvalid"
     return "ok"
-# Only observable verdict-level behaviour is compared (verdict, violation depth, which entry point
-# rejects the input). Declaration order in the .xry text or the wording of an error message may
-# legitimately follow set order; the CLI pins PYTHONHASHSEED=0 anyway.
+# Compare verdict-level behaviour (translate reject/verdict via normalized or SAT check,
+# evaluate status+depth, semantics parse/explore status+depth) across processes with
+# varied PYTHONHASHSEED and heap layouts.
 for key, txt in texts:
     k = hashlib.sha256(txt.encode("utf-8")).hexdigest()[:16]
     rows[k] = [key] + [
-        outcome(label, fn, txt)
+        outcome(label, fn, txt, k)
         for label, fn in (("translate", trans_m.translate), ("evaluate", ref_m.evaluate),
                           ("semantics", getattr(ref_m, "semantics", None)))
     ]
+pathlib.Path(cfg["xry_out"]).write_text(json.dumps(xry_map), encoding="utf-8")
 sys.stdout.write(json.dumps(rows, sort_keys=True))
 """
+
+
+def _probe_xry_verdict(xry_text: str, cache: dict[str, tuple[str, int | None]]) -> tuple[str, int | None]:
+    raw_h = hashlib.sha256(xry_text.encode("utf-8")).hexdigest()[:16]
+    if raw_h in cache:
+        return cache[raw_h]
+    try:
+        res = runner.verify_text(xry_text)
+        out = (res.status, _trace_depth(res))
+    except XrySpecError:
+        out = ("SPEC ERROR", None)
+    except XiryuError as e:
+        out = (f"ERROR:{e}", None)
+    cache[raw_h] = out
+    return out
 
 
 def _check_hashseed_determinism(
@@ -2142,45 +2238,60 @@ def _check_hashseed_determinism(
     examples: list[tuple[str, str]],
     seed: int,
     count: int,
+    *,
+    extra_batches: list[tuple[int, int]] | None = None,
 ) -> tuple[str, str]:
-    """Run domain code in fresh subprocesses with different PYTHONHASHSEED values to catch hash-order bugs.
+    """Run domain code in fresh subprocesses with different PYTHONHASHSEED values and heap layouts.
 
-    Returns `(failure_kind, message)` or `("", "")` if all subprocesses agreed.
+    Checks verdict-level equivalence across the full example + generated corpus and returns
+    `(failure_kind, message)` or `("", "")` if all subprocesses agreed.
     """
-    payload = json.dumps(
-        {
-            "snap_dir": str(snap_dir),
-            "examples": examples,
-            "seed": seed,
-            "n_gen": min(10, count),
-        }
-    )
-    procs: list[tuple[str, subprocess.Popen]] = []
+    batches = [(seed, count)] + list(extra_batches or ())
+    procs: list[tuple[int, str, subprocess.Popen, Path, Path]] = []
     probe_tmp = snap_dir / "_tmp"
     probe_tmp.mkdir(exist_ok=True)
     base_env = {k: v for k, v in os.environ.items() if k != "PYTHONHASHSEED"}
     base_env["TMPDIR"] = str(probe_tmp)
+    forge_dir = str(Path(__file__).resolve().parent)
     try:
-        for hs in _HASHSEED_PROBE_SEEDS:
+        for idx, (hs, pad_idx) in enumerate(_HASHSEED_PROBE_SPECS):
+            xry_out = probe_tmp / f"probe_xry_{idx}.json"
+            cfg_path = probe_tmp / f"probe_cfg_{idx}.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "snap_dir": str(snap_dir),
+                        "forge_dir": forge_dir,
+                        "examples": examples,
+                        "batches": batches,
+                        "pad_idx": pad_idx,
+                        "max_states": GATE_EXPLORE_MAX_STATES,
+                        "xry_out": str(xry_out),
+                    }
+                ),
+                encoding="utf-8",
+            )
             env = dict(base_env, PYTHONHASHSEED=hs)
             # Not under _termination_blocked(): a blocked mask survives exec. A probe started
-            # just before a termination signal and not yet tracked reads EOF on stdin once this
-            # process is gone and exits by itself (it is also caught by the direct-child sweep).
+            # just before a termination signal and not yet tracked exits once killed/done.
             p = subprocess.Popen(
-                [sys.executable, "-c", _HASHSEED_PROBE_CODE],
-                stdin=subprocess.PIPE,
+                [sys.executable, "-c", _HASHSEED_PROBE_CODE, str(cfg_path)],
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
                 env=env,
                 start_new_session=True,
             )
-            procs.append((hs, p))
+            procs.append((idx, hs, p, xry_out, cfg_path))
             _ACTIVE_PGIDS.add(p.pid)
-        digests: dict[str, dict] = {}
-        for hs, p in procs:
+        digests: dict[int, dict] = {}
+        xry_paths: dict[int, Path] = {}
+        seed_by_idx: dict[int, str] = {}
+        for idx, hs, p, xry_out, _cfg_path in procs:
+            seed_by_idx[idx] = hs
             try:
-                out, err = p.communicate(input=payload, timeout=30)
+                out, err = p.communicate(timeout=60)
             except subprocess.TimeoutExpired:
                 return "structure_or_independence", f"domain hash-seed determinism probe (PYTHONHASHSEED={hs}) timed out"
             if p.returncode != 0:
@@ -2191,34 +2302,74 @@ def _check_hashseed_determinism(
                 # checks report that with a precise reason, so this seed just adds no evidence.
                 continue
             try:
-                digests[hs] = json.loads(out)
+                digests[idx] = json.loads(out)
+                xry_paths[idx] = xry_out
             except ValueError:
                 return "structure_or_independence", f"domain hash-seed determinism probe (PYTHONHASHSEED={hs}) gave no result"
-        seeds_seen = [hs for hs in _HASHSEED_PROBE_SEEDS if hs in digests]
-        if len(seeds_seen) < 2:
+        seen = sorted(digests)
+        if len(seen) < 2:
             return "", ""
-        hs0 = seeds_seen[0]
-        ref_rows = digests[hs0]
-        for hs in seeds_seen[1:]:
-            rows = digests[hs]
+        idx0 = seen[0]
+        hs0 = seed_by_idx[idx0]
+        ref_rows = digests[idx0]
+        xry_cache: dict[int, dict[str, str]] = {}
+        verdict_cache: dict[str, tuple[str, int | None]] = {}
+
+        def get_xry_map(pid_idx: int) -> dict[str, str]:
+            if pid_idx not in xry_cache:
+                xp = xry_paths.get(pid_idx)
+                try:
+                    xry_cache[pid_idx] = json.loads(xp.read_text(encoding="utf-8")) if xp and xp.exists() else {}
+                except (OSError, ValueError):
+                    xry_cache[pid_idx] = {}
+            return xry_cache[pid_idx]
+
+        def describe_translate_diff(k: str, tx_a: Any, tx_b: Any, idx_b: int) -> str | None:
+            if tx_a == tx_b:
+                return None
+            if (
+                isinstance(tx_a, list) and len(tx_a) == 3 and tx_a[0] == "ok"
+                and isinstance(tx_b, list) and len(tx_b) == 3 and tx_b[0] == "ok"
+            ):
+                if tx_a[2] == tx_b[2]:
+                    return None
+                raw_a = get_xry_map(idx0).get(k)
+                raw_b = get_xry_map(idx_b).get(k)
+                if raw_a is not None and raw_b is not None:
+                    va = _probe_xry_verdict(raw_a, verdict_cache)
+                    vb = _probe_xry_verdict(raw_b, verdict_cache)
+                    if va == vb:
+                        return None
+                    return f"translate: {va} vs {vb}"
+                return f"translate: hash {tx_a[1]} vs {tx_b[1]}"
+            sa = "ok" if (isinstance(tx_a, list) and tx_a and tx_a[0] == "ok") else tx_a
+            sb = "ok" if (isinstance(tx_b, list) and tx_b and tx_b[0] == "ok") else tx_b
+            return f"translate: {sa} vs {sb}"
+
+        for idx in seen[1:]:
+            hs = seed_by_idx[idx]
+            rows = digests[idx]
             # Programs are keyed by text, so a generator that orders its output differently is
             # compared on the programs both runs produced.
             for k in sorted(set(ref_rows) & set(rows)):
-                if rows[k] != ref_rows[k]:
-                    a, b = ref_rows[k], rows[k]
-                    diff = [
-                        f"{fn}: {x} vs {y}"
-                        for fn, x, y in zip(("translate", "evaluate", "semantics"), a[1:], b[1:])
-                        if x != y
-                    ]
+                a, b = ref_rows[k], rows[k]
+                diff: list[str] = []
+                tdiff = describe_translate_diff(k, a[1], b[1], idx)
+                if tdiff:
+                    diff.append(tdiff)
+                if a[2] != b[2]:
+                    diff.append(f"evaluate: {a[2]} vs {b[2]}")
+                if a[3] != b[3]:
+                    diff.append(f"semantics: {a[3]} vs {b[3]}")
+                if diff:
                     return (
                         "verdict_mismatch",
-                        f"domain verdict depends on PYTHONHASHSEED on {a[0]} ({'; '.join(diff)}; "
-                        f"seed={hs0} vs seed={hs}; remove unordered set/dict iteration order dependencies)",
+                        f"domain verdict depends on PYTHONHASHSEED or memory layout on {a[0]} ({'; '.join(diff)}; "
+                        f"seed={hs0} vs seed={hs}; remove unordered set/dict iteration order or address dependencies)",
                     )
         return "", ""
     finally:
-        for _hs, p in procs:
+        for _idx, _hs, p, xry_out, cfg_path in procs:
             if p.poll() is None:
                 try:
                     os.killpg(p.pid, signal.SIGKILL)
@@ -2232,6 +2383,11 @@ def _check_hashseed_determinism(
                 except Exception:
                     pass
             _ACTIVE_PGIDS.discard(p.pid)
+            for fp in (xry_out, cfg_path):
+                try:
+                    fp.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
 
 @dataclass(frozen=True)
@@ -2476,6 +2632,7 @@ def _run_gate_body_in_tmpdir(
             [(ex_name, ex_text) for ex_name, (_exp, ex_text) in sorted_examples],
             seed,
             count,
+            extra_batches=[(eff_fresh_seed, eff_fresh_count)],
         )
         if hs_kind:
             return _fail_gate(report, hs_msg, hs_kind, quiet)
@@ -4445,7 +4602,7 @@ def _verify_specs_with_snapshot(
 #     fixed PYTHONHASHSEED=0 (the TTL is checked when a record is loaded, not hashed).
 # ---------------------------------------------------------------------------
 
-GATE_CACHE_SCHEMA_VERSION = 3
+GATE_CACHE_SCHEMA_VERSION = 4
 DEFAULT_GATE_CACHE_TTL_S = 24 * 3600
 _GATE_CACHE_KEY_FILE = "hmac.key"
 _GATE_CACHE_KEY_BYTES = 32
