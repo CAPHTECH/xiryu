@@ -2,6 +2,8 @@
 
 Run from the repository root:
     python3 -m unittest discover -s tests -v
+Or in parallel (stdlib-only):
+    python3 tests/run_tests.py
 
 Tests that need CaDiCaL locate it via XIRYU_CADICAL or PATH (same rule as
 xiryu-forge/runner.py) and are skipped with a message if it is absent.

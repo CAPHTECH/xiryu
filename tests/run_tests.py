@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+"""Stdlib-only parallel unittest runner for xiryu.
+
+Runs unittest cases across worker slots pinned to disjoint CPU slices (via
+`os.sched_setaffinity` where supported) so internal fork pools never
+oversubscribe the machine, while giving each test a clean `XIRYU_CACHE_DIR`
+and default `SIGHUP` disposition.
+
+Usage:
+    python3 tests/run_tests.py                 # full suite in parallel (default -j)
+    python3 tests/run_tests.py -j 8 -v         # 8 workers, stream each result
+    python3 tests/run_tests.py --fast          # skip heavy live-gate / TV integration modules
+    python3 tests/run_tests.py -k declarative  # filter test IDs by substring
+"""
+from __future__ import annotations
+
+import argparse
+from collections import deque
+import contextlib
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+TESTS_DIR = Path(__file__).resolve().parent
+REPO = TESTS_DIR.parent
+
+HEAVY_MODULES = frozenset({"test_domain_dsl", "test_domain_tv"})
+CPU0_PINNED_TESTS = frozenset({
+    "test_domain_dsl.DomainSpeedAndMultiOutputTest.test_addr_b1_and_m2_regressions",
+})
+CLASS_PRIORITY = {
+    "test_domain_dsl.DomainSpeedAndMultiOutputTest": 0,
+    "test_domain_dsl.DomainGateIntegrationTest": 1,
+    "test_domain_tv.TVLargeSpecTest": 2,
+    "test_domain_tv.TVGateSemanticsTest": 3,
+}
+MODULE_PRIORITY = {
+    "test_domain_dsl": 10,
+    "test_domain_tv": 11,
+    "test_declarative_dsfl": 12,
+    "test_refine": 13,
+    "test_encoder_differential": 14,
+    "test_examples": 15,
+}
+
+
+def _ensure_import_paths() -> None:
+    """Match `python3 -m unittest discover -s tests` sys.path layout."""
+    for p in (str(TESTS_DIR), str(REPO)):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
+
+def _available_cpus() -> list[int]:
+    if hasattr(os, "sched_getaffinity") and hasattr(os, "sched_setaffinity"):
+        try:
+            return sorted(os.sched_getaffinity(0))
+        except OSError:
+            return []
+    return []
+
+
+def _default_jobs() -> int:
+    avail = _available_cpus()
+    if len(avail) >= 8:
+        return min(8, len(avail) // 4)
+    n = len(avail) or (os.cpu_count() or 1)
+    return min(4, max(1, n // 2))
+
+
+def _partition_cpus(avail: list[int], jobs: int) -> list[list[int]]:
+    """Split `avail` into `jobs` disjoint contiguous CPU slices (or empty if unsupported)."""
+    if jobs <= 1 or len(avail) < jobs:
+        return []
+    q, r = divmod(len(avail), jobs)
+    slices: list[list[int]] = []
+    idx = 0
+    for slot in range(jobs):
+        size = q + (1 if slot < r else 0)
+        slices.append(avail[idx : idx + size])
+        idx += size
+    return slices
+
+
+def _iter_test_cases(suite: unittest.TestSuite):
+    """Yield leaf TestCase objects from nested unittest TestSuites."""
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from _iter_test_cases(item)
+        else:
+            yield item
+
+
+def _discover_test_ids(pattern: str) -> list[str]:
+    """Discover all individual unittest IDs matching `pattern` under `tests/`."""
+    _ensure_import_paths()
+    loader = unittest.TestLoader()
+    suite = loader.discover(start_dir=str(TESTS_DIR), pattern=pattern)
+    if loader.errors:
+        msg = "\n".join(loader.errors)
+        raise RuntimeError(f"unittest discovery errors:\n{msg}")
+
+    test_ids: list[str] = []
+    for case in _iter_test_cases(suite):
+        if case.__class__.__name__ == "_FailedTest":
+            exc = getattr(case, "_exception", None)
+            raise RuntimeError(f"Failed to load {case.id()}: {exc}")
+        test_ids.append(case.id())
+    return test_ids
+
+
+def _sort_key(test_id: str) -> tuple[int, str]:
+    parts = test_id.split(".")
+    cls_key = ".".join(parts[:2]) if len(parts) >= 2 else parts[0]
+    mod = parts[0]
+    if cls_key in CLASS_PRIORITY:
+        return (CLASS_PRIORITY[cls_key], test_id)
+    return (MODULE_PRIORITY.get(mod, 100), test_id)
+
+
+def _run_worker(test_id: str, result_path: Path, cpus_csv: str) -> int:
+    """Execute one unittest case inside a clean subprocess worker."""
+    if cpus_csv and hasattr(os, "sched_setaffinity"):
+        try:
+            os.sched_setaffinity(0, {int(x) for x in cpus_csv.split(",") if x})
+        except OSError:
+            pass
+    _ensure_import_paths()
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+    buf = io.StringIO()
+    loader = unittest.TestLoader()
+    try:
+        suite = loader.loadTestsFromName(test_id)
+    except Exception as exc:  # pragma: no cover - defensive worker guard
+        payload = {
+            "status": "error",
+            "tests_run": 0,
+            "skipped_reason": "",
+            "runner_output": f"loadTestsFromName({test_id!r}) failed: {exc}",
+        }
+        result_path.write_text(json.dumps(payload), encoding="utf-8")
+        return 1
+
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        runner = unittest.TextTestRunner(stream=buf, verbosity=2)
+        res = runner.run(suite)
+
+    if res.errors:
+        status = "error"
+    elif res.failures or res.unexpectedSuccesses:
+        status = "fail"
+    elif res.skipped and res.wasSuccessful():
+        status = "skipped"
+    elif res.wasSuccessful():
+        status = "ok"
+    else:
+        status = "error"
+
+    skipped_reason = res.skipped[0][1] if res.skipped else ""
+    payload = {
+        "status": status,
+        "tests_run": res.testsRun,
+        "skipped_reason": skipped_reason,
+        "runner_output": buf.getvalue(),
+    }
+    result_path.write_text(json.dumps(payload), encoding="utf-8")
+    return 0 if status in ("ok", "skipped") else 1
+
+
+def _run_one_subprocess(
+    test_id: str,
+    idx: int,
+    cpus: list[int],
+    tmp_root: Path,
+    procs_lock: threading.Lock,
+    active_procs: set[subprocess.Popen[str]],
+    stop_event: threading.Event,
+) -> dict:
+    """Spawn a subprocess for `test_id` and return its parsed result record."""
+    if stop_event.is_set():
+        return {"id": test_id, "status": "cancelled", "duration": 0.0, "tests_run": 0}
+
+    case_dir = tmp_root / f"case_{idx}"
+    cache_dir = case_dir / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    result_path = case_dir / "result.json"
+
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONUNBUFFERED"] = "1"
+    env["XIRYU_CACHE_DIR"] = str(cache_dir)
+
+    cmd = [sys.executable, str(Path(__file__).resolve()), "--_worker", test_id, str(result_path)]
+    if cpus:
+        cmd.extend(["--_cpus", ",".join(str(c) for c in cpus)])
+
+    t0 = time.monotonic()
+    proc = subprocess.Popen(
+        cmd,
+        cwd=REPO,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    with procs_lock:
+        active_procs.add(proc)
+    try:
+        stdout, stderr = proc.communicate()
+    finally:
+        with procs_lock:
+            active_procs.discard(proc)
+    dt = time.monotonic() - t0
+
+    if result_path.is_file():
+        data = json.loads(result_path.read_text(encoding="utf-8"))
+    else:
+        data = {
+            "status": "error",
+            "tests_run": 1,
+            "skipped_reason": "",
+            "runner_output": f"worker exited rc={proc.returncode} without writing result.json",
+        }
+    return {
+        "id": test_id,
+        "status": data["status"],
+        "tests_run": int(data.get("tests_run", 1)),
+        "skipped_reason": data.get("skipped_reason", ""),
+        "runner_output": data.get("runner_output", ""),
+        "stdout": stdout,
+        "stderr": stderr,
+        "returncode": proc.returncode,
+        "duration": dt,
+    }
+
+
+def _parse_args(argv: list[str]) -> argparse.Namespace:
+    default_jobs = _default_jobs()
+    parser = argparse.ArgumentParser(description="Run xiryu unittest suite in parallel (stdlib only).")
+    parser.add_argument("-j", "--jobs", type=int, default=default_jobs, help=f"parallel workers (default: {default_jobs})")
+    parser.add_argument("-p", "--pattern", default="test_*.py", help="unittest discovery glob (default: test_*.py)")
+    parser.add_argument(
+        "-k",
+        dest="filters",
+        action="append",
+        default=[],
+        help="case-insensitive substring filter on test ID (repeatable)",
+    )
+    parser.add_argument(
+        "--fast",
+        action="store_true",
+        help="skip heavy integration modules (test_domain_dsl, test_domain_tv)",
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="print each test outcome immediately")
+    parser.add_argument("--failfast", action="store_true", help="stop scheduling new tests on first failure/error")
+    parser.add_argument("--top-slow", type=int, default=10, help="show N slowest tests at the end (default: 10)")
+    parser.add_argument("--_worker", nargs=2, metavar=("TEST_ID", "RESULT_JSON"), help=argparse.SUPPRESS)
+    parser.add_argument("--_cpus", default="", help=argparse.SUPPRESS)
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(sys.argv[1:] if argv is None else argv)
+    if args._worker:
+        return _run_worker(args._worker[0], Path(args._worker[1]), args._cpus)
+
+    if args.jobs < 1:
+        print("[run_tests] error: --jobs must be >= 1", file=sys.stderr)
+        return 2
+
+    try:
+        all_ids = _discover_test_ids(args.pattern)
+    except Exception as exc:
+        print(f"[run_tests] discovery failed: {exc}", file=sys.stderr)
+        return 1
+
+    selected: list[str] = []
+    filters = [f.lower() for f in args.filters]
+    for tid in all_ids:
+        mod = tid.split(".", 1)[0]
+        if args.fast and mod in HEAVY_MODULES:
+            continue
+        if filters and not any(f in tid.lower() for f in filters):
+            continue
+        selected.append(tid)
+
+    if not selected:
+        print("[run_tests] no tests matched the selection filters", file=sys.stderr)
+        return 1
+
+    avail_cpus = _available_cpus()
+    slot_cpus = _partition_cpus(avail_cpus, args.jobs)
+    isolate_cpu0_in_slot0 = bool(slot_cpus and 0 in slot_cpus[0])
+
+    pinned = sorted(t for t in selected if t in CPU0_PINNED_TESTS)
+    shared = sorted((t for t in selected if t not in CPU0_PINNED_TESTS), key=_sort_key)
+    exclusive_tail: list[str] = []
+    slot0_private: deque[str] = deque()
+    if pinned:
+        if args.jobs == 1 or isolate_cpu0_in_slot0:
+            slot0_private.extend(pinned)
+        else:
+            exclusive_tail = pinned
+
+    affinity_note = f", {len(avail_cpus)} CPUs partitioned" if slot_cpus else ""
+    print(f"[run_tests] Running {len(selected)} tests with -j {args.jobs}{affinity_note}...", flush=True)
+
+    t_start = time.monotonic()
+    results: list[dict] = []
+    shared_q: deque[tuple[int, str]] = deque((i, tid) for i, tid in enumerate(shared))
+    pinned_q_idx_base = len(shared)
+    slot0_indexed = deque((pinned_q_idx_base + i, tid) for i, tid in enumerate(slot0_private))
+    queue_lock = threading.Lock()
+    procs_lock = threading.Lock()
+    active_procs: set[subprocess.Popen[str]] = set()
+    stop_event = threading.Event()
+    done_counter = 0
+    total_to_run = len(selected)
+
+    def _record_result(rec: dict) -> None:
+        nonlocal done_counter
+        if rec["status"] == "cancelled":
+            return
+        with queue_lock:
+            done_counter += 1
+            idx_done = done_counter
+            results.append(rec)
+            if args.failfast and rec["status"] in ("fail", "error"):
+                stop_event.set()
+        if args.verbose or rec["status"] in ("fail", "error"):
+            tag = rec["status"].upper()
+            extra = f" ({rec['skipped_reason']})" if rec["status"] == "skipped" and rec["skipped_reason"] else ""
+            with queue_lock:
+                print(
+                    f"[{idx_done}/{total_to_run}] {tag:7s} {rec['duration']:6.2f}s  {rec['id']}{extra}",
+                    flush=True,
+                )
+
+    def _worker_loop(slot_idx: int, cpus: list[int]) -> None:
+        while not stop_event.is_set():
+            item: tuple[int, str] | None = None
+            with queue_lock:
+                if slot_idx == 0 and slot0_indexed:
+                    item = slot0_indexed.popleft()
+                elif shared_q:
+                    item = shared_q.popleft()
+            if item is None:
+                return
+            case_idx, tid = item
+            rec = _run_one_subprocess(tid, case_idx, cpus, tmp_root, procs_lock, active_procs, stop_event)
+            _record_result(rec)
+
+    with tempfile.TemporaryDirectory(prefix="xiryu-run-tests-") as td:
+        tmp_root = Path(td)
+        threads: list[threading.Thread] = []
+        n_workers = min(args.jobs, max(len(shared) + (1 if slot0_indexed else 0), 1))
+        try:
+            for slot in range(n_workers):
+                cpus = slot_cpus[slot] if slot_cpus else []
+                th = threading.Thread(target=_worker_loop, args=(slot, cpus), daemon=True)
+                th.start()
+                threads.append(th)
+            while any(th.is_alive() for th in threads):
+                for th in threads:
+                    th.join(timeout=0.2)
+
+            for tail_i, tid in enumerate(exclusive_tail):
+                if stop_event.is_set():
+                    break
+                rec = _run_one_subprocess(
+                    tid,
+                    pinned_q_idx_base + tail_i,
+                    avail_cpus,
+                    tmp_root,
+                    procs_lock,
+                    active_procs,
+                    stop_event,
+                )
+                _record_result(rec)
+        except KeyboardInterrupt:
+            stop_event.set()
+            with procs_lock:
+                for p in list(active_procs):
+                    try:
+                        p.terminate()
+                    except OSError:
+                        pass
+            print("\n[run_tests] Interrupted; terminated active test workers.", file=sys.stderr)
+            return 130
+
+    wall_s = time.monotonic() - t_start
+    passed = sum(1 for r in results if r["status"] == "ok")
+    skipped = sum(1 for r in results if r["status"] == "skipped")
+    failures = [r for r in results if r["status"] == "fail"]
+    errors = [r for r in results if r["status"] == "error"]
+    total_cases = sum(r["tests_run"] for r in results)
+
+    for bad in failures + errors:
+        print("\n" + "=" * 72)
+        print(f"{bad['status'].upper()}: {bad['id']} (rc={bad['returncode']}, {bad['duration']:.2f}s)")
+        print("-" * 72)
+        if bad["runner_output"]:
+            print(bad["runner_output"].rstrip())
+        if bad["stdout"]:
+            print("--- captured stdout ---\n" + bad["stdout"].rstrip())
+        if bad["stderr"]:
+            print("--- captured stderr ---\n" + bad["stderr"].rstrip())
+
+    if args.top_slow > 0 and results:
+        slowest = sorted(results, key=lambda r: r["duration"], reverse=True)[: args.top_slow]
+        print("\n[run_tests] Slowest tests:")
+        for r in slowest:
+            print(f"  {r['duration']:6.2f}s  {r['id']} ({r['status']})")
+
+    print(
+        f"\n[run_tests] Ran {total_cases} tests ({len(results)} items) in {wall_s:.2f}s "
+        f"[ok={passed}, skipped={skipped}, fail={len(failures)}, error={len(errors)}]"
+    )
+    return 0 if (not failures and not errors and total_cases > 0) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
