@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).parent / "xiryu-forge"))
 from bmc_compiler import XrySpecError
 import config_extract
 import declarative_domain
+import declarative_meta
 import domain_engine
 import domain_tv
 from domain_engine import (
@@ -69,7 +70,11 @@ from runner import XiryuError, _read_input, print_check_result, run_pipeline, ru
 #                agreement; explicit reference skipped)", `[xiryu] Assurance: translator+semantics`),
 #                INCONCLUSIVE 3 under --require-reference or outside the gate's size envelope,
 #                otherwise no verdict (ERROR 2). Every domain result has an `[xiryu] Assurance:` line.
-#   meta:        0 every mutant caught, 1 otherwise (base not VERIFIED, WARN or UNDECIDED), 2 errors
+#   meta:        0 every mutant caught (or with --domain in default advisory mode, base VERIFIED and >=1 mutant),
+#                1 otherwise (base VIOLATION, WARN/UNDECIDED in .xry mode, or under --domain --strict any
+#                DEAD STATE/ACTION, SURVIVED without # meta:allow-redundant, VACUOUS, or INCONCLUSIVE),
+#                2 errors (SPEC ERROR, ERROR, DOMAIN MISMATCH, Python domain given to meta --domain),
+#                3 base VACUOUS/INCONCLUSIVE under meta --domain, 4 base REJECTED under meta --domain
 #   prove:       VERIFIED 0, REJECTED 1 (the proof term does not type-check), ERROR 2
 #                (including xiryu-tt killed by a signal or exiting with another code)
 
@@ -124,14 +129,55 @@ def main() -> None:
     )
     _add_reference_budget_args(p_check)
 
-    p_meta = sub.add_parser("meta", help="Run mutation meta-verification on a .xry spec")
+    p_meta = sub.add_parser(
+        "meta",
+        help="Run mutation meta-verification on a .xry spec (or a .dsl spec with --domain)",
+    )
     p_meta.add_argument("spec", type=Path)
+    p_meta.add_argument(
+        "--domain",
+        type=str,
+        default=None,
+        metavar="NAME",
+        help="Run domain-level reachability & mutation testing against a declarative .toml DSFL",
+    )
     p_meta.add_argument(
         "--depth",
         type=int,
         default=None,
         metavar="N",
-        help="Search BMC up to depth N when an `induction` mutant returns INCONCLUSIVE",
+        help="Escalate depth/steps up to N when an `induction` (or `ltl_complete` with --domain) mutant returns INCONCLUSIVE",
+    )
+    p_meta.add_argument(
+        "--auto-steps",
+        nargs="?",
+        const=32,
+        type=int,
+        default=None,
+        metavar="MAX",
+        help="With --domain, automatically increase `steps` up to MAX (default: 32) on INCONCLUSIVE in `ltl_complete`/`induction`",
+    )
+    p_meta.add_argument(
+        "--jobs",
+        type=int,
+        default=None,
+        metavar="N",
+        help="With --domain, parallel worker threads for mutant verification",
+    )
+    p_meta.add_argument(
+        "--strict",
+        action="store_true",
+        help="With --domain, exit 1 on any DEAD STATE/ACTION, SURVIVED (unless # meta:allow-redundant), VACUOUS, or INCONCLUSIVE",
+    )
+    p_meta.add_argument(
+        "--verify-mutants-tv",
+        action="store_true",
+        help="With --domain, enforce full 1-step DRAT translation validation on every mutant as well as base",
+    )
+    p_meta.add_argument(
+        "--no-reachability",
+        action="store_true",
+        help="With --domain, skip the pre-mutation reachability sanity pass",
     )
 
     p_forge = sub.add_parser("forge", help="Generate .xry from requirements.md and verify")
@@ -468,8 +514,36 @@ def _dispatch(args: argparse.Namespace) -> None:
         sys.exit(worst)
 
     elif args.cmd == "meta":
-        ok = run_meta_verification(args.spec, depth=args.depth)
-        sys.exit(0 if ok else 1)
+        if not args.domain:
+            bad_flags = [
+                flag
+                for flag, active in (
+                    ("--auto-steps", args.auto_steps is not None),
+                    ("--jobs", args.jobs is not None),
+                    ("--strict", bool(args.strict)),
+                    ("--verify-mutants-tv", bool(args.verify_mutants_tv)),
+                    ("--no-reachability", bool(args.no_reachability)),
+                )
+                if active
+            ]
+            if bad_flags:
+                raise XiryuError(f"{' / '.join(bad_flags)} require --domain")
+            ok = run_meta_verification(args.spec, depth=args.depth)
+            sys.exit(0 if ok else 1)
+        sys.exit(
+            _domain_guard(
+                lambda: declarative_meta.run_declarative_meta(
+                    args.spec,
+                    args.domain,
+                    depth=args.depth,
+                    auto_steps=args.auto_steps,
+                    jobs=args.jobs,
+                    strict=bool(args.strict),
+                    verify_mutants_tv=bool(args.verify_mutants_tv),
+                    no_reachability=bool(args.no_reachability),
+                )
+            )
+        )
 
     elif args.cmd == "forge":
         try:
