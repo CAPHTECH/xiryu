@@ -2163,6 +2163,14 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             ("getattr", "\n_G = getattr(object, '__doc__')\n"),
             ("open", "\n_O = open\n"),
             ("__subclasses__", "\n_S = object.__subclasses__\n"),
+            # Allowlisted modules re-export os/sys as attributes; only public, non-module API is allowed.
+            ("collections._sys", "\nimport collections as _c\n_P = _c._sys.modules['os'].path.exists('/x')\n"),
+            ("dataclasses.inspect.os", "\nimport dataclasses as _d\n_P = _d.inspect.os.environ\n"),
+            ("from typing import sys", "\nfrom typing import sys as _s\n"),
+            ("bare module alias", "\nimport re as _r\n_M = _r\n"),
+            ("format field traversal", "\nimport collections as _c\n_P = '{0._sys}'.format(_c)\n"),
+            ("generator frame", "\n_F = (i for i in ()).gi_frame.f_back\n"),
+            ("typing.get_type_hints", "\nfrom typing import get_type_hints\n"),
         ]
         for label, snip in bad_snippets:
             with self.subTest(bad=label):
@@ -2170,6 +2178,14 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                 mut["translator.py"] = mut["translator.py"] + snip
                 why = domain_engine._check_static_cacheability(mut)
                 self.assertNotEqual(why, "", f"expected static rejection for {label}")
+        # Annotations are exempt only when PEP 563 keeps them unevaluated.
+        eager = "import collections\ndef _f(x: collections._sys) -> None:\n    pass\n"
+        for label, src, rejected in (("eager annotation", eager, True),
+                                     ("lazy annotation", "from __future__ import annotations\n" + eager, False)):
+            with self.subTest(annotation=label):
+                mut = dict(base_srcs)
+                mut["faults.py"] = src
+                self.assertEqual(domain_engine._check_static_cacheability(mut) != "", rejected)
 
         # 3. Runtime purity enforcement on cached DomainSnapshot blocks dynamic violations at per-spec time.
         safe_spec = EX_DIR / "safe_workflow.aflow"

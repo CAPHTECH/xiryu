@@ -580,6 +580,45 @@ _FORBIDDEN_CACHE_DUNDER_ATTRS: frozenset[str] = frozenset(
         "__file__",
     }
 )
+# Non-dunder attributes that reach frames/code/globals or evaluate strings (format-string field
+# traversal, typing's string-annotation evaluation). Rejected on any object in cacheable domains.
+_FORBIDDEN_CACHE_ATTRS: frozenset[str] = frozenset(
+    {
+        "gi_frame", "gi_code", "gi_yieldfrom", "cr_frame", "cr_code", "cr_await", "ag_frame", "ag_code",
+        "f_globals", "f_locals", "f_builtins", "f_back", "f_code", "tb_frame", "tb_next",
+        "format", "format_map", "vformat", "get_field", "Formatter",
+        "get_type_hints", "ForwardRef", "_evaluate", "evaluate_forward_ref",
+    }
+)
+
+
+def _module_public_attr_ok(modname: str, attr: str) -> bool:
+    """True iff `modname.attr` is public API of an allowlisted module and not itself a module.
+
+    Allowlisted modules re-export their own imports as attributes (`collections._sys`,
+    `dataclasses.inspect.os`, `typing.sys`, ...), so allowing arbitrary attribute access on them would
+    reach `os`/`sys` without an import. Public API = `__all__` when the module defines it, else
+    names without a leading underscore. Allowlisted submodules (`collections.abc`) stay reachable.
+    """
+    if f"{modname}.{attr}" in _PURE_STDLIB_ALLOWED_PATHS:
+        return True
+    if attr in _FORBIDDEN_CACHE_ATTRS:
+        return False
+    try:
+        mod = sys.modules.get(modname) or importlib.import_module(modname)
+    except Exception:
+        return False
+    pub = getattr(mod, "__all__", None)
+    if pub is not None:
+        if attr not in pub:
+            return False
+    elif attr.startswith("_"):
+        return False
+    if not hasattr(mod, attr):
+        return False
+    return not inspect.ismodule(getattr(mod, attr))
+
+
 _PURE_STDLIB_PREIMPORTED = False
 
 _AUDIT_HOOK_INSTALLED = False
@@ -796,12 +835,19 @@ def _check_static_cacheability(sources: dict[str, str]) -> str:
         except SyntaxError as e:
             return f"{fname} has syntax error ({e})"
 
-        ann_ids = _annotation_node_ids(tree)
+        # Annotations are exempt only when they are never evaluated (PEP 563 strings); without
+        # `from __future__ import annotations` function/module annotations run at definition time.
+        lazy_ann = any(
+            isinstance(n, ast.ImportFrom) and n.module == "__future__" and any(a.name == "annotations" for a in n.names)
+            for n in tree.body
+        )
+        ann_ids = _annotation_node_ids(tree) if lazy_ann else set()
         json_aliases: set[str] = set()
         random_aliases: set[str] = set()
         random_ctor_names: set[str] = set()
         approved_attr_ids: set[int] = set()
         approved_ctor_ids: set[int] = set()
+        module_aliases: dict[str, str] = {}
 
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -809,6 +855,7 @@ def _check_static_cacheability(sources: dict[str, str]) -> str:
                     if alias.name not in _PURE_STDLIB_ALLOWED_PATHS:
                         return f"{fname} imports module {alias.name!r} outside pure stdlib allowlist"
                     bound = alias.asname or alias.name.split(".")[0]
+                    module_aliases[bound] = alias.name if alias.asname else alias.name.split(".")[0]
                     if alias.name == "json":
                         json_aliases.add(bound)
                     elif alias.name == "random":
@@ -822,6 +869,8 @@ def _check_static_cacheability(sources: dict[str, str]) -> str:
                 for alias in node.names:
                     if alias.name == "*":
                         return f"{fname} uses wildcard import from {mod!r}"
+                    if mod != "__future__" and not _module_public_attr_ok(mod, alias.name):
+                        return f"{fname} imports non-public or module-valued name {mod}.{alias.name}"
                     if mod == "json" and alias.name not in _PURE_JSON_ATTRS:
                         return f"{fname} imports disallowed json.{alias.name} (only loads/dumps allowed)"
                     if mod == "random":
@@ -832,7 +881,7 @@ def _check_static_cacheability(sources: dict[str, str]) -> str:
                 if node.id in _FORBIDDEN_CACHE_NAMES:
                     return f"{fname} references uncacheable identifier {node.id!r}"
             elif isinstance(node, ast.Attribute):
-                if node.attr in _FORBIDDEN_CACHE_DUNDER_ATTRS:
+                if node.attr in _FORBIDDEN_CACHE_DUNDER_ATTRS or node.attr in _FORBIDDEN_CACHE_ATTRS:
                     return f"{fname} accesses uncacheable attribute {node.attr!r}"
             elif isinstance(node, ast.Call):
                 fn = node.func
@@ -886,6 +935,15 @@ def _check_static_cacheability(sources: dict[str, str]) -> str:
                 par = parent_map.get(id(node))
                 if not (isinstance(par, ast.Attribute) and par.value is node):
                     return f"{fname} passes or stores module {node.id!r} as a bare object"
+        # Every other module alias may only be used as `alias.<public API>` (see _module_public_attr_ok).
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Name) and node.id in module_aliases) or id(node) in ann_ids:
+                continue
+            par = parent_map.get(id(node))
+            if not (isinstance(par, ast.Attribute) and par.value is node):
+                return f"{fname} passes or stores module {node.id!r} as a bare object"
+            if not _module_public_attr_ok(module_aliases[node.id], par.attr):
+                return f"{fname} accesses non-public or module-valued {module_aliases[node.id]}.{par.attr}"
     return ""
 
 
