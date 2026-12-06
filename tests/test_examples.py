@@ -29,7 +29,7 @@ PROVE_EXPECTED = {
 }
 # Inputs exercised together by tests/test_refine.py.
 REFINE_EXAMPLE = {"refine/design.xry", "refine/requirements.xry", "refine/map.txt"}
-# Declarative DSFL examples exercised by tests/test_declarative_dsfl.py.
+# Declarative DSFL examples exercised by tests/test_declarative_dsfl.py and tests/test_infra_e2e.py.
 DECLARATIVE_EXAMPLES = {
     "declarative/order_flow.toml",
     "declarative/order_safe.dsl",
@@ -41,13 +41,40 @@ DECLARATIVE_EXAMPLES = {
     "declarative/peterson_safety.dsl",
     "declarative/peterson_liveness.dsl",
     "declarative/approval_declarative.toml",
+    "infra/rolling_deploy_safe.dsl",
+    "infra/rolling_deploy_unsafe.dsl",
+    "infra/outbox_network_safe.dsl",
+    "infra/outbox_network_unsafe.dsl",
+    "infra/k8s_safe_extracted.dsl",
+    "infra/k8s_unsafe_extracted.dsl",
+    "infra/k8s_policy_safe.dsl",
+    "infra/k8s_policy_unsafe.dsl",
 }
 # Raw CNF/DRAT pairs checked directly by the kernel.
 KERNEL_EXPECTED = {
     ("poc_rbac/rbac.cnf", "poc_rbac/rbac.drat"): 0,
 }
-# Non-executable documents / shared include fragments.
-DOCS = {"poc_approval/requirements.md", "poc_peterson/peterson_model.xry"}
+# Non-executable documents / shared include fragments / config extraction fixtures.
+DOCS = {
+    "poc_approval/requirements.md",
+    "poc_peterson/peterson_model.xry",
+    "infra/fixtures/compose_safe.yml",
+    "infra/fixtures/compose_unsafe.yml",
+    "infra/fixtures/k8s_deploy_safe.yml",
+    "infra/fixtures/k8s_deploy_unsafe.yml",
+    "infra/fixtures/tf_plan_safe.json",
+    "infra/fixtures/tf_plan_unsafe.json",
+}
+# Built-in declarative templates + expected infra example verdicts.
+INFRA_TEMPLATES = ("cluster", "config_policy")
+INFRA_CHECK_EXPECTED = {
+    "infra/rolling_deploy_safe.dsl": ("cluster", "VERIFIED", 0),
+    "infra/rolling_deploy_unsafe.dsl": ("cluster", "VIOLATION", 1),
+    "infra/outbox_network_safe.dsl": ("cluster", "VERIFIED", 0),
+    "infra/outbox_network_unsafe.dsl": ("cluster", "VIOLATION", 1),
+    "infra/k8s_policy_safe.dsl": ("config_policy", "VERIFIED", 0),
+    "infra/k8s_policy_unsafe.dsl": ("config_policy", "VIOLATION", 1),
+}
 
 
 class ExampleInventoryTest(unittest.TestCase):
@@ -125,6 +152,26 @@ class KernelExamplesTest(unittest.TestCase):
                 )
                 self.assertEqual(proc.returncode, code, proc.stderr)
                 self.assertEqual(proc.stdout.strip(), "VERIFIED (UNSAT)")
+
+
+@requires_cadical
+@requires_kernel
+class InfraExamplesTest(unittest.TestCase):
+    def test_infra_templates_pass_domain_check(self):
+        for tmpl in INFRA_TEMPLATES:
+            with self.subTest(template=tmpl):
+                proc = run_cli("domain", "check", tmpl)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertIn(f"Declarative gate PASSED: {tmpl}", proc.stdout)
+
+    def test_infra_examples(self):
+        for rel, (dom, status, code) in INFRA_CHECK_EXPECTED.items():
+            with self.subTest(example=rel, domain=dom):
+                proc = run_cli("check", "--domain", dom, f"examples/{rel}")
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertEqual(result_line(proc.stdout), status, proc.stdout + proc.stderr)
+                self.assertEqual(proc.returncode, code)
+                self.assertIn("Assurance: declarative+tv+explore", proc.stdout)
 
 
 if __name__ == "__main__":

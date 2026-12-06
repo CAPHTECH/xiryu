@@ -39,6 +39,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent / "xiryu-forge"))
 
 from bmc_compiler import XrySpecError
+import config_extract
 import declarative_domain
 import domain_engine
 import domain_tv
@@ -58,7 +59,7 @@ from domain_engine import (
 from domain_forge import forge_domain
 from forge import forge_from_requirements
 from mutator import run_meta_verification
-from runner import XiryuError, print_check_result, run_pipeline, run_tt_proof
+from runner import XiryuError, _read_input, print_check_result, run_pipeline, run_tt_proof
 
 # Exit codes (README "Results and exit codes"):
 #   check/forge: VERIFIED 0, VIOLATION 1, SPEC ERROR / ERROR 2, INCONCLUSIVE / VACUOUS 3, REJECTED 4
@@ -223,6 +224,43 @@ def main() -> None:
     )
     p_dom_init.add_argument("--name", type=str, default=None, help="Domain identifier (default: derived from path)")
     p_dom_init.add_argument("--force", action="store_true", help="Overwrite existing file")
+
+    p_dom_extract = dom_sub.add_parser(
+        "extract",
+        help="Extract Docker Compose, Kubernetes, or Terraform config into a .dsl snippet",
+    )
+    p_dom_extract.add_argument(
+        "format",
+        type=str,
+        choices=list(config_extract.SUPPORTED_FORMATS),
+        help="Config format (auto, compose, k8s, terraform)",
+    )
+    p_dom_extract.add_argument(
+        "input",
+        type=str,
+        help="Config file path (YAML or JSON), or '-' for stdin",
+    )
+    p_dom_extract.add_argument(
+        "-o",
+        "--output",
+        dest="output",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Write generated .dsl snippet to PATH instead of stdout",
+    )
+    p_dom_extract.add_argument(
+        "--max-replicas",
+        type=int,
+        default=4,
+        metavar="N",
+        help="Maximum replica/count bound for emitted int ranges (default: 4, must be >= 1)",
+    )
+    p_dom_extract.add_argument(
+        "--emit-pools",
+        action="store_true",
+        help="Also emit a bounded `pool` declaration summarizing extracted items",
+    )
 
     args = parser.parse_args()
     try:
@@ -518,6 +556,36 @@ def _dispatch(args: argparse.Namespace) -> None:
                     )
                 )
             )
+        elif args.domain_cmd == "extract":
+            if args.max_replicas < 1:
+                raise XiryuError(f"--max-replicas must be >= 1, got {args.max_replicas}")
+            if args.input == "-":
+                try:
+                    raw_text = sys.stdin.read()
+                except (OSError, UnicodeDecodeError) as e:
+                    raise XiryuError(f"cannot read stdin: {e}") from e
+                filename = "<stdin>"
+            else:
+                in_path = Path(args.input)
+                raw_text = _read_input(in_path)
+                filename = in_path.name
+            dsl_text = config_extract.extract_config(
+                raw_text,
+                fmt=args.format,
+                filename=filename,
+                max_replicas=args.max_replicas,
+                emit_pools=bool(args.emit_pools),
+            )
+            if args.output is not None:
+                try:
+                    args.output.parent.mkdir(parents=True, exist_ok=True)
+                    args.output.write_text(dsl_text, encoding="utf-8")
+                except OSError as e:
+                    raise XiryuError(f"cannot write {args.output}: {e.strerror or e}") from e
+                print(f"[domain-extract] Wrote {args.output}")
+            else:
+                sys.stdout.write(dsl_text)
+            sys.exit(0)
         elif args.domain_cmd == "new":
             if args.declarative:
                 bad_gate_opts = [

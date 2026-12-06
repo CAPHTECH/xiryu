@@ -1,0 +1,156 @@
+[domain]
+name = "config_policy"
+extends = "cluster"
+description = "Infrastructure configuration policy and operational safety DSFL for `xiryu domain extract` + `include` workflows"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction", "ltl", "ltl_complete"]
+default_steps = 0
+
+[properties.forbid_flag]
+kind = "forbid"
+optional_when = true
+params = [{ name = "f", type = "flag" }]
+expr = "({f}) and ({when})"
+
+[properties.forbid_public_db]
+kind = "forbid"
+optional_when = true
+params = [{ name = "db_public", type = "flag" }]
+expr = "({db_public}) and ({when})"
+
+[properties.require_auth]
+kind = "forbid"
+optional_when = true
+params = [{ name = "cond", type = "expr" }]
+expr = "(not ({cond})) and ({when})"
+
+[properties.require_encryption]
+kind = "forbid"
+optional_when = true
+params = [{ name = "cond", type = "expr" }]
+expr = "(not ({cond})) and ({when})"
+
+[properties.require_healthy]
+kind = "forbid"
+optional_when = true
+params = [{ name = "cond", type = "expr" }]
+expr = "(not ({cond})) and ({when})"
+
+[properties.no_single_point_of_failure]
+kind = "forbid"
+optional_when = true
+params = [{ name = "replicas", type = "int" }]
+expr = "({replicas} <= 1) and ({when})"
+
+[[examples]]
+name = "policy_static_all_verified"
+expect = "VERIFIED"
+spec = """
+mode bmc
+steps 0
+var has_public_port
+var public_db_exposed
+var default_deny_ingress
+var has_unencrypted_storage
+var svc_api_healthcheck
+int cfg_api_replicas 0..4
+
+assume not has_public_port
+assume not public_db_exposed
+assume default_deny_ingress
+assume not has_unencrypted_storage
+assume svc_api_healthcheck
+assume cfg_api_replicas == 3
+
+forbid_flag has_public_port
+forbid_public_db public_db_exposed
+require_auth default_deny_ingress
+require_encryption not has_unencrypted_storage
+require_healthy svc_api_healthcheck
+no_single_point_of_failure cfg_api_replicas
+"""
+
+[[examples]]
+name = "policy_dynamic_rollout_verified"
+expect = "VERIFIED"
+spec = """
+mode induction
+steps 1
+var prod_locked
+int cfg_web_replicas 0..4
+pool pods 3 {
+  healthy: bool = true
+}
+assume cfg_web_replicas == 3
+init not prod_locked
+action drain_pod(p in pods): p.healthy and count(m in pods: m.healthy) > 2 => not next(p.healthy)
+action start_pod(p in pods): not p.healthy => next(p.healthy)
+require_healthy count(p in pods: p.healthy) >= 2
+no_single_point_of_failure cfg_web_replicas
+"""
+
+[[examples]]
+name = "policy_forbid_flag_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 0
+var has_public_port
+assume has_public_port
+forbid_flag has_public_port
+"""
+
+[[examples]]
+name = "policy_forbid_public_db_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 0
+var public_db_exposed
+assume public_db_exposed
+forbid_public_db public_db_exposed
+"""
+
+[[examples]]
+name = "policy_require_auth_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 0
+var default_deny_ingress
+assume not default_deny_ingress
+require_auth default_deny_ingress
+"""
+
+[[examples]]
+name = "policy_require_encryption_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 0
+var has_unencrypted_storage
+assume has_unencrypted_storage
+require_encryption not has_unencrypted_storage
+"""
+
+[[examples]]
+name = "policy_require_healthy_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 0
+var svc_db_healthcheck
+assume not svc_db_healthcheck
+require_healthy svc_db_healthcheck
+"""
+
+[[examples]]
+name = "policy_spof_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 0
+int cfg_api_replicas 0..4
+assume cfg_api_replicas == 1
+no_single_point_of_failure cfg_api_replicas
+"""

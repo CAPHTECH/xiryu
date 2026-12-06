@@ -28,6 +28,7 @@ By separating synthesis from verification (the **de Bruijn criterion** applied t
 | **Meta-Verification** | `xiryu-forge/mutator.py` | Mutation testing of specs/rules to catch weak or vacuous checks (`--depth N` extends BMC search for `INCONCLUSIVE` induction mutants) |
 | **Dependent-Type Theorem Proving** | `xiryu-tt` (Type Theory) | Deductive proofs with `NatRec`, `EqRec`, surface shorthands (`App`, `->`, multi-binders, decimal numeric literals), `(normalizes to: ...)` hints, `1-argument motive` EqRec diagnostics, and preserved `QED` output on partial failure |
 | **Domain-Specific Formal Languages (DSFLs, `.xry` IR)** | `domain_engine.py` + `domains/<name>/` | Project-specific DSLs (`domains/approval_flow/` shipped; `VERIFIED` is bounded up to `horizon` steps in BMC) lowered to `.xry` and protected by a live differential (fixed + fresh seeds) and `faults.py` injection gate (`domain check`, `domain new`, `domain verify` / `check --domain`); every spec checked by `check --domain` is also evaluated by the independent `reference.py`, and its `.xry` is proved 1-step equivalent (DRAT, `xiryu-kernel`) to the reference's independently parsed semantics (per-instance translation validation); a verdict is printed only if these checks agree |
+| **Declarative DSFLs (`.toml`, zero Python)** | `declarative_domain.py` + `declarative_templates/` | Single-file pure-TOML DSLs (`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`) with bounded `pool`s (quantifiers/`count`/parameterized actions), FIFO `queue`s, lossy/duplicating `bag`s, `bmc`/`induction`/`ltl`/`ltl_complete`, 1-step DRAT TV + explicit cross-check, plus `xiryu domain extract` for Compose / Kubernetes / Terraform configs |
 
 ---
 
@@ -96,6 +97,10 @@ python3 xiryu.py domain new my_domain requirements.md --llm-cmd "claude -p"
 python3 xiryu.py domain init ./my_flow.toml --template workflow
 python3 xiryu.py domain check examples/declarative/peterson_dsl.toml
 python3 xiryu.py check --domain examples/declarative/peterson_dsl.toml --auto-steps 20 examples/declarative/peterson_liveness.dsl
+python3 xiryu.py domain check cluster && python3 xiryu.py domain check config_policy
+python3 xiryu.py check --domain cluster examples/infra/rolling_deploy_safe.dsl examples/infra/outbox_network_safe.dsl
+python3 xiryu.py domain extract auto examples/infra/fixtures/k8s_deploy_safe.yml -o extracted.dsl
+python3 xiryu.py check --domain config_policy examples/infra/k8s_policy_safe.dsl
 python3 xiryu.py domain new my_flow requirements.md --declarative --llm-cmd "claude -p"
 ```
 

@@ -1,0 +1,224 @@
+[domain]
+name = "cluster"
+extends = "protocol"
+description = "Distributed cluster, replication, rolling deployment, and messaging DSFL (pools, queues, bags, k-induction, complete fair LTL)"
+default_mode = "induction"
+allowed_modes = ["bmc", "induction", "ltl", "ltl_complete"]
+default_steps = 1
+
+[limits]
+max_steps = 64
+max_states = 0
+max_enums = 32
+max_enum_values = 64
+max_flags = 64
+max_ints = 32
+max_int_width = 64
+max_transitions = 128
+max_pools = 4
+max_pool_size = 8
+max_pool_fields = 8
+max_queues = 4
+max_queue_cap = 6
+max_bags = 4
+max_bag_cap = 6
+
+[features]
+pools = true
+queues = true
+bags = true
+
+[properties.single_leader]
+kind = "forbid"
+optional_when = true
+params = [{ name = "p", type = "pool" }]
+expr = "({when}) and (count(n in {p}: n.leader) > 1)"
+
+[properties.no_total_outage]
+kind = "forbid"
+optional_when = true
+params = [{ name = "p", type = "pool" }]
+expr = "({when}) and (forall(n in {p}: not n.healthy))"
+
+[properties.quorum_ready]
+kind = "forbid"
+optional_when = true
+params = [{ name = "p", type = "pool" }]
+expr = "({when}) and (count(n in {p}: n.healthy) < 2)"
+
+[properties.no_data_loss]
+kind = "forbid"
+optional_when = true
+params = [{ name = "loss_cond", type = "expr" }]
+expr = "({loss_cond}) and ({when})"
+
+[properties.always_recovers]
+kind = "always_eventually"
+params = [{ name = "degraded", type = "expr" }, { name = "healthy", type = "expr" }]
+trigger = "{degraded}"
+goal = "{healthy}"
+
+[properties.queue_drains]
+kind = "always_eventually"
+params = [{ name = "q", type = "queue" }]
+trigger = "not {q}.empty"
+goal = "{q}.empty"
+
+[[examples]]
+name = "cluster_quorum_rolling_verified"
+expect = "VERIFIED"
+spec = """
+mode induction
+steps 1
+pool nodes 3 {
+  healthy: bool = true
+  leader: bool = false
+}
+action drain(n in nodes): n.healthy and not n.leader and count(m in nodes: m.healthy) > 2 => not next(n.healthy)
+action recover(n in nodes): not n.healthy => next(n.healthy)
+action elect(n in nodes): n.healthy and count(m in nodes: m.leader) == 0 => next(n.leader)
+action step_down(n in nodes): n.leader => not next(n.leader)
+assume forall(n in nodes: n.leader -> n.healthy)
+quorum_ready nodes
+no_total_outage nodes
+single_leader nodes
+"""
+
+[[examples]]
+name = "cluster_quorum_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+pool nodes 3 {
+  healthy: bool = true
+}
+action drain(n in nodes): n.healthy => not next(n.healthy)
+quorum_ready nodes
+"""
+
+[[examples]]
+name = "cluster_single_leader_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+pool nodes 3 {
+  healthy: bool = true
+  leader: bool = false
+}
+action elect(n in nodes): n.healthy and not n.leader => next(n.leader)
+single_leader nodes
+"""
+
+[[examples]]
+name = "cluster_total_outage_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+pool nodes 2 {
+  healthy: bool = true
+}
+action crash(n in nodes): n.healthy => not next(n.healthy)
+no_total_outage nodes
+"""
+
+[[examples]]
+name = "cluster_outbox_no_data_loss_verified"
+expect = "VERIFIED"
+spec = """
+mode induction
+steps 1
+var committed
+var acked
+queue outbox cap 2 of (ev)
+bag net cap 2 of (ev)
+init not committed and not acked
+action commit: when not committed and outbox.empty and net.empty enqueue outbox ev set committed
+action ship: when outbox.head == ev and not net.full dequeue outbox ev enqueue net ev
+action dup: duplicate net ev
+action deliver: when not acked dequeue net ev set acked
+assume committed -> (acked or not outbox.empty or net.has(ev))
+no_data_loss committed and not acked and outbox.empty and net.empty
+"""
+
+[[examples]]
+name = "cluster_no_data_loss_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 3
+var committed
+var acked
+queue outbox cap 2 of (ev)
+bag net cap 2 of (ev)
+init not committed and not acked
+action commit: when not committed and outbox.empty and net.empty enqueue outbox ev set committed
+action ship: when outbox.head == ev and not net.full dequeue outbox ev enqueue net ev
+action lose: drop net ev
+action deliver: when not acked dequeue net ev set acked
+no_data_loss committed and not acked and outbox.empty and net.empty
+"""
+
+[[examples]]
+name = "cluster_always_recovers_verified"
+expect = "VERIFIED"
+auto_steps = 8
+spec = """
+mode ltl_complete
+steps 1
+pool nodes 2 {
+  healthy: bool = true
+}
+action fault(n in nodes): forall(m in nodes: m.healthy) => not next(n.healthy)
+action repair(n in nodes): not n.healthy => next(n.healthy)
+action steady: forall(m in nodes: m.healthy) => true
+weak_fair repair
+always_recovers exists(n in nodes: not n.healthy) -> forall(n in nodes: n.healthy)
+"""
+
+[[examples]]
+name = "cluster_always_recovers_violation"
+expect = "VIOLATION"
+auto_steps = 4
+spec = """
+mode ltl_complete
+steps 1
+pool nodes 2 {
+  healthy: bool = true
+}
+action fault(n in nodes): forall(m in nodes: m.healthy) => not next(n.healthy)
+action repair(n in nodes): not n.healthy => next(n.healthy)
+action stall: true => true
+always_recovers exists(n in nodes: not n.healthy) -> forall(n in nodes: n.healthy)
+"""
+
+[[examples]]
+name = "cluster_queue_drains_verified"
+expect = "VERIFIED"
+auto_steps = 6
+spec = """
+mode ltl_complete
+steps 1
+queue jobs cap 2 of (task)
+action produce: when jobs.empty enqueue jobs task
+action consume: dequeue jobs task
+action idle: jobs.empty => true
+weak_fair consume
+queue_drains jobs
+"""
+
+[[examples]]
+name = "cluster_queue_drains_violation"
+expect = "VIOLATION"
+auto_steps = 4
+spec = """
+mode ltl_complete
+steps 1
+queue jobs cap 2 of (task)
+action produce: when jobs.empty enqueue jobs task
+action consume: dequeue jobs task
+action stall: true => true
+queue_drains jobs
+"""

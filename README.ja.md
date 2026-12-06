@@ -28,6 +28,7 @@
 | **メタ検証（Mutation Testing）** | `xiryu-forge/mutator.py` | ルールを意図的に欠損させ、検証器の甘さ・偽陰性を自動検知（`--depth N` で `induction` の `INCONCLUSIVE` ミュータントに対する深掘り BMC 検査に対応） |
 | **依存型による定理証明** | `xiryu-tt` (Dependent Types) | `NatRec` / `EqRec` による演繹的定理証明、表面構文の略記（多引数 `App`・`->`・複数束縛・10進数リテラル）、`Nat` の10進表示・`(normalizes to: ...)` ヒント・`EqRec` 1引数 motive 案内・途中失敗時の先行 `QED` 保持 |
 | **ドメイン形式言語（DSFL、`.xry` IR）** | `domain_engine.py` + `domains/<name>/` | プロジェクト専用の DSL（同梱 `domains/approval_flow/` は `horizon` ステップまでの有界 BMC）を `.xry` にコンパイルし、毎回ライブ実行する差分テスト（固定＋毎回新規シード）と `faults.py` 故障注入ゲート（`domain check` / `domain new` / `domain verify` / `check --domain`）を通過したスナップショットだけで検証実行。`check --domain` は仕様ごとに独立実装の `reference.py` でも判定し、さらに生成した `.xry` が `reference.py` 自身の構文解析による意味と 1 ステップ単位で同値であることを DRAT 付きで証明する（仕様ごとの翻訳検証）。これらが一致したときだけ結果を出す |
+| **宣言的 DSFL（`.toml`、Python 不要）** | `declarative_domain.py` + `declarative_templates/` | 単一 TOML ファイルで定義する DSL（`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`）。有界 `pool`（量化子・`count`・パラメータ付きアクション）、FIFO `queue`、欠落/重複対応 `bag`、`bmc`/`induction`/`ltl`/`ltl_complete`、1 ステップ DRAT 翻訳検証＋明示探索照合、および Compose / Kubernetes / Terraform 設定抽出 CLI（`xiryu domain extract`）に対応 |
 
 ---
 
@@ -95,6 +96,10 @@ python3 xiryu.py domain new my_domain requirements.md --llm-cmd "claude -p"
 python3 xiryu.py domain init ./my_flow.toml --template workflow
 python3 xiryu.py domain check examples/declarative/peterson_dsl.toml
 python3 xiryu.py check --domain examples/declarative/peterson_dsl.toml --auto-steps 20 examples/declarative/peterson_liveness.dsl
+python3 xiryu.py domain check cluster && python3 xiryu.py domain check config_policy
+python3 xiryu.py check --domain cluster examples/infra/rolling_deploy_safe.dsl examples/infra/outbox_network_safe.dsl
+python3 xiryu.py domain extract auto examples/infra/fixtures/k8s_deploy_safe.yml -o extracted.dsl
+python3 xiryu.py check --domain config_policy examples/infra/k8s_policy_safe.dsl
 python3 xiryu.py domain new my_flow requirements.md --declarative --llm-cmd "claude -p"
 ```
 
