@@ -3,13 +3,13 @@
 ## 1. The Core Problem: Self-Satisfying AI Verification
 When an AI generates both a specification/implementation and a custom verifier from scratch, shared biases cause false negatives (a buggy verifier approving a buggy system).
 
-## 2. Two-Layer Separation (Dragon vs. Rhino)
+## 2. Two-Layer Separation (龍 Dragon vs. 犀 Rhinoceros)
 
 | Layer | Component | Trust Level | Responsibility |
 | :--- | :--- | :--- | :--- |
 | **Domain Layer (Optional)** | `domains/<name>/` (`domain_engine.py`, `domain_forge.py`) | **Untrusted (Live-Gated)** | Translates domain-specific syntax into `.xry` IR. Every `domain verify` / `check --domain` runs the differential + `SEMANTIC_MUTANTS` corpus sufficiency (`>= 3` verdict-changing programs per value/position/context/boundary semantic mutant) + `faults.py` injection gate (source replacements & `.xry` output transforms; separating `verdict_mismatch`, `corpus_insufficient`, `fault_missed`, and `fault_maintenance`) live (fixed + fresh seeds, zero trusted `.gate.json`, heuristic AST/regex independence checks) before executing the validated translator snapshot; each spec is then also evaluated by the gate-validated independent `reference.py` snapshot, and the translator's `.xry` is proved 1-step equivalent to that reference's independently parsed `semantics()` (`domain_tv.py`: per-transition SAT obligations, UNSAT certified by `xiryu-kernel`); a verdict is reported only if these agree (`DOMAIN MISMATCH` exit 2 otherwise; reference over budget -> only a labelled 2-implementation verdict (`[xiryu] Assurance: translator+semantics`), only with a passing translation validation and inside the gate's size envelope, else INCONCLUSIVE exit 3 / exit 2). The live gate also checks `semantics()` against `evaluate()` with a generic explicit-state interpreter on every corpus program (incl. programs at the size limits declared in `domain.json`) and requires translation validation to pass on the whole corpus. Executes domain Python locally without sandboxing. |
-| **Frontend (Dragon)** | `xiryu-forge` | **Untrusted** | Translates requirements into `.xry` / `.xrytt`, compiles to CNF, runs SAT solvers, reconstructs counterexamples, runs mutation tests. |
-| **Backend (Rhino)** | `xiryu-kernel`, `xiryu-tt` | **Trusted (TCB)** | Zero-dependency Rust checkers that mechanically validate DRAT certificates or dependent-type proof terms. |
+| **Frontend (龍, dragon)** | `xiryu-forge` | **Untrusted** | Translates requirements into `.xry` / `.xrytt`, compiles to CNF, runs SAT solvers, reconstructs counterexamples, runs mutation tests. |
+| **Backend (犀, rhinoceros)** | `xiryu-kernel`, `xiryu-tt` | **Trusted (TCB)** | Zero-dependency Rust checkers that mechanically validate DRAT certificates or dependent-type proof terms. |
 
 Every UNSAT answer of the solver that leads to a verdict (`VERIFIED`, `INCONCLUSIVE`'s base cases, `VACUOUS`) is re-checked by `xiryu-kernel`. SAT answers (counterexample traces) are not kernel-checked.
 
