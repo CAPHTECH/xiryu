@@ -1,0 +1,106 @@
+[domain]
+name = "approval_declarative"
+extends = "workflow"
+description = "Declarative workflow DSFL modeled after approval_flow's core constructs (roles, users, records, deny-overrides, SoD)"
+allowed_modes = ["bmc", "induction", "ltl", "ltl_complete"]
+
+[limits]
+max_steps = 12
+max_states = 16
+max_enums = 5
+max_enum_values = 16
+max_flags = 16
+max_ints = 8
+max_int_width = 11
+max_roles = 8
+max_users = 6
+max_records = 4
+max_transitions = 64
+
+[[examples]]
+name = "classic_safe"
+expect = "VERIFIED"
+spec = """
+horizon 5
+states draft, submitted, approved, paid
+initial draft
+roles clerk, manager, finance
+flags submitted_ok, mgr_approved
+counter retries 3
+
+transition submit: draft -> submitted by clerk set submitted_ok inc retries
+transition approve: submitted -> approved by manager when submitted_ok set mgr_approved
+transition pay: approved -> paid by finance when mgr_approved
+transition rebound: submitted -> draft by manager clear submitted_ok reset retries
+
+require_before paid mgr_approved
+forbid_state paid when not submitted_ok
+"""
+
+[[examples]]
+name = "classic_unsafe_deny"
+expect = "VIOLATION"
+spec = """
+horizon 5
+states draft, submitted, paid
+initial draft
+roles clerk, finance
+flags mgr_approved
+
+transition fast_pay: draft -> paid by clerk
+transition real_pay: submitted -> paid by finance when mgr_approved
+
+deny finance real_pay
+forbid_state paid when not mgr_approved
+"""
+
+[[examples]]
+name = "user_mode_sod_verified"
+expect = "VERIFIED"
+spec = """
+horizon 5
+states draft, submitted, reviewed, paid
+initial draft
+roles requester, reviewer, payer
+user alice: requester, reviewer
+user bob: reviewer, payer
+records req_by, rev_by
+flags ok
+
+transition submit: draft -> submitted by requester record req_by set ok
+transition review: submitted -> reviewed by reviewer when ok and actor != req_by record rev_by
+transition pay: reviewed -> paid by payer when rev_by != none and rev_by has_role reviewer
+
+deny requester pay
+separate req_by rev_by
+"""
+
+[[examples]]
+name = "user_mode_sod_violation"
+expect = "VIOLATION"
+spec = """
+horizon 4
+states draft, submitted, paid
+initial draft
+roles requester, payer
+user alice: requester, payer
+records req_by, pay_by
+
+transition submit: draft -> submitted by requester record req_by
+transition pay: submitted -> paid by payer record pay_by
+
+separate req_by pay_by
+"""
+
+[[examples]]
+name = "vacuous_assume"
+expect = "VACUOUS"
+spec = """
+horizon 3
+states s0, s1
+initial s0
+roles r0
+flags f0
+assume f0
+forbid_state s1
+"""

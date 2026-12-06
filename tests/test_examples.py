@@ -29,6 +29,19 @@ PROVE_EXPECTED = {
 }
 # Inputs exercised together by tests/test_refine.py.
 REFINE_EXAMPLE = {"refine/design.xry", "refine/requirements.xry", "refine/map.txt"}
+# Declarative DSFL examples exercised by tests/test_declarative_dsfl.py.
+DECLARATIVE_EXAMPLES = {
+    "declarative/order_flow.toml",
+    "declarative/order_safe.dsl",
+    "declarative/order_unsafe.dsl",
+    "declarative/order_liveness.dsl",
+    "declarative/order_starvation.dsl",
+    "declarative/peterson_dsl.toml",
+    "declarative/peterson_model.dsl",
+    "declarative/peterson_safety.dsl",
+    "declarative/peterson_liveness.dsl",
+    "declarative/approval_declarative.toml",
+}
 # Raw CNF/DRAT pairs checked directly by the kernel.
 KERNEL_EXPECTED = {
     ("poc_rbac/rbac.cnf", "poc_rbac/rbac.drat"): 0,
@@ -40,7 +53,7 @@ DOCS = {"poc_approval/requirements.md", "poc_peterson/peterson_model.xry"}
 class ExampleInventoryTest(unittest.TestCase):
     def test_every_example_file_has_an_expectation(self):
         found = {str(p.relative_to(EXAMPLES)) for p in EXAMPLES.rglob("*") if p.is_file()}
-        known = set(CHECK_EXPECTED) | set(PROVE_EXPECTED) | REFINE_EXAMPLE | DOCS
+        known = set(CHECK_EXPECTED) | set(PROVE_EXPECTED) | REFINE_EXAMPLE | DECLARATIVE_EXAMPLES | DOCS
         for cnf, drat in KERNEL_EXPECTED:
             known |= {cnf, drat}
         self.assertEqual(found, known, "add new example files to the tables in this test")

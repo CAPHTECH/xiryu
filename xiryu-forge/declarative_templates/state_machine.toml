@@ -1,0 +1,123 @@
+[domain]
+name = "state_machine"
+description = "General finite-state machine DSFL (BMC, k-induction, bounded and complete LTL)"
+default_mode = "induction"
+allowed_modes = ["bmc", "induction", "ltl", "ltl_complete"]
+default_steps = 1
+
+[limits]
+max_steps = 64
+max_states = 64
+max_enums = 16
+max_enum_values = 64
+max_flags = 32
+max_ints = 16
+max_int_width = 64
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 128
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = true
+vars = true
+ints = true
+enums = true
+init = true
+assume = true
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = true
+fairness = true
+includes = true
+stutter = false
+default_fairness = "none"
+
+[properties.never]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "{cond}"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+
+[properties.reachable]
+kind = "eventually"
+params = [{ name = "cond", type = "expr" }]
+expr = "{cond}"
+
+[properties.leads_to]
+kind = "always_eventually"
+params = [{ name = "trig", type = "expr" }, { name = "goal", type = "expr" }]
+trigger = "{trig}"
+goal = "{goal}"
+
+[[examples]]
+name = "sm_induction_verified"
+expect = "VERIFIED"
+spec = """
+mode induction
+steps 1
+states s0, s1
+initial s0
+flags ok
+transition go: s0 -> s1 set ok
+invariant state != s1 or ok
+"""
+
+[[examples]]
+name = "sm_never_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+states s0, s1
+initial s0
+transition go: s0 -> s1
+never state == s1
+"""
+
+[[examples]]
+name = "sm_invariant_violation"
+expect = "VIOLATION"
+spec = """
+mode induction
+steps 1
+states s0, s1
+initial s0
+transition go: s0 -> s1
+invariant state == s0
+"""
+
+[[examples]]
+name = "sm_reachable_violation"
+expect = "VIOLATION"
+auto_steps = 4
+spec = """
+mode ltl_complete
+steps 1
+states s0, s1
+initial s0
+transition stay: s0 -> s0
+reachable state == s1
+"""
+
+[[examples]]
+name = "sm_leads_to_violation"
+expect = "VIOLATION"
+auto_steps = 4
+spec = """
+mode ltl_complete
+steps 1
+states s0, s1
+initial s0
+transition hold: s0 -> s0
+leads_to state == s0 -> state == s1
+"""

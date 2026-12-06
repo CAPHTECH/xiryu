@@ -1,0 +1,184 @@
+[domain]
+name = "workflow"
+description = "Workflow DSFL with states, roles/users, flags, counters, actor records, safety and LTL properties"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction", "ltl", "ltl_complete"]
+default_steps = 5
+
+[limits]
+max_steps = 64
+max_states = 32
+max_enums = 16
+max_enum_values = 64
+max_flags = 32
+max_ints = 16
+max_int_width = 64
+max_roles = 16
+max_users = 8
+max_records = 4
+max_transitions = 128
+
+[features]
+state_machine = true
+initial_required = true
+roles = true
+users = true
+flags = true
+vars = true
+ints = true
+enums = true
+init = true
+assume = true
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = true
+fairness = true
+includes = true
+stutter = false
+default_fairness = "none"
+
+[keywords]
+steps = "horizon"
+
+[properties.forbid_state]
+kind = "forbid"
+optional_when = true
+params = [{ name = "s", type = "state" }]
+expr = "(state == {s}) and ({when})"
+
+[properties.forbid_flag]
+kind = "forbid"
+optional_when = true
+params = [{ name = "f", type = "flag" }]
+expr = "({f}) and ({when})"
+
+[properties.require_before]
+kind = "forbid"
+params = [{ name = "target", type = "state_or_flag" }, { name = "prereq", type = "flag" }]
+expr = "({target}) and not ({prereq})"
+
+[properties.separate]
+kind = "forbid"
+params = [{ name = "slot1", type = "record" }, { name = "slot2", type = "record" }]
+distinct_params = [["slot1", "slot2"]]
+expr = "({slot1} != none) and ({slot1} == {slot2})"
+
+[properties.eventually_state]
+kind = "eventually"
+params = [{ name = "s", type = "state" }]
+expr = "state == {s}"
+
+[properties.eventually_reach]
+kind = "always_eventually"
+params = [{ name = "trig", type = "state" }, { name = "goal", type = "state" }]
+trigger = "state == {trig}"
+goal = "state == {goal}"
+
+[[examples]]
+name = "workflow_verified"
+expect = "VERIFIED"
+spec = """
+mode bmc
+horizon 4
+states draft, reviewed, paid
+initial draft
+roles author, reviewer
+user alice: author
+user bob: reviewer
+records auth_by, rev_by
+flags ok
+
+transition review: draft -> reviewed by reviewer record rev_by set ok
+transition pay: reviewed -> paid by author when ok and actor != rev_by record auth_by
+
+forbid_state paid when not ok
+forbid_flag ok when state == draft
+require_before paid ok
+separate auth_by rev_by
+"""
+
+[[examples]]
+name = "workflow_forbid_state_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+horizon 2
+states draft, paid
+initial draft
+roles clerk
+transition pay: draft -> paid by clerk
+forbid_state paid
+"""
+
+[[examples]]
+name = "workflow_forbid_flag_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+horizon 2
+states s0, s1
+initial s0
+roles r
+flags bad_flag
+transition step: s0 -> s1 by r set bad_flag
+forbid_flag bad_flag
+"""
+
+[[examples]]
+name = "workflow_require_before_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+horizon 2
+states draft, paid
+initial draft
+roles r
+flags approved
+transition pay: draft -> paid by r
+require_before paid approved
+"""
+
+[[examples]]
+name = "workflow_separate_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+horizon 3
+states draft, rev, paid
+initial draft
+roles r
+user alice: r
+records rec1, rec2
+transition step1: draft -> rev by r record rec1
+transition step2: rev -> paid by r record rec2
+separate rec1 rec2
+"""
+
+[[examples]]
+name = "workflow_eventually_state_violation"
+expect = "VIOLATION"
+auto_steps = 4
+spec = """
+mode ltl_complete
+horizon 1
+states s0, s1
+initial s0
+roles r
+transition loop: s0 -> s0 by r
+eventually_state s1
+"""
+
+[[examples]]
+name = "workflow_eventually_reach_violation"
+expect = "VIOLATION"
+auto_steps = 4
+spec = """
+mode ltl_complete
+horizon 1
+states wait, done
+initial wait
+roles r
+transition hold: wait -> wait by r
+eventually_reach wait -> done
+"""

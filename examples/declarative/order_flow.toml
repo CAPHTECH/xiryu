@@ -1,0 +1,108 @@
+[domain]
+name = "order_flow"
+extends = "workflow"
+description = "Order & payment workflow DSFL with bounded safety and fair LTL liveness"
+allowed_modes = ["bmc", "induction", "ltl", "ltl_complete"]
+
+[properties.non_negative]
+kind = "forbid"
+params = [{ name = "v", type = "int" }]
+expr = "{v} < 0"
+
+[properties.must_settle]
+kind = "always_eventually"
+params = [{ name = "from_state", type = "state" }, { name = "to_state", type = "state" }]
+trigger = "state == {from_state}"
+goal = "state == {to_state}"
+
+[[examples]]
+name = "order_safe_bmc"
+expect = "VERIFIED"
+spec = """
+mode bmc
+horizon 5
+states created, reserved, paid, settled
+initial created
+roles customer, cashier
+flags inventory_ok
+counter attempts 3
+
+transition reserve: created -> reserved by customer set inventory_ok inc attempts
+transition pay: reserved -> paid by customer when inventory_ok and attempts >= 1
+transition settle: paid -> settled by cashier
+
+require_before paid inventory_ok
+forbid_state settled when attempts == 0
+non_negative attempts
+"""
+
+[[examples]]
+name = "order_negative_balance_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+horizon 3
+states open, overdrawn
+initial open
+roles customer
+int balance -2..2
+init balance == 1
+
+transition withdraw: open -> open by customer dec balance
+transition close_neg: open -> overdrawn by customer when balance < 0
+
+non_negative balance
+"""
+
+[[examples]]
+name = "order_unsafe_bmc"
+expect = "VIOLATION"
+spec = """
+mode bmc
+horizon 4
+states created, reserved, paid
+initial created
+roles customer
+flags inventory_ok
+
+transition quick_pay: created -> paid by customer
+require_before paid inventory_ok
+"""
+
+[[examples]]
+name = "order_liveness_ok"
+expect = "VERIFIED"
+auto_steps = 10
+spec = """
+mode ltl_complete
+horizon 1
+states created, reserved, paid
+initial created
+roles system
+
+transition reserve: created -> reserved by system
+transition capture: reserved -> paid by system
+transition done_loop: paid -> paid by system
+
+weak_fair capture
+must_settle reserved -> paid
+"""
+
+[[examples]]
+name = "order_starvation_lasso"
+expect = "VIOLATION"
+spec = """
+mode ltl
+horizon 3
+states created, reserved, paid
+initial created
+roles system
+
+transition reserve: created -> reserved by system
+transition retry_hold: reserved -> reserved by system
+transition capture: reserved -> paid by system
+transition done_loop: paid -> paid by system
+
+fair retry_hold
+must_settle reserved -> paid
+"""

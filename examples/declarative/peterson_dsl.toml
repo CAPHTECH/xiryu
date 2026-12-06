@@ -1,0 +1,94 @@
+[domain]
+name = "peterson_dsl"
+extends = "protocol"
+description = "Declarative DSFL for mutual exclusion protocols (k-induction safety + complete fair LTL)"
+allowed_modes = ["bmc", "induction", "ltl", "ltl_complete"]
+
+[properties.critical_exclusion]
+kind = "forbid"
+params = [{ name = "var_a", type = "enum" }, { name = "var_b", type = "enum" }]
+distinct_params = [["var_a", "var_b"]]
+expr = "{var_a}==crit and {var_b}==crit"
+
+[properties.eventually_enters]
+kind = "always_eventually"
+params = [{ name = "wait_cond", type = "expr" }, { name = "crit_cond", type = "expr" }]
+trigger = "{wait_cond}"
+goal = "{crit_cond}"
+
+[[examples]]
+name = "peterson_mutex_induction"
+expect = "VERIFIED"
+spec = """
+mode induction
+steps 1
+
+include peterson_model.dsl
+
+critical_exclusion pc0 pc1
+
+invariant not (pc0==idle and flag0)
+invariant not (pc0!=idle and not flag0)
+invariant not (pc1==idle and flag1)
+invariant not (pc1!=idle and not flag1)
+invariant not (pc0==crit and pc1==wait and turn==1)
+invariant not (pc1==crit and pc0==wait and turn==0)
+"""
+
+[[examples]]
+name = "peterson_mutex_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 4
+
+enum pc0 = idle | crit
+enum pc1 = idle | crit
+init pc0==idle and pc1==idle
+
+action p0_in: pc0==idle => next.pc0==crit
+action p1_in: pc1==idle => next.pc1==crit
+
+critical_exclusion pc0 pc1
+"""
+
+[[examples]]
+name = "peterson_starvation_freedom"
+expect = "VERIFIED"
+auto_steps = 20
+spec = """
+mode ltl_complete
+steps 1
+
+include peterson_model.dsl
+
+action p0_stay: pc0==idle or pc0==crit => true
+action p1_stay: pc1==idle or pc1==crit => true
+
+weak_fair p0_enter
+weak_fair p0_exit
+weak_fair p1_enter
+weak_fair p1_exit
+
+eventually_enters pc0==wait -> pc0==crit
+eventually_enters pc1==wait -> pc1==crit
+"""
+
+[[examples]]
+name = "peterson_unfair_starvation"
+expect = "VIOLATION"
+auto_steps = 10
+spec = """
+mode ltl_complete
+steps 1
+
+include peterson_model.dsl
+
+action p0_stay: pc0==idle or pc0==crit => true
+action p1_stay: pc1==idle or pc1==crit => true
+
+weak_fair p1_enter
+weak_fair p1_exit
+
+eventually_enters pc0==wait -> pc0==crit
+"""

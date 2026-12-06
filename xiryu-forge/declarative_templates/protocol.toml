@@ -1,0 +1,124 @@
+[domain]
+name = "protocol"
+description = "Concurrent and distributed protocol DSFL supporting k-induction, fairness, and complete LTL"
+default_mode = "ltl_complete"
+allowed_modes = ["bmc", "induction", "ltl", "ltl_complete"]
+default_steps = 1
+
+[limits]
+max_steps = 64
+max_states = 0
+max_enums = 32
+max_enum_values = 64
+max_flags = 32
+max_ints = 16
+max_int_width = 64
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 128
+
+[features]
+state_machine = false
+initial_required = false
+roles = false
+users = false
+flags = true
+vars = true
+ints = true
+enums = true
+init = true
+assume = true
+actions = true
+raw_trans = true
+raw_forbid = true
+raw_liveness = true
+fairness = true
+includes = true
+stutter = false
+default_fairness = "none"
+
+[properties.never]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "{cond}"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+
+[properties.reachable]
+kind = "eventually"
+params = [{ name = "cond", type = "expr" }]
+expr = "{cond}"
+
+[properties.leads_to]
+kind = "always_eventually"
+params = [{ name = "trig", type = "expr" }, { name = "goal", type = "expr" }]
+trigger = "{trig}"
+goal = "{goal}"
+
+[[examples]]
+name = "proto_induction_verified"
+expect = "VERIFIED"
+spec = """
+mode induction
+steps 1
+var a
+var b
+init not a and not b
+action flip: true => next.a and not next.b
+invariant not (not a and b)
+"""
+
+[[examples]]
+name = "proto_never_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+var bad
+init not bad
+action fail: true => next.bad
+never bad
+"""
+
+[[examples]]
+name = "proto_invariant_violation"
+expect = "VIOLATION"
+spec = """
+mode induction
+steps 1
+var ok
+init ok
+action break_ok: true => not next.ok
+invariant ok
+"""
+
+[[examples]]
+name = "proto_reachable_violation"
+expect = "VIOLATION"
+auto_steps = 4
+spec = """
+mode ltl_complete
+steps 1
+var done
+init not done
+action stay: true => unchanged(done)
+reachable done
+"""
+
+[[examples]]
+name = "proto_leads_to_violation"
+expect = "VIOLATION"
+auto_steps = 4
+spec = """
+mode ltl_complete
+steps 1
+var wait
+var crit
+init wait and not crit
+action hold: true => unchanged(wait, crit)
+leads_to wait -> crit
+"""

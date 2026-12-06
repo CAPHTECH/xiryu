@@ -85,11 +85,17 @@ python3 xiryu.py prove examples/poc_theorem/add_zero.xrytt
 # 7. 自然言語の要件定義書(.md)から .xry を自動生成して検証（実際の LLM を呼ぶ。終了コードは check と同じ）
 python3 xiryu.py forge examples/poc_approval/requirements.md -o out.xry --llm-cmd "claude -p"
 
-# 8. DSFL のゲート検査・検証実行・新規生成（詳細は docs/domain-dsl.en.md）
+# 8. DSFL のゲート検査・検証実行・新規生成（詳細は docs/domain-dsl.en.md / docs/declarative-dsfl.en.md）
 python3 xiryu.py domain check approval_flow
 python3 xiryu.py domain verify approval_flow domains/approval_flow/examples/safe_workflow.aflow
 python3 xiryu.py check --domain approval_flow domains/approval_flow/examples/safe_workflow.aflow domains/approval_flow/examples/purchase_safe.aflow
 python3 xiryu.py domain new my_domain requirements.md --llm-cmd "claude -p"
+
+# 9. 宣言的 DSFL（.toml 1 ファイル・Python 不要・bmc/induction/ltl/ltl_complete 全対応）
+python3 xiryu.py domain init ./my_flow.toml --template workflow
+python3 xiryu.py domain check examples/declarative/peterson_dsl.toml
+python3 xiryu.py check --domain examples/declarative/peterson_dsl.toml --auto-steps 20 examples/declarative/peterson_liveness.dsl
+python3 xiryu.py domain new my_flow requirements.md --declarative --llm-cmd "claude -p"
 ```
 
 ### 結果と終了コード

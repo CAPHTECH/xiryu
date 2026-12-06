@@ -86,11 +86,17 @@ python3 xiryu.py prove examples/poc_theorem/add_zero.xrytt
 # Forge .xry from natural language requirements and verify (calls a real LLM; exit code as for check)
 python3 xiryu.py forge examples/poc_approval/requirements.md -o out.xry --llm-cmd "claude -p"
 
-# DSFLs: check gate, verify via DSFL, or forge a new DSFL (see docs/domain-dsl.en.md)
+# DSFLs: check gate, verify via DSFL, or forge a new DSFL (see docs/domain-dsl.en.md & docs/declarative-dsfl.en.md)
 python3 xiryu.py domain check approval_flow
 python3 xiryu.py domain verify approval_flow domains/approval_flow/examples/safe_workflow.aflow
 python3 xiryu.py check --domain approval_flow domains/approval_flow/examples/safe_workflow.aflow domains/approval_flow/examples/purchase_safe.aflow
 python3 xiryu.py domain new my_domain requirements.md --llm-cmd "claude -p"
+
+# Declarative DSFLs (.toml, all 4 modes: bmc/induction/ltl/ltl_complete, zero Python required)
+python3 xiryu.py domain init ./my_flow.toml --template workflow
+python3 xiryu.py domain check examples/declarative/peterson_dsl.toml
+python3 xiryu.py check --domain examples/declarative/peterson_dsl.toml --auto-steps 20 examples/declarative/peterson_liveness.dsl
+python3 xiryu.py domain new my_flow requirements.md --declarative --llm-cmd "claude -p"
 ```
 
 ### Results and exit codes

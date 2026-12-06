@@ -682,6 +682,16 @@ def list_domains(domains_dir: Path = DOMAINS_DIR) -> list[tuple[str, str, str]]:
         if not DOMAIN_NAME_RE.fullmatch(p.name):
             out.append((p.name, "INVALID", "directory name does not match ^[a-z][a-z0-9_-]{0,63}$"))
             continue
+        dom_toml = p / "domain.toml"
+        if dom_toml.is_file():
+            try:
+                import declarative_domain
+
+                sch = declarative_domain.load_declarative_schema(dom_toml)
+                out.append((p.name, "READY", f"declarative DSFL (domain.toml; default_mode={sch.default_mode})"))
+            except Exception as e:
+                out.append((p.name, "INVALID", f"invalid declarative schema: {e}"))
+            continue
         st, reason = check_domain_structure(p.name, domains_dir)
         out.append((p.name, st, reason))
     return out
@@ -1510,7 +1520,7 @@ def _semantics_of(
     if k1 == "spec_error":
         return k1, v1
     try:
-        return "ok", domain_tv.parse_semantics(json.loads(v1))
+        return "ok", domain_tv.parse_semantics(json.loads(v1), allowed_modes=("bmc",))
     except (domain_tv.SemanticsError, ValueError, TypeError, RecursionError) as e:
         return "error", f"reference.semantics returned invalid semantics ({_describe_exc(e)})"
 
@@ -2566,7 +2576,7 @@ def _check_cache_determinism(
                     return None
                 check_compare_budget()
                 try:
-                    sem = domain_tv.parse_semantics(raw)
+                    sem = domain_tv.parse_semantics(raw, allowed_modes=("bmc",))
                     ex = domain_tv.explore(sem, GATE_EXPLORE_MAX_STATES)
                     sem_verdict_cache[ck] = ("ok", ex.status, ex.depth)
                 except domain_tv.ExploreBudget:
@@ -3904,8 +3914,11 @@ def _format_domain_spec_error(spec_path: Path, msg: str) -> str:
 
 def format_reference_witness(witness: list[dict], title: str = REFERENCE_WITNESS_TITLE) -> str:
     lines = [title]
+    loop_start: int | None = None
     for i, step in enumerate(witness):
         n = step.get("step", i)
+        if step.get("loop_start"):
+            loop_start = i
         parts: list[str] = []
         if step.get("transition") is not None:
             via = f"--{step['transition']}"
@@ -3917,14 +3930,21 @@ def format_reference_witness(witness: list[dict], title: str = REFERENCE_WITNESS
                 via += f" by {step['role']}"
             parts.append(via + "-->")
         for k, v in step.items():
-            if k in ("step", "transition", "role", "user"):
+            if k in ("step", "transition", "role", "user", "loop_start"):
                 continue
             if isinstance(v, list):
                 v = "{" + ", ".join(str(x) for x in v) + "}"
             elif isinstance(v, dict):
                 v = "{" + ", ".join(f"{a}={b}" for a, b in v.items()) + "}"
             parts.append(f"{k}={v}")
-        lines.append(f"  Step {n}: " + " ".join(parts))
+        prefix = "  [LOOP START] " if step.get("loop_start") else "  "
+        lines.append(f"{prefix}Step {n}: " + " ".join(parts))
+    if loop_start is not None and len(witness) > 1:
+        last = len(witness) - 1
+        lines.append(
+            f"  ---> Step {last} equals Step {loop_start}: Steps {loop_start}..{last - 1} "
+            "repeat forever (Liveness violated)"
+        )
     return "\n".join(lines)
 
 
@@ -3941,10 +3961,19 @@ ASSURANCE_LINES = {
         "spec; the explicit reference evaluate() was not run to completion on it, so a mistake shared by "
         "translator.py and semantics() would not be caught)"
     ),
+    "declarative_tv_explore": (
+        "declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; "
+        "1-step DRAT TV passed and explicit-state explore() agreed)"
+    ),
+    "declarative_tv": (
+        "declarative+tv (shared declarative frontend lowered to .xry and BSemantics; "
+        "1-step DRAT TV passed; explicit-state explore() skipped or over budget)"
+    ),
     "none": "none (not a verdict)",
 }
 # Suffix of the Result line of a translation-validation-only verdict.
 TV_ONLY_RESULT_SUFFIX = " (2-implementation agreement; explicit reference skipped)"
+DECLARATIVE_TV_ONLY_SUFFIX = " (TV-only; explicit search skipped)"
 
 
 def print_domain_check_result(res: VerifyResult, verbose: bool = False) -> int:
@@ -3954,7 +3983,12 @@ def print_domain_check_result(res: VerifyResult, verbose: bool = False) -> int:
     and Detail lines. The unconfirmed translator `.xry` trace is shown only when `verbose=True`.
     """
     is_domain = isinstance(res, DomainVerifyResult)
-    suffix = TV_ONLY_RESULT_SUFFIX if is_domain and res.assurance == "tv" else ""
+    suffix = ""
+    if is_domain:
+        if res.assurance == "tv":
+            suffix = TV_ONLY_RESULT_SUFFIX
+        elif res.assurance == "declarative_tv":
+            suffix = DECLARATIVE_TV_ONLY_SUFFIX
     print(f"[xiryu] Result: {res.status}{suffix}")
     if is_domain:
         print(f"[xiryu] Assurance: {ASSURANCE_LINES.get(res.assurance, res.assurance)}")
@@ -4005,7 +4039,7 @@ def _eval_tv_from_sem_outcome(
             + ") but the translator lowered it to a valid .xry",
         )
     try:
-        sem = domain_tv.parse_semantics(json.loads(payload))
+        sem = domain_tv.parse_semantics(json.loads(payload), allowed_modes=("bmc",))
     except (domain_tv.SemanticsError, ValueError, TypeError, RecursionError) as e:
         return domain_tv.TVResult(domain_tv.TV_ERROR, f"reference.semantics returned invalid semantics ({_describe_exc(e)})")
     try:
@@ -4647,7 +4681,7 @@ def _verify_specs_batch_parallel(
                     kind, payload, _ = sem_outcome
                     if kind == "semantics":
                         try:
-                            sem = domain_tv.parse_semantics(json.loads(payload))
+                            sem = domain_tv.parse_semantics(json.loads(payload), allowed_modes=("bmc",))
                             entry["sem"] = sem
                             entry["tv_task"] = _spawn_throttled(
                                 idx, "tv", _tv_validate_child, sem, entry["spec"], max_conc=max_fork_conc

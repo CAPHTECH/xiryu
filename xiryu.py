@@ -39,6 +39,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent / "xiryu-forge"))
 
 from bmc_compiler import XrySpecError
+import declarative_domain
 import domain_engine
 import domain_tv
 from domain_engine import (
@@ -192,11 +193,36 @@ def main() -> None:
     p_dom_new.add_argument("name", type=str)
     p_dom_new.add_argument("requirements", type=Path)
     p_dom_new.add_argument("--llm-cmd", type=str, default="claude -p")
-    p_dom_new.add_argument("--count", type=int, default=DEFAULT_GATE_COUNT)
-    p_dom_new.add_argument("--seed", type=int, default=DEFAULT_GATE_SEED)
+    p_dom_new.add_argument("--count", type=int, default=None)
+    p_dom_new.add_argument("--seed", type=int, default=None)
     p_dom_new.add_argument("--fresh-seed", type=int, default=None)
-    p_dom_new.add_argument("--fresh-count", type=int, default=DEFAULT_FRESH_COUNT)
+    p_dom_new.add_argument("--fresh-count", type=int, default=None)
     p_dom_new.add_argument("--force", action="store_true")
+    p_dom_new.add_argument(
+        "--declarative",
+        action="store_true",
+        help="Generate a single pure-TOML declarative DSFL instead of Python modules",
+    )
+    p_dom_new.add_argument(
+        "-o",
+        "--out",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="With --declarative, write schema to PATH (default: domains/NAME/domain.toml)",
+    )
+
+    p_dom_init = dom_sub.add_parser("init", help="Scaffold a starter declarative DSFL (.toml) file")
+    p_dom_init.add_argument("out", type=Path, help="Output .toml schema path")
+    p_dom_init.add_argument(
+        "--template",
+        type=str,
+        default="workflow",
+        choices=["workflow", "state_machine", "protocol"],
+        help="Built-in declarative base template (default: workflow)",
+    )
+    p_dom_init.add_argument("--name", type=str, default=None, help="Domain identifier (default: derived from path)")
+    p_dom_init.add_argument("--force", action="store_true", help="Overwrite existing file")
 
     args = parser.parse_args()
     try:
@@ -294,15 +320,38 @@ def _domain_guard(fn) -> int:
 def _check_domain_specs(args: argparse.Namespace, specs: list, multi: bool) -> int:
     verbose = bool(getattr(args, "verbose", False))
     use_cache = not bool(getattr(args, "no_cache", False))
-    items = verify_domain_specs(
-        args.domain,
-        specs,
-        emit_xry=args.emit_xry,
-        auto_steps=args.auto_steps,
-        verbose=verbose,
-        use_cache=use_cache,
-        **_reference_budget(args),
-    )
+    decl_schema = declarative_domain.is_declarative_domain(args.domain)
+    if decl_schema is not None:
+        if getattr(args, "reference_memory", None) is not None:
+            print(
+                "[domain] Note: --reference-memory is ignored for in-process declarative explicit search",
+                file=sys.stderr,
+            )
+        if getattr(args, "no_cache", False):
+            print(
+                "[domain] Note: --no-cache has no effect on declarative (.toml) domains",
+                file=sys.stderr,
+            )
+        budget = _reference_budget(args)
+        items = declarative_domain.verify_declarative_specs(
+            decl_schema,
+            specs,
+            emit_xry=args.emit_xry,
+            auto_steps=args.auto_steps,
+            verbose=verbose,
+            require_reference=budget["require_reference"],
+            reference_timeout=budget["reference_timeout"],
+        )
+    else:
+        items = verify_domain_specs(
+            args.domain,
+            specs,
+            emit_xry=args.emit_xry,
+            auto_steps=args.auto_steps,
+            verbose=verbose,
+            use_cache=use_cache,
+            **_reference_budget(args),
+        )
     err_stream = sys.stdout if multi else sys.stderr
     worst = 0
     summary: list[tuple[str, str, int]] = []
@@ -414,13 +463,26 @@ def _dispatch(args: argparse.Namespace) -> None:
     elif args.cmd == "domain":
         if args.domain_cmd == "list":
             rows = list_domains()
-            if not rows:
+            tmpls = declarative_domain.list_declarative_templates()
+            if not rows and not tmpls:
                 print("(no domains found)")
             else:
                 for dname, st, reason in rows:
                     print(f"{dname}: {st} ({reason})")
+                for tname, tpath in tmpls:
+                    print(f"{tname}: READY (built-in declarative template: {tpath.name})")
             sys.exit(0)
         elif args.domain_cmd == "check":
+            decl_schema = declarative_domain.is_declarative_domain(args.name)
+            if decl_schema is not None:
+                if args.case is not None:
+                    raise XiryuError("--case is not applicable to declarative (.toml) domains")
+
+                def _decl_gate() -> int:
+                    passed, _ = declarative_domain.run_declarative_gate(decl_schema)
+                    return 0 if passed else 1
+
+                sys.exit(_domain_guard(_decl_gate))
             if args.case is not None:
                 if ":" not in args.case:
                     raise XiryuError("--case must have the form SEED:INDEX")
@@ -448,17 +510,51 @@ def _dispatch(args: argparse.Namespace) -> None:
                 raise XiryuError("--emit-xry can only be used with a single spec")
             args.domain = args.name
             sys.exit(_domain_guard(lambda: _check_domain_specs(args, args.specs, multi=len(args.specs) > 1)))
+        elif args.domain_cmd == "init":
+            sys.exit(
+                _domain_guard(
+                    lambda: declarative_domain.init_declarative_domain(
+                        args.out, template=args.template, name=args.name, force=args.force
+                    )
+                )
+            )
         elif args.domain_cmd == "new":
+            if args.declarative:
+                bad_gate_opts = [
+                    opt
+                    for opt, val in (
+                        ("--count", args.count),
+                        ("--seed", args.seed),
+                        ("--fresh-seed", args.fresh_seed),
+                        ("--fresh-count", args.fresh_count),
+                    )
+                    if val is not None
+                ]
+                if bad_gate_opts:
+                    raise XiryuError(f"{' / '.join(bad_gate_opts)} not supported with --declarative")
+                sys.exit(
+                    _domain_guard(
+                        lambda: declarative_domain.forge_declarative_domain(
+                            args.name,
+                            args.requirements,
+                            args.llm_cmd,
+                            out_path=args.out,
+                            force=args.force,
+                        )
+                    )
+                )
+            if args.out is not None:
+                raise XiryuError("--out is only supported with --declarative")
             sys.exit(
                 _domain_guard(
                     lambda: forge_domain(
                         args.name,
                         args.requirements,
                         args.llm_cmd,
-                        count=args.count,
-                        seed=args.seed,
+                        count=DEFAULT_GATE_COUNT if args.count is None else args.count,
+                        seed=DEFAULT_GATE_SEED if args.seed is None else args.seed,
                         fresh_seed=args.fresh_seed,
-                        fresh_count=args.fresh_count,
+                        fresh_count=DEFAULT_FRESH_COUNT if args.fresh_count is None else args.fresh_count,
                         force=args.force,
                     )
                 )
