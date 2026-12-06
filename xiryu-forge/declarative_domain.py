@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import copy
 import difflib
+import itertools
+import math
 import os
 import re
 import shlex
@@ -45,8 +47,10 @@ _DOMAIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 _RESERVED_BASE = frozenset({"not", "and", "or", "next", "unchanged", "true", "false"})
 _CLAUSE_KEYWORDS = frozenset({"when", "set", "clear", "inc", "dec", "reset", "record", "clear_record", "do"})
+_QUEUE_CLAUSE_KEYWORDS = frozenset({"enqueue", "dequeue"})
+_BAG_CLAUSE_KEYWORDS = frozenset({"enqueue", "dequeue", "drop", "duplicate"})
 _VALID_PARAM_TYPES = frozenset(
-    {"state", "flag", "int", "enum", "record", "role", "user", "expr", "state_or_flag"}
+    {"state", "flag", "int", "enum", "record", "role", "user", "expr", "state_or_flag", "pool", "queue", "bag"}
 )
 _VALID_EXPECTS = frozenset({"VERIFIED", "VIOLATION", "VACUOUS", "INCONCLUSIVE", "SPEC ERROR"})
 _LOWER_DOMAIN_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -63,6 +67,13 @@ DEFAULT_LIMITS: dict[str, int] = {
     "max_users": 8,
     "max_records": 4,
     "max_transitions": 128,
+    "max_pools": 4,
+    "max_pool_size": 8,
+    "max_pool_fields": 8,
+    "max_queues": 4,
+    "max_queue_cap": 6,
+    "max_bags": 4,
+    "max_bag_cap": 6,
 }
 
 DEFAULT_FEATURES: dict[str, Any] = {
@@ -84,6 +95,9 @@ DEFAULT_FEATURES: dict[str, Any] = {
     "includes": True,
     "stutter": False,
     "default_fairness": "none",
+    "pools": False,
+    "queues": False,
+    "bags": False,
 }
 
 CANONICAL_KEYWORDS: tuple[str, ...] = (
@@ -99,6 +113,9 @@ CANONICAL_KEYWORDS: tuple[str, ...] = (
     "counter",
     "int",
     "enum",
+    "pool",
+    "queue",
+    "bag",
     "init",
     "assume",
     "deny",
@@ -234,6 +251,12 @@ def _active_directives(features: dict[str, Any]) -> set[str]:
         active.update({"eventually", "always_eventually"})
     if features["fairness"]:
         active.update({"fair", "weak_fair", "strong_fair"})
+    if features["pools"]:
+        active.add("pool")
+    if features["queues"]:
+        active.add("queue")
+    if features["bags"]:
+        active.add("bag")
     return active
 
 
@@ -597,6 +620,15 @@ class EnumEq(BoolExpr):
 
 
 @dataclass(frozen=True)
+class EnumEqEnum(BoolExpr):
+    var1: str
+    var2: str
+    positive: bool = True
+    is_next1: bool = False
+    is_next2: bool = False
+
+
+@dataclass(frozen=True)
 class RecEqUser(BoolExpr):
     slot: str
     user: str  # user name or "none"
@@ -699,6 +731,36 @@ class ActionDef:
     effect: BoolExpr
     modified: tuple[str, ...]  # xry var names modified by this action
     is_stutter: bool = False
+
+
+@dataclass(frozen=True)
+class PoolFieldDef:
+    name: str
+    kind: str  # "bool" | "enum" | "int"
+    values: tuple = ()  # enum: str values; int: (lo, hi); bool: ()
+    default: Any = None  # None | bool | str | int
+
+
+@dataclass(frozen=True)
+class PoolDef:
+    name: str
+    size: int
+    fields: tuple[PoolFieldDef, ...]
+    field_map: dict[str, PoolFieldDef]
+
+
+@dataclass(frozen=True)
+class QueueDef:
+    name: str
+    cap: int
+    items: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class BagDef:
+    name: str
+    cap: int
+    items: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -818,15 +880,15 @@ def _resolve_includes(
 # ------------------------------------------------------------------ Expression Parser
 @dataclass(frozen=True)
 class _Tok:
-    kind: str  # IDENT | INT | OP | LPAREN | RPAREN | COMMA
+    kind: str  # IDENT | INT | OP | LPAREN | RPAREN | LBRACK | RBRACK | DOT | COLON | COMMA
     text: str
 
 
 _TOKEN_RE = re.compile(
     r"\s*(?:"
-    r"(<->|->|==|!=|<=|>=|[()+\-<>!,@])"
+    r"(<->|->|==|!=|<=|>=|[()\[\].:,+\-<>!@])"
     r"|([0-9]+)"
-    r"|([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)"
+    r"|([A-Za-z_][A-Za-z0-9_]*)"
     r")"
 )
 
@@ -844,14 +906,16 @@ def _tokenize_expr(expr: str, ln: int | None, fn: str | None) -> list[_Tok]:
             raise _spec_err(f"unexpected character {expr[pos]!r} in expression {expr!r}", ln, fn)
         op, num, ident = m.group(1), m.group(2), m.group(3)
         if op is not None:
-            if op == "(":
-                toks.append(_Tok("LPAREN", op))
-            elif op == ")":
-                toks.append(_Tok("RPAREN", op))
-            elif op == ",":
-                toks.append(_Tok("COMMA", op))
-            else:
-                toks.append(_Tok("OP", op))
+            kind_map = {
+                "(": "LPAREN",
+                ")": "RPAREN",
+                "[": "LBRACK",
+                "]": "RBRACK",
+                ".": "DOT",
+                ":": "COLON",
+                ",": "COMMA",
+            }
+            toks.append(_Tok(kind_map.get(op, "OP"), op))
         elif num is not None:
             toks.append(_Tok("INT", num))
         else:
@@ -859,6 +923,65 @@ def _tokenize_expr(expr: str, ln: int | None, fn: str | None) -> list[_Tok]:
             toks.append(_Tok("IDENT", ident))
         pos = m.end()
     return toks
+
+
+_COUNT_AT_LEAST_MAX_TERMS = 50_000
+
+
+def _at_least_bool(bs: list[BoolExpr], m: int, err_fn: Any) -> BoolExpr:
+    if m <= 0:
+        return BConst(True)
+    if m > len(bs):
+        return BConst(False)
+    if m == 1:
+        return bs[0] if len(bs) == 1 else BOr(tuple(bs))
+    if m == len(bs):
+        return bs[0] if len(bs) == 1 else BAnd(tuple(bs))
+    if math.comb(len(bs), m) > _COUNT_AT_LEAST_MAX_TERMS:
+        raise err_fn(f"`count(...)` threshold {m} of {len(bs)} exceeds combinatorial expansion limit")
+    terms = [BAnd(tuple(bs[i] for i in comb)) for comb in itertools.combinations(range(len(bs)), m)]
+    return terms[0] if len(terms) == 1 else BOr(tuple(terms))
+
+
+def _desugar_count(conds: list[BoolExpr], op: str, target: int, err_fn: Any) -> BoolExpr:
+    true_cnt = sum(1 for c in conds if isinstance(c, BConst) and c.value)
+    rem = [c for c in conds if not isinstance(c, BConst)]
+    k = target - true_cnt
+    n = len(rem)
+    if n == 0:
+        return BConst(_cmp_int_domain(op, 0, k))
+    if op == ">=":
+        return _at_least_bool(rem, k, err_fn)
+    if op == ">":
+        return _at_least_bool(rem, k + 1, err_fn)
+    if op == "<=":
+        if k < 0:
+            return BConst(False)
+        if k >= n:
+            return BConst(True)
+        if k == 0:
+            nots = [BNot(b) for b in rem]
+            return nots[0] if len(nots) == 1 else BAnd(tuple(nots))
+        return BNot(_at_least_bool(rem, k + 1, err_fn))
+    if op == "<":
+        return _desugar_count(rem, "<=", k - 1, err_fn)
+    if op == "==":
+        if k < 0 or k > n:
+            return BConst(False)
+        if k == 0:
+            nots = [BNot(b) for b in rem]
+            return nots[0] if len(nots) == 1 else BAnd(tuple(nots))
+        if k == n:
+            return rem[0] if n == 1 else BAnd(tuple(rem))
+        return BAnd((_at_least_bool(rem, k, err_fn), BNot(_at_least_bool(rem, k + 1, err_fn))))
+    if op == "!=":
+        if k < 0 or k > n:
+            return BConst(True)
+        return BNot(_desugar_count(rem, "==", k, err_fn))
+    raise ValueError(f"unknown comparison op {op!r}")
+
+
+_FLIP_CMP = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
 
 
 class _ExprParser:
@@ -880,6 +1003,13 @@ class _ExprParser:
         ln: int | None,
         fn: str | None,
         where: str,
+        pools: dict[str, PoolDef] | None = None,
+        queues: dict[str, QueueDef] | None = None,
+        bags: dict[str, BagDef] | None = None,
+        bound_vars: dict[str, tuple[str, int]] | None = None,
+        pools_enabled: bool = False,
+        queues_enabled: bool = False,
+        bags_enabled: bool = False,
     ):
         self.raw = expr
         self.toks = _tokenize_expr(expr, ln, fn)
@@ -896,6 +1026,13 @@ class _ExprParser:
         self.ln = ln
         self.fn = fn
         self.where = where
+        self.pools = pools or {}
+        self.queues = queues or {}
+        self.bags = bags or {}
+        self.bound_vars = dict(bound_vars) if bound_vars else {}
+        self.pools_enabled = pools_enabled
+        self.queues_enabled = queues_enabled
+        self.bags_enabled = bags_enabled
         self.modified_xry: set[str] = set()
 
     def _err(self, msg: str) -> bc.XrySpecError:
@@ -955,15 +1092,291 @@ class _ExprParser:
             return BNot(self._parse_not())
         return self._parse_atom()
 
-    def _split_next_ident(self, tok_text: str) -> tuple[bool, str]:
-        if "." not in tok_text:
-            return False, tok_text
-        pref, name = tok_text.split(".", 1)
-        if pref != "next" or not name or "." in name:
-            raise self._err(f"invalid dotted identifier {tok_text!r}")
-        if not self.allow_next:
-            raise self._err(f"`next.` is not allowed in {self.where}")
-        return True, name
+    def _parse_next_prefix(self) -> tuple[bool, bool]:
+        t = self._peek()
+        if t is not None and t.kind == "IDENT" and t.text == "next":
+            nxt = self._peek(1)
+            if nxt is not None and nxt.kind in ("DOT", "LPAREN"):
+                if not self.allow_next:
+                    kind_s = "`next.`" if nxt.kind == "DOT" else "`next(...)`"
+                    raise self._err(f"{kind_s} is not allowed in {self.where}")
+                self._pop()
+                self._pop()
+                return True, (nxt.kind == "LPAREN")
+        return False, False
+
+    def _parse_target_ref(self, is_next: bool, had_parens: bool) -> tuple[str, Any]:
+        bt = self._peek()
+        if bt is None or bt.kind != "IDENT":
+            got = bt.text if bt else "<eof>"
+            raise self._err(f"expected variable name, got {got!r}")
+        base = bt.text
+        if base == "next" and self._peek(1) is not None and self._peek(1).kind in ("DOT", "LPAREN"):
+            raise self._err("nested `next` is not allowed")
+        self._pop()
+
+        res: tuple[str, Any]
+        if base in self.bound_vars:
+            pname, slot_idx = self.bound_vars[base]
+            dot = self._peek()
+            if dot is None or dot.kind != "DOT":
+                raise self._err(f"bound pool variable {base!r} requires `.<field>`")
+            self._pop()
+            ft = self._peek()
+            if ft is None or ft.kind != "IDENT":
+                raise self._err(f"expected field name after `{base}.`")
+            self._pop()
+            pool = self.pools[pname]
+            if ft.text not in pool.field_map:
+                raise self._err(
+                    f"unknown field {ft.text!r} on pool {pname!r}" + _did_you_mean(ft.text, pool.field_map)
+                )
+            dom_name = f"{pname}__{slot_idx}__{ft.text}"
+            res = ("decl", self.decl_by_domain[dom_name])
+        elif base in self.pools:
+            lb = self._peek()
+            if lb is None or lb.kind != "LBRACK":
+                raise self._err(f"pool {base!r} requires `[<index>].<field>`")
+            self._pop()
+            neg = False
+            if (mt := self._peek()) is not None and mt.kind == "OP" and mt.text == "-":
+                neg = True
+                self._pop()
+            it = self._peek()
+            if it is None or it.kind != "INT":
+                got = it.text if it else "<eof>"
+                raise self._err(f"pool {base!r} index must be a constant integer, got {got!r}")
+            self._pop()
+            idx_val = -int(it.text) if neg else int(it.text)
+            rb = self._peek()
+            if rb is None or rb.kind != "RBRACK":
+                raise self._err(f"expected ']' after pool index in `{base}[{idx_val}`")
+            self._pop()
+            pool = self.pools[base]
+            if idx_val < 0 or idx_val >= pool.size:
+                raise self._err(f"pool {base!r} index {idx_val} out of bounds 0..{pool.size - 1}")
+            dot = self._peek()
+            if dot is None or dot.kind != "DOT":
+                raise self._err(f"expected `.<field>` after `{base}[{idx_val}]`")
+            self._pop()
+            ft = self._peek()
+            if ft is None or ft.kind != "IDENT":
+                raise self._err(f"expected field name after `{base}[{idx_val}].`")
+            self._pop()
+            if ft.text not in pool.field_map:
+                raise self._err(
+                    f"unknown field {ft.text!r} on pool {base!r}" + _did_you_mean(ft.text, pool.field_map)
+                )
+            dom_name = f"{base}__{idx_val}__{ft.text}"
+            res = ("decl", self.decl_by_domain[dom_name])
+        elif base in self.queues:
+            q = self.queues[base]
+            dot = self._peek()
+            if dot is None or dot.kind != "DOT":
+                raise self._err(f"queue {base!r} requires `.len`, `.empty`, `.full`, `.head`, or `.contains(...)`")
+            self._pop()
+            at = self._peek()
+            if at is None or at.kind != "IDENT":
+                raise self._err(f"expected attribute after `{base}.`")
+            self._pop()
+            attr = at.text
+            if attr == "len":
+                res = ("decl", self.decl_by_domain[f"{base}__len"])
+            elif attr in ("empty", "full", "head"):
+                res = (f"queue_{attr}", base)
+            elif attr == "contains":
+                lp = self._peek()
+                if lp is None or lp.kind != "LPAREN":
+                    raise self._err(f"`{base}.contains` requires parentheses: `{base}.contains(<item>)`")
+                self._pop()
+                vt = self._peek()
+                if vt is None or vt.kind not in ("IDENT", "INT"):
+                    raise self._err(f"expected item inside `{base}.contains(...)`")
+                self._pop()
+                if vt.text not in q.items:
+                    raise self._err(f"unknown item {vt.text!r} for queue {base!r}" + _did_you_mean(vt.text, q.items))
+                rp = self._peek()
+                if rp is None or rp.kind != "RPAREN":
+                    raise self._err(f"expected ')' closing `{base}.contains({vt.text})`")
+                self._pop()
+                res = ("queue_contains", (base, vt.text))
+            else:
+                raise self._err(
+                    f"unknown queue attribute `{base}.{attr}`"
+                    + _did_you_mean(attr, ("len", "empty", "full", "head", "contains"))
+                )
+        elif base in self.bags:
+            b = self.bags[base]
+            dot = self._peek()
+            if dot is None or dot.kind != "DOT":
+                raise self._err(f"bag {base!r} requires `.len`, `.empty`, `.full`, `.has(...)`, or `.count(...)`")
+            self._pop()
+            at = self._peek()
+            if at is None or at.kind != "IDENT":
+                raise self._err(f"expected attribute after `{base}.`")
+            self._pop()
+            attr = at.text
+            if attr == "len":
+                res = ("decl", self.decl_by_domain[f"{base}__len"])
+            elif attr in ("empty", "full"):
+                res = (f"bag_{attr}", base)
+            elif attr in ("has", "count"):
+                lp = self._peek()
+                if lp is None or lp.kind != "LPAREN":
+                    raise self._err(f"`{base}.{attr}` requires parentheses: `{base}.{attr}(<item>)`")
+                self._pop()
+                vt = self._peek()
+                if vt is None or vt.kind not in ("IDENT", "INT"):
+                    raise self._err(f"expected item inside `{base}.{attr}(...)`")
+                self._pop()
+                if vt.text not in b.items:
+                    raise self._err(f"unknown item {vt.text!r} for bag {base!r}" + _did_you_mean(vt.text, b.items))
+                rp = self._peek()
+                if rp is None or rp.kind != "RPAREN":
+                    raise self._err(f"expected ')' closing `{base}.{attr}({vt.text})`")
+                self._pop()
+                if attr == "count":
+                    res = ("decl", self.decl_by_domain[f"{base}__cnt_{vt.text}"])
+                else:
+                    res = ("bag_has", (base, vt.text))
+            else:
+                raise self._err(
+                    f"unknown bag attribute `{base}.{attr}`"
+                    + _did_you_mean(attr, ("len", "empty", "full", "has", "count"))
+                )
+        else:
+            if (dt := self._peek()) is not None and dt.kind == "DOT":
+                nt = self._peek(1)
+                suffix = f".{nt.text}" if nt is not None and nt.kind == "IDENT" else "."
+                raise self._err(f"invalid dotted identifier {(base + suffix)!r}")
+            decl = self.decl_by_domain.get(base)
+            if decl is None:
+                cands = set(self.decl_by_domain) | set(self.pools) | set(self.queues) | set(self.bags) | {"true", "false"}
+                raise self._err(f"unknown identifier {base!r}" + _did_you_mean(base, cands))
+            res = ("decl", decl)
+
+        if had_parens:
+            rp = self._peek()
+            if rp is None or rp.kind != "RPAREN":
+                raise self._err("expected ')' after variable inside `next(...)`")
+            self._pop()
+        return res
+
+    def _parse_quantifier_body(self, kind_kw: str) -> tuple[PoolDef, list[BoolExpr]]:
+        if not self.pools_enabled:
+            raise self._err(f"`{kind_kw}(...)` requires `pools` feature to be enabled")
+        self._pop()  # kind_kw
+        lp = self._peek()
+        if lp is None or lp.kind != "LPAREN":
+            raise self._err(f"`{kind_kw}` requires `(<var> in <pool>: <expr>)`")
+        self._pop()
+        vt = self._peek()
+        if vt is None or vt.kind != "IDENT":
+            raise self._err(f"`{kind_kw}` expected bound variable name")
+        self._pop()
+        vname = vt.text
+        bad_names = (
+            _RESERVED_BASE
+            | {"in", "forall", "exists", "count", "actor", "none", "has_role", "state"}
+            | set(self.decl_by_domain)
+            | set(self.pools)
+            | set(self.queues)
+            | set(self.bags)
+            | self.states
+            | self.roles
+            | self.users
+            | self.records
+        )
+        if vname in bad_names:
+            raise self._err(f"`{kind_kw}` variable {vname!r} collides with a reserved keyword or declared symbol")
+        in_tok = self._peek()
+        if in_tok is None or in_tok.kind != "IDENT" or in_tok.text != "in":
+            raise self._err(f"`{kind_kw}` expected `in <pool>` after {vname!r}")
+        self._pop()
+        pt = self._peek()
+        if pt is None or pt.kind != "IDENT" or pt.text not in self.pools:
+            got = pt.text if pt else "<eof>"
+            raise self._err(f"`{kind_kw}`: unknown pool {got!r}" + _did_you_mean(got, self.pools))
+        self._pop()
+        pool = self.pools[pt.text]
+        col = self._peek()
+        if col is None or col.kind != "COLON":
+            raise self._err(f"`{kind_kw}` expected `:` before body expression")
+        self._pop()
+
+        body_start = self.pos
+        old_had = vname in self.bound_vars
+        old_val = self.bound_vars.get(vname)
+        results: list[BoolExpr] = []
+        body_end: int | None = None
+        try:
+            for idx in range(pool.size):
+                self.pos = body_start
+                self.bound_vars[vname] = (pool.name, idx)
+                item = self._parse_iff()
+                if body_end is None:
+                    body_end = self.pos
+                results.append(item)
+        finally:
+            if old_had:
+                assert old_val is not None
+                self.bound_vars[vname] = old_val
+            else:
+                self.bound_vars.pop(vname, None)
+
+        assert body_end is not None
+        self.pos = body_end
+        rp = self._peek()
+        if rp is None or rp.kind != "RPAREN":
+            raise self._err(f"missing ')' closing `{kind_kw}({vname} in {pool.name}: ...)`")
+        self._pop()
+        return pool, results
+
+    def _parse_int_const(self, ctx: str) -> int:
+        neg = False
+        if (t := self._peek()) is not None and t.kind == "OP" and t.text == "-":
+            neg = True
+            self._pop()
+        nt = self._peek()
+        if nt is None or nt.kind != "INT":
+            got = nt.text if nt else "<eof>"
+            raise self._err(f"expected integer constant {ctx}, got {got!r}")
+        self._pop()
+        return -int(nt.text) if neg else int(nt.text)
+
+    def _try_parse_int_const_before_count(self) -> BoolExpr | None:
+        if not self.pools_enabled:
+            return None
+        saved = self.pos
+        neg = False
+        t = self._peek()
+        if t is not None and t.kind == "OP" and t.text == "-":
+            neg = True
+            self._pop()
+            t = self._peek()
+        if t is None or t.kind != "INT":
+            self.pos = saved
+            return None
+        val = -int(t.text) if neg else int(t.text)
+        self._pop()
+        op_t = self._peek()
+        cnt_t = self._peek(1)
+        lp_t = self._peek(2)
+        if (
+            op_t is not None
+            and op_t.kind == "OP"
+            and op_t.text in ("==", "!=", "<", "<=", ">", ">=")
+            and cnt_t is not None
+            and cnt_t.kind == "IDENT"
+            and cnt_t.text == "count"
+            and lp_t is not None
+            and lp_t.kind == "LPAREN"
+        ):
+            self._pop()  # op_t
+            _pool, conds = self._parse_quantifier_body("count")
+            return _desugar_count(conds, _FLIP_CMP[op_t.text], val, self._err)
+        self.pos = saved
+        return None
 
     def _make_int_cmp(self, op: str, lhs: IntExpr, rhs: IntExpr) -> IntCmp:
         if isinstance(lhs, IVar) and isinstance(rhs, IConst):
@@ -984,6 +1397,18 @@ class _ExprParser:
         if self.ln is not None:
             return f"{self.fn}:{self.ln}: " if self.fn else f"line {self.ln}: "
         return f"{self.fn}: " if self.fn else ""
+
+    def _queue_head_expr(self, qname: str, item: str, positive: bool, is_next: bool) -> BoolExpr:
+        if is_next:
+            self.modified_xry.add(self.decl_by_domain[f"{qname}__len"].xry_name)
+            self.modified_xry.add(self.decl_by_domain[f"{qname}__slot_0"].xry_name)
+        head_eq = BAnd(
+            (
+                IntCmp(">", IVar(f"{qname}__len", is_next=is_next), IConst(0)),
+                EnumEq(f"{qname}__slot_0", item, positive=True, is_next=is_next),
+            )
+        )
+        return head_eq if positive else BNot(head_eq)
 
     def _parse_atom(self) -> BoolExpr:
         t = self._peek()
@@ -1012,6 +1437,11 @@ class _ExprParser:
                 raise self._err(f"missing ')' in {self.raw!r}")
             self._pop()
             return inner
+
+        cnt_rhs = self._try_parse_int_const_before_count()
+        if cnt_rhs is not None:
+            return cnt_rhs
+
         if t.kind == "IDENT" and t.text == "true":
             self._pop()
             return BConst(True)
@@ -1030,15 +1460,47 @@ class _ExprParser:
                 nt = self._peek()
                 if nt is None or nt.kind != "IDENT":
                     raise self._err("expected variable name inside `unchanged(...)`")
-                self._pop()
-                if nt.text not in self.decl_by_domain:
-                    raise self._err(
-                        f"unknown variable {nt.text!r} in `unchanged(...)`"
-                        + _did_you_mean(nt.text, self.decl_by_domain)
-                    )
-                decl = self.decl_by_domain[nt.text]
-                self.modified_xry.add(decl.xry_name)
-                names.append(nt.text)
+                if nt.text in self.pools:
+                    self._pop()
+                    if self._peek() is not None and self._peek().kind == "LBRACK":
+                        self.pos -= 1
+                        kind, val = self._parse_target_ref(False, False)
+                        assert kind == "decl"
+                        self.modified_xry.add(val.xry_name)
+                        names.append(val.domain_name)
+                    else:
+                        pool = self.pools[nt.text]
+                        for idx in range(pool.size):
+                            for pf in pool.fields:
+                                dn = f"{pool.name}__{idx}__{pf.name}"
+                                self.modified_xry.add(self.decl_by_domain[dn].xry_name)
+                                names.append(dn)
+                elif nt.text in self.queues and (self._peek(1) is None or self._peek(1).kind in ("COMMA", "RPAREN")):
+                    self._pop()
+                    q = self.queues[nt.text]
+                    dn_len = f"{q.name}__len"
+                    self.modified_xry.add(self.decl_by_domain[dn_len].xry_name)
+                    names.append(dn_len)
+                    for k in range(q.cap):
+                        dn_s = f"{q.name}__slot_{k}"
+                        self.modified_xry.add(self.decl_by_domain[dn_s].xry_name)
+                        names.append(dn_s)
+                elif nt.text in self.bags and (self._peek(1) is None or self._peek(1).kind in ("COMMA", "RPAREN")):
+                    self._pop()
+                    b = self.bags[nt.text]
+                    dn_len = f"{b.name}__len"
+                    self.modified_xry.add(self.decl_by_domain[dn_len].xry_name)
+                    names.append(dn_len)
+                    for item in b.items:
+                        dn_c = f"{b.name}__cnt_{item}"
+                        self.modified_xry.add(self.decl_by_domain[dn_c].xry_name)
+                        names.append(dn_c)
+                else:
+                    kind, val = self._parse_target_ref(False, False)
+                    if kind != "decl":
+                        raise self._err("expected variable inside `unchanged(...)`")
+                    self.modified_xry.add(val.xry_name)
+                    names.append(val.domain_name)
                 sep = self._peek()
                 if sep is not None and sep.kind == "COMMA":
                     self._pop()
@@ -1065,13 +1527,165 @@ class _ExprParser:
             self._pop()
             return ActorEqSlot(rhs_tok.text, positive=(op_tok.text == "=="))
 
-        # Distinguish boolean/enum/record atom vs integer comparison.
+        # Quantifiers & cardinality aggregates (when `pools` enabled)
+        if t.kind == "IDENT" and t.text in ("forall", "exists") and self.pools_enabled:
+            kw = t.text
+            _pool, conds = self._parse_quantifier_body(kw)
+            if kw == "forall":
+                return conds[0] if len(conds) == 1 else BAnd(tuple(conds))
+            return conds[0] if len(conds) == 1 else BOr(tuple(conds))
+
+        if t.kind == "IDENT" and t.text == "count" and self._peek(1) is not None and self._peek(1).kind == "LPAREN":
+            _pool, conds = self._parse_quantifier_body("count")
+            op_tok = self._peek()
+            if op_tok is None or op_tok.kind != "OP" or op_tok.text not in ("==", "!=", "<", "<=", ">", ">="):
+                raise self._err("`count(...)` must be compared with ==, !=, <, <=, >, or >=")
+            self._pop()
+            k = self._parse_int_const("on RHS of `count(...)` comparison")
+            return _desugar_count(conds, op_tok.text, k, self._err)
+
+        # `<item> ==/!= [next.]<queue>.head`
+        if (
+            self.queues_enabled
+            and t.kind in ("IDENT", "INT")
+            and t.text not in self.bound_vars
+            and (op_t := self._peek(1)) is not None
+            and op_t.kind == "OP"
+            and op_t.text in ("==", "!=")
+        ):
+            saved_pos = self.pos
+            saved_mod = set(self.modified_xry)
+            self._pop()  # item
+            self._pop()  # op
+            try:
+                rhs_next, rhs_parens = self._parse_next_prefix()
+                rhs_t = self._peek()
+                if rhs_t is not None and rhs_t.kind == "IDENT" and rhs_t.text in self.queues:
+                    rkind, rval = self._parse_target_ref(rhs_next, rhs_parens)
+                    if rkind == "queue_head":
+                        q = self.queues[rval]
+                        if t.text not in q.items:
+                            raise self._err(
+                                f"unknown item {t.text!r} for queue {rval!r}" + _did_you_mean(t.text, q.items)
+                            )
+                        return self._queue_head_expr(rval, t.text, op_t.text == "==", rhs_next)
+            except bc.XrySpecError as e:
+                if "unknown item" in str(e) or "is not allowed" in str(e):
+                    raise
+            self.pos = saved_pos
+            self.modified_xry = saved_mod
+
+        # Bound pool variable compile-time slot equality/inequality: `<v1> ==/!= <v2>`
+        if t.kind == "IDENT" and t.text in self.bound_vars and (self._peek(1) is None or self._peek(1).kind != "DOT"):
+            self._pop()
+            op_tok = self._peek()
+            if op_tok is None or op_tok.kind != "OP" or op_tok.text not in ("==", "!="):
+                raise self._err(f"bound pool variable {t.text!r} requires `.<field>` or `==`/`!=` with another bound variable")
+            self._pop()
+            rhs_tok = self._peek()
+            if rhs_tok is None or rhs_tok.kind != "IDENT" or rhs_tok.text not in self.bound_vars:
+                got = rhs_tok.text if rhs_tok else "<eof>"
+                raise self._err(f"expected bound pool variable after `{t.text} {op_tok.text}`, got {got!r}")
+            self._pop()
+            p1, idx1 = self.bound_vars[t.text]
+            p2, idx2 = self.bound_vars[rhs_tok.text]
+            if p1 != p2:
+                raise self._err(
+                    f"cannot compare bound variables {t.text!r} (pool {p1!r}) and {rhs_tok.text!r} (pool {p2!r}) from different pools"
+                )
+            return BConst((idx1 == idx2) if op_tok.text == "==" else (idx1 != idx2))
+
+        # Distinguish boolean/enum/record/container atom vs integer comparison.
         if t.kind == "IDENT":
-            is_next, vname = self._split_next_ident(t.text)
-            decl = self.decl_by_domain.get(vname)
-            if decl is not None and decl.kind in ("flag", "var"):
-                # Make sure it's not misused with comparison operators.
+            saved_pos = self.pos
+            saved_mod = set(self.modified_xry)
+            is_next, had_parens = self._parse_next_prefix()
+            ref_kind, ref_val = self._parse_target_ref(is_next, had_parens)
+
+            if ref_kind == "queue_empty":
+                q = self.queues[ref_val]
+                if is_next:
+                    self.modified_xry.add(self.decl_by_domain[f"{q.name}__len"].xry_name)
+                nxt_tok = self._peek()
+                if nxt_tok is not None and nxt_tok.kind == "OP" and nxt_tok.text in ("==", "!=", "<", "<=", ">", ">="):
+                    raise self._err(f"boolean `{q.name}.empty` cannot be compared with `{nxt_tok.text}`")
+                return IntCmp("==", IVar(f"{q.name}__len", is_next=is_next), IConst(0))
+
+            if ref_kind == "queue_full":
+                q = self.queues[ref_val]
+                if is_next:
+                    self.modified_xry.add(self.decl_by_domain[f"{q.name}__len"].xry_name)
+                nxt_tok = self._peek()
+                if nxt_tok is not None and nxt_tok.kind == "OP" and nxt_tok.text in ("==", "!=", "<", "<=", ">", ">="):
+                    raise self._err(f"boolean `{q.name}.full` cannot be compared with `{nxt_tok.text}`")
+                return IntCmp("==", IVar(f"{q.name}__len", is_next=is_next), IConst(q.cap))
+
+            if ref_kind == "queue_head":
+                q = self.queues[ref_val]
+                op_tok = self._peek()
+                if op_tok is None or op_tok.kind != "OP" or op_tok.text not in ("==", "!="):
+                    raise self._err(f"`{q.name}.head` requires `== <item>` or `!= <item>`")
                 self._pop()
+                vt = self._peek()
+                if vt is None or vt.kind not in ("IDENT", "INT"):
+                    raise self._err(f"expected item after `{q.name}.head {op_tok.text}`")
+                self._pop()
+                if vt.text not in q.items:
+                    raise self._err(f"unknown item {vt.text!r} for queue {q.name!r}" + _did_you_mean(vt.text, q.items))
+                return self._queue_head_expr(q.name, vt.text, op_tok.text == "==", is_next)
+
+            if ref_kind == "queue_contains":
+                qname, item = ref_val
+                q = self.queues[qname]
+                if is_next:
+                    self.modified_xry.add(self.decl_by_domain[f"{qname}__len"].xry_name)
+                    for k in range(q.cap):
+                        self.modified_xry.add(self.decl_by_domain[f"{qname}__slot_{k}"].xry_name)
+                nxt_tok = self._peek()
+                if nxt_tok is not None and nxt_tok.kind == "OP" and nxt_tok.text in ("==", "!=", "<", "<=", ">", ">="):
+                    raise self._err(f"boolean `{qname}.contains(...)` cannot be compared with `{nxt_tok.text}`")
+                terms = tuple(
+                    BAnd(
+                        (
+                            EnumEq(f"{qname}__slot_{k}", item, positive=True, is_next=is_next),
+                            IntCmp(">", IVar(f"{qname}__len", is_next=is_next), IConst(k)),
+                        )
+                    )
+                    for k in range(q.cap)
+                )
+                return terms[0] if len(terms) == 1 else BOr(terms)
+
+            if ref_kind == "bag_empty":
+                b = self.bags[ref_val]
+                if is_next:
+                    self.modified_xry.add(self.decl_by_domain[f"{b.name}__len"].xry_name)
+                nxt_tok = self._peek()
+                if nxt_tok is not None and nxt_tok.kind == "OP" and nxt_tok.text in ("==", "!=", "<", "<=", ">", ">="):
+                    raise self._err(f"boolean `{b.name}.empty` cannot be compared with `{nxt_tok.text}`")
+                return IntCmp("==", IVar(f"{b.name}__len", is_next=is_next), IConst(0))
+
+            if ref_kind == "bag_full":
+                b = self.bags[ref_val]
+                if is_next:
+                    self.modified_xry.add(self.decl_by_domain[f"{b.name}__len"].xry_name)
+                nxt_tok = self._peek()
+                if nxt_tok is not None and nxt_tok.kind == "OP" and nxt_tok.text in ("==", "!=", "<", "<=", ">", ">="):
+                    raise self._err(f"boolean `{b.name}.full` cannot be compared with `{nxt_tok.text}`")
+                return IntCmp("==", IVar(f"{b.name}__len", is_next=is_next), IConst(b.cap))
+
+            if ref_kind == "bag_has":
+                bname, item = ref_val
+                if is_next:
+                    self.modified_xry.add(self.decl_by_domain[f"{bname}__cnt_{item}"].xry_name)
+                nxt_tok = self._peek()
+                if nxt_tok is not None and nxt_tok.kind == "OP" and nxt_tok.text in ("==", "!=", "<", "<=", ">", ">="):
+                    raise self._err(f"boolean `{bname}.has(...)` cannot be compared with `{nxt_tok.text}`")
+                return IntCmp(">", IVar(f"{bname}__cnt_{item}", is_next=is_next), IConst(0))
+
+            assert ref_kind == "decl"
+            decl: VarDecl = ref_val
+            vname = decl.domain_name
+            if decl.kind in ("flag", "var"):
                 if is_next:
                     self.modified_xry.add(decl.xry_name)
                 nxt_tok = self._peek()
@@ -1079,8 +1693,7 @@ class _ExprParser:
                     raise self._err(f"boolean `{vname}` cannot be compared with `{nxt_tok.text}`")
                 return BoolRef(vname, positive=True, is_next=is_next)
 
-            if decl is not None and decl.kind in ("state", "enum"):
-                self._pop()
+            if decl.kind in ("state", "enum"):
                 op_tok = self._peek()
                 if op_tok is None or op_tok.kind != "OP" or op_tok.text not in ("==", "!="):
                     raise self._err(f"`{vname}` requires `== <value>` or `!= <value>`")
@@ -1100,8 +1713,7 @@ class _ExprParser:
                     return StateEq(vt.text, positive=pos, is_next=is_next)
                 return EnumEq(vname, vt.text, positive=pos, is_next=is_next)
 
-            if decl is not None and decl.kind == "record":
-                self._pop()
+            if decl.kind == "record":
                 op_tok = self._peek()
                 if op_tok is not None and op_tok.kind == "IDENT" and op_tok.text == "has_role":
                     self._pop()
@@ -1116,11 +1728,17 @@ class _ExprParser:
                 if op_tok is None or op_tok.kind != "OP" or op_tok.text not in ("==", "!="):
                     raise self._err(f"record slot `{vname}` expects `==`, `!=`, or `has_role`")
                 self._pop()
+                is_next2, had_parens2 = self._parse_next_prefix()
                 rhs_tok = self._peek()
                 if rhs_tok is None or rhs_tok.kind != "IDENT":
                     raise self._err(f"expected `none`, a user, or a record slot after `{vname} {op_tok.text}`")
                 self._pop()
-                is_next2, rname = self._split_next_ident(rhs_tok.text)
+                rname = rhs_tok.text
+                if had_parens2:
+                    rp2 = self._peek()
+                    if rp2 is None or rp2.kind != "RPAREN":
+                        raise self._err("expected ')' after variable inside `next(...)`")
+                    self._pop()
                 if is_next or is_next2:
                     if is_next:
                         self.modified_xry.add(decl.xry_name)
@@ -1136,15 +1754,13 @@ class _ExprParser:
                 if rname in self.records:
                     return RecEqRec(vname, rname, positive=pos, is_next1=is_next, is_next2=is_next2)
                 raise self._err(
-                    f"unknown record operand {rhs_tok.text!r} (expected `none`, a user, or a record slot)"
+                    f"unknown record operand {rname!r} (expected `none`, a user, or a record slot)"
                     + _did_you_mean(rname, self.users | self.records | {"none"})
                 )
 
-            if decl is None or decl.kind not in ("counter", "int"):
-                # Could still be a pure integer constant comparison like `1 == 1` only if valid? Wait: vname is unknown!
-                raise self._err(
-                    f"unknown identifier {vname!r}" + _did_you_mean(vname, set(self.decl_by_domain) | {"true", "false"})
-                )
+            assert decl.kind in ("counter", "int")
+            self.pos = saved_pos
+            self.modified_xry = saved_mod
 
         # Integer comparison: <int_expr> <cmp_op> <int_expr>
         lhs = self._parse_int_expr()
@@ -1186,17 +1802,17 @@ class _ExprParser:
             self._pop()
             return sub
         if t.kind == "IDENT":
-            is_next, vname = self._split_next_ident(t.text)
-            decl = self.decl_by_domain.get(vname)
-            if decl is None or decl.kind not in ("counter", "int"):
+            is_next, had_parens = self._parse_next_prefix()
+            ref_kind, ref_val = self._parse_target_ref(is_next, had_parens)
+            if ref_kind != "decl" or ref_val.kind not in ("counter", "int"):
+                desc = ref_val.domain_name if ref_kind == "decl" else str(ref_val)
                 raise self._err(
-                    f"{t.text!r} is not an integer/counter variable"
-                    + _did_you_mean(vname, [k for k, d in self.decl_by_domain.items() if d.kind in ("counter", "int")])
+                    f"{desc!r} is not an integer/counter variable"
+                    + _did_you_mean(desc, [k for k, d in self.decl_by_domain.items() if d.kind in ("counter", "int")])
                 )
-            self._pop()
             if is_next:
-                self.modified_xry.add(decl.xry_name)
-            return IVar(vname, is_next=is_next)
+                self.modified_xry.add(ref_val.xry_name)
+            return IVar(ref_val.domain_name, is_next=is_next)
         raise self._err(f"expected integer term, got {t.text!r}")
 
 
@@ -1209,6 +1825,28 @@ def _parse_ident_list(text: str, what: str, ln: int | None, fn: str | None) -> l
         if not _IDENT_RE.fullmatch(p):
             raise _spec_err(f"invalid identifier {p!r} in `{what}`", ln, fn)
     return parts
+
+
+def _split_target_refs(text: str) -> list[str]:
+    items: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    for ch in text:
+        if ch == "[":
+            depth += 1
+            cur.append(ch)
+        elif ch == "]" and depth > 0:
+            depth -= 1
+            cur.append(ch)
+        elif depth == 0 and (ch.isspace() or ch == ","):
+            if cur:
+                items.append("".join(cur))
+                cur.clear()
+        else:
+            cur.append(ch)
+    if cur:
+        items.append("".join(cur))
+    return items
 
 
 def _split_top_level_arrow(text: str) -> tuple[str, str] | None:
@@ -1236,9 +1874,16 @@ def _split_top_level_arrow(text: str) -> tuple[str, str] | None:
     return text[:idx].strip(), text[idx + 2 :].strip()
 
 
-def _parse_transition_clauses(body: str, ln: int | None, fn: str | None) -> dict[str, str]:
-    """Split `<when|set|clear|inc|dec|reset|record|clear_record|do> ...` clauses at paren depth 0."""
+def _parse_transition_clauses(
+    body: str,
+    ln: int | None,
+    fn: str | None,
+    *,
+    container_kws: frozenset[str] = frozenset(),
+) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """Split `<when|set|clear|inc|dec|reset|record|clear_record|do|enqueue|dequeue|drop|duplicate> ...` clauses at paren depth 0."""
     # Find spans of clause keywords separated by whitespace outside parentheses.
+    allowed_kws = _CLAUSE_KEYWORDS | container_kws
     spans: list[tuple[int, int, str]] = []
     depth = 0
     i = 0
@@ -1258,28 +1903,32 @@ def _parse_transition_clauses(body: str, ln: int | None, fn: str | None) -> dict
             word = body[i:j]
             prev_ok = i == 0 or body[i - 1].isspace()
             next_ok = j < n and body[j].isspace()
-            if prev_ok and next_ok and word in _CLAUSE_KEYWORDS:
+            if prev_ok and next_ok and word in allowed_kws:
                 spans.append((i, j, word))
             i = j
         else:
             i += 1
 
     clauses: dict[str, str] = {}
+    container_ops: list[tuple[str, str]] = []
     if not spans:
         if body.strip():
             raise _spec_err(f"unrecognized trailing transition clause: {body.strip()!r}", ln, fn)
-        return clauses
+        return clauses, container_ops
     if body[: spans[0][0]].strip():
         raise _spec_err(f"unexpected text before `{spans[0][2]}`: {body[: spans[0][0]].strip()!r}", ln, fn)
     for idx, (_s, e, kw) in enumerate(spans):
-        if kw in clauses:
-            raise _spec_err(f"duplicate `{kw}` clause in transition", ln, fn)
         nxt_start = spans[idx + 1][0] if idx + 1 < len(spans) else n
         val = body[e:nxt_start].strip()
         if not val:
             raise _spec_err(f"`{kw}` clause cannot be empty", ln, fn)
-        clauses[kw] = val
-    return clauses
+        if kw in container_kws:
+            container_ops.append((kw, val))
+        else:
+            if kw in clauses:
+                raise _spec_err(f"duplicate `{kw}` clause in transition", ln, fn)
+            clauses[kw] = val
+    return clauses, container_ops
 
 
 def _strip_optional_when(body: str) -> tuple[str, str]:
@@ -1356,6 +2005,10 @@ def parse_declarative_spec(
     ints: list[tuple[str, int, int]] = []
     enums: list[tuple[str, tuple[str, ...]]] = []
 
+    pools: dict[str, PoolDef] = {}
+    queues: dict[str, QueueDef] = {}
+    bags: dict[str, BagDef] = {}
+
     raw_items: dict[str, list[tuple[int, str | None, str]]] = {
         k: []
         for k in (
@@ -1377,7 +2030,110 @@ def parse_declarative_spec(
 
     all_active_surfaces = set(schema.surface_to_canonical) | set(schema.properties)
 
-    for sl in resolved:
+    def _parse_pool_field(seg: str, pname: str, fln: int | None, ffn: str | None) -> PoolFieldDef:
+        if ":" not in seg:
+            raise _spec_err(f"pool {pname!r} field {seg!r} must have `<name>: <type>`", fln, ffn)
+        fname_raw, ftype_raw = seg.split(":", 1)
+        fname = fname_raw.strip()
+        if not _IDENT_RE.fullmatch(fname):
+            raise _spec_err(f"invalid field name {fname!r} in pool {pname!r}", fln, ffn)
+        type_part = ftype_raw
+        def_part: str | None = None
+        if "=" in ftype_raw:
+            type_part, def_raw = ftype_raw.split("=", 1)
+            def_part = def_raw.strip()
+            if not def_part:
+                raise _spec_err(f"pool {pname!r} field {fname!r}: missing default value after '='", fln, ffn)
+        type_part = type_part.strip()
+        if type_part == "bool":
+            if def_part is not None and def_part not in ("true", "false"):
+                raise _spec_err(
+                    f"pool {pname!r} field {fname!r}: bool default must be 'true' or 'false', got {def_part!r}",
+                    fln,
+                    ffn,
+                )
+            return PoolFieldDef(fname, "bool", (), (def_part == "true") if def_part is not None else None)
+        m_enum = re.fullmatch(r"enum\s*\(([^()]*)\)", type_part)
+        if m_enum:
+            vals = [v.strip() for v in m_enum.group(1).split(",") if v.strip()] if m_enum.group(1).strip() else []
+            if not vals or any(not re.fullmatch(r"[A-Za-z0-9_]+", v) for v in vals):
+                raise _spec_err(f"pool {pname!r} field {fname!r}: invalid enum values in {type_part!r}", fln, ffn)
+            if len(set(vals)) != len(vals):
+                raise _spec_err(f"pool {pname!r} field {fname!r}: duplicate enum value", fln, ffn)
+            if len(vals) > schema.limits["max_enum_values"] or len(vals) > bc.MAX_DOMAIN_VALUES:
+                raise _spec_err(
+                    f"pool {pname!r} field {fname!r} has {len(vals)} enum values (> max_enum_values={schema.limits['max_enum_values']})",
+                    fln,
+                    ffn,
+                )
+            if def_part is not None and def_part not in vals:
+                raise _spec_err(
+                    f"pool {pname!r} field {fname!r}: unknown enum default {def_part!r}" + _did_you_mean(def_part, vals),
+                    fln,
+                    ffn,
+                )
+            return PoolFieldDef(fname, "enum", tuple(vals), def_part)
+        m_int = re.fullmatch(r"int\s+(-?\d+)\.\.(-?\d+)", type_part)
+        if m_int:
+            lo, hi = int(m_int.group(1)), int(m_int.group(2))
+            if lo > hi:
+                raise _spec_err(f"pool {pname!r} field {fname!r}: int bounds {lo}..{hi} have lo > hi", fln, ffn)
+            width = hi - lo + 1
+            if width > schema.limits["max_int_width"] or width > bc.MAX_DOMAIN_VALUES:
+                raise _spec_err(
+                    f"pool {pname!r} field {fname!r} int width ({width}) exceeds limit ({schema.limits['max_int_width']})",
+                    fln,
+                    ffn,
+                )
+            def_int: int | None = None
+            if def_part is not None:
+                if not re.fullmatch(r"-?\d+", def_part):
+                    raise _spec_err(
+                        f"pool {pname!r} field {fname!r}: int default must be an integer, got {def_part!r}", fln, ffn
+                    )
+                def_int = int(def_part)
+                if def_int < lo or def_int > hi:
+                    raise _spec_err(
+                        f"pool {pname!r} field {fname!r}: default {def_int} is outside bounds {lo}..{hi}", fln, ffn
+                    )
+            return PoolFieldDef(fname, "int", (lo, hi), def_int)
+        raise _spec_err(
+            f"pool {pname!r} field {fname!r}: expected `bool`, `enum(v1, ...)`, or `int lo..hi`, got {type_part!r}",
+            fln,
+            ffn,
+        )
+
+    def _split_pool_segments(chunk: str, fln: int | None, ffn: str | None) -> list[str]:
+        segs: list[str] = []
+        cur: list[str] = []
+        depth = 0
+        for ch in chunk:
+            if ch == "(":
+                depth += 1
+                cur.append(ch)
+            elif ch == ")":
+                if depth == 0:
+                    raise _spec_err("unexpected ')' in `pool` field declaration", fln, ffn)
+                depth -= 1
+                cur.append(ch)
+            elif depth == 0 and ch in (";", ","):
+                s = "".join(cur).strip()
+                if s:
+                    segs.append(s)
+                cur.clear()
+            else:
+                cur.append(ch)
+        if depth != 0:
+            raise _spec_err("unclosed '(' in `pool` field declaration", fln, ffn)
+        s = "".join(cur).strip()
+        if s:
+            segs.append(s)
+        return segs
+
+    line_idx = 0
+    while line_idx < len(resolved):
+        sl = resolved[line_idx]
+        line_idx += 1
         ln, fn = sl.line_no, sl.file
         line = sl.text.strip()
         if not line or line.startswith("#"):
@@ -1536,6 +2292,149 @@ def parse_declarative_spec(
                     fn,
                 )
             enums.append((ename, tuple(vals)))
+        elif canon == "pool":
+            if "{" not in rest:
+                raise _spec_err(f"`{head}` needs `<name> <size> {{ <field>: <type> ... }}`", ln, fn)
+            before_brace, after_brace = rest.split("{", 1)
+            hdr_toks = before_brace.split()
+            if len(hdr_toks) != 2:
+                raise _spec_err(f"`{head}` needs `<name> <size> {{ ... }}`", ln, fn)
+            pname, size_str = hdr_toks
+            if not _IDENT_RE.fullmatch(pname):
+                raise _spec_err(f"invalid pool name {pname!r}", ln, fn)
+            if pname in pools:
+                raise _spec_err(f"duplicate pool {pname!r}", ln, fn)
+            if not (size_str.isascii() and size_str.isdigit()):
+                raise _spec_err(f"pool {pname!r} size must be a positive integer, got {size_str!r}", ln, fn)
+            psize = int(size_str)
+            if psize < 1 or psize > schema.limits["max_pool_size"]:
+                raise _spec_err(
+                    f"pool {pname!r} size ({psize}) must be in 1..{schema.limits['max_pool_size']}", ln, fn
+                )
+            if len(pools) + 1 > schema.limits["max_pools"]:
+                raise _spec_err(
+                    f"too many pools ({len(pools) + 1} > max_pools={schema.limits['max_pools']})", ln, fn
+                )
+
+            chunks: list[tuple[int | None, str | None, str]] = []
+            if "}" in after_brace:
+                if "{" in after_brace.split("}", 1)[0]:
+                    raise _spec_err("nested '{' in `pool` block", ln, fn)
+                body_part, trailing = after_brace.split("}", 1)
+                if trailing.strip() and not trailing.strip().startswith("#"):
+                    raise _spec_err(f"unexpected trailing text after '}}' in `pool`: {trailing.strip()!r}", ln, fn)
+                if body_part.strip():
+                    chunks.append((ln, fn, body_part))
+            else:
+                if after_brace.strip() and not after_brace.strip().startswith("#"):
+                    chunks.append((ln, fn, after_brace))
+                closed = False
+                while line_idx < len(resolved):
+                    sl2 = resolved[line_idx]
+                    line_idx += 1
+                    t2 = sl2.text.strip()
+                    if not t2 or t2.startswith("#"):
+                        continue
+                    if "}" in t2:
+                        before_end, trailing = t2.split("}", 1)
+                        if "{" in before_end:
+                            raise _spec_err("nested '{' in `pool` block", sl2.line_no, sl2.file)
+                        if trailing.strip() and not trailing.strip().startswith("#"):
+                            raise _spec_err(
+                                f"unexpected trailing text after '}}' in `pool`: {trailing.strip()!r}",
+                                sl2.line_no,
+                                sl2.file,
+                            )
+                        if before_end.strip():
+                            chunks.append((sl2.line_no, sl2.file, before_end))
+                        closed = True
+                        break
+                    if "{" in t2:
+                        raise _spec_err("nested '{' in `pool` block", sl2.line_no, sl2.file)
+                    chunks.append((sl2.line_no, sl2.file, t2))
+                if not closed:
+                    raise _spec_err(f"unclosed `pool` {pname!r} (missing '}}')", ln, fn)
+
+            pfields: list[PoolFieldDef] = []
+            pfield_map: dict[str, PoolFieldDef] = {}
+            for fln, ffn, chunk in chunks:
+                for seg in _split_pool_segments(chunk, fln, ffn):
+                    pf = _parse_pool_field(seg, pname, fln, ffn)
+                    if pf.name in pfield_map:
+                        raise _spec_err(f"duplicate field {pf.name!r} in pool {pname!r}", fln, ffn)
+                    pfields.append(pf)
+                    pfield_map[pf.name] = pf
+            if not pfields:
+                raise _spec_err(f"pool {pname!r} must declare at least one field", ln, fn)
+            if len(pfields) > schema.limits["max_pool_fields"]:
+                raise _spec_err(
+                    f"pool {pname!r} has {len(pfields)} fields (> max_pool_fields={schema.limits['max_pool_fields']})",
+                    ln,
+                    fn,
+                )
+            pools[pname] = PoolDef(pname, psize, tuple(pfields), pfield_map)
+        elif canon == "queue":
+            m_q = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\s+cap\s+(\d+)\s+of\s*\(([^()]*)\)", rest)
+            if not m_q:
+                raise _spec_err(f"`{head}` needs `<name> cap <C> of (v1, v2, ...)`, got {rest!r}", ln, fn)
+            qname, qcap = m_q.group(1), int(m_q.group(2))
+            if qname in queues:
+                raise _spec_err(f"duplicate queue {qname!r}", ln, fn)
+            if qcap < 1 or qcap > schema.limits["max_queue_cap"]:
+                raise _spec_err(
+                    f"queue {qname!r} capacity ({qcap}) must be in 1..{schema.limits['max_queue_cap']}", ln, fn
+                )
+            if len(queues) + 1 > schema.limits["max_queues"]:
+                raise _spec_err(
+                    f"too many queues ({len(queues) + 1} > max_queues={schema.limits['max_queues']})", ln, fn
+                )
+            if qcap + 1 > schema.limits["max_int_width"] or qcap + 1 > bc.MAX_DOMAIN_VALUES:
+                raise _spec_err(
+                    f"queue {qname!r} capacity width ({qcap + 1}) exceeds max_int_width={schema.limits['max_int_width']}",
+                    ln,
+                    fn,
+                )
+            raw_items_q = [v.strip() for v in m_q.group(3).split(",")] if m_q.group(3).strip() else []
+            if not raw_items_q or any(not re.fullmatch(r"[A-Za-z0-9_]+", v) for v in raw_items_q):
+                raise _spec_err(f"invalid item list in queue {qname!r}: {rest!r}", ln, fn)
+            if "none" in raw_items_q:
+                raise _spec_err(f"queue {qname!r} item list must not contain reserved sentinel 'none'", ln, fn)
+            if len(set(raw_items_q)) != len(raw_items_q):
+                raise _spec_err(f"duplicate item in queue {qname!r}", ln, fn)
+            if len(raw_items_q) + 1 > schema.limits["max_enum_values"] or len(raw_items_q) + 1 > bc.MAX_DOMAIN_VALUES:
+                raise _spec_err(
+                    f"queue {qname!r} has too many item types ({len(raw_items_q) + 1} > max_enum_values={schema.limits['max_enum_values']})",
+                    ln,
+                    fn,
+                )
+            queues[qname] = QueueDef(qname, qcap, tuple(raw_items_q))
+        elif canon == "bag":
+            m_b = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\s+cap\s+(\d+)\s+of\s*\(([^()]*)\)", rest)
+            if not m_b:
+                raise _spec_err(f"`{head}` needs `<name> cap <C> of (v1, v2, ...)`, got {rest!r}", ln, fn)
+            bname, bcap = m_b.group(1), int(m_b.group(2))
+            if bname in bags:
+                raise _spec_err(f"duplicate bag {bname!r}", ln, fn)
+            if bcap < 1 or bcap > schema.limits["max_bag_cap"]:
+                raise _spec_err(
+                    f"bag {bname!r} capacity ({bcap}) must be in 1..{schema.limits['max_bag_cap']}", ln, fn
+                )
+            if len(bags) + 1 > schema.limits["max_bags"]:
+                raise _spec_err(
+                    f"too many bags ({len(bags) + 1} > max_bags={schema.limits['max_bags']})", ln, fn
+                )
+            if bcap + 1 > schema.limits["max_int_width"] or bcap + 1 > bc.MAX_DOMAIN_VALUES:
+                raise _spec_err(
+                    f"bag {bname!r} capacity width ({bcap + 1}) exceeds max_int_width={schema.limits['max_int_width']}",
+                    ln,
+                    fn,
+                )
+            raw_items_b = [v.strip() for v in m_b.group(3).split(",")] if m_b.group(3).strip() else []
+            if not raw_items_b or any(not re.fullmatch(r"[A-Za-z0-9_]+", v) for v in raw_items_b):
+                raise _spec_err(f"invalid item list in bag {bname!r}: {rest!r}", ln, fn)
+            if len(set(raw_items_b)) != len(raw_items_b):
+                raise _spec_err(f"duplicate item in bag {bname!r}", ln, fn)
+            bags[bname] = BagDef(bname, bcap, tuple(raw_items_b))
         else:
             if not rest:
                 raise _spec_err(f"`{head}` requires an argument", ln, fn)
@@ -1583,22 +2482,43 @@ def parse_declarative_spec(
     # Check identifier disjointness & build VarDecls
     decls: list[VarDecl] = []
     decl_by_domain: dict[str, VarDecl] = {}
+    used_xry_names: set[str] = set()
     reserved_vars = set(_RESERVED_BASE)
     if users or records:
         reserved_vars.update({"none", "actor", "has_role"})
+    if schema.features["pools"]:
+        reserved_vars.update({"forall", "exists", "count", "in"})
+    if schema.features["queues"]:
+        reserved_vars.add("none")
+    active_container_kws: frozenset[str] = frozenset(
+        (_QUEUE_CLAUSE_KEYWORDS if schema.features["queues"] else frozenset())
+        | (_BAG_CLAUSE_KEYWORDS if schema.features["bags"] else frozenset())
+    )
     if schema.features["state_machine"]:
         reserved_vars.add("state")
         reserved_vars.update(_CLAUSE_KEYWORDS)
+        reserved_vars.update(active_container_kws)
 
     def _add_decl(d: VarDecl) -> None:
         if d.domain_name in decl_by_domain:
             raise _spec_err(f"duplicate declaration of {d.domain_name!r}", None, source_name)
+        if d.xry_name in used_xry_names:
+            raise _spec_err(f"variable name {d.domain_name!r} collides in lowered IR", None, source_name)
         if d.domain_name != "state" and d.domain_name in reserved_vars:
             raise _spec_err(f"variable name {d.domain_name!r} is reserved in this domain", None, source_name)
         if users and (d.domain_name in users or d.domain_name in role_set):
             raise _spec_err(f"variable name {d.domain_name!r} collides with a user or role", None, source_name)
         decl_by_domain[d.domain_name] = d
+        used_xry_names.add(d.xry_name)
         decls.append(d)
+
+    def _check_container_name(cname: str, kind_label: str) -> None:
+        if cname in decl_by_domain:
+            raise _spec_err(f"{kind_label} {cname!r} collides with declared variable", None, source_name)
+        if cname in reserved_vars:
+            raise _spec_err(f"{kind_label} name {cname!r} is reserved in this domain", None, source_name)
+        if users and (cname in users or cname in role_set):
+            raise _spec_err(f"{kind_label} name {cname!r} collides with a user or role", None, source_name)
 
     if states:
         _add_decl(VarDecl("state", "wf_state", "state", tuple(states), tuple(f"st_{s}" for s in states)))
@@ -1618,6 +2538,40 @@ def parse_declarative_spec(
     for rname in records:
         rec_vals = ("none", *u_order)
         _add_decl(VarDecl(rname, f"rec_{rname}", "record", rec_vals, tuple(f"u_{u}" for u in rec_vals)))
+
+    for pname, pool in pools.items():
+        _check_container_name(pname, "pool")
+        if pname in queues or pname in bags:
+            raise _spec_err(f"pool {pname!r} collides with queue/bag name", None, source_name)
+        for idx in range(pool.size):
+            for pf in pool.fields:
+                dn = f"{pname}__{idx}__{pf.name}"
+                xn = f"pl_{len(pname)}_{pname}__{idx}__{pf.name}"
+                if pf.kind == "bool":
+                    _add_decl(VarDecl(dn, xn, "var"))
+                elif pf.kind == "enum":
+                    _add_decl(VarDecl(dn, xn, "enum", pf.values, tuple(f"ev_{v}" for v in pf.values)))
+                else:
+                    vals = tuple(range(pf.values[0], pf.values[1] + 1))
+                    _add_decl(VarDecl(dn, xn, "int", vals, vals))
+
+    for qname, q in queues.items():
+        _check_container_name(qname, "queue")
+        if qname in bags:
+            raise _spec_err(f"queue {qname!r} collides with bag name", None, source_name)
+        len_vals = tuple(range(0, q.cap + 1))
+        _add_decl(VarDecl(f"{qname}__len", f"q_{len(qname)}_{qname}__len", "int", len_vals, len_vals))
+        slot_vals = ("none", *q.items)
+        slot_xvals = tuple(f"ev_{v}" for v in slot_vals)
+        for k in range(q.cap):
+            _add_decl(VarDecl(f"{qname}__slot_{k}", f"q_{len(qname)}_{qname}__slot_{k}", "enum", slot_vals, slot_xvals))
+
+    for bname, b in bags.items():
+        _check_container_name(bname, "bag")
+        cnt_vals = tuple(range(0, b.cap + 1))
+        _add_decl(VarDecl(f"{bname}__len", f"b_{len(bname)}_{bname}__len", "int", cnt_vals, cnt_vals))
+        for item in b.items:
+            _add_decl(VarDecl(f"{bname}__cnt_{item}", f"b_{len(bname)}_{bname}__cnt_{item}", "int", cnt_vals, cnt_vals))
 
     if not decls:
         raise _spec_err("spec declares no state variables", None, source_name)
@@ -1639,6 +2593,7 @@ def parse_declarative_spec(
         allow_actor: bool = False,
         tmap: dict[str, TransitionMeta] | None = None,
         act_names: set[str] | None = None,
+        bound_vars: dict[str, tuple[str, int]] | None = None,
     ) -> tuple[BoolExpr, set[str]]:
         p = _ExprParser(
             expr_str,
@@ -1654,10 +2609,17 @@ def parse_declarative_spec(
             ln=ln,
             fn=fn,
             where=where,
+            pools=pools,
+            queues=queues,
+            bags=bags,
+            bound_vars=bound_vars,
+            pools_enabled=bool(schema.features["pools"]),
+            queues_enabled=bool(schema.features["queues"]),
+            bags_enabled=bool(schema.features["bags"]),
         )
         return p.parse_full()
 
-    # Initializations (initial state, flags=false, counters=0, records=none, plus explicit init directives)
+    # Initializations (initial state, flags=false, counters=0, records=none, pool/queue/bag defaults, plus explicit init)
     inits: list[BoolExpr] = []
     if initial_state is not None:
         inits.append(StateEq(initial_state, positive=True))
@@ -1668,6 +2630,26 @@ def parse_declarative_spec(
         inits.append(IntCmp("==", IVar(cname), IConst(init_v)))
     for rname in records:
         inits.append(RecEqUser(rname, "none", positive=True))
+    for pname, pool in pools.items():
+        for idx in range(pool.size):
+            for pf in pool.fields:
+                if pf.default is None:
+                    continue
+                dn = f"{pname}__{idx}__{pf.name}"
+                if pf.kind == "bool":
+                    inits.append(BoolRef(dn, positive=bool(pf.default)))
+                elif pf.kind == "enum":
+                    inits.append(EnumEq(dn, pf.default, positive=True))
+                else:
+                    inits.append(IntCmp("==", IVar(dn), IConst(int(pf.default))))
+    for qname, q in queues.items():
+        inits.append(IntCmp("==", IVar(f"{qname}__len"), IConst(0)))
+        for k in range(q.cap):
+            inits.append(EnumEq(f"{qname}__slot_{k}", "none", positive=True))
+    for bname, b in bags.items():
+        inits.append(IntCmp("==", IVar(f"{bname}__len"), IConst(0)))
+        for item in b.items:
+            inits.append(IntCmp("==", IVar(f"{bname}__cnt_{item}"), IConst(0)))
     for ln, fn, e_str in raw_items["init"]:
         e_ast, _ = _parse_expr(e_str, ln, fn, schema.keywords["init"])
         inits.append(e_ast)
@@ -1683,19 +2665,329 @@ def parse_declarative_spec(
 
     # Parse `transition` and `action` declarations
     seen_tr_names: set[str] = set()
+    seen_inst_names: set[str] = set()
     parsed_transitions: list[
-        tuple[int, str | None, str, str, str, tuple[str, ...], BoolExpr, list[BoolExpr], set[str], tuple[str, ...]]
+        tuple[int, str | None, str, str, str, str, tuple[str, ...], BoolExpr, list[BoolExpr], set[str], tuple[str, ...]]
     ] = []
-    raw_actions: list[ActionDef] = []
+    raw_actions: list[tuple[str, ActionDef]] = []  # (parent_name, ActionDef)
+
+    def _parse_tr_params(raw_hdr: str, kind_kw: str, ln: int | None, fn: str | None) -> tuple[str, list[tuple[str, str]]]:
+        s = raw_hdr.strip()
+        if "(" not in s:
+            return s, []
+        if not schema.features["pools"]:
+            raise _spec_err(f"parameterized `{kind_kw}` requires `pools` feature to be enabled", ln, fn)
+        m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)", s)
+        if not m:
+            raise _spec_err(f"invalid parameterized `{kind_kw}` header {s!r}", ln, fn)
+        base_name = m.group(1)
+        plist_raw = m.group(2).strip()
+        if not plist_raw:
+            raise _spec_err(f"`{kind_kw}` {base_name!r} parameter list cannot be empty", ln, fn)
+        params: list[tuple[str, str]] = []
+        seen_pv: set[str] = set()
+        for part in plist_raw.split(","):
+            mp = re.fullmatch(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z_][A-Za-z0-9_]*)\s*", part)
+            if not mp:
+                raise _spec_err(f"`{kind_kw}` {base_name!r} parameter must have `<var> in <pool>`, got {part.strip()!r}", ln, fn)
+            vname, pname = mp.group(1), mp.group(2)
+            if vname in seen_pv:
+                raise _spec_err(f"duplicate parameter {vname!r} in `{kind_kw}` {base_name!r}", ln, fn)
+            if (
+                vname in reserved_vars
+                or vname in decl_by_domain
+                or vname in pools
+                or vname in queues
+                or vname in bags
+                or vname in state_set
+                or vname in role_set
+                or vname in user_set
+                or vname in rec_set
+            ):
+                raise _spec_err(f"parameter {vname!r} in `{kind_kw}` {base_name!r} collides with reserved or declared symbol", ln, fn)
+            if pname not in pools:
+                raise _spec_err(
+                    f"`{kind_kw}` {base_name!r}: unknown pool {pname!r}" + _did_you_mean(pname, pools), ln, fn
+                )
+            seen_pv.add(vname)
+            params.append((vname, pname))
+        return base_name, params
+
+    def _resolve_target_ref_name(tok: str, what: str, bound_vars: dict[str, tuple[str, int]], ln: int | None, fn: str | None) -> str:
+        if "." not in tok and "[" not in tok:
+            if not _IDENT_RE.fullmatch(tok):
+                raise _spec_err(f"invalid identifier {tok!r} in `{what}`", ln, fn)
+            return tok
+        m_idx = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\[\s*(-?\d+)\s*\]\.([A-Za-z_][A-Za-z0-9_]*)", tok)
+        if m_idx:
+            pname, idx_val, fname = m_idx.group(1), int(m_idx.group(2)), m_idx.group(3)
+            if pname not in pools:
+                raise _spec_err(f"`{what}`: unknown pool {pname!r}" + _did_you_mean(pname, pools), ln, fn)
+            pool = pools[pname]
+            if idx_val < 0 or idx_val >= pool.size:
+                raise _spec_err(f"`{what}`: pool {pname!r} index {idx_val} out of bounds 0..{pool.size - 1}", ln, fn)
+            if fname not in pool.field_map:
+                raise _spec_err(
+                    f"`{what}`: unknown field {fname!r} on pool {pname!r}" + _did_you_mean(fname, pool.field_map), ln, fn
+                )
+            return f"{pname}__{idx_val}__{fname}"
+        m_bnd = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)", tok)
+        if m_bnd:
+            vname, fname = m_bnd.group(1), m_bnd.group(2)
+            if vname not in bound_vars:
+                raise _spec_err(f"`{what}`: unknown bound variable {vname!r}", ln, fn)
+            pname, slot_idx = bound_vars[vname]
+            pool = pools[pname]
+            if fname not in pool.field_map:
+                raise _spec_err(
+                    f"`{what}`: unknown field {fname!r} on pool {pname!r}" + _did_you_mean(fname, pool.field_map), ln, fn
+                )
+            return f"{pname}__{slot_idx}__{fname}"
+        raise _spec_err(f"invalid variable reference {tok!r} in `{what}`", ln, fn)
+
+    def _parse_target_list(text: str, what: str, bound_vars: dict[str, tuple[str, int]], ln: int | None, fn: str | None) -> list[str]:
+        parts = _split_target_refs(text)
+        if not parts:
+            raise _spec_err(f"`{what}` expects at least one target", ln, fn)
+        return [_resolve_target_ref_name(p, what, bound_vars, ln, fn) for p in parts]
+
+    def _compile_clauses(
+        who_label: str,
+        clauses: dict[str, str],
+        container_ops: list[tuple[str, str]],
+        bound_vars: dict[str, tuple[str, int]],
+        *,
+        allow_actor: bool,
+        allow_records: bool,
+        guard_parts: list[BoolExpr],
+        eff_parts: list[BoolExpr],
+        mod_xry: set[str],
+        ln: int | None,
+        fn: str | None,
+    ) -> list[str]:
+        if "when" in clauses:
+            w_ast, _ = _parse_expr(
+                clauses["when"],
+                ln,
+                fn,
+                f"{who_label} when",
+                allow_next=False,
+                allow_actor=allow_actor,
+                bound_vars=bound_vars,
+            )
+            guard_parts.append(w_ast)
+
+        set_bools = set(_parse_target_list(clauses["set"], "set", bound_vars, ln, fn)) if "set" in clauses else set()
+        clr_bools = set(_parse_target_list(clauses["clear"], "clear", bound_vars, ln, fn)) if "clear" in clauses else set()
+        overlap_b = sorted(set_bools & clr_bools)
+        if overlap_b:
+            raise _spec_err(f"{who_label} both sets and clears {', '.join(overlap_b)}", ln, fn)
+        for bname in sorted(set_bools | clr_bools):
+            bd = decl_by_domain.get(bname)
+            if bd is None or bd.kind not in ("flag", "var"):
+                raise _spec_err(f"{who_label}: unknown boolean {bname!r}", ln, fn)
+            mod_xry.add(bd.xry_name)
+            eff_parts.append(BoolRef(bname, positive=(bname in set_bools), is_next=True))
+
+        inc_ints = _parse_target_list(clauses["inc"], "inc", bound_vars, ln, fn) if "inc" in clauses else []
+        dec_ints = _parse_target_list(clauses["dec"], "dec", bound_vars, ln, fn) if "dec" in clauses else []
+        rst_ints = _parse_target_list(clauses["reset"], "reset", bound_vars, ln, fn) if "reset" in clauses else []
+        seen_int_ops: set[str] = set()
+        for kind_op, lst in (("inc", inc_ints), ("dec", dec_ints), ("reset", rst_ints)):
+            for iname in lst:
+                if iname in seen_int_ops:
+                    raise _spec_err(f"{who_label} modifies counter/int {iname!r} multiple times", ln, fn)
+                seen_int_ops.add(iname)
+                id_decl = decl_by_domain.get(iname)
+                if id_decl is None or id_decl.kind not in ("counter", "int"):
+                    raise _spec_err(f"{who_label}: unknown counter/int {iname!r}", ln, fn)
+                lo, hi = id_decl.values[0], id_decl.values[-1]
+                mod_xry.add(id_decl.xry_name)
+                if kind_op == "inc":
+                    guard_parts.append(IntCmp("<", IVar(iname), IConst(hi)))
+                    eff_parts.append(IntCmp("==", IVar(iname, is_next=True), IBin("+", IVar(iname), IConst(1))))
+                elif kind_op == "dec":
+                    guard_parts.append(IntCmp(">", IVar(iname), IConst(lo)))
+                    eff_parts.append(IntCmp("==", IVar(iname, is_next=True), IBin("-", IVar(iname), IConst(1))))
+                else:
+                    rval = 0 if lo <= 0 <= hi else lo
+                    eff_parts.append(IntCmp("==", IVar(iname, is_next=True), IConst(rval)))
+
+        rec_slots = _parse_ident_list(clauses["record"], "record", ln, fn) if "record" in clauses else []
+        clr_rec_slots = (
+            _parse_ident_list(clauses["clear_record"], "clear_record", ln, fn) if "clear_record" in clauses else []
+        )
+        if (rec_slots or clr_rec_slots) and not allow_records:
+            raise _spec_err(f"`record`/`clear_record` require at least one `{schema.keywords['user']}`", ln, fn)
+        overlap_r = sorted(set(rec_slots) & set(clr_rec_slots))
+        if overlap_r:
+            raise _spec_err(f"{who_label} both records and clears {', '.join(overlap_r)}", ln, fn)
+        for sname in rec_slots + clr_rec_slots:
+            if sname not in rec_set:
+                raise _spec_err(f"{who_label}: unknown record slot {sname!r}", ln, fn)
+            mod_xry.add(decl_by_domain[sname].xry_name)
+        for sname in clr_rec_slots:
+            eff_parts.append(RecEqUser(sname, "none", positive=True, is_next=True))
+
+        seen_containers: set[str] = set()
+        for kw, val in container_ops:
+            toks = [p for p in val.replace(",", " ").split() if p]
+            if not toks:
+                raise _spec_err(f"{who_label}: `{kw}` requires a container name", ln, fn)
+            cname = toks[0]
+            if cname in seen_containers:
+                raise _spec_err(f"{who_label} modifies container {cname!r} multiple times", ln, fn)
+            seen_containers.add(cname)
+
+            if kw == "enqueue":
+                if len(toks) != 2:
+                    raise _spec_err(f"{who_label}: `enqueue` needs `<queue|bag> <item>`, got {val!r}", ln, fn)
+                item = toks[1]
+                if cname in queues:
+                    q = queues[cname]
+                    if item not in q.items:
+                        raise _spec_err(
+                            f"{who_label}: unknown item {item!r} for queue {cname!r}" + _did_you_mean(item, q.items),
+                            ln,
+                            fn,
+                        )
+                    len_dn = f"{cname}__len"
+                    mod_xry.add(decl_by_domain[len_dn].xry_name)
+                    guard_parts.append(IntCmp("<", IVar(len_dn), IConst(q.cap)))
+                    eff_parts.append(IntCmp("==", IVar(len_dn, is_next=True), IBin("+", IVar(len_dn), IConst(1))))
+                    for k in range(q.cap):
+                        slot_dn = f"{cname}__slot_{k}"
+                        mod_xry.add(decl_by_domain[slot_dn].xry_name)
+                        eff_parts.append(
+                            BImp(IntCmp("==", IVar(len_dn), IConst(k)), EnumEq(slot_dn, item, positive=True, is_next=True))
+                        )
+                        eff_parts.append(BImp(IntCmp("!=", IVar(len_dn), IConst(k)), UnchangedExpr((slot_dn,))))
+                elif cname in bags:
+                    b = bags[cname]
+                    if item not in b.items:
+                        raise _spec_err(
+                            f"{who_label}: unknown item {item!r} for bag {cname!r}" + _did_you_mean(item, b.items),
+                            ln,
+                            fn,
+                        )
+                    len_dn = f"{cname}__len"
+                    cnt_dn = f"{cname}__cnt_{item}"
+                    mod_xry.add(decl_by_domain[len_dn].xry_name)
+                    mod_xry.add(decl_by_domain[cnt_dn].xry_name)
+                    guard_parts.append(IntCmp("<", IVar(len_dn), IConst(b.cap)))
+                    eff_parts.append(IntCmp("==", IVar(len_dn, is_next=True), IBin("+", IVar(len_dn), IConst(1))))
+                    eff_parts.append(IntCmp("==", IVar(cnt_dn, is_next=True), IBin("+", IVar(cnt_dn), IConst(1))))
+                else:
+                    raise _spec_err(
+                        f"{who_label}: unknown queue/bag {cname!r}" + _did_you_mean(cname, set(queues) | set(bags)),
+                        ln,
+                        fn,
+                    )
+            elif kw == "dequeue":
+                if cname in queues:
+                    if len(toks) not in (1, 2):
+                        raise _spec_err(f"{who_label}: `dequeue` on queue needs `<queue> [<item>]`, got {val!r}", ln, fn)
+                    q = queues[cname]
+                    len_dn = f"{cname}__len"
+                    mod_xry.add(decl_by_domain[len_dn].xry_name)
+                    guard_parts.append(IntCmp(">", IVar(len_dn), IConst(0)))
+                    if len(toks) == 2:
+                        item = toks[1]
+                        if item not in q.items:
+                            raise _spec_err(
+                                f"{who_label}: unknown item {item!r} for queue {cname!r}" + _did_you_mean(item, q.items),
+                                ln,
+                                fn,
+                            )
+                        guard_parts.append(EnumEq(f"{cname}__slot_0", item, positive=True))
+                    eff_parts.append(IntCmp("==", IVar(len_dn, is_next=True), IBin("-", IVar(len_dn), IConst(1))))
+                    for k in range(q.cap - 1):
+                        s_cur = f"{cname}__slot_{k}"
+                        s_nxt = f"{cname}__slot_{k + 1}"
+                        mod_xry.add(decl_by_domain[s_cur].xry_name)
+                        eff_parts.append(EnumEqEnum(s_cur, s_nxt, positive=True, is_next1=True, is_next2=False))
+                    last_s = f"{cname}__slot_{q.cap - 1}"
+                    mod_xry.add(decl_by_domain[last_s].xry_name)
+                    eff_parts.append(EnumEq(last_s, "none", positive=True, is_next=True))
+                elif cname in bags:
+                    if len(toks) != 2:
+                        raise _spec_err(f"{who_label}: `dequeue` on bag {cname!r} needs `dequeue {cname} <item>`", ln, fn)
+                    item = toks[1]
+                    b = bags[cname]
+                    if item not in b.items:
+                        raise _spec_err(
+                            f"{who_label}: unknown item {item!r} for bag {cname!r}" + _did_you_mean(item, b.items),
+                            ln,
+                            fn,
+                        )
+                    len_dn = f"{cname}__len"
+                    cnt_dn = f"{cname}__cnt_{item}"
+                    mod_xry.add(decl_by_domain[len_dn].xry_name)
+                    mod_xry.add(decl_by_domain[cnt_dn].xry_name)
+                    guard_parts.append(IntCmp(">", IVar(cnt_dn), IConst(0)))
+                    guard_parts.append(IntCmp(">", IVar(len_dn), IConst(0)))
+                    eff_parts.append(IntCmp("==", IVar(len_dn, is_next=True), IBin("-", IVar(len_dn), IConst(1))))
+                    eff_parts.append(IntCmp("==", IVar(cnt_dn, is_next=True), IBin("-", IVar(cnt_dn), IConst(1))))
+                else:
+                    raise _spec_err(
+                        f"{who_label}: unknown queue/bag {cname!r}" + _did_you_mean(cname, set(queues) | set(bags)),
+                        ln,
+                        fn,
+                    )
+            elif kw in ("drop", "duplicate"):
+                if len(toks) != 2:
+                    raise _spec_err(f"{who_label}: `{kw}` needs `<bag> <item>`, got {val!r}", ln, fn)
+                if cname not in bags:
+                    raise _spec_err(f"{who_label}: unknown bag {cname!r}" + _did_you_mean(cname, bags), ln, fn)
+                b = bags[cname]
+                item = toks[1]
+                if item not in b.items:
+                    raise _spec_err(
+                        f"{who_label}: unknown item {item!r} for bag {cname!r}" + _did_you_mean(item, b.items),
+                        ln,
+                        fn,
+                    )
+                len_dn = f"{cname}__len"
+                cnt_dn = f"{cname}__cnt_{item}"
+                mod_xry.add(decl_by_domain[len_dn].xry_name)
+                mod_xry.add(decl_by_domain[cnt_dn].xry_name)
+                if kw == "drop":
+                    guard_parts.append(IntCmp(">", IVar(cnt_dn), IConst(0)))
+                    guard_parts.append(IntCmp(">", IVar(len_dn), IConst(0)))
+                    eff_parts.append(IntCmp("==", IVar(len_dn, is_next=True), IBin("-", IVar(len_dn), IConst(1))))
+                    eff_parts.append(IntCmp("==", IVar(cnt_dn, is_next=True), IBin("-", IVar(cnt_dn), IConst(1))))
+                else:
+                    guard_parts.append(IntCmp(">", IVar(cnt_dn), IConst(0)))
+                    guard_parts.append(IntCmp("<", IVar(len_dn), IConst(b.cap)))
+                    eff_parts.append(IntCmp("==", IVar(len_dn, is_next=True), IBin("+", IVar(len_dn), IConst(1))))
+                    eff_parts.append(IntCmp("==", IVar(cnt_dn, is_next=True), IBin("+", IVar(cnt_dn), IConst(1))))
+
+        if "do" in clauses:
+            do_expr, do_mods = _parse_expr(
+                clauses["do"], ln, fn, f"{who_label} do", allow_next=True, bound_vars=bound_vars
+            )
+            mod_xry.update(do_mods)
+            eff_parts.append(do_expr)
+
+        return rec_slots
 
     for ln, fn, body in raw_items["transition"]:
         if ":" not in body:
             raise _spec_err(f"`{schema.keywords['transition']}` needs `<name>: <src> -> <dst> ...`", ln, fn)
         tname_raw, rest_tr = body.split(":", 1)
-        tname = tname_raw.strip()
+        tname, tr_params = _parse_tr_params(tname_raw, schema.keywords["transition"], ln, fn)
         if not _IDENT_RE.fullmatch(tname) or (users and "__" in tname):
             raise _spec_err(f"invalid transition name {tname!r}", ln, fn)
-        if tname in seen_tr_names or tname in decl_by_domain or tname in user_set or tname in role_set:
+        if (
+            tname in seen_tr_names
+            or tname in seen_inst_names
+            or tname in decl_by_domain
+            or tname in user_set
+            or tname in role_set
+            or tname in pools
+            or tname in queues
+            or tname in bags
+        ):
             raise _spec_err(f"transition name {tname!r} is already used", ln, fn)
         seen_tr_names.add(tname)
 
@@ -1717,7 +3009,7 @@ def parse_declarative_spec(
         if tail.startswith("by ") or tail == "by":
             after_by = tail[2:].strip()
             clause_pos = len(after_by)
-            for kw in _CLAUSE_KEYWORDS:
+            for kw in _CLAUSE_KEYWORDS | active_container_kws:
                 m_kw = re.search(rf"(?:^|\s){kw}(?:\s|$)", after_by)
                 if m_kw and m_kw.start() < clause_pos:
                     clause_pos = m_kw.start()
@@ -1738,101 +3030,119 @@ def parse_declarative_spec(
         elif roles:
             raise _spec_err(f"transition {tname!r} requires `by <role>`", ln, fn)
 
-        clauses = _parse_transition_clauses(tail, ln, fn)
-        guard_parts: list[BoolExpr] = []
-        if src != "*":
-            guard_parts.append(StateEq(src, positive=True))
-        if "when" in clauses:
-            w_ast, _ = _parse_expr(
-                clauses["when"],
+        clauses, container_ops = _parse_transition_clauses(tail, ln, fn, container_kws=active_container_kws)
+        combos = list(itertools.product(*(range(pools[pn].size) for _vn, pn in tr_params))) if tr_params else [()]
+        if len(parsed_transitions) + len(combos) > schema.limits["max_transitions"] and not users:
+            raise _spec_err(
+                f"too many transitions/actions (>{schema.limits['max_transitions']})",
                 ln,
                 fn,
-                f"transition {tname} when",
-                allow_next=False,
-                allow_actor=bool(users),
             )
-            guard_parts.append(w_ast)
+        for combo in combos:
+            bound = {vn: (pn, idx) for (vn, pn), idx in zip(tr_params, combo)}
+            inst_name = tname if not tr_params else f"{tname}__{'__'.join(str(idx) for idx in combo)}"
+            if inst_name in seen_inst_names or (tr_params and (inst_name in seen_tr_names or inst_name in decl_by_domain)):
+                raise _spec_err(f"expanded transition name {inst_name!r} collides", ln, fn)
+            seen_inst_names.add(inst_name)
 
-        eff_parts: list[BoolExpr] = []
-        mod_xry: set[str] = set()
-        if dst != "*":
-            eff_parts.append(StateEq(dst, positive=True, is_next=True))
-            mod_xry.add(decl_by_domain["state"].xry_name)
+            guard_parts: list[BoolExpr] = []
+            if src != "*":
+                guard_parts.append(StateEq(src, positive=True))
+            eff_parts: list[BoolExpr] = []
+            mod_xry: set[str] = set()
+            if dst != "*":
+                eff_parts.append(StateEq(dst, positive=True, is_next=True))
+                mod_xry.add(decl_by_domain["state"].xry_name)
 
-        set_bools = set(_parse_ident_list(clauses["set"], "set", ln, fn)) if "set" in clauses else set()
-        clr_bools = set(_parse_ident_list(clauses["clear"], "clear", ln, fn)) if "clear" in clauses else set()
-        overlap_b = sorted(set_bools & clr_bools)
-        if overlap_b:
-            raise _spec_err(f"transition {tname!r} both sets and clears {', '.join(overlap_b)}", ln, fn)
-        for bname in sorted(set_bools | clr_bools):
-            bd = decl_by_domain.get(bname)
-            if bd is None or bd.kind not in ("flag", "var"):
-                raise _spec_err(f"transition {tname!r}: unknown boolean {bname!r}", ln, fn)
-            mod_xry.add(bd.xry_name)
-            eff_parts.append(BoolRef(bname, positive=(bname in set_bools), is_next=True))
-
-        inc_ints = _parse_ident_list(clauses["inc"], "inc", ln, fn) if "inc" in clauses else []
-        dec_ints = _parse_ident_list(clauses["dec"], "dec", ln, fn) if "dec" in clauses else []
-        rst_ints = _parse_ident_list(clauses["reset"], "reset", ln, fn) if "reset" in clauses else []
-        seen_int_ops: set[str] = set()
-        for kind_op, lst in (("inc", inc_ints), ("dec", dec_ints), ("reset", rst_ints)):
-            for iname in lst:
-                if iname in seen_int_ops:
-                    raise _spec_err(f"transition {tname!r} modifies counter/int {iname!r} multiple times", ln, fn)
-                seen_int_ops.add(iname)
-                id_decl = decl_by_domain.get(iname)
-                if id_decl is None or id_decl.kind not in ("counter", "int"):
-                    raise _spec_err(f"transition {tname!r}: unknown counter/int {iname!r}", ln, fn)
-                lo, hi = id_decl.values[0], id_decl.values[-1]
-                mod_xry.add(id_decl.xry_name)
-                if kind_op == "inc":
-                    guard_parts.append(IntCmp("<", IVar(iname), IConst(hi)))
-                    eff_parts.append(IntCmp("==", IVar(iname, is_next=True), IBin("+", IVar(iname), IConst(1))))
-                elif kind_op == "dec":
-                    guard_parts.append(IntCmp(">", IVar(iname), IConst(lo)))
-                    eff_parts.append(IntCmp("==", IVar(iname, is_next=True), IBin("-", IVar(iname), IConst(1))))
-                else:
-                    rval = 0 if lo <= 0 <= hi else lo
-                    eff_parts.append(IntCmp("==", IVar(iname, is_next=True), IConst(rval)))
-
-        rec_slots = _parse_ident_list(clauses["record"], "record", ln, fn) if "record" in clauses else []
-        clr_rec_slots = (
-            _parse_ident_list(clauses["clear_record"], "clear_record", ln, fn) if "clear_record" in clauses else []
-        )
-        if (rec_slots or clr_rec_slots) and not users:
-            raise _spec_err(f"`record`/`clear_record` require at least one `{schema.keywords['user']}`", ln, fn)
-        overlap_r = sorted(set(rec_slots) & set(clr_rec_slots))
-        if overlap_r:
-            raise _spec_err(f"transition {tname!r} both records and clears {', '.join(overlap_r)}", ln, fn)
-        for sname in rec_slots + clr_rec_slots:
-            if sname not in rec_set:
-                raise _spec_err(f"transition {tname!r}: unknown record slot {sname!r}", ln, fn)
-            mod_xry.add(decl_by_domain[sname].xry_name)
-        for sname in clr_rec_slots:
-            eff_parts.append(RecEqUser(sname, "none", positive=True, is_next=True))
-
-        if "do" in clauses:
-            do_expr, do_mods = _parse_expr(clauses["do"], ln, fn, f"transition {tname} do", allow_next=True)
-            mod_xry.update(do_mods)
-            eff_parts.append(do_expr)
-
-        raw_guard = BAnd(tuple(guard_parts)) if guard_parts else BConst(True)
-        parsed_transitions.append((ln, fn, tname, src, dst, tuple(tr_roles), raw_guard, eff_parts, mod_xry, tuple(rec_slots)))
+            rec_slots = _compile_clauses(
+                f"transition {inst_name}",
+                clauses,
+                container_ops,
+                bound,
+                allow_actor=bool(users),
+                allow_records=bool(users),
+                guard_parts=guard_parts,
+                eff_parts=eff_parts,
+                mod_xry=mod_xry,
+                ln=ln,
+                fn=fn,
+            )
+            raw_guard = BAnd(tuple(guard_parts)) if guard_parts else BConst(True)
+            parsed_transitions.append(
+                (ln, fn, tname, inst_name, src, dst, tuple(tr_roles), raw_guard, eff_parts, mod_xry, tuple(rec_slots))
+            )
 
     for ln, fn, body in raw_items["action"]:
-        if ":" not in body or "=>" not in body:
+        if ":" not in body:
             raise _spec_err(f"`{schema.keywords['action']}` needs `<name>: <guard> => <effect>`", ln, fn)
         aname_raw, rest_a = body.split(":", 1)
-        aname = aname_raw.strip()
+        aname, act_params = _parse_tr_params(aname_raw, schema.keywords["action"], ln, fn)
         if not _IDENT_RE.fullmatch(aname) or (users and "__" in aname):
             raise _spec_err(f"invalid action name {aname!r}", ln, fn)
-        if aname in seen_tr_names or aname in decl_by_domain or aname in user_set or aname in role_set:
+        if (
+            aname in seen_tr_names
+            or aname in seen_inst_names
+            or aname in decl_by_domain
+            or aname in user_set
+            or aname in role_set
+            or aname in pools
+            or aname in queues
+            or aname in bags
+        ):
             raise _spec_err(f"action name {aname!r} is already used", ln, fn)
         seen_tr_names.add(aname)
-        guard_s, eff_s = rest_a.split("=>", 1)
-        guard_ast, _ = _parse_expr(guard_s.strip(), ln, fn, f"action {aname} guard")
-        eff_ast, mod_xry = _parse_expr(eff_s.strip(), ln, fn, f"action {aname} effect", allow_next=True)
-        raw_actions.append(ActionDef(f"act_{aname}", aname, guard_ast, eff_ast, tuple(sorted(mod_xry))))
+
+        combos = list(itertools.product(*(range(pools[pn].size) for _vn, pn in act_params))) if act_params else [()]
+        if len(raw_actions) + len(combos) > schema.limits["max_transitions"]:
+            raise _spec_err(
+                f"too many transitions/actions (>{schema.limits['max_transitions']})",
+                ln,
+                fn,
+            )
+
+        has_arrow = "=>" in rest_a
+        if not has_arrow:
+            if not (schema.features["queues"] or schema.features["bags"]) or not rest_a.strip():
+                raise _spec_err(f"`{schema.keywords['action']}` needs `<name>: <guard> => <effect>`", ln, fn)
+            clauses_a, container_ops_a = _parse_transition_clauses(
+                rest_a.strip(), ln, fn, container_kws=active_container_kws
+            )
+            if not clauses_a and not container_ops_a:
+                raise _spec_err(f"`{schema.keywords['action']}` needs `<name>: <guard> => <effect>`", ln, fn)
+
+        for combo in combos:
+            bound = {vn: (pn, idx) for (vn, pn), idx in zip(act_params, combo)}
+            inst_name = aname if not act_params else f"{aname}__{'__'.join(str(idx) for idx in combo)}"
+            if inst_name in seen_inst_names or (act_params and (inst_name in seen_tr_names or inst_name in decl_by_domain)):
+                raise _spec_err(f"expanded action name {inst_name!r} collides", ln, fn)
+            seen_inst_names.add(inst_name)
+            if has_arrow:
+                guard_s, eff_s = rest_a.split("=>", 1)
+                guard_ast, _ = _parse_expr(guard_s.strip(), ln, fn, f"action {inst_name} guard", bound_vars=bound)
+                eff_ast, mod_xry = _parse_expr(
+                    eff_s.strip(), ln, fn, f"action {inst_name} effect", allow_next=True, bound_vars=bound
+                )
+            else:
+                g_parts: list[BoolExpr] = []
+                e_parts: list[BoolExpr] = []
+                m_xry: set[str] = set()
+                _compile_clauses(
+                    f"action {inst_name}",
+                    clauses_a,
+                    container_ops_a,
+                    bound,
+                    allow_actor=False,
+                    allow_records=False,
+                    guard_parts=g_parts,
+                    eff_parts=e_parts,
+                    mod_xry=m_xry,
+                    ln=ln,
+                    fn=fn,
+                )
+                guard_ast = BAnd(tuple(g_parts)) if g_parts else BConst(True)
+                eff_ast = BAnd(tuple(e_parts)) if e_parts else BConst(True)
+                mod_xry = m_xry
+            raw_actions.append((aname, ActionDef(f"act_{inst_name}", inst_name, guard_ast, eff_ast, tuple(sorted(mod_xry)))))
 
     # Parse `deny` directives
     denied_role_tr: set[tuple[str, str]] = set()
@@ -1856,8 +3166,11 @@ def parse_declarative_spec(
     # Expand transitions into concrete ActionDefs and TransitionMeta
     actions: list[ActionDef] = []
     transition_meta: dict[str, TransitionMeta] = {}
+    parent_action_lists: dict[str, list[str]] = {}
+    parent_roles: dict[str, tuple[str, ...]] = {}
 
-    for _ln, _fn, tname, _src, _dst, tr_roles, raw_guard, eff_parts, mod_xry, rec_slots in parsed_transitions:
+    for _ln, _fn, tname, inst_name, _src, _dst, tr_roles, raw_guard, eff_parts, mod_xry, rec_slots in parsed_transitions:
+        parent_roles[tname] = tr_roles
         if users:
             elig_users: list[str] = []
             tr_role_set = set(tr_roles)
@@ -1868,32 +3181,41 @@ def parse_declarative_spec(
                     continue
                 elig_users.append(u)
             if not elig_users:
-                xname = f"act_{tname}"
-                actions.append(ActionDef(xname, tname, BConst(False), BConst(True), ()))
-                transition_meta[tname] = TransitionMeta(tname, tr_roles, BConst(False), ())
+                xname = f"act_{inst_name}"
+                actions.append(ActionDef(xname, inst_name, BConst(False), BConst(True), ()))
+                transition_meta[inst_name] = TransitionMeta(inst_name, tr_roles, BConst(False), ())
+                parent_action_lists.setdefault(tname, [])
             else:
                 act_names: list[str] = []
                 for u in elig_users:
-                    xname = f"act_{len(tname)}_{tname}__{u}"
+                    xname = f"act_{len(inst_name)}_{inst_name}__{u}"
                     u_guard = _substitute_actor_in_expr(raw_guard, u)
                     u_eff_parts = list(eff_parts)
                     for slot in rec_slots:
                         u_eff_parts.append(RecEqUser(slot, u, positive=True, is_next=True))
                     u_eff = BAnd(tuple(u_eff_parts)) if u_eff_parts else BConst(True)
-                    actions.append(ActionDef(xname, f"{tname} by {u}", u_guard, u_eff, tuple(sorted(mod_xry))))
+                    actions.append(ActionDef(xname, f"{inst_name} by {u}", u_guard, u_eff, tuple(sorted(mod_xry))))
                     act_names.append(xname)
-                transition_meta[tname] = TransitionMeta(tname, tr_roles, raw_guard, tuple(act_names))
+                transition_meta[inst_name] = TransitionMeta(inst_name, tr_roles, raw_guard, tuple(act_names))
+                parent_action_lists.setdefault(tname, []).extend(act_names)
         else:
             disabled = any((r, tname) in denied_role_tr for r in tr_roles)
-            xname = f"act_{tname}"
+            xname = f"act_{inst_name}"
             guard_fin = BConst(False) if disabled else raw_guard
             eff_fin = BAnd(tuple(eff_parts)) if eff_parts else BConst(True)
-            actions.append(ActionDef(xname, tname, guard_fin, eff_fin, tuple(sorted(mod_xry))))
-            transition_meta[tname] = TransitionMeta(tname, tr_roles, guard_fin, (xname,) if not disabled else ())
+            actions.append(ActionDef(xname, inst_name, guard_fin, eff_fin, tuple(sorted(mod_xry))))
+            act_tup = (xname,) if not disabled else ()
+            transition_meta[inst_name] = TransitionMeta(inst_name, tr_roles, guard_fin, act_tup)
+            parent_action_lists.setdefault(tname, []).extend(act_tup)
 
-    for ra in raw_actions:
+    for parent_name, ra in raw_actions:
         actions.append(ra)
         transition_meta[ra.label] = TransitionMeta(ra.label, (), ra.guard, (ra.xry_name,))
+        parent_action_lists.setdefault(parent_name, []).append(ra.xry_name)
+
+    for pname, act_list in parent_action_lists.items():
+        if pname not in transition_meta:
+            transition_meta[pname] = TransitionMeta(pname, parent_roles.get(pname, ()), BConst(True), tuple(act_list))
 
     if len(actions) > schema.limits["max_transitions"]:
         raise _spec_err(
@@ -2002,6 +3324,18 @@ def parse_declarative_spec(
             elif p.kind == "user":
                 if arg not in user_set:
                     raise _spec_err(f"`{mname}`: unknown user {arg!r}" + _did_you_mean(arg, users), ln, fn)
+                subs[p.name] = arg
+            elif p.kind == "pool":
+                if arg not in pools:
+                    raise _spec_err(f"`{mname}`: unknown pool {arg!r}" + _did_you_mean(arg, pools), ln, fn)
+                subs[p.name] = arg
+            elif p.kind == "queue":
+                if arg not in queues:
+                    raise _spec_err(f"`{mname}`: unknown queue {arg!r}" + _did_you_mean(arg, queues), ln, fn)
+                subs[p.name] = arg
+            elif p.kind == "bag":
+                if arg not in bags:
+                    raise _spec_err(f"`{mname}`: unknown bag {arg!r}" + _did_you_mean(arg, bags), ln, fn)
                 subs[p.name] = arg
             elif p.kind == "state_or_flag":
                 if arg.startswith("state:"):
@@ -2252,6 +3586,14 @@ def _expr_to_xry(e: BoolExpr, spec: DeclarativeSpec) -> str:
         ref = f"{'next.' if e.is_next else ''}{decls[e.var].xry_name}"
         op = "==" if e.positive else "!="
         return f"{ref}{op}ev_{e.value}"
+    if isinstance(e, EnumEqEnum):
+        d1 = decls[e.var1]
+        d2 = decls[e.var2]
+        r1 = f"{'next.' if e.is_next1 else ''}{d1.xry_name}"
+        r2 = f"{'next.' if e.is_next2 else ''}{d2.xry_name}"
+        terms = [f"({r1}=={xv} and {r2}=={xv})" for xv in d1.xry_values]
+        joined = "(" + " or ".join(terms) + ")"
+        return joined if e.positive else f"(not {joined})"
     if isinstance(e, RecEqUser):
         ref = f"{'next.' if e.is_next else ''}{decls[e.slot].xry_name}"
         op = "==" if e.positive else "!="
@@ -2492,6 +3834,13 @@ def _expr_to_b(e: BoolExpr, spec: DeclarativeSpec) -> Any:
         layer = "next" if e.is_next else "cur"
         atom = [layer, decls[e.var].xry_name, f"ev_{e.value}"]
         return atom if e.positive else _b_not(atom)
+    if isinstance(e, EnumEqEnum):
+        d1 = decls[e.var1]
+        d2 = decls[e.var2]
+        l1 = "next" if e.is_next1 else "cur"
+        l2 = "next" if e.is_next2 else "cur"
+        disj = _b_or([_b_and([[l1, d1.xry_name, xv], [l2, d2.xry_name, xv]]) for xv in d1.xry_values])
+        return disj if e.positive else _b_not(disj)
     if isinstance(e, RecEqUser):
         layer = "next" if e.is_next else "cur"
         atom = [layer, decls[e.slot].xry_name, f"u_{e.user}"]
