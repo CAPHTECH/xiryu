@@ -399,12 +399,17 @@ def _dispatch(args: argparse.Namespace) -> None:
         sys.exit(0 if res.status == "VERIFIED" else 1)
 
     elif args.cmd == "refine":
-        import refine
-
         try:
-            sys.exit(refine.run(args.design, args.requirements, args.mapping))
+            import refine
+
+            code = refine.run(args.design, args.requirements, args.mapping)
+        except (XrySpecError, XiryuError):
+            raise
         except (RecursionError, MemoryError) as e:
             raise XiryuError(f"refine: resource limit ({type(e).__name__}); no verdict") from e
+        except Exception as e:
+            raise XiryuError(f"refine: internal error ({type(e).__name__}): {e}; no verdict") from e
+        sys.exit(code)
 
     elif args.cmd == "domain":
         if args.domain_cmd == "list":
