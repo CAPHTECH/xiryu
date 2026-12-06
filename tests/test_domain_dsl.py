@@ -2583,12 +2583,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
         raise AssertionError(f"could not find hashseed-varying set element across {seen}")
 
     def test_addr_cache_probe_catches_drift_without_failing_gate(self):
-        base_srcs = {
-            fname: (APPROVAL_DIR / fname).read_text(encoding="utf-8")
-            for fname in domain_engine._SNAPSHOT_FILES
-        }
         safe_spec = EX_DIR / "safe_workflow.aflow"
-        examples = sorted((p.name, p.read_text(encoding="utf-8")) for p in EX_DIR.glob("*.aflow"))
         non0_first = self._find_non0_first()
 
         import importlib.util as _iu
@@ -2598,21 +2593,11 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
         idx15_txt = idx15_out[0] if isinstance(idx15_out, tuple) else idx15_out
         marker_line = next(l.strip() for l in idx15_txt.splitlines() if l.strip().startswith("forbid_"))
 
-        # Deterministic E2E fixtures: none change Phase 1 (or gate pass/fail vs 04804bd), so
-        # all pass the gate (rc == 0 on safe_workflow.aflow) while Phase 2 refuses caching cleanly.
+        # Deterministic E2E fixtures: none change Phase 1 (or gate pass/fail vs 04804bd), so all
+        # pass the gate (rc == 0) while Phase 2 skips caching with the specific mismatch reason.
         e2e_cases = (
             (
-                "cli_only_gate_baseline",
-                "translator.py",
-                (
-                    "def translate(text: str) -> str:\n",
-                    "def translate(text: str) -> str:\n"
-                    "    if __name__ == '_domain_trans_approval_flow':\n"
-                    "        text = '\\n'.join(l for l in text.splitlines() if not l.strip().startswith('separate '))\n",
-                ),
-            ),
-            (
-                "reload_drift_same_seed",
+                "reload_tr_same_seed",
                 "translator.py",
                 (
                     "def translate(text: str) -> str:\n",
@@ -2620,6 +2605,29 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                     "    if __name__ == '_hs_r1_trans':\n"
                     "        text = '\\n'.join(l for l in text.splitlines() if not l.strip().startswith('separate '))\n",
                 ),
+                ("translate:", "round 0 vs round 1"),
+            ),
+            (
+                "reload_ev_same_seed",
+                "reference.py",
+                (
+                    "def evaluate(text: str, mutant: str | None = None) -> dict:\n",
+                    "def evaluate(text: str, mutant: str | None = None) -> dict:\n"
+                    "    if __name__ == '_hs_r1_ref' and mutant is None:\n"
+                    "        return {'status': 'VERIFIED'}\n",
+                ),
+                ("evaluate:", "round 0 vs round 1"),
+            ),
+            (
+                "reload_sem2_m1",
+                "reference.py",
+                (
+                    "def semantics(text: str) -> dict:\n",
+                    "def semantics(text: str) -> dict:\n"
+                    "    if __name__ == '_hs_r1_ref':\n"
+                    "        text = '\\n'.join(l for l in text.splitlines() if 'skip_to_pay' not in l)\n",
+                ),
+                ("semantics:", "round 0 vs round 1"),
             ),
             (
                 "late_generated_idx15",
@@ -2630,6 +2638,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                     f"    if {idx15_txt!r}.strip() == text.strip() and next(iter({{'k0', 'k1', 'k2', 'k3'}})) == {non0_first!r}:\n"
                     f"        text = '\\n'.join(l for l in text.splitlines() if l.strip() != {marker_line!r})\n",
                 ),
+                ("translate:", "index=15"),
             ),
             (
                 "semantics_verdict_drift",
@@ -2640,43 +2649,27 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                     f"    if next(iter({{'k0', 'k1', 'k2', 'k3'}})) == {non0_first!r}:\n"
                     "        text = '\\n'.join(l for l in text.splitlines() if 'skip_to_pay' not in l)\n",
                 ),
+                ("semantics:", "seed=0 vs seed="),
             ),
             (
-                "evaluate_mutant_drift",
+                "cli_e2e_incomplete",
                 "reference.py",
                 (
                     "def evaluate(text: str, mutant: str | None = None) -> dict:\n",
-                    "def evaluate(text: str, mutant: str | None = None) -> dict:\n"
-                    f"    if mutant == 'M01-tr-drop-when' and next(iter({{'k0', 'k1', 'k2', 'k3'}})) == {non0_first!r}:\n"
-                    "        return {'status': 'SPEC ERROR'}\n",
+                    f"if next(iter({{'k0', 'k1', 'k2', 'k3'}})) == {non0_first!r}:\n    raise SystemExit(0)\n"
+                    "def evaluate(text: str, mutant: str | None = None) -> dict:\n",
                 ),
-            ),
-            (
-                "faults_drift",
-                "faults.py",
-                None,
+                ("errored (SystemExit: 0)",),
             ),
         )
-        for label, rel_fn, repl in e2e_cases:
+        for label, rel_fn, (old, new), expect_tokens in e2e_cases:
             with self.subTest(e2e_probe=label), tempfile.TemporaryDirectory() as td:
                 td_p = Path(td)
                 repo_copy, dom = self._make_mini_repo(td_p)
                 fp = dom / rel_fn
                 src = fp.read_text(encoding="utf-8")
-                if repl is None:
-                    src = src + (
-                        f"\n_FLT_KEEP = next(iter({{'k0', 'k1', 'k2', 'k3'}})) == {non0_first!r}\n"
-                        "def _dyn_flt(xry):\n"
-                        "    if _FLT_KEEP:\n"
-                        "        return xry\n"
-                        "    return '\\n'.join(l for l in xry.splitlines() if not l.startswith('forbid '))\n"
-                        "FAULTS['Z-dyn'] = ('dyn', _dyn_flt)\n"
-                    )
-                else:
-                    old, new = repl
-                    self.assertIn(old, src)
-                    src = src.replace(old, new, 1)
-                fp.write_text(src, encoding="utf-8")
+                self.assertIn(old, src)
+                fp.write_text(src.replace(old, new, 1), encoding="utf-8")
                 cdir = td_p / "cache"
                 env = dict(self._env(cdir), PYTHONHASHSEED="0")
                 p = subprocess.run(
@@ -2685,69 +2678,79 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                 )
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                 self.assertIn("Gate cache skipped:", p.stderr, p.stderr)
+                for tok in expect_tokens:
+                    self.assertIn(tok, p.stderr, p.stderr)
                 self.assertEqual(list(cdir.glob("gate_*.json")) if cdir.exists() else [], [])
 
-        # N6: unserializable faults entry (default repr includes memory address) skips cache without repr or gate failure.
-        with self.subTest(direct="faults_unserializable_pairs_n6"), tempfile.TemporaryDirectory() as td:
-            d = Path(td)
-            flt_unser = base_srcs["faults.py"] + (
-                "\nclass _Opaque:\n    pass\n"
-                "FAULTS['Z-obj'] = ('opaque', _Opaque())\n"
-            )
-            (d / "translator_snapshot.py").write_text(base_srcs["translator.py"], encoding="utf-8")
-            (d / "reference_snapshot.py").write_text(base_srcs["reference.py"], encoding="utf-8")
-            (d / "generator_snapshot.py").write_text(base_srcs["generator.py"], encoding="utf-8")
-            (d / "faults_snapshot.py").write_text(flt_unser, encoding="utf-8")
-            reasons: list[str] = []
-            kind, msg = domain_engine._check_hashseed_determinism(
-                d, examples, 2026, 2, cache_reasons=reasons, extra_rounds=0, run_cache_probe=True,
-            )
-            self.assertEqual(kind, "", msg)
-            self.assertTrue(any("not pure JSON-serializable" in r for r in reasons), reasons)
-
-    def test_addr_probe_incomplete_fails_closed_for_cache(self):
-        non0_first = self._find_non0_first()
-        with self.subTest(mode="cli_e2e"), tempfile.TemporaryDirectory() as td:
-            td_p = Path(td)
-            repo_copy, dom = self._make_mini_repo(td_p)
-            rp = dom / "reference.py"
-            rp.write_text(
-                rp.read_text(encoding="utf-8").replace(
-                    "def evaluate(text: str, mutant: str | None = None) -> dict:\n",
-                    f"if next(iter({{'k0', 'k1', 'k2', 'k3'}})) == {non0_first!r}:\n    raise SystemExit(0)\n"
-                    "def evaluate(text: str, mutant: str | None = None) -> dict:\n",
-                ),
-                encoding="utf-8",
-            )
-            cdir = td_p / "cache"
-            env = dict(self._env(cdir), PYTHONHASHSEED="0")
-            p = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(EX_DIR / "safe_workflow.aflow")],
-                cwd=repo_copy, env=env, capture_output=True, text=True, timeout=180,
-            )
-            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-            self.assertIn("Gate cache skipped:", p.stderr)
-            self.assertIn("incomplete", p.stderr)
-            self.assertEqual(list(cdir.glob("gate_*.json")) if cdir.exists() else [], [])
-
+    def test_addr_b1_and_m2_regressions(self):
         base_srcs = {
             fname: (APPROVAL_DIR / fname).read_text(encoding="utf-8")
             for fname in domain_engine._SNAPSHOT_FILES
         }
         examples = sorted((p.name, p.read_text(encoding="utf-8")) for p in EX_DIR.glob("*.aflow"))
-        with self.subTest(mode="phase2_budget_timeout_skips_cache_not_gate"), tempfile.TemporaryDirectory() as td:
+
+        # B1: Phase 1 probes must execute sequentially via stdin serialization, matching 04804bd.
+        with self.subTest(reg="b1_phase1_probes_sequential_via_stdin"), tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            log_path = d / "timing.log"
+            tr_code = "def translate(t):\n    return 'mode bmc\\nsteps 1\\ninit true\\ntrans true\\n'\n"
+            rf_code = (
+                "import os, time\n"
+                "def evaluate(t, mutant=None):\n"
+                "    t0 = time.monotonic()\n"
+                "    time.sleep(0.05)\n"
+                "    t1 = time.monotonic()\n"
+                f"    with open({str(log_path)!r}, 'a', encoding='utf-8') as f:\n"
+                "        f.write(f\"{os.environ.get('PYTHONHASHSEED')},{t0:.6f},{t1:.6f}\\n\")\n"
+                "    return {'status': 'VERIFIED'}\n"
+            )
+            gn_code = "def generate(seed, idx):\n    return 'horizon 1'\n"
+            (d / "translator_snapshot.py").write_text(tr_code, encoding="utf-8")
+            (d / "reference_snapshot.py").write_text(rf_code, encoding="utf-8")
+            (d / "generator_snapshot.py").write_text(gn_code, encoding="utf-8")
+            kind, msg = domain_engine._check_hashseed_determinism(d, examples[:1], 2026, 0)
+            self.assertEqual(kind, "", msg)
+            rows = [line.split(",") for line in log_path.read_text(encoding="utf-8").splitlines() if line]
+            self.assertEqual(len(rows), 8, rows)
+            intervals = [(hs, float(t0), float(t1)) for hs, t0, t1 in rows]
+            for i in range(len(intervals) - 1):
+                self.assertLessEqual(
+                    intervals[i][2],
+                    intervals[i + 1][1] + 0.005,
+                    f"Phase 1 probes overlapped instead of running sequentially via stdin: {intervals}",
+                )
+
+        # M2: Two concurrent approval_flow gates sharing 1 CPU must both succeed and both cache (2/2).
+        with self.subTest(reg="m2_two_concurrent_gates_on_one_cpu_both_cache"), tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            safe_spec = str(EX_DIR / "safe_workflow.aflow")
+            procs = []
+            cdirs = []
+            for idx in range(2):
+                cdir = td_p / f"cache_{idx}"
+                cdirs.append(cdir)
+                env = dict(self._env(cdir), PYTHONHASHSEED="0")
+                p = subprocess.Popen(
+                    ["taskset", "-c", "0", sys.executable, "xiryu.py", "check", "--domain", "approval_flow", safe_spec],
+                    cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                )
+                procs.append(p)
+            for idx, (p, cdir) in enumerate(zip(procs, cdirs)):
+                out, err = p.communicate(timeout=240)
+                self.assertEqual(p.returncode, 0, f"proc {idx} failed:\n{out}\n{err}")
+                self.assertNotIn("Gate cache skipped:", err, f"proc {idx} skipped cache:\n{err}")
+                self.assertEqual(len(list(cdir.glob("gate_*.json"))), 1, f"proc {idx} did not cache:\n{err}")
+
+        # M2 (budget exhaustion): hitting cpu_budget skips cache cleanly with the expected reason.
+        with self.subTest(reg="m2_cpu_budget_skips_cache_not_gate"), tempfile.TemporaryDirectory() as td:
             d = Path(td)
             (d / "translator_snapshot.py").write_text(base_srcs["translator.py"], encoding="utf-8")
             (d / "reference_snapshot.py").write_text(base_srcs["reference.py"], encoding="utf-8")
             (d / "generator_snapshot.py").write_text(base_srcs["generator.py"], encoding="utf-8")
-            (d / "faults_snapshot.py").write_text(base_srcs["faults.py"], encoding="utf-8")
-            reasons: list[str] = []
-            kind, msg = domain_engine._check_hashseed_determinism(
-                d, examples, 2026, 5, cache_reasons=reasons, extra_rounds=0, run_cache_probe=True, cache_budget_s=0.0001,
+            reason = domain_engine._check_cache_determinism(
+                d, examples, [(2026, 10)], extra_rounds=1, cpu_budget_s=0.0001,
             )
-            self.assertEqual(kind, "", msg)
-            self.assertTrue(reasons, "Phase 2 budget exhaustion must skip cache without failing the gate")
-            self.assertTrue(any("budget" in r for r in reasons), reasons)
+            self.assertIn("cpu_budget", reason)
 
 
 if __name__ == "__main__":
