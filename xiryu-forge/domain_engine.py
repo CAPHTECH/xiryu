@@ -2086,244 +2086,504 @@ def _pick_fresh_seed(fixed_seed: int) -> int:
             return cand
 
 
-_HASHSEED_PROBE_SPECS = (
-    ("0", 0), ("0", 1), ("0", 2),
-    ("1", 3), ("2", 4), ("3", 5), ("4", 6), ("5", 7), ("6", 8), ("7", 9),
-)
-_PROBE_EXTRA_ROUNDS = 4
-_HASHSEED_PROBE_CODE = """
-import hashlib, importlib.util, json, pathlib, random, secrets, sys
+_HASHSEED_PROBE_SEEDS = ("0", "1", "2", "3", "4", "5", "6", "7")
+_PROBE_EXTRA_ROUNDS = 11
+_CACHE_PROBE_BUDGET_S = 8.0
+_CACHE_PROBE_OVERALL_TIMEOUT_S = 45.0
+_GATE_BASELINE_BUDGET_S = 10.0
+
+_CANON_SEM_SCRIPT_HELPER = """
+def _canon_sem_json_str(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+def _canon_sem_expr(e, depth=0):
+    if depth >= 100 or not isinstance(e, list) or not e:
+        return e
+    op = e[0]
+    if op == "not" and len(e) == 2:
+        return ["not", _canon_sem_expr(e[1], depth + 1)]
+    if op in ("and", "or"):
+        children = [_canon_sem_expr(ch, depth + 1) for ch in e[1:]]
+        children.sort(key=_canon_sem_json_str)
+        return [op, *children]
+    return e
+
+def _canonical_sem_json_hash(res):
+    if not isinstance(res, dict):
+        return None
+    try:
+        raw_vars = res.get("vars")
+        c_vars = []
+        if isinstance(raw_vars, list):
+            for v in raw_vars:
+                if not isinstance(v, dict):
+                    return None
+                entry = {"name": v.get("name"), "kind": v.get("kind")}
+                vals = v.get("values")
+                if isinstance(vals, list):
+                    entry["values"] = sorted(vals, key=lambda x: (type(x).__name__, str(x)))
+                c_vars.append(entry)
+            c_vars.sort(key=lambda x: str(x.get("name", "")))
+        raw_trs = res.get("transitions")
+        c_trs = []
+        if isinstance(raw_trs, list):
+            for t in raw_trs:
+                if not isinstance(t, dict):
+                    return None
+                c_trs.append({"name": t.get("name"), "rel": _canon_sem_expr(t.get("rel"))})
+            c_trs.sort(key=lambda x: str(x.get("name", "")))
+        canon = {
+            "mode": res.get("mode"),
+            "horizon": res.get("horizon"),
+            "vars": c_vars,
+            "init": _canon_sem_expr(res.get("init")),
+            "assume": _canon_sem_expr(res.get("assume")),
+            "transitions": c_trs,
+            "bad": _canon_sem_expr(res.get("bad")),
+        }
+        return hashlib.sha256(_canon_sem_json_str(canon).encode("utf-8")).hexdigest()[:16]
+    except (TypeError, ValueError, RecursionError):
+        return None
+"""
+
+_HASHSEED_PROBE_CODE = (
+    """
+import hashlib, importlib.util, json, os, pathlib, random, secrets, sys, time
 sys.dont_write_bytecode = True
 cfg = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-sys.path.insert(0, cfg["forge_dir"])
-import domain_tv
-
-pad_idx = int(cfg.get("pad_idx", 0))
-extra_rounds = int(cfg.get("extra_rounds", 0))
 sdir = cfg["snap_dir"]
-max_states = int(cfg["max_states"])
-mutant_witnesses = cfg.get("mutant_witnesses")
+"""
+    + _CANON_SEM_SCRIPT_HELPER
+    + """
+def atomic_write_json(path_str, obj):
+    p = pathlib.Path(path_str)
+    tmp = pathlib.Path(path_str + ".tmp")
+    tmp.write_text(json.dumps(obj, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, p)
 
-class _ScrExc0(Exception):
-    pass
+def load_mod(fname, name):
+    fp = pathlib.Path(sdir) / fname
+    if not fp.exists():
+        return None
+    sp = importlib.util.spec_from_file_location(name, str(fp))
+    mod = importlib.util.module_from_spec(sp)
+    sys.modules[name] = mod
+    sp.loader.exec_module(mod)
+    return mod
 
-class _ScrExc1(Exception):
-    def __init__(self, v):
-        self.v = v
+# Phase 1: exact 04804bd hashseed probe (no heap scramble, initial module load).
+ref_m = load_mod("reference_snapshot.py", "_hs_ref")
+trans_m = load_mod("translator_snapshot.py", "_hs_trans")
+gen_m = load_mod("generator_snapshot.py", "_hs_gen")
 
-class _ScrObj:
-    def __init__(self, v):
-        self.v = v
+p1_texts = [(f"example {name}", txt) for name, txt in cfg["examples"]]
+gen_cache = {}
+p1_seed = cfg["batches"][0][0] if cfg["batches"] else cfg["seed"]
+p1_ngen = min(10, cfg["batches"][0][1]) if cfg["batches"] else min(10, cfg.get("n_gen", 0))
+for i in range(p1_ngen):
+    try:
+        g = gen_m.generate(p1_seed, i)
+        txt = g[0] if isinstance(g, tuple) else g
+    except BaseException:
+        continue
+    if isinstance(txt, str):
+        gen_cache[(p1_seed, i)] = txt
+        p1_texts.append((f"generated program (seed={p1_seed}, index={i})", txt))
 
-_HEAP_KEEP = []
+p1_cache = {}
+p1_rows = {}
 
-def _scramble_heap(rng):
-    free = []
-    for _ in range(rng.randint(80, 240)):
-        (_HEAP_KEEP if rng.random() < 0.35 else free).append((lambda: None))
-    for _ in range(rng.randint(80, 240)):
-        (_HEAP_KEEP if rng.random() < 0.35 else free).append(_ScrExc0())
-    for _ in range(rng.randint(80, 240)):
-        (_HEAP_KEEP if rng.random() < 0.35 else free).append(_ScrExc1(0))
-    for _ in range(rng.randint(80, 240)):
-        (_HEAP_KEEP if rng.random() < 0.35 else free).append(_ScrObj(0))
-    for _ in range(rng.randint(60, 180)):
-        (_HEAP_KEEP if rng.random() < 0.35 else free).append(object())
-    for _ in range(rng.randint(60, 180)):
-        (_HEAP_KEEP if rng.random() < 0.35 else free).append(tuple(range(rng.randint(1, 18))))
-    for _ in range(rng.randint(60, 180)):
-        (_HEAP_KEEP if rng.random() < 0.35 else free).append(bytearray(rng.randint(16, 512)))
-    rng.shuffle(free)
-    while free:
-        free.pop()
-
-def load_bundle(prefix, do_scramble):
-    rng = random.Random(secrets.randbits(64))
-    out = {}
-    for fname, key in (
-        ("reference_snapshot.py", "ref"),
-        ("translator_snapshot.py", "trans"),
-        ("generator_snapshot.py", "gen"),
-        ("faults_snapshot.py", "faults"),
-    ):
-        fp = pathlib.Path(sdir) / fname
-        if key == "faults" and not fp.exists():
-            out[key] = None
-            continue
-        if do_scramble:
-            _scramble_heap(rng)
-        mname = f"{prefix}_{key}"
-        sp = importlib.util.spec_from_file_location(mname, str(fp))
-        mod = importlib.util.module_from_spec(sp)
-        sys.modules[mname] = mod
-        sp.loader.exec_module(mod)
-        out[key] = mod
-    return out
-
-def outcome(label, fn, txt, key_hash, xry_sink, sem_sink):
+def p1_outcome(label, fn, txt):
+    ck = (label, txt)
+    if ck in p1_cache:
+        return p1_cache[ck][0]
     if fn is None:
+        p1_cache[ck] = ("absent", None)
         return "absent"
     try:
         res = fn(txt)
     except ValueError:
+        p1_cache[ck] = ("ValueError", None)
         return "ValueError"
     except BaseException as err:
-        return type(err).__name__
-    if label == "translate" and isinstance(res, str):
-        if xry_sink is not None:
-            xry_sink[key_hash] = res
-        raw_h = hashlib.sha256(res.encode("utf-8")).hexdigest()[:16]
-        norm_h = hashlib.sha256("\\n".join(sorted(res.splitlines())).encode("utf-8")).hexdigest()[:16]
-        return ["ok", raw_h, norm_h]
+        en = type(err).__name__
+        p1_cache[ck] = (en, None)
+        return en
     if label == "evaluate" and isinstance(res, dict):
-        return ["ok", res.get("status"), res.get("violation_depth")]
-    if label == "semantics":
-        try:
-            sem = domain_tv.parse_semantics(res)
-            ex = domain_tv.explore(sem, max_states)
-            sem_h = hashlib.sha256(
-                json.dumps(res, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-            ).hexdigest()[:16]
-            if sem_sink is not None:
-                sem_sink[key_hash] = res
-            return ["ok", ex.status, ex.depth, sem_h]
-        except domain_tv.ExploreBudget:
-            return "ExploreBudget"
-        except (domain_tv.SemanticsError, ValueError, KeyError, TypeError, RecursionError):
-            return "SemanticsInvalid"
+        out = [res.get("status"), res.get("violation_depth")]
+        p1_cache[ck] = (out, res)
+        return out
+    p1_cache[ck] = ("ok", res)
     return "ok"
 
-def eval_faults(faults_mod, ex_xrys, xry_sink, key_prefix):
-    if faults_mod is None:
-        return {}
-    fdict = getattr(faults_mod, "FAULTS", None)
-    if not isinstance(fdict, dict):
-        return {"__bad__": type(fdict).__name__}
-    fsig = {}
-    for fname in sorted(fdict, key=lambda x: str(x)):
-        entry = fdict[fname]
-        sf = str(fname)
-        if not isinstance(entry, tuple) or len(entry) != 2:
-            fsig[sf] = ["bad_entry", type(entry).__name__]
-            continue
-        _desc, inj = entry
-        if callable(inj):
-            tout = {}
-            for ex_k, ex_xry in ex_xrys:
-                fk = f"{key_prefix}{sf}:{ex_k}"
-                try:
-                    out = inj(ex_xry)
-                except ValueError:
-                    tout[ex_k] = "ValueError"
-                except BaseException as err:
-                    tout[ex_k] = type(err).__name__
-                else:
-                    if isinstance(out, str):
-                        if xry_sink is not None:
-                            xry_sink[fk] = out
-                        raw_h = hashlib.sha256(out.encode("utf-8")).hexdigest()[:16]
-                        norm_h = hashlib.sha256("\\n".join(sorted(out.splitlines())).encode("utf-8")).hexdigest()[:16]
-                        tout[ex_k] = ["ok", raw_h, norm_h]
-                    else:
-                        tout[ex_k] = ["bad_ret", type(out).__name__]
-            fsig[sf] = ["transform", tout]
-        else:
-            try:
-                psha = hashlib.sha256(json.dumps(inj, sort_keys=True, default=repr).encode("utf-8")).hexdigest()[:16]
-            except (TypeError, ValueError):
-                psha = hashlib.sha256(repr(inj).encode("utf-8")).hexdigest()[:16]
-            fsig[sf] = ["pairs", psha]
-    return fsig
-
-def eval_mutants(ref_m, examples_list):
-    muts = {}
-    if mutant_witnesses is not None:
-        for mname, _wk, wtxt in mutant_witnesses:
-            muts[mname] = outcome("evaluate", lambda t, _m=mname: ref_m.evaluate(t, mutant=_m), wtxt, "", None, None)
-    else:
-        sm = getattr(ref_m, "SEMANTIC_MUTANTS", None)
-        if isinstance(sm, dict):
-            for mname in sorted(sm):
-                per_ex = {}
-                for ex_name, ex_txt in examples_list:
-                    ek = hashlib.sha256(ex_txt.encode("utf-8")).hexdigest()[:16]
-                    per_ex[ek] = outcome("evaluate", lambda t, _m=mname: ref_m.evaluate(t, mutant=_m), ex_txt, "", None, None)
-                muts[str(mname)] = ["per_ex", per_ex]
-    return muts
-
-b0 = load_bundle("_hs_r0", do_scramble=(pad_idx > 0))
-ref_m, trans_m, gen_m, faults_m = b0["ref"], b0["trans"], b0["gen"], b0["faults"]
-rows = {}
-xry_map = {}
-sem_map = {}
-ex_texts = [(f"example {name}", txt) for name, txt in cfg["examples"]]
-gen_texts = []
-for s, cnt in cfg["batches"]:
-    for i in range(cnt):
-        try:
-            g = gen_m.generate(s, i)
-            txt = g[0] if isinstance(g, tuple) else g
-        except BaseException:
-            continue
-        if isinstance(txt, str):
-            gen_texts.append((f"generated program (seed={s}, index={i})", txt))
-texts = ex_texts + gen_texts
-ex_k_set = {hashlib.sha256(txt.encode("utf-8")).hexdigest()[:16] for _nm, txt in cfg["examples"]}
-for key, txt in texts:
+for key, txt in p1_texts:
     k = hashlib.sha256(txt.encode("utf-8")).hexdigest()[:16]
-    rows[k] = [key] + [
-        outcome(label, fn, txt, k, xry_map, sem_map)
+    p1_rows[k] = [key] + [
+        p1_outcome(label, fn, txt)
         for label, fn in (("translate", trans_m.translate), ("evaluate", ref_m.evaluate),
                           ("semantics", getattr(ref_m, "semantics", None)))
     ]
-ex_xrys0 = sorted((k, xry_map[k]) for k in ex_k_set if k in xry_map)
-mutants = eval_mutants(ref_m, cfg["examples"])
-faults_sig = eval_faults(faults_m, ex_xrys0, xry_map, "flt:")
 
-extra_diffs = []
-sub_texts = ex_texts + gen_texts[:10]
-for rnd in range(1, extra_rounds + 1):
-    br = load_bundle(f"_hs_r{rnd}", do_scramble=True)
-    rr, tr, gr, fr = br["ref"], br["trans"], br["gen"], br["faults"]
-    r_ex_xrys = []
-    for key, txt in sub_texts:
+atomic_write_json(cfg["p1_out"], p1_rows)
+if not cfg.get("run_cache_probe"):
+    sys.exit(0)
+
+# Phase 2: cache-only extended cross-process + scrambled-heap probe (never alters gate pass/fail).
+p2_out_path = cfg["p2_out"]
+try:
+    p2_deadline = time.monotonic() + float(cfg.get("cache_budget_s", 8.0))
+    extra_rounds = int(cfg.get("extra_rounds", 0))
+    mutant_witnesses = cfg.get("mutant_witnesses")
+    base_xry_norm = cfg.get("base_xry_norm")
+    base_sem_h = cfg.get("base_sem_h")
+
+    class _ScrExc0(Exception):
+        pass
+
+    class _ScrExc1(Exception):
+        def __init__(self, v):
+            self.v = v
+
+    class _ScrObj:
+        def __init__(self, v):
+            self.v = v
+
+    class _ScrObj2:
+        def __init__(self, a, b):
+            self.a = a
+            self.b = b
+
+    _HEAP_KEEP = []
+
+    def scramble_v2(rng):
+        free = []
+        for _ in range(rng.randint(250, 500)):
+            (_HEAP_KEEP if rng.random() < 0.25 else free).append(_ScrObj(0))
+        for _ in range(rng.randint(100, 220)):
+            (_HEAP_KEEP if rng.random() < 0.25 else free).append((lambda: None))
+        for _ in range(rng.randint(100, 220)):
+            (_HEAP_KEEP if rng.random() < 0.25 else free).append(_ScrExc0())
+        for _ in range(rng.randint(100, 220)):
+            (_HEAP_KEEP if rng.random() < 0.25 else free).append(_ScrExc1(0))
+        for _ in range(rng.randint(80, 160)):
+            (_HEAP_KEEP if rng.random() < 0.25 else free).append(_ScrObj2(0, 1))
+        for _ in range(rng.randint(60, 140)):
+            (_HEAP_KEEP if rng.random() < 0.25 else free).append(object())
+        for _ in range(rng.randint(60, 140)):
+            (_HEAP_KEEP if rng.random() < 0.25 else free).append(tuple(range(rng.randint(1, 16))))
+        rng.shuffle(free)
+        while free:
+            free.pop()
+        if len(_HEAP_KEEP) > 6000:
+            del _HEAP_KEEP[:2000]
+
+    def p2_outcome(label, fn, txt, key_hash, xry_sink, sem_sink, reuse_p1=True, force_save=False):
+        if reuse_p1 and (label, txt) in p1_cache:
+            coarse, res = p1_cache[(label, txt)]
+            if not isinstance(coarse, (str, list)) or (isinstance(coarse, str) and coarse != "ok"):
+                return coarse
+        else:
+            if fn is None:
+                return "absent"
+            try:
+                res = fn(txt)
+            except ValueError:
+                return "ValueError"
+            except BaseException as err:
+                return type(err).__name__
+        if label == "translate" and isinstance(res, str):
+            raw_h = hashlib.sha256(res.encode("utf-8")).hexdigest()[:16]
+            norm_h = hashlib.sha256("\\n".join(sorted(res.splitlines())).encode("utf-8")).hexdigest()[:16]
+            if xry_sink is not None and (force_save or base_xry_norm is None or base_xry_norm.get(key_hash) != norm_h):
+                xry_sink[key_hash] = res
+            return ["ok", raw_h, norm_h]
+        if label == "evaluate" and isinstance(res, dict):
+            return ["ok", res.get("status"), res.get("violation_depth")]
+        if label == "semantics":
+            sem_h = _canonical_sem_json_hash(res)
+            if sem_h is None:
+                return "SemanticsInvalid"
+            if sem_sink is not None and (force_save or base_sem_h is None or base_sem_h.get(key_hash) != sem_h):
+                sem_sink[key_hash] = res
+            return ["ok", sem_h]
+        return "ok"
+
+    def eval_faults(faults_mod, ex_xrys, xry_sink, key_prefix):
+        if faults_mod is None:
+            return {}
+        fdict = getattr(faults_mod, "FAULTS", None)
+        if not isinstance(fdict, dict):
+            return {"__bad__": [type(fdict).__name__]}
+        fsig = {}
+        keys = list(fdict.keys())
+        str_keys = sorted(k for k in keys if isinstance(k, str))
+        non_str_i = 0
+        for fname in keys:
+            if not isinstance(fname, str):
+                fsig[f"__badkey_{non_str_i}__"] = ["unserializable_key", type(fname).__name__]
+                non_str_i += 1
+        for fname in str_keys:
+            entry = fdict[fname]
+            if not isinstance(entry, tuple) or len(entry) != 2:
+                fsig[fname] = ["bad_entry", type(entry).__name__]
+                continue
+            _desc, inj = entry
+            if callable(inj):
+                tout = {}
+                for ex_k, ex_xry in ex_xrys:
+                    fk = f"{key_prefix}{fname}:{ex_k}"
+                    try:
+                        out = inj(ex_xry)
+                    except ValueError:
+                        tout[ex_k] = "ValueError"
+                    except BaseException as err:
+                        tout[ex_k] = type(err).__name__
+                    else:
+                        if isinstance(out, str):
+                            if xry_sink is not None:
+                                xry_sink[fk] = out
+                            raw_h = hashlib.sha256(out.encode("utf-8")).hexdigest()[:16]
+                            norm_h = hashlib.sha256("\\n".join(sorted(out.splitlines())).encode("utf-8")).hexdigest()[:16]
+                            tout[ex_k] = ["ok", raw_h, norm_h]
+                        else:
+                            tout[ex_k] = ["bad_ret", type(out).__name__]
+                fsig[fname] = ["transform", tout]
+            else:
+                try:
+                    psha = hashlib.sha256(
+                        json.dumps(inj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+                    ).hexdigest()[:16]
+                    fsig[fname] = ["pairs", psha]
+                except (TypeError, ValueError):
+                    fsig[fname] = ["unserializable", type(inj).__name__]
+        return fsig
+
+    def eval_mutants(ref_mod, examples_list):
+        muts = {}
+        if mutant_witnesses is not None:
+            for mname, _wk, wtxt in mutant_witnesses:
+                if time.monotonic() >= p2_deadline:
+                    return muts, True
+                muts[mname] = p2_outcome("evaluate", lambda t, _m=mname: ref_mod.evaluate(t, mutant=_m), wtxt, "", None, None, reuse_p1=False)
+        else:
+            sm = getattr(ref_mod, "SEMANTIC_MUTANTS", None)
+            if isinstance(sm, dict):
+                for mname in sorted(sm):
+                    per_ex = {}
+                    for _ex_name, ex_txt in examples_list:
+                        if time.monotonic() >= p2_deadline:
+                            return muts, True
+                        ek = hashlib.sha256(ex_txt.encode("utf-8")).hexdigest()[:16]
+                        per_ex[ek] = p2_outcome("evaluate", lambda t, _m=mname: ref_mod.evaluate(t, mutant=_m), ex_txt, "", None, None, reuse_p1=False)
+                    muts[str(mname)] = ["per_ex", per_ex]
+        return muts, False
+
+    faults_m = load_mod("faults_snapshot.py", "_hs_faults")
+    rows = {}
+    xry_map = {}
+    sem_map = {}
+    ex_texts = [(f"example {name}", txt) for name, txt in cfg["examples"]]
+    gen_texts = []
+    timed_out_p2 = False
+    for s, cnt in cfg["batches"]:
+        for i in range(cnt):
+            if time.monotonic() >= p2_deadline:
+                timed_out_p2 = True
+                break
+            if (s, i) in gen_cache:
+                txt = gen_cache[(s, i)]
+            else:
+                try:
+                    g = gen_m.generate(s, i)
+                    txt = g[0] if isinstance(g, tuple) else g
+                except BaseException:
+                    continue
+            if isinstance(txt, str):
+                gen_texts.append((f"generated program (seed={s}, index={i})", txt))
+        if timed_out_p2:
+            break
+
+    ex_xrys0_map = {}
+    ex_k_set = {hashlib.sha256(txt.encode("utf-8")).hexdigest()[:16] for _nm, txt in cfg["examples"]}
+    all_texts = ex_texts + gen_texts
+    for key, txt in all_texts:
+        if time.monotonic() >= p2_deadline:
+            timed_out_p2 = True
+            break
         k = hashlib.sha256(txt.encode("utf-8")).hexdigest()[:16]
-        tx_tmp, sm_tmp = {}, {}
-        r_tx = outcome("translate", tr.translate, txt, k, tx_tmp, None)
-        r_ev = outcome("evaluate", rr.evaluate, txt, k, None, None)
-        r_sm = outcome("semantics", getattr(rr, "semantics", None), txt, k, None, sm_tmp)
-        if k in ex_k_set and k in tx_tmp:
-            r_ex_xrys.append((k, tx_tmp[k]))
-        b_row = rows.get(k)
-        if b_row is not None:
-            for j, lbl, r_val, src_map, dst_map in (
-                (1, "translate", r_tx, tx_tmp, xry_map),
-                (2, "evaluate", r_ev, None, None),
-                (3, "semantics", r_sm, sm_tmp, sem_map),
-            ):
-                if r_val != b_row[j]:
-                    rk = f"r{rnd}:{k}"
-                    if src_map is not None and k in src_map:
-                        dst_map[rk] = src_map[k]
-                    extra_diffs.append(["row", rnd, k, key, lbl, b_row[j], r_val, rk])
-    r_muts = eval_mutants(rr, cfg["examples"])
-    for mn in sorted(set(mutants) & set(r_muts)):
-        if r_muts[mn] != mutants[mn]:
-            extra_diffs.append(["mutant", rnd, mn, mn, "evaluate", mutants[mn], r_muts[mn], ""])
-    r_flt_tmp = {}
-    r_flts = eval_faults(fr, sorted(r_ex_xrys), r_flt_tmp, f"flt:r{rnd}:")
-    for fn in sorted(set(faults_sig) & set(r_flts)):
-        if r_flts[fn] != faults_sig[fn]:
-            xry_map.update(r_flt_tmp)
-            extra_diffs.append(["fault", rnd, fn, fn, "faults", faults_sig[fn], r_flts[fn], f"r{rnd}:"])
+        tx_tmp = {} if k in ex_k_set else None
+        tx_v = p2_outcome("translate", trans_m.translate, txt, k, xry_map, None, reuse_p1=True)
+        if tx_tmp is not None and ("translate", txt) in p1_cache and isinstance(p1_cache[("translate", txt)][1], str):
+            ex_xrys0_map[k] = p1_cache[("translate", txt)][1]
+        elif k in xry_map:
+            ex_xrys0_map[k] = xry_map[k]
+        ev_v = p2_outcome("evaluate", ref_m.evaluate, txt, k, None, None, reuse_p1=True)
+        sm_v = p2_outcome("semantics", getattr(ref_m, "semantics", None), txt, k, None, sem_map, reuse_p1=True)
+        rows[k] = [key, tx_v, ev_v, sm_v]
 
-pathlib.Path(cfg["xry_out"]).write_text(json.dumps(xry_map), encoding="utf-8")
-pathlib.Path(cfg["sem_out"]).write_text(json.dumps(sem_map), encoding="utf-8")
-sys.stdout.write(json.dumps(
-    {"rows": rows, "mutants": mutants, "faults": faults_sig, "extra_diffs": extra_diffs},
-    sort_keys=True,
-))
+    ex_xrys0 = sorted(ex_xrys0_map.items())
+    mutants, mut_to = (eval_mutants(ref_m, cfg["examples"]) if not timed_out_p2 else ({}, True))
+    if mut_to:
+        timed_out_p2 = True
+    faults_sig = eval_faults(faults_m, ex_xrys0, xry_map, "flt:") if not timed_out_p2 else {}
+
+    extra_diffs = []
+    if not timed_out_p2 and extra_rounds > 0:
+        rng = random.Random(secrets.randbits(64))
+        for rnd in range(1, extra_rounds + 1):
+            if time.monotonic() >= p2_deadline:
+                timed_out_p2 = True
+                break
+            scramble_v2(rng)
+            tr_name = f"_hs_r{rnd}_trans"
+            rr_name = f"_hs_r{rnd}_ref"
+            fl_name = f"_hs_r{rnd}_faults"
+            tr = load_mod("translator_snapshot.py", tr_name)
+            scramble_v2(rng)
+            rr = load_mod("reference_snapshot.py", rr_name)
+            fr = None
+            if rnd == 1:
+                scramble_v2(rng)
+                fr = load_mod("faults_snapshot.py", fl_name)
+            sub_texts = (ex_texts + gen_texts[:10]) if rnd == 1 else ex_texts
+            r_ex_xrys = []
+            for key, txt in sub_texts:
+                if time.monotonic() >= p2_deadline:
+                    timed_out_p2 = True
+                    break
+                k = hashlib.sha256(txt.encode("utf-8")).hexdigest()[:16]
+                tx_tmp, sm_tmp = {}, {}
+                r_tx = p2_outcome("translate", tr.translate, txt, k, tx_tmp, None, reuse_p1=False, force_save=True)
+                r_ev = p2_outcome("evaluate", rr.evaluate, txt, k, None, None, reuse_p1=False)
+                r_sm = p2_outcome("semantics", getattr(rr, "semantics", None), txt, k, None, sm_tmp, reuse_p1=False, force_save=True)
+                if k in ex_k_set and k in tx_tmp:
+                    r_ex_xrys.append((k, tx_tmp[k]))
+                b_row = rows.get(k)
+                if b_row is not None:
+                    for j, lbl, r_val, src_map, dst_map in (
+                        (1, "translate", r_tx, tx_tmp, xry_map),
+                        (2, "evaluate", r_ev, None, None),
+                        (3, "semantics", r_sm, sm_tmp, sem_map),
+                    ):
+                        if r_val != b_row[j]:
+                            rk = f"r{rnd}:{k}"
+                            if src_map is not None and k in src_map:
+                                dst_map[rk] = src_map[k]
+                            extra_diffs.append(["row", rnd, k, key, lbl, b_row[j], r_val, rk])
+            if timed_out_p2:
+                sys.modules.pop(tr_name, None)
+                sys.modules.pop(rr_name, None)
+                sys.modules.pop(fl_name, None)
+                break
+            if rnd == 1:
+                r_muts, r_mut_to = eval_mutants(rr, cfg["examples"])
+                if r_mut_to:
+                    timed_out_p2 = True
+                else:
+                    for mn in sorted(set(mutants) & set(r_muts)):
+                        if r_muts[mn] != mutants[mn]:
+                            extra_diffs.append(["mutant", rnd, mn, mn, "evaluate", mutants[mn], r_muts[mn], ""])
+                    r_flt_tmp = {}
+                    r_flts = eval_faults(fr, sorted(r_ex_xrys), r_flt_tmp, f"flt:r{rnd}:")
+                    for fn in sorted(set(faults_sig) & set(r_flts)):
+                        if r_flts[fn] != faults_sig[fn]:
+                            xry_map.update(r_flt_tmp)
+                            extra_diffs.append(["fault", rnd, fn, fn, "faults", faults_sig[fn], r_flts[fn], f"r{rnd}:"])
+            sys.modules.pop(tr_name, None)
+            sys.modules.pop(rr_name, None)
+            sys.modules.pop(fl_name, None)
+
+    pathlib.Path(cfg["xry_out"]).write_text(json.dumps(xry_map), encoding="utf-8")
+    pathlib.Path(cfg["sem_out"]).write_text(json.dumps(sem_map), encoding="utf-8")
+    p2_payload = {"rows": rows, "mutants": mutants, "faults": faults_sig, "extra_diffs": extra_diffs}
+    if timed_out_p2:
+        p2_payload["incomplete"] = "time_budget"
+    atomic_write_json(p2_out_path, p2_payload)
+except BaseException as err:
+    try:
+        atomic_write_json(p2_out_path, {"error": f"{type(err).__name__}: {err}"})
+    except BaseException:
+        pass
 """
+)
+
+
+def _canon_sem_json_str(obj: Any) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _canon_sem_expr(e: Any, depth: int = 0) -> Any:
+    if depth >= 100 or not isinstance(e, list) or not e:
+        return e
+    op = e[0]
+    if op == "not" and len(e) == 2:
+        return ["not", _canon_sem_expr(e[1], depth + 1)]
+    if op in ("and", "or"):
+        children = [_canon_sem_expr(ch, depth + 1) for ch in e[1:]]
+        children.sort(key=_canon_sem_json_str)
+        return [op, *children]
+    return e
+
+
+def _canonical_sem_json_hash(res: Any) -> str | None:
+    if not isinstance(res, dict):
+        return None
+    try:
+        raw_vars = res.get("vars")
+        c_vars = []
+        if isinstance(raw_vars, list):
+            for v in raw_vars:
+                if not isinstance(v, dict):
+                    return None
+                entry: dict[str, Any] = {"name": v.get("name"), "kind": v.get("kind")}
+                vals = v.get("values")
+                if isinstance(vals, list):
+                    entry["values"] = sorted(vals, key=lambda x: (type(x).__name__, str(x)))
+                c_vars.append(entry)
+            c_vars.sort(key=lambda x: str(x.get("name", "")))
+        raw_trs = res.get("transitions")
+        c_trs = []
+        if isinstance(raw_trs, list):
+            for t in raw_trs:
+                if not isinstance(t, dict):
+                    return None
+                c_trs.append({"name": t.get("name"), "rel": _canon_sem_expr(t.get("rel"))})
+            c_trs.sort(key=lambda x: str(x.get("name", "")))
+        canon = {
+            "mode": res.get("mode"),
+            "horizon": res.get("horizon"),
+            "vars": c_vars,
+            "init": _canon_sem_expr(res.get("init")),
+            "assume": _canon_sem_expr(res.get("assume")),
+            "transitions": c_trs,
+            "bad": _canon_sem_expr(res.get("bad")),
+        }
+        return hashlib.sha256(_canon_sem_json_str(canon).encode("utf-8")).hexdigest()[:16]
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
+def _canonicalize_sem_for_probe(sem: Any) -> Any:
+    """Order variables, finite domains, and transitions by name so declaration order aligns."""
+    from dataclasses import replace as _replace
+
+    c_vars_list = []
+    for v in sorted(sem.vars, key=lambda x: x.name):
+        if v.kind in ("enum", "int"):
+            c_vars_list.append(_replace(v, values=tuple(sorted(v.values))))
+        else:
+            c_vars_list.append(v)
+    c_vars = tuple(c_vars_list)
+    c_trs = tuple(sorted(sem.transitions, key=lambda t: t.name))
+    return domain_tv.BSemantics(
+        sem.horizon,
+        c_vars,
+        {v.name: v for v in c_vars},
+        sem.init,
+        sem.assume,
+        c_trs,
+        sem.bad,
+    )
 
 
 def _probe_text_key(txt: str) -> str:
@@ -2346,21 +2606,53 @@ def _probe_xry_verdict(xry_text: str, cache: dict[str, tuple[str, int | None]]) 
 
 
 def _probe_sem_positions_differ(sem_a_raw: Any, sem_b_raw: Any) -> str | None:
-    """Return a concise mismatch description iff position mutants of two semantics dicts differ."""
+    """Return a concise mismatch description iff canonicalized semantics or position mutants differ."""
+    sa_err = False
+    sb_err = False
     try:
         sa = domain_tv.parse_semantics(sem_a_raw)
+    except (domain_tv.SemanticsError, ValueError, TypeError, RecursionError):
+        sa = None
+        sa_err = True
+    try:
         sb = domain_tv.parse_semantics(sem_b_raw)
     except (domain_tv.SemanticsError, ValueError, TypeError, RecursionError):
+        sb = None
+        sb_err = True
+    if sa_err != sb_err:
+        return "semantics validity differs"
+    if sa is None or sb is None:
         return None
-    ma = domain_tv.size_metrics(sa)
-    mb = domain_tv.size_metrics(sb)
-    if ma != mb:
-        return f"metrics {ma} vs {mb}"
+    csa = _canonicalize_sem_for_probe(sa)
+    csb = _canonicalize_sem_for_probe(sb)
+    if csa.horizon != csb.horizon:
+        return f"semantics horizon {csa.horizon} vs {csb.horizon}"
+    va = [(v.name, v.kind, v.values) for v in csa.vars]
+    vb = [(v.name, v.kind, v.values) for v in csb.vars]
+    if va != vb:
+        return "semantics variables or domains differ"
+    ta = [t.name for t in csa.transitions]
+    tb = [t.name for t in csb.transitions]
+    if ta != tb:
+        return "semantics transitions differ"
+    try:
+        ea = domain_tv.explore(csa, GATE_EXPLORE_MAX_STATES)
+        ra0: tuple[str, int | None] = (ea.status, ea.depth)
+    except domain_tv.ExploreBudget:
+        ra0 = ("ExploreBudget", None)
+    try:
+        eb = domain_tv.explore(csb, GATE_EXPLORE_MAX_STATES)
+        rb0: tuple[str, int | None] = (eb.status, eb.depth)
+    except domain_tv.ExploreBudget:
+        rb0 = ("ExploreBudget", None)
+    if ra0 != rb0:
+        return f"semantics verdict {ra0} vs {rb0}"
+    ma = domain_tv.size_metrics(csa)
     for kind, mkey, _desc in domain_tv.POSITION_MUTANT_KINDS:
         limit = ma.get(mkey, 0)
         for pos in range(limit):
-            mut_a = domain_tv.mutate_semantics(sa, kind, pos)
-            mut_b = domain_tv.mutate_semantics(sb, kind, pos)
+            mut_a = domain_tv.mutate_semantics(csa, kind, pos)
+            mut_b = domain_tv.mutate_semantics(csb, kind, pos)
             if (mut_a is None) != (mut_b is None):
                 return f"position mutant {kind}#{pos}: applicability differs"
             if mut_a is None or mut_b is None:
@@ -2389,12 +2681,15 @@ def _compute_gate_baseline_in_child(
     batches: list[tuple[int, int]],
     audit_dirs: tuple[str, ...],
     out_dir_str: str,
-    max_states: int,
-) -> tuple[dict[str, Any], list[tuple[str, str, str]]]:
+    budget_s: float = _GATE_BASELINE_BUDGET_S,
+) -> tuple[dict[str, Any] | None, list[tuple[str, str, str]] | None, str]:
     """Evaluate the gate CLI process's loaded modules in a forked child and write xry/sem maps."""
+    deadline = time.monotonic() + float(budget_s)
     rows: dict[str, list[Any]] = {}
     xry_map: dict[str, str] = {}
     sem_map: dict[str, Any] = {}
+    base_xry_norm: dict[str, str] = {}
+    base_sem_h: dict[str, str] = {}
     texts: list[tuple[str, str, str]] = [(f"example {nm}", tx, _probe_text_key(tx)) for nm, tx in examples]
     ex_k_set = {k for _l, _t, k in texts}
 
@@ -2420,6 +2715,7 @@ def _compute_gate_baseline_in_child(
             xry_map[sink_key] = res
             raw_h = hashlib.sha256(res.encode("utf-8")).hexdigest()[:16]
             norm_h = hashlib.sha256("\n".join(sorted(res.splitlines())).encode("utf-8")).hexdigest()[:16]
+            base_xry_norm[sink_key] = norm_h
             return ["ok", raw_h, norm_h]
         return "ok"
 
@@ -2433,22 +2729,18 @@ def _compute_gate_baseline_in_child(
             return "ValueError"
         except BaseException as err:
             return type(err).__name__
-        try:
-            sem = domain_tv.parse_semantics(res)
-            ex = domain_tv.explore(sem, max_states)
-            sem_h = hashlib.sha256(
-                json.dumps(res, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-            ).hexdigest()[:16]
-            sem_map[sink_key] = res
-            return ["ok", ex.status, ex.depth, sem_h]
-        except domain_tv.ExploreBudget:
-            return "ExploreBudget"
-        except (domain_tv.SemanticsError, ValueError, KeyError, TypeError, RecursionError):
+        sem_h = _canonical_sem_json_hash(res)
+        if sem_h is None:
             return "SemanticsInvalid"
+        sem_map[sink_key] = res
+        base_sem_h[sink_key] = sem_h
+        return ["ok", sem_h]
 
     with _audit_domain_scope(audit_dirs, enforce=False):
         for s, cnt in batches:
             for i in range(cnt):
+                if time.monotonic() >= deadline:
+                    return None, None, "gate baseline exceeded time budget"
                 try:
                     g = gen_mod.generate(s, i)
                     txt = g[0] if isinstance(g, tuple) else g
@@ -2459,6 +2751,8 @@ def _compute_gate_baseline_in_child(
         seen_txt: dict[str, str] = {}
         accepted: list[tuple[str, str, Any]] = []
         for label, txt, k in texts:
+            if time.monotonic() >= deadline:
+                return None, None, "gate baseline exceeded time budget"
             if k not in seen_txt:
                 seen_txt[k] = txt
             tx_out = run_tx(txt, k)
@@ -2471,15 +2765,20 @@ def _compute_gate_baseline_in_child(
         sem_mutants = getattr(ref_mod, "SEMANTIC_MUTANTS", {})
         witnesses: list[tuple[str, str, str]] = []
         mutants_out: dict[str, Any] = {}
+        candidate_accepted = accepted[:40]
         for mname in sorted(sem_mutants):
             chosen: tuple[str, str, Any] | None = None
-            for k, txt, base_ev in accepted:
+            for k, txt, base_ev in candidate_accepted:
+                if time.monotonic() >= deadline:
+                    return None, None, "gate baseline exceeded time budget"
                 m_out, _ = run_eval(lambda t, _m=mname: ref_mod.evaluate(t, mutant=_m), txt)
                 if m_out != base_ev:
                     chosen = (k, txt, m_out)
                     break
-            if chosen is None and accepted:
-                k0, t0, _ = accepted[0]
+            if chosen is None and candidate_accepted:
+                if time.monotonic() >= deadline:
+                    return None, None, "gate baseline exceeded time budget"
+                k0, t0, _ = candidate_accepted[0]
                 m_out0, _ = run_eval(lambda t, _m=mname: ref_mod.evaluate(t, mutant=_m), t0)
                 chosen = (k0, t0, m_out0)
             if chosen is not None:
@@ -2490,11 +2789,17 @@ def _compute_gate_baseline_in_child(
         fdict = getattr(faults_mod, "FAULTS", None)
         faults_sig: dict[str, Any] = {}
         if isinstance(fdict, dict):
-            for fname in sorted(fdict, key=lambda x: str(x)):
+            keys = list(fdict.keys())
+            str_keys = sorted(k for k in keys if isinstance(k, str))
+            non_str_i = 0
+            for fname in keys:
+                if not isinstance(fname, str):
+                    faults_sig[f"__badkey_{non_str_i}__"] = ["unserializable_key", type(fname).__name__]
+                    non_str_i += 1
+            for fname in str_keys:
                 entry = fdict[fname]
-                sf = str(fname)
                 if not isinstance(entry, tuple) or len(entry) != 2:
-                    faults_sig[sf] = ["bad_entry", type(entry).__name__]
+                    faults_sig[fname] = ["bad_entry", type(entry).__name__]
                     continue
                 _desc, inj = entry
                 if callable(inj):
@@ -2508,19 +2813,21 @@ def _compute_gate_baseline_in_child(
                             tout[ex_k] = type(err).__name__
                         else:
                             if isinstance(out, str):
-                                xry_map[f"flt:{sf}:{ex_k}"] = out
+                                xry_map[f"flt:{fname}:{ex_k}"] = out
                                 raw_h = hashlib.sha256(out.encode("utf-8")).hexdigest()[:16]
                                 norm_h = hashlib.sha256("\n".join(sorted(out.splitlines())).encode("utf-8")).hexdigest()[:16]
                                 tout[ex_k] = ["ok", raw_h, norm_h]
                             else:
                                 tout[ex_k] = ["bad_ret", type(out).__name__]
-                    faults_sig[sf] = ["transform", tout]
+                    faults_sig[fname] = ["transform", tout]
                 else:
                     try:
-                        psha = hashlib.sha256(json.dumps(inj, sort_keys=True, default=repr).encode("utf-8")).hexdigest()[:16]
+                        psha = hashlib.sha256(
+                            json.dumps(inj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+                        ).hexdigest()[:16]
+                        faults_sig[fname] = ["pairs", psha]
                     except (TypeError, ValueError):
-                        psha = hashlib.sha256(repr(inj).encode("utf-8")).hexdigest()[:16]
-                    faults_sig[sf] = ["pairs", psha]
+                        faults_sig[fname] = ["unserializable", type(inj).__name__]
 
     out_dir = Path(out_dir_str)
     xry_path = out_dir / "gate_xry.json"
@@ -2531,10 +2838,12 @@ def _compute_gate_baseline_in_child(
         "rows": rows,
         "mutants": mutants_out,
         "faults": faults_sig,
+        "base_xry_norm": base_xry_norm,
+        "base_sem_h": base_sem_h,
         "xry_path": str(xry_path),
         "sem_path": str(sem_path),
     }
-    return baseline, witnesses
+    return baseline, witnesses, ""
 
 
 def _compute_gate_baseline_forked(
@@ -2547,6 +2856,7 @@ def _compute_gate_baseline_forked(
     audit_dirs: tuple[str, ...],
     out_dir: Path,
     timeout_s: float,
+    budget_s: float = _GATE_BASELINE_BUDGET_S,
 ) -> tuple[dict[str, Any] | None, list[tuple[str, str, str]] | None, str]:
     """Run `_compute_gate_baseline_in_child` safely in a forked child of the gate CLI process."""
     out_dir.mkdir(exist_ok=True)
@@ -2560,13 +2870,28 @@ def _compute_gate_baseline_forked(
         batches,
         audit_dirs,
         str(out_dir),
-        GATE_EXPLORE_MAX_STATES,
+        budget_s,
     )
     try:
-        baseline, witnesses = _collect_fork_task(*task, timeout_s=timeout_s)
-        return baseline, witnesses, ""
+        return _collect_fork_task(*task, timeout_s=timeout_s)
     except (XiryuError, OSError, EOFError, pickle.PickleError) as e:
         return None, None, f"gate baseline child did not finish ({e})"
+
+
+def _kill_probe_proc(p: subprocess.Popen) -> None:
+    if p.poll() is None:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                p.kill()
+            except Exception:
+                pass
+        try:
+            p.wait(timeout=5)
+        except Exception:
+            pass
+    _ACTIVE_PGIDS.discard(p.pid)
 
 
 def _check_hashseed_determinism(
@@ -2580,28 +2905,35 @@ def _check_hashseed_determinism(
     mutant_witnesses: list[tuple[str, str, str]] | None = None,
     cache_reasons: list[str] | None = None,
     extra_rounds: int = _PROBE_EXTRA_ROUNDS,
+    run_cache_probe: bool = False,
+    cache_budget_s: float | None = None,
 ) -> tuple[str, str]:
-    """Run domain code across multiple PYTHONHASHSEED values and scrambled heap layouts.
+    """Run domain code in fresh subprocesses across PYTHONHASHSEED 0..7.
 
-    Compares verdict-level equivalence (including `translate`, `evaluate`, `semantics` position
-    mutants, `evaluate(mutant=...)` witnesses, and `faults.py`) across the gate CLI process (when
-    supplied) and `_HASHSEED_PROBE_SPECS` subprocesses (each also reloaded `extra_rounds` times).
-    Populates `cache_reasons` (fail closed for caching) if any probe fails or is incomplete.
+    Phase 1 reproduces the exact `04804bd` cross-seed check and gates pass/fail.
+    Phase 2 (only when `run_cache_probe=True`) checks extended generated specs,
+    scrambled heap reloads, canonical `semantics()`, `SEMANTIC_MUTANTS`, `faults.py`,
+    and `gate_baseline`; any mismatch, timeout, error, or incomplete probe only
+    records `cache_reasons` (skip caching) and NEVER alters gate pass/fail.
     """
     batches = [(seed, count)] + list(extra_batches or ())
-    procs: list[tuple[int, str, subprocess.Popen, Path, Path, Path]] = []
+    procs: list[tuple[int, str, subprocess.Popen, Path, Path, Path, Path, Path]] = []
     probe_tmp = snap_dir / "_tmp"
     probe_tmp.mkdir(exist_ok=True)
     base_env = {k: v for k, v in os.environ.items() if k != "PYTHONHASHSEED"}
     base_env["TMPDIR"] = str(probe_tmp)
-    forge_dir = str(Path(__file__).resolve().parent)
+    eff_budget = _CACHE_PROBE_BUDGET_S if cache_budget_s is None else float(cache_budget_s)
+    base_xry_norm = gate_baseline.get("base_xry_norm") if isinstance(gate_baseline, dict) else None
+    base_sem_h = gate_baseline.get("base_sem_h") if isinstance(gate_baseline, dict) else None
 
     def note_incomplete(msg: str) -> None:
         if cache_reasons is not None and msg not in cache_reasons:
             cache_reasons.append(msg)
 
     try:
-        for idx, (hs, pad_idx) in enumerate(_HASHSEED_PROBE_SPECS):
+        for idx, hs in enumerate(_HASHSEED_PROBE_SEEDS):
+            p1_out = probe_tmp / f"probe_p1_{idx}.json"
+            p2_out = probe_tmp / f"probe_p2_{idx}.json"
             xry_out = probe_tmp / f"probe_xry_{idx}.json"
             sem_out = probe_tmp / f"probe_sem_{idx}.json"
             cfg_path = probe_tmp / f"probe_cfg_{idx}.json"
@@ -2609,13 +2941,18 @@ def _check_hashseed_determinism(
                 json.dumps(
                     {
                         "snap_dir": str(snap_dir),
-                        "forge_dir": forge_dir,
                         "examples": examples,
+                        "seed": seed,
+                        "n_gen": min(10, count),
                         "batches": batches,
-                        "pad_idx": pad_idx,
                         "extra_rounds": int(extra_rounds),
-                        "max_states": GATE_EXPLORE_MAX_STATES,
+                        "run_cache_probe": bool(run_cache_probe),
+                        "cache_budget_s": eff_budget,
                         "mutant_witnesses": mutant_witnesses,
+                        "base_xry_norm": base_xry_norm,
+                        "base_sem_h": base_sem_h,
+                        "p1_out": str(p1_out),
+                        "p2_out": str(p2_out),
                         "xry_out": str(xry_out),
                         "sem_out": str(sem_out),
                     }
@@ -2632,64 +2969,142 @@ def _check_hashseed_determinism(
                 env=env,
                 start_new_session=True,
             )
-            procs.append((idx, hs, p, xry_out, sem_out, cfg_path))
+            procs.append((idx, hs, p, p1_out, p2_out, xry_out, sem_out, cfg_path))
             _ACTIVE_PGIDS.add(p.pid)
-        digests: dict[int, dict[str, Any]] = {}
+
+        p1_digests: dict[int, dict[str, Any]] = {}
+        p2_digests: dict[int, dict[str, Any]] = {}
         xry_paths: dict[int, Path] = {}
         sem_paths: dict[int, Path] = {}
         seed_by_idx: dict[int, str] = {}
-        for idx, hs, p, xry_out, sem_out, _cfg_path in procs:
+        overall_deadline = time.monotonic() + (_CACHE_PROBE_OVERALL_TIMEOUT_S if run_cache_probe else 30.0)
+
+        for idx, hs, p, p1_out, p2_out, xry_out, sem_out, _cfg_path in procs:
             seed_by_idx[idx] = hs
+            wait_s = max(1.0, overall_deadline - time.monotonic()) if run_cache_probe else 30.0
             try:
-                out, err = p.communicate(timeout=60)
+                out, err = p.communicate(timeout=wait_s)
             except subprocess.TimeoutExpired:
-                note_incomplete(f"cross-process determinism probe (PYTHONHASHSEED={hs}) timed out")
+                _kill_probe_proc(p)
+                try:
+                    p.communicate(timeout=2)
+                except Exception:
+                    pass
+                if run_cache_probe and p1_out.exists():
+                    try:
+                        p1_data = json.loads(p1_out.read_text(encoding="utf-8"))
+                        if isinstance(p1_data, dict):
+                            p1_digests[idx] = p1_data
+                            note_incomplete(f"cache determinism probe (PYTHONHASHSEED={hs}) timed out in phase 2")
+                            continue
+                    except (OSError, ValueError):
+                        pass
                 return "structure_or_independence", f"domain hash-seed determinism probe (PYTHONHASHSEED={hs}) timed out"
+
             if p.returncode != 0:
+                if run_cache_probe and p1_out.exists():
+                    try:
+                        p1_data = json.loads(p1_out.read_text(encoding="utf-8"))
+                        if isinstance(p1_data, dict):
+                            p1_digests[idx] = p1_data
+                            note_incomplete(f"cache determinism probe (PYTHONHASHSEED={hs}) failed in phase 2 (exit {p.returncode})")
+                            continue
+                    except (OSError, ValueError):
+                        pass
                 msg = " ".join((err or out).split())[:300]
-                note_incomplete(f"cross-process determinism probe failed under PYTHONHASHSEED={hs}")
                 return "structure_or_independence", f"domain code failed under PYTHONHASHSEED={hs}: {msg or f'exit {p.returncode}'}"
-            if not out.strip():
-                # Domain code ended the probe process itself (e.g. os._exit(0)); the gate's own
-                # checks report that with a precise reason, while caching fails closed.
+
+            if not p1_out.exists():
+                if out.strip():
+                    return "structure_or_independence", f"domain hash-seed determinism probe (PYTHONHASHSEED={hs}) gave no result"
+                # Domain code ended the probe process itself (e.g. os._exit(0)); exact 04804bd gate handling.
                 continue
+
             try:
-                parsed = json.loads(out)
-                if not isinstance(parsed, dict) or "rows" not in parsed:
-                    note_incomplete(f"cross-process determinism probe (PYTHONHASHSEED={hs}) returned malformed output")
-                    return "structure_or_independence", f"domain hash-seed determinism probe (PYTHONHASHSEED={hs}) gave invalid payload"
-                digests[idx] = parsed
-                xry_paths[idx] = xry_out
-                sem_paths[idx] = sem_out
-            except ValueError:
-                note_incomplete(f"cross-process determinism probe (PYTHONHASHSEED={hs}) gave unparseable output")
+                p1_parsed = json.loads(p1_out.read_text(encoding="utf-8"))
+                if not isinstance(p1_parsed, dict):
+                    raise ValueError("p1_out is not a JSON object")
+                p1_digests[idx] = p1_parsed
+            except (OSError, ValueError):
                 return "structure_or_independence", f"domain hash-seed determinism probe (PYTHONHASHSEED={hs}) gave no result"
 
-        seen = sorted(digests)
-        if len(seen) < len(_HASHSEED_PROBE_SPECS):
+            if run_cache_probe:
+                if not p2_out.exists():
+                    note_incomplete(f"cache determinism probe (PYTHONHASHSEED={hs}) did not finish phase 2")
+                    continue
+                try:
+                    p2_parsed = json.loads(p2_out.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    note_incomplete(f"cache determinism probe (PYTHONHASHSEED={hs}) produced unreadable phase 2 output")
+                    continue
+                if not isinstance(p2_parsed, dict) or "error" in p2_parsed:
+                    err_s = p2_parsed.get("error", "malformed output") if isinstance(p2_parsed, dict) else "malformed output"
+                    note_incomplete(f"cache determinism probe (PYTHONHASHSEED={hs}) errored: {err_s}")
+                    continue
+                if p2_parsed.get("incomplete"):
+                    note_incomplete(
+                        f"cache determinism probe (PYTHONHASHSEED={hs}) hit phase 2 time budget ({p2_parsed.get('incomplete')})"
+                    )
+                    continue
+                if "rows" not in p2_parsed:
+                    note_incomplete(f"cache determinism probe (PYTHONHASHSEED={hs}) returned malformed phase 2 payload")
+                    continue
+                p2_digests[idx] = p2_parsed
+                xry_paths[idx] = xry_out
+                sem_paths[idx] = sem_out
+
+        # Phase 1 evaluation (exact 04804bd semantics — only this may fail the gate).
+        p1_seen = sorted(p1_digests)
+        if len(p1_seen) >= 2:
+            hs0_p1 = seed_by_idx[p1_seen[0]]
+            ref_rows_p1 = p1_digests[p1_seen[0]]
+            for idx in p1_seen[1:]:
+                hs = seed_by_idx[idx]
+                rows = p1_digests[idx]
+                for k in sorted(set(ref_rows_p1) & set(rows)):
+                    if rows[k] != ref_rows_p1[k]:
+                        a, b = ref_rows_p1[k], rows[k]
+                        diff = [
+                            f"{fn}: {x} vs {y}"
+                            for fn, x, y in zip(("translate", "evaluate", "semantics"), a[1:], b[1:])
+                            if x != y
+                        ]
+                        return (
+                            "verdict_mismatch",
+                            f"domain verdict depends on PYTHONHASHSEED on {a[0]} ({'; '.join(diff)}; "
+                            f"seed={hs0_p1} vs seed={hs}; remove unordered set/dict iteration order dependencies)",
+                        )
+
+        # Phase 2 evaluation (cache-only — NEVER fails the gate).
+        if not run_cache_probe:
+            return "", ""
+
+        p2_seen = sorted(p2_digests)
+        if len(p2_seen) < len(_HASHSEED_PROBE_SEEDS):
             note_incomplete(
-                f"cross-process determinism probe incomplete ({len(seen)}/{len(_HASHSEED_PROBE_SPECS)} probes succeeded)"
+                f"cross-process determinism probe incomplete ({len(p2_seen)}/{len(_HASHSEED_PROBE_SEEDS)} probes succeeded)"
             )
+
         if gate_baseline is not None:
             if gate_baseline.get("xry_path"):
                 xry_paths[-1] = Path(gate_baseline["xry_path"])
             if gate_baseline.get("sem_path"):
                 sem_paths[-1] = Path(gate_baseline["sem_path"])
-            digests[-1] = gate_baseline
+            p2_digests[-1] = gate_baseline
             seed_by_idx[-1] = "gate-cli"
             base_idx = -1
-            compare_indices = seen
+            compare_indices = p2_seen
         else:
-            if len(seen) < 2:
+            if len(p2_seen) < 2:
                 return "", ""
-            base_idx = seen[0]
-            compare_indices = seen[1:]
+            base_idx = p2_seen[0]
+            compare_indices = p2_seen[1:]
 
         if not compare_indices:
             return "", ""
 
         hs0 = seed_by_idx[base_idx]
-        ref_bundle = digests[base_idx]
+        ref_bundle = p2_digests[base_idx]
         ref_rows = ref_bundle.get("rows", {})
         ref_muts = ref_bundle.get("mutants", {})
         ref_faults = ref_bundle.get("faults", {})
@@ -2746,21 +3161,29 @@ def _check_hashseed_determinism(
             if sm_a == sm_b:
                 return None
             if (
-                isinstance(sm_a, list) and len(sm_a) == 4 and sm_a[0] == "ok"
-                and isinstance(sm_b, list) and len(sm_b) == 4 and sm_b[0] == "ok"
+                isinstance(sm_a, list) and len(sm_a) >= 2 and sm_a[0] == "ok"
+                and isinstance(sm_b, list) and len(sm_b) >= 2 and sm_b[0] == "ok"
             ):
-                if sm_a[:3] != sm_b[:3]:
-                    return f"semantics: {sm_a[:3]} vs {sm_b[:3]}"
                 raw_a = get_sem_map(idx_a).get(key_a)
                 raw_b = get_sem_map(idx_b).get(key_b)
                 if raw_a is not None and raw_b is not None:
                     return _probe_sem_positions_differ(raw_a, raw_b)
                 return None
-            sa = sm_a[:3] if (isinstance(sm_a, list) and sm_a and sm_a[0] == "ok") else sm_a
-            sb = sm_b[:3] if (isinstance(sm_b, list) and sm_b and sm_b[0] == "ok") else sm_b
+            sa = "ok" if (isinstance(sm_a, list) and sm_a and sm_a[0] == "ok") else sm_a
+            sb = "ok" if (isinstance(sm_b, list) and sm_b and sm_b[0] == "ok") else sm_b
             return f"semantics: {sa} vs {sb}"
 
+        def check_fault_unserializable(fdict: dict[str, Any]) -> str | None:
+            for fname, fval in sorted(fdict.items()):
+                if isinstance(fval, list) and fval and fval[0] in ("unserializable", "unserializable_key"):
+                    return f"faults.py entry {fname!r} is not pure JSON-serializable ({fval[1]})"
+            return None
+
         def describe_fault_diff(fn: str, fa: Any, fb: Any, idx_a: int, idx_b: int, pref_b: str = "") -> str | None:
+            if (isinstance(fa, list) and fa and fa[0] in ("unserializable", "unserializable_key")) or (
+                isinstance(fb, list) and fb and fb[0] in ("unserializable", "unserializable_key")
+            ):
+                return f"fault {fn} is not pure JSON-serializable"
             if fa == fb:
                 return None
             if (
@@ -2780,9 +3203,14 @@ def _check_hashseed_determinism(
                 return None
             return f"fault {fn}: {fa} vs {fb}"
 
+        unser = check_fault_unserializable(ref_faults)
+        if unser:
+            note_incomplete(unser)
+            return "", ""
+
         for idx in compare_indices:
             hs = seed_by_idx[idx]
-            bundle = digests[idx]
+            bundle = p2_digests[idx]
             rows = bundle.get("rows", {})
             for k in sorted(set(ref_rows) & set(rows)):
                 a, b = ref_rows[k], rows[k]
@@ -2796,32 +3224,36 @@ def _check_hashseed_determinism(
                 if sdiff:
                     diff.append(sdiff)
                 if diff:
-                    return (
-                        "verdict_mismatch",
+                    note_incomplete(
                         f"domain verdict depends on PYTHONHASHSEED or memory layout on {a[0]} ({'; '.join(diff)}; "
-                        f"seed={hs0} vs seed={hs}; remove unordered set/dict iteration order or address dependencies)",
+                        f"seed={hs0} vs seed={hs})"
                     )
+                    return "", ""
             muts = bundle.get("mutants", {})
             for mname in sorted(set(ref_muts) & set(muts)):
                 if ref_muts[mname] != muts[mname]:
-                    return (
-                        "verdict_mismatch",
+                    note_incomplete(
                         f"domain verdict depends on PYTHONHASHSEED or memory layout on mutant {mname} "
-                        f"(evaluate: {ref_muts[mname]} vs {muts[mname]}; seed={hs0} vs seed={hs})",
+                        f"(evaluate: {ref_muts[mname]} vs {muts[mname]}; seed={hs0} vs seed={hs})"
                     )
+                    return "", ""
             flts = bundle.get("faults", {})
+            unser_b = check_fault_unserializable(flts)
+            if unser_b:
+                note_incomplete(unser_b)
+                return "", ""
             for fname in sorted(set(ref_faults) & set(flts)):
                 fdiff = describe_fault_diff(fname, ref_faults[fname], flts[fname], base_idx, idx)
                 if fdiff:
-                    return (
-                        "verdict_mismatch",
+                    note_incomplete(
                         f"domain verdict depends on PYTHONHASHSEED or memory layout on {fdiff} "
-                        f"(seed={hs0} vs seed={hs})",
+                        f"(seed={hs0} vs seed={hs})"
                     )
+                    return "", ""
 
-        for idx in seen:
+        for idx in p2_seen:
             hs = seed_by_idx[idx]
-            bundle = digests[idx]
+            bundle = p2_digests[idx]
             for kind_d, rnd, dkey, desc, lbl, v0, vr, rk in bundle.get("extra_diffs", []):
                 if kind_d == "row":
                     if lbl == "translate":
@@ -2837,33 +3269,21 @@ def _check_hashseed_determinism(
                 else:
                     msg = f"{lbl}: {v0} vs {vr}"
                 if msg:
-                    return (
-                        "verdict_mismatch",
+                    note_incomplete(
                         f"domain verdict depends on memory layout on {desc} ({msg}; "
-                        f"seed={hs} round 0 vs round {rnd}; remove address/hash-order dependencies)",
+                        f"seed={hs} round 0 vs round {rnd})"
                     )
+                    return "", ""
         return "", ""
     finally:
-        for _idx, _hs, p, xry_out, sem_out, cfg_path in procs:
-            if p.poll() is None:
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError, OSError):
-                    try:
-                        p.kill()
-                    except Exception:
-                        pass
-                try:
-                    p.wait(timeout=5)
-                except Exception:
-                    pass
-            _ACTIVE_PGIDS.discard(p.pid)
-            for fp in (xry_out, sem_out, cfg_path):
+        for _idx, _hs, p, p1_out, p2_out, xry_out, sem_out, cfg_path in procs:
+            _kill_probe_proc(p)
+            for fp in (p1_out, Path(f"{p1_out}.tmp"), p2_out, Path(f"{p2_out}.tmp"), xry_out, sem_out, cfg_path):
                 try:
                     fp.unlink(missing_ok=True)
                 except OSError:
                     pass
-        if gate_baseline is not None:
+        if isinstance(gate_baseline, dict):
             for kpath in ("xry_path", "sem_path"):
                 p_str = gate_baseline.get(kpath)
                 if p_str:
@@ -2930,6 +3350,7 @@ def _run_domain_gate_with_snapshot_impl(
     quiet: bool = False,
     stop_on_first_fault_hit: bool = False,
     preloaded_files: dict[str, bytes] | None = None,
+    check_cache_determinism: bool = False,
 ) -> tuple[bool, dict, DomainSnapshot | None]:
     domain_dir = resolve_domain_dir(name, domains_dir)
     if count < MIN_GATE_COUNT:
@@ -3011,6 +3432,7 @@ def _run_domain_gate_with_snapshot_impl(
             return _run_gate_body_in_tmpdir(
                 name, count, seed, eff_fresh_count, eff_fresh_seed, workers, quiet,
                 stop_on_first_fault_hit, report, sources, manifest_items, config, audit_reasons, tmpdir,
+                check_cache_determinism=check_cache_determinism,
             )
         finally:
             _ACTIVE_TEMP_DIRS.discard(tmpdir)
@@ -3031,6 +3453,8 @@ def _run_gate_body_in_tmpdir(
     config: DomainConfig,
     audit_reasons: list[str],
     tmpdir: str,
+    *,
+    check_cache_determinism: bool = False,
 ) -> tuple[bool, dict, DomainSnapshot | None]:
     if True:
         trans_src = sources["translator.py"]
@@ -3113,28 +3537,32 @@ def _run_gate_body_in_tmpdir(
         example_texts = [(ex_name, ex_text) for ex_name, (_exp, ex_text) in sorted_examples]
         worker_tmp = tmp_path / "_tmp"
         worker_tmp.mkdir(exist_ok=True)
-        gate_baseline, mutant_witnesses, gb_why = _compute_gate_baseline_forked(
-            ref_mod,
-            trans_mod,
-            gen_mod,
-            faults_mod,
-            example_texts,
-            seed_batches,
-            main_audit_dirs,
-            worker_tmp,
-            timeout_s=min(30.0, GATE_POOL_TIMEOUT_S),
-        )
-        if gb_why and gb_why not in audit_reasons:
-            audit_reasons.append(gb_why)
+        gate_baseline: dict[str, Any] | None = None
+        mutant_witnesses: list[tuple[str, str, str]] | None = None
+        if check_cache_determinism:
+            gate_baseline, mutant_witnesses, gb_why = _compute_gate_baseline_forked(
+                ref_mod,
+                trans_mod,
+                gen_mod,
+                faults_mod,
+                example_texts,
+                seed_batches,
+                main_audit_dirs,
+                worker_tmp,
+                timeout_s=min(15.0, GATE_POOL_TIMEOUT_S),
+            )
+            if gb_why and gb_why not in audit_reasons:
+                audit_reasons.append(gb_why)
         hs_kind, hs_msg = _check_hashseed_determinism(
             tmp_path,
             example_texts,
             seed,
             count,
-            extra_batches=[(eff_fresh_seed, eff_fresh_count)],
+            extra_batches=[(eff_fresh_seed, eff_fresh_count)] if check_cache_determinism else None,
             gate_baseline=gate_baseline,
             mutant_witnesses=mutant_witnesses,
-            cache_reasons=audit_reasons,
+            cache_reasons=audit_reasons if check_cache_determinism else None,
+            run_cache_probe=check_cache_determinism,
         )
         if hs_kind:
             return _fail_gate(report, hs_msg, hs_kind, quiet)
@@ -3211,12 +3639,9 @@ def _run_gate_body_in_tmpdir(
                 if gate_baseline is not None:
                     gb_ev = gate_baseline.get("rows", {}).get(_probe_text_key(ex_text), [None, None, None])[2]
                     if isinstance(gb_ev, list) and gb_ev and gb_ev[0] == "ok" and gb_ev[1] != detail_or_ora:
-                        return _fail_gate(
-                            report,
-                            f"example {ex_name}: gate CLI evaluate={gb_ev[1]} differs from worker evaluate={detail_or_ora}",
-                            "verdict_mismatch",
-                            quiet,
-                        )
+                        why_gb = f"example {ex_name}: gate CLI evaluate={gb_ev[1]} differs from worker evaluate={detail_or_ora}"
+                        if why_gb not in audit_reasons:
+                            audit_reasons.append(why_gb)
 
             gen_results = run_map(_worker_eval_generated, gen_tasks, chunksize=1)
             _collect_worker_audit_reasons(gen_results, audit_reasons)
@@ -5127,7 +5552,7 @@ def _verify_specs_with_snapshot(
 #     fixed PYTHONHASHSEED=0 (the TTL is checked when a record is loaded, not hashed).
 # ---------------------------------------------------------------------------
 
-GATE_CACHE_SCHEMA_VERSION = 5
+GATE_CACHE_SCHEMA_VERSION = 6
 DEFAULT_GATE_CACHE_TTL_S = 24 * 3600
 _GATE_CACHE_KEY_FILE = "hmac.key"
 _GATE_CACHE_KEY_BYTES = 32
@@ -5776,8 +6201,7 @@ def _verify_domain_specs_impl(
     if snapshot is not None and cached_meta is not None:
         _print_domain_gate_summary(name, cached_meta, verbose=verbose, cached=True)
     else:
-        passed, report, snapshot = _run_domain_gate_with_snapshot(
-            name,
+        gate_kwargs: dict[str, Any] = dict(
             count=live_count,
             seed=DEFAULT_GATE_SEED,
             fresh_seed=None,
@@ -5787,6 +6211,9 @@ def _verify_domain_specs_impl(
             stop_on_first_fault_hit=True,
             preloaded_files=domain_files,
         )
+        if use_cache and not gate_mocked and fingerprint is not None:
+            gate_kwargs["check_cache_determinism"] = True
+        passed, report, snapshot = _run_domain_gate_with_snapshot(name, **gate_kwargs)
         if not passed or snapshot is None:
             raise XiryuError(
                 f"domain '{name}' failed live acceptance gate: {report.get('reason', 'unknown failure')}"
