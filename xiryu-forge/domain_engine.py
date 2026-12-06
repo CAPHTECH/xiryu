@@ -2237,6 +2237,7 @@ def _check_hashseed_determinism(
 _CACHE_PROBE_EXTRA_ROUNDS = 3
 _CACHE_PROBE_CPU_BUDGET_S = 3.0
 _CACHE_PROBE_WALL_MIN_S = 60.0
+_CACHE_PROBE_COMPARE_BUDGET_S = 2.0
 _CACHE_PROBE_CODE = """
 import hashlib, importlib.util, json, os, pathlib, random, secrets, sys, time
 sys.dont_write_bytecode = True
@@ -2473,6 +2474,7 @@ def _check_cache_determinism(
     *,
     extra_rounds: int = _CACHE_PROBE_EXTRA_ROUNDS,
     cpu_budget_s: float | None = None,
+    compare_budget_s: float | None = None,
 ) -> str:
     """Run cache-only multi-seed & scrambled-heap verdict probe; never affects gate pass/fail."""
     procs: list[tuple[int, str, subprocess.Popen, Path, Path, Path, Path]] = []
@@ -2491,19 +2493,11 @@ def _check_cache_determinism(
             sem_out = probe_tmp / f"cprobe_sem_{idx}.json"
             cfg_path = probe_tmp / f"cprobe_cfg_{idx}.json"
             cfg_path.write_text(
-                json.dumps(
-                    {
-                        "snap_dir": str(snap_dir),
-                        "examples": examples,
-                        "batches": batches,
-                        "proc_idx": idx,
-                        "extra_rounds": int(extra_rounds),
-                        "cpu_budget_s": eff_cpu_budget,
-                        "p2_out": str(p2_out),
-                        "xry_out": str(xry_out),
-                        "sem_out": str(sem_out),
-                    }
-                ),
+                json.dumps({
+                    "snap_dir": str(snap_dir), "examples": examples, "batches": batches,
+                    "proc_idx": idx, "extra_rounds": int(extra_rounds), "cpu_budget_s": eff_cpu_budget,
+                    "p2_out": str(p2_out), "xry_out": str(xry_out), "sem_out": str(sem_out),
+                }),
                 encoding="utf-8",
             )
             p = subprocess.Popen(
@@ -2548,6 +2542,12 @@ def _check_cache_determinism(
         sem_cache: dict[int, dict[str, Any]] = {}
         verdict_cache: dict[str, tuple[str, int | None]] = {}
         sem_verdict_cache: dict[tuple[int, str], tuple[str, str | None, int | None]] = {}
+        compare_deadline = time.monotonic() + (_CACHE_PROBE_COMPARE_BUDGET_S if compare_budget_s is None else float(compare_budget_s))
+
+        class _CompareBudgetExceeded(Exception): pass
+
+        def check_compare_budget() -> None:
+            if time.monotonic() >= compare_deadline: raise _CompareBudgetExceeded()
 
         def load_map(cache: dict[int, dict], paths: dict[int, Path], pid_idx: int) -> dict:
             if pid_idx not in cache:
@@ -2564,6 +2564,7 @@ def _check_cache_determinism(
                 raw = load_map(sem_cache, sem_paths, pid_idx).get(key)
                 if raw is None:
                     return None
+                check_compare_budget()
                 try:
                     sem = domain_tv.parse_semantics(raw)
                     ex = domain_tv.explore(sem, GATE_EXPLORE_MAX_STATES)
@@ -2582,7 +2583,10 @@ def _check_cache_determinism(
                 raw_b = load_map(xry_cache, xry_paths, ib).get(kb)
                 if raw_a is None or raw_b is None:
                     return "translate: missing raw output for diff"
-                va, vb = _probe_xry_verdict(raw_a, verdict_cache), _probe_xry_verdict(raw_b, verdict_cache)
+                check_compare_budget()
+                va = _probe_xry_verdict(raw_a, verdict_cache)
+                check_compare_budget()
+                vb = _probe_xry_verdict(raw_b, verdict_cache)
                 return None if va == vb else f"translate: {va} vs {vb}"
             return f"translate: {xa[0] if isinstance(xa, list) else xa} vs {xb[0] if isinstance(xb, list) else xb}"
 
@@ -2596,41 +2600,44 @@ def _check_cache_determinism(
                 return None if va == vb else f"semantics: {va} vs {vb}"
             return f"semantics: {sa[0] if isinstance(sa, list) else sa} vs {sb[0] if isinstance(sb, list) else sb}"
 
-        ref_rows = digests[0]["rows"]
-        for idx in range(1, len(_HASHSEED_PROBE_SEEDS)):
-            hs = _HASHSEED_PROBE_SEEDS[idx]
-            rows = digests[idx]["rows"]
-            for k in sorted(set(ref_rows) & set(rows)):
-                a, b = ref_rows[k], rows[k]
-                diff = [
-                    msg
-                    for msg in (
-                        describe_xry_diff(k, k, a[1], b[1], 0, idx),
-                        f"evaluate: {a[2]} vs {b[2]}" if a[2] != b[2] else None,
-                        describe_sem_diff(k, k, a[3], b[3], 0, idx),
-                    )
-                    if msg
-                ]
-                if diff:
-                    return (
-                        f"domain verdict depends on PYTHONHASHSEED or memory layout on {a[0]} "
-                        f"({'; '.join(diff)}; seed=0 vs seed={hs})"
-                    )
+        try:
+            ref_rows = digests[0]["rows"]
+            for idx in range(1, len(_HASHSEED_PROBE_SEEDS)):
+                hs = _HASHSEED_PROBE_SEEDS[idx]
+                rows = digests[idx]["rows"]
+                for k in sorted(set(ref_rows) & set(rows)):
+                    a, b = ref_rows[k], rows[k]
+                    diff = [
+                        msg
+                        for msg in (
+                            describe_xry_diff(k, k, a[1], b[1], 0, idx),
+                            f"evaluate: {a[2]} vs {b[2]}" if a[2] != b[2] else None,
+                            describe_sem_diff(k, k, a[3], b[3], 0, idx),
+                        )
+                        if msg
+                    ]
+                    if diff:
+                        return (
+                            f"domain verdict depends on PYTHONHASHSEED or memory layout on {a[0]} "
+                            f"({'; '.join(diff)}; seed=0 vs seed={hs})"
+                        )
 
-        for idx, hs in enumerate(_HASHSEED_PROBE_SEEDS):
-            for rnd, k, desc, lbl, v0, vr, rk in digests[idx].get("extra_diffs", []):
-                if lbl == "translate":
-                    msg = describe_xry_diff(k, rk, v0, vr, idx, idx)
-                elif lbl == "semantics":
-                    msg = describe_sem_diff(k, rk, v0, vr, idx, idx)
-                else:
-                    msg = f"evaluate: {v0} vs {vr}" if v0 != vr else None
-                if msg:
-                    return (
-                        f"domain verdict depends on memory layout on {desc} "
-                        f"({msg}; seed={hs} round 0 vs round {rnd})"
-                    )
-        return ""
+            for idx, hs in enumerate(_HASHSEED_PROBE_SEEDS):
+                for rnd, k, desc, lbl, v0, vr, rk in digests[idx].get("extra_diffs", []):
+                    if lbl == "translate":
+                        msg = describe_xry_diff(k, rk, v0, vr, idx, idx)
+                    elif lbl == "semantics":
+                        msg = describe_sem_diff(k, rk, v0, vr, idx, idx)
+                    else:
+                        msg = f"evaluate: {v0} vs {vr}" if v0 != vr else None
+                    if msg:
+                        return (
+                            f"domain verdict depends on memory layout on {desc} "
+                            f"({msg}; seed={hs} round 0 vs round {rnd})"
+                        )
+            return ""
+        except _CompareBudgetExceeded:
+            return "cache determinism probe incomplete (compare_budget)"
     finally:
         for _idx, _hs, p, p2_out, xry_out, sem_out, cfg_path in procs:
             if p.poll() is None:

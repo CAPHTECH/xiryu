@@ -2752,6 +2752,53 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             )
             self.assertIn("cpu_budget", reason)
 
+    def test_addr_n1_compare_budget_skips_cache_not_gate(self):
+        base_srcs = {
+            fname: (APPROVAL_DIR / fname).read_text(encoding="utf-8")
+            for fname in domain_engine._SNAPSHOT_FILES
+        }
+        examples = sorted((p.name, p.read_text(encoding="utf-8")) for p in EX_DIR.glob("*.aflow"))
+        old_ret = '    return "\\n".join(lines) + "\\n"\n'
+        cosm_ret = '    return "\\n".join(lines) + f"\\n# token {_TOKEN}\\n"\n\n_TOKEN = object()\n'
+        self.assertIn(old_ret, base_srcs["translator.py"])
+
+        # N1 (direct budget check): hitting parent compare_budget_s skips cache cleanly.
+        with self.subTest(n1="direct_compare_budget"), tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "translator_snapshot.py").write_text(
+                base_srcs["translator.py"].replace(old_ret, cosm_ret, 1),
+                encoding="utf-8",
+            )
+            (d / "reference_snapshot.py").write_text(base_srcs["reference.py"], encoding="utf-8")
+            (d / "generator_snapshot.py").write_text(base_srcs["generator.py"], encoding="utf-8")
+            reason = domain_engine._check_cache_determinism(
+                d, examples[:2], [(2026, 2)], extra_rounds=1, compare_budget_s=0.0,
+            )
+            self.assertIn("compare_budget", reason)
+
+        # N1 (CLI E2E on xry_cosm-style comment repr drift): skips cache fast without failing gate.
+        with self.subTest(n1="cli_e2e_xry_cosm"), tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            repo_copy, dom = self._make_mini_repo(td_p)
+            tr_path = dom / "translator.py"
+            tr_src = tr_path.read_text(encoding="utf-8")
+            self.assertIn(old_ret, tr_src)
+            tr_path.write_text(tr_src.replace(old_ret, cosm_ret, 1), encoding="utf-8")
+            cdir = td_p / "cache"
+            env = dict(self._env(cdir), PYTHONHASHSEED="0")
+            safe_spec = EX_DIR / "safe_workflow.aflow"
+            t0 = time.monotonic()
+            p = subprocess.run(
+                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe_spec)],
+                cwd=repo_copy, env=env, capture_output=True, text=True, timeout=180,
+            )
+            dt = time.monotonic() - t0
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("Gate cache skipped:", p.stderr, p.stderr)
+            self.assertIn("compare_budget", p.stderr, p.stderr)
+            self.assertEqual(list(cdir.glob("gate_*.json")) if cdir.exists() else [], [])
+            self.assertLess(dt, 60.0, f"xry_cosm cold took too long: {dt:.2f}s")
+
 
 if __name__ == "__main__":
     unittest.main()
