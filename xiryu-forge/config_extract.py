@@ -894,37 +894,32 @@ _K8S_LIST_KINDS = frozenset({
 })
 _K8S_RECOGNIZED_KINDS = _K8S_SUPPORTED_KINDS | _K8S_LIST_KINDS
 
-SAFE_IGNORABLE_K8S_KINDS: frozenset[str] = frozenset({
-    "ConfigMap",
-    "Secret",
-    "Namespace",
-    "ServiceAccount",
-    "Role",
-    "ClusterRole",
-    "RoleBinding",
-    "ClusterRoleBinding",
-    "HorizontalPodAutoscaler",
-    "VerticalPodAutoscaler",
-    "ResourceQuota",
-    "LimitRange",
-    "PodSecurityPolicy",
-    "PriorityClass",
-    "RuntimeClass",
-    "Lease",
-    "ValidatingWebhookConfiguration",
-    "MutatingWebhookConfiguration",
-    "StorageClass",
-    "PersistentVolume",
-    "PersistentVolumeClaim",
-    "VolumeAttachment",
-    "CustomResourceDefinition",
-    "ServiceMonitor",
-    "PodMonitor",
-    "PrometheusRule",
-    "Certificate",
-    "Issuer",
-    "ClusterIssuer",
-})
+_K8S_SAFE_IGNORABLE_KIND_API_GROUPS: dict[str, str] = {
+    "ConfigMap": "",
+    "Secret": "",
+    "Namespace": "",
+    "ServiceAccount": "",
+    "ResourceQuota": "",
+    "LimitRange": "",
+    "PersistentVolume": "",
+    "PersistentVolumeClaim": "",
+    "Role": "rbac.authorization.k8s.io",
+    "ClusterRole": "rbac.authorization.k8s.io",
+    "RoleBinding": "rbac.authorization.k8s.io",
+    "ClusterRoleBinding": "rbac.authorization.k8s.io",
+    "PriorityClass": "scheduling.k8s.io",
+    "RuntimeClass": "node.k8s.io",
+    "Lease": "coordination.k8s.io",
+    "StorageClass": "storage.k8s.io",
+    "VolumeAttachment": "storage.k8s.io",
+    "ServiceMonitor": "monitoring.coreos.com",
+    "PodMonitor": "monitoring.coreos.com",
+    "PrometheusRule": "monitoring.coreos.com",
+}
+
+SAFE_IGNORABLE_K8S_KINDS: frozenset[str] = frozenset(_K8S_SAFE_IGNORABLE_KIND_API_GROUPS)
+
+_K8S_VERSION_TOKEN_RE = re.compile(r"^v[1-9][0-9]*(?:(?:alpha|beta)[1-9][0-9]*)?$")
 
 
 def _json_no_dups_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -1527,12 +1522,41 @@ def _normalize_ignore_kinds(ignore_kinds: Collection[str]) -> tuple[str, ...]:
             if kind not in SAFE_IGNORABLE_K8S_KINDS:
                 raise ConfigExtractError(
                     f"cannot ignore Kubernetes kind {kind!r}: only safe non-workload, non-exposure "
-                    f"metadata/RBAC/storage kinds are allowed ({', '.join(sorted(SAFE_IGNORABLE_K8S_KINDS))})"
+                    f"metadata/RBAC/storage/monitoring kinds are allowed ({', '.join(sorted(SAFE_IGNORABLE_K8S_KINDS))})"
                 )
             if kind not in seen:
                 seen.add(kind)
                 out.append(kind)
     return tuple(out)
+
+
+def _validate_ignored_k8s_api_version(kind: str, raw_api_ver: Any) -> None:
+    """Validate that an ignored K8s resource carries the authentic standard `apiVersion` group for `kind`."""
+    expected_group = _K8S_SAFE_IGNORABLE_KIND_API_GROUPS[kind]
+    expected_desc = "v1" if expected_group == "" else f"{expected_group}/<version>"
+    if not isinstance(raw_api_ver, str) or not raw_api_ver.strip():
+        raise ConfigExtractError(
+            f"cannot ignore Kubernetes {kind}: missing or invalid `apiVersion` (expected {expected_desc!r})"
+        )
+    _validate_raw_name(raw_api_ver, f"Kubernetes {kind} apiVersion")
+    api_ver = raw_api_ver.strip()
+    if expected_group == "":
+        if api_ver != "v1":
+            raise ConfigExtractError(
+                f"cannot ignore Kubernetes {kind} with apiVersion {api_ver!r}: expected core API version 'v1'"
+            )
+    else:
+        if "/" not in api_ver:
+            raise ConfigExtractError(
+                f"cannot ignore Kubernetes {kind} with apiVersion {api_ver!r}: "
+                f"expected API group {expected_group!r} ({expected_desc!r})"
+            )
+        grp, ver = api_ver.split("/", 1)
+        if grp != expected_group or not _K8S_VERSION_TOKEN_RE.fullmatch(ver):
+            raise ConfigExtractError(
+                f"cannot ignore Kubernetes {kind} with apiVersion {api_ver!r}: "
+                f"expected API group {expected_group!r} ({expected_desc!r})"
+            )
 
 
 def extract_k8s(
@@ -1561,6 +1585,7 @@ def extract_k8s(
         kind = m["kind"]
         if kind not in _K8S_SUPPORTED_KINDS:
             if kind in normalized_ignore:
+                _validate_ignored_k8s_api_version(kind, m.get("apiVersion"))
                 ignored_counts[kind] = ignored_counts.get(kind, 0) + 1
                 continue
             raise ConfigExtractError(

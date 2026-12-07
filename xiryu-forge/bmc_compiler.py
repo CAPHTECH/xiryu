@@ -521,7 +521,10 @@ class _ExprParser:
     def parse_unary(self):
         if self.peek() == "not":
             self.take()
-            return _neg_ast(self.parse_unary())
+            sub = self.parse_unary()
+            if self.havoc_vars and any(isinstance(n, HavocNode) for n in _walk_ast(sub)):
+                return NotNode(sub)
+            return _neg_ast(sub)
         return self.parse_atom()
 
     def _split_var_tok(self, tok: str) -> tuple[bool, str]:

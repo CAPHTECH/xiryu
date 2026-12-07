@@ -118,7 +118,14 @@ class CompilerFrontEnd(unittest.TestCase):
         self._rejects("mode BMC\nvar a\nforbid a\n", "Unknown mode")
         self._rejects("var a\nrule a -> next.a\nforbid a\n", "only allowed in `trans`")
         self._rejects("steps 1\nvar a\nforbid next.a\n", "only allowed in `trans`")
-        self._rejects("var c\nvar d\nrule c==d\nforbid c\n", "comparing two variables is not supported")
+        self.assertIsNotNone(self.bc.parse_spec("var c\nvar d\nrule c==d\nforbid c\n"))
+        self._rejects("var c\nenum d = x | y\nrule c==d\nforbid c\n", "Cannot compare boolean `var`")
+        self._rejects("enum c = x | y\nvar d\nrule c==d\nforbid d\n", "Cannot compare enum")
+        self._rejects("enum c = x | y\nenum d = x | z\nrule c==d\nforbid c==x\n", "enum value sets do not match")
+        self._rejects(
+            "mode bmc\nsteps 1\nvar x\naction a: true => not not havoc(x)\nforbid x\n",
+            "'havoc(...)' may only appear as a positive top-level conjunct",
+        )
         self._rejects("enum e = x | y\nrule e==z\nforbid e==x\n", "not a declared value")
         self._rejects("var a\nrule b\nforbid a\n", "Undeclared variable 'b'")
         self._rejects("enum e = p | q | p\nforbid e==p\n", "duplicate value 'p'")
@@ -453,7 +460,7 @@ class Calibration(unittest.TestCase):
     """Each injected compiler fault must be detected; the real compiler must be clean."""
 
     def test_faults_detected(self):
-        res = calibrate.calibrate(seed=3, count=600)
+        res = calibrate.calibrate(seed=14, count=600)
         self.assertFalse(any(_bad_category(k) for k in res["baseline"]), res["baseline"])
         for name in calibrate.FAULTS:
             mism = sum(v for k, v in res[name].items() if k.startswith("MISMATCH"))

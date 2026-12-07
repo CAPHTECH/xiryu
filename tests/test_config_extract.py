@@ -1177,14 +1177,12 @@ class K8sExtractorTest(unittest.TestCase):
             data:
               LOG_LEVEL: info
             ---
-            apiVersion: autoscaling/v2
-            kind: HorizontalPodAutoscaler
+            apiVersion: rbac.authorization.k8s.io/v1
+            kind: Role
             metadata:
-              name: web-hpa
+              name: web-reader
               namespace: prod
-            spec:
-              minReplicas: 2
-              maxReplicas: 4
+            rules: []
             ---
             apiVersion: apps/v1
             kind: Deployment
@@ -1201,15 +1199,15 @@ class K8sExtractorTest(unittest.TestCase):
 
         out_tuple = ce.extract_k8s(
             manifest,
-            ignore_kinds=("Namespace", "ConfigMap", "HorizontalPodAutoscaler"),
+            ignore_kinds=("Namespace", "ConfigMap", "Role"),
         )
-        self.assertIn("# WARNING: ignored unmodeled K8s kinds (opt-in): ConfigMap, HorizontalPodAutoscaler, Namespace", out_tuple)
+        self.assertIn("# WARNING: ignored unmodeled K8s kinds (opt-in): ConfigMap, Namespace, Role", out_tuple)
         self.assertIn("assume cfg_web_replicas == 2", out_tuple)
 
         out_auto = ce.extract_config(
             manifest,
             fmt="auto",
-            ignore_kinds=["ConfigMap,Namespace", "HorizontalPodAutoscaler"],
+            ignore_kinds=["ConfigMap,Namespace", "Role"],
         )
         self.assertEqual(out_auto, out_tuple)
 
@@ -1281,46 +1279,39 @@ class K8sExtractorTest(unittest.TestCase):
             ce.extract_config(compose_yaml, fmt="auto", ignore_kinds=("ConfigMap",))
 
     def test_k8s_safe_ignorable_allowlist_and_stderr_warning(self):
-        expected_allowlist = {
-            "ConfigMap",
-            "Secret",
-            "Namespace",
-            "ServiceAccount",
-            "Role",
-            "ClusterRole",
-            "RoleBinding",
-            "ClusterRoleBinding",
-            "HorizontalPodAutoscaler",
-            "VerticalPodAutoscaler",
-            "ResourceQuota",
-            "LimitRange",
-            "PodSecurityPolicy",
-            "PriorityClass",
-            "RuntimeClass",
-            "Lease",
-            "ValidatingWebhookConfiguration",
-            "MutatingWebhookConfiguration",
-            "StorageClass",
-            "PersistentVolume",
-            "PersistentVolumeClaim",
-            "VolumeAttachment",
-            "CustomResourceDefinition",
-            "ServiceMonitor",
-            "PodMonitor",
-            "PrometheusRule",
-            "Certificate",
-            "Issuer",
-            "ClusterIssuer",
+        expected_kind_api_versions = {
+            "ConfigMap": "v1",
+            "Secret": "v1",
+            "Namespace": "v1",
+            "ServiceAccount": "v1",
+            "ResourceQuota": "v1",
+            "LimitRange": "v1",
+            "PersistentVolume": "v1",
+            "PersistentVolumeClaim": "v1",
+            "Role": "rbac.authorization.k8s.io/v1",
+            "ClusterRole": "rbac.authorization.k8s.io/v1",
+            "RoleBinding": "rbac.authorization.k8s.io/v1",
+            "ClusterRoleBinding": "rbac.authorization.k8s.io/v1",
+            "PriorityClass": "scheduling.k8s.io/v1",
+            "RuntimeClass": "node.k8s.io/v1",
+            "Lease": "coordination.k8s.io/v1",
+            "StorageClass": "storage.k8s.io/v1",
+            "VolumeAttachment": "storage.k8s.io/v1",
+            "ServiceMonitor": "monitoring.coreos.com/v1",
+            "PodMonitor": "monitoring.coreos.com/v1",
+            "PrometheusRule": "monitoring.coreos.com/v1",
         }
+        expected_allowlist = set(expected_kind_api_versions)
+        self.assertEqual(len(expected_allowlist), 20)
         self.assertEqual(set(ce.SAFE_IGNORABLE_K8S_KINDS), expected_allowlist)
         self.assertTrue(issubclass(ce.ConfigExtractError, XiryuError))
 
-        # Every Kind in SAFE_IGNORABLE_K8S_KINDS is accepted and emits stderr warning when skipped
-        for safe_kind in sorted(expected_allowlist):
+        # Every Kind in SAFE_IGNORABLE_K8S_KINDS is accepted with its standard apiVersion and emits stderr warning
+        for safe_kind, valid_api_ver in sorted(expected_kind_api_versions.items()):
             with self.subTest(safe_kind=safe_kind):
                 docs = [
-                    {"apiVersion": "v1", "kind": safe_kind, "metadata": {"name": "aux-1"}},
-                    {"apiVersion": "v1", "kind": safe_kind, "metadata": {"name": "aux-2"}},
+                    {"apiVersion": valid_api_ver, "kind": safe_kind, "metadata": {"name": "aux-1"}},
+                    {"apiVersion": valid_api_ver, "kind": safe_kind, "metadata": {"name": "aux-2"}},
                     {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web"}, "spec": {"replicas": 2}},
                 ]
                 err_buf = io.StringIO()
@@ -1335,6 +1326,23 @@ class K8sExtractorTest(unittest.TestCase):
                     f"[extract] WARNING: ignored 2 Kubernetes resource(s) via --ignore-kind ({safe_kind}: 2)",
                 )
 
+        # Standard alpha/beta versions under the expected API group remain valid
+        for beta_kind, beta_api_ver in (
+            ("Role", "rbac.authorization.k8s.io/v1beta1"),
+            ("ServiceMonitor", "monitoring.coreos.com/v1alpha1"),
+        ):
+            with self.subTest(beta_kind=beta_kind, beta_api_ver=beta_api_ver):
+                beta_docs = [
+                    {"apiVersion": beta_api_ver, "kind": beta_kind, "metadata": {"name": "aux"}},
+                    {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web"}, "spec": {"replicas": 2}},
+                ]
+                with contextlib.redirect_stderr(io.StringIO()):
+                    out_beta = ce.extract_k8s(
+                        json.dumps({"apiVersion": "v1", "kind": "List", "items": beta_docs}),
+                        ignore_kinds=(beta_kind,),
+                    )
+                self.assertIn(f"# WARNING: ignored unmodeled K8s kinds (opt-in): {beta_kind}", out_beta)
+
         # No stderr warning when --ignore-kind is passed for a safe kind that does not appear in the manifest
         err_none = io.StringIO()
         with contextlib.redirect_stderr(err_none):
@@ -1345,7 +1353,7 @@ class K8sExtractorTest(unittest.TestCase):
         self.assertEqual(err_none.getvalue(), "")
         self.assertNotIn("# WARNING:", out_none)
 
-        # Workload, exposure/routing, case-mismatched, and arbitrary unknown CRD Kinds are refused (ConfigExtractError / exit 2)
+        # Workload, exposure/routing, availability/admission/TLS-adjacent, case-mismatched, and arbitrary CRD Kinds are refused
         unsafe_or_unknown_kinds = (
             # Unmodeled workload kinds
             "Pod",
@@ -1366,6 +1374,16 @@ class K8sExtractorTest(unittest.TestCase):
             "IngressRoute",
             "Endpoints",
             "EndpointSlice",
+            # Availability / scaling / admission / TLS / cluster-policy kinds (removed in Major 3 polish)
+            "HorizontalPodAutoscaler",
+            "VerticalPodAutoscaler",
+            "Issuer",
+            "ClusterIssuer",
+            "Certificate",
+            "ValidatingWebhookConfiguration",
+            "MutatingWebhookConfiguration",
+            "CustomResourceDefinition",
+            "PodSecurityPolicy",
             # Case-mismatched & arbitrary CRDs
             "configmap",
             "secret",
@@ -1377,6 +1395,32 @@ class K8sExtractorTest(unittest.TestCase):
             with self.subTest(refused_kind=bad_kind):
                 with self.assertRaises(ce.ConfigExtractError):
                     ce.extract_k8s(base_deploy, ignore_kinds=(bad_kind,))
+
+        # Spoofed, wrong-group, missing, or malformed apiVersion on an allowlisted Kind is rejected (ConfigExtractError)
+        spoofed_cases = (
+            ("crd_spoofing_configmap", {"apiVersion": "evil.io/v1", "kind": "ConfigMap", "metadata": {"name": "fake"}}, "ConfigMap"),
+            ("core_v2_configmap", {"apiVersion": "v2", "kind": "ConfigMap", "metadata": {"name": "fake"}}, "ConfigMap"),
+            ("missing_apiversion_configmap", {"kind": "ConfigMap", "metadata": {"name": "fake"}}, "ConfigMap"),
+            ("empty_apiversion_secret", {"apiVersion": "   ", "kind": "Secret", "metadata": {"name": "fake"}}, "Secret"),
+            ("core_group_on_role", {"apiVersion": "v1", "kind": "Role", "metadata": {"name": "fake"}}, "Role"),
+            ("evil_group_on_role", {"apiVersion": "evil.io/v1", "kind": "Role", "metadata": {"name": "fake"}}, "Role"),
+            ("malformed_ver_on_role", {"apiVersion": "rbac.authorization.k8s.io/notaversion", "kind": "Role", "metadata": {"name": "fake"}}, "Role"),
+            ("extra_slash_on_role", {"apiVersion": "rbac.authorization.k8s.io/v1/extra", "kind": "Role", "metadata": {"name": "fake"}}, "Role"),
+            ("evil_group_on_servicemonitor", {"apiVersion": "evil.io/v1", "kind": "ServiceMonitor", "metadata": {"name": "fake"}}, "ServiceMonitor"),
+            ("core_group_on_storageclass", {"apiVersion": "v1", "kind": "StorageClass", "metadata": {"name": "fake"}}, "StorageClass"),
+        )
+        for label, bad_doc, ign_kind in spoofed_cases:
+            with self.subTest(spoofed_api_version=label):
+                payload = json.dumps({
+                    "apiVersion": "v1",
+                    "kind": "List",
+                    "items": [
+                        bad_doc,
+                        {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web"}, "spec": {"replicas": 2}},
+                    ],
+                })
+                with self.assertRaises(ce.ConfigExtractError):
+                    ce.extract_k8s(payload, ignore_kinds=(ign_kind,))
 
         # Adversarial reproducer (Gateway + HTTPRoute + hostNetwork Pod alongside safe Deployment/NetPol/PDB)
         gw_pod_manifest = textwrap.dedent(
@@ -1455,6 +1499,20 @@ class K8sExtractorTest(unittest.TestCase):
                 proc_ok.stderr,
             )
             self.assertIn("# WARNING: ignored unmodeled K8s kinds (opt-in): ConfigMap, Secret", proc_ok.stdout)
+
+            spoof_cm = Path(td) / "k8s_spoof_cm.yml"
+            spoof_cm.write_text(
+                base_deploy + "---\napiVersion: evil.io/v1\nkind: ConfigMap\nmetadata:\n  name: fake\n",
+                encoding="utf-8",
+            )
+            for bad_cli in (
+                ["domain", "extract", "k8s", str(cm_manifest), "--ignore-kind", "HorizontalPodAutoscaler"],
+                ["domain", "extract", "k8s", str(cm_manifest), "--ignore-kind", "Issuer"],
+                ["domain", "extract", "k8s", str(spoof_cm), "--ignore-kind", "ConfigMap"],
+            ):
+                proc_bad = run_cli(*bad_cli)
+                self.assertEqual(proc_bad.returncode, 2, proc_bad.stdout + proc_bad.stderr)
+                self.assertIn("[xiryu] ERROR:", proc_bad.stderr)
 
     def test_k8s_netpol_invalid_cidr_fails_closed(self):
         bad_cidr_np = textwrap.dedent(

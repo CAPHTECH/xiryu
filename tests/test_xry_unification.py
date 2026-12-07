@@ -309,6 +309,22 @@ class HavocActionEffectTest(unittest.TestCase):
                 "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
             ),
             (
+                header + "action a: true => not not havoc(x)\nforbid x\n",
+                "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
+            ),
+            (
+                header + "action a: true => not not not havoc(x)\nforbid x\n",
+                "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
+            ),
+            (
+                header + "action a: true => next.x and not not havoc(e)\nforbid x\n",
+                "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
+            ),
+            (
+                header + "action a: true => not not (next.x and havoc(e))\nforbid x\n",
+                "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
+            ),
+            (
                 header + "action a: true => next.x or havoc(e)\nforbid x\n",
                 "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
             ),
@@ -350,13 +366,13 @@ class HavocActionEffectTest(unittest.TestCase):
         valid_conj = (
             "mode bmc\nsteps 1\nvar x\nenum e = a | b\nint n 0..1\n"
             "init not x and e==a and n==0\n"
-            "action step: true => (havoc(x)) and (next.e==b and havoc(n))\n"
+            "action step: true => (havoc(x)) and ((not not next.e==b) and havoc(n))\n"
             "forbid x and e==b and n==1\n"
         )
         self.assertEqual(runner.verify_text(valid_conj).status, "VIOLATION")
 
         with tempfile.TemporaryDirectory() as td:
-            for idx, bad_eff in enumerate(("not havoc(x)", "next.x or havoc(x)")):
+            for idx, bad_eff in enumerate(("not havoc(x)", "not not havoc(x)", "next.x or havoc(x)")):
                 p = Path(td) / f"bad_havoc_{idx}.xry"
                 p.write_text(f"mode bmc\nsteps 1\nvar x\ninit not x\naction a: true => {bad_eff}\nforbid x\n")
                 proc = run_cli("check", str(p))

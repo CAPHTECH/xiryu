@@ -194,10 +194,15 @@ import random
 def generate(seed: int, index: int):
     rng = random.Random((seed << 16) ^ index)
     if index % 10 == 9:
-        return f"limit {{6 + (index % 4)}}\\nval {{rng.randint(0, 5)}}\\n", {{"kind": "invalid"}}
+        return f"# case {{seed}}:{{index}}\\nlimit {{6 + (index % 4)}}\\nval {{rng.randint(0, 5)}}\\n", {{"kind": "invalid"}}
+    slot = index - (index // 10)
+    if slot < 20:
+        k = 1 + (((slot % 5) + seed) % 5)
+        lim = k - 1 if (slot // 5) % 2 == 0 else k
+        return f"# case {{seed}}:{{index}}\\nlimit {{lim}}\\nval {{k}}\\n", {{"kind": "valid"}}
     lim = rng.randint(0, 5)
     val = rng.randint(0, 5)
-    return f"limit {{lim}}\\nval {{val}}\\n", {{"kind": "valid"}}
+    return f"# case {{seed}}:{{index}}\\nlimit {{lim}}\\nval {{val}}\\n", {{"kind": "valid"}}
 === END ===
 === FILE: faults.py ===
 FAULTS = {{
@@ -416,7 +421,7 @@ class DomainGateIntegrationTest(unittest.TestCase):
             self.assertTrue(fmeta["detected"], fname)
             self.assertGreater(fmeta["gen_mismatches"], 0, f"{fname} must be caught by generator.py too")
 
-        ok2, rep2 = domain_engine.run_domain_gate("approval_flow", count=50, seed=2026, fresh_count=25, quiet=True)
+        ok2, rep2 = domain_engine.run_domain_gate("approval_flow", count=75, seed=2026, fresh_count=25, quiet=True)
         self.assertTrue(ok2, rep2)
         self.assertNotEqual(rep1["fresh_seed"], rep2["fresh_seed"])
 
@@ -1075,7 +1080,7 @@ class DomainCrossCheckTest(unittest.TestCase):
             domains = Path(td)
             d = _copy_approval(domains, "swap_flow")
             ok, report, snap = domain_engine._run_domain_gate_with_snapshot(
-                "swap_flow", count=50, fresh_count=25, domains_dir=domains, quiet=True,
+                "swap_flow", count=75, fresh_count=25, domains_dir=domains, quiet=True,
                 stop_on_first_fault_hit=True,
             )
             self.assertTrue(ok, report)
