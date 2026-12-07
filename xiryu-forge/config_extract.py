@@ -681,7 +681,7 @@ def _preprocess_documents(text: str) -> list[list[_LogicalLine]]:
             cur_doc.append(_LogicalLine(start_ln, indent, " ".join(buf)))
             continue
 
-        # Check for block scalar `|` or `>` on a mapping value or sequence item.
+        # Check for block scalar `|` or `>` on a mapping value, sequence item, or `- key: |`.
         block_match = None
         if not _is_seq_line(trimmed):
             colon_idx = _find_mapping_colon(trimmed, ln)
@@ -690,15 +690,26 @@ def _preprocess_documents(text: str) -> list[list[_LogicalLine]]:
                 if _BLOCK_SCALAR_RE.fullmatch(val_part):
                     block_match = ("map", trimmed[: colon_idx + 1], val_part)
         else:
-            after_dash = trimmed[1:].strip()
-            if _BLOCK_SCALAR_RE.fullmatch(after_dash):
-                block_match = ("seq", "-", after_dash)
+            after_dash = trimmed[1:]
+            rest_after_dash = after_dash.lstrip(" ")
+            if _BLOCK_SCALAR_RE.fullmatch(rest_after_dash):
+                block_match = ("seq", "-", rest_after_dash)
+            else:
+                colon_idx = _find_mapping_colon(rest_after_dash, ln)
+                if colon_idx is not None:
+                    val_part = rest_after_dash[colon_idx + 1 :].strip()
+                    if _BLOCK_SCALAR_RE.fullmatch(val_part):
+                        dash_ws = after_dash[: len(after_dash) - len(rest_after_dash)]
+                        block_match = ("seq_map", f"-{dash_ws}{rest_after_dash[: colon_idx + 1]}", val_part)
 
         if block_match is not None:
             kind_b, head_b, style_b = block_match
             scalar_text, next_i = _consume_block_scalar(raw_lines, i + 1, indent, style_b)
-            line_text = f"{head_b} " if kind_b == "map" else "- "
-            cur_doc.append(_LogicalLine(ln, indent, line_text.rstrip(), block_scalar=scalar_text, has_block_scalar=True))
+            if kind_b == "seq":
+                line_text = "-"
+            else:
+                line_text = head_b
+            cur_doc.append(_LogicalLine(ln, indent, line_text, block_scalar=scalar_text, has_block_scalar=True))
             i = next_i
             continue
 
@@ -753,7 +764,7 @@ class _BlockYamlParser:
             if not _is_seq_line(cur.text):
                 break
 
-            if cur.has_block_scalar:
+            if cur.has_block_scalar and not cur.text[1:].strip():
                 items.append(cur.block_scalar)
                 self.pos += 1
                 continue
@@ -773,13 +784,25 @@ class _BlockYamlParser:
             item_col = cur.indent + 1 + spaces
             if _is_seq_line(rest):
                 # Nested sequence starting on same line: `- - a`
-                self.lines[self.pos] = _LogicalLine(cur.line_no, item_col, rest)
+                self.lines[self.pos] = _LogicalLine(
+                    cur.line_no,
+                    item_col,
+                    rest,
+                    block_scalar=cur.block_scalar,
+                    has_block_scalar=cur.has_block_scalar,
+                )
                 items.append(self._parse_sequence(item_col))
                 continue
 
             if _find_mapping_colon(rest, cur.line_no) is not None:
-                # Mapping inside sequence item: `- key: val`
-                self.lines[self.pos] = _LogicalLine(cur.line_no, item_col, rest)
+                # Mapping inside sequence item: `- key: val` (including `- key: |`)
+                self.lines[self.pos] = _LogicalLine(
+                    cur.line_no,
+                    item_col,
+                    rest,
+                    block_scalar=cur.block_scalar,
+                    has_block_scalar=cur.has_block_scalar,
+                )
                 items.append(self._parse_mapping(item_col))
                 continue
 
@@ -864,13 +887,22 @@ _K8S_LIST_KINDS = frozenset({
 _K8S_RECOGNIZED_KINDS = _K8S_SUPPORTED_KINDS | _K8S_LIST_KINDS
 
 
+def _json_no_dups_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise XiryuError(f"JSON parse error: duplicate object key {k!r}")
+        out[k] = v
+    return out
+
+
 def _try_parse_json_or_yaml(text: str) -> list[Any]:
     if text.startswith("\ufeff"):
         text = text[1:]
     stripped = text.lstrip()
     if stripped.startswith("{") or stripped.startswith("["):
         try:
-            return [json.loads(text)]
+            return [json.loads(text, object_pairs_hook=_json_no_dups_pairs_hook)]
         except json.JSONDecodeError:
             pass
     return parse_yaml_docs(text)
@@ -929,11 +961,19 @@ def _validate_max_replicas(max_replicas: int) -> int:
     return max_replicas
 
 
-def _bool_assume(name: str, value: bool) -> list[str]:
+def _bool_assume(name: str, value: bool, used_vars: set[str] | None = None) -> list[str]:
+    if used_vars is not None:
+        if name in used_vars:
+            raise XiryuError(f"generated DSL identifier {name!r} collides with an existing declaration")
+        used_vars.add(name)
     return [f"var {name}", f"assume {name}" if value else f"assume not {name}"]
 
 
-def _int_assume(name: str, lo: int, hi: int, value: int) -> list[str]:
+def _int_assume(name: str, lo: int, hi: int, value: int, used_vars: set[str] | None = None) -> list[str]:
+    if used_vars is not None:
+        if name in used_vars:
+            raise XiryuError(f"generated DSL identifier {name!r} collides with an existing declaration")
+        used_vars.add(name)
     return [f"int {name} {lo}..{hi}", f"assume {name} == {value}"]
 
 
@@ -970,7 +1010,10 @@ def _compose_has_healthcheck(svc: dict[str, Any]) -> bool:
     hc = svc.get("healthcheck")
     if not isinstance(hc, dict) or not hc:
         return False
-    if hc.get("disable") is True:
+    disable = hc.get("disable")
+    if disable is True or (isinstance(disable, int) and not isinstance(disable, bool) and disable == 1):
+        return False
+    if isinstance(disable, str) and disable.strip().lower() in ("true", "yes", "1"):
         return False
     test = hc.get("test")
     if isinstance(test, str):
@@ -1017,7 +1060,12 @@ def _compose_depends_on(svc: dict[str, Any], svc_name: str) -> list[str]:
             out.append(item.strip())
         return out
     if isinstance(deps, dict):
-        return [str(k) for k in deps.keys()]
+        out_dict: list[str] = []
+        for k in deps.keys():
+            if not isinstance(k, str) or not k.strip():
+                raise XiryuError(f"Docker Compose service {svc_name!r} has invalid depends_on key {k!r}")
+            out_dict.append(k.strip())
+        return out_dict
     raise XiryuError(f"Docker Compose service {svc_name!r} depends_on must be a list or mapping")
 
 
@@ -1027,6 +1075,8 @@ def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = Fals
     docs = [d for d in _try_parse_json_or_yaml(text) if d is not None]
     if len(docs) != 1 or not isinstance(docs[0], dict):
         raise XiryuError("Docker Compose config must be a single mapping document")
+    if "include" in docs[0]:
+        raise XiryuError("Docker Compose config uses unsupported top-level `include` key")
     services = docs[0].get("services")
     if not isinstance(services, dict) or not services:
         raise XiryuError("Docker Compose config must define a non-empty `services:` mapping")
@@ -1042,6 +1092,7 @@ def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = Fals
     for raw_name in raw_sorted:
         svc_idents[raw_name] = _register_ident(raw_name, used_idents, kind="Docker Compose service")
 
+    used_dsl_vars: set[str] = set()
     lines = _render_header("compose", max_replicas)
     any_public = False
     pool_rows: list[tuple[int, bool, bool, bool, bool, int]] = []
@@ -1080,29 +1131,31 @@ def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = Fals
         restart_always = svc_cfg.get("restart") == "always"
 
         svc_lines.append(f"# service: {_sanitize_comment(raw_name)}")
-        svc_lines.extend(_bool_assume(f"svc_{s}_present", True))
-        svc_lines.extend(_int_assume(f"cfg_{s}_replicas", 0, max_replicas, replicas))
-        svc_lines.extend(_bool_assume(f"svc_{s}_public", is_public))
-        svc_lines.extend(_bool_assume(f"svc_{s}_healthcheck", has_hc))
-        svc_lines.extend(_bool_assume(f"svc_{s}_restart_always", restart_always))
+        svc_lines.extend(_bool_assume(f"svc_{s}_present", True, used_dsl_vars))
+        svc_lines.extend(_int_assume(f"cfg_{s}_replicas", 0, max_replicas, replicas, used_dsl_vars))
+        svc_lines.extend(_bool_assume(f"svc_{s}_public", is_public, used_dsl_vars))
+        svc_lines.extend(_bool_assume(f"svc_{s}_healthcheck", has_hc, used_dsl_vars))
+        svc_lines.extend(_bool_assume(f"svc_{s}_restart_always", restart_always, used_dsl_vars))
 
         deps = _compose_depends_on(svc_cfg, raw_name)
-        dep_map: dict[str, str] = {}
+        dep_used: dict[str, str] = {}
+        seen_raw_deps: set[str] = set()
         for d in deps:
             _validate_raw_name(d, "Docker Compose dependency")
-            d_ident = svc_idents[d] if d in svc_idents else _dsl_ident(d)
-            prev_dep = dep_map.get(d_ident)
-            if prev_dep is not None and prev_dep != d:
+            if d not in svc_idents:
                 raise XiryuError(
-                    f"Docker Compose dependency {d!r} collides with {prev_dep!r} (both sanitize to {d_ident!r})"
+                    f"Docker Compose service {raw_name!r} depends_on unknown service {d!r}"
                 )
-            dep_map[d_ident] = d
-        for d_ident in sorted(dep_map.keys()):
-            svc_lines.extend(_bool_assume(f"svc_{s}_depends_on_{d_ident}", True))
+            if d in seen_raw_deps:
+                continue
+            seen_raw_deps.add(d)
+            _register_ident(d, dep_used, kind="Docker Compose dependency")
+        for d_ident in sorted(dep_used.keys()):
+            svc_lines.extend(_bool_assume(f"svc_{s}_depends_on_{d_ident}", True, used_dsl_vars))
 
         pool_rows.append((len(pool_rows), True, is_public, has_hc, restart_always, replicas))
 
-    lines.extend(_bool_assume("has_public_port", any_public))
+    lines.extend(_bool_assume("has_public_port", any_public, used_dsl_vars))
     lines.extend(svc_lines)
 
     if emit_pools and pool_rows:
@@ -1183,16 +1236,23 @@ def _labels_match(selector_labels: dict[str, Any], target_labels: dict[str, Any]
     return all(target_labels.get(k) == v for k, v in selector_labels.items())
 
 
+def _is_empty_k8s_selector(sel: Any) -> bool:
+    if sel is None:
+        return True
+    if not isinstance(sel, dict):
+        return False
+    return (len(sel) == 0) or (
+        not sel.get("matchLabels") and not sel.get("matchExpressions")
+    )
+
+
 def _is_default_deny_ingress(spec: dict[str, Any]) -> bool:
     pod_sel = spec.get("podSelector")
     if pod_sel is None:
         pod_sel = {}
     if not isinstance(pod_sel, dict):
         return False
-    sel_empty = (len(pod_sel) == 0) or (
-        not pod_sel.get("matchLabels") and not pod_sel.get("matchExpressions")
-    )
-    if not sel_empty:
+    if not _is_empty_k8s_selector(pod_sel):
         return False
     policy_types = spec.get("policyTypes")
     ingress_rules = spec.get("ingress")
@@ -1204,33 +1264,122 @@ def _is_default_deny_ingress(spec: dict[str, Any]) -> bool:
     return False
 
 
-def _has_allow_all_ingress_rule(spec: dict[str, Any]) -> bool:
-    """Return True if a NetworkPolicy defines an ingress rule without restricting `from` sources."""
-    policy_types = spec.get("policyTypes")
-    ingress_rules = spec.get("ingress")
-    if isinstance(policy_types, list) and "Ingress" not in policy_types and ingress_rules is None:
-        return False
-    if not isinstance(ingress_rules, list) or not ingress_rules:
-        return False
-    for rule in ingress_rules:
-        if not isinstance(rule, dict):
-            raise XiryuError("Kubernetes NetworkPolicy `ingress` entries must be mappings")
-        from_list = rule.get("from")
-        if from_list is None or from_list == []:
-            return True
-        if not isinstance(from_list, list):
-            raise XiryuError("Kubernetes NetworkPolicy `ingress[].from` must be a list")
-        for peer in from_list:
-            if not isinstance(peer, dict):
-                raise XiryuError("Kubernetes NetworkPolicy `ingress[].from[]` must be a mapping")
-            if len(peer) == 0:
-                return True
-            ipb = peer.get("ipBlock")
-            if isinstance(ipb, dict):
-                cidr = ipb.get("cidr")
-                if isinstance(cidr, str) and _cidr_list_is_public([cidr]):
-                    return True
+def _exclude_cidr_list(
+    base_net: ipaddress.IPv4Network | ipaddress.IPv6Network,
+    except_cidrs: list[Any],
+) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """Subtract `except_cidrs` from `base_net` using `address_exclude`."""
+    remaining: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = [base_net]
+    for raw_exc in except_cidrs:
+        if not isinstance(raw_exc, str) or not raw_exc.strip():
+            continue
+        try:
+            exc_net = ipaddress.ip_network(raw_exc.strip(), strict=False)
+        except ValueError:
+            continue
+        next_remaining: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for net in remaining:
+            if net.version != exc_net.version:
+                next_remaining.append(net)
+            elif net.subnet_of(exc_net):  # type: ignore[arg-type]
+                continue
+            elif exc_net.subnet_of(net):  # type: ignore[arg-type]
+                next_remaining.extend(net.address_exclude(exc_net))  # type: ignore[arg-type]
+            else:
+                next_remaining.append(net)
+        remaining = next_remaining
+        if not remaining:
+            break
+    return remaining
+
+
+def _nets_cover_all(
+    v4_nets: list[ipaddress.IPv4Network],
+    v6_nets: list[ipaddress.IPv6Network],
+) -> bool:
+    if v4_nets and any(net == _FULL_IPV4_NET for net in ipaddress.collapse_addresses(v4_nets)):
+        return True
+    if v6_nets and any(net == _FULL_IPV6_NET for net in ipaddress.collapse_addresses(v6_nets)):
+        return True
     return False
+
+
+def _analyze_namespace_netpols(ns_specs: list[dict[str, Any]]) -> tuple[bool, bool, bool]:
+    """Return `(has_default_deny, has_allow_all, ipblock_covers_all)` for one namespace."""
+    has_deny = any(_is_default_deny_ingress(spec) for spec in ns_specs)
+    has_allow_all = False
+    v4_nets: list[ipaddress.IPv4Network] = []
+    v6_nets: list[ipaddress.IPv6Network] = []
+
+    for spec in ns_specs:
+        policy_types = spec.get("policyTypes")
+        ingress_rules = spec.get("ingress")
+        if isinstance(policy_types, list) and "Ingress" not in policy_types and ingress_rules is None:
+            continue
+        if ingress_rules is None or ingress_rules == []:
+            continue
+        if not isinstance(ingress_rules, list):
+            raise XiryuError("Kubernetes NetworkPolicy `ingress` must be a list")
+        for rule in ingress_rules:
+            if not isinstance(rule, dict):
+                raise XiryuError("Kubernetes NetworkPolicy `ingress` entries must be mappings")
+            from_list = rule.get("from")
+            if from_list is None or from_list == []:
+                has_allow_all = True
+                continue
+            if not isinstance(from_list, list):
+                raise XiryuError("Kubernetes NetworkPolicy `ingress[].from` must be a list")
+            for peer in from_list:
+                if not isinstance(peer, dict):
+                    raise XiryuError("Kubernetes NetworkPolicy `ingress[].from[]` must be a mapping")
+                if len(peer) == 0:
+                    has_allow_all = True
+                    continue
+                has_ns = "namespaceSelector" in peer and peer["namespaceSelector"] is not None
+                has_pod = "podSelector" in peer and peer["podSelector"] is not None
+                has_ipb = "ipBlock" in peer and peer["ipBlock"] is not None
+                if has_ns and not isinstance(peer["namespaceSelector"], dict):
+                    raise XiryuError("Kubernetes NetworkPolicy `namespaceSelector` must be a mapping")
+                if has_pod and not isinstance(peer["podSelector"], dict):
+                    raise XiryuError("Kubernetes NetworkPolicy `podSelector` must be a mapping")
+                if has_ipb and not isinstance(peer["ipBlock"], dict):
+                    raise XiryuError("Kubernetes NetworkPolicy `ipBlock` must be a mapping")
+                if not has_ipb:
+                    if not has_ns and not has_pod:
+                        has_allow_all = True
+                    elif has_ns and not has_pod:
+                        if _is_empty_k8s_selector(peer["namespaceSelector"]):
+                            has_allow_all = True
+                    elif has_pod and not has_ns:
+                        if _is_empty_k8s_selector(peer["podSelector"]):
+                            has_allow_all = True
+                    else:
+                        if _is_empty_k8s_selector(peer["namespaceSelector"]) and _is_empty_k8s_selector(
+                            peer["podSelector"]
+                        ):
+                            has_allow_all = True
+                else:
+                    ipb = peer["ipBlock"]
+                    cidr = ipb.get("cidr")
+                    exc_list = ipb.get("except")
+                    if exc_list is not None and not isinstance(exc_list, list):
+                        raise XiryuError("Kubernetes NetworkPolicy `ipBlock.except` must be a list")
+                    if isinstance(cidr, str) and cidr.strip():
+                        try:
+                            base_net = ipaddress.ip_network(cidr.strip(), strict=False)
+                        except ValueError:
+                            base_net = None
+                        if base_net is not None:
+                            for rem in _exclude_cidr_list(base_net, exc_list or []):
+                                if isinstance(rem, ipaddress.IPv4Network):
+                                    v4_nets.append(rem)
+                                else:
+                                    v6_nets.append(rem)
+
+    ipblock_covers_all = _nets_cover_all(v4_nets, v6_nets)
+    if ipblock_covers_all:
+        has_allow_all = True
+    return has_deny, has_allow_all, ipblock_covers_all
 
 
 def _k8s_ingress_is_public(spec: dict[str, Any]) -> bool:
@@ -1288,14 +1437,20 @@ def _k8s_pdb_is_effective(spec: dict[str, Any], replicas: int, pdb_name: str) ->
             f"Kubernetes PodDisruptionBudget {pdb_name!r} cannot specify both `minAvailable` and `maxUnavailable`"
         )
     if raw_min is not None:
-        val, _is_pct = _parse_k8s_int_or_pct_raw(
+        val, is_pct = _parse_k8s_int_or_pct_raw(
             raw_min, field_name=f"PodDisruptionBudget {pdb_name!r} minAvailable"
         )
+        if replicas <= 0:
+            return False
+        if is_pct:
+            return math.ceil((replicas * val) / 100.0) > 0
         return val > 0
     if raw_max is not None:
         val, is_pct = _parse_k8s_int_or_pct_raw(
             raw_max, field_name=f"PodDisruptionBudget {pdb_name!r} maxUnavailable"
         )
+        if replicas <= 0:
+            return False
         if is_pct:
             if val >= 100:
                 return False
@@ -1447,21 +1602,31 @@ def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -
         if _k8s_ingress_is_public(spec):
             has_public_ingress = True
 
-    # NetworkPolicy coverage (namespace-aware composition, fail-closed on allow-all overrides)
-    has_network_policy = len(netpols) > 0
+    # NetworkPolicy coverage (namespace-aware composition, fail-closed on allow-all overrides & ipBlock unions)
     if not netpols:
+        has_network_policy = False
         default_deny_ingress = False
     else:
-        target_namespaces = (
-            {wi["namespace"] for wi in workload_infos}
-            if workload_infos
-            else {np_ns for _np_name, np_ns, _spec in netpols}
-        )
+        netpol_namespaces = {np_ns for _np_name, np_ns, _spec in netpols}
+        if workload_infos:
+            workload_namespaces = {wi["namespace"] for wi in workload_infos}
+            has_network_policy = workload_namespaces.issubset(netpol_namespaces)
+            target_namespaces = workload_namespaces
+        else:
+            has_network_policy = True
+            target_namespaces = netpol_namespaces
+
+        ns_analysis: dict[str, tuple[bool, bool, bool]] = {}
+        for ns in netpol_namespaces:
+            ns_specs = [spec for _np_name, np_ns, spec in netpols if np_ns == ns]
+            has_deny, has_allow_all, ipblock_covers_all = _analyze_namespace_netpols(ns_specs)
+            ns_analysis[ns] = (has_deny, has_allow_all, ipblock_covers_all)
+            if ipblock_covers_all:
+                has_public_ingress = True
+
         default_deny_ingress = bool(target_namespaces)
         for ns in target_namespaces:
-            ns_specs = [spec for _np_name, np_ns, spec in netpols if np_ns == ns]
-            has_deny = any(_is_default_deny_ingress(spec) for spec in ns_specs)
-            has_allow_all = any(_has_allow_all_ingress_rule(spec) for spec in ns_specs)
+            has_deny, has_allow_all, _ip_all = ns_analysis.get(ns, (False, False, False))
             if not (has_deny and not has_allow_all):
                 default_deny_ingress = False
                 break
@@ -1489,28 +1654,32 @@ def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -
                 if wi["namespace"] == pdb_ns:
                     matched_workloads.append(wi)
 
-        matched_replicas = 1
-        for wi in matched_workloads:
-            matched_replicas = wi["replicas"]
-            if _k8s_pdb_is_effective(spec, wi["replicas"], pdb_name):
-                wi["has_pdb"] = True
-        if not workload_infos:
+        if matched_workloads:
+            for wi in matched_workloads:
+                if _k8s_pdb_is_effective(spec, wi["replicas"], pdb_name):
+                    wi["has_pdb"] = True
+        elif not workload_infos:
             if _k8s_pdb_is_effective(spec, 1, pdb_name):
                 any_standalone_effective_pdb = True
         else:
             # Validate PDB fields even if no workload matched.
-            _k8s_pdb_is_effective(spec, matched_replicas, pdb_name)
+            _k8s_pdb_is_effective(spec, 1, pdb_name)
 
         raw_min_avail = spec.get("minAvailable")
         min_avail: int | None = None
         if raw_min_avail is not None:
-            min_avail = _parse_k8s_int_or_pct(
-                raw_min_avail,
-                matched_replicas,
-                round_up=True,
-                field_name=f"PodDisruptionBudget {pdb_name!r} minAvailable",
-                max_replicas=max_replicas,
-            )
+            replica_targets = [wi["replicas"] for wi in matched_workloads] if matched_workloads else [1]
+            computed_vals = [
+                _parse_k8s_int_or_pct(
+                    raw_min_avail,
+                    r_cnt,
+                    round_up=True,
+                    field_name=f"PodDisruptionBudget {pdb_name!r} minAvailable",
+                    max_replicas=max_replicas,
+                )
+                for r_cnt in replica_targets
+            ]
+            min_avail = min(computed_vals)
             var_name = (
                 f"cfg_{p_ident}_min_available"
                 if p_ident.endswith("_pdb")
@@ -1530,20 +1699,21 @@ def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -
         else any_standalone_effective_pdb
     )
 
+    used_dsl_vars: set[str] = set()
     lines = _render_header("k8s", max_replicas)
-    lines.extend(_bool_assume("has_loadbalancer", has_loadbalancer))
-    lines.extend(_bool_assume("has_nodeport", has_nodeport))
-    lines.extend(_bool_assume("has_public_ingress", has_public_ingress))
-    lines.extend(_bool_assume("has_network_policy", has_network_policy))
-    lines.extend(_bool_assume("default_deny_ingress", default_deny_ingress))
-    lines.extend(_bool_assume("has_pdb", has_pdb))
+    lines.extend(_bool_assume("has_loadbalancer", has_loadbalancer, used_dsl_vars))
+    lines.extend(_bool_assume("has_nodeport", has_nodeport, used_dsl_vars))
+    lines.extend(_bool_assume("has_public_ingress", has_public_ingress, used_dsl_vars))
+    lines.extend(_bool_assume("has_network_policy", has_network_policy, used_dsl_vars))
+    lines.extend(_bool_assume("default_deny_ingress", default_deny_ingress, used_dsl_vars))
+    lines.extend(_bool_assume("has_pdb", has_pdb, used_dsl_vars))
 
     for wi in workload_infos:
         w = wi["ident"]
         lines.append(f"# {wi['kind']}: {_sanitize_comment(wi['raw_name'])}")
-        lines.extend(_int_assume(f"cfg_{w}_replicas", 0, max_replicas, wi["replicas"]))
-        lines.extend(_int_assume(f"cfg_{w}_max_unavailable", 0, max_replicas, wi["max_unavailable"]))
-        lines.extend(_bool_assume(f"cfg_{w}_has_pdb", wi["has_pdb"]))
+        lines.extend(_int_assume(f"cfg_{w}_replicas", 0, max_replicas, wi["replicas"], used_dsl_vars))
+        lines.extend(_int_assume(f"cfg_{w}_max_unavailable", 0, max_replicas, wi["max_unavailable"], used_dsl_vars))
+        lines.extend(_bool_assume(f"cfg_{w}_has_pdb", wi["has_pdb"], used_dsl_vars))
 
     for pdb_name, p_ident, min_avail in pdb_entries:
         if min_avail is not None:
@@ -1553,7 +1723,7 @@ def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -
                 if p_ident.endswith("_pdb")
                 else f"cfg_{p_ident}_pdb_min_available"
             )
-            lines.extend(_int_assume(var_name, 0, max_replicas, min_avail))
+            lines.extend(_int_assume(var_name, 0, max_replicas, min_avail, used_dsl_vars))
 
     if emit_pools and workload_infos:
         lines.append(f"pool workloads {len(workload_infos)} {{")
@@ -1628,20 +1798,24 @@ _TF_COUNT_ATTRS = (
 )
 
 
-_TF_SECURITY_UNKNOWN_FIELDS: frozenset[str] = frozenset({
-    "publicly_accessible",
-    "associate_public_ip_address",
-    "encrypted",
-    "storage_encrypted",
-    "ingress",
-    "cidr_blocks",
-    "ipv6_cidr_blocks",
-    "cidr_ipv4",
-    "cidr_ipv6",
-    "source_ranges",
-    "security_rule",
-    "source_address_prefix",
-    "source_address_prefixes",
+_TF_BENIGN_UNKNOWN_FIELDS: frozenset[str] = frozenset({
+    "id",
+    "arn",
+    "uid",
+    "self_link",
+    "etag",
+    "tags_all",
+    "owner_id",
+    "creation_date",
+    "create_time",
+    "update_time",
+    "last_modified",
+    "endpoint",
+    "address",
+    "hosted_zone_id",
+    "resource_id",
+    "status",
+    "state",
 })
 
 
@@ -1655,21 +1829,143 @@ def _has_unknown_true(val: Any) -> bool:
     return False
 
 
-def _find_unknown_security_field(obj: Any, path: str = "") -> str | None:
+def _find_unknown_non_benign_field(
+    obj: Any,
+    path: str = "",
+    *,
+    allow_resolved_sg_id: bool = False,
+) -> str | None:
+    if obj is True:
+        return path or "<resource>"
     if isinstance(obj, dict):
         for k, v in obj.items():
             cur_path = f"{path}.{k}" if path else str(k)
-            if k in _TF_SECURITY_UNKNOWN_FIELDS and _has_unknown_true(v):
+            if not _has_unknown_true(v):
+                continue
+            if k in _TF_BENIGN_UNKNOWN_FIELDS:
+                continue
+            if allow_resolved_sg_id and not path and k == "security_group_id" and v is True:
+                continue
+            if isinstance(v, (dict, list)):
+                nested = _find_unknown_non_benign_field(v, cur_path)
+                if nested is not None:
+                    return nested
+            else:
                 return cur_path
-            nested = _find_unknown_security_field(v, cur_path)
-            if nested is not None:
-                return nested
     elif isinstance(obj, list):
         for idx, item in enumerate(obj):
-            nested = _find_unknown_security_field(item, f"{path}[{idx}]")
-            if nested is not None:
-                return nested
+            if not _has_unknown_true(item):
+                continue
+            cur_path = f"{path}[{idx}]"
+            if isinstance(item, (dict, list)):
+                nested = _find_unknown_non_benign_field(item, cur_path)
+                if nested is not None:
+                    return nested
+            else:
+                return cur_path
     return None
+
+
+def _extract_tf_ref_resource_addr(ref: str, mod_prefix: str) -> str | None:
+    if not isinstance(ref, str) or not ref.strip():
+        return None
+    parts = ref.strip().split(".")
+    if not parts:
+        return None
+    if parts[0] in ("var", "local", "data", "path", "each", "count", "self", "terraform"):
+        return None
+    idx = 0
+    while idx + 1 < len(parts) and parts[idx] == "module":
+        idx += 2
+    if idx + 1 >= len(parts):
+        return None
+    base_addr = ".".join(parts[: idx + 2])
+    if mod_prefix and not base_addr.startswith("module."):
+        return f"{mod_prefix}.{base_addr}"
+    return base_addr
+
+
+def _resolve_tf_expr_refs(
+    expr: Any,
+    mod_prefix: str,
+    var_bindings: dict[str, list[str]],
+) -> list[str]:
+    if not isinstance(expr, dict):
+        return []
+    out: list[str] = []
+    refs = expr.get("references")
+    if isinstance(refs, list):
+        for ref in refs:
+            if not isinstance(ref, str):
+                continue
+            s = ref.strip()
+            if s.startswith("var."):
+                vname = s[4:].split(".", 1)[0].split("[", 1)[0]
+                out.extend(var_bindings.get(vname, ()))
+            else:
+                addr = _extract_tf_ref_resource_addr(s, mod_prefix)
+                if addr is not None:
+                    out.append(addr)
+    return out
+
+
+def _collect_tf_config_refs(
+    module: dict[str, Any],
+    mod_prefix: str = "",
+    var_bindings: dict[str, list[str]] | None = None,
+) -> dict[tuple[str, str], list[str]]:
+    out: dict[tuple[str, str], list[str]] = {}
+    bindings = var_bindings or {}
+    resources = module.get("resources")
+    if isinstance(resources, list):
+        for res in resources:
+            if not isinstance(res, dict) or res.get("mode") == "data":
+                continue
+            raw_addr = res.get("address")
+            if not isinstance(raw_addr, str) or not raw_addr:
+                rtype = res.get("type")
+                rname = res.get("name")
+                if isinstance(rtype, str) and isinstance(rname, str):
+                    raw_addr = f"{rtype}.{rname}"
+                else:
+                    continue
+            full_addr = raw_addr if (not mod_prefix or raw_addr.startswith("module.")) else f"{mod_prefix}.{raw_addr}"
+            exprs = res.get("expressions")
+            if not isinstance(exprs, dict):
+                continue
+            for field in ("security_group_id", "vpc_security_group_ids", "security_groups", "network_security_group_name"):
+                resolved = _resolve_tf_expr_refs(exprs.get(field), mod_prefix, bindings)
+                if resolved:
+                    out.setdefault((full_addr, field), []).extend(resolved)
+
+    module_calls = module.get("module_calls")
+    if isinstance(module_calls, dict):
+        for call_name, call_obj in module_calls.items():
+            if not isinstance(call_obj, dict):
+                continue
+            child_mod = call_obj.get("module")
+            if not isinstance(child_mod, dict):
+                continue
+            child_prefix = f"{mod_prefix}.module.{call_name}" if mod_prefix else f"module.{call_name}"
+            child_bindings: dict[str, list[str]] = {}
+            call_exprs = call_obj.get("expressions")
+            if isinstance(call_exprs, dict):
+                for vname, vexpr in call_exprs.items():
+                    resolved_var = _resolve_tf_expr_refs(vexpr, mod_prefix, bindings)
+                    if resolved_var:
+                        child_bindings[str(vname)] = resolved_var
+            nested = _collect_tf_config_refs(child_mod, child_prefix, child_bindings)
+            for k, v in nested.items():
+                out.setdefault(k, []).extend(v)
+    return out
+
+
+def _as_dict_list(val: Any) -> list[dict[str, Any]]:
+    if isinstance(val, dict):
+        return [val]
+    if isinstance(val, list):
+        return [x for x in val if isinstance(x, dict)]
+    return []
 
 
 def _collect_tf_resources(module: dict[str, Any], prefix: str = "") -> list[tuple[str, dict[str, Any]]]:
@@ -1698,16 +1994,26 @@ def _collect_tf_resources(module: dict[str, Any], prefix: str = "") -> list[tupl
     return out
 
 
+def _parse_port_int(val: Any) -> int | None:
+    if isinstance(val, int) and not isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        s = val.strip()
+        if _INT_RE.fullmatch(s):
+            return int(s)
+    return None
+
+
 def _port_range_includes_db(from_port: Any, to_port: Any) -> bool:
-    if not isinstance(from_port, int) or isinstance(from_port, bool):
-        return False
-    if not isinstance(to_port, int) or isinstance(to_port, bool):
-        return False
-    if from_port == 0 and to_port == 0:
+    fp = _parse_port_int(from_port)
+    tp = _parse_port_int(to_port)
+    if fp is None or tp is None:
         return True
-    if from_port == -1 or to_port == -1:
+    if fp == 0 and tp == 0:
         return True
-    lo, hi = min(from_port, to_port), max(from_port, to_port)
+    if fp == -1 or tp == -1:
+        return True
+    lo, hi = min(fp, tp), max(fp, tp)
     return any(lo <= p <= hi for p in _DB_PORTS)
 
 
@@ -1730,11 +2036,7 @@ def _cidr_list_is_public(cidrs: Any) -> bool:
             v4_nets.append(net)
         else:
             v6_nets.append(net)
-    if v4_nets and any(net == _FULL_IPV4_NET for net in ipaddress.collapse_addresses(v4_nets)):
-        return True
-    if v6_nets and any(net == _FULL_IPV6_NET for net in ipaddress.collapse_addresses(v6_nets)):
-        return True
-    return False
+    return _nets_cover_all(v4_nets, v6_nets)
 
 
 def _rule_cidrs(rule: dict[str, Any]) -> list[str]:
@@ -1747,8 +2049,9 @@ def _rule_cidrs(rule: dict[str, Any]) -> list[str]:
 
 
 def _tf_sg_rule_touches_db(rule: dict[str, Any]) -> bool:
-    proto = str(rule.get("protocol") if rule.get("protocol") is not None else rule.get("ip_protocol") or "").strip()
-    if proto == "-1":
+    proto_raw = rule.get("protocol") if rule.get("protocol") is not None else rule.get("ip_protocol")
+    proto = str(proto_raw).strip().lower() if proto_raw is not None else ""
+    if proto in ("-1", "all", "*", "any"):
         return True
     return _port_range_includes_db(rule.get("from_port"), rule.get("to_port"))
 
@@ -1766,36 +2069,72 @@ def _azure_port_spec_includes_db(port_spec: Any) -> bool:
         return port_spec in _DB_PORTS
     if isinstance(port_spec, str):
         ps = port_spec.strip()
-        if ps == "*":
+        if ps.lower() in ("*", "any", "all", ""):
             return True
         if "-" in ps:
             a, b = ps.split("-", 1)
             a_s, b_s = a.strip(), b.strip()
             if a_s.isdigit() and b_s.isdigit():
                 return _port_range_includes_db(int(a_s), int(b_s))
-        elif ps.isdigit():
+            return True
+        if ps.isdigit():
             return int(ps) in _DB_PORTS
-        return False
+        return True
     if isinstance(port_spec, list):
+        if not port_spec:
+            return True
         return any(_azure_port_spec_includes_db(item) for item in port_spec)
+    return True
+
+
+def _azure_rule_touches_db(rule: dict[str, Any]) -> bool:
+    proto = str(rule.get("protocol") or "").strip().lower()
+    if proto in ("any", "all", "-1"):
+        return True
+    dpr = rule.get("destination_port_range")
+    dprs = rule.get("destination_port_ranges")
+    has_dpr = dpr is not None and (not isinstance(dpr, str) or dpr.strip() != "")
+    has_dprs = isinstance(dprs, list) and len(dprs) > 0
+    if not has_dpr and not has_dprs:
+        return True
+    if has_dpr and _azure_port_spec_includes_db(dpr):
+        return True
+    if dprs is not None and not isinstance(dprs, list):
+        return True
+    if has_dprs and _azure_port_spec_includes_db(dprs):
+        return True
     return False
 
 
-def _tf_check_firewall_ports(ports: Any) -> bool:
+def _tf_check_firewall_ports(ports: Any, proto: Any = None) -> bool:
+    if isinstance(proto, str) and proto.strip().lower() in ("all", "-1", "any", "*"):
+        return True
     if not isinstance(ports, list) or not ports:
-        # In GCP `allow`, empty ports list means ALL ports.
+        # In GCP `allow`, empty/missing ports list means ALL ports.
         return True
     for p in ports:
-        if isinstance(p, int) and p in _DB_PORTS:
-            return True
-        if isinstance(p, str):
+        if isinstance(p, int) and not isinstance(p, bool):
+            if p in _DB_PORTS:
+                return True
+        elif isinstance(p, str):
             ps = p.strip()
+            if ps.lower() in ("*", "any", "all", ""):
+                return True
             if "-" in ps:
                 a, b = ps.split("-", 1)
-                if a.isdigit() and b.isdigit() and _port_range_includes_db(int(a), int(b)):
+                a_s, b_s = a.strip(), b.strip()
+                if a_s.isdigit() and b_s.isdigit():
+                    if _port_range_includes_db(int(a_s), int(b_s)):
+                        return True
+                else:
                     return True
-            elif ps.isdigit() and int(ps) in _DB_PORTS:
+            elif ps.isdigit():
+                if int(ps) in _DB_PORTS:
+                    return True
+            else:
                 return True
+        else:
+            return True
     return False
 
 
@@ -1805,14 +2144,39 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
     if isinstance(text, str) and text.startswith("\ufeff"):
         text = text[1:]
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=_json_no_dups_pairs_hook)
     except json.JSONDecodeError as e:
         raise XiryuError(f"Terraform plan JSON parse error at line {e.lineno}: {e.msg}") from e
 
     if not isinstance(data, dict):
         raise XiryuError("Terraform plan must be a JSON object")
 
-    # Fail closed if security-relevant attributes are unknown at plan time.
+    pv = data.get("planned_values")
+    if not isinstance(pv, dict) or not isinstance(pv.get("root_module"), dict):
+        raise XiryuError("Terraform plan JSON must contain `planned_values.root_module`")
+
+    collected = _collect_tf_resources(pv["root_module"])
+    if not collected:
+        raise XiryuError("Terraform plan contains no managed resources in `planned_values.root_module`")
+
+    config_refs: dict[tuple[str, str], list[str]] = {}
+    cfg = data.get("configuration")
+    if isinstance(cfg, dict) and isinstance(cfg.get("root_module"), dict):
+        config_refs = _collect_tf_config_refs(cfg["root_module"])
+
+    collected_addrs = {
+        str(r["address"])
+        for _p, r in collected
+        if isinstance(r.get("address"), str) and r.get("address")
+    }
+    sg_addrs = {
+        str(r["address"])
+        for _p, r in collected
+        if r.get("type") == "aws_security_group" and isinstance(r.get("address"), str) and r.get("address")
+    }
+
+    # Fail closed if non-benign attributes are unknown at plan time, and gather `change.after`.
+    rc_after_by_addr: dict[str, dict[str, Any]] = {}
     resource_changes = data.get("resource_changes")
     if resource_changes is not None:
         if not isinstance(resource_changes, list):
@@ -1822,29 +2186,52 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 raise XiryuError("Terraform plan `resource_changes` entry must be a JSON object")
             if rc.get("mode") == "data":
                 continue
+            if rc.get("type") == "aws_security_group" and isinstance(rc.get("address"), str) and rc.get("address"):
+                sg_addrs.add(str(rc["address"]))
             change = rc.get("change")
             if not isinstance(change, dict):
                 continue
             actions = change.get("actions")
             if actions == ["delete"]:
                 continue
+            rc_addr = str(rc.get("address") or "")
+            rc_type = str(rc.get("type") or "")
+            allow_resolved_sg_id = (
+                rc_type in ("aws_security_group_rule", "aws_vpc_security_group_ingress_rule")
+                and any(ref in sg_addrs for ref in config_refs.get((rc_addr, "security_group_id"), ()))
+            )
             after_unknown = change.get("after_unknown")
-            if isinstance(after_unknown, dict):
-                bad_field = _find_unknown_security_field(after_unknown)
+            if after_unknown is True or isinstance(after_unknown, dict):
+                bad_field = _find_unknown_non_benign_field(
+                    after_unknown,
+                    allow_resolved_sg_id=allow_resolved_sg_id,
+                )
                 if bad_field is not None:
                     addr = rc.get("address") or rc.get("name") or "<unknown>"
                     raise XiryuError(
-                        f"Terraform resource {addr!r} has unknown security-relevant attribute "
+                        f"Terraform resource {addr!r} has unknown non-benign attribute "
                         f"{bad_field!r} in `change.after_unknown`"
                     )
-
-    pv = data.get("planned_values")
-    if not isinstance(pv, dict) or not isinstance(pv.get("root_module"), dict):
-        raise XiryuError("Terraform plan JSON must contain `planned_values.root_module`")
-
-    collected = _collect_tf_resources(pv["root_module"])
-    if not collected:
-        raise XiryuError("Terraform plan contains no managed resources in `planned_values.root_module`")
+            after_obj = change.get("after")
+            if isinstance(after_obj, dict) and rc_addr:
+                rc_after_by_addr[rc_addr] = after_obj
+                if rc_addr not in collected_addrs:
+                    collected_addrs.add(rc_addr)
+                    parts = rc_addr.split(".")
+                    mod_parts: list[str] = []
+                    p_idx = 0
+                    while p_idx + 1 < len(parts) and parts[p_idx] == "module":
+                        mod_parts.append(parts[p_idx + 1])
+                        p_idx += 2
+                    rc_prefix = "_".join(mod_parts)
+                    collected.append((rc_prefix, {
+                        "address": rc_addr,
+                        "mode": rc.get("mode") or "managed",
+                        "type": rc_type,
+                        "name": rc.get("name") or "",
+                        "index": rc.get("index"),
+                        "values": after_obj,
+                    }))
 
     for _prefix, res in collected:
         for key in ("type", "name", "address"):
@@ -1861,6 +2248,52 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             str(item[1].get("address") or ""),
         )
     )
+
+    def _effective_values(res: dict[str, Any]) -> dict[str, Any]:
+        raw_vals = res.get("values") or {}
+        if not isinstance(raw_vals, dict):
+            raise XiryuError(f"Terraform resource {res.get('address', res.get('name'))!r} `values` must be a JSON object")
+        merged = dict(raw_vals)
+        addr = res.get("address")
+        if isinstance(addr, str) and addr in rc_after_by_addr:
+            for k, av in rc_after_by_addr[addr].items():
+                if k not in merged or merged[k] is None:
+                    merged[k] = av
+                elif k in ("ingress", "security_rule") and isinstance(merged[k], list) and isinstance(av, list):
+                    combined = list(merged[k])
+                    for item in av:
+                        if item not in combined:
+                            combined.append(item)
+                    merged[k] = combined
+                elif isinstance(merged[k], list) and isinstance(av, list) and len(av) > len(merged[k]):
+                    merged[k] = av
+                elif isinstance(merged[k], dict) and isinstance(av, dict) and not merged[k] and av:
+                    merged[k] = av
+        return merged
+
+    # Map known SG IDs to canonical resource addresses so inline & standalone rules group together.
+    sg_canonical_by_id: dict[str, str] = {}
+    for _prefix, res in collected:
+        if res.get("type") == "aws_security_group":
+            eff = _effective_values(res)
+            canon = str(res.get("address") or res.get("name") or "")
+            sg_id = eff.get("id")
+            if isinstance(sg_id, str) and sg_id.strip() and canon:
+                sg_canonical_by_id[sg_id.strip()] = canon
+
+    def _resolve_rule_sg_key(res: dict[str, Any], values: dict[str, Any], rname: str) -> str:
+        raw_sg = values.get("security_group_id")
+        if isinstance(raw_sg, str) and raw_sg.strip():
+            s = raw_sg.strip()
+            return sg_canonical_by_id.get(s, s)
+        addr = str(res.get("address") or "")
+        for ref in config_refs.get((addr, "security_group_id"), ()):
+            if ref in sg_addrs:
+                return ref
+        for ref in config_refs.get((addr, "security_group_id"), ()):
+            if "aws_security_group." in ref:
+                return ref
+        return str(res.get("address") or rname)
 
     has_public_ingress = False
     public_db_exposed = False
@@ -1879,32 +2312,45 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
     for prefix, res in collected:
         rtype = str(res.get("type") or "")
         rname = str(res.get("name") or "")
-        values = res.get("values") or {}
-        if not isinstance(values, dict):
-            raise XiryuError(f"Terraform resource {res.get('address', rname)!r} `values` must be a JSON object")
+        values = _effective_values(res)
         grouped.setdefault((prefix, rtype, rname), []).append(res)
 
         res_public = False
         res_encrypted = True
 
-        # 1. Public accessibility flags
+        # 1. Public accessibility flags & GCP Cloud SQL IP configuration
         if values.get("publicly_accessible") is True or values.get("associate_public_ip_address") is True:
             publicly_accessible = True
             res_public = True
             if rtype in _TF_DB_TYPES:
                 public_db_exposed = True
 
-        ip_cfg = values.get("ip_configuration")
-        if isinstance(ip_cfg, dict) and ip_cfg.get("ipv4_enabled") is True:
+        ip_cfgs: list[dict[str, Any]] = _as_dict_list(values.get("ip_configuration"))
+        for setting in _as_dict_list(values.get("settings")):
+            ip_cfgs.extend(_as_dict_list(setting.get("ip_configuration")))
+        auth_net_cidrs: list[str] = []
+        for ip_cfg in ip_cfgs:
+            if ip_cfg.get("ipv4_enabled") is True:
+                publicly_accessible = True
+                res_public = True
+                has_public_ingress = True
+                if rtype in _TF_DB_TYPES:
+                    public_db_exposed = True
+            for an in _as_dict_list(ip_cfg.get("authorized_networks")):
+                val = an.get("value")
+                if isinstance(val, str) and val.strip():
+                    auth_net_cidrs.append(val.strip())
+        if _cidr_list_is_public(auth_net_cidrs):
             publicly_accessible = True
             res_public = True
+            has_public_ingress = True
             if rtype in _TF_DB_TYPES:
                 public_db_exposed = True
 
         # 2. Security group / firewall ingress rules
         if rtype == "aws_security_group":
             ingress_list = values.get("ingress") or []
-            sg_key = str(values.get("id") or res.get("address") or rname)
+            sg_key = str(res.get("address") or values.get("id") or rname)
             if isinstance(ingress_list, list):
                 for rule in ingress_list:
                     if isinstance(rule, dict):
@@ -1916,15 +2362,13 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                         if pub:
                             has_public_ingress = True
                             res_public = True
-                            sg_id = values.get("id") or res.get("address")
-                            if isinstance(sg_id, str):
-                                public_sg_ids.add(sg_id)
+                            public_sg_ids.add(sg_key)
                             if db_port:
                                 public_db_exposed = True
 
         elif rtype == "aws_security_group_rule":
-            if values.get("type") == "ingress":
-                sg_key = str(values.get("security_group_id") or res.get("address") or rname)
+            if str(values.get("type") or "").strip().lower() == "ingress":
+                sg_key = _resolve_rule_sg_key(res, values, rname)
                 cidrs = _rule_cidrs(values)
                 sg_all_cidrs.setdefault(sg_key, []).extend(cidrs)
                 if _tf_sg_rule_touches_db(values):
@@ -1933,9 +2377,7 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 if pub:
                     has_public_ingress = True
                     res_public = True
-                    sg_id = values.get("security_group_id")
-                    if isinstance(sg_id, str):
-                        public_sg_ids.add(sg_id)
+                    public_sg_ids.add(sg_key)
                     if db_port:
                         public_db_exposed = True
 
@@ -1945,7 +2387,7 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 val = values.get(key)
                 if isinstance(val, str) and val.strip():
                     cidrs.append(val.strip())
-            sg_key = str(values.get("security_group_id") or res.get("address") or rname)
+            sg_key = _resolve_rule_sg_key(res, values, rname)
             sg_all_cidrs.setdefault(sg_key, []).extend(cidrs)
             touches_db = _tf_sg_rule_touches_db(values)
             if touches_db:
@@ -1953,22 +2395,30 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             if _cidr_list_is_public(cidrs):
                 has_public_ingress = True
                 res_public = True
-                sg_id = values.get("security_group_id")
-                if isinstance(sg_id, str):
-                    public_sg_ids.add(sg_id)
+                public_sg_ids.add(sg_key)
                 if touches_db:
                     public_db_exposed = True
 
         elif rtype == "google_compute_firewall":
-            direction = values.get("direction") or "INGRESS"
-            if direction == "INGRESS" and _cidr_list_is_public(values.get("source_ranges")):
-                has_public_ingress = True
-                res_public = True
-                allows = values.get("allow") or []
-                if isinstance(allows, list) and any(
-                    isinstance(a, dict) and _tf_check_firewall_ports(a.get("ports")) for a in allows
-                ):
-                    public_db_exposed = True
+            direction = str(values.get("direction") or "INGRESS").strip().upper()
+            if direction == "INGRESS":
+                src_ranges = values.get("source_ranges")
+                src_list = [x for x in src_ranges if isinstance(x, str)] if isinstance(src_ranges, list) else []
+                allows = values.get("allow")
+                if isinstance(allows, list) and allows:
+                    fw_key = f"gcp_fw:{values.get('network') or 'default'}"
+                    sg_all_cidrs.setdefault(fw_key, []).extend(src_list)
+                    touches_db = any(
+                        isinstance(a, dict) and _tf_check_firewall_ports(a.get("ports"), a.get("IPProtocol"))
+                        for a in allows
+                    )
+                    if touches_db:
+                        sg_db_cidrs.setdefault(fw_key, []).extend(src_list)
+                    if _cidr_list_is_public(src_list):
+                        has_public_ingress = True
+                        res_public = True
+                        if touches_db:
+                            public_db_exposed = True
 
         elif rtype in ("azurerm_network_security_rule", "azurerm_network_security_group"):
             rules = [values] if rtype == "azurerm_network_security_rule" else (values.get("security_rule") or [])
@@ -1985,10 +2435,7 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                             prefixes.append(rule["source_address_prefix"].strip())
                         if isinstance(rule.get("source_address_prefixes"), list):
                             prefixes.extend(str(x).strip() for x in rule["source_address_prefixes"])
-                        touches_db = (
-                            _azure_port_spec_includes_db(rule.get("destination_port_range"))
-                            or _azure_port_spec_includes_db(rule.get("destination_port_ranges"))
-                        )
+                        touches_db = _azure_rule_touches_db(rule)
                         sg_all_cidrs.setdefault(nsg_key, []).extend(prefixes)
                         if touches_db:
                             sg_db_cidrs.setdefault(nsg_key, []).extend(prefixes)
@@ -1999,9 +2446,14 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                                 public_db_exposed = True
 
         if rtype in _TF_DB_TYPES:
-            for ref in values.get("vpc_security_group_ids") or []:
-                if isinstance(ref, str):
-                    db_sg_refs.add(ref)
+            for field in ("vpc_security_group_ids", "security_groups"):
+                for ref in values.get(field) or []:
+                    if isinstance(ref, str) and ref.strip():
+                        s_ref = ref.strip()
+                        db_sg_refs.add(sg_canonical_by_id.get(s_ref, s_ref))
+                addr = str(res.get("address") or "")
+                for ref in config_refs.get((addr, field), ()):
+                    db_sg_refs.add(sg_canonical_by_id.get(ref, ref))
 
         # 3. Storage / DB encryption checks
         if "storage_encrypted" in values:
@@ -2048,7 +2500,7 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
     )
     for (prefix, rtype, rname), res_list in sorted_groups:
         has_index = any("index" in r and r["index"] is not None for r in res_list)
-        first_vals = res_list[0].get("values") or {}
+        first_vals = _effective_values(res_list[0])
         explicit_cnt: int | None = None
         if len(res_list) == 1 and not has_index:
             for attr in _TF_COUNT_ATTRS:
@@ -2071,14 +2523,15 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
         ident = _register_ident(raw_ident, used_count_idents, kind="Terraform resource")
         count_decls.append((ident, cnt))
 
+    used_dsl_vars: set[str] = set()
     lines = _render_header("terraform", max_replicas)
-    lines.extend(_bool_assume("has_public_ingress", has_public_ingress))
-    lines.extend(_bool_assume("public_db_exposed", public_db_exposed))
-    lines.extend(_bool_assume("has_unencrypted_storage", has_unencrypted_storage))
-    lines.extend(_bool_assume("publicly_accessible", publicly_accessible))
+    lines.extend(_bool_assume("has_public_ingress", has_public_ingress, used_dsl_vars))
+    lines.extend(_bool_assume("public_db_exposed", public_db_exposed, used_dsl_vars))
+    lines.extend(_bool_assume("has_unencrypted_storage", has_unencrypted_storage, used_dsl_vars))
+    lines.extend(_bool_assume("publicly_accessible", publicly_accessible, used_dsl_vars))
 
     for ident, cnt in count_decls:
-        lines.extend(_int_assume(f"cfg_{ident}_count", 0, max_replicas, cnt))
+        lines.extend(_int_assume(f"cfg_{ident}_count", 0, max_replicas, cnt, used_dsl_vars))
 
     if emit_pools and pool_rows:
         lines.append(f"pool resources {len(pool_rows)} {{")

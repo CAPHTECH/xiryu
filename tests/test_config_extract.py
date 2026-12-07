@@ -239,6 +239,51 @@ class YamlSubsetParserTest(unittest.TestCase):
                 with self.assertRaises(XiryuError):
                     ce.parse_yaml_docs(bad)
 
+    def test_block_scalar_inside_sequence_mapping_items(self):
+        yaml_text = textwrap.dedent(
+            """\
+            items:
+              - name: first
+                script: |
+                  echo one
+                  echo two
+              - script: |
+                  echo alpha
+                  echo beta
+                name: second
+              - script: >-
+                  line1
+                  line2
+              - |
+                raw seq scalar
+              - empty: |
+              - tail: ok
+            """
+        )
+        docs = ce.parse_yaml_docs(yaml_text)
+        self.assertEqual(
+            docs,
+            [
+                {
+                    "items": [
+                        {"name": "first", "script": "echo one\necho two\n"},
+                        {"script": "echo alpha\necho beta\n", "name": "second"},
+                        {"script": "line1 line2"},
+                        "raw seq scalar\n",
+                        {"empty": ""},
+                        {"tail": "ok"},
+                    ]
+                }
+            ],
+        )
+        for bad in (
+            "items:\n  - script: |\n      ok\n    bad: &anc 1\n",
+            "items:\n  - script: |\n      ok\n    bad: a: b\n",
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(XiryuError):
+                    ce.parse_yaml_docs(bad)
+
 
 class IdentifierSanitizerTest(unittest.TestCase):
     def test_sanitizes_and_avoids_reserved_keywords(self):
@@ -402,6 +447,60 @@ class ComposeExtractorTest(unittest.TestCase):
         )
         with self.assertRaises(XiryuError):
             ce.extract_compose(extends_yml)
+
+    def test_compose_include_disable_strings_depends_on_and_json_dup_keys(self):
+        # Top-level `include:` must be rejected
+        include_yml = textwrap.dedent(
+            """\
+            include:
+              - base.yml
+            services:
+              api:
+                image: app:1
+            """
+        )
+        with self.assertRaises(XiryuError):
+            ce.extract_compose(include_yml)
+        with self.assertRaises(XiryuError):
+            ce.extract_compose(json.dumps({"include": ["base.yml"], "services": {"api": {"image": "app:1"}}}))
+
+        # String variants of `healthcheck.disable`
+        for disable_val in ("true", "TRUE", "True", "yes", "Yes", "1", 1):
+            with self.subTest(disable=disable_val):
+                cfg = {
+                    "services": {
+                        "api": {
+                            "healthcheck": {"disable": disable_val, "test": ["CMD", "curl", "localhost"]},
+                        }
+                    }
+                }
+                out = ce.extract_compose(json.dumps(cfg))
+                self.assertIn("assume not svc_api_healthcheck", out)
+
+        for non_disable in ("false", "no", "0", False):
+            with self.subTest(non_disable=non_disable):
+                cfg = {
+                    "services": {
+                        "api": {
+                            "healthcheck": {"disable": non_disable, "test": ["CMD", "curl", "localhost"]},
+                        }
+                    }
+                }
+                out = ce.extract_compose(json.dumps(cfg))
+                self.assertIn("assume svc_api_healthcheck", out)
+
+        # Unknown `depends_on` target rejected (list and dict)
+        for bad_deps in (["missing"], {"missing": {"condition": "service_started"}}):
+            with self.subTest(depends_on=bad_deps):
+                with self.assertRaises(XiryuError):
+                    ce.extract_compose(
+                        json.dumps({"services": {"api": {"depends_on": bad_deps}, "db": {}}})
+                    )
+
+        # Duplicate JSON keys rejected
+        dup_json = '{"services": {"api": {"restart": "always"}, "api": {"restart": "no"}}}'
+        with self.assertRaises(XiryuError):
+            ce.extract_compose(dup_json)
 
 
 class K8sExtractorTest(unittest.TestCase):
@@ -837,6 +936,283 @@ class K8sExtractorTest(unittest.TestCase):
                 self.assertIn("assume has_pdb", out)
                 self.assertIn("assume cfg_db_has_pdb", out)
 
+    def test_k8s_netpol_ipblock_aggregation_except_and_selectors(self):
+        # 1. Cross-rule and cross-policy ipBlock aggregation covering 0.0.0.0/0 & ::/0
+        split_cross_policy = textwrap.dedent(
+            """\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web
+              namespace: prod
+            spec:
+              replicas: 2
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: deny-all
+              namespace: prod
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress: []
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: allow-half-1
+              namespace: prod
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress:
+                - from:
+                    - ipBlock:
+                        cidr: 0.0.0.0/1
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: allow-half-2
+              namespace: prod
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress:
+                - from:
+                    - ipBlock:
+                        cidr: 128.0.0.0/1
+            """
+        )
+        out_v4 = ce.extract_k8s(split_cross_policy)
+        self.assertIn("assume has_public_ingress", out_v4)
+        self.assertIn("assume not default_deny_ingress", out_v4)
+        self.assertIn("assume has_network_policy", out_v4)
+
+        # Split IPv6 across two rules
+        split_v6 = textwrap.dedent(
+            """\
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: allow-v6
+              namespace: prod
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress:
+                - from:
+                    - ipBlock:
+                        cidr: "::/1"
+                - from:
+                    - ipBlock:
+                        cidr: "8000::/1"
+            """
+        )
+        out_v6 = ce.extract_k8s(split_v6)
+        self.assertIn("assume has_public_ingress", out_v6)
+        self.assertIn("assume not default_deny_ingress", out_v6)
+
+        # `except` subtracts from 0.0.0.0/0 so alone it does not cover all IPv4
+        except_only = textwrap.dedent(
+            """\
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: deny-all
+              namespace: prod
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress: []
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: allow-except
+              namespace: prod
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress:
+                - from:
+                    - ipBlock:
+                        cidr: 0.0.0.0/0
+                        except:
+                          - 10.0.0.0/8
+            """
+        )
+        out_exc = ce.extract_k8s(except_only)
+        self.assertIn("assume not has_public_ingress", out_exc)
+        self.assertIn("assume default_deny_ingress", out_exc)
+
+        # Another policy in same namespace fills the `except` gap -> covers 0.0.0.0/0!
+        except_plus_fill = except_only + textwrap.dedent(
+            """\
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: fill-gap
+              namespace: prod
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress:
+                - from:
+                    - ipBlock:
+                        cidr: 10.0.0.0/8
+            """
+        )
+        out_filled = ce.extract_k8s(except_plus_fill)
+        self.assertIn("assume has_public_ingress", out_filled)
+        self.assertIn("assume not default_deny_ingress", out_filled)
+
+        # 2. `namespaceSelector: {}` alone and `podSelector: {}` alone clear default_deny_ingress,
+        # while combined `{namespaceSelector: {}, podSelector: {matchLabels: ...}}` remains restricted.
+        for label, from_item, expect_deny in (
+            ("empty namespaceSelector", {"namespaceSelector": {}}, False),
+            ("empty podSelector", {"podSelector": {}}, False),
+            ("both empty", {"namespaceSelector": {}, "podSelector": {}}, False),
+            (
+                "empty ns + restricted pod",
+                {"namespaceSelector": {}, "podSelector": {"matchLabels": {"role": "gw"}}},
+                True,
+            ),
+            (
+                "restricted ns + empty pod",
+                {"namespaceSelector": {"matchLabels": {"env": "prod"}}, "podSelector": {}},
+                True,
+            ),
+        ):
+            with self.subTest(label=label):
+                k8s_obj = {
+                    "apiVersion": "v1",
+                    "kind": "List",
+                    "items": [
+                        {
+                            "apiVersion": "apps/v1",
+                            "kind": "Deployment",
+                            "metadata": {"name": "web", "namespace": "ns1"},
+                            "spec": {"replicas": 2},
+                        },
+                        {
+                            "apiVersion": "networking.k8s.io/v1",
+                            "kind": "NetworkPolicy",
+                            "metadata": {"name": "deny", "namespace": "ns1"},
+                            "spec": {"podSelector": {}, "policyTypes": ["Ingress"], "ingress": []},
+                        },
+                        {
+                            "apiVersion": "networking.k8s.io/v1",
+                            "kind": "NetworkPolicy",
+                            "metadata": {"name": "allow", "namespace": "ns1"},
+                            "spec": {
+                                "podSelector": {},
+                                "policyTypes": ["Ingress"],
+                                "ingress": [{"from": [from_item]}],
+                            },
+                        },
+                    ],
+                }
+                out = ce.extract_k8s(json.dumps(k8s_obj))
+                if expect_deny:
+                    self.assertIn("assume default_deny_ingress", out)
+                else:
+                    self.assertIn("assume not default_deny_ingress", out)
+
+        # 3. `has_network_policy` strictly per workload namespace
+        partial_ns_netpol = textwrap.dedent(
+            """\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web-a
+              namespace: ns-a
+            spec:
+              replicas: 2
+            ---
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web-b
+              namespace: ns-b
+            spec:
+              replicas: 2
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: deny-a
+              namespace: ns-a
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress: []
+            """
+        )
+        out_partial = ce.extract_k8s(partial_ns_netpol)
+        self.assertIn("assume not has_network_policy", out_partial)
+        self.assertIn("assume not default_deny_ingress", out_partial)
+
+        # JSON duplicate keys rejected in K8s
+        with self.assertRaises(XiryuError):
+            ce.extract_k8s('{"apiVersion": "v1", "kind": "Service", "kind": "Ingress", "metadata": {"name": "s"}}')
+
+    def test_k8s_pdb_percentages_across_all_matching_workloads(self):
+        # Regardless of workload order, shared PDB minAvailable="50%" across replicas 4 & 2 -> min(2, 1) = 1
+        for first_rep, second_rep in ((4, 2), (2, 4)):
+            with self.subTest(order=(first_rep, second_rep)):
+                docs = [
+                    {
+                        "apiVersion": "apps/v1",
+                        "kind": "Deployment",
+                        "metadata": {"name": "a-svc", "namespace": "prod"},
+                        "spec": {"replicas": first_rep, "template": {"metadata": {"labels": {"tier": "app"}}}},
+                    },
+                    {
+                        "apiVersion": "apps/v1",
+                        "kind": "Deployment",
+                        "metadata": {"name": "b-svc", "namespace": "prod"},
+                        "spec": {"replicas": second_rep, "template": {"metadata": {"labels": {"tier": "app"}}}},
+                    },
+                    {
+                        "apiVersion": "policy/v1",
+                        "kind": "PodDisruptionBudget",
+                        "metadata": {"name": "shared-pdb", "namespace": "prod"},
+                        "spec": {"minAvailable": "50%", "selector": {"matchLabels": {"tier": "app"}}},
+                    },
+                ]
+                out = ce.extract_k8s(json.dumps({"apiVersion": "v1", "kind": "List", "items": docs}))
+                self.assertIn("assume cfg_shared_pdb_min_available == 1", out)
+                self.assertIn("assume cfg_a_svc_has_pdb", out)
+                self.assertIn("assume cfg_b_svc_has_pdb", out)
+
+        # Shared PDB maxUnavailable="50%" across replicas 4 & 1 -> effective for 4, NOT effective for 1
+        docs_mu = [
+            {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "metadata": {"name": "big", "namespace": "prod"},
+                "spec": {"replicas": 4, "template": {"metadata": {"labels": {"tier": "app"}}}},
+            },
+            {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "metadata": {"name": "tiny", "namespace": "prod"},
+                "spec": {"replicas": 1, "template": {"metadata": {"labels": {"tier": "app"}}}},
+            },
+            {
+                "apiVersion": "policy/v1",
+                "kind": "PodDisruptionBudget",
+                "metadata": {"name": "shared-mu", "namespace": "prod"},
+                "spec": {"maxUnavailable": "50%", "selector": {"matchLabels": {"tier": "app"}}},
+            },
+        ]
+        out_mu = ce.extract_k8s(json.dumps({"apiVersion": "v1", "kind": "List", "items": docs_mu}))
+        self.assertIn("assume cfg_big_has_pdb", out_mu)
+        self.assertIn("assume not cfg_tiny_has_pdb", out_mu)
+
 
 class TerraformExtractorTest(unittest.TestCase):
     def test_safe_and_unsafe_terraform_fixtures(self):
@@ -1136,6 +1512,371 @@ class TerraformExtractorTest(unittest.TestCase):
         }
         with self.assertRaises(XiryuError):
             ce.extract_terraform(json.dumps(tf_collide))
+
+    def test_terraform_newly_created_sg_split_rules_ports_allowlist_and_gcp_sql(self):
+        # 1. Newly created SG (id unknown at plan time) combining inline + standalone rule via configuration
+        new_sg_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group.db_sg",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "db_sg",
+                            "values": {
+                                "ingress": [
+                                    {
+                                        "from_port": 443,
+                                        "to_port": 443,
+                                        "protocol": "tcp",
+                                        "cidr_blocks": ["0.0.0.0/1"],
+                                    }
+                                ]
+                            },
+                        },
+                        {
+                            "address": "aws_security_group_rule.half2",
+                            "mode": "managed",
+                            "type": "aws_security_group_rule",
+                            "name": "half2",
+                            "values": {
+                                "type": "ingress",
+                                "from_port": 443,
+                                "to_port": 443,
+                                "protocol": "tcp",
+                                "cidr_blocks": ["128.0.0.0/1"],
+                            },
+                        },
+                        {
+                            "address": "aws_db_instance.primary",
+                            "mode": "managed",
+                            "type": "aws_db_instance",
+                            "name": "primary",
+                            "values": {"publicly_accessible": False, "storage_encrypted": True},
+                        },
+                    ]
+                }
+            },
+            "resource_changes": [
+                {
+                    "address": "aws_security_group.db_sg",
+                    "mode": "managed",
+                    "type": "aws_security_group",
+                    "name": "db_sg",
+                    "change": {"actions": ["create"], "after_unknown": {"id": True, "arn": True}},
+                },
+                {
+                    "address": "aws_security_group_rule.half2",
+                    "mode": "managed",
+                    "type": "aws_security_group_rule",
+                    "name": "half2",
+                    "change": {"actions": ["create"], "after_unknown": {"id": True, "security_group_id": True}},
+                },
+            ],
+            "configuration": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group_rule.half2",
+                            "expressions": {
+                                "security_group_id": {"references": ["aws_security_group.db_sg.id"]}
+                            },
+                        },
+                        {
+                            "address": "aws_db_instance.primary",
+                            "expressions": {
+                                "vpc_security_group_ids": {"references": ["aws_security_group.db_sg.id"]}
+                            },
+                        },
+                    ]
+                }
+            },
+        }
+        out_new_sg = ce.extract_terraform(json.dumps(new_sg_plan))
+        self.assertIn("assume has_public_ingress", out_new_sg)
+        self.assertIn("assume public_db_exposed", out_new_sg)
+
+        # Split rules in `change.after` collapsed
+        after_split_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group.web",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "web",
+                            "values": {},
+                        }
+                    ]
+                }
+            },
+            "resource_changes": [
+                {
+                    "address": "aws_security_group.web",
+                    "mode": "managed",
+                    "type": "aws_security_group",
+                    "name": "web",
+                    "change": {
+                        "actions": ["create"],
+                        "after": {
+                            "ingress": [
+                                {"from_port": 5432, "to_port": 5432, "protocol": "tcp", "cidr_blocks": ["0.0.0.0/1"]},
+                                {"from_port": 5432, "to_port": 5432, "protocol": "tcp", "cidr_blocks": ["128.0.0.0/1"]},
+                            ]
+                        },
+                        "after_unknown": {"id": True},
+                    },
+                }
+            ],
+        }
+        out_after_split = ce.extract_terraform(json.dumps(after_split_plan))
+        self.assertIn("assume has_public_ingress", out_after_split)
+        self.assertIn("assume public_db_exposed", out_after_split)
+
+        # 2. `ip_protocol: "all"`, Azure `"Any"` protocol/port, and unknown/missing/wildcard ports
+        all_proto_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_vpc_security_group_ingress_rule.all_str",
+                            "mode": "managed",
+                            "type": "aws_vpc_security_group_ingress_rule",
+                            "name": "all_str",
+                            "values": {"cidr_ipv4": "0.0.0.0/0", "ip_protocol": "all"},
+                        }
+                    ]
+                }
+            }
+        }
+        out_all_str = ce.extract_terraform(json.dumps(all_proto_plan))
+        self.assertIn("assume has_public_ingress", out_all_str)
+        self.assertIn("assume public_db_exposed", out_all_str)
+
+        missing_ports_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group.wildcard",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "wildcard",
+                            "values": {"ingress": [{"protocol": "tcp", "cidr_blocks": ["0.0.0.0/0"]}]},
+                        }
+                    ]
+                }
+            }
+        }
+        out_missing_ports = ce.extract_terraform(json.dumps(missing_ports_plan))
+        self.assertIn("assume has_public_ingress", out_missing_ports)
+        self.assertIn("assume public_db_exposed", out_missing_ports)
+
+        for az_rule in (
+            {"direction": "Inbound", "access": "Allow", "source_address_prefix": "*", "protocol": "Any", "destination_port_range": "443"},
+            {"direction": "Inbound", "access": "Allow", "source_address_prefix": "*", "protocol": "Tcp", "destination_port_range": "Any"},
+            {"direction": "Inbound", "access": "Allow", "source_address_prefix": "*", "protocol": "Tcp"},
+        ):
+            with self.subTest(azure_rule=az_rule):
+                az_plan = {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "azurerm_network_security_group.nsg",
+                                    "mode": "managed",
+                                    "type": "azurerm_network_security_group",
+                                    "name": "nsg",
+                                    "values": {"security_rule": [az_rule]},
+                                }
+                            ]
+                        }
+                    }
+                }
+                out_az = ce.extract_terraform(json.dumps(az_plan))
+                self.assertIn("assume has_public_ingress", out_az)
+                self.assertIn("assume public_db_exposed", out_az)
+
+        # 3. Benign-only `after_unknown` allowlist rejects non-benign attrs (incl. vpc_security_group_ids, security_groups, ports)
+        for bad_unknown in (
+            {"vpc_security_group_ids": [True]},
+            {"security_groups": [True]},
+            {"security_group_id": True},
+            {"ip_configuration": [{"ipv4_enabled": True}]},
+            {"settings": [{"ip_configuration": [{"ipv4_enabled": True}]}]},
+            {"from_port": True},
+            {"to_port": True},
+            True,
+        ):
+            with self.subTest(bad_after_unknown=bad_unknown):
+                plan = {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_db_instance.primary",
+                                    "mode": "managed",
+                                    "type": "aws_db_instance",
+                                    "name": "primary",
+                                    "values": {"publicly_accessible": False, "storage_encrypted": True},
+                                }
+                            ]
+                        }
+                    },
+                    "resource_changes": [
+                        {
+                            "address": "aws_db_instance.primary",
+                            "mode": "managed",
+                            "type": "aws_db_instance",
+                            "name": "primary",
+                            "change": {"actions": ["create"], "after_unknown": bad_unknown},
+                        }
+                    ],
+                }
+                with self.assertRaises(XiryuError):
+                    ce.extract_terraform(json.dumps(plan))
+
+        benign_unknown_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_db_instance.primary",
+                            "mode": "managed",
+                            "type": "aws_db_instance",
+                            "name": "primary",
+                            "values": {"publicly_accessible": False, "storage_encrypted": True},
+                        }
+                    ]
+                }
+            },
+            "resource_changes": [
+                {
+                    "address": "aws_db_instance.primary",
+                    "mode": "managed",
+                    "type": "aws_db_instance",
+                    "name": "primary",
+                    "change": {
+                        "actions": ["create"],
+                        "after_unknown": {
+                            "id": True,
+                            "arn": True,
+                            "uid": True,
+                            "self_link": True,
+                            "etag": True,
+                            "tags_all": {"Env": True},
+                            "owner_id": True,
+                            "creation_date": True,
+                            "create_time": True,
+                            "update_time": True,
+                            "last_modified": True,
+                            "endpoint": True,
+                            "address": True,
+                            "hosted_zone_id": True,
+                            "resource_id": True,
+                            "status": True,
+                            "state": True,
+                        },
+                    },
+                }
+            ],
+        }
+        out_benign = ce.extract_terraform(json.dumps(benign_unknown_plan))
+        self.assertIn("assume not publicly_accessible", out_benign)
+
+        # 4. GCP Cloud SQL `settings[*].ip_configuration[*].ipv4_enabled` & `authorized_networks[*].value`
+        gcp_sql_ipv4 = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "google_sql_database_instance.db",
+                            "mode": "managed",
+                            "type": "google_sql_database_instance",
+                            "name": "db",
+                            "values": {
+                                "settings": [{"ip_configuration": [{"ipv4_enabled": True}]}]
+                            },
+                        }
+                    ]
+                }
+            }
+        }
+        out_gcp_v4 = ce.extract_terraform(json.dumps(gcp_sql_ipv4))
+        self.assertIn("assume public_db_exposed", out_gcp_v4)
+        self.assertIn("assume has_public_ingress", out_gcp_v4)
+        self.assertIn("assume publicly_accessible", out_gcp_v4)
+
+        gcp_sql_auth_nets = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "google_sql_database_instance.db",
+                            "mode": "managed",
+                            "type": "google_sql_database_instance",
+                            "name": "db",
+                            "values": {
+                                "settings": [
+                                    {
+                                        "ip_configuration": [
+                                            {
+                                                "ipv4_enabled": False,
+                                                "authorized_networks": [
+                                                    {"name": "h1", "value": "0.0.0.0/1"},
+                                                    {"name": "h2", "value": "128.0.0.0/1"},
+                                                ],
+                                            }
+                                        ]
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                }
+            }
+        }
+        out_gcp_auth = ce.extract_terraform(json.dumps(gcp_sql_auth_nets))
+        self.assertIn("assume public_db_exposed", out_gcp_auth)
+        self.assertIn("assume has_public_ingress", out_gcp_auth)
+
+        gcp_sql_private = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "google_sql_database_instance.db",
+                            "mode": "managed",
+                            "type": "google_sql_database_instance",
+                            "name": "db",
+                            "values": {
+                                "settings": [
+                                    {
+                                        "ip_configuration": [
+                                            {
+                                                "ipv4_enabled": False,
+                                                "authorized_networks": [{"name": "corp", "value": "10.20.0.0/16"}],
+                                            }
+                                        ]
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                }
+            }
+        }
+        out_gcp_priv = ce.extract_terraform(json.dumps(gcp_sql_private))
+        self.assertIn("assume not public_db_exposed", out_gcp_priv)
+        self.assertIn("assume not has_public_ingress", out_gcp_priv)
+        self.assertIn("assume not publicly_accessible", out_gcp_priv)
+
+        # Duplicate keys in Terraform JSON rejected
+        dup_tf = '{"planned_values": {"root_module": {"resources": []}}, "planned_values": {}}'
+        with self.assertRaises(XiryuError):
+            ce.extract_terraform(dup_tf)
 
 
 class TopLevelApiAndDslIntegrationTest(unittest.TestCase):
