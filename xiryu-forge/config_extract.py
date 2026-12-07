@@ -60,7 +60,7 @@ _DSL_RESERVED_WORDS: frozenset[str] = frozenset({
     "no_single_point_of_failure",
 })
 
-_DB_PORTS: frozenset[int] = frozenset({1433, 1521, 3306, 5432, 6379, 9042, 27017})
+_DB_PORTS: frozenset[int] = frozenset({1433, 1521, 3306, 5432, 6379, 9042, 9200, 11211, 27017})
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1", "[::1]", "localhost"})
 _FULL_IPV4_NET = ipaddress.IPv4Network("0.0.0.0/0")
 _FULL_IPV6_NET = ipaddress.IPv6Network("::/0")
@@ -1952,6 +1952,11 @@ def extract_k8s(
 
 
 # --------------------------------------------------------------------- Terraform Plan JSON Extractor
+_AWS_SG_TYPES: frozenset[str] = frozenset({
+    "aws_security_group",
+    "aws_default_security_group",
+})
+
 _TF_DB_TYPES = frozenset({
     "aws_db_instance",
     "aws_rds_cluster",
@@ -1959,7 +1964,11 @@ _TF_DB_TYPES = frozenset({
     "aws_redshift_cluster",
     "aws_docdb_cluster",
     "aws_neptune_cluster",
+    "aws_elasticache_cluster",
     "aws_elasticache_replication_group",
+    "aws_memorydb_cluster",
+    "aws_opensearch_domain",
+    "aws_elasticsearch_domain",
     "google_sql_database_instance",
     "azurerm_postgresql_server",
     "azurerm_postgresql_flexible_server",
@@ -2146,19 +2155,44 @@ def _collect_tf_config_refs(
                 "security_groups",
                 "security_group_ids",
                 "network_security_group_name",
+                "network_interface_id",
+                "vpc_id",
+                "subnet_id",
+                "subnet_ids",
+                "subnets",
+                "network",
+                "subnetwork",
             ):
                 resolved = _resolve_tf_expr_refs(exprs.get(field), mod_prefix, bindings)
                 if resolved:
                     out.setdefault((full_addr, field), []).extend(resolved)
             for blk_field, sub_field in (
                 ("network_configuration", "security_groups"),
+                ("network_configuration", "subnets"),
                 ("network_interfaces", "security_groups"),
+                ("network_interfaces", "network_interface_id"),
+                ("network_interfaces", "subnet_id"),
+                ("network_interface", "network_interface_id"),
+                ("network_interface", "network"),
+                ("network_interface", "subnetwork"),
                 ("vpc_config", "security_group_ids"),
+                ("vpc_config", "vpc_id"),
+                ("vpc_config", "subnet_ids"),
+                ("vpc_options", "security_group_ids"),
+                ("vpc_options", "subnet_ids"),
+                ("broker_node_group_info", "security_groups"),
+                ("broker_node_group_info", "client_subnets"),
+                ("ip_configuration", "private_network"),
             ):
                 for blk_expr in _as_dict_list(exprs.get(blk_field)):
                     resolved = _resolve_tf_expr_refs(blk_expr.get(sub_field), mod_prefix, bindings)
                     if resolved:
                         out.setdefault((full_addr, sub_field), []).extend(resolved)
+            for set_expr in _as_dict_list(exprs.get("settings")):
+                for ip_expr in _as_dict_list(set_expr.get("ip_configuration")):
+                    resolved = _resolve_tf_expr_refs(ip_expr.get("private_network"), mod_prefix, bindings)
+                    if resolved:
+                        out.setdefault((full_addr, "private_network"), []).extend(resolved)
 
     module_calls = module.get("module_calls")
     if isinstance(module_calls, dict):
@@ -2440,6 +2474,33 @@ def _azure_rule_touches_db(rule: dict[str, Any]) -> bool:
     return False
 
 
+def _canonical_gcp_segment(raw_val: Any, collection: str, *, default: str = "") -> str:
+    """Canonicalize a GCP resource name, relative path, or `self_link` URL (e.g. `/networks/<name>`)."""
+    if raw_val is None:
+        return default
+    if not isinstance(raw_val, str):
+        raise ConfigExtractError(f"GCP `{collection}` identifier must be a string, got {type(raw_val).__name__}")
+    s = raw_val.strip()
+    if not s:
+        return default
+    s = s.split("?", 1)[0].rstrip("/")
+    marker = f"/{collection}/"
+    if marker in s:
+        tail = s.rsplit(marker, 1)[1].split("/", 1)[0].strip()
+        if tail:
+            return tail
+    elif s.startswith(f"{collection}/"):
+        tail = s[len(collection) + 1 :].split("/", 1)[0].strip()
+        if tail:
+            return tail
+    return s
+
+
+def _canonical_gcp_network(raw_net: Any) -> str:
+    """Canonicalize GCP VPC network strings (`default`, `global/networks/default`, `self_link` URL)."""
+    return _canonical_gcp_segment(raw_net, "networks", default="default")
+
+
 def _tf_check_firewall_ports(ports: Any, proto: Any = None) -> bool:
     if isinstance(proto, str) and proto.strip().lower() in ("all", "-1", "any", "*"):
         return True
@@ -2483,8 +2544,9 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
     sg_addrs = {
         str(r["address"])
         for _p, r in collected
-        if r.get("type") == "aws_security_group" and isinstance(r.get("address"), str) and r.get("address")
+        if r.get("type") in _AWS_SG_TYPES and isinstance(r.get("address"), str) and r.get("address")
     }
+    sg_base_addrs = {re.sub(r"\[[^\]]*\]", "", a) for a in sg_addrs}
 
     # Fail closed if non-benign attributes are unknown at plan time, and gather `change.after`.
     rc_after_by_addr: dict[str, dict[str, Any]] = {}
@@ -2497,8 +2559,10 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 raise ConfigExtractError("Terraform plan `resource_changes` entry must be a JSON object")
             if rc.get("mode") == "data":
                 continue
-            if rc.get("type") == "aws_security_group" and isinstance(rc.get("address"), str) and rc.get("address"):
-                sg_addrs.add(str(rc["address"]))
+            if rc.get("type") in _AWS_SG_TYPES and isinstance(rc.get("address"), str) and rc.get("address"):
+                rc_sg_addr = str(rc["address"])
+                sg_addrs.add(rc_sg_addr)
+                sg_base_addrs.add(re.sub(r"\[[^\]]*\]", "", rc_sg_addr))
             change = rc.get("change")
             if not isinstance(change, dict):
                 continue
@@ -2509,10 +2573,20 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             rc_base_addr = re.sub(r"\[[^\]]*\]", "", rc_addr) if "[" in rc_addr else rc_addr
             rc_type = str(rc.get("type") or "")
             allow_resolved_sg_id = (
-                rc_type in ("aws_security_group_rule", "aws_vpc_security_group_ingress_rule")
+                rc_type in (
+                    "aws_security_group_rule",
+                    "aws_vpc_security_group_ingress_rule",
+                    "aws_vpc_security_group_egress_rule",
+                )
                 and (
-                    any(ref in sg_addrs for ref in config_refs.get((rc_addr, "security_group_id"), ()))
-                    or any(ref in sg_addrs for ref in config_refs.get((rc_base_addr, "security_group_id"), ()))
+                    any(
+                        ref in sg_addrs or ref in sg_base_addrs
+                        for ref in config_refs.get((rc_addr, "security_group_id"), ())
+                    )
+                    or any(
+                        ref in sg_addrs or ref in sg_base_addrs
+                        for ref in config_refs.get((rc_base_addr, "security_group_id"), ())
+                    )
                 )
             )
             after_unknown = change.get("after_unknown")
@@ -2570,6 +2644,28 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
         )
     )
 
+    def _res_canon_addr(prefix: str, res: dict[str, Any]) -> str:
+        addr = res.get("address")
+        if isinstance(addr, str) and addr.strip():
+            return addr.strip()
+        rt = str(res.get("type") or "")
+        rn = str(res.get("name") or "")
+        base = f"{rt}.{rn}" if rt and rn else (rn or rt)
+        return f"module.{prefix}.{base}" if prefix else base
+
+    def _lookup_cfg_refs(res: dict[str, Any], field: str) -> list[str]:
+        addr = str(res.get("address") or "")
+        if not addr:
+            return []
+        base_addr = re.sub(r"\[[^\]]*\]", "", addr) if "[" in addr else addr
+        keys = (addr, base_addr) if base_addr != addr else (addr,)
+        out_refs: list[str] = []
+        for a_key in keys:
+            for ref in config_refs.get((a_key, field), ()):
+                if ref not in out_refs:
+                    out_refs.append(ref)
+        return out_refs
+
     def _effective_values(res: dict[str, Any]) -> dict[str, Any]:
         raw_vals = res.get("values") or {}
         if not isinstance(raw_vals, dict):
@@ -2594,38 +2690,307 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                     merged[k] = av
         return merged
 
-    # Map known SG IDs & Azure NSG names to canonical resource addresses so inline & standalone rules group together.
+    # Index AWS VPCs, subnets, security groups (ID + name + VPC), ENIs, Azure NSGs, and GCP VPC/subnetworks.
+    vpc_canonical_by_id: dict[str, str] = {}
+    vpc_canon_set: set[str] = set()
+    gcp_net_by_addr: dict[str, str] = {}
+    for pfx, res in collected:
+        rt = str(res.get("type") or "")
+        if rt in ("aws_vpc", "aws_default_vpc"):
+            eff = _effective_values(res)
+            canon = _res_canon_addr(pfx, res)
+            vpc_canon_set.add(canon)
+            vpc_id = eff.get("id")
+            if isinstance(vpc_id, str) and vpc_id.strip():
+                vpc_canonical_by_id[vpc_id.strip()] = canon
+        elif rt == "google_compute_network":
+            eff = _effective_values(res)
+            canon = _res_canon_addr(pfx, res)
+            net_name = _canonical_gcp_network(
+                eff.get("name") or eff.get("self_link") or eff.get("id") or res.get("name")
+            )
+            gcp_net_by_addr[canon] = net_name
+            base_c = re.sub(r"\[[^\]]*\]", "", canon) if "[" in canon else canon
+            gcp_net_by_addr.setdefault(base_c, net_name)
+
+    subnet_vpc_by_key: dict[str, str] = {}
+    gcp_subnet_to_net: dict[str, str] = {}
+    for pfx, res in collected:
+        rt = str(res.get("type") or "")
+        if rt in ("aws_subnet", "aws_default_subnet"):
+            eff = _effective_values(res)
+            canon = _res_canon_addr(pfx, res)
+            sub_vpc: str | None = None
+            raw_v = eff.get("vpc_id")
+            if isinstance(raw_v, str) and raw_v.strip():
+                sv = raw_v.strip()
+                sub_vpc = vpc_canonical_by_id.get(sv, sv)
+            else:
+                for ref in _lookup_cfg_refs(res, "vpc_id"):
+                    if ref in vpc_canon_set or "aws_vpc." in ref or "aws_default_vpc." in ref:
+                        sub_vpc = ref
+                        break
+            if sub_vpc:
+                subnet_vpc_by_key[canon] = sub_vpc
+                base_c = re.sub(r"\[[^\]]*\]", "", canon) if "[" in canon else canon
+                subnet_vpc_by_key.setdefault(base_c, sub_vpc)
+                sub_id = eff.get("id")
+                if isinstance(sub_id, str) and sub_id.strip():
+                    subnet_vpc_by_key[sub_id.strip()] = sub_vpc
+        elif rt == "google_compute_subnetwork":
+            eff = _effective_values(res)
+            canon = _res_canon_addr(pfx, res)
+            raw_gnet = eff.get("network")
+            if isinstance(raw_gnet, str) and raw_gnet.strip():
+                gnet = _canonical_gcp_network(raw_gnet)
+            else:
+                gnet = next(
+                    (gcp_net_by_addr[r] for r in _lookup_cfg_refs(res, "network") if r in gcp_net_by_addr),
+                    "default",
+                )
+            gcp_subnet_to_net[canon] = gnet
+            base_c = re.sub(r"\[[^\]]*\]", "", canon) if "[" in canon else canon
+            gcp_subnet_to_net.setdefault(base_c, gnet)
+            for s_attr in ("name", "id", "self_link"):
+                s_val = eff.get(s_attr)
+                if isinstance(s_val, str) and s_val.strip():
+                    gcp_subnet_to_net[s_val.strip()] = gnet
+                    canon_sub = _canonical_gcp_segment(s_val, "subnetworks")
+                    if canon_sub:
+                        gcp_subnet_to_net[canon_sub] = gnet
+
+    subnet_group_vpc: dict[str, str] = {}
+    for pfx, res in collected:
+        rt = str(res.get("type") or "")
+        if rt in (
+            "aws_db_subnet_group",
+            "aws_elasticache_subnet_group",
+            "aws_redshift_subnet_group",
+            "aws_docdb_subnet_group",
+            "aws_neptune_subnet_group",
+            "aws_memorydb_subnet_group",
+        ):
+            eff = _effective_values(res)
+            canon = _res_canon_addr(pfx, res)
+            s_vpcs: set[str] = set()
+            raw_sids = eff.get("subnet_ids")
+            if isinstance(raw_sids, list):
+                for sid in raw_sids:
+                    if isinstance(sid, str) and sid.strip() in subnet_vpc_by_key:
+                        s_vpcs.add(subnet_vpc_by_key[sid.strip()])
+            for ref in _lookup_cfg_refs(res, "subnet_ids"):
+                if ref in subnet_vpc_by_key:
+                    s_vpcs.add(subnet_vpc_by_key[ref])
+            if len(s_vpcs) == 1:
+                g_vpc = next(iter(s_vpcs))
+                subnet_group_vpc[canon] = g_vpc
+                for g_attr in ("name", "id"):
+                    gv = eff.get(g_attr)
+                    if isinstance(gv, str) and gv.strip():
+                        subnet_group_vpc[gv.strip()] = g_vpc
+
+    def _infer_aws_resource_vpc(res: dict[str, Any], eff: dict[str, Any]) -> str | None:
+        raw_vpc = eff.get("vpc_id")
+        if isinstance(raw_vpc, str) and raw_vpc.strip():
+            sv = raw_vpc.strip()
+            return vpc_canonical_by_id.get(sv, sv)
+        for blk_k in ("vpc_config", "vpc_options"):
+            for blk in _as_dict_list(eff.get(blk_k)):
+                bv = blk.get("vpc_id")
+                if isinstance(bv, str) and bv.strip():
+                    sv = bv.strip()
+                    return vpc_canonical_by_id.get(sv, sv)
+        for ref in _lookup_cfg_refs(res, "vpc_id"):
+            if ref in vpc_canon_set or "aws_vpc." in ref or "aws_default_vpc." in ref:
+                return ref
+
+        sub_candidates: list[str] = []
+        raw_sid = eff.get("subnet_id")
+        if isinstance(raw_sid, str) and raw_sid.strip():
+            sub_candidates.append(raw_sid.strip())
+        for list_k in ("subnet_ids", "subnets"):
+            raw_sl = eff.get(list_k)
+            if isinstance(raw_sl, list):
+                sub_candidates.extend(x.strip() for x in raw_sl if isinstance(x, str) and x.strip())
+        for blk_k, sub_k in (
+            ("network_configuration", "subnets"),
+            ("network_interfaces", "subnet_id"),
+            ("vpc_config", "subnet_ids"),
+            ("vpc_options", "subnet_ids"),
+            ("broker_node_group_info", "client_subnets"),
+        ):
+            for blk in _as_dict_list(eff.get(blk_k)):
+                sv_item = blk.get(sub_k)
+                if isinstance(sv_item, str) and sv_item.strip():
+                    sub_candidates.append(sv_item.strip())
+                elif isinstance(sv_item, list):
+                    sub_candidates.extend(x.strip() for x in sv_item if isinstance(x, str) and x.strip())
+        for cfg_f in ("subnet_id", "subnet_ids", "subnets", "client_subnets"):
+            sub_candidates.extend(_lookup_cfg_refs(res, cfg_f))
+
+        sub_vpcs = {subnet_vpc_by_key[s] for s in sub_candidates if s in subnet_vpc_by_key}
+        if len(sub_vpcs) == 1:
+            return next(iter(sub_vpcs))
+
+        for grp_k in ("db_subnet_group_name", "cache_subnet_group_name", "cluster_subnet_group_name", "subnet_group_name"):
+            gv = eff.get(grp_k)
+            if isinstance(gv, str) and gv.strip() in subnet_group_vpc:
+                return subnet_group_vpc[gv.strip()]
+        return None
+
+    sg_canon_set: set[str] = set()
+    sg_base_to_canons: dict[str, list[str]] = {}
     sg_canonical_by_id: dict[str, str] = {}
+    sg_by_name: dict[str, list[tuple[str, str | None]]] = {}
+    eni_canon_set: set[str] = set()
+    eni_base_to_canons: dict[str, list[str]] = {}
+    eni_canonical_by_id: dict[str, str] = {}
+    eni_vpc_by_canon: dict[str, str | None] = {}
+    eni_sgs: dict[str, set[str]] = {}
     nsg_canonical_by_name: dict[str, str] = {}
-    for _prefix, res in collected:
-        if res.get("type") == "aws_security_group":
+
+    for pfx, res in collected:
+        rt = str(res.get("type") or "")
+        if rt in _AWS_SG_TYPES:
             eff = _effective_values(res)
-            canon = str(res.get("address") or res.get("name") or "")
+            canon = _res_canon_addr(pfx, res)
+            sg_canon_set.add(canon)
+            base_c = re.sub(r"\[[^\]]*\]", "", canon) if "[" in canon else canon
+            if canon not in sg_base_to_canons.setdefault(base_c, []):
+                sg_base_to_canons[base_c].append(canon)
             sg_id = eff.get("id")
-            if isinstance(sg_id, str) and sg_id.strip() and canon:
+            if isinstance(sg_id, str) and sg_id.strip():
                 sg_canonical_by_id[sg_id.strip()] = canon
-        elif res.get("type") == "azurerm_network_security_group":
+            sg_vpc = _infer_aws_resource_vpc(res, eff)
+            raw_sg_name = eff.get("name")
+            if isinstance(raw_sg_name, str) and raw_sg_name.strip():
+                sg_name: str | None = raw_sg_name.strip()
+            elif rt == "aws_default_security_group" and raw_sg_name is None:
+                sg_name = "default"
+            else:
+                sg_name = None
+            if sg_name is not None:
+                entries = sg_by_name.setdefault(sg_name, [])
+                if not any(c == canon for c, _ in entries):
+                    entries.append((canon, sg_vpc))
+        elif rt == "aws_network_interface":
             eff = _effective_values(res)
-            canon = str(res.get("address") or res.get("name") or "")
+            canon = _res_canon_addr(pfx, res)
+            eni_canon_set.add(canon)
+            base_c = re.sub(r"\[[^\]]*\]", "", canon) if "[" in canon else canon
+            if canon not in eni_base_to_canons.setdefault(base_c, []):
+                eni_base_to_canons[base_c].append(canon)
+            eni_id = eff.get("id")
+            if isinstance(eni_id, str) and eni_id.strip():
+                eni_canonical_by_id[eni_id.strip()] = canon
+            eni_vpc_by_canon[canon] = _infer_aws_resource_vpc(res, eff)
+            eni_sgs.setdefault(canon, set())
+        elif rt == "azurerm_network_security_group":
+            eff = _effective_values(res)
+            canon = _res_canon_addr(pfx, res)
             nsg_name = eff.get("name")
-            if isinstance(nsg_name, str) and nsg_name.strip() and canon:
+            if isinstance(nsg_name, str) and nsg_name.strip():
                 nsg_canonical_by_name[nsg_name.strip()] = canon
 
-    def _resolve_rule_sg_key(res: dict[str, Any], values: dict[str, Any], rname: str) -> str:
+    def _resolve_rule_sg_keys(res: dict[str, Any], values: dict[str, Any], rname: str) -> list[str]:
         raw_sg = values.get("security_group_id")
         if isinstance(raw_sg, str) and raw_sg.strip():
             s = raw_sg.strip()
-            return sg_canonical_by_id.get(s, s)
-        addr = str(res.get("address") or "")
-        base_addr = re.sub(r"\[[^\]]*\]", "", addr) if "[" in addr else addr
-        for a_key in ((addr, base_addr) if base_addr != addr else (addr,)):
-            for ref in config_refs.get((a_key, "security_group_id"), ()):
-                if ref in sg_addrs:
-                    return ref
-            for ref in config_refs.get((a_key, "security_group_id"), ()):
-                if "aws_security_group." in ref:
-                    return ref
-        return str(res.get("address") or rname)
+            return [sg_canonical_by_id.get(s, s)]
+        for ref in _lookup_cfg_refs(res, "security_group_id"):
+            if ref in sg_canon_set:
+                return [ref]
+            if ref in sg_base_to_canons:
+                return list(sg_base_to_canons[ref])
+            if "aws_security_group." in ref or "aws_default_security_group." in ref:
+                return [ref]
+        return [str(res.get("address") or rname)]
+
+    def _resolve_attached_sg_string(
+        raw_ref: Any,
+        *,
+        res_label: str,
+        field_label: str,
+        res_vpc: str | None,
+    ) -> set[str]:
+        if not isinstance(raw_ref, str) or not raw_ref.strip():
+            raise ConfigExtractError(
+                f"Terraform resource {res_label!r} `{field_label}` contains invalid or empty security group "
+                f"reference {raw_ref!r} (fail-closed)"
+            )
+        s_ref = raw_ref.strip()
+        if s_ref in sg_canonical_by_id:
+            return {sg_canonical_by_id[s_ref]}
+        if s_ref in sg_canon_set:
+            return {s_ref}
+        if s_ref in sg_base_to_canons:
+            return set(sg_base_to_canons[s_ref])
+        candidates = sg_by_name.get(s_ref)
+        if candidates:
+            if len(candidates) == 1:
+                canon, sg_vpc = candidates[0]
+                if res_vpc is not None and sg_vpc is not None and res_vpc != sg_vpc:
+                    raise ConfigExtractError(
+                        f"Terraform resource {res_label!r} (vpc_id={res_vpc!r}) `{field_label}` references "
+                        f"security group name {s_ref!r} in different VPC {sg_vpc!r} (fail-closed)"
+                    )
+                return {canon}
+            if res_vpc is not None:
+                vpc_matches = [c for c, v in candidates if v == res_vpc]
+                unknown_vpc = [c for c, v in candidates if v is None]
+                if len(vpc_matches) == 1 and not unknown_vpc:
+                    return {vpc_matches[0]}
+            raise ConfigExtractError(
+                f"Terraform resource {res_label!r} `{field_label}` references ambiguous security group name "
+                f"{s_ref!r} matching {len(candidates)} security groups in plan (fail-closed)"
+            )
+        raise ConfigExtractError(
+            f"Terraform resource {res_label!r} `{field_label}` references unresolved security group "
+            f"{s_ref!r} not defined in plan (fail-closed)"
+        )
+
+    def _resolve_eni_targets(
+        res: dict[str, Any],
+        raw_eni_id: Any,
+        *,
+        field_label: str,
+        allow_cfg_fallback: bool,
+    ) -> set[str]:
+        res_label = str(res.get("address") or res.get("name") or res.get("type") or "<resource>")
+        if raw_eni_id is not None:
+            if not isinstance(raw_eni_id, str) or not raw_eni_id.strip():
+                raise ConfigExtractError(
+                    f"Terraform resource {res_label!r} `{field_label}` must be a non-empty string, "
+                    f"got {raw_eni_id!r} (fail-closed)"
+                )
+            s_eni = raw_eni_id.strip()
+            if s_eni in eni_canonical_by_id:
+                return {eni_canonical_by_id[s_eni]}
+            if s_eni in eni_canon_set:
+                return {s_eni}
+            if s_eni in eni_base_to_canons:
+                return set(eni_base_to_canons[s_eni])
+            raise ConfigExtractError(
+                f"Terraform resource {res_label!r} `{field_label}` references unresolved network interface "
+                f"{s_eni!r} not defined in plan (fail-closed)"
+            )
+        if allow_cfg_fallback:
+            matched_enis: set[str] = set()
+            for ref in _lookup_cfg_refs(res, "network_interface_id"):
+                if ref in eni_canon_set:
+                    matched_enis.add(ref)
+                elif ref in eni_base_to_canons:
+                    matched_enis.update(eni_base_to_canons[ref])
+                elif "aws_network_interface." in ref:
+                    raise ConfigExtractError(
+                        f"Terraform resource {res_label!r} `{field_label}` references unresolved ENI "
+                        f"{ref!r} in `configuration` (fail-closed)"
+                    )
+            if matched_enis:
+                return matched_enis
+        raise ConfigExtractError(
+            f"Terraform resource {res_label!r} is missing or has unresolved `{field_label}` (fail-closed)"
+        )
 
     has_public_ingress = False
     has_broad_public_ingress = False
@@ -2641,42 +3006,128 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
     db_sg_refs: set[str] = set()
     per_db_sg_refs: list[set[str]] = []
     per_non_db_sg_refs: list[set[str]] = []
+    pending_non_db_with_enis: list[tuple[set[str], set[str]]] = []
+    per_gcp_sql_nets: list[tuple[list[str], set[str]]] = []
     sg_all_cidrs: dict[str, list[str]] = {}
     sg_db_cidrs: dict[str, list[str]] = {}
     sg_rule_types = frozenset({
         "aws_security_group",
+        "aws_default_security_group",
         "aws_security_group_rule",
         "aws_vpc_security_group_ingress_rule",
         "aws_vpc_security_group_egress_rule",
     })
 
     def _collect_attached_sgs(res: dict[str, Any], values: dict[str, Any]) -> set[str]:
+        res_label = str(res.get("address") or res.get("name") or res.get("type") or "<resource>")
+        res_vpc = _infer_aws_resource_vpc(res, values)
         attached: set[str] = set()
-        raw_ref_lists: list[Any] = [
-            values.get("vpc_security_group_ids"),
-            values.get("security_groups"),
-            values.get("security_group_ids"),
+        field_entries: list[tuple[str, Any]] = [
+            ("vpc_security_group_ids", values.get("vpc_security_group_ids")),
+            ("security_groups", values.get("security_groups")),
+            ("security_group_ids", values.get("security_group_ids")),
         ]
         for blk_key, sub_key in (
             ("network_configuration", "security_groups"),
             ("network_interfaces", "security_groups"),
             ("vpc_config", "security_group_ids"),
+            ("vpc_options", "security_group_ids"),
+            ("broker_node_group_info", "security_groups"),
         ):
-            for blk in _as_dict_list(values.get(blk_key)):
-                raw_ref_lists.append(blk.get(sub_key))
-        for ref_list in raw_ref_lists:
-            if isinstance(ref_list, list):
-                for ref in ref_list:
-                    if isinstance(ref, str) and ref.strip():
-                        s_ref = ref.strip()
-                        attached.add(sg_canonical_by_id.get(s_ref, s_ref))
-        addr = str(res.get("address") or "")
-        base_addr = re.sub(r"\[[^\]]*\]", "", addr) if "[" in addr else addr
-        for a_key in ((addr, base_addr) if base_addr != addr else (addr,)):
-            for field in ("vpc_security_group_ids", "security_groups", "security_group_ids"):
-                for ref in config_refs.get((a_key, field), ()):
-                    attached.add(sg_canonical_by_id.get(ref, ref))
+            raw_blk = values.get(blk_key)
+            if raw_blk is not None and not isinstance(raw_blk, (dict, list)):
+                raise ConfigExtractError(
+                    f"Terraform resource {res_label!r} `{blk_key}` must be a list or object, got {type(raw_blk).__name__}"
+                )
+            for blk in _as_dict_list(raw_blk):
+                field_entries.append((f"{blk_key}.{sub_key}", blk.get(sub_key)))
+
+        for field_label, ref_list in field_entries:
+            if ref_list is None:
+                continue
+            if not isinstance(ref_list, list):
+                raise ConfigExtractError(
+                    f"Terraform resource {res_label!r} `{field_label}` must be a list, got {type(ref_list).__name__}"
+                )
+            for ref in ref_list:
+                attached.update(
+                    _resolve_attached_sg_string(
+                        ref,
+                        res_label=res_label,
+                        field_label=field_label,
+                        res_vpc=res_vpc,
+                    )
+                )
+
+        for field in ("vpc_security_group_ids", "security_groups", "security_group_ids"):
+            cfg_field_refs = _lookup_cfg_refs(res, field)
+            if not cfg_field_refs:
+                continue
+            resolved_any_cfg = False
+            for ref in cfg_field_refs:
+                if ref in sg_canon_set:
+                    attached.add(ref)
+                    resolved_any_cfg = True
+                elif ref in sg_base_to_canons:
+                    attached.update(sg_base_to_canons[ref])
+                    resolved_any_cfg = True
+                elif "aws_security_group." in ref or "aws_default_security_group." in ref:
+                    raise ConfigExtractError(
+                        f"Terraform resource {res_label!r} `{field}` references unresolved security group "
+                        f"{ref!r} in `configuration` (fail-closed)"
+                    )
+            if not resolved_any_cfg and not attached:
+                raise ConfigExtractError(
+                    f"Terraform resource {res_label!r} `{field}` has unresolved security group expression "
+                    f"reference {cfg_field_refs!r} (fail-closed)"
+                )
         return attached
+
+    def _collect_attached_enis(res: dict[str, Any], values: dict[str, Any], rtype: str) -> set[str]:
+        res_label = str(res.get("address") or res.get("name") or rtype)
+        attached_enis: set[str] = set()
+        raw_ni = values.get("network_interface")
+        if raw_ni is not None:
+            if not isinstance(raw_ni, (dict, list)):
+                raise ConfigExtractError(
+                    f"Terraform resource {res_label!r} `network_interface` must be a list or object, got {type(raw_ni).__name__}"
+                )
+            for blk in _as_dict_list(raw_ni):
+                attached_enis.update(
+                    _resolve_eni_targets(
+                        res,
+                        blk.get("network_interface_id"),
+                        field_label="network_interface.network_interface_id",
+                        allow_cfg_fallback=True,
+                    )
+                )
+        raw_nis = values.get("network_interfaces")
+        if raw_nis is not None:
+            if not isinstance(raw_nis, (dict, list)):
+                raise ConfigExtractError(
+                    f"Terraform resource {res_label!r} `network_interfaces` must be a list or object, got {type(raw_nis).__name__}"
+                )
+            for blk in _as_dict_list(raw_nis):
+                raw_eid = blk.get("network_interface_id")
+                if raw_eid is not None and raw_eid != "":
+                    attached_enis.update(
+                        _resolve_eni_targets(
+                            res,
+                            raw_eid,
+                            field_label="network_interfaces.network_interface_id",
+                            allow_cfg_fallback=False,
+                        )
+                    )
+        if not attached_enis and _lookup_cfg_refs(res, "network_interface_id"):
+            attached_enis.update(
+                _resolve_eni_targets(
+                    res,
+                    None,
+                    field_label="network_interface_id",
+                    allow_cfg_fallback=True,
+                )
+            )
+        return attached_enis
 
     def _record_sg_cidrs(sg_key: str, cidrs: list[str], touches_db: bool) -> None:
         _parse_cidr_entries(cidrs, allow_wildcards=False)
@@ -2708,6 +3159,7 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
         for setting in _as_dict_list(values.get("settings")):
             ip_cfgs.extend(_as_dict_list(setting.get("ip_configuration")))
         auth_net_cidrs: list[str] = []
+        sql_gcp_nets: set[str] = set()
         for ip_cfg in ip_cfgs:
             if ip_cfg.get("ipv4_enabled") is True:
                 publicly_accessible = True
@@ -2715,6 +3167,9 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 has_public_ingress = True
                 if rtype in _TF_DB_TYPES:
                     public_db_exposed = True
+            raw_priv_net = ip_cfg.get("private_network")
+            if raw_priv_net is not None and (not isinstance(raw_priv_net, str) or raw_priv_net.strip()):
+                sql_gcp_nets.add(_canonical_gcp_network(raw_priv_net))
             raw_auth_nets = ip_cfg.get("authorized_networks")
             if raw_auth_nets is not None and not isinstance(raw_auth_nets, (dict, list)):
                 raise ConfigExtractError("GCP Cloud SQL `authorized_networks` must be a list or object")
@@ -2725,6 +3180,12 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                         "GCP Cloud SQL `authorized_networks` entry must have a non-empty `value` CIDR string"
                     )
                 auth_net_cidrs.append(val.strip())
+        if rtype == "google_sql_database_instance":
+            for ref in _lookup_cfg_refs(res, "private_network"):
+                if ref in gcp_net_by_addr:
+                    sql_gcp_nets.add(gcp_net_by_addr[ref])
+            if auth_net_cidrs or sql_gcp_nets:
+                per_gcp_sql_nets.append((list(auth_net_cidrs), sql_gcp_nets))
         if auth_net_cidrs:
             if _cidr_list_is_public(auth_net_cidrs):
                 publicly_accessible = True
@@ -2741,12 +3202,12 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                     external_db_exposed = True
 
         # 2. Security group / firewall ingress rules
-        if rtype == "aws_security_group":
+        if rtype in _AWS_SG_TYPES:
             raw_ingress = values.get("ingress")
             if raw_ingress is not None and not isinstance(raw_ingress, list):
                 raise ConfigExtractError("AWS security group `ingress` must be a list")
             ingress_list = raw_ingress or []
-            sg_key = str(res.get("address") or values.get("id") or rname)
+            sg_key = _res_canon_addr(prefix, res)
             for rule in ingress_list:
                 if not isinstance(rule, dict):
                     raise ConfigExtractError("AWS security group `ingress` entry must be a JSON object")
@@ -2768,8 +3229,10 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                     values,
                     context=f"AWS security group ingress rule {rule_label!r}",
                 )
-                sg_key = _resolve_rule_sg_key(res, values, rname)
-                _record_sg_cidrs(sg_key, _rule_cidrs(values), _tf_sg_rule_touches_db(values))
+                rule_cidrs = _rule_cidrs(values)
+                touches_db = _tf_sg_rule_touches_db(values)
+                for sg_key in _resolve_rule_sg_keys(res, values, rname):
+                    _record_sg_cidrs(sg_key, rule_cidrs, touches_db)
 
         elif rtype == "aws_vpc_security_group_ingress_rule":
             rule_label = str(res.get("address") or rname)
@@ -2788,8 +3251,47 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                     if not val.strip():
                         raise ConfigExtractError(f"AWS VPC security group rule `{key}` cannot be empty")
                     cidrs.append(val.strip())
-            sg_key = _resolve_rule_sg_key(res, values, rname)
-            _record_sg_cidrs(sg_key, cidrs, _tf_sg_rule_touches_db(values))
+            touches_db = _tf_sg_rule_touches_db(values)
+            for sg_key in _resolve_rule_sg_keys(res, values, rname):
+                _record_sg_cidrs(sg_key, cidrs, touches_db)
+
+        elif rtype == "aws_network_interface_sg_attachment":
+            att_label = str(res.get("address") or rname)
+            target_enis = _resolve_eni_targets(
+                res,
+                values.get("network_interface_id"),
+                field_label="network_interface_id",
+                allow_cfg_fallback=True,
+            )
+            eni_vpcs = {eni_vpc_by_canon.get(ec) for ec in target_enis}
+            eni_vpc = next(iter(eni_vpcs)) if len(eni_vpcs) == 1 else None
+            raw_att_sg = values.get("security_group_id")
+            if raw_att_sg is not None:
+                target_sgs = _resolve_attached_sg_string(
+                    raw_att_sg,
+                    res_label=att_label,
+                    field_label="security_group_id",
+                    res_vpc=eni_vpc,
+                )
+            else:
+                target_sgs = set()
+                for ref in _lookup_cfg_refs(res, "security_group_id"):
+                    if ref in sg_canon_set:
+                        target_sgs.add(ref)
+                    elif ref in sg_base_to_canons:
+                        target_sgs.update(sg_base_to_canons[ref])
+                    elif "aws_security_group." in ref or "aws_default_security_group." in ref:
+                        raise ConfigExtractError(
+                            f"Terraform resource {att_label!r} `security_group_id` references unresolved "
+                            f"security group {ref!r} in `configuration` (fail-closed)"
+                        )
+                if not target_sgs:
+                    raise ConfigExtractError(
+                        f"Terraform resource {att_label!r} is missing or has unresolved `security_group_id` "
+                        "(fail-closed)"
+                    )
+            for ec in target_enis:
+                eni_sgs.setdefault(ec, set()).update(target_sgs)
 
         elif rtype == "google_compute_firewall":
             direction = str(values.get("direction") or "INGRESS").strip().upper()
@@ -2805,9 +3307,21 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 if allows is not None and not isinstance(allows, list):
                     raise ConfigExtractError("GCP firewall `allow` must be a list")
                 if isinstance(allows, list) and allows:
-                    fw_key = f"gcp_fw:{values.get('network') or 'default'}"
+                    raw_fw_net = values.get("network")
+                    if raw_fw_net is not None and (not isinstance(raw_fw_net, str) or raw_fw_net.strip()):
+                        fw_net = _canonical_gcp_network(raw_fw_net)
+                    else:
+                        fw_net = next(
+                            (gcp_net_by_addr[r] for r in _lookup_cfg_refs(res, "network") if r in gcp_net_by_addr),
+                            "default",
+                        )
+                    fw_key = f"gcp_fw:{fw_net}"
                     touches_db = any(
-                        isinstance(a, dict) and _tf_check_firewall_ports(a.get("ports"), a.get("IPProtocol"))
+                        isinstance(a, dict)
+                        and _tf_check_firewall_ports(
+                            a.get("ports"),
+                            a.get("protocol") if a.get("protocol") is not None else a.get("IPProtocol"),
+                        )
                         for a in allows
                     )
                     _record_sg_cidrs(fw_key, src_list, touches_db)
@@ -2830,9 +3344,12 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 rules = raw_rules or []
                 raw_name_val = values.get("name")
                 nsg_key = str(
-                    res.get("address")
-                    or (raw_name_val.strip() if isinstance(raw_name_val, str) and raw_name_val.strip() else "")
-                    or rname
+                    _res_canon_addr(prefix, res)
+                    if res.get("address")
+                    else (
+                        (raw_name_val.strip() if isinstance(raw_name_val, str) and raw_name_val.strip() else "")
+                        or _res_canon_addr(prefix, res)
+                    )
                 )
             for rule in rules:
                 if not isinstance(rule, dict):
@@ -2848,14 +3365,43 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                     if touches_db:
                         public_db_exposed = True
 
-        if rtype not in sg_rule_types:
+        if rtype.startswith("aws_") and rtype not in sg_rule_types and rtype != "aws_network_interface_sg_attachment":
             attached_sgs_for_res = _collect_attached_sgs(res, values)
-            if attached_sgs_for_res:
-                if rtype in _TF_DB_TYPES:
+            if rtype == "aws_network_interface":
+                eni_canon = _res_canon_addr(prefix, res)
+                eni_sgs.setdefault(eni_canon, set()).update(attached_sgs_for_res)
+            elif rtype in _TF_DB_TYPES:
+                if attached_sgs_for_res:
                     db_sg_refs.update(attached_sgs_for_res)
                     per_db_sg_refs.append(attached_sgs_for_res)
-                else:
+            else:
+                attached_enis_for_res = _collect_attached_enis(res, values, rtype)
+                if attached_enis_for_res:
+                    pending_non_db_with_enis.append((attached_sgs_for_res, attached_enis_for_res))
+                elif attached_sgs_for_res:
                     per_non_db_sg_refs.append(attached_sgs_for_res)
+        elif rtype == "google_compute_instance":
+            gcp_vm_nets: set[str] = set()
+            for nic in _as_dict_list(values.get("network_interface")):
+                raw_nic_net = nic.get("network")
+                raw_nic_sub = nic.get("subnetwork")
+                if raw_nic_net is not None and (not isinstance(raw_nic_net, str) or raw_nic_net.strip()):
+                    gcp_vm_nets.add(_canonical_gcp_network(raw_nic_net))
+                elif isinstance(raw_nic_sub, str) and raw_nic_sub.strip():
+                    s_sub = raw_nic_sub.strip()
+                    canon_sub = _canonical_gcp_segment(s_sub, "subnetworks")
+                    if s_sub in gcp_subnet_to_net:
+                        gcp_vm_nets.add(gcp_subnet_to_net[s_sub])
+                    elif canon_sub in gcp_subnet_to_net:
+                        gcp_vm_nets.add(gcp_subnet_to_net[canon_sub])
+            for ref in _lookup_cfg_refs(res, "network"):
+                if ref in gcp_net_by_addr:
+                    gcp_vm_nets.add(gcp_net_by_addr[ref])
+            for ref in _lookup_cfg_refs(res, "subnetwork"):
+                if ref in gcp_subnet_to_net:
+                    gcp_vm_nets.add(gcp_subnet_to_net[ref])
+            if gcp_vm_nets:
+                per_non_db_sg_refs.append({f"gcp_fw:{n}" for n in gcp_vm_nets})
 
         # 3. Storage / DB encryption checks
         if "storage_encrypted" in values:
@@ -2881,6 +3427,31 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
         # Track per-resource summary for pool mode if compute/DB
         if rtype in _TF_COUNT_TYPES or rtype in _TF_STORAGE_TYPES:
             pool_rows.append((res_public, res_encrypted))
+
+    for eni_attached_sgs in eni_sgs.values():
+        if eni_attached_sgs:
+            per_non_db_sg_refs.append(set(eni_attached_sgs))
+
+    for direct_sgs, attached_enis in pending_non_db_with_enis:
+        merged_res_sgs = set(direct_sgs)
+        for ec in attached_enis:
+            merged_res_sgs.update(eni_sgs.get(ec, ()))
+        if merged_res_sgs:
+            per_non_db_sg_refs.append(merged_res_sgs)
+
+    for sql_auth_cidrs, sql_nets in per_gcp_sql_nets:
+        combined_sql_cidrs = list(sql_auth_cidrs)
+        for gnet in sql_nets:
+            combined_sql_cidrs.extend(sg_db_cidrs.get(f"gcp_fw:{gnet}", ()))
+        if combined_sql_cidrs:
+            if _cidr_list_is_public(combined_sql_cidrs):
+                public_db_exposed = True
+                has_public_ingress = True
+            elif _cidr_list_is_broad_public(combined_sql_cidrs, allow_wildcards=False):
+                broad_public_db_exposed = True
+                has_broad_public_ingress = True
+            elif _cidr_list_is_external(combined_sql_cidrs, allow_wildcards=False):
+                external_db_exposed = True
 
     for sg_key, cidrs in sg_all_cidrs.items():
         if _cidr_list_is_public(cidrs):

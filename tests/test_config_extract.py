@@ -3476,6 +3476,781 @@ class TerraformExtractorTest(unittest.TestCase):
         self.assertIn("assume not broad_public_db_exposed", out_empty_defaults)
         self.assertIn("assume not external_db_exposed", out_empty_defaults)
 
+    def test_aws_default_security_group_db_and_standalone_rules(self):
+        # 1. `aws_default_security_group` opening port 5432 to 0.0.0.0/0 attached to `aws_db_instance`
+        #    sets all 5 exposure flags to True.
+        default_sg_db_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_default_security_group.default",
+                            "mode": "managed",
+                            "type": "aws_default_security_group",
+                            "name": "default",
+                            "values": {
+                                "id": "sg-def",
+                                "ingress": [
+                                    {
+                                        "from_port": 5432,
+                                        "to_port": 5432,
+                                        "protocol": "tcp",
+                                        "cidr_blocks": ["0.0.0.0/0"],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_db_instance.db",
+                            "mode": "managed",
+                            "type": "aws_db_instance",
+                            "name": "db",
+                            "values": {
+                                "vpc_security_group_ids": ["sg-def"],
+                                "storage_encrypted": True,
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_def_db = ce.extract_terraform(json.dumps(default_sg_db_plan))
+        self.assertIn("assume has_public_ingress", out_def_db)
+        self.assertIn("assume has_broad_public_ingress", out_def_db)
+        self.assertIn("assume public_db_exposed", out_def_db)
+        self.assertIn("assume broad_public_db_exposed", out_def_db)
+        self.assertIn("assume external_db_exposed", out_def_db)
+
+        # 2. Split CIDRs across inline `aws_default_security_group` (`0.0.0.0/1` on custom port 6543)
+        #    and standalone `aws_vpc_security_group_ingress_rule` (`128.0.0.0/1` on 6543) attached by
+        #    implicit `"default"` SG name on `aws_instance` + by ID on `aws_db_instance`.
+        default_sg_split_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_default_security_group.default",
+                            "mode": "managed",
+                            "type": "aws_default_security_group",
+                            "name": "default",
+                            "values": {
+                                "id": "sg-def",
+                                "ingress": [
+                                    {
+                                        "from_port": 6543,
+                                        "to_port": 6543,
+                                        "protocol": "tcp",
+                                        "cidr_blocks": ["0.0.0.0/1"],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_vpc_security_group_ingress_rule.half2",
+                            "mode": "managed",
+                            "type": "aws_vpc_security_group_ingress_rule",
+                            "name": "half2",
+                            "values": {
+                                "security_group_id": "sg-def",
+                                "from_port": 6543,
+                                "to_port": 6543,
+                                "ip_protocol": "tcp",
+                                "cidr_ipv4": "128.0.0.0/1",
+                            },
+                        },
+                        {
+                            "address": "aws_instance.app",
+                            "mode": "managed",
+                            "type": "aws_instance",
+                            "name": "app",
+                            "values": {"security_groups": ["default"]},
+                        },
+                        {
+                            "address": "aws_db_instance.db",
+                            "mode": "managed",
+                            "type": "aws_db_instance",
+                            "name": "db",
+                            "values": {"vpc_security_group_ids": ["sg-def"], "storage_encrypted": True},
+                        },
+                    ]
+                }
+            }
+        }
+        out_def_split = ce.extract_terraform(json.dumps(default_sg_split_plan))
+        self.assertIn("assume has_public_ingress", out_def_split)
+        self.assertIn("assume has_broad_public_ingress", out_def_split)
+        self.assertIn("assume public_db_exposed", out_def_split)
+        self.assertIn("assume broad_public_db_exposed", out_def_split)
+        self.assertIn("assume external_db_exposed", out_def_split)
+
+    def test_sg_name_resolution_vpc_disambiguation_and_fail_closed_errors(self):
+        # 1. `aws_instance.security_groups = ["web-a", "web-b"]` multi-SG union by SG `name`
+        inst_by_name_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group.a",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "a",
+                            "values": {
+                                "id": "sg-a",
+                                "name": "web-a",
+                                "ingress": [
+                                    {"from_port": 22, "to_port": 22, "protocol": "tcp", "cidr_blocks": ["0.0.0.0/1"]}
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_security_group.b",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "b",
+                            "values": {
+                                "id": "sg-b",
+                                "name": "web-b",
+                                "ingress": [
+                                    {"from_port": 22, "to_port": 22, "protocol": "tcp", "cidr_blocks": ["128.0.0.0/1"]}
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_instance.web",
+                            "mode": "managed",
+                            "type": "aws_instance",
+                            "name": "web",
+                            "values": {"security_groups": ["web-a", "web-b"]},
+                        },
+                    ]
+                }
+            }
+        }
+        out_by_name = ce.extract_terraform(json.dumps(inst_by_name_plan))
+        self.assertIn("assume has_public_ingress", out_by_name)
+        self.assertIn("assume has_broad_public_ingress", out_by_name)
+        self.assertIn("assume not public_db_exposed", out_by_name)
+        self.assertIn("assume not broad_public_db_exposed", out_by_name)
+        self.assertIn("assume not external_db_exposed", out_by_name)
+
+        # 2. Duplicate SG `name` across distinct VPCs succeeds when disambiguated by `vpc_id` / `subnet_id`,
+        #    and fails closed with ConfigExtractError when resource VPC is absent or ambiguous!
+        dup_sgs = [
+            {
+                "address": "aws_subnet.sub1",
+                "mode": "managed",
+                "type": "aws_subnet",
+                "name": "sub1",
+                "values": {"id": "subnet-1", "vpc_id": "vpc-1"},
+            },
+            {
+                "address": "aws_security_group.vpc1_web",
+                "mode": "managed",
+                "type": "aws_security_group",
+                "name": "vpc1_web",
+                "values": {
+                    "id": "sg-v1",
+                    "name": "shared-web",
+                    "vpc_id": "vpc-1",
+                    "ingress": [{"from_port": 443, "to_port": 443, "protocol": "tcp", "cidr_blocks": ["0.0.0.0/1"]}],
+                },
+            },
+            {
+                "address": "aws_security_group.vpc1_web_b",
+                "mode": "managed",
+                "type": "aws_security_group",
+                "name": "vpc1_web_b",
+                "values": {
+                    "id": "sg-v1b",
+                    "name": "shared-web-b",
+                    "vpc_id": "vpc-1",
+                    "ingress": [{"from_port": 443, "to_port": 443, "protocol": "tcp", "cidr_blocks": ["128.0.0.0/1"]}],
+                },
+            },
+            {
+                "address": "aws_security_group.vpc2_web",
+                "mode": "managed",
+                "type": "aws_security_group",
+                "name": "vpc2_web",
+                "values": {
+                    "id": "sg-v2",
+                    "name": "shared-web",
+                    "vpc_id": "vpc-2",
+                    "ingress": [{"from_port": 443, "to_port": 443, "protocol": "tcp", "cidr_blocks": ["10.0.0.0/8"]}],
+                },
+            },
+        ]
+        disambiguated_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        *dup_sgs,
+                        {
+                            "address": "aws_instance.app",
+                            "mode": "managed",
+                            "type": "aws_instance",
+                            "name": "app",
+                            "values": {
+                                "subnet_id": "subnet-1",
+                                "security_groups": ["shared-web", "shared-web-b"],
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_disambig = ce.extract_terraform(json.dumps(disambiguated_plan))
+        self.assertIn("assume has_public_ingress", out_disambig)
+        self.assertIn("assume has_broad_public_ingress", out_disambig)
+
+        # Ambiguous SG `name` (missing resource `vpc_id` or two SGs with same name in same/unknown VPC) -> ConfigExtractError
+        ambiguous_no_vpc_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        *dup_sgs,
+                        {
+                            "address": "aws_instance.app",
+                            "mode": "managed",
+                            "type": "aws_instance",
+                            "name": "app",
+                            "values": {"security_groups": ["shared-web"]},
+                        },
+                    ]
+                }
+            }
+        }
+        with self.assertRaisesRegex(ce.ConfigExtractError, "ambiguous security group name"):
+            ce.extract_terraform(json.dumps(ambiguous_no_vpc_plan))
+
+        # Wrong-VPC SG `name` (`vpc-2` instance referencing `vpc-1`-only SG `"shared-web-b"`) -> ConfigExtractError
+        wrong_vpc_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        *dup_sgs,
+                        {
+                            "address": "aws_instance.app",
+                            "mode": "managed",
+                            "type": "aws_instance",
+                            "name": "app",
+                            "values": {"vpc_id": "vpc-2", "security_groups": ["shared-web-b"]},
+                        },
+                    ]
+                }
+            }
+        }
+        with self.assertRaisesRegex(ce.ConfigExtractError, "different VPC"):
+            ce.extract_terraform(json.dumps(wrong_vpc_plan))
+
+        # Unresolved SG ID / name on DB or compute resource -> ConfigExtractError (CLI exit 2)
+        unresolved_cases = [
+            (
+                "unresolved_db_sg_id",
+                {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_db_instance.db",
+                                    "mode": "managed",
+                                    "type": "aws_db_instance",
+                                    "name": "db",
+                                    "values": {
+                                        "vpc_security_group_ids": ["sg-external-not-in-plan"],
+                                        "storage_encrypted": True,
+                                    },
+                                }
+                            ]
+                        }
+                    }
+                },
+            ),
+            (
+                "unresolved_instance_sg_name",
+                {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_security_group.a",
+                                    "mode": "managed",
+                                    "type": "aws_security_group",
+                                    "name": "a",
+                                    "values": {"id": "sg-a", "name": "web-a", "ingress": []},
+                                },
+                                {
+                                    "address": "aws_instance.web",
+                                    "mode": "managed",
+                                    "type": "aws_instance",
+                                    "name": "web",
+                                    "values": {"security_groups": ["web-a", "missing-web-b"]},
+                                },
+                            ]
+                        }
+                    }
+                },
+            ),
+            (
+                "unresolved_cfg_ref_sg",
+                {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_db_instance.db",
+                                    "mode": "managed",
+                                    "type": "aws_db_instance",
+                                    "name": "db",
+                                    "values": {"storage_encrypted": True},
+                                }
+                            ]
+                        }
+                    },
+                    "configuration": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_db_instance.db",
+                                    "expressions": {
+                                        "vpc_security_group_ids": {
+                                            "references": ["aws_security_group.nonexistent.id"]
+                                        }
+                                    },
+                                }
+                            ]
+                        }
+                    },
+                },
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            for label, bad_plan in unresolved_cases:
+                with self.subTest(unresolved_sg=label):
+                    payload = json.dumps(bad_plan)
+                    with self.assertRaises(ce.ConfigExtractError):
+                        ce.extract_terraform(payload)
+                    p_file = td_p / f"{label}.json"
+                    p_file.write_text(payload, encoding="utf-8")
+                    proc = run_cli("domain", "extract", "terraform", str(p_file))
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertNotIn("Traceback", proc.stderr)
+
+    def test_opensearch_msk_elasticache_memcached_and_eni_sg_attachments(self):
+        def _two_half_sgs(port: int) -> list[dict]:
+            return [
+                {
+                    "address": "aws_security_group.a",
+                    "mode": "managed",
+                    "type": "aws_security_group",
+                    "name": "a",
+                    "values": {
+                        "id": "sg-a",
+                        "name": "sg-name-a",
+                        "ingress": [
+                            {"from_port": port, "to_port": port, "protocol": "tcp", "cidr_blocks": ["0.0.0.0/1"]}
+                        ],
+                    },
+                },
+                {
+                    "address": "aws_security_group.b",
+                    "mode": "managed",
+                    "type": "aws_security_group",
+                    "name": "b",
+                    "values": {
+                        "id": "sg-b",
+                        "name": "sg-name-b",
+                        "ingress": [
+                            {"from_port": port, "to_port": port, "protocol": "tcp", "cidr_blocks": ["128.0.0.0/1"]}
+                        ],
+                    },
+                },
+            ]
+
+        # 1. `aws_opensearch_domain` & `aws_elasticsearch_domain` `vpc_options[].security_group_ids` (ports 443 & 9200)
+        for domain_type, port in (("aws_opensearch_domain", 443), ("aws_elasticsearch_domain", 9200)):
+            with self.subTest(domain_type=domain_type, port=port):
+                os_plan = {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                *_two_half_sgs(port),
+                                {
+                                    "address": f"{domain_type}.search",
+                                    "mode": "managed",
+                                    "type": domain_type,
+                                    "name": "search",
+                                    "values": {"vpc_options": [{"security_group_ids": ["sg-a", "sg-b"]}]},
+                                },
+                            ]
+                        }
+                    }
+                }
+                out_os = ce.extract_terraform(json.dumps(os_plan))
+                self.assertIn("assume has_public_ingress", out_os)
+                self.assertIn("assume has_broad_public_ingress", out_os)
+                self.assertIn("assume public_db_exposed", out_os)
+                self.assertIn("assume broad_public_db_exposed", out_os)
+                self.assertIn("assume external_db_exposed", out_os)
+
+        # `aws_elasticache_cluster` with Memcached port 11211 -> treated as DB/data-store
+        memcached_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        *_two_half_sgs(11211),
+                        {
+                            "address": "aws_elasticache_cluster.mc",
+                            "mode": "managed",
+                            "type": "aws_elasticache_cluster",
+                            "name": "mc",
+                            "values": {"security_group_ids": ["sg-a", "sg-b"]},
+                        },
+                    ]
+                }
+            }
+        }
+        out_mc = ce.extract_terraform(json.dumps(memcached_plan))
+        self.assertIn("assume public_db_exposed", out_mc)
+        self.assertIn("assume broad_public_db_exposed", out_mc)
+        self.assertIn("assume external_db_exposed", out_mc)
+        self.assertIn("assume has_public_ingress", out_mc)
+        self.assertIn("assume has_broad_public_ingress", out_mc)
+
+        # 2. `aws_msk_cluster.broker_node_group_info[].security_groups` multi-SG CIDR union
+        msk_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        *_two_half_sgs(9092),
+                        {
+                            "address": "aws_msk_cluster.kafka",
+                            "mode": "managed",
+                            "type": "aws_msk_cluster",
+                            "name": "kafka",
+                            "values": {"broker_node_group_info": [{"security_groups": ["sg-a", "sg-b"]}]},
+                        },
+                    ]
+                }
+            }
+        }
+        out_msk = ce.extract_terraform(json.dumps(msk_plan))
+        self.assertIn("assume has_public_ingress", out_msk)
+        self.assertIn("assume has_broad_public_ingress", out_msk)
+        self.assertIn("assume not public_db_exposed", out_msk)
+
+        # 3. Multiple `aws_network_interface_sg_attachment` on one ENI + inline `aws_network_interface.security_groups`
+        #    + propagation across two ENIs attached to an `aws_instance`.
+        eni_multi_attach_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        *_two_half_sgs(22),
+                        {
+                            "address": "aws_network_interface.eni",
+                            "mode": "managed",
+                            "type": "aws_network_interface",
+                            "name": "eni",
+                            "values": {"id": "eni-1"},
+                        },
+                        {
+                            "address": "aws_network_interface_sg_attachment.att_a",
+                            "mode": "managed",
+                            "type": "aws_network_interface_sg_attachment",
+                            "name": "att_a",
+                            "values": {"security_group_id": "sg-a", "network_interface_id": "eni-1"},
+                        },
+                        {
+                            "address": "aws_network_interface_sg_attachment.att_b",
+                            "mode": "managed",
+                            "type": "aws_network_interface_sg_attachment",
+                            "name": "att_b",
+                            "values": {"security_group_id": "sg-b", "network_interface_id": "eni-1"},
+                        },
+                    ]
+                }
+            }
+        }
+        out_eni = ce.extract_terraform(json.dumps(eni_multi_attach_plan))
+        self.assertIn("assume has_public_ingress", out_eni)
+        self.assertIn("assume has_broad_public_ingress", out_eni)
+        self.assertIn("assume not public_db_exposed", out_eni)
+
+        # Two separate ENIs (each holding one `/1` SG on DB port 5432) attached to a single `aws_instance`
+        # -> propagates & unions across the instance's ENIs and maintains monotonic tier implications!
+        two_enis_on_instance_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        *_two_half_sgs(5432),
+                        {
+                            "address": "aws_network_interface.eni1",
+                            "mode": "managed",
+                            "type": "aws_network_interface",
+                            "name": "eni1",
+                            "values": {"id": "eni-1", "security_groups": ["sg-a"]},
+                        },
+                        {
+                            "address": "aws_network_interface.eni2",
+                            "mode": "managed",
+                            "type": "aws_network_interface",
+                            "name": "eni2",
+                            "values": {"id": "eni-2"},
+                        },
+                        {
+                            "address": "aws_network_interface_sg_attachment.att2",
+                            "mode": "managed",
+                            "type": "aws_network_interface_sg_attachment",
+                            "name": "att2",
+                            "values": {"security_group_id": "sg-b", "network_interface_id": "eni-2"},
+                        },
+                        {
+                            "address": "aws_instance.box",
+                            "mode": "managed",
+                            "type": "aws_instance",
+                            "name": "box",
+                            "values": {
+                                "network_interface": [
+                                    {"network_interface_id": "eni-1", "device_index": 0},
+                                    {"network_interface_id": "eni-2", "device_index": 1},
+                                ]
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_two_enis = ce.extract_terraform(json.dumps(two_enis_on_instance_plan))
+        self.assertIn("assume public_db_exposed", out_two_enis)
+        self.assertIn("assume broad_public_db_exposed", out_two_enis)
+        self.assertIn("assume external_db_exposed", out_two_enis)
+        self.assertIn("assume has_public_ingress", out_two_enis)
+        self.assertIn("assume has_broad_public_ingress", out_two_enis)
+
+        # Fail-closed ENI attachment errors (unresolved `network_interface_id`, unresolved `security_group_id`, unknown attrs)
+        for bad_eni_label, bad_att_res, extra_rc in (
+            (
+                "unresolved_eni_id",
+                {
+                    "address": "aws_network_interface_sg_attachment.bad",
+                    "mode": "managed",
+                    "type": "aws_network_interface_sg_attachment",
+                    "name": "bad",
+                    "values": {"security_group_id": "sg-a", "network_interface_id": "eni-missing"},
+                },
+                None,
+            ),
+            (
+                "unresolved_sg_on_eni_att",
+                {
+                    "address": "aws_network_interface_sg_attachment.bad",
+                    "mode": "managed",
+                    "type": "aws_network_interface_sg_attachment",
+                    "name": "bad",
+                    "values": {"security_group_id": "sg-missing", "network_interface_id": "eni-1"},
+                },
+                None,
+            ),
+            (
+                "unknown_eni_id_on_att",
+                {
+                    "address": "aws_network_interface_sg_attachment.bad",
+                    "mode": "managed",
+                    "type": "aws_network_interface_sg_attachment",
+                    "name": "bad",
+                    "values": {"security_group_id": "sg-a"},
+                },
+                [
+                    {
+                        "address": "aws_network_interface_sg_attachment.bad",
+                        "mode": "managed",
+                        "type": "aws_network_interface_sg_attachment",
+                        "name": "bad",
+                        "change": {"actions": ["create"], "after_unknown": {"id": True, "network_interface_id": True}},
+                    }
+                ],
+            ),
+        ):
+            with self.subTest(bad_eni=bad_eni_label):
+                bad_eni_plan: dict = {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                *_two_half_sgs(22),
+                                {
+                                    "address": "aws_network_interface.eni",
+                                    "mode": "managed",
+                                    "type": "aws_network_interface",
+                                    "name": "eni",
+                                    "values": {"id": "eni-1"},
+                                },
+                                bad_att_res,
+                            ]
+                        }
+                    }
+                }
+                if extra_rc is not None:
+                    bad_eni_plan["resource_changes"] = extra_rc
+                with self.assertRaises(ce.ConfigExtractError):
+                    ce.extract_terraform(json.dumps(bad_eni_plan))
+
+    def test_gcp_network_canonicalization_across_firewall_cloud_sql_and_compute(self):
+        for net_variant in (
+            "default",
+            "global/networks/default",
+            "projects/p/global/networks/default",
+            "https://www.googleapis.com/compute/v1/projects/p/global/networks/default",
+        ):
+            self.assertEqual(ce._canonical_gcp_network(net_variant), "default")
+
+        # 1. Two `google_compute_firewall` rules on `"default"` vs full `self_link` URL union to `0.0.0.0/0`
+        gcp_fw_selflink_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "google_compute_firewall.fw_a",
+                            "mode": "managed",
+                            "type": "google_compute_firewall",
+                            "name": "fw_a",
+                            "values": {
+                                "direction": "INGRESS",
+                                "network": "default",
+                                "source_ranges": ["0.0.0.0/1"],
+                                "allow": [{"protocol": "tcp", "ports": ["5432"]}],
+                            },
+                        },
+                        {
+                            "address": "google_compute_firewall.fw_b",
+                            "mode": "managed",
+                            "type": "google_compute_firewall",
+                            "name": "fw_b",
+                            "values": {
+                                "direction": "INGRESS",
+                                "network": "https://www.googleapis.com/compute/v1/projects/p/global/networks/default",
+                                "source_ranges": ["128.0.0.0/1"],
+                                "allow": [{"protocol": "tcp", "ports": ["5432"]}],
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_gcp_fw = ce.extract_terraform(json.dumps(gcp_fw_selflink_plan))
+        self.assertIn("assume has_public_ingress", out_gcp_fw)
+        self.assertIn("assume has_broad_public_ingress", out_gcp_fw)
+        self.assertIn("assume public_db_exposed", out_gcp_fw)
+        self.assertIn("assume broad_public_db_exposed", out_gcp_fw)
+        self.assertIn("assume external_db_exposed", out_gcp_fw)
+
+        # 2. `google_sql_database_instance` using `self_link` `private_network` matches `network="prod-vpc"` firewall
+        gcp_sql_net_match_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "google_compute_firewall.db_half",
+                            "mode": "managed",
+                            "type": "google_compute_firewall",
+                            "name": "db_half",
+                            "values": {
+                                "direction": "INGRESS",
+                                "network": "prod-vpc",
+                                "source_ranges": ["0.0.0.0/1"],
+                                "allow": [{"protocol": "tcp", "ports": ["5432"]}],
+                            },
+                        },
+                        {
+                            "address": "google_sql_database_instance.db",
+                            "mode": "managed",
+                            "type": "google_sql_database_instance",
+                            "name": "db",
+                            "values": {
+                                "settings": [
+                                    {
+                                        "ip_configuration": [
+                                            {
+                                                "ipv4_enabled": False,
+                                                "private_network": "https://www.googleapis.com/compute/v1/projects/my-proj/global/networks/prod-vpc",
+                                                "authorized_networks": [{"name": "upper", "value": "128.0.0.0/1"}],
+                                            }
+                                        ]
+                                    }
+                                ]
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_gcp_sql = ce.extract_terraform(json.dumps(gcp_sql_net_match_plan))
+        self.assertIn("assume public_db_exposed", out_gcp_sql)
+        self.assertIn("assume has_public_ingress", out_gcp_sql)
+
+        # 3. `google_compute_subnetwork` + `google_compute_instance` matching firewall across canonicalized network paths
+        gcp_vm_subnetwork_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "google_compute_subnetwork.sub_a",
+                            "mode": "managed",
+                            "type": "google_compute_subnetwork",
+                            "name": "sub_a",
+                            "values": {
+                                "name": "sub-a",
+                                "network": "projects/p/global/networks/vpc-a",
+                                "self_link": "https://www.googleapis.com/compute/v1/projects/p/regions/us-central1/subnetworks/sub-a",
+                            },
+                        },
+                        {
+                            "address": "google_compute_firewall.fw_a",
+                            "mode": "managed",
+                            "type": "google_compute_firewall",
+                            "name": "fw_a",
+                            "values": {
+                                "direction": "INGRESS",
+                                "network": "vpc-a",
+                                "source_ranges": ["0.0.0.0/1"],
+                                "allow": [{"protocol": "tcp", "ports": ["443"]}],
+                            },
+                        },
+                        {
+                            "address": "google_compute_firewall.fw_b",
+                            "mode": "managed",
+                            "type": "google_compute_firewall",
+                            "name": "fw_b",
+                            "values": {
+                                "direction": "INGRESS",
+                                "network": "https://www.googleapis.com/compute/v1/projects/p/global/networks/vpc-b",
+                                "source_ranges": ["128.0.0.0/1"],
+                                "allow": [{"protocol": "tcp", "ports": ["443"]}],
+                            },
+                        },
+                        {
+                            "address": "google_compute_instance.vm",
+                            "mode": "managed",
+                            "type": "google_compute_instance",
+                            "name": "vm",
+                            "values": {
+                                "network_interface": [
+                                    {
+                                        "subnetwork": "https://www.googleapis.com/compute/v1/projects/p/regions/us-central1/subnetworks/sub-a"
+                                    },
+                                    {"network": "global/networks/vpc-b"},
+                                ]
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_gcp_vm = ce.extract_terraform(json.dumps(gcp_vm_subnetwork_plan))
+        self.assertIn("assume has_public_ingress", out_gcp_vm)
+        self.assertIn("assume has_broad_public_ingress", out_gcp_vm)
+        self.assertIn("assume not public_db_exposed", out_gcp_vm)
+
     def test_config_extract_ast_hygiene_no_dead_internal_symbols(self):
         import ast
 

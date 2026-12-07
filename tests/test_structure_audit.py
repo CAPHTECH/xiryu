@@ -513,7 +513,8 @@ class StructuralPillarsTest(unittest.TestCase):
         p_all = run_cli("structure", str(dsl), "--domain", "protocol", "--checks", "idempotence,commutativity")
         self.assertEqual(p_all.returncode, 0, p_all.stdout + p_all.stderr)
         # Idempotence: stutter vs dedup-guarded vs non-idempotent
-        self.assertIn("action put_a: IDEMPOTENT (stutter: a(a(s)) == a(s), DRAT-certified)", p_all.stdout)
+        self.assertIn("action put_a: IDEMPOTENT (stutter: put_a(put_a(s)) == put_a(s), DRAT-certified)", p_all.stdout)
+        self.assertIn("action put_b: IDEMPOTENT (stutter: put_b(put_b(s)) == put_b(s), DRAT-certified)", p_all.stdout)
         self.assertIn(
             "action credit_once: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)",
             p_all.stdout,

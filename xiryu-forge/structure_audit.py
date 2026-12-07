@@ -1392,7 +1392,7 @@ def _audit_idempotence(
             )
             continue
 
-        # 1st check DRAT-UNSAT! Now distinguish pure stutter `a(a(s)) == a(s)`, pure dedup-guarded
+        # 1st check DRAT-UNSAT! Now distinguish pure stutter `{act}({act}(s)) == {act}(s)`, pure dedup-guarded
         # repeat disablement (`T_a(s0, s1) -> ¬T_a(s1, s1)`), and mixed stutter/dedup-guarded.
         b_stut = _SymbolicBuilder(spec, 2)
         b_stut.require_assume(0)
@@ -1403,7 +1403,9 @@ def _audit_idempotence(
         st_stut, w_stut = b_stut.solve()
         if st_stut == "UNSAT":
             n_stutter += 1
-            detail_lines.append(f"  action {plbl}: IDEMPOTENT (stutter: a(a(s)) == a(s), DRAT-certified)")
+            detail_lines.append(
+                f"  action {plbl}: IDEMPOTENT (stutter: {plbl}({plbl}(s)) == {plbl}(s), DRAT-certified)"
+            )
             continue
 
         assert w_stut is not None
