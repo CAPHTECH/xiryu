@@ -138,6 +138,24 @@ CANONICAL_KEYWORDS: tuple[str, ...] = (
     "include",
 )
 
+_RENAMEABLE_KEYWORDS_ORDER: tuple[str, ...] = (
+    "steps",
+    "states",
+    "initial",
+    "transition",
+    "assume",
+    "forbid",
+)
+RENAMEABLE_KEYWORDS: frozenset[str] = frozenset(_RENAMEABLE_KEYWORDS_ORDER)
+_NON_RENAMEABLE_KEYWORDS: frozenset[str] = (
+    (frozenset(CANONICAL_KEYWORDS) - RENAMEABLE_KEYWORDS)
+    | _RESERVED_BASE
+    | _CLAUSE_KEYWORDS
+    | _QUEUE_CLAUSE_KEYWORDS
+    | _BAG_CLAUSE_KEYWORDS
+    | frozenset({"forall", "exists", "count", "in", "actor", "has_role", "none", "state", "by"})
+)
+
 DEFAULT_EXPLICIT_MAX_STATES = 50_000
 
 
@@ -671,25 +689,29 @@ def load_declarative_schema(schema_path: Path) -> DeclarativeSchema:
     raw_kw = raw.get("keywords", {})
     if not isinstance(raw_kw, dict):
         raise XiryuError(f"{schema_path}: `[keywords]` must be a table")
+    allowed_kw_s = ", ".join(_RENAMEABLE_KEYWORDS_ORDER)
     for kk, kv in raw_kw.items():
-        if kk not in keywords:
-            raise XiryuError(f"{schema_path}: unknown `[keywords]` key {kk!r}")
+        if kk not in RENAMEABLE_KEYWORDS:
+            if kk in CANONICAL_KEYWORDS:
+                raise XiryuError(
+                    f"{schema_path}: `[keywords]` cannot rename `{kk}`; "
+                    f"allowed renameable keywords: {allowed_kw_s}"
+                )
+            raise XiryuError(
+                f"{schema_path}: unknown `[keywords]` key {kk!r}; "
+                f"allowed renameable keywords: {allowed_kw_s}"
+            )
         if not isinstance(kv, str) or not _IDENT_RE.fullmatch(kv):
             raise XiryuError(f"{schema_path}: `keywords.{kk}` must be a valid identifier, got {kv!r}")
+        if "__" in kv:
+            raise XiryuError(f"{schema_path}: `keywords.{kk}` ({kv!r}) must not contain '__'")
+        if kv in _NON_RENAMEABLE_KEYWORDS or (kv != kk and kv in RENAMEABLE_KEYWORDS):
+            raise XiryuError(
+                f"{schema_path}: `keywords.{kk}` cannot be renamed to structural/reserved keyword {kv!r}"
+            )
         keywords[kk] = kv
 
     active = _active_directives(features)
-    # Backward compatibility: if another active canonical directive explicitly binds to
-    # "rule", "havoc", or "apply" and it was not explicitly set in `[keywords]`,
-    # clear the default binding instead of raising a duplicate keyword error.
-    for compat_kw in ("rule", "havoc", "apply"):
-        if compat_kw not in raw_kw and any(
-            kk != compat_kw and kk in active and kv == compat_kw
-            for kk, kv in raw_kw.items()
-        ):
-            keywords.pop(compat_kw, None)
-            active.discard(compat_kw)
-
     surface_to_canonical: dict[str, str] = {}
     for canon in sorted(active):
         surf = keywords[canon]
@@ -697,29 +719,8 @@ def load_declarative_schema(schema_path: Path) -> DeclarativeSchema:
             other = surface_to_canonical[surf]
             raise XiryuError(f"{schema_path}: duplicate surface keyword {surf!r} for `{other}` and `{canon}`")
         surface_to_canonical[surf] = canon
-    havoc_surf = keywords.get("havoc")
-    apply_surf = keywords.get("apply")
-    base_other_clause_kws = set(_CLAUSE_KEYWORDS - {"havoc", "apply"})
-    if features["queues"]:
-        base_other_clause_kws |= _QUEUE_CLAUSE_KEYWORDS
-    if features["bags"]:
-        base_other_clause_kws |= _BAG_CLAUSE_KEYWORDS
-    if havoc_surf is not None:
-        havoc_conflicts = base_other_clause_kws | ({apply_surf} if apply_surf is not None else set())
-        if havoc_surf in havoc_conflicts:
-            raise XiryuError(
-                f"{schema_path}: `keywords.havoc` ({havoc_surf!r}) collides with clause keyword {havoc_surf!r}"
-            )
-    if apply_surf is not None:
-        apply_conflicts = base_other_clause_kws | ({havoc_surf} if havoc_surf is not None else set())
-        if apply_surf in apply_conflicts:
-            raise XiryuError(
-                f"{schema_path}: `keywords.apply` ({apply_surf!r}) collides with clause keyword {apply_surf!r}"
-            )
-        if apply_surf in surface_to_canonical:
-            raise XiryuError(
-                f"{schema_path}: `keywords.apply` ({apply_surf!r}) collides with directive keyword {apply_surf!r}"
-            )
+    havoc_surf = keywords["havoc"]
+    apply_surf = keywords["apply"]
 
     properties: dict[str, PropertyMacro] = {}
     raw_props = raw.get("properties", {})
@@ -1196,6 +1197,12 @@ def _did_you_mean(word: str, candidates: Any) -> str:
     return f" (did you mean '{matches[0]}'?)" if matches else ""
 
 
+def _strip_line_comment(raw: str) -> str:
+    """Strip `# ...` comment from a single `.dsl` source line."""
+    idx = raw.find("#")
+    return raw[:idx] if idx >= 0 else raw
+
+
 def _resolve_includes(
     text: str,
     include_kw: str,
@@ -1220,15 +1227,15 @@ def _resolve_includes(
     def walk(cur_text: str, cur_dir: Path | None, cur_file: str | None) -> list[bc.SourceLine]:
         out: list[bc.SourceLine] = []
         for line_no, raw in enumerate(bc.split_spec_lines(cur_text, cur_file), start=1):
-            stripped = raw.strip()
-            if stripped == include_kw or stripped.startswith(include_kw + " "):
+            code = _strip_line_comment(raw).strip()
+            if code == include_kw or (
+                code.startswith(include_kw) and code[len(include_kw)].isspace()
+            ):
                 if not allow_includes:
                     raise _spec_err(f"`{include_kw}` is disabled in this domain", line_no, cur_file)
-                arg = stripped[len(include_kw):].strip()
+                arg = code[len(include_kw):].strip()
                 if not arg:
                     raise _spec_err(f"`{include_kw}` needs a file path: `{include_kw} <path>`", line_no, cur_file)
-                if "#" in arg:
-                    raise _spec_err("Trailing `#` comments are not supported", line_no, cur_file)
                 if cur_dir is None:
                     raise _spec_err(f"`{include_kw}` requires a file-backed spec", line_no, cur_file)
                 target = (cur_dir / arg).resolve()
@@ -2833,8 +2840,8 @@ def parse_declarative_spec(
         sl = resolved[line_idx]
         line_idx += 1
         ln, fn = sl.line_no, sl.file
-        line = sl.text.strip()
-        if not line or line.startswith("#"):
+        line = _strip_line_comment(sl.text).strip()
+        if not line:
             continue
         parts = line.split(None, 1)
         head = parts[0]
@@ -3047,25 +3054,25 @@ def parse_declarative_spec(
                 if "{" in after_brace.split("}", 1)[0]:
                     raise _spec_err("nested '{' in `pool` block", ln, fn)
                 body_part, trailing = after_brace.split("}", 1)
-                if trailing.strip() and not trailing.strip().startswith("#"):
+                if trailing.strip():
                     raise _spec_err(f"unexpected trailing text after '}}' in `pool`: {trailing.strip()!r}", ln, fn)
                 if body_part.strip():
                     chunks.append((ln, fn, body_part))
             else:
-                if after_brace.strip() and not after_brace.strip().startswith("#"):
+                if after_brace.strip():
                     chunks.append((ln, fn, after_brace))
                 closed = False
                 while line_idx < len(resolved):
                     sl2 = resolved[line_idx]
                     line_idx += 1
-                    t2 = sl2.text.strip()
-                    if not t2 or t2.startswith("#"):
+                    t2 = _strip_line_comment(sl2.text).strip()
+                    if not t2:
                         continue
                     if "}" in t2:
                         before_end, trailing = t2.split("}", 1)
                         if "{" in before_end:
                             raise _spec_err("nested '{' in `pool` block", sl2.line_no, sl2.file)
-                        if trailing.strip() and not trailing.strip().startswith("#"):
+                        if trailing.strip():
                             raise _spec_err(
                                 f"unexpected trailing text after '}}' in `pool`: {trailing.strip()!r}",
                                 sl2.line_no,

@@ -48,7 +48,7 @@ kind = "forbid"
 params = [{ name = "cond", type = "expr" }]
 expr = "not ({cond})"
 
-[properties.reachable]
+[properties.inevitable]
 kind = "eventually"
 params = [{ name = "cond", type = "expr" }]
 expr = "{cond}"
@@ -97,7 +97,7 @@ invariant ok
 """
 
 [[examples]]
-name = "proto_reachable_violation"
+name = "proto_inevitable_violation"
 expect = "VIOLATION"
 auto_steps = 4
 spec = """
@@ -106,7 +106,7 @@ steps 1
 var done
 init not done
 action stay: true => unchanged(done)
-reachable done
+inevitable done
 """
 
 [[examples]]

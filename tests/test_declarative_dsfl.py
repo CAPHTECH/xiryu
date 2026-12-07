@@ -405,7 +405,7 @@ separate req_by rev_by
                 "mode ltl\nsteps 1\n"
                 "states a, b\ninitial a\n"
                 "transition ab: a -> b\ntransition ba: b -> a\n"
-                "reachable state == b\n",
+                "inevitable state == b\n",
                 encoding="utf-8",
             )
             emit_vac = td_p / "out_vac.xry"
@@ -502,7 +502,7 @@ separate req_by rev_by
                 '[domain]\nname = "df"\nextends = "state_machine"\n'
                 '[defaults]\nforbids = ["false"]\n'
                 '[[examples]]\nname = "ltl_ok"\nexpect = "VERIFIED"\nauto_steps = 3\n'
-                'spec = """\nmode ltl_complete\nsteps 1\nstates a, b\ninitial a\ntransition g: a -> b\ntransition stay: b -> b\nreachable state == b\n"""\n'
+                'spec = """\nmode ltl_complete\nsteps 1\nstates a, b\ninitial a\ntransition g: a -> b\ntransition stay: b -> b\ninevitable state == b\n"""\n'
                 '[[examples]]\nname = "viol"\nexpect = "VIOLATION"\n'
                 'spec = """\nmode bmc\nsteps 2\nstates a, b\ninitial a\ntransition g: a -> b\nnever state == b\n"""\n'
                 '[[examples]]\nname = "err_range"\nexpect = "SPEC ERROR"\nexpect_error = "outside"\n'
@@ -534,6 +534,73 @@ separate req_by rev_by
                     "states a, b\ninitial a\nroles r1\ncounter c 3\ntransition t: a -> b by r1 when (c) == 99\nforbid_state b\n",
                 )
             self.assertIn("outside", str(c_m5.exception))
+
+    def test_inevitable_replaces_reachable_and_trailing_comments(self):
+        sm = dd.load_declarative_schema(dd.TEMPLATES_DIR / "state_machine.toml")
+        proto = dd.load_declarative_schema(dd.TEMPLATES_DIR / "protocol.toml")
+        cluster = dd.load_declarative_schema(dd.TEMPLATES_DIR / "cluster.toml")
+
+        self.assertIn("inevitable", sm.properties)
+        self.assertNotIn("reachable", sm.properties)
+        self.assertIn("inevitable", proto.properties)
+        self.assertNotIn("reachable", proto.properties)
+
+        # Legacy `reachable` macro is cleanly rejected in both `state_machine` and `protocol`
+        with self.assertRaises(bc.XrySpecError) as ctx_sm_old:
+            dd.parse_declarative_spec(
+                sm,
+                "mode ltl_complete\nsteps 1\nstates a, b\ninitial a\ntransition g: a -> b\nreachable state == b\n",
+            )
+        self.assertIn("unknown directive 'reachable'", str(ctx_sm_old.exception))
+
+        with self.assertRaises(bc.XrySpecError) as ctx_pr_old:
+            dd.parse_declarative_spec(
+                proto,
+                "mode ltl_complete\nsteps 1\nvar done\ninit not done\naction g: true => next.done\nreachable done\n",
+            )
+        self.assertIn("unknown directive 'reachable'", str(ctx_pr_old.exception))
+
+        # Trailing `#` comments work across directives, includes, single/multi-line pools, transitions, actions, and properties
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            (td_p / "base.dsl").write_text(
+                "var ready # trailing comment in included file\n"
+                "init not ready # init comment\n",
+                encoding="utf-8",
+            )
+            commented_spec = (
+                "mode ltl_complete # liveness mode\n"
+                "steps 1 # lasso bound\n"
+                "include base.dsl # trailing comment on include\n"
+                "pool single_p 2 { ok: bool = true } # single-line pool with { braces }\n"
+                "pool nodes 2 { # open pool { comment }\n"
+                "  healthy: bool = true # field comment with }\n"
+                "  # full-line comment inside pool\n"
+                "  done: bool = false # second field\n"
+                "} # close pool { comment }\n"
+                "action finish(n in nodes): not n.done => next(n.done) and next.ready # action => comment\n"
+                "action hold: ready => true # stutter when ready\n"
+                "weak_fair finish # fairness comment\n"
+                "inevitable ready and forall(n in nodes: n.done) and forall(s in single_p: s.ok) # property comment\n"
+            )
+            spec_p = td_p / "main.dsl"
+            spec_p.write_text(commented_spec, encoding="utf-8")
+            proc = run_cli("check", "--domain", "cluster", "--auto-steps", "5", str(spec_p))
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(result_line(proc.stdout), "VERIFIED")
+
+            # `include # comment` without path still reports missing path
+            with self.assertRaises(bc.XrySpecError) as ctx_inc_empty:
+                dd.parse_declarative_spec(cluster, "include # missing path\n", base_dir=td_p, source_name="bad.dsl")
+            self.assertIn("needs a file path", str(ctx_inc_empty.exception))
+
+            # Control / line-separator characters inside trailing `#` comments are still rejected
+            with self.assertRaises(bc.XrySpecError) as ctx_ctrl:
+                dd.parse_declarative_spec(
+                    sm,
+                    "mode bmc\nsteps 1\nstates a, b # comment\u2028never state == b\ninitial a\nnever state == b\n",
+                )
+            self.assertIn("control or line-separator", str(ctx_ctrl.exception))
 
 
 

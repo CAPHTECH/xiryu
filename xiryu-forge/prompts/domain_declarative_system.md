@@ -47,7 +47,8 @@ stutter = false
 default_fairness = "none" # "none" | "weak" | "strong"
 
 [keywords]
-# Optional renames for surface directives (e.g. steps = "horizon", roles = "actors")
+# Optional renames for allowlisted surface directives (steps, states, initial, transition, assume, forbid),
+# e.g. steps = "horizon", transition = "step", assume = "fact"
 
 [properties.<macro_name>]
 kind = "forbid" # or "eventually" | "always_eventually"

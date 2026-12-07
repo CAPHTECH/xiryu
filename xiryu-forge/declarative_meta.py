@@ -429,25 +429,33 @@ def generate_mutants(
 
     for idx, sl in enumerate(resolved_lines):
         raw = sl.text
-        stripped = raw.strip()
-        if not stripped:
+        hash_idx = raw.find("#")
+        if hash_idx >= 0:
+            stripped = raw[:hash_idx].strip()
+            comment_part = raw[hash_idx:]
+        else:
+            stripped = raw.strip()
+            comment_part = ""
+
+        if in_pool_block:
+            pending_allow_mode = None
+            if "}" in stripped:
+                in_pool_block = False
+            continue
+
+        if not stripped and not comment_part:
             pending_allow_mode = None
             continue
-        if stripped.startswith("#"):
+        if not stripped:
             pending_allow_mode = _combine_allow_modes(
-                pending_allow_mode, _parse_allow_redundant_mode(stripped)
+                pending_allow_mode, _parse_allow_redundant_mode(comment_part)
             )
             continue
 
         line_allow_mode = _combine_allow_modes(
-            pending_allow_mode, _parse_allow_redundant_mode(stripped)
+            pending_allow_mode, _parse_allow_redundant_mode(comment_part)
         )
         pending_allow_mode = None
-
-        if in_pool_block:
-            if "}" in stripped:
-                in_pool_block = False
-            continue
 
         parts = stripped.split(None, 1)
         head = parts[0]

@@ -217,7 +217,7 @@ class ExprEffectMacroSchemaValidationTest(unittest.TestCase):
             self.assertIn("top", dag_schema.expr_macros)
             self.assertIn("e_top", dag_schema.effect_macros)
 
-    def test_extends_inheritance_and_apply_keyword_renaming_and_compat(self):
+    def test_extends_inheritance_and_apply_keyword_allowlist(self):
         self.assertIn("apply", dd.CANONICAL_KEYWORDS)
         self.assertIn("apply", dd._CLAUSE_KEYWORDS)
         with tempfile.TemporaryDirectory() as td:
@@ -232,11 +232,11 @@ class ExprEffectMacroSchemaValidationTest(unittest.TestCase):
             sp_child = _write_schema(
                 td_p,
                 '[domain]\nname = "child_m"\nextends = "base_m.toml"\n'
-                '[keywords]\napply = "invoke"\n'
+                '[keywords]\nsteps = "horizon"\ntransition = "step"\n'
                 '[exprs.both_ready]\nparams = [{name = "a", type = "flag"}, {name = "b", type = "flag"}]\n'
                 'expr = "is_ready({a}) and is_ready({b})"\n'
                 '[effects.mark_two]\nparams = [{name = "a", type = "flag"}, {name = "b", type = "flag"}]\n'
-                'clauses = ["invoke mark_flag({a})", "set {b}"]\n',
+                'clauses = ["apply mark_flag({a})", "set {b}"]\n',
                 "child_m.toml",
             )
             child = dd.load_declarative_schema(sp_child)
@@ -249,54 +249,35 @@ class ExprEffectMacroSchemaValidationTest(unittest.TestCase):
                 child,
                 """
                 mode bmc
-                steps 2
+                horizon 2
                 states idle, done
                 initial idle
                 flags f1, f2
-                transition go: idle -> done invoke mark_two(f1, f2)
+                step go: idle -> done apply mark_two(f1, f2)
                 never state == done and not both_ready(f1, f2)
                 """,
             )
             self.assertEqual(spec.used_expr_macros, ("both_ready", "is_ready"))
             self.assertEqual(spec.used_effect_macros, ("mark_two", "mark_flag"))
 
-            # Renamed `invoke` becomes reserved in state_machine mode
+            # `apply` is reserved as a clause keyword in state_machine mode
             with self.assertRaises(bc.XrySpecError) as ctx_res:
                 dd.parse_declarative_spec(
                     child,
-                    "states s0, s1\ninitial s0\nflags invoke\nnever state == s1\n",
+                    "states s0, s1\ninitial s0\nflags apply\nnever state == s1\n",
                 )
             self.assertIn("reserved", str(ctx_res.exception))
 
-            # Backward compat: older schema binding another directive to "apply" clears default `apply`
-            sp_compat = _write_schema(
-                td_p,
-                '[domain]\nname = "compat_apply"\nextends = "protocol"\n'
-                '[keywords]\naction = "apply"\n',
-                "compat_apply.toml",
-            )
-            compat_schema = dd.load_declarative_schema(sp_compat)
-            self.assertNotIn("apply", compat_schema.keywords)
-            spec_compat = dd.parse_declarative_spec(
-                compat_schema,
-                """
-                mode bmc
-                steps 1
-                var x
-                init not x
-                apply go: not x => next.x
-                never false
-                """,
-            )
-            self.assertEqual(len(spec_compat.actions), 1)
-
-            # Explicit `keywords.apply` collision with clause/directive keyword rejected
-            for bad_kw in ("when", "havoc", "forbid"):
+            # Renaming `apply` / `action` or renaming an allowlisted keyword to `apply` is rejected
+            for bad_name, kw_block in [
+                ("ren_apply.toml", '[keywords]\napply = "invoke"\n'),
+                ("ren_action.toml", '[keywords]\naction = "apply"\n'),
+                ("tgt_apply.toml", '[keywords]\ntransition = "apply"\n'),
+            ]:
                 sp_col = _write_schema(
                     td_p,
-                    '[domain]\nname = "col_apply"\nextends = "state_machine"\n'
-                    f'[keywords]\napply = "{bad_kw}"\n',
-                    f"col_{bad_kw}.toml",
+                    f'[domain]\nname = "col_apply"\nextends = "state_machine"\n{kw_block}',
+                    bad_name,
                 )
                 with self.assertRaises(dd.XiryuError):
                     dd.load_declarative_schema(sp_col)

@@ -45,15 +45,26 @@ def _verify(schema: dd.DeclarativeSchema, spec_text: str, *, auto_steps: int | N
 class HavocClauseParserAndValidationTest(unittest.TestCase):
     """Frontend parsing, keyword renaming, conflict checks, and target validation for `havoc`."""
 
-    def test_havoc_keyword_rename_and_clause_collision(self):
+    def test_keyword_allowlist_and_havoc_non_renameable(self):
+        self.assertEqual(
+            dd.RENAMEABLE_KEYWORDS,
+            frozenset({"steps", "states", "initial", "transition", "assume", "forbid"}),
+        )
         self.assertIn("havoc", dd.CANONICAL_KEYWORDS)
         self.assertIn("havoc", dd._CLAUSE_KEYWORDS)
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
+            # Allowlisted `[keywords]` renames work cleanly alongside built-in `havoc`
             sp_ok = _write_schema(
                 td_p,
-                '[domain]\nname = "ren_havoc"\nextends = "state_machine"\n'
-                '[keywords]\nhavoc = "nondet"\n',
+                '[domain]\nname = "ren_allow"\nextends = "state_machine"\n'
+                '[keywords]\n'
+                'steps = "horizon"\n'
+                'states = "phases"\n'
+                'initial = "start_phase"\n'
+                'transition = "step"\n'
+                'assume = "fact"\n'
+                'forbid = "ban"\n',
                 "ok.toml",
             )
             schema = dd.load_declarative_schema(sp_ok)
@@ -61,36 +72,49 @@ class HavocClauseParserAndValidationTest(unittest.TestCase):
                 schema,
                 """
                 mode bmc
-                steps 2
-                states s0, s1
-                initial s0
-                flags havoc
+                horizon 2
+                phases s0, s1
+                start_phase s0
+                flags ok
                 var x
-                transition go: s0 -> s1 nondet x set havoc
-                never state == s1 and not havoc
+                fact state == s1 -> ok
+                step go: s0 -> s1 havoc x set ok
+                ban state == s1 and not ok
                 """,
             )
-            self.assertIn("havoc", spec.decl_by_domain)
-            self.assertEqual(spec.actions[0].modified, ("flg_havoc", "var_x", "wf_state"))
+            self.assertEqual(spec.actions[0].modified, ("flg_ok", "var_x", "wf_state"))
 
-            # Renamed keyword `nondet` becomes reserved in state_machine mode
+            # `havoc` remains reserved as a clause keyword in state_machine mode
             with self.assertRaises(bc.XrySpecError) as ctx_res:
                 dd.parse_declarative_spec(
                     schema,
-                    "states s0, s1\ninitial s0\nflags nondet\nnever state == s1\n",
+                    "phases s0, s1\nstart_phase s0\nflags havoc\nban state == s1\n",
                 )
             self.assertIn("reserved", str(ctx_res.exception))
 
-            # Colliding `keywords.havoc` with another clause keyword fails schema load
-            sp_bad = _write_schema(
-                td_p,
-                '[domain]\nname = "bad_havoc"\nextends = "state_machine"\n'
-                '[keywords]\nhavoc = "when"\n',
-                "bad.toml",
-            )
-            with self.assertRaises(dd.XiryuError) as ctx_col:
-                dd.load_declarative_schema(sp_bad)
-            self.assertIn("collides with clause keyword", str(ctx_col.exception))
+            # Non-allowlisted `[keywords]` keys (e.g. `mode`, `havoc`, `action`, `include`, unknown) raise XiryuError
+            for bad_key in ("mode", "havoc", "apply", "rule", "action", "pool", "include", "roles", "unknown_kw"):
+                sp_bad_k = _write_schema(
+                    td_p,
+                    f'[domain]\nname = "bad_{bad_key}"\nextends = "state_machine"\n'
+                    f'[keywords]\n{bad_key} = "custom_kw"\n',
+                    f"bad_{bad_key}.toml",
+                )
+                with self.assertRaises(dd.XiryuError) as ctx_bk:
+                    dd.load_declarative_schema(sp_bad_k)
+                for allowed_kw in ("steps", "states", "initial", "transition", "assume", "forbid"):
+                    self.assertIn(allowed_kw, str(ctx_bk.exception))
+
+            # Renaming an allowlisted keyword to a structural/reserved keyword fails schema load
+            for bad_target in ("mode", "action", "havoc", "apply", "rule", "pool", "include", "fair", "when", "forbid"):
+                sp_bad_t = _write_schema(
+                    td_p,
+                    f'[domain]\nname = "bad_tgt_{bad_target}"\nextends = "state_machine"\n'
+                    f'[keywords]\nassume = "{bad_target}"\n',
+                    f"bad_tgt_{bad_target}.toml",
+                )
+                with self.assertRaises(dd.XiryuError):
+                    dd.load_declarative_schema(sp_bad_t)
 
     def test_havoc_conflicts_and_invalid_targets(self):
         with tempfile.TemporaryDirectory() as td:
@@ -637,64 +661,52 @@ class RuleDirectiveAndFlagsInitFalseTest(unittest.TestCase):
             self.assertEqual(res.status, "VERIFIED", res.detail)
             self.assertEqual(res.assurance, "declarative_tv_explore")
 
-            # Rename `rule` via `[keywords]`
-            sp_ren = _write_schema(
+            # Allowlisted `assume = "fact"` works alongside built-in `rule` while rejecting old `assume`
+            sp_fact = _write_schema(
                 td_p,
-                '[domain]\nname = "ren_rule"\nextends = "state_machine"\n[keywords]\nrule = "invariant_rule"\n',
-                "ren_rule.toml",
+                '[domain]\nname = "ren_assume"\nextends = "state_machine"\n[keywords]\nassume = "fact"\n',
+                "ren_assume.toml",
             )
-            sch_ren = dd.load_declarative_schema(sp_ren)
-            res_ren = _verify(
-                sch_ren,
-                spec_txt.replace("rule state == b -> ok", "invariant_rule state == b -> ok"),
+            sch_fact = dd.load_declarative_schema(sp_fact)
+            self.assertEqual(sch_fact.surface_to_canonical.get("fact"), "assume")
+            self.assertEqual(sch_fact.surface_to_canonical.get("rule"), "rule")
+            res_fact = _verify(
+                sch_fact,
+                spec_txt.replace("rule state == b -> ok", "fact state == b -> ok"),
             )
-            self.assertEqual(res_ren.status, "VERIFIED", res_ren.detail)
-
-            # Backward-compatible `[keywords]` binding to "rule" / "havoc" clears default binding
-            sp_compat_rule = _write_schema(
-                td_p,
-                '[domain]\nname = "compat_rule"\nextends = "state_machine"\n[keywords]\nassume = "rule"\n',
-                "compat_rule.toml",
-            )
-            sch_compat_rule = dd.load_declarative_schema(sp_compat_rule)
-            self.assertEqual(sch_compat_rule.surface_to_canonical.get("rule"), "assume")
-            self.assertNotIn("rule", sch_compat_rule.keywords)
-            res_compat_rule = _verify(sch_compat_rule, spec_txt)
-            self.assertEqual(res_compat_rule.status, "VERIFIED", res_compat_rule.detail)
+            self.assertEqual(res_fact.status, "VERIFIED", res_fact.detail)
+            res_rule_still_works = _verify(sch_fact, spec_txt)
+            self.assertEqual(res_rule_still_works.status, "VERIFIED", res_rule_still_works.detail)
             with self.assertRaises(bc.XrySpecError) as ctx_old_assume:
                 dd.parse_declarative_spec(
-                    sch_compat_rule,
+                    sch_fact,
                     spec_txt.replace("rule state == b -> ok", "assume state == b -> ok"),
                 )
             self.assertIn("unknown directive 'assume'", str(ctx_old_assume.exception))
 
-            sp_compat_havoc = _write_schema(
-                td_p,
-                '[domain]\nname = "compat_havoc"\nextends = "state_machine"\n[keywords]\ntransition = "havoc"\n',
-                "compat_havoc.toml",
-            )
-            sch_compat_havoc = dd.load_declarative_schema(sp_compat_havoc)
-            self.assertEqual(sch_compat_havoc.surface_to_canonical.get("havoc"), "transition")
-            self.assertNotIn("havoc", sch_compat_havoc.keywords)
-            res_compat_havoc = _verify(
-                sch_compat_havoc,
-                spec_txt.replace("transition go:", "havoc go:"),
-            )
-            self.assertEqual(res_compat_havoc.status, "VERIFIED", res_compat_havoc.detail)
-
-            # Explicit duplicate surface assignments still raise a duplicate surface keyword error
-            for dup_name, kw_block in [
-                ("dup_explicit_rule.toml", '[keywords]\nassume = "rule"\nrule = "rule"\n'),
-                ("dup_explicit_foo.toml", '[keywords]\nassume = "foo"\nrule = "foo"\n'),
+            # Non-allowlisted `rule` key or renaming to structural `"rule"` / `"havoc"` raises XiryuError
+            for bad_name, kw_block in [
+                ("ren_rule.toml", '[keywords]\nrule = "invariant_rule"\n'),
+                ("compat_rule.toml", '[keywords]\nassume = "rule"\n'),
+                ("compat_havoc.toml", '[keywords]\ntransition = "havoc"\n'),
             ]:
-                sp_col = _write_schema(
+                sp_bad = _write_schema(
                     td_p,
-                    f'[domain]\nname = "col_rule"\nextends = "state_machine"\n{kw_block}',
-                    dup_name,
+                    f'[domain]\nname = "bad_kw"\nextends = "state_machine"\n{kw_block}',
+                    bad_name,
                 )
-                with self.assertRaises(dd.XiryuError) as ctx_col:
-                    dd.load_declarative_schema(sp_col)
-                self.assertIn("duplicate surface keyword", str(ctx_col.exception))
+                with self.assertRaises(dd.XiryuError):
+                    dd.load_declarative_schema(sp_bad)
+
+            # Explicit duplicate surface assignments among allowlisted keywords raise duplicate surface keyword error
+            sp_col = _write_schema(
+                td_p,
+                '[domain]\nname = "col_rule"\nextends = "state_machine"\n[keywords]\nassume = "foo"\nforbid = "foo"\n',
+                "dup_explicit_foo.toml",
+            )
+            with self.assertRaises(dd.XiryuError) as ctx_col:
+                dd.load_declarative_schema(sp_col)
+            self.assertIn("duplicate surface keyword", str(ctx_col.exception))
 
             # Disabled when `features.assume = false`
             sp_dis = _write_schema(

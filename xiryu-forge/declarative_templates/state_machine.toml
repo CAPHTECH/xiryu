@@ -48,7 +48,7 @@ kind = "forbid"
 params = [{ name = "cond", type = "expr" }]
 expr = "not ({cond})"
 
-[properties.reachable]
+[properties.inevitable]
 kind = "eventually"
 params = [{ name = "cond", type = "expr" }]
 expr = "{cond}"
@@ -97,7 +97,7 @@ invariant state == s0
 """
 
 [[examples]]
-name = "sm_reachable_violation"
+name = "sm_inevitable_violation"
 expect = "VIOLATION"
 auto_steps = 4
 spec = """
@@ -106,7 +106,7 @@ steps 1
 states s0, s1
 initial s0
 transition stay: s0 -> s0
-reachable state == s1
+inevitable state == s1
 """
 
 [[examples]]

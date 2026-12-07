@@ -519,71 +519,124 @@ raw_liveness = true
 fairness = true
 
 [keywords]
-assume = "req"
-rule = "law"
-deny = "forbid_act"
-fair = "justice"
-weak_fair = "wf"
-strong_fair = "sf"
-havoc = "nondet"
-action = "op"
+steps = "bound"
+states = "phases"
+initial = "start_at"
+assume = "fact"
 transition = "step"
-include = "import"
+forbid = "ban"
 """,
                 encoding="utf-8",
             )
             inc_p = td_p / "inc.dsl"
-            inc_p.write_text("var cfg_tls_ok\nreq cfg_tls_ok\n", encoding="utf-8")
+            inc_p.write_text("var cfg_tls_ok\nfact cfg_tls_ok\n", encoding="utf-8")
 
             spec_p = td_p / "spec.dsl"
             spec_p.write_text(
                 """mode ltl_complete
-horizon 3
-import inc.dsl
-states s0, s1
-initial s0
+bound 3
+include inc.dsl
+phases s0, s1
+start_at s0
 roles r
 user alice: r
-flags havoc, ok
+flags ready, ok
 var env_ready
-forbid_act alice bad_step
+deny alice bad_step
 step bad_step: s0 -> s0 by r
 step spin: s0 -> s0 by r
-op prep: when not havoc set havoc, ok
-step go: s0 -> s1 by r when havoc and ok and cfg_tls_ok nondet havoc
+action prep: when not ready set ready, ok
+step go: s0 -> s1 by r when ready and ok and cfg_tls_ok and env_ready havoc ready
 step stay: s1 -> s1 by r
-law env_ready
-wf prep
-wf go
+rule env_ready
+weak_fair prep
+weak_fair go
 eventually_state s1
 """,
-                encoding="utf-8",
-            )
-            # Also add `and env_ready` to `go`'s `when` so `law env_ready` is required.
-            spec_p.write_text(
-                spec_p.read_text(encoding="utf-8").replace(
-                    "when havoc and ok and cfg_tls_ok nondet havoc",
-                    "when havoc and ok and cfg_tls_ok and env_ready nondet havoc",
-                ),
                 encoding="utf-8",
             )
             proc = run_cli("meta", "--domain", str(schema_p), "--auto-steps", "5", str(spec_p))
             out = proc.stdout
             self.assertIn("[meta] Base spec: VERIFIED", out, out + proc.stderr)
-            self.assertIn("ASSUME-REQUIRED (review: removing 'req' exposes VIOLATION", out)
-            self.assertIn("ASSUME-REQUIRED (review: removing 'law' exposes VIOLATION", out)
+            self.assertIn("ASSUME-REQUIRED (review: removing 'fact' exposes VIOLATION", out)
+            self.assertIn("ASSUME-REQUIRED (review: removing 'rule' exposes VIOLATION", out)
             self.assertIn("[flip config: cfg_tls_ok]", out)
             self.assertIn("[remove deny]", out)
             self.assertIn("[remove weak_fair]", out)
-            # `nondet` is the renamed `havoc` clause keyword, so `when havoc and ok and cfg_tls_ok and env_ready`
-            # must split all 4 conjuncts rather than treating variable `havoc` as a clause keyword.
-            self.assertIn("[drop guard conjunct: havoc]", out)
+            self.assertIn("[drop guard conjunct: ready]", out)
             self.assertIn("[drop guard conjunct: ok]", out)
             self.assertIn("[drop guard conjunct: cfg_tls_ok]", out)
             self.assertIn("[drop guard conjunct: env_ready]", out)
-            # `cfg_tls_ok` (flip) and `wf prep` (weak_fair) are essential (`CAUGHT`).
-            self.assertIn("[meta] PASS (caught): 'inc.dsl:2: req cfg_tls_ok  [flip config: cfg_tls_ok]'", out)
-            self.assertIn("[meta] PASS (caught): 'spec.dsl:17: wf prep  [remove weak_fair]'", out)
+            # `cfg_tls_ok` (flip) and `weak_fair prep` are essential (`CAUGHT`).
+            self.assertIn("[meta] PASS (caught): 'inc.dsl:2: fact cfg_tls_ok  [flip config: cfg_tls_ok]'", out)
+            self.assertIn("[meta] PASS (caught): 'spec.dsl:17: weak_fair prep  [remove weak_fair]'", out)
+
+    def test_trailing_comments_and_inline_allow_redundant_in_meta(self):
+        # 1. Trailing `# meta:allow-redundant` exempts guard conjunct drops and config/assume redundancy,
+        #    while still catching full `[drop when]`.
+        spec_inline_scoped = """mode bmc # safety mode
+horizon 3 # bounded steps
+states s0, s1, s2 # workflow states
+initial s0 # starting state
+flags ok, defense_ok # flags
+
+transition prep: s0 -> s1 set ok, defense_ok # normal transition
+transition skip_ok: s0 -> s1 set defense_ok # partial prep
+transition finish: s1 -> s2 when ok and defense_ok # meta:allow-redundant (defense in depth)
+forbid_state s2 when not ok # property comment
+"""
+        proc_scoped = self._run_spec_meta("workflow", spec_inline_scoped, "--strict")
+        self.assertEqual(proc_scoped.returncode, 0, proc_scoped.stdout + proc_scoped.stderr)
+        self.assertIn("[meta] REDUNDANT (allowed):", proc_scoped.stdout)
+        self.assertIn("[meta] PASS (caught):", proc_scoped.stdout)
+        self.assertIn("redundant_allowed=1", proc_scoped.stdout)
+        self.assertIn("survived=0", proc_scoped.stdout)
+
+        # 2. Bare trailing `# meta:allow-redundant` does NOT exempt full `[drop when]`,
+        #    whereas trailing `# meta:allow-redundant:all` DOES exempt it.
+        bare_trailing = """mode bmc
+horizon 2
+states s0, s1
+initial s0
+flags ok
+transition prep: s0 -> s0 set ok
+transition go: s0 -> s1 when ok # meta:allow-redundant
+forbid_state s0 when ok and not ok
+"""
+        proc_bare = self._run_spec_meta("workflow", bare_trailing)
+        self.assertEqual(proc_bare.returncode, 1, proc_bare.stdout + proc_bare.stderr)
+        self.assertIn("survived=1 redundant_allowed=0", proc_bare.stdout)
+
+        all_trailing = bare_trailing.replace("# meta:allow-redundant", "# meta:allow-redundant:all")
+        proc_all = self._run_spec_meta("workflow", all_trailing, "--strict")
+        self.assertEqual(proc_all.returncode, 0, proc_all.stdout + proc_all.stderr)
+        self.assertIn("survived=0 redundant_allowed=1", proc_all.stdout)
+
+        # 3. Trailing `#` comments on included config lines (`assume ... # comment`, `pool { ... } # comment`,
+        #    `action ... => ... # meta:allow-redundant:all`) parse, mutate, and honor trailing allow-redundant.
+        inc_cfg = """var has_public_ingress # exposed flag
+assume not has_public_ingress # must stay false
+var has_loadbalancer # unused extracted var
+assume not has_loadbalancer # meta:allow-redundant
+int cfg_web_replicas 0..4 # replica count
+assume cfg_web_replicas == 2 # replica assumption
+"""
+        pol_cfg = """mode bmc # static + 1-step check
+steps 1 # 1 step
+include inc_cfg.dsl # load extracted config
+pool pods 2 { # comment with } brace
+  healthy: bool = true # comment with }
+} # close pool
+action touch(p in pods): p.healthy => next(p.healthy) # meta:allow-redundant:all
+forbid_flag has_public_ingress # forbid public ingress
+no_single_point_of_failure cfg_web_replicas # require >= 2 replicas
+"""
+        proc_cfg = self._run_spec_meta("config_policy", pol_cfg, "--strict", files={"inc_cfg.dsl": inc_cfg})
+        self.assertEqual(proc_cfg.returncode, 0, proc_cfg.stdout + proc_cfg.stderr)
+        self.assertIn("[flip config: has_public_ingress]", proc_cfg.stdout)
+        self.assertIn("[degrade cfg_web_replicas: 2 -> 1]", proc_cfg.stdout)
+        self.assertIn("redundant_allowed=3", proc_cfg.stdout)
+        self.assertIn("survived=0", proc_cfg.stdout)
 
 
 if __name__ == "__main__":
