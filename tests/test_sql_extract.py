@@ -579,7 +579,8 @@ class FailClosedRejectionTest(unittest.TestCase):
     ) -> SqlExtractError:
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "bad_mig.sql"
-            p.write_text(sql_text, encoding="utf-8")
+            with open(p, "w", encoding="utf-8", newline="") as f:
+                f.write(sql_text)
             with self.assertRaises(SqlExtractError) as ctx:
                 extract_sql_migration([p], dialect=dialect)
         err = ctx.exception
@@ -1450,6 +1451,165 @@ class FailClosedRejectionTest(unittest.TestCase):
             )
             out = extract_sql_migration([p], dialect="postgres")
             self.assertIn("dialect postgres\n", out)
+
+    def test_reject_commit_and_end_and_chain_while_accepting_no_chain(self):
+        # Major 1: COMMIT/END AND CHAIN implicitly starts a new transaction -> fail closed
+        for commit_stmt in (
+            "COMMIT AND CHAIN;",
+            "COMMIT WORK AND CHAIN;",
+            "COMMIT TRANSACTION AND CHAIN;",
+            "END AND CHAIN;",
+            "END WORK AND CHAIN;",
+            "END TRANSACTION AND CHAIN;",
+        ):
+            with self.subTest(commit_stmt=commit_stmt):
+                self._assert_sql_fails(
+                    textwrap.dedent(
+                        f"""\
+                        CREATE TABLE users (id BIGSERIAL PRIMARY KEY, nick TEXT);
+                        BEGIN;
+                        {commit_stmt}
+                        ALTER TABLE users ADD COLUMN n INT;
+                        UPDATE users SET nick = 'x' WHERE nick IS NULL;
+                        BEGIN;
+                        COMMIT;
+                        """
+                    ),
+                    dialect="postgres",
+                    expected_fragment="COMMIT/END AND CHAIN implicitly starts a new transaction",
+                    expected_line=3,
+                )
+        # Valid COMMIT / END forms including AND NO CHAIN still succeed
+        for ok_stmt in (
+            "COMMIT;",
+            "COMMIT WORK;",
+            "COMMIT TRANSACTION;",
+            "COMMIT AND NO CHAIN;",
+            "END;",
+            "END WORK;",
+            "END TRANSACTION;",
+            "END AND NO CHAIN;",
+        ):
+            with self.subTest(ok_stmt=ok_stmt):
+                with tempfile.TemporaryDirectory() as tmp:
+                    p = Path(tmp) / "ok_commit.sql"
+                    p.write_text(
+                        textwrap.dedent(
+                            f"""\
+                            CREATE TABLE users (id BIGSERIAL PRIMARY KEY, nick TEXT);
+                            BEGIN;
+                            ALTER TABLE users ADD COLUMN n INT;
+                            {ok_stmt}
+                            UPDATE users SET nick = 'x' WHERE nick IS NULL;
+                            """
+                        ),
+                        encoding="utf-8",
+                    )
+                    out = extract_sql_migration([p], dialect="postgres")
+                    self.assertIn("  add_column users.n nullable\n", out)
+                    self.assertIn("  backfill users.nick\n", out)
+
+    def test_reject_bare_carriage_return_and_nul_while_accepting_crlf(self):
+        # Major 2: bare `\r` without `\n` fails closed in both MySQL and Postgres (file & stdin)
+        for dialect in ("mysql", "postgres"):
+            with self.subTest(dialect=dialect, kind="bare_cr_comment"):
+                self._assert_sql_fails(
+                    "CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255) NOT NULL);\n"
+                    "-- add n\rALTER TABLE users ADD COLUMN n INT;\n",
+                    dialect=dialect,
+                    expected_fragment="bare carriage return",
+                    expected_line=2,
+                )
+            with self.subTest(dialect=dialect, kind="bare_cr_nul"):
+                self._assert_sql_fails(
+                    "CREATE TABLE users (id BIGINT PRIMARY KEY);\nALTER TABLE users ADD COLUMN n INT;\x00\n",
+                    dialect=dialect,
+                    expected_fragment="NUL byte",
+                    expected_line=2,
+                )
+        # Stdin via CLI subprocess with raw bare `\r` bytes also fails closed exit 2
+        p_cr = subprocess.run(
+            [sys.executable, str(CLI), "domain", "sql-extract", "-", "--dialect", "mysql"],
+            input=b"CREATE TABLE users (id BIGINT PRIMARY KEY);\n-- add\rALTER TABLE users ADD COLUMN n INT;\n",
+            cwd=REPO,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(p_cr.returncode, 2, p_cr.stdout.decode() + p_cr.stderr.decode())
+        self.assertIn("bare carriage return", p_cr.stderr.decode())
+
+        # Standard CRLF (`\r\n`) is accepted in both MySQL and Postgres
+        for dialect in ("mysql", "postgres"):
+            with self.subTest(dialect=dialect, kind="crlf_ok"):
+                with tempfile.TemporaryDirectory() as tmp:
+                    p = Path(tmp) / "crlf_ok.sql"
+                    with open(p, "w", encoding="utf-8", newline="") as f:
+                        f.write(
+                            "CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255) NOT NULL);\r\n"
+                            "-- add n\r\n"
+                            "ALTER TABLE users ADD COLUMN n INT;\r\n"
+                        )
+                    out = extract_sql_migration([p], dialect=dialect)
+                    self.assertIn("  add_column users.n nullable\n", out)
+
+    def test_reject_mysql_backslash_in_single_quoted_string_literal(self):
+        # Major 3: backslash inside `'...'` in MySQL depends on NO_BACKSLASH_ESCAPES sql_mode
+        for bad_sql in (
+            "CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255));\n"
+            "ALTER TABLE users ADD COLUMN n VARCHAR(64) DEFAULT 'a\\'; ALTER TABLE users DROP COLUMN email; -- ';\n",
+            "CREATE TABLE users (id BIGINT PRIMARY KEY);\n"
+            "ALTER TABLE users ADD COLUMN n VARCHAR(64) DEFAULT 'a\\\\b';\n",
+            "CREATE TABLE users (id BIGINT PRIMARY KEY);\n"
+            "ALTER TABLE users ADD COLUMN n VARCHAR(64) DEFAULT E'a\\'b';\n",
+        ):
+            with self.subTest(bad_sql=bad_sql):
+                self._assert_sql_fails(
+                    bad_sql,
+                    dialect="mysql",
+                    expected_fragment="NO_BACKSLASH_ESCAPES",
+                    expected_line=2,
+                )
+        # Doubled single-quote escaping (`'it''s'`) remains valid in MySQL
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "my_doubled_quote_ok.sql"
+            p.write_text(
+                "CREATE TABLE users (id BIGINT PRIMARY KEY);\n"
+                "ALTER TABLE users ADD COLUMN n VARCHAR(64) DEFAULT 'it''s', ALGORITHM=INSTANT;\n",
+                encoding="utf-8",
+            )
+            out = extract_sql_migration([p], dialect="mysql")
+            self.assertIn("  add_column users.n nullable default\n", out)
+        # PostgreSQL standard strings with backslash and E'...' remain valid
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "pg_bslash_ok.sql"
+            p.write_text(
+                "CREATE TABLE users (id BIGINT PRIMARY KEY);\n"
+                "ALTER TABLE users ADD COLUMN a TEXT DEFAULT 'x\\y';\n"
+                "ALTER TABLE users ADD COLUMN b TEXT DEFAULT E'it\\'s';\n",
+                encoding="utf-8",
+            )
+            out = extract_sql_migration([p], dialect="postgres")
+            self.assertIn("  add_column users.a nullable default\n", out)
+            self.assertIn("  add_column users.b nullable default\n", out)
+
+    def test_reject_duplicate_algorithm_or_lock_option(self):
+        # Minor 2: duplicate ALGORITHM or LOCK in ALTER TABLE or CREATE INDEX fails closed
+        for stmt in (
+            "ALTER TABLE users ALGORITHM=COPY, ALGORITHM=INSTANT, ADD COLUMN n INT;",
+            "ALTER TABLE users ADD COLUMN n INT, ALGORITHM=INPLACE, ALGORITHM=INSTANT;",
+            "ALTER TABLE users ADD COLUMN n INT ALGORITHM=COPY ALGORITHM=INSTANT;",
+            "ALTER TABLE users ADD COLUMN n INT, LOCK=EXCLUSIVE, LOCK=NONE;",
+            "ALTER TABLE users LOCK=SHARED, ADD COLUMN n INT, LOCK=NONE;",
+            "CREATE INDEX idx_nick ON users (nick) ALGORITHM=COPY ALGORITHM=INSTANT;",
+            "CREATE INDEX idx_nick ON users (nick) LOCK=EXCLUSIVE LOCK=NONE;",
+        ):
+            with self.subTest(stmt=stmt):
+                self._assert_sql_fails(
+                    f"CREATE TABLE users (id BIGINT PRIMARY KEY, nick VARCHAR(32));\n{stmt}\n",
+                    dialect="mysql",
+                    expected_fragment="duplicate ALGORITHM/LOCK option in statement",
+                    expected_line=2,
+                )
 
 
 class SqlExtractCliAndSqlmCompatibilityTest(unittest.TestCase):

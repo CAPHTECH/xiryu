@@ -265,6 +265,27 @@ class Token:
 
 
 def _tokenize_sql(text: str, filename: str, dialect: str) -> list[Token]:
+    nul_idx = text.find("\x00")
+    if nul_idx != -1:
+        nul_line = text.count("\n", 0, nul_idx) + 1
+        raise _sql_err(
+            filename,
+            nul_line,
+            "NUL byte (\\x00) is not allowed in migration SQL",
+            repr(text[max(0, nul_idx - 16) : min(len(text), nul_idx + 32)]),
+        )
+    text = text.replace("\r\n", "\n")
+    cr_idx = text.find("\r")
+    if cr_idx != -1:
+        line_no = text.count("\n", 0, cr_idx) + 1
+        snippet = text[max(0, cr_idx - 16) : min(len(text), cr_idx + 48)].replace("\r", "\\r")
+        raise _sql_err(
+            filename,
+            line_no,
+            "bare carriage return (\\r without \\n) is not supported in migration SQL; normalize line endings to LF or CRLF",
+            snippet,
+        )
+
     tokens: list[Token] = []
     n = len(text)
     i = 0
@@ -391,8 +412,8 @@ def _tokenize_sql(text: str, filename: str, dialect: str) -> list[Token]:
             i = j
             continue
 
-        # Postgres C-escaped string literal E'...' / e'...' or B'...' / X'...'
-        if ch in ("e", "E") and i + 1 < n and text[i + 1] == "'":
+        # Postgres C-escaped string literal E'...' / e'...'
+        if dialect == "postgres" and ch in ("e", "E") and i + 1 < n and text[i + 1] == "'":
             j = i + 2
             buf: list[str] = []
             closed = False
@@ -434,7 +455,6 @@ def _tokenize_sql(text: str, filename: str, dialect: str) -> list[Token]:
             j = i + 1
             buf = []
             closed = False
-            allow_backslash = dialect == "mysql"
             while j < n:
                 c = text[j]
                 if c == "\n":
@@ -442,15 +462,13 @@ def _tokenize_sql(text: str, filename: str, dialect: str) -> list[Token]:
                     line_start = j + 1
                     buf.append(c)
                     j += 1
-                elif allow_backslash and c == "\\":
-                    if j + 1 >= n:
-                        break
-                    nxt = text[j + 1]
-                    if nxt == "\n":
-                        line += 1
-                        line_start = j + 2
-                    buf.append(nxt)
-                    j += 2
+                elif dialect == "mysql" and c == "\\":
+                    raise _sql_err(
+                        filename,
+                        start_line,
+                        "backslash inside '...' string literal in MySQL depends on NO_BACKSLASH_ESCAPES sql_mode; avoid backslashes in SQL string literals",
+                        text[i : min(n, i + 48)],
+                    )
                 elif c == "'":
                     if j + 1 < n and text[j + 1] == "'":
                         buf.append("'")
@@ -1342,7 +1360,11 @@ def _collect_sql_inputs(inputs: Sequence[Path | str] | Path | str) -> list[_SqlI
                 raise SqlExtractError("stdin ('-') cannot be specified more than once")
             seen_stdin = True
             try:
-                content = sys.stdin.read()
+                raw_buf = getattr(sys.stdin, "buffer", None)
+                if raw_buf is not None:
+                    content = raw_buf.read().decode("utf-8")
+                else:
+                    content = sys.stdin.read()
             except (OSError, UnicodeDecodeError) as e:
                 raise SqlExtractError(f"cannot read SQL from stdin: {e}") from e
             units.append(_SqlInputUnit(label="<stdin>", match_names=("-", "<stdin>"), content=content))
@@ -1363,7 +1385,8 @@ def _collect_sql_inputs(inputs: Sequence[Path | str] | Path | str) -> list[_SqlI
                 raise SqlExtractError(f"directory contains no .sql migration files: {p}")
             for sf in sql_files:
                 try:
-                    content = sf.read_text(encoding="utf-8")
+                    with open(sf, "r", encoding="utf-8", newline="") as f:
+                        content = f.read()
                 except (OSError, UnicodeDecodeError) as e:
                     raise SqlExtractError(f"cannot read SQL file {sf}: {e}") from e
                 units.append(
@@ -1375,7 +1398,8 @@ def _collect_sql_inputs(inputs: Sequence[Path | str] | Path | str) -> list[_SqlI
                 )
         elif p.is_file():
             try:
-                content = p.read_text(encoding="utf-8")
+                with open(p, "r", encoding="utf-8", newline="") as f:
+                    content = f.read()
             except (OSError, UnicodeDecodeError) as e:
                 raise SqlExtractError(f"cannot read SQL file {p}: {e}") from e
             units.append(
@@ -1699,8 +1723,16 @@ class _SqlMigrationExtractor:
         cur.advance()  # COMMIT | END
         cur.match_word("TRANSACTION", "WORK")
         if cur.match_word("AND") is not None:
-            cur.match_word("NO")
-            cur.expect_word("CHAIN")
+            if cur.match_word("NO") is not None:
+                cur.expect_word("CHAIN")
+            else:
+                chain_tok = cur.match_word("CHAIN")
+                if chain_tok is not None:
+                    raise cur.err(
+                        "COMMIT/END AND CHAIN implicitly starts a new transaction and is not supported; use COMMIT [AND NO CHAIN]",
+                        line=chain_tok.line,
+                    )
+                cur.expect_word("NO")
         cur.ensure_end()
 
     def _parse_set_session(self, cur: _Cursor) -> None:
@@ -2970,18 +3002,26 @@ class _SqlMigrationExtractor:
         lock_mode: str | None = None
         cleaned_chunks: list[list[Token]] = []
 
+        def _record_opt(opt_kind: str, val: str, opt_line: int) -> None:
+            nonlocal algo_mode, lock_mode
+            if opt_kind == "ALGORITHM":
+                if algo_mode is not None:
+                    raise cur.err("duplicate ALGORITHM/LOCK option in statement", line=opt_line)
+                algo_mode = val
+            else:
+                if lock_mode is not None:
+                    raise cur.err("duplicate ALGORITHM/LOCK option in statement", line=opt_line)
+                lock_mode = val
+
         for chunk in chunks:
             # A chunk might be pure `ALGORITHM [=] ...` / `LOCK [=] ...` (possibly space-chained),
             # OR an action with trailing space-separated `ALGORITHM [=] ...` / `LOCK [=] ...`!
             rem = list(chunk)
             # First strip leading pure ALGORITHM / LOCK clauses if the whole chunk is just options
             while rem and rem[0].kind == "WORD" and rem[0].upper in ("ALGORITHM", "LOCK"):
-                opt_kind = rem[0].upper
+                opt_tok = rem[0]
                 val, consumed = self._parse_algo_or_lock_tokens(rem, 0, cur)
-                if opt_kind == "ALGORITHM":
-                    algo_mode = val
-                else:
-                    lock_mode = val
+                _record_opt(opt_tok.upper, val, opt_tok.line)
                 rem = rem[consumed:]
 
             if not rem:
@@ -2991,13 +3031,10 @@ class _SqlMigrationExtractor:
             while len(rem) >= 2:
                 # Could end with `<OPT> <VAL>` (2 tokens) or `<OPT> = <VAL>` (3 tokens)
                 if len(rem) >= 3 and rem[-3].kind == "WORD" and rem[-3].upper in ("ALGORITHM", "LOCK") and rem[-2].is_op("="):
-                    opt_kind = rem[-3].upper
+                    opt_tok = rem[-3]
                     val, consumed = self._parse_algo_or_lock_tokens(rem, len(rem) - 3, cur)
                     assert consumed == 3
-                    if opt_kind == "ALGORITHM":
-                        algo_mode = val
-                    else:
-                        lock_mode = val
+                    _record_opt(opt_tok.upper, val, opt_tok.line)
                     rem = rem[:-3]
                     continue
                 if (
@@ -3007,13 +3044,10 @@ class _SqlMigrationExtractor:
                     and rem[-1].kind == "WORD"
                     and rem[-3].upper not in ("CONSTRAINT", "COLUMN", "ADD", "DROP", "RENAME", "ALTER", "MODIFY", "CHANGE", "TO")
                 ):
-                    opt_kind = rem[-2].upper
+                    opt_tok = rem[-2]
                     val, consumed = self._parse_algo_or_lock_tokens(rem, len(rem) - 2, cur)
                     assert consumed == 2
-                    if opt_kind == "ALGORITHM":
-                        algo_mode = val
-                    else:
-                        lock_mode = val
+                    _record_opt(opt_tok.upper, val, opt_tok.line)
                     rem = rem[:-2]
                     continue
                 break
@@ -3637,7 +3671,10 @@ class _SqlMigrationExtractor:
             if cur.match_word("USING") is not None:
                 cur.parse_raw_ident("index method")
                 continue
-            if cur.match_word("ALGORITHM") is not None:
+            algo_tok = cur.match_word("ALGORITHM")
+            if algo_tok is not None:
+                if algo_mode is not None:
+                    raise cur.err("duplicate ALGORITHM/LOCK option in statement", line=algo_tok.line)
                 cur.match_op("=")
                 vt = cur.peek()
                 if vt is None or vt.kind not in ("WORD", "QIDENT"):
@@ -3648,7 +3685,10 @@ class _SqlMigrationExtractor:
                     raise cur.err(f"unsupported index ALGORITHM={vt.raw!r}", line=vt.line)
                 algo_mode = val
                 continue
-            if cur.match_word("LOCK") is not None:
+            lock_tok = cur.match_word("LOCK")
+            if lock_tok is not None:
+                if lock_mode is not None:
+                    raise cur.err("duplicate ALGORITHM/LOCK option in statement", line=lock_tok.line)
                 cur.match_op("=")
                 vt = cur.peek()
                 if vt is None or vt.kind not in ("WORD", "QIDENT"):

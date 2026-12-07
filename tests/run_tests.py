@@ -208,6 +208,10 @@ def _prewarm_sql_migration_cache(tmp_root: Path) -> Path | None:
     """Run one unpinned full-CPU `sql_migration` live gate to populate a reusable 0o700 cache."""
     spec = REPO / "domains" / "sql_migration" / "examples" / "pg_expand_contract_safe.sqlm"
     if not spec.is_file():
+        print(
+            f"[run_tests] warning: sql_migration gate pre-warm skipped (missing {spec.name}); workers will run live gate directly",
+            file=sys.stderr,
+        )
         return None
     prewarm_dir = tmp_root / "prewarm_cache"
     prewarm_dir.mkdir(parents=True, exist_ok=True)
@@ -225,11 +229,29 @@ def _prewarm_sql_migration_cache(tmp_root: Path) -> Path | None:
             stderr=subprocess.DEVNULL,
             timeout=240,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        print(
+            "[run_tests] warning: sql_migration gate pre-warm timed out after 240s; workers will run live gate directly",
+            file=sys.stderr,
+        )
+        return None
+    except OSError as exc:
+        print(
+            f"[run_tests] warning: sql_migration gate pre-warm failed ({exc}); workers will run live gate directly",
+            file=sys.stderr,
+        )
         return None
     if proc.returncode != 0:
+        print(
+            f"[run_tests] warning: sql_migration gate pre-warm exited rc={proc.returncode}; workers will run live gate directly",
+            file=sys.stderr,
+        )
         return None
     if not (prewarm_dir / "hmac.key").is_file() or not any(prewarm_dir.glob("gate_*.json")):
+        print(
+            "[run_tests] warning: sql_migration gate pre-warm produced no cache files; workers will run live gate directly",
+            file=sys.stderr,
+        )
         return None
     return prewarm_dir
 
