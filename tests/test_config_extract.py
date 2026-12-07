@@ -1159,6 +1159,166 @@ class K8sExtractorTest(unittest.TestCase):
         with self.assertRaises(XiryuError):
             ce.extract_k8s('{"apiVersion": "v1", "kind": "Service", "kind": "Ingress", "metadata": {"name": "s"}}')
 
+    def test_k8s_opt_in_ignore_kinds_and_security_guards(self):
+        manifest = textwrap.dedent(
+            """\
+            apiVersion: v1
+            kind: Namespace
+            metadata:
+              name: prod
+            ---
+            apiVersion: v1
+            kind: ConfigMap
+            metadata:
+              name: app-cfg
+              namespace: prod
+            data:
+              LOG_LEVEL: info
+            ---
+            apiVersion: autoscaling/v2
+            kind: HorizontalPodAutoscaler
+            metadata:
+              name: web-hpa
+              namespace: prod
+            spec:
+              minReplicas: 2
+              maxReplicas: 4
+            ---
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web
+              namespace: prod
+            spec:
+              replicas: 2
+            """
+        )
+        # Default remains fail-closed
+        with self.assertRaises(XiryuError):
+            ce.extract_k8s(manifest)
+
+        out_tuple = ce.extract_k8s(
+            manifest,
+            ignore_kinds=("Namespace", "ConfigMap", "HorizontalPodAutoscaler"),
+        )
+        self.assertIn("# WARNING: ignored unmodeled K8s kinds (opt-in): ConfigMap, HorizontalPodAutoscaler, Namespace", out_tuple)
+        self.assertIn("assume cfg_web_replicas == 2", out_tuple)
+
+        out_auto = ce.extract_config(
+            manifest,
+            fmt="auto",
+            ignore_kinds=["ConfigMap,Namespace", "HorizontalPodAutoscaler"],
+        )
+        self.assertEqual(out_auto, out_tuple)
+
+        # Works inside K8s `List`
+        list_manifest = json.dumps({
+            "apiVersion": "v1",
+            "kind": "List",
+            "items": [
+                {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "cfg"}, "data": {"k": "v"}},
+                {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "api"}, "spec": {"replicas": 3}},
+            ],
+        })
+        out_list = ce.extract_k8s(list_manifest, ignore_kinds=("ConfigMap",))
+        self.assertIn("# WARNING: ignored unmodeled K8s kinds (opt-in): ConfigMap", out_list)
+        self.assertIn("assume cfg_api_replicas == 3", out_list)
+
+        # Fail closed when ALL documents are ignored leaving zero modeled resources
+        only_unmodeled = textwrap.dedent(
+            """\
+            apiVersion: v1
+            kind: Namespace
+            metadata:
+              name: prod
+            ---
+            apiVersion: v1
+            kind: ConfigMap
+            metadata:
+              name: app-cfg
+            data:
+              a: b
+            """
+        )
+        with self.assertRaisesRegex(XiryuError, "no modeled resources"):
+            ce.extract_k8s(only_unmodeled, ignore_kinds=("Namespace", "ConfigMap"))
+
+        # Security guard refuses modeled kinds and `*List` (case-insensitive)
+        for forbidden in (
+            "Deployment",
+            "StatefulSet",
+            "Service",
+            "Ingress",
+            "NetworkPolicy",
+            "PodDisruptionBudget",
+            "List",
+            "DeploymentList",
+            "StatefulSetList",
+            "ServiceList",
+            "IngressList",
+            "NetworkPolicyList",
+            "PodDisruptionBudgetList",
+            "ConfigMapList",
+            "ingress",
+            "deployment",
+        ):
+            with self.subTest(forbidden_kind=forbidden):
+                with self.assertRaisesRegex(XiryuError, "cannot ignore security-modeled Kubernetes kind"):
+                    ce.extract_k8s(manifest, ignore_kinds=(forbidden,))
+
+        # Invalid ignore_kinds inputs and non-k8s formats rejected
+        for bad_ignore in (("",), ("ConfigMap,",), (",Namespace",), ("   ",), "ConfigMap"):
+            with self.subTest(bad_ignore=bad_ignore):
+                with self.assertRaises(XiryuError):
+                    ce.extract_k8s(manifest, ignore_kinds=bad_ignore)  # type: ignore[arg-type]
+
+        compose_yaml = "services:\n  web:\n    image: nginx\n"
+        with self.assertRaises(XiryuError):
+            ce.extract_config(compose_yaml, fmt="compose", ignore_kinds=("ConfigMap",))
+        with self.assertRaises(XiryuError):
+            ce.extract_config(compose_yaml, fmt="auto", ignore_kinds=("ConfigMap",))
+
+    def test_k8s_netpol_invalid_cidr_fails_closed(self):
+        bad_cidr_np = textwrap.dedent(
+            """\
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: bad-cidr
+              namespace: prod
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress:
+                - from:
+                    - ipBlock:
+                        cidr: not-a-cidr
+            """
+        )
+        with self.assertRaisesRegex(XiryuError, "invalid Kubernetes NetworkPolicy ipBlock.cidr"):
+            ce.extract_k8s(bad_cidr_np)
+
+        bad_except_np = textwrap.dedent(
+            """\
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: bad-except
+              namespace: prod
+            spec:
+              podSelector: {}
+              policyTypes: ["Ingress"]
+              ingress:
+                - from:
+                    - ipBlock:
+                        cidr: 0.0.0.0/0
+                        except:
+                          - 999.999.999.999/0
+            """
+        )
+        with self.assertRaisesRegex(XiryuError, "invalid Kubernetes NetworkPolicy ipBlock.except CIDR"):
+            ce.extract_k8s(bad_except_np)
+
     def test_k8s_pdb_percentages_across_all_matching_workloads(self):
         # Regardless of workload order, shared PDB minAvailable="50%" across replicas 4 & 2 -> min(2, 1) = 1
         for first_rep, second_rep in ((4, 2), (2, 4)):
@@ -1877,6 +2037,156 @@ class TerraformExtractorTest(unittest.TestCase):
         dup_tf = '{"planned_values": {"root_module": {"resources": []}}, "planned_values": {}}'
         with self.assertRaises(XiryuError):
             ce.extract_terraform(dup_tf)
+
+    def test_azure_nsg_any_prefix_and_invalid_cidrs_fail_closed(self):
+        # Azure NSG `source_address_prefix: "Any"` / `"any"` & `source_address_prefixes: ["10.0.0.0/8", "Any"]`
+        for label, rule_fields, expect_db in (
+            (
+                "nsg_any_db",
+                {"source_address_prefix": "Any", "destination_port_range": "5432"},
+                True,
+            ),
+            (
+                "nsg_any_lower_web",
+                {"source_address_prefix": "any", "destination_port_range": "443"},
+                False,
+            ),
+            (
+                "nsg_prefixes_any",
+                {"source_address_prefixes": ["10.0.0.0/8", "Any"], "destination_port_range": "3306"},
+                True,
+            ),
+        ):
+            with self.subTest(azure_case=label):
+                plan = {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "azurerm_network_security_rule.allow_in",
+                                    "mode": "managed",
+                                    "type": "azurerm_network_security_rule",
+                                    "name": "allow_in",
+                                    "values": {
+                                        "direction": "Inbound",
+                                        "access": "Allow",
+                                        "protocol": "Tcp",
+                                        **rule_fields,
+                                    },
+                                }
+                            ]
+                        }
+                    }
+                }
+                out = ce.extract_terraform(json.dumps(plan))
+                self.assertIn("assume has_public_ingress", out)
+                if expect_db:
+                    self.assertIn("assume public_db_exposed", out)
+                else:
+                    self.assertIn("assume not public_db_exposed", out)
+
+        # Safe Azure internal service tags remain non-public
+        for tag in ("VirtualNetwork", "AzureLoadBalancer"):
+            with self.subTest(internal_tag=tag):
+                plan = {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "azurerm_network_security_group.nsg",
+                                    "mode": "managed",
+                                    "type": "azurerm_network_security_group",
+                                    "name": "nsg",
+                                    "values": {
+                                        "security_rule": [
+                                            {
+                                                "direction": "Inbound",
+                                                "access": "Allow",
+                                                "source_address_prefix": tag,
+                                                "destination_port_range": "443",
+                                            }
+                                        ]
+                                    },
+                                }
+                            ]
+                        }
+                    }
+                }
+                out = ce.extract_terraform(json.dumps(plan))
+                self.assertIn("assume not has_public_ingress", out)
+
+        # Invalid CIDR strings must fail closed with XiryuError across extractors
+        self.assertFalse(ce._cidr_list_is_public(["10.0.0.0/8"]))
+        with self.assertRaises(XiryuError):
+            ce._cidr_list_is_public(["not-a-cidr"])
+
+        invalid_cidr_plans = [
+            (
+                "aws_sg",
+                {
+                    "address": "aws_security_group.bad",
+                    "mode": "managed",
+                    "type": "aws_security_group",
+                    "name": "bad",
+                    "values": {"ingress": [{"from_port": 443, "to_port": 443, "protocol": "tcp", "cidr_blocks": ["not-a-cidr"]}]},
+                },
+            ),
+            (
+                "aws_vpc_rule",
+                {
+                    "address": "aws_vpc_security_group_ingress_rule.bad",
+                    "mode": "managed",
+                    "type": "aws_vpc_security_group_ingress_rule",
+                    "name": "bad",
+                    "values": {"cidr_ipv4": "999.0.0.1/0", "from_port": 443, "to_port": 443},
+                },
+            ),
+            (
+                "gcp_fw",
+                {
+                    "address": "google_compute_firewall.bad",
+                    "mode": "managed",
+                    "type": "google_compute_firewall",
+                    "name": "bad",
+                    "values": {"direction": "INGRESS", "source_ranges": ["10.0.0.0/33"], "allow": [{"IPProtocol": "tcp", "ports": ["443"]}]},
+                },
+            ),
+            (
+                "gcp_sql_auth",
+                {
+                    "address": "google_sql_database_instance.bad",
+                    "mode": "managed",
+                    "type": "google_sql_database_instance",
+                    "name": "bad",
+                    "values": {"settings": [{"ip_configuration": [{"ipv4_enabled": False, "authorized_networks": [{"name": "x", "value": "bad-cidr"}]}]}]},
+                },
+            ),
+            (
+                "azure_nsg_bad_cidr",
+                {
+                    "address": "azurerm_network_security_group.bad",
+                    "mode": "managed",
+                    "type": "azurerm_network_security_group",
+                    "name": "bad",
+                    "values": {"security_rule": [{"direction": "Inbound", "access": "Allow", "source_address_prefix": "10.0.0.0/99"}]},
+                },
+            ),
+            (
+                "azure_nsg_mixed_any_and_bad",
+                {
+                    "address": "azurerm_network_security_rule.bad",
+                    "mode": "managed",
+                    "type": "azurerm_network_security_rule",
+                    "name": "bad",
+                    "values": {"direction": "Inbound", "access": "Allow", "source_address_prefixes": ["Any", "not-a-cidr"]},
+                },
+            ),
+        ]
+        for label, resource in invalid_cidr_plans:
+            with self.subTest(invalid_cidr=label):
+                plan = {"planned_values": {"root_module": {"resources": [resource]}}}
+                with self.assertRaises(XiryuError):
+                    ce.extract_terraform(json.dumps(plan))
 
 
 class TopLevelApiAndDslIntegrationTest(unittest.TestCase):

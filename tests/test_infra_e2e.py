@@ -1,6 +1,7 @@
 """End-to-end CLI tests for `cluster`/`config_policy` templates, `domain extract`, and `examples/infra/`."""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -96,6 +97,131 @@ class DomainExtractCLITest(unittest.TestCase):
                     proc = run_cli(*argv)
                     self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                     self.assertNotIn("Traceback", proc.stderr)
+
+    def test_extract_k8s_ignore_kind_cli_and_guards(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            manifest = td_p / "manifest.yml"
+            manifest.write_text(
+                "apiVersion: v1\n"
+                "kind: Namespace\n"
+                "metadata:\n"
+                "  name: prod\n"
+                "---\n"
+                "apiVersion: v1\n"
+                "kind: ConfigMap\n"
+                "metadata:\n"
+                "  name: cfg\n"
+                "  namespace: prod\n"
+                "data:\n"
+                "  ENV: prod\n"
+                "---\n"
+                "apiVersion: apps/v1\n"
+                "kind: Deployment\n"
+                "metadata:\n"
+                "  name: web\n"
+                "  namespace: prod\n"
+                "spec:\n"
+                "  replicas: 2\n",
+                encoding="utf-8",
+            )
+            only_cfg = td_p / "only_cfg.yml"
+            only_cfg.write_text(
+                "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cfg\ndata:\n  ENV: prod\n",
+                encoding="utf-8",
+            )
+
+            # Default fails closed
+            p_default = run_cli("domain", "extract", "k8s", str(manifest))
+            self.assertEqual(p_default.returncode, 2, p_default.stdout + p_default.stderr)
+
+            # Repeatable & comma-separated --ignore-kind succeed with header warning
+            p_rep = run_cli(
+                "domain", "extract", "k8s", str(manifest),
+                "--ignore-kind", "ConfigMap", "--ignore-kind", "Namespace",
+            )
+            self.assertEqual(p_rep.returncode, 0, p_rep.stdout + p_rep.stderr)
+            self.assertIn("# WARNING: ignored unmodeled K8s kinds (opt-in): ConfigMap, Namespace", p_rep.stdout)
+            self.assertIn("assume cfg_web_replicas == 2", p_rep.stdout)
+
+            p_csv = run_cli("domain", "extract", "auto", str(manifest), "--ignore-kind", "ConfigMap,Namespace")
+            self.assertEqual(p_csv.returncode, 0, p_csv.stdout + p_csv.stderr)
+            self.assertEqual(p_csv.stdout, p_rep.stdout)
+
+            # Error cases: modeled kinds, *List, empty kind, all-ignored, non-k8s format
+            for label, argv in (
+                ("refuse Ingress", ["domain", "extract", "k8s", str(manifest), "--ignore-kind", "Ingress"]),
+                ("refuse Deployment", ["domain", "extract", "k8s", str(manifest), "--ignore-kind", "Deployment"]),
+                ("refuse List", ["domain", "extract", "k8s", str(manifest), "--ignore-kind", "List"]),
+                ("refuse DeploymentList", ["domain", "extract", "k8s", str(manifest), "--ignore-kind", "DeploymentList"]),
+                ("empty kind", ["domain", "extract", "k8s", str(manifest), "--ignore-kind", ""]),
+                ("trailing comma", ["domain", "extract", "k8s", str(manifest), "--ignore-kind", "ConfigMap,"]),
+                ("all ignored", ["domain", "extract", "k8s", str(only_cfg), "--ignore-kind", "ConfigMap"]),
+                ("non-k8s compose", ["domain", "extract", "compose", str(FIXTURES_DIR / "compose_safe.yml"), "--ignore-kind", "ConfigMap"]),
+                ("auto-detected tf", ["domain", "extract", "auto", str(FIXTURES_DIR / "tf_plan_safe.json"), "--ignore-kind", "ConfigMap"]),
+            ):
+                with self.subTest(label=label):
+                    proc = run_cli(*argv)
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertNotIn("Traceback", proc.stderr)
+
+    def test_extract_terraform_azure_any_and_invalid_cidr_cli(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            az_any = td_p / "azure_any.json"
+            az_any.write_text(
+                json.dumps({
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "azurerm_network_security_group.nsg",
+                                    "mode": "managed",
+                                    "type": "azurerm_network_security_group",
+                                    "name": "nsg",
+                                    "values": {
+                                        "security_rule": [
+                                            {
+                                                "direction": "Inbound",
+                                                "access": "Allow",
+                                                "source_address_prefix": "Any",
+                                                "destination_port_range": "443",
+                                            }
+                                        ]
+                                    },
+                                }
+                            ]
+                        }
+                    }
+                }),
+                encoding="utf-8",
+            )
+            p_az = run_cli("domain", "extract", "terraform", str(az_any))
+            self.assertEqual(p_az.returncode, 0, p_az.stdout + p_az.stderr)
+            self.assertIn("assume has_public_ingress", p_az.stdout)
+
+            bad_cidr = td_p / "bad_cidr.json"
+            bad_cidr.write_text(
+                json.dumps({
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_security_group.bad",
+                                    "mode": "managed",
+                                    "type": "aws_security_group",
+                                    "name": "bad",
+                                    "values": {"ingress": [{"from_port": 443, "to_port": 443, "protocol": "tcp", "cidr_blocks": ["not-a-cidr"]}]},
+                                }
+                            ]
+                        }
+                    }
+                }),
+                encoding="utf-8",
+            )
+            p_bad = run_cli("domain", "extract", "terraform", str(bad_cidr))
+            self.assertEqual(p_bad.returncode, 2, p_bad.stdout + p_bad.stderr)
+            self.assertNotIn("Traceback", p_bad.stderr)
 
 
 @requires_cadical

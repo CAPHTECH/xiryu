@@ -307,6 +307,14 @@ def main() -> None:
         action="store_true",
         help="Also emit a bounded `pool` declaration summarizing extracted items",
     )
+    p_dom_extract.add_argument(
+        "--ignore-kind",
+        action="append",
+        dest="ignore_kinds",
+        default=[],
+        metavar="KIND",
+        help="Opt in to ignoring an unmodeled Kubernetes kind (repeatable or comma-separated; refuses modeled kinds)",
+    )
 
     args = parser.parse_args()
     try:
@@ -649,6 +657,7 @@ def _dispatch(args: argparse.Namespace) -> None:
                 filename=filename,
                 max_replicas=args.max_replicas,
                 emit_pools=bool(args.emit_pools),
+                ignore_kinds=args.ignore_kinds,
             )
             if args.output is not None:
                 try:

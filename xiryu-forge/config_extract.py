@@ -12,6 +12,7 @@ static or dynamic verification specs.
 """
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 import ipaddress
 import json
@@ -875,6 +876,7 @@ _K8S_SUPPORTED_KINDS = frozenset({
     "NetworkPolicy",
     "PodDisruptionBudget",
 })
+_K8S_SUPPORTED_KINDS_LOWER = frozenset(k.lower() for k in _K8S_SUPPORTED_KINDS)
 _K8S_LIST_KINDS = frozenset({
     "List",
     "DeploymentList",
@@ -1264,6 +1266,14 @@ def _is_default_deny_ingress(spec: dict[str, Any]) -> bool:
     return False
 
 
+def _parse_cidr(raw: str, *, context: str = "CIDR") -> ipaddress.IPv4Network | ipaddress.IPv6Network:
+    """Parse a CIDR/IP string into an IPv4/IPv6 network, failing closed on invalid syntax."""
+    try:
+        return ipaddress.ip_network(raw, strict=False)
+    except ValueError as e:
+        raise XiryuError(f"invalid {context} {raw!r}: {e}") from e
+
+
 def _exclude_cidr_list(
     base_net: ipaddress.IPv4Network | ipaddress.IPv6Network,
     except_cidrs: list[Any],
@@ -1271,12 +1281,14 @@ def _exclude_cidr_list(
     """Subtract `except_cidrs` from `base_net` using `address_exclude`."""
     remaining: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = [base_net]
     for raw_exc in except_cidrs:
-        if not isinstance(raw_exc, str) or not raw_exc.strip():
-            continue
-        try:
-            exc_net = ipaddress.ip_network(raw_exc.strip(), strict=False)
-        except ValueError:
-            continue
+        if not isinstance(raw_exc, str):
+            raise XiryuError(
+                f"Kubernetes NetworkPolicy `ipBlock.except` entries must be strings, got {type(raw_exc).__name__}"
+            )
+        s = raw_exc.strip()
+        if not s:
+            raise XiryuError("Kubernetes NetworkPolicy `ipBlock.except` entries cannot be empty")
+        exc_net = _parse_cidr(s, context="Kubernetes NetworkPolicy ipBlock.except CIDR")
         next_remaining: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
         for net in remaining:
             if net.version != exc_net.version:
@@ -1364,17 +1376,14 @@ def _analyze_namespace_netpols(ns_specs: list[dict[str, Any]]) -> tuple[bool, bo
                     exc_list = ipb.get("except")
                     if exc_list is not None and not isinstance(exc_list, list):
                         raise XiryuError("Kubernetes NetworkPolicy `ipBlock.except` must be a list")
-                    if isinstance(cidr, str) and cidr.strip():
-                        try:
-                            base_net = ipaddress.ip_network(cidr.strip(), strict=False)
-                        except ValueError:
-                            base_net = None
-                        if base_net is not None:
-                            for rem in _exclude_cidr_list(base_net, exc_list or []):
-                                if isinstance(rem, ipaddress.IPv4Network):
-                                    v4_nets.append(rem)
-                                else:
-                                    v6_nets.append(rem)
+                    if not isinstance(cidr, str) or not cidr.strip():
+                        raise XiryuError("Kubernetes NetworkPolicy `ipBlock.cidr` must be a non-empty CIDR string")
+                    base_net = _parse_cidr(cidr.strip(), context="Kubernetes NetworkPolicy ipBlock.cidr")
+                    for rem in _exclude_cidr_list(base_net, exc_list or []):
+                        if isinstance(rem, ipaddress.IPv4Network):
+                            v4_nets.append(rem)
+                        else:
+                            v6_nets.append(rem)
 
     ipblock_covers_all = _nets_cover_all(v4_nets, v6_nets)
     if ipblock_covers_all:
@@ -1460,9 +1469,39 @@ def _k8s_pdb_is_effective(spec: dict[str, Any], replicas: int, pdb_name: str) ->
     return False
 
 
-def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -> str:
+def _normalize_ignore_kinds(ignore_kinds: Collection[str]) -> tuple[str, ...]:
+    """Validate and normalize opt-in `--ignore-kind` values, rejecting modeled K8s kinds."""
+    if isinstance(ignore_kinds, (str, bytes)):
+        raise XiryuError("ignore_kinds must be a collection of Kubernetes kind names, not a string")
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw_entry in ignore_kinds:
+        if not isinstance(raw_entry, str):
+            raise XiryuError(f"ignored Kubernetes kind must be a string, got {type(raw_entry).__name__}")
+        _validate_raw_name(raw_entry, "ignored Kubernetes kind")
+        for part in raw_entry.split(","):
+            kind = part.strip()
+            if not kind:
+                raise XiryuError("ignored Kubernetes kind cannot be empty")
+            lowered = kind.lower()
+            if lowered in _K8S_SUPPORTED_KINDS_LOWER or lowered.endswith("list"):
+                raise XiryuError(f"cannot ignore security-modeled Kubernetes kind {kind!r}")
+            if kind not in seen:
+                seen.add(kind)
+                out.append(kind)
+    return tuple(out)
+
+
+def extract_k8s(
+    text: str,
+    *,
+    max_replicas: int = 4,
+    emit_pools: bool = False,
+    ignore_kinds: Collection[str] = (),
+) -> str:
     """Extract Kubernetes manifests (multi-doc YAML or JSON) into `.dsl` declarations."""
     _validate_max_replicas(max_replicas)
+    normalized_ignore = frozenset(_normalize_ignore_kinds(ignore_kinds))
     docs = _try_parse_json_or_yaml(text)
     manifests = _flatten_k8s_docs(docs)
     if not manifests:
@@ -1473,10 +1512,14 @@ def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -
     ingresses: list[tuple[str, str, dict[str, Any]]] = []
     pdbs: list[tuple[str, str, dict[str, Any]]] = []
     netpols: list[tuple[str, str, dict[str, Any]]] = []
+    ignored_seen: set[str] = set()
 
     for m in manifests:
         kind = m["kind"]
         if kind not in _K8S_SUPPORTED_KINDS:
+            if kind in normalized_ignore:
+                ignored_seen.add(kind)
+                continue
             raise XiryuError(
                 f"unsupported Kubernetes kind {kind!r} "
                 f"(supported: {', '.join(sorted(_K8S_SUPPORTED_KINDS))})"
@@ -1518,6 +1561,14 @@ def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -
         elif kind == "NetworkPolicy":
             np_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else f"netpol_{len(netpols)}"
             netpols.append((np_name, ns, spec))
+
+    if not workloads and not services and not ingresses and not pdbs and not netpols:
+        ignored_str = ", ".join(sorted(ignored_seen))
+        raise XiryuError(
+            f"Kubernetes config contains no modeled resources after ignoring kinds: {ignored_str}"
+            if ignored_seen
+            else "Kubernetes config contains no manifest resources"
+        )
 
     used_w_idents: dict[str, str] = {}
     workloads_sorted = sorted(workloads, key=lambda x: (_dsl_ident(x[1]), x[1], x[2], x[0]))
@@ -1701,6 +1752,12 @@ def extract_k8s(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -
 
     used_dsl_vars: set[str] = set()
     lines = _render_header("k8s", max_replicas)
+    if ignored_seen:
+        lines.append(
+            _sanitize_comment(
+                f"# WARNING: ignored unmodeled K8s kinds (opt-in): {', '.join(sorted(ignored_seen))}"
+            )
+        )
     lines.extend(_bool_assume("has_loadbalancer", has_loadbalancer, used_dsl_vars))
     lines.extend(_bool_assume("has_nodeport", has_nodeport, used_dsl_vars))
     lines.extend(_bool_assume("has_public_ingress", has_public_ingress, used_dsl_vars))
@@ -2024,14 +2081,11 @@ def _cidr_list_is_public(cidrs: Any) -> bool:
     v6_nets: list[ipaddress.IPv6Network] = []
     for raw in cidrs:
         if not isinstance(raw, str):
-            continue
+            raise XiryuError(f"CIDR entry must be a string, got {type(raw).__name__}")
         s = raw.strip()
         if not s:
             continue
-        try:
-            net = ipaddress.ip_network(s, strict=False)
-        except ValueError:
-            continue
+        net = _parse_cidr(s)
         if isinstance(net, ipaddress.IPv4Network):
             v4_nets.append(net)
         else:
@@ -2062,6 +2116,42 @@ def _tf_check_sg_ingress_rule(rule: dict[str, Any]) -> tuple[bool, bool]:
     if not pub:
         return False, False
     return True, _tf_sg_rule_touches_db(rule)
+
+
+_AZURE_PUBLIC_PREFIXES = frozenset({"*", "internet", "any"})
+_AZURE_INTERNAL_PREFIXES = frozenset({"virtualnetwork", "azureloadbalancer"})
+_AZURE_NON_CIDR_PREFIXES = _AZURE_PUBLIC_PREFIXES | _AZURE_INTERNAL_PREFIXES
+
+
+def _extract_azure_nsg_rule(rule: dict[str, Any]) -> tuple[bool, bool, list[str]]:
+    """Return `(is_public_inbound_allow, touches_db, cidr_prefixes)` for an Azure NSG rule."""
+    direction = str(rule.get("direction") or "").strip().lower()
+    access = str(rule.get("access") or "").strip().lower()
+    if direction != "inbound" or access != "allow":
+        return False, False, []
+
+    prefixes: list[str] = []
+    sap = rule.get("source_address_prefix")
+    if sap is not None:
+        if not isinstance(sap, str):
+            raise XiryuError(f"Azure NSG `source_address_prefix` must be a string, got {type(sap).__name__}")
+        if sap.strip():
+            prefixes.append(sap.strip())
+    saps = rule.get("source_address_prefixes")
+    if saps is not None:
+        if not isinstance(saps, list):
+            raise XiryuError(f"Azure NSG `source_address_prefixes` must be a list, got {type(saps).__name__}")
+        for x in saps:
+            if not isinstance(x, str):
+                raise XiryuError(f"Azure NSG `source_address_prefixes` entries must be strings, got {type(x).__name__}")
+            if x.strip():
+                prefixes.append(x.strip())
+
+    is_azure_public = any(p.lower() in _AZURE_PUBLIC_PREFIXES for p in prefixes)
+    cidr_prefixes = [p for p in prefixes if p.lower() not in _AZURE_NON_CIDR_PREFIXES]
+    cidrs_public = _cidr_list_is_public(cidr_prefixes)
+    touches_db = _azure_rule_touches_db(rule)
+    return (is_azure_public or cidrs_public), touches_db, cidr_prefixes
 
 
 def _azure_port_spec_includes_db(port_spec: Any) -> bool:
@@ -2427,23 +2517,16 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 for rule in rules:
                     if not isinstance(rule, dict):
                         continue
-                    direction = str(rule.get("direction") or "").strip().lower()
-                    access = str(rule.get("access") or "").strip().lower()
-                    if direction == "inbound" and access == "allow":
-                        prefixes: list[str] = []
-                        if isinstance(rule.get("source_address_prefix"), str):
-                            prefixes.append(rule["source_address_prefix"].strip())
-                        if isinstance(rule.get("source_address_prefixes"), list):
-                            prefixes.extend(str(x).strip() for x in rule["source_address_prefixes"])
-                        touches_db = _azure_rule_touches_db(rule)
-                        sg_all_cidrs.setdefault(nsg_key, []).extend(prefixes)
+                    is_pub_rule, touches_db, cidr_prefixes = _extract_azure_nsg_rule(rule)
+                    if cidr_prefixes:
+                        sg_all_cidrs.setdefault(nsg_key, []).extend(cidr_prefixes)
                         if touches_db:
-                            sg_db_cidrs.setdefault(nsg_key, []).extend(prefixes)
-                        if any(p.lower() in ("*", "internet") for p in prefixes) or _cidr_list_is_public(prefixes):
-                            has_public_ingress = True
-                            res_public = True
-                            if touches_db:
-                                public_db_exposed = True
+                            sg_db_cidrs.setdefault(nsg_key, []).extend(cidr_prefixes)
+                    if is_pub_rule:
+                        has_public_ingress = True
+                        res_public = True
+                        if touches_db:
+                            public_db_exposed = True
 
         if rtype in _TF_DB_TYPES:
             for field in ("vpc_security_group_ids", "security_groups"):
@@ -2554,6 +2637,7 @@ def extract_config(
     filename: str = "",
     max_replicas: int = 4,
     emit_pools: bool = False,
+    ignore_kinds: Collection[str] = (),
 ) -> str:
     """Extract an infrastructure config into a deterministic `.dsl` snippet."""
     if fmt not in SUPPORTED_FORMATS:
@@ -2561,11 +2645,18 @@ def extract_config(
             f"unsupported config format {fmt!r} (expected one of: {', '.join(SUPPORTED_FORMATS)})"
         )
     _validate_max_replicas(max_replicas)
+    if isinstance(ignore_kinds, (str, bytes)):
+        _normalize_ignore_kinds(ignore_kinds)
+    has_ignore_kinds = bool(ignore_kinds)
+    if fmt not in ("auto", "k8s") and has_ignore_kinds:
+        raise XiryuError(f"--ignore-kind is only supported for 'k8s' format, got {fmt!r}")
     actual_fmt = detect_format(text, filename=filename) if fmt == "auto" else fmt
+    if actual_fmt != "k8s" and has_ignore_kinds:
+        raise XiryuError(f"--ignore-kind is only supported for 'k8s' format, detected {actual_fmt!r}")
     if actual_fmt == "compose":
         return extract_compose(text, max_replicas=max_replicas, emit_pools=emit_pools)
     if actual_fmt == "k8s":
-        return extract_k8s(text, max_replicas=max_replicas, emit_pools=emit_pools)
+        return extract_k8s(text, max_replicas=max_replicas, emit_pools=emit_pools, ignore_kinds=ignore_kinds)
     if actual_fmt == "terraform":
         return extract_terraform(text, max_replicas=max_replicas, emit_pools=emit_pools)
     raise XiryuError(f"unsupported config format {actual_fmt!r}")
