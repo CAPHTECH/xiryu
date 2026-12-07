@@ -1,0 +1,897 @@
+"""Comprehensive unit tests for `xiryu-forge/sql_extract.py`."""
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from unittest import mock
+
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+if _TESTS_DIR not in sys.path:
+    sys.path.insert(0, _TESTS_DIR)
+
+import helpers  # noqa: F401 — ensures `xiryu-forge` is on sys.path
+
+from runner import XiryuError
+import sql_extract as se
+from sql_extract import SUPPORTED_DIALECTS, SqlExtractError, extract_sql_migration
+
+
+class SqlExtractPublicApiContractTest(unittest.TestCase):
+    def test_error_subclasses_xiryu_error_and_supported_dialects(self):
+        self.assertTrue(issubclass(SqlExtractError, XiryuError))
+        self.assertEqual(SUPPORTED_DIALECTS, ("postgres", "mysql"))
+
+    def test_stdin_extraction_with_horizon_and_checks(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (
+                id SERIAL PRIMARY KEY,
+                email TEXT NOT NULL UNIQUE,
+                deleted_at TIMESTAMPTZ
+            );
+            ALTER TABLE users ADD COLUMN nickname TEXT DEFAULT 'anon';
+            CREATE INDEX CONCURRENTLY idx_users_nick ON users (nickname);
+            """
+        )
+        with mock.patch("sys.stdin", io.StringIO(sql)):
+            out = extract_sql_migration(
+                ["-"],
+                dialect="postgres",
+                allow_rollback=True,
+                horizon=10,
+                checks=["read_write_safety", "zero_downtime_lock"],
+            )
+        expected = textwrap.dedent(
+            """\
+            dialect postgres
+            horizon 10
+
+            table users {
+              col id pk default
+              col email not_null unique
+              col deleted_at nullable soft_delete
+            }
+
+            migration allow_rollback {
+              add_column users.nickname nullable default
+              create_index users.nickname concurrently
+            }
+
+            check read_write_safety, zero_downtime_lock
+            """
+        )
+        self.assertEqual(out, expected)
+
+
+class PostgresExpandContractDirectoryTest(unittest.TestCase):
+    def test_full_postgres_expand_contract_multifile_with_toml_and_pragma(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mig_dir = Path(tmp) / "migrations"
+            mig_dir.mkdir()
+
+            (mig_dir / "001_users.sql").write_text(
+                textwrap.dedent(
+                    """\
+                    -- Initial users & orders baseline
+                    CREATE TABLE public.users (
+                        id BIGSERIAL PRIMARY KEY,
+                        email VARCHAR(255) NOT NULL UNIQUE,
+                        deleted_at TIMESTAMP WITH TIME ZONE NULL
+                    );
+
+                    CREATE TABLE public.orders (
+                        id SERIAL PRIMARY KEY,
+                        user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+                        total_cents INTEGER NOT NULL DEFAULT 0
+                    );
+                    """
+                ),
+                encoding="utf-8",
+            )
+
+            (mig_dir / "002_add_contact_email.sql").write_text(
+                textwrap.dedent(
+                    """\
+                    SET lock_timeout = '2s';
+                    SET statement_timeout = '30s';
+                    ALTER TABLE public.users ADD COLUMN contact_email VARCHAR(255);
+                    CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_users_contact_email
+                        ON public.users (contact_email);
+                    -- xiryu: rolling_deploy v1 -> v1_dual
+                    """
+                ),
+                encoding="utf-8",
+            )
+
+            (mig_dir / "003_backfill_and_validate.sql").write_text(
+                textwrap.dedent(
+                    """\
+                    BEGIN TRANSACTION;
+                    UPDATE public.users
+                       SET contact_email = COALESCE(email, 'placeholder@example.com')
+                     WHERE contact_email IS NULL;
+                    ALTER TABLE public.users
+                        ADD CONSTRAINT chk_users_contact_email_nn
+                        CHECK (contact_email IS NOT NULL) NOT VALID;
+                    COMMIT;
+
+                    ALTER TABLE public.users VALIDATE CONSTRAINT chk_users_contact_email_nn;
+                    ALTER TABLE public.users ALTER COLUMN contact_email SET NOT NULL;
+                    ALTER TABLE public.users ALTER COLUMN email DROP NOT NULL;
+                    """
+                ),
+                encoding="utf-8",
+            )
+
+            (mig_dir / "004_drop_old_email.sql").write_text(
+                textwrap.dedent(
+                    """\
+                    ALTER TABLE public.users DROP COLUMN IF EXISTS email RESTRICT;
+                    """
+                ),
+                encoding="utf-8",
+            )
+
+            rel_toml = Path(tmp) / "releases.toml"
+            rel_toml.write_text(
+                textwrap.dedent(
+                    """\
+                    dialect = "postgres"
+                    allow_rollback = true
+                    initial_release = "v1"
+                    checks = ["read_write_safety", "backfill_safety", "zero_downtime_lock"]
+
+                    [[releases]]
+                    name = "v1"
+                    reads = ["users.email", "orders.total_cents"]
+                    writes = ["users.email", "orders.user_id", "orders.total_cents"]
+                    soft_deletes = ["users"]
+
+                    [[releases]]
+                    name = "v1_dual"
+                    reads = ["users.email", "orders.total_cents"]
+                    writes = ["users.email", "users.contact_email", "orders.user_id", "orders.total_cents"]
+
+                    [[releases]]
+                    name = "v2"
+                    reads = ["users.contact_email", "orders.total_cents"]
+                    writes = ["users.contact_email", "orders.user_id", "orders.total_cents"]
+                    hard_deletes = ["orders"]
+
+                    [[deploy_after]]
+                    after_file = "003_backfill_and_validate.sql"
+                    from = "v1_dual"
+                    to = "v2"
+                    """
+                ),
+                encoding="utf-8",
+            )
+
+            sqlm = extract_sql_migration([mig_dir], releases_path=rel_toml)
+
+        expected = textwrap.dedent(
+            """\
+            dialect postgres
+
+            table users {
+              col id pk default
+              col email not_null unique
+              col deleted_at nullable soft_delete
+            }
+
+            table orders {
+              col id pk default
+              col user_id not_null
+              col total_cents not_null default
+              fk user_id -> users.id on_delete cascade
+            }
+
+            release v1 {
+              reads: [users.email, orders.total_cents]
+              writes: [users.email, orders.user_id, orders.total_cents]
+              soft_deletes: [users]
+            }
+
+            release v1_dual {
+              reads: [users.email, orders.total_cents]
+              writes: [users.email, users.contact_email, orders.user_id, orders.total_cents]
+            }
+
+            release v2 {
+              reads: [users.contact_email, orders.total_cents]
+              writes: [users.contact_email, orders.user_id, orders.total_cents]
+              hard_deletes: [orders]
+            }
+
+            initial_release v1
+
+            migration allow_rollback {
+              add_column users.contact_email nullable
+              create_index users.contact_email unique concurrently
+              rolling_deploy v1 -> v1_dual
+              backfill users.contact_email
+              add_check_not_null users.contact_email not_valid
+              validate_check users.contact_email
+              set_not_null users.contact_email
+              drop_not_null users.email
+              rolling_deploy v1_dual -> v2
+              drop_column users.email
+            }
+
+            check read_write_safety, backfill_safety, zero_downtime_lock
+            """
+        )
+        self.assertEqual(sqlm, expected)
+
+    def test_preexisting_manifest_tables_json_and_after_step_deploy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sql_file = Path(tmp) / "010_add_org_fk.sql"
+            sql_file.write_text(
+                textwrap.dedent(
+                    """\
+                    ALTER TABLE memberships ADD COLUMN org_id INT;
+                    UPDATE memberships SET org_id = 1 WHERE org_id IS NULL;
+                    ALTER TABLE memberships
+                        ADD CONSTRAINT fk_memberships_org
+                        FOREIGN KEY (org_id) REFERENCES orgs(id) ON DELETE NO ACTION NOT VALID;
+                    ALTER TABLE memberships VALIDATE CONSTRAINT fk_memberships_org;
+                    -- xiryu: start_deploy v1 -> v2
+                    -- xiryu: complete_deploy v1 -> v2
+                    ALTER TABLE memberships DROP CONSTRAINT fk_memberships_org;
+                    """
+                ),
+                encoding="utf-8",
+            )
+            manifest_json = Path(tmp) / "releases.json"
+            manifest_json.write_text(
+                json.dumps(
+                    {
+                        "dialect": "postgres",
+                        "tables": [
+                            {
+                                "name": "memberships",
+                                "columns": [
+                                    {"name": "id", "pk": True, "default": True},
+                                    {"name": "user_email", "not_null": True},
+                                ],
+                                "fks": [
+                                    {"col": "id", "ref": "orgs.id", "on_delete": "restrict", "name": "legacy_fk"}
+                                ],
+                            },
+                            {
+                                "name": "orgs",
+                                "columns": [
+                                    {"name": "id", "pk": True, "default": True},
+                                    {"name": "slug", "not_null": True, "unique": True},
+                                ],
+                            },
+                        ],
+                        "releases": [
+                            {"name": "v0", "reads": ["orgs.slug"], "writes": ["orgs.slug"]},
+                            {"name": "v1", "reads": ["memberships.user_email"], "writes": ["memberships.user_email"]},
+                            {
+                                "name": "v2",
+                                "reads": ["memberships.user_email", "memberships.org_id"],
+                                "writes": ["memberships.user_email", "memberships.org_id"],
+                            },
+                        ],
+                        "deploy_after": [
+                            {"after_step": 1, "from": "v0", "to": "v1"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            out = extract_sql_migration([sql_file], releases_path=manifest_json)
+
+        # Notice topological sort emits `orgs` before `memberships` even though JSON listed `memberships` first!
+        self.assertIn("table orgs {\n  col id pk default\n  col slug not_null unique\n}", out)
+        self.assertLess(out.index("table orgs {"), out.index("table memberships {"))
+        self.assertIn("fk id -> orgs.id on_delete restrict", out)
+        self.assertIn(
+            textwrap.dedent(
+                """\
+                migration {
+                  add_column memberships.org_id nullable
+                  rolling_deploy v0 -> v1
+                  backfill memberships.org_id
+                  add_fk memberships.org_id -> orgs.id on_delete restrict not_valid
+                  validate_fk memberships.org_id
+                  start_deploy v1 -> v2
+                  complete_deploy v1 -> v2
+                  drop_fk memberships.org_id
+                }"""
+            ),
+            out,
+        )
+
+
+class MySqlDdlAndLockSemanticsTest(unittest.TestCase):
+    def test_mysql_modify_change_and_create_index_lock_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "mysql_mig.sql"
+            f.write_text(
+                textwrap.dedent(
+                    """\
+                    SET @@SESSION.lock_wait_timeout = 5;
+                    CREATE TABLE `accounts` (
+                        `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        `legacy_name` VARCHAR(120) NULL DEFAULT NULL,
+                        `status` VARCHAR(32) NOT NULL DEFAULT 'active',
+                        `is_removed` TINYINT(1) NOT NULL DEFAULT 0, -- xiryu: soft_delete
+                        UNIQUE KEY `uq_accounts_status_id` (`id`)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+                    START TRANSACTION;
+                    UPDATE `accounts` SET `legacy_name` = 'unknown' WHERE `legacy_name` IS NULL;
+                    COMMIT;
+
+                    ALTER TABLE `accounts`
+                        MODIFY COLUMN `legacy_name` VARCHAR(120) NOT NULL DEFAULT 'unknown',
+                        ALGORITHM=INPLACE, LOCK=NONE;
+
+                    ALTER TABLE `accounts`
+                        CHANGE COLUMN `legacy_name` `display_name` VARCHAR(120) NULL,
+                        LOCK NONE;
+
+                    CREATE INDEX `idx_accounts_display` ON `accounts` (`display_name`)
+                        ALGORITHM = INPLACE LOCK = NONE;
+                    """
+                ),
+                encoding="utf-8",
+            )
+
+            out = extract_sql_migration([f], dialect="mysql")
+
+        expected = textwrap.dedent(
+            """\
+            dialect mysql
+
+            table accounts {
+              col id pk default
+              col legacy_name nullable
+              col status not_null default
+              col is_removed not_null default soft_delete
+            }
+
+            migration {
+              backfill accounts.legacy_name
+              set_default accounts.legacy_name
+              set_not_null accounts.legacy_name lock_none
+              rename_column accounts.legacy_name -> display_name
+              drop_default accounts.display_name
+              drop_not_null accounts.display_name
+              create_index accounts.display_name lock_none
+            }
+            """
+        )
+        self.assertEqual(out, expected)
+
+    def test_mysql_algorithm_copy_or_lock_exclusive_suppresses_lock_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "mysql_copy.sql"
+            f.write_text(
+                textwrap.dedent(
+                    """\
+                    CREATE TABLE items (
+                        id INT AUTO_INCREMENT PRIMARY KEY,
+                        sku VARCHAR(64),
+                        code VARCHAR(64),
+                        tag VARCHAR(64)
+                    );
+                    -- INSTANT alone emits lock_none
+                    ALTER TABLE items MODIFY COLUMN sku VARCHAR(64) NOT NULL, ALGORITHM=INSTANT;
+                    -- INSTANT + LOCK=EXCLUSIVE does NOT emit lock_none
+                    CREATE UNIQUE INDEX idx_code ON items (code) ALGORITHM=INSTANT LOCK=EXCLUSIVE;
+                    -- ALGORITHM=COPY + LOCK=SHARED does NOT emit lock_none
+                    CREATE INDEX idx_tag ON items (tag) ALGORITHM=COPY LOCK=SHARED;
+                    """
+                ),
+                encoding="utf-8",
+            )
+            out = extract_sql_migration([f], dialect="mysql")
+
+        self.assertIn("  set_not_null items.sku lock_none\n", out)
+        self.assertIn("  create_index items.code unique\n", out)
+        self.assertNotIn("items.code unique lock_none", out)
+        self.assertIn("  create_index items.tag\n", out)
+
+
+class GrammarQuotingAndChainedAlterTest(unittest.TestCase):
+    def test_comma_chained_alter_table_quoted_idents_and_comments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "chained.sql"
+            f.write_text(
+                textwrap.dedent(
+                    """\
+                    /* Multi-line header block comment
+                       with 'quotes' and ; semicolons inside! */
+                    CREATE TABLE "public"."customers" (
+                        "id" INT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                        "old_phone" VARCHAR(32) DEFAULT '000-0000', -- inline comment with 'quote'
+                        "tier" VARCHAR(16) NULL,
+                        -- xiryu: soft_delete
+                        "archived_at" TIMESTAMPTZ
+                    );
+
+                    CREATE TABLE "public"."invoices" (
+                        "id" SERIAL PRIMARY KEY,
+                        "cust_id" INT NOT NULL
+                    );
+
+                    ALTER TABLE ONLY "public"."customers"
+                        ADD COLUMN "email" VARCHAR(255) DEFAULT 'it''s_ok@example.com',
+                        RENAME COLUMN "old_phone" TO "phone",
+                        ALTER COLUMN "phone" DROP DEFAULT,
+                        ALTER COLUMN "tier" SET DEFAULT 'free',
+                        ADD CONSTRAINT "uq_customers_email" UNIQUE ("email");
+
+                    ALTER TABLE "public"."invoices"
+                        ADD CONSTRAINT "fk_inv_cust"
+                            FOREIGN KEY ("cust_id") REFERENCES "public"."customers"("id")
+                            ON DELETE SET NULL NOT VALID,
+                        VALIDATE CONSTRAINT "fk_inv_cust";
+
+                    /* Multi-column non-unique index projects to first column after checking all columns */
+                    CREATE INDEX idx_cust_phone_tier ON "public"."customers" USING btree ("phone", "tier" DESC);
+                    """
+                ),
+                encoding="utf-8",
+            )
+            out = extract_sql_migration([f])
+
+        expected = textwrap.dedent(
+            """\
+            dialect postgres
+
+            table customers {
+              col id pk default
+              col old_phone nullable default
+              col tier nullable
+              col archived_at nullable soft_delete
+            }
+
+            table invoices {
+              col id pk default
+              col cust_id not_null
+            }
+
+            migration {
+              add_column customers.email nullable default
+              rename_column customers.old_phone -> phone
+              drop_default customers.phone
+              set_default customers.tier
+              create_index customers.email unique
+              add_fk invoices.cust_id -> customers.id on_delete set_null not_valid
+              validate_fk invoices.cust_id
+              create_index customers.phone
+            }
+            """
+        )
+        self.assertEqual(out, expected)
+
+    def test_add_column_inline_references_and_drop_check_constraint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "inline_fk.sql"
+            f.write_text(
+                textwrap.dedent(
+                    """\
+                    CREATE TABLE teams (
+                        id SERIAL PRIMARY KEY,
+                        name TEXT,
+                        CONSTRAINT chk_teams_name_nn CHECK ((name IS NOT NULL))
+                    );
+                    CREATE TABLE members (
+                        id SERIAL PRIMARY KEY
+                    );
+                    ALTER TABLE members
+                        ADD COLUMN team_id INT NOT NULL DEFAULT 1 REFERENCES teams(id) ON DELETE RESTRICT;
+                    ALTER TABLE teams DROP CONSTRAINT chk_teams_name_nn;
+                    """
+                ),
+                encoding="utf-8",
+            )
+            out = extract_sql_migration([f])
+
+        self.assertIn("col name not_null", out)
+        self.assertIn("  add_column members.team_id not_null default\n", out)
+        self.assertIn("  add_fk members.team_id -> teams.id on_delete restrict\n", out)
+        self.assertIn("  drop_not_null teams.name\n", out)
+
+    def test_mid_migration_create_table_and_lexicographical_dir_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            # Write files in reverse filesystem creation order to verify lexicographical filename sort
+            (d / "003_audit_table.sql").write_text(
+                textwrap.dedent(
+                    """\
+                    CREATE TABLE audit_events (
+                        id SERIAL PRIMARY KEY,
+                        user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        ext_ref TEXT REFERENCES users(external_code) ON DELETE SET NULL,
+                        UNIQUE KEY uq_audit_ext (ext_ref) USING BTREE
+                    );
+                    """
+                ),
+                encoding="utf-8",
+            )
+            (d / "002_add_external_code.sql").write_text(
+                textwrap.dedent(
+                    """\
+                    ALTER TABLE users ADD COLUMN external_code TEXT UNIQUE;
+                    """
+                ),
+                encoding="utf-8",
+            )
+            (d / "001_init.sql").write_text(
+                textwrap.dedent(
+                    """\
+                    CREATE TABLE users (
+                        id SERIAL PRIMARY KEY
+                    );
+                    """
+                ),
+                encoding="utf-8",
+            )
+
+            out = extract_sql_migration([d])
+
+        self.assertIn("table audit_events {", out)
+        self.assertIn("  col ext_ref nullable unique\n", out)
+        self.assertIn("  fk user_id -> users.id on_delete cascade\n", out)
+        # Because `users.external_code` is added in migration (not baseline `table users`),
+        # the FK to `users.external_code` is lowered cleanly as `add_fk` after `add_column`!
+        self.assertIn(
+            textwrap.dedent(
+                """\
+                migration {
+                  add_column users.external_code nullable unique
+                  add_fk audit_events.ext_ref -> users.external_code on_delete set_null
+                }"""
+            ),
+            out,
+        )
+
+
+class FailClosedRejectionTest(unittest.TestCase):
+    def _assert_sql_fails(
+        self,
+        sql_text: str,
+        *,
+        dialect: str = "postgres",
+        expected_fragment: str = "",
+        expected_line: int | None = None,
+    ) -> SqlExtractError:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "bad_mig.sql"
+            p.write_text(sql_text, encoding="utf-8")
+            with self.assertRaises(SqlExtractError) as ctx:
+                extract_sql_migration([p], dialect=dialect)
+        err = ctx.exception
+        msg = str(err)
+        self.assertNotIn("\n", msg, "SqlExtractError message must be single-line")
+        self.assertIn("bad_mig.sql", msg)
+        if expected_line is not None:
+            self.assertIn(f"bad_mig.sql:{expected_line}", msg)
+        if expected_fragment:
+            self.assertIn(expected_fragment, msg)
+        return err
+
+    def test_reject_create_index_concurrently_inside_transaction_postgres(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT);
+            BEGIN;
+            CREATE INDEX CONCURRENTLY idx_users_email ON users (email);
+            COMMIT;
+            """
+        )
+        self._assert_sql_fails(
+            sql,
+            dialect="postgres",
+            expected_fragment="CREATE INDEX CONCURRENTLY cannot run inside a transaction block",
+            expected_line=3,
+        )
+
+    def test_reject_unclosed_begin_at_eof(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT);
+            BEGIN WORK;
+            ALTER TABLE users ADD COLUMN bio TEXT;
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="unclosed BEGIN", expected_line=2)
+
+    def test_reject_rollback_in_migration(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT);
+            BEGIN;
+            ALTER TABLE users ADD COLUMN bio TEXT;
+            ROLLBACK;
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="ROLLBACK", expected_line=4)
+
+    def test_reject_commit_without_begin(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id SERIAL PRIMARY KEY);
+            COMMIT;
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="COMMIT without an active transaction", expected_line=2)
+
+    def test_reject_unknown_validate_constraint(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT);
+            ALTER TABLE users VALIDATE CONSTRAINT chk_does_not_exist;
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="unknown constraint 'chk_does_not_exist'", expected_line=2)
+
+    def test_reject_unknown_drop_constraint(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT);
+            ALTER TABLE users DROP CONSTRAINT fk_nonexistent;
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="unknown constraint 'fk_nonexistent'", expected_line=2)
+
+    def test_reject_drop_column_cascade(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT);
+            ALTER TABLE users DROP COLUMN email CASCADE;
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="CASCADE", expected_line=2)
+
+    def test_reject_drop_table(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id SERIAL PRIMARY KEY);
+            DROP TABLE users;
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="DROP", expected_line=2)
+
+    def test_reject_truncate_delete_insert(self):
+        for bad_stmt in (
+            "TRUNCATE TABLE users;",
+            "DELETE FROM users WHERE id = 1;",
+            "INSERT INTO users (id) VALUES (1);",
+        ):
+            with self.subTest(stmt=bad_stmt):
+                self._assert_sql_fails(f"CREATE TABLE users (id INT PRIMARY KEY);\n{bad_stmt}\n", expected_line=2)
+
+    def test_reject_update_without_where_is_null(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT);
+            UPDATE users SET email = 'admin@example.com';
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="WHERE email IS NULL", expected_line=2)
+
+    def test_reject_update_with_arbitrary_where_predicate(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT);
+            UPDATE users SET email = 'admin@example.com' WHERE id = 1;
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="WHERE <col> IS NULL", expected_line=2)
+
+    def test_reject_update_with_mismatched_where_column(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT, phone TEXT);
+            UPDATE users SET email = 'a@b.com' WHERE phone IS NULL;
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="must match WHERE", expected_line=2)
+
+    def test_reject_update_setting_null_literal_or_cast_null(self):
+        for null_expr in ("NULL", "(NULL)", "NULL::text", "CAST(NULL AS TEXT)", "email"):
+            with self.subTest(expr=null_expr):
+                sql = f"CREATE TABLE users (id INT PRIMARY KEY, email TEXT);\nUPDATE users SET email = {null_expr} WHERE email IS NULL;\n"
+                self._assert_sql_fails(sql, expected_line=2)
+
+    def test_reject_do_dollar_quoted_plpgsql_block(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT);
+            DO $$
+            BEGIN
+                PERFORM 1;
+            END
+            $$;
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="DO", expected_line=2)
+
+    def test_reject_create_trigger_function_and_grant(self):
+        for stmt in (
+            "CREATE FUNCTION f() RETURNS trigger AS $$ BEGIN RETURN NEW; END; $$ LANGUAGE plpgsql;",
+            "CREATE TRIGGER trg AFTER INSERT ON users FOR EACH ROW EXECUTE FUNCTION f();",
+            "GRANT SELECT ON users TO readonly_role;",
+            "ALTER TYPE user_role ADD VALUE 'superadmin';",
+        ):
+            with self.subTest(stmt=stmt):
+                self._assert_sql_fails(f"CREATE TABLE users (id INT PRIMARY KEY);\n{stmt}\n", expected_line=2)
+
+    def test_reject_alter_column_type(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id SERIAL PRIMARY KEY, age INT);
+            ALTER TABLE users ALTER COLUMN age TYPE BIGINT;
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="TYPE", expected_line=2)
+
+    def test_reject_alter_column_set_data_type(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id SERIAL PRIMARY KEY, age INT);
+            ALTER TABLE users ALTER COLUMN age SET DATA TYPE BIGINT;
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="SET DATA TYPE", expected_line=2)
+
+    def test_reject_mysql_pure_type_modify_column(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id INT PRIMARY KEY, age INT);
+            ALTER TABLE users MODIFY COLUMN age BIGINT;
+            """
+        )
+        self._assert_sql_fails(sql, dialect="mysql", expected_fragment="data-type change", expected_line=2)
+
+    def test_reject_composite_foreign_key_primary_key_and_unique(self):
+        sql_fk = textwrap.dedent(
+            """\
+            CREATE TABLE parents (a INT, b INT, id INT PRIMARY KEY);
+            CREATE TABLE children (
+                id INT PRIMARY KEY,
+                a INT,
+                b INT,
+                FOREIGN KEY (a, b) REFERENCES parents(a, b)
+            );
+            """
+        )
+        self._assert_sql_fails(sql_fk, expected_fragment="composite multi-column FOREIGN KEY")
+
+        sql_pk = "CREATE TABLE t (a INT, b INT, PRIMARY KEY (a, b));\n"
+        self._assert_sql_fails(sql_pk, expected_fragment="composite multi-column PRIMARY KEY")
+
+        sql_uq = "CREATE TABLE t (id INT PRIMARY KEY, a INT, b INT, UNIQUE (a, b));\n"
+        self._assert_sql_fails(sql_uq, expected_fragment="composite multi-column UNIQUE")
+
+    def test_reject_partial_or_composite_or_expression_unique_index(self):
+        sql_partial = textwrap.dedent(
+            """\
+            CREATE TABLE users (id INT PRIMARY KEY, email TEXT, deleted_at TIMESTAMPTZ);
+            CREATE UNIQUE INDEX CONCURRENTLY idx_u_email ON users (email) WHERE deleted_at IS NULL;
+            """
+        )
+        self._assert_sql_fails(sql_partial, expected_fragment="partial CREATE UNIQUE INDEX")
+
+        sql_comp = textwrap.dedent(
+            """\
+            CREATE TABLE users (id INT PRIMARY KEY, org_id INT, email TEXT);
+            CREATE UNIQUE INDEX idx_u_org_email ON users (org_id, email);
+            """
+        )
+        self._assert_sql_fails(sql_comp, expected_fragment="composite CREATE UNIQUE INDEX")
+
+        sql_expr = textwrap.dedent(
+            """\
+            CREATE TABLE users (id INT PRIMARY KEY, email TEXT);
+            CREATE UNIQUE INDEX idx_u_lower ON users (LOWER(email));
+            """
+        )
+        self._assert_sql_fails(sql_expr, expected_fragment="expression index key")
+
+    def test_reject_arbitrary_check_constraint(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id INT PRIMARY KEY, age INT);
+            ALTER TABLE users ADD CONSTRAINT chk_age_pos CHECK (age > 0);
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="CHECK (<col> IS NOT NULL)")
+
+    def test_reject_conflicting_multi_schema_same_table(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE tenant_a.users (id INT PRIMARY KEY, email TEXT);
+            ALTER TABLE tenant_b.users ADD COLUMN name TEXT;
+            """
+        )
+        self._assert_sql_fails(sql, expected_fragment="conflicting schemas 'tenant_a' and 'tenant_b'")
+
+    def test_reject_unsafe_set_foreign_key_checks(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (id INT PRIMARY KEY);
+            SET FOREIGN_KEY_CHECKS = 0;
+            """
+        )
+        self._assert_sql_fails(sql, dialect="mysql", expected_fragment="FOREIGN_KEY_CHECKS", expected_line=2)
+
+    def test_reject_unresolvable_table_or_column(self):
+        self._assert_sql_fails(
+            "ALTER TABLE missing_tbl ADD COLUMN x INT;\n",
+            expected_fragment="undeclared table 'missing_tbl'",
+        )
+        self._assert_sql_fails(
+            "CREATE TABLE users (id INT PRIMARY KEY);\nALTER TABLE users DROP COLUMN missing_col;\n",
+            expected_fragment="column 'missing_col' does not exist",
+        )
+
+    def test_reject_empty_directory_and_missing_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_dir = Path(tmp) / "empty_migs"
+            empty_dir.mkdir()
+            with self.assertRaises(SqlExtractError) as ctx:
+                extract_sql_migration([empty_dir])
+            self.assertIn("no .sql", str(ctx.exception))
+
+            missing = Path(tmp) / "does_not_exist.sql"
+            with self.assertRaises(SqlExtractError):
+                extract_sql_migration([missing])
+
+    def test_reject_unknown_xiryu_pragma_and_undeclared_deploy_release(self):
+        self._assert_sql_fails(
+            "CREATE TABLE users (id INT PRIMARY KEY);\n-- xiryu: typo_pragma v1 -> v2\n",
+            expected_fragment="unrecognized -- xiryu: directive",
+            expected_line=2,
+        )
+        self._assert_sql_fails(
+            "CREATE TABLE users (id INT PRIMARY KEY);\n-- xiryu: rolling_deploy v1 -> v2\n",
+            expected_fragment="undeclared release 'v1'",
+        )
+
+    def test_reject_invalid_manifest_and_parameters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sql_p = Path(tmp) / "001.sql"
+            sql_p.write_text("CREATE TABLE users (id INT PRIMARY KEY);\n", encoding="utf-8")
+
+            with self.assertRaises(SqlExtractError):
+                extract_sql_migration([sql_p], dialect="sqlite")
+
+            with self.assertRaises(SqlExtractError):
+                extract_sql_migration([sql_p], horizon=-1)
+
+            with self.assertRaises(SqlExtractError):
+                extract_sql_migration([sql_p], checks=["nonexistent_policy"])
+
+            bad_rel = Path(tmp) / "bad_releases.toml"
+            bad_rel.write_text(
+                textwrap.dedent(
+                    """\
+                    [[releases]]
+                    name = "v1"
+                    reads = ["nonexistent_table.id"]
+                    writes = []
+                    """
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(SqlExtractError) as ctx:
+                extract_sql_migration([sql_p], releases_path=bad_rel)
+            self.assertIn("unknown table 'nonexistent_table'", str(ctx.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()
