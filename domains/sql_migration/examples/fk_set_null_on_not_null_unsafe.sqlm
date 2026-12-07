@@ -1,0 +1,20 @@
+# Hard-deleting parent row fails when child FK uses ON DELETE SET NULL on a NOT NULL column
+dialect postgres
+
+table teams {
+  col id pk
+}
+
+table members {
+  col id pk
+  col team_id not_null
+  fk team_id -> teams.id on_delete set_null
+}
+
+release v1 {
+  reads: [teams.id, members.id]
+  writes: [members.id, members.team_id]
+  hard_deletes: [teams]
+}
+
+initial_release v1

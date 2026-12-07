@@ -1,0 +1,8 @@
+# Contradictory assumption on initially existing primary key column yields VACUOUS
+dialect postgres
+
+table users {
+  col id pk
+}
+
+assume !col_exists(users.id)

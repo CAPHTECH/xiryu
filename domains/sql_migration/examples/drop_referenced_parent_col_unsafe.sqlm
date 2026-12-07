@@ -1,0 +1,17 @@
+# Dropping a parent column still referenced by an active child foreign key fails
+dialect postgres
+
+table orgs {
+  col id pk
+  col ext_id not_null unique
+}
+
+table webhooks {
+  col id pk
+  col org_ext_id not_null
+  fk org_ext_id -> orgs.ext_id on_delete cascade
+}
+
+migration {
+  drop_column orgs.ext_id
+}

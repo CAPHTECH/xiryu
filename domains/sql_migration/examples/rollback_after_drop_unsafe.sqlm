@@ -1,0 +1,24 @@
+# Destructive DROP COLUMN breaks application release rollback from v2 back to v1
+dialect postgres
+
+table users {
+  col id pk
+  col legacy_token nullable
+}
+
+release v1 {
+  reads: [users.id, users.legacy_token]
+  writes: [users.id, users.legacy_token]
+}
+
+release v2 {
+  reads: [users.id]
+  writes: [users.id]
+}
+
+initial_release v1
+
+migration allow_rollback {
+  rolling_deploy v1 -> v2
+  drop_column users.legacy_token
+}

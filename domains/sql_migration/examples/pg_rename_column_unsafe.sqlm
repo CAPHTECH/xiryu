@@ -1,0 +1,24 @@
+# Unsafe in-place RENAME COLUMN while v1 pods still read/write users.email
+dialect postgres
+
+table users {
+  col id pk
+  col email not_null
+}
+
+release v1 {
+  reads: [users.id, users.email]
+  writes: [users.id, users.email]
+}
+
+release v2 {
+  reads: [users.id, users.contact_email]
+  writes: [users.id, users.contact_email]
+}
+
+initial_release v1
+
+migration {
+  rename_column users.email -> contact_email
+  rolling_deploy v1 -> v2
+}

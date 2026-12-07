@@ -1,0 +1,16 @@
+# MySQL ADD FOREIGN KEY referencing a non-unique parent column fails FK integrity
+dialect mysql
+
+table tenants {
+  col id pk
+  col code not_null
+}
+
+table buckets {
+  col id pk
+  col tenant_code not_null
+}
+
+migration {
+  add_fk buckets.tenant_code -> tenants.code on_delete restrict lock_none
+}

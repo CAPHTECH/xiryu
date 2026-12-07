@@ -1,0 +1,32 @@
+# Mixed-pod rolling deployment hazard: v2 begins soft-deleting users while draining v1 pods
+# still read orders without filtering users.deleted_at
+dialect postgres
+
+table users {
+  col id pk
+  col deleted_at nullable
+  soft_delete deleted_at
+}
+
+table orders {
+  col id pk
+  col user_id not_null
+  fk user_id -> users.id on_delete restrict
+}
+
+release v1 {
+  reads: [orders.id, orders.user_id]
+  writes: [orders.id, orders.user_id]
+}
+
+release v2 {
+  reads: [orders.id, orders.user_id, users.deleted_at]
+  writes: [orders.id, orders.user_id]
+  soft_deletes: [users]
+}
+
+initial_release v1
+
+migration {
+  rolling_deploy v1 -> v2 (pods: 4, min_ready: 3)
+}

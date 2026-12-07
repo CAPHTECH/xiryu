@@ -1,0 +1,20 @@
+# MySQL hard-delete blocked by ON DELETE SET NULL on a NOT NULL child column
+dialect mysql
+
+table departments {
+  col id pk
+}
+
+table employees {
+  col id pk
+  col dept_id not_null
+  fk dept_id -> departments.id on_delete set_null
+}
+
+release v1 {
+  reads: [departments.id, employees.id]
+  writes: [employees.id, employees.dept_id]
+  hard_deletes: [departments]
+}
+
+initial_release v1

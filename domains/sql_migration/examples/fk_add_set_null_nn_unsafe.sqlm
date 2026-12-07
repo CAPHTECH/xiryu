@@ -1,0 +1,23 @@
+# Adding an ON DELETE SET NULL foreign key on a NOT NULL child column breaks parent hard-delete
+dialect postgres
+
+table teams {
+  col id pk
+}
+
+table tasks {
+  col id pk
+  col team_id not_null
+}
+
+release v1 {
+  reads: [teams.id, tasks.id]
+  writes: [tasks.id, tasks.team_id]
+  hard_deletes: [teams]
+}
+
+initial_release v1
+
+migration {
+  add_fk tasks.team_id -> teams.id on_delete set_null not_valid
+}

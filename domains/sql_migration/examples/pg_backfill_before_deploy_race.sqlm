@@ -1,0 +1,27 @@
+# Unsafe backfill before old release v1 finishes draining: v1 re-introduces NULL rows
+dialect postgres
+
+table users {
+  col id pk
+  col email not_null
+}
+
+release v1 {
+  reads: [users.id, users.email]
+  writes: [users.id, users.email]
+}
+
+release v2 {
+  reads: [users.id, users.email, users.tier]
+  writes: [users.id, users.email, users.tier]
+}
+
+initial_release v1
+
+migration {
+  add_column users.tier nullable
+  backfill users.tier
+  rolling_deploy v1 -> v2
+  add_check_not_null users.tier not_valid
+  validate_check users.tier
+}

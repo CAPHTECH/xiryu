@@ -1,0 +1,102 @@
+{
+  "pg_expand_contract_safe.sqlm": {
+    "expected": "VERIFIED",
+    "description": "Full PostgreSQL zero-downtime Expand-Contract column migration across 3 releases with backfill, NOT VALID check validation, concurrent unique index, and safe contraction."
+  },
+  "pg_rename_column_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "In-place `rename_column` breaks live v1 readers and writers before deployment completes."
+  },
+  "pg_set_not_null_blocking_lock.sqlm": {
+    "expected": "VIOLATION",
+    "description": "Direct PostgreSQL `set_not_null` without prior `add_check_not_null not_valid` + `validate_check` acquires a blocking full-table scan lock."
+  },
+  "pg_backfill_before_deploy_race.sqlm": {
+    "expected": "VIOLATION",
+    "description": "Backfilling before old writer v1 finishes draining allows v1 to re-introduce NULLs, failing `validate_check`."
+  },
+  "pg_index_missing_concurrently.sqlm": {
+    "expected": "VIOLATION",
+    "description": "PostgreSQL `create_index` without `concurrently` blocks concurrent traffic."
+  },
+  "mysql_online_ddl_safe.sqlm": {
+    "expected": "VERIFIED",
+    "description": "Safe MySQL online DDL sequence using `lock_none` on `set_not_null`, `create_index unique`, and `add_fk`."
+  },
+  "mysql_missing_lock_none_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "MySQL `set_not_null` without `lock_none` takes a blocking table lock."
+  },
+  "rollback_after_drop_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "With `migration allow_rollback`, dropping a column after deploying v2 breaks rollback back to v1."
+  },
+  "rollback_expand_only_safe.sqlm": {
+    "expected": "VERIFIED",
+    "description": "Rollback-safe expand migration adding a column with `default` so rolling back from v2 to v1 stays read/write compatible."
+  },
+  "mixed_pod_soft_delete_race.sqlm": {
+    "expected": "VIOLATION",
+    "description": "During `rolling_deploy v1 -> v2`, v2 begins soft-deleting `users` while draining v1 pods read `orders` without filtering `users.deleted_at`."
+  },
+  "soft_delete_cascade_fk_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "Soft-deleting parent rows does not trigger physical `on_delete cascade` child foreign keys."
+  },
+  "soft_delete_cascade_mysql_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "MySQL soft-delete incompatibility with physical `on_delete cascade` child foreign key."
+  },
+  "soft_delete_add_fk_cascade_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "Adding an `on_delete cascade` foreign key in migration onto a soft-deleted parent table violates soft-delete integrity."
+  },
+  "soft_delete_filtered_join_safe.sqlm": {
+    "expected": "VERIFIED",
+    "description": "Safe soft-delete schema combining `on_delete restrict` with explicit `users.deleted_at` read filtering."
+  },
+  "fk_restrict_hard_delete_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "Hard-deleting parent rows is blocked by an active `on_delete restrict` child foreign key."
+  },
+  "fk_set_null_on_not_null_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "Hard-deleting parent rows violates FK integrity when child FK uses `on_delete set_null` on a NOT NULL column."
+  },
+  "fk_set_null_mysql_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "MySQL hard-delete violates FK integrity when child FK uses `on_delete set_null` on a NOT NULL column."
+  },
+  "fk_add_set_null_nn_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "Adding an `on_delete set_null` foreign key on a NOT NULL child column breaks parent hard-delete."
+  },
+  "fk_non_unique_parent_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "Adding a foreign key referencing a non-unique parent column violates FK referential integrity."
+  },
+  "fk_non_unique_mysql_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "MySQL `add_fk` referencing a non-unique parent column violates FK referential integrity."
+  },
+  "fk_add_non_unique_cascade_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "PostgreSQL `add_fk` with `on_delete cascade` referencing a non-unique parent column violates FK integrity."
+  },
+  "drop_referenced_parent_col_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "Dropping a parent column still referenced by an active child foreign key violates FK integrity."
+  },
+  "fk_drop_then_drop_col_safe.sqlm": {
+    "expected": "VERIFIED",
+    "description": "Safe FK removal (`drop_fk`) after deploying v2 allows dropping both child and parent columns cleanly."
+  },
+  "selective_check_ignores_lock.sqlm": {
+    "expected": "VERIFIED",
+    "description": "Selective `check read_write_safety, backfill_safety` verifies data invariants during a planned offline window without flagging blocking locks."
+  },
+  "vacuous_contradictory_assume.sqlm": {
+    "expected": "VACUOUS",
+    "description": "Contradictory `assume !col_exists(users.id)` on an initial primary key column yields VACUOUS."
+  }
+}

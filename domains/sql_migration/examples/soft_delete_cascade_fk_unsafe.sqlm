@@ -1,0 +1,21 @@
+# Physical ON DELETE CASCADE does not trigger when parent rows are soft-deleted via UPDATE
+dialect postgres
+
+table users {
+  col id pk
+  col deleted_at nullable soft_delete
+}
+
+table sessions {
+  col id pk
+  col user_id not_null
+  fk user_id -> users.id on_delete cascade
+}
+
+release v1 {
+  reads: [sessions.id, users.deleted_at]
+  writes: [sessions.id, sessions.user_id]
+  soft_deletes: [users]
+}
+
+initial_release v1

@@ -1,0 +1,21 @@
+# MySQL soft-delete incompatibility with physical ON DELETE CASCADE child foreign key
+dialect mysql
+
+table accounts {
+  col id pk
+  col archived_at nullable soft_delete
+}
+
+table api_keys {
+  col id pk
+  col account_id not_null
+  fk account_id -> accounts.id on_delete cascade
+}
+
+release v1 {
+  reads: [api_keys.id, accounts.archived_at]
+  writes: [api_keys.id, api_keys.account_id]
+  soft_deletes: [accounts]
+}
+
+initial_release v1

@@ -1,0 +1,16 @@
+# Adding a foreign key referencing a non-unique parent column violates FK integrity
+dialect postgres
+
+table orgs {
+  col id pk
+  col slug not_null
+}
+
+table projects {
+  col id pk
+  col org_slug not_null
+}
+
+migration {
+  add_fk projects.org_slug -> orgs.slug on_delete restrict not_valid
+}

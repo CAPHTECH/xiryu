@@ -1,0 +1,16 @@
+# Adding a cascade foreign key referencing a non-unique parent column fails FK integrity
+dialect postgres
+
+table companies {
+  col id pk
+  col domain_name nullable
+}
+
+table sites {
+  col id pk
+  col company_domain nullable
+}
+
+migration {
+  add_fk sites.company_domain -> companies.domain_name on_delete cascade not_valid
+}

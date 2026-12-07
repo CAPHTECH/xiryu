@@ -1,0 +1,23 @@
+# Offline maintenance window spec: selective `check` verifies R/W and backfill safety only
+dialect postgres
+horizon 4
+
+table audit_events {
+  col id pk
+  col actor_id nullable
+}
+
+release v1 {
+  reads: [audit_events.id, audit_events.actor_id]
+  writes: [audit_events.id, audit_events.actor_id]
+}
+
+initial_release v1
+
+migration {
+  backfill audit_events.actor_id
+  set_not_null audit_events.actor_id
+  create_index audit_events.actor_id
+}
+
+check read_write_safety, backfill_safety

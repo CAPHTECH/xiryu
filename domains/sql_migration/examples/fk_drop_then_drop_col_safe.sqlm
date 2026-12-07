@@ -1,0 +1,34 @@
+# Safe FK decommissioning: drop_fk before drop_column after switching release off parent column
+dialect postgres
+horizon 6
+
+table orgs {
+  col id pk
+  col ext_id nullable unique
+}
+
+table webhooks {
+  col id pk
+  col org_id not_null
+  col org_ext_id nullable
+  fk org_ext_id -> orgs.ext_id on_delete restrict
+}
+
+release v1 {
+  reads: [webhooks.id, webhooks.org_ext_id]
+  writes: [webhooks.id, webhooks.org_id, webhooks.org_ext_id]
+}
+
+release v2 {
+  reads: [webhooks.id, webhooks.org_id]
+  writes: [webhooks.id, webhooks.org_id]
+}
+
+initial_release v1
+
+migration {
+  rolling_deploy v1 -> v2
+  drop_fk webhooks.org_ext_id
+  drop_column webhooks.org_ext_id
+  drop_column orgs.ext_id
+}

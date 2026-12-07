@@ -1,0 +1,12 @@
+{
+  "translation_validation": "required",
+  "coverage": {
+    "bool_vars": 31,
+    "int_vars": 1,
+    "int_max": 10,
+    "enum_vars": 1,
+    "enum_values": 5,
+    "horizon": 10,
+    "transitions": 12
+  }
+}

@@ -1,0 +1,16 @@
+# Unsafe PostgreSQL SET NOT NULL without prior NOT VALID CHECK + VALIDATE CONSTRAINT
+dialect postgres
+
+table users {
+  col id pk
+  col nickname nullable default
+}
+
+release v1 {
+  reads: [users.id, users.nickname]
+  writes: [users.id, users.nickname]
+}
+
+migration {
+  set_not_null users.nickname
+}

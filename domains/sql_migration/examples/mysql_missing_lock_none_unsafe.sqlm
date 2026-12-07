@@ -1,0 +1,11 @@
+# Unsafe MySQL MODIFY COLUMN NOT NULL without LOCK=NONE
+dialect mysql
+
+table accounts {
+  col id pk
+  col status nullable default
+}
+
+migration {
+  set_not_null accounts.status
+}

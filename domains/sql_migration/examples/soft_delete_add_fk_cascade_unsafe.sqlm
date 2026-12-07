@@ -1,0 +1,24 @@
+# Adding an ON DELETE CASCADE foreign key to a soft-deleted parent table violates soft-delete integrity
+dialect postgres
+
+table orgs {
+  col id pk
+  col deleted_at nullable soft_delete
+}
+
+table invites {
+  col id pk
+  col org_id not_null
+}
+
+release v1 {
+  reads: [invites.id, orgs.deleted_at]
+  writes: [invites.id, invites.org_id]
+  soft_deletes: [orgs]
+}
+
+initial_release v1
+
+migration {
+  add_fk invites.org_id -> orgs.id on_delete cascade not_valid
+}

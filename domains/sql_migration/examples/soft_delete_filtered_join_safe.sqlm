@@ -1,0 +1,22 @@
+# Safe soft-delete schema: ON DELETE RESTRICT + explicit parent deleted_at read filter
+dialect postgres
+horizon 2
+
+table users {
+  col id pk
+  col deleted_at nullable soft_delete
+}
+
+table orders {
+  col id pk
+  col user_id not_null
+  fk user_id -> users.id on_delete restrict
+}
+
+release v1 {
+  reads: [orders.id, orders.user_id, users.deleted_at]
+  writes: [orders.id, orders.user_id]
+  soft_deletes: [users]
+}
+
+initial_release v1

@@ -1,0 +1,11 @@
+# Unsafe PostgreSQL CREATE UNIQUE INDEX without CONCURRENTLY
+dialect postgres
+
+table users {
+  col id pk
+  col handle not_null
+}
+
+migration {
+  create_index users.handle unique
+}

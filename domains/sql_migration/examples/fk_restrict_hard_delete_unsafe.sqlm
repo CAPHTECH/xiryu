@@ -1,0 +1,20 @@
+# Hard-deleting a parent row blocked by an active ON DELETE RESTRICT child foreign key
+dialect postgres
+
+table customers {
+  col id pk
+}
+
+table subscriptions {
+  col id pk
+  col customer_id not_null
+  fk customer_id -> customers.id on_delete restrict
+}
+
+release v1 {
+  reads: [customers.id, subscriptions.id]
+  writes: [subscriptions.id, subscriptions.customer_id]
+  hard_deletes: [customers]
+}
+
+initial_release v1

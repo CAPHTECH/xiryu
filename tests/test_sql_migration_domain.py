@@ -1,0 +1,249 @@
+"""Unit and integration tests for the `sql_migration` (`.sqlm`) Python DSFL."""
+from __future__ import annotations
+
+import ast
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import REPO, requires_cadical, requires_kernel, result_line, run_cli
+
+import domain_engine
+import domain_tv
+
+SQLM_DIR = REPO / "domains" / "sql_migration"
+EXAMPLES_DIR = SQLM_DIR / "examples"
+
+
+def _load_sqlm_modules():
+    trans = domain_engine._load_module(SQLM_DIR / "translator.py", "_test_sqlm_trans")
+    ref = domain_engine._load_module(SQLM_DIR / "reference.py", "_test_sqlm_ref")
+    gen = domain_engine._load_module(SQLM_DIR / "generator.py", "_test_sqlm_gen")
+    faults = domain_engine._load_module(SQLM_DIR / "faults.py", "_test_sqlm_faults")
+    return trans, ref, gen, faults
+
+
+class SqlMigrationStaticTest(unittest.TestCase):
+    def test_domain_structure_and_strict_independence(self) -> None:
+        status, reason = domain_engine.check_domain_structure("sql_migration")
+        self.assertEqual(status, "READY", reason)
+        self.assertEqual(domain_engine.check_independence(SQLM_DIR), [])
+
+        ref_src = (SQLM_DIR / "reference.py").read_text(encoding="utf-8")
+        ref_tree = ast.parse(ref_src, filename="reference.py")
+        imported = domain_engine._imported_roots(ref_tree)
+        self.assertNotIn("re", imported, "reference.py must not import `re`")
+
+        cfg = json.loads((SQLM_DIR / "domain.json").read_text(encoding="utf-8"))
+        self.assertEqual(cfg["translation_validation"], "required")
+
+        lst = run_cli("domain", "list")
+        self.assertEqual(lst.returncode, 0, lst.stdout + lst.stderr)
+        self.assertIn("sql_migration: READY", lst.stdout)
+
+    def test_mutants_faults_and_examples_manifest(self) -> None:
+        trans, ref, _gen, faults = _load_sqlm_modules()
+        self.assertGreaterEqual(len(ref.SEMANTIC_MUTANTS), 25)
+        self.assertGreaterEqual(len(faults.FAULTS), 12)
+
+        manifest = json.loads((EXAMPLES_DIR / "manifest.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(manifest), 14)
+
+        for fname, entry in sorted(manifest.items()):
+            expected = entry["expected"]
+            text = (EXAMPLES_DIR / fname).read_text(encoding="utf-8")
+            ora = ref.evaluate(text)
+            self.assertEqual(ora["status"], expected, f"{fname}: {ora}")
+            xry = trans.translate(text)
+            self.assertIn("mode bmc", xry)
+            sem = domain_tv.parse_semantics(json.loads(json.dumps(ref.semantics(text))))
+            ex_res = domain_tv.explore(sem)
+            self.assertEqual(ex_res.status, expected, fname)
+            if expected == "VIOLATION":
+                self.assertEqual(ex_res.depth, ora["violation_depth"], fname)
+
+
+class SqlMigrationNegativeSpecTest(unittest.TestCase):
+    def test_invalid_specs_rejected_by_translator_and_reference(self) -> None:
+        trans, ref, _gen, _faults = _load_sqlm_modules()
+        bad_cases = [
+            ("empty_no_table", "dialect postgres\n"),
+            ("bad_dialect", "dialect oracle\ntable t { col id pk }\n"),
+            ("dup_dialect", "dialect postgres\ndialect mysql\ntable t { col id pk }\n"),
+            ("horizon_too_large", "horizon 21\ntable t { col id pk }\n"),
+            ("horizon_leading_zero", "horizon 05\ntable t { col id pk }\n"),
+            ("dup_horizon", "horizon 4\nhorizon 5\ntable t { col id pk }\n"),
+            (
+                "too_many_tables",
+                "\n".join(f"table t{i} {{ col id pk }}" for i in range(5)) + "\n",
+            ),
+            ("empty_table", "table t { }\n"),
+            (
+                "too_many_cols_in_table",
+                "table t {\n" + "\n".join(f"  col c{i} nullable" for i in range(7)) + "\n}\n",
+            ),
+            (
+                "too_many_total_cols",
+                "table t0 { col c0 pk; col c1; col c2; col c3; col c4; col c5 }\n"
+                "table t1 { col c0 pk; col c1; col c2; col c3; col c4; col c5 }\n"
+                "migration { add_column t0.extra nullable }\n",
+            ),
+            ("pk_and_nullable", "table t { col id pk nullable }\n"),
+            ("nn_and_nullable", "table t { col a not_null nullable }\n"),
+            ("two_soft_delete_cols", "table t { col a soft_delete; col b; soft_delete b }\n"),
+            ("undeclared_soft_delete", "table t { col id pk; soft_delete missing }\n"),
+            ("undeclared_fk_parent_table", "table t { col id pk; col pid; fk pid -> ghost.id }\n"),
+            ("undeclared_fk_parent_col", "table p { col id pk }\ntable c { col pid; fk pid -> p.missing }\n"),
+            ("self_col_fk", "table t { col id pk; fk id -> t.id }\n"),
+            (
+                "too_many_releases",
+                "table t { col id pk }\n"
+                + "\n".join(f"release r{i} {{ reads: [] writes: [] }}" for i in range(5))
+                + "\n",
+            ),
+            ("init_rel_without_releases", "table t { col id pk }\ninitial_release r0\n"),
+            (
+                "undeclared_init_rel",
+                "table t { col id pk }\nrelease r0 { reads: [] writes: [] }\ninitial_release r9\n",
+            ),
+            (
+                "too_many_mig_stmts",
+                "table t { col id pk }\nmigration {\n"
+                + "\n".join("  set_default t.id" for _ in range(13))
+                + "\n}\n",
+            ),
+            (
+                "rename_same_col",
+                "table t { col id pk; col a }\nmigration { rename_column t.a -> a }\n",
+            ),
+            (
+                "rename_wrong_table",
+                "table t0 { col id pk }\ntable t1 { col id pk }\nmigration { rename_column t0.id -> t1.id2 }\n",
+            ),
+            (
+                "deploy_same_release",
+                "table t { col id pk }\nrelease r0 { reads: [] writes: [] }\nmigration { rolling_deploy r0 -> r0 }\n",
+            ),
+            (
+                "bad_pods_zero",
+                "table t { col id pk }\nrelease r0 { reads: [] }\nrelease r1 { reads: [] }\n"
+                "migration { rolling_deploy r0 -> r1 (pods: 0, min_ready: 0) }\n",
+            ),
+            (
+                "min_ready_gt_pods",
+                "table t { col id pk }\nrelease r0 { reads: [] }\nrelease r1 { reads: [] }\n"
+                "migration { rolling_deploy r0 -> r1 (pods: 2, min_ready: 3) }\n",
+            ),
+            ("unknown_assume_col", "table t { col id pk }\nassume col_exists(t.ghost)\n"),
+            ("unknown_policy", "table t { col id pk }\ncheck bogus_policy\n"),
+            ("dup_policy", "table t { col id pk }\ncheck fk_integrity, fk_integrity\n"),
+            ("control_char", "table t { col id pk }\x00\n"),
+        ]
+        for label, spec_text in bad_cases:
+            with self.subTest(case=label):
+                with self.assertRaises(ValueError, msg=f"translator accepted {label}"):
+                    trans.translate(spec_text)
+                with self.assertRaises(ValueError, msg=f"reference.evaluate accepted {label}"):
+                    ref.evaluate(spec_text)
+                with self.assertRaises(ValueError, msg=f"reference.semantics accepted {label}"):
+                    ref.semantics(spec_text)
+
+
+class SqlMigrationSemanticsTest(unittest.TestCase):
+    def test_explicit_start_complete_deploy_matches_rolling_deploy(self) -> None:
+        _trans, ref, _gen, _faults = _load_sqlm_modules()
+        base = """
+        -- Mixed-pod write race using explicit start_deploy / complete_deploy
+        table users { col id pk; col email not_null }
+        release v1 { reads: [users.id] writes: [users.id] }
+        release v2 { reads: [users.id, users.email] writes: [users.id, users.email] }
+        migration {
+          start_deploy v1 -> v2
+          complete_deploy v1 -> v2
+        }
+        """
+        res = ref.evaluate(base)
+        self.assertEqual(res["status"], "VIOLATION")
+
+    def test_set_null_on_nullable_child_reintroduces_null_for_backfill_safety(self) -> None:
+        _trans, ref, _gen, _faults = _load_sqlm_modules()
+        spec = """
+        dialect mysql
+        table orgs { col id pk }
+        table memberships {
+          col id pk
+          col org_id nullable default
+          fk org_id -> orgs.id on_delete set_null
+        }
+        release v1 {
+          reads: [memberships.id]
+          writes: [memberships.id, memberships.org_id]
+          hard_deletes: [orgs]
+        }
+        migration {
+          set_not_null memberships.org_id lock_none
+        }
+        """
+        res = ref.evaluate(spec)
+        self.assertEqual(res["status"], "VIOLATION")
+
+
+@requires_cadical
+@requires_kernel
+class SqlMigrationLiveGateAndCliTest(unittest.TestCase):
+    def test_domain_check_fast_gate_passes_100_percent(self) -> None:
+        ok, report, _snap = domain_engine._run_domain_gate_with_snapshot(
+            "sql_migration",
+            count=60,
+            seed=2026,
+            fresh_count=30,
+            quiet=True,
+            stop_on_first_fault_hit=True,
+        )
+        self.assertTrue(ok, json.dumps(report, indent=2))
+        self.assertEqual(report["translation_validation"], "required")
+        self.assertGreaterEqual(len(report["examples"]), 14)
+        self.assertEqual(report["tv_passed"], report["semantics_checked"])
+        self.assertTrue(all(v["detected"] for v in report["faults"].values()))
+        self.assertTrue(all(v["sufficient"] for v in report["sufficiency"].values()))
+
+    def test_domain_verify_and_check_cli_end_to_end(self) -> None:
+        safe = EXAMPLES_DIR / "pg_expand_contract_safe.sqlm"
+        unsafe = EXAMPLES_DIR / "mixed_pod_soft_delete_race.sqlm"
+        vac = EXAMPLES_DIR / "vacuous_contradictory_assume.sqlm"
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            cache_dir = td_path / "gate_cache"
+            cache_dir.mkdir(mode=0o700)
+            os.chmod(cache_dir, 0o700)
+            cli_env = {**os.environ, "XIRYU_CACHE_DIR": str(cache_dir)}
+
+            emitted = td_path / "out.xry"
+            p_ok = run_cli(
+                "domain", "verify", "sql_migration", str(safe), "--emit-xry", str(emitted),
+                env=cli_env, timeout=240,
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+            self.assertEqual(result_line(p_ok.stdout), "VERIFIED")
+            self.assertTrue(emitted.is_file())
+
+            p_viol = run_cli("check", "--domain", "sql_migration", str(unsafe), env=cli_env, timeout=120)
+            self.assertEqual(p_viol.returncode, 1, p_viol.stdout + p_viol.stderr)
+            self.assertEqual(result_line(p_viol.stdout), "VIOLATION")
+
+            p_vac = run_cli("domain", "verify", "sql_migration", str(vac), env=cli_env, timeout=120)
+            self.assertEqual(p_vac.returncode, 3, p_vac.stdout + p_vac.stderr)
+            self.assertEqual(result_line(p_vac.stdout), "VACUOUS")
+
+            bad_file = td_path / "bad.sqlm"
+            bad_file.write_text("dialect invalid_db\ntable t { col id pk }\n", encoding="utf-8")
+            p_err = run_cli("domain", "verify", "sql_migration", str(bad_file), env=cli_env, timeout=120)
+            self.assertEqual(p_err.returncode, 2, p_err.stdout + p_err.stderr)
+            self.assertIn("SPEC ERROR", p_err.stdout + p_err.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
