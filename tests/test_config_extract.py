@@ -4251,6 +4251,709 @@ class TerraformExtractorTest(unittest.TestCase):
         self.assertIn("assume has_broad_public_ingress", out_gcp_vm)
         self.assertIn("assume not public_db_exposed", out_gcp_vm)
 
+    def test_ambiguous_rule_sg_refs_azure_rg_nsg_keying_and_gcp_missing_source_fail_closed(self):
+        # 1. Major 1: `aws_security_group_rule` and `aws_vpc_security_group_ingress_rule` (plus ENI attachments)
+        #    with `after_unknown: {"security_group_id": True}` (or omitted) and multiple candidate SG refs
+        #    `[aws_instance.x, aws_security_group.a, aws_security_group.b]` MUST raise ConfigExtractError (exit 2),
+        #    never silently picking `candidates[0]`!
+        cond_refs = {
+            "references": [
+                "aws_instance.x.id",
+                "aws_instance.x",
+                "aws_security_group.a.id",
+                "aws_security_group.a",
+                "aws_security_group.b.id",
+                "aws_security_group.b",
+            ]
+        }
+        base_sgs_and_db = [
+            {
+                "address": "aws_security_group.a",
+                "mode": "managed",
+                "type": "aws_security_group",
+                "name": "a",
+                "values": {"id": "sg-a", "ingress": []},
+            },
+            {
+                "address": "aws_security_group.b",
+                "mode": "managed",
+                "type": "aws_security_group",
+                "name": "b",
+                "values": {
+                    "id": "sg-b",
+                    "ingress": [
+                        {"from_port": 5432, "to_port": 5432, "protocol": "tcp", "cidr_blocks": ["0.0.0.0/1"]}
+                    ],
+                },
+            },
+            {
+                "address": "aws_instance.x",
+                "mode": "managed",
+                "type": "aws_instance",
+                "name": "x",
+                "values": {},
+            },
+            {
+                "address": "aws_db_instance.d",
+                "mode": "managed",
+                "type": "aws_db_instance",
+                "name": "d",
+                "values": {"vpc_security_group_ids": ["sg-b"], "storage_encrypted": True},
+            },
+        ]
+        ambiguous_sg_rule_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        *base_sgs_and_db,
+                        {
+                            "address": "aws_security_group_rule.r",
+                            "mode": "managed",
+                            "type": "aws_security_group_rule",
+                            "name": "r",
+                            "values": {
+                                "type": "ingress",
+                                "from_port": 5432,
+                                "to_port": 5432,
+                                "protocol": "tcp",
+                                "cidr_blocks": ["128.0.0.0/1"],
+                            },
+                        },
+                    ]
+                }
+            },
+            "resource_changes": [
+                {
+                    "address": "aws_security_group_rule.r",
+                    "mode": "managed",
+                    "type": "aws_security_group_rule",
+                    "name": "r",
+                    "change": {
+                        "actions": ["create"],
+                        "after": {
+                            "type": "ingress",
+                            "from_port": 5432,
+                            "to_port": 5432,
+                            "protocol": "tcp",
+                            "cidr_blocks": ["128.0.0.0/1"],
+                        },
+                        "after_unknown": {"security_group_id": True},
+                    },
+                }
+            ],
+            "configuration": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group_rule.r",
+                            "expressions": {"security_group_id": cond_refs},
+                        }
+                    ]
+                }
+            },
+        }
+        ambiguous_vpc_rule_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        *base_sgs_and_db,
+                        {
+                            "address": "aws_vpc_security_group_ingress_rule.r",
+                            "mode": "managed",
+                            "type": "aws_vpc_security_group_ingress_rule",
+                            "name": "r",
+                            "values": {
+                                "from_port": 5432,
+                                "to_port": 5432,
+                                "ip_protocol": "tcp",
+                                "cidr_ipv4": "128.0.0.0/1",
+                            },
+                        },
+                    ]
+                }
+            },
+            "resource_changes": [
+                {
+                    "address": "aws_vpc_security_group_ingress_rule.r",
+                    "mode": "managed",
+                    "type": "aws_vpc_security_group_ingress_rule",
+                    "name": "r",
+                    "change": {
+                        "actions": ["create"],
+                        "after": {
+                            "from_port": 5432,
+                            "to_port": 5432,
+                            "ip_protocol": "tcp",
+                            "cidr_ipv4": "128.0.0.0/1",
+                        },
+                        "after_unknown": {"security_group_id": True},
+                    },
+                }
+            ],
+            "configuration": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_vpc_security_group_ingress_rule.r",
+                            "expressions": {"security_group_id": cond_refs},
+                        }
+                    ]
+                }
+            },
+        }
+        # Also test without `resource_changes` (config-only ambiguous refs) and ENI attachment > 1 target refs
+        ambiguous_rule_no_rc_plan = {
+            "planned_values": ambiguous_sg_rule_plan["planned_values"],
+            "configuration": ambiguous_sg_rule_plan["configuration"],
+        }
+        zero_sg_ref_rule_plan = {
+            "planned_values": ambiguous_sg_rule_plan["planned_values"],
+            "resource_changes": ambiguous_sg_rule_plan["resource_changes"],
+            "configuration": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group_rule.r",
+                            "expressions": {"security_group_id": {"references": ["aws_instance.x.id"]}},
+                        }
+                    ]
+                }
+            },
+        }
+        ambiguous_eni_att_sg_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        *base_sgs_and_db,
+                        {
+                            "address": "aws_network_interface.e1",
+                            "mode": "managed",
+                            "type": "aws_network_interface",
+                            "name": "e1",
+                            "values": {"id": "eni-1"},
+                        },
+                        {
+                            "address": "aws_network_interface_sg_attachment.att",
+                            "mode": "managed",
+                            "type": "aws_network_interface_sg_attachment",
+                            "name": "att",
+                            "values": {"network_interface_id": "eni-1"},
+                        },
+                    ]
+                }
+            },
+            "configuration": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_network_interface_sg_attachment.att",
+                            "expressions": {"security_group_id": cond_refs},
+                        }
+                    ]
+                }
+            },
+        }
+        ambiguous_eni_att_eni_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        *base_sgs_and_db,
+                        {
+                            "address": "aws_network_interface.e1",
+                            "mode": "managed",
+                            "type": "aws_network_interface",
+                            "name": "e1",
+                            "values": {"id": "eni-1"},
+                        },
+                        {
+                            "address": "aws_network_interface.e2",
+                            "mode": "managed",
+                            "type": "aws_network_interface",
+                            "name": "e2",
+                            "values": {"id": "eni-2"},
+                        },
+                        {
+                            "address": "aws_network_interface_sg_attachment.att",
+                            "mode": "managed",
+                            "type": "aws_network_interface_sg_attachment",
+                            "name": "att",
+                            "values": {"security_group_id": "sg-a"},
+                        },
+                    ]
+                }
+            },
+            "configuration": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_network_interface_sg_attachment.att",
+                            "expressions": {
+                                "network_interface_id": {
+                                    "references": [
+                                        "aws_network_interface.e1.id",
+                                        "aws_network_interface.e2.id",
+                                    ]
+                                }
+                            },
+                        }
+                    ]
+                }
+            },
+        }
+
+        # 2. Major 2: Two Azure resource groups `rg1` and `rg2` each having `azurerm_network_security_group`
+        #    named `"nsg"` where `rg1/nsg` opens `0.0.0.0/0` (split `0.0.0.0/1` + standalone rule `128.0.0.0/1`)
+        #    -> `has_public_ingress = 1` and `public_db_exposed = 1`!
+        def _az_rule(name: str, pfx: str, port: str = "5432") -> dict:
+            return {
+                "name": name,
+                "priority": 100,
+                "direction": "Inbound",
+                "access": "Allow",
+                "protocol": "Tcp",
+                "source_port_range": "*",
+                "destination_port_range": port,
+                "source_address_prefix": pfx,
+                "destination_address_prefix": "*",
+            }
+
+        az_2rg_rg1_public_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_network_security_group.a",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "a",
+                            "values": {
+                                "name": "nsg",
+                                "resource_group_name": "rg1",
+                                "security_rule": [_az_rule("r1", "0.0.0.0/1")],
+                            },
+                        },
+                        {
+                            "address": "azurerm_network_security_group.z",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "z",
+                            "values": {
+                                "name": "nsg",
+                                "resource_group_name": "rg2",
+                                "security_rule": [],
+                            },
+                        },
+                        {
+                            "address": "azurerm_network_security_rule.r",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_rule",
+                            "name": "r",
+                            "values": {
+                                **_az_rule("r2", "128.0.0.0/1"),
+                                "network_security_group_name": "NSG",
+                                "resource_group_name": "RG1",
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_az_2rg = ce.extract_terraform(json.dumps(az_2rg_rg1_public_plan))
+        self.assertIn("assume has_public_ingress", out_az_2rg)
+        self.assertIn("assume has_broad_public_ingress", out_az_2rg)
+        self.assertIn("assume public_db_exposed", out_az_2rg)
+        self.assertIn("assume broad_public_db_exposed", out_az_2rg)
+        self.assertIn("assume external_db_exposed", out_az_2rg)
+
+        # Conversely, if `rg1/nsg` has `0.0.0.0/1` and `rg2/nsg` gets `128.0.0.0/1`, they stay separate!
+        az_2rg_separate_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        az_2rg_rg1_public_plan["planned_values"]["root_module"]["resources"][0],
+                        az_2rg_rg1_public_plan["planned_values"]["root_module"]["resources"][1],
+                        {
+                            "address": "azurerm_network_security_rule.r_rg2",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_rule",
+                            "name": "r_rg2",
+                            "values": {
+                                **_az_rule("r2", "128.0.0.0/1"),
+                                "network_security_group_name": "nsg",
+                                "resource_group_name": "rg2",
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_az_sep = ce.extract_terraform(json.dumps(az_2rg_separate_plan))
+        self.assertIn("assume not has_public_ingress", out_az_sep)
+        self.assertIn("assume has_broad_public_ingress", out_az_sep)
+        self.assertIn("assume not public_db_exposed", out_az_sep)
+        self.assertIn("assume broad_public_db_exposed", out_az_sep)
+
+        # Azure DB (`azurerm_postgresql_flexible_server`) attached via `delegated_subnet_id` to subnet associated
+        # with `rg1/nsg` (where `rg1/nsg` opens `0.0.0.0/0` on custom port 15432 via standalone rule while `rg2/nsg`
+        # is empty) -> `public_db_exposed = 1`!
+        az_db_attached_rg1_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_network_security_group.a",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "a",
+                            "values": {
+                                "id": "/subscriptions/s/resourceGroups/rg1/providers/Microsoft.Network/networkSecurityGroups/nsg",
+                                "name": "nsg",
+                                "resource_group_name": "rg1",
+                                "security_rule": [],
+                            },
+                        },
+                        {
+                            "address": "azurerm_network_security_group.z",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "z",
+                            "values": {
+                                "id": "/subscriptions/s/resourceGroups/rg2/providers/Microsoft.Network/networkSecurityGroups/nsg",
+                                "name": "nsg",
+                                "resource_group_name": "rg2",
+                                "security_rule": [],
+                            },
+                        },
+                        {
+                            "address": "azurerm_network_security_rule.open_custom_port",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_rule",
+                            "name": "open_custom_port",
+                            "values": {
+                                **_az_rule("r_open", "0.0.0.0/0", port="15432"),
+                                "network_security_group_name": "nsg",
+                                "resource_group_name": "rg1",
+                            },
+                        },
+                        {
+                            "address": "azurerm_subnet.db_sub",
+                            "mode": "managed",
+                            "type": "azurerm_subnet",
+                            "name": "db_sub",
+                            "values": {"id": "/subscriptions/s/resourceGroups/rg1/providers/Microsoft.Network/virtualNetworks/v/subnets/db"},
+                        },
+                        {
+                            "address": "azurerm_subnet_network_security_group_association.sub_assoc",
+                            "mode": "managed",
+                            "type": "azurerm_subnet_network_security_group_association",
+                            "name": "sub_assoc",
+                            "values": {
+                                "subnet_id": "/subscriptions/s/resourceGroups/rg1/providers/Microsoft.Network/virtualNetworks/v/subnets/db",
+                                "network_security_group_id": "/subscriptions/s/resourceGroups/RG1/providers/Microsoft.Network/networkSecurityGroups/NSG",
+                            },
+                        },
+                        {
+                            "address": "azurerm_postgresql_flexible_server.pg",
+                            "mode": "managed",
+                            "type": "azurerm_postgresql_flexible_server",
+                            "name": "pg",
+                            "values": {
+                                "delegated_subnet_id": "/subscriptions/s/resourceGroups/rg1/providers/Microsoft.Network/virtualNetworks/v/subnets/db"
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_az_db = ce.extract_terraform(json.dumps(az_db_attached_rg1_plan))
+        self.assertIn("assume has_public_ingress", out_az_db)
+        self.assertIn("assume public_db_exposed", out_az_db)
+
+        # Duplicate Azure `(rg, name)`, unresolved NSG rule target, and ambiguous Azure subnet NSG ref -> fail closed
+        az_dup_rg_name_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_network_security_group.a",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "a",
+                            "values": {"name": "nsg", "resource_group_name": "rg1", "security_rule": []},
+                        },
+                        {
+                            "address": "azurerm_network_security_group.b",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "b",
+                            "values": {"name": "NSG", "resource_group_name": "RG1", "security_rule": []},
+                        },
+                    ]
+                }
+            }
+        }
+        az_unresolved_rule_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        az_2rg_rg1_public_plan["planned_values"]["root_module"]["resources"][0],
+                        {
+                            "address": "azurerm_network_security_rule.r_bad_rg",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_rule",
+                            "name": "r_bad_rg",
+                            "values": {
+                                **_az_rule("r_bad", "0.0.0.0/0"),
+                                "network_security_group_name": "nsg",
+                                "resource_group_name": "rg_nonexistent",
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        az_ambig_assoc_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        az_2rg_rg1_public_plan["planned_values"]["root_module"]["resources"][0],
+                        az_2rg_rg1_public_plan["planned_values"]["root_module"]["resources"][1],
+                        {
+                            "address": "azurerm_subnet.s1",
+                            "mode": "managed",
+                            "type": "azurerm_subnet",
+                            "name": "s1",
+                            "values": {"id": "sub-1"},
+                        },
+                        {
+                            "address": "azurerm_subnet_network_security_group_association.assoc",
+                            "mode": "managed",
+                            "type": "azurerm_subnet_network_security_group_association",
+                            "name": "assoc",
+                            "values": {"subnet_id": "sub-1"},
+                        },
+                    ]
+                }
+            },
+            "configuration": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_subnet_network_security_group_association.assoc",
+                            "expressions": {
+                                "network_security_group_id": {
+                                    "references": [
+                                        "azurerm_network_security_group.a.id",
+                                        "azurerm_network_security_group.z.id",
+                                    ]
+                                }
+                            },
+                        }
+                    ]
+                }
+            },
+        }
+
+        # 3. Minor: GCP `INGRESS` allow `google_compute_firewall` missing all of
+        #    `source_ranges`, `source_tags`, and `source_service_accounts` -> ConfigExtractError (exit 2)!
+        gcp_no_source_explicit_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "google_compute_firewall.fw_no_src",
+                            "mode": "managed",
+                            "type": "google_compute_firewall",
+                            "name": "fw_no_src",
+                            "values": {
+                                "direction": "INGRESS",
+                                "network": "default",
+                                "allow": [{"protocol": "tcp", "ports": ["5432"]}],
+                            },
+                        }
+                    ]
+                }
+            }
+        }
+        gcp_no_source_default_dir_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "google_compute_firewall.fw_default_dir",
+                            "mode": "managed",
+                            "type": "google_compute_firewall",
+                            "name": "fw_default_dir",
+                            "values": {
+                                "network": "default",
+                                "source_ranges": [],
+                                "source_tags": [],
+                                "source_service_accounts": [],
+                                "allow": [{"protocol": "tcp", "ports": ["443"]}],
+                            },
+                        }
+                    ]
+                }
+            }
+        }
+        gcp_unknown_source_plan = {
+            "planned_values": gcp_no_source_explicit_plan["planned_values"],
+            "resource_changes": [
+                {
+                    "address": "google_compute_firewall.fw_no_src",
+                    "mode": "managed",
+                    "type": "google_compute_firewall",
+                    "name": "fw_no_src",
+                    "change": {
+                        "actions": ["create"],
+                        "after_unknown": {"source_ranges": True},
+                    },
+                }
+            ],
+        }
+
+        fail_closed_plans = [
+            ("ambiguous_aws_sg_rule", ambiguous_sg_rule_plan),
+            ("ambiguous_aws_vpc_ingress_rule", ambiguous_vpc_rule_plan),
+            ("ambiguous_aws_sg_rule_no_rc", ambiguous_rule_no_rc_plan),
+            ("zero_sg_ref_aws_sg_rule", zero_sg_ref_rule_plan),
+            ("ambiguous_eni_att_sg", ambiguous_eni_att_sg_plan),
+            ("ambiguous_eni_att_eni", ambiguous_eni_att_eni_plan),
+            ("az_dup_rg_name", az_dup_rg_name_plan),
+            ("az_unresolved_rule", az_unresolved_rule_plan),
+            ("az_ambig_assoc", az_ambig_assoc_plan),
+            ("gcp_no_source_explicit", gcp_no_source_explicit_plan),
+            ("gcp_no_source_default_dir", gcp_no_source_default_dir_plan),
+            ("gcp_unknown_source", gcp_unknown_source_plan),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            for label, bad_plan in fail_closed_plans:
+                with self.subTest(fail_closed_case=label):
+                    payload = json.dumps(bad_plan)
+                    with self.assertRaises(ce.ConfigExtractError):
+                        ce.extract_terraform(payload)
+                    p_file = td_p / f"{label}.json"
+                    p_file.write_text(payload, encoding="utf-8")
+                    proc = run_cli("domain", "extract", "terraform", str(p_file))
+                    self.assertEqual(proc.returncode, 2, f"{label}: {proc.stdout}\n{proc.stderr}")
+                    self.assertNotIn("Traceback", proc.stderr)
+
+        # GCP `INGRESS` allow firewall with `source_tags` or `source_service_accounts` (or `disabled: True` / `EGRESS`)
+        for ok_label, fw_vals in (
+            (
+                "source_tags_only",
+                {"direction": "INGRESS", "source_tags": ["app-tier"], "allow": [{"protocol": "tcp", "ports": ["5432"]}]},
+            ),
+            (
+                "source_sa_only",
+                {
+                    "direction": "INGRESS",
+                    "source_service_accounts": ["api@proj.iam.gserviceaccount.com"],
+                    "allow": [{"protocol": "tcp", "ports": ["5432"]}],
+                },
+            ),
+            (
+                "disabled_no_source",
+                {"direction": "INGRESS", "disabled": True, "allow": [{"protocol": "tcp", "ports": ["5432"]}]},
+            ),
+            (
+                "egress_no_source",
+                {"direction": "EGRESS", "allow": [{"protocol": "tcp", "ports": ["5432"]}]},
+            ),
+        ):
+            with self.subTest(gcp_valid_fw=ok_label):
+                ok_fw_plan = {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "google_compute_firewall.fw_ok",
+                                    "mode": "managed",
+                                    "type": "google_compute_firewall",
+                                    "name": "fw_ok",
+                                    "values": fw_vals,
+                                }
+                            ]
+                        }
+                    }
+                }
+                out_fw_ok = ce.extract_terraform(json.dumps(ok_fw_plan))
+                self.assertIn("assume not has_public_ingress", out_fw_ok)
+                self.assertIn("assume not public_db_exposed", out_fw_ok)
+
+        # `aws_memorydb_cluster` + CouchDB (5984) & CockroachDB (26257) ports in `_DB_PORTS`
+        self.assertEqual(
+            ce._DB_PORTS,
+            frozenset({5432, 3306, 1433, 1521, 27017, 6379, 9042, 9200, 11211, 5984, 26257}),
+        )
+        for db_port in (5984, 26257):
+            port_plan = {
+                "planned_values": {
+                    "root_module": {
+                        "resources": [
+                            {
+                                "address": "aws_security_group.dbp",
+                                "mode": "managed",
+                                "type": "aws_security_group",
+                                "name": "dbp",
+                                "values": {
+                                    "ingress": [
+                                        {
+                                            "from_port": db_port,
+                                            "to_port": db_port,
+                                            "protocol": "tcp",
+                                            "cidr_blocks": ["0.0.0.0/0"],
+                                        }
+                                    ]
+                                },
+                            }
+                        ]
+                    }
+                }
+            }
+            out_dbp = ce.extract_terraform(json.dumps(port_plan))
+            self.assertIn("assume public_db_exposed", out_dbp)
+
+        memdb_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group.ma",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "ma",
+                            "values": {
+                                "id": "sg-ma",
+                                "ingress": [{"from_port": 6379, "to_port": 6379, "protocol": "tcp", "cidr_blocks": ["0.0.0.0/1"]}],
+                            },
+                        },
+                        {
+                            "address": "aws_security_group.mb",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "mb",
+                            "values": {
+                                "id": "sg-mb",
+                                "ingress": [{"from_port": 6379, "to_port": 6379, "protocol": "tcp", "cidr_blocks": ["128.0.0.0/1"]}],
+                            },
+                        },
+                        {
+                            "address": "aws_memorydb_cluster.mem",
+                            "mode": "managed",
+                            "type": "aws_memorydb_cluster",
+                            "name": "mem",
+                            "values": {"security_group_ids": ["sg-ma", "sg-mb"]},
+                        },
+                    ]
+                }
+            }
+        }
+        out_memdb = ce.extract_terraform(json.dumps(memdb_plan))
+        self.assertIn("assume public_db_exposed", out_memdb)
+        self.assertIn("assume has_public_ingress", out_memdb)
+
     def test_config_extract_ast_hygiene_no_dead_internal_symbols(self):
         import ast
 
