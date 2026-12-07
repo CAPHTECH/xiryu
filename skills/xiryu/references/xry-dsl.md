@@ -5,12 +5,12 @@ Source of truth: `xiryu-forge/bmc_compiler.py`. Anything invalid is rejected wit
 
 ## Lines
 
-One directive per line. Leading/trailing spaces are ignored. `#` starts a comment: both full-line `# ...` comments and trailing `# ...` comments are allowed on all `.xry` lines (including `include` and `action` lines, and respected by `meta`; control characters and Unicode line separators inside `#` comments remain rejected with `SPEC ERROR`). Keywords are lowercase and must be
+One directive per line. Leading/trailing spaces are ignored. `#` starts a comment: both full-line `# ...` comments and trailing `# ...` comments are allowed on all `.xry` lines (including `include` and `action` lines, and respected by `meta`; on `include` lines, a trailing `#` comment must be preceded by whitespace such as `include path.xry # comment`, whereas an unseparated `#` inside a path like `include foo#bar.xry` raises `SPEC ERROR`; control characters and Unicode line separators inside `#` comments remain rejected with `SPEC ERROR`). Keywords are lowercase and must be
 followed by a space.
 
 | Directive | Meaning | Notes |
 | :--- | :--- | :--- |
-| `include <relative_path>` | Inline another `.xry` file relative to this file | Cycles rejected; diamond includes deduplicated; only when the spec path is an ordinary file (not `/dev/stdin`). `mode`/`steps` once in the whole tree. Trailing `#` allowed (`include # ...` with empty path is a SPEC ERROR). `meta` mutates included lines too. Also check multiple files together via `xiryu.py check a.xry b.xry`. |
+| `include <relative_path>` | Inline another `.xry` file relative to this file | Cycles rejected; diamond includes deduplicated; only when the spec path is an ordinary file (not `/dev/stdin`). `mode`/`steps` once in the whole tree. Trailing `#` comments must be preceded by whitespace (`include path.xry # comment`; unseparated `include foo#bar.xry` or empty `include # ...` is a SPEC ERROR). `meta` mutates included lines too. Also check multiple files together via `xiryu.py check a.xry b.xry`. |
 | `mode bmc` / `induction` / `ltl` / `ltl_complete` | Verification mode | Default `bmc`. Any other word (e.g. `mode BMC`) is a SPEC ERROR. |
 | `steps N` | Number of transitions N (states 0..N) | Default 0. Non-negative integer. `ltl` and `ltl_complete` need N ≥ 1. `induction` accepts 0. Pass `--auto-steps [MAX]` (default 32) to `check` to search upward on `INCONCLUSIVE` / `VACUOUS (fair_run)`. |
 | `var x` | Boolean variable | Name: letters, digits, `_` (not first a digit); not `not`/`and`/`or`/`next`/`unchanged`/`havoc`/`true`/`false`. Declared once. |
@@ -19,7 +19,7 @@ followed by a space.
 | `init <expr>` | Constraint at step 0 | No `next.`, `unchanged(...)`, or `havoc(...)`. |
 | `rule <expr>` / `assume <expr>` | Assumption at **every** step 0..N | First-class aliases across all 4 modes, `include`s, `refine`, and `meta`. Not checked. No `next.`, `unchanged(...)`, or `havoc(...)`. |
 | `trans <expr>` | Constraint on transitions t → t+1 (t = 0..N-1) | `next.` and `unchanged(...)` allowed (`havoc(...)` not allowed). |
-| `action <name>: <guard> => <effect>` | Named action with automatic frame conditions | Exactly one action runs per step. Variables not under `next.`, `unchanged(...)`, or `havoc(...)` in `<effect>` automatically stay unchanged; `havoc(v1, ...)` inside `<effect>` leaves listed variables free within their declared domain. |
+| `action <name>: <guard> => <effect>` | Named action with automatic frame conditions | Exactly one action runs per step. Variables not under `next.`, `unchanged(...)`, or `havoc(...)` in `<effect>` automatically stay unchanged; `havoc(v1, ...)` as a positive top-level conjunct (`havoc(x)` or `<effect> and havoc(x)`) leaves listed variables free within their declared domain (negated/nested `not havoc(x)` or `... or havoc(x)` is a SPEC ERROR). |
 | `fair <expr \| action>` | Justice $\mathbf{G}\mathbf{F}\, P$ | `ltl` / `ltl_complete` only. |
 | `weak_fair <action \| enabled -> taken>` | Weak fairness $\mathbf{F}\mathbf{G}\,\mathit{enabled} \to \mathbf{G}\mathbf{F}\,\mathit{taken}$ | `ltl` / `ltl_complete` only. |
 | `strong_fair <action \| enabled -> taken>` | Strong fairness $\mathbf{G}\mathbf{F}\,\mathit{enabled} \to \mathbf{G}\mathbf{F}\,\mathit{taken}$ | `ltl` / `ltl_complete` only. |
@@ -47,7 +47,7 @@ General boolean and bounded-integer expressions are parsed with standard precede
   left-to-right over bounded `int` vars, `next.<var>`, and integer literals (e.g. `next.fails == fails + 1`,
   `x + y != 2`, `c - 1 >= 0`). Direct bare-variable comparisons (`c == 5`, `5 == c`, `c < 5`, `-1 <= c`, `(c) > 5`) against a constant outside `c`'s `lo..hi` domain raise `SPEC ERROR` symmetrically on LHS or RHS.
 - `unchanged(v1, v2, ...)` enforces `v <-> next.v` for each listed variable (only allowed in `trans`, `action` effects, and fairness).
-- `havoc(v1, v2, ...)` (allowed **only** inside an `action` `<effect>`, variable names without `next.`) evaluates to `true` and marks each listed `var`/`enum`/`int` variable as modified so auto-framing leaves `next.v_i` unconstrained within its declared domain (combining `unchanged(v)` and `havoc(v)` in the same action raises `SPEC ERROR`).
+- `havoc(v1, v2, ...)` (allowed **only** as a positive top-level conjunct of an `action` `<effect>` — i.e. `havoc(x)` or `<effect> and havoc(x)` — with variable names without `next.`) evaluates to `true` and marks each listed `var`/`enum`/`int` variable as modified so auto-framing leaves `next.v_i` unconstrained within its declared domain. Negated or nested forms such as `not havoc(x)`, `a or havoc(x)`, or `havoc(x) -> b` raise `SPEC ERROR`, as does combining `unchanged(v)` and `havoc(v)` in the same action.
 - Several lines with the same keyword (`init`, `rule`, `assume`, `trans`) are conjoined.
 - `meta --depth N`: in `induction` mode, when a mutant returns `INCONCLUSIVE`, checks BMC base cases up to depth `N` so deeper counterexamples are caught (`PASS (caught)`).
 - **Safety refinement (`refine`):** `python3 "$XIRYU/xiryu.py" refine [--domain D] [--design-domain D1] [--req-domain D2] <design> <req> <map.txt>` checks 1-step stuttering safety refinement across `.xry` or declarative `.dsl` specs (`map.txt` uses `<req_var> := <expr>` or `case (<cond>) -> <val> | ...` and supports both full-line and trailing `#` comments; see `docs/refinement.en.md`).
@@ -80,9 +80,9 @@ and the same file gives VIOLATION: without that frame line `c` can jump from 1 t
 
 - If a spec has at least one `action`, **exactly one action runs at every step** (t → t+1); its guard
   holds at t and its effect holds on t → t+1. `trans` lines still apply to every step, in addition to the action.
-- Frame: every declared variable that does **not** appear under `next.` (on either side of `==`/`!=` or arithmetic), in `unchanged(...)`, or in `havoc(...)` anywhere
+- Frame: every declared variable that does **not** appear under `next.` (on either side of `==`/`!=` or arithmetic), in `unchanged(...)`, or in a top-level `havoc(...)` conjunct anywhere
   in `<effect>` keeps its value. The frame is computed once for the whole effect, not per `or` branch:
-  in `=> next.x or next.y` (or `=> havoc(x, y)`) both `x` and `y` are free in either branch. Variables read only in the guard keep their value.
+  in `=> next.x or next.y` (or `=> havoc(x, y)`) both `x` and `y` are free in either branch (`havoc(...)` itself cannot appear inside `or` or `not`). Variables read only in the guard keep their value.
 - **No implicit stutter.** In a state where no action can run, the run ends (deadlock). bmc/induction
   still check every shallower depth, but `VERIFIED UP TO N STEPS` then also covers depths no run reaches.
   Add `action idle: true => true` if the system may also do nothing.

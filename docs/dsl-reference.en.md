@@ -2,7 +2,7 @@
 
 ## 1. `.xry` Specification Language (SAT / BMC / k-Induction / LTL)
 
-One directive per line; `#` starts a comment (both full-line comments and trailing `# ...` comments are allowed on all `.xry` lines, including `include` and `action` lines, though control characters and Unicode line separators remain forbidden everywhere). Anything that does not
+One directive per line; `#` starts a comment (both full-line comments and trailing `# ...` comments are allowed on all `.xry` lines, including `include` and `action` lines — on `include` lines, a trailing `#` comment must be preceded by whitespace such as `include path.xry # comment`, whereas an unseparated `#` inside a path like `include foo#bar.xry` raises `SPEC ERROR` — though control characters and Unicode line separators remain forbidden everywhere). Anything that does not
 parse is a spec error with a 1-based line number: `[xiryu] SPEC ERROR: <file>:<line>: <msg>` (or `line N: <msg>`
 when reading from stdin / in-memory text) on stderr, exit 2, nothing verified.
 
@@ -13,7 +13,7 @@ when reading from stdin / in-memory text) on stderr, exit 2, nothing verified.
   file (`/dev/stdin`, `/dev/fd/N`, `/proc/.../fd/N`, even if redirected from a file). `mode` and `steps` may each
   appear once in the whole include tree (a second one, in any file, is a spec error). Error locations name the file as
   given on the command line by its base name, and included files by their path relative to the includer
-  (e.g. `main.xry:3:` or `lib/decl.xry:2:`). `meta` mutates lines of included files too.
+  (e.g. `main.xry:3:` or `lib/decl.xry:2:`). Trailing `#` comments on `include` lines must be preceded by whitespace (`include path.xry # comment`; an unseparated `#` inside a path like `include foo#bar.xry` or an empty `include # comment` raises `SPEC ERROR`). `meta` mutates lines of included files too.
   You can also run multiple specs in one command: `python3 xiryu.py check spec1.xry spec2.xry ...`.
 * `mode bmc | induction | ltl | ltl_complete` — Verification mode (default: `bmc`; any other word is a spec error).
 * `steps N` — Number of transitions $N$, a non-negative integer (default: `0`). `0` is a static check of the
@@ -45,8 +45,8 @@ when reading from stdin / in-memory text) on stderr, exit 2, nothing verified.
   At each step, exactly one declared action is taken (its `<guard>` holds at step $t$, `<effect>` holds for $t \to t+1$,
   and every declared variable not appearing under `next.`, `unchanged(...)`, or `havoc(...)` in `<effect>` automatically keeps its value via `unchanged`).
   `<name>` must be distinct from all declarations and other actions; `<guard>` cannot use `next.`, `unchanged(...)`, or `havoc(...)`.
-  Inside `<effect>`, `havoc(v1[, v2, ...])` (requiring `>= 1` declared `var`/`enum`/`int` name without `next.`) evaluates to `true` while exempting each `v_i` from automatic `unchanged` framing so its next state varies freely within its declared domain (one-hot invariants still hold for `enum`/`int`; combining `unchanged(v)` and `havoc(v)` in the same `action` raises `SPEC ERROR`).
-  The frame is computed once per effect (a variable under `next.` or `havoc(...)` in any `or` branch is free in every branch).
+  Inside `<effect>`, `havoc(v1[, v2, ...])` (requiring `>= 1` declared `var`/`enum`/`int` name without `next.`) evaluates to `true` while exempting each `v_i` from automatic `unchanged` framing so its next state varies freely within its declared domain (one-hot invariants still hold for `enum`/`int`). `havoc(...)` is **only valid as a positive top-level conjunct** of `<effect>` (`havoc(x)` or `<effect> and havoc(x)`); negated or nested forms such as `not havoc(x)`, `a or havoc(x)`, `havoc(x) -> b`, `havoc(x) <-> b`, or `havoc(x) == ...` raise `SPEC ERROR`, as does combining `unchanged(v)` and `havoc(v)` in the same `action`.
+  The frame is computed once per effect (a variable under `next.` in any `or` branch, or in a top-level `havoc(...)` conjunct, is free in every branch).
   There is no implicit stutter: a state in which no action can be taken is a deadlock (add `action idle: true => true`
   if doing nothing is allowed). `trans` lines apply in addition to the action at every step.
 * `fair <expr | action>` — Justice ($\mathbf{G}\mathbf{F}\, P$): requires $P$ (or the named `action` being taken)
@@ -103,7 +103,7 @@ Within integer comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), binary `+` and `-
 * Boolean & enum literals and variable equality: `x`, `not x`, `next.x`, `not next.x` (not `next.not x`), `state==paid`, `state!=paid`,
   `next.state==paid`, plus `var ==/!= var` (`a == b`, `next.a != b`, `a == next.b`, lowering to `<->` / `not (<->)`) and `enum ==/!= enum` (`e1 == e2`, `next.e1 != e2`, requiring both `enum` declarations to have the exact same `values` tuple; cross-kind comparisons, mismatched enum value tuples, or an RHS identifier matching both an enum value of the LHS and a declared `enum` variable raise `SPEC ERROR`). `next.` on either side of `==`/`!=` is tracked for automatic `action` framing.
 * `unchanged(v1, v2, ...)` expands to `(v <-> next.v)` for each listed variable (only where `next.` is allowed).
-* `havoc(v1, v2, ...)` evaluates to `true` and marks each listed variable as modified so `action` auto-framing leaves `next.v_i` unconstrained within its declared domain (allowed only inside an `action` `<effect>`, without `next.`, and rejected if combined with `unchanged(v)` on the same variable).
+* `havoc(v1, v2, ...)` evaluates to `true` and marks each listed variable as modified so `action` auto-framing leaves `next.v_i` unconstrained within its declared domain. It is allowed **only** as a positive top-level conjunct of an `action` `<effect>` (`havoc(x)` or `<effect> and havoc(x)`, without `next.`); negated or nested forms (`not havoc(x)`, `... or havoc(x)`, `havoc(x) -> ...`, etc.) or combining `unchanged(v)` and `havoc(v)` on the same variable raise `SPEC ERROR`.
 
 ---
 
@@ -123,4 +123,4 @@ S-expression syntax with top-level `(def <name> <type> <term>)` declarations:
   disambiguated as `name#1`, `name#2`, ...), decimal `Nat` display (`0`, `4`, `5` instead of `(Succ ...)`),
   and `(normalizes to: ...)` hints on `Type mismatch`. When a later `def` fails in `xiryu.py prove`, earlier
   `QED [name]` lines are still displayed before the `REJECTED` line.
-* **Boolean & Declarative Macro Proof Bridge (`tt_bridge.py`):** `python3 xiryu.py prove --equiv "<lhs>" "<rhs>" [--domain D] [--name NAME] [-o OUT.xrytt]` and `python3 xiryu.py prove --implies "<lhs>" "<rhs>" [--domain D] [--name NAME] [-o OUT.xrytt]` expand optional declarative `.toml` `[exprs.*]` and propositional `[properties.*]` (`forbid`/`assume`/`init`) macros, embed up to 6 free boolean parameters in `Nat` (`0`/`1` via `b2n`), synthesize a nested-`NatRec` proof term over the canonical Bool-in-`Nat` prelude, and certify it in `xiryu-tt` (exit `0` `VERIFIED`, exit `1` `REJECTED` with a truth-table counterexample, exit `2` `ERROR`; see `examples/poc_tt_bridge/macro_laws.xrytt`).
+* **Boolean & Declarative Macro Proof Bridge (`tt_bridge.py`):** `python3 xiryu.py prove --equiv "<lhs>" "<rhs>" [--domain D] [--name NAME] [-o OUT.xrytt]` and `python3 xiryu.py prove --implies "<lhs>" "<rhs>" [--domain D] [--name NAME] [-o OUT.xrytt]` expand optional declarative `.toml` `[exprs.*]` and propositional `[properties.*]` (`forbid`/`assume`/`init`) macros, embed up to 6 free boolean parameters in `Nat` (`0`/`1` via `b2n`, α-renaming any parameter name that collides with `.xrytt` prelude defs such as `band`, `bor`, or `b2n` on `Pi`/`Lam` binders), synthesize a nested-`NatRec` proof term over the canonical Bool-in-`Nat` prelude, and certify it in `xiryu-tt` (exit `0` `VERIFIED`, exit `1` `REJECTED` with a truth-table counterexample, exit `2` `ERROR`; see `examples/poc_tt_bridge/macro_laws.xrytt`). Use `<->` (or `not (... <-> ...)`) for boolean equivalence/XOR over unconstrained variables: `==` and `!=` are accepted only when **both** operands are statically known to be `Bool` (compound boolean formulas, `true`/`false`, variables constrained by boolean connectives, or `type = "flag"` macro parameters), while untyped `x == y`, `state`/`enum` comparisons, inline `#` comments or control/newline characters in CLI `<lhs>`/`<rhs>`, and formulas exceeding nesting depth `64` exit `2`.
