@@ -197,6 +197,43 @@ class SoundnessGatesTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
         self.assertEqual(result_line(proc.stdout, STRUCTURE_RESULT_PREFIX), "REJECTED")
 
+        # 1b. Empty-clause-only DRAT proof ("0\n") on a multi-step resolution CNF -> REJECTED (exit 4)
+        calls_file2 = self.tmp / "calls2"
+        empty_clause_solver = _write_exe(
+            self.tmp,
+            "empty_drat_cadical.py",
+            (
+                f"#!{sys.executable}\n"
+                "import os, subprocess, sys\n"
+                f"seen = {str(calls_file2)!r}\n"
+                "first = not os.path.exists(seen)\n"
+                "open(seen, 'a').write('x')\n"
+                "if first:\n"
+                f"    r = subprocess.run([{cadical_path()!r}] + sys.argv[1:], capture_output=True)\n"
+                "    sys.stdout.buffer.write(r.stdout)\n"
+                "    sys.exit(r.returncode)\n"
+                "open(sys.argv[-1], 'w').write('0\\n')\n"
+                "sys.exit(20)\n"
+            ),
+        )
+        res_spec = _write_file(
+            self.tmp,
+            "res_unsat.xry",
+            (
+                "mode bmc\nsteps 1\nvar a\nvar b\ninit not a and not b\n"
+                "action p1: a and b => next.a\n"
+                "action p2: a and not b => next.a\n"
+                "action p3: not a and b => next.a\n"
+                "action p4: not a and not b => next.a\n"
+                "forbid false\n"
+            ),
+        )
+        env2 = os.environ.copy()
+        env2["XIRYU_CADICAL"] = str(empty_clause_solver)
+        proc_empty = run_cli("structure", str(res_spec), "--checks", "coverage", env=env2)
+        self.assertEqual(proc_empty.returncode, 4, proc_empty.stdout + proc_empty.stderr)
+        self.assertEqual(result_line(proc_empty.stdout, STRUCTURE_RESULT_PREFIX), "REJECTED")
+
         # 2. Fake kernel exiting 0 WITHOUT "VERIFIED" in stdout -> still REJECTED (exit 4)!
         silent_kernel = _write_exe(
             self.tmp,
@@ -483,7 +520,10 @@ class StructuralPillarsTest(unittest.TestCase):
         )
         self.assertIn("action inc_bal: NON-IDEMPOTENT", p_all.stdout)
         # Commutativity: commutes vs diamond-safe vs divergent state
-        self.assertIn("pair (put_a, put_b): COMMUTES (diamond + enablement, DRAT-certified)", p_all.stdout)
+        self.assertIn(
+            "pair (put_a, put_b): COMMUTES (diamond + universal enablement, DRAT-certified)",
+            p_all.stdout,
+        )
         self.assertIn("pair (write_1, write_2): NON-COMMUTATIVE (divergent state:", p_all.stdout)
         self.assertIn("pair (put_a, need_a_then_b): DIAMOND-SAFE (order-dependent enablement:", p_all.stdout)
 
@@ -910,6 +950,265 @@ class AlgebraicObligationsTest(unittest.TestCase):
             "--strict",
         )
         self.assertEqual(p_stut_ok.returncode, 0, p_stut_ok.stdout + p_stut_ok.stderr)
+
+
+@requires_cadical
+@requires_kernel
+class RegressionAndMutantDefenseTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_b1_rule_and_bounds_blocked_commutativity_truncated_and_untruncated(self) -> None:
+        # Reproducer t2.xry: `b;a` blocked at s0=(false,false) because `b` transitions to (false,true) violating `rule y -> x`.
+        t2 = _write_file(
+            self.tmp,
+            "t2.xry",
+            (
+                "mode bmc\nsteps 1\nvar x\nvar y\n"
+                "init not x and not y\nrule y -> x\n"
+                "action a: true => next.x\naction b: true => next.y\nforbid false\n"
+            ),
+        )
+        for extra in (
+            ["--checks", "commutativity", "--strict"],
+            ["--checks", "commutativity", "--max-states", "1", "--strict"],
+        ):
+            with self.subTest(extra=extra):
+                p = run_cli("structure", str(t2), *extra)
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertEqual(result_line(p.stdout, STRUCTURE_RESULT_PREFIX), "FAIL")
+                self.assertNotIn("COMMUTES", p.stdout)
+                self.assertIn(
+                    'pair (a, b): DIAMOND-SAFE (order-dependent enablement: a;b enabled while b;a blocked at witness s0 [reachable] = {"x": false, "y": false}',
+                    p.stdout,
+                )
+
+        # Syntactic guard `true` blocked by out-of-range `int` post-state even under `--max-states 1 --strict`
+        bounds_asym = _write_file(
+            self.tmp,
+            "bounds_asym.xry",
+            (
+                "mode bmc\nsteps 1\nint c 0..1\nvar tag\n"
+                "init c == 1 and not tag\n"
+                "action dec_tag: c > 0 => next.c == c - 1 and next.tag\n"
+                "action inc_unguarded: true => next.c == c + 1\n"
+                "forbid false\n"
+            ),
+        )
+        p_bnd = run_cli("structure", str(bounds_asym), "--checks", "commutativity", "--max-states", "1", "--strict")
+        self.assertEqual(p_bnd.returncode, 1, p_bnd.stdout + p_bnd.stderr)
+        self.assertNotIn("COMMUTES", p_bnd.stdout)
+        self.assertIn("DIAMOND-SAFE (order-dependent enablement: dec_tag;inc_unguarded enabled while inc_unguarded;dec_tag blocked", p_bnd.stdout)
+
+        # Reproducer t7.xry: unreachable state x==3 has order-dependent enablement (caught solely by symbolic DRAT check)
+        t7 = _write_file(
+            self.tmp,
+            "t7.xry",
+            (
+                "mode bmc\nsteps 1\nint x 0..3\ninit x == 0\n"
+                "action a: x == 3 => next.x == 0\n"
+                "action b: x < 2 => next.x == x + 1\nforbid false\n"
+            ),
+        )
+        p_t7 = run_cli("structure", str(t7), "--checks", "commutativity", "--strict")
+        self.assertEqual(p_t7.returncode, 1, p_t7.stdout + p_t7.stderr)
+        self.assertIn(
+            'pair (a, b): DIAMOND-SAFE (order-dependent enablement: a;b enabled while b;a blocked at witness s0 [unreachable from init] = {"x": 3}',
+            p_t7.stdout,
+        )
+
+    def test_b1_relational_commutativity_reachable_vs_truncated_fail_closed(self) -> None:
+        # Relational deterministic action (`havoc(z)` pinned by `rule z <-> y`): not syntactically functional.
+        rel_comm = _write_file(
+            self.tmp,
+            "rel_comm.xry",
+            (
+                "mode bmc\nsteps 1\nvar x\nvar y\nvar z\n"
+                "init not x and not y and not z\n"
+                "rule z <-> y\n"
+                "action a: true => next.x\n"
+                "action b: true => next.y and havoc(z)\n"
+                "forbid false\n"
+            ),
+        )
+        # Complete BFS verifies reachable enablement -> `COMMUTES (DRAT diamond + reachable enablement)`
+        p_full = run_cli("structure", str(rel_comm), "--checks", "commutativity", "--strict")
+        self.assertEqual(p_full.returncode, 0, p_full.stdout + p_full.stderr)
+        self.assertIn("pair (a, b): COMMUTES (DRAT diamond + reachable enablement)", p_full.stdout)
+        self.assertNotIn("universal enablement", p_full.stdout)
+
+        # Truncated BFS (`--max-states 1`) MUST NOT report `COMMUTES`; fails `--strict` with exit 1!
+        p_trunc_adv = run_cli("structure", str(rel_comm), "--checks", "commutativity", "--max-states", "1")
+        self.assertEqual(p_trunc_adv.returncode, 0, p_trunc_adv.stdout + p_trunc_adv.stderr)
+        self.assertNotIn("COMMUTES", p_trunc_adv.stdout)
+        self.assertIn("pair (a, b): DIAMOND-SAFE (enablement unverified: BFS truncated at --max-states=1)", p_trunc_adv.stdout)
+
+        p_trunc_strict = run_cli("structure", str(rel_comm), "--checks", "commutativity", "--max-states", "1", "--strict")
+        self.assertEqual(p_trunc_strict.returncode, 1, p_trunc_strict.stdout + p_trunc_strict.stderr)
+        self.assertEqual(result_line(p_trunc_strict.stdout, STRUCTURE_RESULT_PREFIX), "FAIL")
+
+        # Adding `rule y -> x` blocks `b;a` at `s0 = init`, caught by complete BFS relational composition
+        rel_blocked = _write_file(
+            self.tmp,
+            "rel_blocked.xry",
+            (
+                "mode bmc\nsteps 1\nvar x\nvar y\nvar z\n"
+                "init not x and not y and not z\n"
+                "rule y -> x\n"
+                "rule z <-> y\n"
+                "action a: true => next.x\n"
+                "action b: true => next.y and havoc(z)\n"
+                "forbid false\n"
+            ),
+        )
+        p_rel_blk = run_cli("structure", str(rel_blocked), "--checks", "commutativity", "--strict")
+        self.assertEqual(p_rel_blk.returncode, 1, p_rel_blk.stdout + p_rel_blk.stderr)
+        self.assertIn(
+            "pair (a, b): DIAMOND-SAFE (order-dependent enablement: a;b enabled while b;a blocked at witness s0 [reachable]",
+            p_rel_blk.stdout,
+        )
+
+    def test_unexpanded_bfs_frontier_deadlock_safety_and_next_state_assume_in_bfs(self) -> None:
+        # Reproducer t1.xry: 10-state ring has 0 deadlocks; truncating at --max-states 1 or 2 must NEVER claim a deadlock!
+        t1 = _write_file(
+            self.tmp,
+            "t1.xry",
+            (
+                "mode bmc\nsteps 1\nint c 0..9\ninit c == 0\n"
+                "action inc: c < 9 => next.c == c + 1\n"
+                "action wrap: c == 9 => next.c == 0\nforbid false\n"
+            ),
+        )
+        for ms in ("1", "2"):
+            with self.subTest(max_states=ms):
+                p_adv = run_cli("structure", str(t1), "--checks", "coverage,scc", "--max-states", ms)
+                self.assertEqual(p_adv.returncode, 0, p_adv.stdout + p_adv.stderr)
+                self.assertNotIn("REACHABLE DEADLOCK", p_adv.stdout)
+                self.assertIn(f"deadlock search TRUNCATED at --max-states={ms} (0 deadlocks in explored prefix; incomplete)", p_adv.stdout)
+                self.assertIn("deadlocks_in_prefix=0", p_adv.stdout)
+
+                p_cov_strict = run_cli("structure", str(t1), "--checks", "coverage", "--max-states", ms, "--strict")
+                self.assertEqual(p_cov_strict.returncode, 1, p_cov_strict.stdout + p_cov_strict.stderr)
+                self.assertEqual(result_line(p_cov_strict.stdout, STRUCTURE_RESULT_PREFIX), "FAIL")
+
+        # Reproducer t12.xry: (3,0) -> (2,1) -> (1,2) [true deadlock]. --max-states 1 or 2 must NOT flag (3,0) or (2,1).
+        t12 = _write_file(
+            self.tmp,
+            "t12.xry",
+            (
+                "mode bmc\nsteps 1\nint x 0..3\nint y 0..2\ninit x == 3 and y == 0\n"
+                "action mv: x > 0 => next.x == x - 1 and next.y == y + 1\nforbid false\n"
+            ),
+        )
+        for ms in ("1", "2"):
+            p_t12_tr = run_cli("structure", str(t12), "--checks", "coverage,scc", "--max-states", ms)
+            self.assertNotIn("REACHABLE DEADLOCK", p_t12_tr.stdout)
+            self.assertIn("deadlocks_in_prefix=0", p_t12_tr.stdout)
+        p_t12_full = run_cli("structure", str(t12), "--checks", "coverage,scc")
+        self.assertIn('REACHABLE DEADLOCK (1 state(s); first witness = {"x": 1, "y": 2}', p_t12_full.stdout)
+
+        # Reproducer t4.xry: BFS MUST enforce next-state `rule s != b` (`M17`), making `s == a` a reachable deadlock!
+        t4 = _write_file(
+            self.tmp,
+            "t4.xry",
+            (
+                "mode bmc\nsteps 1\nenum s = a | b | c\ninit s == a\nrule s != b\n"
+                "action ab: s == a => next.s == b\naction cc: s == c => next.s == c\nforbid false\n"
+            ),
+        )
+        p_t4 = run_cli("structure", str(t4), "--checks", "coverage,commutativity,scc")
+        self.assertEqual(p_t4.returncode, 0, p_t4.stdout + p_t4.stderr)
+        self.assertIn('REACHABLE DEADLOCK (1 state(s); first witness = {"s": "a"}', p_t4.stdout)
+        self.assertIn("reachable_states=1, scc_count=1, bottom_sccs=1, deadlocks=1, trap_sccs=1", p_t4.stdout)
+        self.assertIn(
+            "pair (ab, cc): COMMUTES (diamond + universal enablement; vacuously empty 2-step composition, DRAT-certified)",
+            p_t4.stdout,
+        )
+
+    def test_multi_init_bottom_scc_mixed_idempotence_and_symbolic_assume(self) -> None:
+        # Reproducer t11.xry: 2 initial states `(false,false)` and `(true,false)` in 2 disjoint ergodic bottom SCCs -> trap_sccs=0!
+        t11 = _write_file(
+            self.tmp,
+            "t11.xry",
+            (
+                "mode bmc\nsteps 1\nvar x\nvar t\ninit not t\n"
+                "action tick: true => (t -> not next.t) and (not t -> next.t)\nforbid false\n"
+            ),
+        )
+        p_t11 = run_cli("structure", str(t11), "--checks", "scc", "--strict")
+        self.assertEqual(p_t11.returncode, 0, p_t11.stdout + p_t11.stderr)
+        self.assertIn("reachable_states=4, scc_count=2, bottom_sccs=2, deadlocks=0, trap_sccs=0", p_t11.stdout)
+        self.assertNotIn("TRAP SCC", p_t11.stdout)
+
+        # Multi-init spec where one initial branch stays in an initial cycle while the other enters a non-initial sink cycle -> trap_sccs=1
+        multi_init_trap = _write_file(
+            self.tmp,
+            "multi_init_trap.xry",
+            (
+                "mode bmc\nsteps 1\nenum s = i1 | i2 | sink_a | sink_b\n"
+                "init s == i1 or s == i2\n"
+                "action stay2: s == i2 => next.s == i2\n"
+                "action drop1: s == i1 => next.s == sink_a\n"
+                "action ab: s == sink_a => next.s == sink_b\n"
+                "action ba: s == sink_b => next.s == sink_a\n"
+                "forbid false\n"
+            ),
+        )
+        p_mit = run_cli("structure", str(multi_init_trap), "--checks", "scc", "--strict")
+        self.assertEqual(p_mit.returncode, 1, p_mit.stdout + p_mit.stderr)
+        self.assertIn("bottom_sccs=2, deadlocks=0, trap_sccs=1", p_mit.stdout)
+        self.assertIn("TRAP SCC (2-state absorbing livelock cycle)", p_mit.stdout)
+
+        # Reproducer t6.xry: stutters at x==1 (`0 -> 1 -> 1`) and disables repeat at x==3 (`2 -> 3`) -> mixed, NOT pure dedup-guarded!
+        t6 = _write_file(
+            self.tmp,
+            "t6.xry",
+            (
+                "mode bmc\nsteps 1\nint x 0..3\ninit x == 0\n"
+                "action a: x != 3 => (x == 0 -> next.x == 1) and (x == 1 -> next.x == 1) and (x == 2 -> next.x == 3)\n"
+                "forbid false\n"
+            ),
+        )
+        p_t6 = run_cli("structure", str(t6), "--checks", "idempotence", "--strict")
+        self.assertEqual(p_t6.returncode, 0, p_t6.stdout + p_t6.stderr)
+        self.assertIn("ALL IDEMPOTENT (stutter=0, dedup_guarded=0, mixed=1, non_idempotent=0)", p_t6.stdout)
+        self.assertIn(
+            "action a: IDEMPOTENT (mixed stutter/dedup-guarded: stutters when re-enabled, otherwise disabled, DRAT-certified)",
+            p_t6.stdout,
+        )
+        self.assertNotIn("repeat disabled after first apply", p_t6.stdout)
+
+        # Symbolic `rule`/`assume` enforcement (`M4`): coverage & conservation hold ONLY under `rule ok`
+        rule_cov = _write_file(
+            self.tmp,
+            "rule_cov.xry",
+            (
+                "mode bmc\nsteps 1\nvar ok\nint a 0..2\nint b 0..2\n"
+                "init ok and a == 1 and b == 1\n"
+                "rule ok\n"
+                "action keep: ok => next.a == a and next.b == b\n"
+                "action bad_unreachable: not ok and a > 0 => next.a == a - 1\n"
+                "forbid false\n"
+            ),
+        )
+        p_rc = run_cli(
+            "structure",
+            str(rule_cov),
+            "--checks",
+            "coverage",
+            "--actions",
+            "keep",
+            "--conserve",
+            "a + b",
+            "--strict",
+        )
+        self.assertEqual(p_rc.returncode, 0, p_rc.stdout + p_rc.stderr)
+        self.assertIn("COVERED (1-state DRAT-certified)", p_rc.stdout)
+        self.assertIn("CONSERVED: a + b (1-step inductive DRAT)", p_rc.stdout)
 
 
 if __name__ == "__main__":

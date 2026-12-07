@@ -64,6 +64,7 @@ class _BFSGraph:
     idx_by_key: dict[tuple[Any, ...], int]
     key_names: tuple[str, ...]
     init_nodes: set[int]
+    expanded_nodes: set[int]
     adj_all: list[list[int]]
     adj_by_action: dict[str, list[list[int]]]
     truncated: bool
@@ -262,13 +263,20 @@ class _SymbolicBuilder:
                     for j in range(i + 1, len(ids)):
                         self.clauses.append([-ids[i], -ids[j]])
 
-        def _lit_id(ctx: tuple[int, int | None, dict[tuple, tuple] | None], lit: bc.LitNode) -> int:
+        def _lit_id(
+            ctx: tuple[
+                int | dict[tuple[str, Any], int],
+                int | dict[tuple[str, Any], int] | None,
+                dict[tuple, tuple] | None,
+            ],
+            lit: bc.LitNode,
+        ) -> int:
             cur_l, nxt_l, amap = ctx
             target_l = nxt_l if lit.is_next else cur_l
             if target_l is None:
                 raise runner.XiryuError("structure: unexpected next-state reference in 1-state obligation")
             atom = amap.get(lit.atom, lit.atom) if amap is not None else lit.atom
-            vid = self.atom_var(target_l, atom)
+            vid = target_l[atom] if isinstance(target_l, dict) else self.atom_var(target_l, atom)
             return vid if lit.positive else -vid
 
         def _act_id(_ctx: Any, _node: Any) -> int:
@@ -282,8 +290,8 @@ class _SymbolicBuilder:
     def require_ast(
         self,
         ast: Any,
-        cur_layer: int,
-        next_layer: int | None = None,
+        cur_layer: int | dict[tuple[str, Any], int],
+        next_layer: int | dict[tuple[str, Any], int] | None = None,
         *,
         neg: bool = False,
         atom_map: dict[tuple, tuple] | None = None,
@@ -293,12 +301,67 @@ class _SymbolicBuilder:
     def tseitin_ast(
         self,
         ast: Any,
-        cur_layer: int,
-        next_layer: int | None = None,
+        cur_layer: int | dict[tuple[str, Any], int],
+        next_layer: int | dict[tuple[str, Any], int] | None = None,
         *,
         atom_map: dict[tuple, tuple] | None = None,
     ) -> int:
         return self.emitter._tseitin_bool(ast, (cur_layer, next_layer, atom_map))
+
+    def encode_exact_one_tseitin(self, lits: list[int]) -> int:
+        if len(lits) == 1:
+            return lits[0]
+        seen = lits[0]
+        overlaps: list[int] = []
+        for lit in lits[1:]:
+            nxt_seen = self.emitter.fresh()
+            self.clauses.append([-seen, nxt_seen])
+            self.clauses.append([-lit, nxt_seen])
+            self.clauses.append([-nxt_seen, seen, lit])
+            ov = self.emitter.fresh()
+            self.clauses.append([-ov, seen])
+            self.clauses.append([-ov, lit])
+            self.clauses.append([-seen, -lit, ov])
+            overlaps.append(ov)
+            seen = nxt_seen
+        terms = [seen, *(-ov for ov in overlaps)]
+        z_exact = self.emitter.fresh()
+        for t_lit in terms:
+            self.clauses.append([-z_exact, t_lit])
+        self.clauses.append([z_exact, *(-t_lit for t_lit in terms)])
+        return z_exact
+
+    def encode_functional_step(
+        self,
+        act: bc.Action,
+        f_map: dict[tuple[str, Any], Any],
+        in_lits: dict[tuple[str, Any], int],
+    ) -> tuple[dict[tuple[str, Any], int], int]:
+        out_lits: dict[tuple[str, Any], int] = {}
+        for atom in self.spec.atoms:
+            expr = f_map[atom]
+            if isinstance(expr, bc.LitNode) and not expr.is_next:
+                base = in_lits[expr.atom]
+                out_lits[atom] = base if expr.positive else -base
+            else:
+                out_lits[atom] = self.tseitin_ast(expr, in_lits)
+
+        ok_terms: list[int] = []
+        for d in self.spec.decls:
+            if d.kind != "bool":
+                ok_terms.append(self.encode_exact_one_tseitin([out_lits[(d.name, v)] for v in d.values]))
+        if self.user_rules:
+            ok_terms.append(self.tseitin_ast(bc._make_and(tuple(self.user_rules)), out_lits))
+        t_ast = bc._make_and(tuple(self.spec.transitions) + (act.guard, act.effect))
+        ok_terms.append(self.tseitin_ast(t_ast, in_lits, out_lits))
+
+        if len(ok_terms) == 1:
+            return out_lits, ok_terms[0]
+        step_ok = self.emitter.fresh()
+        for t_lit in ok_terms:
+            self.clauses.append([-step_ok, t_lit])
+        self.clauses.append([step_ok, *(-t_lit for t_lit in ok_terms)])
+        return out_lits, step_ok
 
     def require_assume(self, layer: int) -> None:
         for rule_ast in self.user_rules:
@@ -888,7 +951,7 @@ def _explore_bfs_graph(
         else:
             if _step_holds(spec, None, st0, st0):
                 adj_all[0].append(0)
-        return _BFSGraph([st0], {(): 0}, (), {0}, adj_all, adj_by_act, False)
+        return _BFSGraph([st0], {(): 0}, (), {0}, {0}, adj_all, adj_by_act, False)
 
     bvars = tuple(
         domain_tv.BVar(
@@ -939,6 +1002,7 @@ def _explore_bfs_graph(
     states: list[dict[str, Any]] = []
     idx_by_key: dict[tuple[Any, ...], int] = {}
     init_nodes: set[int] = set()
+    expanded_nodes: set[int] = set()
     adj_all: list[list[int]] = []
     adj_by_action: dict[str, list[list[int]]] = {ai.xry_action.name: [] for ai in user_actions}
     truncated = False
@@ -968,7 +1032,7 @@ def _explore_bfs_graph(
         if idx0 is not None:
             init_nodes.add(idx0)
         truncated = True
-        return _BFSGraph(states, idx_by_key, key_names, init_nodes, adj_all, adj_by_action, truncated)
+        return _BFSGraph(states, idx_by_key, key_names, init_nodes, expanded_nodes, adj_all, adj_by_action, truncated)
 
     queue: list[int] = []
     for st in init_models:
@@ -1005,11 +1069,13 @@ def _explore_bfs_graph(
                     adj_all[u].append(v)
             if truncated:
                 break
+        if not truncated:
+            expanded_nodes.add(u)
         # Enqueue any newly discovered vertices added during `u`'s expansion
         while len(queue) < len(states):
             queue.append(len(queue))
 
-    return _BFSGraph(states, idx_by_key, key_names, init_nodes, adj_all, adj_by_action, truncated)
+    return _BFSGraph(states, idx_by_key, key_names, init_nodes, expanded_nodes, adj_all, adj_by_action, truncated)
 
 
 def iterative_tarjan_scc(num_nodes: int, adj: list[list[int]]) -> list[list[int]]:
@@ -1105,7 +1171,7 @@ def _audit_coverage(
     deadlock_nodes = [
         u
         for u, st in enumerate(bfs.states)
-        if not _eval_ast(terminal_ast, st) and not bfs.adj_all[u]
+        if u in bfs.expanded_nodes and not _eval_ast(terminal_ast, st) and not bfs.adj_all[u]
     ]
     if deadlock_nodes:
         defect = True
@@ -1122,6 +1188,7 @@ def _audit_coverage(
             f"first witness = {_fmt_state(st0, decl_spec)}{note})"
         )
     elif bfs.truncated:
+        defect = True
         dl_part = f"deadlock search TRUNCATED at --max-states={max_states} (0 deadlocks in explored prefix; incomplete)"
     else:
         dl_part = f"0 reachable deadlocks ({len(bfs.states)} state(s) explored)"
@@ -1294,6 +1361,7 @@ def _audit_idempotence(
     detail_lines: list[str] = []
     n_stutter = 0
     n_dedup = 0
+    n_mixed = 0
     n_non_idem = 0
 
     for act, label in targets:
@@ -1324,31 +1392,263 @@ def _audit_idempotence(
             )
             continue
 
-        # 1st check DRAT-UNSAT! Now distinguish true stutter `a(a(s)) == a(s)` vs dedup-guarded repeat block.
+        # 1st check DRAT-UNSAT! Now distinguish pure stutter `a(a(s)) == a(s)`, pure dedup-guarded
+        # repeat disablement (`T_a(s0, s1) -> ¬T_a(s1, s1)`), and mixed stutter/dedup-guarded.
         b_stut = _SymbolicBuilder(spec, 2)
         b_stut.require_assume(0)
         b_stut.require_assume(1)
         b_stut.require_action(act, 0, 1)
         neg_self_parts = list(spec.transitions) + ([act.guard, act.effect] if act is not None else [])
         b_stut.require_ast(bc._make_and(tuple(neg_self_parts)), 1, 1, neg=True)
-        st_stut, _ = b_stut.solve()
+        st_stut, w_stut = b_stut.solve()
         if st_stut == "UNSAT":
             n_stutter += 1
             detail_lines.append(f"  action {plbl}: IDEMPOTENT (stutter: a(a(s)) == a(s), DRAT-certified)")
-        else:
+            continue
+
+        assert w_stut is not None
+        if not (_step_holds(spec, act, w_stut[0], w_stut[1]) and not _step_holds(spec, act, w_stut[1], w_stut[1])):
+            raise runner.XiryuError(f"structure: internal error: dedup SAT witness did not replay for {plbl}")
+
+        b_rep = _SymbolicBuilder(spec, 2)
+        b_rep.require_assume(0)
+        b_rep.require_assume(1)
+        b_rep.require_action(act, 0, 1)
+        b_rep.require_action(act, 1, 1)
+        st_rep, w_rep = b_rep.solve()
+        if st_rep == "UNSAT":
             n_dedup += 1
             detail_lines.append(
                 f"  action {plbl}: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)"
             )
+        else:
+            assert w_rep is not None
+            if not (_step_holds(spec, act, w_rep[0], w_rep[1]) and _step_holds(spec, act, w_rep[1], w_rep[1])):
+                raise runner.XiryuError(f"structure: internal error: stutter SAT witness did not replay for {plbl}")
+            n_mixed += 1
+            detail_lines.append(
+                f"  action {plbl}: IDEMPOTENT "
+                "(mixed stutter/dedup-guarded: stutters when re-enabled, otherwise disabled, DRAT-certified)"
+            )
 
     defect = n_non_idem > 0
     head = "ALL IDEMPOTENT" if not defect else f"{n_non_idem} NON-IDEMPOTENT"
+    mixed_part = f", mixed={n_mixed}" if n_mixed else ""
     lines.append(
         f"[structure] idempotence: {head} "
-        f"(stutter={n_stutter}, dedup_guarded={n_dedup}, non_idempotent={n_non_idem})"
+        f"(stutter={n_stutter}, dedup_guarded={n_dedup}{mixed_part}, non_idempotent={n_non_idem})"
     )
     lines.extend(detail_lines)
     return lines, defect
+
+
+def _has_next_lit(node: Any) -> bool:
+    return any(isinstance(n, bc.LitNode) and n.is_next for n in bc._walk_ast(node))
+
+
+def _extract_certified_functional_action(
+    spec: bc.Spec,
+    act: bc.Action,
+    func_cache: dict[str, dict[tuple[str, Any], Any] | None],
+) -> dict[tuple[str, Any], Any] | None:
+    """Extract per-atom current-state post-state ASTs `F_act` and DRAT-certify via 2-state CNF that
+    every valid `(s0, s1)` transition of `act` satisfies `s1 == F_act(s0)`. Returns `None` if `act`
+    is relational / non-functional."""
+    if act.name in func_cache:
+        return func_cache[act.name]
+
+    bool_true: dict[str, list[Any]] = {d.name: [] for d in spec.decls if d.kind == "bool"}
+    bool_false: dict[str, list[Any]] = {d.name: [] for d in spec.decls if d.kind == "bool"}
+    val_pos: dict[str, dict[Any, list[Any]]] = {
+        d.name: {v: [] for v in d.values} for d in spec.decls if d.kind != "bool"
+    }
+    val_neg: dict[str, dict[Any, list[Any]]] = {
+        d.name: {v: [] for v in d.values} for d in spec.decls if d.kind != "bool"
+    }
+
+    def _collect(node: Any, cond_cur: Any) -> bool:
+        if not _has_next_lit(node):
+            return True
+        if isinstance(node, bc.AndNode):
+            return all(_collect(item, cond_cur) for item in node.items)
+        if isinstance(node, bc.ImpNode) and not _has_next_lit(node.lhs):
+            return _collect(node.rhs, bc._make_and((cond_cur, node.lhs)))
+        if isinstance(node, bc.LitNode) and node.is_next:
+            vname, vval = node.atom
+            if vval is None:
+                (bool_true[vname] if node.positive else bool_false[vname]).append(cond_cur)
+            else:
+                (val_pos[vname][vval] if node.positive else val_neg[vname][vval]).append(cond_cur)
+            return True
+        if isinstance(node, bc.NotNode) and isinstance(node.sub, bc.IffNode):
+            iff = node.sub
+            iff_neg = not iff.negated
+            return _collect_iff(iff, iff_neg, cond_cur)
+        if isinstance(node, bc.IffNode):
+            return _collect_iff(node, node.negated, cond_cur)
+        if isinstance(node, bc.OrNode):
+            # Form A: enum-to-enum `Or(And(next.e == v, cur_rhs_v) ...)`
+            enum_name: str | None = None
+            pairs: list[tuple[Any, Any]] = []
+            ok_enum = True
+            for item in node.items:
+                if not isinstance(item, bc.AndNode):
+                    ok_enum = False
+                    break
+                nxt_lits = [x for x in item.items if isinstance(x, bc.LitNode) and x.is_next and x.positive and x.atom[1] is not None]
+                cur_rest = [x for x in item.items if not (isinstance(x, bc.LitNode) and x.is_next)]
+                if len(nxt_lits) != 1 or len(cur_rest) + 1 != len(item.items) or any(_has_next_lit(r) for r in cur_rest):
+                    ok_enum = False
+                    break
+                nm, vl = nxt_lits[0].atom
+                if enum_name is None:
+                    enum_name = nm
+                elif enum_name != nm:
+                    ok_enum = False
+                    break
+                pairs.append((vl, bc._make_and(tuple(cur_rest))))
+            if ok_enum and enum_name is not None:
+                for vl, r_ast in pairs:
+                    val_pos[enum_name][vl].append(bc._make_and((cond_cur, r_ast)))
+                return True
+            # Form B: `Or(cur_parts..., single_next_part)` -> `Not(Or(cur_parts)) -> single_next_part`
+            cur_parts = [x for x in node.items if not _has_next_lit(x)]
+            nxt_parts = [x for x in node.items if _has_next_lit(x)]
+            if len(nxt_parts) == 1:
+                extra_cond = bc._make_and(tuple(bc._neg_ast(c) for c in cur_parts))
+                return _collect(nxt_parts[0], bc._make_and((cond_cur, extra_cond)))
+        return False
+
+    def _collect_iff(iff: bc.IffNode, negated: bool, cond_cur: Any) -> bool:
+        lit_side: bc.LitNode | None = None
+        other_side: Any = None
+        if isinstance(iff.lhs, bc.LitNode) and iff.lhs.is_next and iff.lhs.atom[1] is None and not _has_next_lit(iff.rhs):
+            lit_side, other_side = iff.lhs, iff.rhs
+        elif isinstance(iff.rhs, bc.LitNode) and iff.rhs.is_next and iff.rhs.atom[1] is None and not _has_next_lit(iff.lhs):
+            lit_side, other_side = iff.rhs, iff.lhs
+        if lit_side is None:
+            return False
+        eff_neg = negated ^ (not lit_side.positive)
+        rhs_ast = bc._neg_ast(other_side) if eff_neg else other_side
+        vname = lit_side.atom[0]
+        bool_true[vname].append(bc._make_and((cond_cur, rhs_ast)))
+        bool_false[vname].append(bc._make_and((cond_cur, bc._neg_ast(rhs_ast))))
+        return True
+
+    for root in (*spec.transitions, act.effect):
+        if not _collect(root, bc.BoolConst(True)):
+            func_cache[act.name] = None
+            return None
+
+    f_map: dict[tuple[str, Any], Any] = {}
+    for d in spec.decls:
+        if d.kind == "bool":
+            t_conds = bool_true[d.name]
+            f_conds = bool_false[d.name]
+            if not t_conds and not f_conds:
+                func_cache[act.name] = None
+                return None
+            if t_conds:
+                f_map[(d.name, None)] = bc._make_or(tuple(t_conds))
+            else:
+                f_map[(d.name, None)] = bc._neg_ast(bc._make_or(tuple(f_conds)))
+        elif len(d.values) == 1:
+            f_map[(d.name, d.values[0])] = bc.BoolConst(True)
+        else:
+            p_map = val_pos[d.name]
+            n_map = val_neg[d.name]
+            has_pos = any(bool(p_map[v]) for v in d.values)
+            has_neg = any(bool(n_map[v]) for v in d.values)
+            if not has_pos and not has_neg:
+                func_cache[act.name] = None
+                return None
+            for v in d.values:
+                if has_pos and not has_neg:
+                    f_map[(d.name, v)] = bc._make_or(tuple(p_map[v]))
+                elif has_neg and not has_pos:
+                    f_map[(d.name, v)] = bc._neg_ast(bc._make_or(tuple(n_map[v])))
+                else:
+                    f_map[(d.name, v)] = bc._make_and(
+                        (bc._make_or(tuple(p_map[v])), bc._neg_ast(bc._make_or(tuple(n_map[v]))))
+                    )
+
+    # 2-state DRAT adequacy proof: Domain(0,1) ∧ Assume(0,1) ∧ T_act(0,1) => s1 == F_act(s0)
+    b_chk = _SymbolicBuilder(spec, 2)
+    b_chk.require_assume(0)
+    b_chk.require_assume(1)
+    b_chk.require_action(act, 0, 1)
+    mismatch_lits: list[int] = []
+    for atom in spec.atoms:
+        v1 = b_chk.atom_var(1, atom)
+        zf = b_chk.tseitin_ast(f_map[atom], 0)
+        dm = b_chk.emitter.fresh()
+        mismatch_lits.append(dm)
+        b_chk.clauses.append([-dm, v1, zf])
+        b_chk.clauses.append([-dm, -v1, -zf])
+    b_chk.clauses.append(mismatch_lits)
+    st_chk, _ = b_chk.solve()
+    res = f_map if st_chk == "UNSAT" else None
+    func_cache[act.name] = res
+    return res
+
+
+def _decode_functional_state(
+    spec: bc.Spec,
+    f_map: dict[tuple[str, Any], Any],
+    cur_state: dict[str, Any],
+) -> dict[str, Any] | None:
+    nxt: dict[str, Any] = {}
+    for d in spec.decls:
+        if d.kind == "bool":
+            nxt[d.name] = _eval_ast(f_map[(d.name, None)], cur_state)
+        else:
+            on = [v for v in d.values if _eval_ast(f_map[(d.name, v)], cur_state)]
+            if len(on) != 1:
+                return None
+            nxt[d.name] = on[0]
+    return nxt
+
+
+def _check_symbolic_functional_enablement_asymmetry(
+    spec: bc.Spec,
+    first: _ActionInfo,
+    f_first: dict[tuple[str, Any], Any],
+    second: _ActionInfo,
+    f_second: dict[tuple[str, Any], Any],
+) -> dict[str, Any] | None:
+    """DRAT-certified check for `Domain(0..2) ∧ Assume(0..2) ∧ T_first(0,1) ∧ T_second(1,2) ∧ ¬Feasible_second_first(s0)`.
+    Returns concrete `s0` witness if SAT, or `None` when DRAT-UNSAT."""
+    b_en = _SymbolicBuilder(spec, 3)
+    b_en.require_assume(0)
+    b_en.require_assume(1)
+    b_en.require_assume(2)
+    b_en.require_action(first.xry_action, 0, 1)
+    b_en.require_action(second.xry_action, 1, 2)
+
+    s0_lits = {atom: b_en.atom_var(0, atom) for atom in spec.atoms}
+    s1_ba_lits, step_ok_second = b_en.encode_functional_step(second.xry_action, f_second, s0_lits)
+    _, step_ok_first_after = b_en.encode_functional_step(first.xry_action, f_first, s1_ba_lits)
+    b_en.clauses.append([-step_ok_second, -step_ok_first_after])
+
+    status, states = b_en.solve()
+    if status == "UNSAT":
+        return None
+
+    assert states is not None
+    s0, s1, s2 = states[0], states[1], states[2]
+    if (
+        not (_holds_all(spec.rules, s0) and _holds_all(spec.rules, s1) and _holds_all(spec.rules, s2))
+        or not (_step_holds(spec, first.xry_action, s0, s1) and _step_holds(spec, second.xry_action, s1, s2))
+    ):
+        raise runner.XiryuError("structure: internal error: functional enablement SAT witness did not replay")
+    s1_ba = _decode_functional_state(spec, f_second, s0)
+    if s1_ba is not None and _holds_all(spec.rules, s1_ba) and _step_holds(spec, second.xry_action, s0, s1_ba):
+        s2_ba = _decode_functional_state(spec, f_first, s1_ba)
+        if s2_ba is not None and _holds_all(spec.rules, s2_ba) and _step_holds(spec, first.xry_action, s1_ba, s2_ba):
+            raise runner.XiryuError(
+                "structure: internal error: functional enablement SAT witness had feasible reverse order"
+            )
+    return s0
 
 
 def _check_symbolic_guard_enablement_asymmetry(
@@ -1395,6 +1695,7 @@ def _audit_commutativity(
     has_declared_actions: bool,
     explicit_actions_filter: bool,
     bfs: _BFSGraph,
+    max_states: int,
     det_cache: dict[str, tuple[bool, tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None]],
 ) -> tuple[list[str], bool]:
     """Pillar 4: 5-state DRAT Diamond Commutativity + Reachable/Symbolic Enablement Symmetry."""
@@ -1411,7 +1712,10 @@ def _audit_commutativity(
     detail_lines: list[str] = []
     n_commutes = 0
     n_diamond_safe = 0
+    n_order_dep = 0
+    n_trunc_unverified = 0
     n_non_comm = 0
+    func_cache: dict[str, dict[tuple[str, Any], Any] | None] = {}
 
     for ai in inspected:
         _check_intra_deterministic(spec, ai.xry_action, det_cache)
@@ -1482,11 +1786,18 @@ def _audit_commutativity(
                 continue
 
             # 5-state Diamond is DRAT-UNSAT! Check enablement symmetry:
+            # 1) First check explored BFS states whose 1-step a/b successors were also fully expanded.
             asym_witness: tuple[dict[str, Any], str, str, str] | None = None
-            if not bfs.truncated:
+            if bfs.expanded_nodes:
                 adj_a = bfs.adj_by_action[a.xry_action.name]
                 adj_b = bfs.adj_by_action[b.xry_action.name]
                 for u in range(len(bfs.states)):
+                    if (
+                        u not in bfs.expanded_nodes
+                        or any(v not in bfs.expanded_nodes for v in adj_a[u])
+                        or any(w not in bfs.expanded_nodes for w in adj_b[u])
+                    ):
+                        continue
                     ab_set = {z for v in adj_a[u] for z in adj_b[v]}
                     ba_set = {z for w in adj_b[u] for z in adj_a[w]}
                     if ab_set != ba_set:
@@ -1496,55 +1807,108 @@ def _audit_commutativity(
                             asym_witness = (bfs.states[u], f"{lb};{la}", f"{la};{lb}", "reachable")
                         break
 
-            if asym_witness is None:
-                w_ab = _check_symbolic_guard_enablement_asymmetry(spec, a, b)
-                if w_ab is not None:
-                    asym_witness = (w_ab, f"{la};{lb}", f"{lb};{la}", bfs.reachability_tag(w_ab))
-                else:
-                    w_ba = _check_symbolic_guard_enablement_asymmetry(spec, b, a)
-                    if w_ba is not None:
-                        asym_witness = (w_ba, f"{lb};{la}", f"{la};{lb}", bfs.reachability_tag(w_ba))
+            # 2) Symbolic DRAT universal enablement (ONLY certified when both actions have DRAT-certified
+            #    functional post-state maps, or when both 2-step compositions are vacuously DRAT-UNSAT).
+            universal_enablement_drat = False
+            vacuous_2step = False
+            f_a = _extract_certified_functional_action(spec, a.xry_action, func_cache)
+            f_b = _extract_certified_functional_action(spec, b.xry_action, func_cache)
 
-            if asym_witness is None:
-                n_commutes += 1
-                has_reachable_2step = (
-                    not bfs.truncated
-                    and any(
-                        bfs.adj_by_action[b.xry_action.name][v]
-                        for u in range(len(bfs.states))
-                        for v in bfs.adj_by_action[a.xry_action.name][u]
-                    )
-                )
-                if has_reachable_2step:
-                    detail_lines.append(f"  pair {pair_lbl}: COMMUTES (diamond + enablement, DRAT-certified)")
-                else:
-                    b_seq = _SymbolicBuilder(spec, 3)
-                    b_seq.require_assume(0)
-                    b_seq.require_assume(1)
-                    b_seq.require_assume(2)
-                    b_seq.require_action(a.xry_action, 0, 1)
-                    b_seq.require_action(b.xry_action, 1, 2)
-                    st_seq, _ = b_seq.solve()
-                    if st_seq == "UNSAT":
-                        detail_lines.append(
-                            f"  pair {pair_lbl}: COMMUTES (diamond + enablement; vacuously empty 2-step composition, DRAT-certified)"
-                        )
+            if f_a is not None and f_b is not None:
+                if asym_witness is None:
+                    w_ab = _check_symbolic_functional_enablement_asymmetry(spec, a, f_a, b, f_b)
+                    if w_ab is not None:
+                        asym_witness = (w_ab, f"{la};{lb}", f"{lb};{la}", bfs.reachability_tag(w_ab))
                     else:
-                        detail_lines.append(f"  pair {pair_lbl}: COMMUTES (diamond + enablement, DRAT-certified)")
+                        w_ba = _check_symbolic_functional_enablement_asymmetry(spec, b, f_b, a, f_a)
+                        if w_ba is not None:
+                            asym_witness = (w_ba, f"{lb};{la}", f"{la};{lb}", bfs.reachability_tag(w_ba))
+                        else:
+                            universal_enablement_drat = True
             else:
+                if asym_witness is None:
+                    b_seq_ab = _SymbolicBuilder(spec, 3)
+                    for layer in range(3):
+                        b_seq_ab.require_assume(layer)
+                    b_seq_ab.require_action(a.xry_action, 0, 1)
+                    b_seq_ab.require_action(b.xry_action, 1, 2)
+                    st_seq_ab, _ = b_seq_ab.solve()
+                    if st_seq_ab == "UNSAT":
+                        b_seq_ba = _SymbolicBuilder(spec, 3)
+                        for layer in range(3):
+                            b_seq_ba.require_assume(layer)
+                        b_seq_ba.require_action(b.xry_action, 0, 1)
+                        b_seq_ba.require_action(a.xry_action, 1, 2)
+                        st_seq_ba, _ = b_seq_ba.solve()
+                        if st_seq_ba == "UNSAT":
+                            universal_enablement_drat = True
+                            vacuous_2step = True
+                    if not universal_enablement_drat:
+                        w_ab = _check_symbolic_guard_enablement_asymmetry(spec, a, b)
+                        if w_ab is not None:
+                            asym_witness = (w_ab, f"{la};{lb}", f"{lb};{la}", bfs.reachability_tag(w_ab))
+                        else:
+                            w_ba = _check_symbolic_guard_enablement_asymmetry(spec, b, a)
+                            if w_ba is not None:
+                                asym_witness = (w_ba, f"{lb};{la}", f"{la};{lb}", bfs.reachability_tag(w_ba))
+
+            if asym_witness is not None:
                 w_s0, ok_ord, blk_ord, rtag = asym_witness
                 n_diamond_safe += 1
+                n_order_dep += 1
                 detail_lines.append(
                     f"  pair {pair_lbl}: DIAMOND-SAFE (order-dependent enablement: {ok_ord} enabled while "
                     f"{blk_ord} blocked at witness s0 [{rtag}] = {_fmt_state(w_s0, decl_spec)}; "
                     "never diverges when both run, DRAT-certified)"
+                )
+            elif universal_enablement_drat:
+                n_commutes += 1
+                if not vacuous_2step:
+                    has_reachable_2step = any(
+                        u in bfs.expanded_nodes
+                        and any(
+                            v in bfs.expanded_nodes and bfs.adj_by_action[b.xry_action.name][v]
+                            for v in bfs.adj_by_action[a.xry_action.name][u]
+                        )
+                        for u in range(len(bfs.states))
+                    )
+                    if not has_reachable_2step:
+                        b_seq = _SymbolicBuilder(spec, 3)
+                        b_seq.require_assume(0)
+                        b_seq.require_assume(1)
+                        b_seq.require_assume(2)
+                        b_seq.require_action(a.xry_action, 0, 1)
+                        b_seq.require_action(b.xry_action, 1, 2)
+                        st_seq, _ = b_seq.solve()
+                        vacuous_2step = st_seq == "UNSAT"
+                if vacuous_2step:
+                    detail_lines.append(
+                        f"  pair {pair_lbl}: COMMUTES (diamond + universal enablement; vacuously empty 2-step composition, DRAT-certified)"
+                    )
+                else:
+                    detail_lines.append(
+                        f"  pair {pair_lbl}: COMMUTES (diamond + universal enablement, DRAT-certified)"
+                    )
+            elif not bfs.truncated:
+                n_commutes += 1
+                detail_lines.append(f"  pair {pair_lbl}: COMMUTES (DRAT diamond + reachable enablement)")
+            else:
+                n_diamond_safe += 1
+                n_trunc_unverified += 1
+                detail_lines.append(
+                    f"  pair {pair_lbl}: DIAMOND-SAFE (enablement unverified: BFS truncated at --max-states={max_states})"
                 )
 
     defect = (n_non_comm > 0) or (n_diamond_safe > 0)
     if n_non_comm == 0 and n_diamond_safe == 0:
         head = "ALL COMMUTE"
     elif n_non_comm == 0:
-        head = "DIAMOND-SAFE (order-dependent enablement)"
+        if n_trunc_unverified == 0:
+            head = "DIAMOND-SAFE (order-dependent enablement)"
+        elif n_order_dep == 0:
+            head = f"DIAMOND-SAFE (enablement unverified: BFS truncated at --max-states={max_states})"
+        else:
+            head = "DIAMOND-SAFE (order-dependent / unverified enablement)"
     else:
         head = f"{n_non_comm} NON-COMMUTATIVE"
     lines.append(
@@ -1569,7 +1933,7 @@ def _audit_scc(
     deadlock_nodes = [
         u
         for u, st in enumerate(bfs.states)
-        if not _eval_ast(terminal_ast, st) and not bfs.adj_all[u]
+        if u in bfs.expanded_nodes and not _eval_ast(terminal_ast, st) and not bfs.adj_all[u]
     ]
 
     if bfs.truncated:
@@ -1604,7 +1968,7 @@ def _audit_scc(
         else:
             cset = set(comp)
             is_deadlock = len(comp) == 1 and not bfs.adj_all[comp[0]]
-            is_non_initial_sink = not (bfs.init_nodes <= cset)
+            is_non_initial_sink = cset.isdisjoint(bfs.init_nodes)
             if is_deadlock or is_non_initial_sink:
                 trap_sccs.append(comp)
             elif len(comp) > 1:
@@ -2032,6 +2396,7 @@ def audit_structure(
                     has_declared_actions,
                     explicit_actions_filter,
                     bfs,
+                    max_states,
                     det_cache,
                 )
                 out_lines.extend(m_lines)
