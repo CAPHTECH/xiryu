@@ -25,6 +25,7 @@ from runner import InputFileError, VerifyResult, XiryuError
 
 MAX_BOOL_PARAMS = 6
 MAX_FORMULA_DEPTH = 64
+MAX_AST_NODES = 4096
 _UNICODE_LINE_SEPS = frozenset({"\u0085", "\u2028", "\u2029"})
 
 PRELUDE_DEF_NAMES = frozenset(
@@ -78,7 +79,7 @@ _NON_BOOL_IDENTS = frozenset(
         "when",
     }
 )
-_SUPPORTED_MACRO_PARAM_KINDS = frozenset({"flag", "bool", "state_or_flag", "expr"})
+_SUPPORTED_MACRO_PARAM_KINDS = frozenset({"flag", "state_or_flag", "expr"})
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -321,7 +322,11 @@ def _tokenize_bool_expr(raw: str) -> list[_Tok]:
             toks.append(_Tok("COMMA", ",", i, i + 1))
             i += 1
             continue
-        if ch in (".", "[", "]", ":"):
+        if ch == ":":
+            toks.append(_Tok("COLON", ":", i, i + 1))
+            i += 1
+            continue
+        if ch in (".", "[", "]"):
             raise XiryuError(
                 f"non-boolean container/temporal/field syntax {ch!r} in {raw!r} is not supported in boolean proof synthesis"
             )
@@ -357,16 +362,15 @@ def resolve_declarative_schema(domain: str) -> dd.DeclarativeSchema:
     return dd.load_declarative_schema(schema_path)
 
 
-def _validate_flag_arg(mname: str, arg: str, allow_state_or_flag: bool) -> str:
+def _validate_flag_arg(mname: str, arg: str) -> str:
     s = arg.strip()
-    if allow_state_or_flag:
-        if s.startswith("state:"):
-            raise XiryuError(
-                f"macro `{mname}` argument {s!r} uses non-boolean state comparison (`state:`), "
-                "which is not supported in boolean proof synthesis"
-            )
-        if s.startswith("flag:"):
-            s = s[5:].strip()
+    if s.startswith("state:"):
+        raise XiryuError(
+            f"macro `{mname}` argument {s!r} uses non-boolean state comparison (`state:`), "
+            "which is not supported in boolean proof synthesis"
+        )
+    if s.startswith("flag:"):
+        s = s[5:].strip()
     if not _IDENT_RE.fullmatch(s):
         raise XiryuError(f"macro `{mname}` expected boolean parameter identifier, got {arg!r}")
     if "__" in s:
@@ -388,6 +392,8 @@ def _expand_macro_body(
     schema: dd.DeclarativeSchema,
     macro_stack: tuple[str, ...],
     known_bool: set[str],
+    ambiguous_state_vars: set[str],
+    parent_flag_vars: frozenset[str] = frozenset(),
 ) -> TTBoolExpr:
     if len(macro_stack) >= MAX_FORMULA_DEPTH:
         raise XiryuError(f"macro expansion exceeds maximum nesting depth ({MAX_FORMULA_DEPTH})")
@@ -395,7 +401,7 @@ def _expand_macro_body(
         if p.kind not in _SUPPORTED_MACRO_PARAM_KINDS:
             raise XiryuError(
                 f"macro `{mname}` parameter `{p.name}` has non-boolean type {p.kind!r}; "
-                "boolean proof synthesis supports only `flag`, `bool`, `state_or_flag`, and `expr` parameters"
+                "boolean proof synthesis supports only `flag`, `state_or_flag`, and `expr` parameters"
             )
     if len(raw_args) != len(params):
         if not params:
@@ -405,15 +411,20 @@ def _expand_macro_body(
 
     next_stack = (*macro_stack, mname)
     subs: dict[str, str] = {}
+    forwarded_flags: set[str] = set()
     for p, arg in zip(params, raw_args):
-        if p.kind in ("flag", "bool"):
-            ident = _validate_flag_arg(mname, arg, allow_state_or_flag=False)
+        if p.kind == "flag":
+            ident = _validate_flag_arg(mname, arg)
             known_bool.add(ident)
+            forwarded_flags.add(ident)
             subs[p.name] = ident
         elif p.kind == "state_or_flag":
-            ident = _validate_flag_arg(mname, arg, allow_state_or_flag=True)
-            if arg.strip().startswith("flag:"):
+            ident = _validate_flag_arg(mname, arg)
+            if arg.strip().startswith("flag:") or (macro_stack and ident in parent_flag_vars):
                 known_bool.add(ident)
+                forwarded_flags.add(ident)
+            else:
+                ambiguous_state_vars.add(ident)
             subs[p.name] = ident
         elif p.kind == "expr":
             # Parse argument first to validate it as a boolean expression
@@ -422,9 +433,11 @@ def _expand_macro_body(
                 schema=schema,
                 _macro_stack=next_stack,
                 _known_bool_vars=known_bool,
+                _ambiguous_state_vars=ambiguous_state_vars,
+                _parent_flag_vars=parent_flag_vars,
                 _validate_types=False,
             )
-            if isinstance(arg_ast, TTVar):
+            if isinstance(arg_ast, TTVar) and arg_ast.name not in ambiguous_state_vars:
                 known_bool.add(arg_ast.name)
             subs[p.name] = f"({arg})"
 
@@ -438,9 +451,11 @@ def _expand_macro_body(
             schema=schema,
             _macro_stack=next_stack,
             _known_bool_vars=known_bool,
+            _ambiguous_state_vars=ambiguous_state_vars,
+            _parent_flag_vars=parent_flag_vars,
             _validate_types=False,
         )
-        if isinstance(when_ast, TTVar):
+        if isinstance(when_ast, TTVar) and when_ast.name not in ambiguous_state_vars:
             known_bool.add(when_ast.name)
         subs["when"] = f"({when_str})"
 
@@ -456,6 +471,8 @@ def _expand_macro_body(
         schema=schema,
         _macro_stack=next_stack,
         _known_bool_vars=known_bool,
+        _ambiguous_state_vars=ambiguous_state_vars,
+        _parent_flag_vars=frozenset(forwarded_flags),
         _validate_types=False,
     )
 
@@ -465,6 +482,8 @@ def _try_parse_statement_property_macro(
     schema: dd.DeclarativeSchema,
     macro_stack: tuple[str, ...],
     known_bool: set[str],
+    ambiguous_state_vars: set[str],
+    parent_flag_vars: frozenset[str] = frozenset(),
 ) -> TTBoolExpr | None:
     """Support `.dsl` statement-style top-level property macro syntax, e.g.:
     `require_before paid approved`, `forbid_flag bad when active`, `invariant a and b`,
@@ -500,7 +519,16 @@ def _try_parse_statement_property_macro(
             ):
                 inner = main_part[1:-1].strip()
                 raw_args = _split_top_level_comma_args(inner, mname) if inner else []
-                return _finish_property_macro(macro, raw_args, when_str, schema, macro_stack, known_bool)
+                return _finish_property_macro(
+                    macro,
+                    raw_args,
+                    when_str,
+                    schema,
+                    macro_stack,
+                    known_bool,
+                    ambiguous_state_vars,
+                    parent_flag_vars,
+                )
         return None
 
     # Statement style without parens: `mname arg1 arg2 [when cond]` or 0-arg `mname [when cond]`.
@@ -529,7 +557,16 @@ def _try_parse_statement_property_macro(
     else:
         raw_args = [p for p in body_main.replace(",", " ").split() if p]
 
-    return _finish_property_macro(macro, raw_args, when_str, schema, macro_stack, known_bool)
+    return _finish_property_macro(
+        macro,
+        raw_args,
+        when_str,
+        schema,
+        macro_stack,
+        known_bool,
+        ambiguous_state_vars,
+        parent_flag_vars,
+    )
 
 
 def _finish_property_macro(
@@ -539,6 +576,8 @@ def _finish_property_macro(
     schema: dd.DeclarativeSchema,
     macro_stack: tuple[str, ...],
     known_bool: set[str],
+    ambiguous_state_vars: set[str],
+    parent_flag_vars: frozenset[str] = frozenset(),
 ) -> TTBoolExpr:
     mname = macro.name
     if mname in macro_stack:
@@ -560,6 +599,8 @@ def _finish_property_macro(
         schema=schema,
         macro_stack=macro_stack,
         known_bool=known_bool,
+        ambiguous_state_vars=ambiguous_state_vars,
+        parent_flag_vars=parent_flag_vars,
     )
     return TTNot(body) if macro.kind == "forbid" else body
 
@@ -592,6 +633,16 @@ def _split_top_level_comma_args(inner: str, mname: str, *, base_depth: int = 0) 
     return args
 
 
+def _fold_balanced_assoc(items: Sequence[TTBoolExpr], combine) -> TTBoolExpr:
+    n = len(items)
+    if n == 1:
+        return items[0]
+    if n == 2:
+        return combine(items[0], items[1])
+    mid = (n + 1) // 2
+    return combine(_fold_balanced_assoc(items[:mid], combine), _fold_balanced_assoc(items[mid:], combine))
+
+
 class _BoolParser:
     def __init__(
         self,
@@ -599,6 +650,8 @@ class _BoolParser:
         schema: dd.DeclarativeSchema | None,
         macro_stack: tuple[str, ...],
         known_bool: set[str],
+        ambiguous_state_vars: set[str],
+        parent_flag_vars: frozenset[str] = frozenset(),
     ):
         self.raw = raw
         self.toks = _tokenize_bool_expr(raw)
@@ -606,6 +659,8 @@ class _BoolParser:
         self.schema = schema
         self.macro_stack = macro_stack
         self.known_bool = known_bool
+        self.ambiguous_state_vars = ambiguous_state_vars
+        self.parent_flag_vars = parent_flag_vars
         self.depth = 0
 
     def _enter(self) -> None:
@@ -634,12 +689,13 @@ class _BoolParser:
         return ast
 
     def parse_iff(self) -> TTBoolExpr:
-        lhs = self.parse_imp()
+        items = [self.parse_imp()]
         while (t := self.peek()) is not None and t.kind == "OP" and t.text == "<->":
             self.pop()
-            rhs = self.parse_imp()
-            lhs = TTIff(lhs, rhs, from_eq=False)
-        return lhs
+            items.append(self.parse_imp())
+            if len(items) * 2 - 1 > MAX_AST_NODES:
+                raise XiryuError(f"formula exceeds maximum AST size ({len(items) * 2 - 1} > max {MAX_AST_NODES})")
+        return _fold_balanced_assoc(items, lambda l, r: TTIff(l, r, from_eq=False))
 
     def parse_imp(self) -> TTBoolExpr:
         lhs = self.parse_or()
@@ -654,20 +710,22 @@ class _BoolParser:
         return lhs
 
     def parse_or(self) -> TTBoolExpr:
-        lhs = self.parse_and()
+        items = [self.parse_and()]
         while (t := self.peek()) is not None and t.kind == "IDENT" and t.text == "or":
             self.pop()
-            rhs = self.parse_and()
-            lhs = TTOr(lhs, rhs)
-        return lhs
+            items.append(self.parse_and())
+            if len(items) * 2 - 1 > MAX_AST_NODES:
+                raise XiryuError(f"formula exceeds maximum AST size ({len(items) * 2 - 1} > max {MAX_AST_NODES})")
+        return _fold_balanced_assoc(items, TTOr)
 
     def parse_and(self) -> TTBoolExpr:
-        lhs = self.parse_unary()
+        items = [self.parse_unary()]
         while (t := self.peek()) is not None and t.kind == "IDENT" and t.text == "and":
             self.pop()
-            rhs = self.parse_unary()
-            lhs = TTAnd(lhs, rhs)
-        return lhs
+            items.append(self.parse_unary())
+            if len(items) * 2 - 1 > MAX_AST_NODES:
+                raise XiryuError(f"formula exceeds maximum AST size ({len(items) * 2 - 1} > max {MAX_AST_NODES})")
+        return _fold_balanced_assoc(items, TTAnd)
 
     def parse_unary(self) -> TTBoolExpr:
         t = self.peek()
@@ -681,14 +739,26 @@ class _BoolParser:
             return TTNot(sub)
         return self.parse_cmp()
 
+    def parse_not_primary(self) -> TTBoolExpr:
+        t = self.peek()
+        if t is not None and ((t.kind == "IDENT" and t.text == "not") or (t.kind == "OP" and t.text == "!")):
+            self.pop()
+            self._enter()
+            try:
+                sub = self.parse_not_primary()
+            finally:
+                self._leave()
+            return TTNot(sub)
+        return self.parse_primary()
+
     def parse_cmp(self) -> TTBoolExpr:
-        lhs = self.parse_primary()
+        lhs = self.parse_not_primary()
         t = self.peek()
         if t is not None and t.kind == "OP" and t.text in ("==", "!="):
             op = self.pop().text
             self._enter()
             try:
-                rhs = self.parse_unary()
+                rhs = self.parse_not_primary()
             finally:
                 self._leave()
             nxt = self.peek()
@@ -786,6 +856,8 @@ class _BoolParser:
                     schema=self.schema,
                     macro_stack=self.macro_stack,
                     known_bool=self.known_bool,
+                    ambiguous_state_vars=self.ambiguous_state_vars,
+                    parent_flag_vars=self.parent_flag_vars,
                 )
 
             if self.schema is not None and name in self.schema.properties:
@@ -805,7 +877,14 @@ class _BoolParser:
                     else []
                 )
                 return _finish_property_macro(
-                    pmacro, raw_args, when_str, self.schema, self.macro_stack, self.known_bool
+                    pmacro,
+                    raw_args,
+                    when_str,
+                    self.schema,
+                    self.macro_stack,
+                    self.known_bool,
+                    self.ambiguous_state_vars,
+                    self.parent_flag_vars,
                 )
 
             # Reject unknown call `foo(...)` cleanly
@@ -819,9 +898,27 @@ class _BoolParser:
                 raise XiryuError(f"unknown macro `{name}` in domain {self.schema.name!r}{hint}")
 
             self.pop()
+            if (nxt_col := self.peek()) is not None and nxt_col.kind == "COLON":
+                raise XiryuError(
+                    f"non-boolean container/temporal/field syntax ':' in {self.raw!r} is not supported in boolean proof synthesis"
+                )
             return TTVar(name)
 
+        if t.kind == "COLON":
+            raise XiryuError(
+                f"non-boolean container/temporal/field syntax ':' in {self.raw!r} is not supported in boolean proof synthesis"
+            )
         raise XiryuError(f"unexpected token {t.text!r} in boolean expression {self.raw!r}")
+
+
+def _is_same_assoc(parent: TTBoolExpr, child: TTBoolExpr) -> bool:
+    if isinstance(parent, TTAnd) and isinstance(child, TTAnd):
+        return True
+    if isinstance(parent, TTOr) and isinstance(child, TTOr):
+        return True
+    if isinstance(parent, TTIff) and not parent.from_eq and isinstance(child, TTIff) and not child.from_eq:
+        return True
+    return False
 
 
 def _ast_depth(root: TTBoolExpr) -> int:
@@ -836,26 +933,51 @@ def _ast_depth(root: TTBoolExpr) -> int:
         if isinstance(node, TTNot):
             stack.append((node.sub, d + 1))
         elif isinstance(node, (TTAnd, TTOr, TTImp, TTIff, TTXor)):
-            stack.append((node.lhs, d + 1))
-            stack.append((node.rhs, d + 1))
+            ld = d if _is_same_assoc(node, node.lhs) else d + 1
+            rd = d if _is_same_assoc(node, node.rhs) else d + 1
+            stack.append((node.lhs, ld))
+            stack.append((node.rhs, rd))
         else:
             raise TypeError(f"unexpected TTBoolExpr {node!r}")
     return max_d
+
+
+def _ast_node_count(root: TTBoolExpr) -> int:
+    count = 0
+    stack: list[TTBoolExpr] = [root]
+    while stack:
+        node = stack.pop()
+        count += 1
+        if isinstance(node, (TTConst, TTVar)):
+            continue
+        if isinstance(node, TTNot):
+            stack.append(node.sub)
+        elif isinstance(node, (TTAnd, TTOr, TTImp, TTIff, TTXor)):
+            stack.append(node.lhs)
+            stack.append(node.rhs)
+        else:
+            raise TypeError(f"unexpected TTBoolExpr {node!r}")
+    return count
 
 
 def _check_ast_depth(root: TTBoolExpr) -> None:
     d = _ast_depth(root)
     if d > MAX_FORMULA_DEPTH:
         raise XiryuError(f"formula exceeds maximum nesting depth ({d} > max {MAX_FORMULA_DEPTH})")
+    n = _ast_node_count(root)
+    if n > MAX_AST_NODES:
+        raise XiryuError(f"formula exceeds maximum AST size ({n} > max {MAX_AST_NODES})")
 
 
 def _validate_ast_bool_types(
     exprs: Sequence[TTBoolExpr],
     known_bool: set[str],
     *,
+    ambiguous_state_vars: set[str] | None = None,
     schema: dd.DeclarativeSchema | None = None,
 ) -> None:
     proven: set[str] = set(known_bool)
+    ambig: set[str] = ambiguous_state_vars if ambiguous_state_vars is not None else set()
     state_machine_active = bool(schema is not None and schema.features.get("state_machine"))
 
     for root in exprs:
@@ -886,9 +1008,9 @@ def _validate_ast_bool_types(
             elif isinstance(node, TTIff):
                 if not node.from_eq:
                     if isinstance(node.lhs, TTVar):
-                         proven.add(node.lhs.name)
+                        proven.add(node.lhs.name)
                     if isinstance(node.rhs, TTVar):
-                         proven.add(node.rhs.name)
+                        proven.add(node.rhs.name)
                 stack.append(node.lhs)
                 stack.append(node.rhs)
             elif isinstance(node, TTXor):
@@ -898,6 +1020,7 @@ def _validate_ast_bool_types(
                 raise TypeError(f"unexpected TTBoolExpr {node!r}")
 
     proven -= set(_NON_BOOL_IDENTS)
+    proven -= ambig
     if state_machine_active:
         proven.discard("state")
 
@@ -920,6 +1043,12 @@ def _validate_ast_bool_types(
             if (isinstance(node, TTIff) and node.from_eq) or isinstance(node, TTXor):
                 op_str = "==" if isinstance(node, TTIff) else "!="
                 for side in (node.lhs, node.rhs):
+                    if isinstance(side, TTVar) and side.name in ambig:
+                        raise XiryuError(
+                            f"ambiguous `{op_str}` on unprefixed `state_or_flag` identifier {side.name!r}: "
+                            f"`{side.name}` may denote a state rather than a boolean flag; "
+                            f"pass `flag:{side.name}` to prove over boolean flags, or use `<->` (or `not (... <-> ...)`)"
+                        )
                     if not _is_known_bool(side):
                         ident = side.name if isinstance(side, TTVar) else str(side)
                         raise XiryuError(
@@ -938,21 +1067,28 @@ def parse_bool_expr(
     schema: dd.DeclarativeSchema | None = None,
     _macro_stack: tuple[str, ...] = (),
     _known_bool_vars: set[str] | None = None,
+    _ambiguous_state_vars: set[str] | None = None,
+    _parent_flag_vars: frozenset[str] = frozenset(),
     _validate_types: bool = True,
 ) -> TTBoolExpr:
     _validate_formula_text(raw)
     known_bool = _known_bool_vars if _known_bool_vars is not None else set()
+    ambig_vars = _ambiguous_state_vars if _ambiguous_state_vars is not None else set()
     if schema is not None and not _macro_stack:
-        stmt_ast = _try_parse_statement_property_macro(raw, schema, _macro_stack, known_bool)
+        stmt_ast = _try_parse_statement_property_macro(
+            raw, schema, _macro_stack, known_bool, ambig_vars, _parent_flag_vars
+        )
         if stmt_ast is not None:
             _check_ast_depth(stmt_ast)
             if _validate_types:
-                _validate_ast_bool_types((stmt_ast,), known_bool, schema=schema)
+                _validate_ast_bool_types(
+                    (stmt_ast,), known_bool, ambiguous_state_vars=ambig_vars, schema=schema
+                )
             return stmt_ast
-    ast = _BoolParser(raw, schema, _macro_stack, known_bool).parse_full()
+    ast = _BoolParser(raw, schema, _macro_stack, known_bool, ambig_vars, _parent_flag_vars).parse_full()
     _check_ast_depth(ast)
     if _validate_types:
-        _validate_ast_bool_types((ast,), known_bool, schema=schema)
+        _validate_ast_bool_types((ast,), known_bool, ambiguous_state_vars=ambig_vars, schema=schema)
     return ast
 
 
@@ -960,67 +1096,108 @@ def parse_bool_expr(
 def collect_free_vars(*exprs: TTBoolExpr) -> tuple[str, ...]:
     seen: list[str] = []
     seen_set: set[str] = set()
-
-    def _walk(e: TTBoolExpr) -> None:
-        if isinstance(e, TTConst):
-            return
-        if isinstance(e, TTVar):
-            if e.name not in seen_set:
-                seen_set.add(e.name)
-                seen.append(e.name)
-            return
-        if isinstance(e, TTNot):
-            _walk(e.sub)
-            return
-        if isinstance(e, (TTAnd, TTOr, TTImp, TTIff, TTXor)):
-            _walk(e.lhs)
-            _walk(e.rhs)
-            return
-        raise TypeError(f"unexpected TTBoolExpr {e!r}")
-
     for ex in exprs:
-        _walk(ex)
+        stack: list[TTBoolExpr] = [ex]
+        while stack:
+            e = stack.pop()
+            if isinstance(e, TTConst):
+                continue
+            if isinstance(e, TTVar):
+                if e.name not in seen_set:
+                    seen_set.add(e.name)
+                    seen.append(e.name)
+                continue
+            if isinstance(e, TTNot):
+                stack.append(e.sub)
+                continue
+            if isinstance(e, (TTAnd, TTOr, TTImp, TTIff, TTXor)):
+                stack.append(e.rhs)
+                stack.append(e.lhs)
+                continue
+            raise TypeError(f"unexpected TTBoolExpr {e!r}")
     return tuple(seen)
 
 
 def eval_bool_expr(e: TTBoolExpr, env: dict[str, bool]) -> bool:
-    if isinstance(e, TTConst):
-        return e.value
-    if isinstance(e, TTVar):
-        return env[e.name]
-    if isinstance(e, TTNot):
-        return not eval_bool_expr(e.sub, env)
-    if isinstance(e, TTAnd):
-        return eval_bool_expr(e.lhs, env) and eval_bool_expr(e.rhs, env)
-    if isinstance(e, TTOr):
-        return eval_bool_expr(e.lhs, env) or eval_bool_expr(e.rhs, env)
-    if isinstance(e, TTImp):
-        return (not eval_bool_expr(e.lhs, env)) or eval_bool_expr(e.rhs, env)
-    if isinstance(e, TTIff):
-        return eval_bool_expr(e.lhs, env) == eval_bool_expr(e.rhs, env)
-    if isinstance(e, TTXor):
-        return eval_bool_expr(e.lhs, env) != eval_bool_expr(e.rhs, env)
-    raise TypeError(f"unexpected TTBoolExpr {e!r}")
+    stack: list[tuple[TTBoolExpr, bool]] = [(e, False)]
+    vals: list[bool] = []
+    while stack:
+        node, ready = stack.pop()
+        if not ready:
+            if isinstance(node, TTConst):
+                vals.append(node.value)
+            elif isinstance(node, TTVar):
+                vals.append(env[node.name])
+            elif isinstance(node, TTNot):
+                stack.append((node, True))
+                stack.append((node.sub, False))
+            elif isinstance(node, (TTAnd, TTOr, TTImp, TTIff, TTXor)):
+                stack.append((node, True))
+                stack.append((node.rhs, False))
+                stack.append((node.lhs, False))
+            else:
+                raise TypeError(f"unexpected TTBoolExpr {node!r}")
+        else:
+            if isinstance(node, TTNot):
+                vals.append(not vals.pop())
+            else:
+                r = vals.pop()
+                l = vals.pop()
+                if isinstance(node, TTAnd):
+                    vals.append(l and r)
+                elif isinstance(node, TTOr):
+                    vals.append(l or r)
+                elif isinstance(node, TTImp):
+                    vals.append((not l) or r)
+                elif isinstance(node, TTIff):
+                    vals.append(l == r)
+                elif isinstance(node, TTXor):
+                    vals.append(l != r)
+                else:
+                    raise TypeError(f"unexpected TTBoolExpr {node!r}")
+    return vals[0]
 
 
 def _expr_to_tt_term(e: TTBoolExpr, var_terms: dict[str, str]) -> str:
-    if isinstance(e, TTConst):
-        return "(Succ Zero)" if e.value else "Zero"
-    if isinstance(e, TTVar):
-        return f"(App b2n {var_terms[e.name]})"
-    if isinstance(e, TTNot):
-        return f"(App bnot {_expr_to_tt_term(e.sub, var_terms)})"
-    if isinstance(e, TTAnd):
-        return f"(App band {_expr_to_tt_term(e.lhs, var_terms)} {_expr_to_tt_term(e.rhs, var_terms)})"
-    if isinstance(e, TTOr):
-        return f"(App bor {_expr_to_tt_term(e.lhs, var_terms)} {_expr_to_tt_term(e.rhs, var_terms)})"
-    if isinstance(e, TTImp):
-        return f"(App bimp {_expr_to_tt_term(e.lhs, var_terms)} {_expr_to_tt_term(e.rhs, var_terms)})"
-    if isinstance(e, TTIff):
-        return f"(App biff {_expr_to_tt_term(e.lhs, var_terms)} {_expr_to_tt_term(e.rhs, var_terms)})"
-    if isinstance(e, TTXor):
-        return f"(App bxor {_expr_to_tt_term(e.lhs, var_terms)} {_expr_to_tt_term(e.rhs, var_terms)})"
-    raise TypeError(f"unexpected TTBoolExpr {e!r}")
+    stack: list[tuple[TTBoolExpr, bool]] = [(e, False)]
+    out: list[str] = []
+    while stack:
+        node, ready = stack.pop()
+        if not ready:
+            if isinstance(node, TTConst):
+                out.append("(Succ Zero)" if node.value else "Zero")
+            elif isinstance(node, TTVar):
+                out.append(f"(App b2n {var_terms[node.name]})")
+            elif isinstance(node, TTNot):
+                stack.append((node, True))
+                stack.append((node.sub, False))
+            elif isinstance(node, (TTAnd, TTOr, TTImp, TTIff, TTXor)):
+                stack.append((node, True))
+                stack.append((node.rhs, False))
+                stack.append((node.lhs, False))
+            else:
+                raise TypeError(f"unexpected TTBoolExpr {node!r}")
+        else:
+            if isinstance(node, TTNot):
+                sub_s = out.pop()
+                out.append(f"(App bnot {sub_s})")
+            else:
+                r_s = out.pop()
+                l_s = out.pop()
+                if isinstance(node, TTAnd):
+                    fn = "band"
+                elif isinstance(node, TTOr):
+                    fn = "bor"
+                elif isinstance(node, TTImp):
+                    fn = "bimp"
+                elif isinstance(node, TTIff):
+                    fn = "biff"
+                elif isinstance(node, TTXor):
+                    fn = "bxor"
+                else:
+                    raise TypeError(f"unexpected TTBoolExpr {node!r}")
+                out.append(f"(App {fn} {l_s} {r_s})")
+    return out[0]
 
 
 def _validate_theorem_name(name: str, existing: set[str] | None = None) -> str:
@@ -1079,11 +1256,24 @@ def _synthesize_theorem_def(
     schema = resolve_declarative_schema(spec.domain) if spec.domain is not None else None
 
     known_bool: set[str] = set()
-    lhs_ast = parse_bool_expr(spec.lhs, schema=schema, _known_bool_vars=known_bool, _validate_types=False)
-    rhs_ast = parse_bool_expr(spec.rhs, schema=schema, _known_bool_vars=known_bool, _validate_types=False)
+    ambig_vars: set[str] = set()
+    lhs_ast = parse_bool_expr(
+        spec.lhs,
+        schema=schema,
+        _known_bool_vars=known_bool,
+        _ambiguous_state_vars=ambig_vars,
+        _validate_types=False,
+    )
+    rhs_ast = parse_bool_expr(
+        spec.rhs,
+        schema=schema,
+        _known_bool_vars=known_bool,
+        _ambiguous_state_vars=ambig_vars,
+        _validate_types=False,
+    )
     _check_ast_depth(lhs_ast)
     _check_ast_depth(rhs_ast)
-    _validate_ast_bool_types((lhs_ast, rhs_ast), known_bool, schema=schema)
+    _validate_ast_bool_types((lhs_ast, rhs_ast), known_bool, ambiguous_state_vars=ambig_vars, schema=schema)
     params = collect_free_vars(lhs_ast, rhs_ast)
     if len(params) > MAX_BOOL_PARAMS:
         raise XiryuError(

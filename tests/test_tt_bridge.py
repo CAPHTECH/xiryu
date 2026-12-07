@@ -325,17 +325,115 @@ class TTBridgeProofTest(unittest.TestCase):
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertIn("[xiryu] ERROR:", proc.stderr)
 
-    def test_formula_nesting_depth_cap_exit_2(self):
-        # Depth == 64 is accepted
-        ok_not = run_cli("prove", "--equiv", "not " * 64 + "a", "a")
-        self.assertEqual(ok_not.returncode, 0, ok_not.stdout + ok_not.stderr)
+    def test_unprefixed_state_or_flag_excluded_from_eq_bool_inference(self):
+        # Major 1 reproducer: unprefixed `state_or_flag` arguments (`paid`, `draft`, `review`)
+        # could represent distinct workflow states, so `paid == draft` MUST be rejected (exit 2).
+        repro_lhs = (
+            "(require_before(paid, ok) or true) and "
+            "(require_before(draft, ok) or true) and "
+            "(require_before(review, ok) or true) and "
+            "(paid == draft or draft == review or paid == review)"
+        )
+        proc_repro = run_cli("prove", "--equiv", repro_lhs, "true", "--domain", "workflow")
+        self.assertEqual(proc_repro.returncode, 2, proc_repro.stdout + proc_repro.stderr)
+        self.assertEqual(proc_repro.stdout, "")
+        self.assertIn("[xiryu] ERROR:", proc_repro.stderr)
+        self.assertIn("state_or_flag", proc_repro.stderr)
 
-        # Depth > 64 (unary, parens, binary chains, right-assoc ->) cleanly exits 2 without traceback
+        for label, args in (
+            ("stmt_sof_eq", ("prove", "--implies", "require_before paid ok", "paid == ok", "--domain", "workflow")),
+            (
+                "mixed_sof_and_flag_neq",
+                ("prove", "--equiv", "require_before(paid, ok) and forbid_flag(paid)", "paid != ok", "--domain", "workflow"),
+            ),
+            (
+                "sof_eq_bool_const",
+                ("prove", "--equiv", "require_before(paid, ok) and (paid == true)", "paid and ok", "--domain", "workflow"),
+            ),
+        ):
+            with self.subTest(case=label):
+                proc_bad = run_cli(*args)
+                self.assertEqual(proc_bad.returncode, 2, proc_bad.stdout + proc_bad.stderr)
+                self.assertEqual(proc_bad.stdout, "")
+                self.assertIn("[xiryu] ERROR:", proc_bad.stderr)
+
+        # Explicit `flag:` disambiguation proves over boolean flags cleanly (exit 0).
+        flag_lhs = (
+            "(require_before(flag:paid, ok) or true) and "
+            "(require_before(flag:draft, ok) or true) and "
+            "(require_before(flag:review, ok) or true) and "
+            "(paid == draft or draft == review or paid == review)"
+        )
+        proc_flag = run_cli("prove", "--equiv", flag_lhs, "true", "--domain", "workflow")
+        self.assertEqual(proc_flag.returncode, 0, proc_flag.stdout + proc_flag.stderr)
+        self.assertEqual(result_line(proc_flag.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+
+        proc_flag_pair = run_cli(
+            "prove",
+            "--equiv",
+            "require_before(flag:paid, flag:ok) and (paid == paid)",
+            "not paid or ok",
+            "--domain",
+            "workflow",
+        )
+        self.assertEqual(proc_flag_pair.returncode, 0, proc_flag_pair.stdout + proc_flag_pair.stderr)
+        self.assertEqual(result_line(proc_flag_pair.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+
+        # Standard workflow macro proof without `==`/`!=` on unprefixed `state_or_flag` still exits 0.
+        proc_std = run_cli(
+            "prove",
+            "--equiv",
+            "require_before(paid, approved)",
+            "forbid_flag(paid) when not approved",
+            "--domain",
+            "workflow",
+        )
+        self.assertEqual(proc_std.returncode, 0, proc_std.stdout + proc_std.stderr)
+        self.assertEqual(result_line(proc_std.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+
+    def test_chained_eq_and_neq_rejected_exit_2(self):
+        for bad_cmp in (
+            "true == false == false",
+            "true != false == true",
+            "(a and b) == (c and d) != true",
+            "true == not false == true",
+            "not (true == false == false)",
+        ):
+            with self.subTest(expr=bad_cmp):
+                proc = run_cli("prove", "--equiv", bad_cmp, "true")
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertEqual(proc.stdout, "")
+                self.assertIn("[xiryu] ERROR:", proc.stderr)
+                self.assertIn("chained", proc.stderr)
+
+        # Unchained `==` with `not` on RHS (`(a and b) == not (not a or not b)`) remains valid (exit 0).
+        proc_ok = run_cli("prove", "--equiv", "(a and b) == not (not a or not b)", "true")
+        self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+        self.assertEqual(result_line(proc_ok.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+
+    def test_formula_nesting_depth_cap_exit_2(self):
+        # Depth == 64 is accepted, and flat associative `and`/`or`/`<->` chains (70..100+ terms) do not
+        # accumulate nesting depth and verify cleanly (exit 0).
+        ok_cases = [
+            ("not_64", "not " * 64 + "a", "a"),
+            ("flat_70_and", " and ".join(f"a{i % 4}" for i in range(70)), "a0 and a1 and a2 and a3"),
+            ("flat_100_and", "a and " * 100 + "a", "a"),
+            ("flat_100_or", " or ".join(f"a{i % 3}" for i in range(100)), "a0 or a1 or a2"),
+            ("flat_101_iff", " <-> ".join("a" for _ in range(101)), "a"),
+        ]
+        for label, lhs, rhs in ok_cases:
+            with self.subTest(case=label):
+                ok_proc = run_cli("prove", "--equiv", lhs, rhs)
+                self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout + ok_proc.stderr)
+                self.assertEqual(result_line(ok_proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+
+        # True nesting depth > 64 (unary `not`, parens, right-assoc `->`, alternating `and`/`or`) exits 2
         for label, deep in (
-            ("deep_not", "not " * 100 + "a"),
-            ("deep_parens", "(" * 100 + "a" + ")" * 100),
-            ("deep_and", "a and " * 100 + "a"),
-            ("deep_imp", "a -> " * 100 + "a"),
+            ("deep_70_not", "not " * 70 + "a"),
+            ("deep_100_not", "not " * 100 + "a"),
+            ("deep_70_parens", "(" * 70 + "a" + ")" * 70),
+            ("deep_70_imp", "a -> " * 70 + "a"),
+            ("deep_alt_ops", "a and (b or " * 36 + "a" + ")" * 36),
         ):
             with self.subTest(case=label):
                 proc = run_cli("prove", "--equiv", deep, "a")
@@ -344,6 +442,15 @@ class TTBridgeProofTest(unittest.TestCase):
                 self.assertNotIn("Traceback", proc.stderr)
                 self.assertIn("[xiryu] ERROR:", proc.stderr)
                 self.assertIn("maximum nesting depth", proc.stderr)
+
+        # Total AST node cap (`MAX_AST_NODES = 4096`) also exits 2 cleanly without traceback
+        huge_flat = " and ".join("a" for _ in range(2100))
+        proc_huge = run_cli("prove", "--equiv", huge_flat, "a")
+        self.assertEqual(proc_huge.returncode, 2, proc_huge.stdout + proc_huge.stderr)
+        self.assertEqual(proc_huge.stdout, "")
+        self.assertNotIn("Traceback", proc_huge.stderr)
+        self.assertIn("[xiryu] ERROR:", proc_huge.stderr)
+        self.assertIn("maximum AST size", proc_huge.stderr)
 
     def test_reject_hash_comments_and_control_chars_no_header_injection(self):
         bad_cli_cases = [
