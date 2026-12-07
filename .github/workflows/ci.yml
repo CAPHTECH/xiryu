@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    name: Fast Suite, TV & Domain Gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install CaDiCaL
+        run: sudo apt-get update && sudo apt-get install -y cadical
+
+      - name: Build and test Rust kernels
+        run: |
+          set -euo pipefail
+          cd xiryu-kernel
+          cargo build
+          XIRYU_REQUIRE_CADICAL=1 cargo test
+
+      - name: Run fast unittest suite
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 tests/run_tests.py --fast
+
+      - name: Run translation validation tests
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 tests/run_tests.py -p "test_domain_tv.py"
+
+      - name: Run all 9 DSFL domain gates
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          for gate in \
+            workflow \
+            state_machine \
+            protocol \
+            cluster \
+            config_policy \
+            examples/declarative/order_flow.toml \
+            examples/declarative/peterson_dsl.toml \
+            examples/declarative/approval_declarative.toml \
+            approval_flow
+          do
+            echo "=== domain check: $gate ==="
+            python3 xiryu.py domain check "$gate"
+          done
+
+  full-suite:
+    name: Full Test Suite
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install CaDiCaL
+        run: sudo apt-get update && sudo apt-get install -y cadical
+
+      - name: Build Rust kernels
+        run: cd xiryu-kernel && cargo build
+
+      - name: Run full unittest suite
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 tests/run_tests.py

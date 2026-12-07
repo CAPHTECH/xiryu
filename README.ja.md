@@ -137,10 +137,16 @@ DSFL（`domains/<name>/`）についても、リポジトリ内の `.gate.json` 
 テストは Python 標準ライブラリ（`unittest`）だけを使います。先にカーネルをビルドしてから、リポジトリのルートで実行します。
 
 ```bash
+# 並列標準ライブラリランナー（推奨）
+PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py --fast                  # 高速スイート（test_domain_dsl / test_domain_tv を除外）
+PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py -p "test_domain_tv.py"   # 翻訳検証の統合テスト
+PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py                         # 全テストスイート
+
+# 標準の unittest discover を直接実行する場合
 python3 -m unittest discover -s tests -v
 ```
 
-CaDiCaL が `XIRYU_CADICAL` と `PATH` のどちらからも見つからない場合、CaDiCaL を使うテストはメッセージ付きでスキップされます。`cargo build` 前は、カーネルを使うテストがスキップされます。`forge` のテストはローカルの偽 LLM スクリプトを使い、実際の LLM は呼びません。
+`tests/run_tests.py` は CPU アフィニティ分割したワーカープロセスで並列実行します（`-j N` で並列数、`-k SUBSTR` でテスト ID 絞り込み）。CaDiCaL が `XIRYU_CADICAL` と `PATH` のどちらからも見つからない場合、CaDiCaL を使うテストはメッセージ付きでスキップされます。`cargo build` 前は、カーネルを使うテストがスキップされます。`forge` のテストはローカルの偽 LLM スクリプトを使い、実際の LLM は呼びません。
 
 Rust のカーネルには、別に単体テストと CLI テストがあります（追加の依存はありません）。
 
@@ -150,6 +156,8 @@ cargo test
 ```
 
 `cargo test` のうち CaDiCaL との往復テストは、CaDiCaL が見つからなければ `SKIP:` のメッセージを出してスキップされます。`XIRYU_REQUIRE_CADICAL=1` を設定すると、スキップせず失敗にします。
+
+GitHub Actions CI（`.github/workflows/ci.yml`）は `main` への `push` および `pull_request` ごとに `cargo build` + `XIRYU_REQUIRE_CADICAL=1 cargo test`、`python3 tests/run_tests.py --fast`、`python3 tests/run_tests.py -p "test_domain_tv.py"`、および全 9 つの組み込み／宣言的 DSFL に対する `domain check` ゲートを実行し、`main` への `push` と `workflow_dispatch` では全スイート（`python3 tests/run_tests.py`）の `full-suite` ジョブも実行します。
 
 ---
 

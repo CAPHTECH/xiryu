@@ -138,10 +138,16 @@ For **DSFLs** (`domains/<name>/`), there is no trusted persisted `.gate.json` in
 The test suite uses only the Python standard library (`unittest`). Build the kernels first, then run from the repository root:
 
 ```bash
+# Parallel stdlib runner (recommended)
+PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py --fast                  # fast suite (skips test_domain_dsl, test_domain_tv)
+PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py -p "test_domain_tv.py"   # translation validation integration suite
+PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py                         # full suite (all tests)
+
+# Or run standard unittest discovery directly
 python3 -m unittest discover -s tests -v
 ```
 
-Tests that need CaDiCaL are skipped (with a message) if it cannot be found via `XIRYU_CADICAL` or `PATH`; tests that need the kernels are skipped if `cargo build` has not been run. `forge` tests use a fake local LLM script and never call a real LLM.
+`tests/run_tests.py` runs tests in parallel across CPU-pinned worker subprocesses (`-j N` to set workers, `-k SUBSTR` to filter by test ID). Tests that need CaDiCaL are skipped (with a message) if it cannot be found via `XIRYU_CADICAL` or `PATH`; tests that need the kernels are skipped if `cargo build` has not been run. `forge` tests use a fake local LLM script and never call a real LLM.
 
 The Rust kernels have their own unit and CLI tests (no extra dependencies):
 
@@ -151,6 +157,8 @@ cargo test
 ```
 
 The CaDiCaL round-trip test in `cargo test` is skipped (with a `SKIP:` message) if CaDiCaL is not found; set `XIRYU_REQUIRE_CADICAL=1` to make it fail instead.
+
+GitHub Actions CI (`.github/workflows/ci.yml`) runs `cargo build` + `XIRYU_REQUIRE_CADICAL=1 cargo test`, `python3 tests/run_tests.py --fast`, `python3 tests/run_tests.py -p "test_domain_tv.py"`, and `domain check` across all 9 built-in and declarative gates on every `push` to `main` and `pull_request`, plus a `full-suite` job running `python3 tests/run_tests.py` on `push` to `main` and `workflow_dispatch`.
 
 ---
 
