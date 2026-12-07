@@ -43,7 +43,7 @@ def _l31_probe(rng: Random, variant: int, batch: int) -> str:
     if variant == 1:
         return "\n".join([
             "dialect mysql",
-            "horizon 2",
+            "horizon 3",
             f"table {t0} {{",
             f"  col {c0} not_null default",
             "}",
@@ -63,14 +63,14 @@ def _l31_probe(rng: Random, variant: int, batch: int) -> str:
             f"initial_release {r1}",
             "migration {",
             f"  start_deploy {r0} -> {r1}",
-            f"  add_fk {t0}.{c0} -> {t1}.{c2} on_delete restrict lock_none",
+            f"  add_fk {t0}.{c0} -> {t1}.{c2} on_delete restrict",
             "}",
         ]) + "\n"
 
     if variant == 2:
         return "\n".join([
             "dialect mysql",
-            "horizon 2",
+            "horizon 3",
             f"table {t0} {{",
             f"  col {c0} nullable",
             f"  col {c1} not_null default unique soft_delete",
@@ -123,11 +123,12 @@ def _l31_probe(rng: Random, variant: int, batch: int) -> str:
             "}",
         ]) + "\n"
 
-    if variant == 4:
-        # Covers havoc-bool on col_chkval (cols 0, 1, 2) in 9 steps
+    if variant in (4, 11, 12):
+        # Fast horizon-4 probes covering havoc-bool on col_chkval (col 0, col 1, col 2)
+        target_col = {4: f"{t0}.{c0}", 11: f"{t0}.{c1}", 12: f"{t1}.{c2}"}[variant]
         return "\n".join([
             "dialect postgres",
-            "horizon 9",
+            "horizon 4",
             f"table {t0} {{",
             f"  col {c0} nullable default unique",
             f"  col {c1} nullable default unique soft_delete",
@@ -140,34 +141,28 @@ def _l31_probe(rng: Random, variant: int, batch: int) -> str:
             f"release {r1} {{ reads: [] writes: [] }}",
             f"initial_release {r0}",
             "migration {",
-            f"  add_check_not_null {t0}.{c0} not_valid",
-            f"  validate_check {t0}.{c0}",
-            f"  set_not_null {t0}.{c0}",
-            f"  add_check_not_null {t0}.{c1} not_valid",
-            f"  validate_check {t0}.{c1}",
-            f"  set_not_null {t0}.{c1}",
-            f"  add_check_not_null {t1}.{c2} not_valid",
-            f"  validate_check {t1}.{c2}",
-            f"  set_not_null {t1}.{c2}",
+            f"  add_check_not_null {target_col} not_valid",
+            f"  validate_check {target_col}",
+            f"  set_not_null {target_col}",
             "}",
         ]) + "\n"
 
     if variant == 10:
-        # Fast horizon-4 MySQL probe covering col_uq on cols 0, 1, 2 AND col_nn/col_chknn (#23, #27) on col 2 (`c2`)!
+        # Fast horizon-5 Postgres probe covering col_uq on cols 0, 1, 2, col_nn/col_chknn (#23, #27) on col 2, AND M21!
         t2 = f"{p}_x"
         x0, x1, x2 = f"{p}_x0", f"{p}_x1", f"{p}_x2"
         fk_steps = [
-            f"  add_fk {t2}.{x0} -> {t0}.{c0} on_delete restrict lock_none",
-            f"  add_fk {t2}.{x1} -> {t1}.{c1} on_delete restrict lock_none",
-            f"  add_fk {t2}.{x2} -> {t1}.{c2} on_delete restrict lock_none",
+            f"  add_fk {t2}.{x0} -> {t0}.{c0} on_delete restrict not_valid",
+            f"  add_fk {t2}.{x1} -> {t1}.{c1} on_delete restrict not_valid",
+            f"  add_fk {t2}.{x2} -> {t1}.{c2} on_delete restrict not_valid",
         ]
         if batch % 2 == 1:
             fk_steps = list(reversed(fk_steps))
         return "\n".join([
-            "dialect mysql",
-            "horizon 4",
+            "dialect postgres",
+            "horizon 5",
             f"table {t0} {{",
-            f"  col {c0} nullable unique",
+            f"  col {c0} nullable",
             "}",
             f"table {t1} {{",
             f"  col {c1} pk soft_delete",
@@ -182,6 +177,7 @@ def _l31_probe(rng: Random, variant: int, batch: int) -> str:
             f"release {r1} {{ reads: [] writes: [] }}",
             f"initial_release {r0}",
             "migration {",
+            f"  create_index {t0}.{c0} unique concurrently",
             *fk_steps,
             "}",
         ]) + "\n"
@@ -189,7 +185,7 @@ def _l31_probe(rng: Random, variant: int, batch: int) -> str:
     if variant == 5:
         return "\n".join([
             "dialect postgres",
-            "horizon 3",
+            "horizon 4",
             f"table {t0} {{",
             f"  col {c0} pk",
             f"  col {c1} nullable soft_delete",
@@ -233,11 +229,11 @@ def _l31_probe(rng: Random, variant: int, batch: int) -> str:
 
 
 def _targeted_probe(rng: Random, index: int) -> tuple[str, dict] | None:
-    if index >= 60:
+    if index >= 68:
         return None
 
-    mod = index % 30
-    batch = index // 30
+    mod = index % 34
+    batch = index // 34
     p = f"m{rng.randrange(1000, 9999)}_{index}"
 
     if mod <= 9:
@@ -246,37 +242,34 @@ def _targeted_probe(rng: Random, index: int) -> tuple[str, dict] | None:
     if mod == 29:
         return _l31_probe(rng, 10, batch), {"kind": "l31_v10_uq_chknn2"}
 
-    # Slot 10: 12-step chain (int_max=12>=10, horizon=12>=10, transitions=16>=12, M19, M32, F09, F16)
+    if mod == 30:
+        return _l31_probe(rng, 11, batch), {"kind": "l31_v11_chkval_c1"}
+
+    if mod == 31:
+        return _l31_probe(rng, 12, batch), {"kind": "l31_v12_chkval_c2"}
+
+    # Slot 10: 12-step linear chain (int_max=12>=10, horizon=12>=10, transitions=12>=12, drop-transition#10/#11, M19, M32, F09, F16)
     if mod == 10:
         t = f"{p}_t"
         c = f"{p}_id"
-        r0, r1 = f"{p}_r0", f"{p}_r1"
         return "\n".join([
             "dialect postgres",
             "horizon 12",
             f"table {t} {{ col {c} pk }}",
-            f"release {r0} {{ reads: [] writes: [] }}",
-            f"release {r1} {{ reads: [] writes: [] }}",
-            f"initial_release {r0}",
             "migration {",
-            f"  rolling_deploy {r0} -> {r1}",
-            f"  rolling_deploy {r1} -> {r0}",
-            f"  rolling_deploy {r0} -> {r1}",
-            f"  rolling_deploy {r1} -> {r0}",
-            f"  rolling_deploy {r0} -> {r1}",
-            f"  set_default {t}.{c}",
+            *(f"  set_default {t}.{c}" for _ in range(11)),
             f"  create_index {t}.{c}",
             "}",
         ]) + "\n", {"kind": "chain_12_steps"}
 
-    # Slot 11: 4-release allow_rollback VIOLATION hitting all 5 enum values + M26 + F02
+    # Slot 11: 4-release allow_rollback VIOLATION hitting all 5 enum values + M26 + F02 at depth 8
     if mod == 11:
         t = f"{p}_t"
         c0, c1 = f"{p}_id", f"{p}_old"
         r0, r1, r2, r3 = f"{p}_r0", f"{p}_r1", f"{p}_r2", f"{p}_r3"
         return "\n".join([
             "dialect postgres",
-            "horizon 11",
+            "horizon 8",
             f"table {t} {{ col {c0} pk; col {c1} nullable }}",
             f"release {r0} {{ reads: [] writes: [] }}",
             f"release {r1} {{ reads: [] writes: [] }}",
@@ -284,43 +277,36 @@ def _targeted_probe(rng: Random, index: int) -> tuple[str, dict] | None:
             f"release {r3} {{ reads: [{t}.{c1}] writes: [] }}",
             f"initial_release {r0}",
             "migration allow_rollback {",
-            f"  rolling_deploy {r0} -> {r1}",
-            f"  rolling_deploy {r1} -> {r2}",
-            f"  rolling_deploy {r2} -> {r3}",
-            f"  rolling_deploy {r3} -> {r1}",
+            f"  start_deploy {r0} -> {r1}",
+            f"  start_deploy {r1} -> {r2}",
+            f"  start_deploy {r2} -> {r3}",
+            f"  start_deploy {r3} -> {r0}",
+            f"  complete_deploy {r3} -> {r0}",
             f"  drop_column {t}.{c1}",
             "}",
         ]) + "\n", {"kind": "enum5_rollback_violation"}
 
-    # Slot 12: 4-release allow_rollback VERIFIED hitting init-free-enum, havoc-enum, M11, M18, M21
+    # Slot 12: 4-release allow_rollback VERIFIED hitting init-free-enum, havoc-enum, M11, M18
     if mod == 12:
-        t0, t1 = f"{p}_t0", f"{p}_t1"
+        t0 = f"{p}_t0"
         r0, r1, r2, r3 = f"{p}_r0", f"{p}_r1", f"{p}_r2", f"{p}_r3"
         return "\n".join([
-            "dialect mysql",
-            "horizon 8",
+            "dialect postgres",
+            "horizon 4",
             f"table {t0} {{",
             "  col id pk",
             "  col c_def not_null",
-            "  col c_dnn not_null default",
-            "  col c_uq nullable",
-            "}",
-            f"table {t1} {{",
-            "  col id pk default",
-            "  col fkc nullable",
+            "  col c_dnn not_null",
             "}",
             f"release {r0} {{ reads: [{t0}.id] writes: [{t0}.id, {t0}.c_def, {t0}.c_dnn] }}",
             f"release {r1} {{ reads: [{t0}.id] writes: [{t0}.id] }}",
-            f"release {r2} {{ reads: [{t0}.id] writes: [{t0}.id] }}",
+            f"release {r2} {{ reads: [] writes: [] }}",
             f"release {r3} {{ reads: [{t0}.missing_col] writes: [] }}",
             f"initial_release {r0}",
             "migration allow_rollback {",
             f"  set_default {t0}.c_def",
             f"  drop_not_null {t0}.c_dnn",
-            f"  drop_default {t0}.c_dnn",
-            f"  create_index {t0}.c_uq unique lock_none",
-            f"  add_fk {t1}.fkc -> {t0}.c_uq on_delete restrict lock_none",
-            f"  rolling_deploy {r0} -> {r1}",
+            f"  start_deploy {r0} -> {r1}",
             "}",
         ]) + "\n", {"kind": "enum5_verified_pack"}
 
@@ -441,7 +427,7 @@ def _targeted_probe(rng: Random, index: int) -> tuple[str, dict] | None:
             "horizon 1",
             f"table {t0} {{ col id pk }}",
             f"table {t1} {{ col id pk; col pid not_null }}",
-            f"migration {{ add_fk {t1}.pid -> {t0}.id on_delete restrict not_valid }}",
+            f"migration {{ add_fk {t1}.pid -> {t0}.id on_delete restrict }}",
         ]) + "\n", {"kind": "m24_mysql_add_fk_lock"}
 
     if mod == 24:
@@ -482,19 +468,45 @@ def _targeted_probe(rng: Random, index: int) -> tuple[str, dict] | None:
             f"migration {{ set_not_null {t}.c }}",
         ]) + "\n", {"kind": "m17_mysql_set_nn_lock"}
 
-    # mod == 28
-    t0, t1 = f"{p}_u", f"{p}_o"
-    r0, r1 = f"{p}_v1", f"{p}_v2"
+    if mod == 28:
+        t0, t1 = f"{p}_u", f"{p}_o"
+        r0, r1 = f"{p}_v1", f"{p}_v2"
+        return "\n".join([
+            "dialect postgres",
+            "horizon 3",
+            f"table {t0} {{ col id pk; col del nullable soft_delete }}",
+            f"table {t1} {{ col id pk; col uid not_null; fk uid -> {t0}.id on_delete restrict }}",
+            f"release {r0} {{ reads: [{t1}.id] writes: [] }}",
+            f"release {r1} {{ reads: [{t1}.id, {t0}.del] writes: [] soft_deletes: [{t0}] }}",
+            f"initial_release {r0}",
+            f"migration {{ rolling_deploy {r0} -> {r1} }}",
+        ]) + "\n", {"kind": "m25_m30_mixed_pod_sd"}
+
+    if mod == 32:
+        t0, t1 = f"{p}_u", f"{p}_o"
+        r0, r1 = f"{p}_v1", f"{p}_v2"
+        return "\n".join([
+            "dialect postgres",
+            "horizon 4",
+            f"table {t0} {{ col id pk }}",
+            f"table {t1} {{ col id pk; col old_fk not_null; fk old_fk -> {t0}.id on_delete restrict }}",
+            f"release {r0} {{ reads: [{t1}.id] writes: [] }}",
+            f"release {r1} {{ reads: [{t1}.id] writes: [] hard_deletes: [{t0}] }}",
+            f"initial_release {r0}",
+            "migration {",
+            f"  rename_column {t1}.old_fk -> new_fk",
+            f"  rolling_deploy {r0} -> {r1}",
+            "}",
+        ]) + "\n", {"kind": "m33_rename_child_fk"}
+
+    # mod == 33
+    t = f"{p}_t"
     return "\n".join([
         "dialect postgres",
-        "horizon 3",
-        f"table {t0} {{ col id pk; col del nullable soft_delete }}",
-        f"table {t1} {{ col id pk; col uid not_null; fk uid -> {t0}.id on_delete restrict }}",
-        f"release {r0} {{ reads: [{t1}.id] writes: [] }}",
-        f"release {r1} {{ reads: [{t1}.id, {t0}.del] writes: [] soft_deletes: [{t0}] }}",
-        f"initial_release {r0}",
-        f"migration {{ rolling_deploy {r0} -> {r1} }}",
-    ]) + "\n", {"kind": "m25_m30_mixed_pod_sd"}
+        "horizon 1",
+        f"table {t} {{ col id pk }}",
+        f"migration {{ add_column {t}.code nullable unique }}",
+    ]) + "\n", {"kind": "m34_add_col_unique_lock"}
 
 
 def _random_spec(rng: Random) -> tuple[str, dict]:
@@ -503,17 +515,21 @@ def _random_spec(rng: Random) -> tuple[str, dict]:
     roll = rng.random()
 
     if roll < 0.16:
-        err_kind = rng.randrange(6)
+        err_kind = rng.randrange(8)
         if err_kind == 0:
             return f"dialect sqlite\ntable {p}_t {{ col id pk }}\n", {"kind": "invalid_dialect"}
         if err_kind == 1:
-            return f"horizon 25\ntable {p}_t {{ col id pk }}\n", {"kind": "invalid_horizon"}
+            return f"horizon 35\ntable {p}_t {{ col id pk }}\n", {"kind": "invalid_horizon"}
         if err_kind == 2:
             return f"table {p}_t {{ col id pk nullable }}\n", {"kind": "invalid_pk_nullable"}
         if err_kind == 3:
             return f"table {p}_t {{ col id pk }}\ninitial_release ghost\n", {"kind": "invalid_init_rel"}
         if err_kind == 4:
             return f"table {p}_t {{ col id pk; fk id -> {p}_t.id }}\n", {"kind": "invalid_self_fk"}
+        if err_kind == 5:
+            return f"dialect mysql\ntable {p}_t {{ col id pk }}\nmigration {{ create_index {p}_t.id concurrently }}\n", {"kind": "invalid_mysql_concurrently"}
+        if err_kind == 6:
+            return f"horizon 0\ntable {p}_t {{ col id pk }}\nmigration {{ set_default {p}_t.id }}\n", {"kind": "invalid_short_horizon"}
         return f"table {p}_t {{ col id pk }}\ncheck unknown_policy\n", {"kind": "invalid_policy"}
 
     if roll < 0.28:
@@ -537,7 +553,8 @@ def _random_spec(rng: Random) -> tuple[str, dict]:
     dialect = rng.choice(["postgres", "mysql"])
     nt = rng.choice([1, 2])
     tables = [f"{p}_t{k}" for k in range(nt)]
-    lines = [f"dialect {dialect}", f"horizon {rng.randint(1, 3)}"]
+    header_lines = [f"dialect {dialect}"]
+    lines: list[str] = []
 
     t_cols: dict[str, list[str]] = {}
     has_sd_t0 = rng.random() < 0.35
@@ -575,25 +592,38 @@ def _random_spec(rng: Random) -> tuple[str, dict]:
 
     allow_rb = " allow_rollback" if (len(rels) >= 2 and rng.random() < 0.4) else ""
     lines.append(f"migration{allow_rb} {{")
-    n_steps = rng.randint(1, 3)
+    n_steps = rng.randint(1, 2)
+    exp_steps = 0
     cur_rel_idx = 0
     added_new = False
+    renamed_col = False
     for _ in range(n_steps):
-        act = rng.choice(["add", "backfill", "set_nn", "idx", "def", "deploy", "drop"])
+        act = rng.choice(["add", "backfill", "set_nn", "idx", "def", "deploy", "drop", "rename", "drop_fk"])
         tn = rng.choice(tables)
         cn = rng.choice(t_cols[tn][1:])
         if act == "add" and not added_new and sum(len(v) for v in t_cols.values()) < 11:
             added_new = True
             am = rng.choice(["nullable", "nullable default", "not_null default", "not_null"])
             lines.append(f"  add_column {tables[0]}.new_c {am}")
+            exp_steps += 1
+        elif act == "rename" and not renamed_col and sum(len(v) for v in t_cols.values()) < 11:
+            renamed_col = True
+            lines.append(f"  rename_column {tn}.{cn} -> {cn}_r")
+            exp_steps += 1
+        elif act == "drop_fk" and nt >= 2:
+            lines.append(f"  drop_fk {tables[1]}.c1")
+            exp_steps += 1
         elif act == "backfill":
             lines.append(f"  backfill {tn}.{cn}")
+            exp_steps += 1
         elif act == "set_nn":
             ln_opt = " lock_none" if (dialect == "mysql" and rng.random() < 0.6) else ""
             if dialect == "postgres" and rng.random() < 0.5:
                 lines.append(f"  add_check_not_null {tn}.{cn} not_valid")
                 lines.append(f"  validate_check {tn}.{cn}")
+                exp_steps += 2
             lines.append(f"  set_not_null {tn}.{cn}{ln_opt}")
+            exp_steps += 1
         elif act == "idx":
             uq = " unique" if rng.random() < 0.5 else ""
             lk = (
@@ -602,8 +632,10 @@ def _random_spec(rng: Random) -> tuple[str, dict]:
                 else (" lock_none" if (dialect == "mysql" and rng.random() < 0.6) else "")
             )
             lines.append(f"  create_index {tn}.{cn}{uq}{lk}")
+            exp_steps += 1
         elif act == "def":
             lines.append(f"  {rng.choice(['set_default', 'drop_default'])} {tn}.{cn}")
+            exp_steps += 1
         elif act == "deploy" and cur_rel_idx + 1 < len(rels):
             r_src, r_dst = rels[cur_rel_idx], rels[cur_rel_idx + 1]
             cur_rel_idx += 1
@@ -612,9 +644,15 @@ def _random_spec(rng: Random) -> tuple[str, dict]:
             else:
                 lines.append(f"  start_deploy {r_src} -> {r_dst}")
                 lines.append(f"  complete_deploy {r_src} -> {r_dst}")
+            exp_steps += 2
         elif act == "drop":
             lines.append(f"  drop_column {tn}.{cn}")
+            exp_steps += 1
     lines.append("}")
+
+    min_h = exp_steps + (1 if rels else 0)
+    extra_h = 1 if rng.random() < 0.2 else 0
+    header_lines.append(f"horizon {min_h + extra_h}")
 
     if rng.random() < 0.25:
         pols = rng.sample(
@@ -629,7 +667,7 @@ def _random_spec(rng: Random) -> tuple[str, dict]:
         )
         lines.append("check " + ", ".join(pols))
 
-    return "\n".join(lines) + "\n", {"kind": "random"}
+    return "\n".join(header_lines + lines) + "\n", {"kind": "random"}
 
 
 def generate(seed: int, index: int) -> tuple[str, dict]:

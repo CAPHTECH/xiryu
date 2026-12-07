@@ -24,13 +24,14 @@ POLICY_ERR_VAR = {
     "soft_delete_integrity": "err_soft_delete",
 }
 
-MAX_HORIZON = 20
+MAX_HORIZON = 32
 MAX_TABLES = 4
 MAX_COLS_PER_TABLE = 6
 MAX_TOTAL_COLS = 12
 MAX_RELEASES = 4
 MAX_RAW_MIG_STMTS = 12
 MAX_TOTAL_FKS = 6
+MAX_FK_UNIVERSE = 12
 
 _TOP_KWS = (
     "dialect",
@@ -96,11 +97,11 @@ SEMANTIC_MUTANTS: dict[str, str] = {
     "M17-mysql-set-nn-lock-ignore": "set_not_null on mysql without `lock_none` omits `err_blocking_lock`",
     "M18-drop-nn-noop": "drop_not_null fails to clear `col_nn` and `chk_nn`",
     "M19-pg-index-lock-ignore": "create_index on postgres without `concurrently` omits `err_blocking_lock`",
-    "M20-mysql-index-lock-ignore": "create_index on mysql without `lock_none`/`concurrently` omits `err_blocking_lock`",
+    "M20-mysql-index-lock-ignore": "create_index on mysql without `lock_none` omits `err_blocking_lock`",
     "M21-create-index-uq-noop": "create_index `unique` fails to mark column unique",
     "M22-add-fk-ignore-non-unique": "add_fk ignores parent column lacking `unique`/`pk`",
     "M23-pg-add-fk-lock-ignore": "add_fk on postgres without `not_valid` omits `err_blocking_lock`",
-    "M24-mysql-add-fk-lock-ignore": "add_fk on mysql without `lock_none` omits `err_blocking_lock`",
+    "M24-mysql-add-fk-lock-ignore": "add_fk on mysql omits `err_blocking_lock`",
     "M25-rolling-deploy-atomic": "start_deploy atomically deactivates old release (skips mixed-release window)",
     "M26-rollback-disabled": "disables `rollback_release` even when `allow_rollback` is declared",
     "M27-hard-del-ignore-restrict": "app_hard_delete ignores active child FK with `on_delete restrict`",
@@ -109,6 +110,8 @@ SEMANTIC_MUTANTS: dict[str, str] = {
     "M30-read-ignore-soft-del-orphan": "app_read ignores reading child of soft-deleted parent without parent soft_delete filter",
     "M31-assume-drop": "ignores `assume` constraints completely",
     "M32-horizon-short": "reduces effective `horizon` by 1",
+    "M33-rename-col-clear-child-fk": "rename_column clears active child foreign keys instead of preserving them",
+    "M34-add-col-unique-lock-ignore": "add_column `unique` omits `err_blocking_lock`",
 }
 
 
@@ -467,6 +470,7 @@ def _parse_program(text: str) -> dict:
     dialect = "postgres"
     seen_dialect = False
     horizon: int | None = None
+    horizon_ln = 0
     seen_horizon = False
 
     raw_tables: list[tuple[int, str, list[dict], list[tuple[int, str]], list[tuple[int, tuple[str, str, str, str, str]]]]] = []
@@ -505,6 +509,7 @@ def _parse_program(text: str) -> dict:
             if hv < 0 or hv > MAX_HORIZON:
                 raise ValueError(f"line {hln}: horizon must be in 0..{MAX_HORIZON}")
             horizon = hv
+            horizon_ln = hln
             seen_horizon = True
             cur.consume_end()
         elif kw == "table":
@@ -807,6 +812,8 @@ def _parse_program(text: str) -> dict:
                 raise ValueError(f"line {fln}: undeclared fk parent column {pt}.{pc}")
             if (tn, fkc) == (pt, pc):
                 raise ValueError(f"line {fln}: self-column fk {tn}.{fkc} is invalid")
+            if not t_cols[pt][pc]["uq"]:
+                raise ValueError(f"line {fln}: fk parent column {pt}.{pc} must be `pk` or `unique`")
             if edge not in fk_universe:
                 if len(fk_universe) >= MAX_TOTAL_FKS:
                     raise ValueError(f"line {fln}: maximum {MAX_TOTAL_FKS} foreign keys exceeded")
@@ -860,8 +867,20 @@ def _parse_program(text: str) -> dict:
             eff_init_rel = rel_order[0]
 
     steps: list[dict] = []
+    step_lns: list[int] = []
     for sln, st_item in raw_steps:
         op = st_item["op"]
+        if dialect == "mysql":
+            if op == "create_index" and st_item["concurrently"]:
+                raise ValueError(f"line {sln}: MySQL does not support `concurrently` in `create_index`")
+            if op == "add_fk" and st_item["lock_none"]:
+                raise ValueError(f"line {sln}: MySQL `add_fk` does not support `lock_none`")
+            if op == "add_fk" and st_item["not_valid"]:
+                raise ValueError(f"line {sln}: MySQL `add_fk` does not support `not_valid`")
+        elif dialect == "postgres":
+            if op in ("set_not_null", "create_index", "add_fk") and st_item["lock_none"]:
+                raise ValueError(f"line {sln}: PostgreSQL `{op}` does not support `lock_none`")
+
         if op in ("start_deploy", "complete_deploy"):
             if st_item["r1"] not in rel_set:
                 raise ValueError(f"line {sln}: undeclared release {st_item['r1']!r}")
@@ -885,6 +904,22 @@ def _parse_program(text: str) -> dict:
         else:
             ensure_col(sln, st_item["t"], st_item["c"])
         steps.append(st_item)
+        step_lns.append(sln)
+
+    fk_changed = True
+    while fk_changed:
+        fk_changed = False
+        for sln, st_item in zip(step_lns, steps):
+            if st_item["op"] != "rename_column":
+                continue
+            for e in list(fk_universe):
+                if (e[0], e[1]) == (st_item["t"], st_item["c"]):
+                    derived = (st_item["t"], st_item["new_c"], e[2], e[3], e[4])
+                    if derived not in fk_universe:
+                        if len(fk_universe) >= MAX_FK_UNIVERSE:
+                            raise ValueError(f"line {sln}: maximum {MAX_FK_UNIVERSE} derived foreign keys exceeded")
+                        fk_universe.append(derived)
+                        fk_changed = True
 
     col_set = set(col_universe)
     assumes: list[list[dict]] = []
@@ -920,7 +955,17 @@ def _parse_program(text: str) -> dict:
 
     rel_sdel_set = {tn for r in releases for tn in r["soft_deletes"]}
     sd_tables = [tn for tn in table_order if t_sd_col[tn] is not None or tn in rel_sdel_set or tn in assume_sd_t]
-    eff_horizon = horizon if horizon is not None else min(MAX_HORIZON, len(steps) + 4)
+    min_horizon = len(steps) + (1 if releases else 0)
+    if horizon is not None:
+        if horizon < min_horizon:
+            raise ValueError(
+                f"line {horizon_ln}: horizon {horizon} is too short for {len(steps)} migration step(s)"
+                + (" plus post-migration traffic" if releases else "")
+                + f" (minimum {min_horizon})"
+            )
+        eff_horizon = horizon
+    else:
+        eff_horizon = len(steps) + 4
 
     return {
         "dialect": dialect,
@@ -1108,6 +1153,8 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
                 else:
                     if step["nn"] and not step["def"] and mutant != "M07-add-col-nn-no-def-allow":
                         e_list[1] = True
+                    if step["uq"] and mutant != "M34-add-col-unique-lock-ignore":
+                        e_list[2] = True
                     init_nl = False if mutant == "M06-add-col-no-initial-null" else (not step["def"])
                     c_list[ci] = (True, step["nn"], step["def"], step["uq"], init_nl, False, False)
 
@@ -1139,9 +1186,22 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
                         c_list[ci_new] = (True, False, False, False, False, False, False)
                     else:
                         c_list[ci_new] = (True, old_tup[1], old_tup[2], old_tup[3], old_tup[4], old_tup[5], old_tup[6])
-                    for k, e in enumerate(fk_u):
-                        if (e[0], e[1]) == (step["t"], step["c"]):
-                            fk_list[k] = (False, False)
+                    if mutant == "M33-rename-col-clear-child-fk":
+                        for k, e in enumerate(fk_u):
+                            if (e[0], e[1]) == (step["t"], step["c"]):
+                                fk_list[k] = (False, False)
+                    else:
+                        fk_src_for_new: dict[int, int] = {}
+                        for k_old, e in enumerate(fk_u):
+                            if (e[0], e[1]) == (step["t"], step["c"]):
+                                k_new = fk_u.index((step["t"], step["new_c"], e[2], e[3], e[4]))
+                                fk_src_for_new[k_new] = k_old
+                        fk_snap = list(fk_list)
+                        for k, e in enumerate(fk_u):
+                            if k in fk_src_for_new:
+                                fk_list[k] = fk_snap[fk_src_for_new[k]]
+                            elif (e[0], e[1]) in ((step["t"], step["c"]), (step["t"], step["new_c"])):
+                                fk_list[k] = (False, False)
 
             elif op == "backfill":
                 ci = col_idx[(step["t"], step["c"])]
@@ -1232,7 +1292,6 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
                     elif (
                         dialect == "mysql"
                         and not step["lock_none"]
-                        and not step["concurrently"]
                         and mutant != "M20-mysql-index-lock-ignore"
                     ):
                         e_list[2] = True
@@ -1251,7 +1310,7 @@ def evaluate(text: str, mutant: str | None = None) -> dict:
                         fk_list[k] = (False, False)
                 if dialect == "postgres" and not step["not_valid"] and mutant != "M23-pg-add-fk-lock-ignore":
                     e_list[2] = True
-                elif dialect == "mysql" and not step["lock_none"] and mutant != "M24-mysql-add-fk-lock-ignore":
+                elif dialect == "mysql" and mutant != "M24-mysql-add-fk-lock-ignore":
                     e_list[2] = True
 
             elif op == "validate_fk":
@@ -1606,6 +1665,11 @@ def semantics(text: str) -> dict:
                     "err_null_constraint",
                     ["or", ["cur", "err_null_constraint", True], ["not", ["cur", ex_var, True]]],
                 )
+            if step["uq"]:
+                upd["err_blocking_lock"] = _sx_iff_bool(
+                    "err_blocking_lock",
+                    ["or", ["cur", "err_blocking_lock", True], ["not", ["cur", ex_var, True]]],
+                )
             upd[ex_var] = ["next", ex_var, True]
             upd["col_nn_" + s] = _sx_iff_bool("col_nn_" + s, _sx_ite_const(ex_var, "col_nn_" + s, step["nn"]))
             upd["col_def_" + s] = _sx_iff_bool("col_def_" + s, _sx_ite_const(ex_var, "col_def_" + s, step["def"]))
@@ -1673,8 +1737,31 @@ def semantics(text: str) -> dict:
                         ["and", ["not", ok_expr], ["cur", pref + s_new, True]],
                     ],
                 )
-            for k, e in enumerate(fk_u):
+            fk_src_for_new_sx: dict[int, int] = {}
+            for k_old, e in enumerate(fk_u):
                 if (e[0], e[1]) == (step["t"], step["c"]):
+                    k_new = fk_u.index((step["t"], step["new_c"], e[2], e[3], e[4]))
+                    fk_src_for_new_sx[k_new] = k_old
+            for k, e in enumerate(fk_u):
+                if k in fk_src_for_new_sx:
+                    k_old = fk_src_for_new_sx[k]
+                    upd[f"fk_act_{k}"] = _sx_iff_bool(
+                        f"fk_act_{k}",
+                        [
+                            "or",
+                            ["and", ok_expr, ["cur", f"fk_act_{k_old}", True]],
+                            ["and", ["not", ok_expr], ["cur", f"fk_act_{k}", True]],
+                        ],
+                    )
+                    upd[f"fk_val_{k}"] = _sx_iff_bool(
+                        f"fk_val_{k}",
+                        [
+                            "or",
+                            ["and", ok_expr, ["cur", f"fk_val_{k_old}", True]],
+                            ["and", ["not", ok_expr], ["cur", f"fk_val_{k}", True]],
+                        ],
+                    )
+                elif (e[0], e[1]) in ((step["t"], step["c"]), (step["t"], step["new_c"])):
                     upd[f"fk_act_{k}"] = _sx_iff_bool(
                         f"fk_act_{k}", ["and", ["not", ok_expr], ["cur", f"fk_act_{k}", True]]
                     )
@@ -1835,7 +1922,7 @@ def semantics(text: str) -> dict:
                     "col_uq_" + s, ["or", ["cur", "col_uq_" + s, True], ["cur", "col_ex_" + s, True]]
                 )
             if (dialect == "postgres" and not step["concurrently"]) or (
-                dialect == "mysql" and not step["lock_none"] and not step["concurrently"]
+                dialect == "mysql" and not step["lock_none"]
             ):
                 upd["err_blocking_lock"] = _sx_iff_bool(
                     "err_blocking_lock",
@@ -1857,7 +1944,7 @@ def semantics(text: str) -> dict:
                 if (e[0], e[1]) == (step["t"], step["c"]) and k != k0:
                     upd[f"fk_act_{k}"] = ["next", f"fk_act_{k}", False]
                     upd[f"fk_val_{k}"] = ["next", f"fk_val_{k}", False]
-            if (dialect == "postgres" and not step["not_valid"]) or (dialect == "mysql" and not step["lock_none"]):
+            if (dialect == "postgres" and not step["not_valid"]) or dialect == "mysql":
                 upd["err_blocking_lock"] = ["next", "err_blocking_lock", True]
 
         elif op == "validate_fk":

@@ -7,6 +7,10 @@
     "expected": "VIOLATION",
     "description": "In-place `rename_column` breaks live v1 readers and writers before deployment completes."
   },
+  "pg_rename_child_fk_soft_delete_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "Renaming a child FK column preserves its physical `on_delete cascade` FK, catching soft-delete orphan hazards."
+  },
   "pg_set_not_null_blocking_lock.sqlm": {
     "expected": "VIOLATION",
     "description": "Direct PostgreSQL `set_not_null` without prior `add_check_not_null not_valid` + `validate_check` acquires a blocking full-table scan lock."
@@ -21,7 +25,11 @@
   },
   "mysql_online_ddl_safe.sqlm": {
     "expected": "VERIFIED",
-    "description": "Safe MySQL online DDL sequence using `lock_none` on `set_not_null`, `create_index unique`, and `add_fk`."
+    "description": "Safe MySQL online DDL sequence using `lock_none` on `set_not_null` and `create_index unique` with `rolling_deploy`."
+  },
+  "mysql_add_fk_blocking_lock_unsafe.sqlm": {
+    "expected": "VIOLATION",
+    "description": "MySQL `add_fk` acquires a blocking table lock (`LOCK=SHARED`), violating `zero_downtime_lock`."
   },
   "mysql_missing_lock_none_unsafe.sqlm": {
     "expected": "VIOLATION",

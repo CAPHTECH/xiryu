@@ -1,6 +1,6 @@
 # Safe MySQL online DDL migration using LOCK=NONE (`lock_none`)
 dialect mysql
-horizon 5
+horizon 6
 
 table accounts {
   col id pk
@@ -17,11 +17,16 @@ release v1 {
   writes: [accounts.id, accounts.code, invoices.id, invoices.account_code]
 }
 
+release v2 {
+  reads: [accounts.id, accounts.code, invoices.id]
+  writes: [accounts.id, accounts.code, invoices.id, invoices.account_code]
+}
+
 initial_release v1
 
 migration {
   backfill accounts.code
   set_not_null accounts.code lock_none
   create_index accounts.code unique lock_none
-  add_fk invoices.account_code -> accounts.code on_delete restrict lock_none
+  rolling_deploy v1 -> v2
 }

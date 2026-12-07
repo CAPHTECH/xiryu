@@ -4,9 +4,12 @@ from __future__ import annotations
 import ast
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from helpers import REPO, requires_cadical, requires_kernel, result_line, run_cli
 
@@ -72,7 +75,17 @@ class SqlMigrationNegativeSpecTest(unittest.TestCase):
             ("empty_no_table", "dialect postgres\n"),
             ("bad_dialect", "dialect oracle\ntable t { col id pk }\n"),
             ("dup_dialect", "dialect postgres\ndialect mysql\ntable t { col id pk }\n"),
-            ("horizon_too_large", "horizon 21\ntable t { col id pk }\n"),
+            ("horizon_too_large", "horizon 33\ntable t { col id pk }\n"),
+            ("horizon_too_short_0_mig", "horizon 0\ntable t { col id pk; col a }\nmigration { set_default t.a }\n"),
+            ("horizon_too_short_lt_m", "horizon 1\ntable t { col id pk; col a }\nmigration { set_default t.a; create_index t.a }\n"),
+            (
+                "horizon_too_short_0_with_rel",
+                "horizon 0\ntable t { col id pk }\nrelease r0 { reads: [t.id] }\n",
+            ),
+            (
+                "horizon_too_short_eq_m_with_rel",
+                "horizon 1\ntable t { col id pk }\nrelease r0 { reads: [t.id] }\nmigration { set_default t.id }\n",
+            ),
             ("horizon_leading_zero", "horizon 05\ntable t { col id pk }\n"),
             ("dup_horizon", "horizon 4\nhorizon 5\ntable t { col id pk }\n"),
             (
@@ -96,7 +109,14 @@ class SqlMigrationNegativeSpecTest(unittest.TestCase):
             ("undeclared_soft_delete", "table t { col id pk; soft_delete missing }\n"),
             ("undeclared_fk_parent_table", "table t { col id pk; col pid; fk pid -> ghost.id }\n"),
             ("undeclared_fk_parent_col", "table p { col id pk }\ntable c { col pid; fk pid -> p.missing }\n"),
+            ("init_fk_nonunique_parent", "table p { col id pk; col slug nullable }\ntable c { col id pk; col s nullable; fk s -> p.slug }\n"),
             ("self_col_fk", "table t { col id pk; fk id -> t.id }\n"),
+            ("mysql_create_index_concurrently", "dialect mysql\ntable t { col id pk; col c }\nmigration { create_index t.c concurrently }\n"),
+            ("mysql_add_fk_lock_none", "dialect mysql\ntable p { col id pk }\ntable c { col id pk; col pid }\nmigration { add_fk c.pid -> p.id lock_none }\n"),
+            ("mysql_add_fk_not_valid", "dialect mysql\ntable p { col id pk }\ntable c { col id pk; col pid }\nmigration { add_fk c.pid -> p.id not_valid }\n"),
+            ("pg_set_not_null_lock_none", "dialect postgres\ntable t { col id pk; col c nullable default }\nmigration { set_not_null t.c lock_none }\n"),
+            ("pg_create_index_lock_none", "dialect postgres\ntable t { col id pk; col c }\nmigration { create_index t.c lock_none }\n"),
+            ("pg_add_fk_lock_none", "dialect postgres\ntable p { col id pk }\ntable c { col id pk; col pid }\nmigration { add_fk c.pid -> p.id lock_none }\n"),
             (
                 "too_many_releases",
                 "table t { col id pk }\n"
@@ -189,16 +209,75 @@ class SqlMigrationSemanticsTest(unittest.TestCase):
         res = ref.evaluate(spec)
         self.assertEqual(res["status"], "VIOLATION")
 
+    def test_rename_column_preserves_child_fk_and_add_col_unique_locks(self) -> None:
+        trans, ref, _gen, _faults = _load_sqlm_modules()
+        rename_cascade = """
+        dialect postgres
+        table users { col id pk; col deleted_at nullable soft_delete }
+        table orders { col id pk; col user_id not_null; fk user_id -> users.id on_delete cascade }
+        release v1 { reads: [orders.id] }
+        release v2 { reads: [orders.id]; soft_deletes: [users] }
+        initial_release v1
+        migration {
+          rename_column orders.user_id -> uid
+          rolling_deploy v1 -> v2
+        }
+        check soft_delete_integrity
+        """
+        self.assertEqual(ref.evaluate(rename_cascade)["status"], "VIOLATION")
+        sem = domain_tv.parse_semantics(json.loads(json.dumps(ref.semantics(rename_cascade))))
+        self.assertEqual(domain_tv.explore(sem).status, "VIOLATION")
+        self.assertIn("fk_act_1", trans.translate(rename_cascade))
+
+        add_col_uq = """
+        dialect postgres
+        table users { col id pk }
+        migration { add_column users.code nullable unique }
+        """
+        self.assertEqual(ref.evaluate(add_col_uq)["status"], "VIOLATION")
+
+        default_h_long = "\n".join([
+            "dialect postgres",
+            "table users { col id pk; col email not_null }",
+            "release a { reads: [users.id] }",
+            "release b { reads: [users.id] }",
+            "initial_release a",
+            "migration {",
+            *(["  rolling_deploy a -> b", "  rolling_deploy b -> a"] * 5),
+            "  rolling_deploy a -> b",
+            "  create_index users.email",
+            "}",
+        ]) + "\n"
+        self.assertIn("steps 27", trans.translate(default_h_long))
+        self.assertEqual(ref.evaluate(default_h_long)["status"], "VIOLATION")
+
 
 @requires_cadical
 @requires_kernel
 class SqlMigrationLiveGateAndCliTest(unittest.TestCase):
+    _cache_td: tempfile.TemporaryDirectory[str] | None = None
+    _cli_env: dict[str, str] = {}
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._cache_td = tempfile.TemporaryDirectory()
+        cache_dir = Path(cls._cache_td.name) / "gate_cache"
+        cache_dir.mkdir(mode=0o700)
+        os.chmod(cache_dir, 0o700)
+        cls._cli_env = {**os.environ, "XIRYU_CACHE_DIR": str(cache_dir)}
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls._cache_td is not None:
+            cls._cache_td.cleanup()
+            cls._cache_td = None
+
     def test_domain_check_fast_gate_passes_100_percent(self) -> None:
         ok, report, _snap = domain_engine._run_domain_gate_with_snapshot(
             "sql_migration",
-            count=60,
+            count=68,
             seed=2026,
-            fresh_count=30,
+            fresh_count=34,
             quiet=True,
             stop_on_first_fault_hit=True,
         )
@@ -216,10 +295,7 @@ class SqlMigrationLiveGateAndCliTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
-            cache_dir = td_path / "gate_cache"
-            cache_dir.mkdir(mode=0o700)
-            os.chmod(cache_dir, 0o700)
-            cli_env = {**os.environ, "XIRYU_CACHE_DIR": str(cache_dir)}
+            cli_env = self._cli_env
 
             emitted = td_path / "out.xry"
             p_ok = run_cli(

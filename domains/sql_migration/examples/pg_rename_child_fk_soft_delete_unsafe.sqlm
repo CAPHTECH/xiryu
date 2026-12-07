@@ -1,0 +1,31 @@
+# Renaming a child FK column preserves its physical ON DELETE CASCADE FK, leaving soft-delete unsafe
+dialect postgres
+
+table users {
+  col id pk
+  col deleted_at nullable soft_delete
+}
+
+table orders {
+  col id pk
+  col user_id not_null
+  fk user_id -> users.id on_delete cascade
+}
+
+release v1 {
+  reads: [orders.id]
+}
+
+release v2 {
+  reads: [orders.id]
+  soft_deletes: [users]
+}
+
+initial_release v1
+
+migration {
+  rename_column orders.user_id -> uid
+  rolling_deploy v1 -> v2
+}
+
+check soft_delete_integrity

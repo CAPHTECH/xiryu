@@ -1,6 +1,6 @@
 # Safe PostgreSQL zero-downtime Expand-Contract column migration (email -> contact_email)
 dialect postgres
-horizon 12
+horizon 11
 
 table users {
   col id pk
@@ -33,7 +33,6 @@ migration {
   backfill users.contact_email
   add_check_not_null users.contact_email not_valid
   validate_check users.contact_email
-  set_not_null users.contact_email
 
   -- Phase 3: Contract old column safely
   drop_not_null users.email

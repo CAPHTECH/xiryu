@@ -21,13 +21,14 @@ POLICY_TO_ERR = {
     "soft_delete_integrity": "err_soft_delete",
 }
 
-MAX_HORIZON = 20
+MAX_HORIZON = 32
 MAX_TABLES = 4
 MAX_COLS_PER_TABLE = 6
 MAX_TOTAL_COLS = 12
 MAX_RELEASES = 4
 MAX_RAW_MIG_STMTS = 12
 MAX_TOTAL_FKS = 6
+MAX_FK_UNIVERSE = 12
 
 _TOP_DIRECTIVES = (
     "dialect",
@@ -354,6 +355,7 @@ def parse_sqlm(text: str) -> SqlMigSpec:
     dialect = "postgres"
     dialect_seen = False
     horizon: int | None = None
+    horizon_line = 0
     horizon_seen = False
 
     raw_tables: list[tuple[int, str, list[InitialCol], list[tuple[int, str]], list[tuple[int, FKEdge]]]] = []
@@ -394,6 +396,7 @@ def parse_sqlm(text: str) -> SqlMigSpec:
             if hval < 0 or hval > MAX_HORIZON:
                 raise _err(hln, f"horizon must be in 0..{MAX_HORIZON}, got {hval}")
             horizon = hval
+            horizon_line = hln
             horizon_seen = True
             st.expect_stmt_end()
         elif kw == "table":
@@ -710,6 +713,11 @@ def parse_sqlm(text: str) -> SqlMigSpec:
                 )
             if (edge.ct, edge.fkc) == (edge.pt, edge.pc):
                 raise _err(fln, f"self-column foreign key {tname}.{edge.fkc} -> {edge.pt}.{edge.pc} is invalid")
+            if not table_map_cols[edge.pt][edge.pc].is_uq:
+                raise _err(
+                    fln,
+                    f"foreign key parent column {edge.pt}.{edge.pc} must be `pk` or `unique`",
+                )
             if edge not in fk_universe_list:
                 if len(fk_universe_list) >= MAX_TOTAL_FKS:
                     raise _err(fln, f"total foreign keys exceed maximum {MAX_TOTAL_FKS}")
@@ -770,7 +778,19 @@ def parse_sqlm(text: str) -> SqlMigSpec:
 
     # 3. Validate migration steps and expand column / FK universes.
     steps_list: list[MigStep] = []
+    step_lines: list[int] = []
     for sln, step in raw_mig_steps:
+        if dialect == "mysql":
+            if step.op == "create_index" and step.concurrently:
+                raise _err(sln, "MySQL does not support `concurrently` in `create_index`")
+            if step.op == "add_fk" and step.lock_none:
+                raise _err(sln, "MySQL `add_fk` does not support `lock_none` (requires shared lock)")
+            if step.op == "add_fk" and step.not_valid:
+                raise _err(sln, "MySQL `add_fk` does not support `not_valid` (`NOT VALID` is PostgreSQL-only)")
+        elif dialect == "postgres":
+            if step.op in ("set_not_null", "create_index", "add_fk") and step.lock_none:
+                raise _err(sln, f"PostgreSQL `{step.op}` does not support `lock_none` (`lock_none` is MySQL-only)")
+
         if step.op in ("start_deploy", "complete_deploy"):
             if step.r1 not in rel_names:
                 raise _err(sln, f"undeclared release {step.r1!r} in `{step.op}`" + _suggest(step.r1, rel_names))
@@ -794,6 +814,26 @@ def parse_sqlm(text: str) -> SqlMigSpec:
         else:
             add_col_to_universe(sln, step.table, step.col)
         steps_list.append(step)
+        step_lines.append(sln)
+
+    # Fixpoint over `rename_column` steps so child FKs remain tracked under renamed column names.
+    fk_changed = True
+    while fk_changed:
+        fk_changed = False
+        for sln, step in zip(step_lines, steps_list):
+            if step.op != "rename_column":
+                continue
+            for e in list(fk_universe_list):
+                if (e.ct, e.fkc) == (step.table, step.col):
+                    derived = FKEdge(step.table, step.new_col, e.pt, e.pc, e.on_delete)
+                    if derived not in fk_universe_list:
+                        if len(fk_universe_list) >= MAX_FK_UNIVERSE:
+                            raise _err(
+                                sln,
+                                f"derived foreign key universe exceeds maximum {MAX_FK_UNIVERSE}",
+                            )
+                        fk_universe_list.append(derived)
+                        fk_changed = True
 
     col_set = set(col_universe_list)
 
@@ -849,7 +889,18 @@ def parse_sqlm(text: str) -> SqlMigSpec:
         if t.soft_delete_col is not None or t.name in rel_sdel_tables or t.name in assume_sd_tables
     )
 
-    eff_horizon = horizon if horizon is not None else min(MAX_HORIZON, len(steps_list) + 4)
+    min_horizon = len(steps_list) + (1 if releases_list else 0)
+    if horizon is not None:
+        if horizon < min_horizon:
+            raise _err(
+                horizon_line,
+                f"horizon {horizon} is too short for {len(steps_list)} migration step(s)"
+                + (" plus post-migration release traffic" if releases_list else "")
+                + f" (minimum {min_horizon})",
+            )
+        eff_horizon = horizon
+    else:
+        eff_horizon = len(steps_list) + 4
 
     return SqlMigSpec(
         dialect=dialect,
@@ -1183,6 +1234,8 @@ def translate(text: str) -> str:
             eff.append(_iff("err_rw", f"err_rw or {ex}"))
             if step.is_nn and not step.has_def:
                 eff.append(_iff("err_null_constraint", f"err_null_constraint or not {ex}"))
+            if step.is_uq:
+                eff.append(_iff("err_blocking_lock", f"err_blocking_lock or not {ex}"))
             eff.append(f"next.col_ex_{s}")
             eff.append(_iff(f"col_nn_{s}", _ite_const(ex, f"col_nn_{s}", step.is_nn)))
             eff.append(_iff(f"col_def_{s}", _ite_const(ex, f"col_def_{s}", step.has_def)))
@@ -1219,8 +1272,17 @@ def translate(text: str) -> str:
             for attr in ("col_nn", "col_def", "col_uq", "col_null", "col_chknn", "col_chkval"):
                 eff.append(_iff(f"{attr}_{s_old}", f"not {ok} and {attr}_{s_old}"))
                 eff.append(_iff(f"{attr}_{s_new}", f"({ok} and {attr}_{s_old}) or (not {ok} and {attr}_{s_new})"))
-            for k, e in enumerate(spec.fk_universe):
+            fk_src_for_new: dict[int, int] = {}
+            for k_old, e in enumerate(spec.fk_universe):
                 if (e.ct, e.fkc) == (step.table, step.col):
+                    k_new = spec.fk_universe.index(FKEdge(step.table, step.new_col, e.pt, e.pc, e.on_delete))
+                    fk_src_for_new[k_new] = k_old
+            for k, e in enumerate(spec.fk_universe):
+                if k in fk_src_for_new:
+                    k_old = fk_src_for_new[k]
+                    eff.append(_iff(f"fk_act_{k}", f"({ok} and fk_act_{k_old}) or (not {ok} and fk_act_{k})"))
+                    eff.append(_iff(f"fk_val_{k}", f"({ok} and fk_val_{k_old}) or (not {ok} and fk_val_{k})"))
+                elif (e.ct, e.fkc) in ((step.table, step.col), (step.table, step.new_col)):
                     eff.append(_iff(f"fk_act_{k}", f"not {ok} and fk_act_{k}"))
                     eff.append(_iff(f"fk_val_{k}", f"not {ok} and fk_val_{k}"))
 
@@ -1289,7 +1351,7 @@ def translate(text: str) -> str:
                 eff.append(_iff(f"col_uq_{s}", f"col_uq_{s} or col_ex_{s}"))
             if spec.dialect == "postgres" and not step.concurrently:
                 eff.append(_iff("err_blocking_lock", f"err_blocking_lock or col_ex_{s}"))
-            elif spec.dialect == "mysql" and not step.lock_none and not step.concurrently:
+            elif spec.dialect == "mysql" and not step.lock_none:
                 eff.append(_iff("err_blocking_lock", f"err_blocking_lock or col_ex_{s}"))
 
         elif op == "add_fk":
@@ -1307,7 +1369,7 @@ def translate(text: str) -> str:
                     eff.append(f"not next.fk_val_{k}")
             if spec.dialect == "postgres" and not step.not_valid:
                 eff.append("next.err_blocking_lock")
-            elif spec.dialect == "mysql" and not step.lock_none:
+            elif spec.dialect == "mysql":
                 eff.append("next.err_blocking_lock")
 
         elif op == "validate_fk":

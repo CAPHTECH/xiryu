@@ -12,5 +12,7 @@ table buckets {
 }
 
 migration {
-  add_fk buckets.tenant_code -> tenants.code on_delete restrict lock_none
+  add_fk buckets.tenant_code -> tenants.code on_delete restrict
 }
+
+check fk_integrity

@@ -1,0 +1,22 @@
+# Unsafe MySQL ADD FOREIGN KEY: requires shared table lock (incompatible with LOCK=NONE)
+dialect mysql
+
+table accounts {
+  col id pk
+}
+
+table invoices {
+  col id pk
+  col account_id not_null
+}
+
+release v1 {
+  reads: [accounts.id, invoices.id]
+  writes: [accounts.id, invoices.id, invoices.account_id]
+}
+
+initial_release v1
+
+migration {
+  add_fk invoices.account_id -> accounts.id on_delete restrict
+}

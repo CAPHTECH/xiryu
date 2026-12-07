@@ -115,8 +115,10 @@ FAULTS: dict[str, tuple[str, list[tuple[str, str]] | object]] = {
         "omits MySQL blocking-lock error on `set_not_null` without `lock_none`",
         [
             (
+                '                eff.append(_iff("err_blocking_lock", f"err_blocking_lock or {pg_lock_cond}"))\n'
                 '            elif spec.dialect == "mysql" and not step.lock_none:\n'
                 '                eff.append(_iff("err_blocking_lock", f"err_blocking_lock or col_ex_{s}"))',
+                '                eff.append(_iff("err_blocking_lock", f"err_blocking_lock or {pg_lock_cond}"))\n'
                 '            elif spec.dialect == "mysql" and False:\n'
                 '                pass',
             )
@@ -204,5 +206,40 @@ FAULTS: dict[str, tuple[str, list[tuple[str, str]] | object]] = {
     "F17-out-drop-last-forbid": (
         "output transform: drops the last `forbid` policy directive",
         _fault_drop_last_forbid,
+    ),
+    "F18-rename-col-clear-child-fk": (
+        "`rename_column` clears active child foreign keys instead of transferring them to the new column",
+        [
+            (
+                '            fk_src_for_new: dict[int, int] = {}\n'
+                '            for k_old, e in enumerate(spec.fk_universe):\n'
+                '                if (e.ct, e.fkc) == (step.table, step.col):\n'
+                '                    k_new = spec.fk_universe.index(FKEdge(step.table, step.new_col, e.pt, e.pc, e.on_delete))\n'
+                '                    fk_src_for_new[k_new] = k_old\n'
+                '            for k, e in enumerate(spec.fk_universe):\n'
+                '                if k in fk_src_for_new:\n'
+                '                    k_old = fk_src_for_new[k]\n'
+                '                    eff.append(_iff(f"fk_act_{k}", f"({ok} and fk_act_{k_old}) or (not {ok} and fk_act_{k})"))\n'
+                '                    eff.append(_iff(f"fk_val_{k}", f"({ok} and fk_val_{k_old}) or (not {ok} and fk_val_{k})"))\n'
+                '                elif (e.ct, e.fkc) in ((step.table, step.col), (step.table, step.new_col)):\n'
+                '                    eff.append(_iff(f"fk_act_{k}", f"not {ok} and fk_act_{k}"))\n'
+                '                    eff.append(_iff(f"fk_val_{k}", f"not {ok} and fk_val_{k}"))',
+                '            for k, e in enumerate(spec.fk_universe):\n'
+                '                if (e.ct, e.fkc) == (step.table, step.col):\n'
+                '                    eff.append(_iff(f"fk_act_{k}", f"not {ok} and fk_act_{k}"))\n'
+                '                    eff.append(_iff(f"fk_val_{k}", f"not {ok} and fk_val_{k}"))',
+            )
+        ],
+    ),
+    "F19-add-col-unique-skip-lock": (
+        "omits blocking-lock error on `add_column ... unique`",
+        [
+            (
+                '            if step.is_uq:\n'
+                '                eff.append(_iff("err_blocking_lock", f"err_blocking_lock or not {ex}"))',
+                '            if False:\n'
+                '                pass',
+            )
+        ],
     ),
 }
