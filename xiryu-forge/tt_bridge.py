@@ -24,6 +24,8 @@ from runner import InputFileError, VerifyResult, XiryuError
 
 
 MAX_BOOL_PARAMS = 6
+MAX_FORMULA_DEPTH = 64
+_UNICODE_LINE_SEPS = frozenset({"\u0085", "\u2028", "\u2029"})
 
 PRELUDE_DEF_NAMES = frozenset(
     {
@@ -76,7 +78,7 @@ _NON_BOOL_IDENTS = frozenset(
         "when",
     }
 )
-_SUPPORTED_MACRO_PARAM_KINDS = frozenset({"flag", "state_or_flag", "expr"})
+_SUPPORTED_MACRO_PARAM_KINDS = frozenset({"flag", "bool", "state_or_flag", "expr"})
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -221,6 +223,7 @@ class TTImp(TTBoolExpr):
 class TTIff(TTBoolExpr):
     lhs: TTBoolExpr
     rhs: TTBoolExpr
+    from_eq: bool = False
 
 
 @dataclass(frozen=True)
@@ -257,7 +260,20 @@ class _Tok:
     end: int
 
 
+def _validate_no_control_chars(val: str, label: str) -> None:
+    for ch in val:
+        if ord(ch) < 32 or ord(ch) == 127 or ch in _UNICODE_LINE_SEPS:
+            raise XiryuError(f"control or newline character {ch!r} is not allowed in {label}")
+
+
+def _validate_formula_text(raw: str) -> None:
+    _validate_no_control_chars(raw, "boolean formula")
+    if "#" in raw:
+        raise XiryuError(f"inline '#' comments are not allowed in boolean proof formulas ({raw!r})")
+
+
 def _tokenize_bool_expr(raw: str) -> list[_Tok]:
+    _validate_formula_text(raw)
     toks: list[_Tok] = []
     i = 0
     n = len(raw)
@@ -267,8 +283,7 @@ def _tokenize_bool_expr(raw: str) -> list[_Tok]:
             i += 1
             continue
         if ch == "#":
-            # Strip trailing `#` comment if present
-            break
+            raise XiryuError(f"inline '#' comments are not allowed in boolean proof formulas ({raw!r})")
         if raw.startswith("<->", i):
             toks.append(_Tok("OP", "<->", i, i + 3))
             i += 3
@@ -330,6 +345,7 @@ def _tokenize_bool_expr(raw: str) -> list[_Tok]:
 
 
 def resolve_declarative_schema(domain: str) -> dd.DeclarativeSchema:
+    _validate_no_control_chars(domain, "domain")
     schema_path = dd.is_declarative_domain(domain)
     if schema_path is None:
         if (dd.DOMAINS_DIR / domain).is_dir() or Path(domain).is_dir():
@@ -371,12 +387,15 @@ def _expand_macro_body(
     when_str: str,
     schema: dd.DeclarativeSchema,
     macro_stack: tuple[str, ...],
+    known_bool: set[str],
 ) -> TTBoolExpr:
+    if len(macro_stack) >= MAX_FORMULA_DEPTH:
+        raise XiryuError(f"macro expansion exceeds maximum nesting depth ({MAX_FORMULA_DEPTH})")
     for p in params:
         if p.kind not in _SUPPORTED_MACRO_PARAM_KINDS:
             raise XiryuError(
                 f"macro `{mname}` parameter `{p.name}` has non-boolean type {p.kind!r}; "
-                "boolean proof synthesis supports only `flag`, `state_or_flag`, and `expr` parameters"
+                "boolean proof synthesis supports only `flag`, `bool`, `state_or_flag`, and `expr` parameters"
             )
     if len(raw_args) != len(params):
         if not params:
@@ -384,15 +403,29 @@ def _expand_macro_body(
         expected = ", ".join(f"<{p.name}>" for p in params)
         raise XiryuError(f"macro `{mname}` expects {len(params)} argument(s) ({expected}), got {len(raw_args)}")
 
+    next_stack = (*macro_stack, mname)
     subs: dict[str, str] = {}
     for p, arg in zip(params, raw_args):
-        if p.kind == "flag":
-            subs[p.name] = _validate_flag_arg(mname, arg, allow_state_or_flag=False)
+        if p.kind in ("flag", "bool"):
+            ident = _validate_flag_arg(mname, arg, allow_state_or_flag=False)
+            known_bool.add(ident)
+            subs[p.name] = ident
         elif p.kind == "state_or_flag":
-            subs[p.name] = _validate_flag_arg(mname, arg, allow_state_or_flag=True)
+            ident = _validate_flag_arg(mname, arg, allow_state_or_flag=True)
+            if arg.strip().startswith("flag:"):
+                known_bool.add(ident)
+            subs[p.name] = ident
         elif p.kind == "expr":
             # Parse argument first to validate it as a boolean expression
-            parse_bool_expr(arg, schema=schema, _macro_stack=(*macro_stack, mname))
+            arg_ast = parse_bool_expr(
+                arg,
+                schema=schema,
+                _macro_stack=next_stack,
+                _known_bool_vars=known_bool,
+                _validate_types=False,
+            )
+            if isinstance(arg_ast, TTVar):
+                known_bool.add(arg_ast.name)
             subs[p.name] = f"({arg})"
 
     for p1, p2 in distinct_params:
@@ -400,23 +433,45 @@ def _expand_macro_body(
             raise XiryuError(f"macro `{mname}` requires distinct `{p1}` and `{p2}` (got {subs[p1]!r})")
 
     if optional_when:
-        parse_bool_expr(when_str, schema=schema, _macro_stack=(*macro_stack, mname))
+        when_ast = parse_bool_expr(
+            when_str,
+            schema=schema,
+            _macro_stack=next_stack,
+            _known_bool_vars=known_bool,
+            _validate_types=False,
+        )
+        if isinstance(when_ast, TTVar):
+            known_bool.add(when_ast.name)
         subs["when"] = f"({when_str})"
 
-    expanded = re.sub(r"\{([^{}]+)\}", lambda m: subs[m.group(1)], tmpl)
-    return parse_bool_expr(expanded, schema=schema, _macro_stack=(*macro_stack, mname))
+    def _sub_placeholder(m: re.Match[str]) -> str:
+        key = m.group(1)
+        if key not in subs:
+            raise XiryuError(f"macro `{mname}` references unknown placeholder {{{key}}}")
+        return subs[key]
+
+    expanded = re.sub(r"\{([^{}]+)\}", _sub_placeholder, tmpl)
+    return parse_bool_expr(
+        expanded,
+        schema=schema,
+        _macro_stack=next_stack,
+        _known_bool_vars=known_bool,
+        _validate_types=False,
+    )
 
 
 def _try_parse_statement_property_macro(
     raw: str,
     schema: dd.DeclarativeSchema,
     macro_stack: tuple[str, ...],
+    known_bool: set[str],
 ) -> TTBoolExpr | None:
     """Support `.dsl` statement-style top-level property macro syntax, e.g.:
     `require_before paid approved`, `forbid_flag bad when active`, `invariant a and b`,
     or `forbid_flag(bad) when active`.
     """
-    code = raw.split("#", 1)[0].strip()
+    _validate_formula_text(raw)
+    code = raw.strip()
     if not code:
         return None
     m_head = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)(.*)$", code)
@@ -437,10 +492,15 @@ def _try_parse_statement_property_macro(
             return None
         if macro.optional_when:
             main_part, when_str = dd._strip_optional_when(rest)
-            if when_str != "true" and main_part.startswith("(") and main_part.endswith(")"):
+            if (
+                when_str != "true"
+                and main_part.startswith("(")
+                and main_part.endswith(")")
+                and dd._split_balanced_call(f"{mname}{main_part}") is not None
+            ):
                 inner = main_part[1:-1].strip()
                 raw_args = _split_top_level_comma_args(inner, mname) if inner else []
-                return _finish_property_macro(macro, raw_args, when_str, schema, macro_stack)
+                return _finish_property_macro(macro, raw_args, when_str, schema, macro_stack, known_bool)
         return None
 
     # Statement style without parens: `mname arg1 arg2 [when cond]` or 0-arg `mname [when cond]`.
@@ -469,7 +529,7 @@ def _try_parse_statement_property_macro(
     else:
         raw_args = [p for p in body_main.replace(",", " ").split() if p]
 
-    return _finish_property_macro(macro, raw_args, when_str, schema, macro_stack)
+    return _finish_property_macro(macro, raw_args, when_str, schema, macro_stack, known_bool)
 
 
 def _finish_property_macro(
@@ -478,6 +538,7 @@ def _finish_property_macro(
     when_str: str,
     schema: dd.DeclarativeSchema,
     macro_stack: tuple[str, ...],
+    known_bool: set[str],
 ) -> TTBoolExpr:
     mname = macro.name
     if mname in macro_stack:
@@ -498,17 +559,20 @@ def _finish_property_macro(
         when_str=when_str,
         schema=schema,
         macro_stack=macro_stack,
+        known_bool=known_bool,
     )
     return TTNot(body) if macro.kind == "forbid" else body
 
 
-def _split_top_level_comma_args(inner: str, mname: str) -> list[str]:
+def _split_top_level_comma_args(inner: str, mname: str, *, base_depth: int = 0) -> list[str]:
     args: list[str] = []
     depth = 0
     start = 0
     for idx, ch in enumerate(inner):
         if ch == "(":
             depth += 1
+            if base_depth + depth > MAX_FORMULA_DEPTH:
+                raise XiryuError(f"formula exceeds maximum nesting depth ({MAX_FORMULA_DEPTH})")
         elif ch == ")":
             if depth == 0:
                 raise XiryuError(f"unexpected ')' in call to `{mname}(...)`")
@@ -534,12 +598,23 @@ class _BoolParser:
         raw: str,
         schema: dd.DeclarativeSchema | None,
         macro_stack: tuple[str, ...],
+        known_bool: set[str],
     ):
         self.raw = raw
         self.toks = _tokenize_bool_expr(raw)
         self.pos = 0
         self.schema = schema
         self.macro_stack = macro_stack
+        self.known_bool = known_bool
+        self.depth = 0
+
+    def _enter(self) -> None:
+        self.depth += 1
+        if self.depth > MAX_FORMULA_DEPTH:
+            raise XiryuError(f"formula exceeds maximum nesting depth ({self.depth} > max {MAX_FORMULA_DEPTH})")
+
+    def _leave(self) -> None:
+        self.depth -= 1
 
     def peek(self, off: int = 0) -> _Tok | None:
         idx = self.pos + off
@@ -563,14 +638,18 @@ class _BoolParser:
         while (t := self.peek()) is not None and t.kind == "OP" and t.text == "<->":
             self.pop()
             rhs = self.parse_imp()
-            lhs = TTIff(lhs, rhs)
+            lhs = TTIff(lhs, rhs, from_eq=False)
         return lhs
 
     def parse_imp(self) -> TTBoolExpr:
         lhs = self.parse_or()
         if (t := self.peek()) is not None and t.kind == "OP" and t.text == "->":
             self.pop()
-            rhs = self.parse_imp()
+            self._enter()
+            try:
+                rhs = self.parse_imp()
+            finally:
+                self._leave()
             return TTImp(lhs, rhs)
         return lhs
 
@@ -594,7 +673,12 @@ class _BoolParser:
         t = self.peek()
         if t is not None and ((t.kind == "IDENT" and t.text == "not") or (t.kind == "OP" and t.text == "!")):
             self.pop()
-            return TTNot(self.parse_unary())
+            self._enter()
+            try:
+                sub = self.parse_unary()
+            finally:
+                self._leave()
+            return TTNot(sub)
         return self.parse_cmp()
 
     def parse_cmp(self) -> TTBoolExpr:
@@ -602,11 +686,15 @@ class _BoolParser:
         t = self.peek()
         if t is not None and t.kind == "OP" and t.text in ("==", "!="):
             op = self.pop().text
-            rhs = self.parse_unary()
+            self._enter()
+            try:
+                rhs = self.parse_unary()
+            finally:
+                self._leave()
             nxt = self.peek()
             if nxt is not None and nxt.kind == "OP" and nxt.text in ("==", "!="):
                 raise XiryuError(f"chained `{nxt.text}` comparison is ambiguous; add parentheses in {self.raw!r}")
-            return TTIff(lhs, rhs) if op == "==" else TTXor(lhs, rhs)
+            return TTIff(lhs, rhs, from_eq=True) if op == "==" else TTXor(lhs, rhs)
         return lhs
 
     def _consume_call_args_raw(self, mname: str) -> tuple[bool, str]:
@@ -614,6 +702,8 @@ class _BoolParser:
         nxt = self.peek()
         if nxt is None or nxt.kind != "LPAREN":
             return False, ""
+        if self.depth + 1 > MAX_FORMULA_DEPTH:
+            raise XiryuError(f"formula exceeds maximum nesting depth ({MAX_FORMULA_DEPTH})")
         lp = self.pop()
         if (rp := self.peek()) is not None and rp.kind == "RPAREN":
             self.pop()
@@ -625,6 +715,8 @@ class _BoolParser:
                 raise XiryuError(f"unclosed '(' in call to `{mname}(...)`")
             if cur.kind == "LPAREN":
                 depth += 1
+                if self.depth + depth > MAX_FORMULA_DEPTH:
+                    raise XiryuError(f"formula exceeds maximum nesting depth ({MAX_FORMULA_DEPTH})")
                 self.pop()
             elif cur.kind == "RPAREN":
                 depth -= 1
@@ -640,7 +732,11 @@ class _BoolParser:
             raise XiryuError(f"unexpected end of boolean expression in {self.raw!r}")
         if t.kind == "LPAREN":
             self.pop()
-            inner = self.parse_iff()
+            self._enter()
+            try:
+                inner = self.parse_iff()
+            finally:
+                self._leave()
             rp = self.peek()
             if rp is None or rp.kind != "RPAREN":
                 raise XiryuError(f"missing ')' in boolean expression {self.raw!r}")
@@ -674,7 +770,11 @@ class _BoolParser:
                 if not has_parens and macro.params:
                     expected = ", ".join(f"<{p.name}>" for p in macro.params)
                     raise XiryuError(f"expression macro `{name}` expects arguments `({expected})`")
-                raw_args = _split_top_level_comma_args(inner_raw, name) if inner_raw else []
+                raw_args = (
+                    _split_top_level_comma_args(inner_raw, name, base_depth=self.depth + 1)
+                    if inner_raw
+                    else []
+                )
                 return _expand_macro_body(
                     name,
                     macro.params,
@@ -685,6 +785,7 @@ class _BoolParser:
                     when_str="true",
                     schema=self.schema,
                     macro_stack=self.macro_stack,
+                    known_bool=self.known_bool,
                 )
 
             if self.schema is not None and name in self.schema.properties:
@@ -698,8 +799,14 @@ class _BoolParser:
                 arg_text = inner_raw
                 if pmacro.optional_when and inner_raw:
                     arg_text, when_str = dd._strip_optional_when(inner_raw)
-                raw_args = _split_top_level_comma_args(arg_text, name) if arg_text else []
-                return _finish_property_macro(pmacro, raw_args, when_str, self.schema, self.macro_stack)
+                raw_args = (
+                    _split_top_level_comma_args(arg_text, name, base_depth=self.depth + 1)
+                    if arg_text
+                    else []
+                )
+                return _finish_property_macro(
+                    pmacro, raw_args, when_str, self.schema, self.macro_stack, self.known_bool
+                )
 
             # Reject unknown call `foo(...)` cleanly
             if (nxt := self.peek(1)) is not None and nxt.kind == "LPAREN":
@@ -717,17 +824,136 @@ class _BoolParser:
         raise XiryuError(f"unexpected token {t.text!r} in boolean expression {self.raw!r}")
 
 
+def _ast_depth(root: TTBoolExpr) -> int:
+    max_d = 0
+    stack: list[tuple[TTBoolExpr, int]] = [(root, 0)]
+    while stack:
+        node, d = stack.pop()
+        if d > max_d:
+            max_d = d
+        if isinstance(node, (TTConst, TTVar)):
+            continue
+        if isinstance(node, TTNot):
+            stack.append((node.sub, d + 1))
+        elif isinstance(node, (TTAnd, TTOr, TTImp, TTIff, TTXor)):
+            stack.append((node.lhs, d + 1))
+            stack.append((node.rhs, d + 1))
+        else:
+            raise TypeError(f"unexpected TTBoolExpr {node!r}")
+    return max_d
+
+
+def _check_ast_depth(root: TTBoolExpr) -> None:
+    d = _ast_depth(root)
+    if d > MAX_FORMULA_DEPTH:
+        raise XiryuError(f"formula exceeds maximum nesting depth ({d} > max {MAX_FORMULA_DEPTH})")
+
+
+def _validate_ast_bool_types(
+    exprs: Sequence[TTBoolExpr],
+    known_bool: set[str],
+    *,
+    schema: dd.DeclarativeSchema | None = None,
+) -> None:
+    proven: set[str] = set(known_bool)
+    state_machine_active = bool(schema is not None and schema.features.get("state_machine"))
+
+    for root in exprs:
+        if isinstance(root, TTVar):
+            proven.add(root.name)
+        stack: list[TTBoolExpr] = [root]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, (TTConst, TTVar)):
+                if isinstance(node, TTVar) and (
+                    node.name in _NON_BOOL_IDENTS or (state_machine_active and node.name == "state")
+                ):
+                    raise XiryuError(
+                        f"non-boolean construct {node.name!r} is not supported in boolean proof synthesis"
+                    )
+                continue
+            if isinstance(node, TTNot):
+                if isinstance(node.sub, TTVar):
+                    proven.add(node.sub.name)
+                stack.append(node.sub)
+            elif isinstance(node, (TTAnd, TTOr, TTImp)):
+                if isinstance(node.lhs, TTVar):
+                    proven.add(node.lhs.name)
+                if isinstance(node.rhs, TTVar):
+                    proven.add(node.rhs.name)
+                stack.append(node.lhs)
+                stack.append(node.rhs)
+            elif isinstance(node, TTIff):
+                if not node.from_eq:
+                    if isinstance(node.lhs, TTVar):
+                         proven.add(node.lhs.name)
+                    if isinstance(node.rhs, TTVar):
+                         proven.add(node.rhs.name)
+                stack.append(node.lhs)
+                stack.append(node.rhs)
+            elif isinstance(node, TTXor):
+                stack.append(node.lhs)
+                stack.append(node.rhs)
+            else:
+                raise TypeError(f"unexpected TTBoolExpr {node!r}")
+
+    proven -= set(_NON_BOOL_IDENTS)
+    if state_machine_active:
+        proven.discard("state")
+
+    def _is_known_bool(operand: TTBoolExpr) -> bool:
+        if isinstance(operand, (TTConst, TTNot, TTAnd, TTOr, TTImp, TTIff, TTXor)):
+            return True
+        if isinstance(operand, TTVar):
+            return operand.name in proven
+        return False
+
+    for root in exprs:
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, (TTConst, TTVar)):
+                continue
+            if isinstance(node, TTNot):
+                stack.append(node.sub)
+                continue
+            if (isinstance(node, TTIff) and node.from_eq) or isinstance(node, TTXor):
+                op_str = "==" if isinstance(node, TTIff) else "!="
+                for side in (node.lhs, node.rhs):
+                    if not _is_known_bool(side):
+                        ident = side.name if isinstance(side, TTVar) else str(side)
+                        raise XiryuError(
+                            f"ambiguous `{op_str}` on untyped identifier {ident!r}: "
+                            f"`==` and `!=` are polymorphic with `int`/`enum`/`state` equality; "
+                            "use `<->` (or `not (... <-> ...)`) for boolean equivalence"
+                        )
+            if isinstance(node, (TTAnd, TTOr, TTImp, TTIff, TTXor)):
+                stack.append(node.rhs)
+                stack.append(node.lhs)
+
+
 def parse_bool_expr(
     raw: str,
     *,
     schema: dd.DeclarativeSchema | None = None,
     _macro_stack: tuple[str, ...] = (),
+    _known_bool_vars: set[str] | None = None,
+    _validate_types: bool = True,
 ) -> TTBoolExpr:
+    _validate_formula_text(raw)
+    known_bool = _known_bool_vars if _known_bool_vars is not None else set()
     if schema is not None and not _macro_stack:
-        stmt_ast = _try_parse_statement_property_macro(raw, schema, _macro_stack)
+        stmt_ast = _try_parse_statement_property_macro(raw, schema, _macro_stack, known_bool)
         if stmt_ast is not None:
+            _check_ast_depth(stmt_ast)
+            if _validate_types:
+                _validate_ast_bool_types((stmt_ast,), known_bool, schema=schema)
             return stmt_ast
-    return _BoolParser(raw, schema, _macro_stack).parse_full()
+    ast = _BoolParser(raw, schema, _macro_stack, known_bool).parse_full()
+    _check_ast_depth(ast)
+    if _validate_types:
+        _validate_ast_bool_types((ast,), known_bool, schema=schema)
+    return ast
 
 
 # ------------------------------------------------------------------ Evaluation & Proof Synthesis
@@ -798,22 +1024,22 @@ def _expr_to_tt_term(e: TTBoolExpr, var_terms: dict[str, str]) -> str:
 
 
 def _validate_theorem_name(name: str, existing: set[str] | None = None) -> str:
-    s = name.strip()
-    if not s or not _IDENT_RE.fullmatch(s):
+    _validate_no_control_chars(name, "theorem name")
+    if not name or not _IDENT_RE.fullmatch(name):
         raise XiryuError(f"invalid theorem name {name!r}: expected `[A-Za-z_][A-Za-z0-9_]*`")
-    if s in _TT_RESERVED_TOKENS or s in PRELUDE_DEF_NAMES:
-        raise XiryuError(f"theorem name {s!r} collides with a reserved `xiryu-tt` keyword or prelude definition")
-    if existing is not None and s in existing:
-        raise XiryuError(f"duplicate theorem name {s!r}")
-    return s
+    if name in _TT_RESERVED_TOKENS or name in PRELUDE_DEF_NAMES:
+        raise XiryuError(f"theorem name {name!r} collides with a reserved `xiryu-tt` keyword or prelude definition")
+    if existing is not None and name in existing:
+        raise XiryuError(f"duplicate theorem name {name!r}")
+    return name
 
 
 def _make_binder_map(params: tuple[str, ...]) -> dict[str, str]:
     used: set[str] = set()
     mapping: dict[str, str] = {}
     for p in params:
-        cand = f"p_{p}" if p in _TT_RESERVED_TOKENS else p
-        while cand in used or cand in _TT_RESERVED_TOKENS:
+        cand = f"p_{p}" if (p in _TT_RESERVED_TOKENS or p in PRELUDE_DEF_NAMES) else p
+        while cand in used or cand in _TT_RESERVED_TOKENS or cand in PRELUDE_DEF_NAMES:
             cand = f"p_{cand}"
         used.add(cand)
         mapping[p] = cand
@@ -822,13 +1048,19 @@ def _make_binder_map(params: tuple[str, ...]) -> dict[str, str]:
 
 def _fresh_internal(prefix: str, idx: int, forbidden: set[str]) -> str:
     cand = f"_{prefix}{idx}"
-    while cand in forbidden or cand in _TT_RESERVED_TOKENS:
+    while cand in forbidden or cand in _TT_RESERVED_TOKENS or cand in PRELUDE_DEF_NAMES:
         cand = f"_{cand}"
     return cand
 
 
 def _format_bool(v: bool) -> str:
     return "true" if v else "false"
+
+
+def _sanitize_comment_line(text: str) -> str:
+    return " ".join(
+        "".join(" " if (ord(c) < 32 or ord(c) == 127 or c in _UNICODE_LINE_SEPS) else c for c in text).splitlines()
+    )
 
 
 def _synthesize_theorem_def(
@@ -840,10 +1072,18 @@ def _synthesize_theorem_def(
     if spec.kind not in ("equiv", "implies"):
         raise XiryuError(f"unknown proof kind {spec.kind!r}: expected 'equiv' or 'implies'")
     thm_name = _validate_theorem_name(spec.name, used_names)
+    if spec.domain is not None:
+        _validate_no_control_chars(spec.domain, "domain")
+    _validate_formula_text(spec.lhs)
+    _validate_formula_text(spec.rhs)
     schema = resolve_declarative_schema(spec.domain) if spec.domain is not None else None
 
-    lhs_ast = parse_bool_expr(spec.lhs, schema=schema)
-    rhs_ast = parse_bool_expr(spec.rhs, schema=schema)
+    known_bool: set[str] = set()
+    lhs_ast = parse_bool_expr(spec.lhs, schema=schema, _known_bool_vars=known_bool, _validate_types=False)
+    rhs_ast = parse_bool_expr(spec.rhs, schema=schema, _known_bool_vars=known_bool, _validate_types=False)
+    _check_ast_depth(lhs_ast)
+    _check_ast_depth(rhs_ast)
+    _validate_ast_bool_types((lhs_ast, rhs_ast), known_bool, schema=schema)
     params = collect_free_vars(lhs_ast, rhs_ast)
     if len(params) > MAX_BOOL_PARAMS:
         raise XiryuError(
@@ -934,18 +1174,64 @@ def _synthesize_theorem_def(
         body_str = f"(Lam ({binders_s})\n{tree_str})"
 
     rel_sym = "<->" if spec.kind == "equiv" else "->"
-    dom_note = f" [domain: {spec.domain}]" if spec.domain else ""
-    header = f"; Theorem {thm_name}{dom_note}: ({spec.lhs}) {rel_sym} ({spec.rhs})"
+    dom_note = f" [domain: {_sanitize_comment_line(spec.domain)}]" if spec.domain else ""
+    raw_header = f"; Theorem {thm_name}{dom_note}: ({_sanitize_comment_line(spec.lhs)}) {rel_sym} ({_sanitize_comment_line(spec.rhs)})"
+    header = _sanitize_comment_line(raw_header)
     def_block = f"{header}\n(def {thm_name}\n  {ty_str}\n  {body_str})\n"
     return def_block, params, None
 
 
-def verify_xrytt_text(xrytt_text: str) -> VerifyResult:
+def _extract_xrytt_def_names(xrytt_text: str) -> tuple[str, ...]:
+    """Extract top-level `(def <name> ...)` names from `.xrytt` text (ignoring `;` comments)."""
+    tokens: list[str] = []
+    for line in xrytt_text.splitlines():
+        code = line.split(";", 1)[0]
+        spaced = code.replace("(", " ( ").replace(")", " ) ")
+        tokens.extend(spaced.split())
+    names: list[str] = []
+    depth = 0
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+        if tok == "(":
+            depth += 1
+            if (
+                depth == 1
+                and i + 2 < n
+                and tokens[i + 1] == "def"
+                and tokens[i + 2] not in ("(", ")")
+            ):
+                names.append(tokens[i + 2])
+        elif tok == ")":
+            if depth > 0:
+                depth -= 1
+        i += 1
+    return tuple(names)
+
+
+def _assert_tt_verified_output(tt_res: VerifyResult, expected_defs: Sequence[str]) -> None:
+    lines = [ln.strip() for ln in tt_res.detail.splitlines() if ln.strip()]
+    line_set = set(lines)
+    missing = [f"QED [{d}]" for d in expected_defs if f"QED [{d}]" not in line_set]
+    if "VERIFIED (ALL THEOREMS QED)" not in line_set or (lines and lines[-1] != "VERIFIED (ALL THEOREMS QED)"):
+        missing.append("VERIFIED (ALL THEOREMS QED)")
+    if missing:
+        raise XiryuError(
+            f"xiryu-tt exited 0 without expected QED certification lines (missing {', '.join(missing)})"
+        )
+
+
+def verify_xrytt_text(xrytt_text: str, *, expected_defs: Sequence[str] | None = None) -> VerifyResult:
     """Verify standalone `.xrytt` text through `runner.run_tt_proof` (`xiryu-tt` kernel)."""
     with runner._private_dir() as tmp:
         snap = tmp / "synthesized.xrytt"
         snap.write_text(xrytt_text, encoding="utf-8")
-        return runner.run_tt_proof(snap)
+        tt_res = runner.run_tt_proof(snap)
+    if tt_res.status == "VERIFIED":
+        req_defs = tuple(expected_defs) if expected_defs is not None else _extract_xrytt_def_names(xrytt_text)
+        _assert_tt_verified_output(tt_res, req_defs)
+    return tt_res
 
 
 def synthesize_proof(
@@ -966,17 +1252,17 @@ def synthesize_proof(
     if cex is not None:
         return BridgeResult(
             status="REJECTED",
-            theorem_name=thm_name.strip(),
+            theorem_name=thm_name,
             params=params,
             counterexample=cex,
             detail=f"Counterexample: {cex}",
         )
 
     xrytt_text = PRELUDE_XRYTT + "\n" + def_block
-    tt_res = verify_xrytt_text(xrytt_text)
+    tt_res = verify_xrytt_text(xrytt_text, expected_defs=(*PRELUDE_DEF_NAMES, thm_name))
     return BridgeResult(
         status=tt_res.status,
-        theorem_name=thm_name.strip(),
+        theorem_name=thm_name,
         params=params,
         xrytt_text=xrytt_text,
         detail=tt_res.detail,
@@ -990,15 +1276,17 @@ def synthesize_bundle(specs: Sequence[TheoremSpec]) -> tuple[str, VerifyResult]:
     if not specs:
         raise XiryuError("synthesize_bundle requires at least one TheoremSpec")
     used: set[str] = set()
+    thm_names: list[str] = []
     blocks: list[str] = [PRELUDE_XRYTT]
     for sp in specs:
         def_block, _params, cex = _synthesize_theorem_def(sp, used_names=used)
         if cex is not None:
             raise XiryuError(f"theorem {sp.name!r} failed truth-table check ({cex})")
-        used.add(sp.name.strip())
+        used.add(sp.name)
+        thm_names.append(sp.name)
         blocks.append(def_block)
     full_text = "\n".join(blocks)
-    tt_res = verify_xrytt_text(full_text)
+    tt_res = verify_xrytt_text(full_text, expected_defs=(*PRELUDE_DEF_NAMES, *thm_names))
     if tt_res.status != "VERIFIED":
         raise XiryuError(f"xiryu-tt rejected synthesized bundle: {tt_res.detail}")
     return full_text, tt_res

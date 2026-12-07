@@ -1,16 +1,18 @@
 """Tests for `xiryu-forge/tt_bridge.py` and `xiryu.py prove --equiv / --implies`."""
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import EXAMPLES, requires_tt, result_line, run_cli
+from helpers import EXAMPLES, requires_tt, result_line, run_cli, speaks_protocol
 
 import xiryu  # adds xiryu-forge to sys.path
 import tt_bridge
@@ -47,6 +49,11 @@ expr = "either_missing({a}, {b}) and ({when})"
 kind = "assume"
 params = [{ name = "a", type = "flag" }, { name = "b", type = "flag" }]
 expr = "both_ok({a}, {b})"
+
+[properties.never_state]
+kind = "forbid"
+params = [{ name = "s", type = "state" }]
+expr = "state == {s}"
 """
 
 
@@ -65,10 +72,12 @@ class TTBridgeProofTest(unittest.TestCase):
             ("de_morgan_or", "!(a or b)", "!a and !b"),
             ("contrapositive", "p -> q", "not q -> not p"),
             ("iff_decomp", "a <-> b", "(a -> b) and (b -> a)"),
-            ("bool_eq_neq", "(a == b)", "not (a != b)"),
+            ("bool_eq_neq", "(a and b) == (b and a)", "not ((a and b) != (b and a))"),
             ("zero_vars", "not false and true", "true"),
             ("six_vars_assoc", "(x1 and x2 and x3) and (x4 or x5 or x6)", "x1 and (x2 and x3 and (x6 or x5 or x4))"),
             ("reserved_tt_var_names", "Nat or not Nat", "Zero -> Zero"),
+            ("prelude_var_band", "band or not band", "true"),
+            ("prelude_var_collision_mix", "band and p_band and bor and bnot", "bnot and bor and p_band and band"),
         ]
         for thm_name, lhs, rhs in cases:
             with self.subTest(theorem=thm_name):
@@ -183,6 +192,32 @@ class TTBridgeProofTest(unittest.TestCase):
             self.assertEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)
             self.assertIn("QED [prop_and_assume_eq]", proc2.stdout)
 
+            # `distinct_pair` binds `x` and `y` via `type = "flag"` so `{x} != {y}` is statically Bool
+            proc3 = run_cli(
+                "prove",
+                "--domain",
+                str(sp),
+                "--equiv",
+                "distinct_pair(x, y)",
+                "not (x <-> y)",
+                "--name",
+                "distinct_pair_xor",
+            )
+            self.assertEqual(proc3.returncode, 0, proc3.stdout + proc3.stderr)
+            self.assertIn("QED [distinct_pair_xor]", proc3.stdout)
+
+            # `never_state(draft)` (`type = "state"` macro) must fail with exit 2
+            proc_bad_state_macro = run_cli(
+                "prove",
+                "--domain",
+                str(sp),
+                "--equiv",
+                "never_state(draft)",
+                "true",
+            )
+            self.assertEqual(proc_bad_state_macro.returncode, 2, proc_bad_state_macro.stdout + proc_bad_state_macro.stderr)
+            self.assertIn("[xiryu] ERROR:", proc_bad_state_macro.stderr)
+
     def test_counterexample_rejected_exit_1_and_does_not_write_out(self):
         with tempfile.TemporaryDirectory() as td:
             out_eq = Path(td) / "should_not_exist.xrytt"
@@ -222,7 +257,7 @@ class TTBridgeProofTest(unittest.TestCase):
         self.assertIn("[xiryu] ERROR:", proc_cap.stderr)
         self.assertIn("too many free boolean parameters (7 > max 6)", proc_cap.stderr)
 
-        # Non-boolean int / enum / temporal / container syntax -> ERROR exit 2
+        # Non-boolean int / enum / temporal / container / ambiguous `==` & `!=` -> ERROR exit 2
         bad_exprs = [
             ("n <= 1", "true"),
             ("n + 1 == 2", "true"),
@@ -230,6 +265,11 @@ class TTBridgeProofTest(unittest.TestCase):
             ("next.a", "a"),
             ("forall(n in nodes: n.healthy)", "true"),
             ("unknown_macro(a)", "a"),
+            ("a == b", "not (a != b)"),
+            ("x == y or y == z or x == z", "true"),
+            ("phase != draft and phase != review", "draft == review"),
+            ("flag_a and (x == y)", "false"),
+            ("flag_a and (flag_a == y)", "false"),
         ]
         for lhs, rhs in bad_exprs:
             with self.subTest(lhs=lhs):
@@ -238,12 +278,28 @@ class TTBridgeProofTest(unittest.TestCase):
                 self.assertEqual(proc.stdout, "")
                 self.assertIn("[xiryu] ERROR:", proc.stderr)
 
+        # Ambiguous `!=` / `==` under `--implies` (both with and without `--domain state_machine`) -> exit 2
+        for extra in ((), ("--domain", "state_machine")):
+            with self.subTest(extra=extra):
+                proc_imp_amb = run_cli(
+                    "prove",
+                    *extra,
+                    "--implies",
+                    "phase != draft and phase != review",
+                    "draft == review",
+                )
+                self.assertEqual(proc_imp_amb.returncode, 2, proc_imp_amb.stdout + proc_imp_amb.stderr)
+                self.assertEqual(proc_imp_amb.stdout, "")
+                self.assertIn("[xiryu] ERROR:", proc_imp_amb.stderr)
+                self.assertIn("<->", proc_imp_amb.stderr)
+
         # Non-boolean / liveness DSFL macros -> ERROR exit 2
         for dom, expr in (
             ("config_policy", "no_single_point_of_failure(cfg_replicas)"),
             ("workflow", "forbid_state(paid)"),
             ("workflow", "require_before(state:paid, approved)"),
             ("state_machine", "leads_to(a, b)"),
+            ("state_machine", "never(state == draft)"),
         ):
             with self.subTest(domain=dom, expr=expr):
                 proc = run_cli("prove", "--domain", dom, "--equiv", expr, "true")
@@ -268,6 +324,70 @@ class TTBridgeProofTest(unittest.TestCase):
                 proc = run_cli(*bad_args)
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertIn("[xiryu] ERROR:", proc.stderr)
+
+    def test_formula_nesting_depth_cap_exit_2(self):
+        # Depth == 64 is accepted
+        ok_not = run_cli("prove", "--equiv", "not " * 64 + "a", "a")
+        self.assertEqual(ok_not.returncode, 0, ok_not.stdout + ok_not.stderr)
+
+        # Depth > 64 (unary, parens, binary chains, right-assoc ->) cleanly exits 2 without traceback
+        for label, deep in (
+            ("deep_not", "not " * 100 + "a"),
+            ("deep_parens", "(" * 100 + "a" + ")" * 100),
+            ("deep_and", "a and " * 100 + "a"),
+            ("deep_imp", "a -> " * 100 + "a"),
+        ):
+            with self.subTest(case=label):
+                proc = run_cli("prove", "--equiv", deep, "a")
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertEqual(proc.stdout, "")
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertIn("[xiryu] ERROR:", proc.stderr)
+                self.assertIn("maximum nesting depth", proc.stderr)
+
+    def test_reject_hash_comments_and_control_chars_no_header_injection(self):
+        bad_cli_cases = [
+            ("hash_comment", ("prove", "--equiv", "a # trailing comment", "a")),
+            ("header_injection", ("prove", "--equiv", "a #\n(def evil Nat (Succ Zero))\n;", "a")),
+            ("stmt_macro_hash", ("prove", "--domain", "workflow", "--equiv", "forbid_flag paid # c", "not paid")),
+            ("newline_in_lhs", ("prove", "--equiv", "a\nand b", "a and b")),
+            ("cr_in_rhs", ("prove", "--equiv", "a", "a\r")),
+            ("ctrl_in_lhs", ("prove", "--equiv", "a\x07", "a")),
+            ("newline_in_name", ("prove", "--equiv", "a", "a", "--name", "equiv_thm\n")),
+            ("newline_in_domain", ("prove", "--equiv", "a", "a", "--domain", "workflow\n")),
+        ]
+        for label, args in bad_cli_cases:
+            with self.subTest(case=label):
+                proc = run_cli(*args)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertEqual(proc.stdout, "")
+                self.assertIn("[xiryu] ERROR:", proc.stderr)
+
+    def test_fake_tt_exit_0_without_expected_qed_lines_raises_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake_tt = Path(td) / "fake_tt.sh"
+            for label, body in (
+                ("garbage_stdout", '#!/bin/sh\necho "garbage"\nexit 0\n'),
+                ("missing_thm_qed", '#!/bin/sh\necho "VERIFIED (ALL THEOREMS QED)"\nexit 0\n'),
+                (
+                    "missing_final_banner",
+                    "#!/bin/sh\n"
+                    + "".join(f'echo "QED [{n}]"\n' for n in (*tt_bridge.PRELUDE_DEF_NAMES, "equiv_thm"))
+                    + "exit 0\n",
+                ),
+            ):
+                with self.subTest(case=label):
+                    fake_tt.write_text(speaks_protocol(body, attr="TT_BIN"), encoding="utf-8")
+                    os.chmod(fake_tt, 0o755)
+                    with mock.patch.object(tt_bridge.runner, "TT_BIN", fake_tt):
+                        with self.assertRaises(tt_bridge.XiryuError):
+                            tt_bridge.synthesize_proof("equiv", "a and b", "b and a")
+                        with self.assertRaises(tt_bridge.XiryuError):
+                            tt_bridge.verify_xrytt_text(tt_bridge.PRELUDE_XRYTT)
+                        with self.assertRaises(tt_bridge.XiryuError):
+                            tt_bridge.synthesize_bundle(
+                                [tt_bridge.TheoremSpec("equiv_thm", "equiv", "a and b", "b and a")]
+                            )
 
     def test_existing_prove_xrytt_regression(self):
         proc = run_cli("prove", "examples/poc_theorem/add_zero.xrytt")
