@@ -120,10 +120,11 @@ class PostgresExpandContractDirectoryTest(unittest.TestCase):
                     UPDATE public.users
                        SET contact_email = COALESCE(email, 'placeholder@example.com')
                      WHERE contact_email IS NULL;
+                    COMMIT;
+
                     ALTER TABLE public.users
                         ADD CONSTRAINT chk_users_contact_email_nn
                         CHECK (contact_email IS NOT NULL) NOT VALID;
-                    COMMIT;
 
                     ALTER TABLE public.users VALIDATE CONSTRAINT chk_users_contact_email_nn;
                     ALTER TABLE public.users ALTER COLUMN contact_email SET NOT NULL;
@@ -1256,6 +1257,199 @@ class FailClosedRejectionTest(unittest.TestCase):
             expected_fragment="unterminated /* ... */ block comment",
             expected_line=2,
         )
+
+    def test_reject_pg_begin_txn_with_update_and_access_exclusive_alter(self):
+        # t_pg_begin_txn_update: ALTER TABLE followed by UPDATE in same PG transaction
+        self._assert_sql_fails(
+            textwrap.dedent(
+                """\
+                CREATE TABLE users (id BIGINT PRIMARY KEY, email TEXT NOT NULL);
+                BEGIN;
+                ALTER TABLE users ADD COLUMN c2 TEXT DEFAULT '';
+                UPDATE users SET c2 = 'x' WHERE c2 IS NULL;
+                COMMIT;
+                """
+            ),
+            dialect="postgres",
+            expected_fragment="UPDATE backfill cannot run in the same PostgreSQL transaction",
+            expected_line=4,
+        )
+        # Reverse order: UPDATE followed by ACCESS EXCLUSIVE ALTER TABLE in same PG transaction
+        self._assert_sql_fails(
+            textwrap.dedent(
+                """\
+                CREATE TABLE users (id BIGINT PRIMARY KEY, c2 TEXT);
+                START TRANSACTION;
+                UPDATE users SET c2 = 'x' WHERE c2 IS NULL;
+                ALTER TABLE users ALTER COLUMN c2 SET NOT NULL;
+                COMMIT;
+                """
+            ),
+            dialect="postgres",
+            expected_fragment="ACCESS EXCLUSIVE ALTER TABLE action cannot run in the same PostgreSQL transaction after UPDATE backfill",
+            expected_line=4,
+        )
+        # Separate transactions + safe expand-contract flow succeed (COMMIT resets tx flags)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "pg_sep_txn.sql"
+            p.write_text(
+                textwrap.dedent(
+                    """\
+                    CREATE TABLE users (id BIGINT PRIMARY KEY, email TEXT NOT NULL);
+                    BEGIN;
+                    ALTER TABLE users ADD COLUMN c2 TEXT DEFAULT '';
+                    COMMIT;
+                    BEGIN;
+                    UPDATE users SET c2 = 'x' WHERE c2 IS NULL;
+                    COMMIT;
+                    BEGIN;
+                    ALTER TABLE users ADD CONSTRAINT chk_c2_nn CHECK (c2 IS NOT NULL) NOT VALID;
+                    COMMIT;
+                    ALTER TABLE users VALIDATE CONSTRAINT chk_c2_nn;
+                    ALTER TABLE users ALTER COLUMN c2 SET NOT NULL;
+                    """
+                ),
+                encoding="utf-8",
+            )
+            out = extract_sql_migration([p], dialect="postgres")
+            self.assertIn("  add_column users.c2 nullable default\n", out)
+            self.assertIn("  backfill users.c2\n", out)
+            self.assertIn("  validate_check users.c2\n", out)
+
+    def test_reject_mysql_alter_table_blocking_algo_or_lock(self):
+        # t_my_modify_algo_copy + ADD/DROP COLUMN with ALGORITHM=COPY / LOCK=SHARED / LOCK=EXCLUSIVE
+        cases = (
+            "ALTER TABLE users MODIFY COLUMN email VARCHAR(255) NULL, ALGORITHM=COPY;",
+            "ALTER TABLE users ADD COLUMN nick VARCHAR(64), ALGORITHM=COPY;",
+            "ALTER TABLE users DROP COLUMN email, ALGORITHM=COPY;",
+            "ALTER TABLE users ADD COLUMN nick VARCHAR(64), ALGORITHM=INPLACE, LOCK=SHARED;",
+            "ALTER TABLE users MODIFY COLUMN email VARCHAR(255) NULL, ALGORITHM=INPLACE, LOCK=EXCLUSIVE;",
+            "ALTER TABLE users DROP COLUMN email, LOCK=EXCLUSIVE;",
+        )
+        for stmt in cases:
+            with self.subTest(stmt=stmt):
+                self._assert_sql_fails(
+                    f"CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255) NOT NULL);\n{stmt}\n",
+                    dialect="mysql",
+                    expected_fragment="blocking MySQL ALTER TABLE option",
+                    expected_line=2,
+                )
+        # Safe online ALTER TABLE options still succeed
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "my_online_ok.sql"
+            p.write_text(
+                textwrap.dedent(
+                    """\
+                    CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255) NULL);
+                    ALTER TABLE users ADD COLUMN nick VARCHAR(64) NULL, ALGORITHM=INSTANT;
+                    ALTER TABLE users MODIFY COLUMN email VARCHAR(255) NOT NULL, ALGORITHM=INPLACE, LOCK=NONE;
+                    """
+                ),
+                encoding="utf-8",
+            )
+            out = extract_sql_migration([p], dialect="mysql")
+            self.assertIn("  add_column users.nick nullable\n", out)
+            self.assertIn("  set_not_null users.email lock_none\n", out)
+
+    def test_reject_inline_check_in_alter_add_column(self):
+        for dialect in ("postgres", "mysql"):
+            for stmt in (
+                "ALTER TABLE users ADD COLUMN nick TEXT CHECK (nick IS NOT NULL);",
+                "ALTER TABLE users ADD COLUMN nick TEXT CONSTRAINT chk_nick CHECK (nick IS NOT NULL);",
+                "ALTER TABLE users ADD COLUMN age INT CHECK (age > 0);",
+            ):
+                with self.subTest(dialect=dialect, stmt=stmt):
+                    self._assert_sql_fails(
+                        f"CREATE TABLE users (id BIGINT PRIMARY KEY);\n{stmt}\n",
+                        dialect=dialect,
+                        expected_fragment="inline CHECK constraint in ALTER TABLE ... ADD COLUMN is not supported",
+                        expected_line=2,
+                    )
+        # Baseline CREATE TABLE inline CHECK (in_alter=False) and PG ADD CONSTRAINT ... CHECK NOT VALID remain intact
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "pg_check_baseline.sql"
+            p.write_text(
+                textwrap.dedent(
+                    """\
+                    CREATE TABLE users (
+                        id BIGINT PRIMARY KEY,
+                        email TEXT CHECK (email IS NOT NULL)
+                    );
+                    ALTER TABLE users ADD COLUMN nick TEXT;
+                    ALTER TABLE users ADD CONSTRAINT chk_nick_nn CHECK (nick IS NOT NULL) NOT VALID;
+                    """
+                ),
+                encoding="utf-8",
+            )
+            out = extract_sql_migration([p], dialect="postgres")
+            self.assertIn("  col email not_null\n", out)
+            self.assertIn("  add_check_not_null users.nick not_valid\n", out)
+
+    def test_reject_mysql_double_quoted_tokens(self):
+        # t_my_dq_default
+        self._assert_sql_fails(
+            textwrap.dedent(
+                """\
+                CREATE TABLE users (id BIGINT PRIMARY KEY);
+                ALTER TABLE users ADD COLUMN n VARCHAR(32) DEFAULT "anon";
+                """
+            ),
+            dialect="mysql",
+            expected_fragment="ANSI_QUOTES",
+            expected_line=2,
+        )
+        # t_my_dq_gen
+        self._assert_sql_fails(
+            'CREATE TABLE users (id BIGINT PRIMARY KEY, a VARCHAR(32), g VARCHAR(32) GENERATED ALWAYS AS ("a") VIRTUAL);\n',
+            dialect="mysql",
+            expected_fragment="ANSI_QUOTES",
+            expected_line=1,
+        )
+        # t_my_dq_create_baseline
+        self._assert_sql_fails(
+            'CREATE TABLE "users" (id BIGINT PRIMARY KEY, email VARCHAR(255));\n',
+            dialect="mysql",
+            expected_fragment="ANSI_QUOTES",
+            expected_line=1,
+        )
+        # Backticks and single-quoted strings containing `"` remain valid in MySQL
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "my_quotes_ok.sql"
+            p.write_text(
+                textwrap.dedent(
+                    """\
+                    CREATE TABLE `users` (`id` BIGINT PRIMARY KEY, `tag` VARCHAR(32) DEFAULT 'a"b');
+                    ALTER TABLE `users` ADD COLUMN `note` VARCHAR(64) DEFAULT 'ok', ALGORITHM=INSTANT;
+                    """
+                ),
+                encoding="utf-8",
+            )
+            out = extract_sql_migration([p], dialect="mysql")
+            self.assertIn("  add_column users.note nullable default\n", out)
+
+    def test_reject_mysql_mariadb_executable_comments(self):
+        # t_my_mariadb_exec and MySQL /*! ... */ executable comments
+        for comment in (
+            "/*M!100302 ALTER TABLE users ADD COLUMN x INT; */",
+            "/*m! SELECT 1 */",
+            "/*!50000 ALTER TABLE users ADD COLUMN x INT */",
+        ):
+            with self.subTest(comment=comment):
+                self._assert_sql_fails(
+                    f"CREATE TABLE users (id BIGINT PRIMARY KEY);\n{comment}\n",
+                    dialect="mysql",
+                    expected_fragment="executable MySQL/MariaDB conditional comment",
+                    expected_line=2,
+                )
+        # Non-executable /*M! ... */ in Postgres is a normal block comment
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "pg_comment_ok.sql"
+            p.write_text(
+                "/*M! normal comment in postgres */\nCREATE TABLE users (id BIGINT PRIMARY KEY);\n",
+                encoding="utf-8",
+            )
+            out = extract_sql_migration([p], dialect="postgres")
+            self.assertIn("dialect postgres\n", out)
 
 
 class SqlExtractCliAndSqlmCompatibilityTest(unittest.TestCase):

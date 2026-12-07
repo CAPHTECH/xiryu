@@ -355,13 +355,16 @@ def _tokenize_sql(text: str, filename: str, dialect: str) -> list[Token]:
 
         # Block comment `/* ... */`
         if ch == "/" and i + 1 < n and text[i + 1] == "*":
-            if i + 2 < n and text[i + 2] == "!":
+            if i + 2 < n and (
+                text[i + 2] == "!"
+                or (dialect == "mysql" and i + 3 < n and text[i + 2 : i + 4].upper() == "M!")
+            ):
                 end_preview = text.find("*/", i + 2)
                 snip = text[i : (end_preview + 2 if end_preview != -1 else min(n, i + 64))]
                 raise _sql_err(
                     filename,
                     start_line,
-                    "executable MySQL conditional comment /*!...*/ is not supported",
+                    "executable MySQL/MariaDB conditional comment /*!...*/ / /*M!...*/ is not supported",
                     snip,
                 )
             j = i + 2
@@ -467,6 +470,13 @@ def _tokenize_sql(text: str, filename: str, dialect: str) -> list[Token]:
 
         # Quoted identifier "..." or `...`
         if ch in ('"', "`"):
+            if dialect == "mysql" and ch == '"':
+                raise _sql_err(
+                    filename,
+                    start_line,
+                    'double-quoted token "..." in MySQL depends on ANSI_QUOTES sql_mode; use \'...\' for strings or `...` for identifiers',
+                    text[i : min(n, i + 48)],
+                )
             quote = ch
             j = i + 1
             buf = []
@@ -1387,6 +1397,14 @@ class _TxState:
     start_line: int | None = None
     has_not_valid: bool = False
     has_access_exclusive_alter: bool = False
+    has_update: bool = False
+
+    def reset(self, *, active: bool, start_line: int | None) -> None:
+        self.active = active
+        self.start_line = start_line
+        self.has_not_valid = False
+        self.has_access_exclusive_alter = False
+        self.has_update = False
 
 
 class _SqlMigrationExtractor:
@@ -1584,30 +1602,21 @@ class _SqlMigrationExtractor:
             self._parse_begin(cur)
             if tx.active:
                 raise cur.err("nested BEGIN inside an active transaction block", line=stmt.line)
-            tx.active = True
-            tx.start_line = stmt.line
-            tx.has_not_valid = False
-            tx.has_access_exclusive_alter = False
+            tx.reset(active=True, start_line=stmt.line)
             return
 
         if kw == "START":
             self._parse_start_transaction(cur)
             if tx.active:
                 raise cur.err("nested START TRANSACTION inside an active transaction block", line=stmt.line)
-            tx.active = True
-            tx.start_line = stmt.line
-            tx.has_not_valid = False
-            tx.has_access_exclusive_alter = False
+            tx.reset(active=True, start_line=stmt.line)
             return
 
         if kw in ("COMMIT", "END"):
             self._parse_commit(cur)
             if not tx.active:
                 raise cur.err(f"{kw} without an active transaction block", line=stmt.line)
-            tx.active = False
-            tx.start_line = None
-            tx.has_not_valid = False
-            tx.has_access_exclusive_alter = False
+            tx.reset(active=False, start_line=None)
             return
 
         if kw == "ROLLBACK":
@@ -1637,7 +1646,14 @@ class _SqlMigrationExtractor:
 
         # UPDATE backfill
         if kw == "UPDATE":
+            if self.dialect == "postgres" and tx.active and tx.has_access_exclusive_alter:
+                raise cur.err(
+                    "UPDATE backfill cannot run in the same PostgreSQL transaction as an ACCESS EXCLUSIVE ALTER TABLE action",
+                    line=stmt.line,
+                )
             self._parse_update_backfill(cur)
+            if tx.active:
+                tx.has_update = True
             return
 
         # Everything else fails closed!
@@ -2362,8 +2378,16 @@ class _SqlMigrationExtractor:
                 continue
 
             if cur.match_word("CHECK") is not None:
-                if in_alter and self.dialect == "mysql":
-                    raise cur.err("MySQL ADD CHECK evaluates rows across the table", line=nxt.line)
+                if in_alter:
+                    if self.dialect == "mysql":
+                        raise cur.err(
+                            "MySQL ADD CHECK evaluates rows across the table (inline CHECK constraint in ALTER TABLE ... ADD COLUMN is not supported)",
+                            line=nxt.line,
+                        )
+                    raise cur.err(
+                        "inline CHECK constraint in ALTER TABLE ... ADD COLUMN is not supported; use ALTER TABLE ... ADD CONSTRAINT ... CHECK (...) NOT VALID",
+                        line=nxt.line,
+                    )
                 chk_col = self._parse_check_is_not_null(cur, expected_col=col_name)
                 assert chk_col.lower() == col_name.lower()
                 explicit_nn = True
@@ -2857,6 +2881,11 @@ class _SqlMigrationExtractor:
 
         raw_chunks = self._split_alter_chunks(remaining, cur)
         action_chunks, algo_mode, lock_mode = self._extract_alter_algo_lock(raw_chunks, cur)
+        if self.dialect == "mysql" and (algo_mode == "COPY" or lock_mode in ("SHARED", "EXCLUSIVE")):
+            raise cur.err(
+                f"blocking MySQL ALTER TABLE option ALGORITHM={algo_mode or 'DEFAULT'}, LOCK={lock_mode or 'DEFAULT'} acquires a table copy or read/write lock",
+                line=cur.stmt_line,
+            )
         has_lock_none = self._compute_lock_none(algo_mode, lock_mode)
 
         if not action_chunks:
@@ -2896,6 +2925,11 @@ class _SqlMigrationExtractor:
                 raise cur.err(
                     "VALIDATE CONSTRAINT cannot run in the same PostgreSQL transaction as an ACCESS EXCLUSIVE or NOT VALID ALTER TABLE action",
                     line=validate_line,
+                )
+            if stmt_has_non_validate_alter and tx.has_update:
+                raise cur.err(
+                    "ACCESS EXCLUSIVE ALTER TABLE action cannot run in the same PostgreSQL transaction after UPDATE backfill",
+                    line=cur.stmt_line,
                 )
             if stmt_has_not_valid:
                 tx.has_not_valid = True
