@@ -6,12 +6,14 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "0 18 * * *"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -39,9 +41,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             xiryu-kernel/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**') }}
 
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
@@ -67,6 +67,15 @@ jobs:
           set -euo pipefail
           out="$(mktemp)"
           python3 tests/run_tests.py --fast | tee "$out"
+          grep -Fq "skipped=0" "$out"
+
+      - name: Run DSFL gate unit smoke tests
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python3 tests/run_tests.py -p "test_domain_dsl.py" -k "GateUnitTest" | tee "$out"
           grep -Fq "skipped=0" "$out"
 
       - name: Run targeted 1-step translation validation tests
@@ -111,7 +120,7 @@ jobs:
 
   full-suite:
     name: Full Test Suite
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -134,9 +143,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             xiryu-kernel/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**') }}
 
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
