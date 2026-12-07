@@ -440,7 +440,7 @@ horizon 4
 states draft, reviewed, paid
 initial draft
 roles author, reviewer
-user alice: author
+user alice: author, reviewer
 user bob: reviewer
 records rev_by, auth_by
 flags sig_rev, sig_auth
@@ -450,6 +450,7 @@ init is_ready()
 transition review: draft -> reviewed by reviewer when is_ready apply approve_step(sig_rev, rev_by, approvals)
 transition pay: reviewed -> paid by author when actor_fresh(rev_by) apply approve_step(sig_auth, auth_by, approvals) apply reset_ready()
 must_have_both paid sig_rev sig_auth
+separate rev_by auth_by
 forbid state == paid and (approvals != 2 or is_ready)
 \"\"\"
 
@@ -468,7 +469,7 @@ records rev_by, auth_by
 flags sig_rev, sig_auth
 var ready
 counter approvals 3
-transition skip: draft -> paid by author
+transition skip: draft -> paid by author when actor_fresh(rev_by)
 must_have_both paid sig_rev sig_auth
 \"\"\"
 """,
@@ -536,7 +537,7 @@ mode bmc
 steps 2
 pool nodes 3 { healthy: bool = true; draining: bool = false }
 queue events cap 3 of (drain_ev)
-action drain(i in nodes): apply drain_with_bump(i, events, true)
+action crash(i in nodes): clear i.healthy
 forbid not quorum_ok(nodes)
 \"\"\"
 
@@ -784,6 +785,25 @@ eventually_clean inbox
 \"\"\"
 
 [[examples]]
+name = "prec_safe"
+expect = "VERIFIED"
+spec = \"\"\"
+mode bmc
+horizon 3
+states idle, active
+initial idle
+roles worker
+user alice: worker
+records last_worker
+flags f1, f2, f3
+pool workers 1 { busy: bool = false }
+bag inbox cap 2 of (job)
+transition step(i in workers): idle -> active by worker set f1, f3 apply claim_slot(i, inbox, last_worker)
+transition back(i in workers): active -> idle by worker apply drop_and_release(i, inbox, last_worker)
+forbid (not either_flag(f1, f2) and f3) or (state == idle and bag_nonempty(inbox))
+\"\"\"
+
+[[examples]]
 name = "prec_violation"
 expect = "VIOLATION"
 spec = \"\"\"
@@ -797,14 +817,408 @@ records last_worker
 flags f1, f2, f3
 pool workers 1 { busy: bool = false }
 bag inbox cap 2 of (job)
-transition step: idle -> active by worker set f1, f3
-forbid either_flag(f1, f2) and f3
+transition step: idle -> active by worker set f3
+forbid not either_flag(f1, f2) and f3
 \"\"\"
 """,
             )
             passed, report = dd.run_declarative_gate(sp)
             self.assertTrue(passed, report)
-            self.assertEqual(report["examples_passed"], 3)
+            self.assertEqual(report["examples_passed"], 4)
+
+
+@requires_cadical
+@requires_kernel
+class ReviewRegressionsB1M1AndMinorsTest(unittest.TestCase):
+    """Regressions for Blocker B1 (capture-avoiding macros, shadowing, vacuous macro gate),
+    Major M1 (post-apply `do` & structured target conflicts), and `distinct_params` canonicalization.
+    """
+
+    def test_capture_avoiding_macro_expansion_cap1_to_cap4_and_ce1(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            cap_p = _write_schema(
+                td_p,
+                """
+[domain]
+name = "cap"
+extends = "cluster"
+
+[exprs.other_busy]
+params = [{ name = "x", type = "expr" }]
+expr = "exists(w in nodes: w.busy and {x})"
+
+[exprs.peer_busy]
+params = [{ name = "n", type = "pool" }]
+expr = "exists(w in nodes: w != {n} and {n}.busy)"
+
+[exprs.free_w]
+expr = "w.busy"
+""",
+                "cap.toml",
+            )
+            cap_schema = dd.load_declarative_schema(cap_p)
+
+            # cap1.dsl: forall(w: exists(u: u.busy and not w.busy)) is unsatisfiable -> VERIFIED
+            res_cap1 = _verify(
+                cap_schema,
+                """
+mode bmc
+steps 3
+pool nodes 2 { busy: bool = false }
+action grab(v in nodes): when not v.busy do next.v.busy
+forbid forall(w in nodes: other_busy(not w.busy))
+""",
+            )
+            self.assertEqual(res_cap1.status, "VERIFIED", res_cap1.detail)
+
+            # cap2.dsl vs cap2_manual.dsl: mixed state (one busy, one idle) -> VIOLATION at step 1
+            cap2_spec = """
+mode bmc
+steps 3
+pool nodes 2 { busy: bool = false }
+action grab(v in nodes): when not v.busy do next.v.busy
+forbid exists(w in nodes: other_busy(not w.busy))
+"""
+            cap2_manual_spec = """
+mode bmc
+steps 3
+pool nodes 2 { busy: bool = false }
+action grab(v in nodes): when not v.busy do next.v.busy
+forbid exists(w in nodes: exists(u in nodes: u.busy and (not w.busy)))
+"""
+            res_cap2 = _verify(cap_schema, cap2_spec)
+            res_cap2_man = _verify(cap_schema, cap2_manual_spec)
+            self.assertEqual(res_cap2.status, "VIOLATION", res_cap2.detail)
+            self.assertEqual(res_cap2_man.status, "VIOLATION", res_cap2_man.detail)
+            self.assertEqual(len(res_cap2.translator_trace), len(res_cap2_man.translator_trace))
+
+            # cap3.dsl: `peer_busy(w)` must not capture `w` in `w != {n}` -> VIOLATION
+            res_cap3 = _verify(
+                cap_schema,
+                """
+mode bmc
+steps 3
+pool nodes 2 { busy: bool = false }
+action grab(v in nodes): when not v.busy do next.v.busy
+forbid exists(w in nodes: peer_busy(w))
+""",
+            )
+            self.assertEqual(res_cap3.status, "VIOLATION", res_cap3.detail)
+
+            # cap4.dsl: zero-arg `free_w` (`w.busy`) must NOT dynamically capture caller's `w` -> SPEC ERROR
+            with self.assertRaises(bc.XrySpecError) as ctx_cap4:
+                dd.parse_declarative_spec(
+                    cap_schema,
+                    """
+mode bmc
+steps 3
+pool nodes 2 { busy: bool = false }
+action grab(v in nodes): when not v.busy do next.v.busy
+forbid exists(w in nodes: free_w)
+""",
+                )
+            self.assertIn("w.busy", str(ctx_cap4.exception))
+
+            # ce1.dsl: effect macro `when exists(w in nodes: w.busy and {e})` must not capture action param `w`
+            ce_p = _write_schema(
+                td_p,
+                """
+[domain]
+name = "ce"
+extends = "cluster"
+
+[effects.only_if_other]
+params = [{ name = "e", type = "expr" }]
+clauses = ["when exists(w in nodes: w.busy and {e})"]
+""",
+                "ce.toml",
+            )
+            ce_schema = dd.load_declarative_schema(ce_p)
+            res_ce1 = _verify(
+                ce_schema,
+                """
+mode bmc
+steps 3
+pool nodes 2 { busy: bool = false; done: bool = false }
+action grab(v in nodes): when not v.busy do next.v.busy
+action fin(w in nodes): apply only_if_other(not w.busy) set w.done
+forbid nodes[0].done or nodes[1].done
+""",
+            )
+            self.assertEqual(res_ce1.status, "VIOLATION", res_ce1.detail)
+
+    def test_bound_variable_shadowing_rejected_and_cluster_n_symbol_safe(self):
+        cluster = dd.load_declarative_schema(dd.TEMPLATES_DIR / "cluster.toml")
+
+        # Nested quantifier shadowing & parameterized action/transition shadowing -> SPEC ERROR
+        shadow_specs = [
+            "mode bmc\nsteps 1\npool nodes 2 { ok: bool = true }\nforbid exists(w in nodes: exists(w in nodes: w.ok))\n",
+            "mode bmc\nsteps 1\npool nodes 2 { ok: bool = true }\nforbid forall(w in nodes: count(w in nodes: w.ok) >= 1)\n",
+            "mode bmc\nsteps 1\npool nodes 2 { ok: bool = true }\naction a(w in nodes): when exists(w in nodes: w.ok) set w.ok\nforbid false\n",
+            "mode bmc\nsteps 1\npool nodes 2 { ok: bool = true }\naction a(w in nodes): forall(w in nodes: w.ok) => next(w.ok)\nforbid false\n",
+            "mode bmc\nsteps 1\nint n 0..2\npool nodes 2 { ok: bool = true }\nforbid forall(n in nodes: n.ok)\n",
+        ]
+        for bad_s in shadow_specs:
+            with self.assertRaises(bc.XrySpecError, msg=bad_s):
+                dd.parse_declarative_spec(cluster, bad_s)
+
+        # `cluster.toml` property macros (`single_leader`, `no_total_outage`, `quorum_ready`) bind `n`
+        # internally in `.toml`, which α-renaming keeps disjoint from user-declared `int n`!
+        res_n = _verify(
+            cluster,
+            """
+mode bmc
+steps 2
+int n 0..2
+init n == 1
+pool nodes 3 { healthy: bool = true; leader: bool = false }
+action elect(v in nodes): when n == 1 and count(m in nodes: m.leader) == 0 set v.leader
+single_leader nodes when n == 1
+no_total_outage nodes
+quorum_ready nodes when n >= 0
+""",
+        )
+        self.assertEqual(res_n.status, "VERIFIED", res_n.detail)
+
+        # Even if user also declares `_mbv0` in the spec, fresh binder allocation avoids it!
+        res_mbv = _verify(
+            cluster,
+            """
+mode bmc
+steps 1
+var _mbv0
+var n
+init not _mbv0 and n
+pool nodes 2 { healthy: bool = true; leader: bool = false }
+single_leader nodes when n and not _mbv0
+quorum_ready nodes
+""",
+        )
+        self.assertEqual(res_mbv.status, "VERIFIED", res_mbv.detail)
+
+    def test_schema_template_validation_catches_typos_comments_and_shadowing(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            bad_tomls = [
+                # Inline `#` comment inside macro expr
+                '[domain]\nname = "h"\nextends = "state_machine"\n[exprs.e]\nexpr = "true # and false"\n',
+                # Forgotten braces around declared param `x`
+                '[domain]\nname = "u"\nextends = "state_machine"\n[exprs.e]\nparams = [{name = "x", type = "flag"}]\nexpr = "x"\n',
+                # Unbound dotted var `w.busy` inside parameterized macro
+                '[domain]\nname = "ub"\nextends = "cluster"\n[exprs.e]\nparams = [{name = "x", type = "expr"}]\nexpr = "w.busy and {x}"\n',
+                # Nested quantifier shadowing inside macro template
+                '[domain]\nname = "sh"\nextends = "cluster"\n[exprs.e]\nexpr = "forall(w in nodes: exists(w in nodes: w.busy))"\n',
+            ]
+            for idx, body in enumerate(bad_tomls):
+                sp = _write_schema(td_p, body, f"bad_tmpl_{idx}.toml")
+                with self.assertRaises(dd.XiryuError, msg=body):
+                    dd.load_declarative_schema(sp)
+
+    def test_post_apply_do_and_structured_target_conflicts_m1(self):
+        with tempfile.TemporaryDirectory() as td:
+            sp = _write_schema(
+                Path(td),
+                """
+[domain]
+name = "eff"
+extends = "state_machine"
+
+[effects.zero_n]
+params = [{ name = "v", type = "int" }]
+clauses = ["do next.{v} == 0"]
+
+[effects.raise_f]
+params = [{ name = "f", type = "flag" }]
+clauses = ["set {f}"]
+
+[effects.bump]
+params = [{ name = "v", type = "int" }]
+clauses = ["inc {v}"]
+
+[exprs.nxt]
+params = [{ name = "f", type = "flag" }]
+expr = "next.{f}"
+""",
+            )
+            schema = dd.load_declarative_schema(sp)
+            hdr = "mode bmc\nsteps 3\nstates s0, s1\ninitial s0\nflags ok\nint n 0..3\nint m 0..3\ninit n == 0 and m == 1\n"
+
+            # e1.dsl, e7.dsl, e8.dsl, inc+do, transition dst+do next.state -> all SPEC ERROR
+            for bad_tr in (
+                "transition go: s0 -> s1 do next.n == 2 apply zero_n(n)\n",
+                "transition go: s0 -> s1 apply zero_n(n) apply zero_n(n)\n",
+                "transition go: s0 -> s1 set ok do not next.ok\n",
+                "transition go: s0 -> s1 apply raise_f(ok) do not nxt(ok)\n",
+                "transition go: s0 -> s1 apply bump(n) apply zero_n(n)\n",
+                "transition go: s0 -> s1 do next.state == s0\n",
+            ):
+                with self.assertRaises(bc.XrySpecError, msg=bad_tr):
+                    dd.parse_declarative_spec(schema, hdr + bad_tr + "forbid state == s1\n")
+
+            # Disjoint `do` targets across two `apply` calls (`n` vs `m`) succeed cleanly!
+            res_ok = _verify(
+                schema,
+                hdr + "transition go: s0 -> s1 apply zero_n(n) apply zero_n(m)\nforbid state == s1 and (n != 0 or m != 0)\n",
+            )
+            self.assertEqual(res_ok.status, "VERIFIED", res_ok.detail)
+
+    def test_distinct_params_token_canonicalization(self):
+        with tempfile.TemporaryDirectory() as td:
+            sp = _write_schema(
+                Path(td),
+                """
+[domain]
+name = "dist"
+extends = "workflow"
+
+[features]
+pools = true
+raw_forbid = true
+
+[exprs.two_differ]
+params = [{ name = "a", type = "pool" }, { name = "b", type = "pool" }]
+distinct_params = [["a", "b"]]
+expr = "{a}.busy and not {b}.busy"
+
+[exprs.diff_expr]
+params = [{ name = "x", type = "expr" }, { name = "y", type = "expr" }]
+distinct_params = [["x", "y"]]
+expr = "{x} and not {y}"
+
+[properties.diff_sof]
+kind = "forbid"
+params = [{ name = "x", type = "state_or_flag" }, { name = "y", type = "state_or_flag" }]
+distinct_params = [["x", "y"]]
+expr = "{x} and {y}"
+
+[effects.set_two]
+params = [{ name = "a", type = "flag" }, { name = "b", type = "flag" }]
+distinct_params = [["a", "b"]]
+clauses = ["set {a}", "set {b}"]
+""",
+            )
+            schema = dd.load_declarative_schema(sp)
+            hdr = "mode bmc\nhorizon 1\nstates s0, s1\ninitial s0\nroles r\nflags ok\npool nodes 2 { busy: bool = false }\n"
+
+            for bad_call in (
+                hdr + "forbid two_differ(nodes[0], nodes[ 0 ])\n",
+                hdr + "forbid two_differ(nodes[00], nodes[0])\n",
+                hdr + "forbid diff_expr((ok), ok)\n",
+                hdr + "forbid diff_expr((nodes[0].busy and ok), nodes[ 0 ].busy  and  ok)\n",
+                hdr + "diff_sof state:s0 s0\n",
+                hdr + "diff_sof flag:ok ok\n",
+                hdr + "transition t: s0 -> s1 by r apply set_two(nodes[0].busy, nodes[ 0 ].busy)\nforbid false\n",
+            ):
+                with self.assertRaises(bc.XrySpecError, msg=bad_call) as ctx:
+                    dd.parse_declarative_spec(schema, bad_call)
+                self.assertIn("requires distinct", str(ctx.exception))
+
+    def test_gate_rejects_vacuous_tautological_expr_and_dead_effect_macros(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+
+            # 1. Exact `vac.toml` reproducer fails `domain check`
+            vac_p = _write_schema(
+                td_p,
+                """
+[domain]
+name = "vac"
+extends = "cluster"
+
+[exprs.peer_busy]
+params = [{ name = "n", type = "pool" }]
+expr = "exists(w in nodes: w != {n} and {n}.busy)"
+
+[effects.zero_n]
+params = [{ name = "v", type = "int" }]
+clauses = ["do next.{v} == 0"]
+
+[[examples]]
+name = "uses_both_verified"
+expect = "VERIFIED"
+spec = \"\"\"
+mode bmc
+steps 2
+pool nodes 2 { busy: bool = false }
+int n 0..3
+init n == 0
+action grab(v in nodes): when not v.busy do next.v.busy
+action z: do next.n == 2 apply zero_n(n)
+forbid exists(w in nodes: peer_busy(w))
+\"\"\"
+
+[[examples]]
+name = "viol"
+expect = "VIOLATION"
+spec = \"\"\"
+mode bmc
+steps 2
+pool nodes 2 { busy: bool = false }
+action grab(v in nodes): when not v.busy do next.v.busy
+forbid nodes[0].busy
+\"\"\"
+""",
+                "vac.toml",
+            )
+            p_vac, r_vac = dd.run_declarative_gate(vac_p)
+            self.assertFalse(p_vac)
+
+            # 2. Tautological expr macro (`{f} or not {f}`), contradictory expr macro (`{f} and not {f}`),
+            #    and dead/non-observable effect macro (`set unused_f`) all fail `domain check` even when
+            #    syntactically exercised in passing VERIFIED + VIOLATION examples!
+            taut_dead_p = _write_schema(
+                td_p,
+                """
+[domain]
+name = "taut_dead"
+extends = "state_machine"
+
+[exprs.taut_expr]
+params = [{ name = "f", type = "flag" }]
+expr = "{f} or not {f}"
+
+[exprs.contra_expr]
+params = [{ name = "f", type = "flag" }]
+expr = "{f} and not {f}"
+
+[effects.dead_eff]
+params = [{ name = "f", type = "flag" }]
+clauses = "set {f}"
+
+[[examples]]
+name = "ok"
+expect = "VERIFIED"
+spec = \"\"\"
+mode bmc
+steps 2
+states s0, s1
+initial s0
+flags a, unused_f
+transition go: s0 -> s1 apply dead_eff(unused_f)
+never (state == s1 and not taut_expr(a)) or contra_expr(a)
+\"\"\"
+
+[[examples]]
+name = "viol"
+expect = "VIOLATION"
+spec = \"\"\"
+mode bmc
+steps 2
+states s0, s1
+initial s0
+flags a, unused_f
+transition go: s0 -> s1 apply dead_eff(unused_f)
+never state == s1 and taut_expr(a)
+\"\"\"
+""",
+                "taut_dead.toml",
+            )
+            p_td, r_td = dd.run_declarative_gate(taut_dead_p)
+            self.assertFalse(p_td, r_td)
+            self.assertIn("expr macro 'taut_expr' is vacuous/non-load-bearing on [[examples]]", r_td["failures"])
+            self.assertIn("expr macro 'contra_expr' is vacuous/non-load-bearing on [[examples]]", r_td["failures"])
+            self.assertIn("effect macro 'dead_eff' has no observable effect on [[examples]]", r_td["failures"])
 
 
 if __name__ == "__main__":

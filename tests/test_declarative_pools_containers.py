@@ -825,7 +825,8 @@ never (q.len == 1 and q.head != ev) or (q.len == 0 and q.contains(ev)) or (b.len
             # Also check explicit reachable states never contain phantom (q__len=1, q__slot_0=none)
             decl_spec = dd.parse_declarative_spec(schema, spec_txt)
             sem = domain_tv.parse_semantics(dd.build_semantics(decl_spec))
-            # Check in `action` style as well (including combining enqueue + do next.q.len)
+            # Check in `action` style as well (clause-form `do next.q.empty` without conflicting `enqueue`
+            # frames `q`; combining `enqueue q` + `do next.q.len` on the same container is rejected).
             cluster = dd.load_declarative_schema(dd.TEMPLATES_DIR / "cluster.toml")
             act_spec = """
 mode bmc
@@ -834,7 +835,8 @@ var flag
 queue q cap 2 of (ev)
 action chk: true => next.q.empty or next.flag
 action chk_len: true => next.q.len == 0 or next.flag
-action push_check: when q.empty enqueue q ev do next.q.len == 1
+action chk_clause: do next.q.empty or next.flag
+action push_q: when q.empty enqueue q ev
 never (q.len == 1 and q.head != ev)
 """
             res_act = dd._verify_one_declarative(
@@ -851,6 +853,13 @@ never (q.len == 1 and q.head != ev)
             self.assertEqual(res_act.status, "VERIFIED", res_act.detail)
             self.assertEqual(res_act.tv_status, domain_tv.TV_PASS)
             self.assertTrue(len(sem.vars) >= 5)
+
+            with self.assertRaises(bc.XrySpecError) as ctx_conf:
+                dd.parse_declarative_spec(
+                    cluster,
+                    "mode bmc\nsteps 1\nqueue q cap 2 of (ev)\naction bad: enqueue q ev do next.q.len == 1\nnever false\n",
+                )
+            self.assertIn("modifies container 'q' in both container clause and `do`", str(ctx_conf.exception))
 
     def test_constant_folded_count_passes_tv_and_explore(self):
         cluster = dd.load_declarative_schema(dd.TEMPLATES_DIR / "cluster.toml")

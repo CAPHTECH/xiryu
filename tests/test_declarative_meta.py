@@ -638,6 +638,72 @@ no_single_point_of_failure cfg_web_replicas # require >= 2 replicas
         self.assertIn("redundant_allowed=3", proc_cfg.stdout)
         self.assertIn("survived=0", proc_cfg.stdout)
 
+    def test_apply_effect_macro_mutations_caught_vs_survived(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            schema_p = td_p / "apply_meta.toml"
+            schema_p.write_text(
+                """
+[domain]
+name = "apply_meta"
+extends = "state_machine"
+
+[effects.mark_flag]
+params = [{ name = "f", type = "flag" }]
+clauses = ["set {f}"]
+
+[effects.guarded_mark]
+params = [{ name = "cond", type = "expr" }, { name = "f", type = "flag" }]
+clauses = ["when {cond}", "set {f}"]
+""",
+                encoding="utf-8",
+            )
+
+            # 1. Spec with ONLY `apply` clauses (no direct `when`/`assume`) generates `[drop apply: ...]`
+            #    and catches essential `apply` calls cleanly (exit 0 under `--strict`).
+            clean_spec = td_p / "clean.dsl"
+            clean_spec.write_text(
+                """mode bmc
+steps 3
+states s0, s1, s2
+initial s0
+flags go_flag, ready, done
+transition prep_ready: s0 -> s1 set go_flag apply mark_flag(ready)
+transition prep_skip: s0 -> s1
+transition finish: s1 -> s2 apply guarded_mark(go_flag, done)
+never state == s2 and (not ready or not done)
+""",
+                encoding="utf-8",
+            )
+            proc_clean = run_cli("meta", "--domain", str(schema_p), "--strict", "--verify-mutants-tv", str(clean_spec))
+            self.assertEqual(proc_clean.returncode, 0, proc_clean.stdout + proc_clean.stderr)
+            self.assertIn("[drop apply: mark_flag(ready)]", proc_clean.stdout)
+            self.assertIn("[drop apply: guarded_mark(go_flag, done)]", proc_clean.stdout)
+            self.assertIn("[weaken apply guard: go_flag -> true]", proc_clean.stdout)
+            self.assertIn("survived=0", proc_clean.stdout)
+
+            # 2. Redundant `apply mark_flag(unused)` and dead guard conjunct `extra` in `apply guarded_mark(...)`
+            #    both SURVIVE (`exit 1`).
+            red_spec = td_p / "red.dsl"
+            red_spec.write_text(
+                """mode bmc
+steps 3
+states s0, s1, s2
+initial s0
+flags ready, extra, done, unused
+transition prep_both: s0 -> s1 apply mark_flag(ready) apply mark_flag(extra)
+transition prep_extra: s0 -> s1 apply mark_flag(extra)
+transition finish: s1 -> s2 apply guarded_mark(ready and extra, done) apply mark_flag(unused)
+never state == s2 and (not ready or not done)
+""",
+                encoding="utf-8",
+            )
+            proc_red = run_cli("meta", "--domain", str(schema_p), str(red_spec))
+            self.assertEqual(proc_red.returncode, 1, proc_red.stdout + proc_red.stderr)
+            self.assertIn("[drop apply: mark_flag(unused)]", proc_red.stdout)
+            self.assertIn("[drop apply guard conjunct: extra]", proc_red.stdout)
+            self.assertIn("WARN (survived -> VERIFIED):", proc_red.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

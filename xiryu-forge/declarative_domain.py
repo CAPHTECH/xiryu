@@ -436,12 +436,312 @@ def _parse_macro_params_and_distinct(
     return tuple(params), tuple(distinct_pairs), param_names
 
 
+_TMPL_TOKEN_RE = re.compile(
+    r"\s*(?:"
+    r"(\{[^{}]+\})"
+    r"|(<->|->|=>|==|!=|<=|>=|[()\[\].:,+\-<>!@])"
+    r"|([0-9]+)"
+    r"|([A-Za-z_][A-Za-z0-9_]*)"
+    r")"
+)
+_CONTAINER_ATTR_NAMES = frozenset({"len", "empty", "full", "head", "contains", "has", "count"})
+_MACRO_QUANT_BAD_BVS = _RESERVED_BASE | frozenset(
+    {"in", "forall", "exists", "count", "actor", "none", "has_role", "state"}
+)
+
+
+def _scan_template_tokens(tmpl: str, err_fn: Any) -> list[_Tok]:
+    toks: list[_Tok] = []
+    pos = 0
+    n = len(tmpl)
+    pdepth = 0
+    bdepth = 0
+    while pos < n:
+        if tmpl[pos].isspace():
+            pos += 1
+            continue
+        m = _TMPL_TOKEN_RE.match(tmpl, pos)
+        if not m or m.end() == pos:
+            raise err_fn(f"unexpected character {tmpl[pos]!r} in template {tmpl!r}")
+        ph, op, num, ident = m.group(1), m.group(2), m.group(3), m.group(4)
+        if ph is not None:
+            toks.append(_Tok("PH", ph[1:-1], m.start(1), m.end()))
+        elif op is not None:
+            kind_map = {
+                "(": "LPAREN",
+                ")": "RPAREN",
+                "[": "LBRACK",
+                "]": "RBRACK",
+                ".": "DOT",
+                ":": "COLON",
+                ",": "COMMA",
+            }
+            kind = kind_map.get(op, "OP")
+            if kind == "LPAREN":
+                pdepth += 1
+            elif kind == "RPAREN":
+                pdepth -= 1
+                if pdepth < 0:
+                    raise err_fn(f"unmatched ')' in template {tmpl!r}")
+            elif kind == "LBRACK":
+                bdepth += 1
+            elif kind == "RBRACK":
+                bdepth -= 1
+                if bdepth < 0:
+                    raise err_fn(f"unmatched ']' in template {tmpl!r}")
+            toks.append(_Tok(kind, op, m.start(2), m.end()))
+        elif num is not None:
+            toks.append(_Tok("INT", num, m.start(3), m.end()))
+        else:
+            assert ident is not None
+            toks.append(_Tok("IDENT", ident, m.start(4), m.end()))
+        pos = m.end()
+    if pdepth != 0:
+        raise err_fn(f"unclosed '(' in template {tmpl!r}")
+    if bdepth != 0:
+        raise err_fn(f"unclosed '[' in template {tmpl!r}")
+    return toks
+
+
+def _validate_template_quantifiers_and_dots(
+    toks: list[_Tok],
+    tmpl: str,
+    *,
+    is_parameterized: bool,
+    err_fn: Any,
+) -> None:
+    def _walk(lo: int, hi: int, bound_set: frozenset[str]) -> None:
+        k = lo
+        while k < hi:
+            t = toks[k]
+            if (
+                t.kind == "IDENT"
+                and t.text in ("forall", "exists", "count")
+                and (k == 0 or toks[k - 1].kind != "DOT")
+                and k + 1 < hi
+                and toks[k + 1].kind == "LPAREN"
+            ):
+                if (
+                    k + 5 >= hi
+                    or toks[k + 2].kind != "IDENT"
+                    or toks[k + 3].kind != "IDENT"
+                    or toks[k + 3].text != "in"
+                    or toks[k + 4].kind not in ("IDENT", "PH")
+                    or toks[k + 5].kind != "COLON"
+                ):
+                    raise err_fn(f"invalid `{t.text}(...)` quantifier header in template {tmpl!r}")
+                bv = toks[k + 2].text
+                if "__" in bv:
+                    raise err_fn(f"`{t.text}` bound variable {bv!r} must not contain '__' in template {tmpl!r}")
+                if bv in _MACRO_QUANT_BAD_BVS:
+                    raise err_fn(f"`{t.text}` bound variable {bv!r} is reserved in template {tmpl!r}")
+                if bv in bound_set:
+                    raise err_fn(f"`{t.text}` bound variable {bv!r} shadows an enclosing bound variable in {tmpl!r}")
+                depth = 1
+                close_idx = k + 2
+                while close_idx < hi and depth > 0:
+                    if toks[close_idx].kind == "LPAREN":
+                        depth += 1
+                    elif toks[close_idx].kind == "RPAREN":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    close_idx += 1
+                if depth != 0 or close_idx >= hi:
+                    raise err_fn(f"unclosed `{t.text}(...)` in template {tmpl!r}")
+                _walk(k + 6, close_idx, bound_set | {bv})
+                k = close_idx + 1
+                continue
+
+            if (
+                is_parameterized
+                and t.kind == "IDENT"
+                and t.text != "next"
+                and t.text not in bound_set
+                and (k == 0 or toks[k - 1].kind != "DOT" or (k >= 2 and toks[k - 2].kind == "IDENT" and toks[k - 2].text == "next"))
+                and k + 2 < hi
+                and toks[k + 1].kind == "DOT"
+                and toks[k + 2].kind == "IDENT"
+                and toks[k + 2].text not in _CONTAINER_ATTR_NAMES
+            ):
+                raise err_fn(
+                    f"unbound identifier {t.text!r} in `{t.text}.{toks[k + 2].text}` inside parameterized template {tmpl!r}"
+                )
+            k += 1
+
+    _walk(0, len(toks), frozenset())
+
+
+def _is_bound_var_ref_token(
+    toks: list[_Tok],
+    k: int,
+    bound_names: set[str] | dict[str, str],
+    non_bv_lhs: set[str] = frozenset(),
+) -> bool:
+    """Return True iff `toks[k]` (known to be IDENT in `bound_names`) is a lexical reference to that bound pool var."""
+    if k + 1 < len(toks) and toks[k + 1].kind == "DOT":
+        if k >= 1 and toks[k - 1].kind == "DOT":
+            return (
+                k >= 2
+                and toks[k - 2].kind == "IDENT"
+                and toks[k - 2].text == "next"
+                and not (k >= 3 and toks[k - 3].kind == "DOT")
+            )
+        return True
+    if k >= 1 and toks[k - 1].kind == "DOT":
+        return False
+    if k >= 1 and toks[k - 1].kind == "IDENT" and toks[k - 1].text in ("in", "has_role"):
+        return False
+    if (
+        k >= 3
+        and toks[k - 1].kind == "LPAREN"
+        and toks[k - 2].kind == "IDENT"
+        and toks[k - 2].text in ("contains", "has", "count")
+        and toks[k - 3].kind == "DOT"
+    ):
+        return False
+    if k >= 1 and toks[k - 1].kind == "OP" and toks[k - 1].text in ("==", "!="):
+        if k < 2 or (k >= 3 and toks[k - 3].kind == "DOT"):
+            return False
+        lhs = toks[k - 2]
+        if lhs.kind == "PH":
+            return True
+        if lhs.kind == "IDENT":
+            if non_bv_lhs:
+                return lhs.text not in non_bv_lhs
+            return lhs.text in bound_names
+        return False
+    return True
+
+
+def _alpha_rename_template(tmpl: str, alloc_fresh: Any) -> str:
+    """Alpha-rename every quantifier bound variable inside `tmpl` BEFORE `{param}` substitution."""
+    toks = _scan_template_tokens(tmpl, lambda msg: XiryuError(msg))
+    replacements: dict[int, str] = {}
+
+    def _walk(lo: int, hi: int, env: dict[str, str]) -> None:
+        k = lo
+        while k < hi:
+            t = toks[k]
+            if (
+                t.kind == "IDENT"
+                and t.text in ("forall", "exists", "count")
+                and (k == 0 or toks[k - 1].kind != "DOT")
+                and k + 5 < hi
+                and toks[k + 1].kind == "LPAREN"
+                and toks[k + 2].kind == "IDENT"
+                and toks[k + 3].kind == "IDENT"
+                and toks[k + 3].text == "in"
+                and toks[k + 4].kind in ("IDENT", "PH")
+                and toks[k + 5].kind == "COLON"
+            ):
+                depth = 1
+                close_idx = k + 2
+                while close_idx < hi and depth > 0:
+                    if toks[close_idx].kind == "LPAREN":
+                        depth += 1
+                    elif toks[close_idx].kind == "RPAREN":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    close_idx += 1
+                fresh_bv = alloc_fresh()
+                orig_bv = toks[k + 2].text
+                replacements[k + 2] = fresh_bv
+                sub_env = dict(env)
+                sub_env[orig_bv] = fresh_bv
+                _walk(k + 6, close_idx, sub_env)
+                k = close_idx + 1
+                continue
+            if t.kind == "IDENT" and t.text in env and _is_bound_var_ref_token(toks, k, env):
+                replacements[k] = env[t.text]
+            k += 1
+
+    _walk(0, len(toks), {})
+    if not replacements:
+        return tmpl
+    out_parts: list[str] = []
+    last_end = 0
+    for idx in sorted(replacements):
+        tok = toks[idx]
+        out_parts.append(tmpl[last_end : tok.start])
+        out_parts.append(replacements[idx])
+        last_end = tok.end
+    out_parts.append(tmpl[last_end:])
+    return "".join(out_parts)
+
+
+def _rename_caller_bound_vars_in_arg(
+    arg_str: str,
+    rename_map: dict[str, str],
+    non_bv_lhs: set[str],
+    ln: int | None,
+    fn: str | None,
+) -> str:
+    if not rename_map:
+        return arg_str
+    toks = _tokenize_expr(arg_str, ln, fn)
+    replacements: dict[int, str] = {}
+
+    def _walk(lo: int, hi: int, shadowed: frozenset[str]) -> None:
+        k = lo
+        while k < hi:
+            t = toks[k]
+            if (
+                t.kind == "IDENT"
+                and t.text in ("forall", "exists", "count")
+                and (k == 0 or toks[k - 1].kind != "DOT")
+                and k + 5 < hi
+                and toks[k + 1].kind == "LPAREN"
+                and toks[k + 2].kind == "IDENT"
+                and toks[k + 3].kind == "IDENT"
+                and toks[k + 3].text == "in"
+                and toks[k + 5].kind == "COLON"
+            ):
+                depth = 1
+                close_idx = k + 2
+                while close_idx < hi and depth > 0:
+                    if toks[close_idx].kind == "LPAREN":
+                        depth += 1
+                    elif toks[close_idx].kind == "RPAREN":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    close_idx += 1
+                _walk(k + 6, close_idx, shadowed | {toks[k + 2].text})
+                k = close_idx + 1
+                continue
+            if (
+                t.kind == "IDENT"
+                and t.text in rename_map
+                and t.text not in shadowed
+                and _is_bound_var_ref_token(toks, k, rename_map, non_bv_lhs)
+            ):
+                replacements[k] = rename_map[t.text]
+            k += 1
+
+    _walk(0, len(toks), frozenset())
+    if not replacements:
+        return arg_str
+    out_parts: list[str] = []
+    last_end = 0
+    for idx in sorted(replacements):
+        tok = toks[idx]
+        out_parts.append(arg_str[last_end : tok.start])
+        out_parts.append(replacements[idx])
+        last_end = tok.end
+    out_parts.append(arg_str[last_end:])
+    return "".join(out_parts)
+
+
 def _check_macro_template(
     schema_path: Path,
     section_label: str,
     field_name: str,
     tmpl: Any,
     allowed_placeholders: set[str],
+    *,
+    is_parameterized: bool = False,
 ) -> str:
     if not isinstance(tmpl, str) or not tmpl.strip():
         raise XiryuError(f"{schema_path}: `{section_label}.{field_name}` must be a non-empty string")
@@ -453,7 +753,33 @@ def _check_macro_template(
     stripped_ph = re.sub(r"\{[^{}]+\}", "", tmpl)
     if "{" in stripped_ph or "}" in stripped_ph:
         raise XiryuError(f"{schema_path}: `{section_label}.{field_name}` contains invalid brace placeholder")
+    toks = _scan_template_tokens(
+        tmpl, lambda msg: XiryuError(f"{schema_path}: invalid `{section_label}.{field_name}`: {msg}")
+    )
+    _validate_template_quantifiers_and_dots(
+        toks,
+        tmpl,
+        is_parameterized=is_parameterized,
+        err_fn=lambda msg: XiryuError(f"{schema_path}: invalid `{section_label}.{field_name}`: {msg}"),
+    )
     return tmpl
+
+
+def _check_all_params_referenced(
+    schema_path: Path,
+    section_label: str,
+    param_names: set[str],
+    templates: tuple[str, ...],
+) -> None:
+    if not param_names:
+        return
+    used_phs = {ph for t in templates for ph in re.findall(r"\{([^{}]+)\}", t)}
+    missing = sorted(param_names - used_phs)
+    if missing:
+        raise XiryuError(
+            f"{schema_path}: `{section_label}` declares unused parameter(s) {', '.join(repr(m) for m in missing)} "
+            f"(did you forget `{{{missing[0]}}}` braces?)"
+        )
 
 
 def _validate_macro_name(
@@ -751,16 +1077,33 @@ def load_declarative_schema(schema_path: Path) -> DeclarativeSchema:
 
         if pkind in ("forbid", "eventually", "assume", "init"):
             expr_t = _check_macro_template(
-                schema_path, f"[properties.{pname}]", "expr", pspec.get("expr"), allowed_placeholders
+                schema_path,
+                f"[properties.{pname}]",
+                "expr",
+                pspec.get("expr"),
+                allowed_placeholders,
+                is_parameterized=bool(param_names),
             )
+            _check_all_params_referenced(schema_path, f"[properties.{pname}]", param_names, (expr_t,))
             properties[pname] = PropertyMacro(pname, pkind, params_t, opt_when, distinct_t, expr=expr_t)
         else:
             trig_t = _check_macro_template(
-                schema_path, f"[properties.{pname}]", "trigger", pspec.get("trigger"), allowed_placeholders
+                schema_path,
+                f"[properties.{pname}]",
+                "trigger",
+                pspec.get("trigger"),
+                allowed_placeholders,
+                is_parameterized=bool(param_names),
             )
             goal_t = _check_macro_template(
-                schema_path, f"[properties.{pname}]", "goal", pspec.get("goal"), allowed_placeholders
+                schema_path,
+                f"[properties.{pname}]",
+                "goal",
+                pspec.get("goal"),
+                allowed_placeholders,
+                is_parameterized=bool(param_names),
             )
+            _check_all_params_referenced(schema_path, f"[properties.{pname}]", param_names, (trig_t, goal_t))
             properties[pname] = PropertyMacro(
                 pname, pkind, params_t, opt_when, distinct_t, trigger=trig_t, goal=goal_t
             )
@@ -794,7 +1137,10 @@ def load_declarative_schema(schema_path: Path) -> DeclarativeSchema:
         params_t, distinct_t, param_names = _parse_macro_params_and_distinct(
             schema_path, f"[exprs.{ename}]", espec
         )
-        expr_t = _check_macro_template(schema_path, f"[exprs.{ename}]", "expr", espec.get("expr"), param_names)
+        expr_t = _check_macro_template(
+            schema_path, f"[exprs.{ename}]", "expr", espec.get("expr"), param_names, is_parameterized=bool(param_names)
+        )
+        _check_all_params_referenced(schema_path, f"[exprs.{ename}]", param_names, (expr_t,))
         expr_macros[ename] = ExprMacro(ename, params_t, distinct_t, expr_t)
 
     effect_macros: dict[str, EffectMacro] = {}
@@ -825,9 +1171,12 @@ def load_declarative_schema(schema_path: Path) -> DeclarativeSchema:
                 f"{schema_path}: `[effects.{efname}].clauses` must be a non-empty string or non-empty list of strings"
             )
         checked_clauses = tuple(
-            _check_macro_template(schema_path, f"[effects.{efname}]", "clauses", c, param_names)
+            _check_macro_template(
+                schema_path, f"[effects.{efname}]", "clauses", c, param_names, is_parameterized=bool(param_names)
+            )
             for c in clause_list
         )
+        _check_all_params_referenced(schema_path, f"[effects.{efname}]", param_names, checked_clauses)
         effect_macros[efname] = EffectMacro(efname, params_t, distinct_t, checked_clauses)
 
     if expr_macros:
@@ -1510,7 +1859,7 @@ def _validate_macro_args(
                 st_name = arg[6:]
                 if st_name not in states:
                     raise _spec_err(f"`{mname}`: unknown state {st_name!r}" + _did_you_mean(st_name, states), ln, fn)
-                subs[p.name] = f"state == {st_name}"
+                subs[p.name] = f"(state == {st_name})"
             elif arg.startswith("flag:"):
                 fl_name = arg[5:]
                 subs[p.name] = _resolve_typed_var(fl_name, ("flag", "var"), "flag")
@@ -1526,7 +1875,7 @@ def _validate_macro_args(
                         f"`{mname}`: {arg!r} is both a state and a flag; use `state:{arg}` or `flag:{arg}`", ln, fn
                     )
                 if in_s:
-                    subs[p.name] = f"state == {arg}"
+                    subs[p.name] = f"(state == {arg})"
                 elif in_f:
                     subs[p.name] = arg
                 else:
@@ -1542,9 +1891,33 @@ def _validate_macro_args(
             parse_expr_fn(arg, mname)
             subs[p.name] = f"({arg})"
 
+    def _canon_arg_tokens(val: str) -> tuple[tuple[str, str], ...]:
+        toks = _tokenize_expr(val, ln, fn)
+        while len(toks) >= 2 and toks[0].kind == "LPAREN" and toks[-1].kind == "RPAREN":
+            depth = 0
+            wraps = True
+            for ti, tk in enumerate(toks):
+                if tk.kind == "LPAREN":
+                    depth += 1
+                elif tk.kind == "RPAREN":
+                    depth -= 1
+                    if depth == 0 and ti < len(toks) - 1:
+                        wraps = False
+                        break
+            if wraps and depth == 0:
+                toks = toks[1:-1]
+            else:
+                break
+        return tuple((tk.kind, str(int(tk.text)) if tk.kind == "INT" else tk.text) for tk in toks)
+
+    raw_by_param = {p.name: a for p, a in zip(params, raw_args)}
     for p1, p2 in distinct_params:
-        if subs[p1] == subs[p2]:
-            raise _spec_err(f"`{mname}` requires distinct `{p1}` and `{p2}` (got {subs[p1]!r})", ln, fn)
+        if _canon_arg_tokens(subs[p1]) == _canon_arg_tokens(subs[p2]):
+            raise _spec_err(
+                f"`{mname}` requires distinct `{p1}` and `{p2}` (got {raw_by_param[p1]!r} and {raw_by_param[p2]!r})",
+                ln,
+                fn,
+            )
     return subs
 
 
@@ -1577,6 +1950,8 @@ class _ExprParser:
         expr_macros: dict[str, ExprMacro] | None = None,
         used_expr_macros: list[str] | None = None,
         macro_stack: tuple[str, ...] = (),
+        alloc_fresh_bv: Any = None,
+        expr_macro_overrides: dict[str, bool] | None = None,
     ):
         self.raw = expr
         self.toks = _tokenize_expr(expr, ln, fn)
@@ -1603,11 +1978,33 @@ class _ExprParser:
         self.expr_macros = expr_macros or {}
         self.used_expr_macros = used_expr_macros
         self.macro_stack = macro_stack
+        if alloc_fresh_bv is None:
+            _local_cnt = [0]
+            _local_used = set(decl_by_domain) | states | roles | users | records | set(self.pools) | set(self.queues) | set(self.bags) | set(self.bound_vars) | {t.text for t in self.toks if t.kind == "IDENT"}
+
+            def _default_alloc(prefix: str = "_mbv") -> str:
+                while True:
+                    cand = f"{prefix}{_local_cnt[0]}"
+                    _local_cnt[0] += 1
+                    if cand not in _local_used:
+                        _local_used.add(cand)
+                        return cand
+
+            self.alloc_fresh_bv = _default_alloc
+        else:
+            self.alloc_fresh_bv = alloc_fresh_bv
+        self.expr_macro_overrides = expr_macro_overrides or {}
         self.modified_xry: set[str] = set()
+        self.next_containers: set[str] = set()
 
     def _sub_parse(
-        self, expr_str: str, where_str: str, *, stack: tuple[str, ...] | None = None
-    ) -> tuple[BoolExpr, set[str]]:
+        self,
+        expr_str: str,
+        where_str: str,
+        *,
+        stack: tuple[str, ...] | None = None,
+        bound_vars_override: dict[str, tuple[str, int]] | None = None,
+    ) -> tuple[BoolExpr, set[str], set[str]]:
         sub = _ExprParser(
             expr_str,
             self.decl_by_domain,
@@ -1625,15 +2022,18 @@ class _ExprParser:
             pools=self.pools,
             queues=self.queues,
             bags=self.bags,
-            bound_vars=self.bound_vars,
+            bound_vars=self.bound_vars if bound_vars_override is None else bound_vars_override,
             pools_enabled=self.pools_enabled,
             queues_enabled=self.queues_enabled,
             bags_enabled=self.bags_enabled,
             expr_macros=self.expr_macros,
             used_expr_macros=self.used_expr_macros,
             macro_stack=self.macro_stack if stack is None else stack,
+            alloc_fresh_bv=self.alloc_fresh_bv,
+            expr_macro_overrides=self.expr_macro_overrides,
         )
-        return sub.parse_full()
+        ast, mods = sub.parse_full()
+        return ast, mods, sub.next_containers
 
     def _err(self, msg: str) -> bc.XrySpecError:
         return _spec_err(f"{self.where}: {msg}", self.ln, self.fn)
@@ -1774,6 +2174,8 @@ class _ExprParser:
             dom_name = f"{base}__{idx_val}__{ft.text}"
             res = ("decl", self.decl_by_domain[dom_name])
         elif base in self.queues:
+            if is_next:
+                self.next_containers.add(base)
             q = self.queues[base]
             dot = self._peek()
             if dot is None or dot.kind != "DOT":
@@ -1810,6 +2212,8 @@ class _ExprParser:
                     + _did_you_mean(attr, ("len", "empty", "full", "head", "contains"))
                 )
         elif base in self.bags:
+            if is_next:
+                self.next_containers.add(base)
             b = self.bags[base]
             dot = self._peek()
             if dot is None or dot.kind != "DOT":
@@ -1887,6 +2291,8 @@ class _ExprParser:
         vname = vt.text
         if "__" in vname:
             raise self._err(f"`{kind_kw}` variable {vname!r} must not contain '__'")
+        if vname in self.bound_vars:
+            raise self._err(f"`{kind_kw}` variable {vname!r} shadows enclosing bound variable {vname!r}")
         bad_names = (
             _RESERVED_BASE
             | {"in", "forall", "exists", "count", "actor", "none", "has_role", "state"}
@@ -1918,8 +2324,6 @@ class _ExprParser:
         self._pop()
 
         body_start = self.pos
-        old_had = vname in self.bound_vars
-        old_val = self.bound_vars.get(vname)
         results: list[BoolExpr] = []
         body_end: int | None = None
         try:
@@ -1931,11 +2335,7 @@ class _ExprParser:
                     body_end = self.pos
                 results.append(item)
         finally:
-            if old_had:
-                assert old_val is not None
-                self.bound_vars[vname] = old_val
-            else:
-                self.bound_vars.pop(vname, None)
+            self.bound_vars.pop(vname, None)
 
         assert body_end is not None
         self.pos = body_end
@@ -2027,6 +2427,7 @@ class _ExprParser:
         if t.kind == "LPAREN":
             saved_pos = self.pos
             saved_mod = set(self.modified_xry)
+            saved_nc = set(self.next_containers)
             try:
                 lhs_int = self._parse_int_expr()
                 cmp_tok = self._peek()
@@ -2040,6 +2441,7 @@ class _ExprParser:
                 pass
             self.pos = saved_pos
             self.modified_xry = saved_mod
+            self.next_containers = saved_nc
             self._pop()
             inner = self._parse_iff()
             closing = self._peek()
@@ -2088,6 +2490,7 @@ class _ExprParser:
                 elif nt.text in self.queues and (self._peek(1) is None or self._peek(1).kind in ("COMMA", "RPAREN")):
                     self._pop()
                     q = self.queues[nt.text]
+                    self.next_containers.add(q.name)
                     dn_len = f"{q.name}__len"
                     self.modified_xry.add(self.decl_by_domain[dn_len].xry_name)
                     names.append(dn_len)
@@ -2098,6 +2501,7 @@ class _ExprParser:
                 elif nt.text in self.bags and (self._peek(1) is None or self._peek(1).kind in ("COMMA", "RPAREN")):
                     self._pop()
                     b = self.bags[nt.text]
+                    self.next_containers.add(b.name)
                     dn_len = f"{b.name}__len"
                     self.modified_xry.add(self.decl_by_domain[dn_len].xry_name)
                     names.append(dn_len)
@@ -2109,6 +2513,8 @@ class _ExprParser:
                     kind, val = self._parse_target_ref(False, False)
                     if kind != "decl":
                         raise self._err("expected variable inside `unchanged(...)`")
+                    if val.is_container_internal:
+                        self.next_containers.add(val.domain_name.split("__", 1)[0])
                     self.modified_xry.add(val.xry_name)
                     names.append(val.domain_name)
                 sep = self._peek()
@@ -2165,6 +2571,7 @@ class _ExprParser:
         ):
             saved_pos = self.pos
             saved_mod = set(self.modified_xry)
+            saved_nc = set(self.next_containers)
             self._pop()  # item
             self._pop()  # op
             try:
@@ -2184,6 +2591,7 @@ class _ExprParser:
                     raise
             self.pos = saved_pos
             self.modified_xry = saved_mod
+            self.next_containers = saved_nc
 
         # Bound pool variable compile-time slot equality/inequality: `<v1> ==/!= <v2>`
         if t.kind == "IDENT" and t.text in self.bound_vars and (self._peek(1) is None or self._peek(1).kind != "DOT"):
@@ -2290,20 +2698,39 @@ class _ExprParser:
                     ln=self.ln,
                     fn=self.fn,
                 )
-                expanded = re.sub(r"\{([^{}]+)\}", lambda m: subs[m.group(1)], macro.expr)
                 if self.used_expr_macros is not None and mname not in self.used_expr_macros:
                     self.used_expr_macros.append(mname)
-                sub_ast, sub_mods = self._sub_parse(
-                    expanded, f"{self.where} ({mname})", stack=(*self.macro_stack, mname)
-                )
-                self.modified_xry.update(sub_mods)
                 cmp_nxt = self._peek()
                 if cmp_nxt is not None and cmp_nxt.kind == "OP" and cmp_nxt.text in ("==", "!=", "<", "<=", ">", ">="):
                     raise self._err(f"boolean expression macro `{mname}` cannot be compared with `{cmp_nxt.text}`")
+                if mname in self.expr_macro_overrides:
+                    return BConst(self.expr_macro_overrides[mname])
+
+                callee_bvs: dict[str, tuple[str, int]] = {}
+                if self.bound_vars and subs:
+                    non_bv_lhs = {"state", "actor"} | set(self.decl_by_domain) | self.records
+                    bv_rename = {bv: self.alloc_fresh_bv("_cbv") for bv in self.bound_vars}
+                    for bv, cbv in bv_rename.items():
+                        callee_bvs[cbv] = self.bound_vars[bv]
+                    subs = {
+                        pk: _rename_caller_bound_vars_in_arg(pv, bv_rename, non_bv_lhs, self.ln, self.fn)
+                        for pk, pv in subs.items()
+                    }
+                alpha_tmpl = _alpha_rename_template(macro.expr, self.alloc_fresh_bv)
+                expanded = re.sub(r"\{([^{}]+)\}", lambda m: subs[m.group(1)], alpha_tmpl)
+                sub_ast, sub_mods, sub_nc = self._sub_parse(
+                    expanded,
+                    f"{self.where} ({mname})",
+                    stack=(*self.macro_stack, mname),
+                    bound_vars_override=callee_bvs,
+                )
+                self.modified_xry.update(sub_mods)
+                self.next_containers.update(sub_nc)
                 return sub_ast
 
             saved_pos = self.pos
             saved_mod = set(self.modified_xry)
+            saved_nc = set(self.next_containers)
             is_next, had_parens = self._parse_next_prefix()
             ref_kind, ref_val = self._parse_target_ref(is_next, had_parens)
 
@@ -2452,6 +2879,7 @@ class _ExprParser:
             assert decl.kind in ("counter", "int")
             self.pos = saved_pos
             self.modified_xry = saved_mod
+            self.next_containers = saved_nc
 
         # Integer comparison: <int_expr> <cmp_op> <int_expr>
         lhs = self._parse_int_expr()
@@ -2676,6 +3104,8 @@ def parse_declarative_spec(
     base_dir: Path | None = None,
     source_name: str | None = None,
     disabled_macros: frozenset[str] = frozenset(),
+    expr_macro_overrides: dict[str, bool] | None = None,
+    disabled_effect_macros: frozenset[str] = frozenset(),
 ) -> DeclarativeSpec:
     resolved = _resolve_includes(
         text,
@@ -3381,8 +3811,50 @@ def parse_declarative_spec(
 
     used_expr_macros: list[str] = []
     used_effect_macros: list[str] = []
+    xry_to_domain: dict[str, str] = {d.xry_name: d.domain_name for d in decls}
 
-    def _parse_expr(
+    all_spec_idents: set[str] = (
+        set(_RESERVED_BASE)
+        | set(CANONICAL_KEYWORDS)
+        | set(schema.keywords.values())
+        | set(decl_by_domain)
+        | state_set
+        | role_set
+        | user_set
+        | rec_set
+        | set(pools)
+        | set(queues)
+        | set(bags)
+        | set(schema.properties)
+        | set(schema.expr_macros)
+        | set(schema.effect_macros)
+    )
+    for sl_item in resolved:
+        all_spec_idents.update(_IDENT_RE.findall(sl_item.text))
+    for pm_item in schema.properties.values():
+        for ts in (pm_item.expr, pm_item.trigger, pm_item.goal):
+            if ts:
+                all_spec_idents.update(_IDENT_RE.findall(ts))
+    for em_item in schema.expr_macros.values():
+        all_spec_idents.update(_IDENT_RE.findall(em_item.expr))
+    for ef_item in schema.effect_macros.values():
+        for cts in ef_item.clauses:
+            all_spec_idents.update(_IDENT_RE.findall(cts))
+    for def_list in (schema.defaults_assumes, schema.defaults_forbids, schema.defaults_fair):
+        for ds in def_list:
+            all_spec_idents.update(_IDENT_RE.findall(ds))
+
+    _fresh_bv_counter = [0]
+
+    def _alloc_fresh_bv(prefix: str = "_mbv") -> str:
+        while True:
+            cand = f"{prefix}{_fresh_bv_counter[0]}"
+            _fresh_bv_counter[0] += 1
+            if cand not in all_spec_idents:
+                all_spec_idents.add(cand)
+                return cand
+
+    def _make_expr_parser(
         expr_str: str,
         ln: int | None,
         fn: str | None,
@@ -3393,8 +3865,8 @@ def parse_declarative_spec(
         tmap: dict[str, TransitionMeta] | None = None,
         act_names: set[str] | None = None,
         bound_vars: dict[str, tuple[str, int]] | None = None,
-    ) -> tuple[BoolExpr, set[str]]:
-        p = _ExprParser(
+    ) -> _ExprParser:
+        return _ExprParser(
             expr_str,
             decl_by_domain,
             allow_next=allow_next,
@@ -3417,6 +3889,32 @@ def parse_declarative_spec(
             bags_enabled=bool(schema.features["bags"]),
             expr_macros=schema.expr_macros,
             used_expr_macros=used_expr_macros,
+            alloc_fresh_bv=_alloc_fresh_bv,
+            expr_macro_overrides=expr_macro_overrides,
+        )
+
+    def _parse_expr(
+        expr_str: str,
+        ln: int | None,
+        fn: str | None,
+        where: str,
+        *,
+        allow_next: bool = False,
+        allow_actor: bool = False,
+        tmap: dict[str, TransitionMeta] | None = None,
+        act_names: set[str] | None = None,
+        bound_vars: dict[str, tuple[str, int]] | None = None,
+    ) -> tuple[BoolExpr, set[str]]:
+        p = _make_expr_parser(
+            expr_str,
+            ln,
+            fn,
+            where,
+            allow_next=allow_next,
+            allow_actor=allow_actor,
+            tmap=tmap,
+            act_names=act_names,
+            bound_vars=bound_vars,
         )
         return p.parse_full()
 
@@ -3459,7 +3957,7 @@ def parse_declarative_spec(
     # Assumptions (`assume` / `rule` + `[defaults].assumes`)
     assumes: list[BoolExpr] = []
     for e_str in schema.defaults_assumes:
-        e_ast, _ = _parse_expr(e_str, None, str(schema.path), "defaults.assumes")
+        e_ast, _ = _parse_expr(_alpha_rename_template(e_str, _alloc_fresh_bv), None, str(schema.path), "defaults.assumes")
         assumes.append(e_ast)
     for ln, fn, kw_used, e_str in assume_items:
         e_ast, _ = _parse_expr(e_str, ln, fn, kw_used)
@@ -3535,10 +4033,11 @@ def parse_declarative_spec(
         ln: int | None,
         fn: str | None,
         stack: tuple[str, ...] = (),
-    ) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
-        grouped: dict[str, list[str]] = {}
+    ) -> tuple[dict[str, list[tuple[str, dict[str, tuple[str, int]]]]], list[tuple[str, str]]]:
+        grouped: dict[str, list[tuple[str, dict[str, tuple[str, int]]]]] = {}
+        local_bvs = dict(bound_vars)
         for k, v in clauses.items():
-            grouped.setdefault(k, []).append(v)
+            grouped.setdefault(k, []).append((v, local_bvs))
         all_cops = list(container_ops)
         apply_kw_surf = schema.keywords.get("apply", "apply")
         for ac in apply_calls:
@@ -3569,9 +4068,9 @@ def parse_declarative_spec(
                 pools=pools,
                 queues=queues,
                 bags=bags,
-                bound_vars=bound_vars,
+                bound_vars=local_bvs,
                 parse_expr_fn=lambda e_s, w_s: _parse_expr(
-                    e_s, ln, fn, w_s, allow_next=True, allow_actor=allow_actor, bound_vars=bound_vars
+                    e_s, ln, fn, w_s, allow_next=True, allow_actor=allow_actor, bound_vars=local_bvs
                 ),
                 allow_slot_refs=True,
                 ln=ln,
@@ -3579,8 +4078,23 @@ def parse_declarative_spec(
             )
             if ename not in used_effect_macros:
                 used_effect_macros.append(ename)
+            if ename in disabled_effect_macros:
+                continue
+
+            callee_bvs: dict[str, tuple[str, int]] = {}
+            if local_bvs and subs:
+                non_bv_lhs = {"state", "actor"} | set(decl_by_domain) | rec_set
+                bv_rename = {bv: _alloc_fresh_bv("_cbv") for bv in local_bvs}
+                for bv, cbv in bv_rename.items():
+                    callee_bvs[cbv] = local_bvs[bv]
+                subs = {
+                    pk: _rename_caller_bound_vars_in_arg(pv, bv_rename, non_bv_lhs, ln, fn)
+                    for pk, pv in subs.items()
+                }
+
             for cl_tmpl in emacro.clauses:
-                cl_exp = re.sub(r"\{([^{}]+)\}", lambda m: subs[m.group(1)], cl_tmpl)
+                alpha_cl = _alpha_rename_template(cl_tmpl, _alloc_fresh_bv)
+                cl_exp = re.sub(r"\{([^{}]+)\}", lambda m: subs[m.group(1)], alpha_cl)
                 sub_cl, sub_cops, sub_applies = _parse_transition_clauses(
                     cl_exp,
                     ln,
@@ -3594,7 +4108,7 @@ def parse_declarative_spec(
                     sub_cl,
                     sub_cops,
                     sub_applies,
-                    bound_vars,
+                    callee_bvs,
                     allow_actor=allow_actor,
                     ln=ln,
                     fn=fn,
@@ -3630,7 +4144,7 @@ def parse_declarative_spec(
             ln=ln,
             fn=fn,
         )
-        for wv in grouped.get("when", ()):
+        for wv, w_bvs in grouped.get("when", ()):
             w_ast, _ = _parse_expr(
                 wv,
                 ln,
@@ -3638,16 +4152,16 @@ def parse_declarative_spec(
                 f"{who_label} when",
                 allow_next=False,
                 allow_actor=allow_actor,
-                bound_vars=bound_vars,
+                bound_vars=w_bvs,
             )
             guard_parts.append(w_ast)
 
         set_bools: set[str] = set()
-        for sv in grouped.get("set", ()):
-            set_bools.update(_parse_target_list(sv, "set", bound_vars, ln, fn))
+        for sv, s_bvs in grouped.get("set", ()):
+            set_bools.update(_parse_target_list(sv, "set", s_bvs, ln, fn))
         clr_bools: set[str] = set()
-        for cv in grouped.get("clear", ()):
-            clr_bools.update(_parse_target_list(cv, "clear", bound_vars, ln, fn))
+        for cv, c_bvs in grouped.get("clear", ()):
+            clr_bools.update(_parse_target_list(cv, "clear", c_bvs, ln, fn))
         overlap_b = sorted(set_bools & clr_bools)
         if overlap_b:
             raise _spec_err(f"{who_label} both sets and clears {', '.join(overlap_b)}", ln, fn)
@@ -3658,9 +4172,9 @@ def parse_declarative_spec(
             mod_xry.add(bd.xry_name)
             eff_parts.append(BoolRef(bname, positive=(bname in set_bools), is_next=True))
 
-        inc_ints = [t for iv in grouped.get("inc", ()) for t in _parse_target_list(iv, "inc", bound_vars, ln, fn)]
-        dec_ints = [t for dv in grouped.get("dec", ()) for t in _parse_target_list(dv, "dec", bound_vars, ln, fn)]
-        rst_ints = [t for rv in grouped.get("reset", ()) for t in _parse_target_list(rv, "reset", bound_vars, ln, fn)]
+        inc_ints = [t for iv, i_bvs in grouped.get("inc", ()) for t in _parse_target_list(iv, "inc", i_bvs, ln, fn)]
+        dec_ints = [t for dv, d_bvs in grouped.get("dec", ()) for t in _parse_target_list(dv, "dec", d_bvs, ln, fn)]
+        rst_ints = [t for rv, r_bvs in grouped.get("reset", ()) for t in _parse_target_list(rv, "reset", r_bvs, ln, fn)]
         seen_int_ops: set[str] = set()
         for kind_op, lst in (("inc", inc_ints), ("dec", dec_ints), ("reset", rst_ints)):
             for iname in lst:
@@ -3683,12 +4197,12 @@ def parse_declarative_spec(
                     eff_parts.append(IntCmp("==", IVar(iname, is_next=True), IConst(rval)))
 
         rec_slots: list[str] = []
-        for rv in grouped.get("record", ()):
+        for rv, _r_bvs in grouped.get("record", ()):
             for sname in _parse_ident_list(rv, "record", ln, fn):
                 if sname not in rec_slots:
                     rec_slots.append(sname)
         clr_rec_slots: list[str] = []
-        for rv in grouped.get("clear_record", ()):
+        for rv, _cr_bvs in grouped.get("clear_record", ()):
             for sname in _parse_ident_list(rv, "clear_record", ln, fn):
                 if sname not in clr_rec_slots:
                     clr_rec_slots.append(sname)
@@ -3837,10 +4351,33 @@ def parse_declarative_spec(
                     eff_parts.append(IntCmp("==", IVar(len_dn, is_next=True), IBin("+", IVar(len_dn), IConst(1))))
                     eff_parts.append(IntCmp("==", IVar(cnt_dn, is_next=True), IBin("+", IVar(cnt_dn), IConst(1))))
 
-        for dv in grouped.get("do", ()):
-            do_expr, do_mods = _parse_expr(
-                dv, ln, fn, f"{who_label} do", allow_next=True, bound_vars=bound_vars
-            )
+        structured_mod_xry = set(mod_xry)
+        seen_do_xry: set[str] = set()
+        seen_do_containers: set[str] = set()
+        for dv, d_bvs in grouped.get("do", ()):
+            do_p = _make_expr_parser(dv, ln, fn, f"{who_label} do", allow_next=True, bound_vars=d_bvs)
+            do_expr, do_mods = do_p.parse_full()
+            do_containers = do_p.next_containers
+            overlap_struct = sorted(do_mods & structured_mod_xry)
+            if overlap_struct:
+                dom_nm = xry_to_domain.get(overlap_struct[0], overlap_struct[0])
+                raise _spec_err(f"{who_label} updates {dom_nm!r} in both structured clause and `do`", ln, fn)
+            overlap_cont = sorted(do_containers & seen_containers)
+            if overlap_cont:
+                raise _spec_err(
+                    f"{who_label} modifies container {overlap_cont[0]!r} in both container clause and `do`", ln, fn
+                )
+            overlap_do = sorted(do_mods & seen_do_xry)
+            if overlap_do:
+                dom_nm = xry_to_domain.get(overlap_do[0], overlap_do[0])
+                raise _spec_err(f"{who_label} updates {dom_nm!r} in multiple `do` clauses", ln, fn)
+            overlap_do_cont = sorted(do_containers & seen_do_containers)
+            if overlap_do_cont:
+                raise _spec_err(
+                    f"{who_label} references `next.{overlap_do_cont[0]}` in multiple `do` clauses", ln, fn
+                )
+            seen_do_xry.update(do_mods)
+            seen_do_containers.update(do_containers)
             mod_xry.update(do_mods)
             eff_parts.append(do_expr)
 
@@ -3849,8 +4386,8 @@ def parse_declarative_spec(
             explicit_mod_xry = set(mod_xry)
             havoc_targets = [
                 t
-                for hv in grouped["havoc"]
-                for t in _parse_target_list(hv, havoc_kw_surf, bound_vars, ln, fn)
+                for hv, h_bvs in grouped["havoc"]
+                for t in _parse_target_list(hv, havoc_kw_surf, h_bvs, ln, fn)
             ]
             for hname in havoc_targets:
                 hd = decl_by_domain.get(hname)
@@ -4182,7 +4719,7 @@ def parse_declarative_spec(
 
     if mode in ("bmc", "induction"):
         for e_str in schema.defaults_forbids:
-            e_ast, _ = _parse_expr(e_str, None, str(schema.path), "defaults.forbids")
+            e_ast, _ = _parse_expr(_alpha_rename_template(e_str, _alloc_fresh_bv), None, str(schema.path), "defaults.forbids")
             forbids.append(e_ast)
     for ln, fn, body in raw_items["forbid"]:
         e_ast, _ = _parse_expr(body, ln, fn, schema.keywords["forbid"])
@@ -4249,7 +4786,8 @@ def parse_declarative_spec(
             subs["when"] = f"({when_str})"
 
         def _expand(tmpl: str) -> BoolExpr:
-            expanded = re.sub(r"\{([^{}]+)\}", lambda m: subs[m.group(1)], tmpl)
+            alpha_t = _alpha_rename_template(tmpl, _alloc_fresh_bv)
+            expanded = re.sub(r"\{([^{}]+)\}", lambda m: subs[m.group(1)], alpha_t)
             ast, _ = _parse_expr(expanded, ln, fn, mname)
             return ast
 
@@ -4365,7 +4903,9 @@ def parse_declarative_spec(
             if act_names is not None:
                 _add_fair_named(fairs, act_names, "fair")
             else:
-                e_ast, _ = _parse_expr(fstr, None, str(schema.path), "defaults.fair", allow_next=True)
+                e_ast, _ = _parse_expr(
+                    _alpha_rename_template(fstr, _alloc_fresh_bv), None, str(schema.path), "defaults.fair", allow_next=True
+                )
                 fairs.append(FairExpr(e_ast))
 
     for ln, fn, body in raw_items["fair"]:
@@ -4978,13 +5518,21 @@ def _verify_one_declarative(
     reference_timeout: float,
     max_states: int,
     disabled_macros: frozenset[str] = frozenset(),
+    expr_macro_overrides: dict[str, bool] | None = None,
+    disabled_effect_macros: frozenset[str] = frozenset(),
     meta_out: dict[str, Any] | None = None,
 ) -> runner.VerifyResult:
     import sys
     import domain_engine
 
     decl_spec = parse_declarative_spec(
-        schema, spec_text, base_dir=base_dir, source_name=source_name, disabled_macros=disabled_macros
+        schema,
+        spec_text,
+        base_dir=base_dir,
+        source_name=source_name,
+        disabled_macros=disabled_macros,
+        expr_macro_overrides=expr_macro_overrides,
+        disabled_effect_macros=disabled_effect_macros,
     )
     if meta_out is not None:
         meta_out["used_macros"] = decl_spec.used_macros
@@ -5302,6 +5850,8 @@ def run_declarative_gate(schema_path: Path) -> tuple[bool, dict[str, Any]]:
     used_in_examples: set[str] = set()
     used_expr_in_examples: set[str] = set()
     used_effect_in_examples: set[str] = set()
+    examples_by_expr_macro: dict[str, list[SchemaExample]] = {}
+    examples_by_effect_macro: dict[str, list[SchemaExample]] = {}
     violation_examples_by_macro: dict[str, list[SchemaExample]] = {}
     verified_examples_by_macro: dict[str, list[SchemaExample]] = {}
     verified_meta_by_example: dict[str, tuple[DeclarativeSpec, domain_tv.BSemantics]] = {}
@@ -5378,8 +5928,10 @@ def run_declarative_gate(schema_path: Path) -> tuple[bool, dict[str, Any]]:
                     verified_examples_by_macro.setdefault(mname, []).append(ex)
             for em in meta.get("used_expr_macros", ()):
                 used_expr_in_examples.add(em)
+                examples_by_expr_macro.setdefault(em, []).append(ex)
             for efm in meta.get("used_effect_macros", ()):
                 used_effect_in_examples.add(efm)
+                examples_by_effect_macro.setdefault(efm, []).append(ex)
             print(f"[domain]   example {ex.name}: ok ({res.status}; {res.detail})")
 
     if schema.examples and not ({"VERIFIED", "VIOLATION"} <= passed_expects):
@@ -5472,15 +6024,77 @@ def run_declarative_gate(schema_path: Path) -> tuple[bool, dict[str, Any]]:
             report["failures"].append(msg)
             print(f"[domain]   FAIL: {msg}")
 
+    def _expr_verdict_flipped(orig_expect: str, mut_status: str) -> bool:
+        if orig_expect == "VERIFIED":
+            return mut_status in ("VIOLATION", "VACUOUS")
+        if orig_expect == "VIOLATION":
+            return mut_status in ("VERIFIED", "VACUOUS")
+        if orig_expect == "VACUOUS":
+            return mut_status in ("VERIFIED", "VIOLATION")
+        return mut_status != orig_expect
+
     for ename in schema.own_expr_macros:
         if ename not in used_expr_in_examples:
             msg = f"expression macro {ename!r} is not exercised by any passing [[examples]] entry"
+            report["failures"].append(msg)
+            print(f"[domain]   FAIL: {msg}")
+            continue
+        exs_em = examples_by_expr_macro.get(ename, [])
+        flipped_true = False
+        flipped_false = False
+        for ov_val in (True, False):
+            for ex_item in exs_em:
+                mut_res = _verify_one_declarative(
+                    schema,
+                    ex_item.spec,
+                    base_dir=schema.path.parent,
+                    source_name=f"{schema.path.name}#expr_macro_check:{ename}={ov_val}:{ex_item.name}",
+                    emit_xry_path=None,
+                    auto_steps=ex_item.auto_steps,
+                    require_reference=False,
+                    reference_timeout=60.0,
+                    max_states=DEFAULT_EXPLICIT_MAX_STATES,
+                    expr_macro_overrides={ename: ov_val},
+                )
+                if _expr_verdict_flipped(ex_item.expect, mut_res.status):
+                    if ov_val:
+                        flipped_true = True
+                    else:
+                        flipped_false = True
+                    break
+        if not (flipped_true and flipped_false):
+            msg = f"expr macro {ename!r} is vacuous/non-load-bearing on [[examples]]"
             report["failures"].append(msg)
             print(f"[domain]   FAIL: {msg}")
 
     for efname in schema.own_effect_macros:
         if efname not in used_effect_in_examples:
             msg = f"effect macro {efname!r} is not exercised by any passing [[examples]] entry"
+            report["failures"].append(msg)
+            print(f"[domain]   FAIL: {msg}")
+            continue
+        exs_ef = examples_by_effect_macro.get(efname, [])
+        flipped_eff = False
+        for ex_item in exs_ef:
+            mut_res = _verify_one_declarative(
+                schema,
+                ex_item.spec,
+                base_dir=schema.path.parent,
+                source_name=f"{schema.path.name}#effect_macro_check:{efname}:{ex_item.name}",
+                emit_xry_path=None,
+                auto_steps=ex_item.auto_steps,
+                require_reference=False,
+                reference_timeout=60.0,
+                max_states=DEFAULT_EXPLICIT_MAX_STATES,
+                disabled_effect_macros=frozenset({efname}),
+            )
+            if (ex_item.expect == "VERIFIED" and mut_res.status == "VIOLATION") or (
+                ex_item.expect == "VIOLATION" and mut_res.status == "VERIFIED"
+            ):
+                flipped_eff = True
+                break
+        if not flipped_eff:
+            msg = f"effect macro {efname!r} has no observable effect on [[examples]]"
             report["failures"].append(msg)
             print(f"[domain]   FAIL: {msg}")
 

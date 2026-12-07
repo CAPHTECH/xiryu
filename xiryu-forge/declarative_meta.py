@@ -337,9 +337,11 @@ def generate_mutants(
         (declarative_domain._QUEUE_CLAUSE_KEYWORDS if schema.features.get("queues") else frozenset())
         | (declarative_domain._BAG_CLAUSE_KEYWORDS if schema.features.get("bags") else frozenset())
     )
+    apply_kw = schema.keywords.get("apply", "apply")
     extra_clause_kws = {schema.keywords["havoc"]} if "havoc" in schema.keywords else set()
+    extra_clause_kws.add(apply_kw)
     allowed_clause_kws = (
-        (declarative_domain._CLAUSE_KEYWORDS - {"havoc"})
+        (declarative_domain._CLAUSE_KEYWORDS - {"havoc", "apply"})
         | active_container_kws
         | frozenset(extra_clause_kws)
     )
@@ -384,45 +386,114 @@ def generate_mutants(
     ) -> None:
         spans = _find_clause_spans(clauses_text, allowed_clause_kws)
         when_idx = next((k for k, (_s, _e, kw) in enumerate(spans) if kw == "when"), None)
-        if when_idx is None:
-            return
-        w_start, w_end, _ = spans[when_idx]
-        next_start = spans[when_idx + 1][0] if when_idx + 1 < len(spans) else len(clauses_text)
-        when_expr = clauses_text[w_end:next_start].strip()
-        if not when_expr or when_expr == "true":
-            return
-
-        # 1. Drop entire `when <expr>` guard
-        if is_action and len(spans) == 1:
-            new_clauses = clauses_text[:w_start] + "when true" + clauses_text[next_start:]
-        else:
-            before = clauses_text[:w_start].rstrip()
-            after = clauses_text[next_start:].lstrip()
-            new_clauses = f"{before} {after}".strip() if (before and after) else (before or after)
-        new_line = f"{line_prefix} {new_clauses}".rstrip() if new_clauses else line_prefix.rstrip()
-        _add_mutant(
-            f"{loc}{stripped}  [drop when]",
-            _replace_line(idx, new_line),
-            allow_mode,
-            "weaken_guard_drop",
-        )
-
-        # 2. Split top-level `and` conjuncts inside `when`
-        conjuncts = _split_top_level_and(when_expr)
-        if len(conjuncts) >= 2:
-            for ci, conj in enumerate(conjuncts):
-                kept = " and ".join(c for j, c in enumerate(conjuncts) if j != ci)
-                new_cl = (
-                    clauses_text[:w_start]
-                    + f"when {kept}"
-                    + (" " + clauses_text[next_start:].lstrip() if clauses_text[next_start:].strip() else "")
-                )
+        if when_idx is not None:
+            w_start, w_end, _ = spans[when_idx]
+            next_start = spans[when_idx + 1][0] if when_idx + 1 < len(spans) else len(clauses_text)
+            when_expr = clauses_text[w_end:next_start].strip()
+            if when_expr and when_expr != "true":
+                # 1. Drop entire `when <expr>` guard
+                if is_action and len(spans) == 1:
+                    new_clauses = clauses_text[:w_start] + "when true" + clauses_text[next_start:]
+                else:
+                    before = clauses_text[:w_start].rstrip()
+                    after = clauses_text[next_start:].lstrip()
+                    new_clauses = f"{before} {after}".strip() if (before and after) else (before or after)
+                new_line = f"{line_prefix} {new_clauses}".rstrip() if new_clauses else line_prefix.rstrip()
                 _add_mutant(
-                    f"{loc}{stripped}  [drop guard conjunct: {conj}]",
-                    _replace_line(idx, f"{line_prefix} {new_cl}".rstrip()),
+                    f"{loc}{stripped}  [drop when]",
+                    _replace_line(idx, new_line),
                     allow_mode,
-                    "weaken_guard_conjunct",
+                    "weaken_guard_drop",
                 )
+
+                # 2. Split top-level `and` conjuncts inside `when`
+                conjuncts = _split_top_level_and(when_expr)
+                if len(conjuncts) >= 2:
+                    for ci, conj in enumerate(conjuncts):
+                        kept = " and ".join(c for j, c in enumerate(conjuncts) if j != ci)
+                        new_cl = (
+                            clauses_text[:w_start]
+                            + f"when {kept}"
+                            + (" " + clauses_text[next_start:].lstrip() if clauses_text[next_start:].strip() else "")
+                        )
+                        _add_mutant(
+                            f"{loc}{stripped}  [drop guard conjunct: {conj}]",
+                            _replace_line(idx, f"{line_prefix} {new_cl}".rstrip()),
+                            allow_mode,
+                            "weaken_guard_conjunct",
+                        )
+
+        # 3. Mutate `apply <effect>(...)` clauses (drop invocation + weaken `expr` guard args)
+        for sp_idx, (a_start, a_end, kw) in enumerate(spans):
+            if kw != apply_kw:
+                continue
+            a_next = spans[sp_idx + 1][0] if sp_idx + 1 < len(spans) else len(clauses_text)
+            apply_call = clauses_text[a_end:a_next].strip()
+            if not apply_call:
+                continue
+            if is_action and len(spans) == 1:
+                dropped_cl = clauses_text[:a_start] + "when true" + clauses_text[a_next:]
+            else:
+                before_a = clauses_text[:a_start].rstrip()
+                after_a = clauses_text[a_next:].lstrip()
+                dropped_cl = f"{before_a} {after_a}".strip() if (before_a and after_a) else (before_a or after_a)
+            dropped_line = f"{line_prefix} {dropped_cl}".rstrip() if dropped_cl else line_prefix.rstrip()
+            _add_mutant(
+                f"{loc}{stripped}  [drop {apply_kw}: {apply_call}]",
+                _replace_line(idx, dropped_line),
+                allow_mode,
+                "drop_apply",
+            )
+
+            parsed_call = declarative_domain._split_balanced_call(apply_call)
+            if parsed_call is not None:
+                ef_name, ef_args = parsed_call
+                ef_macro = schema.effect_macros.get(ef_name)
+                if ef_macro is not None and len(ef_args) == len(ef_macro.params):
+                    for pi, param in enumerate(ef_macro.params):
+                        if param.kind != "expr":
+                            continue
+                        ph_tok = f"{{{param.name}}}"
+                        in_when = any(
+                            ph_tok in cl_s and cl_s.lstrip().startswith("when ")
+                            for cl_s in ef_macro.clauses
+                        )
+                        in_do = any(ph_tok in cl_s and "do " in f" {cl_s}" for cl_s in ef_macro.clauses)
+                        if not in_when or in_do:
+                            continue
+                        e_arg = ef_args[pi].strip()
+                        if not e_arg or e_arg == "true":
+                            continue
+                        true_args = [*ef_args[:pi], "true", *ef_args[pi + 1 :]]
+                        true_call = f"{ef_name}({', '.join(true_args)})"
+                        new_cl_true = (
+                            clauses_text[:a_start]
+                            + f"{apply_kw} {true_call}"
+                            + (" " + clauses_text[a_next:].lstrip() if clauses_text[a_next:].strip() else "")
+                        )
+                        _add_mutant(
+                            f"{loc}{stripped}  [weaken {apply_kw} guard: {e_arg} -> true]",
+                            _replace_line(idx, f"{line_prefix} {new_cl_true}".rstrip()),
+                            allow_mode,
+                            "weaken_guard_drop",
+                        )
+                        e_conjs = _split_top_level_and(e_arg)
+                        if len(e_conjs) >= 2:
+                            for ci, conj in enumerate(e_conjs):
+                                kept_e = " and ".join(c for j, c in enumerate(e_conjs) if j != ci)
+                                conj_args = [*ef_args[:pi], kept_e, *ef_args[pi + 1 :]]
+                                conj_call = f"{ef_name}({', '.join(conj_args)})"
+                                new_cl_conj = (
+                                    clauses_text[:a_start]
+                                    + f"{apply_kw} {conj_call}"
+                                    + (" " + clauses_text[a_next:].lstrip() if clauses_text[a_next:].strip() else "")
+                                )
+                                _add_mutant(
+                                    f"{loc}{stripped}  [drop {apply_kw} guard conjunct: {conj}]",
+                                    _replace_line(idx, f"{line_prefix} {new_cl_conj}".rstrip()),
+                                    allow_mode,
+                                    "weaken_guard_conjunct",
+                                )
 
     in_pool_block = False
     pending_allow_mode: str | None = None
@@ -848,7 +919,7 @@ def run_declarative_meta(
     )
     if not mutants:
         print(
-            "[meta] FAIL: no mutants generated (no when / guard / assume / rule / deny / fair clauses); "
+            "[meta] FAIL: no mutants generated (no when / guard / apply / assume / rule / deny / fair clauses); "
             "nothing was shown to matter."
         )
         return 1
