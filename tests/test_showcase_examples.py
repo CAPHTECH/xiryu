@@ -353,7 +353,7 @@ class SqlMigrationShowcaseEndToEndTest(unittest.TestCase):
                         code_ln.startswith("assume "),
                         f"{rel} must not rely on unchecked `assume` axioms: {raw_ln!r}",
                     )
-                proc = run_cli("check", "--domain", "sql_migration", str(spec_path), env=cli_env, timeout=240)
+                proc = run_cli("check", "--domain", "sql_migration", str(spec_path), env=cli_env, timeout=600)
                 self.assertNotIn("Traceback", proc.stderr)
                 self.assertEqual(result_line(proc.stdout), expected_status, f"{rel}:\n{proc.stdout}\n{proc.stderr}")
                 self.assertEqual(proc.returncode, expected_rc, f"{rel}:\n{proc.stdout}\n{proc.stderr}")

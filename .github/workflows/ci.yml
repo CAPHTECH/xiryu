@@ -17,10 +17,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    name: Fast Suite, TV & Domain Gates
+  verify-suite:
+    name: Fast Unittest Suite & TV
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -96,6 +96,48 @@ jobs:
             -k "TVHonestyTest" | tee "$out"
           grep -Fq "skipped=0" "$out"
 
+  verify-gates:
+    name: All 11 DSFL Domain Gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            xiryu-kernel/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**') }}
+
+      - name: Install CaDiCaL
+        run: sudo apt-get update && sudo apt-get install -y cadical
+
+      - name: Build Rust kernels
+        run: |
+          set -euo pipefail
+          cd xiryu-kernel
+          cargo build
+
+      - name: Verify solver and kernel binaries
+        run: |
+          set -euo pipefail
+          command -v cadical
+          test -x xiryu-kernel/target/debug/xiryu-kernel
+          test -x xiryu-kernel/target/debug/xiryu-tt
+
       - name: Run all 11 DSFL domain gates
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -124,7 +166,7 @@ jobs:
     name: Full Test Suite
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

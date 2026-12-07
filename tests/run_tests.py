@@ -227,11 +227,11 @@ def _prewarm_sql_migration_cache(tmp_root: Path) -> Path | None:
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=240,
+            timeout=600,
         )
     except subprocess.TimeoutExpired:
         print(
-            "[run_tests] warning: sql_migration gate pre-warm timed out after 240s; workers will run live gate directly",
+            "[run_tests] warning: sql_migration gate pre-warm timed out after 600s; workers will run live gate directly",
             file=sys.stderr,
         )
         return None

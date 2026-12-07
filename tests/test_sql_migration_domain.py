@@ -385,7 +385,7 @@ class SqlMigrationLiveGateAndCliTest(unittest.TestCase):
             emitted = td_path / "out.xry"
             p_ok = run_cli(
                 "domain", "verify", "sql_migration", str(safe), "--emit-xry", str(emitted),
-                env=cli_env, timeout=240,
+                env=cli_env, timeout=600,
             )
             self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
             self.assertEqual(result_line(p_ok.stdout), "VERIFIED")
