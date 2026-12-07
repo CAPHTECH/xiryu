@@ -1,0 +1,3 @@
+# Cross-domain refinement map: v2 async workflow (`workflow`) -> v1 public payment contract (`state_machine`)
+state := case (state == received or state == fraud_screening or state == gateway_retry) -> pending | (state == auth_webhook_ok or state == settlement_queued) -> authorized | (state == settled) -> captured
+auth_cleared := risk_passed and gateway_authed

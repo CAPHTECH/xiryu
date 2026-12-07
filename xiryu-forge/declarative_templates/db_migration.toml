@@ -1,0 +1,161 @@
+[domain]
+name = "db_migration"
+extends = "cluster"
+description = "Zero-downtime database schema migration DSFL (Expand-Contract phases, concurrent v1/v2 pods, backfill/cutover safety, and fair completion)"
+default_mode = "induction"
+allowed_modes = ["bmc", "induction", "ltl", "ltl_complete"]
+default_steps = 1
+
+[exprs.has_legacy_writer]
+params = [{ name = "p", type = "pool" }]
+expr = "exists(pod in {p}: pod.healthy and pod.mode == v1_legacy)"
+
+[exprs.all_pods_cutover]
+params = [{ name = "p", type = "pool" }]
+expr = "forall(pod in {p}: not pod.healthy or pod.mode == v2_new)"
+
+[properties.no_broken_client_io]
+kind = "forbid"
+optional_when = true
+params = [{ name = "io_err", type = "expr" }]
+expr = "({io_err}) and ({when})"
+
+[properties.no_unmigrated_cutover]
+kind = "forbid"
+optional_when = true
+params = [{ name = "cutover_flag", type = "flag" }, { name = "unbackfilled_flag", type = "flag" }]
+distinct_params = [["cutover_flag", "unbackfilled_flag"]]
+expr = "({cutover_flag}) and ({unbackfilled_flag}) and ({when})"
+
+[properties.no_constraint_crash]
+kind = "forbid"
+optional_when = true
+params = [{ name = "constraint_cond", type = "expr" }]
+expr = "({constraint_cond}) and ({when})"
+
+[properties.migration_completes]
+kind = "eventually"
+params = [{ name = "done_cond", type = "expr" }]
+expr = "{done_cond}"
+
+[[examples]]
+name = "expand_contract_safety_verified"
+expect = "VERIFIED"
+spec = """
+mode bmc
+steps 7
+pool pods 2 {
+  healthy: bool = true
+  mode: enum(v1_legacy, v1_dual, v2_new) = v1_legacy
+}
+var new_col_present
+var old_col_present
+var has_unbackfilled_row
+var new_col_not_null
+var reads_on_new
+
+init not new_col_present and old_col_present and has_unbackfilled_row and not new_col_not_null and not reads_on_new
+
+action expand_add_new_col: when not new_col_present and old_col_present set new_col_present
+action roll_dual_write(p in pods): p.healthy and p.mode == v1_legacy and new_col_present => next(p.mode) == v1_dual
+action legacy_write(p in pods): when p.healthy and p.mode == v1_legacy and old_col_present set has_unbackfilled_row
+action backfill_rows: when new_col_present and has_unbackfilled_row and not has_legacy_writer(pods) clear has_unbackfilled_row
+action enforce_not_null: when new_col_present and not has_unbackfilled_row and not has_legacy_writer(pods) and not new_col_not_null set new_col_not_null
+action switch_reads_to_new: when new_col_not_null and not has_unbackfilled_row and not reads_on_new set reads_on_new
+action roll_v2_reader(p in pods): p.healthy and p.mode == v1_dual and reads_on_new => next(p.mode) == v2_new
+action contract_drop_old_col: when reads_on_new and new_col_not_null and old_col_present and all_pods_cutover(pods) clear old_col_present
+
+no_broken_client_io (not old_col_present and exists(p in pods: p.healthy and p.mode != v2_new)) or (not new_col_present and exists(p in pods: p.healthy and p.mode != v1_legacy))
+no_unmigrated_cutover reads_on_new has_unbackfilled_row
+no_constraint_crash new_col_not_null when has_unbackfilled_row or exists(p in pods: p.healthy and p.mode == v1_legacy)
+"""
+
+[[examples]]
+name = "expand_contract_completion_verified"
+expect = "VERIFIED"
+spec = """
+mode ltl_complete
+steps 7
+pool pods 1 {
+  healthy: bool = true
+  mode: enum(v1_legacy, v1_dual, v2_new) = v1_legacy
+}
+var new_col_present
+var old_col_present
+var has_unbackfilled_row
+var new_col_not_null
+
+init not new_col_present and old_col_present and has_unbackfilled_row and not new_col_not_null
+
+action expand_col: when not new_col_present and old_col_present set new_col_present
+action roll_dual(p in pods): p.healthy and p.mode == v1_legacy and new_col_present => next(p.mode) == v1_dual
+action backfill: when new_col_present and has_unbackfilled_row and not has_legacy_writer(pods) clear has_unbackfilled_row
+action lock_not_null: when new_col_present and not has_unbackfilled_row and not has_legacy_writer(pods) and not new_col_not_null set new_col_not_null
+action roll_v2(p in pods): p.healthy and p.mode == v1_dual and new_col_not_null => next(p.mode) == v2_new
+action contract_old: when new_col_not_null and old_col_present and all_pods_cutover(pods) clear old_col_present
+action live_traffic: true => true
+
+weak_fair expand_col
+weak_fair roll_dual
+weak_fair backfill
+weak_fair lock_not_null
+weak_fair roll_v2
+weak_fair contract_old
+
+migration_completes not old_col_present and new_col_not_null
+"""
+
+[[examples]]
+name = "broken_client_io_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+pool pods 1 {
+  healthy: bool = true
+  mode: enum(v1_legacy, v2_new) = v1_legacy
+}
+var old_col_present
+init old_col_present
+action premature_drop: when old_col_present clear old_col_present
+no_broken_client_io not old_col_present and exists(p in pods: p.healthy and p.mode == v1_legacy)
+"""
+
+[[examples]]
+name = "unmigrated_cutover_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+var has_unbackfilled_row
+var reads_on_new
+init has_unbackfilled_row and not reads_on_new
+action premature_cutover: when not reads_on_new set reads_on_new
+no_unmigrated_cutover reads_on_new has_unbackfilled_row
+"""
+
+[[examples]]
+name = "constraint_crash_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+var has_unbackfilled_row
+var new_col_not_null
+init has_unbackfilled_row and not new_col_not_null
+action premature_not_null: when not new_col_not_null set new_col_not_null
+no_constraint_crash new_col_not_null when has_unbackfilled_row
+"""
+
+[[examples]]
+name = "migration_stalled_violation"
+expect = "VIOLATION"
+spec = """
+mode ltl_complete
+steps 2
+var old_col_present
+init old_col_present
+action contract_old: when old_col_present clear old_col_present
+action stall: true => true
+migration_completes not old_col_present
+"""

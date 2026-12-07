@@ -45,6 +45,29 @@ PROVE_EXPECTED = {
         "QED [config_policy_auth_when_law]",
         "QED [protocol_invariant_strengthening]",
     ],
+    "tt_universal/universal_invariants.xrytt": [
+        "QED [eq_symm]",
+        "QED [eq_trans]",
+        "QED [cong_succ]",
+        "QED [add]",
+        "QED [add_zero_r]",
+        "QED [add_succ_r]",
+        "QED [add_assoc]",
+        "QED [add_comm]",
+        "QED [ledger_transfer_conservation]",
+        "QED [le_nat]",
+        "QED [lt_nat]",
+        "QED [le_refl]",
+        "QED [lt_irrefl]",
+        "QED [epoch_step_strict]",
+        "QED [max_nat]",
+        "QED [max_zero_r]",
+        "QED [max_nat_idempotent]",
+        "QED [max_nat_comm]",
+        "QED [max_nat_assoc]",
+        "QED [le_max_left]",
+        "QED [le_max_right]",
+    ],
 }
 # Inputs exercised together by tests/test_refine.py.
 REFINE_EXAMPLE = {"refine/design.xry", "refine/requirements.xry", "refine/map.txt"}
@@ -68,6 +91,25 @@ DECLARATIVE_EXAMPLES = {
     "infra/k8s_unsafe_extracted.dsl",
     "infra/k8s_policy_safe.dsl",
     "infra/k8s_policy_unsafe.dsl",
+    "db/expand_contract_safe.dsl",
+    "db/expand_contract_unsafe.dsl",
+    "db/write_skew_isolation_safe.dsl",
+    "db/write_skew_isolation_unsafe.dsl",
+    "db/soft_delete_fk_safe.dsl",
+    "db/soft_delete_fk_unsafe.dsl",
+    "api/idempotent_saga_safe.dsl",
+    "api/idempotent_saga_unsafe.dsl",
+    "api/multitenant_bola_safe.dsl",
+    "api/multitenant_bola_unsafe.dsl",
+    "api/payment_v1_req.dsl",
+    "api/payment_v2_design.dsl",
+    "api/payment_v1_v2_map.txt",
+    "mobile/offline_sync_safe.dsl",
+    "mobile/offline_sync_unsafe.dsl",
+    "mobile/token_refresh_safe.dsl",
+    "mobile/token_refresh_unsafe.dsl",
+    "web/checkout_race_safe.dsl",
+    "web/checkout_race_unsafe.dsl",
 }
 # Raw CNF/DRAT pairs checked directly by the kernel.
 KERNEL_EXPECTED = {
@@ -85,7 +127,7 @@ DOCS = {
     "infra/fixtures/tf_plan_unsafe.json",
 }
 # Built-in declarative templates + expected infra example verdicts.
-INFRA_TEMPLATES = ("cluster", "config_policy")
+INFRA_TEMPLATES = ("cluster", "config_policy", "db_migration")
 INFRA_CHECK_EXPECTED = {
     "infra/rolling_deploy_safe.dsl": ("cluster", "VERIFIED", 0),
     "infra/rolling_deploy_unsafe.dsl": ("cluster", "VIOLATION", 1),

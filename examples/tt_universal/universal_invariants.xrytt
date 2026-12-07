@@ -1,0 +1,298 @@
+; Unbounded Lean-Style Dependent-Type Proofs in xiryu-tt (`universal_invariants.xrytt`)
+;
+; Every theorem below quantifies universally over ALL natural numbers (`Pi ... Nat`)
+; with zero upper bounds or finite-table clamping, verified by the minimal Rust
+; Martin-Lof Type Theory kernel (`xiryu-tt`) via `NatRec` and `EqRec`:
+;   1. Unbounded Ledger Conservation: `add_assoc`, `add_comm`, `ledger_transfer_conservation`
+;   2. Unbounded Fencing-Token / Lamport Clock Strict Order: `le_refl`, `lt_irrefl`, `epoch_step_strict`
+;   3. Unbounded Join-Semilattice Version Merge: `max_nat_idempotent`, `max_nat_comm`,
+;      `max_nat_assoc`, `le_max_left`, `le_max_right`
+
+; ---------------------------------------------------------------------------
+; 0. Equality Reasoning Combinators (`eq_symm`, `eq_trans`, `cong_succ`)
+; ---------------------------------------------------------------------------
+
+(def eq_symm
+  (Pi ((A (Type 0)) (x A) (y A)) (-> (Eq A x y) (Eq A y x)))
+  (Lam ((A (Type 0)) (x A) (y A) (h (Eq A x y)))
+    (EqRec A x (Lam z A (Eq A z x)) (Refl A x) y h)))
+
+(def eq_trans
+  (Pi ((A (Type 0)) (x A) (y A) (z A)) (-> (Eq A x y) (Eq A y z) (Eq A x z)))
+  (Lam ((A (Type 0)) (x A) (y A) (z A) (h1 (Eq A x y)) (h2 (Eq A y z)))
+    (EqRec A y (Lam w A (Eq A x w)) h1 z h2)))
+
+(def cong_succ
+  (Pi ((x Nat) (y Nat)) (-> (Eq Nat x y) (Eq Nat (Succ x) (Succ y))))
+  (Lam ((x Nat) (y Nat) (h (Eq Nat x y)))
+    (EqRec Nat x (Lam z Nat (Eq Nat (Succ x) (Succ z))) (Refl Nat (Succ x)) y h)))
+
+; ---------------------------------------------------------------------------
+; 1. Unbounded Ledger Conservation (`forall rem amt recv : Nat`)
+; ---------------------------------------------------------------------------
+
+(def add
+  (-> Nat Nat Nat)
+  (Lam ((x Nat) (y Nat))
+    (NatRec (Lam _ Nat Nat) y (Lam ((_ Nat) (ih Nat)) (Succ ih)) x)))
+
+(def add_zero_r
+  (Pi n Nat (Eq Nat (App add n Zero) n))
+  (Lam n Nat
+    (NatRec
+      (Lam k Nat (Eq Nat (App add k Zero) k))
+      (Refl Nat Zero)
+      (Lam ((k Nat) (ih (Eq Nat (App add k Zero) k)))
+        (App cong_succ (App add k Zero) k ih))
+      n)))
+
+(def add_succ_r
+  (Pi ((n Nat) (m Nat)) (Eq Nat (App add n (Succ m)) (Succ (App add n m))))
+  (Lam ((n Nat) (m Nat))
+    (NatRec
+      (Lam k Nat (Eq Nat (App add k (Succ m)) (Succ (App add k m))))
+      (Refl Nat (Succ m))
+      (Lam ((k Nat) (ih (Eq Nat (App add k (Succ m)) (Succ (App add k m)))))
+        (App cong_succ (App add k (Succ m)) (Succ (App add k m)) ih))
+      n)))
+
+; Theorem: forall a b c : Nat, (a + b) + c = a + (b + c)
+(def add_assoc
+  (Pi ((a Nat) (b Nat) (c Nat))
+    (Eq Nat (App add (App add a b) c) (App add a (App add b c))))
+  (Lam ((a Nat) (b Nat) (c Nat))
+    (NatRec
+      (Lam k Nat (Eq Nat (App add (App add k b) c) (App add k (App add b c))))
+      (Refl Nat (App add b c))
+      (Lam ((k Nat) (ih (Eq Nat (App add (App add k b) c) (App add k (App add b c)))))
+        (App cong_succ (App add (App add k b) c) (App add k (App add b c)) ih))
+      a)))
+
+; Theorem: forall a b : Nat, a + b = b + a
+(def add_comm
+  (Pi ((a Nat) (b Nat)) (Eq Nat (App add a b) (App add b a)))
+  (Lam ((a Nat) (b Nat))
+    (NatRec
+      (Lam k Nat (Eq Nat (App add k b) (App add b k)))
+      (App eq_symm Nat (App add b Zero) b (App add_zero_r b))
+      (Lam ((k Nat) (ih (Eq Nat (App add k b) (App add b k))))
+        (App eq_trans
+          Nat
+          (Succ (App add k b))
+          (Succ (App add b k))
+          (App add b (Succ k))
+          (App cong_succ (App add k b) (App add b k) ih)
+          (App eq_symm Nat (App add b (Succ k)) (Succ (App add b k)) (App add_succ_r b k))))
+      a)))
+
+; Universal Ledger Transfer Conservation:
+; For ANY remaining sender balance `rem : Nat`, transfer amount `amt : Nat`,
+; and initial receiver balance `recv : Nat` (so sender initially holds `rem + amt`),
+; total system funds before `((rem + amt) + recv)` equal total funds after `(rem + (recv + amt))`.
+(def ledger_transfer_conservation
+  (Pi ((rem Nat) (amt Nat) (recv Nat))
+    (Eq Nat (App add (App add rem amt) recv) (App add rem (App add recv amt))))
+  (Lam ((rem Nat) (amt Nat) (recv Nat))
+    (App eq_trans
+      Nat
+      (App add (App add rem amt) recv)
+      (App add rem (App add amt recv))
+      (App add rem (App add recv amt))
+      (App add_assoc rem amt recv)
+      (EqRec
+        Nat
+        (App add amt recv)
+        (Lam z Nat (Eq Nat (App add rem (App add amt recv)) (App add rem z)))
+        (Refl Nat (App add rem (App add amt recv)))
+        (App add recv amt)
+        (App add_comm amt recv)))))
+
+; ---------------------------------------------------------------------------
+; 2. Unbounded Fencing-Token / Lamport Clock Strict Order (`forall n : Nat`)
+; ---------------------------------------------------------------------------
+
+(def le_nat
+  (-> Nat Nat Nat)
+  (Lam ((x Nat) (y Nat))
+    (App
+      (NatRec
+        (Lam _ Nat (-> Nat Nat))
+        (Lam _ Nat (Succ Zero))
+        (Lam ((_ Nat) (ih (-> Nat Nat)))
+          (Lam m Nat
+            (NatRec (Lam _ Nat Nat) Zero (Lam ((m_pred Nat) (_ Nat)) (App ih m_pred)) m)))
+        x)
+      y)))
+
+(def lt_nat
+  (-> Nat Nat Nat)
+  (Lam ((x Nat) (y Nat))
+    (App le_nat (Succ x) y)))
+
+; Theorem: forall n : Nat, le_nat n n = 1
+(def le_refl
+  (Pi n Nat (Eq Nat (App le_nat n n) (Succ Zero)))
+  (Lam n Nat
+    (NatRec
+      (Lam k Nat (Eq Nat (App le_nat k k) (Succ Zero)))
+      (Refl Nat (Succ Zero))
+      (Lam ((k Nat) (ih (Eq Nat (App le_nat k k) (Succ Zero)))) ih)
+      n)))
+
+; Theorem: forall n : Nat, lt_nat n n = 0 (no fencing token is ever strictly newer than itself)
+(def lt_irrefl
+  (Pi n Nat (Eq Nat (App lt_nat n n) Zero))
+  (Lam n Nat
+    (NatRec
+      (Lam k Nat (Eq Nat (App lt_nat k k) Zero))
+      (Refl Nat Zero)
+      (Lam ((k Nat) (ih (Eq Nat (App lt_nat k k) Zero))) ih)
+      n)))
+
+; Theorem: forall n : Nat, lt_nat n (Succ n) = 1 (advancing epoch strictly advances fencing token)
+(def epoch_step_strict
+  (Pi n Nat (Eq Nat (App lt_nat n (Succ n)) (Succ Zero)))
+  (Lam n Nat
+    (NatRec
+      (Lam k Nat (Eq Nat (App lt_nat k (Succ k)) (Succ Zero)))
+      (Refl Nat (Succ Zero))
+      (Lam ((k Nat) (ih (Eq Nat (App lt_nat k (Succ k)) (Succ Zero)))) ih)
+      n)))
+
+; ---------------------------------------------------------------------------
+; 3. Unbounded Join-Semilattice Version / CRDT Merge (`forall a b c : Nat`)
+; ---------------------------------------------------------------------------
+
+(def max_nat
+  (-> Nat Nat Nat)
+  (Lam ((x Nat) (y Nat))
+    (App
+      (NatRec
+        (Lam _ Nat (-> Nat Nat))
+        (Lam m Nat m)
+        (Lam ((k Nat) (ih (-> Nat Nat)))
+          (Lam m Nat
+            (NatRec
+              (Lam _ Nat Nat)
+              (Succ k)
+              (Lam ((m_pred Nat) (_ Nat)) (Succ (App ih m_pred)))
+              m)))
+        x)
+      y)))
+
+(def max_zero_r
+  (Pi a Nat (Eq Nat (App max_nat a Zero) a))
+  (Lam a Nat
+    (NatRec
+      (Lam k Nat (Eq Nat (App max_nat k Zero) k))
+      (Refl Nat Zero)
+      (Lam ((k Nat) (_ (Eq Nat (App max_nat k Zero) k))) (Refl Nat (Succ k)))
+      a)))
+
+; Semilattice Idempotence: forall a : Nat, max_nat a a = a
+(def max_nat_idempotent
+  (Pi a Nat (Eq Nat (App max_nat a a) a))
+  (Lam a Nat
+    (NatRec
+      (Lam k Nat (Eq Nat (App max_nat k k) k))
+      (Refl Nat Zero)
+      (Lam ((k Nat) (ih (Eq Nat (App max_nat k k) k)))
+        (App cong_succ (App max_nat k k) k ih))
+      a)))
+
+; Semilattice Commutativity: forall a b : Nat, max_nat a b = max_nat b a
+(def max_nat_comm
+  (Pi ((a Nat) (b Nat)) (Eq Nat (App max_nat a b) (App max_nat b a)))
+  (Lam ((a Nat) (b Nat))
+    (App
+      (NatRec
+        (Lam k Nat (Pi m Nat (Eq Nat (App max_nat k m) (App max_nat m k))))
+        (Lam m Nat
+          (App eq_symm Nat (App max_nat m Zero) m (App max_zero_r m)))
+        (Lam ((k Nat) (ih (Pi m Nat (Eq Nat (App max_nat k m) (App max_nat m k)))))
+          (Lam m Nat
+            (NatRec
+              (Lam v Nat (Eq Nat (App max_nat (Succ k) v) (App max_nat v (Succ k))))
+              (Refl Nat (Succ k))
+              (Lam ((v_pred Nat) (_ (Eq Nat (App max_nat (Succ k) v_pred) (App max_nat v_pred (Succ k)))))
+                (App cong_succ (App max_nat k v_pred) (App max_nat v_pred k) (App ih v_pred)))
+              m)))
+        a)
+      b)))
+
+; Semilattice Associativity: forall a b c : Nat, max_nat (max_nat a b) c = max_nat a (max_nat b c)
+(def max_nat_assoc
+  (Pi ((a Nat) (b Nat) (c Nat))
+    (Eq Nat (App max_nat (App max_nat a b) c) (App max_nat a (App max_nat b c))))
+  (Lam ((a Nat) (b Nat) (c Nat))
+    (App
+      (NatRec
+        (Lam k Nat
+          (Pi ((m Nat) (p Nat))
+            (Eq Nat (App max_nat (App max_nat k m) p) (App max_nat k (App max_nat m p)))))
+        (Lam ((m Nat) (p Nat))
+          (Refl Nat (App max_nat m p)))
+        (Lam ((k Nat)
+              (ih (Pi ((m Nat) (p Nat))
+                    (Eq Nat (App max_nat (App max_nat k m) p) (App max_nat k (App max_nat m p))))))
+          (Lam ((m Nat) (p Nat))
+            (App
+              (NatRec
+                (Lam v Nat
+                  (Pi q Nat
+                    (Eq Nat (App max_nat (App max_nat (Succ k) v) q) (App max_nat (Succ k) (App max_nat v q)))))
+                (Lam q Nat
+                  (Refl Nat (App max_nat (Succ k) q)))
+                (Lam ((v_pred Nat)
+                      (_ (Pi q Nat
+                           (Eq Nat (App max_nat (App max_nat (Succ k) v_pred) q) (App max_nat (Succ k) (App max_nat v_pred q))))))
+                  (Lam q Nat
+                    (NatRec
+                      (Lam w Nat
+                        (Eq Nat (App max_nat (App max_nat (Succ k) (Succ v_pred)) w)
+                                (App max_nat (Succ k) (App max_nat (Succ v_pred) w))))
+                      (Refl Nat (Succ (App max_nat k v_pred)))
+                      (Lam ((w_pred Nat)
+                            (_ (Eq Nat (App max_nat (App max_nat (Succ k) (Succ v_pred)) w_pred)
+                                       (App max_nat (Succ k) (App max_nat (Succ v_pred) w_pred)))))
+                        (App cong_succ
+                          (App max_nat (App max_nat k v_pred) w_pred)
+                          (App max_nat k (App max_nat v_pred w_pred))
+                          (App ih v_pred w_pred)))
+                      q)))
+                m)
+              p)))
+        a)
+      b
+      c)))
+
+; Semilattice Monotonicity / Upper-Bound Absorption (left): forall a b : Nat, le_nat a (max_nat a b) = 1
+(def le_max_left
+  (Pi ((a Nat) (b Nat)) (Eq Nat (App le_nat a (App max_nat a b)) (Succ Zero)))
+  (Lam ((a Nat) (b Nat))
+    (App
+      (NatRec
+        (Lam k Nat (Pi m Nat (Eq Nat (App le_nat k (App max_nat k m)) (Succ Zero))))
+        (Lam _ Nat (Refl Nat (Succ Zero)))
+        (Lam ((k Nat) (ih (Pi m Nat (Eq Nat (App le_nat k (App max_nat k m)) (Succ Zero)))))
+          (Lam m Nat
+            (NatRec
+              (Lam v Nat (Eq Nat (App le_nat (Succ k) (App max_nat (Succ k) v)) (Succ Zero)))
+              (App le_refl k)
+              (Lam ((v_pred Nat) (_ (Eq Nat (App le_nat (Succ k) (App max_nat (Succ k) v_pred)) (Succ Zero))))
+                (App ih v_pred))
+              m)))
+        a)
+      b)))
+
+; Semilattice Monotonicity / Upper-Bound Absorption (right): forall a b : Nat, le_nat b (max_nat a b) = 1
+(def le_max_right
+  (Pi ((a Nat) (b Nat)) (Eq Nat (App le_nat b (App max_nat a b)) (Succ Zero)))
+  (Lam ((a Nat) (b Nat))
+    (EqRec
+      Nat
+      (App max_nat b a)
+      (Lam z Nat (Eq Nat (App le_nat b z) (Succ Zero)))
+      (App le_max_left b a)
+      (App max_nat a b)
+      (App eq_symm Nat (App max_nat a b) (App max_nat b a) (App max_nat_comm a b)))))
