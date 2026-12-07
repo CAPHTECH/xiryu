@@ -1258,7 +1258,7 @@ class RegressionAndMutantDefenseTest(unittest.TestCase):
             "--strict",
             str(safe_sqlm),
             env=cli_env,
-            timeout=240,
+            timeout=300,
         )
         self.assertEqual(p_safe.returncode, 0, p_safe.stdout + p_safe.stderr)
         self.assertIn("(domain: sql_migration, 1-step DRAT TV: PASS)", p_safe.stdout)

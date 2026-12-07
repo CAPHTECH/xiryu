@@ -889,14 +889,24 @@ def parse_sqlm(text: str) -> SqlMigSpec:
         if t.soft_delete_col is not None or t.name in rel_sdel_tables or t.name in assume_sd_tables
     )
 
-    min_horizon = len(steps_list) + (1 if releases_list else 0)
+    has_sdel_traffic = any(r.soft_deletes for r in releases_list)
+    extra_post = 2 if (releases_list and (allow_rollback or has_sdel_traffic)) else (1 if releases_list else 0)
+    min_horizon = len(steps_list) + extra_post
     if horizon is not None:
         if horizon < min_horizon:
+            detail_parts: list[str] = []
+            if releases_list:
+                detail_parts.append("post-migration release traffic")
+                if allow_rollback:
+                    detail_parts.append("rollback")
+                if has_sdel_traffic:
+                    detail_parts.append("soft-delete traffic")
+            extra_desc = f" plus {' + '.join(detail_parts)}" if detail_parts else ""
             raise _err(
                 horizon_line,
-                f"horizon {horizon} is too short for {len(steps_list)} migration step(s)"
-                + (" plus post-migration release traffic" if releases_list else "")
-                + f" (minimum {min_horizon})",
+                f"horizon {horizon} is too short for {len(steps_list)} migration step(s){extra_desc}: "
+                f"minimum execution lower bound is {min_horizon} "
+                f"(deeper interleavings may require a larger horizon, or omit `horizon` to use default {len(steps_list) + 4})",
             )
         eff_horizon = horizon
     else:

@@ -955,13 +955,23 @@ def _parse_program(text: str) -> dict:
 
     rel_sdel_set = {tn for r in releases for tn in r["soft_deletes"]}
     sd_tables = [tn for tn in table_order if t_sd_col[tn] is not None or tn in rel_sdel_set or tn in assume_sd_t]
-    min_horizon = len(steps) + (1 if releases else 0)
+    has_sdel_traffic = any(r["soft_deletes"] for r in releases)
+    extra_post = 2 if (releases and (allow_rollback or has_sdel_traffic)) else (1 if releases else 0)
+    min_horizon = len(steps) + extra_post
     if horizon is not None:
         if horizon < min_horizon:
+            detail_parts: list[str] = []
+            if releases:
+                detail_parts.append("post-migration release traffic")
+                if allow_rollback:
+                    detail_parts.append("rollback")
+                if has_sdel_traffic:
+                    detail_parts.append("soft-delete traffic")
+            extra_desc = f" plus {' + '.join(detail_parts)}" if detail_parts else ""
             raise ValueError(
-                f"line {horizon_ln}: horizon {horizon} is too short for {len(steps)} migration step(s)"
-                + (" plus post-migration traffic" if releases else "")
-                + f" (minimum {min_horizon})"
+                f"line {horizon_ln}: horizon {horizon} is too short for {len(steps)} migration step(s){extra_desc}: "
+                f"minimum execution lower bound is {min_horizon} "
+                f"(deeper interleavings may require a larger horizon, or omit `horizon` to use default {len(steps) + 4})"
             )
         eff_horizon = horizon
     else:

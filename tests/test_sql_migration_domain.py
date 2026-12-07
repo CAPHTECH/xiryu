@@ -86,6 +86,23 @@ class SqlMigrationNegativeSpecTest(unittest.TestCase):
                 "horizon_too_short_eq_m_with_rel",
                 "horizon 1\ntable t { col id pk }\nrelease r0 { reads: [t.id] }\nmigration { set_default t.id }\n",
             ),
+            (
+                "horizon_too_short_rollback_m_plus_1",
+                "horizon 4\n"
+                "table users { col id pk default; col legacy_token nullable }\n"
+                "release v1 { reads: [users.id, users.legacy_token]; writes: [users.id, users.legacy_token] }\n"
+                "release v2 { reads: [users.id]; writes: [users.id] }\n"
+                "initial_release v1\n"
+                "migration allow_rollback { rolling_deploy v1 -> v2; drop_column users.legacy_token }\n",
+            ),
+            (
+                "horizon_too_short_sdel_m_plus_1",
+                "horizon 2\n"
+                "table users { col id pk; col deleted_at nullable soft_delete }\n"
+                "table orders { col id pk; col user_id nullable }\n"
+                "release v1 { reads: [orders.id]; soft_deletes: [users] }\n"
+                "migration { add_fk orders.user_id -> users.id on_delete restrict not_valid }\n",
+            ),
             ("horizon_leading_zero", "horizon 05\ntable t { col id pk }\n"),
             ("dup_horizon", "horizon 4\nhorizon 5\ntable t { col id pk }\n"),
             (
@@ -250,6 +267,61 @@ class SqlMigrationSemanticsTest(unittest.TestCase):
         ]) + "\n"
         self.assertIn("steps 27", trans.translate(default_h_long))
         self.assertEqual(ref.evaluate(default_h_long)["status"], "VIOLATION")
+
+    def test_horizon_lower_bound_rollback_and_soft_delete_regressions(self) -> None:
+        trans, ref, _gen, _faults = _load_sqlm_modules()
+        rb_tmpl = """
+        dialect postgres
+        horizon {h}
+        table users {{
+          col id pk default
+          col legacy_token nullable
+        }}
+        release v1 {{ reads: [users.id, users.legacy_token]; writes: [users.id, users.legacy_token] }}
+        release v2 {{ reads: [users.id]; writes: [users.id] }}
+        initial_release v1
+        migration allow_rollback {{
+          rolling_deploy v1 -> v2
+          drop_column users.legacy_token
+        }}
+        """
+        with self.assertRaises(ValueError) as cm_rb:
+            trans.translate(rb_tmpl.format(h=4))
+        self.assertIn("minimum execution lower bound is 5", str(cm_rb.exception))
+        with self.assertRaises(ValueError):
+            ref.evaluate(rb_tmpl.format(h=4))
+        self.assertEqual(ref.evaluate(rb_tmpl.format(h=5))["status"], "VIOLATION")
+        sem_rb = domain_tv.parse_semantics(json.loads(json.dumps(ref.semantics(rb_tmpl.format(h=5)))))
+        self.assertEqual(domain_tv.explore(sem_rb).status, "VIOLATION")
+
+        sd_tmpl = """
+        dialect postgres
+        horizon {h}
+        table users {{
+          col id pk
+          col deleted_at nullable soft_delete
+        }}
+        table orders {{
+          col id pk
+          col user_id nullable
+        }}
+        release v1 {{
+          reads: [orders.id]
+          soft_deletes: [users]
+        }}
+        migration {{
+          add_fk orders.user_id -> users.id on_delete restrict not_valid
+        }}
+        check soft_delete_integrity
+        """
+        with self.assertRaises(ValueError) as cm_sd:
+            trans.translate(sd_tmpl.format(h=2))
+        self.assertIn("minimum execution lower bound is 3", str(cm_sd.exception))
+        with self.assertRaises(ValueError):
+            ref.evaluate(sd_tmpl.format(h=2))
+        self.assertEqual(ref.evaluate(sd_tmpl.format(h=3))["status"], "VIOLATION")
+        sem_sd = domain_tv.parse_semantics(json.loads(json.dumps(ref.semantics(sd_tmpl.format(h=3)))))
+        self.assertEqual(domain_tv.explore(sem_sd).status, "VIOLATION")
 
 
 @requires_cadical

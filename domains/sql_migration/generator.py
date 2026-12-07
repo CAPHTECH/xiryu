@@ -70,7 +70,7 @@ def _l31_probe(rng: Random, variant: int, batch: int) -> str:
     if variant == 2:
         return "\n".join([
             "dialect mysql",
-            "horizon 3",
+            "horizon 4",
             f"table {t0} {{",
             f"  col {c0} nullable",
             f"  col {c1} not_null default unique soft_delete",
@@ -180,6 +180,7 @@ def _l31_probe(rng: Random, variant: int, batch: int) -> str:
             f"  create_index {t0}.{c0} unique concurrently",
             *fk_steps,
             "}",
+            "check fk_integrity, read_write_safety",
         ]) + "\n"
 
     if variant == 5:
@@ -257,20 +258,21 @@ def _targeted_probe(rng: Random, index: int) -> tuple[str, dict] | None:
             "horizon 12",
             f"table {t} {{ col {c} pk }}",
             "migration {",
-            *(f"  set_default {t}.{c}" for _ in range(11)),
+            *(f"  drop_fk {t}.{c}" for _ in range(11)),
             f"  create_index {t}.{c}",
             "}",
+            "check zero_downtime_lock",
         ]) + "\n", {"kind": "chain_12_steps"}
 
     # Slot 11: 4-release allow_rollback VIOLATION hitting all 5 enum values + M26 + F02 at depth 8
     if mod == 11:
         t = f"{p}_t"
-        c0, c1 = f"{p}_id", f"{p}_old"
+        c1 = f"{p}_old"
         r0, r1, r2, r3 = f"{p}_r0", f"{p}_r1", f"{p}_r2", f"{p}_r3"
         return "\n".join([
             "dialect postgres",
             "horizon 8",
-            f"table {t} {{ col {c0} pk; col {c1} nullable }}",
+            f"table {t} {{ col {c1} nullable }}",
             f"release {r0} {{ reads: [] writes: [] }}",
             f"release {r1} {{ reads: [] writes: [] }}",
             f"release {r2} {{ reads: [] writes: [] }}",
@@ -284,6 +286,7 @@ def _targeted_probe(rng: Random, index: int) -> tuple[str, dict] | None:
             f"  complete_deploy {r3} -> {r0}",
             f"  drop_column {t}.{c1}",
             "}",
+            "check read_write_safety",
         ]) + "\n", {"kind": "enum5_rollback_violation"}
 
     # Slot 12: 4-release allow_rollback VERIFIED hitting init-free-enum, havoc-enum, M11, M18
@@ -292,14 +295,14 @@ def _targeted_probe(rng: Random, index: int) -> tuple[str, dict] | None:
         r0, r1, r2, r3 = f"{p}_r0", f"{p}_r1", f"{p}_r2", f"{p}_r3"
         return "\n".join([
             "dialect postgres",
-            "horizon 4",
+            "horizon 5",
             f"table {t0} {{",
             "  col id pk",
             "  col c_def not_null",
             "  col c_dnn not_null",
             "}",
-            f"release {r0} {{ reads: [{t0}.id] writes: [{t0}.id, {t0}.c_def, {t0}.c_dnn] }}",
-            f"release {r1} {{ reads: [{t0}.id] writes: [{t0}.id] }}",
+            f"release {r0} {{ reads: [] writes: [{t0}.id, {t0}.c_def, {t0}.c_dnn] }}",
+            f"release {r1} {{ reads: [] writes: [{t0}.id] }}",
             f"release {r2} {{ reads: [] writes: [] }}",
             f"release {r3} {{ reads: [{t0}.missing_col] writes: [] }}",
             f"initial_release {r0}",
@@ -308,6 +311,7 @@ def _targeted_probe(rng: Random, index: int) -> tuple[str, dict] | None:
             f"  drop_not_null {t0}.c_dnn",
             f"  start_deploy {r0} -> {r1}",
             "}",
+            "check read_write_safety",
         ]) + "\n", {"kind": "enum5_verified_pack"}
 
     if mod == 13:
@@ -342,21 +346,20 @@ def _targeted_probe(rng: Random, index: int) -> tuple[str, dict] | None:
 
     if mod == 16:
         t = f"{p}_t"
-        r0, r1 = f"{p}_v1", f"{p}_v2"
+        r0 = f"{p}_v1"
         return "\n".join([
             "dialect postgres",
-            "horizon 7",
+            "horizon 5",
             f"table {t} {{ col id pk }}",
             f"release {r0} {{ reads: [{t}.id] writes: [{t}.id] }}",
-            f"release {r1} {{ reads: [{t}.id, {t}.nc] writes: [{t}.id, {t}.nc] }}",
             f"initial_release {r0}",
             "migration {",
             f"  add_column {t}.nc nullable",
             f"  backfill {t}.nc",
-            f"  rolling_deploy {r0} -> {r1}",
             f"  add_check_not_null {t}.nc not_valid",
             f"  validate_check {t}.nc",
             "}",
+            "check backfill_safety",
         ]) + "\n", {"kind": "m04_m14_null_reintro"}
 
     if mod == 17:
@@ -473,7 +476,7 @@ def _targeted_probe(rng: Random, index: int) -> tuple[str, dict] | None:
         r0, r1 = f"{p}_v1", f"{p}_v2"
         return "\n".join([
             "dialect postgres",
-            "horizon 3",
+            "horizon 4",
             f"table {t0} {{ col id pk; col del nullable soft_delete }}",
             f"table {t1} {{ col id pk; col uid not_null; fk uid -> {t0}.id on_delete restrict }}",
             f"release {r0} {{ reads: [{t1}.id] writes: [] }}",
@@ -532,7 +535,7 @@ def _random_spec(rng: Random) -> tuple[str, dict]:
             return f"horizon 0\ntable {p}_t {{ col id pk }}\nmigration {{ set_default {p}_t.id }}\n", {"kind": "invalid_short_horizon"}
         return f"table {p}_t {{ col id pk }}\ncheck unknown_policy\n", {"kind": "invalid_policy"}
 
-    if roll < 0.28:
+    if roll < 0.19:
         dialect = rng.choice(["postgres", "mysql"])
         lines = [f"dialect {dialect}", "horizon 2"]
         for ti in range(4):
@@ -576,6 +579,7 @@ def _random_spec(rng: Random) -> tuple[str, dict]:
     nr = rng.choice([0, 1, 2])
     rels = [f"{p}_v{k}" for k in range(nr)]
     all_pairs = [(tn, cn) for tn, cs in t_cols.items() for cn in cs]
+    has_sdel_rel = False
     for rn in rels:
         rds = rng.sample(all_pairs, rng.randint(0, min(2, len(all_pairs))))
         wrs = rng.sample(all_pairs, rng.randint(0, min(2, len(all_pairs))))
@@ -584,15 +588,16 @@ def _random_spec(rng: Random) -> tuple[str, dict]:
         lines.append("  writes: [" + ", ".join(f"{t}.{c}" for t, c in wrs) + "]")
         if has_sd_t0 and rng.random() < 0.3:
             lines.append(f"  soft_deletes: [{tables[0]}]")
+            has_sdel_rel = True
         if nt >= 2 and rng.random() < 0.3:
             lines.append(f"  hard_deletes: [{tables[0]}]")
         lines.append("}")
     if rels and rng.random() < 0.8:
         lines.append(f"initial_release {rels[0]}")
 
-    allow_rb = " allow_rollback" if (len(rels) >= 2 and rng.random() < 0.4) else ""
+    allow_rb = " allow_rollback" if (len(rels) >= 2 and rng.random() < 0.25) else ""
     lines.append(f"migration{allow_rb} {{")
-    n_steps = rng.randint(1, 2)
+    n_steps = 1 if rng.random() < 0.8 else 2
     exp_steps = 0
     cur_rel_idx = 0
     added_new = False
@@ -618,7 +623,7 @@ def _random_spec(rng: Random) -> tuple[str, dict]:
             exp_steps += 1
         elif act == "set_nn":
             ln_opt = " lock_none" if (dialect == "mysql" and rng.random() < 0.6) else ""
-            if dialect == "postgres" and rng.random() < 0.5:
+            if dialect == "postgres" and rng.random() < 0.25:
                 lines.append(f"  add_check_not_null {tn}.{cn} not_valid")
                 lines.append(f"  validate_check {tn}.{cn}")
                 exp_steps += 2
@@ -650,8 +655,9 @@ def _random_spec(rng: Random) -> tuple[str, dict]:
             exp_steps += 1
     lines.append("}")
 
-    min_h = exp_steps + (1 if rels else 0)
-    extra_h = 1 if rng.random() < 0.2 else 0
+    extra_post = 2 if (rels and (bool(allow_rb) or has_sdel_rel)) else (1 if rels else 0)
+    min_h = exp_steps + extra_post
+    extra_h = 1 if rng.random() < 0.05 else 0
     header_lines.append(f"horizon {min_h + extra_h}")
 
     if rng.random() < 0.25:
