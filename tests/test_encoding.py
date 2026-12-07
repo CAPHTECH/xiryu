@@ -102,9 +102,13 @@ DECL_ERRORS = {
     "var not\nforbid a\n": "reserved word",
     "enum next = a | b\nforbid next==a\n": "reserved word",
     "int n -1..1\nforbid n==2\n": "'2' is not a declared value of int 'n'",
+    "int n -1..1\nforbid 2==n\n": "'2' is not a declared value of int 'n'",
+    "int n -1..1\nforbid n<2\n": "'2' is not a declared value of int 'n'",
+    "int n -1..1\nforbid -2<n\n": "'-2' is not a declared value of int 'n'",
     "int n -1..1\nforbid n==x\n": "'x' is not a declared value of int 'n'",
     "enum e = a | b\nforbid e\n": "'e' is an enum/int",
-    "var c\nvar d\nrule c==d\nforbid c\n": "comparing two variables is not supported",
+    "var c\nenum d = x | y\nrule c==d\nforbid c\n": "Cannot compare boolean `var` 'c' with enum 'd'",
+    "enum c = x | y\nenum d = x | z\nrule c==d\nforbid c==x\n": "enum value sets do not match",
 }
 
 

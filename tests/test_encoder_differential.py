@@ -312,7 +312,7 @@ class SpecErrorLineNumberTest(unittest.TestCase):
         ("mode bmc\nvar a\naction a: true => next.a\nforbid a\n", 3, "collides with a declared variable"),
         ("mode bmc\nvar a\nfair a\nforbid a\n", 3, "requires `mode ltl`"),
         ("mode ltl\nsteps 2\nvar a\nforbid a\neventually a\n", 4, "safety property"),
-        ("mode bmc\nvar a\nrule a # trailing\nforbid a\n", 3, "Trailing `#`"),
+        ("mode bmc\nint n 0..2\nrule 5 == n # trailing comment\nforbid n == 0\n", 3, "not a declared value"),
         ("mode bmc\nsteps 1\nvar a\ntrans unchanged()\nforbid a\n", 4, "requires at least one variable"),
     ]
 
@@ -602,12 +602,31 @@ class PetersonTest(unittest.TestCase):
         self.assertEqual(assert_matches_reference(self, unfair_text), "VIOLATION")
 
 
+def _has_out_of_range_direct_int_cmp(rspec: ref.Spec) -> bool:
+    exprs = list(rspec.inits + rspec.rules + rspec.trans + rspec.forbids + rspec.eventually + rspec.justices)
+    for a, b in rspec.always_eventually + rspec.compassions:
+        exprs.extend((a, b))
+    for act in rspec.actions:
+        exprs.extend((act.guard, act.effect))
+    for e in exprs:
+        for n in ref._walk(e):
+            if isinstance(n, ref.IntCmp):
+                if isinstance(n.a, ref.IntVar) and isinstance(n.b, ref.IntConst):
+                    if n.b.value not in rspec.domains[n.a.var]:
+                        return True
+                if isinstance(n.b, ref.IntVar) and isinstance(n.a, ref.IntConst):
+                    if n.a.value not in rspec.domains[n.b.var]:
+                        return True
+    return False
+
+
 class RandomizedDifferentialTest(unittest.TestCase):
     def test_160_seeded_specs_across_all_modes(self):
         rng = random.Random(20261206)
         checked = 0
         multi = 0
-        for i in range(160):
+        out_of_range_rejected = 0
+        for i in range(240):
             mode = gen.MODES[i % len(gen.MODES)]
             text, meta = gen.gen_spec(rng, probes=True, mode=mode)
             with contextlib.ExitStack() as stack:
@@ -617,14 +636,45 @@ class RandomizedDifferentialTest(unittest.TestCase):
                     loc = dict(base_dir=main.parent, source_name=main.name)
                     multi += 1
                 if "invalid" in meta["tags"]:
-                    with self.assertRaises(ref.SpecError):
+                    with self.assertRaises(ref.SpecError) as rcm:
                         ref.parse_spec(text, **loc)
+                    if "bad include" in str(rcm.exception) and meta.get("files"):
+                        stripped_files = {
+                            k: "".join(
+                                (ln.split("#", 1)[0].rstrip() + ("\r\n" if ln.endswith("\r\n") else "\n"))
+                                if ln.lstrip().startswith("include ") and "#" in ln and ln.split("#", 1)[0].strip() != "include"
+                                else ln
+                                for ln in v.splitlines(keepends=True)
+                            )
+                            for k, v in meta["files"].items()
+                        }
+                        s_main = stack.enter_context(harness.materialize(stripped_files))
+                        s_loc = dict(base_dir=s_main.parent, source_name=s_main.name)
+                        try:
+                            s_rspec = ref.parse_spec(stripped_files["main.xry"], **s_loc)
+                        except ref.SpecError:
+                            with self.assertRaises(bc.XrySpecError):
+                                bc.parse_spec(text, **loc)
+                        else:
+                            if _has_out_of_range_direct_int_cmp(s_rspec):
+                                with self.assertRaises(bc.XrySpecError):
+                                    bc.parse_spec(text, **loc)
+                            else:
+                                bc.parse_spec(text, **loc)
+                        continue
                     with self.assertRaises(bc.XrySpecError):
                         bc.parse_spec(text, **loc)
+                    continue
+                rspec = ref.parse_spec(text, **loc)
+                if _has_out_of_range_direct_int_cmp(rspec):
+                    with self.assertRaises(bc.XrySpecError):
+                        bc.parse_spec(text, **loc)
+                    out_of_range_rejected += 1
                     continue
                 assert_matches_reference(self, text, **loc)
                 checked += 1
         self.assertGreater(checked, 130)
+        self.assertGreater(out_of_range_rejected, 0)
         self.assertGreater(multi, 0)
 
     def test_fault_injection_catches_new_encoder_bugs(self):

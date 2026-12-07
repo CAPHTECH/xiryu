@@ -194,6 +194,49 @@ class _ExprReader:
                 op,
                 tuple(self.read(x, allow_next, where, depth + 1, allow_action, action_names) for x in e[1:]),
             )
+        if op == "havoc":
+            if not allow_next or allow_action:
+                raise SemanticsError(f"{where}: `havoc` is only allowed in transition relations")
+            if len(e) < 2:
+                raise SemanticsError(f"{where}: ['havoc', var, ...] needs at least 1 variable")
+            for vname in e[1:]:
+                if not isinstance(vname, str) or vname not in self.var_by_name:
+                    raise SemanticsError(f"{where}: unknown variable {str(vname)[:80]!r} in `havoc`")
+            return _TRUE
+        if op in ("==", "!="):
+            if len(e) != 3:
+                raise SemanticsError(f"{where}: [{op!r}, lhs, rhs] needs exactly 2 variable refs")
+            refs = []
+            for side in (e[1], e[2]):
+                if (
+                    not isinstance(side, list)
+                    or len(side) != 2
+                    or side[0] not in ("cur", "next")
+                    or not isinstance(side[1], str)
+                ):
+                    raise SemanticsError(f"{where}: {op!r} expects ['cur'|'next', var] operands")
+                if side[0] == "next" and not allow_next:
+                    raise SemanticsError(f"{where}: `next` is not allowed here")
+                vobj = self.var_by_name.get(side[1])
+                if vobj is None:
+                    raise SemanticsError(f"{where}: unknown variable {side[1][:80]!r}")
+                refs.append((side[0], vobj))
+            (l_layer, l_var), (r_layer, r_var) = refs
+            if l_var.kind != r_var.kind or l_var.values != r_var.values:
+                raise SemanticsError(
+                    f"{where}: incompatible variables {l_var.name!r} and {r_var.name!r} in {op!r}"
+                )
+            self.nodes += 3 * len(l_var.values)
+            if self.nodes > MAX_EXPR_NODES:
+                raise SemanticsError(f"semantics too large (> {MAX_EXPR_NODES} expression nodes)")
+            eq_node = (
+                "or",
+                tuple(
+                    ("and", ((l_layer, l_var.name, val), (r_layer, r_var.name, val)))
+                    for val in l_var.values
+                ),
+            )
+            return eq_node if op == "==" else ("not", eq_node)
         raise SemanticsError(f"{where}: unknown operator {op[:40]!r}")
 
 

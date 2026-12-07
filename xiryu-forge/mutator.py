@@ -6,7 +6,7 @@ from runner import XiryuError, _read_input, verify_text
 
 
 def run_meta_verification(xry_path: Path, depth: int | None = None) -> bool:
-    """Weaken the spec one line at a time: delete each `rule` / `trans` / `fair` /
+    """Weaken the spec one line at a time: delete each `rule` / `assume` / `trans` / `fair` /
     `weak_fair` / `strong_fair` line, and replace the guard of each `action` line with
     `true`. Every mutant allows at least the behaviours of the base spec. Only a VIOLATION
     (a real counterexample from `init`) counts as caught.
@@ -42,9 +42,11 @@ def run_meta_verification(xry_path: Path, depth: int | None = None) -> bool:
 
     mutants: list[tuple[str, str]] = []  # (description, mutated text)
     for idx, sl in enumerate(resolved_lines):
-        stripped = sl.text.strip()
+        stripped = compiler.strip_inline_comment(sl.text).strip()
+        if not stripped:
+            continue
         loc = f"{sl.file}:{sl.line_no}: " if sl.file is not None else ""
-        if stripped.startswith(("rule ", "trans ", "fair ", "weak_fair ", "strong_fair ")):
+        if stripped.startswith(("rule ", "assume ", "trans ", "fair ", "weak_fair ", "strong_fair ")):
             body = original_lines[:idx] + original_lines[idx + 1 :]
             mutants.append((f"{loc}{stripped}", "\n".join(body) + "\n"))
         elif stripped.startswith("action ") and ":" in stripped and "=>" in stripped:
@@ -57,7 +59,7 @@ def run_meta_verification(xry_path: Path, depth: int | None = None) -> bool:
             mutants.append((f"{loc}{stripped}  [guard -> true]", "\n".join(body) + "\n"))
 
     if not mutants:
-        print("[meta] FAIL: no mutants generated (no rule / trans / action / fairness lines); "
+        print("[meta] FAIL: no mutants generated (no rule / assume / trans / action / fairness lines); "
               "nothing was shown to matter.")
         return False
 

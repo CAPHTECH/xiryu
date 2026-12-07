@@ -32,7 +32,7 @@ MAX_DOMAIN_VALUES = 1024
 # Bound on the Cartesian product size when lowering multi-variable integer arithmetic/comparisons.
 MAX_INT_CMP_PRODUCT = 4096
 # Words of the expression syntax; a declaration with one of these names would be ambiguous.
-RESERVED = frozenset({"not", "and", "or", "next", "unchanged", "true", "false"})
+RESERVED = frozenset({"not", "and", "or", "next", "unchanged", "havoc", "true", "false"})
 
 
 class XrySpecError(ValueError):
@@ -387,6 +387,12 @@ _STOP_TWO = ("->", "==", "!=", "<=", ">=")
 _SINGLE_OPS = ("(", ")", ",", "+", "-", "<", ">")
 
 
+def strip_inline_comment(line: str) -> str:
+    """Strip a `# ...` comment (if any) from a single spec line."""
+    idx = line.find("#")
+    return line if idx < 0 else line[:idx]
+
+
 def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str]:
     tokens: list[str] = []
     i = 0
@@ -397,7 +403,7 @@ def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str
             i += 1
             continue
         if ch == "#":
-            raise _spec_error("Trailing `#` comments are not supported", line_no, file)
+            break
         if expr.startswith("<->", i):
             tokens.append("<->")
             i += 3
@@ -434,15 +440,19 @@ _NON_VALUE_TOKENS = frozenset({"(", ")", ",", "->", "<->", "==", "!=", "<", "<="
 
 class _ExprParser:
     def __init__(self, tokens: list[str], decls: dict[str, Decl], allow_next: bool,
-                 next_ctx: str, line_no: int, file: str | None = None):
+                 next_ctx: str, line_no: int, file: str | None = None,
+                 allow_havoc: bool = False):
         self.tokens = tokens
         self.pos = 0
         self.decls = decls
         self.allow_next = allow_next
+        self.allow_havoc = allow_havoc
         self.next_ctx = next_ctx
         self.line_no = line_no
         self.file = file
         self.next_vars: set[str] = set()
+        self.unchanged_vars: set[str] = set()
+        self.havoc_vars: set[str] = set()
 
     def peek(self) -> str | None:
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
@@ -462,6 +472,13 @@ class _ExprParser:
         node = self.parse_iff()
         if self.peek() is not None:
             raise _spec_error(f"Unexpected trailing token {self.peek()!r}", self.line_no, self.file)
+        conflict = sorted(self.unchanged_vars & self.havoc_vars)
+        if conflict:
+            raise _spec_error(
+                f"Conflicting `unchanged` and `havoc` for variable {conflict[0]!r} in `{self.next_ctx}`",
+                self.line_no,
+                self.file,
+            )
         return node
 
     def parse_iff(self):
@@ -572,6 +589,27 @@ class _ExprParser:
             self.next_vars.add(name)
         return IntVar(is_next, name)
 
+    def _check_direct_int_bounds(self, op: str, lhs, rhs) -> None:
+        var_node: IntVar | None = None
+        const_node: IntConst | None = None
+        if isinstance(lhs, IntVar) and isinstance(rhs, IntConst):
+            var_node, const_node = lhs, rhs
+        elif isinstance(rhs, IntVar) and isinstance(lhs, IntConst):
+            var_node, const_node = rhs, lhs
+        if var_node is not None and const_node is not None:
+            decl = self.decls[var_node.name]
+            if const_node.value not in decl.values:
+                lo, hi = decl.values[0], decl.values[-1]
+                lhs_s = (f"next.{lhs.name}" if lhs.is_next else lhs.name) if isinstance(lhs, IntVar) else str(lhs.value)
+                rhs_s = (f"next.{rhs.name}" if rhs.is_next else rhs.name) if isinstance(rhs, IntVar) else str(rhs.value)
+                original = f"{lhs_s}{op}{rhs_s}"
+                raise _spec_error(
+                    f"Out-of-range integer comparison {original!r}: {str(const_node.value)!r} is not a declared value "
+                    f"of int {var_node.name!r} ({lo}..{hi})",
+                    self.line_no,
+                    self.file,
+                )
+
     def _parse_int_comparison(self, first_tok: str | None):
         lhs = self.parse_int_expr()
         op = self.peek()
@@ -604,17 +642,7 @@ class _ExprParser:
                         self.file,
                     )
         rhs = self.parse_int_expr()
-        # Preserve legacy error for plain out-of-domain equality/inequality `n == 2`
-        if op in ("==", "!=") and isinstance(lhs, IntVar) and isinstance(rhs, IntConst):
-            decl = self.decls[lhs.name]
-            if rhs.value not in decl.values:
-                original = f"{first_tok}{op}{rhs.value}"
-                raise _spec_error(
-                    f"Unknown value or unsupported comparison in {original!r}: {str(rhs.value)!r} is not a declared value "
-                    f"of int {lhs.name!r}",
-                    self.line_no,
-                    self.file,
-                )
+        self._check_direct_int_bounds(op, lhs, rhs)
         return _lower_int_cmp(op, lhs, rhs, self.decls, self.line_no, self.file)
 
     def parse_atom(self):
@@ -622,16 +650,20 @@ class _ExprParser:
         if tok == "(":
             saved_pos = self.pos
             saved_next = set(self.next_vars)
+            int_lhs = None
             try:
-                lhs = self.parse_int_expr()
+                cand = self.parse_int_expr()
                 if self.peek() in _CMP_OPS:
-                    op = self.take()
-                    rhs = self.parse_int_expr()
-                    return _lower_int_cmp(op, lhs, rhs, self.decls, self.line_no, self.file)
+                    int_lhs = cand
             except XryLimitError:
                 raise
             except XrySpecError:
                 pass
+            if int_lhs is not None:
+                op = self.take()
+                rhs = self.parse_int_expr()
+                self._check_direct_int_bounds(op, int_lhs, rhs)
+                return _lower_int_cmp(op, int_lhs, rhs, self.decls, self.line_no, self.file)
             self.pos = saved_pos
             self.next_vars = saved_next
             self.take("(")
@@ -646,9 +678,38 @@ class _ExprParser:
             return BoolConst(False)
         if tok == "unchanged":
             return self._parse_unchanged()
+        if tok == "havoc":
+            return self._parse_havoc()
         if self._can_start_int_expr(tok):
             return self._parse_int_comparison(tok)
         return self._parse_lit()
+
+    def _parse_var_list(self, fn_name: str) -> list[str]:
+        self.take("(")
+        if self.peek() == ")":
+            raise _spec_error(f"`{fn_name}(...)` requires at least one variable name", self.line_no, self.file)
+        names: list[str] = []
+        while True:
+            name_tok = self.take()
+            if name_tok.startswith("next."):
+                raise _spec_error(
+                    f"Write variable name without `next.` inside `{fn_name}(...)`: {name_tok!r}",
+                    self.line_no,
+                    self.file,
+                )
+            if name_tok in RESERVED or not _NAME_RE.fullmatch(name_tok):
+                raise _spec_error(f"Invalid variable name {name_tok!r} in `{fn_name}(...)`", self.line_no, self.file)
+            if name_tok not in self.decls:
+                raise _spec_error(f"Undeclared variable {name_tok!r} in `{fn_name}(...)`", self.line_no, self.file)
+            names.append(name_tok)
+            if self.peek() == ",":
+                self.take(",")
+                if self.peek() == ")":
+                    raise _spec_error(f"Trailing comma in `{fn_name}(...)`", self.line_no, self.file)
+            else:
+                break
+        self.take(")")
+        return names
 
     def _parse_unchanged(self):
         self.take("unchanged")
@@ -658,34 +719,25 @@ class _ExprParser:
                 self.line_no,
                 self.file,
             )
-        self.take("(")
-        if self.peek() == ")":
-            raise _spec_error("`unchanged(...)` requires at least one variable name", self.line_no, self.file)
-        names: list[str] = []
-        while True:
-            name_tok = self.take()
-            if name_tok.startswith("next."):
-                raise _spec_error(
-                    f"Write variable name without `next.` inside `unchanged(...)`: {name_tok!r}",
-                    self.line_no,
-                    self.file,
-                )
-            if name_tok in RESERVED or not _NAME_RE.fullmatch(name_tok):
-                raise _spec_error(f"Invalid variable name {name_tok!r} in `unchanged(...)`", self.line_no, self.file)
-            if name_tok not in self.decls:
-                raise _spec_error(f"Undeclared variable {name_tok!r} in `unchanged(...)`", self.line_no, self.file)
-            names.append(name_tok)
-            self.next_vars.add(name_tok)
-            if self.peek() == ",":
-                self.take(",")
-                if self.peek() == ")":
-                    raise _spec_error("Trailing comma in `unchanged(...)`", self.line_no, self.file)
-            else:
-                break
-        self.take(")")
+        names = self._parse_var_list("unchanged")
+        self.unchanged_vars.update(names)
+        self.next_vars.update(names)
         return _make_unchanged(names, self.decls)
 
-    def _parse_lit(self) -> LitNode:
+    def _parse_havoc(self):
+        self.take("havoc")
+        if not self.allow_havoc:
+            raise _spec_error(
+                f"`havoc(...)` is only allowed in an `action` effect (not in `{self.next_ctx}`)",
+                self.line_no,
+                self.file,
+            )
+        names = self._parse_var_list("havoc")
+        self.havoc_vars.update(names)
+        self.next_vars.update(names)
+        return BoolConst(True)
+
+    def _parse_lit(self):
         tok = self.take()
         if tok in _NON_VALUE_TOKENS:
             raise _spec_error(f"Unsupported literal or expression form {tok!r}", self.line_no, self.file)
@@ -722,23 +774,96 @@ class _ExprParser:
             if decl is None:
                 raise _spec_error(f"Undeclared variable {name!r} in {original!r}", self.line_no, self.file)
             if decl.kind == "bool":
-                raise _spec_error(
-                    f"Unknown value or unsupported comparison in {original!r}: {name!r} is a boolean `var`, "
-                    "not an enum/int (comparing two variables is not supported)",
-                    self.line_no,
-                    self.file,
-                )
+                if neg_val:
+                    raise _spec_error(
+                        f"Unknown value or unsupported comparison in {original!r}: {val_tok!r} is not a boolean `var`",
+                        self.line_no,
+                        self.file,
+                    )
+                rhs_is_next, rhs_name = self._split_var_tok(val_tok)
+                if rhs_name in RESERVED:
+                    raise _spec_error(
+                        f"Reserved word {rhs_name!r} cannot be used as a variable in {original!r}",
+                        self.line_no,
+                        self.file,
+                    )
+                if not _NAME_RE.fullmatch(rhs_name):
+                    raise _spec_error(
+                        f"Unknown value or unsupported comparison in {original!r}: {val_tok!r} is not a boolean `var`",
+                        self.line_no,
+                        self.file,
+                    )
+                rdecl = self.decls.get(rhs_name)
+                if rdecl is None:
+                    raise _spec_error(f"Undeclared variable {rhs_name!r} in {original!r}", self.line_no, self.file)
+                if rdecl.kind != "bool":
+                    raise _spec_error(
+                        f"Cannot compare boolean `var` {name!r} with {rdecl.kind} {rhs_name!r} in {original!r}",
+                        self.line_no,
+                        self.file,
+                    )
+                if is_next:
+                    self.next_vars.add(name)
+                if rhs_is_next:
+                    self.next_vars.add(rhs_name)
+                iff = IffNode(LitNode(True, is_next, (name, None)), LitNode(True, rhs_is_next, (rhs_name, None)))
+                return iff if op == "==" else NotNode(iff)
+
+            # decl.kind == "enum": check `next.<var>` or another declared `enum` variable vs enum value
+            if not neg_val and (val_tok.startswith("next.") or val_tok not in decl.values):
+                rhs_is_next, rhs_name = self._split_var_tok(val_tok)
+                if rhs_name in RESERVED:
+                    raise _spec_error(
+                        f"Reserved word {rhs_name!r} cannot be used as a variable in {original!r}",
+                        self.line_no,
+                        self.file,
+                    )
+                if _NAME_RE.fullmatch(rhs_name) and (rhs_is_next or rhs_name in self.decls):
+                    rdecl = self.decls.get(rhs_name)
+                    if rdecl is None:
+                        raise _spec_error(f"Undeclared variable {rhs_name!r} in {original!r}", self.line_no, self.file)
+                    if rdecl.kind != "enum":
+                        raise _spec_error(
+                            f"Cannot compare enum {name!r} with {rdecl.kind} {rhs_name!r} in {original!r}",
+                            self.line_no,
+                            self.file,
+                        )
+                    if decl.values != rdecl.values:
+                        raise _spec_error(
+                            f"Cannot compare enum {name!r} ({' | '.join(decl.values)}) with enum {rhs_name!r} "
+                            f"({' | '.join(rdecl.values)}): enum value sets do not match in {original!r}",
+                            self.line_no,
+                            self.file,
+                        )
+                    if is_next:
+                        self.next_vars.add(name)
+                    if rhs_is_next:
+                        self.next_vars.add(rhs_name)
+                    pairs = tuple(
+                        AndNode((LitNode(True, is_next, (name, v)), LitNode(True, rhs_is_next, (rhs_name, v))))
+                        for v in decl.values
+                    )
+                    eq_ast = pairs[0] if len(pairs) == 1 else OrNode(pairs)
+                    return eq_ast if op == "==" else NotNode(eq_ast)
+
             if neg_val or not _ENUM_VALUE_RE.fullmatch(val_tok):
                 raise _spec_error(
                     f"Unknown value or unsupported comparison in {original!r}: {val_tok!r} is not a declared value "
-                    f"of {decl.kind} {name!r} (comparing two variables is not supported)",
+                    f"of {decl.kind} {name!r}",
                     self.line_no,
                     self.file,
                 )
             if val_tok not in decl.values:
                 raise _spec_error(
                     f"Unknown value or unsupported comparison in {original!r}: {val_tok!r} is not a declared value "
-                    f"of {decl.kind} {name!r} (comparing two variables is not supported)",
+                    f"of {decl.kind} {name!r}",
+                    self.line_no,
+                    self.file,
+                )
+            if val_tok in self.decls and self.decls[val_tok].kind == "enum":
+                raise _spec_error(
+                    f"Ambiguous identifier {val_tok!r} in {original!r}: matches both an enum value of {name!r} "
+                    f"and declared enum variable {val_tok!r}",
                     self.line_no,
                     self.file,
                 )
@@ -767,9 +892,10 @@ def _parse_expr_with_next(
     next_ctx: str,
     line_no: int,
     file: str | None = None,
+    allow_havoc: bool = False,
 ) -> tuple[object, set[str]]:
     tokens = _tokenize_expr(expr, line_no, file)
-    parser = _ExprParser(tokens, decls, allow_next, next_ctx, line_no, file)
+    parser = _ExprParser(tokens, decls, allow_next, next_ctx, line_no, file, allow_havoc=allow_havoc)
     return parser.parse(), parser.next_vars
 
 
@@ -780,8 +906,9 @@ def _parse_expr(
     next_ctx: str,
     line_no: int,
     file: str | None = None,
+    allow_havoc: bool = False,
 ):
-    return _parse_expr_with_next(expr, decls, allow_next, next_ctx, line_no, file)[0]
+    return _parse_expr_with_next(expr, decls, allow_next, next_ctx, line_no, file, allow_havoc=allow_havoc)[0]
 
 
 # ------------------------------------------------------------------ Declarations
@@ -864,13 +991,11 @@ def resolve_includes(
     def walk_text(text: str, cur_dir: Path | None, cur_file: str | None) -> list[SourceLine]:
         out: list[SourceLine] = []
         for line_no, line_raw in enumerate(split_spec_lines(text, cur_file), start=1):
-            stripped = line_raw.strip()
+            stripped = strip_inline_comment(line_raw).strip()
             if stripped == "include" or stripped.startswith("include "):
                 arg = stripped[7:].strip()
                 if not arg:
                     raise _spec_error("`include` needs a file path: `include <path>`", line_no, cur_file)
-                if "#" in arg:
-                    raise _spec_error("Trailing `#` comments are not supported", line_no, cur_file)
                 if cur_dir is None:
                     raise _spec_error("`include` requires a file-backed spec", line_no, cur_file)
                 target = (cur_dir / arg).resolve()
@@ -918,17 +1043,19 @@ def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
     seen_mode = False
     decls: dict[str, Decl] = {}
     actions_raw: list[tuple[int, str | None, str, str, str]] = []
+    rules_raw: list[tuple[int, str | None, str, str]] = []
+    safety_raw: list[tuple[int, str | None, str, str]] = []
     raw: dict[str, list[tuple[int, str | None, str]]] = {
         k: []
-        for k in ("init", "rule", "trans", "forbid", "eventually", "always_eventually",
+        for k in ("init", "trans", "eventually", "always_eventually",
                   "fair", "weak_fair", "strong_fair")
     }
     one_hot: list = []
 
     for sl in resolved_lines:
         line_no, cur_file = sl.line_no, sl.file
-        line = sl.text.strip()
-        if not line or line.startswith("#"):
+        line = strip_inline_comment(sl.text).strip()
+        if not line:
             continue
         if line.startswith("mode "):
             if seen_mode:
@@ -996,6 +1123,18 @@ def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
                 )
             guard_str, effect_str = rest.split("=>", 1)
             actions_raw.append((line_no, cur_file, aname, guard_str.strip(), effect_str.strip()))
+        elif line.startswith("rule ") or line.startswith("assume "):
+            kw = "rule" if line.startswith("rule ") else "assume"
+            expr_str = line[len(kw) + 1:].strip()
+            if not expr_str:
+                raise _spec_error(f"Unsupported syntax: {line}", line_no, cur_file)
+            rules_raw.append((line_no, cur_file, kw, expr_str))
+        elif line.startswith("forbid ") or line.startswith("invariant "):
+            kw = "forbid" if line.startswith("forbid ") else "invariant"
+            expr_str = line[len(kw) + 1:].strip()
+            if not expr_str:
+                raise _spec_error(f"Unsupported syntax: {line}", line_no, cur_file)
+            safety_raw.append((line_no, cur_file, kw, expr_str))
         else:
             for kw in raw:
                 if line.startswith(kw + " "):
@@ -1012,7 +1151,6 @@ def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
             raise _spec_error(f"Action {aname!r} is already declared", line_no, cur_file)
         seen_actions.add(aname)
 
-    forbids_raw = raw["forbid"]
     ev_raw = raw["eventually"]
     ae_raw = raw["always_eventually"]
 
@@ -1033,13 +1171,14 @@ def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
                     f"`{fkw}` requires `mode ltl` or `mode ltl_complete` (mode is {mode})",
                     raw[fkw][0][0], raw[fkw][0][1],
                 )
-        if not forbids_raw:
-            raise _spec_error(f"`mode {mode}` needs at least one `forbid` property; nothing to verify")
+        if not safety_raw:
+            raise _spec_error(f"`mode {mode}` needs at least one `forbid` (or `invariant`) property; nothing to verify")
     else:
-        if forbids_raw:
+        if safety_raw:
+            s_ln, s_fn, s_kw, _ = safety_raw[0]
             raise _spec_error(
-                "`forbid` is a safety property; use `mode bmc` or `mode induction`",
-                forbids_raw[0][0], forbids_raw[0][1],
+                f"`{s_kw}` is a safety property; use `mode bmc` or `mode induction`",
+                s_ln, s_fn,
             )
         if steps < 1:
             raise _spec_error(
@@ -1050,9 +1189,14 @@ def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
             raise _spec_error(f"`mode {mode}` requires at least one `eventually` or `always_eventually`.")
 
     inits = [_parse_expr(e, decls, False, "init", ln, fn) for ln, fn, e in raw["init"]]
-    rules = one_hot + [_parse_expr(e, decls, False, "rule", ln, fn) for ln, fn, e in raw["rule"]]
+    rules = one_hot + [_parse_expr(e, decls, False, kw, ln, fn) for ln, fn, kw, e in rules_raw]
     transitions = [_parse_expr(e, decls, True, "trans", ln, fn) for ln, fn, e in raw["trans"]]
-    forbids = [_parse_expr(e, decls, False, "forbid", ln, fn) for ln, fn, e in forbids_raw]
+    forbids = [
+        _parse_expr(e, decls, False, "forbid", ln, fn)
+        if kw == "forbid"
+        else _neg_ast(_parse_expr(e, decls, False, "invariant", ln, fn))
+        for ln, fn, kw, e in safety_raw
+    ]
     eventuallies = [_parse_expr(e, decls, False, "eventually", ln, fn) for ln, fn, e in ev_raw]
 
     always_eventuallies = []
@@ -1067,7 +1211,9 @@ def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
     all_decl_names = list(decls.keys())
     for ln, fn, aname, guard_str, effect_str in actions_raw:
         guard_ast = _parse_expr(guard_str, decls, False, f"action {aname} guard", ln, fn)
-        eff_ast, modified = _parse_expr_with_next(effect_str, decls, True, f"action {aname} effect", ln, fn)
+        eff_ast, modified = _parse_expr_with_next(
+            effect_str, decls, True, f"action {aname} effect", ln, fn, allow_havoc=True
+        )
         frame_vars = tuple(v for v in all_decl_names if v not in modified)
         if frame_vars:
             frame_ast = _make_unchanged(list(frame_vars), decls)
