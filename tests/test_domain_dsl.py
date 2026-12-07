@@ -211,7 +211,10 @@ FAULTS = {{
     ),
     "F3-accept-out-of-range": (
         "accepts val up to 5 without upper bound check on lim",
-        [("if lim is None or val is None or not (0 <= lim <= 5) or not (0 <= val <= 5):", "if lim is None or val is None:")],
+        [
+            ("if lim is None or val is None or not (0 <= lim <= 5) or not (0 <= val <= 5):", "if lim is None or val is None:"),
+            ('"int v 0..5"', 'f"int v 0..{{max(5, lim, val)}}"'),
+        ],
     ),
 }}
 === END ===
