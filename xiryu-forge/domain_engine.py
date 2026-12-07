@@ -38,7 +38,7 @@ import sys
 import sysconfig
 import tempfile
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -697,9 +697,6 @@ def list_domains(domains_dir: Path = DOMAINS_DIR) -> list[tuple[str, str, str]]:
     return out
 
 
-_STDLIB_MODULES: frozenset[str] = getattr(
-    sys, "stdlib_module_names", frozenset()
-)
 _STDLIB_PREFIXES: tuple[str, ...] = tuple(
     sorted(
         {
@@ -1425,14 +1422,6 @@ def _run_pipeline_with_translator(
     return status, detail
 
 
-def _run_pipeline_with_xry(
-    trans_mod, text: str, output_transform=None
-) -> tuple[str, str, str | None]:
-    """(pipeline status, detail, the .xry text if the pipeline verified it, else None)."""
-    status, detail, xry, _depth = _run_pipeline_full(trans_mod, text, output_transform)
-    return status, detail, xry
-
-
 def _run_pipeline_full(
     trans_mod,
     text: str,
@@ -1744,16 +1733,6 @@ def _worker_eval_example_verdict_impl(task: tuple) -> tuple[Any, ...]:
     except BaseException as e:
         sem_out = ("SEMANTICS_ERROR", _worker_error(e), None)
     return ex_name, "ok", oracle["status"], ex_text, sem_out, _worker_audit_violation()
-
-
-def _worker_eval_example_semantics(task: tuple) -> tuple[str, str, dict | None]:
-    """`_check_program_semantics` of one shipped example, in a pool worker (so untrusted
-    semantics() code does not run in the gate's main process)."""
-    try:
-        ex_text, oracle, pipe_status, ex_xry, tv_required = task
-        return _check_program_semantics(_WORKER_STATE["ref"], ex_text, oracle, pipe_status, ex_xry, tv_required)
-    except BaseException as e:
-        return "SEMANTICS_ERROR", _worker_error(e), None
 
 
 def _worker_eval_fault(task: tuple) -> dict[str, Any]:

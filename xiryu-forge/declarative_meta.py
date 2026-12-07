@@ -261,20 +261,6 @@ def _allows_mutant_kind(allow_mode: str | None, kind: str) -> bool:
     return False
 
 
-def _resolve_declarative_schema(domain: str) -> declarative_domain.DeclarativeSchema:
-    schema_path = declarative_domain.is_declarative_domain(domain)
-    if schema_path is None:
-        if (declarative_domain.DOMAINS_DIR / domain).is_dir() or Path(domain).is_dir():
-            raise XiryuError(
-                f"`meta --domain` currently supports declarative .toml DSFLs only "
-                f"(got Python domain {domain!r})"
-            )
-        raise XiryuError(
-            f"unknown domain {domain!r}; `meta --domain` currently supports declarative .toml DSFLs"
-        )
-    return declarative_domain.load_declarative_schema(schema_path)
-
-
 # ------------------------------------------------------------------ Pre-mutation Reachability Pass
 def check_reachability(
     decl_spec: declarative_domain.DeclarativeSpec,
@@ -811,7 +797,7 @@ def run_declarative_meta(
     if jobs is not None and jobs < 1:
         raise XiryuError("--jobs must be >= 1")
 
-    schema = _resolve_declarative_schema(domain)
+    schema = declarative_domain.resolve_declarative_schema(domain, "meta --domain")
     text = runner._read_input(spec_path)
     base_dir, source_name = runner.include_base(spec_path)
     if source_name is None:

@@ -3,9 +3,11 @@ and the single-file TOML Declarative DSFL engine (`xiryu-forge/declarative_domai
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -602,6 +604,141 @@ separate req_by rev_by
                 )
             self.assertIn("control or line-separator", str(ctx_ctrl.exception))
 
+
+class DeclarativeModuleBoundariesTest(unittest.TestCase):
+    """Verify module split DAG, Path A/B physical isolation, and facade backward compatibility."""
+
+    FORGE_DIR = REPO / "xiryu-forge"
+
+    def test_module_split_dag_and_path_a_isolation(self):
+        layer_rank = {
+            "declarative_schema": 0,
+            "declarative_expr": 1,
+            "declarative_parser": 2,
+            "declarative_xry": 3,
+            "declarative_semantics": 3,
+            "declarative_gate": 4,
+            "declarative_domain": 5,
+        }
+        for mod_name, rank in layer_rank.items():
+            mod_path = self.FORGE_DIR / f"{mod_name}.py"
+            self.assertTrue(mod_path.is_file(), f"missing split module {mod_path}")
+            tree = ast.parse(mod_path.read_text(encoding="utf-8"), filename=str(mod_path))
+
+            # Top-level imports must strictly follow the layered DAG (no circular or sibling top-level edges).
+            for node in tree.body:
+                targets: list[str] = []
+                if isinstance(node, ast.Import):
+                    targets = [a.name.split(".")[0] for a in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    targets = [node.module.split(".")[0]]
+                for dep in targets:
+                    if dep in layer_rank:
+                        self.assertLess(
+                            layer_rank[dep],
+                            rank,
+                            f"{mod_name} (rank {rank}) must not top-level import {dep} (rank {layer_rank[dep]})",
+                        )
+
+            # `declarative_xry` (Path A) must NEVER import `declarative_semantics` or `domain_tv` anywhere (even locally).
+            if mod_name == "declarative_xry":
+                all_imports: set[str] = set()
+                for sub in ast.walk(tree):
+                    if isinstance(sub, ast.Import):
+                        all_imports.update(a.name.split(".")[0] for a in sub.names)
+                    elif isinstance(sub, ast.ImportFrom) and sub.module:
+                        all_imports.add(sub.module.split(".")[0])
+                self.assertNotIn("declarative_semantics", all_imports)
+                self.assertNotIn("domain_tv", all_imports)
+                self.assertEqual(all_imports - {"__future__", "re"}, {"declarative_schema"})
+
+        # Fresh interpreter check: importing `declarative_xry` loads neither `declarative_semantics` nor `domain_tv`.
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                (
+                    f"import sys; sys.path.insert(0, {str(self.FORGE_DIR)!r}); "
+                    "import declarative_xry; "
+                    "assert 'declarative_semantics' not in sys.modules; "
+                    "assert 'domain_tv' not in sys.modules"
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_declarative_domain_facade_under_200_lines_and_api_complete(self):
+        facade_path = self.FORGE_DIR / "declarative_domain.py"
+        line_count = len(facade_path.read_text(encoding="utf-8").splitlines())
+        self.assertLess(line_count, 200, f"declarative_domain.py facade has {line_count} lines (expected < 200)")
+
+        expected_symbols = (
+            "DOMAINS_DIR",
+            "TEMPLATES_DIR",
+            "CANONICAL_KEYWORDS",
+            "RENAMEABLE_KEYWORDS",
+            "DEFAULT_FEATURES",
+            "DEFAULT_LIMITS",
+            "DEFAULT_EXPLICIT_MAX_STATES",
+            "DeclarativeSchema",
+            "DeclarativeSpec",
+            "PropertyParam",
+            "PropertyMacro",
+            "ExprMacro",
+            "EffectMacro",
+            "SchemaExample",
+            "VarDecl",
+            "PoolFieldDef",
+            "PoolDef",
+            "QueueDef",
+            "BagDef",
+            "ReachabilityExploreResult",
+            "list_declarative_templates",
+            "is_declarative_domain",
+            "resolve_declarative_schema",
+            "load_declarative_schema",
+            "parse_declarative_spec",
+            "emit_xry",
+            "build_semantics",
+            "explore_reachability",
+            "verify_declarative_specs",
+            "run_declarative_gate",
+            "init_declarative_domain",
+            "forge_declarative_domain",
+            "XiryuError",
+            "_CLAUSE_KEYWORDS",
+            "_QUEUE_CLAUSE_KEYWORDS",
+            "_BAG_CLAUSE_KEYWORDS",
+            "_ExprParser",
+            "_expr_to_xry",
+            "_int_to_xry",
+            "_split_balanced_call",
+            "_strip_optional_when",
+            "_verify_one_declarative",
+            "_cross_check_explicit",
+            "_resolve_includes",
+            "_parse_transition_clauses",
+        )
+        for sym in expected_symbols:
+            self.assertTrue(hasattr(dd, sym), f"declarative_domain facade missing symbol {sym!r}")
+
+    def test_resolve_declarative_schema_helper(self):
+        wf = dd.resolve_declarative_schema("workflow")
+        self.assertEqual(wf.name, "workflow")
+
+        with self.assertRaises(dd.XiryuError) as ctx_py:
+            dd.resolve_declarative_schema("approval_flow", "refine --domain")
+        self.assertIn("refine --domain", str(ctx_py.exception))
+        self.assertIn("declarative .toml DSFLs only", str(ctx_py.exception))
+
+        with self.assertRaises(dd.XiryuError) as ctx_unk:
+            dd.resolve_declarative_schema("nonexistent_domain_xyz", "meta --domain")
+        self.assertIn("unknown domain", str(ctx_unk.exception))
+        self.assertIn("declarative .toml DSFLs only", str(ctx_unk.exception))
 
 
 if __name__ == "__main__":

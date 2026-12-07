@@ -454,20 +454,6 @@ def obligations(design: bc.Spec, req: bc.Spec, mapping: StateMap) -> Iterator[Re
             return
 
 
-def _resolve_declarative_schema(domain: str, flag_name: str = "--domain") -> dd.DeclarativeSchema:
-    schema_path = dd.is_declarative_domain(domain)
-    if schema_path is None:
-        if (dd.DOMAINS_DIR / domain).is_dir() or Path(domain).is_dir():
-            raise runner.XiryuError(
-                f"`refine {flag_name}` received Python DSFL {domain!r}; "
-                "`refine --domain` supports declarative .toml DSFLs only"
-            )
-        raise runner.XiryuError(
-            f"unknown domain {domain!r}; `refine --domain` supports declarative .toml DSFLs"
-        )
-    return dd.load_declarative_schema(schema_path)
-
-
 def _load_spec_input(
     spec_path: Path,
     domain: str | None,
@@ -476,7 +462,7 @@ def _load_spec_input(
     text = runner._read_input(spec_path)
     if domain is None:
         return runner._parse(text, spec_path.parent, str(spec_path)), None
-    schema = _resolve_declarative_schema(domain, flag_name)
+    schema = dd.resolve_declarative_schema(domain, f"refine {flag_name}")
     base_dir, _ = runner.include_base(spec_path)
     decl_spec = dd.parse_declarative_spec(schema, text, base_dir=base_dir, source_name=str(spec_path))
     xry_text = dd.emit_xry(decl_spec)
@@ -534,7 +520,7 @@ def run(
     req_domain: str | None = None,
 ) -> int:
     if domain is not None:
-        _resolve_declarative_schema(domain, "--domain")
+        dd.resolve_declarative_schema(domain, "refine --domain")
     eff_design_domain = design_domain if design_domain is not None else domain
     eff_req_domain = req_domain if req_domain is not None else domain
     design_flag = "--design-domain" if design_domain is not None else "--domain"

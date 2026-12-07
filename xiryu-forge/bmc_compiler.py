@@ -59,7 +59,6 @@ def _spec_error(msg: str, line_no: int | None = None, file: str | None = None) -
 
 _NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ENUM_VALUE_RE = re.compile(r"[A-Za-z0-9_]+")
-_INT_VALUE_RE = re.compile(r"-?\d+")
 _INT_DECL_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s+(-?\d+)\.\.(-?\d+)")
 
 
