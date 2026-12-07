@@ -5568,6 +5568,725 @@ class TerraformExtractorTest(unittest.TestCase):
                 self.assertIn("assume has_public_ingress", out_trail)
                 self.assertIn("assume public_db_exposed", out_trail)
 
+    def test_mixed_non_resource_cfg_refs_fail_closed_for_each_dot_keys_and_sg_id_case(self):
+        def _az_rule_v(name: str, pfx: str, port: str = "22") -> dict:
+            return {
+                "name": name,
+                "priority": 100,
+                "direction": "Inbound",
+                "access": "Allow",
+                "protocol": "Tcp",
+                "source_port_range": "*",
+                "destination_port_range": port,
+                "source_address_prefix": pfx,
+                "destination_address_prefix": "*",
+            }
+
+        sub_db_id = "/subscriptions/s1/resourceGroups/rg1/providers/Microsoft.Network/virtualNetworks/v/subnets/db"
+        sub_other_id = "/subscriptions/s1/resourceGroups/rg1/providers/Microsoft.Network/virtualNetworks/v/subnets/other"
+        nic_id = "/subscriptions/s1/resourceGroups/rg1/providers/Microsoft.Network/networkInterfaces/nic1"
+        nsg_a_id = "/subscriptions/s1/resourceGroups/rg1/providers/Microsoft.Network/networkSecurityGroups/nsga"
+
+        az_nsgs_and_db = [
+            {
+                "address": "azurerm_network_security_group.a",
+                "mode": "managed",
+                "type": "azurerm_network_security_group",
+                "name": "a",
+                "values": {
+                    "id": nsg_a_id,
+                    "name": "nsga",
+                    "resource_group_name": "rg1",
+                    "security_rule": [_az_rule_v("i", "0.0.0.0/0", "22")],
+                },
+            },
+            {
+                "address": "azurerm_network_security_group.z",
+                "mode": "managed",
+                "type": "azurerm_network_security_group",
+                "name": "z",
+                "values": {
+                    "name": "nsgz",
+                    "resource_group_name": "rg1",
+                    "security_rule": [],
+                },
+            },
+            {
+                "address": "azurerm_subnet.s",
+                "mode": "managed",
+                "type": "azurerm_subnet",
+                "name": "s",
+                "values": {"id": sub_db_id, "name": "db"},
+            },
+            {
+                "address": "azurerm_subnet.o",
+                "mode": "managed",
+                "type": "azurerm_subnet",
+                "name": "o",
+                "values": {"id": sub_other_id, "name": "other"},
+            },
+            {
+                "address": "azurerm_network_interface.n",
+                "mode": "managed",
+                "type": "azurerm_network_interface",
+                "name": "n",
+                "values": {"id": nic_id, "name": "nic1"},
+            },
+            {
+                "address": "azurerm_postgresql_flexible_server.d",
+                "mode": "managed",
+                "type": "azurerm_postgresql_flexible_server",
+                "name": "d",
+                "values": {"delegated_subnet_id": sub_db_id},
+            },
+        ]
+        z_refs = ["azurerm_network_security_group.z.id", "azurerm_network_security_group.z"]
+
+        def _az_sub_assoc_plan(refs: list[str], *, with_rc: bool = True) -> dict:
+            assoc_addr = "azurerm_subnet_network_security_group_association.x"
+            plan: dict = {
+                "planned_values": {
+                    "root_module": {
+                        "resources": [
+                            *az_nsgs_and_db,
+                            {
+                                "address": assoc_addr,
+                                "mode": "managed",
+                                "type": "azurerm_subnet_network_security_group_association",
+                                "name": "x",
+                                "values": {"subnet_id": sub_db_id},
+                            },
+                        ]
+                    }
+                },
+                "configuration": {
+                    "root_module": {
+                        "resources": [
+                            {
+                                "address": assoc_addr,
+                                "expressions": {"network_security_group_id": {"references": refs}},
+                            }
+                        ]
+                    }
+                },
+            }
+            if with_rc:
+                plan["resource_changes"] = [
+                    {
+                        "address": assoc_addr,
+                        "mode": "managed",
+                        "type": "azurerm_subnet_network_security_group_association",
+                        "name": "x",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {"subnet_id": sub_db_id},
+                            "after_unknown": {"network_security_group_id": True},
+                        },
+                    }
+                ]
+            return plan
+
+        def _az_nic_assoc_plan(nsg_refs: list[str], nic_refs: list[str] | None = None) -> dict:
+            assoc_addr = "azurerm_network_interface_security_group_association.y"
+            vals = {} if nic_refs is not None else {"network_interface_id": nic_id}
+            unk = (
+                {"network_security_group_id": True, "network_interface_id": True}
+                if nic_refs is not None
+                else {"network_security_group_id": True}
+            )
+            exprs: dict = {"network_security_group_id": {"references": nsg_refs}}
+            if nic_refs is not None:
+                exprs["network_interface_id"] = {"references": nic_refs}
+            return {
+                "planned_values": {
+                    "root_module": {
+                        "resources": [
+                            *az_nsgs_and_db,
+                            {
+                                "address": assoc_addr,
+                                "mode": "managed",
+                                "type": "azurerm_network_interface_security_group_association",
+                                "name": "y",
+                                "values": vals,
+                            },
+                        ]
+                    }
+                },
+                "resource_changes": [
+                    {
+                        "address": assoc_addr,
+                        "mode": "managed",
+                        "type": "azurerm_network_interface_security_group_association",
+                        "name": "y",
+                        "change": {"actions": ["create"], "after": vals, "after_unknown": unk},
+                    }
+                ],
+                "configuration": {"root_module": {"resources": [{"address": assoc_addr, "expressions": exprs}]}},
+            }
+
+        def _az_mod_assoc_plan(mod_refs: list[str], call_exprs: dict, extra_res: list[dict] = ()) -> dict:
+            assoc_addr = "module.m.azurerm_subnet_network_security_group_association.x"
+            return {
+                "planned_values": {
+                    "root_module": {
+                        "resources": [
+                            *az_nsgs_and_db,
+                            *extra_res,
+                            {
+                                "address": assoc_addr,
+                                "mode": "managed",
+                                "type": "azurerm_subnet_network_security_group_association",
+                                "name": "x",
+                                "values": {"subnet_id": sub_db_id},
+                            },
+                        ]
+                    }
+                },
+                "resource_changes": [
+                    {
+                        "address": assoc_addr,
+                        "mode": "managed",
+                        "type": "azurerm_subnet_network_security_group_association",
+                        "name": "x",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {"subnet_id": sub_db_id},
+                            "after_unknown": {"network_security_group_id": True},
+                        },
+                    }
+                ],
+                "configuration": {
+                    "root_module": {
+                        "module_calls": {
+                            "m": {
+                                "expressions": call_exprs,
+                                "module": {
+                                    "resources": [
+                                        {
+                                            "address": "azurerm_subnet_network_security_group_association.x",
+                                            "expressions": {
+                                                "network_security_group_id": {"references": mod_refs}
+                                            },
+                                        }
+                                    ]
+                                },
+                            }
+                        }
+                    }
+                },
+            }
+
+        az_sub_unk_mix_local = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        *az_nsgs_and_db,
+                        {
+                            "address": "azurerm_subnet_network_security_group_association.y",
+                            "mode": "managed",
+                            "type": "azurerm_subnet_network_security_group_association",
+                            "name": "y",
+                            "values": {"network_security_group_id": nsg_a_id},
+                        },
+                    ]
+                }
+            },
+            "resource_changes": [
+                {
+                    "address": "azurerm_subnet_network_security_group_association.y",
+                    "mode": "managed",
+                    "type": "azurerm_subnet_network_security_group_association",
+                    "name": "y",
+                    "change": {
+                        "actions": ["create"],
+                        "after": {"network_security_group_id": nsg_a_id},
+                        "after_unknown": {"subnet_id": True},
+                    },
+                }
+            ],
+            "configuration": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_subnet_network_security_group_association.y",
+                            "expressions": {
+                                "subnet_id": {
+                                    "references": ["local.sub", "azurerm_subnet.o.id", "azurerm_subnet.o"]
+                                }
+                            },
+                        }
+                    ]
+                }
+            },
+        }
+
+        aws_base_sgs = [
+            {
+                "address": "aws_security_group.a",
+                "mode": "managed",
+                "type": "aws_security_group",
+                "name": "a",
+                "values": {
+                    "id": "sg-a",
+                    "ingress": [
+                        {"from_port": 5432, "to_port": 5432, "protocol": "tcp", "cidr_blocks": ["0.0.0.0/1"]}
+                    ],
+                },
+            },
+            {
+                "address": "aws_security_group.b",
+                "mode": "managed",
+                "type": "aws_security_group",
+                "name": "b",
+                "values": {
+                    "id": "sg-b",
+                    "ingress": [
+                        {"from_port": 5432, "to_port": 5432, "protocol": "tcp", "cidr_blocks": ["128.0.0.0/1"]}
+                    ],
+                },
+            },
+            {
+                "address": "aws_instance.box",
+                "mode": "managed",
+                "type": "aws_instance",
+                "name": "box",
+                "values": {},
+            },
+        ]
+
+        def _aws_rule_mix_plan(refs: list[str], *, with_rc: bool = True) -> dict:
+            rv = {
+                "type": "ingress",
+                "from_port": 22,
+                "to_port": 22,
+                "protocol": "tcp",
+                "cidr_blocks": ["0.0.0.0/0"],
+            }
+            plan: dict = {
+                "planned_values": {
+                    "root_module": {
+                        "resources": [
+                            *aws_base_sgs,
+                            {
+                                "address": "aws_security_group_rule.r",
+                                "mode": "managed",
+                                "type": "aws_security_group_rule",
+                                "name": "r",
+                                "values": rv,
+                            },
+                        ]
+                    }
+                },
+                "configuration": {
+                    "root_module": {
+                        "resources": [
+                            {
+                                "address": "aws_security_group_rule.r",
+                                "expressions": {"security_group_id": {"references": refs}},
+                            }
+                        ]
+                    }
+                },
+            }
+            if with_rc:
+                plan["resource_changes"] = [
+                    {
+                        "address": "aws_security_group_rule.r",
+                        "mode": "managed",
+                        "type": "aws_security_group_rule",
+                        "name": "r",
+                        "change": {"actions": ["create"], "after": rv, "after_unknown": {"security_group_id": True}},
+                    }
+                ]
+            return plan
+
+        def _aws_db_sg_list_plan(refs: list[str], *, unk_val: object = True) -> dict:
+            plan: dict = {
+                "planned_values": {
+                    "root_module": {
+                        "resources": [
+                            *aws_base_sgs,
+                            {
+                                "address": "aws_db_instance.d",
+                                "mode": "managed",
+                                "type": "aws_db_instance",
+                                "name": "d",
+                                "values": {"publicly_accessible": False, "storage_encrypted": True},
+                            },
+                        ]
+                    }
+                },
+                "configuration": {
+                    "root_module": {
+                        "resources": [
+                            {
+                                "address": "aws_db_instance.d",
+                                "expressions": {"vpc_security_group_ids": {"references": refs}},
+                            }
+                        ]
+                    }
+                },
+            }
+            if unk_val is not None:
+                plan["resource_changes"] = [
+                    {
+                        "address": "aws_db_instance.d",
+                        "mode": "managed",
+                        "type": "aws_db_instance",
+                        "name": "d",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {"publicly_accessible": False, "storage_encrypted": True},
+                            "after_unknown": {"vpc_security_group_ids": unk_val},
+                        },
+                    }
+                ]
+            return plan
+
+        aws_vpc_mix_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {"address": "aws_vpc.v", "mode": "managed", "type": "aws_vpc", "name": "v", "values": {"id": "vpc-1"}},
+                        {"address": "aws_subnet.s", "mode": "managed", "type": "aws_subnet", "name": "s", "values": {}},
+                    ]
+                }
+            },
+            "resource_changes": [
+                {
+                    "address": "aws_subnet.s",
+                    "mode": "managed",
+                    "type": "aws_subnet",
+                    "name": "s",
+                    "change": {"actions": ["create"], "after": {}, "after_unknown": {"vpc_id": True}},
+                }
+            ],
+            "configuration": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_subnet.s",
+                            "expressions": {"vpc_id": {"references": ["local.vpc", "aws_vpc.v.id", "aws_vpc.v"]}},
+                        }
+                    ]
+                }
+            },
+        }
+
+        gcp_net_mix_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "google_compute_network.n",
+                            "mode": "managed",
+                            "type": "google_compute_network",
+                            "name": "n",
+                            "values": {"name": "vpc1"},
+                        },
+                        {
+                            "address": "google_compute_firewall.fw",
+                            "mode": "managed",
+                            "type": "google_compute_firewall",
+                            "name": "fw",
+                            "values": {
+                                "direction": "INGRESS",
+                                "source_ranges": ["10.0.0.0/8"],
+                                "allow": [{"protocol": "tcp", "ports": ["443"]}],
+                            },
+                        },
+                    ]
+                }
+            },
+            "configuration": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "google_compute_firewall.fw",
+                            "expressions": {
+                                "network": {
+                                    "references": [
+                                        "local.net",
+                                        "google_compute_network.n.self_link",
+                                        "google_compute_network.n",
+                                    ]
+                                }
+                            },
+                        }
+                    ]
+                }
+            },
+        }
+
+        cli_exit2_cases = [
+            ("az_sub_mix_local", _az_sub_assoc_plan(["local.nsg_id", *z_refs])),
+            ("az_sub_mix_data", _az_sub_assoc_plan(["data.azurerm_network_security_group.ext.id", *z_refs])),
+            ("az_sub_mix_var", _az_sub_assoc_plan(["var.nsg_id", *z_refs])),
+            ("az_sub_mix_mod_out", _az_sub_assoc_plan(["module.m.nsg_id", "module.m", *z_refs])),
+            ("az_nic_mix_local", _az_nic_assoc_plan(["local.nsg_id", *z_refs])),
+            ("aws_rule_mix_local", _aws_rule_mix_plan(["local.sg", "aws_security_group.a.id", "aws_security_group.a"])),
+            ("aws_db_sg_mix_local", _aws_db_sg_list_plan(["local.sg", "aws_security_group.a.id", "aws_security_group.a"])),
+        ]
+        in_proc_only_cases = [
+            ("az_sub_mix_local_no_rc", _az_sub_assoc_plan(["local.nsg_id", *z_refs], with_rc=False)),
+            ("az_sub_mix_count_idx", _az_sub_assoc_plan(["count.index", *z_refs])),
+            ("az_sub_mix_each_key", _az_sub_assoc_plan(["each.key", *z_refs])),
+            ("az_sub_mix_non_nsg_res", _az_sub_assoc_plan(["azurerm_subnet.s.id", *z_refs])),
+            (
+                "az_nic_id_mix_local",
+                _az_nic_assoc_plan(z_refs, ["local.nic_id", "azurerm_network_interface.n.id", "azurerm_network_interface.n"]),
+            ),
+            ("az_sub_id_mix_local", az_sub_unk_mix_local),
+            (
+                "az_mod_var_bound_mix",
+                _az_mod_assoc_plan(["var.nsg_id"], {"nsg_id": {"references": ["local.n", *z_refs]}}),
+            ),
+            (
+                "az_mod_var_plus_default",
+                _az_mod_assoc_plan(
+                    ["var.nsg_id", "azurerm_network_security_group.d.id", "azurerm_network_security_group.d"],
+                    {"nsg_id": {"references": ["local.n"]}},
+                    extra_res=[
+                        {
+                            "address": "module.m.azurerm_network_security_group.d",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "d",
+                            "values": {"name": "dflt", "resource_group_name": "rg1", "security_rule": []},
+                        }
+                    ],
+                ),
+            ),
+            ("aws_rule_mix_data", _aws_rule_mix_plan(["data.aws_security_group.ext.id", "aws_security_group.a.id"])),
+            ("aws_rule_mix_var", _aws_rule_mix_plan(["var.sg_id", "aws_security_group.a.id"])),
+            ("aws_rule_mix_mod_out", _aws_rule_mix_plan(["module.net.sg_id", "module.net", "aws_security_group.a.id"])),
+            ("aws_rule_mix_non_sg", _aws_rule_mix_plan(["aws_instance.box.id", "aws_security_group.a.id"])),
+            ("aws_rule_mix_local_no_rc", _aws_rule_mix_plan(["local.sg", "aws_security_group.a.id"], with_rc=False)),
+            ("aws_db_sg_mix_data", _aws_db_sg_list_plan(["data.aws_security_group.ext.id", "aws_security_group.a.id"])),
+            ("aws_db_sg_mix_var", _aws_db_sg_list_plan(["var.sg_id", "aws_security_group.a.id"])),
+            ("aws_db_sg_mix_mod_out", _aws_db_sg_list_plan(["module.net.sg_id", "module.net", "aws_security_group.a.id"])),
+            ("aws_db_sg_mix_non_sg", _aws_db_sg_list_plan(["aws_instance.box.id", "aws_security_group.a.id"])),
+            ("aws_db_sg_mix_no_rc", _aws_db_sg_list_plan(["local.sg", "aws_security_group.a.id"], unk_val=None)),
+            ("aws_vpc_mix_local", aws_vpc_mix_plan),
+            ("gcp_net_mix_local", gcp_net_mix_plan),
+        ]
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            for label, bad_plan in cli_exit2_cases:
+                with self.subTest(mixed_ref_cli_exit2=label):
+                    payload = json.dumps(bad_plan)
+                    with self.assertRaises(ce.ConfigExtractError):
+                        ce.extract_terraform(payload)
+                    p_file = td_p / f"{label}.json"
+                    p_file.write_text(payload, encoding="utf-8")
+                    proc = run_cli("domain", "extract", "terraform", str(p_file))
+                    self.assertEqual(proc.returncode, 2, f"{label}: {proc.stdout}\n{proc.stderr}")
+                    self.assertNotIn("Traceback", proc.stderr)
+
+        for label, bad_plan in in_proc_only_cases:
+            with self.subTest(mixed_ref_fail_closed=label):
+                with self.assertRaises(ce.ConfigExtractError):
+                    ce.extract_terraform(json.dumps(bad_plan))
+
+        # Clean bound module var (`mod_var_bound_a`) and clean multi-SG list (`[a, b]`, 0 non-SG refs) succeed!
+        out_mod_bound_a = ce.extract_terraform(
+            json.dumps(
+                _az_mod_assoc_plan(
+                    ["var.nsg_id"],
+                    {
+                        "nsg_id": {
+                            "references": [
+                                "azurerm_network_security_group.a.id",
+                                "azurerm_network_security_group.a",
+                            ]
+                        }
+                    },
+                )
+            )
+        )
+        self.assertIn("assume public_db_exposed", out_mod_bound_a)
+
+        for unk_shape in (True, [True, True]):
+            out_multi_sg = ce.extract_terraform(
+                json.dumps(
+                    _aws_db_sg_list_plan(
+                        [
+                            "aws_security_group.a.id",
+                            "aws_security_group.a",
+                            "aws_security_group.b.id",
+                            "aws_security_group.b",
+                        ],
+                        unk_val=unk_shape,
+                    )
+                )
+            )
+            self.assertIn("assume has_public_ingress", out_multi_sg)
+            self.assertIn("assume public_db_exposed", out_multi_sg)
+
+        # `for_each` string keys containing dots (`x["a.b"]`) resolve cleanly without breaking on `.split(".")`!
+        for target_key, expect_pub_db in (('x["a.b"]', True), ('x["c.d"]', False)):
+            fe_dot_plan = {
+                "planned_values": {
+                    "root_module": {
+                        "resources": [
+                            {
+                                "address": 'azurerm_network_security_group.x["a.b"]',
+                                "mode": "managed",
+                                "type": "azurerm_network_security_group",
+                                "name": "x",
+                                "index": "a.b",
+                                "values": {
+                                    "name": "na",
+                                    "resource_group_name": "rg1",
+                                    "security_rule": [_az_rule_v("i", "0.0.0.0/0", "22")],
+                                },
+                            },
+                            {
+                                "address": 'azurerm_network_security_group.x["c.d"]',
+                                "mode": "managed",
+                                "type": "azurerm_network_security_group",
+                                "name": "x",
+                                "index": "c.d",
+                                "values": {"name": "nc", "resource_group_name": "rg1", "security_rule": []},
+                            },
+                            az_nsgs_and_db[2],
+                            az_nsgs_and_db[5],
+                            {
+                                "address": "azurerm_subnet_network_security_group_association.x",
+                                "mode": "managed",
+                                "type": "azurerm_subnet_network_security_group_association",
+                                "name": "x",
+                                "values": {"subnet_id": sub_db_id},
+                            },
+                        ]
+                    }
+                },
+                "resource_changes": [
+                    {
+                        "address": "azurerm_subnet_network_security_group_association.x",
+                        "mode": "managed",
+                        "type": "azurerm_subnet_network_security_group_association",
+                        "name": "x",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {"subnet_id": sub_db_id},
+                            "after_unknown": {"network_security_group_id": True},
+                        },
+                    }
+                ],
+                "configuration": {
+                    "root_module": {
+                        "resources": [
+                            {
+                                "address": "azurerm_subnet_network_security_group_association.x",
+                                "expressions": {
+                                    "network_security_group_id": {
+                                        "references": [
+                                            f"azurerm_network_security_group.{target_key}.id",
+                                            f"azurerm_network_security_group.{target_key}",
+                                        ]
+                                    }
+                                },
+                            }
+                        ]
+                    }
+                },
+            }
+            out_fe_dot = ce.extract_terraform(json.dumps(fe_dot_plan))
+            if expect_pub_db:
+                self.assertIn("assume public_db_exposed", out_fe_dot)
+            else:
+                self.assertIn("assume not public_db_exposed", out_fe_dot)
+
+        # Case-insensitive AWS literal SG ID matching (`SG-0A1B` vs `sg-0a1b`) for managed & external SGs
+        aws_case_sg_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group.a",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "a",
+                            "values": {
+                                "id": "sg-0A1B",
+                                "ingress": [
+                                    {"from_port": 5432, "to_port": 5432, "protocol": "tcp", "cidr_blocks": ["0.0.0.0/1"]}
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_security_group_rule.r_lower",
+                            "mode": "managed",
+                            "type": "aws_security_group_rule",
+                            "name": "r_lower",
+                            "values": {
+                                "type": "ingress",
+                                "security_group_id": "sg-0a1b",
+                                "from_port": 5432,
+                                "to_port": 5432,
+                                "protocol": "tcp",
+                                "cidr_blocks": ["128.0.0.0/1"],
+                            },
+                        },
+                        {
+                            "address": "aws_db_instance.db",
+                            "mode": "managed",
+                            "type": "aws_db_instance",
+                            "name": "db",
+                            "values": {
+                                "publicly_accessible": False,
+                                "storage_encrypted": True,
+                                "vpc_security_group_ids": ["SG-0a1b"],
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_case_sg = ce.extract_terraform(json.dumps(aws_case_sg_plan))
+        self.assertIn("assume has_public_ingress", out_case_sg)
+        self.assertIn("assume public_db_exposed", out_case_sg)
+
+        aws_ext_case_sg_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group_rule.e1",
+                            "mode": "managed",
+                            "type": "aws_security_group_rule",
+                            "name": "e1",
+                            "values": {
+                                "type": "ingress",
+                                "security_group_id": "SG-EXT01",
+                                "from_port": 22,
+                                "to_port": 22,
+                                "protocol": "tcp",
+                                "cidr_blocks": ["0.0.0.0/1"],
+                            },
+                        },
+                        {
+                            "address": "aws_security_group_rule.e2",
+                            "mode": "managed",
+                            "type": "aws_security_group_rule",
+                            "name": "e2",
+                            "values": {
+                                "type": "ingress",
+                                "security_group_id": "sg-ext01",
+                                "from_port": 22,
+                                "to_port": 22,
+                                "protocol": "tcp",
+                                "cidr_blocks": ["128.0.0.0/1"],
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        self.assertIn("assume has_public_ingress", ce.extract_terraform(json.dumps(aws_ext_case_sg_plan)))
+
     def test_config_extract_ast_hygiene_no_dead_internal_symbols(self):
         import ast
 
