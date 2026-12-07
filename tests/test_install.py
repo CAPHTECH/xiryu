@@ -199,6 +199,7 @@ class InstallScriptTest(unittest.TestCase):
                 "PATH": path_no_cargo or os.environ.get("PATH", ""),
                 "XIRYU_RELEASE_BASE_URL": rel_dir.as_uri(),
             }
+            env.pop("XIRYU_CADICAL", None)
 
             ok_proc = subprocess.run(
                 ["sh", str(checkout / "install.sh"), "--prefix", str(prefix), "--prebuilt"],

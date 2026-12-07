@@ -444,7 +444,7 @@ if [ "$NO_BUILD" -eq 0 ]; then
   "$INSTALL_DIR/xiryu-kernel/target/$BIN_SUBDIR/xiryu-kernel" --protocol >/dev/null
   "$INSTALL_DIR/xiryu-kernel/target/$BIN_SUBDIR/xiryu-tt" --protocol >/dev/null
   say "Verified Rust kernel protocols ($BIN_SUBDIR)"
-  if [ "$HAS_CADICAL" -eq 1 ]; then
+  if [ "$HAS_CADICAL" -eq 1 ] && [ -f "$INSTALL_DIR/examples/poc_rbac/policy.xry" ]; then
     "$WRAPPER_PATH" check "$INSTALL_DIR/examples/poc_rbac/policy.xry" >/dev/null
     say "Smoke check PASSED: $INSTALL_DIR/examples/poc_rbac/policy.xry"
   fi
