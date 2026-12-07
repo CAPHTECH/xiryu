@@ -1,7 +1,7 @@
 # ドメイン DSL 翻訳器の正しさ保証に関する設計提案
 
 - **作成日**: 2026-12-05
-- **対象リポジトリ / HEAD**: `/home/rizumita/workspace/xiryu-domain-dsl` (branch `feature/domain-dsl`, `HEAD 9fc14b8`)
+- **対象リポジトリ / HEAD**: `xiryu` (branch `feature/domain-dsl`, `HEAD 9fc14b8`)
 - **関連文書**: [domain-dsl.en.md](../domain-dsl.en.md), [dsl-reference.en.md](../dsl-reference.en.md), [domain_engine.py](../../xiryu-forge/domain_engine.py), [approval_flow/spec.md](../../domains/approval_flow/spec.md)
 - **性質**: 設計提案および実現性小実験の報告（本実装・核の変更なし）
 
@@ -126,7 +126,7 @@
 
 ## 4. 小実験の結果（コマンドと実測値）
 
-リポジトリ内のコードを一切改変せず、`/tmp/claude-1000/s/239836389636/scratchpad/agy-assurance/` にて 2 つの実験を実施した。
+リポジトリ内のコードを一切改変せず、一時作業ディレクトリ（`<scratchpad>/agy-assurance/`）にて 2 つの実験を実施した。
 
 ### 4.1 実験 1: 単一仕様ごとの 1-step SAT/DRAT 翻訳検証 (`exp1_tv.py`)
 
@@ -135,8 +135,8 @@
 - **注意（追記）**: この実験の Side B は、意味の組み立てに翻訳器自身の構文解析 `aflow_translator.parse_flow_spec` を使っている。したがって構文解析（フロントエンド）のバグは Side A と Side B で共有され、この実験の TV では原理的に検出できない。下の故障検出結果はすべて lowering（`.xry` 生成）側の故障である。本実装（`xiryu-forge/domain_tv.py`、`reference.py` の `semantics()`）では Side B を `reference.py` 独自の字句解析・再帰下降構文解析から組み立て、翻訳器の構文解析に入れた故障 4 種を単一仕様で検出することを `tests/test_domain_tv.py::TVParserFaultTest` で確認している（同じ故障は、Side B に翻訳器の構文解析を使うと TV を通過することも同テストで示した）。
 - **実行コマンド**:
   ```bash
-  export PATH=/tmp/claude-1000/s/239836389636/scratchpad/cadical/root/usr/bin:$PATH
-  python3 /tmp/claude-1000/s/239836389636/scratchpad/agy-assurance/exp1_tv.py
+  export PATH=/path/to/cadical/bin:$PATH
+  python3 <scratchpad>/agy-assurance/exp1_tv.py
   ```
 - **実測結果（標準出力抜粋）**:
   ```text
@@ -172,8 +172,8 @@
 - **目的**: `approval_flow` の `deny` と `require_before` を約 48 行（867 bytes）の宣言的 JSON スキーマ＋汎用 lowering（約 70 行）で表し、`require_before` の 2 解釈（`state_invariant` vs `edge_trigger`）を自動で識別する 2〜3 ステップのプローブが生成・実行できるか、また実装上の罠がどこに現れるかを確かめる。
 - **実行コマンド**:
   ```bash
-  export PATH=/tmp/claude-1000/s/239836389636/scratchpad/cadical/root/usr/bin:$PATH
-  python3 /tmp/claude-1000/s/239836389636/scratchpad/agy-assurance/exp2_declarative_probes.py
+  export PATH=/path/to/cadical/bin:$PATH
+  python3 <scratchpad>/agy-assurance/exp2_declarative_probes.py
   ```
 - **実測結果**:
   ```text

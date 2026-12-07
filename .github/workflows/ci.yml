@@ -20,7 +20,7 @@ jobs:
   verify:
     name: Fast Suite, TV & Domain Gates
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -118,7 +118,7 @@ jobs:
           echo "=== domain check (bounded): approval_flow ==="
           python3 xiryu.py domain check --count 75 --fresh-count 25 approval_flow
           echo "=== domain check (bounded): sql_migration ==="
-          python3 xiryu.py domain check sql_migration --count 60 --fresh-count 30
+          python3 xiryu.py domain check --count 75 --fresh-count 35 sql_migration
 
   full-suite:
     name: Full Test Suite

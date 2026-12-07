@@ -118,7 +118,7 @@ Exit 0 only if at least one mutant was generated and every mutant was PASS. A sp
 
 ## `structure` output (`xiryu.py structure`)
 
-`structure` (`xiryu-forge/structure_audit.py`) first enforces 1-step DRAT TV when `--domain` is passed (`exit 2` on `DOMAIN MISMATCH` or Python DSFLs) and runs a DRAT-certified vacuity check `Init(s0) ∧ Assume(s0)` (`exit 3`, `[structure] Result: VACUOUS (init + assume/rule is unsatisfiable)`). Every UNSAT claim is certified by `xiryu-kernel` (`exit 4`, `[structure] Result: REJECTED` on any refused proof) and every SAT witness is validated against every CNF clause and replayed concretely.
+`structure` (`xiryu-forge/structure_audit.py`) supports declarative `.toml` DSFLs and accepted Python DSFLs (`sql_migration`, `approval_flow` via `domain_engine.translate_domain_spec_gated`, enforcing live/HMAC-cached `domain check` gate + 1-step DRAT TV + `reference` parse/semantics validation while skipping `reference.evaluate()` explicit BFS; `exit 2` on gate failure or `DOMAIN MISMATCH`), and runs a DRAT-certified vacuity check `Init(s0) ∧ Assume(s0)` (`exit 3`, `[structure] Result: VACUOUS (init + assume/rule is unsatisfiable)`). Every UNSAT claim is certified by `xiryu-kernel` (`exit 4`, `[structure] Result: REJECTED` on any refused proof) and every SAT witness is validated against every CNF clause and replayed concretely.
 
 | Pillar / Flag | Key Output Labels | Meaning & `--strict` Behavior |
 | :--- | :--- | :--- |

@@ -491,7 +491,7 @@ def main() -> None:
         type=int,
         default=None,
         metavar="N",
-        help="Bounded verification step horizon 0..20 (default: manifest horizon or auto)",
+        help="Bounded verification step horizon 0..32 (default: manifest horizon or auto)",
     )
     p_dom_sql_extract.add_argument(
         "--checks",
