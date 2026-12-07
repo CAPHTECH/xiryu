@@ -87,7 +87,7 @@ jobs:
             -k "TVHonestyTest" | tee "$out"
           grep -Fq "skipped=0" "$out"
 
-      - name: Run all 9 DSFL domain gates
+      - name: Run all 10 DSFL domain gates
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
@@ -98,6 +98,7 @@ jobs:
             protocol \
             cluster \
             config_policy \
+            db_migration \
             examples/declarative/order_flow.toml \
             examples/declarative/peterson_dsl.toml \
             examples/declarative/approval_declarative.toml

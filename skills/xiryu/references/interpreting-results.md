@@ -1,6 +1,6 @@
 # Interpreting xiryu results
 
-Source of truth: `xiryu-forge/runner.py`, `bmc_compiler.py`, `mutator.py`, `xiryu.py`.
+Source of truth: `xiryu-forge/runner.py`, `bmc_compiler.py`, `mutator.py`, `structure_audit.py`, `xiryu.py`.
 
 ## What each mode actually checks
 
@@ -116,12 +116,25 @@ Exit 0 only if at least one mutant was generated and every mutant was PASS. A sp
 `FAIL: no mutants generated` and exits 1. `init`, `enum`/`int` constraints, action effects and the properties
 (`forbid`, `invariant`, `eventually`, `always_eventually`) are never mutated. `meta` is a smell detector, not a vacuity proof.
 
+## `structure` output (`xiryu.py structure`)
+
+`structure` (`xiryu-forge/structure_audit.py`) first enforces 1-step DRAT TV when `--domain` is passed (`exit 2` on `DOMAIN MISMATCH` or Python DSFLs) and runs a DRAT-certified vacuity check `Init(s0) ∧ Assume(s0)` (`exit 3`, `[structure] Result: VACUOUS (init + assume/rule is unsatisfiable)`). Every UNSAT claim is certified by `xiryu-kernel` (`exit 4`, `[structure] Result: REJECTED` on any refused proof) and every SAT witness is validated against every CNF clause and replayed concretely.
+
+| Pillar / Flag | Key Output Labels | Meaning & `--strict` Behavior |
+| :--- | :--- | :--- |
+| `coverage` (`--terminal EXPR`) | `COVERED (1-state DRAT-certified)` / `HOLE (witness s0 [reachable\|unreachable from init] = ...)` + `0 reachable deadlocks` / `REACHABLE DEADLOCK (...)` | Checks whether non-terminal legal states satisfy at least one action guard (`1-state DRAT`) and whether any reachable non-terminal BFS state has `0` outgoing steps (including guards that hold syntactically with `0` valid post-states). `HOLE` or `REACHABLE DEADLOCK` is a defect (`exit 1` under `--strict`, `exit 0` in default advisory mode). |
+| `determinism` (`--actions ...`) | `DETERMINISTIC & CONFLICT-FREE` / `NON-DETERMINISTIC` + pairwise `DISJOINT (DRAT-certified)` / `CONFLUENT OVERLAP` / `CONFLICT` | 3-state DRAT check of intra-action determinism and pairwise overlapping actions: `CONFLUENT OVERLAP` means both actions reach the same post-state when co-enabled (not a defect); `NON-DETERMINISTIC` or `CONFLICT` is a defect (`exit 1` under `--strict`). |
+| `idempotence` (`--actions ...`) | `IDEMPOTENT (stutter: a(a(s)) == a(s), DRAT-certified)` / `IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)` / `NON-IDEMPOTENT` | 3-state DRAT check distinguishing true stutter idempotence from dedup-guarded idempotence (e.g. `Idempotency-Key` disabling repeat execution). `NON-IDEMPOTENT` is a defect (`exit 1` under `--strict`). |
+| `commutativity` (`--actions ...`) | `COMMUTES (diamond + enablement, DRAT-certified)` / `DIAMOND-SAFE (order-dependent enablement: ...)` / `NON-COMMUTATIVE (...)` / `SKIPPED (... > 16 actions ...)` | 5-state DRAT diamond state agreement + reachable/symbolic enablement symmetry. `DIAMOND-SAFE` (never diverges when both orders run, but one order is enabled where the reverse is blocked), `NON-COMMUTATIVE`, and `SKIPPED` (`> 16` actions without `--actions`) are defects (`exit 1` under `--strict`). |
+| `scc` (`--max-states N`) | `reachable_states=..., scc_count=..., bottom_sccs=..., deadlocks=..., trap_sccs=...` / `TRAP SCC (...)` / `TRUNCATED at --max-states=N` | Bounded explicit BFS (default `50000`) + iterative Tarjan SCC decomposition. Non-terminal deadlocks, `TRAP SCC` (`1-state non-terminal deadlock`, `1-state absorbing self-loop`, or `K-state absorbing livelock cycle`), and `TRUNCATED` are defects (`exit 1` under `--strict`). |
+| `--conserve INT_EXPR` / `--monotone EXPR` / `--symmetry V1:W1,...` | `CONSERVED` / `MONOTONE (>=)` / `MONOTONE (latch: true -> true)` / `SYMMETRIC` vs `VIOLATION (conserve)` / `VIOLATION (monotone)` / `ASYMMETRIC` | 1-step inductive DRAT obligations ($\Phi(s') == \Phi(s)$, integer $\Phi(s') \ge \Phi(s)$ or boolean `true -> true` latch, and equivariance across `Assume`, `Init`, `Trans`, and safety `Property` including `pool[i]:pool[j]` slots). **Any failed algebraic obligation always exits `1` (`[structure] Result: FAIL`), even without `--strict`.** |
+
 ## REJECTED
 
-- From `check` (exit 4): the solver said UNSAT but `xiryu-kernel` refused the DRAT proof (`Detail: REJECTED: Step k failed
-  RUP check` or `Proof ended without deriving empty clause`). Neither VERIFIED nor VIOLATION; report it as an
+- From `check` or `structure` (exit 4): the solver said UNSAT but `xiryu-kernel` refused the DRAT proof (`Detail: REJECTED: Step k failed
+  RUP check` or `Proof ended without deriving empty clause`). Neither VERIFIED/PASS nor VIOLATION/FAIL; report it as an
   infrastructure problem. (The kernel checks RUP steps only, so a proof with RAT steps would also be rejected.)
-- From `prove` (exit 1): for standalone `<proof.xrytt>`, the proof term of the named def does not type-check (or the file did not parse) — this does **not** show the statement is false, though a false statement has no valid proof; for `prove --equiv` / `--implies`, `REJECTED` prints a truth-table `Counterexample: ...` showing the boolean equivalence or implication is false.
+- From `prove` (exit 1): for standalone `<proof.xrytt>`, the proof term of the named def does not type-check (or the file did not parse) — this does **not** show the statement is false, though a false statement has no valid proof; for `prove --equiv` / `--implies` (including `--nat-var`), `REJECTED` prints a `Counterexample: ...` showing the equivalence or implication is false.
 
 ## Errors are not results (exit 2, one line on stderr, no `Result:` line)
 

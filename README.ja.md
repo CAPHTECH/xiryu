@@ -12,10 +12,10 @@
 * **犀（`xiryu-kernel` & `xiryu-tt`）:** 外部依存ゼロ・各数百行のRust製の極小検証カーネル（TCB）。全行を人が監査できる大きさです。行数（`wc -l`、コメントと空行を含む）は、`xiryu-kernel/src/main.rs` が626行で、そのうちチェッカ本体は約314行（1〜314行目）、残りは Kani のハーネスと単体テストです。`xiryu-kernel/src/bin/xiryu-tt.rs` は882行です（テストは `xiryu-kernel/tests/` にあり、この数に含みません）。形式的に検査しているのは DRAT カーネルの一部だけで、`xiryu-tt` には形式的な証明がありません（[xiryu 自身の検証](#xiryu-自身の検証chain-of-trust) を参照）。
 * **龍（`xiryu-forge`）:** 要件定義やドメイン仕様を**5つの言語サーフェス**で扱い、CNF/DRAT 検証義務や依存型の証明項へ変換する信頼しないフロントエンド層です。
   1. **Core `.xry`:** 状態遷移系の狭い腰（Narrow-Waist IR）であり、直接記述できる仕様言語（`bmc` / `induction` / `ltl` / `ltl_complete`）。
-  2. **宣言的 DSFL（`.toml` + `.dsl`）:** **標準推奨**の高水準ドメイン層（`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`、および単一 `.toml` による独自定義）。Path A（`.xry`）と Path B（`BSemantics`）へ二重変換し、1 ステップ DRAT 翻訳検証（`domain_tv.py`）と明示探索で照合します。
+  2. **宣言的 DSFL（`.toml` + `.dsl`）:** **標準推奨**の高水準ドメイン層（`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`、および単一 `.toml` による独自定義）。非循環の層状モジュール群（`declarative_schema` → `declarative_expr` → `declarative_parser` → 物理的に隔離された **Path A** `declarative_xry` と **Path B** `declarative_semantics` → `declarative_gate`、69 行のファサード `declarative_domain.py` から再エクスポート）で二重変換し、1 ステップ DRAT 翻訳検証（`domain_tv.py`）と明示探索で照合します。
   3. **カスタム Python DSFL（`domain_engine.py`、同梱 `domains/approval_flow/`）:** `.toml` に収まらない自由構文が必要なときの**基準実装／エスケープハッチ**。独立実装の `reference.py`（`evaluate()` + `semantics()`）と 1 ステップ DRAT 翻訳検証で保護します（通常の業務フローには Python 不要の宣言的 `workflow` / `.toml` DSFL を推奨）。
   4. **安全性詳細化（`map.txt` / `refine`）:** 2 つの `.xry` または宣言的 `.dsl`（`--domain` / `--design-domain` / `--req-domain`）間のスタッタリング模倣検査を DRAT + `xiryu-kernel` で証明します。
-  5. **依存型 `.xrytt`（`prove`）:** 単体の依存型定理証明に加え、ブール式や宣言的マクロ法則の同値・含意証明を自動合成して `xiryu-tt` で機械検証するブリッジ（`prove --equiv` / `--implies [--domain ...]`、`xiryu-forge/tt_bridge.py`、`examples/poc_tt_bridge/macro_laws.xrytt`）を備えます。
+  5. **依存型 `.xrytt`（`prove`）:** 無界の $\forall n \in \mathbb{N}$ 帰納法による単体証明（`examples/tt_universal/universal_invariants.xrytt`）に加え、ブール式・有界 `Nat` 算術・宣言的マクロ法則の同値／含意証明を自動合成して `xiryu-tt` で機械検証するブリッジ（`prove --equiv` / `--implies [--nat-var NAME=LO..HI ...] [--domain ...]`、`xiryu-forge/tt_bridge.py`、`examples/poc_tt_bridge/macro_laws.xrytt`）を備えます。
 
 生成と検証を分離する（**de Bruijn 基準** を AI に適用する）ことで、信頼できない AI の出力から数学的な確実性を引き出します。
 
@@ -31,9 +31,10 @@
 | **線形時相論理（LTL）** | `xiryu-kernel` (DRAT) | 公平性（`fair`, `weak_fair`, `strong_fair`）付きの有界・**無界**活性検証（`eventually`, `always_eventually`）。`mode ltl` は遷移 $N$ 回以内の公平 Lasso を探索し、`mode ltl_complete` は直積グラフの単純パス完全性検査を DRAT 証明付きで行い無界の活性を証明する（`--auto-steps` で自動増加可） |
 | **アクションと複数ファイル分割** | `xiryu-forge` (Tseitin CNF) | 一般のブール式（`and`, `or`, `not`, `->`, `<->`, `()`, `true`, `false`）、`var ==/!= var`・`enum ==/!= enum`、有界整数算術・比較（範囲外定数との直接比較は両辺対称で `SPEC ERROR`）、`rule`/`assume`、`forbid`/`invariant`、`unchanged(...)` と正のトップレベル連言の `havoc(...)`、自動フレーム条件付きの `action name: guard => effect`、行末 `#` コメント（`include` 行では直前の空白が必須）、`include` によるモデル共有と複数 `.xry` の一括 `check` |
 | **メタ検証（Mutation Testing）** | `xiryu-forge/mutator.py` & `declarative_meta.py` | `.xry`（`rule`/`assume`/`trans`/`action`/公平性の欠損）および宣言的 `.dsl`（`meta --domain`: 到達可能性検査＋ガード・条件節・`apply` 効果・抽出設定のミューテーション、`# meta:allow-redundant` 対応）で検証の甘さや死んだ分岐を検知 |
+| **数理的構造監査（Structural Auditor）** | `xiryu-forge/structure_audit.py` + `xiryu-kernel` | 6 つの数理的構造特性を DRAT 証明付きで監査（`structure [--domain D] [--strict]`）: 1 状態ガード分割網羅性 `coverage`＋到達可能デッドロック検出（`--terminal`）、3 状態アクション内決定性 `determinism`＋対ごとの `DISJOINT`/`CONFLUENT OVERLAP`/`CONFLICT`、3 状態半束べき等性 `idempotence`（`stutter` vs `dedup-guarded`）、5 状態ダイヤモンド可換性 `commutativity`（`COMMUTES` vs `DIAMOND-SAFE`）、非再帰 Tarjan `scc` と吸収トラップ／ライブロック検出（`--max-states`）、および 1 ステップ帰納的 DRAT 保存量・単調性・対称性検証（`--conserve`, `--monotone`, `--symmetry`） |
 | **安全性詳細化（Refinement）** | `xiryu-forge/refine.py` + `xiryu-kernel` | `.xry` 同士・宣言的 `.dsl` 同士・混在仕様（`refine [--domain D] [--design-domain D1] [--req-domain D2]`）のスタッタリング安全性詳細化を、1 ステップ DRAT 翻訳検証＋DRAT 証明で検査 |
-| **依存型による定理証明 & 証明ブリッジ** | `xiryu-tt` + `tt_bridge.py` | `NatRec` / `EqRec` による演繹的定理証明に加え、`prove --equiv` / `--implies [--domain D] [--name N] [-o OUT.xrytt]` で独立な命題ブール原子上のブール式・代数的マクロ法則の入れ子 `NatRec` 証明を合成し `xiryu-tt` で検証（`<->` 同値、両辺が静的に `Bool` と確定する場合のみ `==`/`!=` を許可し連鎖 `a == b == c` や `flag:` 接頭辞なしの `state_or_flag` 引数比較を拒否、平坦な結合的 `and`/`or`/`<->` 連鎖は深さ上限 `64` に非加算、`examples/poc_tt_bridge/macro_laws.xrytt`） |
-| **宣言的 DSFL（`.toml`、標準推奨）** | `declarative_domain.py` + `declarative_templates/` | **標準推奨**の単一 TOML ドメイン言語（`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`、Python 不要）。変数捕捉を防ぐ α リネーム付き `[exprs.*]`/`[effects.*]`/`[properties.*]` マクロ、有界 `pool`（量化子・`count`・パラメータ付きアクション）、FIFO `queue`、欠落/重複対応 `bag`、`bmc`/`induction`/`ltl`/`ltl_complete`、1 ステップ DRAT 翻訳検証＋明示探索照合、およびフェイルクローズな Compose / Kubernetes（20 Kind の受動的リソース許可リスト＋`apiVersion` 検証付き `--ignore-kind` 対応）/ Terraform 設定抽出 CLI（`xiryu domain extract`）に対応 |
+| **依存型による定理証明 & 証明ブリッジ** | `xiryu-tt` + `tt_bridge.py` | `NatRec` / `EqRec` による無界 $\forall n \in \mathbb{N}$ の帰納的証明（`examples/tt_universal/universal_invariants.xrytt`）に加え、`prove --equiv` / `--implies [--nat-var NAME=LO..HI ...] [--domain D] [--name N] [-o OUT.xrytt]` で命題ブール式・クランプなし有界 `Nat` 算術（`0 <= LO <= HI <= 16`、$2^b \cdot \prod (hi_i - lo_i + 1) \le 256$、整数リテラル `0..64`、`+`、`*`、比較 `==`/`!=`/`<`/`<=`/`>`/`>=`、`type = "int"` マクロ引数、`Bool`/`Nat` の厳格な 2 ソート分離、`Nat` 減算 `-` はゼロ切り捨て不整合を防ぐため `exit 2` で拒否、`0..hi` と記号的 `> hi` 末尾を `NatRec` で完全放電）・代数的マクロ法則を合成し `xiryu-tt` で検証（`examples/poc_tt_bridge/macro_laws.xrytt`） |
+| **宣言的 DSFL（`.toml`、標準推奨）** | `declarative_*.py`（`declarative_domain.py` ファサード）+ `declarative_templates/` | **標準推奨**の単一 TOML ドメイン言語（`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`、Python 不要）。層状 DAG（`declarative_schema` → `declarative_expr` → `declarative_parser` → 物理隔離された `declarative_xry` と `declarative_semantics` → `declarative_gate`）、α リネーム付き `[exprs.*]`/`[effects.*]`/`[properties.*]` マクロ、有界 `pool`、FIFO `queue`、欠落/重複対応 `bag`、`bmc`/`induction`/`ltl`/`ltl_complete`、1 ステップ DRAT 翻訳検証＋明示探索照合、および段階的 3 層 CIDR 公開判定（`has_public_ingress`/`public_db_exposed`, `has_broad_public_ingress`/`broad_public_db_exposed`, `external_db_exposed`）対応の Compose / Kubernetes（20 Kind 許可リスト＋`apiVersion` 検証付き `--ignore-kind`）/ Terraform 抽出 CLI（`xiryu domain extract`）に対応 |
 | **カスタム Python DSFL（エスケープハッチ）** | `domain_engine.py` + `domains/<name>/` | 自由構文向け**基準実装／エスケープハッチ**（同梱 `domains/approval_flow/` は `horizon` ステップまでの有界 BMC）。差分テスト（固定＋毎回新規シード）と `faults.py` 故障注入ゲート、独立実装 `reference.py`、および仕様ごとの 1 ステップ DRAT 翻訳検証（`domain_tv.py`）がすべて一致したときだけ結果を出す |
 
 ---
@@ -86,14 +87,21 @@ python3 xiryu.py check --auto-steps examples/poc_peterson/peterson_liveness.xry
 # メタ検証（ルール欠損ミューテーションテスト; --depth N で induction の深い反例も探索）
 python3 xiryu.py meta --depth 6 examples/poc_approval/approval.xry
 
-# 依存型カーネルによる定理証明 & ブール式・マクロ法則の証明ブリッジ -> VERIFIED (ALL THEOREMS QED), 終了コード 0
-# （`prove --domain` は展開後マクロの自由識別子を独立な命題ブール原子として扱い代数的マクロ恒等式を証明。排他的 one-hot な `state_machine` 状態制約は `check --domain` で検証）
+# 依存型カーネルによる定理証明（無界 ∀n ∈ ℕ 帰納的証明＋ブール式・有界 Nat・マクロ法則の証明ブリッジ） -> VERIFIED (ALL THEOREMS QED), 終了コード 0
+# （`prove --domain` は展開後マクロの自由ブール識別子を独立な命題ブール原子として扱い代数的マクロ恒等式を証明。排他的 one-hot な `state_machine` 状態制約は `check --domain` で検証）
 python3 xiryu.py prove examples/poc_theorem/add_zero.xrytt
+python3 xiryu.py prove examples/tt_universal/universal_invariants.xrytt
 python3 xiryu.py prove examples/poc_tt_bridge/macro_laws.xrytt
 python3 xiryu.py prove --equiv "require_before(paid, approved)" "not paid or approved" --domain workflow --name req_before_law
+python3 xiryu.py prove --implies "2 * q1 > n and 2 * q2 > n" "q1 + q2 > n" --nat-var n=1..5 --nat-var q1=0..5 --nat-var q2=0..5 --name quorum_overlap
+
+# 数理的構造監査（DRAT 証明付きの網羅性・決定性・べき等性・可換性・Tarjan SCC・保存量／単調性／対称性）
+python3 xiryu.py structure --domain protocol --conserve "stock + reserved + sold" examples/api/idempotent_saga_safe.dsl
+python3 xiryu.py structure --domain db_migration examples/db/expand_contract_safe.dsl
 
 # 安全性の詳細化検査（.xry 同士、または --domain / --design-domain / --req-domain による宣言的 .dsl 対応）
 python3 xiryu.py refine examples/refine/design.xry examples/refine/requirements.xry examples/refine/map.txt
+python3 xiryu.py refine --design-domain workflow --req-domain state_machine examples/api/payment_v2_design.dsl examples/api/payment_v1_req.dsl examples/api/payment_v1_v2_map.txt
 
 # 自然言語の要件定義書(.md)から .xry を自動生成して検証（実際の LLM を呼ぶ。終了コードは check と同じ）
 python3 xiryu.py forge examples/poc_approval/requirements.md -o out.xry --llm-cmd "claude -p"
@@ -102,12 +110,18 @@ python3 xiryu.py forge examples/poc_approval/requirements.md -o out.xry --llm-cm
 python3 xiryu.py domain init ./my_flow.toml --template workflow
 python3 xiryu.py domain check examples/declarative/peterson_dsl.toml
 python3 xiryu.py check --domain examples/declarative/peterson_dsl.toml --auto-steps 20 examples/declarative/peterson_liveness.dsl
-python3 xiryu.py domain check cluster && python3 xiryu.py domain check config_policy
+python3 xiryu.py domain check cluster && python3 xiryu.py domain check config_policy && python3 xiryu.py domain check db_migration
 python3 xiryu.py check --domain cluster examples/infra/rolling_deploy_safe.dsl examples/infra/outbox_network_safe.dsl
 python3 xiryu.py domain extract auto examples/infra/fixtures/k8s_deploy_safe.yml -o extracted.dsl
 python3 xiryu.py check --domain config_policy examples/infra/k8s_policy_safe.dsl
 python3 xiryu.py meta --domain config_policy examples/infra/k8s_policy_safe.dsl
 python3 xiryu.py domain new my_flow requirements.md --declarative --llm-cmd "claude -p"
+
+# DB・API・モバイル・Web の実践ショーケーススイート
+python3 xiryu.py check --domain db_migration examples/db/expand_contract_safe.dsl
+python3 xiryu.py check --domain protocol examples/db/write_skew_isolation_safe.dsl examples/db/soft_delete_fk_safe.dsl
+python3 xiryu.py check --domain protocol examples/api/idempotent_saga_safe.dsl examples/mobile/offline_sync_safe.dsl examples/mobile/token_refresh_safe.dsl examples/web/checkout_race_safe.dsl
+python3 xiryu.py check --domain workflow examples/api/multitenant_bola_safe.dsl
 
 # カスタム Python DSFL（エスケープハッチ／基準実装: 詳細は docs/domain-dsl.en.md）
 python3 xiryu.py domain check approval_flow
@@ -135,10 +149,15 @@ python3 xiryu.py domain new my_domain requirements.md --llm-cmd "claude -p"
 | | `ERROR: DOMAIN MISMATCH: ...` | 2 | `translator pipeline=A, reference=B` は判定の食い違い、`1-step translation validation failed ...` は生成された遷移系そのものの食い違い（ドメインの用語で書いた反例 `s`, `s'` 付き）。どちらも結果は出さない（`translator.py` と `reference.py` の少なくとも一方の誤り）。ライブ関門の不合格や `reference.py` の異常終了も終了コード 2。 |
 | | `ERROR: ... no verdict ... could not confirm within its budget` | 2 | `reference.py` の探索が `--reference-timeout`（既定 60 秒）または `--reference-memory`（既定 2048 MiB）を超え、しかも翻訳検証に合格していない（または使えない）。翻訳検証に合格している場合は上の 2 行を参照。 |
 | `meta` | `[meta] ...` の各行 | 0 / 1 / 2（`--domain` 時は 3 / 4 も） | `.xry`: `rule` / `assume` / `trans` / `fair` / `weak_fair` / `strong_fair` の各行を消したもの、および各 `action` のガードを `true` にしたもの。0: 元の仕様が VERIFIED で、ミュータントが1つ以上あり、すべてが `VIOLATION`（`PASS (caught)`）。1: 元の仕様が VERIFIED でない（`FAIL`）、ミュータントが1つもない（`FAIL`）、またはミュータントが VERIFIED のまま（`WARN`）か `UNDECIDED`。2: SPEC ERROR / ERROR。`--domain`（宣言的 `.toml` DSFL）時は BFS 到達可能性検査＋ガード・条件節・`apply` 効果・抽出設定ミューテーションを実行（`ASSUME-REQUIRED` は情報提供用の監査フラグであり、`survived == 0` なら `--strict` 下でも終了コード `0`。直前行・行末の `# meta:allow-redundant[:all]` に対応。詳細は [docs/declarative-dsfl.en.md](docs/declarative-dsfl.en.md)）。 |
+| `structure [--domain D] [--checks LIST] [--terminal EXPR] [--conserve INT_EXPR] [--monotone EXPR] [--symmetry V1:W1,...] [--actions LIST] [--max-states N] [--strict] <spec>` | `PASS` | 0 | 初期状態非矛盾ゲート（`Init(s0) ∧ Assume(s0)` SAT）および（`--domain` 指定時）1 ステップ DRAT 翻訳検証に合格し、指定されたすべての `--conserve` / `--monotone` / `--symmetry` の 1 ステップ帰納的 DRAT 義務が成立し、かつ `--strict` 指定時は構造的欠陥（`HOLE`, `REACHABLE DEADLOCK`, `NON-DETERMINISTIC`, `CONFLICT`, `NON-IDEMPOTENT`, `DIAMOND-SAFE`, `NON-COMMUTATIVE`, `SKIPPED`, `TRAP SCC`, `TRUNCATED`）がゼロである。既定の助言モード（`--strict` なし）では構造所見を出力しつつ、明示的な代数義務の違反がなければ終了コード `0` を返す。 |
+| | `FAIL` | 1 | `--conserve` / `--monotone` / `--symmetry` のいずれかが違反（`VIOLATION (...)` / `ASYMMETRIC`）、または `--strict` 指定時に構造的欠陥や探索／アクション数上限打ち切りが発生した。 |
+| | `SPEC ERROR` / `ERROR` | 2 | 不正な `.xry`/`.dsl` や CLI 式・引数、1 ステップ DRAT 翻訳検証の `DOMAIN MISMATCH`、`--domain` への Python DSFL 指定、または CaDiCaL / `xiryu-kernel` の不在・失敗。 |
+| | `VACUOUS` | 3 | `[structure] Result: VACUOUS (init + assume/rule is unsatisfiable)`（`xiryu-kernel` による DRAT 検証済み）。 |
+| | `REJECTED` | 4 | `[structure] Result: REJECTED`: 構造監査中の UNSAT DRAT 証明書を `xiryu-kernel` が拒否した。 |
 | `refine [--domain D] [--design-domain D1] [--req-domain D2] <design> <req> <map.txt>` | `REFINES` / `REFINEMENT VIOLATION` / エラー | 0 / 1 / 2 | [安全性の詳細化](docs/refinement.en.md)を `.xry` または宣言的 `.dsl`（事前に 1 ステップ DRAT 翻訳検証を実行）間で検査する。カーネルが受理した DRAT 証明か、ドメイン表記で再評価した反例を根拠に判定する（Python DSFL は終了コード 2）。 |
-| `prove` | `VERIFIED` | 0 | 単体 `<proof.xrytt>`: すべての `(def ...)` が `xiryu-tt` で型検査に通った。証明ブリッジ（`--equiv` / `--implies <lhs> <rhs> [--domain D] [--name N] [-o OUT.xrytt]`）: 合成した入れ子 `NatRec` 証明が `xiryu-tt` で受理された（`QED [<name>]`。prelude 名と衝突する引数名は α リネーム。`--domain` は `workflow` の `require_before(paid, approved)` など展開後マクロ内の自由識別子を独立な命題ブール原子として評価しフラグ上の代数的マクロ恒等式を証明する一方、`state_machine` の排他的 one-hot 状態不変条件は `check --domain` が担う）。 |
-| | `REJECTED` | 1 | 単体: 型検査に通らない def がある、または構文解析できない（先行する `QED [name]` 行は表示）。証明ブリッジ: 同値・含意が成り立たない（真理値表の反例 `Counterexample: ...` を出力）。 |
-| | `ERROR` | 2 | `xiryu-tt` がない、ファイル読み書き失敗、ブリッジ引数・式の不正（自由ブール変数 7 個以上、真の入れ子深さ `64` 超〔平坦な結合的 `and`/`or`/`<->` 連鎖は深さ上限 64 に数えない〕、CLI 式内の `#` コメントや改行・制御文字、連鎖比較 `a == b == c`、無制約識別子・`flag:` 接頭辞なしの `state_or_flag` マクロ引数・`state`/`enum` に対する `==`/`!=`〔ブール同値には `<->` を使用〕、`--domain` への Python DSFL 指定など）、または `xiryu-tt` のシグナル終了・想定外終了コード。 |
+| `prove` | `VERIFIED` | 0 | 単体 `<proof.xrytt>`: すべての `(def ...)` が `xiryu-tt` で型検査に通った（例: `examples/tt_universal/universal_invariants.xrytt` の無界 $\forall n \in \mathbb{N}$ 帰納的定理群）。証明ブリッジ（`--equiv` / `--implies <lhs> <rhs> [--nat-var NAME=LO..HI ...] [--domain D] [--name N] [-o OUT.xrytt]`）: 合成した入れ子 `NatRec` 証明が `xiryu-tt` で受理された（`QED [<name>]`。`--nat-var` 指定時は `0..hi_i` と記号的 `> hi_i` 末尾を含む全 `Nat` 上のクランプなし全称定理 `(Pi ... (Eq Nat (App bimp B_all ...) (Succ Zero)))` を生成。`--domain` は `--nat-var` 有効時の `type = "int"` マクロ引数を含む `[exprs.*]`・命題的 `[properties.*]` マクロを展開し、自由ブール識別子を独立な命題原子として扱う）。 |
+| | `REJECTED` | 1 | 単体: 型検査に通らない def がある、または構文解析できない（先行する `QED [name]` 行は表示）。証明ブリッジ: 同値・含意が成り立たない（反例 `Counterexample: ...` を出力）。 |
+| | `ERROR` | 2 | `xiryu-tt` がない、ファイル読み書き失敗、ブリッジ引数・式の不正（`--nat-var` なしで自由ブール変数 7 個以上、`--nat-var` の範囲 `0 <= LO <= HI <= 16` 外や全場合分け積 $2^b \cdot \prod (hi_i - lo_i + 1) > 256$、`Nat` リテラル `> 64` や単項 Peano 上限 `> 1024`、`Nat` 上の減算 `-` や負数リテラル、`Bool`/`Nat` ソート混在、真の入れ子深さ `64` 超〔平坦な結合的 `and`/`or`/`<->` 連鎖は非加算〕、CLI 式内の `#` コメントや改行・制御文字、連鎖比較 `a == b == c`、`--nat-var` なしの無制約識別子比較や `flag:` 接頭辞なしの `state_or_flag` マクロ引数・`state`/`enum` に対する `==`/`!=`、`--domain` への Python DSFL 指定など）、または `xiryu-tt` のシグナル終了・想定外終了コード。 |
 
 コマンドライン引数の誤り（argparse）も終了コード 2 です。
 
@@ -170,7 +189,20 @@ cargo test
 
 `cargo test` のうち CaDiCaL との往復テストは、CaDiCaL が見つからなければ `SKIP:` のメッセージを出してスキップされます。`XIRYU_REQUIRE_CADICAL=1` を設定すると、スキップせず失敗にします。
 
-GitHub Actions CI（`.github/workflows/ci.yml`）は `main` への `push` および `pull_request` ごとに `cargo build` + `XIRYU_REQUIRE_CADICAL=1 cargo test`、`python3 tests/run_tests.py --fast`、`python3 tests/run_tests.py -p "test_domain_tv.py"`、および全 9 つの組み込み／宣言的 DSFL に対する `domain check` ゲートを実行し、`main` への `push` と `workflow_dispatch` では全スイート（`python3 tests/run_tests.py`）の `full-suite` ジョブも実行します。
+GitHub Actions CI（`.github/workflows/ci.yml`）は `main` への `push`、`pull_request`、および `workflow_dispatch` ごとに Cargo キャッシュ付きの `cargo build` + `XIRYU_REQUIRE_CADICAL=1 cargo test`、`python3 tests/run_tests.py --fast`（`skipped=0`）、1 ステップ DRAT 翻訳検証の対象テスト（`test_domain_tv.py`）、および全 10 個の DSFL ドメインゲート（宣言的 `.toml` ゲート 9 個: `workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`, `order_flow.toml`, `peterson_dsl.toml`, `approval_declarative.toml` ＋ 有界 `approval_flow`）を実行し、`workflow_dispatch` では全テストスイート（`python3 tests/run_tests.py`、フル `domain check approval_flow`、`tests/differential`）の `full-suite` ジョブも実行します。
+
+---
+
+## 実践ショーケース例（`examples/`）
+
+| ディレクトリ | ドメイン / カーネル | カバーする実務シナリオ |
+| :--- | :--- | :--- |
+| `examples/db/` | `db_migration`, `protocol` | v1/v2 Pod 並走下の無停止 Expand-Contract スキーマ移行（`expand_contract_{safe,unsafe}.dsl`）、Snapshot Isolation の Write Skew と楽観的バージョンロック（`write_skew_isolation_{safe,unsafe}.dsl`）、論理削除と外部キー整合性（`soft_delete_fk_{safe,unsafe}.dsl`） |
+| `examples/api/` | `protocol`, `workflow`, `refine` | Idempotency-Key + Saga 補償の安全性と活性（`idempotent_saga_{safe,unsafe}.dsl`）、マルチテナント BOLA/IDOR 認可漏れ検証（`multitenant_bola_{safe,unsafe}.dsl`）、および異種ドメイン間詳細化 `payment_v2_design.dsl` (`workflow`) → `payment_v1_req.dsl` (`state_machine`)（`payment_v1_v2_map.txt`） |
+| `examples/mobile/` | `protocol` | オフライン同期の ETag 競合検知（`offline_sync_{safe,unsafe}.dsl`）および Single-Flight Refresh Token ローテーションと再利用失効（`token_refresh_{safe,unsafe}.dsl`） |
+| `examples/web/` | `protocol` | ブラウザ決済リトライと遅延 Webhook の順序逆転レース（`checkout_race_{safe,unsafe}.dsl`） |
+| `examples/infra/` | `config_policy`, `cluster` | Compose / Kubernetes / Terraform の `domain extract` + `include` 構成監査（3 層 CIDR 公開判定 `forbid_public_db` / `forbid_broad_public_db` / `forbid_external_db` 含む）、ローリングデプロイ、Transactional Outbox |
+| `examples/tt_universal/` & `examples/poc_tt_bridge/` | `xiryu-tt` (`.xrytt`) | 無界 $\forall n \in \mathbb{N}$ の帰納的定理証明（`universal_invariants.xrytt`: 台帳送金の総残高保存則、フェンシングトークン／Lamport 時計の狭義単調増加、`max_nat` 結び半束マージ則）と、ブール式・有界 `Nat`（`--nat-var`）・宣言的マクロ恒等式（`macro_laws.xrytt`）の組み合わせ |
 
 ---
 

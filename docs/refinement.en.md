@@ -7,7 +7,7 @@ python3 xiryu.py check examples/refine/requirements.xry
 
 # Declarative .dsl refinement (same domain, cross-domain, or mixed .dsl <-> .xry)
 python3 xiryu.py refine --domain workflow design.dsl req.dsl map.txt
-python3 xiryu.py refine --design-domain workflow --req-domain state_machine design.dsl req.dsl map.txt
+python3 xiryu.py refine --design-domain workflow --req-domain state_machine examples/api/payment_v2_design.dsl examples/api/payment_v1_req.dsl examples/api/payment_v1_v2_map.txt
 python3 xiryu.py refine --design-domain cluster design.dsl req.xry map.txt
 ```
 
@@ -17,7 +17,7 @@ The requirement spec must use `mode bmc` or `mode induction`. The design spec ca
 
 ## Declarative `.dsl` domains (`--domain`, `--design-domain`, `--req-domain`)
 
-`refine` accepts pure `.xry` specs, declarative `.dsl` specs on both sides (`--domain D`, or `--design-domain D1 --req-domain D2`), or mixed `.dsl` and `.xry` specs (setting only `--design-domain D1` or `--req-domain D2`; side-specific flags override `--domain`). Each domain argument may be a built-in declarative template (`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`), a `domains/<name>` directory containing `domain.toml`, or a `.toml` schema path.
+`refine` accepts pure `.xry` specs, declarative `.dsl` specs on both sides (`--domain D`, or `--design-domain D1 --req-domain D2`), or mixed `.dsl` and `.xry` specs (setting only `--design-domain D1` or `--req-domain D2`; side-specific flags override `--domain`). Each domain argument may be a built-in declarative template (`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`), a `domains/<name>` directory containing `domain.toml`, or a `.toml` schema path (for a concrete shipped cross-domain example, see `examples/api/payment_v2_design.dsl` (`workflow`) refining `examples/api/payment_v1_req.dsl` (`state_machine`) via `examples/api/payment_v1_v2_map.txt`).
 
 Before compiling refinement obligations, each declarative `.dsl` side runs through `load_declarative_schema` → `parse_declarative_spec` → Path A (`emit_xry`) + Path B (`build_semantics`) → **kernel-certified 1-step DRAT translation validation** (`domain_tv.validate_translation`). If TV fails (`DOMAIN MISMATCH`) or cannot complete, `refine` exits `2` with no verdict. Custom Python DSFLs (such as `approval_flow`) are rejected cleanly with `[xiryu] ERROR` and exit `2` (`refine --domain supports declarative .toml DSFLs only`).
 
