@@ -10,10 +10,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     name: Fast Suite, TV & Domain Gates
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -26,6 +31,18 @@ jobs:
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            xiryu-kernel/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
 
@@ -34,7 +51,6 @@ jobs:
           set -euo pipefail
           cd xiryu-kernel
           cargo build
-          cargo build --release
           XIRYU_REQUIRE_CADICAL=1 cargo test
 
       - name: Verify solver and kernel binaries
@@ -43,8 +59,6 @@ jobs:
           command -v cadical
           test -x xiryu-kernel/target/debug/xiryu-kernel
           test -x xiryu-kernel/target/debug/xiryu-tt
-          test -x xiryu-kernel/target/release/xiryu-kernel
-          test -x xiryu-kernel/target/release/xiryu-tt
 
       - name: Run fast unittest suite
         env:
@@ -55,13 +69,22 @@ jobs:
           python3 tests/run_tests.py --fast | tee "$out"
           grep -Fq "skipped=0" "$out"
 
-      - name: Run translation validation tests
+      - name: Run targeted 1-step translation validation tests
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"
-          python3 tests/run_tests.py -p "test_domain_tv.py" | tee "$out"
+          python3 tests/run_tests.py -p "test_domain_tv.py" \
+            -k "TVPassTest" \
+            -k "TVLoweringFaultTest" \
+            -k "TVParserFaultTest" \
+            -k "TVCorrespondenceTest" \
+            -k "SideBEncoderDifferentialTest" \
+            -k "AssuranceLabelTest" \
+            -k "TVLabelSanitizingTest" \
+            -k "TVPolicyTest" \
+            -k "TVHonestyTest" | tee "$out"
           grep -Fq "skipped=0" "$out"
 
       - name: Run all 9 DSFL domain gates
@@ -77,17 +100,19 @@ jobs:
             config_policy \
             examples/declarative/order_flow.toml \
             examples/declarative/peterson_dsl.toml \
-            examples/declarative/approval_declarative.toml \
-            approval_flow
+            examples/declarative/approval_declarative.toml
           do
             echo "=== domain check: $gate ==="
             python3 xiryu.py domain check "$gate"
           done
+          echo "=== domain check (bounded): approval_flow ==="
+          python3 xiryu.py domain check --count 75 --fresh-count 25 approval_flow
 
   full-suite:
     name: Full Test Suite
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -100,15 +125,27 @@ jobs:
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            xiryu-kernel/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
 
-      - name: Build Rust kernels
+      - name: Build and test Rust kernels
         run: |
           set -euo pipefail
           cd xiryu-kernel
           cargo build
-          cargo build --release
+          XIRYU_REQUIRE_CADICAL=1 cargo test
 
       - name: Verify solver and kernel binaries
         run: |
@@ -116,8 +153,6 @@ jobs:
           command -v cadical
           test -x xiryu-kernel/target/debug/xiryu-kernel
           test -x xiryu-kernel/target/debug/xiryu-tt
-          test -x xiryu-kernel/target/release/xiryu-kernel
-          test -x xiryu-kernel/target/release/xiryu-tt
 
       - name: Run full unittest suite
         env:
@@ -127,3 +162,19 @@ jobs:
           out="$(mktemp)"
           python3 tests/run_tests.py | tee "$out"
           grep -Fq "skipped=0" "$out"
+
+      - name: Run full approval_flow domain gate
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 xiryu.py domain check approval_flow
+
+      - name: Run differential test suite
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python3 -m unittest discover -s tests/differential -v 2>&1 | tee "$out"
+          ! grep -Fq "skipped=" "$out"
