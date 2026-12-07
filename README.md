@@ -42,6 +42,7 @@ By separating synthesis from verification (the **de Bruijn criterion** applied t
 ## Quick Start
 
 ### Prerequisites
+* OS: Linux (`x86_64` / `aarch64`) or macOS (`arm64` / `x86_64`) natively; on Windows, **WSL2 (Ubuntu/Debian)** is recommended (full support including `apt install cadical`, custom Python DSFLs, and prebuilt static Linux kernels)
 * Python 3.10+ (standard library only; no `pip` dependencies)
 * CaDiCaL SAT solver (`brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu)
   * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` on `PATH`

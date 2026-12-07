@@ -42,6 +42,7 @@
 ## クイックスタート
 
 ### 前提環境
+* 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（`arm64` / `x86_64`）。Windows では **WSL2（Ubuntu / Debian）** を推奨します（`apt install cadical`・カスタム Python DSFL・Linux 向け静的ビルド済みカーネルを含め全機能がそのまま動作します）
 * Python 3.10+（標準ライブラリのみ・`pip` 依存なし）
 * CaDiCaL SATソルバ（macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`）
   * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に `PATH` 上の `cadical` から探します
