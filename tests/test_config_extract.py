@@ -1655,7 +1655,12 @@ class TerraformExtractorTest(unittest.TestCase):
                                     "mode": "managed",
                                     "type": "aws_vpc_security_group_ingress_rule",
                                     "name": "v6",
-                                    "values": {"cidr_ipv6": "::/0", "from_port": 443, "to_port": 443},
+                                    "values": {
+                                        "security_group_id": "sg-edge",
+                                        "cidr_ipv6": "::/0",
+                                        "from_port": 443,
+                                        "to_port": 443,
+                                    },
                                 },
                                 {
                                     "address": "module.edge.aws_autoscaling_group.web",
@@ -1752,7 +1757,11 @@ class TerraformExtractorTest(unittest.TestCase):
                             "mode": "managed",
                             "type": "aws_vpc_security_group_ingress_rule",
                             "name": "all_proto",
-                            "values": {"cidr_ipv6": "0::0/0", "ip_protocol": "-1"},
+                            "values": {
+                                "security_group_id": "sg-1",
+                                "cidr_ipv6": "0::0/0",
+                                "ip_protocol": "-1",
+                            },
                         }
                     ]
                 }
@@ -2052,7 +2061,11 @@ class TerraformExtractorTest(unittest.TestCase):
                             "mode": "managed",
                             "type": "aws_vpc_security_group_ingress_rule",
                             "name": "all_str",
-                            "values": {"cidr_ipv4": "0.0.0.0/0", "ip_protocol": "all"},
+                            "values": {
+                                "security_group_id": "sg-all",
+                                "cidr_ipv4": "0.0.0.0/0",
+                                "ip_protocol": "all",
+                            },
                         }
                     ]
                 }
@@ -2315,6 +2328,8 @@ class TerraformExtractorTest(unittest.TestCase):
                                     "type": "azurerm_network_security_rule",
                                     "name": "allow_in",
                                     "values": {
+                                        "resource_group_name": "rg-prod",
+                                        "network_security_group_name": "nsg-prod",
                                         "direction": "Inbound",
                                         "access": "Allow",
                                         "protocol": "Tcp",
@@ -2494,6 +2509,7 @@ class TerraformExtractorTest(unittest.TestCase):
                             "name": "db_nsg",
                             "values": {
                                 "name": "prod-db-nsg",
+                                "resource_group_name": "prod-rg",
                                 "security_rule": [
                                     {
                                         "direction": "Inbound",
@@ -2510,6 +2526,7 @@ class TerraformExtractorTest(unittest.TestCase):
                             "type": "azurerm_network_security_rule",
                             "name": "half2",
                             "values": {
+                                "resource_group_name": "prod-rg",
                                 "network_security_group_name": "prod-db-nsg",
                                 "direction": "Inbound",
                                 "access": "Allow",
@@ -2747,6 +2764,8 @@ class TerraformExtractorTest(unittest.TestCase):
                                     "type": "azurerm_network_security_rule",
                                     "name": "db",
                                     "values": {
+                                        "resource_group_name": "prod-rg",
+                                        "network_security_group_name": "db-nsg",
                                         "direction": "Inbound",
                                         "access": "Allow",
                                         "protocol": "Tcp",
@@ -4953,6 +4972,601 @@ class TerraformExtractorTest(unittest.TestCase):
         out_memdb = ce.extract_terraform(json.dumps(memdb_plan))
         self.assertIn("assume public_db_exposed", out_memdb)
         self.assertIn("assume has_public_ingress", out_memdb)
+
+    def test_zero_candidate_sg_nsg_fail_closed_az_assoc_cfgref_literal_precedence_and_trailslash(self):
+        def _az_rule_vals(name: str, pfx: str, port: str = "22") -> dict:
+            return {
+                "name": name,
+                "priority": 100,
+                "direction": "Inbound",
+                "access": "Allow",
+                "protocol": "Tcp",
+                "source_port_range": "*",
+                "destination_port_range": port,
+                "source_address_prefix": pfx,
+                "destination_address_prefix": "*",
+            }
+
+        # 1. Major: 0-candidate standalone AWS SG / VPC SG rule or Azure NSG rule MUST fail closed (exit 2)
+        #    even on `planned_values`-only plans without `resource_changes`.
+        aws_rule_noplan_sgid_absent = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group_rule.r1",
+                            "mode": "managed",
+                            "type": "aws_security_group_rule",
+                            "name": "r1",
+                            "values": {
+                                "type": "ingress",
+                                "from_port": 22,
+                                "to_port": 22,
+                                "protocol": "tcp",
+                                "cidr_blocks": ["0.0.0.0/1"],
+                            },
+                        },
+                        {
+                            "address": "aws_security_group_rule.r2",
+                            "mode": "managed",
+                            "type": "aws_security_group_rule",
+                            "name": "r2",
+                            "values": {
+                                "type": "ingress",
+                                "from_port": 22,
+                                "to_port": 22,
+                                "protocol": "tcp",
+                                "cidr_blocks": ["128.0.0.0/1"],
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        aws_vpc_rule_noplan_sgid_absent = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_vpc_security_group_ingress_rule.r1",
+                            "mode": "managed",
+                            "type": "aws_vpc_security_group_ingress_rule",
+                            "name": "r1",
+                            "values": {
+                                "from_port": 22,
+                                "to_port": 22,
+                                "ip_protocol": "tcp",
+                                "cidr_ipv4": "0.0.0.0/1",
+                            },
+                        }
+                    ]
+                }
+            }
+        }
+        az_two_rules_rg_absent_noplan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_network_security_rule.r1",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_rule",
+                            "name": "r1",
+                            "values": {
+                                **_az_rule_vals("r1", "0.0.0.0/1"),
+                                "network_security_group_name": "nsg",
+                                "resource_group_name": "rg1",
+                            },
+                        },
+                        {
+                            "address": "azurerm_network_security_rule.r2",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_rule",
+                            "name": "r2",
+                            "values": {
+                                **_az_rule_vals("r2", "128.0.0.0/1"),
+                                "network_security_group_name": "nsg",
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        az_two_rules_name_absent_noplan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_network_security_rule.r1",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_rule",
+                            "name": "r1",
+                            "values": {
+                                **_az_rule_vals("r1", "0.0.0.0/1"),
+                                "resource_group_name": "rg1",
+                            },
+                        },
+                        {
+                            "address": "azurerm_network_security_rule.r2",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_rule",
+                            "name": "r2",
+                            "values": {
+                                **_az_rule_vals("r2", "128.0.0.0/1"),
+                                "resource_group_name": "rg1",
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        az_assoc_unknown_two_nsgs = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_network_security_group.a",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "a",
+                            "values": {"name": "nsg", "resource_group_name": "rg1", "security_rule": []},
+                        },
+                        {
+                            "address": "azurerm_network_security_group.z",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "z",
+                            "values": {"name": "nsg", "resource_group_name": "rg2", "security_rule": []},
+                        },
+                        {
+                            "address": "azurerm_subnet.s",
+                            "mode": "managed",
+                            "type": "azurerm_subnet",
+                            "name": "s",
+                            "values": {"id": "sub-db", "name": "db"},
+                        },
+                        {
+                            "address": "azurerm_subnet_network_security_group_association.x",
+                            "mode": "managed",
+                            "type": "azurerm_subnet_network_security_group_association",
+                            "name": "x",
+                            "values": {"subnet_id": "sub-db"},
+                        },
+                    ]
+                }
+            },
+            "resource_changes": [
+                {
+                    "address": "azurerm_subnet_network_security_group_association.x",
+                    "mode": "managed",
+                    "type": "azurerm_subnet_network_security_group_association",
+                    "name": "x",
+                    "change": {
+                        "actions": ["create"],
+                        "after": {"subnet_id": "sub-db"},
+                        "after_unknown": {"network_security_group_id": True},
+                    },
+                }
+            ],
+            "configuration": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_subnet_network_security_group_association.x",
+                            "expressions": {
+                                "network_security_group_id": {
+                                    "references": [
+                                        "azurerm_network_security_group.a.id",
+                                        "azurerm_network_security_group.z.id",
+                                    ]
+                                }
+                            },
+                        }
+                    ]
+                }
+            },
+        }
+        az_assoc_unknown_zero_nsgs = {
+            "planned_values": az_assoc_unknown_two_nsgs["planned_values"],
+            "resource_changes": az_assoc_unknown_two_nsgs["resource_changes"],
+        }
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            for label, bad_plan in (
+                ("aws_rule_noplan_sgid_absent", aws_rule_noplan_sgid_absent),
+                ("aws_vpc_rule_noplan_sgid_absent", aws_vpc_rule_noplan_sgid_absent),
+                ("az_two_rules_rg_absent_noplan", az_two_rules_rg_absent_noplan),
+                ("az_two_rules_name_absent_noplan", az_two_rules_name_absent_noplan),
+                ("az_assoc_unknown_two_nsgs", az_assoc_unknown_two_nsgs),
+                ("az_assoc_unknown_zero_nsgs", az_assoc_unknown_zero_nsgs),
+            ):
+                with self.subTest(zero_or_multi_cand_fail_closed=label):
+                    payload = json.dumps(bad_plan)
+                    with self.assertRaises(ce.ConfigExtractError):
+                        ce.extract_terraform(payload)
+                    p_file = td_p / f"{label}.json"
+                    p_file.write_text(payload, encoding="utf-8")
+                    proc = run_cli("domain", "extract", "terraform", str(p_file))
+                    self.assertEqual(proc.returncode, 2, f"{label}: {proc.stdout}\n{proc.stderr}")
+                    self.assertNotIn("Traceback", proc.stderr)
+
+        # When both `resource_group_name` and `network_security_group_name` ARE known non-empty strings
+        # (even without an `azurerm_network_security_group` resource in the plan), case-insensitive
+        # `(rg, nsg_name)` keying unions rules cleanly.
+        az_two_rules_noplan_same = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_network_security_rule.r1",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_rule",
+                            "name": "r1",
+                            "values": {
+                                **_az_rule_vals("r1", "0.0.0.0/1"),
+                                "network_security_group_name": "NSG",
+                                "resource_group_name": "rg1",
+                            },
+                        },
+                        {
+                            "address": "azurerm_network_security_rule.r2",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_rule",
+                            "name": "r2",
+                            "values": {
+                                **_az_rule_vals("r2", "128.0.0.0/1"),
+                                "network_security_group_name": "nsg",
+                                "resource_group_name": "RG1",
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_az_noplan_same = ce.extract_terraform(json.dumps(az_two_rules_noplan_same))
+        self.assertIn("assume has_public_ingress", out_az_noplan_same)
+
+        # 2. Minor: Known literal `security_group_id` (and `network_interface_id`) precedence over multi-ref
+        #    `configuration` expressions, plus literal external SG ID grouping (`sg-ext`).
+        aws_rule_literal_multi_cfg = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group.a",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "a",
+                            "values": {
+                                "id": "sg-a",
+                                "ingress": [
+                                    {
+                                        "from_port": 22,
+                                        "to_port": 22,
+                                        "protocol": "tcp",
+                                        "cidr_blocks": ["0.0.0.0/1"],
+                                        "ipv6_cidr_blocks": [],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_security_group.b",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "b",
+                            "values": {"id": "sg-b", "ingress": []},
+                        },
+                        {
+                            "address": "aws_security_group_rule.r",
+                            "mode": "managed",
+                            "type": "aws_security_group_rule",
+                            "name": "r",
+                            "values": {
+                                "type": "ingress",
+                                "security_group_id": "sg-a",
+                                "from_port": 22,
+                                "to_port": 22,
+                                "protocol": "tcp",
+                                "cidr_blocks": ["128.0.0.0/1"],
+                            },
+                        },
+                    ]
+                }
+            },
+            "configuration": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group_rule.r",
+                            "expressions": {
+                                "security_group_id": {
+                                    "references": [
+                                        "aws_security_group.a.id",
+                                        "aws_security_group.a",
+                                        "aws_security_group.b.id",
+                                        "aws_security_group.b",
+                                    ]
+                                }
+                            },
+                        }
+                    ]
+                }
+            },
+        }
+        out_lit_multi = ce.extract_terraform(json.dumps(aws_rule_literal_multi_cfg))
+        self.assertIn("assume has_public_ingress", out_lit_multi)
+
+        aws_rule_literal_ext_halves = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        aws_rule_literal_multi_cfg["planned_values"]["root_module"]["resources"][0],
+                        {
+                            "address": "aws_security_group_rule.ext1",
+                            "mode": "managed",
+                            "type": "aws_security_group_rule",
+                            "name": "ext1",
+                            "values": {
+                                "type": "ingress",
+                                "security_group_id": "sg-ext",
+                                "from_port": 22,
+                                "to_port": 22,
+                                "protocol": "tcp",
+                                "cidr_blocks": ["0.0.0.0/1"],
+                            },
+                        },
+                        {
+                            "address": "aws_security_group_rule.ext2",
+                            "mode": "managed",
+                            "type": "aws_security_group_rule",
+                            "name": "ext2",
+                            "values": {
+                                "type": "ingress",
+                                "security_group_id": "sg-ext",
+                                "from_port": 22,
+                                "to_port": 22,
+                                "protocol": "tcp",
+                                "cidr_blocks": ["128.0.0.0/1"],
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_ext_halves = ce.extract_terraform(json.dumps(aws_rule_literal_ext_halves))
+        self.assertIn("assume has_public_ingress", out_ext_halves)
+
+        # 3. Minor: `az_assoc_noid_cfg` — `azurerm_subnet_network_security_group_association` and
+        #    `azurerm_network_interface_security_group_association` with `after_unknown` IDs resolved via
+        #    single `configuration` reference -> exit 0 + accurate DB/ingress exposure!
+        sub_arm = "/subscriptions/s1/resourceGroups/rg1/providers/Microsoft.Network/virtualNetworks/v/subnets/db"
+        az_assoc_noid_cfg = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_network_security_group.a",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "a",
+                            "values": {
+                                "name": "nsg",
+                                "resource_group_name": "rg1",
+                                "security_rule": [_az_rule_vals("i", "0.0.0.0/0", "22")],
+                            },
+                        },
+                        {
+                            "address": "azurerm_network_security_group.z",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "z",
+                            "values": {
+                                "name": "nsg",
+                                "resource_group_name": "rg2",
+                                "security_rule": [],
+                            },
+                        },
+                        {
+                            "address": "azurerm_subnet.s",
+                            "mode": "managed",
+                            "type": "azurerm_subnet",
+                            "name": "s",
+                            "values": {"name": "db"},
+                        },
+                        {
+                            "address": "azurerm_subnet_network_security_group_association.x",
+                            "mode": "managed",
+                            "type": "azurerm_subnet_network_security_group_association",
+                            "name": "x",
+                            "values": {},
+                        },
+                        {
+                            "address": "azurerm_network_interface.n",
+                            "mode": "managed",
+                            "type": "azurerm_network_interface",
+                            "name": "n",
+                            "values": {"name": "nic1"},
+                        },
+                        {
+                            "address": "azurerm_network_interface_security_group_association.y",
+                            "mode": "managed",
+                            "type": "azurerm_network_interface_security_group_association",
+                            "name": "y",
+                            "values": {},
+                        },
+                        {
+                            "address": "azurerm_postgresql_flexible_server.d",
+                            "mode": "managed",
+                            "type": "azurerm_postgresql_flexible_server",
+                            "name": "d",
+                            "values": {},
+                        },
+                    ]
+                }
+            },
+            "resource_changes": [
+                {
+                    "address": "azurerm_subnet.s",
+                    "mode": "managed",
+                    "type": "azurerm_subnet",
+                    "name": "s",
+                    "change": {"actions": ["create"], "after": {"name": "db"}, "after_unknown": {"id": True}},
+                },
+                {
+                    "address": "azurerm_subnet_network_security_group_association.x",
+                    "mode": "managed",
+                    "type": "azurerm_subnet_network_security_group_association",
+                    "name": "x",
+                    "change": {
+                        "actions": ["create"],
+                        "after": {},
+                        "after_unknown": {"subnet_id": True, "network_security_group_id": True},
+                    },
+                },
+                {
+                    "address": "azurerm_network_interface.n",
+                    "mode": "managed",
+                    "type": "azurerm_network_interface",
+                    "name": "n",
+                    "change": {"actions": ["create"], "after": {"name": "nic1"}, "after_unknown": {"id": True}},
+                },
+                {
+                    "address": "azurerm_network_interface_security_group_association.y",
+                    "mode": "managed",
+                    "type": "azurerm_network_interface_security_group_association",
+                    "name": "y",
+                    "change": {
+                        "actions": ["create"],
+                        "after": {},
+                        "after_unknown": {"network_interface_id": True, "network_security_group_id": True},
+                    },
+                },
+                {
+                    "address": "azurerm_postgresql_flexible_server.d",
+                    "mode": "managed",
+                    "type": "azurerm_postgresql_flexible_server",
+                    "name": "d",
+                    "change": {"actions": ["create"], "after": {}, "after_unknown": {"delegated_subnet_id": True}},
+                },
+            ],
+            "configuration": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_subnet_network_security_group_association.x",
+                            "expressions": {
+                                "subnet_id": {"references": ["azurerm_subnet.s.id", "azurerm_subnet.s"]},
+                                "network_security_group_id": {
+                                    "references": [
+                                        "azurerm_network_security_group.a.id",
+                                        "azurerm_network_security_group.a",
+                                    ]
+                                },
+                            },
+                        },
+                        {
+                            "address": "azurerm_network_interface_security_group_association.y",
+                            "expressions": {
+                                "network_interface_id": {
+                                    "references": [
+                                        "azurerm_network_interface.n.id",
+                                        "azurerm_network_interface.n",
+                                    ]
+                                },
+                                "network_security_group_id": {
+                                    "references": [
+                                        "azurerm_network_security_group.z.id",
+                                        "azurerm_network_security_group.z",
+                                    ]
+                                },
+                            },
+                        },
+                        {
+                            "address": "azurerm_postgresql_flexible_server.d",
+                            "expressions": {
+                                "delegated_subnet_id": {"references": ["azurerm_subnet.s.id", "azurerm_subnet.s"]}
+                            },
+                        },
+                    ]
+                }
+            },
+        }
+        with tempfile.TemporaryDirectory() as td:
+            p_assoc = Path(td) / "az_assoc_noid_cfg.json"
+            p_assoc.write_text(json.dumps(az_assoc_noid_cfg), encoding="utf-8")
+            proc_assoc = run_cli("domain", "extract", "terraform", str(p_assoc))
+            self.assertEqual(proc_assoc.returncode, 0, proc_assoc.stderr)
+            self.assertIn("assume has_public_ingress", proc_assoc.stdout)
+            self.assertIn("assume public_db_exposed", proc_assoc.stdout)
+
+        # 4. Minor: Trailing `/` normalization on `subnet_id` / `delegated_subnet_id` / ARM IDs
+        #    (both when `azurerm_subnet` is in the plan and when external/not in the plan).
+        nsg_a_arm = "/subscriptions/s1/resourceGroups/rg1/providers/Microsoft.Network/networkSecurityGroups/nsg"
+        base_az_nsgs = [
+            {
+                "address": "azurerm_network_security_group.a",
+                "mode": "managed",
+                "type": "azurerm_network_security_group",
+                "name": "a",
+                "values": {
+                    "id": nsg_a_arm,
+                    "name": "nsg",
+                    "resource_group_name": "rg1",
+                    "security_rule": [_az_rule_vals("i", "0.0.0.0/0", "22")],
+                },
+            },
+            {
+                "address": "azurerm_network_security_group.z",
+                "mode": "managed",
+                "type": "azurerm_network_security_group",
+                "name": "z",
+                "values": {
+                    "id": "/subscriptions/s1/resourceGroups/rg2/providers/Microsoft.Network/networkSecurityGroups/nsg",
+                    "name": "nsg",
+                    "resource_group_name": "rg2",
+                    "security_rule": [],
+                },
+            },
+        ]
+        for sub_in_plan in (True, False):
+            with self.subTest(az_sub_trailslash_in_plan=sub_in_plan):
+                resources = list(base_az_nsgs)
+                if sub_in_plan:
+                    resources.append(
+                        {
+                            "address": "azurerm_subnet.s",
+                            "mode": "managed",
+                            "type": "azurerm_subnet",
+                            "name": "s",
+                            "values": {"id": sub_arm, "name": "db"},
+                        }
+                    )
+                resources.extend(
+                    [
+                        {
+                            "address": "azurerm_subnet_network_security_group_association.x",
+                            "mode": "managed",
+                            "type": "azurerm_subnet_network_security_group_association",
+                            "name": "x",
+                            "values": {
+                                "subnet_id": sub_arm + "/",
+                                "network_security_group_id": nsg_a_arm + "/",
+                            },
+                        },
+                        {
+                            "address": "azurerm_postgresql_flexible_server.d",
+                            "mode": "managed",
+                            "type": "azurerm_postgresql_flexible_server",
+                            "name": "d",
+                            "values": {"delegated_subnet_id": sub_arm},
+                        },
+                    ]
+                )
+                out_trail = ce.extract_terraform(json.dumps({"planned_values": {"root_module": {"resources": resources}}}))
+                self.assertIn("assume has_public_ingress", out_trail)
+                self.assertIn("assume public_db_exposed", out_trail)
 
     def test_config_extract_ast_hygiene_no_dead_internal_symbols(self):
         import ast

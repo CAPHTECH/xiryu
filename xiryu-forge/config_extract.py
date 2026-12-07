@@ -2058,6 +2058,7 @@ def _find_unknown_non_benign_field(
     path: str = "",
     *,
     allow_resolved_sg_id: bool = False,
+    allowed_top_fields: Collection[str] = (),
 ) -> str | None:
     if obj is True:
         return path or "<resource>"
@@ -2068,7 +2069,10 @@ def _find_unknown_non_benign_field(
                 continue
             if k in _TF_BENIGN_UNKNOWN_FIELDS:
                 continue
-            if allow_resolved_sg_id and not path and k == "security_group_id" and v is True:
+            if not path and v is True and (
+                (allow_resolved_sg_id and k == "security_group_id")
+                or k in allowed_top_fields
+            ):
                 continue
             if isinstance(v, (dict, list)):
                 nested = _find_unknown_non_benign_field(v, cur_path)
@@ -2557,10 +2561,34 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
         for _p, r in collected
         if r.get("type") in _AWS_SG_TYPES and isinstance(r.get("address"), str) and r.get("address")
     }
+    eni_addrs = {
+        str(r["address"])
+        for _p, r in collected
+        if r.get("type") == "aws_network_interface" and isinstance(r.get("address"), str) and r.get("address")
+    }
+    az_nsg_addrs = {
+        str(r["address"])
+        for _p, r in collected
+        if r.get("type") == "azurerm_network_security_group"
+        and isinstance(r.get("address"), str)
+        and r.get("address")
+    }
+    az_subnet_addrs = {
+        str(r["address"])
+        for _p, r in collected
+        if r.get("type") == "azurerm_subnet" and isinstance(r.get("address"), str) and r.get("address")
+    }
+    az_nic_addrs = {
+        str(r["address"])
+        for _p, r in collected
+        if r.get("type") == "azurerm_network_interface"
+        and isinstance(r.get("address"), str)
+        and r.get("address")
+    }
 
     # Fail closed if non-benign attributes are unknown at plan time, and gather `change.after`.
     rc_after_by_addr: dict[str, dict[str, Any]] = {}
-    rc_unknown_sg_id_addrs: set[str] = set()
+    rc_unknown_fields_by_addr: dict[str, set[str]] = {}
     resource_changes = data.get("resource_changes")
     if resource_changes is not None:
         if not isinstance(resource_changes, list):
@@ -2573,11 +2601,50 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             rc_chg = rc.get("change")
             if isinstance(rc_chg, dict) and rc_chg.get("actions") == ["delete"]:
                 continue
-            if rc.get("type") in _AWS_SG_TYPES and isinstance(rc.get("address"), str) and rc.get("address"):
-                sg_addrs.add(str(rc["address"]))
-        sg_base_to_addrs: dict[str, set[str]] = {}
-        for s_addr in sg_addrs:
-            sg_base_to_addrs.setdefault(re.sub(r"\[[^\]]*\]", "", s_addr), set()).add(s_addr)
+            rc_t = rc.get("type")
+            rc_a = rc.get("address")
+            if isinstance(rc_a, str) and rc_a:
+                if rc_t in _AWS_SG_TYPES:
+                    sg_addrs.add(rc_a)
+                elif rc_t == "aws_network_interface":
+                    eni_addrs.add(rc_a)
+                elif rc_t == "azurerm_network_security_group":
+                    az_nsg_addrs.add(rc_a)
+                elif rc_t == "azurerm_subnet":
+                    az_subnet_addrs.add(rc_a)
+                elif rc_t == "azurerm_network_interface":
+                    az_nic_addrs.add(rc_a)
+
+        def _index_base_addrs(addrs: set[str]) -> dict[str, set[str]]:
+            by_base: dict[str, set[str]] = {}
+            for a in addrs:
+                by_base.setdefault(re.sub(r"\[[^\]]*\]", "", a), set()).add(a)
+            return by_base
+
+        sg_base_to_addrs = _index_base_addrs(sg_addrs)
+        eni_base_to_addrs = _index_base_addrs(eni_addrs)
+        az_nsg_base_to_addrs = _index_base_addrs(az_nsg_addrs)
+        az_subnet_base_to_addrs = _index_base_addrs(az_subnet_addrs)
+        az_nic_base_to_addrs = _index_base_addrs(az_nic_addrs)
+
+        def _check_unique_cfg_target(
+            rc_keys: tuple[str, ...],
+            field: str,
+            target_addrs: set[str],
+            target_base_to_addrs: dict[str, set[str]],
+            unresolved_prefixes: tuple[str, ...],
+        ) -> tuple[bool, set[str]]:
+            cands: set[str] = set()
+            has_unresolved = False
+            for a_key in rc_keys:
+                for ref in config_refs.get((a_key, field), ()):
+                    if ref in target_addrs:
+                        cands.add(ref)
+                    elif ref in target_base_to_addrs:
+                        cands.update(target_base_to_addrs[ref])
+                    elif any(pfx in ref for pfx in unresolved_prefixes):
+                        has_unresolved = True
+            return (len(cands) == 1 and not has_unresolved), cands
 
         for rc in resource_changes:
             if not isinstance(rc, dict) or rc.get("mode") == "data":
@@ -2590,43 +2657,115 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 continue
             rc_addr = str(rc.get("address") or "")
             rc_base_addr = re.sub(r"\[[^\]]*\]", "", rc_addr) if "[" in rc_addr else rc_addr
+            rc_keys = (rc_addr, rc_base_addr) if rc_base_addr != rc_addr else (rc_addr,)
             rc_type = str(rc.get("type") or "")
-            allow_resolved_sg_id = False
+            resolvable_specs: list[tuple[str, set[str], dict[str, set[str]], tuple[str, ...], str]] = []
             if rc_type in (
                 "aws_security_group_rule",
                 "aws_vpc_security_group_ingress_rule",
                 "aws_vpc_security_group_egress_rule",
             ):
-                rc_sg_candidates: set[str] = set()
-                has_unresolved_sg_ref = False
-                rc_keys = (rc_addr, rc_base_addr) if rc_base_addr != rc_addr else (rc_addr,)
-                for a_key in rc_keys:
-                    for ref in config_refs.get((a_key, "security_group_id"), ()):
-                        if ref in sg_addrs:
-                            rc_sg_candidates.add(ref)
-                        elif ref in sg_base_to_addrs:
-                            rc_sg_candidates.update(sg_base_to_addrs[ref])
-                        elif "aws_security_group." in ref or "aws_default_security_group." in ref:
-                            has_unresolved_sg_ref = True
-                allow_resolved_sg_id = len(rc_sg_candidates) == 1 and not has_unresolved_sg_ref
+                resolvable_specs.append((
+                    "security_group_id",
+                    sg_addrs,
+                    sg_base_to_addrs,
+                    ("aws_security_group.", "aws_default_security_group."),
+                    "security groups",
+                ))
+            elif rc_type == "aws_network_interface_sg_attachment":
+                resolvable_specs.append((
+                    "security_group_id",
+                    sg_addrs,
+                    sg_base_to_addrs,
+                    ("aws_security_group.", "aws_default_security_group."),
+                    "security groups",
+                ))
+                resolvable_specs.append((
+                    "network_interface_id",
+                    eni_addrs,
+                    eni_base_to_addrs,
+                    ("aws_network_interface.",),
+                    "network interfaces",
+                ))
+            elif rc_type == "azurerm_subnet_network_security_group_association":
+                resolvable_specs.append((
+                    "network_security_group_id",
+                    az_nsg_addrs,
+                    az_nsg_base_to_addrs,
+                    ("azurerm_network_security_group.",),
+                    "Azure NSGs",
+                ))
+                resolvable_specs.append((
+                    "subnet_id",
+                    az_subnet_addrs,
+                    az_subnet_base_to_addrs,
+                    ("azurerm_subnet.",),
+                    "Azure subnets",
+                ))
+            elif rc_type == "azurerm_network_interface_security_group_association":
+                resolvable_specs.append((
+                    "network_security_group_id",
+                    az_nsg_addrs,
+                    az_nsg_base_to_addrs,
+                    ("azurerm_network_security_group.",),
+                    "Azure NSGs",
+                ))
+                resolvable_specs.append((
+                    "network_interface_id",
+                    az_nic_addrs,
+                    az_nic_base_to_addrs,
+                    ("azurerm_network_interface.",),
+                    "Azure NICs",
+                ))
+            elif rc_type in ("azurerm_subnet", "azurerm_network_interface"):
+                resolvable_specs.append((
+                    "network_security_group_id",
+                    az_nsg_addrs,
+                    az_nsg_base_to_addrs,
+                    ("azurerm_network_security_group.",),
+                    "Azure NSGs",
+                ))
+            elif rc_type.startswith("azurerm_") and rc_type in _TF_DB_TYPES:
+                resolvable_specs.append((
+                    "network_security_group_id",
+                    az_nsg_addrs,
+                    az_nsg_base_to_addrs,
+                    ("azurerm_network_security_group.",),
+                    "Azure NSGs",
+                ))
+                for db_sub_f in ("delegated_subnet_id", "subnet_id"):
+                    resolvable_specs.append((
+                        db_sub_f,
+                        az_subnet_addrs,
+                        az_subnet_base_to_addrs,
+                        ("azurerm_subnet.",),
+                        "Azure subnets",
+                    ))
+
             after_unknown = change.get("after_unknown")
-            if isinstance(after_unknown, dict) and after_unknown.get("security_group_id") is True:
+            allowed_top_fields: set[str] = set()
+            if isinstance(after_unknown, dict):
                 if rc_addr:
-                    rc_unknown_sg_id_addrs.add(rc_addr)
-                if rc_type in (
-                    "aws_security_group_rule",
-                    "aws_vpc_security_group_ingress_rule",
-                    "aws_vpc_security_group_egress_rule",
-                ) and len(rc_sg_candidates) > 1:
-                    addr = rc.get("address") or rc.get("name") or "<unknown>"
-                    raise ConfigExtractError(
-                        f"Terraform resource {addr!r} has unknown `security_group_id` with ambiguous "
-                        f"references matching multiple security groups {sorted(rc_sg_candidates)!r} (fail-closed)"
-                    )
+                    for uk, uv in after_unknown.items():
+                        if uv is True:
+                            rc_unknown_fields_by_addr.setdefault(rc_addr, set()).add(str(uk))
+                for f_name, t_addrs, t_base, u_pfxs, t_label in resolvable_specs:
+                    if after_unknown.get(f_name) is True:
+                        is_unique, cands = _check_unique_cfg_target(
+                            rc_keys, f_name, t_addrs, t_base, u_pfxs
+                        )
+                        if len(cands) > 1:
+                            addr = rc.get("address") or rc.get("name") or "<unknown>"
+                            raise ConfigExtractError(
+                                f"Terraform resource {addr!r} has unknown `{f_name}` with ambiguous "
+                                f"references matching multiple {t_label} {sorted(cands)!r} (fail-closed)"
+                            )
+                        if is_unique:
+                            allowed_top_fields.add(f_name)
             if after_unknown is True or isinstance(after_unknown, dict):
                 bad_field = _find_unknown_non_benign_field(
                     after_unknown,
-                    allow_resolved_sg_id=allow_resolved_sg_id,
+                    allowed_top_fields=allowed_top_fields,
                 )
                 if bad_field is not None:
                     addr = rc.get("address") or rc.get("name") or "<unknown>"
@@ -2806,8 +2945,8 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 base_c = re.sub(r"\[[^\]]*\]", "", canon) if "[" in canon else canon
                 subnet_vpc_by_key.setdefault(base_c, sub_vpc)
                 sub_id = eff.get("id")
-                if isinstance(sub_id, str) and sub_id.strip():
-                    subnet_vpc_by_key[sub_id.strip()] = sub_vpc
+                if isinstance(sub_id, str) and sub_id.strip().rstrip("/"):
+                    subnet_vpc_by_key[sub_id.strip().rstrip("/")] = sub_vpc
         elif rt == "google_compute_subnetwork":
             eff = _effective_values(res)
             canon = _res_canon_addr(pfx, res)
@@ -2822,7 +2961,9 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             for s_attr in ("name", "id", "self_link"):
                 s_val = eff.get(s_attr)
                 if isinstance(s_val, str) and s_val.strip():
-                    gcp_subnet_to_net[s_val.strip()] = gnet
+                    s_norm = s_val.strip().rstrip("/")
+                    if s_norm:
+                        gcp_subnet_to_net[s_norm] = gnet
                     canon_sub = _canonical_gcp_segment(s_val, "subnetworks")
                     if canon_sub:
                         gcp_subnet_to_net[canon_sub] = gnet
@@ -2844,8 +2985,8 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             raw_sids = eff.get("subnet_ids")
             if isinstance(raw_sids, list):
                 for sid in raw_sids:
-                    if isinstance(sid, str) and sid.strip() in subnet_vpc_by_key:
-                        s_vpcs.add(subnet_vpc_by_key[sid.strip()])
+                    if isinstance(sid, str) and sid.strip().rstrip("/") in subnet_vpc_by_key:
+                        s_vpcs.add(subnet_vpc_by_key[sid.strip().rstrip("/")])
             for ref in _lookup_cfg_refs(res, "subnet_ids"):
                 if ref in subnet_vpc_by_key:
                     s_vpcs.add(subnet_vpc_by_key[ref])
@@ -2878,12 +3019,14 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
 
         sub_candidates: list[str] = []
         raw_sid = eff.get("subnet_id")
-        if isinstance(raw_sid, str) and raw_sid.strip():
-            sub_candidates.append(raw_sid.strip())
+        if isinstance(raw_sid, str) and raw_sid.strip().rstrip("/"):
+            sub_candidates.append(raw_sid.strip().rstrip("/"))
         for list_k in ("subnet_ids", "subnets"):
             raw_sl = eff.get(list_k)
             if isinstance(raw_sl, list):
-                sub_candidates.extend(x.strip() for x in raw_sl if isinstance(x, str) and x.strip())
+                sub_candidates.extend(
+                    x.strip().rstrip("/") for x in raw_sl if isinstance(x, str) and x.strip().rstrip("/")
+                )
         for blk_k, sub_k in (
             ("network_configuration", "subnets"),
             ("network_interfaces", "subnet_id"),
@@ -2893,10 +3036,12 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
         ):
             for blk in _as_dict_list(eff.get(blk_k)):
                 sv_item = blk.get(sub_k)
-                if isinstance(sv_item, str) and sv_item.strip():
-                    sub_candidates.append(sv_item.strip())
+                if isinstance(sv_item, str) and sv_item.strip().rstrip("/"):
+                    sub_candidates.append(sv_item.strip().rstrip("/"))
                 elif isinstance(sv_item, list):
-                    sub_candidates.extend(x.strip() for x in sv_item if isinstance(x, str) and x.strip())
+                    sub_candidates.extend(
+                        x.strip().rstrip("/") for x in sv_item if isinstance(x, str) and x.strip().rstrip("/")
+                    )
         for cfg_f in ("subnet_id", "subnet_ids", "subnets", "client_subnets"):
             sub_candidates.extend(_lookup_cfg_refs(res, cfg_f))
 
@@ -3029,8 +3174,8 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                     raise ConfigExtractError(
                         f"Azure NSG {canon!r} `id` must be a string, got {type(raw_nsg_id).__name__}"
                     )
-                if raw_nsg_id.strip():
-                    sid = raw_nsg_id.strip()
+                if raw_nsg_id.strip().rstrip("/"):
+                    sid = raw_nsg_id.strip().rstrip("/")
                     nsg_canonical_by_id[sid] = canon
                     nsg_canonical_by_id[sid.lower()] = canon
                     parsed_arm = _parse_azure_arm_nsg_rg_name(sid)
@@ -3064,8 +3209,8 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             if canon not in az_subnet_base_to_canons.setdefault(base_c, []):
                 az_subnet_base_to_canons[base_c].append(canon)
             raw_sub_id = eff.get("id")
-            if isinstance(raw_sub_id, str) and raw_sub_id.strip():
-                sid = raw_sub_id.strip()
+            if isinstance(raw_sub_id, str) and raw_sub_id.strip().rstrip("/"):
+                sid = raw_sub_id.strip().rstrip("/")
                 az_subnet_canonical_by_id[sid] = canon
                 az_subnet_canonical_by_id[sid.lower()] = canon
         elif rt == "azurerm_network_interface":
@@ -3076,14 +3221,26 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             if canon not in az_nic_base_to_canons.setdefault(base_c, []):
                 az_nic_base_to_canons[base_c].append(canon)
             raw_nic_id = eff.get("id")
-            if isinstance(raw_nic_id, str) and raw_nic_id.strip():
-                nid = raw_nic_id.strip()
+            if isinstance(raw_nic_id, str) and raw_nic_id.strip().rstrip("/"):
+                nid = raw_nic_id.strip().rstrip("/")
                 az_nic_canonical_by_id[nid] = canon
                 az_nic_canonical_by_id[nid.lower()] = canon
+
+    def _is_rc_unknown(res: dict[str, Any], field: str) -> bool:
+        addr_s = str(res.get("address") or "")
+        return bool(addr_s) and field in rc_unknown_fields_by_addr.get(addr_s, ())
 
     def _resolve_rule_sg_keys(res: dict[str, Any], values: dict[str, Any], rname: str) -> list[str]:
         rule_label = str(res.get("address") or rname)
         raw_sg = values.get("security_group_id")
+        if raw_sg is not None and not _is_rc_unknown(res, "security_group_id"):
+            if not isinstance(raw_sg, str) or not raw_sg.strip():
+                raise ConfigExtractError(
+                    f"Terraform resource {rule_label!r} `security_group_id` must be a non-empty string, "
+                    f"got {raw_sg!r} (fail-closed)"
+                )
+            s = raw_sg.strip()
+            return [sg_canonical_by_id.get(s, s)]
         cfg_refs = _lookup_cfg_refs(res, "security_group_id")
         candidates: list[str] = []
         for ref in cfg_refs:
@@ -3104,22 +3261,11 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 f"Terraform resource {rule_label!r} `security_group_id` has ambiguous references "
                 f"matching multiple security groups {candidates!r} (fail-closed)"
             )
-        if raw_sg is not None:
-            if not isinstance(raw_sg, str) or not raw_sg.strip():
-                raise ConfigExtractError(
-                    f"Terraform resource {rule_label!r} `security_group_id` must be a non-empty string, "
-                    f"got {raw_sg!r} (fail-closed)"
-                )
-            s = raw_sg.strip()
-            return [sg_canonical_by_id.get(s, s)]
         if len(candidates) == 1:
             return candidates
-        addr_str = str(res.get("address") or "")
-        if cfg_refs or sg_canon_set or addr_str in rc_unknown_sg_id_addrs:
-            raise ConfigExtractError(
-                f"Terraform resource {rule_label!r} is missing or has unresolved `security_group_id` (fail-closed)"
-            )
-        return [rule_label]
+        raise ConfigExtractError(
+            f"Terraform resource {rule_label!r} is missing or has unresolved `security_group_id` (fail-closed)"
+        )
 
     def _resolve_attached_sg_string(
         raw_ref: Any,
@@ -3172,27 +3318,7 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
         allow_cfg_fallback: bool,
     ) -> set[str]:
         res_label = str(res.get("address") or res.get("name") or res.get("type") or "<resource>")
-        cfg_matched_enis: list[str] = []
-        if allow_cfg_fallback:
-            for ref in _lookup_cfg_refs(res, "network_interface_id"):
-                if ref in eni_canon_set:
-                    if ref not in cfg_matched_enis:
-                        cfg_matched_enis.append(ref)
-                elif ref in eni_base_to_canons:
-                    for ec in eni_base_to_canons[ref]:
-                        if ec not in cfg_matched_enis:
-                            cfg_matched_enis.append(ec)
-                elif "aws_network_interface." in ref:
-                    raise ConfigExtractError(
-                        f"Terraform resource {res_label!r} `{field_label}` references unresolved ENI "
-                        f"{ref!r} in `configuration` (fail-closed)"
-                    )
-            if len(cfg_matched_enis) > 1 and raw_eni_id is None:
-                raise ConfigExtractError(
-                    f"Terraform resource {res_label!r} `{field_label}` has ambiguous references matching "
-                    f"multiple network interfaces {cfg_matched_enis!r} (fail-closed)"
-                )
-        if raw_eni_id is not None:
+        if raw_eni_id is not None and not _is_rc_unknown(res, "network_interface_id"):
             if not isinstance(raw_eni_id, str) or not raw_eni_id.strip():
                 raise ConfigExtractError(
                     f"Terraform resource {res_label!r} `{field_label}` must be a non-empty string, "
@@ -3215,22 +3341,61 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 f"Terraform resource {res_label!r} `{field_label}` references unresolved network interface "
                 f"{s_eni!r} not defined in plan (fail-closed)"
             )
-        if allow_cfg_fallback and len(cfg_matched_enis) == 1:
-            return {cfg_matched_enis[0]}
+        cfg_matched_enis: list[str] = []
+        if allow_cfg_fallback:
+            for ref in _lookup_cfg_refs(res, "network_interface_id"):
+                if ref in eni_canon_set:
+                    if ref not in cfg_matched_enis:
+                        cfg_matched_enis.append(ref)
+                elif ref in eni_base_to_canons:
+                    for ec in eni_base_to_canons[ref]:
+                        if ec not in cfg_matched_enis:
+                            cfg_matched_enis.append(ec)
+                elif "aws_network_interface." in ref:
+                    raise ConfigExtractError(
+                        f"Terraform resource {res_label!r} `{field_label}` references unresolved ENI "
+                        f"{ref!r} in `configuration` (fail-closed)"
+                    )
+            if len(cfg_matched_enis) > 1:
+                raise ConfigExtractError(
+                    f"Terraform resource {res_label!r} `{field_label}` has ambiguous references matching "
+                    f"multiple network interfaces {cfg_matched_enis!r} (fail-closed)"
+                )
+            if len(cfg_matched_enis) == 1:
+                return {cfg_matched_enis[0]}
         raise ConfigExtractError(
             f"Terraform resource {res_label!r} is missing or has unresolved `{field_label}` (fail-closed)"
         )
 
     def _resolve_azure_rule_nsg_key(res: dict[str, Any], values: dict[str, Any], rname: str) -> str:
         rule_label = str(res.get("address") or rname)
-        rg_norm = _resolve_az_rg_norm(res, values, res_label=rule_label)
-        raw_nsg_name = values.get("network_security_group_name")
+        rg_norm = (
+            _resolve_az_rg_norm(res, values, res_label=rule_label)
+            if not _is_rc_unknown(res, "resource_group_name")
+            else ""
+        )
+        raw_nsg_name = (
+            values.get("network_security_group_name")
+            if not _is_rc_unknown(res, "network_security_group_name")
+            else None
+        )
         if raw_nsg_name is not None and not isinstance(raw_nsg_name, str):
             raise ConfigExtractError(
                 f"Azure NSG rule {rule_label!r} `network_security_group_name` must be a string, "
                 f"got {type(raw_nsg_name).__name__}"
             )
         nsg_name_norm = raw_nsg_name.strip().lower() if isinstance(raw_nsg_name, str) and raw_nsg_name.strip() else ""
+        if rg_norm and nsg_name_norm:
+            matched_canon = nsg_canonical_by_rg_name.get((rg_norm, nsg_name_norm))
+            if matched_canon is not None:
+                return matched_canon
+            if nsg_canon_set:
+                raise ConfigExtractError(
+                    f"Azure NSG rule {rule_label!r} references unresolved NSG "
+                    f"(resource_group_name={rg_norm!r}, network_security_group_name={nsg_name_norm!r}) "
+                    "not defined in plan (fail-closed)"
+                )
+            return f"az_nsg:{rg_norm}/{nsg_name_norm}"
         cfg_nsg_refs = _lookup_cfg_refs(res, "network_security_group_name")
         cfg_candidates: list[str] = []
         for ref in cfg_nsg_refs:
@@ -3251,36 +3416,24 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 f"Azure NSG rule {rule_label!r} `network_security_group_name` has ambiguous references "
                 f"matching multiple NSGs {cfg_candidates!r} (fail-closed)"
             )
-        if nsg_name_norm:
-            matched_canon = nsg_canonical_by_rg_name.get((rg_norm, nsg_name_norm))
-            if matched_canon is not None:
-                return matched_canon
-            if nsg_canon_set:
-                if not rg_norm and len(cfg_candidates) == 1:
-                    cand = cfg_candidates[0]
-                    if nsg_rg_name_by_canon.get(cand, ("", ""))[1] == nsg_name_norm:
-                        return cand
-                raise ConfigExtractError(
-                    f"Azure NSG rule {rule_label!r} references unresolved or ambiguous NSG "
-                    f"(resource_group_name={rg_norm!r}, network_security_group_name={nsg_name_norm!r}) "
-                    "(fail-closed)"
-                )
-            return f"az_nsg:{rg_norm}/{nsg_name_norm}"
         if len(cfg_candidates) == 1:
             cand = cfg_candidates[0]
-            cand_rg, _cand_name = nsg_rg_name_by_canon.get(cand, ("", ""))
+            cand_rg, cand_name = nsg_rg_name_by_canon.get(cand, ("", ""))
             if rg_norm and cand_rg and rg_norm != cand_rg:
                 raise ConfigExtractError(
                     f"Azure NSG rule {rule_label!r} `resource_group_name` {rg_norm!r} conflicts with "
                     f"referenced NSG {cand!r} in resource group {cand_rg!r} (fail-closed)"
                 )
+            if nsg_name_norm and cand_name and nsg_name_norm != cand_name:
+                raise ConfigExtractError(
+                    f"Azure NSG rule {rule_label!r} `network_security_group_name` {nsg_name_norm!r} conflicts with "
+                    f"referenced NSG {cand!r} named {cand_name!r} (fail-closed)"
+                )
             return cand
-        if cfg_nsg_refs or nsg_canon_set:
-            raise ConfigExtractError(
-                f"Azure NSG rule {rule_label!r} is missing or has unresolved `network_security_group_name` "
-                "(fail-closed)"
-            )
-        return rule_label
+        raise ConfigExtractError(
+            f"Azure NSG rule {rule_label!r} is missing or has unresolved `resource_group_name` / "
+            "`network_security_group_name` (fail-closed)"
+        )
 
     def _resolve_azure_nsg_ref(
         res: dict[str, Any],
@@ -3292,33 +3445,13 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
     ) -> str:
         res_label = str(res.get("address") or res.get("name") or res.get("type") or "<resource>")
         cfg_key = field_label.split(".")[-1]
-        cfg_refs = _lookup_cfg_refs(res, cfg_key)
-        cfg_candidates: list[str] = []
-        for ref in cfg_refs:
-            if ref in nsg_canon_set:
-                if ref not in cfg_candidates:
-                    cfg_candidates.append(ref)
-            elif ref in nsg_base_to_canons:
-                for c in nsg_base_to_canons[ref]:
-                    if c not in cfg_candidates:
-                        cfg_candidates.append(c)
-            elif "azurerm_network_security_group." in ref:
-                raise ConfigExtractError(
-                    f"Azure resource {res_label!r} `{field_label}` references unresolved NSG {ref!r} "
-                    "in `configuration` (fail-closed)"
-                )
-        if len(cfg_candidates) > 1:
-            raise ConfigExtractError(
-                f"Azure resource {res_label!r} `{field_label}` has ambiguous references matching "
-                f"multiple NSGs {cfg_candidates!r} (fail-closed)"
-            )
-        if raw_nsg_ref is not None:
-            if not isinstance(raw_nsg_ref, str) or not raw_nsg_ref.strip():
+        if raw_nsg_ref is not None and not _is_rc_unknown(res, cfg_key):
+            if not isinstance(raw_nsg_ref, str) or not raw_nsg_ref.strip().rstrip("/"):
                 raise ConfigExtractError(
                     f"Azure resource {res_label!r} `{field_label}` must be a non-empty string, "
                     f"got {raw_nsg_ref!r} (fail-closed)"
                 )
-            sid = raw_nsg_ref.strip()
+            sid = raw_nsg_ref.strip().rstrip("/")
             if sid in nsg_canonical_by_id:
                 return nsg_canonical_by_id[sid]
             if sid.lower() in nsg_canonical_by_id:
@@ -3342,6 +3475,7 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                         f"Azure resource {res_label!r} `{field_label}` references unresolved NSG ARM ID "
                         f"{sid!r} not defined in plan (fail-closed)"
                     )
+                return f"az_nsg:{parsed_arm[0]}/{parsed_arm[1]}"
             rg_norm = _resolve_az_rg_norm(res, values, res_label=res_label)
             sid_low = sid.lower()
             if (rg_norm, sid_low) in nsg_canonical_by_rg_name:
@@ -3351,14 +3485,32 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                     f"Azure resource {res_label!r} `{field_label}` references ambiguous NSG name "
                     f"{sid!r} across multiple resource groups (fail-closed)"
                 )
-            if len(cfg_candidates) == 1:
-                return cfg_candidates[0]
             if nsg_canonical_by_id:
                 raise ConfigExtractError(
                     f"Azure resource {res_label!r} `{field_label}` references unresolved NSG "
                     f"{sid!r} not defined in plan (fail-closed)"
                 )
-            return sid
+            return sid_low
+        cfg_refs = _lookup_cfg_refs(res, cfg_key)
+        cfg_candidates: list[str] = []
+        for ref in cfg_refs:
+            if ref in nsg_canon_set:
+                if ref not in cfg_candidates:
+                    cfg_candidates.append(ref)
+            elif ref in nsg_base_to_canons:
+                for c in nsg_base_to_canons[ref]:
+                    if c not in cfg_candidates:
+                        cfg_candidates.append(c)
+            elif "azurerm_network_security_group." in ref:
+                raise ConfigExtractError(
+                    f"Azure resource {res_label!r} `{field_label}` references unresolved NSG {ref!r} "
+                    "in `configuration` (fail-closed)"
+                )
+        if len(cfg_candidates) > 1:
+            raise ConfigExtractError(
+                f"Azure resource {res_label!r} `{field_label}` has ambiguous references matching "
+                f"multiple NSGs {cfg_candidates!r} (fail-closed)"
+            )
         if allow_cfg_fallback and len(cfg_candidates) == 1:
             return cfg_candidates[0]
         raise ConfigExtractError(
@@ -3377,6 +3529,33 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
     ) -> str:
         res_label = str(res.get("address") or res.get("name") or res.get("type") or "<resource>")
         cfg_key = field_label.split(".")[-1]
+        if raw_target_id is not None and not _is_rc_unknown(res, cfg_key):
+            if not isinstance(raw_target_id, str) or not raw_target_id.strip().rstrip("/"):
+                raise ConfigExtractError(
+                    f"Azure resource {res_label!r} `{field_label}` must be a non-empty string, "
+                    f"got {raw_target_id!r} (fail-closed)"
+                )
+            tid = raw_target_id.strip().rstrip("/")
+            if tid in canonical_by_id:
+                return canonical_by_id[tid]
+            if tid.lower() in canonical_by_id:
+                return canonical_by_id[tid.lower()]
+            if tid in canon_set:
+                return tid
+            if tid in base_to_canons:
+                canons = base_to_canons[tid]
+                if len(canons) != 1:
+                    raise ConfigExtractError(
+                        f"Azure resource {res_label!r} `{field_label}` references ambiguous target "
+                        f"{tid!r} matching {canons!r} (fail-closed)"
+                    )
+                return canons[0]
+            if canonical_by_id:
+                raise ConfigExtractError(
+                    f"Azure resource {res_label!r} `{field_label}` references unresolved target "
+                    f"{tid!r} not defined in plan (fail-closed)"
+                )
+            return tid.lower()
         cfg_refs = _lookup_cfg_refs(res, cfg_key)
         cfg_candidates: list[str] = []
         for ref in cfg_refs:
@@ -3397,35 +3576,6 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 f"Azure resource {res_label!r} `{field_label}` has ambiguous references matching "
                 f"multiple targets {cfg_candidates!r} (fail-closed)"
             )
-        if raw_target_id is not None:
-            if not isinstance(raw_target_id, str) or not raw_target_id.strip():
-                raise ConfigExtractError(
-                    f"Azure resource {res_label!r} `{field_label}` must be a non-empty string, "
-                    f"got {raw_target_id!r} (fail-closed)"
-                )
-            tid = raw_target_id.strip()
-            if tid in canonical_by_id:
-                return canonical_by_id[tid]
-            if tid.lower() in canonical_by_id:
-                return canonical_by_id[tid.lower()]
-            if tid in canon_set:
-                return tid
-            if tid in base_to_canons:
-                canons = base_to_canons[tid]
-                if len(canons) != 1:
-                    raise ConfigExtractError(
-                        f"Azure resource {res_label!r} `{field_label}` references ambiguous target "
-                        f"{tid!r} matching {canons!r} (fail-closed)"
-                    )
-                return canons[0]
-            if len(cfg_candidates) == 1:
-                return cfg_candidates[0]
-            if canonical_by_id:
-                raise ConfigExtractError(
-                    f"Azure resource {res_label!r} `{field_label}` references unresolved target "
-                    f"{tid!r} not defined in plan (fail-closed)"
-                )
-            return tid.lower()
         if len(cfg_candidates) == 1:
             return cfg_candidates[0]
         raise ConfigExtractError(
@@ -3718,27 +3868,8 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 )
             eni_vpcs = {eni_vpc_by_canon.get(ec) for ec in target_enis}
             eni_vpc = next(iter(eni_vpcs)) if len(eni_vpcs) == 1 else None
-            cfg_att_sgs: list[str] = []
-            for ref in _lookup_cfg_refs(res, "security_group_id"):
-                if ref in sg_canon_set:
-                    if ref not in cfg_att_sgs:
-                        cfg_att_sgs.append(ref)
-                elif ref in sg_base_to_canons:
-                    for c in sg_base_to_canons[ref]:
-                        if c not in cfg_att_sgs:
-                            cfg_att_sgs.append(c)
-                elif "aws_security_group." in ref or "aws_default_security_group." in ref:
-                    raise ConfigExtractError(
-                        f"Terraform resource {att_label!r} `security_group_id` references unresolved "
-                        f"security group {ref!r} in `configuration` (fail-closed)"
-                    )
-            if len(cfg_att_sgs) > 1:
-                raise ConfigExtractError(
-                    f"Terraform resource {att_label!r} `security_group_id` has ambiguous references "
-                    f"matching multiple security groups {cfg_att_sgs!r} (fail-closed)"
-                )
             raw_att_sg = values.get("security_group_id")
-            if raw_att_sg is not None:
+            if raw_att_sg is not None and not _is_rc_unknown(res, "security_group_id"):
                 target_sgs = _resolve_attached_sg_string(
                     raw_att_sg,
                     res_label=att_label,
@@ -3750,13 +3881,33 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                         f"Terraform resource {att_label!r} `security_group_id` is ambiguous "
                         f"({sorted(target_sgs)!r}) (fail-closed)"
                     )
-            elif len(cfg_att_sgs) == 1:
-                target_sgs = {cfg_att_sgs[0]}
             else:
-                raise ConfigExtractError(
-                    f"Terraform resource {att_label!r} is missing or has unresolved `security_group_id` "
-                    "(fail-closed)"
-                )
+                cfg_att_sgs: list[str] = []
+                for ref in _lookup_cfg_refs(res, "security_group_id"):
+                    if ref in sg_canon_set:
+                        if ref not in cfg_att_sgs:
+                            cfg_att_sgs.append(ref)
+                    elif ref in sg_base_to_canons:
+                        for c in sg_base_to_canons[ref]:
+                            if c not in cfg_att_sgs:
+                                cfg_att_sgs.append(c)
+                    elif "aws_security_group." in ref or "aws_default_security_group." in ref:
+                        raise ConfigExtractError(
+                            f"Terraform resource {att_label!r} `security_group_id` references unresolved "
+                            f"security group {ref!r} in `configuration` (fail-closed)"
+                        )
+                if len(cfg_att_sgs) > 1:
+                    raise ConfigExtractError(
+                        f"Terraform resource {att_label!r} `security_group_id` has ambiguous references "
+                        f"matching multiple security groups {cfg_att_sgs!r} (fail-closed)"
+                    )
+                if len(cfg_att_sgs) == 1:
+                    target_sgs = {cfg_att_sgs[0]}
+                else:
+                    raise ConfigExtractError(
+                        f"Terraform resource {att_label!r} is missing or has unresolved `security_group_id` "
+                        "(fail-closed)"
+                    )
             for ec in target_enis:
                 eni_sgs.setdefault(ec, set()).update(target_sgs)
 
@@ -4009,8 +4160,8 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 raw_nic_sub = nic.get("subnetwork")
                 if raw_nic_net is not None and (not isinstance(raw_nic_net, str) or raw_nic_net.strip()):
                     gcp_vm_nets.add(_canonical_gcp_network(raw_nic_net))
-                elif isinstance(raw_nic_sub, str) and raw_nic_sub.strip():
-                    s_sub = raw_nic_sub.strip()
+                elif isinstance(raw_nic_sub, str) and raw_nic_sub.strip().rstrip("/"):
+                    s_sub = raw_nic_sub.strip().rstrip("/")
                     canon_sub = _canonical_gcp_segment(s_sub, "subnetworks")
                     if s_sub in gcp_subnet_to_net:
                         gcp_vm_nets.add(gcp_subnet_to_net[s_sub])
