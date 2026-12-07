@@ -42,13 +42,13 @@
 ## クイックスタート
 
 ### 前提環境
-* Rust (`cargo`)
-* Python 3.10+
+* Python 3.10+（標準ライブラリのみ・`pip` 依存なし）
 * CaDiCaL SATソルバ（macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`）
   * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に `PATH` 上の `cadical` から探します
     （例: `export XIRYU_CADICAL=/opt/cadical/bin/cadical`）。見つからない場合は1行のエラーを出して終了コード2で終了します。
+* Rust (`cargo`): **任意** — Linux（`x86_64` / `aarch64`）および macOS（`arm64` / `x86_64`）では `install.sh` が GitHub Releases のビルド済みカーネルを SHA-256 検証付きで自動取得するため不要です（`--build-from-source` やローカル開発時のみ使用）。
 
-### 1. インストールと極小カーネル（犀）のビルド
+### 1. インストールと極小カーネル（犀）の準備
 
 #### 方法 A: 1 コマンドインストール（推奨）
 
@@ -56,8 +56,9 @@
 curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh
 ```
 
-`~/.local/share/xiryu` にリポジトリを取得し、`xiryu-kernel` と `xiryu-tt` を `cargo build --release` でビルドして `~/.local/bin/xiryu` にラッパを配置します（`~/.local/bin` に `PATH` を通せば `xiryu --version` 等でどこからでも実行できます）。主なオプション:
-* `--install-skill`: AI エージェント用スキルも `~/.agents/skills/xiryu` に配置
+`~/.local/share/xiryu` にリポジトリを取得し、GitHub Releases からプラットフォーム向けの `xiryu-kernel` / `xiryu-tt` をダウンロードして SHA-256 検証したうえで `~/.local/bin/xiryu` にラッパを配置します（配布対象外の環境では `cargo build --release` へ自動フォールバック）。`~/.local/bin` に `PATH` を通せばどこからでも `xiryu --version` 等で実行できます。主なオプション:
+* `--install-skill`: AI エージェント用スキルも `~/.agents/skills/xiryu` に配置（`gh skill install CAPHTECH/xiryu xiryu` も利用可能）
+* `--build-from-source`: 配布バイナリを使わずローカルの `cargo build --release` でビルド
 * `--prefix DIR`: インストール先プレフィックスを変更
 * `--uninstall`: ラッパを削除（`install.sh` が管理用に取得したディレクトリも削除）
 

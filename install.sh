@@ -9,7 +9,7 @@ REPO_URL="${XIRYU_REPO_URL:-https://github.com/CAPHTECH/xiryu.git}"
 PREFIX="${XIRYU_PREFIX:-$HOME/.local}"
 INSTALL_DIR=""
 GIT_REF="${XIRYU_REF:-main}"
-BUILD_MODE="release"
+BUILD_MODE="auto"
 NO_BUILD=0
 INSTALL_SKILL=0
 UNINSTALL=0
@@ -22,17 +22,19 @@ Usage:
   install.sh [OPTIONS]
 
 Options:
-  --prefix DIR       Install the `xiryu` CLI wrapper into DIR/bin/xiryu
-                     (default: ${XIRYU_PREFIX:-$HOME/.local})
-  --install-dir DIR  Clone/update directory for remote installs
-                     (default: <prefix>/share/xiryu)
-  --ref GIT_REF      Branch or tag to clone/update in remote mode
-                     (default: ${XIRYU_REF:-main})
-  --debug            Build debug kernels (`cargo build`) instead of `--release`
-  --no-build         Skip building the Rust kernels
-  --install-skill    Also install the AI agent skill to ${XIRYU_SKILL_DIR:-$HOME/.agents/skills/xiryu}
-  --uninstall        Remove <prefix>/bin/xiryu (and managed clone if created by install.sh)
-  -h, --help         Show this help message and exit
+  --prefix DIR         Install the `xiryu` CLI wrapper into DIR/bin/xiryu
+                       (default: ${XIRYU_PREFIX:-$HOME/.local})
+  --install-dir DIR    Clone/update directory for remote installs
+                       (default: <prefix>/share/xiryu)
+  --ref GIT_REF        Branch or tag to clone/update in remote mode
+                       (default: ${XIRYU_REF:-main})
+  --prebuilt           Download SHA-256-verified prebuilt kernels from GitHub Releases
+  --build-from-source  Build release kernels locally with `cargo build --release`
+  --debug              Build debug kernels (`cargo build`) instead of release
+  --no-build           Skip installing or building the Rust kernels
+  --install-skill      Also install the AI agent skill to ${XIRYU_SKILL_DIR:-$HOME/.agents/skills/xiryu}
+  --uninstall          Remove <prefix>/bin/xiryu (and managed clone if created by install.sh)
+  -h, --help           Show this help message and exit
 EOF
 }
 
@@ -53,6 +55,163 @@ require_opt_arg() {
   if [ "$#" -lt 2 ] || [ -z "$2" ]; then
     die "Option $1 requires a non-empty argument"
   fi
+}
+
+detect_platform() {
+  os_name="$(uname -s 2>/dev/null || echo "")"
+  arch_name="$(uname -m 2>/dev/null || echo "")"
+  case "$os_name:$arch_name" in
+    Linux:x86_64|Linux:amd64)
+      printf 'linux-x86_64'
+      ;;
+    Linux:aarch64|Linux:arm64)
+      printf 'linux-aarch64'
+      ;;
+    Darwin:arm64|Darwin:aarch64)
+      printf 'darwin-aarch64'
+      ;;
+    Darwin:x86_64|Darwin:amd64)
+      printf 'darwin-x86_64'
+      ;;
+    *)
+      printf ''
+      ;;
+  esac
+}
+
+install_prebuilt_kernels() {
+  platform="$(detect_platform)"
+  if [ -z "$platform" ]; then
+    warn "No prebuilt kernels available for $(uname -s 2>/dev/null || echo unknown)/$(uname -m 2>/dev/null || echo unknown)"
+    return 1
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    warn "curl is not installed; cannot download prebuilt kernels"
+    return 1
+  fi
+
+  if [ -n "${XIRYU_RELEASE_BASE_URL:-}" ]; then
+    base_url="${XIRYU_RELEASE_BASE_URL%/}"
+  else
+    case "$GIT_REF" in
+      v*)
+        base_url="https://github.com/CAPHTECH/xiryu/releases/download/$GIT_REF"
+        ;;
+      *)
+        base_url="https://github.com/CAPHTECH/xiryu/releases/latest/download"
+        ;;
+    esac
+  fi
+
+  archive_name="xiryu-kernels-${platform}.tar.gz"
+  tmp_dl="$(mktemp -d "${TMPDIR:-/tmp}/xiryu-dl.XXXXXX")" || return 1
+
+  cleanup_tmp_dl() {
+    rm -rf -- "$tmp_dl"
+  }
+
+  say "Downloading prebuilt kernels ($archive_name)..."
+  if ! curl -fsSL "$base_url/SHA256SUMS.txt" -o "$tmp_dl/SHA256SUMS.txt"; then
+    warn "Could not download $base_url/SHA256SUMS.txt"
+    cleanup_tmp_dl
+    return 1
+  fi
+  if ! curl -fsSL "$base_url/$archive_name" -o "$tmp_dl/$archive_name"; then
+    warn "Could not download $base_url/$archive_name"
+    cleanup_tmp_dl
+    return 1
+  fi
+
+  # SHA-256 mismatch or missing entry is strictly fatal (never fall back silently).
+  if ! python3 - "$tmp_dl/SHA256SUMS.txt" "$tmp_dl/$archive_name" "$archive_name" <<'PYEOF'
+import hashlib
+import sys
+
+sums_path, archive_path, archive_name = sys.argv[1], sys.argv[2], sys.argv[3]
+expected = None
+with open(sums_path, "r", encoding="utf-8") as fh:
+    for raw in fh:
+        parts = raw.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        digest, fname = parts[0].lower(), parts[1].lstrip("*").strip()
+        if fname == archive_name or fname.endswith("/" + archive_name):
+            expected = digest
+            break
+
+if not expected or len(expected) != 64:
+    sys.stderr.write(f"[xiryu-install] ERROR: missing SHA-256 entry for {archive_name} in SHA256SUMS.txt\n")
+    sys.exit(2)
+
+h = hashlib.sha256()
+with open(archive_path, "rb") as fh:
+    while True:
+        chunk = fh.read(65536)
+        if not chunk:
+            break
+        h.update(chunk)
+
+actual = h.hexdigest().lower()
+if actual != expected:
+    sys.stderr.write(
+        f"[xiryu-install] ERROR: SHA-256 checksum mismatch for {archive_name}: "
+        f"expected {expected}, got {actual}\n"
+    )
+    sys.exit(3)
+PYEOF
+  then
+    cleanup_tmp_dl
+    die "SHA-256 checksum verification failed for $archive_name"
+  fi
+
+  out_dir="$INSTALL_DIR/xiryu-kernel/target/release"
+  mkdir -p "$out_dir"
+  if ! python3 - "$tmp_dl/$archive_name" "$out_dir" <<'PYEOF'
+import os
+import shutil
+import sys
+import tarfile
+from pathlib import Path
+
+archive_path = Path(sys.argv[1])
+out_dir = Path(sys.argv[2])
+allowed = {"xiryu-kernel", "xiryu-tt"}
+seen = set()
+
+with tarfile.open(archive_path, "r:gz") as tf:
+    members = tf.getmembers()
+    for m in members:
+        clean_name = m.name[2:] if m.name.startswith("./") else m.name
+        if clean_name in ("", "."):
+            continue
+        if clean_name not in allowed or "/" in clean_name or not m.isreg():
+            sys.stderr.write(f"[xiryu-install] ERROR: unexpected archive member: {m.name!r}\n")
+            sys.exit(4)
+        src = tf.extractfile(m)
+        if src is None:
+            sys.stderr.write(f"[xiryu-install] ERROR: unreadable archive member: {m.name!r}\n")
+            sys.exit(4)
+        dest = out_dir / clean_name
+        tmp_dest = out_dir / f".{clean_name}.tmp.{os.getpid()}"
+        with src, open(tmp_dest, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        os.chmod(tmp_dest, 0o755)
+        os.replace(tmp_dest, dest)
+        seen.add(clean_name)
+
+if seen != allowed:
+    missing = sorted(allowed - seen)
+    sys.stderr.write(f"[xiryu-install] ERROR: incomplete kernel archive (missing: {', '.join(missing)})\n")
+    sys.exit(4)
+PYEOF
+  then
+    cleanup_tmp_dl
+    die "Failed to safely extract prebuilt kernels from $archive_name"
+  fi
+
+  cleanup_tmp_dl
+  say "Verified SHA-256 and installed prebuilt kernels ($platform) to $out_dir"
+  return 0
 }
 
 while [ "$#" -gt 0 ]; do
@@ -85,6 +244,14 @@ while [ "$#" -gt 0 ]; do
     --ref=*)
       GIT_REF="${1#*=}"
       [ -n "$GIT_REF" ] || die "Option --ref requires a non-empty argument"
+      shift
+      ;;
+    --prebuilt)
+      BUILD_MODE="prebuilt"
+      shift
+      ;;
+    --build-from-source)
+      BUILD_MODE="source"
       shift
       ;;
     --debug)
@@ -171,8 +338,8 @@ if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)';
   die "Python 3.10+ is required (found Python $PY_VER)"
 fi
 
-if [ "$NO_BUILD" -eq 0 ]; then
-  command -v cargo >/dev/null 2>&1 || die "Rust `cargo` is required to build xiryu-kernel (install via https://rustup.rs)"
+if [ "$NO_BUILD" -eq 0 ] && { [ "$BUILD_MODE" = "debug" ] || [ "$BUILD_MODE" = "source" ]; }; then
+  command -v cargo >/dev/null 2>&1 || die "Rust \`cargo\` is required for --build-from-source / --debug (install via https://rustup.rs)"
 fi
 
 if [ "$LOCAL_CHECKOUT" -eq 1 ]; then
@@ -193,16 +360,47 @@ else
   fi
 fi
 
+BIN_SUBDIR="release"
 if [ "$NO_BUILD" -eq 0 ]; then
-  if [ "$BUILD_MODE" = "debug" ]; then
-    say "Building Rust kernels (debug mode)..."
-    (cd "$INSTALL_DIR/xiryu-kernel" && cargo build)
-    BIN_SUBDIR="debug"
-  else
-    say "Building Rust kernels (release mode)..."
-    (cd "$INSTALL_DIR/xiryu-kernel" && cargo build --release)
-    BIN_SUBDIR="release"
-  fi
+  case "$BUILD_MODE" in
+    debug)
+      say "Building Rust kernels (debug mode)..."
+      (cd "$INSTALL_DIR/xiryu-kernel" && cargo build)
+      BIN_SUBDIR="debug"
+      ;;
+    source)
+      say "Building Rust kernels from source (release mode)..."
+      (cd "$INSTALL_DIR/xiryu-kernel" && cargo build --release)
+      BIN_SUBDIR="release"
+      ;;
+    prebuilt)
+      install_prebuilt_kernels || die "Failed to install prebuilt kernels (--prebuilt specified)"
+      BIN_SUBDIR="release"
+      ;;
+    auto)
+      if [ "$LOCAL_CHECKOUT" -eq 1 ]; then
+        if command -v cargo >/dev/null 2>&1; then
+          say "Building Rust kernels from local checkout (release mode)..."
+          (cd "$INSTALL_DIR/xiryu-kernel" && cargo build --release)
+          BIN_SUBDIR="release"
+        elif install_prebuilt_kernels; then
+          BIN_SUBDIR="release"
+        else
+          die "Rust \`cargo\` is not installed and prebuilt kernel download failed (install Rust via https://rustup.rs)"
+        fi
+      else
+        if install_prebuilt_kernels; then
+          BIN_SUBDIR="release"
+        elif command -v cargo >/dev/null 2>&1; then
+          warn "Prebuilt kernels unavailable; falling back to local \`cargo build --release\`..."
+          (cd "$INSTALL_DIR/xiryu-kernel" && cargo build --release)
+          BIN_SUBDIR="release"
+        else
+          die "Prebuilt kernels are unavailable for this platform/ref and Rust \`cargo\` is not installed (install Rust via https://rustup.rs)"
+        fi
+      fi
+      ;;
+  esac
 fi
 
 mkdir -p "$PREFIX/bin"

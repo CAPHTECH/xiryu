@@ -42,11 +42,11 @@ By separating synthesis from verification (the **de Bruijn criterion** applied t
 ## Quick Start
 
 ### Prerequisites
-* Rust (`cargo`)
-* Python 3.10+
+* Python 3.10+ (standard library only; no `pip` dependencies)
 * CaDiCaL SAT solver (`brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu)
   * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` on `PATH`
     (e.g. `export XIRYU_CADICAL=/opt/cadical/bin/cadical`). If it is not found, xiryu prints a one-line error and exits with code 2.
+* Rust (`cargo`): **optional** — `install.sh` automatically downloads SHA-256-verified prebuilt kernels from GitHub Releases on Linux (`x86_64` / `aarch64`) and macOS (`arm64` / `x86_64`), and only needs `cargo` if you pass `--build-from-source` / `--debug` or build from source on another target.
 
 ### 1. Install or Build the Trusted Kernels
 
@@ -56,10 +56,11 @@ By separating synthesis from verification (the **de Bruijn criterion** applied t
 curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh
 ```
 
-This clones `CAPHTECH/xiryu` under `~/.local/share/xiryu`, builds `xiryu-kernel` and `xiryu-tt` with `cargo build --release`, and installs the `xiryu` CLI wrapper into `~/.local/bin/xiryu` (add `~/.local/bin` to `PATH` if needed; verify with `xiryu --version`). Options:
-* `./install.sh --install-skill` also installs the AI agent skill to `~/.agents/skills/xiryu`
-* `./install.sh --prefix /custom/prefix` chooses another install prefix
-* `./install.sh --uninstall` removes the CLI wrapper (and the managed clone if created by `install.sh`)
+This clones `CAPHTECH/xiryu` under `~/.local/share/xiryu`, downloads and SHA-256-verifies prebuilt release binaries for `xiryu-kernel` and `xiryu-tt` from GitHub Releases (falling back to local `cargo build --release` when needed), and installs the `xiryu` CLI wrapper into `~/.local/bin/xiryu` (add `~/.local/bin` to `PATH` if needed; verify with `xiryu --version`). Options:
+* `--install-skill` also installs the AI agent skill to `~/.agents/skills/xiryu` (or use `gh skill install CAPHTECH/xiryu xiryu`)
+* `--build-from-source` forces local compilation with `cargo build --release` instead of downloading prebuilt binaries
+* `--prefix /custom/prefix` chooses another install prefix
+* `--uninstall` removes the CLI wrapper (and the managed clone if created by `install.sh`)
 
 #### Option B: Local checkout
 

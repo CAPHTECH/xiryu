@@ -1,9 +1,13 @@
 """Tests for `--version`, release+debug kernel auto-resolution, and `install.sh`."""
 from __future__ import annotations
 
+import hashlib
 import os
+import platform as _platform
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +21,22 @@ from helpers import CLI, REPO  # noqa: E402
 import runner  # noqa: E402
 
 INSTALL_SH = REPO / "install.sh"
+
+
+def _host_platform() -> str | None:
+    sys_name = _platform.system()
+    mach = _platform.machine()
+    mapping = {
+        ("Linux", "x86_64"): "linux-x86_64",
+        ("Linux", "amd64"): "linux-x86_64",
+        ("Linux", "aarch64"): "linux-aarch64",
+        ("Linux", "arm64"): "linux-aarch64",
+        ("Darwin", "arm64"): "darwin-aarch64",
+        ("Darwin", "aarch64"): "darwin-aarch64",
+        ("Darwin", "x86_64"): "darwin-x86_64",
+        ("Darwin", "amd64"): "darwin-x86_64",
+    }
+    return mapping.get((sys_name, mach))
 
 
 def _make_exec(path: Path, mtime_ns: int | None = None) -> Path:
@@ -129,6 +149,88 @@ class InstallScriptTest(unittest.TestCase):
             self.assertEqual(uninst.returncode, 0, uninst.stdout + uninst.stderr)
             self.assertFalse(wrapper.exists())
             self.assertTrue((REPO / "xiryu.py").is_file())
+
+    def test_prebuilt_download_sha256_verify_and_tamper_rejection(self) -> None:
+        plat = _host_platform()
+        if plat is None or shutil.which("curl") is None:
+            self.skipTest("host platform mapping or curl unavailable")
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+
+            # Build an isolated local checkout copy (so real repo target/ is never touched)
+            checkout = td_path / "checkout"
+            checkout.mkdir()
+            shutil.copy2(INSTALL_SH, checkout / "install.sh")
+            shutil.copy2(REPO / "xiryu.py", checkout / "xiryu.py")
+            shutil.copytree(REPO / "xiryu-forge", checkout / "xiryu-forge", ignore=shutil.ignore_patterns("__pycache__"))
+            (checkout / "xiryu-kernel").mkdir()
+            shutil.copy2(REPO / "xiryu-kernel" / "Cargo.toml", checkout / "xiryu-kernel" / "Cargo.toml")
+
+            # Prepare synthetic protocol-compliant archive + SHA256SUMS.txt served via file://
+            rel_dir = td_path / "release_assets"
+            rel_dir.mkdir()
+            stage = td_path / "stage"
+            stage.mkdir()
+            k_bin = stage / "xiryu-kernel"
+            tt_bin = stage / "xiryu-tt"
+            k_bin.write_text("#!/bin/sh\necho 'xiryu-kernel protocol 2'\n", encoding="utf-8")
+            tt_bin.write_text("#!/bin/sh\necho 'xiryu-tt protocol 2'\n", encoding="utf-8")
+            os.chmod(k_bin, 0o755)
+            os.chmod(tt_bin, 0o755)
+
+            archive_name = f"xiryu-kernels-{plat}.tar.gz"
+            archive_path = rel_dir / archive_name
+            with tarfile.open(archive_path, "w:gz") as tf:
+                tf.add(k_bin, arcname="xiryu-kernel")
+                tf.add(tt_bin, arcname="xiryu-tt")
+
+            digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+            (rel_dir / "SHA256SUMS.txt").write_text(f"{digest}  {archive_name}\n", encoding="utf-8")
+
+            # Construct PATH without any directory containing `cargo` (proving Rust is unnecessary)
+            path_no_cargo = os.pathsep.join(
+                d for d in os.environ.get("PATH", "").split(os.pathsep)
+                if d and not (Path(d) / "cargo").exists()
+            )
+            prefix = td_path / "prefix"
+            env = {
+                **os.environ,
+                "PATH": path_no_cargo or os.environ.get("PATH", ""),
+                "XIRYU_RELEASE_BASE_URL": rel_dir.as_uri(),
+            }
+
+            ok_proc = subprocess.run(
+                ["sh", str(checkout / "install.sh"), "--prefix", str(prefix), "--prebuilt"],
+                cwd=checkout,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout + ok_proc.stderr)
+            self.assertIn("Verified SHA-256", ok_proc.stdout)
+            self.assertTrue((checkout / "xiryu-kernel/target/release/xiryu-kernel").is_file())
+            self.assertTrue((checkout / "xiryu-kernel/target/release/xiryu-tt").is_file())
+            ver = subprocess.run([str(prefix / "bin" / "xiryu"), "--version"], cwd=td_path, capture_output=True, text=True)
+            self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
+            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.0")
+
+            # Tamper 1 byte in tarball -> install.sh must fail closed on SHA-256 mismatch
+            shutil.rmtree(checkout / "xiryu-kernel/target")
+            raw = bytearray(archive_path.read_bytes())
+            raw[-1] ^= 0xFF
+            archive_path.write_bytes(bytes(raw))
+
+            bad_proc = subprocess.run(
+                ["sh", str(checkout / "install.sh"), "--prefix", str(prefix), "--prebuilt"],
+                cwd=checkout,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad_proc.returncode, 0, bad_proc.stdout + bad_proc.stderr)
+            self.assertIn("SHA-256", bad_proc.stderr)
+            self.assertFalse((checkout / "xiryu-kernel/target/release/xiryu-kernel").exists())
 
 
 if __name__ == "__main__":
