@@ -2810,9 +2810,671 @@ class TerraformExtractorTest(unittest.TestCase):
             }
         }
         out_multi_sg = ce.extract_terraform(json.dumps(multi_sg_db))
+        self.assertIn("assume not has_public_ingress", out_multi_sg)
+        self.assertIn("assume has_broad_public_ingress", out_multi_sg)
         self.assertIn("assume not public_db_exposed", out_multi_sg)
         self.assertIn("assume broad_public_db_exposed", out_multi_sg)
         self.assertIn("assume external_db_exposed", out_multi_sg)
+
+    def test_multi_sg_cidr_union_propagation_and_monotonic_implications(self):
+        # 1. Reproducer A: 2 SGs (`0.0.0.0/1` + `128.0.0.0/1` on port 5432) attached to 1 `aws_db_instance`
+        #    -> full IPv4 union (`0.0.0.0/0`): all 5 exposure flags must be True!
+        halves_2sg_db = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group.a",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "a",
+                            "values": {
+                                "id": "sg-a",
+                                "ingress": [
+                                    {
+                                        "from_port": 5432,
+                                        "to_port": 5432,
+                                        "protocol": "tcp",
+                                        "cidr_blocks": ["0.0.0.0/1"],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_security_group.b",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "b",
+                            "values": {
+                                "id": "sg-b",
+                                "ingress": [
+                                    {
+                                        "from_port": 5432,
+                                        "to_port": 5432,
+                                        "protocol": "tcp",
+                                        "cidr_blocks": ["128.0.0.0/1"],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_db_instance.db",
+                            "mode": "managed",
+                            "type": "aws_db_instance",
+                            "name": "db",
+                            "values": {
+                                "publicly_accessible": False,
+                                "storage_encrypted": True,
+                                "vpc_security_group_ids": ["sg-a", "sg-b"],
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_halves_db = ce.extract_terraform(json.dumps(halves_2sg_db))
+        self.assertIn("assume has_public_ingress", out_halves_db)
+        self.assertIn("assume has_broad_public_ingress", out_halves_db)
+        self.assertIn("assume public_db_exposed", out_halves_db)
+        self.assertIn("assume broad_public_db_exposed", out_halves_db)
+        self.assertIn("assume external_db_exposed", out_halves_db)
+
+        # IPv6 halves (`::/1` + `8000::/1`) on custom DB port across 2 SGs attached to `aws_rds_cluster`
+        v6_halves_rds_cluster = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group.a",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "a",
+                            "values": {
+                                "id": "sg-v6-a",
+                                "ingress": [
+                                    {
+                                        "from_port": 6543,
+                                        "to_port": 6543,
+                                        "protocol": "tcp",
+                                        "ipv6_cidr_blocks": ["::/1"],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_security_group.b",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "b",
+                            "values": {
+                                "id": "sg-v6-b",
+                                "ingress": [
+                                    {
+                                        "from_port": 6543,
+                                        "to_port": 6543,
+                                        "protocol": "tcp",
+                                        "ipv6_cidr_blocks": ["8000::/1"],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_rds_cluster.cluster",
+                            "mode": "managed",
+                            "type": "aws_rds_cluster",
+                            "name": "cluster",
+                            "values": {
+                                "storage_encrypted": True,
+                                "vpc_security_group_ids": ["sg-v6-a", "sg-v6-b"],
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_v6_rds = ce.extract_terraform(json.dumps(v6_halves_rds_cluster))
+        self.assertIn("assume has_public_ingress", out_v6_rds)
+        self.assertIn("assume has_broad_public_ingress", out_v6_rds)
+        self.assertIn("assume public_db_exposed", out_v6_rds)
+        self.assertIn("assume broad_public_db_exposed", out_v6_rds)
+        self.assertIn("assume external_db_exposed", out_v6_rds)
+
+        # 2. Reproducer B: 256 `/16`s split across 2 SGs attached to 1 `aws_db_instance`
+        #    -> `broad_public_db_exposed` AND `has_broad_public_ingress` both True!
+        sixteen = [f"11.{i}.0.0/16" for i in range(256)]
+        many16_2sg_db = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group.a",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "a",
+                            "values": {
+                                "id": "sg-a",
+                                "ingress": [
+                                    {
+                                        "from_port": 5432,
+                                        "to_port": 5432,
+                                        "protocol": "tcp",
+                                        "cidr_blocks": sixteen[:128],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_security_group.b",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "b",
+                            "values": {
+                                "id": "sg-b",
+                                "ingress": [
+                                    {
+                                        "from_port": 5432,
+                                        "to_port": 5432,
+                                        "protocol": "tcp",
+                                        "cidr_blocks": sixteen[128:],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_db_instance.db",
+                            "mode": "managed",
+                            "type": "aws_db_instance",
+                            "name": "db",
+                            "values": {
+                                "publicly_accessible": False,
+                                "storage_encrypted": True,
+                                "vpc_security_group_ids": ["sg-a", "sg-b"],
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_many16_db = ce.extract_terraform(json.dumps(many16_2sg_db))
+        self.assertIn("assume not has_public_ingress", out_many16_db)
+        self.assertIn("assume has_broad_public_ingress", out_many16_db)
+        self.assertIn("assume not public_db_exposed", out_many16_db)
+        self.assertIn("assume broad_public_db_exposed", out_many16_db)
+        self.assertIn("assume external_db_exposed", out_many16_db)
+
+        # 3. Multi-SG attachment on compute/LB/ECS resources (`aws_instance`, `aws_lb`, `aws_ecs_service`)
+        for label, workload_res in (
+            (
+                "aws_instance_vpc_sgs",
+                {
+                    "address": "aws_instance.web",
+                    "mode": "managed",
+                    "type": "aws_instance",
+                    "name": "web",
+                    "values": {"vpc_security_group_ids": ["sg-a", "sg-b"]},
+                },
+            ),
+            (
+                "aws_lb_security_groups",
+                {
+                    "address": "aws_lb.front",
+                    "mode": "managed",
+                    "type": "aws_lb",
+                    "name": "front",
+                    "values": {"security_groups": ["sg-a", "sg-b"]},
+                },
+            ),
+            (
+                "aws_ecs_service_net_cfg",
+                {
+                    "address": "aws_ecs_service.api",
+                    "mode": "managed",
+                    "type": "aws_ecs_service",
+                    "name": "api",
+                    "values": {
+                        "desired_count": 2,
+                        "network_configuration": [{"security_groups": ["sg-a", "sg-b"]}],
+                    },
+                },
+            ),
+        ):
+            with self.subTest(compute_multi_sg=label):
+                plan_halves_web = {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_security_group.a",
+                                    "mode": "managed",
+                                    "type": "aws_security_group",
+                                    "name": "a",
+                                    "values": {
+                                        "id": "sg-a",
+                                        "ingress": [
+                                            {
+                                                "from_port": 443,
+                                                "to_port": 443,
+                                                "protocol": "tcp",
+                                                "cidr_blocks": ["0.0.0.0/1"],
+                                            }
+                                        ],
+                                    },
+                                },
+                                {
+                                    "address": "aws_security_group.b",
+                                    "mode": "managed",
+                                    "type": "aws_security_group",
+                                    "name": "b",
+                                    "values": {
+                                        "id": "sg-b",
+                                        "ingress": [
+                                            {
+                                                "from_port": 443,
+                                                "to_port": 443,
+                                                "protocol": "tcp",
+                                                "cidr_blocks": ["128.0.0.0/1"],
+                                            }
+                                        ],
+                                    },
+                                },
+                                workload_res,
+                            ]
+                        }
+                    }
+                }
+                out_compute = ce.extract_terraform(json.dumps(plan_halves_web))
+                self.assertIn("assume has_public_ingress", out_compute)
+                self.assertIn("assume has_broad_public_ingress", out_compute)
+                self.assertIn("assume not public_db_exposed", out_compute)
+                self.assertIn("assume not broad_public_db_exposed", out_compute)
+                self.assertIn("assume not external_db_exposed", out_compute)
+
+        # Two `/1` SGs attached to SEPARATE instances do NOT form a full-internet union on any single resource
+        disjoint_instances_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group.a",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "a",
+                            "values": {
+                                "id": "sg-a",
+                                "ingress": [
+                                    {
+                                        "from_port": 443,
+                                        "to_port": 443,
+                                        "protocol": "tcp",
+                                        "cidr_blocks": ["0.0.0.0/1"],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_security_group.b",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "b",
+                            "values": {
+                                "id": "sg-b",
+                                "ingress": [
+                                    {
+                                        "from_port": 443,
+                                        "to_port": 443,
+                                        "protocol": "tcp",
+                                        "cidr_blocks": ["128.0.0.0/1"],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_instance.app_a",
+                            "mode": "managed",
+                            "type": "aws_instance",
+                            "name": "app_a",
+                            "values": {"vpc_security_group_ids": ["sg-a"]},
+                        },
+                        {
+                            "address": "aws_instance.app_b",
+                            "mode": "managed",
+                            "type": "aws_instance",
+                            "name": "app_b",
+                            "values": {"vpc_security_group_ids": ["sg-b"]},
+                        },
+                    ]
+                }
+            }
+        }
+        out_disjoint = ce.extract_terraform(json.dumps(disjoint_instances_plan))
+        self.assertIn("assume not has_public_ingress", out_disjoint)
+        self.assertIn("assume has_broad_public_ingress", out_disjoint)
+        self.assertIn("assume not public_db_exposed", out_disjoint)
+
+        # Monotonic implication when `publicly_accessible: True` sets `public_db_exposed = True`
+        pub_flag_only_db = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_db_instance.db",
+                            "mode": "managed",
+                            "type": "aws_db_instance",
+                            "name": "db",
+                            "values": {"publicly_accessible": True, "storage_encrypted": True},
+                        }
+                    ]
+                }
+            }
+        }
+        out_pub_flag = ce.extract_terraform(json.dumps(pub_flag_only_db))
+        self.assertIn("assume public_db_exposed", out_pub_flag)
+        self.assertIn("assume broad_public_db_exposed", out_pub_flag)
+        self.assertIn("assume external_db_exposed", out_pub_flag)
+        self.assertIn("assume has_public_ingress", out_pub_flag)
+        self.assertIn("assume has_broad_public_ingress", out_pub_flag)
+
+    def test_aws_sg_prefix_lists_fail_closed_while_empty_defaults_succeed(self):
+        # 1. Non-empty `prefix_list_ids` / `prefix_list_id` on inline SG, `aws_security_group_rule`,
+        #    and `aws_vpc_security_group_ingress_rule` MUST raise ConfigExtractError (CLI exit 2).
+        fail_closed_plans = [
+            (
+                "inline_sg_prefix_list_ids",
+                {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_security_group.sg",
+                                    "mode": "managed",
+                                    "type": "aws_security_group",
+                                    "name": "sg",
+                                    "values": {
+                                        "id": "sg-a",
+                                        "ingress": [
+                                            {
+                                                "from_port": 5432,
+                                                "to_port": 5432,
+                                                "protocol": "tcp",
+                                                "cidr_blocks": [],
+                                                "ipv6_cidr_blocks": [],
+                                                "prefix_list_ids": ["pl-12345"],
+                                            }
+                                        ],
+                                    },
+                                }
+                            ]
+                        }
+                    }
+                },
+            ),
+            (
+                "sg_rule_prefix_list_ids",
+                {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_security_group_rule.pl",
+                                    "mode": "managed",
+                                    "type": "aws_security_group_rule",
+                                    "name": "pl",
+                                    "values": {
+                                        "type": "ingress",
+                                        "security_group_id": "sg-a",
+                                        "from_port": 5432,
+                                        "to_port": 5432,
+                                        "protocol": "tcp",
+                                        "cidr_blocks": [],
+                                        "prefix_list_ids": ["pl-12345"],
+                                    },
+                                }
+                            ]
+                        }
+                    }
+                },
+            ),
+            (
+                "vpc_ingress_rule_prefix_list_id",
+                {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_vpc_security_group_ingress_rule.pl",
+                                    "mode": "managed",
+                                    "type": "aws_vpc_security_group_ingress_rule",
+                                    "name": "pl",
+                                    "values": {
+                                        "security_group_id": "sg-a",
+                                        "from_port": 5432,
+                                        "to_port": 5432,
+                                        "ip_protocol": "tcp",
+                                        "prefix_list_id": "pl-12345",
+                                    },
+                                }
+                            ]
+                        }
+                    }
+                },
+            ),
+            (
+                "after_unknown_inline_sg_prefix_list_ids",
+                {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_security_group.sg",
+                                    "mode": "managed",
+                                    "type": "aws_security_group",
+                                    "name": "sg",
+                                    "values": {"ingress": [{"from_port": 5432, "to_port": 5432, "protocol": "tcp"}]},
+                                }
+                            ]
+                        }
+                    },
+                    "resource_changes": [
+                        {
+                            "address": "aws_security_group.sg",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "sg",
+                            "change": {
+                                "actions": ["create"],
+                                "after_unknown": {"id": True, "ingress": [{"prefix_list_ids": [True]}]},
+                            },
+                        }
+                    ],
+                },
+            ),
+            (
+                "after_unknown_sg_rule_prefix_list_ids",
+                {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_security_group_rule.pl",
+                                    "mode": "managed",
+                                    "type": "aws_security_group_rule",
+                                    "name": "pl",
+                                    "values": {
+                                        "type": "ingress",
+                                        "security_group_id": "sg-a",
+                                        "from_port": 5432,
+                                        "to_port": 5432,
+                                        "protocol": "tcp",
+                                    },
+                                }
+                            ]
+                        }
+                    },
+                    "resource_changes": [
+                        {
+                            "address": "aws_security_group_rule.pl",
+                            "mode": "managed",
+                            "type": "aws_security_group_rule",
+                            "name": "pl",
+                            "change": {
+                                "actions": ["create"],
+                                "after_unknown": {"id": True, "prefix_list_ids": [True]},
+                            },
+                        }
+                    ],
+                },
+            ),
+            (
+                "after_unknown_vpc_rule_prefix_list_id",
+                {
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_vpc_security_group_ingress_rule.pl",
+                                    "mode": "managed",
+                                    "type": "aws_vpc_security_group_ingress_rule",
+                                    "name": "pl",
+                                    "values": {
+                                        "security_group_id": "sg-a",
+                                        "from_port": 5432,
+                                        "to_port": 5432,
+                                        "ip_protocol": "tcp",
+                                    },
+                                }
+                            ]
+                        }
+                    },
+                    "resource_changes": [
+                        {
+                            "address": "aws_vpc_security_group_ingress_rule.pl",
+                            "mode": "managed",
+                            "type": "aws_vpc_security_group_ingress_rule",
+                            "name": "pl",
+                            "change": {
+                                "actions": ["create"],
+                                "after_unknown": {"id": True, "prefix_list_id": True},
+                            },
+                        }
+                    ],
+                },
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            for label, plan in fail_closed_plans:
+                with self.subTest(prefix_list_fail_closed=label):
+                    payload = json.dumps(plan)
+                    with self.assertRaises(ce.ConfigExtractError) as ctx:
+                        ce.extract_terraform(payload)
+                    self.assertIn("opaque", str(ctx.exception).lower())
+                    plan_path = td_p / f"{label}.json"
+                    plan_path.write_text(payload, encoding="utf-8")
+                    proc = run_cli("domain", "extract", "terraform", str(plan_path))
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertNotIn("Traceback", proc.stderr)
+
+        # 2. Empty defaults (`prefix_list_ids: []` / `None`, `prefix_list_id: None` / `""`)
+        #    and outbound `egress` prefix lists MUST continue to succeed!
+        empty_defaults_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "aws_security_group.sg",
+                            "mode": "managed",
+                            "type": "aws_security_group",
+                            "name": "sg",
+                            "values": {
+                                "id": "sg-a",
+                                "ingress": [
+                                    {
+                                        "from_port": 5432,
+                                        "to_port": 5432,
+                                        "protocol": "tcp",
+                                        "cidr_blocks": ["10.0.0.0/16"],
+                                        "ipv6_cidr_blocks": [],
+                                        "prefix_list_ids": [],
+                                    }
+                                ],
+                                "egress": [
+                                    {
+                                        "from_port": 443,
+                                        "to_port": 443,
+                                        "protocol": "tcp",
+                                        "cidr_blocks": [],
+                                        "prefix_list_ids": ["pl-63a5400a"],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "address": "aws_security_group_rule.in_cidr",
+                            "mode": "managed",
+                            "type": "aws_security_group_rule",
+                            "name": "in_cidr",
+                            "values": {
+                                "type": "ingress",
+                                "security_group_id": "sg-a",
+                                "from_port": 5432,
+                                "to_port": 5432,
+                                "protocol": "tcp",
+                                "cidr_blocks": ["10.1.0.0/16"],
+                                "prefix_list_ids": [],
+                            },
+                        },
+                        {
+                            "address": "aws_security_group_rule.out_pl",
+                            "mode": "managed",
+                            "type": "aws_security_group_rule",
+                            "name": "out_pl",
+                            "values": {
+                                "type": "egress",
+                                "security_group_id": "sg-a",
+                                "from_port": 443,
+                                "to_port": 443,
+                                "protocol": "tcp",
+                                "prefix_list_ids": ["pl-63a5400a"],
+                            },
+                        },
+                        {
+                            "address": "aws_vpc_security_group_ingress_rule.v_null",
+                            "mode": "managed",
+                            "type": "aws_vpc_security_group_ingress_rule",
+                            "name": "v_null",
+                            "values": {
+                                "security_group_id": "sg-a",
+                                "from_port": 5432,
+                                "to_port": 5432,
+                                "ip_protocol": "tcp",
+                                "cidr_ipv4": "10.2.0.0/16",
+                                "prefix_list_id": None,
+                            },
+                        },
+                        {
+                            "address": "aws_vpc_security_group_ingress_rule.v_empty",
+                            "mode": "managed",
+                            "type": "aws_vpc_security_group_ingress_rule",
+                            "name": "v_empty",
+                            "values": {
+                                "security_group_id": "sg-a",
+                                "from_port": 5432,
+                                "to_port": 5432,
+                                "ip_protocol": "tcp",
+                                "cidr_ipv4": "10.3.0.0/16",
+                                "prefix_list_id": "",
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_empty_defaults = ce.extract_terraform(json.dumps(empty_defaults_plan))
+        self.assertIn("assume not has_public_ingress", out_empty_defaults)
+        self.assertIn("assume not has_broad_public_ingress", out_empty_defaults)
+        self.assertIn("assume not public_db_exposed", out_empty_defaults)
+        self.assertIn("assume not broad_public_db_exposed", out_empty_defaults)
+        self.assertIn("assume not external_db_exposed", out_empty_defaults)
 
     def test_config_extract_ast_hygiene_no_dead_internal_symbols(self):
         import ast

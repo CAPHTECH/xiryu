@@ -2140,10 +2140,25 @@ def _collect_tf_config_refs(
             exprs = res.get("expressions")
             if not isinstance(exprs, dict):
                 continue
-            for field in ("security_group_id", "vpc_security_group_ids", "security_groups", "network_security_group_name"):
+            for field in (
+                "security_group_id",
+                "vpc_security_group_ids",
+                "security_groups",
+                "security_group_ids",
+                "network_security_group_name",
+            ):
                 resolved = _resolve_tf_expr_refs(exprs.get(field), mod_prefix, bindings)
                 if resolved:
                     out.setdefault((full_addr, field), []).extend(resolved)
+            for blk_field, sub_field in (
+                ("network_configuration", "security_groups"),
+                ("network_interfaces", "security_groups"),
+                ("vpc_config", "security_group_ids"),
+            ):
+                for blk_expr in _as_dict_list(exprs.get(blk_field)):
+                    resolved = _resolve_tf_expr_refs(blk_expr.get(sub_field), mod_prefix, bindings)
+                    if resolved:
+                        out.setdefault((full_addr, sub_field), []).extend(resolved)
 
     module_calls = module.get("module_calls")
     if isinstance(module_calls, dict):
@@ -2289,6 +2304,36 @@ def _rule_cidrs(rule: dict[str, Any]) -> list[str]:
                 raise ConfigExtractError(f"security group `{key}` entry cannot be empty")
             out.append(s)
     return out
+
+
+def _reject_aws_ingress_prefix_lists(rule: dict[str, Any], *, context: str) -> None:
+    """Fail closed when an AWS security group ingress rule uses opaque `prefix_list_ids` / `prefix_list_id`."""
+    pl_ids = rule.get("prefix_list_ids")
+    if pl_ids is not None:
+        if not isinstance(pl_ids, list):
+            raise ConfigExtractError(
+                f"{context} `prefix_list_ids` must be a list, got {type(pl_ids).__name__}"
+            )
+        if pl_ids:
+            raise ConfigExtractError(
+                f"{context} uses non-empty `prefix_list_ids` ({pl_ids!r}): "
+                "AWS prefix lists are opaque in static plan extraction (fail-closed)"
+            )
+    pl_id = rule.get("prefix_list_id")
+    if pl_id is not None:
+        if not isinstance(pl_id, str):
+            raise ConfigExtractError(
+                f"{context} `prefix_list_id` must be a string, got {type(pl_id).__name__}"
+            )
+        if pl_id != "":
+            if not pl_id.strip():
+                raise ConfigExtractError(
+                    f"{context} `prefix_list_id` cannot be whitespace-only"
+                )
+            raise ConfigExtractError(
+                f"{context} uses `prefix_list_id` ({pl_id.strip()!r}): "
+                "AWS prefix lists are opaque in static plan extraction (fail-closed)"
+            )
 
 
 def _tf_sg_rule_touches_db(rule: dict[str, Any]) -> bool:
@@ -2461,10 +2506,14 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             if actions == ["delete"]:
                 continue
             rc_addr = str(rc.get("address") or "")
+            rc_base_addr = re.sub(r"\[[^\]]*\]", "", rc_addr) if "[" in rc_addr else rc_addr
             rc_type = str(rc.get("type") or "")
             allow_resolved_sg_id = (
                 rc_type in ("aws_security_group_rule", "aws_vpc_security_group_ingress_rule")
-                and any(ref in sg_addrs for ref in config_refs.get((rc_addr, "security_group_id"), ()))
+                and (
+                    any(ref in sg_addrs for ref in config_refs.get((rc_addr, "security_group_id"), ()))
+                    or any(ref in sg_addrs for ref in config_refs.get((rc_base_addr, "security_group_id"), ()))
+                )
             )
             after_unknown = change.get("after_unknown")
             if after_unknown is True or isinstance(after_unknown, dict):
@@ -2474,6 +2523,12 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 )
                 if bad_field is not None:
                     addr = rc.get("address") or rc.get("name") or "<unknown>"
+                    if "prefix_list_id" in bad_field:
+                        raise ConfigExtractError(
+                            f"Terraform resource {addr!r} has unknown AWS prefix list attribute "
+                            f"{bad_field!r} in `change.after_unknown`: "
+                            "AWS prefix lists are opaque in static plan extraction (fail-closed)"
+                        )
                     raise ConfigExtractError(
                         f"Terraform resource {addr!r} has unknown non-benign attribute "
                         f"{bad_field!r} in `change.after_unknown`"
@@ -2525,6 +2580,8 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             for k, av in rc_after_by_addr[addr].items():
                 if k not in merged or merged[k] is None:
                     merged[k] = av
+                elif isinstance(merged[k], str) and not merged[k] and isinstance(av, str) and av:
+                    merged[k] = av
                 elif k in ("ingress", "security_rule") and isinstance(merged[k], list) and isinstance(av, list):
                     combined = list(merged[k])
                     for item in av:
@@ -2560,12 +2617,14 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             s = raw_sg.strip()
             return sg_canonical_by_id.get(s, s)
         addr = str(res.get("address") or "")
-        for ref in config_refs.get((addr, "security_group_id"), ()):
-            if ref in sg_addrs:
-                return ref
-        for ref in config_refs.get((addr, "security_group_id"), ()):
-            if "aws_security_group." in ref:
-                return ref
+        base_addr = re.sub(r"\[[^\]]*\]", "", addr) if "[" in addr else addr
+        for a_key in ((addr, base_addr) if base_addr != addr else (addr,)):
+            for ref in config_refs.get((a_key, "security_group_id"), ()):
+                if ref in sg_addrs:
+                    return ref
+            for ref in config_refs.get((a_key, "security_group_id"), ()):
+                if "aws_security_group." in ref:
+                    return ref
         return str(res.get("address") or rname)
 
     has_public_ingress = False
@@ -2581,8 +2640,43 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
     external_sg_ids: set[str] = set()
     db_sg_refs: set[str] = set()
     per_db_sg_refs: list[set[str]] = []
+    per_non_db_sg_refs: list[set[str]] = []
     sg_all_cidrs: dict[str, list[str]] = {}
     sg_db_cidrs: dict[str, list[str]] = {}
+    sg_rule_types = frozenset({
+        "aws_security_group",
+        "aws_security_group_rule",
+        "aws_vpc_security_group_ingress_rule",
+        "aws_vpc_security_group_egress_rule",
+    })
+
+    def _collect_attached_sgs(res: dict[str, Any], values: dict[str, Any]) -> set[str]:
+        attached: set[str] = set()
+        raw_ref_lists: list[Any] = [
+            values.get("vpc_security_group_ids"),
+            values.get("security_groups"),
+            values.get("security_group_ids"),
+        ]
+        for blk_key, sub_key in (
+            ("network_configuration", "security_groups"),
+            ("network_interfaces", "security_groups"),
+            ("vpc_config", "security_group_ids"),
+        ):
+            for blk in _as_dict_list(values.get(blk_key)):
+                raw_ref_lists.append(blk.get(sub_key))
+        for ref_list in raw_ref_lists:
+            if isinstance(ref_list, list):
+                for ref in ref_list:
+                    if isinstance(ref, str) and ref.strip():
+                        s_ref = ref.strip()
+                        attached.add(sg_canonical_by_id.get(s_ref, s_ref))
+        addr = str(res.get("address") or "")
+        base_addr = re.sub(r"\[[^\]]*\]", "", addr) if "[" in addr else addr
+        for a_key in ((addr, base_addr) if base_addr != addr else (addr,)):
+            for field in ("vpc_security_group_ids", "security_groups", "security_group_ids"):
+                for ref in config_refs.get((a_key, field), ()):
+                    attached.add(sg_canonical_by_id.get(ref, ref))
+        return attached
 
     def _record_sg_cidrs(sg_key: str, cidrs: list[str], touches_db: bool) -> None:
         _parse_cidr_entries(cidrs, allow_wildcards=False)
@@ -2656,14 +2750,33 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             for rule in ingress_list:
                 if not isinstance(rule, dict):
                     raise ConfigExtractError("AWS security group `ingress` entry must be a JSON object")
+                _reject_aws_ingress_prefix_lists(
+                    rule,
+                    context=f"AWS security group {sg_key!r} inline `ingress` rule",
+                )
                 _record_sg_cidrs(sg_key, _rule_cidrs(rule), _tf_sg_rule_touches_db(rule))
 
         elif rtype == "aws_security_group_rule":
-            if str(values.get("type") or "").strip().lower() == "ingress":
+            raw_rule_type = values.get("type")
+            if not isinstance(raw_rule_type, str) or raw_rule_type.strip().lower() not in ("ingress", "egress"):
+                raise ConfigExtractError(
+                    f"AWS security group rule `type` must be 'ingress' or 'egress', got {raw_rule_type!r}"
+                )
+            if raw_rule_type.strip().lower() == "ingress":
+                rule_label = str(res.get("address") or rname)
+                _reject_aws_ingress_prefix_lists(
+                    values,
+                    context=f"AWS security group ingress rule {rule_label!r}",
+                )
                 sg_key = _resolve_rule_sg_key(res, values, rname)
                 _record_sg_cidrs(sg_key, _rule_cidrs(values), _tf_sg_rule_touches_db(values))
 
         elif rtype == "aws_vpc_security_group_ingress_rule":
+            rule_label = str(res.get("address") or rname)
+            _reject_aws_ingress_prefix_lists(
+                values,
+                context=f"AWS VPC security group ingress rule {rule_label!r}",
+            )
             cidrs: list[str] = []
             for key in ("cidr_ipv4", "cidr_ipv6"):
                 val = values.get(key)
@@ -2735,22 +2848,14 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                     if touches_db:
                         public_db_exposed = True
 
-        if rtype in _TF_DB_TYPES:
-            this_db_sgs: set[str] = set()
-            for field in ("vpc_security_group_ids", "security_groups"):
-                for ref in values.get(field) or []:
-                    if isinstance(ref, str) and ref.strip():
-                        s_ref = ref.strip()
-                        canon_ref = sg_canonical_by_id.get(s_ref, s_ref)
-                        db_sg_refs.add(canon_ref)
-                        this_db_sgs.add(canon_ref)
-                addr = str(res.get("address") or "")
-                for ref in config_refs.get((addr, field), ()):
-                    canon_ref = sg_canonical_by_id.get(ref, ref)
-                    db_sg_refs.add(canon_ref)
-                    this_db_sgs.add(canon_ref)
-            if this_db_sgs:
-                per_db_sg_refs.append(this_db_sgs)
+        if rtype not in sg_rule_types:
+            attached_sgs_for_res = _collect_attached_sgs(res, values)
+            if attached_sgs_for_res:
+                if rtype in _TF_DB_TYPES:
+                    db_sg_refs.update(attached_sgs_for_res)
+                    per_db_sg_refs.append(attached_sgs_for_res)
+                else:
+                    per_non_db_sg_refs.append(attached_sgs_for_res)
 
         # 3. Storage / DB encryption checks
         if "storage_encrypted" in values:
@@ -2806,21 +2911,57 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
         external_db_exposed = True
 
     for attached_sgs in per_db_sg_refs:
-        combined_cidrs: list[str] = []
+        combined_db_cidrs: list[str] = []
+        combined_all_cidrs: list[str] = []
         for sg_ref in attached_sgs:
-            combined_cidrs.extend(sg_all_cidrs.get(sg_ref, ()))
-        if combined_cidrs:
-            if _cidr_list_is_broad_public(combined_cidrs, allow_wildcards=False):
+            combined_db_cidrs.extend(sg_db_cidrs.get(sg_ref, ()))
+            combined_all_cidrs.extend(sg_all_cidrs.get(sg_ref, ()))
+        if combined_db_cidrs:
+            if _cidr_list_is_public(combined_db_cidrs):
+                public_db_exposed = True
+            elif _cidr_list_is_broad_public(combined_db_cidrs, allow_wildcards=False):
                 broad_public_db_exposed = True
-            elif _cidr_list_is_external(combined_cidrs, allow_wildcards=False):
+            elif _cidr_list_is_external(combined_db_cidrs, allow_wildcards=False):
+                external_db_exposed = True
+        if combined_all_cidrs:
+            if _cidr_list_is_public(combined_all_cidrs):
+                public_db_exposed = True
+                has_public_ingress = True
+            elif _cidr_list_is_broad_public(combined_all_cidrs, allow_wildcards=False):
+                broad_public_db_exposed = True
+                has_broad_public_ingress = True
+            elif _cidr_list_is_external(combined_all_cidrs, allow_wildcards=False):
                 external_db_exposed = True
 
-    if has_public_ingress:
-        has_broad_public_ingress = True
+    for attached_sgs in per_non_db_sg_refs:
+        combined_res_db_cidrs: list[str] = []
+        combined_res_all_cidrs: list[str] = []
+        for sg_ref in attached_sgs:
+            combined_res_db_cidrs.extend(sg_db_cidrs.get(sg_ref, ()))
+            combined_res_all_cidrs.extend(sg_all_cidrs.get(sg_ref, ()))
+        if combined_res_db_cidrs:
+            if _cidr_list_is_public(combined_res_db_cidrs):
+                public_db_exposed = True
+            elif _cidr_list_is_broad_public(combined_res_db_cidrs, allow_wildcards=False):
+                broad_public_db_exposed = True
+            elif _cidr_list_is_external(combined_res_db_cidrs, allow_wildcards=False):
+                external_db_exposed = True
+        if combined_res_all_cidrs:
+            if _cidr_list_is_public(combined_res_all_cidrs):
+                has_public_ingress = True
+            elif _cidr_list_is_broad_public(combined_res_all_cidrs, allow_wildcards=False):
+                has_broad_public_ingress = True
+
     if public_db_exposed:
         broad_public_db_exposed = True
+        external_db_exposed = True
+        has_public_ingress = True
+        has_broad_public_ingress = True
     if broad_public_db_exposed:
         external_db_exposed = True
+        has_broad_public_ingress = True
+    if has_public_ingress:
+        has_broad_public_ingress = True
 
     # 4. Deterministic instance / replica counts
     used_count_idents: dict[str, str] = {}
