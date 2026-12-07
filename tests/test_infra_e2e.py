@@ -341,6 +341,145 @@ class InfraTemplatesAndE2EPipelineTest(unittest.TestCase):
                 self.assertIn("Assurance: declarative+tv+explore", proc.stdout)
                 self.assertIn(exp_snippet, proc.stdout)
 
+    def test_graduated_broad_and_external_cidr_policy_e2e(self):
+        """E2E verification of `forbid_broad_public_db`, `forbid_external_db`, and `has_broad_public_ingress`."""
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+
+            # 1. Terraform 0.0.0.0/1 on port 5432: passes `forbid_public_db`, caught by `forbid_broad_public_db`!
+            tf_broad = td_p / "tf_broad.json"
+            tf_broad.write_text(
+                json.dumps({
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_security_group.db_sg",
+                                    "mode": "managed",
+                                    "type": "aws_security_group",
+                                    "name": "db_sg",
+                                    "values": {
+                                        "ingress": [
+                                            {
+                                                "from_port": 5432,
+                                                "to_port": 5432,
+                                                "protocol": "tcp",
+                                                "cidr_blocks": ["0.0.0.0/1"],
+                                            }
+                                        ]
+                                    },
+                                }
+                            ]
+                        }
+                    }
+                }),
+                encoding="utf-8",
+            )
+            tf_broad_dsl = td_p / "tf_broad.dsl"
+            p_ext1 = run_cli("domain", "extract", "terraform", str(tf_broad), "-o", str(tf_broad_dsl))
+            self.assertEqual(p_ext1.returncode, 0, p_ext1.stdout + p_ext1.stderr)
+
+            # Legacy full-space policy passes on 0.0.0.0/1, graduated broad policy catches it
+            pol_full = td_p / "pol_full.dsl"
+            pol_full.write_text(
+                f"include {tf_broad_dsl.name}\nmode bmc\nsteps 0\nforbid_public_db public_db_exposed\n",
+                encoding="utf-8",
+            )
+            p_full = run_cli("check", "--domain", "config_policy", str(pol_full))
+            self.assertEqual(p_full.returncode, 0, p_full.stdout + p_full.stderr)
+            self.assertEqual(result_line(p_full.stdout), "VERIFIED")
+
+            pol_broad = td_p / "pol_broad.dsl"
+            pol_broad.write_text(
+                f"include {tf_broad_dsl.name}\nmode bmc\nsteps 0\nforbid_broad_public_db broad_public_db_exposed\n",
+                encoding="utf-8",
+            )
+            p_broad = run_cli("check", "--domain", "config_policy", str(pol_broad))
+            self.assertEqual(p_broad.returncode, 1, p_broad.stdout + p_broad.stderr)
+            self.assertEqual(result_line(p_broad.stdout), "VIOLATION")
+
+            # 2. Terraform 203.0.113.10/32 on port 5432: passes `forbid_broad_public_db`, caught by `forbid_external_db`!
+            tf_narrow = td_p / "tf_narrow.json"
+            tf_narrow.write_text(
+                json.dumps({
+                    "planned_values": {
+                        "root_module": {
+                            "resources": [
+                                {
+                                    "address": "aws_security_group.db_sg",
+                                    "mode": "managed",
+                                    "type": "aws_security_group",
+                                    "name": "db_sg",
+                                    "values": {
+                                        "ingress": [
+                                            {
+                                                "from_port": 5432,
+                                                "to_port": 5432,
+                                                "protocol": "tcp",
+                                                "cidr_blocks": ["203.0.113.10/32"],
+                                            }
+                                        ]
+                                    },
+                                }
+                            ]
+                        }
+                    }
+                }),
+                encoding="utf-8",
+            )
+            tf_narrow_dsl = td_p / "tf_narrow.dsl"
+            p_ext2 = run_cli("domain", "extract", "terraform", str(tf_narrow), "-o", str(tf_narrow_dsl))
+            self.assertEqual(p_ext2.returncode, 0, p_ext2.stdout + p_ext2.stderr)
+
+            pol_narrow_broad = td_p / "pol_narrow_broad.dsl"
+            pol_narrow_broad.write_text(
+                f"include {tf_narrow_dsl.name}\nmode bmc\nsteps 0\nforbid_broad_public_db broad_public_db_exposed\n",
+                encoding="utf-8",
+            )
+            p_nb = run_cli("check", "--domain", "config_policy", str(pol_narrow_broad))
+            self.assertEqual(p_nb.returncode, 0, p_nb.stdout + p_nb.stderr)
+            self.assertEqual(result_line(p_nb.stdout), "VERIFIED")
+
+            pol_narrow_ext = td_p / "pol_narrow_ext.dsl"
+            pol_narrow_ext.write_text(
+                f"include {tf_narrow_dsl.name}\nmode bmc\nsteps 0\nforbid_external_db external_db_exposed\n",
+                encoding="utf-8",
+            )
+            p_ne = run_cli("check", "--domain", "config_policy", str(pol_narrow_ext))
+            self.assertEqual(p_ne.returncode, 1, p_ne.stdout + p_ne.stderr)
+            self.assertEqual(result_line(p_ne.stdout), "VIOLATION")
+
+            # 3. K8s NetworkPolicy `0.0.0.0/0 except 10.0.0.0/8`: caught by `forbid_flag has_broad_public_ingress`
+            k8s_exc = td_p / "k8s_exc.yml"
+            k8s_exc.write_text(
+                "apiVersion: networking.k8s.io/v1\n"
+                "kind: NetworkPolicy\n"
+                "metadata:\n"
+                "  name: allow-broad\n"
+                "spec:\n"
+                "  podSelector: {}\n"
+                "  policyTypes: [\"Ingress\"]\n"
+                "  ingress:\n"
+                "    - from:\n"
+                "        - ipBlock:\n"
+                "            cidr: 0.0.0.0/0\n"
+                "            except:\n"
+                "              - 10.0.0.0/8\n",
+                encoding="utf-8",
+            )
+            k8s_exc_dsl = td_p / "k8s_exc.dsl"
+            p_ext3 = run_cli("domain", "extract", "k8s", str(k8s_exc), "-o", str(k8s_exc_dsl))
+            self.assertEqual(p_ext3.returncode, 0, p_ext3.stdout + p_ext3.stderr)
+
+            pol_k8s_broad = td_p / "pol_k8s_broad.dsl"
+            pol_k8s_broad.write_text(
+                f"include {k8s_exc_dsl.name}\nmode bmc\nsteps 0\nforbid_flag has_broad_public_ingress\n",
+                encoding="utf-8",
+            )
+            p_kb = run_cli("check", "--domain", "config_policy", str(pol_k8s_broad))
+            self.assertEqual(p_kb.returncode, 1, p_kb.stdout + p_kb.stderr)
+            self.assertEqual(result_line(p_kb.stdout), "VIOLATION")
+
 
 if __name__ == "__main__":
     unittest.main()

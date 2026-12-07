@@ -18,6 +18,18 @@ optional_when = true
 params = [{ name = "db_public", type = "flag" }]
 expr = "({db_public}) and ({when})"
 
+[properties.forbid_broad_public_db]
+kind = "forbid"
+optional_when = true
+params = [{ name = "db_broad_public", type = "flag" }]
+expr = "({db_broad_public}) and ({when})"
+
+[properties.forbid_external_db]
+kind = "forbid"
+optional_when = true
+params = [{ name = "db_external", type = "flag" }]
+expr = "({db_external}) and ({when})"
+
 [properties.require_auth]
 kind = "forbid"
 optional_when = true
@@ -50,6 +62,8 @@ mode bmc
 steps 0
 var has_public_port
 var public_db_exposed
+var broad_public_db_exposed
+var external_db_exposed
 var default_deny_ingress
 var has_unencrypted_storage
 var svc_api_healthcheck
@@ -57,6 +71,8 @@ int cfg_api_replicas 0..4
 
 assume not has_public_port
 assume not public_db_exposed
+assume not broad_public_db_exposed
+assume not external_db_exposed
 assume default_deny_ingress
 assume not has_unencrypted_storage
 assume svc_api_healthcheck
@@ -64,6 +80,8 @@ assume cfg_api_replicas == 3
 
 forbid_flag has_public_port
 forbid_public_db public_db_exposed
+forbid_broad_public_db broad_public_db_exposed
+forbid_external_db external_db_exposed
 require_auth default_deny_ingress
 require_encryption not has_unencrypted_storage
 require_healthy svc_api_healthcheck
@@ -109,6 +127,28 @@ steps 0
 var public_db_exposed
 assume public_db_exposed
 forbid_public_db public_db_exposed
+"""
+
+[[examples]]
+name = "policy_forbid_broad_public_db_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 0
+var broad_public_db_exposed
+assume broad_public_db_exposed
+forbid_broad_public_db broad_public_db_exposed
+"""
+
+[[examples]]
+name = "policy_forbid_external_db_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 0
+var external_db_exposed
+assume external_db_exposed
+forbid_external_db external_db_exposed
 """
 
 [[examples]]

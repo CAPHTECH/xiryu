@@ -32,7 +32,6 @@ SUPPORTED_FORMATS: tuple[str, ...] = ("auto", "compose", "k8s", "terraform")
 
 _INT_RE = re.compile(r"-?(?:0|[1-9][0-9]*)")
 _FLOAT_RE = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+(?:[eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+)")
-_IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 _BLOCK_SCALAR_RE = re.compile(r"^([|>])([+-]?[0-9]*|[0-9]*[+-]?)$")
 
 # Union of .xry / declarative_domain.py / Phase 1-2 DSL reserved words so
@@ -56,12 +55,49 @@ _DSL_RESERVED_WORDS: frozenset[str] = frozenset({
     "never", "invariant", "reachable", "leads_to",
     "forbid_state", "forbid_flag", "require_before", "separate",
     "eventually_state", "eventually_reach",
+    "forbid_public_db", "forbid_broad_public_db", "forbid_external_db",
+    "require_auth", "require_encryption", "require_healthy",
+    "no_single_point_of_failure",
 })
 
 _DB_PORTS: frozenset[int] = frozenset({1433, 1521, 3306, 5432, 6379, 9042, 27017})
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1", "[::1]", "localhost"})
 _FULL_IPV4_NET = ipaddress.IPv4Network("0.0.0.0/0")
 _FULL_IPV6_NET = ipaddress.IPv6Network("::/0")
+
+# Internal / non-unicast IPv4 and IPv6 blocks excluded when counting external
+# routable addresses. Note TEST-NET documentation blocks (192.0.2.0/24,
+# 198.51.100.0/24, 203.0.113.0/24) are intentionally NOT listed here so
+# real/example external IPs such as 203.0.113.10/32 count as external IPs.
+_NON_EXTERNAL_IPV4_CIDRS: frozenset[str] = frozenset({
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+})
+_NON_EXTERNAL_IPV6_CIDRS: frozenset[str] = frozenset({
+    "::/128",
+    "::1/128",
+    "fc00::/7",
+    "fe80::/10",
+    "ff00::/8",
+})
+_NON_EXTERNAL_IPV4_NETS: tuple[ipaddress.IPv4Network, ...] = tuple(
+    ipaddress.collapse_addresses(ipaddress.IPv4Network(c) for c in _NON_EXTERNAL_IPV4_CIDRS)
+)
+_NON_EXTERNAL_IPV6_NETS: tuple[ipaddress.IPv6Network, ...] = tuple(
+    ipaddress.collapse_addresses(ipaddress.IPv6Network(c) for c in _NON_EXTERNAL_IPV6_CIDRS)
+)
+_BROAD_PUBLIC_IPV4_THRESHOLD: int = 1 << 24
+_BROAD_PUBLIC_IPV6_THRESHOLD: int = 1 << 96
+_PUBLIC_WILDCARD_SOURCES: frozenset[str] = frozenset({"*", "internet", "any"})
+_AZURE_INTERNAL_PREFIXES: frozenset[str] = frozenset({"virtualnetwork", "azureloadbalancer"})
+_AZURE_NON_CIDR_PREFIXES: frozenset[str] = _PUBLIC_WILDCARD_SOURCES | _AZURE_INTERNAL_PREFIXES
 
 
 def _validate_raw_name(name: str, kind: str = "identifier") -> str:
@@ -468,8 +504,7 @@ def _find_mapping_colon(text: str, line_no: int) -> int | None:
         while j < n and text[j] == " ":
             j += 1
         if j < n and text[j] == ":":
-            if j + 1 == n or text[j + 1].isspace() or text[0] in ('"', "'"):
-                return j
+            return j
         return None
 
     in_single = False
@@ -1130,7 +1165,7 @@ def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = Fals
     used_dsl_vars: set[str] = set()
     lines = _render_header("compose", max_replicas)
     any_public = False
-    pool_rows: list[tuple[int, bool, bool, bool, bool, int]] = []
+    pool_rows: list[tuple[bool, bool, bool, int]] = []
 
     svc_lines: list[str] = []
     for raw_name in raw_sorted:
@@ -1188,7 +1223,7 @@ def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = Fals
         for d_ident in sorted(dep_used.keys()):
             svc_lines.extend(_bool_assume(f"svc_{s}_depends_on_{d_ident}", True, used_dsl_vars))
 
-        pool_rows.append((len(pool_rows), True, is_public, has_hc, restart_always, replicas))
+        pool_rows.append((is_public, has_hc, restart_always, replicas))
 
     lines.extend(_bool_assume("has_public_port", any_public, used_dsl_vars))
     lines.extend(svc_lines)
@@ -1201,13 +1236,12 @@ def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = Fals
         lines.append("  restart_always: bool")
         lines.append(f"  replicas: int 0..{max_replicas}")
         lines.append("}")
-        for idx, present, is_pub, has_hc, rst_always, rep in pool_rows:
+        for idx, (is_pub, has_hc, rst_always, rep) in enumerate(pool_rows):
             pub_e = f"services[{idx}].public" if is_pub else f"not services[{idx}].public"
             hc_e = f"services[{idx}].healthcheck" if has_hc else f"not services[{idx}].healthcheck"
             rst_e = f"services[{idx}].restart_always" if rst_always else f"not services[{idx}].restart_always"
-            pres_e = f"services[{idx}].present" if present else f"not services[{idx}].present"
             lines.append(
-                f"assume {pres_e} and {pub_e} and {hc_e} and {rst_e} and services[{idx}].replicas == {rep}"
+                f"assume services[{idx}].present and {pub_e} and {hc_e} and {rst_e} and services[{idx}].replicas == {rep}"
             )
 
     return "\n".join(lines) + "\n"
@@ -1307,12 +1341,37 @@ def _parse_cidr(raw: str, *, context: str = "CIDR") -> ipaddress.IPv4Network | i
         raise ConfigExtractError(f"invalid {context} {raw!r}: {e}") from e
 
 
+def _subtract_same_version_nets(
+    base_nets: list[ipaddress.IPv4Network] | list[ipaddress.IPv6Network],
+    exclude_nets: Collection[ipaddress.IPv4Network] | Collection[ipaddress.IPv6Network],
+) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """Collapse `base_nets` and subtract same-version `exclude_nets` via `address_exclude`."""
+    if not base_nets:
+        return []
+    remaining: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = list(
+        ipaddress.collapse_addresses(base_nets)  # type: ignore[arg-type]
+    )
+    for exc_net in exclude_nets:
+        next_remaining: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for net in remaining:
+            if net.subnet_of(exc_net):  # type: ignore[arg-type]
+                continue
+            if exc_net.subnet_of(net):  # type: ignore[arg-type]
+                next_remaining.extend(net.address_exclude(exc_net))  # type: ignore[arg-type]
+            else:
+                next_remaining.append(net)
+        remaining = next_remaining
+        if not remaining:
+            break
+    return remaining
+
+
 def _exclude_cidr_list(
     base_net: ipaddress.IPv4Network | ipaddress.IPv6Network,
     except_cidrs: list[Any],
 ) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
     """Subtract `except_cidrs` from `base_net` using `address_exclude`."""
-    remaining: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = [base_net]
+    same_ver_excludes: list[Any] = []
     for raw_exc in except_cidrs:
         if not isinstance(raw_exc, str):
             raise ConfigExtractError(
@@ -1322,20 +1381,9 @@ def _exclude_cidr_list(
         if not s:
             raise ConfigExtractError("Kubernetes NetworkPolicy `ipBlock.except` entries cannot be empty")
         exc_net = _parse_cidr(s, context="Kubernetes NetworkPolicy ipBlock.except CIDR")
-        next_remaining: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
-        for net in remaining:
-            if net.version != exc_net.version:
-                next_remaining.append(net)
-            elif net.subnet_of(exc_net):  # type: ignore[arg-type]
-                continue
-            elif exc_net.subnet_of(net):  # type: ignore[arg-type]
-                next_remaining.extend(net.address_exclude(exc_net))  # type: ignore[arg-type]
-            else:
-                next_remaining.append(net)
-        remaining = next_remaining
-        if not remaining:
-            break
-    return remaining
+        if exc_net.version == base_net.version:
+            same_ver_excludes.append(exc_net)
+    return _subtract_same_version_nets([base_net], same_ver_excludes)  # type: ignore[arg-type]
 
 
 def _nets_cover_all(
@@ -1349,8 +1397,38 @@ def _nets_cover_all(
     return False
 
 
-def _analyze_namespace_netpols(ns_specs: list[dict[str, Any]]) -> tuple[bool, bool, bool]:
-    """Return `(has_default_deny, has_allow_all, ipblock_covers_all)` for one namespace."""
+def _count_external_addresses(
+    v4_nets: list[ipaddress.IPv4Network],
+    v6_nets: list[ipaddress.IPv6Network],
+) -> tuple[int, int]:
+    """Return `(external_ipv4_count, external_ipv6_count)` after subtracting internal/non-unicast blocks."""
+    ext_v4 = sum(n.num_addresses for n in _subtract_same_version_nets(v4_nets, _NON_EXTERNAL_IPV4_NETS))
+    ext_v6 = sum(n.num_addresses for n in _subtract_same_version_nets(v6_nets, _NON_EXTERNAL_IPV6_NETS))
+    return ext_v4, ext_v6
+
+
+def _nets_are_broad_public(
+    v4_nets: list[ipaddress.IPv4Network],
+    v6_nets: list[ipaddress.IPv6Network],
+) -> bool:
+    if _nets_cover_all(v4_nets, v6_nets):
+        return True
+    ext_v4, ext_v6 = _count_external_addresses(v4_nets, v6_nets)
+    return ext_v4 >= _BROAD_PUBLIC_IPV4_THRESHOLD or ext_v6 >= _BROAD_PUBLIC_IPV6_THRESHOLD
+
+
+def _nets_are_external(
+    v4_nets: list[ipaddress.IPv4Network],
+    v6_nets: list[ipaddress.IPv6Network],
+) -> bool:
+    if _nets_cover_all(v4_nets, v6_nets):
+        return True
+    ext_v4, ext_v6 = _count_external_addresses(v4_nets, v6_nets)
+    return ext_v4 >= 1 or ext_v6 >= 1
+
+
+def _analyze_namespace_netpols(ns_specs: list[dict[str, Any]]) -> tuple[bool, bool, bool, bool]:
+    """Return `(has_default_deny, has_allow_all, ipblock_covers_all, ipblock_covers_broad)` for one namespace."""
     has_deny = any(_is_default_deny_ingress(spec) for spec in ns_specs)
     has_allow_all = False
     v4_nets: list[ipaddress.IPv4Network] = []
@@ -1419,9 +1497,10 @@ def _analyze_namespace_netpols(ns_specs: list[dict[str, Any]]) -> tuple[bool, bo
                             v6_nets.append(rem)
 
     ipblock_covers_all = _nets_cover_all(v4_nets, v6_nets)
+    ipblock_covers_broad = ipblock_covers_all or _nets_are_broad_public(v4_nets, v6_nets)
     if ipblock_covers_all:
         has_allow_all = True
-    return has_deny, has_allow_all, ipblock_covers_all
+    return has_deny, has_allow_all, ipblock_covers_all, ipblock_covers_broad
 
 
 def _k8s_ingress_is_public(spec: dict[str, Any]) -> bool:
@@ -1574,7 +1653,7 @@ def extract_k8s(
     if not manifests:
         raise ConfigExtractError("Kubernetes config contains no manifest resources")
 
-    workloads: list[tuple[str, str, str, dict[str, Any], dict[str, Any]]] = []
+    workloads: list[tuple[str, str, str, dict[str, Any]]] = []
     services: list[tuple[str, str, dict[str, Any]]] = []
     ingresses: list[tuple[str, str, dict[str, Any]]] = []
     pdbs: list[tuple[str, str, dict[str, Any]]] = []
@@ -1616,7 +1695,7 @@ def extract_k8s(
         if kind in _K8S_WORKLOAD_KINDS:
             if not isinstance(raw_name, str) or not raw_name.strip():
                 raise ConfigExtractError(f"Kubernetes {kind} requires `metadata.name`")
-            workloads.append((kind, raw_name.strip(), ns, m, spec))
+            workloads.append((kind, raw_name.strip(), ns, spec))
         elif kind == "Service":
             svc_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else f"service_{len(services)}"
             services.append((svc_name, ns, spec))
@@ -1643,7 +1722,7 @@ def extract_k8s(
     workload_infos: list[dict[str, Any]] = []
     has_public_ingress = False
 
-    for kind, name, ns, _m, spec in workloads_sorted:
+    for kind, name, ns, spec in workloads_sorted:
         w = _register_ident(name, used_w_idents, kind=f"Kubernetes {kind}")
         replicas = spec.get("replicas", 1)
         if replicas is None:
@@ -1721,6 +1800,8 @@ def extract_k8s(
         if _k8s_ingress_is_public(spec):
             has_public_ingress = True
 
+    has_broad_public_ingress = has_public_ingress
+
     # NetworkPolicy coverage (namespace-aware composition, fail-closed on allow-all overrides & ipBlock unions)
     if not netpols:
         has_network_policy = False
@@ -1738,10 +1819,13 @@ def extract_k8s(
         ns_analysis: dict[str, tuple[bool, bool, bool]] = {}
         for ns in netpol_namespaces:
             ns_specs = [spec for _np_name, np_ns, spec in netpols if np_ns == ns]
-            has_deny, has_allow_all, ipblock_covers_all = _analyze_namespace_netpols(ns_specs)
+            has_deny, has_allow_all, ipblock_covers_all, ipblock_covers_broad = _analyze_namespace_netpols(ns_specs)
             ns_analysis[ns] = (has_deny, has_allow_all, ipblock_covers_all)
             if ipblock_covers_all:
                 has_public_ingress = True
+                has_broad_public_ingress = True
+            elif ipblock_covers_broad:
+                has_broad_public_ingress = True
 
         default_deny_ingress = bool(target_namespaces)
         for ns in target_namespaces:
@@ -1753,7 +1837,7 @@ def extract_k8s(
     # PodDisruptionBudget
     used_pdb_idents: dict[str, str] = {}
     used_pdb_vars: dict[str, str] = {}
-    pdb_entries: list[tuple[str, str, int | None]] = []
+    pdb_entries: list[tuple[str, str, int]] = []
     any_standalone_effective_pdb = False
     for pdb_name, pdb_ns, spec in sorted(pdbs, key=lambda x: (_dsl_ident(x[0]), x[0], x[1])):
         p_ident = _register_ident(pdb_name, used_pdb_idents, kind="Kubernetes PodDisruptionBudget")
@@ -1785,7 +1869,6 @@ def extract_k8s(
             _k8s_pdb_is_effective(spec, 1, pdb_name)
 
         raw_min_avail = spec.get("minAvailable")
-        min_avail: int | None = None
         if raw_min_avail is not None:
             replica_targets = [wi["replicas"] for wi in matched_workloads] if matched_workloads else [1]
             computed_vals = [
@@ -1810,7 +1893,7 @@ def extract_k8s(
                     f"Kubernetes PodDisruptionBudget {pdb_name!r} collides with {prev_pdb!r} on {var_name!r}"
                 )
             used_pdb_vars[var_name] = pdb_name
-        pdb_entries.append((pdb_name, p_ident, min_avail))
+            pdb_entries.append((pdb_name, var_name, min_avail))
 
     has_pdb = (
         any(wi["has_pdb"] for wi in workload_infos)
@@ -1835,6 +1918,7 @@ def extract_k8s(
     lines.extend(_bool_assume("has_loadbalancer", has_loadbalancer, used_dsl_vars))
     lines.extend(_bool_assume("has_nodeport", has_nodeport, used_dsl_vars))
     lines.extend(_bool_assume("has_public_ingress", has_public_ingress, used_dsl_vars))
+    lines.extend(_bool_assume("has_broad_public_ingress", has_broad_public_ingress, used_dsl_vars))
     lines.extend(_bool_assume("has_network_policy", has_network_policy, used_dsl_vars))
     lines.extend(_bool_assume("default_deny_ingress", default_deny_ingress, used_dsl_vars))
     lines.extend(_bool_assume("has_pdb", has_pdb, used_dsl_vars))
@@ -1846,15 +1930,9 @@ def extract_k8s(
         lines.extend(_int_assume(f"cfg_{w}_max_unavailable", 0, max_replicas, wi["max_unavailable"], used_dsl_vars))
         lines.extend(_bool_assume(f"cfg_{w}_has_pdb", wi["has_pdb"], used_dsl_vars))
 
-    for pdb_name, p_ident, min_avail in pdb_entries:
-        if min_avail is not None:
-            lines.append(f"# PodDisruptionBudget: {_sanitize_comment(pdb_name)}")
-            var_name = (
-                f"cfg_{p_ident}_min_available"
-                if p_ident.endswith("_pdb")
-                else f"cfg_{p_ident}_pdb_min_available"
-            )
-            lines.extend(_int_assume(var_name, 0, max_replicas, min_avail, used_dsl_vars))
+    for pdb_name, var_name, min_avail in pdb_entries:
+        lines.append(f"# PodDisruptionBudget: {_sanitize_comment(pdb_name)}")
+        lines.extend(_int_assume(var_name, 0, max_replicas, min_avail, used_dsl_vars))
 
     if emit_pools and workload_infos:
         lines.append(f"pool workloads {len(workload_infos)} {{")
@@ -2001,8 +2079,6 @@ def _extract_tf_ref_resource_addr(ref: str, mod_prefix: str) -> str | None:
     if not isinstance(ref, str) or not ref.strip():
         return None
     parts = ref.strip().split(".")
-    if not parts:
-        return None
     if parts[0] in ("var", "local", "data", "path", "each", "count", "self", "terraform"):
         return None
     idx = 0
@@ -2148,11 +2224,17 @@ def _port_range_includes_db(from_port: Any, to_port: Any) -> bool:
     return any(lo <= p <= hi for p in _DB_PORTS)
 
 
-def _cidr_list_is_public(cidrs: Any) -> bool:
+def _parse_cidr_entries(
+    cidrs: Any,
+    *,
+    allow_wildcards: bool = False,
+) -> tuple[bool, list[ipaddress.IPv4Network], list[ipaddress.IPv6Network]]:
+    """Validate and parse a list of CIDR strings (and optional public/Azure service-tag tokens)."""
     if cidrs is None:
-        return False
+        return False, [], []
     if not isinstance(cidrs, list):
         raise ConfigExtractError(f"CIDR list must be a list, got {type(cidrs).__name__}")
+    saw_wildcard = False
     v4_nets: list[ipaddress.IPv4Network] = []
     v6_nets: list[ipaddress.IPv6Network] = []
     for raw in cidrs:
@@ -2161,12 +2243,34 @@ def _cidr_list_is_public(cidrs: Any) -> bool:
         s = raw.strip()
         if not s:
             raise ConfigExtractError("CIDR entry cannot be empty")
+        if allow_wildcards:
+            low = s.lower()
+            if low in _PUBLIC_WILDCARD_SOURCES:
+                saw_wildcard = True
+                continue
+            if low in _AZURE_INTERNAL_PREFIXES:
+                continue
         net = _parse_cidr(s)
         if isinstance(net, ipaddress.IPv4Network):
             v4_nets.append(net)
         else:
             v6_nets.append(net)
-    return _nets_cover_all(v4_nets, v6_nets)
+    return saw_wildcard, v4_nets, v6_nets
+
+
+def _cidr_list_is_public(cidrs: Any, *, allow_wildcards: bool = False) -> bool:
+    saw_wildcard, v4_nets, v6_nets = _parse_cidr_entries(cidrs, allow_wildcards=allow_wildcards)
+    return saw_wildcard or _nets_cover_all(v4_nets, v6_nets)
+
+
+def _cidr_list_is_broad_public(cidrs: Any, *, allow_wildcards: bool = True) -> bool:
+    saw_wildcard, v4_nets, v6_nets = _parse_cidr_entries(cidrs, allow_wildcards=allow_wildcards)
+    return saw_wildcard or _nets_are_broad_public(v4_nets, v6_nets)
+
+
+def _cidr_list_is_external(cidrs: Any, *, allow_wildcards: bool = True) -> bool:
+    saw_wildcard, v4_nets, v6_nets = _parse_cidr_entries(cidrs, allow_wildcards=allow_wildcards)
+    return saw_wildcard or _nets_are_external(v4_nets, v6_nets)
 
 
 def _rule_cidrs(rule: dict[str, Any]) -> list[str]:
@@ -2193,19 +2297,6 @@ def _tf_sg_rule_touches_db(rule: dict[str, Any]) -> bool:
     if proto in ("-1", "all", "*", "any"):
         return True
     return _port_range_includes_db(rule.get("from_port"), rule.get("to_port"))
-
-
-def _tf_check_sg_ingress_rule(rule: dict[str, Any]) -> tuple[bool, bool]:
-    """Return `(is_public_ingress, touches_db_port)` for a security group ingress rule."""
-    pub = _cidr_list_is_public(_rule_cidrs(rule))
-    if not pub:
-        return False, False
-    return True, _tf_sg_rule_touches_db(rule)
-
-
-_AZURE_PUBLIC_PREFIXES = frozenset({"*", "internet", "any"})
-_AZURE_INTERNAL_PREFIXES = frozenset({"virtualnetwork", "azureloadbalancer"})
-_AZURE_NON_CIDR_PREFIXES = _AZURE_PUBLIC_PREFIXES | _AZURE_INTERNAL_PREFIXES
 
 
 def _extract_azure_nsg_rule(rule: dict[str, Any]) -> tuple[bool, bool, list[str]]:
@@ -2256,14 +2347,13 @@ def _extract_azure_nsg_rule(rule: dict[str, Any]) -> tuple[bool, bool, list[str]
             "Azure NSG Inbound Allow rule uses unmodeled `source_application_security_group_ids` (fail-closed)"
         )
 
-    is_azure_public = any(p.lower() in _AZURE_PUBLIC_PREFIXES for p in prefixes)
+    saw_wildcard, v4_nets, v6_nets = _parse_cidr_entries(prefixes, allow_wildcards=True)
     cidr_prefixes = [p for p in prefixes if p.lower() not in _AZURE_NON_CIDR_PREFIXES]
-    cidrs_public = _cidr_list_is_public(cidr_prefixes)
     touches_db = _azure_rule_touches_db(rule)
-    return (is_azure_public or cidrs_public), touches_db, cidr_prefixes
+    return (saw_wildcard or _nets_cover_all(v4_nets, v6_nets)), touches_db, cidr_prefixes
 
 
-def _azure_port_spec_includes_db(port_spec: Any) -> bool:
+def _port_spec_includes_db(port_spec: Any) -> bool:
     if isinstance(port_spec, int) and not isinstance(port_spec, bool):
         return port_spec in _DB_PORTS
     if isinstance(port_spec, str):
@@ -2282,7 +2372,7 @@ def _azure_port_spec_includes_db(port_spec: Any) -> bool:
     if isinstance(port_spec, list):
         if not port_spec:
             return True
-        return any(_azure_port_spec_includes_db(item) for item in port_spec)
+        return any(_port_spec_includes_db(item) for item in port_spec)
     return True
 
 
@@ -2296,11 +2386,11 @@ def _azure_rule_touches_db(rule: dict[str, Any]) -> bool:
     has_dprs = isinstance(dprs, list) and len(dprs) > 0
     if not has_dpr and not has_dprs:
         return True
-    if has_dpr and _azure_port_spec_includes_db(dpr):
+    if has_dpr and _port_spec_includes_db(dpr):
         return True
     if dprs is not None and not isinstance(dprs, list):
         return True
-    if has_dprs and _azure_port_spec_includes_db(dprs):
+    if has_dprs and _port_spec_includes_db(dprs):
         return True
     return False
 
@@ -2311,30 +2401,7 @@ def _tf_check_firewall_ports(ports: Any, proto: Any = None) -> bool:
     if not isinstance(ports, list) or not ports:
         # In GCP `allow`, empty/missing ports list means ALL ports.
         return True
-    for p in ports:
-        if isinstance(p, int) and not isinstance(p, bool):
-            if p in _DB_PORTS:
-                return True
-        elif isinstance(p, str):
-            ps = p.strip()
-            if ps.lower() in ("*", "any", "all", ""):
-                return True
-            if "-" in ps:
-                a, b = ps.split("-", 1)
-                a_s, b_s = a.strip(), b.strip()
-                if a_s.isdigit() and b_s.isdigit():
-                    if _port_range_includes_db(int(a_s), int(b_s)):
-                        return True
-                else:
-                    return True
-            elif ps.isdigit():
-                if int(ps) in _DB_PORTS:
-                    return True
-            else:
-                return True
-        else:
-            return True
-    return False
+    return _port_spec_includes_db(ports)
 
 
 def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -> str:
@@ -2502,18 +2569,30 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
         return str(res.get("address") or rname)
 
     has_public_ingress = False
+    has_broad_public_ingress = False
     public_db_exposed = False
+    broad_public_db_exposed = False
+    external_db_exposed = False
     has_unencrypted_storage = False
     publicly_accessible = False
 
     public_sg_ids: set[str] = set()
+    broad_public_sg_ids: set[str] = set()
+    external_sg_ids: set[str] = set()
     db_sg_refs: set[str] = set()
+    per_db_sg_refs: list[set[str]] = []
     sg_all_cidrs: dict[str, list[str]] = {}
     sg_db_cidrs: dict[str, list[str]] = {}
 
+    def _record_sg_cidrs(sg_key: str, cidrs: list[str], touches_db: bool) -> None:
+        _parse_cidr_entries(cidrs, allow_wildcards=False)
+        sg_all_cidrs.setdefault(sg_key, []).extend(cidrs)
+        if touches_db:
+            sg_db_cidrs.setdefault(sg_key, []).extend(cidrs)
+
     # Group resources by `(prefix, type, name)` so `count`-indexed resources aggregate cleanly.
     grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
-    pool_rows: list[tuple[bool, bool, int]] = []
+    pool_rows: list[tuple[bool, bool]] = []
 
     for prefix, res in collected:
         rtype = str(res.get("type") or "")
@@ -2552,12 +2631,20 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                         "GCP Cloud SQL `authorized_networks` entry must have a non-empty `value` CIDR string"
                     )
                 auth_net_cidrs.append(val.strip())
-        if _cidr_list_is_public(auth_net_cidrs):
-            publicly_accessible = True
-            res_public = True
-            has_public_ingress = True
-            if rtype in _TF_DB_TYPES:
-                public_db_exposed = True
+        if auth_net_cidrs:
+            if _cidr_list_is_public(auth_net_cidrs):
+                publicly_accessible = True
+                res_public = True
+                has_public_ingress = True
+                if rtype in _TF_DB_TYPES:
+                    public_db_exposed = True
+            elif _cidr_list_is_broad_public(auth_net_cidrs, allow_wildcards=False):
+                has_broad_public_ingress = True
+                if rtype in _TF_DB_TYPES:
+                    broad_public_db_exposed = True
+            elif _cidr_list_is_external(auth_net_cidrs, allow_wildcards=False):
+                if rtype in _TF_DB_TYPES:
+                    external_db_exposed = True
 
         # 2. Security group / firewall ingress rules
         if rtype == "aws_security_group":
@@ -2569,35 +2656,15 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             for rule in ingress_list:
                 if not isinstance(rule, dict):
                     raise ConfigExtractError("AWS security group `ingress` entry must be a JSON object")
-                cidrs = _rule_cidrs(rule)
-                sg_all_cidrs.setdefault(sg_key, []).extend(cidrs)
-                if _tf_sg_rule_touches_db(rule):
-                    sg_db_cidrs.setdefault(sg_key, []).extend(cidrs)
-                pub, db_port = _tf_check_sg_ingress_rule(rule)
-                if pub:
-                    has_public_ingress = True
-                    res_public = True
-                    public_sg_ids.add(sg_key)
-                    if db_port:
-                        public_db_exposed = True
+                _record_sg_cidrs(sg_key, _rule_cidrs(rule), _tf_sg_rule_touches_db(rule))
 
         elif rtype == "aws_security_group_rule":
             if str(values.get("type") or "").strip().lower() == "ingress":
                 sg_key = _resolve_rule_sg_key(res, values, rname)
-                cidrs = _rule_cidrs(values)
-                sg_all_cidrs.setdefault(sg_key, []).extend(cidrs)
-                if _tf_sg_rule_touches_db(values):
-                    sg_db_cidrs.setdefault(sg_key, []).extend(cidrs)
-                pub, db_port = _tf_check_sg_ingress_rule(values)
-                if pub:
-                    has_public_ingress = True
-                    res_public = True
-                    public_sg_ids.add(sg_key)
-                    if db_port:
-                        public_db_exposed = True
+                _record_sg_cidrs(sg_key, _rule_cidrs(values), _tf_sg_rule_touches_db(values))
 
         elif rtype == "aws_vpc_security_group_ingress_rule":
-            cidrs = []
+            cidrs: list[str] = []
             for key in ("cidr_ipv4", "cidr_ipv6"):
                 val = values.get(key)
                 if val is not None:
@@ -2609,16 +2676,7 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                         raise ConfigExtractError(f"AWS VPC security group rule `{key}` cannot be empty")
                     cidrs.append(val.strip())
             sg_key = _resolve_rule_sg_key(res, values, rname)
-            sg_all_cidrs.setdefault(sg_key, []).extend(cidrs)
-            touches_db = _tf_sg_rule_touches_db(values)
-            if touches_db:
-                sg_db_cidrs.setdefault(sg_key, []).extend(cidrs)
-            if _cidr_list_is_public(cidrs):
-                has_public_ingress = True
-                res_public = True
-                public_sg_ids.add(sg_key)
-                if touches_db:
-                    public_db_exposed = True
+            _record_sg_cidrs(sg_key, cidrs, _tf_sg_rule_touches_db(values))
 
         elif rtype == "google_compute_firewall":
             direction = str(values.get("direction") or "INGRESS").strip().upper()
@@ -2629,24 +2687,17 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                         f"GCP firewall `source_ranges` must be a list, got {type(src_ranges).__name__}"
                     )
                 src_list = list(src_ranges) if isinstance(src_ranges, list) else []
-                src_public = _cidr_list_is_public(src_list)
+                _parse_cidr_entries(src_list, allow_wildcards=False)
                 allows = values.get("allow")
                 if allows is not None and not isinstance(allows, list):
                     raise ConfigExtractError("GCP firewall `allow` must be a list")
                 if isinstance(allows, list) and allows:
                     fw_key = f"gcp_fw:{values.get('network') or 'default'}"
-                    sg_all_cidrs.setdefault(fw_key, []).extend(src_list)
                     touches_db = any(
                         isinstance(a, dict) and _tf_check_firewall_ports(a.get("ports"), a.get("IPProtocol"))
                         for a in allows
                     )
-                    if touches_db:
-                        sg_db_cidrs.setdefault(fw_key, []).extend(src_list)
-                    if src_public:
-                        has_public_ingress = True
-                        res_public = True
-                        if touches_db:
-                            public_db_exposed = True
+                    _record_sg_cidrs(fw_key, src_list, touches_db)
 
         elif rtype in ("azurerm_network_security_rule", "azurerm_network_security_group"):
             if rtype == "azurerm_network_security_rule":
@@ -2675,25 +2726,31 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                     raise ConfigExtractError("Azure NSG `security_rule` entry must be a JSON object")
                 is_pub_rule, touches_db, cidr_prefixes = _extract_azure_nsg_rule(rule)
                 if cidr_prefixes:
-                    sg_all_cidrs.setdefault(nsg_key, []).extend(cidr_prefixes)
-                    if touches_db:
-                        sg_db_cidrs.setdefault(nsg_key, []).extend(cidr_prefixes)
+                    _record_sg_cidrs(nsg_key, cidr_prefixes, touches_db)
                 if is_pub_rule:
                     has_public_ingress = True
-                    res_public = True
                     public_sg_ids.add(nsg_key)
+                    broad_public_sg_ids.add(nsg_key)
+                    external_sg_ids.add(nsg_key)
                     if touches_db:
                         public_db_exposed = True
 
         if rtype in _TF_DB_TYPES:
+            this_db_sgs: set[str] = set()
             for field in ("vpc_security_group_ids", "security_groups"):
                 for ref in values.get(field) or []:
                     if isinstance(ref, str) and ref.strip():
                         s_ref = ref.strip()
-                        db_sg_refs.add(sg_canonical_by_id.get(s_ref, s_ref))
+                        canon_ref = sg_canonical_by_id.get(s_ref, s_ref)
+                        db_sg_refs.add(canon_ref)
+                        this_db_sgs.add(canon_ref)
                 addr = str(res.get("address") or "")
                 for ref in config_refs.get((addr, field), ()):
-                    db_sg_refs.add(sg_canonical_by_id.get(ref, ref))
+                    canon_ref = sg_canonical_by_id.get(ref, ref)
+                    db_sg_refs.add(canon_ref)
+                    this_db_sgs.add(canon_ref)
+            if this_db_sgs:
+                per_db_sg_refs.append(this_db_sgs)
 
         # 3. Storage / DB encryption checks
         if "storage_encrypted" in values:
@@ -2718,18 +2775,52 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
 
         # Track per-resource summary for pool mode if compute/DB
         if rtype in _TF_COUNT_TYPES or rtype in _TF_STORAGE_TYPES:
-            pool_rows.append((res_public, res_encrypted, 1))
+            pool_rows.append((res_public, res_encrypted))
 
     for sg_key, cidrs in sg_all_cidrs.items():
         if _cidr_list_is_public(cidrs):
             has_public_ingress = True
             public_sg_ids.add(sg_key)
-    for sg_key, cidrs in sg_db_cidrs.items():
+            broad_public_sg_ids.add(sg_key)
+            external_sg_ids.add(sg_key)
+        elif _cidr_list_is_broad_public(cidrs, allow_wildcards=False):
+            has_broad_public_ingress = True
+            broad_public_sg_ids.add(sg_key)
+            external_sg_ids.add(sg_key)
+        elif _cidr_list_is_external(cidrs, allow_wildcards=False):
+            external_sg_ids.add(sg_key)
+
+    for _sg_key, cidrs in sg_db_cidrs.items():
         if _cidr_list_is_public(cidrs):
             public_db_exposed = True
+        elif _cidr_list_is_broad_public(cidrs, allow_wildcards=False):
+            broad_public_db_exposed = True
+        elif _cidr_list_is_external(cidrs, allow_wildcards=False):
+            external_db_exposed = True
 
     if public_sg_ids & db_sg_refs:
         public_db_exposed = True
+    if broad_public_sg_ids & db_sg_refs:
+        broad_public_db_exposed = True
+    if external_sg_ids & db_sg_refs:
+        external_db_exposed = True
+
+    for attached_sgs in per_db_sg_refs:
+        combined_cidrs: list[str] = []
+        for sg_ref in attached_sgs:
+            combined_cidrs.extend(sg_all_cidrs.get(sg_ref, ()))
+        if combined_cidrs:
+            if _cidr_list_is_broad_public(combined_cidrs, allow_wildcards=False):
+                broad_public_db_exposed = True
+            elif _cidr_list_is_external(combined_cidrs, allow_wildcards=False):
+                external_db_exposed = True
+
+    if has_public_ingress:
+        has_broad_public_ingress = True
+    if public_db_exposed:
+        broad_public_db_exposed = True
+    if broad_public_db_exposed:
+        external_db_exposed = True
 
     # 4. Deterministic instance / replica counts
     used_count_idents: dict[str, str] = {}
@@ -2766,7 +2857,10 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
     used_dsl_vars: set[str] = set()
     lines = _render_header("terraform", max_replicas)
     lines.extend(_bool_assume("has_public_ingress", has_public_ingress, used_dsl_vars))
+    lines.extend(_bool_assume("has_broad_public_ingress", has_broad_public_ingress, used_dsl_vars))
     lines.extend(_bool_assume("public_db_exposed", public_db_exposed, used_dsl_vars))
+    lines.extend(_bool_assume("broad_public_db_exposed", broad_public_db_exposed, used_dsl_vars))
+    lines.extend(_bool_assume("external_db_exposed", external_db_exposed, used_dsl_vars))
     lines.extend(_bool_assume("has_unencrypted_storage", has_unencrypted_storage, used_dsl_vars))
     lines.extend(_bool_assume("publicly_accessible", publicly_accessible, used_dsl_vars))
 
@@ -2778,7 +2872,7 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
         lines.append("  public: bool")
         lines.append("  encrypted: bool")
         lines.append("}")
-        for idx, (res_pub, res_enc, _cnt) in enumerate(pool_rows):
+        for idx, (res_pub, res_enc) in enumerate(pool_rows):
             pub_e = f"resources[{idx}].public" if res_pub else f"not resources[{idx}].public"
             enc_e = f"resources[{idx}].encrypted" if res_enc else f"not resources[{idx}].encrypted"
             lines.append(f"assume {pub_e} and {enc_e}")

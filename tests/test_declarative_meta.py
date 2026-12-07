@@ -321,8 +321,8 @@ forbid_flag has_public_ingress
         )
         self.assertEqual(proc_k8s.returncode, 1, proc_k8s.stdout + proc_k8s.stderr)
         self.assertIn("[meta] Base spec: VERIFIED", proc_k8s.stdout)
-        self.assertIn("caught=6", proc_k8s.stdout)
-        self.assertIn("assume_required=6", proc_k8s.stdout)
+        self.assertIn("caught=7", proc_k8s.stdout)
+        self.assertIn("assume_required=7", proc_k8s.stdout)
         self.assertIn("survived=8", proc_k8s.stdout)
 
     def test_non_domain_xry_meta_untouched(self):
