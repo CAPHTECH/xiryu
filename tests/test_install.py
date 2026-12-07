@@ -57,7 +57,7 @@ class VersionAndKernelResolutionTest(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(proc.stdout.strip(), "xiryu 0.3.0")
+        self.assertEqual(proc.stdout.strip(), "xiryu 0.3.1")
 
     def test_resolve_default_kernel_precedence(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -136,7 +136,7 @@ class InstallScriptTest(unittest.TestCase):
             # Wrapper executes cleanly even outside the repo directory
             ver = subprocess.run([str(wrapper), "--version"], cwd=td_path, capture_output=True, text=True)
             self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
-            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.0")
+            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.1")
 
             # Uninstall removes wrapper while preserving the local checkout
             uninst = subprocess.run(
@@ -214,7 +214,7 @@ class InstallScriptTest(unittest.TestCase):
             self.assertTrue((checkout / "xiryu-kernel/target/release/xiryu-tt").is_file())
             ver = subprocess.run([str(prefix / "bin" / "xiryu"), "--version"], cwd=td_path, capture_output=True, text=True)
             self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
-            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.0")
+            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.1")
 
             # Tamper 1 byte in tarball -> install.sh must fail closed on SHA-256 mismatch
             shutil.rmtree(checkout / "xiryu-kernel/target")
