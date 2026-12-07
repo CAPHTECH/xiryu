@@ -50,15 +50,15 @@ jobs:
         run: |
           set -euo pipefail
           cd xiryu-kernel
-          cargo build
           XIRYU_REQUIRE_CADICAL=1 cargo test
+          cargo build --release
 
       - name: Verify solver and kernel binaries
         run: |
           set -euo pipefail
           command -v cadical
-          test -x xiryu-kernel/target/debug/xiryu-kernel
-          test -x xiryu-kernel/target/debug/xiryu-tt
+          test -x xiryu-kernel/target/release/xiryu-kernel
+          test -x xiryu-kernel/target/release/xiryu-tt
 
       - name: Run fast unittest suite
         env:
@@ -129,14 +129,14 @@ jobs:
         run: |
           set -euo pipefail
           cd xiryu-kernel
-          cargo build
+          cargo build --release
 
       - name: Verify solver and kernel binaries
         run: |
           set -euo pipefail
           command -v cadical
-          test -x xiryu-kernel/target/debug/xiryu-kernel
-          test -x xiryu-kernel/target/debug/xiryu-tt
+          test -x xiryu-kernel/target/release/xiryu-kernel
+          test -x xiryu-kernel/target/release/xiryu-tt
 
       - name: Run all 11 DSFL domain gates
         env:
@@ -196,15 +196,15 @@ jobs:
         run: |
           set -euo pipefail
           cd xiryu-kernel
-          cargo build
           XIRYU_REQUIRE_CADICAL=1 cargo test
+          cargo build --release
 
       - name: Verify solver and kernel binaries
         run: |
           set -euo pipefail
           command -v cadical
-          test -x xiryu-kernel/target/debug/xiryu-kernel
-          test -x xiryu-kernel/target/debug/xiryu-tt
+          test -x xiryu-kernel/target/release/xiryu-kernel
+          test -x xiryu-kernel/target/release/xiryu-tt
 
       - name: Run full unittest suite
         env:

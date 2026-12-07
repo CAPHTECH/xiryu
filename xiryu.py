@@ -36,7 +36,9 @@ import argparse
 import shlex
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent / "xiryu-forge"))
+VERSION = "0.3.0"
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "xiryu-forge"))
 
 from bmc_compiler import XrySpecError
 import config_extract
@@ -90,6 +92,7 @@ def main() -> None:
         prog="xiryu",
         description="xiryu (犀龍): AI-forged DSFL + Minimal Trusted Proof Kernels (DRAT & Dependent Types)",
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_check = sub.add_parser("check", help="Verify one or more .xry specs (BMC / k-Induction / LTL)")

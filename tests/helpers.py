@@ -19,11 +19,14 @@ REPO = Path(__file__).resolve().parent.parent
 CLI = REPO / "xiryu.py"
 EXAMPLES = REPO / "examples"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-KERNEL_BIN = REPO / "xiryu-kernel/target/debug/xiryu-kernel"
-TT_BIN = REPO / "xiryu-kernel/target/debug/xiryu-tt"
 
 if str(REPO / "xiryu-forge") not in sys.path:
     sys.path.insert(0, str(REPO / "xiryu-forge"))
+
+import runner as _runner  # noqa: E402
+
+KERNEL_BIN = _runner.KERNEL_BIN
+TT_BIN = _runner.TT_BIN
 
 
 def cadical_path() -> str | None:

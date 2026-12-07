@@ -16,19 +16,19 @@ Use xiryu to find counterexamples and back claims with a mechanical checker resu
 
 ## 0. Locate and prepare the install (do this first)
 
-xiryu is not on PATH. It is a checkout containing `xiryu.py`, `xiryu-forge/` and `xiryu-kernel/`.
-`XIRYU_HOME` is this skill's convention (xiryu itself does not read it); ask the user for the path if it is not set.
+xiryu can be installed onto `PATH` via `install.sh` (which installs `~/.local/bin/xiryu` and optionally `--install-skill`), or used directly from a checkout containing `xiryu.py`, `xiryu-forge/` and `xiryu-kernel/`.
+`XIRYU_HOME` is this skill's convention (xiryu itself does not read it); ask the user for the path if it is not set and `xiryu` is not on `PATH`.
 
 ```bash
 # expect-exit: 0
 # expect-stdout: [xiryu] Result: VERIFIED
 XIRYU="${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}"   # the dir that contains xiryu.py
-(cd "$XIRYU/xiryu-kernel" && cargo build -q)                   # builds target/debug/xiryu-kernel and xiryu-tt
+(cd "$XIRYU/xiryu-kernel" && cargo build --release -q)         # builds target/release/ (debug builds also work)
 [ -n "${XIRYU_CADICAL:-}" ] || command -v cadical              # CaDiCaL: $XIRYU_CADICAL, else `cadical` on PATH
 python3 "$XIRYU/xiryu.py" check "$XIRYU/examples/poc_approval/approval.xry"   # spec paths are relative to YOUR cwd
 ```
 
-Only `$XIRYU/xiryu-kernel/target/debug/` is used (a `--release` build is not). Missing tools give one line
+`xiryu` checks `XIRYU_KERNEL` / `XIRYU_TT` first, then selects the newer executable between `xiryu-kernel/target/release/` and `target/debug/`. Missing tools give one line
 `[xiryu] ERROR: ...` and exit 2 — see `references/troubleshooting.md`.
 
 ## 1. Commands

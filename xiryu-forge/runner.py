@@ -10,8 +10,32 @@ from pathlib import Path
 import bmc_compiler as compiler  # module attribute so tests can swap in a fault-injected copy
 from bmc_compiler import CompiledCNF, XrySpecError
 
-KERNEL_BIN = Path(__file__).parent.parent / "xiryu-kernel/target/debug/xiryu-kernel"
-TT_BIN = Path(__file__).parent.parent / "xiryu-kernel/target/debug/xiryu-tt"
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _resolve_default_kernel(env_var: str, bin_name: str) -> Path:
+    """Resolve kernel binary: explicit env override > newer executable of release/debug > debug."""
+    env_val = os.environ.get(env_var, "").strip()
+    if env_val:
+        return Path(env_val).expanduser().resolve()
+    release_bin = _REPO_ROOT / "xiryu-kernel/target/release" / bin_name
+    debug_bin = _REPO_ROOT / "xiryu-kernel/target/debug" / bin_name
+    rel_ok = release_bin.is_file() and os.access(release_bin, os.X_OK)
+    dbg_ok = debug_bin.is_file() and os.access(debug_bin, os.X_OK)
+    if rel_ok and dbg_ok:
+        try:
+            rel_mtime = release_bin.stat().st_mtime_ns
+            dbg_mtime = debug_bin.stat().st_mtime_ns
+            return debug_bin if dbg_mtime > rel_mtime else release_bin
+        except OSError:
+            return release_bin
+    if rel_ok:
+        return release_bin
+    return debug_bin
+
+
+KERNEL_BIN = _resolve_default_kernel("XIRYU_KERNEL", "xiryu-kernel")
+TT_BIN = _resolve_default_kernel("XIRYU_TT", "xiryu-tt")
 
 CADICAL_INSTALL_HINT = (
     "install it (Debian/Ubuntu: `sudo apt install cadical`, macOS: `brew install cadical`) "
