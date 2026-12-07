@@ -18,9 +18,15 @@ import ipaddress
 import json
 import math
 import re
+import sys
 from typing import Any
 
 from runner import XiryuError
+
+
+class ConfigExtractError(XiryuError):
+    """Configuration extraction error (fail-closed -> CLI exit 2)."""
+
 
 SUPPORTED_FORMATS: tuple[str, ...] = ("auto", "compose", "k8s", "terraform")
 
@@ -61,12 +67,12 @@ _FULL_IPV6_NET = ipaddress.IPv6Network("::/0")
 def _validate_raw_name(name: str, kind: str = "identifier") -> str:
     """Reject non-strings, newlines, and control characters in resource/service names."""
     if not isinstance(name, str):
-        raise XiryuError(f"{kind} must be a string, got {type(name).__name__}")
+        raise ConfigExtractError(f"{kind} must be a string, got {type(name).__name__}")
     if any(
         ord(ch) < 32 or ord(ch) == 127 or (0x80 <= ord(ch) <= 0x9F) or ch in ("\u2028", "\u2029")
         for ch in name
     ):
-        raise XiryuError(f"{kind} {name!r} contains disallowed control or newline characters")
+        raise ConfigExtractError(f"{kind} {name!r} contains disallowed control or newline characters")
     return name
 
 
@@ -94,7 +100,7 @@ def _register_ident(raw_name: str, used: dict[str, str], *, kind: str = "resourc
     ident = _dsl_ident(raw_name)
     prev = used.get(ident)
     if prev is not None:
-        raise XiryuError(
+        raise ConfigExtractError(
             f"{kind} name {raw_name!r} collides with {prev!r} (both sanitize to DSL identifier {ident!r})"
         )
     used[ident] = raw_name
@@ -157,7 +163,7 @@ def _strip_yaml_comment(line: str, line_no: int, *, in_flow: bool = False) -> tu
         elif in_double:
             if ch == "\\":
                 if i + 1 >= n:
-                    raise XiryuError(f"YAML parse error at line {line_no}: trailing backslash in double-quoted string")
+                    raise ConfigExtractError(f"YAML parse error at line {line_no}: trailing backslash in double-quoted string")
                 i += 2
                 continue
             if ch == '"':
@@ -190,7 +196,7 @@ def _strip_yaml_comment(line: str, line_no: int, *, in_flow: bool = False) -> tu
                 break
         i += 1
     if in_single or in_double:
-        raise XiryuError(f"YAML parse error at line {line_no}: unclosed quoted string")
+        raise ConfigExtractError(f"YAML parse error at line {line_no}: unclosed quoted string")
     return line.rstrip(), bracket_depth, brace_depth
 
 
@@ -198,11 +204,11 @@ def _check_unsupported_token_prefix(token: str, line_no: int, context: str = "va
     if not token:
         return
     if token.startswith("&"):
-        raise XiryuError(f"YAML parse error at line {line_no}: unsupported YAML anchor '&' in {context}")
+        raise ConfigExtractError(f"YAML parse error at line {line_no}: unsupported YAML anchor '&' in {context}")
     if token.startswith("*"):
-        raise XiryuError(f"YAML parse error at line {line_no}: unsupported YAML alias '*' in {context}")
+        raise ConfigExtractError(f"YAML parse error at line {line_no}: unsupported YAML alias '*' in {context}")
     if token.startswith("!"):
-        raise XiryuError(f"YAML parse error at line {line_no}: unsupported YAML tag '!' in {context}")
+        raise ConfigExtractError(f"YAML parse error at line {line_no}: unsupported YAML tag '!' in {context}")
 
 
 def _decode_double_quoted(raw: str, line_no: int) -> str:
@@ -226,22 +232,22 @@ def _decode_double_quoted(raw: str, line_no: int) -> str:
         ch = raw[i]
         if ch == "\\":
             if i + 1 >= end:
-                raise XiryuError(f"YAML parse error at line {line_no}: incomplete escape sequence")
+                raise ConfigExtractError(f"YAML parse error at line {line_no}: incomplete escape sequence")
             esc = raw[i + 1]
             if esc in escapes:
                 out.append(escapes[esc])
                 i += 2
             elif esc == "u":
                 if i + 6 > end:
-                    raise XiryuError(f"YAML parse error at line {line_no}: incomplete \\u escape")
+                    raise ConfigExtractError(f"YAML parse error at line {line_no}: incomplete \\u escape")
                 hex_part = raw[i + 2 : i + 6]
                 try:
                     out.append(chr(int(hex_part, 16)))
                 except ValueError as e:
-                    raise XiryuError(f"YAML parse error at line {line_no}: invalid \\u escape {hex_part!r}") from e
+                    raise ConfigExtractError(f"YAML parse error at line {line_no}: invalid \\u escape {hex_part!r}") from e
                 i += 6
             else:
-                raise XiryuError(f"YAML parse error at line {line_no}: unsupported escape '\\{esc}'")
+                raise ConfigExtractError(f"YAML parse error at line {line_no}: unsupported escape '\\{esc}'")
         else:
             out.append(ch)
             i += 1
@@ -273,7 +279,7 @@ def _consume_quoted(text: str, start: int, line_no: int) -> tuple[str, int]:
                     continue
                 return _decode_single_quoted(text[start : i + 1]), i + 1
             i += 1
-    raise XiryuError(f"YAML parse error at line {line_no}: unclosed quoted string")
+    raise ConfigExtractError(f"YAML parse error at line {line_no}: unclosed quoted string")
 
 
 def _parse_scalar(raw: str, line_no: int) -> Any:
@@ -285,11 +291,11 @@ def _parse_scalar(raw: str, line_no: int) -> Any:
         rest = s[end:].strip()
         if rest:
             _check_unsupported_token_prefix(rest, line_no)
-            raise XiryuError(f"YAML parse error at line {line_no}: unexpected trailing text {rest!r} after quoted string")
+            raise ConfigExtractError(f"YAML parse error at line {line_no}: unexpected trailing text {rest!r} after quoted string")
         return val
     _check_unsupported_token_prefix(s, line_no)
     if re.search(r":\s", s):
-        raise XiryuError(
+        raise ConfigExtractError(
             f"YAML parse error at line {line_no}: ambiguous unquoted ': ' inside scalar value {s!r}"
         )
     if s in ("null", "Null", "NULL", "~"):
@@ -322,7 +328,7 @@ class _FlowParser:
         val = self._parse_val()
         self._skip_ws()
         if self.pos < self.n:
-            raise XiryuError(
+            raise ConfigExtractError(
                 f"YAML parse error at line {self.line_no}: unexpected trailing character {self.text[self.pos]!r}"
             )
         return val
@@ -343,7 +349,7 @@ class _FlowParser:
         start = self.pos
         while self.pos < self.n and self.text[self.pos] not in stop_chars and self.text[self.pos] not in "[]{}":
             if self.text[self.pos] == '"':
-                raise XiryuError(f"YAML parse error at line {self.line_no}: unexpected quote inside unquoted value")
+                raise ConfigExtractError(f"YAML parse error at line {self.line_no}: unexpected quote inside unquoted value")
             self.pos += 1
         raw = self.text[start : self.pos].strip()
         return _parse_scalar(raw, self.line_no)
@@ -359,23 +365,23 @@ class _FlowParser:
         while True:
             self._skip_ws()
             if self.pos >= self.n:
-                raise XiryuError(f"YAML parse error at line {self.line_no}: unclosed '['")
+                raise ConfigExtractError(f"YAML parse error at line {self.line_no}: unclosed '['")
             if self.text[self.pos] == "]":
                 self.pos += 1
                 return items
             if self.text[self.pos] == ",":
-                raise XiryuError(f"YAML parse error at line {self.line_no}: empty item before ',' in flow list")
+                raise ConfigExtractError(f"YAML parse error at line {self.line_no}: empty item before ',' in flow list")
             items.append(self._parse_val(stop_chars=",]"))
             self._skip_ws()
             if self.pos >= self.n:
-                raise XiryuError(f"YAML parse error at line {self.line_no}: unclosed '['")
+                raise ConfigExtractError(f"YAML parse error at line {self.line_no}: unclosed '['")
             if self.text[self.pos] == ",":
                 self.pos += 1
                 continue
             if self.text[self.pos] == "]":
                 self.pos += 1
                 return items
-            raise XiryuError(
+            raise ConfigExtractError(
                 f"YAML parse error at line {self.line_no}: expected ',' or ']' in flow list, got {self.text[self.pos]!r}"
             )
 
@@ -390,14 +396,14 @@ class _FlowParser:
         while True:
             self._skip_ws()
             if self.pos >= self.n:
-                raise XiryuError(f"YAML parse error at line {self.line_no}: unclosed '{{'")
+                raise ConfigExtractError(f"YAML parse error at line {self.line_no}: unclosed '{{'")
             if self.text[self.pos] == "}":
                 self.pos += 1
                 return out
             key = self._parse_dict_key()
             self._skip_ws()
             if self.pos >= self.n or self.text[self.pos] != ":":
-                raise XiryuError(f"YAML parse error at line {self.line_no}: expected ':' after key {key!r} in flow dict")
+                raise ConfigExtractError(f"YAML parse error at line {self.line_no}: expected ':' after key {key!r} in flow dict")
             self.pos += 1
             self._skip_ws()
             if self.pos < self.n and self.text[self.pos] in (",", "}"):
@@ -405,25 +411,25 @@ class _FlowParser:
             else:
                 val = self._parse_val(stop_chars=",}")
             if key in out:
-                raise XiryuError(f"YAML parse error at line {self.line_no}: duplicate mapping key {key!r}")
+                raise ConfigExtractError(f"YAML parse error at line {self.line_no}: duplicate mapping key {key!r}")
             out[key] = val
             self._skip_ws()
             if self.pos >= self.n:
-                raise XiryuError(f"YAML parse error at line {self.line_no}: unclosed '{{'")
+                raise ConfigExtractError(f"YAML parse error at line {self.line_no}: unclosed '{{'")
             if self.text[self.pos] == ",":
                 self.pos += 1
                 continue
             if self.text[self.pos] == "}":
                 self.pos += 1
                 return out
-            raise XiryuError(
+            raise ConfigExtractError(
                 f"YAML parse error at line {self.line_no}: expected ',' or '}}' in flow dict, got {self.text[self.pos]!r}"
             )
 
     def _parse_dict_key(self) -> str:
         self._skip_ws()
         if self.pos >= self.n:
-            raise XiryuError(f"YAML parse error at line {self.line_no}: expected key in flow dict")
+            raise ConfigExtractError(f"YAML parse error at line {self.line_no}: expected key in flow dict")
         if self.text[self.pos] in ('"', "'"):
             key, next_pos = _consume_quoted(self.text, self.pos, self.line_no)
             self.pos = next_pos
@@ -433,10 +439,10 @@ class _FlowParser:
             self.pos += 1
         key_raw = self.text[start : self.pos].strip()
         if not key_raw:
-            raise XiryuError(f"YAML parse error at line {self.line_no}: empty key in flow dict")
+            raise ConfigExtractError(f"YAML parse error at line {self.line_no}: empty key in flow dict")
         _check_unsupported_token_prefix(key_raw, self.line_no, context="key")
         if key_raw == "<<":
-            raise XiryuError(f"YAML parse error at line {self.line_no}: YAML merge key '<<' is not supported")
+            raise ConfigExtractError(f"YAML parse error at line {self.line_no}: YAML merge key '<<' is not supported")
         return key_raw
 
 
@@ -507,18 +513,18 @@ def _find_mapping_colon(text: str, line_no: int) -> int | None:
 def _split_mapping_kv(text: str, line_no: int) -> tuple[str, str]:
     colon_idx = _find_mapping_colon(text, line_no)
     if colon_idx is None:
-        raise XiryuError(f"YAML parse error at line {line_no}: expected 'key: value' mapping entry, got {text!r}")
+        raise ConfigExtractError(f"YAML parse error at line {line_no}: expected 'key: value' mapping entry, got {text!r}")
     key_raw = text[:colon_idx].strip()
     if not key_raw:
-        raise XiryuError(f"YAML parse error at line {line_no}: empty mapping key")
+        raise ConfigExtractError(f"YAML parse error at line {line_no}: empty mapping key")
     if key_raw[0] in ('"', "'"):
         key, end = _consume_quoted(key_raw, 0, line_no)
         if key_raw[end:].strip():
-            raise XiryuError(f"YAML parse error at line {line_no}: unexpected text after quoted key {key_raw!r}")
+            raise ConfigExtractError(f"YAML parse error at line {line_no}: unexpected text after quoted key {key_raw!r}")
     else:
         _check_unsupported_token_prefix(key_raw, line_no, context="key")
         if key_raw == "<<":
-            raise XiryuError(f"YAML parse error at line {line_no}: YAML merge key '<<' is not supported")
+            raise ConfigExtractError(f"YAML parse error at line {line_no}: YAML merge key '<<' is not supported")
         key = key_raw
     val_raw = text[colon_idx + 1 :].strip()
     return key, val_raw
@@ -548,7 +554,7 @@ def _consume_block_scalar(
     while i < len(raw_lines):
         ln, raw = raw_lines[i]
         if "\t" in raw[: len(raw) - len(raw.lstrip(" \t"))]:
-            raise XiryuError(f"YAML parse error at line {ln}: tabs are not allowed for YAML indentation")
+            raise ConfigExtractError(f"YAML parse error at line {ln}: tabs are not allowed for YAML indentation")
         stripped = raw.strip()
         if not stripped:
             collected.append((0, ""))
@@ -609,7 +615,7 @@ def _preprocess_documents(text: str) -> list[list[_LogicalLine]]:
         ln, raw = raw_lines[i]
         ws_prefix = raw[: len(raw) - len(raw.lstrip(" \t"))]
         if "\t" in ws_prefix:
-            raise XiryuError(f"YAML parse error at line {ln}: tabs are not allowed for YAML indentation")
+            raise ConfigExtractError(f"YAML parse error at line {ln}: tabs are not allowed for YAML indentation")
 
         cleaned, b_depth, c_depth = _strip_yaml_comment(raw, ln)
         trimmed = cleaned.strip()
@@ -620,7 +626,7 @@ def _preprocess_documents(text: str) -> list[list[_LogicalLine]]:
         indent = len(cleaned) - len(cleaned.lstrip(" "))
 
         if indent == 0 and trimmed.startswith("%"):
-            raise XiryuError(f"YAML parse error at line {ln}: YAML directives ({trimmed.split()[0]!r}) are not supported")
+            raise ConfigExtractError(f"YAML parse error at line {ln}: YAML directives ({trimmed.split()[0]!r}) are not supported")
 
         if indent == 0 and (trimmed == "---" or trimmed.startswith("--- ")):
             if in_doc:
@@ -639,7 +645,7 @@ def _preprocess_documents(text: str) -> list[list[_LogicalLine]]:
 
         if indent == 0 and (trimmed == "..." or trimmed.startswith("... ")):
             if trimmed != "...":
-                raise XiryuError(f"YAML parse error at line {ln}: unexpected content after '...'")
+                raise ConfigExtractError(f"YAML parse error at line {ln}: unexpected content after '...'")
             if in_doc or saw_explicit_start:
                 docs.append(cur_doc)
                 cur_doc = []
@@ -650,7 +656,7 @@ def _preprocess_documents(text: str) -> list[list[_LogicalLine]]:
             continue
 
         if after_end_marker:
-            raise XiryuError(f"YAML parse error at line {ln}: unexpected content after '...' without '---'")
+            raise ConfigExtractError(f"YAML parse error at line {ln}: unexpected content after '...' without '---'")
 
         in_doc = True
 
@@ -665,20 +671,20 @@ def _preprocess_documents(text: str) -> list[list[_LogicalLine]]:
                 nx_ln, nx_raw = raw_lines[i]
                 nx_ws = nx_raw[: len(nx_raw) - len(nx_raw.lstrip(" \t"))]
                 if "\t" in nx_ws:
-                    raise XiryuError(f"YAML parse error at line {nx_ln}: tabs are not allowed for YAML indentation")
+                    raise ConfigExtractError(f"YAML parse error at line {nx_ln}: tabs are not allowed for YAML indentation")
                 nx_clean, nb, nc = _strip_yaml_comment(nx_raw, nx_ln, in_flow=True)
                 nx_trim = nx_clean.strip()
                 if nx_trim in ("---", "...") and (len(nx_clean) - len(nx_clean.lstrip(" "))) == 0:
-                    raise XiryuError(f"YAML parse error at line {start_ln}: unclosed flow collection before {nx_trim!r}")
+                    raise ConfigExtractError(f"YAML parse error at line {start_ln}: unclosed flow collection before {nx_trim!r}")
                 if nx_trim:
                     buf.append(nx_trim)
                 depth_b += nb
                 depth_c += nc
                 if depth_b < 0 or depth_c < 0:
-                    raise XiryuError(f"YAML parse error at line {nx_ln}: mismatched closing bracket/brace")
+                    raise ConfigExtractError(f"YAML parse error at line {nx_ln}: mismatched closing bracket/brace")
                 i += 1
             if depth_b != 0 or depth_c != 0:
-                raise XiryuError(f"YAML parse error at line {start_ln}: unclosed '[' or '{{'")
+                raise ConfigExtractError(f"YAML parse error at line {start_ln}: unclosed '[' or '{{'")
             cur_doc.append(_LogicalLine(start_ln, indent, " ".join(buf)))
             continue
 
@@ -735,7 +741,7 @@ class _BlockYamlParser:
         val = self._parse_node()
         if self.pos < self.n:
             rem = self.lines[self.pos]
-            raise XiryuError(f"YAML parse error at line {rem.line_no}: unexpected indentation or trailing content")
+            raise ConfigExtractError(f"YAML parse error at line {rem.line_no}: unexpected indentation or trailing content")
         return val
 
     def _parse_node(self) -> Any:
@@ -751,7 +757,7 @@ class _BlockYamlParser:
         self.pos += 1
         if self.pos < self.n and self.lines[self.pos].indent > cur.indent:
             nxt = self.lines[self.pos]
-            raise XiryuError(f"YAML parse error at line {nxt.line_no}: unexpected indentation under scalar")
+            raise ConfigExtractError(f"YAML parse error at line {nxt.line_no}: unexpected indentation under scalar")
         return val
 
     def _parse_sequence(self, seq_indent: int) -> list[Any]:
@@ -761,7 +767,7 @@ class _BlockYamlParser:
             if cur.indent < seq_indent:
                 break
             if cur.indent > seq_indent:
-                raise XiryuError(f"YAML parse error at line {cur.line_no}: unexpected indentation in sequence")
+                raise ConfigExtractError(f"YAML parse error at line {cur.line_no}: unexpected indentation in sequence")
             if not _is_seq_line(cur.text):
                 break
 
@@ -811,7 +817,7 @@ class _BlockYamlParser:
             self.pos += 1
             if self.pos < self.n and self.lines[self.pos].indent > seq_indent:
                 nxt = self.lines[self.pos]
-                raise XiryuError(f"YAML parse error at line {nxt.line_no}: unexpected indentation after sequence scalar")
+                raise ConfigExtractError(f"YAML parse error at line {nxt.line_no}: unexpected indentation after sequence scalar")
             items.append(val)
 
         return items
@@ -823,13 +829,13 @@ class _BlockYamlParser:
             if cur.indent < map_indent:
                 break
             if cur.indent > map_indent:
-                raise XiryuError(f"YAML parse error at line {cur.line_no}: unexpected indentation in mapping")
+                raise ConfigExtractError(f"YAML parse error at line {cur.line_no}: unexpected indentation in mapping")
             if _is_seq_line(cur.text):
-                raise XiryuError(f"YAML parse error at line {cur.line_no}: unexpected sequence item inside mapping")
+                raise ConfigExtractError(f"YAML parse error at line {cur.line_no}: unexpected sequence item inside mapping")
 
             key, val_raw = _split_mapping_kv(cur.text, cur.line_no)
             if key in out:
-                raise XiryuError(f"YAML parse error at line {cur.line_no}: duplicate mapping key {key!r}")
+                raise ConfigExtractError(f"YAML parse error at line {cur.line_no}: duplicate mapping key {key!r}")
 
             if cur.has_block_scalar:
                 out[key] = cur.block_scalar
@@ -853,7 +859,7 @@ class _BlockYamlParser:
                 self.pos += 1
                 if self.pos < self.n and self.lines[self.pos].indent > map_indent:
                     nxt = self.lines[self.pos]
-                    raise XiryuError(f"YAML parse error at line {nxt.line_no}: unexpected indentation after scalar value")
+                    raise ConfigExtractError(f"YAML parse error at line {nxt.line_no}: unexpected indentation after scalar value")
 
         return out
 
@@ -861,7 +867,7 @@ class _BlockYamlParser:
 def parse_yaml_docs(text: str) -> list[Any]:
     """Parse a strict YAML-subset stream into a list of Python objects (one per document)."""
     if not isinstance(text, str):
-        raise XiryuError(f"YAML input must be a string, got {type(text).__name__}")
+        raise ConfigExtractError(f"YAML input must be a string, got {type(text).__name__}")
     raw_docs = _preprocess_documents(text)
     return [_BlockYamlParser(doc_lines).parse_document() for doc_lines in raw_docs]
 
@@ -888,12 +894,44 @@ _K8S_LIST_KINDS = frozenset({
 })
 _K8S_RECOGNIZED_KINDS = _K8S_SUPPORTED_KINDS | _K8S_LIST_KINDS
 
+SAFE_IGNORABLE_K8S_KINDS: frozenset[str] = frozenset({
+    "ConfigMap",
+    "Secret",
+    "Namespace",
+    "ServiceAccount",
+    "Role",
+    "ClusterRole",
+    "RoleBinding",
+    "ClusterRoleBinding",
+    "HorizontalPodAutoscaler",
+    "VerticalPodAutoscaler",
+    "ResourceQuota",
+    "LimitRange",
+    "PodSecurityPolicy",
+    "PriorityClass",
+    "RuntimeClass",
+    "Lease",
+    "ValidatingWebhookConfiguration",
+    "MutatingWebhookConfiguration",
+    "StorageClass",
+    "PersistentVolume",
+    "PersistentVolumeClaim",
+    "VolumeAttachment",
+    "CustomResourceDefinition",
+    "ServiceMonitor",
+    "PodMonitor",
+    "PrometheusRule",
+    "Certificate",
+    "Issuer",
+    "ClusterIssuer",
+})
+
 
 def _json_no_dups_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for k, v in pairs:
         if k in out:
-            raise XiryuError(f"JSON parse error: duplicate object key {k!r}")
+            raise ConfigExtractError(f"JSON parse error: duplicate object key {k!r}")
         out[k] = v
     return out
 
@@ -927,12 +965,12 @@ def detect_format(text: str, filename: str = "") -> str:
     if isinstance(text, str) and text.startswith("\ufeff"):
         text = text[1:]
     if not isinstance(text, str) or not text.strip():
-        raise XiryuError(f"cannot detect config format{f' for {filename!r}' if filename else ''}: empty input")
+        raise ConfigExtractError(f"cannot detect config format{f' for {filename!r}' if filename else ''}: empty input")
 
     docs = _try_parse_json_or_yaml(text)
     non_null = [d for d in docs if d is not None]
     if not non_null:
-        raise XiryuError(f"cannot detect config format{f' for {filename!r}' if filename else ''}: no config documents found")
+        raise ConfigExtractError(f"cannot detect config format{f' for {filename!r}' if filename else ''}: no config documents found")
 
     if len(non_null) == 1 and isinstance(non_null[0], dict):
         root = non_null[0]
@@ -950,7 +988,7 @@ def detect_format(text: str, filename: str = "") -> str:
         if isinstance(root.get("services"), dict) and root.get("services"):
             return "compose"
 
-    raise XiryuError(
+    raise ConfigExtractError(
         f"cannot detect config format{f' for {filename!r}' if filename else ''}: "
         "expected Docker Compose (`services:`), Kubernetes manifest (`apiVersion`/`kind`), "
         "or Terraform plan JSON (`planned_values.root_module`)"
@@ -959,14 +997,14 @@ def detect_format(text: str, filename: str = "") -> str:
 
 def _validate_max_replicas(max_replicas: int) -> int:
     if not isinstance(max_replicas, int) or isinstance(max_replicas, bool) or max_replicas < 1:
-        raise XiryuError(f"max_replicas must be a positive integer, got {max_replicas!r}")
+        raise ConfigExtractError(f"max_replicas must be a positive integer, got {max_replicas!r}")
     return max_replicas
 
 
 def _bool_assume(name: str, value: bool, used_vars: set[str] | None = None) -> list[str]:
     if used_vars is not None:
         if name in used_vars:
-            raise XiryuError(f"generated DSL identifier {name!r} collides with an existing declaration")
+            raise ConfigExtractError(f"generated DSL identifier {name!r} collides with an existing declaration")
         used_vars.add(name)
     return [f"var {name}", f"assume {name}" if value else f"assume not {name}"]
 
@@ -974,7 +1012,7 @@ def _bool_assume(name: str, value: bool, used_vars: set[str] | None = None) -> l
 def _int_assume(name: str, lo: int, hi: int, value: int, used_vars: set[str] | None = None) -> list[str]:
     if used_vars is not None:
         if name in used_vars:
-            raise XiryuError(f"generated DSL identifier {name!r} collides with an existing declaration")
+            raise ConfigExtractError(f"generated DSL identifier {name!r} collides with an existing declaration")
         used_vars.add(name)
     return [f"int {name} {lo}..{hi}", f"assume {name} == {value}"]
 
@@ -1005,7 +1043,7 @@ def _compose_port_is_public(entry: Any, svc_name: str) -> bool:
             return False
         # e.g. "[::]:8080:80", "0.0.0.0:8080:80", "8080:80", "80"
         return True
-    raise XiryuError(f"Docker Compose service {svc_name!r} has invalid port entry {entry!r}")
+    raise ConfigExtractError(f"Docker Compose service {svc_name!r} has invalid port entry {entry!r}")
 
 
 def _compose_has_healthcheck(svc: dict[str, Any]) -> bool:
@@ -1042,9 +1080,9 @@ def _compose_replicas(svc: dict[str, Any], svc_name: str, max_replicas: int) -> 
         replicas = 1
 
     if not isinstance(replicas, int) or isinstance(replicas, bool) or replicas < 0:
-        raise XiryuError(f"Docker Compose service {svc_name!r} has invalid replicas {replicas!r}")
+        raise ConfigExtractError(f"Docker Compose service {svc_name!r} has invalid replicas {replicas!r}")
     if replicas > max_replicas:
-        raise XiryuError(
+        raise ConfigExtractError(
             f"Docker Compose service {svc_name!r} has replicas={replicas} exceeding max_replicas={max_replicas}"
         )
     return replicas
@@ -1058,17 +1096,17 @@ def _compose_depends_on(svc: dict[str, Any], svc_name: str) -> list[str]:
         out: list[str] = []
         for item in deps:
             if not isinstance(item, str) or not item.strip():
-                raise XiryuError(f"Docker Compose service {svc_name!r} has invalid depends_on item {item!r}")
+                raise ConfigExtractError(f"Docker Compose service {svc_name!r} has invalid depends_on item {item!r}")
             out.append(item.strip())
         return out
     if isinstance(deps, dict):
         out_dict: list[str] = []
         for k in deps.keys():
             if not isinstance(k, str) or not k.strip():
-                raise XiryuError(f"Docker Compose service {svc_name!r} has invalid depends_on key {k!r}")
+                raise ConfigExtractError(f"Docker Compose service {svc_name!r} has invalid depends_on key {k!r}")
             out_dict.append(k.strip())
         return out_dict
-    raise XiryuError(f"Docker Compose service {svc_name!r} depends_on must be a list or mapping")
+    raise ConfigExtractError(f"Docker Compose service {svc_name!r} depends_on must be a list or mapping")
 
 
 def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -> str:
@@ -1076,17 +1114,17 @@ def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = Fals
     _validate_max_replicas(max_replicas)
     docs = [d for d in _try_parse_json_or_yaml(text) if d is not None]
     if len(docs) != 1 or not isinstance(docs[0], dict):
-        raise XiryuError("Docker Compose config must be a single mapping document")
+        raise ConfigExtractError("Docker Compose config must be a single mapping document")
     if "include" in docs[0]:
-        raise XiryuError("Docker Compose config uses unsupported top-level `include` key")
+        raise ConfigExtractError("Docker Compose config uses unsupported top-level `include` key")
     services = docs[0].get("services")
     if not isinstance(services, dict) or not services:
-        raise XiryuError("Docker Compose config must define a non-empty `services:` mapping")
+        raise ConfigExtractError("Docker Compose config must define a non-empty `services:` mapping")
 
     # Deterministically assign unique sanitized identifiers sorted by sanitized key then raw name.
     for raw_key in services.keys():
         if not isinstance(raw_key, str) or not raw_key:
-            raise XiryuError(f"Docker Compose service name must be a non-empty string, got {raw_key!r}")
+            raise ConfigExtractError(f"Docker Compose service name must be a non-empty string, got {raw_key!r}")
         _validate_raw_name(raw_key, "Docker Compose service name")
     used_idents: dict[str, str] = {}
     raw_sorted = sorted(services.keys(), key=lambda k: (_dsl_ident(k), k))
@@ -1107,10 +1145,10 @@ def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = Fals
         elif isinstance(svc_raw, dict):
             svc_cfg = svc_raw
         else:
-            raise XiryuError(f"Docker Compose service {raw_name!r} must be a mapping")
+            raise ConfigExtractError(f"Docker Compose service {raw_name!r} must be a mapping")
 
         if "extends" in svc_cfg:
-            raise XiryuError(
+            raise ConfigExtractError(
                 f"Docker Compose service {raw_name!r} uses unsupported `extends` key"
             )
 
@@ -1119,12 +1157,12 @@ def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = Fals
 
         network_mode = svc_cfg.get("network_mode")
         if network_mode is not None and not isinstance(network_mode, str):
-            raise XiryuError(f"Docker Compose service {raw_name!r} `network_mode` must be a string")
+            raise ConfigExtractError(f"Docker Compose service {raw_name!r} `network_mode` must be a string")
         is_host_net = isinstance(network_mode, str) and network_mode.strip().lower() == "host"
 
         ports = svc_cfg.get("ports") or []
         if not isinstance(ports, list):
-            raise XiryuError(f"Docker Compose service {raw_name!r} `ports` must be a list")
+            raise ConfigExtractError(f"Docker Compose service {raw_name!r} `ports` must be a list")
         is_public = is_host_net or any(_compose_port_is_public(p, raw_name) for p in ports)
         if is_public:
             any_public = True
@@ -1145,7 +1183,7 @@ def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = Fals
         for d in deps:
             _validate_raw_name(d, "Docker Compose dependency")
             if d not in svc_idents:
-                raise XiryuError(
+                raise ConfigExtractError(
                     f"Docker Compose service {raw_name!r} depends_on unknown service {d!r}"
                 )
             if d in seen_raw_deps:
@@ -1187,16 +1225,16 @@ def _flatten_k8s_docs(docs: list[Any]) -> list[dict[str, Any]]:
         if doc is None:
             continue
         if not isinstance(doc, dict):
-            raise XiryuError(f"Kubernetes manifest must be a mapping, got {type(doc).__name__}")
+            raise ConfigExtractError(f"Kubernetes manifest must be a mapping, got {type(doc).__name__}")
         kind = doc.get("kind")
         if not isinstance(kind, str) or not kind:
-            raise XiryuError("Kubernetes manifest is missing required `kind` field")
+            raise ConfigExtractError("Kubernetes manifest is missing required `kind` field")
         if kind in _K8S_LIST_KINDS:
             items = doc.get("items")
             if items is None:
                 continue
             if not isinstance(items, list):
-                raise XiryuError(f"Kubernetes {kind} `items` must be a list")
+                raise ConfigExtractError(f"Kubernetes {kind} `items` must be a list")
             out.extend(_flatten_k8s_docs(items))
         else:
             out.append(doc)
@@ -1207,17 +1245,17 @@ def _parse_k8s_int_or_pct_raw(val: Any, *, field_name: str) -> tuple[int, bool]:
     """Parse a non-negative K8s integer or percentage string, returning `(value, is_pct)`."""
     if isinstance(val, int) and not isinstance(val, bool):
         if val < 0:
-            raise XiryuError(f"Kubernetes {field_name} cannot be negative ({val})")
+            raise ConfigExtractError(f"Kubernetes {field_name} cannot be negative ({val})")
         return val, False
     if isinstance(val, str) and val.strip().endswith("%"):
         pct_str = val.strip()[:-1]
         if not _INT_RE.fullmatch(pct_str):
-            raise XiryuError(f"Kubernetes {field_name} has invalid percentage {val!r}")
+            raise ConfigExtractError(f"Kubernetes {field_name} has invalid percentage {val!r}")
         pct = int(pct_str)
         if pct < 0 or pct > 100:
-            raise XiryuError(f"Kubernetes {field_name} percentage out of range: {val!r}")
+            raise ConfigExtractError(f"Kubernetes {field_name} percentage out of range: {val!r}")
         return pct, True
-    raise XiryuError(f"Kubernetes {field_name} must be an integer or percentage string, got {val!r}")
+    raise ConfigExtractError(f"Kubernetes {field_name} must be an integer or percentage string, got {val!r}")
 
 
 def _parse_k8s_int_or_pct(val: Any, total: int, *, round_up: bool, field_name: str, max_replicas: int) -> int:
@@ -1228,7 +1266,7 @@ def _parse_k8s_int_or_pct(val: Any, total: int, *, round_up: bool, field_name: s
         raw = (total * parsed) / 100.0
         computed = math.ceil(raw) if round_up else math.floor(raw)
     if computed > max_replicas:
-        raise XiryuError(f"Kubernetes {field_name}={computed} exceeds max_replicas={max_replicas}")
+        raise ConfigExtractError(f"Kubernetes {field_name}={computed} exceeds max_replicas={max_replicas}")
     return computed
 
 
@@ -1271,7 +1309,7 @@ def _parse_cidr(raw: str, *, context: str = "CIDR") -> ipaddress.IPv4Network | i
     try:
         return ipaddress.ip_network(raw, strict=False)
     except ValueError as e:
-        raise XiryuError(f"invalid {context} {raw!r}: {e}") from e
+        raise ConfigExtractError(f"invalid {context} {raw!r}: {e}") from e
 
 
 def _exclude_cidr_list(
@@ -1282,12 +1320,12 @@ def _exclude_cidr_list(
     remaining: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = [base_net]
     for raw_exc in except_cidrs:
         if not isinstance(raw_exc, str):
-            raise XiryuError(
+            raise ConfigExtractError(
                 f"Kubernetes NetworkPolicy `ipBlock.except` entries must be strings, got {type(raw_exc).__name__}"
             )
         s = raw_exc.strip()
         if not s:
-            raise XiryuError("Kubernetes NetworkPolicy `ipBlock.except` entries cannot be empty")
+            raise ConfigExtractError("Kubernetes NetworkPolicy `ipBlock.except` entries cannot be empty")
         exc_net = _parse_cidr(s, context="Kubernetes NetworkPolicy ipBlock.except CIDR")
         next_remaining: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
         for net in remaining:
@@ -1331,19 +1369,19 @@ def _analyze_namespace_netpols(ns_specs: list[dict[str, Any]]) -> tuple[bool, bo
         if ingress_rules is None or ingress_rules == []:
             continue
         if not isinstance(ingress_rules, list):
-            raise XiryuError("Kubernetes NetworkPolicy `ingress` must be a list")
+            raise ConfigExtractError("Kubernetes NetworkPolicy `ingress` must be a list")
         for rule in ingress_rules:
             if not isinstance(rule, dict):
-                raise XiryuError("Kubernetes NetworkPolicy `ingress` entries must be mappings")
+                raise ConfigExtractError("Kubernetes NetworkPolicy `ingress` entries must be mappings")
             from_list = rule.get("from")
             if from_list is None or from_list == []:
                 has_allow_all = True
                 continue
             if not isinstance(from_list, list):
-                raise XiryuError("Kubernetes NetworkPolicy `ingress[].from` must be a list")
+                raise ConfigExtractError("Kubernetes NetworkPolicy `ingress[].from` must be a list")
             for peer in from_list:
                 if not isinstance(peer, dict):
-                    raise XiryuError("Kubernetes NetworkPolicy `ingress[].from[]` must be a mapping")
+                    raise ConfigExtractError("Kubernetes NetworkPolicy `ingress[].from[]` must be a mapping")
                 if len(peer) == 0:
                     has_allow_all = True
                     continue
@@ -1351,11 +1389,11 @@ def _analyze_namespace_netpols(ns_specs: list[dict[str, Any]]) -> tuple[bool, bo
                 has_pod = "podSelector" in peer and peer["podSelector"] is not None
                 has_ipb = "ipBlock" in peer and peer["ipBlock"] is not None
                 if has_ns and not isinstance(peer["namespaceSelector"], dict):
-                    raise XiryuError("Kubernetes NetworkPolicy `namespaceSelector` must be a mapping")
+                    raise ConfigExtractError("Kubernetes NetworkPolicy `namespaceSelector` must be a mapping")
                 if has_pod and not isinstance(peer["podSelector"], dict):
-                    raise XiryuError("Kubernetes NetworkPolicy `podSelector` must be a mapping")
+                    raise ConfigExtractError("Kubernetes NetworkPolicy `podSelector` must be a mapping")
                 if has_ipb and not isinstance(peer["ipBlock"], dict):
-                    raise XiryuError("Kubernetes NetworkPolicy `ipBlock` must be a mapping")
+                    raise ConfigExtractError("Kubernetes NetworkPolicy `ipBlock` must be a mapping")
                 if not has_ipb:
                     if not has_ns and not has_pod:
                         has_allow_all = True
@@ -1375,9 +1413,9 @@ def _analyze_namespace_netpols(ns_specs: list[dict[str, Any]]) -> tuple[bool, bo
                     cidr = ipb.get("cidr")
                     exc_list = ipb.get("except")
                     if exc_list is not None and not isinstance(exc_list, list):
-                        raise XiryuError("Kubernetes NetworkPolicy `ipBlock.except` must be a list")
+                        raise ConfigExtractError("Kubernetes NetworkPolicy `ipBlock.except` must be a list")
                     if not isinstance(cidr, str) or not cidr.strip():
-                        raise XiryuError("Kubernetes NetworkPolicy `ipBlock.cidr` must be a non-empty CIDR string")
+                        raise ConfigExtractError("Kubernetes NetworkPolicy `ipBlock.cidr` must be a non-empty CIDR string")
                     base_net = _parse_cidr(cidr.strip(), context="Kubernetes NetworkPolicy ipBlock.cidr")
                     for rem in _exclude_cidr_list(base_net, exc_list or []):
                         if isinstance(rem, ipaddress.IPv4Network):
@@ -1394,13 +1432,13 @@ def _analyze_namespace_netpols(ns_specs: list[dict[str, Any]]) -> tuple[bool, bo
 def _k8s_ingress_is_public(spec: dict[str, Any]) -> bool:
     rules = spec.get("rules")
     if rules is not None and not isinstance(rules, list):
-        raise XiryuError("Kubernetes Ingress `spec.rules` must be a list")
+        raise ConfigExtractError("Kubernetes Ingress `spec.rules` must be a list")
     if isinstance(rules, list) and len(rules) > 0:
         return True
     for key in ("defaultBackend", "backend"):
         b = spec.get(key)
         if b is not None and not isinstance(b, dict):
-            raise XiryuError(f"Kubernetes Ingress `spec.{key}` must be a mapping")
+            raise ConfigExtractError(f"Kubernetes Ingress `spec.{key}` must be a mapping")
         if isinstance(b, dict) and len(b) > 0:
             return True
     return False
@@ -1410,7 +1448,7 @@ def _k8s_pod_spec_has_host_exposure(pod_spec: Any, kind: str, name: str) -> bool
     if pod_spec is None:
         return False
     if not isinstance(pod_spec, dict):
-        raise XiryuError(f"Kubernetes {kind} {name!r} `template.spec` must be a mapping")
+        raise ConfigExtractError(f"Kubernetes {kind} {name!r} `template.spec` must be a mapping")
     if pod_spec.get("hostNetwork") is True:
         return True
     for c_key in ("containers", "initContainers", "ephemeralContainers"):
@@ -1418,7 +1456,7 @@ def _k8s_pod_spec_has_host_exposure(pod_spec: Any, kind: str, name: str) -> bool
         if c_list is None:
             continue
         if not isinstance(c_list, list):
-            raise XiryuError(f"Kubernetes {kind} {name!r} `{c_key}` must be a list")
+            raise ConfigExtractError(f"Kubernetes {kind} {name!r} `{c_key}` must be a list")
         for c in c_list:
             if not isinstance(c, dict):
                 continue
@@ -1426,7 +1464,7 @@ def _k8s_pod_spec_has_host_exposure(pod_spec: Any, kind: str, name: str) -> bool
             if ports is None:
                 continue
             if not isinstance(ports, list):
-                raise XiryuError(f"Kubernetes {kind} {name!r} container `ports` must be a list")
+                raise ConfigExtractError(f"Kubernetes {kind} {name!r} container `ports` must be a list")
             for p in ports:
                 if not isinstance(p, dict):
                     continue
@@ -1442,7 +1480,7 @@ def _k8s_pdb_is_effective(spec: dict[str, Any], replicas: int, pdb_name: str) ->
     raw_min = spec.get("minAvailable")
     raw_max = spec.get("maxUnavailable")
     if raw_min is not None and raw_max is not None:
-        raise XiryuError(
+        raise ConfigExtractError(
             f"Kubernetes PodDisruptionBudget {pdb_name!r} cannot specify both `minAvailable` and `maxUnavailable`"
         )
     if raw_min is not None:
@@ -1470,22 +1508,27 @@ def _k8s_pdb_is_effective(spec: dict[str, Any], replicas: int, pdb_name: str) ->
 
 
 def _normalize_ignore_kinds(ignore_kinds: Collection[str]) -> tuple[str, ...]:
-    """Validate and normalize opt-in `--ignore-kind` values, rejecting modeled K8s kinds."""
+    """Validate and normalize opt-in `--ignore-kind` values against `SAFE_IGNORABLE_K8S_KINDS`."""
     if isinstance(ignore_kinds, (str, bytes)):
-        raise XiryuError("ignore_kinds must be a collection of Kubernetes kind names, not a string")
+        raise ConfigExtractError("ignore_kinds must be a collection of Kubernetes kind names, not a string")
     out: list[str] = []
     seen: set[str] = set()
     for raw_entry in ignore_kinds:
         if not isinstance(raw_entry, str):
-            raise XiryuError(f"ignored Kubernetes kind must be a string, got {type(raw_entry).__name__}")
+            raise ConfigExtractError(f"ignored Kubernetes kind must be a string, got {type(raw_entry).__name__}")
         _validate_raw_name(raw_entry, "ignored Kubernetes kind")
         for part in raw_entry.split(","):
             kind = part.strip()
             if not kind:
-                raise XiryuError("ignored Kubernetes kind cannot be empty")
+                raise ConfigExtractError("ignored Kubernetes kind cannot be empty")
             lowered = kind.lower()
             if lowered in _K8S_SUPPORTED_KINDS_LOWER or lowered.endswith("list"):
-                raise XiryuError(f"cannot ignore security-modeled Kubernetes kind {kind!r}")
+                raise ConfigExtractError(f"cannot ignore security-modeled Kubernetes kind {kind!r}")
+            if kind not in SAFE_IGNORABLE_K8S_KINDS:
+                raise ConfigExtractError(
+                    f"cannot ignore Kubernetes kind {kind!r}: only safe non-workload, non-exposure "
+                    f"metadata/RBAC/storage kinds are allowed ({', '.join(sorted(SAFE_IGNORABLE_K8S_KINDS))})"
+                )
             if kind not in seen:
                 seen.add(kind)
                 out.append(kind)
@@ -1505,28 +1548,28 @@ def extract_k8s(
     docs = _try_parse_json_or_yaml(text)
     manifests = _flatten_k8s_docs(docs)
     if not manifests:
-        raise XiryuError("Kubernetes config contains no manifest resources")
+        raise ConfigExtractError("Kubernetes config contains no manifest resources")
 
     workloads: list[tuple[str, str, str, dict[str, Any], dict[str, Any]]] = []
     services: list[tuple[str, str, dict[str, Any]]] = []
     ingresses: list[tuple[str, str, dict[str, Any]]] = []
     pdbs: list[tuple[str, str, dict[str, Any]]] = []
     netpols: list[tuple[str, str, dict[str, Any]]] = []
-    ignored_seen: set[str] = set()
+    ignored_counts: dict[str, int] = {}
 
     for m in manifests:
         kind = m["kind"]
         if kind not in _K8S_SUPPORTED_KINDS:
             if kind in normalized_ignore:
-                ignored_seen.add(kind)
+                ignored_counts[kind] = ignored_counts.get(kind, 0) + 1
                 continue
-            raise XiryuError(
+            raise ConfigExtractError(
                 f"unsupported Kubernetes kind {kind!r} "
                 f"(supported: {', '.join(sorted(_K8S_SUPPORTED_KINDS))})"
             )
         meta = m.get("metadata")
         if meta is not None and not isinstance(meta, dict):
-            raise XiryuError(f"Kubernetes {kind} `metadata` must be a mapping")
+            raise ConfigExtractError(f"Kubernetes {kind} `metadata` must be a mapping")
         raw_name = meta.get("name") if isinstance(meta, dict) else None
         if raw_name is not None:
             _validate_raw_name(raw_name, f"Kubernetes {kind} name")
@@ -1535,7 +1578,7 @@ def extract_k8s(
             _validate_raw_name(raw_ns, f"Kubernetes {kind} namespace")
             ns = raw_ns.strip()
             if not ns:
-                raise XiryuError(f"Kubernetes {kind} has empty `metadata.namespace`")
+                raise ConfigExtractError(f"Kubernetes {kind} has empty `metadata.namespace`")
         else:
             ns = "default"
 
@@ -1543,11 +1586,11 @@ def extract_k8s(
         if spec is None:
             spec = {}
         if not isinstance(spec, dict):
-            raise XiryuError(f"Kubernetes {kind} `spec` must be a mapping")
+            raise ConfigExtractError(f"Kubernetes {kind} `spec` must be a mapping")
 
         if kind in _K8S_WORKLOAD_KINDS:
             if not isinstance(raw_name, str) or not raw_name.strip():
-                raise XiryuError(f"Kubernetes {kind} requires `metadata.name`")
+                raise ConfigExtractError(f"Kubernetes {kind} requires `metadata.name`")
             workloads.append((kind, raw_name.strip(), ns, m, spec))
         elif kind == "Service":
             svc_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else f"service_{len(services)}"
@@ -1563,10 +1606,10 @@ def extract_k8s(
             netpols.append((np_name, ns, spec))
 
     if not workloads and not services and not ingresses and not pdbs and not netpols:
-        ignored_str = ", ".join(sorted(ignored_seen))
-        raise XiryuError(
+        ignored_str = ", ".join(sorted(ignored_counts))
+        raise ConfigExtractError(
             f"Kubernetes config contains no modeled resources after ignoring kinds: {ignored_str}"
-            if ignored_seen
+            if ignored_counts
             else "Kubernetes config contains no manifest resources"
         )
 
@@ -1581,9 +1624,9 @@ def extract_k8s(
         if replicas is None:
             replicas = 1
         if not isinstance(replicas, int) or isinstance(replicas, bool) or replicas < 0:
-            raise XiryuError(f"Kubernetes {kind} {name!r} has invalid replicas {replicas!r}")
+            raise ConfigExtractError(f"Kubernetes {kind} {name!r} has invalid replicas {replicas!r}")
         if replicas > max_replicas:
-            raise XiryuError(
+            raise ConfigExtractError(
                 f"Kubernetes {kind} {name!r} has replicas={replicas} exceeding max_replicas={max_replicas}"
             )
 
@@ -1591,14 +1634,14 @@ def extract_k8s(
         strat_key = "strategy" if kind == "Deployment" else "updateStrategy"
         strat = spec.get(strat_key) or {}
         if not isinstance(strat, dict):
-            raise XiryuError(f"Kubernetes {kind} {name!r} `{strat_key}` must be a mapping")
+            raise ConfigExtractError(f"Kubernetes {kind} {name!r} `{strat_key}` must be a mapping")
         strat_type = strat.get("type", "RollingUpdate")
         if strat_type == "Recreate":
             max_unavail = replicas
         else:
             ru = strat.get("rollingUpdate") or {}
             if not isinstance(ru, dict):
-                raise XiryuError(f"Kubernetes {kind} {name!r} `rollingUpdate` must be a mapping")
+                raise ConfigExtractError(f"Kubernetes {kind} {name!r} `rollingUpdate` must be a mapping")
             raw_mu = ru.get("maxUnavailable")
             if raw_mu is None:
                 if kind == "StatefulSet":
@@ -1613,7 +1656,7 @@ def extract_k8s(
 
         tpl = spec.get("template")
         if tpl is not None and not isinstance(tpl, dict):
-            raise XiryuError(f"Kubernetes {kind} {name!r} `template` must be a mapping")
+            raise ConfigExtractError(f"Kubernetes {kind} {name!r} `template` must be a mapping")
         tpl_dict = tpl if isinstance(tpl, dict) else {}
         tpl_meta = tpl_dict.get("metadata")
         tpl_labels = tpl_meta.get("labels") if isinstance(tpl_meta, dict) else {}
@@ -1691,7 +1734,7 @@ def extract_k8s(
         p_ident = _register_ident(pdb_name, used_pdb_idents, kind="Kubernetes PodDisruptionBudget")
         sel = spec.get("selector")
         if sel is not None and not isinstance(sel, dict):
-            raise XiryuError(f"Kubernetes PodDisruptionBudget {pdb_name!r} `selector` must be a mapping")
+            raise ConfigExtractError(f"Kubernetes PodDisruptionBudget {pdb_name!r} `selector` must be a mapping")
         match_labels = sel.get("matchLabels") if isinstance(sel, dict) else None
         match_all_in_ns = isinstance(sel, dict) and len(sel) == 0
 
@@ -1738,7 +1781,7 @@ def extract_k8s(
             )
             prev_pdb = used_pdb_vars.get(var_name)
             if prev_pdb is not None:
-                raise XiryuError(
+                raise ConfigExtractError(
                     f"Kubernetes PodDisruptionBudget {pdb_name!r} collides with {prev_pdb!r} on {var_name!r}"
                 )
             used_pdb_vars[var_name] = pdb_name
@@ -1752,10 +1795,16 @@ def extract_k8s(
 
     used_dsl_vars: set[str] = set()
     lines = _render_header("k8s", max_replicas)
-    if ignored_seen:
+    if ignored_counts:
+        total_ignored = sum(ignored_counts.values())
+        summary = ", ".join(f"{k}: {ignored_counts[k]}" for k in sorted(ignored_counts))
+        print(
+            f"[extract] WARNING: ignored {total_ignored} Kubernetes resource(s) via --ignore-kind ({summary})",
+            file=sys.stderr,
+        )
         lines.append(
             _sanitize_comment(
-                f"# WARNING: ignored unmodeled K8s kinds (opt-in): {', '.join(sorted(ignored_seen))}"
+                f"# WARNING: ignored unmodeled K8s kinds (opt-in): {', '.join(sorted(ignored_counts))}"
             )
         )
     lines.extend(_bool_assume("has_loadbalancer", has_loadbalancer, used_dsl_vars))
@@ -2029,19 +2078,19 @@ def _collect_tf_resources(module: dict[str, Any], prefix: str = "") -> list[tupl
     out: list[tuple[str, dict[str, Any]]] = []
     resources = module.get("resources") or []
     if not isinstance(resources, list):
-        raise XiryuError("Terraform plan `resources` must be a list")
+        raise ConfigExtractError("Terraform plan `resources` must be a list")
     for res in resources:
         if not isinstance(res, dict):
-            raise XiryuError("Terraform plan resource entry must be a JSON object")
+            raise ConfigExtractError("Terraform plan resource entry must be a JSON object")
         if res.get("mode") == "data":
             continue
         out.append((prefix, res))
     child_modules = module.get("child_modules") or []
     if not isinstance(child_modules, list):
-        raise XiryuError("Terraform plan `child_modules` must be a list")
+        raise ConfigExtractError("Terraform plan `child_modules` must be a list")
     for idx, child in enumerate(child_modules):
         if not isinstance(child, dict):
-            raise XiryuError("Terraform plan `child_modules` entry must be a JSON object")
+            raise ConfigExtractError("Terraform plan `child_modules` entry must be a JSON object")
         addr = child.get("address")
         if addr is not None:
             _validate_raw_name(str(addr), "Terraform module address")
@@ -2075,16 +2124,18 @@ def _port_range_includes_db(from_port: Any, to_port: Any) -> bool:
 
 
 def _cidr_list_is_public(cidrs: Any) -> bool:
-    if not isinstance(cidrs, list):
+    if cidrs is None:
         return False
+    if not isinstance(cidrs, list):
+        raise ConfigExtractError(f"CIDR list must be a list, got {type(cidrs).__name__}")
     v4_nets: list[ipaddress.IPv4Network] = []
     v6_nets: list[ipaddress.IPv6Network] = []
     for raw in cidrs:
         if not isinstance(raw, str):
-            raise XiryuError(f"CIDR entry must be a string, got {type(raw).__name__}")
+            raise ConfigExtractError(f"CIDR entry must be a string, got {type(raw).__name__}")
         s = raw.strip()
         if not s:
-            continue
+            raise ConfigExtractError("CIDR entry cannot be empty")
         net = _parse_cidr(s)
         if isinstance(net, ipaddress.IPv4Network):
             v4_nets.append(net)
@@ -2097,8 +2148,17 @@ def _rule_cidrs(rule: dict[str, Any]) -> list[str]:
     out: list[str] = []
     for key in ("cidr_blocks", "ipv6_cidr_blocks"):
         vals = rule.get(key)
-        if isinstance(vals, list):
-            out.extend(v for v in vals if isinstance(v, str))
+        if vals is None:
+            continue
+        if not isinstance(vals, list):
+            raise ConfigExtractError(f"security group `{key}` must be a list, got {type(vals).__name__}")
+        for v in vals:
+            if not isinstance(v, str):
+                raise ConfigExtractError(f"security group `{key}` entry must be a string, got {type(v).__name__}")
+            s = v.strip()
+            if not s:
+                raise ConfigExtractError(f"security group `{key}` entry cannot be empty")
+            out.append(s)
     return out
 
 
@@ -2125,8 +2185,14 @@ _AZURE_NON_CIDR_PREFIXES = _AZURE_PUBLIC_PREFIXES | _AZURE_INTERNAL_PREFIXES
 
 def _extract_azure_nsg_rule(rule: dict[str, Any]) -> tuple[bool, bool, list[str]]:
     """Return `(is_public_inbound_allow, touches_db, cidr_prefixes)` for an Azure NSG rule."""
-    direction = str(rule.get("direction") or "").strip().lower()
-    access = str(rule.get("access") or "").strip().lower()
+    raw_dir = rule.get("direction")
+    raw_acc = rule.get("access")
+    if not isinstance(raw_dir, str) or raw_dir.strip().lower() not in ("inbound", "outbound"):
+        raise ConfigExtractError(f"Azure NSG rule `direction` must be 'Inbound' or 'Outbound', got {raw_dir!r}")
+    if not isinstance(raw_acc, str) or raw_acc.strip().lower() not in ("allow", "deny"):
+        raise ConfigExtractError(f"Azure NSG rule `access` must be 'Allow' or 'Deny', got {raw_acc!r}")
+    direction = raw_dir.strip().lower()
+    access = raw_acc.strip().lower()
     if direction != "inbound" or access != "allow":
         return False, False, []
 
@@ -2134,18 +2200,36 @@ def _extract_azure_nsg_rule(rule: dict[str, Any]) -> tuple[bool, bool, list[str]
     sap = rule.get("source_address_prefix")
     if sap is not None:
         if not isinstance(sap, str):
-            raise XiryuError(f"Azure NSG `source_address_prefix` must be a string, got {type(sap).__name__}")
+            raise ConfigExtractError(f"Azure NSG `source_address_prefix` must be a string, got {type(sap).__name__}")
         if sap.strip():
             prefixes.append(sap.strip())
     saps = rule.get("source_address_prefixes")
     if saps is not None:
         if not isinstance(saps, list):
-            raise XiryuError(f"Azure NSG `source_address_prefixes` must be a list, got {type(saps).__name__}")
+            raise ConfigExtractError(f"Azure NSG `source_address_prefixes` must be a list, got {type(saps).__name__}")
         for x in saps:
             if not isinstance(x, str):
-                raise XiryuError(f"Azure NSG `source_address_prefixes` entries must be strings, got {type(x).__name__}")
-            if x.strip():
-                prefixes.append(x.strip())
+                raise ConfigExtractError(
+                    f"Azure NSG `source_address_prefixes` entries must be strings, got {type(x).__name__}"
+                )
+            s_item = x.strip()
+            if not s_item:
+                raise ConfigExtractError("Azure NSG `source_address_prefixes` entries cannot be empty")
+            prefixes.append(s_item)
+
+    asgs = rule.get("source_application_security_group_ids")
+    if asgs is not None and not isinstance(asgs, list):
+        raise ConfigExtractError(
+            f"Azure NSG `source_application_security_group_ids` must be a list, got {type(asgs).__name__}"
+        )
+    if not prefixes:
+        raise ConfigExtractError(
+            "Azure NSG Inbound Allow rule is missing `source_address_prefix` / `source_address_prefixes` (fail-closed)"
+        )
+    if asgs:
+        raise ConfigExtractError(
+            "Azure NSG Inbound Allow rule uses unmodeled `source_application_security_group_ids` (fail-closed)"
+        )
 
     is_azure_public = any(p.lower() in _AZURE_PUBLIC_PREFIXES for p in prefixes)
     cidr_prefixes = [p for p in prefixes if p.lower() not in _AZURE_NON_CIDR_PREFIXES]
@@ -2236,18 +2320,18 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
     try:
         data = json.loads(text, object_pairs_hook=_json_no_dups_pairs_hook)
     except json.JSONDecodeError as e:
-        raise XiryuError(f"Terraform plan JSON parse error at line {e.lineno}: {e.msg}") from e
+        raise ConfigExtractError(f"Terraform plan JSON parse error at line {e.lineno}: {e.msg}") from e
 
     if not isinstance(data, dict):
-        raise XiryuError("Terraform plan must be a JSON object")
+        raise ConfigExtractError("Terraform plan must be a JSON object")
 
     pv = data.get("planned_values")
     if not isinstance(pv, dict) or not isinstance(pv.get("root_module"), dict):
-        raise XiryuError("Terraform plan JSON must contain `planned_values.root_module`")
+        raise ConfigExtractError("Terraform plan JSON must contain `planned_values.root_module`")
 
     collected = _collect_tf_resources(pv["root_module"])
     if not collected:
-        raise XiryuError("Terraform plan contains no managed resources in `planned_values.root_module`")
+        raise ConfigExtractError("Terraform plan contains no managed resources in `planned_values.root_module`")
 
     config_refs: dict[tuple[str, str], list[str]] = {}
     cfg = data.get("configuration")
@@ -2270,10 +2354,10 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
     resource_changes = data.get("resource_changes")
     if resource_changes is not None:
         if not isinstance(resource_changes, list):
-            raise XiryuError("Terraform plan `resource_changes` must be a JSON array")
+            raise ConfigExtractError("Terraform plan `resource_changes` must be a JSON array")
         for rc in resource_changes:
             if not isinstance(rc, dict):
-                raise XiryuError("Terraform plan `resource_changes` entry must be a JSON object")
+                raise ConfigExtractError("Terraform plan `resource_changes` entry must be a JSON object")
             if rc.get("mode") == "data":
                 continue
             if rc.get("type") == "aws_security_group" and isinstance(rc.get("address"), str) and rc.get("address"):
@@ -2298,7 +2382,7 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 )
                 if bad_field is not None:
                     addr = rc.get("address") or rc.get("name") or "<unknown>"
-                    raise XiryuError(
+                    raise ConfigExtractError(
                         f"Terraform resource {addr!r} has unknown non-benign attribute "
                         f"{bad_field!r} in `change.after_unknown`"
                     )
@@ -2342,7 +2426,7 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
     def _effective_values(res: dict[str, Any]) -> dict[str, Any]:
         raw_vals = res.get("values") or {}
         if not isinstance(raw_vals, dict):
-            raise XiryuError(f"Terraform resource {res.get('address', res.get('name'))!r} `values` must be a JSON object")
+            raise ConfigExtractError(f"Terraform resource {res.get('address', res.get('name'))!r} `values` must be a JSON object")
         merged = dict(raw_vals)
         addr = res.get("address")
         if isinstance(addr, str) and addr in rc_after_by_addr:
@@ -2361,8 +2445,9 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                     merged[k] = av
         return merged
 
-    # Map known SG IDs to canonical resource addresses so inline & standalone rules group together.
+    # Map known SG IDs & Azure NSG names to canonical resource addresses so inline & standalone rules group together.
     sg_canonical_by_id: dict[str, str] = {}
+    nsg_canonical_by_name: dict[str, str] = {}
     for _prefix, res in collected:
         if res.get("type") == "aws_security_group":
             eff = _effective_values(res)
@@ -2370,6 +2455,12 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             sg_id = eff.get("id")
             if isinstance(sg_id, str) and sg_id.strip() and canon:
                 sg_canonical_by_id[sg_id.strip()] = canon
+        elif res.get("type") == "azurerm_network_security_group":
+            eff = _effective_values(res)
+            canon = str(res.get("address") or res.get("name") or "")
+            nsg_name = eff.get("name")
+            if isinstance(nsg_name, str) and nsg_name.strip() and canon:
+                nsg_canonical_by_name[nsg_name.strip()] = canon
 
     def _resolve_rule_sg_key(res: dict[str, Any], values: dict[str, Any], rname: str) -> str:
         raw_sg = values.get("security_group_id")
@@ -2426,10 +2517,16 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 has_public_ingress = True
                 if rtype in _TF_DB_TYPES:
                     public_db_exposed = True
-            for an in _as_dict_list(ip_cfg.get("authorized_networks")):
+            raw_auth_nets = ip_cfg.get("authorized_networks")
+            if raw_auth_nets is not None and not isinstance(raw_auth_nets, (dict, list)):
+                raise ConfigExtractError("GCP Cloud SQL `authorized_networks` must be a list or object")
+            for an in _as_dict_list(raw_auth_nets):
                 val = an.get("value")
-                if isinstance(val, str) and val.strip():
-                    auth_net_cidrs.append(val.strip())
+                if not isinstance(val, str) or not val.strip():
+                    raise ConfigExtractError(
+                        "GCP Cloud SQL `authorized_networks` entry must have a non-empty `value` CIDR string"
+                    )
+                auth_net_cidrs.append(val.strip())
         if _cidr_list_is_public(auth_net_cidrs):
             publicly_accessible = True
             res_public = True
@@ -2439,22 +2536,25 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
 
         # 2. Security group / firewall ingress rules
         if rtype == "aws_security_group":
-            ingress_list = values.get("ingress") or []
+            raw_ingress = values.get("ingress")
+            if raw_ingress is not None and not isinstance(raw_ingress, list):
+                raise ConfigExtractError("AWS security group `ingress` must be a list")
+            ingress_list = raw_ingress or []
             sg_key = str(res.get("address") or values.get("id") or rname)
-            if isinstance(ingress_list, list):
-                for rule in ingress_list:
-                    if isinstance(rule, dict):
-                        cidrs = _rule_cidrs(rule)
-                        sg_all_cidrs.setdefault(sg_key, []).extend(cidrs)
-                        if _tf_sg_rule_touches_db(rule):
-                            sg_db_cidrs.setdefault(sg_key, []).extend(cidrs)
-                        pub, db_port = _tf_check_sg_ingress_rule(rule)
-                        if pub:
-                            has_public_ingress = True
-                            res_public = True
-                            public_sg_ids.add(sg_key)
-                            if db_port:
-                                public_db_exposed = True
+            for rule in ingress_list:
+                if not isinstance(rule, dict):
+                    raise ConfigExtractError("AWS security group `ingress` entry must be a JSON object")
+                cidrs = _rule_cidrs(rule)
+                sg_all_cidrs.setdefault(sg_key, []).extend(cidrs)
+                if _tf_sg_rule_touches_db(rule):
+                    sg_db_cidrs.setdefault(sg_key, []).extend(cidrs)
+                pub, db_port = _tf_check_sg_ingress_rule(rule)
+                if pub:
+                    has_public_ingress = True
+                    res_public = True
+                    public_sg_ids.add(sg_key)
+                    if db_port:
+                        public_db_exposed = True
 
         elif rtype == "aws_security_group_rule":
             if str(values.get("type") or "").strip().lower() == "ingress":
@@ -2472,10 +2572,16 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                         public_db_exposed = True
 
         elif rtype == "aws_vpc_security_group_ingress_rule":
-            cidrs: list[str] = []
+            cidrs = []
             for key in ("cidr_ipv4", "cidr_ipv6"):
                 val = values.get(key)
-                if isinstance(val, str) and val.strip():
+                if val is not None:
+                    if not isinstance(val, str):
+                        raise ConfigExtractError(
+                            f"AWS VPC security group rule `{key}` must be a string, got {type(val).__name__}"
+                        )
+                    if not val.strip():
+                        raise ConfigExtractError(f"AWS VPC security group rule `{key}` cannot be empty")
                     cidrs.append(val.strip())
             sg_key = _resolve_rule_sg_key(res, values, rname)
             sg_all_cidrs.setdefault(sg_key, []).extend(cidrs)
@@ -2493,8 +2599,15 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
             direction = str(values.get("direction") or "INGRESS").strip().upper()
             if direction == "INGRESS":
                 src_ranges = values.get("source_ranges")
-                src_list = [x for x in src_ranges if isinstance(x, str)] if isinstance(src_ranges, list) else []
+                if src_ranges is not None and not isinstance(src_ranges, list):
+                    raise ConfigExtractError(
+                        f"GCP firewall `source_ranges` must be a list, got {type(src_ranges).__name__}"
+                    )
+                src_list = list(src_ranges) if isinstance(src_ranges, list) else []
+                src_public = _cidr_list_is_public(src_list)
                 allows = values.get("allow")
+                if allows is not None and not isinstance(allows, list):
+                    raise ConfigExtractError("GCP firewall `allow` must be a list")
                 if isinstance(allows, list) and allows:
                     fw_key = f"gcp_fw:{values.get('network') or 'default'}"
                     sg_all_cidrs.setdefault(fw_key, []).extend(src_list)
@@ -2504,29 +2617,48 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                     )
                     if touches_db:
                         sg_db_cidrs.setdefault(fw_key, []).extend(src_list)
-                    if _cidr_list_is_public(src_list):
+                    if src_public:
                         has_public_ingress = True
                         res_public = True
                         if touches_db:
                             public_db_exposed = True
 
         elif rtype in ("azurerm_network_security_rule", "azurerm_network_security_group"):
-            rules = [values] if rtype == "azurerm_network_security_rule" else (values.get("security_rule") or [])
-            nsg_key = str(values.get("network_security_group_name") or res.get("address") or rname)
-            if isinstance(rules, list):
-                for rule in rules:
-                    if not isinstance(rule, dict):
-                        continue
-                    is_pub_rule, touches_db, cidr_prefixes = _extract_azure_nsg_rule(rule)
-                    if cidr_prefixes:
-                        sg_all_cidrs.setdefault(nsg_key, []).extend(cidr_prefixes)
-                        if touches_db:
-                            sg_db_cidrs.setdefault(nsg_key, []).extend(cidr_prefixes)
-                    if is_pub_rule:
-                        has_public_ingress = True
-                        res_public = True
-                        if touches_db:
-                            public_db_exposed = True
+            if rtype == "azurerm_network_security_rule":
+                rules = [values]
+                raw_nsg_name = values.get("network_security_group_name")
+                if isinstance(raw_nsg_name, str) and raw_nsg_name.strip():
+                    s_nsg = raw_nsg_name.strip()
+                    nsg_key = nsg_canonical_by_name.get(s_nsg, s_nsg)
+                else:
+                    addr = str(res.get("address") or "")
+                    nsg_refs = config_refs.get((addr, "network_security_group_name"), ())
+                    nsg_key = next((r for r in nsg_refs if "azurerm_network_security_group." in r), str(addr or rname))
+            else:
+                raw_rules = values.get("security_rule")
+                if raw_rules is not None and not isinstance(raw_rules, list):
+                    raise ConfigExtractError("Azure NSG `security_rule` must be a list")
+                rules = raw_rules or []
+                raw_name_val = values.get("name")
+                nsg_key = str(
+                    res.get("address")
+                    or (raw_name_val.strip() if isinstance(raw_name_val, str) and raw_name_val.strip() else "")
+                    or rname
+                )
+            for rule in rules:
+                if not isinstance(rule, dict):
+                    raise ConfigExtractError("Azure NSG `security_rule` entry must be a JSON object")
+                is_pub_rule, touches_db, cidr_prefixes = _extract_azure_nsg_rule(rule)
+                if cidr_prefixes:
+                    sg_all_cidrs.setdefault(nsg_key, []).extend(cidr_prefixes)
+                    if touches_db:
+                        sg_db_cidrs.setdefault(nsg_key, []).extend(cidr_prefixes)
+                if is_pub_rule:
+                    has_public_ingress = True
+                    res_public = True
+                    public_sg_ids.add(nsg_key)
+                    if touches_db:
+                        public_db_exposed = True
 
         if rtype in _TF_DB_TYPES:
             for field in ("vpc_security_group_ids", "security_groups"):
@@ -2590,7 +2722,7 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
                 if attr in first_vals and first_vals[attr] is not None:
                     v = first_vals[attr]
                     if not isinstance(v, int) or isinstance(v, bool) or v < 0:
-                        raise XiryuError(f"Terraform resource {rname!r} has invalid {attr}={v!r}")
+                        raise ConfigExtractError(f"Terraform resource {rname!r} has invalid {attr}={v!r}")
                     explicit_cnt = v
                     break
 
@@ -2599,7 +2731,7 @@ def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = Fa
 
         cnt = explicit_cnt if explicit_cnt is not None else len(res_list)
         if cnt > max_replicas:
-            raise XiryuError(
+            raise ConfigExtractError(
                 f"Terraform resource {rname!r} has count={cnt} exceeding max_replicas={max_replicas}"
             )
         raw_ident = f"{prefix}_{rname}" if prefix else rname
@@ -2641,7 +2773,7 @@ def extract_config(
 ) -> str:
     """Extract an infrastructure config into a deterministic `.dsl` snippet."""
     if fmt not in SUPPORTED_FORMATS:
-        raise XiryuError(
+        raise ConfigExtractError(
             f"unsupported config format {fmt!r} (expected one of: {', '.join(SUPPORTED_FORMATS)})"
         )
     _validate_max_replicas(max_replicas)
@@ -2649,14 +2781,14 @@ def extract_config(
         _normalize_ignore_kinds(ignore_kinds)
     has_ignore_kinds = bool(ignore_kinds)
     if fmt not in ("auto", "k8s") and has_ignore_kinds:
-        raise XiryuError(f"--ignore-kind is only supported for 'k8s' format, got {fmt!r}")
+        raise ConfigExtractError(f"--ignore-kind is only supported for 'k8s' format, got {fmt!r}")
     actual_fmt = detect_format(text, filename=filename) if fmt == "auto" else fmt
     if actual_fmt != "k8s" and has_ignore_kinds:
-        raise XiryuError(f"--ignore-kind is only supported for 'k8s' format, detected {actual_fmt!r}")
+        raise ConfigExtractError(f"--ignore-kind is only supported for 'k8s' format, detected {actual_fmt!r}")
     if actual_fmt == "compose":
         return extract_compose(text, max_replicas=max_replicas, emit_pools=emit_pools)
     if actual_fmt == "k8s":
         return extract_k8s(text, max_replicas=max_replicas, emit_pools=emit_pools, ignore_kinds=ignore_kinds)
     if actual_fmt == "terraform":
         return extract_terraform(text, max_replicas=max_replicas, emit_pools=emit_pools)
-    raise XiryuError(f"unsupported config format {actual_fmt!r}")
+    raise ConfigExtractError(f"unsupported config format {actual_fmt!r}")

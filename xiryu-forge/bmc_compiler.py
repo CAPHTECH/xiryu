@@ -124,6 +124,11 @@ class IffNode:
     negated: bool = False  # used only in NNF when lhs/rhs are compound
 
 
+@dataclass(frozen=True)
+class HavocNode:
+    vars: tuple
+
+
 # ------------------------------------------------------------------ IntExpr AST
 @dataclass(frozen=True)
 class IntConst:
@@ -479,6 +484,8 @@ class _ExprParser:
                 self.line_no,
                 self.file,
             )
+        if self.havoc_vars:
+            node = _strip_top_level_havoc(node, top=True, line_no=self.line_no, file=self.file)
         return node
 
     def parse_iff(self):
@@ -735,7 +742,7 @@ class _ExprParser:
         names = self._parse_var_list("havoc")
         self.havoc_vars.update(names)
         self.next_vars.update(names)
-        return BoolConst(True)
+        return HavocNode(tuple(names))
 
     def _parse_lit(self):
         tok = self.take()
@@ -885,6 +892,35 @@ class _ExprParser:
         return LitNode(True, is_next, (name, None))
 
 
+def _strip_top_level_havoc(node, *, top: bool, line_no: int, file: str | None):
+    if isinstance(node, HavocNode):
+        if top:
+            return BoolConst(True)
+        raise _spec_error(
+            "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
+            line_no,
+            file,
+        )
+    if isinstance(node, AndNode):
+        return AndNode(tuple(_strip_top_level_havoc(item, top=top, line_no=line_no, file=file) for item in node.items))
+    if isinstance(node, NotNode):
+        return NotNode(_strip_top_level_havoc(node.sub, top=False, line_no=line_no, file=file))
+    if isinstance(node, OrNode):
+        return OrNode(tuple(_strip_top_level_havoc(item, top=False, line_no=line_no, file=file) for item in node.items))
+    if isinstance(node, ImpNode):
+        return ImpNode(
+            _strip_top_level_havoc(node.lhs, top=False, line_no=line_no, file=file),
+            _strip_top_level_havoc(node.rhs, top=False, line_no=line_no, file=file),
+        )
+    if isinstance(node, IffNode):
+        return IffNode(
+            _strip_top_level_havoc(node.lhs, top=False, line_no=line_no, file=file),
+            _strip_top_level_havoc(node.rhs, top=False, line_no=line_no, file=file),
+            negated=node.negated,
+        )
+    return node
+
+
 def _parse_expr_with_next(
     expr: str,
     decls: dict[str, Decl],
@@ -991,9 +1027,26 @@ def resolve_includes(
     def walk_text(text: str, cur_dir: Path | None, cur_file: str | None) -> list[SourceLine]:
         out: list[SourceLine] = []
         for line_no, line_raw in enumerate(split_spec_lines(text, cur_file), start=1):
-            stripped = strip_inline_comment(line_raw).strip()
-            if stripped == "include" or stripped.startswith("include "):
-                arg = stripped[7:].strip()
+            trimmed_raw = line_raw.lstrip()
+            if trimmed_raw == "include" or trimmed_raw.startswith(("include ", "include\t", "include#")):
+                if trimmed_raw.startswith("include#"):
+                    raise _spec_error(
+                        "invalid '#' in include path; separate trailing comments with whitespace",
+                        line_no,
+                        cur_file,
+                    )
+                rest = trimmed_raw[7:]
+                hash_idx = rest.find("#")
+                if hash_idx >= 0:
+                    if hash_idx > 0 and rest[hash_idx - 1].isspace():
+                        rest = rest[:hash_idx]
+                    else:
+                        raise _spec_error(
+                            "invalid '#' in include path; separate trailing comments with whitespace",
+                            line_no,
+                            cur_file,
+                        )
+                arg = rest.strip()
                 if not arg:
                     raise _spec_error("`include` needs a file path: `include <path>`", line_no, cur_file)
                 if cur_dir is None:

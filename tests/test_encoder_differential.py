@@ -6,6 +6,7 @@ verdict against the explicit-state reference oracle `tests/differential/referenc
 """
 from __future__ import annotations
 
+import collections
 import contextlib
 import io
 import random
@@ -26,7 +27,7 @@ import gen  # noqa: E402
 import harness  # noqa: E402
 import reference as ref  # noqa: E402
 import targeted  # noqa: E402
-from helpers import EXAMPLES, run_cli  # noqa: E402
+from helpers import EXAMPLES, requires_cadical, requires_kernel, run_cli  # noqa: E402
 
 
 def solve_cnf(num_vars: int, clauses: list[list[int]]) -> dict[int, bool] | None:
@@ -602,22 +603,94 @@ class PetersonTest(unittest.TestCase):
         self.assertEqual(assert_matches_reference(self, unfair_text), "VIOLATION")
 
 
-def _has_out_of_range_direct_int_cmp(rspec: ref.Spec) -> bool:
-    exprs = list(rspec.inits + rspec.rules + rspec.trans + rspec.forbids + rspec.eventually + rspec.justices)
-    for a, b in rspec.always_eventually + rspec.compassions:
-        exprs.extend((a, b))
-    for act in rspec.actions:
-        exprs.extend((act.guard, act.effect))
-    for e in exprs:
-        for n in ref._walk(e):
-            if isinstance(n, ref.IntCmp):
-                if isinstance(n.a, ref.IntVar) and isinstance(n.b, ref.IntConst):
-                    if n.b.value not in rspec.domains[n.a.var]:
-                        return True
-                if isinstance(n.b, ref.IntVar) and isinstance(n.a, ref.IntConst):
-                    if n.a.value not in rspec.domains[n.b.var]:
-                        return True
-    return False
+def _gen_wave1_dense_spec(rng: random.Random, mode: str) -> str:
+    """Generate a `.xry` spec exercising Wave 1 constructs (`assume`, `invariant`,
+    top-level `havoc`, `var ==/!= var`, `enum ==/!= enum`, and trailing `#` comments)."""
+    bools = ("p", "q", "r")
+    enums = {"e1": ("a", "b", "c"), "e2": ("a", "b", "c")}
+    ints = {"n": (0, 2), "m": (0, 2)}
+
+    def par(x: str) -> str:
+        return f"({x})"
+
+    def comment() -> str:
+        return rng.choice(("", "", " # c", " # x == y and =>", "\t# forbid true", " #"))
+
+    def atom(nxt: bool) -> str:
+        def v(name: str) -> str:
+            return f"next.{name}" if (nxt and rng.random() < 0.5) else name
+
+        k = rng.randrange(9)
+        if k == 0:
+            return v(rng.choice(bools))
+        if k == 1:
+            e = rng.choice(tuple(enums))
+            return f"{v(e)}=={rng.choice(enums[e])}"
+        if k == 2:
+            i = rng.choice(tuple(ints))
+            lo, hi = ints[i]
+            c = rng.randint(lo, hi)
+            op = rng.choice(("==", "!=", "<", "<=", ">", ">="))
+            return f"{c} {op} {v(i)}" if rng.random() < 0.5 else f"{v(i)} {op} {c}"
+        if k == 3:
+            return f"{v('n')} + {v('m')} <= 2"
+        if k in (4, 5):
+            a, b = rng.sample(bools, 2) if rng.random() < 0.8 else [rng.choice(bools)] * 2
+            return f"{v(a)} {rng.choice(('==', '!='))} {v(b)}"
+        if k in (6, 7):
+            a, b = ("e1", "e2") if rng.random() < 0.5 else ("e2", "e1")
+            if rng.random() < 0.2:
+                b = a
+            return f"{v(a)} {rng.choice(('==', '!='))} {v(b)}"
+        return "true" if rng.random() < 0.5 else "false"
+
+    def expr(nxt: bool, depth: int = 2) -> str:
+        if depth == 0 or rng.random() < 0.3:
+            return atom(nxt)
+        k = rng.randrange(4)
+        if k == 0:
+            return f"not {par(expr(nxt, depth - 1))}"
+        op = ("and", "or", "->")[k - 1]
+        return f"{par(expr(nxt, depth - 1))} {op} {par(expr(nxt, depth - 1))}"
+
+    def effect() -> str:
+        parts = []
+        for _ in range(rng.randint(1, 3)):
+            if rng.random() < 0.35:
+                names = rng.sample([*bools, *enums, *ints], rng.randint(1, 2))
+                parts.append(f"havoc({', '.join(names)})")
+            else:
+                parts.append(expr(True, 2))
+        return " and ".join(par(p) for p in parts)
+
+    steps = rng.randint(1, 3) if mode.startswith("ltl") else rng.randint(0, 3)
+    lines = [f"mode {mode}{comment()}", f"steps {steps}{comment()}"]
+    for b in bools:
+        lines.append(f"var {b}{comment()}")
+    for e, vals in enums.items():
+        lines.append(f"enum {e} = {' | '.join(vals)}{comment()}")
+    for i, (lo, hi) in ints.items():
+        lines.append(f"int {i} {lo}..{hi}{comment()}")
+    lines.append(f"init {expr(False, 1)}{comment()}")
+    for _ in range(rng.randint(0, 1)):
+        kw = rng.choice(("rule", "assume"))
+        lines.append(f"{kw} {expr(False, 1)}{comment()}")
+    acts = []
+    for ai in range(rng.randint(1, 3)):
+        lines.append(f"action a{ai}: {expr(False, 1)} => {effect()}{comment()}")
+        acts.append(f"a{ai}")
+    if mode in ("bmc", "induction"):
+        for _ in range(rng.randint(1, 2)):
+            p_kw = "invariant" if rng.random() < 0.5 else "forbid"
+            lines.append(f"{p_kw} {expr(False, 2)}{comment()}")
+    else:
+        if rng.random() < 0.5:
+            lines.append(f"{rng.choice(('fair', 'weak_fair', 'strong_fair'))} {rng.choice(acts)}{comment()}")
+        if rng.random() < 0.5:
+            lines.append(f"eventually {expr(False, 1)}{comment()}")
+        else:
+            lines.append(f"always_eventually {par(expr(False, 0))} -> {par(expr(False, 1))}{comment()}")
+    return "\n".join(lines) + "\n"
 
 
 class RandomizedDifferentialTest(unittest.TestCase):
@@ -625,7 +698,8 @@ class RandomizedDifferentialTest(unittest.TestCase):
         rng = random.Random(20261206)
         checked = 0
         multi = 0
-        out_of_range_rejected = 0
+        invalid_rejected = 0
+        tag_counts: collections.Counter[str] = collections.Counter()
         for i in range(240):
             mode = gen.MODES[i % len(gen.MODES)]
             text, meta = gen.gen_spec(rng, probes=True, mode=mode)
@@ -636,46 +710,165 @@ class RandomizedDifferentialTest(unittest.TestCase):
                     loc = dict(base_dir=main.parent, source_name=main.name)
                     multi += 1
                 if "invalid" in meta["tags"]:
-                    with self.assertRaises(ref.SpecError) as rcm:
+                    with self.assertRaises(ref.SpecError):
                         ref.parse_spec(text, **loc)
-                    if "bad include" in str(rcm.exception) and meta.get("files"):
-                        stripped_files = {
-                            k: "".join(
-                                (ln.split("#", 1)[0].rstrip() + ("\r\n" if ln.endswith("\r\n") else "\n"))
-                                if ln.lstrip().startswith("include ") and "#" in ln and ln.split("#", 1)[0].strip() != "include"
-                                else ln
-                                for ln in v.splitlines(keepends=True)
-                            )
-                            for k, v in meta["files"].items()
-                        }
-                        s_main = stack.enter_context(harness.materialize(stripped_files))
-                        s_loc = dict(base_dir=s_main.parent, source_name=s_main.name)
-                        try:
-                            s_rspec = ref.parse_spec(stripped_files["main.xry"], **s_loc)
-                        except ref.SpecError:
-                            with self.assertRaises(bc.XrySpecError):
-                                bc.parse_spec(text, **loc)
-                        else:
-                            if _has_out_of_range_direct_int_cmp(s_rspec):
-                                with self.assertRaises(bc.XrySpecError):
-                                    bc.parse_spec(text, **loc)
-                            else:
-                                bc.parse_spec(text, **loc)
-                        continue
                     with self.assertRaises(bc.XrySpecError):
                         bc.parse_spec(text, **loc)
+                    invalid_rejected += 1
                     continue
-                rspec = ref.parse_spec(text, **loc)
-                if _has_out_of_range_direct_int_cmp(rspec):
-                    with self.assertRaises(bc.XrySpecError):
-                        bc.parse_spec(text, **loc)
-                    out_of_range_rejected += 1
-                    continue
+                for t in meta["tags"]:
+                    tag_counts[t] += 1
                 assert_matches_reference(self, text, **loc)
                 checked += 1
-        self.assertGreater(checked, 130)
-        self.assertGreater(out_of_range_rejected, 0)
+        self.assertGreater(checked, 180)
+        self.assertGreater(invalid_rejected, 0)
         self.assertGreater(multi, 0)
+        for wave1_tag in ("assume", "invariant", "havoc", "comment", "include"):
+            self.assertGreater(tag_counts[wave1_tag], 0, (wave1_tag, dict(tag_counts)))
+
+    @requires_cadical
+    @requires_kernel
+    def test_wave1_corpus_end_to_end_kernel_agreement(self):
+        """100% agreement between `bmc_compiler` + CaDiCaL + `xiryu-kernel` and
+        `tests/differential/reference.py` across `bmc`, `induction`, `ltl`, and `ltl_complete`."""
+        runner_mod = harness.setup_env()
+        try:
+            rng = random.Random(20261207)
+            statuses: collections.Counter[tuple[str, str]] = collections.Counter()
+            bad: list[tuple] = []
+
+            # 1. Wave-1-dense random corpus (assume, invariant, havoc, var==var, enum==enum, # comments)
+            for idx in range(120):
+                mode = gen.MODES[idx % len(gen.MODES)]
+                text = _gen_wave1_dense_spec(rng, mode)
+                assert_matches_reference(self, text)
+                cat, why, res = harness.classify(text, runner_mod, ())
+                if cat.startswith(("MISMATCH", "GEN")):
+                    bad.append(("dense", idx, cat, why, text))
+                if res is not None:
+                    statuses[(mode, res.status)] += 1
+
+            # 2. General + multi-file include + invalid-probe corpus via gen.gen_spec
+            for idx in range(100):
+                mode = gen.MODES[idx % len(gen.MODES)]
+                text, meta = gen.gen_spec(rng, probes=True, mode=mode)
+                cat, why, res = harness.classify(text, runner_mod, meta["tags"], meta.get("files"))
+                if cat.startswith(("MISMATCH", "GEN")):
+                    bad.append(("gen", idx, cat, why, text))
+                if res is not None:
+                    statuses[(mode, res.status)] += 1
+
+            self.assertEqual(bad, [], f"{len(bad)} mismatches; first: {bad[:1]}")
+            for mode in gen.MODES:
+                self.assertGreater(statuses[(mode, "VERIFIED")], 0, (mode, dict(statuses)))
+                self.assertGreater(statuses[(mode, "VIOLATION")], 0, (mode, dict(statuses)))
+        finally:
+            harness.setup_env(None)
+
+    def test_wave1_fault_injection_checks(self):
+        """Fault-injection checks ensuring differential comparison against `reference.py`
+        catches bugs in `assume`, `invariant`, `havoc`, `var ==/!= var`, `enum ==/!= enum`,
+        nested `havoc` validation, and `include` `#` comment handling."""
+        src = (REPO / "xiryu-forge/bmc_compiler.py").read_text()
+
+        def compile_faulty(old_frag: str, new_frag: str, tag: str):
+            self.assertEqual(src.count(old_frag), 1, f"expected unique fragment for {tag}: {old_frag!r}")
+            ns: dict = {}
+            exec(compile(src.replace(old_frag, new_frag), f"bmc_{tag}.py", "exec"), ns)
+            return type("Mod", (), ns)
+
+        # W1: `assume` clauses dropped from `rules`
+        f_assume = compile_faulty(
+            '    rules = one_hot + [_parse_expr(e, decls, False, kw, ln, fn) for ln, fn, kw, e in rules_raw]',
+            '    rules = one_hot + [_parse_expr(e, decls, False, kw, ln, fn) for ln, fn, kw, e in rules_raw if kw == "rule"]',
+            "w1_drop_assume",
+        )
+        spec_assume = (
+            "mode bmc\nsteps 1\nvar a\nvar b\ninit not a\n"
+            "assume not b\naction step: true => next.a\nforbid b\n"
+        )
+        self.assertEqual(assert_matches_reference(self, spec_assume), "VERIFIED")
+        self.assertEqual(run_compiler_with_python_sat(spec_assume, f_assume)[0], "VIOLATION")
+
+        # W2: `invariant <expr>` missing outer negation (encoded as `forbid <expr>`)
+        f_inv = compile_faulty(
+            '        else _neg_ast(_parse_expr(e, decls, False, "invariant", ln, fn))',
+            '        else _parse_expr(e, decls, False, "invariant", ln, fn)',
+            "w2_inv_no_neg",
+        )
+        spec_inv = "mode induction\nsteps 1\nvar ok\ninit ok\naction stay: true => unchanged(ok)\ninvariant ok\n"
+        self.assertEqual(assert_matches_reference(self, spec_inv), "VERIFIED")
+        self.assertEqual(run_compiler_with_python_sat(spec_inv, f_inv)[0], "VIOLATION")
+
+        # W3: `havoc(v)` failing to add `v` to `next_vars` (leaving `v` framed as `unchanged`)
+        f_havoc = compile_faulty(
+            "        self.havoc_vars.update(names)\n        self.next_vars.update(names)",
+            "        self.havoc_vars.update(names)",
+            "w3_havoc_framed",
+        )
+        spec_havoc = "mode bmc\nsteps 1\nvar x\ninit not x\naction flip: true => havoc(x)\nforbid x\n"
+        self.assertEqual(assert_matches_reference(self, spec_havoc), "VIOLATION")
+        self.assertEqual(run_compiler_with_python_sat(spec_havoc, f_havoc)[0], "VERIFIED")
+
+        # W4: boolean `var == var` polarity inverted (`==` vs `!=` swapped)
+        f_bool_eq = compile_faulty(
+            '                return iff if op == "==" else NotNode(iff)',
+            '                return NotNode(iff) if op == "==" else iff',
+            "w4_bool_eq_flip",
+        )
+        spec_bool_eq = (
+            "mode bmc\nsteps 1\nvar a\nvar b\nvar s\ninit a and not b and not s\n"
+            "action sync: true => a == next.b and next.s\nforbid s and not b\n"
+        )
+        self.assertEqual(assert_matches_reference(self, spec_bool_eq), "VERIFIED")
+        self.assertEqual(run_compiler_with_python_sat(spec_bool_eq, f_bool_eq)[0], "VIOLATION")
+
+        # W5: `enum == enum` omitting the last enum member from equality disjunction
+        f_enum_eq = compile_faulty(
+            "                        for v in decl.values\n                    )",
+            "                        for v in decl.values[:-1]\n                    )",
+            "w5_enum_eq_short",
+        )
+        spec_enum_eq = (
+            "mode ltl_complete\nsteps 1\nenum e1 = a | b | c\nenum e2 = a | b | c\n"
+            "init e1==c and e2==c\naction keep: e1 == e2 => unchanged(e1, e2)\n"
+            "action alt: e1 != e2 => next.e1==a and next.e2==b\n"
+            "eventually e1 != e2\n"
+        )
+        self.assertEqual(assert_matches_reference(self, spec_enum_eq), "VIOLATION")
+        self.assertEqual(run_compiler_with_python_sat(spec_enum_eq, f_enum_eq)[0], "VACUOUS")
+
+        # W6: nested `not havoc(x)` accepted as `BoolConst(True)` instead of rejected
+        f_nested_havoc = compile_faulty(
+            "        if self.havoc_vars:\n            node = _strip_top_level_havoc(node, top=True, line_no=self.line_no, file=self.file)",
+            "        if self.havoc_vars:\n            node = BoolConst(True)",
+            "w6_nested_havoc_accepted",
+        )
+        bad_havoc_spec = "mode bmc\nsteps 1\nvar x\ninit not x\naction a: true => not havoc(x)\nforbid x\n"
+        with self.assertRaises(ref.SpecError):
+            ref.parse_spec(bad_havoc_spec)
+        with self.assertRaises(bc.XrySpecError):
+            bc.parse_spec(bad_havoc_spec)
+        # Faulty compiler fails to reject `not havoc(x)`!
+        f_nested_havoc.parse_spec(bad_havoc_spec)
+
+        # W7: `include foo#bar.xry` stripping `#bar.xry` without preceding whitespace
+        f_inc_hash = compile_faulty(
+            "                    if hash_idx > 0 and rest[hash_idx - 1].isspace():\n                        rest = rest[:hash_idx]",
+            "                    if True:\n                        rest = rest[:hash_idx]",
+            "w7_inc_unseparated_hash",
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "foo").write_text("var a\ninit not a\n")
+            bad_inc_spec = "mode bmc\nsteps 0\ninclude foo#bar.xry\nforbid a\n"
+            loc = dict(base_dir=root, source_name="main.xry")
+            with self.assertRaises(ref.SpecError):
+                ref.parse_spec(bad_inc_spec, **loc)
+            with self.assertRaises(bc.XrySpecError):
+                bc.parse_spec(bad_inc_spec, **loc)
+            # Faulty compiler silently loads decoy `foo` instead of raising XrySpecError!
+            f_inc_hash.parse_spec(bad_inc_spec, **loc)
 
     def test_fault_injection_catches_new_encoder_bugs(self):
         # Verify dropping automatic frame conditions or fairness causes a mismatch against reference.

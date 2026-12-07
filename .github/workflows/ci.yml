@@ -7,6 +7,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     name: Fast Suite, TV & Domain Gates
@@ -31,17 +34,35 @@ jobs:
           set -euo pipefail
           cd xiryu-kernel
           cargo build
+          cargo build --release
           XIRYU_REQUIRE_CADICAL=1 cargo test
+
+      - name: Verify solver and kernel binaries
+        run: |
+          set -euo pipefail
+          command -v cadical
+          test -x xiryu-kernel/target/debug/xiryu-kernel
+          test -x xiryu-kernel/target/debug/xiryu-tt
+          test -x xiryu-kernel/target/release/xiryu-kernel
+          test -x xiryu-kernel/target/release/xiryu-tt
 
       - name: Run fast unittest suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 tests/run_tests.py --fast
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python3 tests/run_tests.py --fast | tee "$out"
+          grep -Fq "skipped=0" "$out"
 
       - name: Run translation validation tests
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 tests/run_tests.py -p "test_domain_tv.py"
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python3 tests/run_tests.py -p "test_domain_tv.py" | tee "$out"
+          grep -Fq "skipped=0" "$out"
 
       - name: Run all 9 DSFL domain gates
         env:
@@ -83,9 +104,26 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y cadical
 
       - name: Build Rust kernels
-        run: cd xiryu-kernel && cargo build
+        run: |
+          set -euo pipefail
+          cd xiryu-kernel
+          cargo build
+          cargo build --release
+
+      - name: Verify solver and kernel binaries
+        run: |
+          set -euo pipefail
+          command -v cadical
+          test -x xiryu-kernel/target/debug/xiryu-kernel
+          test -x xiryu-kernel/target/debug/xiryu-tt
+          test -x xiryu-kernel/target/release/xiryu-kernel
+          test -x xiryu-kernel/target/release/xiryu-tt
 
       - name: Run full unittest suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 tests/run_tests.py
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python3 tests/run_tests.py | tee "$out"
+          grep -Fq "skipped=0" "$out"

@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import posixpath
 import random
+import re
 
 import reference as ref
 
@@ -70,7 +71,10 @@ class _Vars:
         self.enums: list[tuple[str, list]] = []
         self.ints: list[tuple[str, list]] = []
         if rng.random() < 0.5:
-            self.enums.append(("e", ["red", "green", "blue"][: rng.randint(2, 2 if collide else 3)]))
+            vals_e = ["red", "green", "blue"][: rng.randint(2, 2 if collide else 3)]
+            self.enums.append(("e", vals_e))
+            if not collide and rng.random() < 0.45:
+                self.enums.append(("e2", list(vals_e)))
         if rng.random() < 0.55:
             n_ints = 1 if collide else rng.choice((1, 1, 2, 2, 3))
             for name in INT_NAMES[:n_ints]:
@@ -162,22 +166,20 @@ def _int_cmp(rng, V: _Vars, nxt: bool, lead_next: bool = False, op: str | None =
             lhs = f"next.{name}"
             rhs = _int_expr(rng, V, nxt and rng.random() < 0.3, 1, keys)
         elif r < 0.45:
-            # `v OP c`; `v == c` / `v != c` with c outside the range is a spec error -> stay inside
+            # `v OP c`; direct bare-var vs out-of-range constant is a spec error -> stay inside `vals`
             is_next = nxt and rng.random() < 0.3
             keys.add((is_next, name))
             lhs = ("next." if is_next else "") + name
-            if op in ("==", "!="):
-                c = rng.choice(vals)
-                rhs = f"-{-c}" if c < 0 else str(c)
-            else:
-                rhs = _int_const(rng)[0]
-            if rng.random() < 0.25:  # constant on the left: `3 > n`, `-1 == n`
+            c = rng.choice(vals)
+            rhs = f"-{-c}" if c < 0 else str(c)
+            if rng.random() < 0.25:  # constant on the left: `2 > n`, `-1 == n`
                 lhs, rhs = rhs, lhs
         else:
             lhs = _int_expr(rng, V, nxt, 1, keys)
             rhs = _int_expr(rng, V, nxt, 1, keys) if rng.random() < 0.6 else _int_const(rng)[0]
-            if op in ("==", "!=") and rhs.lstrip("-").isdigit() and lhs.replace("next.", "") in dict(V.ints):
-                c = rng.choice(dict(V.ints)[lhs.replace("next.", "")])
+            lhs_core = lhs.strip("() ").replace("next.", "")
+            if rhs.lstrip("-").isdigit() and lhs_core in dict(V.ints) and "+" not in lhs and "-" not in lhs:
+                c = rng.choice(dict(V.ints)[lhs_core])
                 rhs = f"-{-c}" if c < 0 else str(c)
         if keys and _cmp_product(V, keys) <= INT_CMP_CAP:
             return f"{lhs} {op} {rhs}"
@@ -186,10 +188,37 @@ def _int_cmp(rng, V: _Vars, nxt: bool, lead_next: bool = False, op: str | None =
 
 
 def _atom(rng, V: _Vars, allow_next: bool) -> str:
-    choices = ["bool"] * 3 + ["enum"] * (2 * len(V.enums)) + ["int"] * (3 if V.ints else 0)
+    same_enum_pairs = [
+        (n1, n2)
+        for i, (n1, v1) in enumerate(V.enums)
+        for j, (n2, v2) in enumerate(V.enums)
+        if v1 == v2 and (i != j or allow_next)
+    ]
+    choices = (
+        ["bool"] * 3
+        + ["bool_eq"] * (2 if len(V.bools) >= 2 or (V.bools and allow_next) else 0)
+        + ["enum"] * (2 * len(V.enums))
+        + ["enum_eq"] * (2 if same_enum_pairs else 0)
+        + ["int"] * (3 if V.ints else 0)
+    )
     kind = rng.choice(choices)
     if kind == "int":
         return _int_cmp(rng, V, allow_next)
+    if kind == "bool_eq":
+        b1 = rng.choice(V.bools)
+        b2 = rng.choice(V.bools)
+        n1 = "next." if allow_next and rng.random() < 0.5 else ""
+        n2 = "next." if allow_next and rng.random() < 0.5 else ""
+        op = "==" if rng.random() < 0.55 else "!="
+        sep = " " if rng.random() < 0.7 else ""
+        return f"{n1}{b1}{sep}{op}{sep}{n2}{b2}"
+    if kind == "enum_eq":
+        e1, e2 = rng.choice(same_enum_pairs)
+        n1 = "next." if allow_next and rng.random() < 0.5 else ""
+        n2 = "next." if allow_next and rng.random() < 0.5 else ""
+        op = "==" if rng.random() < 0.55 else "!="
+        sep = " " if rng.random() < 0.7 else ""
+        return f"{n1}{e1}{sep}{op}{sep}{n2}{e2}"
     nxt = "next." if allow_next and rng.random() < 0.5 else ""
     if kind == "bool":
         return nxt + rng.choice(V.bools)
@@ -307,8 +336,37 @@ def _fairness(rng, V, action_names, lines, tags):
             lines.append(f"{fkw} {_imp_sides(rng, V, False, True, 1)}")
 
 
+def _trailing_comment(rng, tags: set) -> str:
+    if rng.random() >= 0.18:
+        return ""
+    tags.add("comment")
+    return rng.choice((" # note", " # a == b -> c", "\t# forbid: x => y", " #"))
+
+
+def _maybe_add_havoc(rng, V: _Vars, eff: str, tags: set) -> str:
+    if rng.random() >= 0.3:
+        return eff
+    # Avoid variables mentioned in `unchanged(...)` inside `eff` (that conflict is a spec error).
+    unch = set()
+    for m in re.finditer(r"\bunchanged\(([^)]*)\)", eff):
+        for piece in m.group(1).split(","):
+            unch.add(piece.strip())
+    candidates = [nm for nm in V.names() if nm not in unch]
+    if not candidates:
+        return eff
+    tags.add("havoc")
+    chosen = rng.sample(candidates, k=rng.randint(1, min(2, len(candidates))))
+    h = f"havoc({', '.join(chosen)})"
+    r = rng.random()
+    if r < 0.25:
+        return h
+    if r < 0.65:
+        return f"({eff}) and {h}"
+    return f"{h} and ({eff})"
+
+
 def _random_body(rng, V, mode, steps, lines, tags):
-    use_actions = rng.random() < 0.4
+    use_actions = rng.random() < 0.45
     action_names = []
     if use_actions:
         tags.add("actions")
@@ -330,23 +388,33 @@ def _random_body(rng, V, mode, steps, lines, tags):
                     eff = f"{eff} and {_next_atom(rng, V)}"
             else:
                 eff = _expr(rng, V, True, 0, 3)
-            lines.append(f"action {aname}: {guard} => {eff}")
+            eff = _maybe_add_havoc(rng, V, eff, tags)
+            lines.append(f"action {aname}: {guard} => {eff}" + _trailing_comment(rng, tags))
     for _ in range(rng.randint(0, 2)):
-        lines.append(f"init {_expr(rng, V, False, 0, 2)}")
+        lines.append(f"init {_expr(rng, V, False, 0, 2)}" + _trailing_comment(rng, tags))
     for _ in range(rng.choice((0, 0, 1, 1, 2))):
-        lines.append(f"rule {_expr(rng, V, False, 1, 2)}")
+        rkw = "assume" if rng.random() < 0.5 else "rule"
+        if rkw == "assume":
+            tags.add("assume")
+        lines.append(f"{rkw} {_expr(rng, V, False, 1, 2)}" + _trailing_comment(rng, tags))
     n_trans = rng.choice((0, 1, 1, 2)) if use_actions and rng.random() < 0.5 else (0 if use_actions else rng.randint(0, 4))
     for _ in range(n_trans):
-        lines.append(f"trans {_trans_expr(rng, V)}")
+        lines.append(f"trans {_trans_expr(rng, V)}" + _trailing_comment(rng, tags))
     if mode in ("bmc", "induction"):
         for _ in range(rng.choice((1, 1, 1, 2))):
-            lines.append(f"forbid {_conj(rng, V, False) if rng.random() < 0.3 else _expr(rng, V, False, 1, 3)}")
+            p_expr = _conj(rng, V, False) if rng.random() < 0.3 else _expr(rng, V, False, 1, 3)
+            if rng.random() < 0.45:
+                tags.add("invariant")
+                lines.append(f"invariant {p_expr}" + _trailing_comment(rng, tags))
+            else:
+                lines.append(f"forbid {p_expr}" + _trailing_comment(rng, tags))
     else:
         k = rng.random()
         if k < 0.45 or k >= 0.9:
-            lines.append(f"eventually {_disj(rng, V, False) if rng.random() < 0.3 else _expr(rng, V, False, 1, 2)}")
+            lines.append(f"eventually {_disj(rng, V, False) if rng.random() < 0.3 else _expr(rng, V, False, 1, 2)}"
+                         + _trailing_comment(rng, tags))
         if k >= 0.45:
-            lines.append(f"always_eventually {_imp_sides(rng, V, False, False, 2)}")
+            lines.append(f"always_eventually {_imp_sides(rng, V, False, False, 2)}" + _trailing_comment(rng, tags))
         if rng.random() < 0.45:
             _fairness(rng, V, action_names, lines, tags)
 
@@ -427,12 +495,20 @@ def _arith_body(rng, V, mode, lines, tags):
             effs.append(f"next.{name} {op} {rhs}")
         if rng.random() < 0.3:
             effs.append(_lit(rng, V, True))
-        lines.append(f"action {aname}: {guard} => {' and '.join(effs)}")
+        lines.append(f"action {aname}: {guard} => {_maybe_add_havoc(rng, V, ' and '.join(effs), tags)}")
     if rng.random() < 0.4:
-        lines.append(f"rule {_int_cmp(rng, V, False)}")
+        rkw = "assume" if rng.random() < 0.5 else "rule"
+        if rkw == "assume":
+            tags.add("assume")
+        lines.append(f"{rkw} {_int_cmp(rng, V, False)}")
     if mode in ("bmc", "induction"):
         for _ in range(rng.choice((1, 1, 2))):
-            lines.append(f"forbid {_int_cmp(rng, V, False)}" + (f" and {_lit(rng, V, False)}" if rng.random() < 0.2 else ""))
+            p_expr = _int_cmp(rng, V, False) + (f" and {_lit(rng, V, False)}" if rng.random() < 0.2 else "")
+            if rng.random() < 0.4:
+                tags.add("invariant")
+                lines.append(f"invariant {p_expr}")
+            else:
+                lines.append(f"forbid {p_expr}")
     else:
         if rng.random() < 0.5:
             lines.append(f"eventually {_int_cmp(rng, V, False)}")
@@ -572,7 +648,7 @@ def _invalid(rng, lines, V, mode, tags):
     # specs the docs make invalid; both sides must reject them
     tags.add("invalid")
     prop = "forbid" if mode in ("bmc", "induction") else "eventually"
-    k = rng.randint(0, 15)
+    k = rng.randint(0, 21)
     b0 = V.bools[0] if V else "g"
     if k == 0:
         lines.append(f"init next.{b0}")
@@ -580,12 +656,12 @@ def _invalid(rng, lines, V, mode, tags):
         lines.append(f"rule {b0} -> next.{b0}")
     elif k == 2:
         lines.append(f"trans {b0} -> next.not {b0}")
-    elif k == 3:  # property of another mode (docs: forbid for bmc/induction, eventually for ltl)
-        lines.append(f"eventually {b0}" if mode in ("bmc", "induction") else f"forbid {b0}")
+    elif k == 3:  # property of another mode (docs: forbid/invariant for bmc/induction, eventually for ltl)
+        lines.append(f"eventually {b0}" if mode in ("bmc", "induction") else rng.choice((f"forbid {b0}", f"invariant {b0}")))
     elif k == 4:
         lines[1] = "mode bcm"
     elif k == 5:  # no property at all
-        lines[:] = [l for l in lines if l.split()[0] not in ("forbid", "eventually", "always_eventually")]
+        lines[:] = [l for l in lines if l.split()[0] not in ("forbid", "invariant", "eventually", "always_eventually")]
     elif k == 6:  # duplicate enum member (would silently strengthen the model)
         lines.insert(3, "enum d = p | q | p")
     elif k == 7:  # redeclaration, also across kinds
@@ -593,7 +669,7 @@ def _invalid(rng, lines, V, mode, tags):
     elif k == 8:  # empty enum / empty int range
         lines.insert(3, rng.choice(["enum d =", "enum d = p |", "int d 1..0", "int d -1..-2"]))
     elif k == 9:
-        lines.insert(3, rng.choice(["var not", "var next", "enum or = p | q", "var unchanged"]))
+        lines.insert(3, rng.choice(["var not", "var next", "enum or = p | q", "var unchanged", "var havoc"]))
     elif k == 10:
         if mode in ("bmc", "induction"):
             lines.append(f"fair {b0}")
@@ -610,8 +686,28 @@ def _invalid(rng, lines, V, mode, tags):
         i = rng.randrange(1, len(lines))
         pos = rng.randrange(0, len(lines[i]))  # not at the end: a CR there would be a line end
         lines[i] = lines[i][:pos] + rng.choice(_CTRL + ["\r"]) + lines[i][pos:]
-    else:  # a lone CR in the middle of a line (only a CR right before LF is a line end)
+    elif k == 15:  # a lone CR in the middle of a line (only a CR right before LF is a line end)
         lines.append(f"init {b0}\r{prop} {b0}")
+    elif k == 16:  # havoc in non-top-level-conjunct position inside action effect
+        bad_eff = rng.choice((f"not havoc({b0})", f"next.{b0} or havoc({b0})", f"havoc({b0}) -> next.{b0}"))
+        lines.append(f"action bad_hav: true => {bad_eff}")
+    elif k == 17:  # havoc outside action effect
+        lines.append(rng.choice((f"init havoc({b0})", f"assume havoc({b0})", f"trans havoc({b0})", f"action bad_hg: havoc({b0}) => next.{b0}")))
+    elif k == 18:  # conflicting unchanged + havoc in action effect
+        lines.append(f"action bad_uh: true => unchanged({b0}) and havoc({b0})")
+    elif k == 19:  # assume with next. or empty assume/invariant
+        lines.append(rng.choice((f"assume next.{b0}", "assume # empty", f"{prop} # empty")))
+    elif k == 20:  # mismatched enum domain or cross-kind comparison
+        if rng.random() < 0.5:
+            lines.insert(3, "enum d_m1 = x | y")
+            lines.insert(4, "enum d_m2 = x | z")
+            lines.append(f"{prop} d_m1 == d_m2")
+        else:
+            lines.insert(3, "enum d_m1 = x | y")
+            lines.append(f"{prop} {b0} == d_m1")
+    else:  # out-of-range direct int comparison (both LHS and RHS constant forms)
+        lines.insert(3, "int d_oob 0..1")
+        lines.append(rng.choice((f"{prop} 2 == d_oob", f"{prop} d_oob < -1", f"{prop} -1 <= d_oob")))
 
 
 def _build(rng: random.Random, probes: bool, mode: str | None) -> tuple[str, dict]:
@@ -681,7 +777,10 @@ def _include_tree(rng, text: str, meta: dict, probes: bool) -> tuple[str, dict]:
     force_at = rng.randrange(len(lines))
 
     def include(frm: str, to: str):
-        files[frm].append(f"include {_inc_path(frm, to, rng)}{cr}")
+        note = " # include note" if "invalid" not in tags and rng.random() < 0.25 else ""
+        if note:
+            tags.add("comment")
+        files[frm].append(f"include {_inc_path(frm, to, rng)}{note}{cr}")
 
     def new_file() -> str:
         nonlocal count
@@ -723,8 +822,12 @@ def _include_tree(rng, text: str, meta: dict, probes: bool) -> tuple[str, dict]:
             files[rng.choice(list(files))].append(rng.choice(("include", "include   ")) + cr)
         elif k == 3:
             f = rng.choice(list(files))
-            files[f].append(f"include {_inc_path(f, rng.choice(sub), rng)} # note{cr}" if sub
-                            else f"include x.xry # note{cr}")
+            if rng.random() < 0.7:
+                # `#` inside include path without preceding whitespace must be rejected
+                base_p = _inc_path(f, rng.choice(sub), rng) if sub else "x.xry"
+                files[f].append(f"include {base_p}#frag.xry{cr}")
+            else:
+                files[f].append(f"include   # empty before comment{cr}")
         else:  # `steps` / `mode` at most once in the whole include tree
             f = rng.choice(sub) if sub else "main.xry"
             files[f].append((f"steps {rng.randint(0, 3)}" if k == 4 else f"mode {meta['mode']}") + cr)

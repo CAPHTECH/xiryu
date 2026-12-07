@@ -33,7 +33,9 @@ Side B data format (all plain JSON data):
    "transitions": [{"name": A, "label": str (optional), "rel": E}, ...],
    "eventuallies": [E, ...], "always_eventuallies": [[E, E], ...],     (ltl/ltl_complete)
    "justices": [E, ...], "compassions": [[E, E], ...]}                  (ltl/ltl_complete)
+  ref ::= ["cur", var] | ["next", var]
   E ::= true | false | ["cur", var, value] | ["next", var, value] | ["action", name]
+      | ["==" | "!=", ref1, ref2] | ["havoc", v1, ...]
       | ["not", E] | ["and", E, ...] | ["or", E, ...]
 """
 from __future__ import annotations
@@ -134,7 +136,14 @@ def _is_enum_value(x: Any) -> bool:
 
 
 class _ExprReader:
-    """Validate one Side B expression tree into tuples; enforce size and depth limits."""
+    """Validate one Side B expression tree into tuples; enforce size and depth limits.
+
+    Supported Side B expression grammar:
+      ref ::= ["cur" | "next", var]
+      E   ::= true | false | ["cur" | "next", var, value] | ["action", name]
+            | ["==" | "!=", ref1, ref2] | ["havoc", v1, ...]
+            | ["not", E] | ["and", E, ...] | ["or", E, ...]
+    """
 
     def __init__(self, var_by_name: dict):
         self.var_by_name = var_by_name

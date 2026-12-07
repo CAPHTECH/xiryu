@@ -1,6 +1,8 @@
 """Unit and integration tests for `xiryu-forge/config_extract.py`."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -12,7 +14,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import REPO
+from helpers import REPO, run_cli
 
 import config_extract as ce
 import declarative_domain as dd
@@ -1278,6 +1280,182 @@ class K8sExtractorTest(unittest.TestCase):
         with self.assertRaises(XiryuError):
             ce.extract_config(compose_yaml, fmt="auto", ignore_kinds=("ConfigMap",))
 
+    def test_k8s_safe_ignorable_allowlist_and_stderr_warning(self):
+        expected_allowlist = {
+            "ConfigMap",
+            "Secret",
+            "Namespace",
+            "ServiceAccount",
+            "Role",
+            "ClusterRole",
+            "RoleBinding",
+            "ClusterRoleBinding",
+            "HorizontalPodAutoscaler",
+            "VerticalPodAutoscaler",
+            "ResourceQuota",
+            "LimitRange",
+            "PodSecurityPolicy",
+            "PriorityClass",
+            "RuntimeClass",
+            "Lease",
+            "ValidatingWebhookConfiguration",
+            "MutatingWebhookConfiguration",
+            "StorageClass",
+            "PersistentVolume",
+            "PersistentVolumeClaim",
+            "VolumeAttachment",
+            "CustomResourceDefinition",
+            "ServiceMonitor",
+            "PodMonitor",
+            "PrometheusRule",
+            "Certificate",
+            "Issuer",
+            "ClusterIssuer",
+        }
+        self.assertEqual(set(ce.SAFE_IGNORABLE_K8S_KINDS), expected_allowlist)
+        self.assertTrue(issubclass(ce.ConfigExtractError, XiryuError))
+
+        # Every Kind in SAFE_IGNORABLE_K8S_KINDS is accepted and emits stderr warning when skipped
+        for safe_kind in sorted(expected_allowlist):
+            with self.subTest(safe_kind=safe_kind):
+                docs = [
+                    {"apiVersion": "v1", "kind": safe_kind, "metadata": {"name": "aux-1"}},
+                    {"apiVersion": "v1", "kind": safe_kind, "metadata": {"name": "aux-2"}},
+                    {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web"}, "spec": {"replicas": 2}},
+                ]
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    out = ce.extract_k8s(
+                        json.dumps({"apiVersion": "v1", "kind": "List", "items": docs}),
+                        ignore_kinds=(safe_kind,),
+                    )
+                self.assertIn(f"# WARNING: ignored unmodeled K8s kinds (opt-in): {safe_kind}", out)
+                self.assertEqual(
+                    err_buf.getvalue().strip(),
+                    f"[extract] WARNING: ignored 2 Kubernetes resource(s) via --ignore-kind ({safe_kind}: 2)",
+                )
+
+        # No stderr warning when --ignore-kind is passed for a safe kind that does not appear in the manifest
+        err_none = io.StringIO()
+        with contextlib.redirect_stderr(err_none):
+            out_none = ce.extract_k8s(
+                json.dumps({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web"}, "spec": {"replicas": 2}}),
+                ignore_kinds=("ConfigMap", "Secret"),
+            )
+        self.assertEqual(err_none.getvalue(), "")
+        self.assertNotIn("# WARNING:", out_none)
+
+        # Workload, exposure/routing, case-mismatched, and arbitrary unknown CRD Kinds are refused (ConfigExtractError / exit 2)
+        unsafe_or_unknown_kinds = (
+            # Unmodeled workload kinds
+            "Pod",
+            "DaemonSet",
+            "Job",
+            "CronJob",
+            "ReplicaSet",
+            "ReplicationController",
+            # Exposure / routing / mesh / endpoint kinds
+            "Gateway",
+            "HTTPRoute",
+            "GRPCRoute",
+            "TCPRoute",
+            "TLSRoute",
+            "UDPRoute",
+            "VirtualService",
+            "DestinationRule",
+            "IngressRoute",
+            "Endpoints",
+            "EndpointSlice",
+            # Case-mismatched & arbitrary CRDs
+            "configmap",
+            "secret",
+            "KafkaCluster",
+            "ArgoApplication",
+        )
+        base_deploy = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 2\n"
+        for bad_kind in unsafe_or_unknown_kinds:
+            with self.subTest(refused_kind=bad_kind):
+                with self.assertRaises(ce.ConfigExtractError):
+                    ce.extract_k8s(base_deploy, ignore_kinds=(bad_kind,))
+
+        # Adversarial reproducer (Gateway + HTTPRoute + hostNetwork Pod alongside safe Deployment/NetPol/PDB)
+        gw_pod_manifest = textwrap.dedent(
+            """\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web-api
+              labels:
+                app: web-api
+            spec:
+              replicas: 3
+              selector:
+                matchLabels:
+                  app: web-api
+              template:
+                metadata:
+                  labels:
+                    app: web-api
+                spec:
+                  containers:
+                    - name: web-api
+                      image: ghcr.io/example/web-api:1.4.2
+            ---
+            apiVersion: gateway.networking.k8s.io/v1
+            kind: Gateway
+            metadata:
+              name: public-gw
+            spec:
+              gatewayClassName: external-lb
+            ---
+            apiVersion: gateway.networking.k8s.io/v1
+            kind: HTTPRoute
+            metadata:
+              name: expose-db
+            spec:
+              parentRefs:
+                - name: public-gw
+            ---
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: debug
+            spec:
+              hostNetwork: true
+              containers:
+                - name: sh
+                  image: busybox
+            """
+        )
+        with tempfile.TemporaryDirectory() as td:
+            gw_file = Path(td) / "k8s_gw.yml"
+            gw_file.write_text(gw_pod_manifest, encoding="utf-8")
+            for attempt in (
+                ["domain", "extract", "k8s", str(gw_file), "--ignore-kind", "Gateway,HTTPRoute,Pod"],
+                ["domain", "extract", "k8s", str(gw_file), "--ignore-kind", "Pod"],
+                ["domain", "extract", "k8s", str(gw_file), "--ignore-kind", "Gateway"],
+                ["domain", "extract", "k8s", str(gw_file), "--ignore-kind", "HTTPRoute"],
+            ):
+                proc = run_cli(*attempt)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertIn("[xiryu] ERROR:", proc.stderr)
+
+            cm_manifest = Path(td) / "k8s_cm.yml"
+            cm_manifest.write_text(
+                base_deploy
+                + "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c1\n"
+                + "---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: s1\n"
+                + "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c2\n",
+                encoding="utf-8",
+            )
+            proc_ok = run_cli("domain", "extract", "k8s", str(cm_manifest), "--ignore-kind", "ConfigMap,Secret")
+            self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+            self.assertIn(
+                "[extract] WARNING: ignored 3 Kubernetes resource(s) via --ignore-kind (ConfigMap: 2, Secret: 1)",
+                proc_ok.stderr,
+            )
+            self.assertIn("# WARNING: ignored unmodeled K8s kinds (opt-in): ConfigMap, Secret", proc_ok.stdout)
+
     def test_k8s_netpol_invalid_cidr_fails_closed(self):
         bad_cidr_np = textwrap.dedent(
             """\
@@ -2185,8 +2363,99 @@ class TerraformExtractorTest(unittest.TestCase):
         for label, resource in invalid_cidr_plans:
             with self.subTest(invalid_cidr=label):
                 plan = {"planned_values": {"root_module": {"resources": [resource]}}}
-                with self.assertRaises(XiryuError):
+                with self.assertRaises(ce.ConfigExtractError):
                     ce.extract_terraform(json.dumps(plan))
+
+        # Empty/non-string CIDRs in _cidr_list_is_public and CIDR fields never silently continue-skip
+        for bad_cidr_list in ([""], ["   "], [123], "0.0.0.0/0", ["10.0.0.0/8", ""]):
+            with self.subTest(bad_cidr_list=bad_cidr_list):
+                with self.assertRaises(ce.ConfigExtractError):
+                    ce._cidr_list_is_public(bad_cidr_list)
+
+        # Azure NSG Inbound Allow rules with missing/empty/ASG-only sources or invalid direction/access fail closed
+        for label, bad_az_rule in (
+            ("omitted_sources", {"direction": "Inbound", "access": "Allow", "protocol": "Tcp", "destination_port_range": "5432"}),
+            ("empty_prefix_and_prefixes", {"direction": "Inbound", "access": "Allow", "source_address_prefix": "", "source_address_prefixes": []}),
+            ("whitespace_prefix", {"direction": "Inbound", "access": "Allow", "source_address_prefix": "   "}),
+            ("empty_entry_in_prefixes", {"direction": "Inbound", "access": "Allow", "source_address_prefixes": ["10.0.0.0/8", ""]}),
+            (
+                "asg_only_inbound_allow",
+                {
+                    "direction": "Inbound",
+                    "access": "Allow",
+                    "source_application_security_group_ids": ["/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/applicationSecurityGroups/web"],
+                    "destination_port_range": "5432",
+                },
+            ),
+            ("missing_direction", {"access": "Allow", "source_address_prefix": "*"}),
+            ("missing_access", {"direction": "Inbound", "source_address_prefix": "*"}),
+        ):
+            for rtype in ("azurerm_network_security_group", "azurerm_network_security_rule"):
+                with self.subTest(azure_fail_closed=label, rtype=rtype):
+                    res_obj = (
+                        {
+                            "address": "azurerm_network_security_group.nsg",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "nsg",
+                            "values": {"security_rule": [bad_az_rule]},
+                        }
+                        if rtype == "azurerm_network_security_group"
+                        else {
+                            "address": "azurerm_network_security_rule.r",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_rule",
+                            "name": "r",
+                            "values": bad_az_rule,
+                        }
+                    )
+                    plan = {"planned_values": {"root_module": {"resources": [res_obj]}}}
+                    with self.assertRaises(ce.ConfigExtractError):
+                        ce.extract_terraform(json.dumps(plan))
+
+        # Split CIDR across inline Azure NSG + standalone azurerm_network_security_rule on the same NSG name
+        az_split_plan = {
+            "planned_values": {
+                "root_module": {
+                    "resources": [
+                        {
+                            "address": "azurerm_network_security_group.db_nsg",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_group",
+                            "name": "db_nsg",
+                            "values": {
+                                "name": "prod-db-nsg",
+                                "security_rule": [
+                                    {
+                                        "direction": "Inbound",
+                                        "access": "Allow",
+                                        "source_address_prefix": "0.0.0.0/1",
+                                        "destination_port_range": "5432",
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "address": "azurerm_network_security_rule.half2",
+                            "mode": "managed",
+                            "type": "azurerm_network_security_rule",
+                            "name": "half2",
+                            "values": {
+                                "network_security_group_name": "prod-db-nsg",
+                                "direction": "Inbound",
+                                "access": "Allow",
+                                "source_address_prefix": "",
+                                "source_address_prefixes": ["128.0.0.0/1"],
+                                "destination_port_range": "5432",
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        out_az_split = ce.extract_terraform(json.dumps(az_split_plan))
+        self.assertIn("assume has_public_ingress", out_az_split)
+        self.assertIn("assume public_db_exposed", out_az_split)
 
 
 class TopLevelApiAndDslIntegrationTest(unittest.TestCase):

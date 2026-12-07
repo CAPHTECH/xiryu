@@ -57,11 +57,11 @@ class SpecError(Exception):
     pass
 
 
-KEYWORDS = {"not", "and", "or", "next", "unchanged", "true", "false"}
+KEYWORDS = {"not", "and", "or", "next", "unchanged", "havoc", "true", "false"}
 MODES = ("bmc", "induction", "ltl", "ltl_complete")
 MAX_DOMAIN_VALUES = 1024
+MAX_INT_CMP_PRODUCT = 4096
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
-ATOM_RE = re.compile(rf"^(next\.)?({IDENT})(?:(==|!=)(-?[A-Za-z0-9_]+))?$")
 LINE_RE = re.compile(r"^(\w+)\s*(.*)$")
 
 
@@ -75,8 +75,9 @@ class BoolConst:
 class Lit:
     nxt: bool
     var: str
-    op: str | None  # None for bool vars, "==" / "!=" for enum/int
+    op: str | None  # None for bool vars, "==" / "!=" for comparison
     val: str | None
+    val_nxt: bool = False
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,11 @@ class ActionTaken:
 
 @dataclass(frozen=True)
 class Unchanged:
+    vars: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Havoc:
     vars: tuple[str, ...]
 
 
@@ -169,10 +175,10 @@ def _walk_int(e):
 def uses_next(e) -> bool:
     if isinstance(e, (BoolConst, ActionTaken)):
         return False
-    if isinstance(e, Unchanged):
+    if isinstance(e, (Unchanged, Havoc)):
         return True
     if isinstance(e, Lit):
-        return e.nxt
+        return e.nxt or e.val_nxt
     if isinstance(e, IntCmp):
         return _int_uses_next(e.a) or _int_uses_next(e.b)
     if isinstance(e, Not):
@@ -204,7 +210,7 @@ def _tokenize(s: str) -> list[str]:
         if m is None or m.end() == pos:
             rest = s[pos:].lstrip()
             if rest.startswith("#"):
-                raise SpecError("trailing `#` comment")
+                break
             raise SpecError(f"unexpected character at {rest!r}")
         toks.append(m.group("op") or m.group("word"))
         pos = m.end()
@@ -326,23 +332,25 @@ class _P:
         if tok == "false":
             self.take()
             return BoolConst(False)
-        if tok == "unchanged":
-            self.take()
+        if tok in ("unchanged", "havoc"):
+            fn = self.take()
             self.take("(")
             if self.peek() == ")":
-                raise SpecError("empty unchanged()")
+                raise SpecError(f"empty {fn}()")
             names = []
             while True:
                 v = self.take()
                 if not re.fullmatch(IDENT, v) or v in KEYWORDS:
-                    raise SpecError(f"bad var in unchanged(): {v!r}")
+                    raise SpecError(f"bad var in {fn}(): {v!r}")
                 names.append(v)
                 if self.peek() == ",":
                     self.take(",")
+                    if self.peek() == ")":
+                        raise SpecError(f"trailing comma in {fn}()")
                 else:
                     break
             self.take(")")
-            return Unchanged(tuple(names))
+            return Unchanged(tuple(names)) if fn == "unchanged" else Havoc(tuple(names))
         if tok == "-" or (tok is not None and tok.isascii() and tok.isdigit()):
             lhs = self.int_expr()
             if self.peek() not in _CMP_OPS:
@@ -350,11 +358,17 @@ class _P:
             op = self.take()
             rhs = self.int_expr()
             return IntCmp(op, lhs, rhs)
-        # Could be an int expression starting with `[next.]var` or a plain literal/enum comparison
+        # Could be an int expression starting with `[next.]var` or a plain literal / var-or-enum comparison
         saved = self.i
         tok = self.take()
         if tok == "next.not" or tok.startswith("next.not."):
             raise SpecError(f"bad literal {tok!r} (write `not next.x`)")
+        m_lhs = re.fullmatch(rf"(next\.)?({IDENT})", tok)
+        if not m_lhs:
+            raise SpecError(f"bad literal {tok!r}")
+        nxt, var = bool(m_lhs.group(1)), m_lhs.group(2)
+        if var in KEYWORDS:
+            raise SpecError(f"bad literal {tok!r} (keyword used as variable)")
         if self.peek() in ("+", "-", "<", "<=", ">", ">="):
             self.i = saved
             lhs = self.int_expr()
@@ -366,33 +380,42 @@ class _P:
         if self.peek() in ("==", "!="):
             op = self.take()
             rhs_tok = self.peek()
-            neg = False
+            if rhs_tok is None:
+                raise SpecError(f"expected value after {tok}{op}")
             if rhs_tok == "-":
-                neg = True
                 self.take("-")
-                rhs_tok = self.peek()
-            if (
-                rhs_tok in ("(", "+", "-")
-                or (rhs_tok is not None and rhs_tok.startswith("next."))
-                or self.t[self.i + 1:self.i + 2] in (["+"], ["-"])
-            ):
+                after_neg = self.peek()
+                if (
+                    after_neg is not None
+                    and after_neg.isascii()
+                    and after_neg.isdigit()
+                    and self.t[self.i + 1:self.i + 2] not in (["+"], ["-"])
+                ):
+                    digits = self.take()
+                    return Lit(nxt, var, op, f"-{digits}", False)
                 self.i = saved
                 lhs = self.int_expr()
                 op = self.take()
                 rhs = self.int_expr()
                 return IntCmp(op, lhs, rhs)
-            val = self.take()
-            val_full = f"-{val}" if neg else val
-            raw_tok = f"{tok}{op}{val_full}"
-        else:
-            raw_tok = tok
-        m = ATOM_RE.match(raw_tok)
-        if not m:
-            raise SpecError(f"bad literal {raw_tok!r}")
-        nxt, var, op, val = bool(m.group(1)), m.group(2), m.group(3), m.group(4)
-        if var in KEYWORDS:
-            raise SpecError(f"bad literal {raw_tok!r} (keyword used as variable)")
-        return Lit(nxt, var, op, val)
+            if rhs_tok in ("(", "+") or self.t[self.i + 1:self.i + 2] in (["+"], ["-"]):
+                self.i = saved
+                lhs = self.int_expr()
+                op = self.take()
+                rhs = self.int_expr()
+                return IntCmp(op, lhs, rhs)
+            val_tok = self.take()
+            if val_tok in _NON_VAL:
+                raise SpecError(f"bad value {val_tok!r}")
+            if val_tok.startswith("next."):
+                rvar = val_tok[5:]
+                if not re.fullmatch(IDENT, rvar) or rvar in KEYWORDS:
+                    raise SpecError(f"bad variable {val_tok!r}")
+                return Lit(nxt, var, op, rvar, True)
+            if not re.fullmatch(r"[A-Za-z0-9_]+", val_tok):
+                raise SpecError(f"bad value {val_tok!r}")
+            return Lit(nxt, var, op, val_tok, False)
+        return Lit(nxt, var, None, None, False)
 
 
 def parse_expr(s: str, prec: str = "std", imp: str = "right"):
@@ -423,7 +446,26 @@ class Spec:
     compassions: list = field(default_factory=list)
 
 
+def _check_havoc_placement(root, *, allow_top: bool, top: bool = True) -> None:
+    if isinstance(root, Havoc):
+        if not allow_top:
+            raise SpecError("havoc() is only allowed in an action effect")
+        if not top:
+            raise SpecError("havoc() may only appear as a positive top-level conjunct of an action effect")
+        return
+    if isinstance(root, And):
+        _check_havoc_placement(root.a, allow_top=allow_top, top=top)
+        _check_havoc_placement(root.b, allow_top=allow_top, top=top)
+    elif isinstance(root, Not):
+        _check_havoc_placement(root.e, allow_top=allow_top, top=False)
+    elif isinstance(root, (Or, Imp, Iff)):
+        _check_havoc_placement(root.a, allow_top=allow_top, top=False)
+        _check_havoc_placement(root.b, allow_top=allow_top, top=False)
+
+
 def _check_expr(spec: Spec, root):
+    unch_vars: set[str] = set()
+    havoc_vars: set[str] = set()
     for node in _walk(root):
         if isinstance(node, Lit):
             if node.var not in spec.kinds:
@@ -431,21 +473,47 @@ def _check_expr(spec: Spec, root):
             kind = spec.kinds[node.var]
             if kind == "bool":
                 if node.op is not None:
-                    raise SpecError(f"comparison on bool var {node.var!r}")
+                    assert node.val is not None
+                    if not re.fullmatch(IDENT, node.val) or node.val in KEYWORDS:
+                        raise SpecError(f"bad boolean comparison rhs {node.val!r}")
+                    if node.val not in spec.kinds:
+                        raise SpecError(f"undeclared variable {node.val!r}")
+                    if spec.kinds[node.val] != "bool":
+                        raise SpecError(f"cannot compare bool {node.var!r} with {spec.kinds[node.val]} {node.val!r}")
+            elif kind == "enum":
+                if node.op is None:
+                    raise SpecError(f"bare enum var {node.var!r} used as literal")
+                assert node.val is not None
+                dom = spec.domains[node.var]
+                if not node.val_nxt and node.val in dom:
+                    if spec.kinds.get(node.val) == "enum":
+                        raise SpecError(f"ambiguous enum identifier {node.val!r}")
+                else:
+                    if not re.fullmatch(IDENT, node.val) or node.val in KEYWORDS:
+                        raise SpecError(f"value {node.val!r} not in domain of {node.var!r}")
+                    if node.val not in spec.kinds:
+                        raise SpecError(f"value {node.val!r} not in domain of {node.var!r}")
+                    if spec.kinds[node.val] != "enum":
+                        raise SpecError(f"cannot compare enum {node.var!r} with {spec.kinds[node.val]} {node.val!r}")
+                    if spec.domains[node.val] != dom:
+                        raise SpecError(f"enum domain mismatch between {node.var!r} and {node.val!r}")
             else:
                 if node.op is None:
-                    raise SpecError(f"bare {kind} var {node.var!r} used as literal")
+                    raise SpecError(f"bare int var {node.var!r} used as literal")
+                assert node.val is not None
                 dom = spec.domains[node.var]
-                v = int(node.val) if kind == "int" and re.fullmatch(r"-?\d+", node.val) else node.val
-                if v not in dom:
-                    # Could be comparing two int variables like `next.n == m`
-                    if kind == "int" and re.fullmatch(rf"(next\.)?({IDENT})", node.val):
-                        rnxt = node.val.startswith("next.")
-                        rvar = node.val[5:] if rnxt else node.val
-                        if spec.kinds.get(rvar) == "int":
-                            continue
-                    raise SpecError(f"value {node.val!r} not in domain of {node.var!r}")
+                if not node.val_nxt and re.fullmatch(r"-?\d+", node.val):
+                    if int(node.val) not in dom:
+                        raise SpecError(f"value {node.val!r} not in domain of {node.var!r}")
+                else:
+                    if not re.fullmatch(IDENT, node.val) or node.val in KEYWORDS:
+                        raise SpecError(f"value {node.val!r} not in domain of {node.var!r}")
+                    if node.val not in spec.kinds:
+                        raise SpecError(f"value {node.val!r} not in domain of {node.var!r}")
+                    if spec.kinds[node.val] != "int":
+                        raise SpecError(f"cannot compare int {node.var!r} with {spec.kinds[node.val]} {node.val!r}")
         elif isinstance(node, IntCmp):
+            seen_iv: list[tuple[bool, str]] = []
             for side in (node.a, node.b):
                 for iv in _walk_int(side):
                     if isinstance(iv, IntVar):
@@ -453,10 +521,42 @@ def _check_expr(spec: Spec, root):
                             raise SpecError(f"undeclared variable {iv.var!r}")
                         if spec.kinds[iv.var] != "int":
                             raise SpecError(f"arithmetic/ordered comparison on {spec.kinds[iv.var]} {iv.var!r}")
+                        key = (iv.nxt, iv.var)
+                        if key not in seen_iv:
+                            seen_iv.append(key)
+            if isinstance(node.a, IntVar) and isinstance(node.b, IntConst):
+                if node.b.value not in spec.domains[node.a.var]:
+                    raise SpecError(f"out-of-range int comparison on {node.a.var!r}: {node.b.value}")
+            elif isinstance(node.b, IntVar) and isinstance(node.a, IntConst):
+                if node.a.value not in spec.domains[node.b.var]:
+                    raise SpecError(f"out-of-range int comparison on {node.b.var!r}: {node.a.value}")
+            if len(seen_iv) > 2 or (
+                len(seen_iv) == 2
+                and not (
+                    node.op in ("==", "!=")
+                    and (
+                        (isinstance(node.a, IntVar) and (node.a.nxt, node.a.var) not in [(iv.nxt, iv.var) for iv in _walk_int(node.b) if isinstance(iv, IntVar)])
+                        or (isinstance(node.b, IntVar) and (node.b.nxt, node.b.var) not in [(iv.nxt, iv.var) for iv in _walk_int(node.a) if isinstance(iv, IntVar)])
+                    )
+                )
+            ):
+                prod = 1
+                for _, vn in seen_iv:
+                    prod *= len(spec.domains[vn])
+                    if prod > MAX_INT_CMP_PRODUCT:
+                        raise SpecError(f"int comparison product > {MAX_INT_CMP_PRODUCT}")
         elif isinstance(node, Unchanged):
             for v in node.vars:
                 if v not in spec.kinds:
                     raise SpecError(f"undeclared variable {v!r} in unchanged()")
+            unch_vars.update(node.vars)
+        elif isinstance(node, Havoc):
+            for v in node.vars:
+                if v not in spec.kinds:
+                    raise SpecError(f"undeclared variable {v!r} in havoc()")
+            havoc_vars.update(node.vars)
+    if unch_vars & havoc_vars:
+        raise SpecError(f"conflicting unchanged() and havoc() on {sorted(unch_vars & havoc_vars)[0]!r}")
 
 
 def _expand_includes(text: str, base_dir: Path | None, source_name: str | None) -> list[str]:
@@ -469,10 +569,19 @@ def _expand_includes(text: str, base_dir: Path | None, source_name: str | None) 
     def walk(src: str, cur_dir: Path | None) -> list[str]:
         out: list[str] = []
         for raw in spec_lines(src):
-            stripped = raw.strip()
-            if stripped == "include" or stripped.startswith("include "):
-                arg = stripped[7:].strip()
-                if not arg or "#" in arg:
+            s = raw.lstrip()
+            if s == "include" or s.startswith(("include ", "include\t", "include#")):
+                if s.startswith("include#"):
+                    raise SpecError(f"bad include {raw!r}")
+                after = s[7:]
+                h_idx = after.find("#")
+                if h_idx >= 0:
+                    if h_idx > 0 and after[h_idx - 1].isspace():
+                        after = after[:h_idx]
+                    else:
+                        raise SpecError(f"bad include {raw!r}")
+                arg = after.strip()
+                if not arg:
                     raise SpecError(f"bad include {raw!r}")
                 if cur_dir is None:
                     raise SpecError("include requires file-backed spec")
@@ -531,8 +640,8 @@ def parse_spec(
     fair_raw: list[tuple[str, str]] = []
 
     for raw in _expand_includes(text, base_dir, source_name):
-        line = raw.strip()
-        if not line or line.startswith("#"):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
             continue
         m = LINE_RE.match(line)
         if not m:
@@ -597,8 +706,9 @@ def parse_spec(
             actions_raw.append((aname, g_str.strip(), e_str.strip()))
         elif kw in ("fair", "weak_fair", "strong_fair"):
             fair_raw.append((kw, rest))
-        elif kw in ("init", "rule", "trans", "forbid", "eventually", "always_eventually"):
+        elif kw in ("init", "rule", "assume", "trans", "forbid", "invariant", "eventually", "always_eventually"):
             e = parse_expr(rest, prec, imp)
+            _check_havoc_placement(e, allow_top=False)
             if kw == "trans":
                 spec.trans.append(e)
             else:
@@ -608,9 +718,11 @@ def parse_spec(
                     if not isinstance(e, Imp):
                         raise SpecError("always_eventually needs `<trig> -> <goal>`")
                     spec.always_eventually.append((e.a, e.b))
+                elif kw == "invariant":
+                    spec.forbids.append(Not(e))
                 else:
-                    getattr(spec, {"init": "inits", "rule": "rules", "forbid": "forbids",
-                                   "eventually": "eventually"}[kw]).append(e)
+                    getattr(spec, {"init": "inits", "rule": "rules", "assume": "rules",
+                                   "forbid": "forbids", "eventually": "eventually"}[kw]).append(e)
         else:
             raise SpecError(f"unknown directive {kw!r}")
 
@@ -636,19 +748,24 @@ def parse_spec(
         if aname in spec.kinds or aname in actions_map:
             raise SpecError(f"duplicate/colliding action {aname!r}")
         g = parse_expr(g_str, prec, imp)
+        _check_havoc_placement(g, allow_top=False)
         if uses_next(g):
             raise SpecError(f"`next.` in action guard {aname!r}")
         eff = parse_expr(e_str, prec, imp)
+        _check_havoc_placement(eff, allow_top=True)
         modified = set()
         for node in _walk(eff):
-            if isinstance(node, Lit) and node.nxt:
-                modified.add(node.var)
+            if isinstance(node, Lit):
+                if node.nxt:
+                    modified.add(node.var)
+                if node.val_nxt and node.val is not None:
+                    modified.add(node.val)
             elif isinstance(node, IntCmp):
                 for side in (node.a, node.b):
                     for iv in _walk_int(side):
                         if isinstance(iv, IntVar) and iv.nxt:
                             modified.add(iv.var)
-            elif isinstance(node, Unchanged):
+            elif isinstance(node, (Unchanged, Havoc)):
                 modified.update(node.vars)
         frame = tuple(v for v in spec.order if v not in modified)
         act = Action(aname, g, eff, frame)
@@ -663,7 +780,9 @@ def parse_spec(
             elif is_ident and arg not in spec.kinds:
                 raise SpecError(f"undeclared var/action {arg!r} in fair")
             else:
-                spec.justices.append(parse_expr(arg, prec, imp))
+                fe = parse_expr(arg, prec, imp)
+                _check_havoc_placement(fe, allow_top=False)
+                spec.justices.append(fe)
         elif kw == "weak_fair":
             if is_ident and arg in actions_map:
                 act = actions_map[arg]
@@ -672,6 +791,7 @@ def parse_spec(
                 raise SpecError(f"unknown action {arg!r} in weak_fair")
             else:
                 e = parse_expr(arg, prec, imp)
+                _check_havoc_placement(e, allow_top=False)
                 if not isinstance(e, Imp):
                     raise SpecError("weak_fair needs action or `<enabled> -> <taken>`")
                 spec.justices.append(Or(Not(e.a), e.b))
@@ -683,6 +803,7 @@ def parse_spec(
                 raise SpecError(f"unknown action {arg!r} in strong_fair")
             else:
                 e = parse_expr(arg, prec, imp)
+                _check_havoc_placement(e, allow_top=False)
                 if not isinstance(e, Imp):
                     raise SpecError("strong_fair needs action or `<enabled> -> <taken>`")
                 spec.compassions.append((e.a, e.b))
@@ -720,6 +841,8 @@ def _compile(spec: Spec, e):
     if isinstance(e, ActionTaken):
         target = e.name
         return lambda c, n, a=None: a == target
+    if isinstance(e, Havoc):
+        return lambda c, n, a=None: True
     if isinstance(e, Unchanged):
         vs = e.vars
         return lambda c, n, a=None: all(c[v] == n[v] for v in vs)
@@ -741,13 +864,20 @@ def _compile(spec: Spec, e):
         var, nxt = e.var, e.nxt
         if e.op is None:
             return (lambda c, n, a=None: n[var]) if nxt else (lambda c, n, a=None: c[var])
-        if spec.kinds[var] == "int" and re.fullmatch(rf"(next\.)?({IDENT})", e.val) and not re.fullmatch(r"-?\d+", e.val):
-            rnxt = e.val.startswith("next.")
-            rvar = e.val[5:] if rnxt else e.val
+        assert e.val is not None
+        kind = spec.kinds[var]
+        is_var_rhs = (
+            e.val_nxt
+            or kind == "bool"
+            or (kind == "enum" and e.val not in spec.domains[var])
+            or (kind == "int" and not re.fullmatch(r"-?\d+", e.val))
+        )
+        if is_var_rhs:
+            rvar, rnxt = e.val, e.val_nxt
             if e.op == "==":
                 return lambda c, n, a=None: (n[var] if nxt else c[var]) == (n[rvar] if rnxt else c[rvar])
             return lambda c, n, a=None: (n[var] if nxt else c[var]) != (n[rvar] if rnxt else c[rvar])
-        val = int(e.val) if spec.kinds[var] == "int" else e.val
+        val = int(e.val) if kind == "int" else e.val
         if e.op == "==":
             return (lambda c, n, a=None: n[var] == val) if nxt else (lambda c, n, a=None: c[var] == val)
         return (lambda c, n, a=None: n[var] != val) if nxt else (lambda c, n, a=None: c[var] != val)

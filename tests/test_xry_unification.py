@@ -303,12 +303,65 @@ class HavocActionEffectTest(unittest.TestCase):
             ("var havoc\nforbid true\n", "reserved word"),
             ("enum s = a | havoc\nforbid s==a\n", "reserved word"),
             ("var x\naction havoc: true => next.x\nforbid x\n", "reserved word"),
+            # Nested/negated/non-conjunctive havoc in action effect must be rejected
+            (
+                header + "action a: true => not havoc(x)\nforbid x\n",
+                "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
+            ),
+            (
+                header + "action a: true => next.x or havoc(e)\nforbid x\n",
+                "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
+            ),
+            (
+                header + "action a: true => havoc(x) or next.x\nforbid x\n",
+                "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
+            ),
+            (
+                header + "action a: true => havoc(x) -> next.x\nforbid x\n",
+                "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
+            ),
+            (
+                header + "action a: true => next.x -> havoc(e)\nforbid x\n",
+                "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
+            ),
+            (
+                header + "action a: true => next.x <-> havoc(e)\nforbid x\n",
+                "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
+            ),
+            (
+                header + "action a: true => not (next.x and havoc(e))\nforbid x\n",
+                "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
+            ),
+            (
+                header + "action a: true => (next.x and havoc(e)) or next.n == 0\nforbid x\n",
+                "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
+            ),
+            (header + "action a: true => x == havoc\nforbid x\n", "Reserved word 'havoc'"),
+            (header + "action a: true => havoc == x\nforbid x\n", "Expected `(`, got '=='"),
         ]
         for text, frag in bad_cases:
             with self.subTest(frag=frag, text=text):
                 with self.assertRaises(XrySpecError) as cm:
                     bc.parse_spec(text)
                 self.assertIn(frag, str(cm.exception))
+
+        # Positive top-level conjunction forms (including parenthesized conjuncts) remain valid,
+        # and CLI rejects `not havoc(x)` / `a or havoc(x)` with exit 2.
+        valid_conj = (
+            "mode bmc\nsteps 1\nvar x\nenum e = a | b\nint n 0..1\n"
+            "init not x and e==a and n==0\n"
+            "action step: true => (havoc(x)) and (next.e==b and havoc(n))\n"
+            "forbid x and e==b and n==1\n"
+        )
+        self.assertEqual(runner.verify_text(valid_conj).status, "VIOLATION")
+
+        with tempfile.TemporaryDirectory() as td:
+            for idx, bad_eff in enumerate(("not havoc(x)", "next.x or havoc(x)")):
+                p = Path(td) / f"bad_havoc_{idx}.xry"
+                p.write_text(f"mode bmc\nsteps 1\nvar x\ninit not x\naction a: true => {bad_eff}\nforbid x\n")
+                proc = run_cli("check", str(p))
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertIn("[xiryu] SPEC ERROR:", proc.stderr)
 
     def test_domain_tv_with_havoc_and_expr_reader(self):
         sem = {
@@ -633,6 +686,37 @@ class TrailingCommentTest(unittest.TestCase):
                 with self.assertRaises(XrySpecError) as cm2:
                     bc.parse_spec(bad_line)
                 self.assertIn(f"line {line_no}:", str(cm2.exception))
+
+    def test_include_requires_whitespace_before_trailing_hash_comment(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # Even if a decoy file named `foo` exists on disk, `include foo#bar.xry` MUST fail
+            # rather than stripping `#bar.xry` and silently loading `foo`!
+            (root / "foo").write_text("var a\ninit not a\n")
+            (root / "foo.xry").write_text("var a\ninit not a\n")
+
+            for bad_inc in (
+                "include foo#bar.xry\nforbid a\n",
+                "include foo#bar.xry # trailing comment\nforbid a\n",
+                "include#foo.xry\nforbid a\n",
+            ):
+                with self.subTest(bad_inc=bad_inc):
+                    p_bad = root / "main_bad.xry"
+                    p_bad.write_text(bad_inc)
+                    with self.assertRaises(XrySpecError) as cm:
+                        bc.parse_spec(bad_inc, base_dir=root, source_name="main_bad.xry")
+                    self.assertIn("invalid '#' in include path; separate trailing comments with whitespace", str(cm.exception))
+                    proc = run_cli("check", str(p_bad))
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertIn("[xiryu] SPEC ERROR:", proc.stderr)
+
+            # Whitespace before `#` works (` ` or `\t`)
+            for sep in (" ", "\t"):
+                p_ok = root / "main_ok.xry"
+                p_ok.write_text(f"mode bmc\nsteps 0\ninclude foo.xry{sep}# trailing#comment\nforbid a\n")
+                proc_ok = run_cli("check", str(p_ok))
+                self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+                self.assertEqual(result_line(proc_ok.stdout), "VERIFIED")
 
 
 if __name__ == "__main__":
