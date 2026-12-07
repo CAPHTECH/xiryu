@@ -503,6 +503,324 @@ class TTBridgeProofTest(unittest.TestCase):
         self.assertIn("QED [add_zero_right]", proc.stdout)
         self.assertIn("VERIFIED (ALL THEOREMS QED)", proc.stdout)
 
+    def test_bounded_nat_quorum_overlap_and_unclamped_refl_soundness(self):
+        with tempfile.TemporaryDirectory() as td:
+            out_q = Path(td) / "quorum_overlap.xrytt"
+            proc = run_cli(
+                "prove",
+                "--nat-var",
+                "n=1..5",
+                "--nat-var",
+                "q1=0..5",
+                "--nat-var",
+                "q2=0..5",
+                "--implies",
+                "2 * q1 > n and 2 * q2 > n and q1 <= n and q2 <= n",
+                "q1 + q2 > n",
+                "--name",
+                "quorum_overlap",
+                "-o",
+                str(out_q),
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+            self.assertIn("QED [quorum_overlap]", proc.stdout)
+            self.assertIn("VERIFIED (ALL THEOREMS QED)", proc.stdout)
+            self.assertTrue(out_q.is_file())
+
+            text = out_q.read_text(encoding="utf-8")
+            self.assertIn(
+                "(def quorum_overlap\n  (Pi ((n Nat) (q1 Nat) (q2 Nat)) (Eq Nat (App bimp ",
+                text,
+            )
+            self.assertIn("(App band (App le_nat n 5) (App le_nat 1 n))", text)
+            self.assertIn("(App le_nat q1 5)", text)
+            self.assertIn("(App le_nat q2 5)", text)
+
+            # Standalone kernel recheck of emitted `.xrytt`
+            recheck = run_cli("prove", str(out_q))
+            self.assertEqual(recheck.returncode, 0, recheck.stdout + recheck.stderr)
+            self.assertEqual(result_line(recheck.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+            self.assertIn("QED [quorum_overlap]", recheck.stdout)
+
+        # Verify EVERY `(Refl Nat (Succ Zero))` leaf (< lo, in [lo, hi], and symbolic > hi tail)
+        # in a synthesized unclamped bounded-Nat + Bool proof is checked by `xiryu-tt`.
+        res = tt_bridge.synthesize_proof(
+            "implies",
+            "active and x >= 1",
+            "x + 1 >= 2 and x <= 2",
+            name="bounded_leaf_soundness",
+            nat_vars=("x=1..2",),
+        )
+        self.assertEqual(res.status, "VERIFIED", res.detail)
+        thm_start = res.xrytt_text.index("(def bounded_leaf_soundness")
+        prefix = res.xrytt_text[:thm_start]
+        thm_body = res.xrytt_text[thm_start:]
+        needle = "(Refl Nat (Succ Zero))"
+        pos = 0
+        mutated_leaves = 0
+        while True:
+            idx = thm_body.find(needle, pos)
+            if idx == -1:
+                break
+            mutated_leaves += 1
+            mutated = prefix + thm_body[:idx] + "(Refl Nat Zero)" + thm_body[idx + len(needle) :]
+            bad_res = tt_bridge.verify_xrytt_text(mutated)
+            self.assertEqual(bad_res.status, "REJECTED", f"leaf #{mutated_leaves} was not rejected")
+            pos = idx + len(needle)
+        # x=0 (< lo) -> 1 leaf; x=1 (active=0,1) -> 2 leaves; x=2 (active=0,1) -> 2 leaves; x>=3 tail -> 1 leaf
+        self.assertEqual(mutated_leaves, 6)
+
+    def test_bounded_nat_arithmetic_comparisons_and_domain_macros(self):
+        cases = [
+            (
+                "distributive_law",
+                ("a=0..3", "b=0..3", "c=0..3"),
+                None,
+                "equiv",
+                "(a + b) * c == a * c + b * c",
+                "true",
+            ),
+            (
+                "all_six_nat_cmps",
+                ("x=0..4", "y=0..4"),
+                None,
+                "equiv",
+                "(x < y) and ((x >= y) == (not (x < y)))",
+                "(x <= y and x != y) and (y > x) and not (x == y)",
+            ),
+            (
+                "singleton_hi_16_and_lit_64",
+                ("x=16..16",),
+                None,
+                "implies",
+                "x * 4 == 64",
+                "x + 48 >= 64 and not (x != 16)",
+            ),
+            (
+                "reserved_tt_and_prelude_nat_names",
+                ("Nat=1..2", "mul=0..2"),
+                None,
+                "implies",
+                "2 * mul >= Nat",
+                "mul >= 1",
+            ),
+            (
+                "config_policy_spof_macro_call",
+                ("replicas=0..5",),
+                "config_policy",
+                "equiv",
+                "no_single_point_of_failure(replicas) when prod",
+                "prod -> replicas >= 2",
+            ),
+            (
+                "config_policy_spof_macro_stmt",
+                ("replicas=0..4",),
+                "config_policy",
+                "implies",
+                "no_single_point_of_failure replicas + 1 when active",
+                "active -> replicas >= 1",
+            ),
+            (
+                "exact_256_case_cap_boundary",
+                ("n=0..15",),
+                None,
+                "implies",
+                "b1 and b2 and b3 and b4 and n <= 15",
+                "n < 16 and b1",
+            ),
+        ]
+        for thm_name, nat_vars, dom, kind, lhs, rhs in cases:
+            with self.subTest(theorem=thm_name):
+                cli_args = ["prove"]
+                for nv in nat_vars:
+                    cli_args.extend(["--nat-var", nv])
+                if dom is not None:
+                    cli_args.extend(["--domain", dom])
+                cli_args.extend([f"--{kind}", lhs, rhs, "--name", thm_name])
+                proc = run_cli(*cli_args)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+                self.assertIn(f"QED [{thm_name}]", proc.stdout)
+                self.assertIn("VERIFIED (ALL THEOREMS QED)", proc.stdout)
+
+    def test_bounded_nat_counterexample_rejected_exit_1(self):
+        with tempfile.TemporaryDirectory() as td:
+            out_bad = Path(td) / "bad_quorum.xrytt"
+            # Weakening `>` to `>=` (`2 * q1 >= n and 2 * q2 >= n`) fails at even n (e.g. n=4, q1=2, q2=2)
+            proc = run_cli(
+                "prove",
+                "--nat-var",
+                "n=4..5",
+                "--nat-var",
+                "q1=0..5",
+                "--nat-var",
+                "q2=0..5",
+                "--implies",
+                "2 * q1 >= n and 2 * q2 >= n and q1 <= n and q2 <= n",
+                "q1 + q2 > n",
+                "-o",
+                str(out_bad),
+            )
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "REJECTED")
+            self.assertIn("Counterexample: n=4, q1=2, q2=2: lhs=true, rhs=false", proc.stdout)
+            self.assertFalse(out_bad.exists())
+
+            # Mixed Nat + Bool counterexample includes both integer and boolean assignments
+            proc_mix = run_cli(
+                "prove",
+                "--nat-var",
+                "r=1..3",
+                "--implies",
+                "enforced and r >= 1",
+                "r >= 2",
+            )
+            self.assertEqual(proc_mix.returncode, 1, proc_mix.stdout + proc_mix.stderr)
+            self.assertEqual(result_line(proc_mix.stdout, "[xiryu-tt] Result: "), "REJECTED")
+            self.assertIn("Counterexample: r=1, enforced=true: lhs=true, rhs=false", proc_mix.stdout)
+
+    def test_bounded_nat_sort_separation_subtraction_and_cap_errors_exit_2(self):
+        # 1. Subtraction and negative integer literals -> exit 2 with rewrite guidance
+        for label, expr in (
+            ("binary_sub", "n - 1 <= 2"),
+            ("neg_literal_lhs", "-1 <= n"),
+            ("neg_literal_rhs", "n == -2"),
+            ("sub_in_parens", "(n - 0) == n"),
+        ):
+            with self.subTest(sub_case=label):
+                proc = run_cli("prove", "--nat-var", "n=0..3", "--equiv", expr, "true")
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertEqual(proc.stdout, "")
+                self.assertIn("[xiryu] ERROR:", proc.stderr)
+                self.assertIn("subtraction on Nat is not supported in prove", proc.stderr)
+                self.assertIn("rewrite 'a - b <= c' as 'a <= b + c'", proc.stderr)
+
+        # 2. Strict two-sorted separation (Nat in Bool context, Bool/untyped in Nat context, literal/Peano caps)
+        bad_formulas = [
+            ("nat_in_and", ("--nat-var", "n=0..2", "--equiv", "n and true", "true")),
+            ("nat_in_or", ("--nat-var", "n=0..2", "--equiv", "false or n", "true")),
+            ("nat_in_not", ("--nat-var", "n=0..2", "--equiv", "not n", "false")),
+            ("nat_in_imp", ("--nat-var", "n=0..2", "--equiv", "n -> true", "true")),
+            ("nat_in_iff", ("--nat-var", "n=0..2", "--equiv", "n <-> n", "true")),
+            ("nat_top_level", ("--nat-var", "n=0..2", "--implies", "n", "n")),
+            ("int_lit_top_level", ("--nat-var", "n=0..2", "--equiv", "0", "false")),
+            ("bool_var_in_add", ("--nat-var", "n=0..2", "--equiv", "a and (a + 1 == 2)", "false")),
+            ("undeclared_in_add", ("--nat-var", "n=0..2", "--equiv", "m + 1 == 2", "false")),
+            ("bool_expr_in_mul", ("--nat-var", "n=0..2", "--equiv", "(a or b) * 2 == 0", "false")),
+            ("bool_const_in_lt", ("--nat-var", "n=0..2", "--equiv", "true < 2", "true")),
+            ("bool_var_in_le", ("--nat-var", "n=0..2", "--equiv", "n <= a", "true")),
+            ("nat_eq_bool_const", ("--nat-var", "n=0..2", "--equiv", "n == true", "false")),
+            ("nat_neq_bool_var", ("--nat-var", "n=0..2", "--equiv", "a or (n != a)", "true")),
+            ("untyped_eq_with_nat_var", ("--nat-var", "n=0..2", "--equiv", "(n == 1) and (x == y)", "false")),
+            ("chained_nat_le", ("--nat-var", "n=0..5", "--equiv", "1 <= n <= 5", "true")),
+            ("lit_over_64", ("--nat-var", "n=0..2", "--equiv", "n <= 65", "true")),
+            ("peano_product_over_1024", ("--nat-var", "n=0..1", "--equiv", "64 * 64 == 0", "false")),
+            ("division_op", ("--nat-var", "n=0..2", "--equiv", "n / 2 == 0", "true")),
+            ("adjacent_digit_ident", ("--nat-var", "q1=0..2", "--equiv", "2q1 > 1", "true")),
+            (
+                "nat_var_to_flag_macro",
+                ("--domain", "workflow", "--nat-var", "n=0..2", "--equiv", "forbid_flag(n)", "true"),
+            ),
+            (
+                "undeclared_to_int_macro",
+                (
+                    "--domain",
+                    "config_policy",
+                    "--nat-var",
+                    "n=0..2",
+                    "--equiv",
+                    "no_single_point_of_failure(other_var)",
+                    "true",
+                ),
+            ),
+        ]
+        for label, extra in bad_formulas:
+            with self.subTest(sort_case=label):
+                proc = run_cli("prove", *extra)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertEqual(proc.stdout, "")
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertIn("[xiryu] ERROR:", proc.stderr)
+
+        # 3. Invalid `--nat-var` CLI flags, malformed specs, bounds > 16, and domain product > 256 -> exit 2
+        proof_path = str(EXAMPLES / "poc_theorem/add_zero.xrytt")
+        bad_cli = [
+            ("nat_var_alone", ("prove", "--nat-var", "n=0..2")),
+            ("nat_var_with_xrytt", ("prove", proof_path, "--nat-var", "n=0..2")),
+            ("missing_eq", ("prove", "--nat-var", "n", "--equiv", "true", "true")),
+            ("missing_dots", ("prove", "--nat-var", "n=2", "--equiv", "true", "true")),
+            ("extra_dots", ("prove", "--nat-var", "n=0..1..2", "--equiv", "true", "true")),
+            ("lo_gt_hi", ("prove", "--nat-var", "n=4..3", "--equiv", "true", "true")),
+            ("neg_lo", ("prove", "--nat-var", "n=-1..3", "--equiv", "true", "true")),
+            ("hi_over_16", ("prove", "--nat-var", "n=0..17", "--equiv", "true", "true")),
+            ("bad_ident_digit", ("prove", "--nat-var", "1n=0..2", "--equiv", "true", "true")),
+            ("double_underscore", ("prove", "--nat-var", "a__b=0..2", "--equiv", "true", "true")),
+            ("kw_true", ("prove", "--nat-var", "true=0..2", "--equiv", "true", "true")),
+            ("kw_and", ("prove", "--nat-var", "and=0..2", "--equiv", "true", "true")),
+            ("kw_state", ("prove", "--nat-var", "state=0..2", "--equiv", "true", "true")),
+            ("duplicate_nat_var", ("prove", "--nat-var", "n=0..2", "--nat-var", "n=0..3", "--equiv", "n == 0", "n <= 0")),
+            ("newline_in_nat_var", ("prove", "--nat-var", "n=0..2\n", "--equiv", "true", "true")),
+            (
+                "macro_name_collision",
+                ("prove", "--domain", "workflow", "--nat-var", "forbid_flag=0..1", "--equiv", "true", "true"),
+            ),
+            (
+                "nat_product_289_over_256",
+                ("prove", "--nat-var", "a=0..16", "--nat-var", "b=0..16", "--equiv", "a + b == b + a", "true"),
+            ),
+            (
+                "mixed_bool_nat_512_over_256",
+                (
+                    "prove",
+                    "--nat-var",
+                    "n=0..15",
+                    "--implies",
+                    "b1 and b2 and b3 and b4 and b5 and n <= 15",
+                    "b1",
+                ),
+            ),
+        ]
+        for label, args in bad_cli:
+            with self.subTest(cli_case=label):
+                proc = run_cli(*args)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertEqual(proc.stdout, "")
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertIn("[xiryu] ERROR:", proc.stderr)
+
+    def test_ast_no_unused_imports_or_dead_helpers(self):
+        import ast
+
+        repo_root = Path(__file__).resolve().parent.parent
+        public_exports = {
+            "xiryu.py": set(),
+            "xiryu-forge/tt_bridge.py": {
+                "synthesize_bundle",
+                "run_prove_bridge_cli",
+            },
+        }
+        for rel, allowed_top in public_exports.items():
+            src = (repo_root / rel).read_text(encoding="utf-8")
+            tree = ast.parse(src, filename=rel)
+            defs: dict[str, int] = {}
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                    defs[node.name] = node.lineno
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        defs[alias.asname or alias.name.split(".")[0]] = node.lineno
+                elif isinstance(node, ast.ImportFrom) and node.module != "__future__":
+                    for alias in node.names:
+                        defs[alias.asname or alias.name] = node.lineno
+            loaded = {
+                n.id
+                for n in ast.walk(tree)
+                if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+            }
+            unused = {k: ln for k, ln in defs.items() if k not in loaded and k not in allowed_top}
+            self.assertEqual(unused, {}, f"unused top-level definitions/imports in {rel}: {unused}")
+
 
 if __name__ == "__main__":
     unittest.main()

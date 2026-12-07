@@ -222,6 +222,14 @@ def main() -> None:
         help="With --equiv / --implies, theorem name for the synthesized .xrytt definition",
     )
     p_prove.add_argument(
+        "--nat-var",
+        action="append",
+        dest="nat_vars",
+        default=None,
+        metavar="NAME=LO..HI",
+        help="With --equiv / --implies, declare a bounded Nat variable NAME in LO..HI (repeatable, 0 <= LO <= HI <= 16)",
+    )
+    p_prove.add_argument(
         "-o",
         "--out",
         dest="out",
@@ -635,6 +643,7 @@ def _dispatch(args: argparse.Namespace) -> None:
                     domain=args.domain,
                     name=args.name,
                     out_path=args.out,
+                    nat_vars=args.nat_vars,
                 )
             )
         bad_bridge_flags = [
@@ -642,6 +651,7 @@ def _dispatch(args: argparse.Namespace) -> None:
             for flag, active in (
                 ("--domain", args.domain is not None),
                 ("--name", args.name is not None),
+                ("--nat-var", bool(args.nat_vars)),
                 ("-o/--out", args.out is not None),
             )
             if active
