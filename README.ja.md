@@ -32,8 +32,8 @@
 | **アクションと複数ファイル分割** | `xiryu-forge` (Tseitin CNF) | 一般のブール式（`and`, `or`, `not`, `->`, `<->`, `()`, `true`, `false`）、`var ==/!= var`・`enum ==/!= enum`、有界整数算術・比較（範囲外定数との直接比較は両辺対称で `SPEC ERROR`）、`rule`/`assume`、`forbid`/`invariant`、`unchanged(...)` と正のトップレベル連言の `havoc(...)`、自動フレーム条件付きの `action name: guard => effect`、行末 `#` コメント（`include` 行では直前の空白が必須）、`include` によるモデル共有と複数 `.xry` の一括 `check` |
 | **メタ検証（Mutation Testing）** | `xiryu-forge/mutator.py` & `declarative_meta.py` | `.xry`（`rule`/`assume`/`trans`/`action`/公平性の欠損）および宣言的 `.dsl`（`meta --domain`: 到達可能性検査＋ガード・条件節・`apply` 効果・抽出設定のミューテーション、`# meta:allow-redundant` 対応）で検証の甘さや死んだ分岐を検知 |
 | **安全性詳細化（Refinement）** | `xiryu-forge/refine.py` + `xiryu-kernel` | `.xry` 同士・宣言的 `.dsl` 同士・混在仕様（`refine [--domain D] [--design-domain D1] [--req-domain D2]`）のスタッタリング安全性詳細化を、1 ステップ DRAT 翻訳検証＋DRAT 証明で検査 |
-| **依存型による定理証明 & 証明ブリッジ** | `xiryu-tt` + `tt_bridge.py` | `NatRec` / `EqRec` による演繹的定理証明に加え、`prove --equiv` / `--implies [--domain D] [--name N] [-o OUT.xrytt]` でブール式・宣言的マクロ法則の入れ子 `NatRec` 証明を合成し `xiryu-tt` で検証（`<->` 同値、両辺が静的に `Bool` と確定する場合のみ `==`/`!=` を許可、`examples/poc_tt_bridge/macro_laws.xrytt`） |
-| **宣言的 DSFL（`.toml`、標準推奨）** | `declarative_domain.py` + `declarative_templates/` | **標準推奨**の単一 TOML ドメイン言語（`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`、Python 不要）。変数捕捉を防ぐ α リネーム付き `[exprs.*]`/`[effects.*]`/`[properties.*]` マクロ、有界 `pool`（量化子・`count`・パラメータ付きアクション）、FIFO `queue`、欠落/重複対応 `bag`、`bmc`/`induction`/`ltl`/`ltl_complete`、1 ステップ DRAT 翻訳検証＋明示探索照合、およびフェイルクローズな Compose / Kubernetes（安全な許可リスト方式の `--ignore-kind` 対応）/ Terraform 設定抽出 CLI（`xiryu domain extract`）に対応 |
+| **依存型による定理証明 & 証明ブリッジ** | `xiryu-tt` + `tt_bridge.py` | `NatRec` / `EqRec` による演繹的定理証明に加え、`prove --equiv` / `--implies [--domain D] [--name N] [-o OUT.xrytt]` で独立な命題ブール原子上のブール式・代数的マクロ法則の入れ子 `NatRec` 証明を合成し `xiryu-tt` で検証（`<->` 同値、両辺が静的に `Bool` と確定する場合のみ `==`/`!=` を許可し連鎖 `a == b == c` や `flag:` 接頭辞なしの `state_or_flag` 引数比較を拒否、平坦な結合的 `and`/`or`/`<->` 連鎖は深さ上限 `64` に非加算、`examples/poc_tt_bridge/macro_laws.xrytt`） |
+| **宣言的 DSFL（`.toml`、標準推奨）** | `declarative_domain.py` + `declarative_templates/` | **標準推奨**の単一 TOML ドメイン言語（`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`、Python 不要）。変数捕捉を防ぐ α リネーム付き `[exprs.*]`/`[effects.*]`/`[properties.*]` マクロ、有界 `pool`（量化子・`count`・パラメータ付きアクション）、FIFO `queue`、欠落/重複対応 `bag`、`bmc`/`induction`/`ltl`/`ltl_complete`、1 ステップ DRAT 翻訳検証＋明示探索照合、およびフェイルクローズな Compose / Kubernetes（20 Kind の受動的リソース許可リスト＋`apiVersion` 検証付き `--ignore-kind` 対応）/ Terraform 設定抽出 CLI（`xiryu domain extract`）に対応 |
 | **カスタム Python DSFL（エスケープハッチ）** | `domain_engine.py` + `domains/<name>/` | 自由構文向け**基準実装／エスケープハッチ**（同梱 `domains/approval_flow/` は `horizon` ステップまでの有界 BMC）。差分テスト（固定＋毎回新規シード）と `faults.py` 故障注入ゲート、独立実装 `reference.py`、および仕様ごとの 1 ステップ DRAT 翻訳検証（`domain_tv.py`）がすべて一致したときだけ結果を出す |
 
 ---
@@ -87,6 +87,7 @@ python3 xiryu.py check --auto-steps examples/poc_peterson/peterson_liveness.xry
 python3 xiryu.py meta --depth 6 examples/poc_approval/approval.xry
 
 # 依存型カーネルによる定理証明 & ブール式・マクロ法則の証明ブリッジ -> VERIFIED (ALL THEOREMS QED), 終了コード 0
+# （`prove --domain` は展開後マクロの自由識別子を独立な命題ブール原子として扱い代数的マクロ恒等式を証明。排他的 one-hot な `state_machine` 状態制約は `check --domain` で検証）
 python3 xiryu.py prove examples/poc_theorem/add_zero.xrytt
 python3 xiryu.py prove examples/poc_tt_bridge/macro_laws.xrytt
 python3 xiryu.py prove --equiv "require_before(paid, approved)" "not paid or approved" --domain workflow --name req_before_law
@@ -135,9 +136,9 @@ python3 xiryu.py domain new my_domain requirements.md --llm-cmd "claude -p"
 | | `ERROR: ... no verdict ... could not confirm within its budget` | 2 | `reference.py` の探索が `--reference-timeout`（既定 60 秒）または `--reference-memory`（既定 2048 MiB）を超え、しかも翻訳検証に合格していない（または使えない）。翻訳検証に合格している場合は上の 2 行を参照。 |
 | `meta` | `[meta] ...` の各行 | 0 / 1 / 2（`--domain` 時は 3 / 4 も） | `.xry`: `rule` / `assume` / `trans` / `fair` / `weak_fair` / `strong_fair` の各行を消したもの、および各 `action` のガードを `true` にしたもの。0: 元の仕様が VERIFIED で、ミュータントが1つ以上あり、すべてが `VIOLATION`（`PASS (caught)`）。1: 元の仕様が VERIFIED でない（`FAIL`）、ミュータントが1つもない（`FAIL`）、またはミュータントが VERIFIED のまま（`WARN`）か `UNDECIDED`。2: SPEC ERROR / ERROR。`--domain`（宣言的 `.toml` DSFL）時は BFS 到達可能性検査＋ガード・条件節・`apply` 効果・抽出設定ミューテーションを実行（`ASSUME-REQUIRED` は情報提供用の監査フラグであり、`survived == 0` なら `--strict` 下でも終了コード `0`。直前行・行末の `# meta:allow-redundant[:all]` に対応。詳細は [docs/declarative-dsfl.en.md](docs/declarative-dsfl.en.md)）。 |
 | `refine [--domain D] [--design-domain D1] [--req-domain D2] <design> <req> <map.txt>` | `REFINES` / `REFINEMENT VIOLATION` / エラー | 0 / 1 / 2 | [安全性の詳細化](docs/refinement.en.md)を `.xry` または宣言的 `.dsl`（事前に 1 ステップ DRAT 翻訳検証を実行）間で検査する。カーネルが受理した DRAT 証明か、ドメイン表記で再評価した反例を根拠に判定する（Python DSFL は終了コード 2）。 |
-| `prove` | `VERIFIED` | 0 | 単体 `<proof.xrytt>`: すべての `(def ...)` が `xiryu-tt` で型検査に通った。証明ブリッジ（`--equiv` / `--implies <lhs> <rhs> [--domain D] [--name N] [-o OUT.xrytt]`）: 合成した入れ子 `NatRec` 証明が `xiryu-tt` で受理された（`QED [<name>]`。prelude 名と衝突する引数名は α リネーム）。 |
+| `prove` | `VERIFIED` | 0 | 単体 `<proof.xrytt>`: すべての `(def ...)` が `xiryu-tt` で型検査に通った。証明ブリッジ（`--equiv` / `--implies <lhs> <rhs> [--domain D] [--name N] [-o OUT.xrytt]`）: 合成した入れ子 `NatRec` 証明が `xiryu-tt` で受理された（`QED [<name>]`。prelude 名と衝突する引数名は α リネーム。`--domain` は `workflow` の `require_before(paid, approved)` など展開後マクロ内の自由識別子を独立な命題ブール原子として評価しフラグ上の代数的マクロ恒等式を証明する一方、`state_machine` の排他的 one-hot 状態不変条件は `check --domain` が担う）。 |
 | | `REJECTED` | 1 | 単体: 型検査に通らない def がある、または構文解析できない（先行する `QED [name]` 行は表示）。証明ブリッジ: 同値・含意が成り立たない（真理値表の反例 `Counterexample: ...` を出力）。 |
-| | `ERROR` | 2 | `xiryu-tt` がない、ファイル読み書き失敗、ブリッジ引数・式の不正（自由ブール変数 7 個以上、入れ子深さ `64` 超、CLI 式内の `#` コメントや改行・制御文字、無制約識別子や `state`/`enum` に対する `==`/`!=`〔ブール同値には `<->` を使用〕、`--domain` への Python DSFL 指定など）、または `xiryu-tt` のシグナル終了・想定外終了コード。 |
+| | `ERROR` | 2 | `xiryu-tt` がない、ファイル読み書き失敗、ブリッジ引数・式の不正（自由ブール変数 7 個以上、真の入れ子深さ `64` 超〔平坦な結合的 `and`/`or`/`<->` 連鎖は深さ上限 64 に数えない〕、CLI 式内の `#` コメントや改行・制御文字、連鎖比較 `a == b == c`、無制約識別子・`flag:` 接頭辞なしの `state_or_flag` マクロ引数・`state`/`enum` に対する `==`/`!=`〔ブール同値には `<->` を使用〕、`--domain` への Python DSFL 指定など）、または `xiryu-tt` のシグナル終了・想定外終了コード。 |
 
 コマンドライン引数の誤り（argparse）も終了コード 2 です。
 
