@@ -32,7 +32,7 @@ SUPPORTED_POLICIES: tuple[str, ...] = (
     "soft_delete_integrity",
 )
 
-MAX_HORIZON = 20
+MAX_HORIZON = 32
 MAX_TABLES = 4
 MAX_COLS_PER_TABLE = 6
 MAX_TOTAL_COLS = 12
@@ -290,8 +290,13 @@ def _tokenize_sql(text: str, filename: str, dialect: str) -> list[Token]:
         start_line = line
         start_col = cur_col(i)
 
-        # Line comment `-- ...`
-        if ch == "-" and i + 1 < n and text[i + 1] == "-":
+        # Line comment `-- ...` (MySQL requires whitespace or EOF immediately after `--`)
+        if (
+            ch == "-"
+            and i + 1 < n
+            and text[i + 1] == "-"
+            and (dialect != "mysql" or i + 2 == n or text[i + 2] in " \t\r\n\f\v")
+        ):
             end = text.find("\n", i + 2)
             if end == -1:
                 end = n
@@ -360,16 +365,22 @@ def _tokenize_sql(text: str, filename: str, dialect: str) -> list[Token]:
                     snip,
                 )
             j = i + 2
+            depth = 1
             closed = False
             while j < n:
                 if text[j] == "\n":
                     line += 1
                     line_start = j + 1
                     j += 1
-                elif text[j] == "*" and j + 1 < n and text[j + 1] == "/":
+                elif dialect == "postgres" and text[j] == "/" and j + 1 < n and text[j + 1] == "*":
+                    depth += 1
                     j += 2
-                    closed = True
-                    break
+                elif text[j] == "*" and j + 1 < n and text[j + 1] == "/":
+                    depth -= 1
+                    j += 2
+                    if depth == 0:
+                        closed = True
+                        break
                 else:
                     j += 1
             if not closed:
@@ -487,8 +498,8 @@ def _tokenize_sql(text: str, filename: str, dialect: str) -> list[Token]:
             i = j
             continue
 
-        # Dollar-quoted string $$...$$ or $tag$...$tag$ (e.g. DO $$ ... $$)
-        if ch == "$":
+        # Dollar-quoted string $$...$$ or $tag$...$tag$ (PostgreSQL only, e.g. DO $$ ... $$)
+        if ch == "$" and dialect == "postgres":
             m_tag = re.match(r"^\$([A-Za-z_][A-Za-z0-9_]*)?\$", text[i:])
             if m_tag is not None:
                 delim = m_tag.group(0)
@@ -522,10 +533,10 @@ def _tokenize_sql(text: str, filename: str, dialect: str) -> list[Token]:
             i += len(raw_num)
             continue
 
-        # Unquoted word / identifier
+        # Unquoted word / identifier (allow `$` continuation so e.g. `f$q$` is one identifier token)
         if ch.isalpha() or ch == "_":
             j = i + 1
-            while j < n and (text[j].isalnum() or text[j] == "_"):
+            while j < n and (text[j].isalnum() or text[j] in ("_", "$")):
                 j += 1
             word = text[i:j]
             tokens.append(Token("WORD", word, word, start_line, start_col))
@@ -659,6 +670,7 @@ class ColDef:
     has_default: bool = False
     unique: bool = False
     soft_delete: bool = False
+    sql_type: str | None = None
 
 
 @dataclass
@@ -963,7 +975,7 @@ def _parse_manifest(releases_path: Path) -> ManifestData:
             for c_idx, col_obj in enumerate(raw_cols):
                 if not isinstance(col_obj, Mapping):
                     raise SqlExtractError(f"{fname}: table {tname!r} columns[{c_idx}] must be an object")
-                allowed_col = {"name", "pk", "not_null", "nullable", "default", "unique", "soft_delete"}
+                allowed_col = {"name", "pk", "not_null", "nullable", "default", "unique", "soft_delete", "type"}
                 unk_col = set(col_obj.keys()) - allowed_col
                 if unk_col:
                     raise SqlExtractError(
@@ -990,6 +1002,12 @@ def _parse_manifest(releases_path: Path) -> ManifestData:
                 def_opt = bool(_bool_opt("default"))
                 uq_opt = bool(_bool_opt("unique"))
                 sd_opt = _bool_opt("soft_delete")
+                raw_type_opt: str | None = None
+                if "type" in col_obj:
+                    tv = col_obj["type"]
+                    if not isinstance(tv, str) or not tv.strip():
+                        raise SqlExtractError(f"{fname}: table {tname!r} column {cname!r}.type must be a non-empty string")
+                    raw_type_opt = tv.strip()
 
                 if nn_opt is True and null_opt is True:
                     raise SqlExtractError(
@@ -1017,6 +1035,7 @@ def _parse_manifest(releases_path: Path) -> ManifestData:
                     has_default=def_opt,
                     unique=unique,
                     soft_delete=soft_delete,
+                    sql_type=raw_type_opt,
                 )
                 tstate.baseline_cols.append(cdef)
                 tstate.known_col_names[cname.lower()] = cname
@@ -1027,6 +1046,7 @@ def _parse_manifest(releases_path: Path) -> ManifestData:
                     has_default=def_opt,
                     unique=unique,
                     soft_delete=soft_delete,
+                    sql_type=raw_type_opt,
                 )
 
             pending_fks: list[tuple[str, str, str | None, str | None]] = []
@@ -1361,6 +1381,14 @@ def _collect_sql_inputs(inputs: Sequence[Path | str] | Path | str) -> list[_SqlI
     return units
 
 
+@dataclass
+class _TxState:
+    active: bool = False
+    start_line: int | None = None
+    has_not_valid: bool = False
+    has_access_exclusive_alter: bool = False
+
+
 class _SqlMigrationExtractor:
     def __init__(self, *, dialect: str) -> None:
         self.dialect = dialect
@@ -1431,12 +1459,28 @@ class _SqlMigrationExtractor:
 
     # ---- Manifest Loading ----
 
+    def _normalize_sql_type_str(self, raw_type: str, *, context: str) -> str:
+        toks = _tokenize_sql(raw_type, context, self.dialect)
+        if not toks or any(t.kind in ("PRAGMA_STMT", "PRAGMA_SOFT_DELETE") for t in toks):
+            raise SqlExtractError(f"{context}: invalid column SQL type {raw_type!r}")
+        tcur = _Cursor(toks, context, 1, raw_type)
+        norm = self._parse_sql_type(tcur)
+        tcur.ensure_end()
+        return norm
+
     def load_manifest_tables(self, manifest: ManifestData) -> None:
         fname = manifest.source_name
         for tstate, _ in manifest.tables:
             tkey = tstate.name.lower()
             if tkey in self.tables:
                 raise SqlExtractError(f"{fname}: duplicate table {tstate.name!r} in manifest")
+            for bcol in tstate.baseline_cols:
+                if bcol.sql_type is not None:
+                    norm_t = self._normalize_sql_type_str(
+                        bcol.sql_type, context=f"{fname} ({tstate.name}.{bcol.name}.type)"
+                    )
+                    bcol.sql_type = norm_t
+                    tstate.live_cols[bcol.name.lower()].sql_type = norm_t
             self.tables[tkey] = tstate
             self.tables_order.append(tkey)
 
@@ -1499,8 +1543,7 @@ class _SqlMigrationExtractor:
         tokens = _tokenize_sql(unit.content, unit.label, self.dialect)
         items = _split_statements(tokens, unit.label)
 
-        in_transaction = False
-        tx_start_line: int | None = None
+        tx = _TxState()
 
         for item in items:
             if isinstance(item, PragmaDirective):
@@ -1512,14 +1555,12 @@ class _SqlMigrationExtractor:
                     self.mig_steps.append(item.directive)
                 continue
 
-            in_transaction, tx_start_line = self._process_statement(
-                item, in_transaction=in_transaction, tx_start_line=tx_start_line
-            )
+            self._process_statement(item, tx=tx)
 
-        if in_transaction:
+        if tx.active:
             raise _sql_err(
                 unit.label,
-                tx_start_line,
+                tx.start_line,
                 "unclosed BEGIN / START TRANSACTION block at end of file",
             )
 
@@ -1529,34 +1570,45 @@ class _SqlMigrationExtractor:
         self,
         stmt: SqlStatement,
         *,
-        in_transaction: bool,
-        tx_start_line: int | None,
-    ) -> tuple[bool, int | None]:
+        tx: _TxState,
+    ) -> None:
         cur = _Cursor(stmt.tokens, stmt.filename, stmt.line, stmt.snippet)
         first = cur.peek()
         if first is None:
-            return in_transaction, tx_start_line
+            return
 
         kw = first.upper
 
         # Transaction control
         if kw == "BEGIN":
             self._parse_begin(cur)
-            if in_transaction:
+            if tx.active:
                 raise cur.err("nested BEGIN inside an active transaction block", line=stmt.line)
-            return True, stmt.line
+            tx.active = True
+            tx.start_line = stmt.line
+            tx.has_not_valid = False
+            tx.has_access_exclusive_alter = False
+            return
 
         if kw == "START":
             self._parse_start_transaction(cur)
-            if in_transaction:
+            if tx.active:
                 raise cur.err("nested START TRANSACTION inside an active transaction block", line=stmt.line)
-            return True, stmt.line
+            tx.active = True
+            tx.start_line = stmt.line
+            tx.has_not_valid = False
+            tx.has_access_exclusive_alter = False
+            return
 
         if kw in ("COMMIT", "END"):
             self._parse_commit(cur)
-            if not in_transaction:
+            if not tx.active:
                 raise cur.err(f"{kw} without an active transaction block", line=stmt.line)
-            return False, None
+            tx.active = False
+            tx.start_line = None
+            tx.has_not_valid = False
+            tx.has_access_exclusive_alter = False
+            return
 
         if kw == "ROLLBACK":
             raise cur.err("ROLLBACK statement is not allowed in migration script", line=stmt.line)
@@ -1567,26 +1619,26 @@ class _SqlMigrationExtractor:
         # Harmless session settings
         if kw == "SET":
             self._parse_set_session(cur)
-            return in_transaction, tx_start_line
+            return
 
         if kw == "RESET":
             self._parse_reset_session(cur)
-            return in_transaction, tx_start_line
+            return
 
         # CREATE TABLE / CREATE [UNIQUE] INDEX
         if kw == "CREATE":
-            self._parse_create(cur, in_transaction=in_transaction)
-            return in_transaction, tx_start_line
+            self._parse_create(cur, tx=tx)
+            return
 
         # ALTER TABLE
         if kw == "ALTER":
-            self._parse_alter(cur)
-            return in_transaction, tx_start_line
+            self._parse_alter(cur, tx=tx)
+            return
 
         # UPDATE backfill
         if kw == "UPDATE":
             self._parse_update_backfill(cur)
-            return in_transaction, tx_start_line
+            return
 
         # Everything else fails closed!
         raise cur.err(f"unsupported SQL statement starting with {first.raw!r}", line=stmt.line)
@@ -1660,11 +1712,17 @@ class _SqlMigrationExtractor:
 
         if cur.at_end():
             raise cur.err(f"missing value in SET {var_tok.raw}")
-        # Validate value tokens (literal string/number/word/DEFAULT)
-        while not cur.at_end():
-            t = cur.advance()
-            if t.kind not in ("STRING", "NUMBER", "WORD") and not t.is_op("-") and not t.is_op("+"):
-                raise cur.err(f"unexpected token {t.raw!r} in SET {var_tok.raw}")
+        # Validate single literal value (string/word/DEFAULT or optionally signed number)
+        val_toks = cur.tokens[cur.pos :]
+        cur.pos = len(cur.tokens)
+        valid_val = (
+            (len(val_toks) == 1 and val_toks[0].kind in ("STRING", "NUMBER", "WORD"))
+            or (len(val_toks) == 2 and (val_toks[0].is_op("-") or val_toks[0].is_op("+")) and val_toks[1].kind == "NUMBER")
+        )
+        if not valid_val:
+            raise cur.err(
+                f"expected single literal value in SET {var_tok.raw}, got {' '.join(t.raw for t in val_toks)!r}"
+            )
 
     def _parse_reset_session(self, cur: _Cursor) -> None:
         cur.expect_word("RESET")
@@ -1678,7 +1736,7 @@ class _SqlMigrationExtractor:
 
     # ---- CREATE Statements ----
 
-    def _parse_create(self, cur: _Cursor, *, in_transaction: bool) -> None:
+    def _parse_create(self, cur: _Cursor, *, tx: _TxState) -> None:
         cur.expect_word("CREATE")
         nxt = cur.peek()
         if nxt is None:
@@ -1689,7 +1747,7 @@ class _SqlMigrationExtractor:
             return
 
         if nxt.is_word("UNIQUE") or nxt.is_word("INDEX"):
-            self._parse_create_index(cur, in_transaction=in_transaction)
+            self._parse_create_index(cur, tx=tx)
             return
 
         raise cur.err(f"unsupported CREATE {nxt.raw.upper()} statement")
@@ -1942,6 +2000,7 @@ class _SqlMigrationExtractor:
                 has_default=parsed.has_default,
                 unique=parsed.unique,
                 soft_delete=is_sd,
+                sql_type=parsed.sql_type,
             )
             tstate.baseline_cols.append(cdef)
             tstate.known_col_names[ckey] = parsed.name
@@ -1952,6 +2011,7 @@ class _SqlMigrationExtractor:
                 has_default=parsed.has_default,
                 unique=parsed.unique,
                 soft_delete=is_sd,
+                sql_type=parsed.sql_type,
             )
 
             for con_name, con_kind in parsed.named_constraints:
@@ -2171,11 +2231,17 @@ class _SqlMigrationExtractor:
         *,
         allow_pk: bool,
         allow_fk: bool,
+        in_alter: bool = False,
     ) -> _ParsedColDef:
         col_name, col_line = cur.parse_ident("column")
         base_type = self._parse_sql_type(cur)
 
         is_serial = base_type in _SERIAL_TYPES
+        if in_alter and is_serial:
+            raise cur.err(
+                "adding/altering a SERIAL column rewrites the table under ACCESS EXCLUSIVE lock",
+                line=col_line,
+            )
         pk = False
         explicit_nn = False
         explicit_null = False
@@ -2200,6 +2266,11 @@ class _SqlMigrationExtractor:
 
             if cur.match_word("PRIMARY") is not None:
                 cur.expect_word("KEY")
+                if in_alter:
+                    raise cur.err(
+                        "inline UNIQUE/PRIMARY KEY in ALTER TABLE creates a blocking index under lock; use CREATE UNIQUE INDEX CONCURRENTLY or LOCK=NONE",
+                        line=nxt.line,
+                    )
                 if not allow_pk:
                     raise cur.err(f"PRIMARY KEY on column {col_name!r} is not supported in this context")
                 pk = True
@@ -2218,6 +2289,11 @@ class _SqlMigrationExtractor:
 
             if cur.match_word("UNIQUE") is not None:
                 cur.match_word("KEY")
+                if in_alter:
+                    raise cur.err(
+                        "inline UNIQUE/PRIMARY KEY in ALTER TABLE creates a blocking index under lock; use CREATE UNIQUE INDEX CONCURRENTLY or LOCK=NONE",
+                        line=nxt.line,
+                    )
                 unique = True
                 explicit_unique = True
                 if con_name is not None:
@@ -2230,6 +2306,11 @@ class _SqlMigrationExtractor:
                 continue
 
             if cur.match_word("GENERATED") is not None:
+                if in_alter:
+                    raise cur.err(
+                        "GENERATED ALWAYS AS (...) STORED / AS IDENTITY in ALTER TABLE rewrites or locks the table",
+                        line=nxt.line,
+                    )
                 if cur.match_word("ALWAYS") is not None:
                     pass
                 elif cur.match_word("BY") is not None:
@@ -2254,6 +2335,11 @@ class _SqlMigrationExtractor:
 
             if cur.match_word("DEFAULT") is not None:
                 expr_toks = self._parse_default_expr(cur)
+                if in_alter and not self._is_constant_literal_default(expr_toks):
+                    raise cur.err(
+                        "non-constant/potentially volatile DEFAULT expression in ALTER TABLE may rewrite table under lock",
+                        line=nxt.line,
+                    )
                 explicit_default = True
                 if self._expr_is_null(expr_toks):
                     default_is_null = True
@@ -2276,6 +2362,8 @@ class _SqlMigrationExtractor:
                 continue
 
             if cur.match_word("CHECK") is not None:
+                if in_alter and self.dialect == "mysql":
+                    raise cur.err("MySQL ADD CHECK evaluates rows across the table", line=nxt.line)
                 chk_col = self._parse_check_is_not_null(cur, expected_col=col_name)
                 assert chk_col.lower() == col_name.lower()
                 explicit_nn = True
@@ -2363,25 +2451,34 @@ class _SqlMigrationExtractor:
         # Optional schema-qualified custom type `<schema>.<type>`
         if cur.match_punct(".") is not None:
             t2, _ = cur.parse_raw_ident("type name")
-            parts = [t2.lower()]
+            parts = [f"{parts[0]}.{t2.lower()}"]
 
         lead = parts[0]
         if lead == "double" and cur.match_word("PRECISION") is not None:
             parts.append("precision")
         elif lead in ("character", "char", "nchar", "bit") and cur.match_word("VARYING") is not None:
             parts.append("varying")
-        elif lead == "national" and cur.match_word("CHARACTER", "CHAR") is not None:
-            parts.append("char")
-            if cur.match_word("VARYING") is not None:
-                parts.append("varying")
-        elif lead == "long" and cur.match_word("VARCHAR", "VARBINARY") is not None:
-            parts.append("var")
+        elif lead == "national":
+            nat_t = cur.match_word("CHARACTER", "CHAR")
+            if nat_t is not None:
+                parts.append(nat_t.value.lower())
+                if cur.match_word("VARYING") is not None:
+                    parts.append("varying")
+        elif lead == "long":
+            long_t = cur.match_word("VARCHAR", "VARBINARY")
+            if long_t is not None:
+                parts.append(long_t.value.lower())
 
         # Optional `(len, scale)` or `('a', 'b')`
         if cur.peek() is not None and cur.peek().is_punct("("):
             inner = self._skip_balanced_parens(cur)
             if not inner:
                 raise cur.err("empty type parameter list '()'")
+            inner_str = "".join(
+                t.raw if t.kind == "STRING" else (t.value.lower() if t.kind in ("WORD", "QIDENT", "NUMBER") else t.raw)
+                for t in inner
+            )
+            parts[-1] = f"{parts[-1]}({inner_str})"
 
         # Optional `WITH TIME ZONE` / `WITHOUT TIME ZONE`
         if lead in ("timestamp", "time"):
@@ -2392,17 +2489,22 @@ class _SqlMigrationExtractor:
             elif cur.match_word("WITHOUT") is not None:
                 cur.expect_word("TIME")
                 cur.expect_word("ZONE")
+                parts.append("without tz")
 
         # Optional MySQL `UNSIGNED` / `ZEROFILL`
-        while cur.match_word("UNSIGNED", "ZEROFILL") is not None:
-            pass
+        while True:
+            mod = cur.match_word("UNSIGNED", "ZEROFILL")
+            if mod is None:
+                break
+            parts.append(mod.value.lower())
 
         # Optional Postgres array brackets `[]` / `[N]`
         while cur.match_punct("[") is not None:
+            arr_dim = ""
             if cur.peek() is not None and cur.peek().kind == "NUMBER":
-                cur.advance()
+                arr_dim = cur.advance().value
             cur.expect_punct("]")
-            parts.append("[]")
+            parts.append(f"[{arr_dim}]")
 
         return " ".join(parts)
 
@@ -2420,13 +2522,26 @@ class _SqlMigrationExtractor:
                     # Allow `NULL` when it is the very first token of `DEFAULT NULL`!
                     if up == "NULL" and not expr:
                         expr.append(cur.advance())
-                        # Allow optional Postgres cast `DEFAULT NULL::text`
+                        # Allow optional Postgres cast `DEFAULT NULL::text` / `DEFAULT NULL::varchar(10)`
                         while cur.peek() is not None and cur.peek().is_op("::"):
                             expr.append(cur.advance())
                             cast_t = cur.peek()
                             if cast_t is None or cast_t.kind not in ("WORD", "QIDENT"):
                                 raise cur.err("expected type name after '::'")
                             expr.append(cur.advance())
+                            if cur.peek() is not None and cur.peek().is_punct("("):
+                                lp_cast = cur.advance()
+                                expr.append(lp_cast)
+                                cdepth = 1
+                                while not cur.at_end() and cdepth > 0:
+                                    ct = cur.advance()
+                                    if ct.is_punct("("):
+                                        cdepth += 1
+                                    elif ct.is_punct(")"):
+                                        cdepth -= 1
+                                    expr.append(ct)
+                                if cdepth != 0:
+                                    raise cur.err("unbalanced parentheses in DEFAULT cast", line=lp_cast.line)
                         break
                     # Allow type word immediately following `::` cast!
                     if expr and expr[-1].is_op("::"):
@@ -2484,6 +2599,86 @@ class _SqlMigrationExtractor:
             inner = self._strip_outer_parens(core[2:-1])
             if inner and inner[0].is_word("NULL") and (len(inner) == 1 or inner[1].is_word("AS")):
                 return True
+        return False
+
+    def _is_simple_sql_type_tokens(self, toks: Sequence[Token]) -> bool:
+        if not toks:
+            return False
+        tcur = _Cursor(toks, "<default_type>", toks[0].line, _tokens_snippet(toks))
+        try:
+            self._parse_sql_type(tcur)
+            tcur.ensure_end()
+            return True
+        except SqlExtractError:
+            return False
+
+    def _is_constant_literal_default(self, expr_toks: Sequence[Token]) -> bool:
+        core = self._strip_outer_parens(expr_toks)
+        if not core:
+            return False
+
+        # Check for top-level `::type` cast(s) at depth 0
+        depth = 0
+        first_cast_idx: int | None = None
+        for idx, t in enumerate(core):
+            if t.is_punct("("):
+                depth += 1
+            elif t.is_punct(")"):
+                depth -= 1
+            elif depth == 0 and t.is_op("::"):
+                first_cast_idx = idx
+                break
+
+        if first_cast_idx is not None:
+            if not self._is_constant_literal_default(core[:first_cast_idx]):
+                return False
+            seg_start = first_cast_idx + 1
+            seg_depth = 0
+            pos = seg_start
+            while pos <= len(core):
+                at_end = pos == len(core)
+                is_next_cast = (not at_end) and seg_depth == 0 and core[pos].is_op("::")
+                if at_end or is_next_cast:
+                    if not self._is_simple_sql_type_tokens(core[seg_start:pos]):
+                        return False
+                    seg_start = pos + 1
+                elif core[pos].is_punct("("):
+                    seg_depth += 1
+                elif core[pos].is_punct(")"):
+                    seg_depth -= 1
+                pos += 1
+            return True
+
+        # `CAST(<literal> AS <type>)`
+        if len(core) >= 5 and core[0].is_word("CAST") and core[1].is_punct("(") and core[-1].is_punct(")"):
+            inner = core[2:-1]
+            depth = 0
+            as_indices: list[int] = []
+            for idx, t in enumerate(inner):
+                if t.is_punct("("):
+                    depth += 1
+                elif t.is_punct(")"):
+                    depth -= 1
+                elif depth == 0 and t.is_word("AS"):
+                    as_indices.append(idx)
+            if len(as_indices) != 1:
+                return False
+            as_idx = as_indices[0]
+            return (
+                self._is_constant_literal_default(inner[:as_idx])
+                and self._is_simple_sql_type_tokens(inner[as_idx + 1 :])
+            )
+
+        # Simple literal: `'...'`, `123`, `+123`, `-123`, `TRUE`, `FALSE`, `NULL`
+        if len(core) == 1:
+            t0 = core[0]
+            if t0.kind in ("STRING", "NUMBER"):
+                return True
+            if t0.kind == "WORD" and t0.upper in ("TRUE", "FALSE", "NULL"):
+                return True
+            return False
+        if len(core) == 2 and (core[0].is_op("+") or core[0].is_op("-")) and core[1].kind == "NUMBER":
+            return True
         return False
 
     # ---- Constraint Helper Parsers ----
@@ -2641,7 +2836,7 @@ class _SqlMigrationExtractor:
 
     # ---- ALTER TABLE ----
 
-    def _parse_alter(self, cur: _Cursor) -> None:
+    def _parse_alter(self, cur: _Cursor, *, tx: _TxState) -> None:
         cur.expect_word("ALTER")
         if cur.match_word("TABLE") is None:
             nxt = cur.peek()
@@ -2668,10 +2863,44 @@ class _SqlMigrationExtractor:
             # Pure `ALTER TABLE t ALGORITHM=..., LOCK=...;` with no schema action -> fail-closed
             raise cur.err("ALTER TABLE has no column or constraint actions")
 
+        stmt_has_not_valid = False
+        stmt_has_validate = False
+        stmt_has_non_validate_alter = False
+        validate_line: int | None = None
+
         for chunk in action_chunks:
             ac = _Cursor(chunk, cur.filename, chunk[0].line, _tokens_snippet(chunk))
-            self._lower_alter_action(ac, tstate, has_lock_none=has_lock_none)
+            is_validate, added_not_valid = self._lower_alter_action(ac, tstate, has_lock_none=has_lock_none)
             ac.ensure_end()
+            if is_validate:
+                stmt_has_validate = True
+                if validate_line is None:
+                    validate_line = chunk[0].line
+            else:
+                stmt_has_non_validate_alter = True
+            if added_not_valid:
+                stmt_has_not_valid = True
+
+        if stmt_has_validate and stmt_has_not_valid:
+            raise cur.err(
+                "cannot combine ADD CONSTRAINT ... NOT VALID and VALIDATE CONSTRAINT in the same ALTER TABLE statement",
+                line=validate_line,
+            )
+        if self.dialect == "postgres" and stmt_has_validate and stmt_has_non_validate_alter:
+            raise cur.err(
+                "cannot combine ACCESS EXCLUSIVE ALTER TABLE action with VALIDATE CONSTRAINT in the same statement",
+                line=validate_line,
+            )
+        if self.dialect == "postgres" and tx.active:
+            if stmt_has_validate and (tx.has_not_valid or tx.has_access_exclusive_alter):
+                raise cur.err(
+                    "VALIDATE CONSTRAINT cannot run in the same PostgreSQL transaction as an ACCESS EXCLUSIVE or NOT VALID ALTER TABLE action",
+                    line=validate_line,
+                )
+            if stmt_has_not_valid:
+                tx.has_not_valid = True
+            if stmt_has_non_validate_alter:
+                tx.has_access_exclusive_alter = True
 
     def _split_alter_chunks(self, tokens: Sequence[Token], cur: _Cursor) -> list[list[Token]]:
         chunks: list[list[Token]] = []
@@ -2789,42 +3018,43 @@ class _SqlMigrationExtractor:
             return True
         return False
 
-    def _lower_alter_action(self, cur: _Cursor, tstate: TableState, *, has_lock_none: bool) -> None:
+    def _lower_alter_action(self, cur: _Cursor, tstate: TableState, *, has_lock_none: bool) -> tuple[bool, bool]:
+        """Lower one ALTER TABLE action; returns `(is_validate, added_not_valid)`."""
         lead = cur.peek()
         assert lead is not None
         kw = lead.upper
 
         if kw == "ADD":
-            self._lower_alter_add(cur, tstate, has_lock_none=has_lock_none)
-            return
+            added_not_valid = self._lower_alter_add(cur, tstate, has_lock_none=has_lock_none)
+            return False, added_not_valid
 
         if kw == "DROP":
             self._lower_alter_drop(cur, tstate)
-            return
+            return False, False
 
         if kw == "RENAME":
             self._lower_alter_rename(cur, tstate)
-            return
+            return False, False
 
         if kw == "ALTER":
             self._lower_alter_column(cur, tstate, has_lock_none=has_lock_none)
-            return
+            return False, False
 
         if kw == "MODIFY":
             self._lower_alter_modify(cur, tstate, has_lock_none=has_lock_none)
-            return
+            return False, False
 
         if kw == "CHANGE":
             self._lower_alter_change(cur, tstate, has_lock_none=has_lock_none)
-            return
+            return False, False
 
         if kw == "VALIDATE":
             self._lower_alter_validate(cur, tstate)
-            return
+            return True, False
 
         raise cur.err(f"unsupported ALTER TABLE action starting with {lead.raw!r}", line=lead.line)
 
-    def _lower_alter_add(self, cur: _Cursor, tstate: TableState, *, has_lock_none: bool) -> None:
+    def _lower_alter_add(self, cur: _Cursor, tstate: TableState, *, has_lock_none: bool) -> bool:
         add_tok = cur.expect_word("ADD")
         nxt = cur.peek()
         if nxt is None:
@@ -2832,8 +3062,7 @@ class _SqlMigrationExtractor:
 
         # Table-level constraints / MySQL ADD [UNIQUE] INDEX|KEY
         if nxt.upper in ("CONSTRAINT", "CHECK", "FOREIGN", "UNIQUE", "PRIMARY", "INDEX", "KEY"):
-            self._lower_alter_add_constraint_or_index(cur, tstate, has_lock_none=has_lock_none)
-            return
+            return self._lower_alter_add_constraint_or_index(cur, tstate, has_lock_none=has_lock_none)
 
         # Column addition: `ADD [COLUMN] [IF NOT EXISTS] c <type> ...`
         cur.match_word("COLUMN")
@@ -2841,7 +3070,7 @@ class _SqlMigrationExtractor:
             cur.expect_word("NOT")
             cur.expect_word("EXISTS")
 
-        parsed = self._parse_column_def(cur, allow_pk=False, allow_fk=True)
+        parsed = self._parse_column_def(cur, allow_pk=False, allow_fk=True, in_alter=True)
         ckey = parsed.name.lower()
         if ckey in tstate.live_cols:
             raise cur.err(f"column {parsed.name!r} already exists on table {tstate.name!r}", line=parsed.line)
@@ -2862,11 +3091,17 @@ class _SqlMigrationExtractor:
             has_default=parsed.has_default,
             unique=parsed.unique,
             soft_delete=(ckey == "deleted_at"),
+            sql_type=parsed.sql_type,
         )
         for con_name, con_kind in parsed.named_constraints:
             self._record_constraint(tstate, con_name, con_kind, parsed.name, valid=True, cur=cur, line=parsed.line)
 
         if parsed.inline_fk is not None:
+            if self.dialect == "mysql" and has_lock_none:
+                raise cur.err(
+                    "MySQL ADD FOREIGN KEY is incompatible with LOCK=NONE while foreign_key_checks=1",
+                    line=parsed.line,
+                )
             pt_key, pt_disp, pc_opt, on_del, fk_cname = parsed.inline_fk
             pt_state = self._require_table(pt_key, pt_disp, cur, line=parsed.line)
             pc_def = self._resolve_parent_fk_col(pt_state, pc_opt, cur, line=parsed.line)
@@ -2889,10 +3124,11 @@ class _SqlMigrationExtractor:
             if has_lock_none:
                 fk_parts.append("lock_none")
             self.mig_steps.append(" ".join(fk_parts))
+        return False
 
     def _lower_alter_add_constraint_or_index(
         self, cur: _Cursor, tstate: TableState, *, has_lock_none: bool
-    ) -> None:
+    ) -> bool:
         line = cur.cur_line()
         cname: str | None = None
         if cur.match_word("CONSTRAINT") is not None:
@@ -2902,6 +3138,8 @@ class _SqlMigrationExtractor:
             raise cur.err("ALTER TABLE ... ADD PRIMARY KEY cannot be lowered", line=line)
 
         if cur.match_word("CHECK") is not None:
+            if self.dialect == "mysql":
+                raise cur.err("MySQL ADD CHECK evaluates rows across the table", line=line)
             chk_col = self._parse_check_is_not_null(cur, tstate=tstate)
             not_valid = False
             if cur.match_word("NOT") is not None:
@@ -2919,7 +3157,7 @@ class _SqlMigrationExtractor:
                 self._record_constraint(
                     tstate, cname, "check_nn", chk_col, valid=not not_valid, cur=cur, line=line
                 )
-            return
+            return not_valid
 
         if cur.match_word("FOREIGN") is not None:
             cur.expect_word("KEY")
@@ -2931,6 +3169,13 @@ class _SqlMigrationExtractor:
                 raise cur.err(f"column {tstate.name}.{cdef.name} already has an active foreign key", line=line)
 
             pt_key, pt_disp, pc_opt, on_del, not_valid = self._parse_references_clause(cur, allow_not_valid=True)
+            if self.dialect == "mysql" and not_valid:
+                raise cur.err("NOT VALID foreign key constraint is PostgreSQL-only", line=line)
+            if self.dialect == "mysql" and has_lock_none:
+                raise cur.err(
+                    "MySQL ADD FOREIGN KEY is incompatible with LOCK=NONE while foreign_key_checks=1",
+                    line=line,
+                )
             pt_state = self._require_table(pt_key, pt_disp, cur, line=line)
             pc_def = self._resolve_parent_fk_col(pt_state, pc_opt, cur, line=line)
             if (tstate.name.lower(), cdef.name.lower()) == (pt_state.name.lower(), pc_def.name.lower()):
@@ -2958,7 +3203,7 @@ class _SqlMigrationExtractor:
             if has_lock_none:
                 fk_parts.append("lock_none")
             self.mig_steps.append(" ".join(fk_parts))
-            return
+            return not_valid
 
         if cur.match_word("UNIQUE") is not None:
             cur.match_word("INDEX", "KEY")
@@ -2979,7 +3224,7 @@ class _SqlMigrationExtractor:
             if has_lock_none:
                 step += " lock_none"
             self.mig_steps.append(step)
-            return
+            return False
 
         if cname is None and cur.match_word("INDEX", "KEY") is not None:
             if cur.peek() is not None and not cur.peek().is_punct("("):
@@ -2994,7 +3239,7 @@ class _SqlMigrationExtractor:
             if has_lock_none:
                 step += " lock_none"
             self.mig_steps.append(step)
-            return
+            return False
 
         bad = cur.peek()
         raise cur.err(f"unsupported ALTER TABLE ADD {bad.raw if bad else ''!r}", line=line)
@@ -3115,6 +3360,11 @@ class _SqlMigrationExtractor:
 
             if cur.match_word("DEFAULT") is not None:
                 expr_toks = self._parse_default_expr(cur)
+                if not self._is_constant_literal_default(expr_toks):
+                    raise cur.err(
+                        "non-constant/potentially volatile DEFAULT expression in ALTER TABLE may rewrite table under lock",
+                        line=cline,
+                    )
                 if self._expr_is_null(expr_toks):
                     if cdef.not_null:
                         raise cur.err(f"cannot SET DEFAULT NULL on NOT NULL column {tstate.name}.{cdef.name}", line=cline)
@@ -3158,7 +3408,7 @@ class _SqlMigrationExtractor:
     def _lower_alter_modify(self, cur: _Cursor, tstate: TableState, *, has_lock_none: bool) -> None:
         cur.expect_word("MODIFY")
         cur.match_word("COLUMN")
-        parsed = self._parse_column_def(cur, allow_pk=False, allow_fk=False)
+        parsed = self._parse_column_def(cur, allow_pk=False, allow_fk=False, in_alter=True)
         cdef = self._require_live_col(tstate, parsed.name, cur, line=parsed.line)
         self._apply_mysql_col_redefinition(cur, tstate, cdef, parsed, has_lock_none=has_lock_none, is_rename=False)
 
@@ -3167,7 +3417,7 @@ class _SqlMigrationExtractor:
         cur.match_word("COLUMN")
         old_c, old_line = cur.parse_ident("column")
         old_def = self._require_live_col(tstate, old_c, cur, line=old_line)
-        parsed = self._parse_column_def(cur, allow_pk=False, allow_fk=False)
+        parsed = self._parse_column_def(cur, allow_pk=False, allow_fk=False, in_alter=True)
 
         did_rename = old_def.name.lower() != parsed.name.lower()
         if did_rename:
@@ -3205,6 +3455,16 @@ class _SqlMigrationExtractor:
         has_lock_none: bool,
         is_rename: bool,
     ) -> None:
+        if cdef.sql_type is None:
+            raise cur.err(
+                f"MODIFY/CHANGE COLUMN on {tstate.name}.{cdef.name} cannot verify data-type preservation because baseline column type is unknown",
+                line=parsed.line,
+            )
+        if cdef.sql_type != parsed.sql_type:
+            raise cur.err(
+                f"MODIFY/CHANGE COLUMN on {tstate.name}.{cdef.name} performs a data-type change ({cdef.sql_type!r} -> {parsed.sql_type!r})",
+                line=parsed.line,
+            )
         if cdef.pk and not parsed.not_null:
             raise cur.err(f"cannot make PRIMARY KEY column {tstate.name}.{cdef.name} nullable", line=parsed.line)
 
@@ -3281,14 +3541,19 @@ class _SqlMigrationExtractor:
 
     # ---- CREATE [UNIQUE] INDEX ----
 
-    def _parse_create_index(self, cur: _Cursor, *, in_transaction: bool) -> None:
+    def _parse_create_index(self, cur: _Cursor, *, tx: _TxState) -> None:
         line = cur.cur_line()
         is_unique = cur.match_word("UNIQUE") is not None
         cur.expect_word("INDEX")
 
         is_concurrently = cur.match_word("CONCURRENTLY") is not None
-        if is_concurrently and self.dialect == "postgres" and in_transaction:
+        if is_concurrently and self.dialect == "postgres" and tx.active:
             raise cur.err("CREATE INDEX CONCURRENTLY cannot run inside a transaction block", line=line)
+        if self.dialect == "postgres" and tx.active and (tx.has_not_valid or tx.has_access_exclusive_alter):
+            raise cur.err(
+                "CREATE INDEX cannot run in the same PostgreSQL transaction as an ACCESS EXCLUSIVE or NOT VALID ALTER TABLE action",
+                line=line,
+            )
 
         if cur.match_word("IF") is not None:
             cur.expect_word("NOT")

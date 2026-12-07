@@ -440,7 +440,8 @@ class GrammarQuotingAndChainedAlterTest(unittest.TestCase):
                     ALTER TABLE "public"."invoices"
                         ADD CONSTRAINT "fk_inv_cust"
                             FOREIGN KEY ("cust_id") REFERENCES "public"."customers"("id")
-                            ON DELETE SET NULL NOT VALID,
+                            ON DELETE SET NULL NOT VALID;
+                    ALTER TABLE "public"."invoices"
                         VALIDATE CONSTRAINT "fk_inv_cust";
 
                     /* Multi-column non-unique index projects to first column after checking all columns */
@@ -529,7 +530,8 @@ class GrammarQuotingAndChainedAlterTest(unittest.TestCase):
             (d / "002_add_external_code.sql").write_text(
                 textwrap.dedent(
                     """\
-                    ALTER TABLE users ADD COLUMN external_code TEXT UNIQUE;
+                    ALTER TABLE users ADD COLUMN external_code TEXT;
+                    CREATE UNIQUE INDEX CONCURRENTLY idx_users_external_code ON users (external_code);
                     """
                 ),
                 encoding="utf-8",
@@ -556,7 +558,8 @@ class GrammarQuotingAndChainedAlterTest(unittest.TestCase):
             textwrap.dedent(
                 """\
                 migration {
-                  add_column users.external_code nullable unique
+                  add_column users.external_code nullable
+                  create_index users.external_code unique concurrently
                   add_fk audit_events.ext_ref -> users.external_code on_delete set_null
                 }"""
             ),
@@ -897,9 +900,11 @@ class FailClosedRejectionTest(unittest.TestCase):
                 extract_sql_migration([sql_p], releases_path=bad_rel)
             self.assertIn("unknown table 'nonexistent_table'", str(ctx.exception))
 
-            # Horizon > MAX_HORIZON (20), self-column FK, and deploy_after from == to must fail closed
+            # Horizon > MAX_HORIZON (32), self-column FK, and deploy_after from == to must fail closed
+            out_h32 = extract_sql_migration([sql_p], horizon=32)
+            self.assertIn("horizon 32\n", out_h32)
             with self.assertRaises(SqlExtractError):
-                extract_sql_migration([sql_p], horizon=21)
+                extract_sql_migration([sql_p], horizon=33)
 
             self._assert_sql_fails(
                 "CREATE TABLE t (id INT PRIMARY KEY REFERENCES t(id));\n",
@@ -909,6 +914,348 @@ class FailClosedRejectionTest(unittest.TestCase):
                 "CREATE TABLE t (id INT PRIMARY KEY);\n-- xiryu: rolling_deploy v1 -> v1\n",
                 expected_fragment="must be distinct",
             )
+
+    def test_reject_c1_serial_types_in_alter_table(self):
+        for stype in ("serial", "smallserial", "bigserial", "serial2", "serial4", "serial8"):
+            with self.subTest(stype=stype):
+                self._assert_sql_fails(
+                    f"CREATE TABLE users (id INT PRIMARY KEY);\nALTER TABLE users ADD COLUMN seq {stype};\n",
+                    expected_fragment="SERIAL column rewrites the table",
+                    expected_line=2,
+                )
+        self._assert_sql_fails(
+            "CREATE TABLE users (id INT PRIMARY KEY, seq BIGINT);\nALTER TABLE users MODIFY COLUMN seq bigserial;\n",
+            dialect="mysql",
+            expected_fragment="SERIAL column rewrites the table",
+            expected_line=2,
+        )
+
+    def test_reject_c2_volatile_or_non_literal_default_in_alter_table(self):
+        bad_defaults = [
+            "gen_random_uuid()",
+            "uuid_generate_v4()",
+            "nextval('users_id_seq')",
+            "random()",
+            "clock_timestamp()",
+            "now()",
+            "CURRENT_TIMESTAMP",
+            "(SELECT 1)",
+            "1 + 2",
+            "'a' || 'b'",
+            "email",
+            "CAST(now() AS TEXT)",
+            "now()::text",
+        ]
+        for expr in bad_defaults:
+            with self.subTest(expr=expr):
+                self._assert_sql_fails(
+                    f"CREATE TABLE users (id BIGSERIAL PRIMARY KEY, email TEXT);\nALTER TABLE users ADD COLUMN tok TEXT DEFAULT {expr};\n",
+                    expected_fragment="non-constant/potentially volatile DEFAULT",
+                    expected_line=2,
+                )
+        self._assert_sql_fails(
+            "CREATE TABLE users (id BIGSERIAL PRIMARY KEY, tok TEXT);\nALTER TABLE users ALTER COLUMN tok SET DEFAULT gen_random_uuid();\n",
+            expected_fragment="non-constant/potentially volatile DEFAULT",
+            expected_line=2,
+        )
+        self._assert_sql_fails(
+            "CREATE TABLE users (id BIGINT PRIMARY KEY, tok VARCHAR(64));\nALTER TABLE users MODIFY COLUMN tok VARCHAR(64) DEFAULT (UUID());\n",
+            dialect="mysql",
+            expected_fragment="non-constant/potentially volatile DEFAULT",
+            expected_line=2,
+        )
+        # Simple constant literals (with optional ::type or CAST(<lit> AS <type>)) are allowed in ALTER TABLE
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "ok_defaults.sql"
+            p.write_text(
+                textwrap.dedent(
+                    """\
+                    CREATE TABLE users (id BIGSERIAL PRIMARY KEY, a TEXT, b INT);
+                    ALTER TABLE users ADD COLUMN c1 TEXT DEFAULT 'ok'::varchar(10);
+                    ALTER TABLE users ADD COLUMN c2 INT DEFAULT -1;
+                    ALTER TABLE users ADD COLUMN c3 INT DEFAULT +42;
+                    ALTER TABLE users ADD COLUMN c4 BOOLEAN DEFAULT TRUE;
+                    ALTER TABLE users ADD COLUMN c5 TEXT DEFAULT CAST('hello' AS TEXT);
+                    ALTER TABLE users ALTER COLUMN a SET DEFAULT CAST(NULL AS VARCHAR(10));
+                    ALTER TABLE users ALTER COLUMN b SET DEFAULT ('0'::integer);
+                    """
+                ),
+                encoding="utf-8",
+            )
+            out = extract_sql_migration([p], dialect="postgres")
+        self.assertIn("add_column users.c1 nullable default\n", out)
+        self.assertIn("add_column users.c2 nullable default\n", out)
+        self.assertIn("add_column users.c5 nullable default\n", out)
+        self.assertIn("drop_default users.a\n", out)
+        self.assertIn("set_default users.b\n", out)
+
+    def test_reject_c3_generated_columns_in_alter_table(self):
+        for col_clause in (
+            "ADD COLUMN email_len INT GENERATED ALWAYS AS (length(email)) STORED",
+            "ADD COLUMN seq BIGINT GENERATED ALWAYS AS IDENTITY",
+            "ADD COLUMN seq BIGINT GENERATED BY DEFAULT AS IDENTITY",
+        ):
+            with self.subTest(col_clause=col_clause):
+                self._assert_sql_fails(
+                    f"CREATE TABLE users (id BIGSERIAL PRIMARY KEY, email TEXT);\nALTER TABLE users {col_clause};\n",
+                    expected_fragment="GENERATED",
+                    expected_line=2,
+                )
+        self._assert_sql_fails(
+            "CREATE TABLE users (id BIGINT PRIMARY KEY, email_len INT);\nALTER TABLE users MODIFY COLUMN email_len INT GENERATED ALWAYS AS (1) STORED;\n",
+            dialect="mysql",
+            expected_fragment="GENERATED",
+            expected_line=2,
+        )
+
+    def test_reject_c4_inline_unique_and_pk_in_alter_table(self):
+        for stmt in (
+            "ALTER TABLE users ADD COLUMN handle TEXT UNIQUE;",
+            "ALTER TABLE users ADD COLUMN alt_id INT PRIMARY KEY;",
+        ):
+            with self.subTest(stmt=stmt):
+                self._assert_sql_fails(
+                    f"CREATE TABLE users (id BIGSERIAL PRIMARY KEY, email TEXT);\n{stmt}\n",
+                    expected_fragment="inline UNIQUE/PRIMARY KEY in ALTER TABLE",
+                    expected_line=2,
+                )
+        for stmt in (
+            "ALTER TABLE users MODIFY COLUMN email VARCHAR(255) UNIQUE;",
+            "ALTER TABLE users MODIFY COLUMN email VARCHAR(255) UNIQUE KEY;",
+            "ALTER TABLE users CHANGE COLUMN email email VARCHAR(255) PRIMARY KEY;",
+        ):
+            with self.subTest(stmt=stmt):
+                self._assert_sql_fails(
+                    f"CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255));\n{stmt}\n",
+                    dialect="mysql",
+                    expected_fragment="inline UNIQUE/PRIMARY KEY in ALTER TABLE",
+                    expected_line=2,
+                )
+
+    def test_reject_c5_and_c10_pg_same_txn_or_multi_action_validate(self):
+        # c5: NOT VALID + VALIDATE CONSTRAINT in same BEGIN...COMMIT
+        self._assert_sql_fails(
+            textwrap.dedent(
+                """\
+                CREATE TABLE users (id BIGSERIAL PRIMARY KEY, email VARCHAR(255) NOT NULL);
+                BEGIN;
+                ALTER TABLE users ADD CONSTRAINT chk_email_nn CHECK (email IS NOT NULL) NOT VALID;
+                ALTER TABLE users VALIDATE CONSTRAINT chk_email_nn;
+                COMMIT;
+                """
+            ),
+            expected_fragment="same PostgreSQL transaction",
+            expected_line=4,
+        )
+        # c5: ACCESS EXCLUSIVE ALTER TABLE + VALIDATE CONSTRAINT in same BEGIN...COMMIT
+        self._assert_sql_fails(
+            textwrap.dedent(
+                """\
+                CREATE TABLE users (id BIGSERIAL PRIMARY KEY, email TEXT);
+                ALTER TABLE users ADD CONSTRAINT chk_e CHECK (email IS NOT NULL) NOT VALID;
+                BEGIN;
+                ALTER TABLE users ADD COLUMN bio TEXT;
+                ALTER TABLE users VALIDATE CONSTRAINT chk_e;
+                COMMIT;
+                """
+            ),
+            expected_fragment="same PostgreSQL transaction",
+            expected_line=5,
+        )
+        # c5: ACCESS EXCLUSIVE ALTER TABLE (or NOT VALID) + CREATE INDEX in same BEGIN...COMMIT
+        self._assert_sql_fails(
+            textwrap.dedent(
+                """\
+                CREATE TABLE users (id BIGSERIAL PRIMARY KEY, email TEXT);
+                BEGIN;
+                ALTER TABLE users ADD COLUMN bio TEXT;
+                CREATE INDEX idx_users_bio ON users (bio);
+                COMMIT;
+                """
+            ),
+            expected_fragment="same PostgreSQL transaction",
+            expected_line=4,
+        )
+        # c10: ADD CONSTRAINT ... NOT VALID + VALIDATE CONSTRAINT in same ALTER TABLE statement
+        self._assert_sql_fails(
+            textwrap.dedent(
+                """\
+                CREATE TABLE users (id BIGSERIAL PRIMARY KEY, email VARCHAR(255) NOT NULL);
+                ALTER TABLE users ADD COLUMN handle text, ADD CONSTRAINT chk_h CHECK (handle IS NOT NULL) NOT VALID, VALIDATE CONSTRAINT chk_h;
+                """
+            ),
+            expected_fragment="same ALTER TABLE statement",
+            expected_line=2,
+        )
+
+    def test_reject_c6_mysql_add_check_and_fk_lock_none(self):
+        for stmt in (
+            "ALTER TABLE users ADD CONSTRAINT chk_email_nn CHECK (email IS NOT NULL);",
+            "ALTER TABLE users ADD CHECK (email IS NOT NULL);",
+            "ALTER TABLE users ADD COLUMN nick TEXT CHECK (nick IS NOT NULL);",
+        ):
+            with self.subTest(stmt=stmt):
+                self._assert_sql_fails(
+                    f"CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255));\n{stmt}\n",
+                    dialect="mysql",
+                    expected_fragment="MySQL ADD CHECK evaluates rows across the table",
+                    expected_line=2,
+                )
+        self._assert_sql_fails(
+            textwrap.dedent(
+                """\
+                CREATE TABLE orgs (id BIGINT PRIMARY KEY);
+                CREATE TABLE users (id BIGINT PRIMARY KEY, org_id BIGINT);
+                ALTER TABLE users ADD CONSTRAINT fk_u_org FOREIGN KEY (org_id) REFERENCES orgs(id), ALGORITHM=INPLACE, LOCK=NONE;
+                """
+            ),
+            dialect="mysql",
+            expected_fragment="incompatible with LOCK=NONE",
+            expected_line=3,
+        )
+
+    def test_c7_mysql_type_change_detection_and_manifest_column_type(self):
+        # c7 shrink: VARCHAR(255) -> VARCHAR(20)
+        self._assert_sql_fails(
+            textwrap.dedent(
+                """\
+                CREATE TABLE users (id BIGINT AUTO_INCREMENT PRIMARY KEY, email VARCHAR(255) NOT NULL);
+                ALTER TABLE users MODIFY email VARCHAR(20) NOT NULL DEFAULT 'x';
+                """
+            ),
+            dialect="mysql",
+            expected_fragment="data-type change",
+            expected_line=2,
+        )
+        # Signedness / parameter changes
+        self._assert_sql_fails(
+            textwrap.dedent(
+                """\
+                CREATE TABLE users (id BIGINT PRIMARY KEY, age INT);
+                ALTER TABLE users MODIFY COLUMN age INT UNSIGNED NULL;
+                """
+            ),
+            dialect="mysql",
+            expected_fragment="data-type change",
+            expected_line=2,
+        )
+        # Canonical whitespace/case normalization matches and manifest "type" works
+        with tempfile.TemporaryDirectory() as tmp:
+            sql_p = Path(tmp) / "m.sql"
+            sql_p.write_text(
+                textwrap.dedent(
+                    """\
+                    ALTER TABLE users MODIFY COLUMN email VARCHAR ( 255 ) NOT NULL, ALGORITHM=INPLACE, LOCK=NONE;
+                    """
+                ),
+                encoding="utf-8",
+            )
+            rel_ok = Path(tmp) / "rel_ok.toml"
+            rel_ok.write_text(
+                textwrap.dedent(
+                    """\
+                    dialect = "mysql"
+                    [[tables]]
+                    name = "users"
+                    columns = [
+                      { name = "id", pk = true, default = true, type = "bigint" },
+                      { name = "email", nullable = true, type = "varchar(255)" },
+                    ]
+                    """
+                ),
+                encoding="utf-8",
+            )
+            out = extract_sql_migration([sql_p], releases_path=rel_ok)
+            self.assertIn("set_not_null users.email lock_none\n", out)
+
+            rel_missing_type = Path(tmp) / "rel_no_type.toml"
+            rel_missing_type.write_text(
+                textwrap.dedent(
+                    """\
+                    dialect = "mysql"
+                    [[tables]]
+                    name = "users"
+                    columns = [
+                      { name = "id", pk = true, default = true },
+                      { name = "email", nullable = true },
+                    ]
+                    """
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(SqlExtractError) as ctx:
+                extract_sql_migration([sql_p], releases_path=rel_missing_type)
+            self.assertIn("baseline column type is unknown", str(ctx.exception))
+
+    def test_c8_c9_c11_tokenizer_hardening(self):
+        # c8: MySQL `--` without trailing whitespace is NOT a comment
+        self._assert_sql_fails(
+            textwrap.dedent(
+                """\
+                CREATE TABLE users (id BIGINT AUTO_INCREMENT PRIMARY KEY, email VARCHAR(255) NOT NULL);
+                SET lock_wait_timeout = 5
+                --1; ALTER TABLE users DROP COLUMN email;
+                """
+            ),
+            dialect="mysql",
+            expected_fragment="SET lock_wait_timeout",
+            expected_line=3,
+        )
+        self._assert_sql_fails(
+            "CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255));\n--comment_without_space\n",
+            dialect="mysql",
+            expected_line=2,
+        )
+        # Valid MySQL `-- ` comment and trailing `--` at EOF still succeed
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "my_ok.sql"
+            p.write_text(
+                "CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255)); -- ok\n--",
+                encoding="utf-8",
+            )
+            out = extract_sql_migration([p], dialect="mysql")
+            self.assertIn("dialect mysql\n", out)
+
+        # c9: Postgres `$` inside unquoted identifiers (`f$q$`) does not swallow following statements
+        self._assert_sql_fails(
+            textwrap.dedent(
+                """\
+                CREATE TABLE users (id BIGSERIAL PRIMARY KEY, email VARCHAR(255) NOT NULL);
+                ALTER TABLE users ADD COLUMN contact_email text DEFAULT '';
+                UPDATE users SET contact_email = email || f$q$(1);
+                ALTER TABLE users DROP COLUMN email;
+                UPDATE users SET contact_email = f$q$(1) WHERE contact_email IS NULL;
+                """
+            ),
+            dialect="postgres",
+            expected_fragment="WHERE contact_email IS NULL",
+            expected_line=3,
+        )
+        self._assert_sql_fails(
+            "CREATE TABLE f$q$ (id INT PRIMARY KEY);\n",
+            dialect="postgres",
+            expected_fragment="invalid table or schema 'f$q$'",
+        )
+
+        # c11: Postgres nested `/* /* ... */ */` block comments
+        self._assert_sql_fails(
+            textwrap.dedent(
+                """\
+                CREATE TABLE users (id BIGSERIAL PRIMARY KEY, email VARCHAR(255) NOT NULL);
+                /* outer /* inner */ ALTER TABLE users DROP COLUMN email; */
+                SELECT 1;
+                """
+            ),
+            dialect="postgres",
+            expected_fragment="SELECT",
+            expected_line=3,
+        )
+        self._assert_sql_fails(
+            "CREATE TABLE users (id INT PRIMARY KEY);\n/* outer /* inner */\n",
+            dialect="postgres",
+            expected_fragment="unterminated /* ... */ block comment",
+            expected_line=2,
+        )
 
 
 class SqlExtractCliAndSqlmCompatibilityTest(unittest.TestCase):
