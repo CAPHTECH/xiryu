@@ -20,6 +20,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -44,7 +45,15 @@ CLASS_PRIORITY = {
     "test_showcase_examples.SqlMigrationShowcaseEndToEndTest": 4,
     "test_sql_migration_domain.SqlMigrationLiveGateAndCliTest": 5,
     "test_sql_extract.SqlExtractCliAndSqlmCompatibilityTest": 6,
+    "test_refine.DifferentialRefine": 7,
+    "test_encoder_differential.RandomizedDifferentialTest": 8,
 }
+SQL_MIGRATION_PREWARM_MODULES = frozenset({
+    "test_sql_migration_domain",
+    "test_showcase_examples",
+    "test_structure_audit",
+    "test_sql_extract",
+})
 MODULE_PRIORITY = {
     "test_domain_dsl": 10,
     "test_domain_tv": 11,
@@ -181,6 +190,50 @@ def _run_worker(test_id: str, result_path: Path, cpus_csv: str) -> int:
     return 0 if status in ("ok", "skipped") else 1
 
 
+def _copy_gate_cache(src_dir: Path, dst_dir: Path) -> None:
+    """Copy HMAC key and gate cache records from `src_dir` into `dst_dir` with 0600 permissions."""
+    key_src = src_dir / "hmac.key"
+    if key_src.is_file():
+        key_dst = dst_dir / "hmac.key"
+        shutil.copy2(key_src, key_dst)
+        os.chmod(key_dst, 0o600)
+    for rec_src in src_dir.glob("gate_*.json"):
+        if rec_src.is_file():
+            rec_dst = dst_dir / rec_src.name
+            shutil.copy2(rec_src, rec_dst)
+            os.chmod(rec_dst, 0o600)
+
+
+def _prewarm_sql_migration_cache(tmp_root: Path) -> Path | None:
+    """Run one unpinned full-CPU `sql_migration` live gate to populate a reusable 0o700 cache."""
+    spec = REPO / "domains" / "sql_migration" / "examples" / "pg_expand_contract_safe.sqlm"
+    if not spec.is_file():
+        return None
+    prewarm_dir = tmp_root / "prewarm_cache"
+    prewarm_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(prewarm_dir, 0o700)
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONUNBUFFERED"] = "1"
+    env["XIRYU_CACHE_DIR"] = str(prewarm_dir)
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(REPO / "xiryu.py"), "check", "--domain", "sql_migration", str(spec)],
+            cwd=REPO,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=240,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    if not (prewarm_dir / "hmac.key").is_file() or not any(prewarm_dir.glob("gate_*.json")):
+        return None
+    return prewarm_dir
+
+
 def _run_one_subprocess(
     test_id: str,
     idx: int,
@@ -189,6 +242,7 @@ def _run_one_subprocess(
     procs_lock: threading.Lock,
     active_procs: set[subprocess.Popen[str]],
     stop_event: threading.Event,
+    prewarm_cache: Path | None = None,
 ) -> dict:
     """Spawn a subprocess for `test_id` and return its parsed result record."""
     if stop_event.is_set():
@@ -197,6 +251,9 @@ def _run_one_subprocess(
     case_dir = tmp_root / f"case_{idx}"
     cache_dir = case_dir / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(cache_dir, 0o700)
+    if prewarm_cache is not None:
+        _copy_gate_cache(prewarm_cache, cache_dir)
     result_path = case_dir / "result.json"
 
     env = os.environ.copy()
@@ -350,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
                     flush=True,
                 )
 
-    def _worker_loop(slot_idx: int, cpus: list[int]) -> None:
+    def _worker_loop(slot_idx: int, cpus: list[int], prewarm_cache: Path | None) -> None:
         while not stop_event.is_set():
             item: tuple[int, str] | None = None
             with queue_lock:
@@ -361,17 +418,21 @@ def main(argv: list[str] | None = None) -> int:
             if item is None:
                 return
             case_idx, tid = item
-            rec = _run_one_subprocess(tid, case_idx, cpus, tmp_root, procs_lock, active_procs, stop_event)
+            rec = _run_one_subprocess(
+                tid, case_idx, cpus, tmp_root, procs_lock, active_procs, stop_event, prewarm_cache=prewarm_cache
+            )
             _record_result(rec)
 
+    needs_prewarm = any(tid.split(".", 1)[0] in SQL_MIGRATION_PREWARM_MODULES for tid in selected)
     with tempfile.TemporaryDirectory(prefix="xiryu-run-tests-") as td:
         tmp_root = Path(td)
+        prewarm_cache = _prewarm_sql_migration_cache(tmp_root) if needs_prewarm else None
         threads: list[threading.Thread] = []
         n_workers = min(args.jobs, max(len(shared) + (1 if slot0_indexed else 0), 1))
         try:
             for slot in range(n_workers):
                 cpus = slot_cpus[slot] if slot_cpus else []
-                th = threading.Thread(target=_worker_loop, args=(slot, cpus), daemon=True)
+                th = threading.Thread(target=_worker_loop, args=(slot, cpus, prewarm_cache), daemon=True)
                 th.start()
                 threads.append(th)
             while any(th.is_alive() for th in threads):
@@ -389,6 +450,7 @@ def main(argv: list[str] | None = None) -> int:
                     procs_lock,
                     active_procs,
                     stop_event,
+                    prewarm_cache=prewarm_cache,
                 )
                 _record_result(rec)
         except KeyboardInterrupt:

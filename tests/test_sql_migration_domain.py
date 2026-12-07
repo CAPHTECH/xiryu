@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import stat
 import sys
 import tempfile
 import unittest
@@ -332,11 +333,23 @@ class SqlMigrationLiveGateAndCliTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls._cache_td = tempfile.TemporaryDirectory()
-        cache_dir = Path(cls._cache_td.name) / "gate_cache"
-        cache_dir.mkdir(mode=0o700)
-        os.chmod(cache_dir, 0o700)
-        cls._cli_env = {**os.environ, "XIRYU_CACHE_DIR": str(cache_dir)}
+        env_cache = os.environ.get("XIRYU_CACHE_DIR", "").strip()
+        reuse_env_cache = False
+        if env_cache:
+            try:
+                st = os.lstat(env_cache)
+                reuse_env_cache = stat.S_ISDIR(st.st_mode) and (st.st_mode & 0o777) == 0o700
+            except OSError:
+                reuse_env_cache = False
+        if reuse_env_cache:
+            cls._cache_td = None
+            cls._cli_env = {**os.environ, "XIRYU_CACHE_DIR": env_cache}
+        else:
+            cls._cache_td = tempfile.TemporaryDirectory()
+            cache_dir = Path(cls._cache_td.name) / "gate_cache"
+            cache_dir.mkdir(mode=0o700)
+            os.chmod(cache_dir, 0o700)
+            cls._cli_env = {**os.environ, "XIRYU_CACHE_DIR": str(cache_dir)}
 
     @classmethod
     def tearDownClass(cls) -> None:

@@ -5,9 +5,15 @@ from __future__ import annotations
 
 import json
 import os
+import stat
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+if _TESTS_DIR not in sys.path:
+    sys.path.insert(0, _TESTS_DIR)
 
 from helpers import (
     EXAMPLES,
@@ -321,10 +327,21 @@ class SqlMigrationShowcaseEndToEndTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
-            cache_dir = td_path / "gate_cache"
-            cache_dir.mkdir(mode=0o700)
-            os.chmod(cache_dir, 0o700)
-            cli_env = {**os.environ, "XIRYU_CACHE_DIR": str(cache_dir)}
+            env_cache = os.environ.get("XIRYU_CACHE_DIR", "").strip()
+            reuse_env_cache = False
+            if env_cache:
+                try:
+                    st = os.lstat(env_cache)
+                    reuse_env_cache = stat.S_ISDIR(st.st_mode) and (st.st_mode & 0o777) == 0o700
+                except OSError:
+                    reuse_env_cache = False
+            if reuse_env_cache:
+                cli_env = {**os.environ, "XIRYU_CACHE_DIR": env_cache}
+            else:
+                cache_dir = td_path / "gate_cache"
+                cache_dir.mkdir(mode=0o700)
+                os.chmod(cache_dir, 0o700)
+                cli_env = {**os.environ, "XIRYU_CACHE_DIR": str(cache_dir)}
 
             # 1. Verify all 10 standalone `examples/db/*.sqlm` showcase files via `check --domain sql_migration`
             #    (first invocation runs the live gate and populates the HMAC-authenticated 0700 cache).

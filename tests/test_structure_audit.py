@@ -1221,10 +1221,21 @@ class RegressionAndMutantDefenseTest(unittest.TestCase):
         self.assertIn("CONSERVED: a + b (1-step inductive DRAT)", p_rc.stdout)
 
     def test_python_dsfl_sql_migration_and_approval_flow_structure_audit(self) -> None:
-        cache_dir = self.tmp / "gate_cache"
-        cache_dir.mkdir(mode=0o700)
-        os.chmod(cache_dir, 0o700)
-        cli_env = {**os.environ, "XIRYU_CACHE_DIR": str(cache_dir)}
+        env_cache = os.environ.get("XIRYU_CACHE_DIR", "").strip()
+        reuse_env_cache = False
+        if env_cache:
+            try:
+                st = os.lstat(env_cache)
+                reuse_env_cache = stat.S_ISDIR(st.st_mode) and (st.st_mode & 0o777) == 0o700
+            except OSError:
+                reuse_env_cache = False
+        if reuse_env_cache:
+            cli_env = {**os.environ, "XIRYU_CACHE_DIR": env_cache}
+        else:
+            cache_dir = self.tmp / "gate_cache"
+            cache_dir.mkdir(mode=0o700)
+            os.chmod(cache_dir, 0o700)
+            cli_env = {**os.environ, "XIRYU_CACHE_DIR": str(cache_dir)}
 
         # 1. Safe expand-contract migration reaches clean terminal `mig_pc == 3` with zero trap SCCs
         safe_sqlm = _write_file(
