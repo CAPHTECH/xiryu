@@ -1,6 +1,9 @@
 # `.xrytt` proofs with `xiryu-tt`
 
-Source of truth: `xiryu-kernel/src/bin/xiryu-tt.rs`. Run: `python3 "$XIRYU/xiryu.py" prove file.xrytt`.
+Source of truth: `xiryu-kernel/src/bin/xiryu-tt.rs` and `xiryu-forge/tt_bridge.py`.
+Run standalone `.xrytt` files: `python3 "$XIRYU/xiryu.py" prove file.xrytt` (e.g. `examples/poc_theorem/add_zero.xrytt`, `examples/poc_tt_bridge/macro_laws.xrytt`).
+Run boolean / declarative macro proof synthesis & certification:
+`python3 "$XIRYU/xiryu.py" prove (--equiv | --implies) "<lhs>" "<rhs>" [--domain DOMAIN_OR_TOML] [--name NAME] [-o OUT.xrytt]`.
 
 ## File format
 
@@ -112,3 +115,29 @@ the `QED [name]` lines you expect are present:
 Other limits: a universe level that would overflow is rejected (`Universe level overflow`). Very deeply
 nested terms (e.g. 200,000 nested `Succ`) overflow the checker's stack; the process aborts and `prove`
 reports `REJECTED`, exit 1 (it is never accepted).
+
+## Boolean & Declarative Macro Proof Bridge (`prove --equiv` / `prove --implies`)
+
+`xiryu-forge/tt_bridge.py` connects `.xry` propositional formulas and declarative `.toml` DSFL macros directly to `xiryu-tt`:
+
+```bash
+# Propositional boolean equivalence / implication (exit 0: QED + VERIFIED)
+python3 "$XIRYU/xiryu.py" prove --equiv "not (a and b)" "not a or not b" --name de_morgan_and
+python3 "$XIRYU/xiryu.py" prove --implies "a and (a -> b)" "b" --name modus_ponens
+
+# Expand declarative DSFL [exprs.*] and propositional [properties.*] macros, and emit standalone .xrytt
+python3 "$XIRYU/xiryu.py" prove --equiv "require_before(paid, approved)" "forbid_flag(paid) when not approved" \
+  --domain workflow --name workflow_require_before_law -o /tmp/law.xrytt
+python3 "$XIRYU/xiryu.py" prove /tmp/law.xrytt
+
+# Shipped multi-theorem bundle (prelude + inductive Nat lemmas + boolean & domain macro laws)
+python3 "$XIRYU/xiryu.py" prove "$XIRYU/examples/poc_tt_bridge/macro_laws.xrytt"
+```
+
+How it works and what is supported:
+- **Syntax & Macro Expansion:** Accepts `true`, `false`, `not` / `!`, `and`, `or`, `->`, `<->`, `==`, `!=`, parentheses, trailing `#` comments, and **at most 6** free boolean parameters (`MAX_BOOL_PARAMS = 6`). When `--domain <domain_or_toml>` is passed (declarative `.toml` DSFL or built-in template `workflow` / `state_machine` / `protocol` / `cluster` / `config_policy`; Python DSFLs such as `approval_flow` exit `2`), expands `[exprs.*]` macros and state-level `[properties.*]` macros (`kind` in `"forbid"`, `"assume"`, `"init"` — where `kind = "forbid"` expands to the safety invariant `not (<bad_expr>)`, supporting both expression-style `require_before(paid, approved)` and statement-style `require_before paid approved` / `forbid_flag(paid) when not approved`).
+- **Bool-in-`Nat` Encoding & `NatRec` Synthesis:** Booleans are encoded over `Nat` (`Zero` = `false`, `Succ Zero` = `true`, normalized via `b2n : (-> Nat Nat)`) with canonical prelude definitions (`b2n`, `bnot`, `band`, `bor`, `bimp`, `biff`, `bxor`, `add`, `le_nat`, `add_zero_r`, `add_succ_r`, `bnot_b2n_involutive`). `--equiv` proves `(Eq Nat lhs_tt rhs_tt)` and `--implies` proves `(Eq Nat (App band lhs_tt rhs_tt) lhs_tt)` universally quantified over `(Pi ((p1 Nat) ...) ...)` by nested `NatRec` case-splits discharging all $2^k$ leaves with `(Refl Nat Zero)` or `(Refl Nat (Succ Zero))`, then certifies the complete standalone `.xrytt` output through `xiryu-tt`.
+- **Exit Codes:**
+  - `0` (`[xiryu-tt] Result: VERIFIED`, `QED [<name>]`): truth-table valid and `xiryu-tt` certified the synthesized `.xrytt` proof (writes `-o OUT.xrytt` if requested).
+  - `1` (`[xiryu-tt] Result: REJECTED`, `Counterexample: p1=..., ...: lhs=..., rhs=...`): formula is not equivalent / implication fails (`-o` is not written).
+  - `2` (`[xiryu] ERROR: ...` on stderr): `> 6` free boolean parameters, non-boolean arithmetic/temporal/container/state constructs (`state:`, `<`, `+`, temporal `eventually`/`always_eventually` macros), invalid CLI flag combinations (`<proof.xrytt>` combined with `--equiv`/`--implies`, or `--domain`/`--name`/`-o` without `--equiv`/`--implies`), or Python DSFL passed to `--domain`.

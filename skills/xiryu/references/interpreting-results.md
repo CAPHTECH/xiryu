@@ -4,22 +4,22 @@ Source of truth: `xiryu-forge/runner.py`, `bmc_compiler.py`, `mutator.py`, `xiry
 
 ## What each mode actually checks
 
-Let N = `steps`. Before any phase, a **vacuity check** asks whether `init` + all `rule`s are satisfiable at
+Let N = `steps`. Before any phase, a **vacuity check** asks whether `init` + all `rule` / `assume` constraints are satisfiable at
 step 0; if not (kernel-certified), the result is `VACUOUS` (exit 3) and no phase runs. In `ltl` / `ltl_complete`
 a second check asks whether **some fair lasso with exactly N transitions** exists from `init`, ignoring the property;
 if not (kernel-certified), the result is also `VACUOUS` (exit 3).
 
 | Mode | Phases (stop at the first SAT one) | VERIFIED means |
 | :--- | :--- | :--- |
-| `bmc` | one query per depth d = 0..N: `init`, `rule` at 0..d, `trans` at 0..d-1, some `forbid` holds at step d | No `forbid` state is reachable from `init` within N transitions. Bounded. Detail `VERIFIED UP TO N STEPS (BMC)`. |
-| `induction` | base cases = the bmc queries above; inductive step = N+2 states **without `init`**, all `forbid`s false at 0..N, some `forbid` true at N+1 | Base + step all UNSAT ⇒ no `forbid` state is reachable at **any** depth (k-induction, k = N+1). Detail `INFINITE-STEP VERIFIED (k-Induction)`. |
+| `bmc` | one query per depth d = 0..N: `init`, `rule`/`assume` at 0..d, `trans` at 0..d-1, some `forbid` (or negated `invariant`) holds at step d | No `forbid` (or negated `invariant`) state is reachable from `init` within N transitions. Bounded. Detail `VERIFIED UP TO N STEPS (BMC)`. |
+| `induction` | base cases = the bmc queries above; inductive step = N+2 states **without `init`**, all `forbid`s false / `invariant`s true at 0..N, some `forbid` true (or `invariant` false) at N+1 | Base + step all UNSAT ⇒ no `forbid` / negated `invariant` state is reachable at **any** depth (k-induction, k = N+1). Detail `INFINITE-STEP VERIFIED (k-Induction)`. |
 | `ltl` | one SAT query for a fair lasso: states 0..N with state N equal to some earlier state l (`[LOOP START]`), fairness satisfied on the loop l..N, and the property violated on it | No fair lasso-shaped counterexample with N transitions. Bounded: a counterexample that needs a longer stem or loop is not excluded. Detail `NO LASSO WITHIN N STEPS (bounded LTL)`. |
 | `ltl_complete` | the `ltl` query, then per property a query for a simple path of N+1 distinct vertices in state × property monitor × fairness tracker | Both UNSAT ⇒ no fair counterexample of any length (the product has no simple path longer than N, so every lasso fits in N). Detail `INFINITE-STEP VERIFIED (complete LTL, steps=N)`. If only the lasso query is UNSAT: `INCONCLUSIVE`. |
 
 Facts that follow from the encoding:
-- `rule` lines are **assumptions** at every step (also inside the inductive step). They are never checked.
-- `forbid` lines are the **only** checked safety properties; in induction mode all of them are proved together
-  (each is assumed for steps 0..N of the inductive step). That is why a helper invariant must be a `forbid`.
+- `rule` and `assume` lines are **assumptions** at every step (also inside the inductive step). They are never checked.
+- `forbid` and `invariant` (`forbid not (...)`) lines are the **only** checked safety properties; in induction mode all of them are proved together
+  (each is assumed for steps 0..N of the inductive step). That is why a helper invariant must be added as an `invariant` or `forbid`.
 - bmc/induction check every depth separately, so a state that has no successor does not hide violations
   reached before it.
 - Without `fair` / `weak_fair` / `strong_fair`, any repeating loop the transitions allow counts as a run,
@@ -70,10 +70,10 @@ under `Counterexample-to-Induction (CTI) Trace (Step 0 may be unreachable):`. It
 
 1. Check reachability: copy the spec, set `mode bmc` and a larger `steps`; if bmc finds a violation, it is real.
 2. If it looks unreachable, find a fact that holds in all reachable states and excludes the CTI's Step 0
-   (e.g. "charging ⇒ attempts ≥ 1"). Express its negation as a conjunction and **add it as another `forbid`**:
-   `forbid state==charging and attempts==0`. Rerun. Both the property and the helper are now proved.
+   (e.g. "charging ⇒ attempts ≥ 1"). **Add it as an `invariant` (or its negation as another `forbid`)**:
+   `invariant state==charging -> attempts >= 1` (or `forbid state==charging and attempts==0`). Rerun. Both the property and the helper are now proved.
 3. Raising `steps` (k) also helps sometimes, but not when the CTI can stutter in a loop of unreachable states.
-4. Do **not** add the helper as `rule`: that assumes it without proof, and a wrong `rule` hides real violations.
+4. Do **not** add the helper as `rule` or `assume`: that assumes it without proof, and a wrong `rule`/`assume` hides real violations.
 
 ## VACUOUS (exit 3)
 
@@ -102,7 +102,7 @@ Nothing was checked against the property. Two causes, distinguished by the Detai
 ## `meta` output
 
 `meta` first runs `check`; if that is not VERIFIED it prints `FAIL: Base spec must be VERIFIED` and exits 1.
-Then it weakens the spec one line at a time and reruns: every line that starts with `rule `, `trans `, `fair `,
+Then it weakens the spec one line at a time (after stripping trailing `#` comments) and reruns: every line that starts with `rule `, `assume `, `trans `, `fair `,
 `weak_fair ` or `strong_fair ` is deleted, and every `action` has its guard replaced by `true`
 (shown as `'<file>:<n>: <line>  [guard -> true]'`). Each mutant allows at least the runs of the original.
 - `PASS (caught): '<file>:<n>: <line>'` — the mutant gives VIOLATION: the line is needed for the property.
@@ -114,15 +114,14 @@ Then it weakens the spec one line at a time and reruns: every line that starts w
   base case find the mutant's violation (then it becomes PASS).
 Exit 0 only if at least one mutant was generated and every mutant was PASS. A spec with no mutable line prints
 `FAIL: no mutants generated` and exits 1. `init`, `enum`/`int` constraints, action effects and the properties
-(`forbid`, `eventually`, `always_eventually`) are never mutated. `meta` is a smell detector, not a vacuity proof.
+(`forbid`, `invariant`, `eventually`, `always_eventually`) are never mutated. `meta` is a smell detector, not a vacuity proof.
 
 ## REJECTED
 
 - From `check` (exit 4): the solver said UNSAT but `xiryu-kernel` refused the DRAT proof (`Detail: REJECTED: Step k failed
   RUP check` or `Proof ended without deriving empty clause`). Neither VERIFIED nor VIOLATION; report it as an
   infrastructure problem. (The kernel checks RUP steps only, so a proof with RAT steps would also be rejected.)
-- From `prove` (exit 1): the proof term of the named def does not type-check (or the file did not parse). It does **not**
-  show the statement is false; but if the statement is false no proof can pass (e.g. `2 = 1`).
+- From `prove` (exit 1): for standalone `<proof.xrytt>`, the proof term of the named def does not type-check (or the file did not parse) — this does **not** show the statement is false, though a false statement has no valid proof; for `prove --equiv` / `--implies`, `REJECTED` prints a truth-table `Counterexample: ...` showing the boolean equivalence or implication is false.
 
 ## Errors are not results (exit 2, one line on stderr, no `Result:` line)
 
@@ -133,19 +132,20 @@ a missing property, have no location). Common ones:
 | Message (after `SPEC ERROR: <file>:<n>: `) | Cause | Fix |
 | :--- | :--- | :--- |
 | `Expected expression, got end of line` / ``Expected `)`, got end of line`` | incomplete expression (`forbid a or`, `rule (a`) | complete it |
-| ``Trailing `#` comments are not supported`` | `rule a # note` | comment on its own line |
 | `Undeclared variable 'x' in 'x'` | name not declared with `var`/`enum`/`int` (also in action effects) | declare it |
 | ``Invalid literal 'next.not' (`next.not x`): write `not next.x` `` | `next.not x` | `not next.x` |
-| `Unknown value or unsupported comparison in 'c==d': ...` | `c==d` with a variable on the right, or an undeclared value | enumerate values |
-| `` `next.` is only allowed in `trans`, `action` effect, or fairness (not in `rule`) `` / same for `unchanged(...)` | `next.`/`unchanged` in `init`/`rule`/a property | move to `trans` or an action |
+| `Out-of-range integer comparison '5<n': '5' is not a declared value of int 'n' (0..3)` | direct comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) between bare `n` / `next.n` (incl. `(n)`) and an out-of-range integer constant literal on LHS or RHS | use a value within `lo..hi` or widen `int n lo..hi` (multi-term arithmetic like `n + 1 == 5` is allowed and false) |
+| `Cannot compare enum 'a' (...) with enum 'b' (...): enum value sets do not match` / `Cannot compare boolean 'var' 'x' with enum 's'` / `Ambiguous identifier 'v' in 's==v': ...` | mismatched types/enum value tuples in `==`/`!=`, or an enum value colliding with another enum variable name | compare matching types/value tuples, or rename the colliding enum variable |
+| `` `next.` is only allowed in `trans`, `action` effect, or fairness (not in `rule`) `` / same for `unchanged(...)` | `next.`/`unchanged` in `init`/`rule`/`assume`/a property | move to `trans` or an action |
+| `` `havoc(...)` is only allowed in an `action` effect `` / ``Conflicting `unchanged` and `havoc` for variable 'x'`` | `havoc(...)` outside an `action` `<effect>`, or `unchanged(x)` + `havoc(x)` in the same action | use `havoc(x)` only in `action` `<effect>` without `unchanged(x)` |
 | `` `action` needs the form `action <name>: <guard> => <effect>` `` / `Action 'go' is already declared` | action syntax / duplicate name | fix the line |
 | ``Unknown action 'x' in `weak_fair` ...`` | fairness names an undeclared action | declare the action or write `<enabled> -> <taken>` |
-| `'and' is a reserved word and cannot be an enum value: ...` | `not and or next unchanged true false` used as a name or value | rename |
-| `control or line-separator character U+2028 is not allowed` | form feed, vertical tab, U+2028 etc. in the file (they could hide text) | remove it; lines end with `\n` (or `\r\n`) |
-| `Unsupported syntax: ...` | unknown keyword or missing argument | see xry-dsl.md |
-| `` `mode bmc` needs at least one `forbid` property; nothing to verify `` (no line) | no property (also an empty file) | add a `forbid` |
+| `'and' is a reserved word and cannot be an enum value: ...` | `not and or next unchanged havoc true false` used as a name or value | rename |
+| `control or line-separator character U+2028 is not allowed` | form feed, vertical tab, U+2028 etc. in the file or inside a `#` comment (they could hide text) | remove it; lines end with `\n` (or `\r\n`) |
+| `Unsupported syntax: ...` / `unknown directive 'reachable'` (in `.dsl`) | unknown keyword or missing argument (note `state_machine`/`protocol` renamed `reachable` to `inevitable`) | see xry-dsl.md / domain-dsl.md |
+| `` `mode bmc` needs at least one `forbid` (or `invariant`) property; nothing to verify `` (no line) | no safety property (also an empty file) | add a `forbid` or `invariant` |
 | `Unknown mode 'BMC' (expected one of: ...)` / `` `steps` needs a non-negative integer `` | header typo | `mode bmc` / `steps 3` |
-| `` `forbid` is a safety property; use `mode bmc` or `mode induction` `` / `` `eventually` requires `mode ltl` or `mode ltl_complete` `` / same for `fair` | property kind does not match the mode | fix `mode` |
+| `` `forbid` is a safety property; use `mode bmc` or `mode induction` `` / same for `invariant` / `` `eventually` requires `mode ltl` or `mode ltl_complete` `` / same for `fair` | property kind does not match the mode | fix `mode` |
 | `` `mode ltl` requires `steps >= 1` ... `` / `` `mode ltl` requires at least one `eventually` or `always_eventually`. `` (no line) | ltl config | fix `steps` / add property |
 
 `[xiryu] ERROR: <msg>` is a setup problem (tools, file path): see troubleshooting.md.

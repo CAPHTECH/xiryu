@@ -2,7 +2,7 @@
 
 ## 1. `.xry` Specification Language (SAT / BMC / k-Induction / LTL)
 
-One directive per line; a line starting with `#` is a comment (no trailing comments). Anything that does not
+One directive per line; `#` starts a comment (both full-line comments and trailing `# ...` comments are allowed on all `.xry` lines, including `include` and `action` lines, though control characters and Unicode line separators remain forbidden everywhere). Anything that does not
 parse is a spec error with a 1-based line number: `[xiryu] SPEC ERROR: <file>:<line>: <msg>` (or `line N: <msg>`
 when reading from stdin / in-memory text) on stderr, exit 2, nothing verified.
 
@@ -27,26 +27,26 @@ when reading from stdin / in-memory text) on stderr, exit 2, nothing verified.
   error (`v == <expr of one other variable>` and `!=` use a direct encoding without that cap). There is no wrap-around: a
   comparison whose arithmetic leaves the declared range of the variable it constrains is simply false, so
   `next.c == c + 1` with `c == hi` makes that step impossible (in `ltl` a run that cannot step further is a deadlock,
-  never a counterexample). `n == 5` with 5 outside `n`'s range is a spec error, but forms such as `5 == n` or
-  `n == 4 + 1` are accepted and are false.
+  never a counterexample). Any direct comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) between a bare `int` variable (`n` or `next.n`, including parenthesized forms such as `(n) < 5` or `(-1) == n`) and an out-of-range integer constant literal (including negative constants like `-1`) raises `SPEC ERROR` **symmetrically** whether the variable is on the LHS or RHS, whereas multi-term arithmetic (`n + 1 == 5`, `n == 4 + 1`, `n + m < 0`) and two-variable comparisons (`n == m`, `n < m`) remain valid (evaluating to false when outside the declared range).
 * An `enum` or `int` may have at most 1024 values (`hi - lo + 1 <= 1024`); a wider one is a spec error, because
   the one-hot encoding grows quadratically (n(n-1)/2 clauses per declaration and step).
-* Names: letters, digits and `_`, not starting with a digit; `not`, `and`, `or`, `next`, `unchanged`, `true`, `false` are reserved (also as `enum` values).
+* Names: letters, digits and `_`, not starting with a digit; `not`, `and`, `or`, `next`, `unchanged`, `havoc`, `true`, `false` are reserved (also as `enum` values).
   Each name may be declared once (a second `var`/`enum`/`int` with the same name, also of another kind, is a spec error).
   Enum values: letters, digits and `_` (may start with a digit), no duplicates, at least one value. Any spelling
   is safe: each declared variable/value is its own CNF variable (e.g. `enum a = _x | y` and `enum a_ = x | z`
   do not interfere).
 * `init <expr>` — Constraint holding at Step 0.
-* `rule <expr>` — **Assumption** imposed at every step $0 \dots N$ (and inside the inductive step). It is not
-  checked: a wrong `rule` removes behaviours and can hide violations. Put properties to be proved in `forbid`.
-  If `init` and the `rule`s are contradictory, the result is `VACUOUS` (exit 3).
+* `rule <expr>` / `assume <expr>` — **Assumption** imposed at every step $0 \dots N$ (and inside the inductive step). `assume <expr>` is a first-class alias of `rule <expr>` across all 4 modes, `include`s, `refine`, `domain_tv`, and `meta` (`mutator.py` deletes `assume` lines identically to `rule` lines). Neither is
+  checked: a wrong `rule`/`assume` removes behaviours and can hide violations. Put properties to be proved in `forbid` or `invariant`.
+  If `init` and the `rule`/`assume` lines are contradictory, the result is `VACUOUS` (exit 3).
 * `trans <expr>` — Transition relation from Step $t$ to $t+1$ for $t = 0 \dots N-1$; `next.<var>` refers to step $t+1$.
-  `next.` and `unchanged(...)` are allowed only in `trans`, `action` effects, and fairness directives.
+  `next.` and `unchanged(...)` are allowed only in `trans`, `action` effects, and fairness directives (`havoc(...)` is allowed only in `action` effects).
 * `action <name>: <guard> => <effect>` — Named transition rule with **automatic frame conditions**.
   At each step, exactly one declared action is taken (its `<guard>` holds at step $t$, `<effect>` holds for $t \to t+1$,
-  and every declared variable not appearing under `next.` in `<effect>` automatically keeps its value via `unchanged`).
-  `<name>` must be distinct from all declarations and other actions; `<guard>` cannot use `next.` or `unchanged(...)`.
-  The frame is computed once per effect (a variable under `next.` in any `or` branch is free in every branch).
+  and every declared variable not appearing under `next.`, `unchanged(...)`, or `havoc(...)` in `<effect>` automatically keeps its value via `unchanged`).
+  `<name>` must be distinct from all declarations and other actions; `<guard>` cannot use `next.`, `unchanged(...)`, or `havoc(...)`.
+  Inside `<effect>`, `havoc(v1[, v2, ...])` (requiring `>= 1` declared `var`/`enum`/`int` name without `next.`) evaluates to `true` while exempting each `v_i` from automatic `unchanged` framing so its next state varies freely within its declared domain (one-hot invariants still hold for `enum`/`int`; combining `unchanged(v)` and `havoc(v)` in the same `action` raises `SPEC ERROR`).
+  The frame is computed once per effect (a variable under `next.` or `havoc(...)` in any `or` branch is free in every branch).
   There is no implicit stutter: a state in which no action can be taken is a deadlock (add `action idle: true => true`
   if doing nothing is allowed). `trans` lines apply in addition to the action at every step.
 * `fair <expr | action>` — Justice ($\mathbf{G}\mathbf{F}\, P$): requires $P$ (or the named `action` being taken)
@@ -62,8 +62,9 @@ when reading from stdin / in-memory text) on stderr, exit 2, nothing verified.
 * Fair-run check (`ltl` / `ltl_complete`): after the `init`/`rule` vacuity check, the runner asks whether a fair lasso with
   exactly $N$ transitions exists from `init`, ignoring the property. If not (kernel-certified UNSAT), the result is `VACUOUS`
   (exit 3): the fairness constraints cannot hold on any loop, every run deadlocks, or $N$ is too small for a fair loop.
-* `forbid <expr>` — Safety property: `<expr>` must never hold (`bmc`, `induction`; at least one is required there, and
+* `forbid <expr>` — Safety property: `<expr>` must never hold (`bmc`, `induction`; at least one `forbid` or `invariant` is required there, and
   `forbid` is an error in `ltl` / `ltl_complete`).
+* `invariant <expr>` — Positive safety property in `bmc` and `induction`, desugaring directly to `forbid not (<expr>)` (may be used alone or alongside `forbid`, including for k-induction helper invariants; rejected in `ltl` / `ltl_complete` with `SPEC ERROR`).
 * `eventually <expr>` — LTL liveness $\mathbf{F}(\mathit{goal})$ (`ltl` / `ltl_complete` only).
 * `always_eventually <trig> -> <goal>` — LTL liveness $\mathbf{G}(\mathit{trig} \to \mathbf{F}\,\mathit{goal})$ (`ltl` / `ltl_complete` only).
 
@@ -89,9 +90,9 @@ when reading from stdin / in-memory text) on stderr, exit 2, nothing verified.
   BMC base cases up to depth `N` so deeper counterexamples are caught (`PASS (caught)`) rather than left `UNDECIDED`.
 
 ### Expressions
-General boolean and bounded-integer expressions are supported in `init`, `rule`, `trans`, `action`, `forbid`, `eventually`,
+General boolean and bounded-integer expressions are supported in `init`, `rule`, `assume`, `trans`, `action`, `forbid`, `invariant`, `eventually`,
 `always_eventually`, and fairness directives, via Tseitin CNF compilation. Operator precedence (highest to lowest):
-1. Parentheses `( ... )`, constants `true`, `false`, `unchanged(v1, v2, ...)`, boolean/enum literals, integer arithmetic/comparisons
+1. Parentheses `( ... )`, constants `true`, `false`, `unchanged(v1, v2, ...)`, `havoc(v1, v2, ...)`, boolean/enum literals and `==`/`!=` comparisons, integer arithmetic/comparisons
 2. `not` (right-associative prefix)
 3. `and` (left-associative)
 4. `or` (left-associative)
@@ -99,9 +100,10 @@ General boolean and bounded-integer expressions are supported in `init`, `rule`,
 6. `<->` (left-associative biconditional)
 
 Within integer comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), binary `+` and `-` associate left-to-right on bounded integer terms (`int` vars, `next.<var>`, integer constants). Unary minus is also accepted (`n == -m`, `1 - -m`).
-* Boolean & enum literals: `x`, `not x`, `next.x`, `not next.x` (not `next.not x`), `state==paid`, `state!=paid`,
-  `next.state==paid`. Comparing two enums or mixing `enum`/`bool` is not supported.
+* Boolean & enum literals and variable equality: `x`, `not x`, `next.x`, `not next.x` (not `next.not x`), `state==paid`, `state!=paid`,
+  `next.state==paid`, plus `var ==/!= var` (`a == b`, `next.a != b`, `a == next.b`, lowering to `<->` / `not (<->)`) and `enum ==/!= enum` (`e1 == e2`, `next.e1 != e2`, requiring both `enum` declarations to have the exact same `values` tuple; cross-kind comparisons, mismatched enum value tuples, or an RHS identifier matching both an enum value of the LHS and a declared `enum` variable raise `SPEC ERROR`). `next.` on either side of `==`/`!=` is tracked for automatic `action` framing.
 * `unchanged(v1, v2, ...)` expands to `(v <-> next.v)` for each listed variable (only where `next.` is allowed).
+* `havoc(v1, v2, ...)` evaluates to `true` and marks each listed variable as modified so `action` auto-framing leaves `next.v_i` unconstrained within its declared domain (allowed only inside an `action` `<effect>`, without `next.`, and rejected if combined with `unchanged(v)` on the same variable).
 
 ---
 
@@ -121,3 +123,4 @@ S-expression syntax with top-level `(def <name> <type> <term>)` declarations:
   disambiguated as `name#1`, `name#2`, ...), decimal `Nat` display (`0`, `4`, `5` instead of `(Succ ...)`),
   and `(normalizes to: ...)` hints on `Type mismatch`. When a later `def` fails in `xiryu.py prove`, earlier
   `QED [name]` lines are still displayed before the `REJECTED` line.
+* **Boolean & Declarative Macro Proof Bridge (`tt_bridge.py`):** `python3 xiryu.py prove --equiv "<lhs>" "<rhs>" [--domain D] [--name NAME] [-o OUT.xrytt]` and `python3 xiryu.py prove --implies "<lhs>" "<rhs>" [--domain D] [--name NAME] [-o OUT.xrytt]` expand optional declarative `.toml` `[exprs.*]` and propositional `[properties.*]` (`forbid`/`assume`/`init`) macros, embed up to 6 free boolean parameters in `Nat` (`0`/`1` via `b2n`), synthesize a nested-`NatRec` proof term over the canonical Bool-in-`Nat` prelude, and certify it in `xiryu-tt` (exit `0` `VERIFIED`, exit `1` `REJECTED` with a truth-table counterexample, exit `2` `ERROR`; see `examples/poc_tt_bridge/macro_laws.xrytt`).

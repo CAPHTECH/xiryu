@@ -5,51 +5,52 @@ Source of truth: `xiryu-forge/bmc_compiler.py`. Anything invalid is rejected wit
 
 ## Lines
 
-One directive per line. Leading/trailing spaces are ignored. A line whose first non-space char is `#`
-is a comment. **No trailing comments** (`rule a # x` is a SPEC ERROR). Keywords are lowercase and must be
+One directive per line. Leading/trailing spaces are ignored. `#` starts a comment: both full-line `# ...` comments and trailing `# ...` comments are allowed on all `.xry` lines (including `include` and `action` lines, and respected by `meta`; control characters and Unicode line separators inside `#` comments remain rejected with `SPEC ERROR`). Keywords are lowercase and must be
 followed by a space.
 
 | Directive | Meaning | Notes |
 | :--- | :--- | :--- |
-| `include <relative_path>` | Inline another `.xry` file relative to this file | Cycles rejected; diamond includes deduplicated; only when the spec path is an ordinary file (not `/dev/stdin`). `mode`/`steps` once in the whole tree. `meta` mutates included lines too. Also check multiple files together via `xiryu.py check a.xry b.xry`. |
+| `include <relative_path>` | Inline another `.xry` file relative to this file | Cycles rejected; diamond includes deduplicated; only when the spec path is an ordinary file (not `/dev/stdin`). `mode`/`steps` once in the whole tree. Trailing `#` allowed (`include # ...` with empty path is a SPEC ERROR). `meta` mutates included lines too. Also check multiple files together via `xiryu.py check a.xry b.xry`. |
 | `mode bmc` / `induction` / `ltl` / `ltl_complete` | Verification mode | Default `bmc`. Any other word (e.g. `mode BMC`) is a SPEC ERROR. |
 | `steps N` | Number of transitions N (states 0..N) | Default 0. Non-negative integer. `ltl` and `ltl_complete` need N ≥ 1. `induction` accepts 0. Pass `--auto-steps [MAX]` (default 32) to `check` to search upward on `INCONCLUSIVE` / `VACUOUS (fair_run)`. |
-| `var x` | Boolean variable | Name: letters, digits, `_` (not first a digit); not `not`/`and`/`or`/`next`/`unchanged`/`true`/`false`. Declared once. |
-| `enum s = a \| b \| c` | One-hot enum; exactly one value holds at each step | Referenced as `s==a`, `s!=a`. Values: letters, digits, `_`; 1..1024 values; no duplicates; not a reserved word. |
-| `int c lo..hi` | Bounded integer, one-hot over lo..hi | Supports `+`, `-` and comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), e.g. `next.c == c + 1`, `c < 3`. `lo <= hi`, at most 1024 values; negative bounds work (`int t -2..1`). Multi-var comparison product capped at `MAX_INT_CMP_PRODUCT` (4096). No wrap-around: an out-of-range result makes the comparison false (`next.c == c + 1` at `c == hi` = that step is impossible). |
-| `init <expr>` | Constraint at step 0 | No `next.` or `unchanged(...)`. |
-| `rule <expr>` | Assumption at **every** step 0..N | Not checked. No `next.` or `unchanged(...)`. |
-| `trans <expr>` | Constraint on transitions t → t+1 (t = 0..N-1) | `next.` and `unchanged(...)` allowed. |
-| `action <name>: <guard> => <effect>` | Named action with automatic frame conditions | Exactly one action runs per step. Variables not under `next.` in `<effect>` automatically stay unchanged. |
+| `var x` | Boolean variable | Name: letters, digits, `_` (not first a digit); not `not`/`and`/`or`/`next`/`unchanged`/`havoc`/`true`/`false`. Declared once. |
+| `enum s = a \| b \| c` | One-hot enum; exactly one value holds at each step | Referenced as `s==a`, `s!=a`, or `s1==s2` / `s1!=s2` when `s1` and `s2` declare the exact same `values` tuple. Values: letters, digits, `_`; 1..1024 values; no duplicates; not a reserved word. |
+| `int c lo..hi` | Bounded integer, one-hot over lo..hi | Supports `+`, `-` and comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), e.g. `next.c == c + 1`, `c < 3`. `lo <= hi`, at most 1024 values; negative bounds work (`int t -2..1`). Direct comparisons between bare `c` / `next.c` (incl. `(c)`) and an out-of-range integer constant literal (incl. `-1` / `(-1)`) raise `SPEC ERROR` **symmetrically** on LHS or RHS; multi-term arithmetic (`c + 1 == 5`) and two-var comparisons remain valid and evaluate to false when out of range (no wrap-around). Multi-var comparison product capped at `MAX_INT_CMP_PRODUCT` (4096). |
+| `init <expr>` | Constraint at step 0 | No `next.`, `unchanged(...)`, or `havoc(...)`. |
+| `rule <expr>` / `assume <expr>` | Assumption at **every** step 0..N | First-class aliases across all 4 modes, `include`s, `refine`, and `meta`. Not checked. No `next.`, `unchanged(...)`, or `havoc(...)`. |
+| `trans <expr>` | Constraint on transitions t → t+1 (t = 0..N-1) | `next.` and `unchanged(...)` allowed (`havoc(...)` not allowed). |
+| `action <name>: <guard> => <effect>` | Named action with automatic frame conditions | Exactly one action runs per step. Variables not under `next.`, `unchanged(...)`, or `havoc(...)` in `<effect>` automatically stay unchanged; `havoc(v1, ...)` inside `<effect>` leaves listed variables free within their declared domain. |
 | `fair <expr \| action>` | Justice $\mathbf{G}\mathbf{F}\, P$ | `ltl` / `ltl_complete` only. |
 | `weak_fair <action \| enabled -> taken>` | Weak fairness $\mathbf{F}\mathbf{G}\,\mathit{enabled} \to \mathbf{G}\mathbf{F}\,\mathit{taken}$ | `ltl` / `ltl_complete` only. |
 | `strong_fair <action \| enabled -> taken>` | Strong fairness $\mathbf{G}\mathbf{F}\,\mathit{enabled} \to \mathbf{G}\mathbf{F}\,\mathit{taken}$ | `ltl` / `ltl_complete` only. |
-| `forbid <expr>` | Safety property: `<expr>` must never hold | `bmc` / `induction` only, and required there. Several `forbid` lines = none may hold. |
+| `forbid <expr>` | Safety property: `<expr>` must never hold | `bmc` / `induction` only; safety specs need at least one `forbid` or `invariant`. Several lines = none may hold. |
+| `invariant <expr>` | Safety property: `<expr>` must always hold | `bmc` / `induction` only; desugars to `forbid not (<expr>)`. May be combined with `forbid` (great for helper invariants in `induction`); rejected in `ltl` / `ltl_complete`. |
 | `eventually <expr>` | LTL $\mathbf{F}(\mathit{goal})$ | `ltl` / `ltl_complete` only. |
 | `always_eventually <trig> -> <goal>` | LTL $\mathbf{G}(\mathit{trig} \to \mathbf{F}\,\mathit{goal})$ | `ltl` / `ltl_complete` only. |
 
-A property that does not match the mode (`forbid` in ltl/ltl_complete, `eventually`/`fair` in bmc/induction), a bmc/induction
-spec without `forbid` (including an empty file), and an ltl/ltl_complete spec without `eventually`/`always_eventually`
-are SPEC ERRORs. If `init` and the `rule`s contradict each other the result is `VACUOUS` (exit 3).
+A property that does not match the mode (`forbid` or `invariant` in ltl/ltl_complete, `eventually`/`fair` in bmc/induction), a bmc/induction
+spec without `forbid` or `invariant` (including an empty file), and an ltl/ltl_complete spec without `eventually`/`always_eventually`
+are SPEC ERRORs. If `init` and the `rule`/`assume` lines contradict each other the result is `VACUOUS` (exit 3).
 
 ## Expressions
 
 General boolean and bounded-integer expressions are parsed with standard precedence (highest to lowest) and compiled to CNF via Tseitin encoding:
-1. `( ... )`, `true`, `false`, `unchanged(v1, v2, ...)`, literals, integer arithmetic/comparisons
+1. `( ... )`, `true`, `false`, `unchanged(v1, v2, ...)`, `havoc(v1, v2, ...)`, literals & `==`/`!=` comparisons, integer arithmetic/comparisons
 2. `not` (prefix, right-associative)
 3. `and` (left-associative)
 4. `or` (left-associative)
 5. `->` (implication, right-associative: `a -> b -> c` is `a -> (b -> c)`)
 6. `<->` (biconditional, left-associative)
 
-- Literals: `x`, `not x`, `next.x`, `not next.x`, `s==v`, `s!=v`, `next.s==v`, `next.s!=v`, `not next.s==v`.
-  `next.not x` is a SPEC ERROR; write `not next.x`. Comparing two enum/boolean variables (`s1==s2`) is not supported.
+- Literals & variable equality: `x`, `not x`, `next.x`, `not next.x`, `s==v`, `s!=v`, `next.s==v`, `next.s!=v`, `not next.s==v`, plus `var ==/!= var` (`a == b`, `next.a != b`, `a == next.b`, lowering to `<->` / `not (<->)`) and `enum ==/!= enum` (`s1 == s2`, `next.s1 != s2`, requiring identical declared `values` tuples; cross-kind comparisons, mismatched enum value sets, or an RHS identifier matching both an enum value of the LHS and a declared `enum` variable raise `SPEC ERROR`). `next.not x` is a SPEC ERROR; write `not next.x` (and write `x` / `not x` rather than `x == true`).
 - Integer arithmetic & comparisons: within `==`, `!=`, `<`, `<=`, `>`, `>=`, binary `+` and `-` associate
   left-to-right over bounded `int` vars, `next.<var>`, and integer literals (e.g. `next.fails == fails + 1`,
-  `x + y != 2`, `c - 1 >= 0`).
+  `x + y != 2`, `c - 1 >= 0`). Direct bare-variable comparisons (`c == 5`, `5 == c`, `c < 5`, `-1 <= c`, `(c) > 5`) against a constant outside `c`'s `lo..hi` domain raise `SPEC ERROR` symmetrically on LHS or RHS.
 - `unchanged(v1, v2, ...)` enforces `v <-> next.v` for each listed variable (only allowed in `trans`, `action` effects, and fairness).
-- Several lines with the same keyword (`init`, `rule`, `trans`) are conjoined.
+- `havoc(v1, v2, ...)` (allowed **only** inside an `action` `<effect>`, variable names without `next.`) evaluates to `true` and marks each listed `var`/`enum`/`int` variable as modified so auto-framing leaves `next.v_i` unconstrained within its declared domain (combining `unchanged(v)` and `havoc(v)` in the same action raises `SPEC ERROR`).
+- Several lines with the same keyword (`init`, `rule`, `assume`, `trans`) are conjoined.
 - `meta --depth N`: in `induction` mode, when a mutant returns `INCONCLUSIVE`, checks BMC base cases up to depth `N` so deeper counterexamples are caught (`PASS (caught)`).
+- **Safety refinement (`refine`):** `python3 "$XIRYU/xiryu.py" refine [--domain D] [--design-domain D1] [--req-domain D2] <design> <req> <map.txt>` checks 1-step stuttering safety refinement across `.xry` or declarative `.dsl` specs (`map.txt` uses `<req_var> := <expr>` or `case (<cond>) -> <val> | ...` and supports both full-line and trailing `#` comments; see `docs/refinement.en.md`).
 
 ### Frame conditions with raw `trans` are your job
 
@@ -79,9 +80,9 @@ and the same file gives VIOLATION: without that frame line `c` can jump from 1 t
 
 - If a spec has at least one `action`, **exactly one action runs at every step** (t → t+1); its guard
   holds at t and its effect holds on t → t+1. `trans` lines still apply to every step, in addition to the action.
-- Frame: every declared variable that does **not** appear under `next.` (or in `unchanged(...)`) anywhere
+- Frame: every declared variable that does **not** appear under `next.` (on either side of `==`/`!=` or arithmetic), in `unchanged(...)`, or in `havoc(...)` anywhere
   in `<effect>` keeps its value. The frame is computed once for the whole effect, not per `or` branch:
-  in `=> next.x or next.y` both `x` and `y` are free in either branch. Variables read only in the guard keep their value.
+  in `=> next.x or next.y` (or `=> havoc(x, y)`) both `x` and `y` are free in either branch. Variables read only in the guard keep their value.
 - **No implicit stutter.** In a state where no action can run, the run ends (deadlock). bmc/induction
   still check every shallower depth, but `VERIFIED UP TO N STEPS` then also covers depths no run reaches.
   Add `action idle: true => true` if the system may also do nothing.

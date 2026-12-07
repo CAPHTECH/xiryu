@@ -13,8 +13,8 @@ $XIRYU/tests/                            # unittest suite: python3 -m unittest d
 `xiryu.py` finds the kernels relative to its own location, so you can run it from any cwd; spec and
 proof paths are resolved against your cwd. `XIRYU_HOME` is only a convention used by this skill.
 
-Requirements: Python 3.10+, Rust `cargo` (to build kernels), CaDiCaL for `check`/`meta`/`forge`
-(`prove` does not need it). The solver is taken from `XIRYU_CADICAL` if set (it must be an executable file),
+Requirements: Python 3.10+, Rust `cargo` (to build kernels), CaDiCaL for `check`/`meta`/`refine`/`forge`/`domain`
+(`prove` — both standalone `.xrytt` and `--equiv`/`--implies` — does not need CaDiCaL). The solver is taken from `XIRYU_CADICAL` if set (it must be an executable file),
 otherwise `cadical` on PATH.
 
 ## Symptoms
@@ -32,6 +32,8 @@ All setup errors are one line on stderr starting with `[xiryu] ERROR: `, exit co
 | `[xiryu] ERROR: cannot run CaDiCaL (...)` / `CaDiCaL wrote non-UTF-8 output` | the solver file cannot be executed (e.g. a wrapper script whose interpreter is missing) or is not CaDiCaL | point `XIRYU_CADICAL` at a working cadical (a relative path is resolved against the cwd) |
 | `[xiryu] ERROR: CaDiCaL answered SAT without a valid model (...)` / `answered UNSAT but wrote no proof file` | the solver's answer is not usable (model missing, contradictory or falsifying a clause; no DRAT file): no verdict is derived from it | use a real CaDiCaL; a wrapper must pass the model (`v` lines) and the proof file through unchanged |
 | `[xiryu] ERROR: xiryu-kernel was killed by signal N` / `exited with unexpected code N` (or `xiryu-tt`) | the kernel crashed or was killed (e.g. out of memory); this is not a REJECTED certificate/proof | rerun; rebuild the kernels if it persists |
+| `[xiryu] ERROR: ... supports declarative .toml DSFLs only` (on `meta --domain`, `refine --domain`, or `prove --domain`) | a custom Python DSFL (e.g. `approval_flow`) was passed where only declarative `.toml` schemas / built-in templates are supported | use a declarative `.toml` schema or built-in template (`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`) |
+| `[xiryu] ERROR: too many free boolean parameters (N > max 6)` (on `prove --equiv` / `--implies`) | truth-table `NatRec` proof synthesis caps free boolean variables at 6 | factor sub-lemmas into separate theorems or write an explicit `.xrytt` proof |
 | `usage: xiryu ... invalid choice` (exit 2) | subcommand and file passed as one quoted string, or a typo | `python3 "$XIRYU/xiryu.py" check file.xry` |
 
 Not errors, but common surprises:
@@ -40,7 +42,7 @@ Not errors, but common surprises:
 | :--- | :--- | :--- |
 | `ltl_complete` stays `INCONCLUSIVE` as `steps` grows, or each run takes minutes | the bound needed is the longest simple path in state × monitor × fairness tracker; it grows with the reachable state space and the number of fairness lines (Peterson: `steps 13`, about 25 s) | shrink the model (fewer values per `int`/`enum`, drop irrelevant variables), or report the bounded result of `mode ltl` honestly |
 | `ltl` / `ltl_complete` gives `VACUOUS` with `no fair infinite run (lasso) ...` | unsatisfiable fairness, every run deadlocks (with `action`s: no action can run), or `steps` too small for a fair loop | see interpreting-results.md, VACUOUS |
-| `[meta] FAIL: no mutants generated ...` (exit 1) | the spec has no `rule`/`trans`/`action`/fairness line to weaken | nothing to mutation-test; use a reachability probe instead |
+| `[meta] FAIL: no mutants generated ...` (exit 1) | the spec has no `rule`/`assume`/`trans`/`action`/fairness line to weaken | nothing to mutation-test; use a reachability probe instead |
 | `prove` stops with the stale-kernel ERROR after updating xiryu | `xiryu-tt` must now answer `xiryu-tt protocol 2` (the shorthand syntax changed the protocol) | `(cd "$XIRYU/xiryu-kernel" && cargo build)` |
 
 The kernel is needed for every UNSAT answer, so without a built kernel almost every `check` stops with the

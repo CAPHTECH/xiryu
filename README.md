@@ -2,7 +2,7 @@
 
 **A hybrid formal verification framework where an Untrusted AI (the dragon, 龍) dynamically generates domain-specific specifications and proofs, while minimal, zero-dependency Trusted Kernels (犀, *sai*) mechanically audit every result.**
 
-[日本語 README](README.ja.md) | [Architecture](docs/architecture.en.md) | [DSL Reference](docs/dsl-reference.en.md) | [DSFLs](docs/domain-dsl.en.md) | [AI Agent Skill](skills/xiryu/SKILL.md)
+[日本語 README](README.ja.md) | [Architecture](docs/architecture.en.md) | [DSL Reference](docs/dsl-reference.en.md) | [Declarative DSFLs](docs/declarative-dsfl.en.md) | [Python DSFLs](docs/domain-dsl.en.md) | [Refinement](docs/refinement.en.md) | [AI Agent Skill](skills/xiryu/SKILL.md)
 
 ---
 
@@ -10,7 +10,12 @@
 
 Named after **Sairyu (犀龍)**, the dragon of the Izumi Kotarō legend of Azumino, Nagano, Japan. She is Kotarō's mother, who broke through the mountains with him to drain a lake and open the Azumino plain. The Sai River (犀川) is often said to be named after her, though other etymologies exist; one, for example, derives it from *sakigawa* (拆川, "the river where the mountains were split"), later pronounced *saigawa*. In the legend, Sairyu is a single dragon. xiryu borrows the two characters of the name as a metaphor for its two layers:
 * **犀 (*sai*): `xiryu-kernel` & `xiryu-tt`.** Minimal (a few hundred lines each), zero-dependency Rust proof checkers forming the Trusted Computing Base (TCB), small enough to be audited line by line. Line counts (`wc -l`, including comments and blank lines): `xiryu-kernel/src/main.rs` has 626 lines, of which about 314 (lines 1–314) are the checker itself and the rest are Kani harnesses and unit tests; `xiryu-kernel/src/bin/xiryu-tt.rs` has 882 lines (its tests live in `xiryu-kernel/tests/`, not counted). Only parts of the DRAT kernel are formally checked, and `xiryu-tt` has no formal proof (see [Self-Verification](#self-verification--chain-of-trust)).
-* **龍 (*ryū*, dragon): `xiryu-forge`.** Untrusted AI-assisted frontend that translates natural language requirements into domain-specific formal languages (`.xry`) or dependent-type proof terms (`.xrytt`).
+* **龍 (*ryū*, dragon): `xiryu-forge`.** Untrusted AI-assisted frontend that translates natural language requirements or domain specs across xiryu's **five language surfaces** into CNF / DRAT obligations or dependent-type proof terms:
+  1. **Core `.xry`**: narrow-waist state-transition IR and direct specification language (`bmc`, `induction`, `ltl`, `ltl_complete`).
+  2. **Declarative DSFLs (`.toml` + `.dsl`)**: **standard recommended** zero-Python domain layer (`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, or custom `.toml`), dual-lowered to Path A (`.xry`) + Path B (`BSemantics`) and checked via 1-step DRAT translation validation (`domain_tv.py`) + explicit search.
+  3. **Custom Python DSFLs (`domain_engine.py`, e.g. `domains/approval_flow/`)**: **canonical reference / escape hatch** for free-form domain syntax backed by an independent `reference.py` (`evaluate()` + `semantics()`) and 1-step DRAT TV (use declarative `workflow` / `.toml` DSFLs for standard project workflows).
+  4. **Safety Refinement (`map.txt` / `refine`)**: stuttering simulation checks between `.xry` or declarative `.dsl` (`--domain` / `--design-domain` / `--req-domain`) specs, certified via DRAT by `xiryu-kernel`.
+  5. **Dependent-Type `.xrytt` (`prove`)**: standalone dependent-type proofs **and** an active proof bridge (`prove --equiv` / `--implies [--domain ...]`, `xiryu-forge/tt_bridge.py`, `examples/poc_tt_bridge/macro_laws.xrytt`) machine-checking boolean and declarative macro laws in `xiryu-tt`.
 
 By separating synthesis from verification (the **de Bruijn criterion** applied to AI), `xiryu` extracts mathematical certainty from untrusted AI outputs.
 
@@ -24,11 +29,12 @@ By separating synthesis from verification (the **de Bruijn criterion** applied t
 | **Bounded Model Checking (BMC)** | `xiryu-kernel` (DRAT) | State-transition safety within $K$ steps (every depth $0..K$ is checked) with shortest-depth counterexample traces |
 | **k-Induction** | `xiryu-kernel` (DRAT) | **Infinite-step** safety proofs with `enum` and bounded `int` arithmetic (`+`, `-`, `<`, `<=`, `>`, `>=`, `==`, `!=`); a failed inductive step is reported `INCONCLUSIVE`, never as a proof or a violation |
 | **Linear Temporal Logic (LTL)** | `xiryu-kernel` (DRAT) | Fair bounded & **unbounded** liveness (`eventually`, `always_eventually`, `fair`, `weak_fair`, `strong_fair`): `mode ltl` searches fair lassos within $N$ transitions; `mode ltl_complete` adds a DRAT-certified simple product-path completeness check for `INFINITE-STEP VERIFIED` proofs (`--auto-steps` finds `steps` automatically) |
-| **Action Modeling & Modular Specs** | `xiryu-forge` (Tseitin CNF) | Full boolean expressions (`and`, `or`, `not`, `->`, `<->`, `()`, `true`, `false`), bounded `int` arithmetic/comparisons, `unchanged(...)`, `action name: guard => effect` with automatic frames, and multi-file `include` / `check spec1.xry spec2.xry` |
-| **Meta-Verification** | `xiryu-forge/mutator.py` | Mutation testing of specs/rules to catch weak or vacuous checks (`--depth N` extends BMC search for `INCONCLUSIVE` induction mutants) |
-| **Dependent-Type Theorem Proving** | `xiryu-tt` (Type Theory) | Deductive proofs with `NatRec`, `EqRec`, surface shorthands (`App`, `->`, multi-binders, decimal numeric literals), `(normalizes to: ...)` hints, `1-argument motive` EqRec diagnostics, and preserved `QED` output on partial failure |
-| **Domain-Specific Formal Languages (DSFLs, `.xry` IR)** | `domain_engine.py` + `domains/<name>/` | Project-specific DSLs (`domains/approval_flow/` shipped; `VERIFIED` is bounded up to `horizon` steps in BMC) lowered to `.xry` and protected by a live differential (fixed + fresh seeds) and `faults.py` injection gate (`domain check`, `domain new`, `domain verify` / `check --domain`); every spec checked by `check --domain` is also evaluated by the independent `reference.py`, and its `.xry` is proved 1-step equivalent (DRAT, `xiryu-kernel`) to the reference's independently parsed semantics (per-instance translation validation); a verdict is printed only if these checks agree |
-| **Declarative DSFLs (`.toml`, zero Python)** | `declarative_domain.py` + `declarative_templates/` | Single-file pure-TOML DSLs (`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`) with bounded `pool`s (quantifiers/`count`/parameterized actions), FIFO `queue`s, lossy/duplicating `bag`s, `bmc`/`induction`/`ltl`/`ltl_complete`, 1-step DRAT TV + explicit cross-check, plus `xiryu domain extract` for Compose / Kubernetes / Terraform configs |
+| **Action Modeling & Modular Specs** | `xiryu-forge` (Tseitin CNF) | Full boolean expressions (`and`, `or`, `not`, `->`, `<->`, `()`, `true`, `false`), `var ==/!= var` & `enum ==/!= enum`, bounded `int` arithmetic/comparisons (symmetric out-of-range constant `SPEC ERROR`), `rule`/`assume`, `forbid`/`invariant`, `unchanged(...)` & `havoc(...)`, `action name: guard => effect` with automatic frames, trailing `#` comments, and multi-file `include` / `check spec1.xry spec2.xry` |
+| **Meta-Verification** | `xiryu-forge/mutator.py` & `declarative_meta.py` | Mutation testing of `.xry` (`rule`/`assume`/`trans`/`action`/fairness) and declarative `.dsl` (`meta --domain`: BFS reachability + guard/conjunct/config mutations, `# meta:allow-redundant`) to catch weak, redundant, or vacuous checks |
+| **Safety Refinement** | `xiryu-forge/refine.py` + `xiryu-kernel` | Stuttering safety simulation between `.xry` or declarative `.dsl` specs (`refine [--domain D] [--design-domain D1] [--req-domain D2]`), enforcing 1-step DRAT TV on declarative sides and certifying obligations via DRAT |
+| **Dependent-Type Theorem Proving & Bridge** | `xiryu-tt` + `tt_bridge.py` | Deductive proofs with `NatRec`/`EqRec` **plus** `prove --equiv` / `--implies [--domain D] [--name N] [-o OUT.xrytt]` synthesizing and kernel-checking nested-`NatRec` proofs for propositional boolean & declarative macro laws (`examples/poc_tt_bridge/macro_laws.xrytt`) |
+| **Declarative DSFLs (`.toml`, Recommended)** | `declarative_domain.py` + `declarative_templates/` | **Standard recommended** single-file pure-TOML DSLs (`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`) with bounded `pool`s (quantifiers/`count`/parameterized actions), FIFO `queue`s, lossy/duplicating `bag`s, `bmc`/`induction`/`ltl`/`ltl_complete`, 1-step DRAT TV + explicit cross-check, plus `xiryu domain extract` for Compose / Kubernetes / Terraform configs |
+| **Custom Python DSFLs (Escape Hatch)** | `domain_engine.py` + `domains/<name>/` | **Canonical reference / escape hatch** (`domains/approval_flow/` shipped; `VERIFIED` bounded up to `horizon` steps in BMC) for free-form syntax lowered to `.xry`, protected by a live/HMAC-cached differential (fixed + fresh seeds) and `faults.py` injection gate, independent `reference.py` evaluation, and per-instance 1-step DRAT translation validation (`domain_tv.py`) |
 
 ---
 
@@ -81,19 +87,18 @@ python3 xiryu.py check --auto-steps examples/poc_peterson/peterson_liveness.xry
 # Meta-verification (mutation testing; --depth N checks deeper BMC violations for induction)
 python3 xiryu.py meta --depth 6 examples/poc_approval/approval.xry
 
-# Dependent-type theorem proving (forall n, add n 0 = n) -> VERIFIED (ALL THEOREMS QED), exit 0
+# Dependent-type theorem proving & boolean/macro proof bridge -> VERIFIED (ALL THEOREMS QED), exit 0
 python3 xiryu.py prove examples/poc_theorem/add_zero.xrytt
+python3 xiryu.py prove examples/poc_tt_bridge/macro_laws.xrytt
+python3 xiryu.py prove --equiv "require_before(paid, approved)" "not paid or approved" --domain workflow --name req_before_law
+
+# Stuttering safety refinement (.xry <-> .xry, or declarative .dsl via --domain / --design-domain / --req-domain)
+python3 xiryu.py refine examples/refine/design.xry examples/refine/requirements.xry examples/refine/map.txt
 
 # Forge .xry from natural language requirements and verify (calls a real LLM; exit code as for check)
 python3 xiryu.py forge examples/poc_approval/requirements.md -o out.xry --llm-cmd "claude -p"
 
-# DSFLs: check gate, verify via DSFL, or forge a new DSFL (see docs/domain-dsl.en.md & docs/declarative-dsfl.en.md)
-python3 xiryu.py domain check approval_flow
-python3 xiryu.py domain verify approval_flow domains/approval_flow/examples/safe_workflow.aflow
-python3 xiryu.py check --domain approval_flow domains/approval_flow/examples/safe_workflow.aflow domains/approval_flow/examples/purchase_safe.aflow
-python3 xiryu.py domain new my_domain requirements.md --llm-cmd "claude -p"
-
-# Declarative DSFLs (.toml, all 4 modes: bmc/induction/ltl/ltl_complete, zero Python required)
+# Declarative DSFLs (Recommended: .toml, all 4 modes bmc/induction/ltl/ltl_complete, zero Python required)
 python3 xiryu.py domain init ./my_flow.toml --template workflow
 python3 xiryu.py domain check examples/declarative/peterson_dsl.toml
 python3 xiryu.py check --domain examples/declarative/peterson_dsl.toml --auto-steps 20 examples/declarative/peterson_liveness.dsl
@@ -101,7 +106,14 @@ python3 xiryu.py domain check cluster && python3 xiryu.py domain check config_po
 python3 xiryu.py check --domain cluster examples/infra/rolling_deploy_safe.dsl examples/infra/outbox_network_safe.dsl
 python3 xiryu.py domain extract auto examples/infra/fixtures/k8s_deploy_safe.yml -o extracted.dsl
 python3 xiryu.py check --domain config_policy examples/infra/k8s_policy_safe.dsl
+python3 xiryu.py meta --domain config_policy examples/infra/k8s_policy_safe.dsl
 python3 xiryu.py domain new my_flow requirements.md --declarative --llm-cmd "claude -p"
+
+# Custom Python DSFLs (Escape hatch / canonical reference: see docs/domain-dsl.en.md)
+python3 xiryu.py domain check approval_flow
+python3 xiryu.py domain verify approval_flow domains/approval_flow/examples/safe_workflow.aflow
+python3 xiryu.py check --domain approval_flow domains/approval_flow/examples/safe_workflow.aflow domains/approval_flow/examples/purchase_safe.aflow
+python3 xiryu.py domain new my_domain requirements.md --llm-cmd "claude -p"
 ```
 
 ### Results and exit codes
@@ -110,23 +122,23 @@ Read the status line (`[xiryu] Result: ...`), not only the exit code.
 
 | Command | Status | Exit | Meaning |
 | :--- | :--- | :---: | :--- |
-| `check`, `forge` | `VERIFIED` | 0 | Every UNSAT certificate was accepted by `xiryu-kernel`. The `Detail:` line states the scope: `VERIFIED UP TO N STEPS (BMC)` = no forbidden state is reachable within N transitions; `INFINITE-STEP VERIFIED (k-Induction)` = safety at any depth; `NO LASSO WITHIN N STEPS (bounded LTL)` = no fair lasso within N transitions (bounded); `INFINITE-STEP VERIFIED (complete LTL, steps=N)` = no fair counterexample of any length (simple product-path completeness), under the `rule` and fairness assumptions; deadlocking runs are never counterexamples. |
+| `check`, `forge` | `VERIFIED` | 0 | Every UNSAT certificate was accepted by `xiryu-kernel`. The `Detail:` line states the scope: `VERIFIED UP TO N STEPS (BMC)` = no forbidden state (`forbid` / negated `invariant`) is reachable within N transitions; `INFINITE-STEP VERIFIED (k-Induction)` = safety at any depth; `NO LASSO WITHIN N STEPS (bounded LTL)` = no fair lasso within N transitions (bounded); `INFINITE-STEP VERIFIED (complete LTL, steps=N)` = no fair counterexample of any length (simple product-path completeness), under the `rule`/`assume` and fairness assumptions; deadlocking runs are never counterexamples. |
 | | `VIOLATION` | 1 | Counterexample trace starting from `init` (solver model; before it is used it must assign every CNF variable exactly once and satisfy every clause, but it is not kernel-checked). BMC / k-induction traces end at the shallowest violating step. LTL traces have exactly N transitions (the requested bound, not necessarily the shortest lasso); the last step equals the `[LOOP START]` step. |
 | | `SPEC ERROR` | 2 | Invalid `.xry`: one line `[xiryu] SPEC ERROR: <file>:<line>: <msg>` (or `line N: <msg>` from stdin, with 1-based line number when tied to a directive) on stderr, nothing verified. (`forge` prints `[forge] Generated .xry is invalid: ...` instead.) |
 | | `ERROR` | 2 | Missing CaDiCaL / kernel, unreadable input file, or a tool failure: CaDiCaL cannot be started, exits with a code other than 10/20, writes non-UTF-8 output, answers SAT with a missing, contradictory or clause-falsifying model, or answers UNSAT without a proof file; a kernel cannot be started, is killed by a signal or exits with an unexpected code. One line `[xiryu] ERROR: <msg>` on stderr, no `Result:` line. `forge` uses the same line for an unreadable requirements file, an unwritable `-o` file, an empty or unparsable `--llm-cmd`, and an LLM command that is not found, fails or writes non-UTF-8 output (on stdout or stderr). |
-| | `INCONCLUSIVE` | 3 | `induction`: no violation within `steps` from `init` (kernel-certified), but the inductive step failed (CTI trace whose Step 0 may be unreachable; add helper `forbid` invariants or increase `steps`). `ltl_complete`: no fair lasso within `steps`, but a simple product path of length `steps` still exists (increase `steps`). |
-| | `VACUOUS` | 3 | The `init` + `rule` constraints are contradictory (kernel-certified UNSAT at step 0), or, in `ltl` / `ltl_complete`, no fair infinite run with N transitions exists from `init` (fairness that cannot hold, every run deadlocks, or N too small; kernel-certified). Any VERIFIED would be meaningless. |
+| | `INCONCLUSIVE` | 3 | `induction`: no violation within `steps` from `init` (kernel-certified), but the inductive step failed (CTI trace whose Step 0 may be unreachable; add helper `invariant` / `forbid` lines or increase `steps`). `ltl_complete`: no fair lasso within `steps`, but a simple product path of length `steps` still exists (increase `steps`). |
+| | `VACUOUS` | 3 | The `init` + `rule`/`assume` constraints are contradictory (kernel-certified UNSAT at step 0), or, in `ltl` / `ltl_complete`, no fair infinite run with N transitions exists from `init` (fairness that cannot hold, every run deadlocks, or N too small; kernel-certified). Any VERIFIED would be meaningless. |
 | | `REJECTED` | 4 | `xiryu-kernel` refused the solver's UNSAT certificate (of a verification phase or of the vacuity check): the proof does not establish UNSAT, or the proof/CNF does not parse (kernel exit 1 or 2). No conclusion either way. |
 | `check --domain`, `domain verify` | as `check`, plus: | | A verdict is printed only when the translator's `.xry` passes the 1-step translation validation against `reference.py`'s semantics (`Detail:` `1-step translation validated (DRAT-certified; ...)`) and/or the independent `reference.py` search agrees (`cross-checked by independent reference: <STATUS>`). Every result has a mandatory line `[xiryu] Assurance: <level> (...)`: `translator+semantics+evaluate` (normal), `translator+evaluate` (translation validation not applied), `translator+semantics` (reference over budget, see below), `none` (not a verdict). |
 | | `VERIFIED (2-implementation agreement; explicit reference skipped)` / `VIOLATION (...)` | 0 / 1 | Weaker verdict: `reference.py`'s explicit search was over budget, so only the translator and `reference.py`'s `semantics()` agree (translation validation passed); a mistake both make the same way is not caught. `[xiryu] Assurance: translator+semantics (...)`. Given only for specs within the sizes the gate exercised (`domain.json` `coverage`), and never with `--require-reference`. |
 | | `INCONCLUSIVE` with `[xiryu] Assurance: none` | 3 | Reference over budget and translation validation passed, but the spec is larger than the gate's size envelope or `--require-reference` was given: not a verdict. |
 | | `ERROR: DOMAIN MISMATCH: ...` | 2 | `translator pipeline=A, reference=B` (verdicts differ) or `1-step translation validation failed ...` (the lowered transition system differs, with a domain-level witness `s`, `s'`): no verdict (a bug in `translator.py` and/or `reference.py`). Also exit 2 if the live gate fails or the reference crashes. |
 | | `ERROR: ... no verdict ... could not confirm within its budget` | 2 | `reference.py` exceeded `--reference-timeout` (default 60 s) or `--reference-memory` (default 2048 MiB) and translation validation did not pass (or is not available). With a passing one see the two rows above. |
-| `meta` | `[meta] ...` lines | 0 / 1 / 2 | Mutants: each `rule` / `trans` / `fair` / `weak_fair` / `strong_fair` line deleted, each `action` guard replaced by `true`. 0: base spec VERIFIED, at least one mutant, and every mutant is a `VIOLATION` (`PASS (caught)`). 1: base not VERIFIED (`FAIL`), no mutant generated (`FAIL`), or a mutant still VERIFIED (`WARN`) or `UNDECIDED` (INCONCLUSIVE / VACUOUS / REJECTED / SPEC ERROR; not counted as caught). 2: SPEC ERROR / ERROR. |
-| `refine design.xry req.xry map.txt` | `REFINES` / `REFINEMENT VIOLATION` / error | 0 / 1 / 2 | Check [stuttering safety refinement](docs/refinement.en.md) with kernel-checked DRAT proofs or a replayed counterexample. |
-| `prove` | `VERIFIED` | 0 | Every `(def ...)` type-checked in `xiryu-tt`. |
-| | `REJECTED` | 1 | A def did not type-check or the file did not parse; any earlier `QED [name]` lines are still printed before `REJECTED` (here REJECTED is the normal negative answer, hence exit 1). |
-| | `ERROR` | 2 | Missing `xiryu-tt`, unreadable file, or `xiryu-tt` killed by a signal / exiting with a code other than 0 or 1. |
+| `meta` | `[meta] ...` lines | 0 / 1 / 2 (or 3 / 4 with `--domain`) | `.xry`: each `rule` / `assume` / `trans` / `fair` / `weak_fair` / `strong_fair` line deleted, each `action` guard replaced by `true`. 0: base spec VERIFIED, `>= 1` mutant, and every mutant `VIOLATION` (`PASS (caught)`). 1: base not VERIFIED (`FAIL`), no mutant generated (`FAIL`), or a mutant still VERIFIED (`WARN`) or `UNDECIDED`. 2: SPEC ERROR / ERROR. With `--domain` (declarative `.toml` DSFLs): runs BFS reachability + guard/conjunct/constraint/config mutations (honoring preceding or trailing `# meta:allow-redundant[:all]`; see [docs/declarative-dsfl.en.md](docs/declarative-dsfl.en.md)). |
+| `refine [--domain D] [--design-domain D1] [--req-domain D2] <design> <req> <map.txt>` | `REFINES` / `REFINEMENT VIOLATION` / error | 0 / 1 / 2 | Check [stuttering safety refinement](docs/refinement.en.md) across `.xry` or declarative `.dsl` specs (running 1-step DRAT TV on declarative specs first) with kernel-checked DRAT proofs or a domain-formatted replayed counterexample (Python DSFLs exit 2). |
+| `prove` | `VERIFIED` | 0 | Standalone `<proof.xrytt>`: every `(def ...)` type-checked in `xiryu-tt`. Proof bridge (`--equiv` / `--implies <lhs> <rhs> [--domain D] [--name N] [-o OUT.xrytt]`): synthesized nested-`NatRec` proof certified by `xiryu-tt` (`QED [<name>]`). |
+| | `REJECTED` | 1 | Standalone: a def did not type-check or the file did not parse (earlier `QED [name]` lines are still printed). Proof bridge (`--equiv` / `--implies`): formulas are not equivalent / implication fails (`Counterexample: ...`). |
+| | `ERROR` | 2 | Missing `xiryu-tt`, unreadable/unwritable file, invalid bridge flags/expressions (`> 6` free boolean parameters, non-boolean operators, or Python DSFL passed to `--domain`), or `xiryu-tt` killed by a signal / exiting with a code other than 0 or 1. |
 
 Command-line usage errors (argparse) also exit 2.
 
