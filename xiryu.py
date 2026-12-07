@@ -191,9 +191,68 @@ def main() -> None:
     )
 
     p_prove = sub.add_parser("prove", help="Check a dependent-type theorem proof (.xrytt) via xiryu-tt")
-    p_prove.add_argument("proof", type=Path)
+    p_prove.add_argument("proof", nargs="?", type=Path, default=None)
+    prove_grp = p_prove.add_mutually_exclusive_group()
+    prove_grp.add_argument(
+        "--equiv",
+        nargs=2,
+        metavar=("LHS_EXPR", "RHS_EXPR"),
+        default=None,
+        help="Synthesize and verify a dependent-type proof for LHS_EXPR <-> RHS_EXPR via xiryu-tt",
+    )
+    prove_grp.add_argument(
+        "--implies",
+        nargs=2,
+        metavar=("LHS_EXPR", "RHS_EXPR"),
+        default=None,
+        help="Synthesize and verify a dependent-type proof for LHS_EXPR -> RHS_EXPR via xiryu-tt",
+    )
+    p_prove.add_argument(
+        "--domain",
+        type=str,
+        default=None,
+        metavar="DOMAIN_OR_TOML",
+        help="With --equiv / --implies, expand declarative .toml DSFL [exprs.*] and [properties.*] macros",
+    )
+    p_prove.add_argument(
+        "--name",
+        type=str,
+        default=None,
+        metavar="THEOREM_NAME",
+        help="With --equiv / --implies, theorem name for the synthesized .xrytt definition",
+    )
+    p_prove.add_argument(
+        "-o",
+        "--out",
+        dest="out",
+        type=Path,
+        default=None,
+        metavar="OUT.xrytt",
+        help="With --equiv / --implies, write verified standalone .xrytt file to OUT.xrytt",
+    )
 
-    p_refine = sub.add_parser("refine", help="Check stuttering safety refinement between .xry specs")
+    p_refine = sub.add_parser("refine", help="Check stuttering safety refinement between .xry or declarative .dsl specs")
+    p_refine.add_argument(
+        "--domain",
+        type=str,
+        default=None,
+        metavar="DOMAIN_OR_TOML",
+        help="Declarative .toml DSFL for both <design> and <requirement>",
+    )
+    p_refine.add_argument(
+        "--design-domain",
+        type=str,
+        default=None,
+        metavar="DOMAIN_OR_TOML",
+        help="Declarative .toml DSFL for <design> (overrides --domain)",
+    )
+    p_refine.add_argument(
+        "--req-domain",
+        type=str,
+        default=None,
+        metavar="DOMAIN_OR_TOML",
+        help="Declarative .toml DSFL for <requirement> (overrides --domain)",
+    )
     p_refine.add_argument("design", type=Path)
     p_refine.add_argument("requirements", type=Path)
     p_refine.add_argument("mapping", type=Path)
@@ -561,6 +620,36 @@ def _dispatch(args: argparse.Namespace) -> None:
         sys.exit(forge_from_requirements(args.requirements, args.out, llm_cmd))
 
     elif args.cmd == "prove":
+        bridge_kind = "equiv" if args.equiv is not None else ("implies" if args.implies is not None else None)
+        if bridge_kind is not None:
+            if args.proof is not None:
+                raise XiryuError("cannot combine <proof.xrytt> with --equiv or --implies")
+            import tt_bridge
+
+            pair = args.equiv if bridge_kind == "equiv" else args.implies
+            sys.exit(
+                tt_bridge.run_prove_bridge_cli(
+                    kind=bridge_kind,
+                    lhs=pair[0],
+                    rhs=pair[1],
+                    domain=args.domain,
+                    name=args.name,
+                    out_path=args.out,
+                )
+            )
+        bad_bridge_flags = [
+            flag
+            for flag, active in (
+                ("--domain", args.domain is not None),
+                ("--name", args.name is not None),
+                ("-o/--out", args.out is not None),
+            )
+            if active
+        ]
+        if bad_bridge_flags:
+            raise XiryuError(f"{' / '.join(bad_bridge_flags)} require --equiv or --implies")
+        if args.proof is None:
+            raise XiryuError("prove requires <proof.xrytt> or --equiv / --implies")
         res = run_tt_proof(args.proof)
         print(f"[xiryu-tt] Result: {res.status}")
         if res.detail:
@@ -571,7 +660,14 @@ def _dispatch(args: argparse.Namespace) -> None:
         try:
             import refine
 
-            code = refine.run(args.design, args.requirements, args.mapping)
+            code = refine.run(
+                args.design,
+                args.requirements,
+                args.mapping,
+                domain=args.domain,
+                design_domain=args.design_domain,
+                req_domain=args.req_domain,
+            )
         except (XrySpecError, XiryuError):
             raise
         except (RecursionError, MemoryError) as e:

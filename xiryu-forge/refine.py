@@ -3,9 +3,13 @@
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import re
 from typing import Iterator, cast
 
 import bmc_compiler as bc
+import declarative_domain as dd
+import domain_engine
+import domain_tv
 from domain_tv import _eval_a
 import runner
 
@@ -35,45 +39,218 @@ class StateMap:
         return image, total
 
 
-def parse_mapping(text: str, design: bc.Spec, req: bc.Spec, source: str | None = None) -> StateMap:
+def _decl_display_name(vd: dd.VarDecl) -> str:
+    if not vd.is_internal:
+        return vd.domain_name
+    if (m := re.fullmatch(r"pl_(\d+)_(.+)", vd.xry_name)) is not None:
+        plen = int(m.group(1))
+        rest = m.group(2)
+        pname = rest[:plen]
+        idx_s, fname = rest[plen + 2 :].split("__", 1)
+        return f"{pname}[{idx_s}].{fname}"
+    if (m := re.fullmatch(r"q_(\d+)_(.+)", vd.xry_name)) is not None:
+        qlen = int(m.group(1))
+        rest = m.group(2)
+        qname = rest[:qlen]
+        tail = rest[qlen + 2 :]
+        if tail == "len":
+            return f"{qname}.len"
+        if tail.startswith("slot_"):
+            return f"{qname}[{tail[5:]}]"
+    if (m := re.fullmatch(r"b_(\d+)_(.+)", vd.xry_name)) is not None:
+        blen = int(m.group(1))
+        rest = m.group(2)
+        bname = rest[:blen]
+        tail = rest[blen + 2 :]
+        if tail == "len":
+            return f"{bname}.len"
+        if tail.startswith("cnt_"):
+            return f"{bname}.count({tail[4:]})"
+    return vd.domain_name
+
+
+def _reconstruct_containers(
+    spec: dd.DeclarativeSpec,
+) -> tuple[dict[str, dd.PoolDef], dict[str, dd.QueueDef], dict[str, dd.BagDef]]:
+    pool_sizes: dict[str, int] = {}
+    pool_fields: dict[str, list[dd.PoolFieldDef]] = {}
+    q_caps: dict[str, int] = {}
+    q_items: dict[str, tuple[str, ...]] = {}
+    b_caps: dict[str, int] = {}
+    b_items: dict[str, list[str]] = {}
+
+    for vd in spec.decls:
+        if not vd.is_internal:
+            continue
+        if (m := re.fullmatch(r"pl_(\d+)_(.+)", vd.xry_name)) is not None:
+            plen = int(m.group(1))
+            rest = m.group(2)
+            pname = rest[:plen]
+            idx_s, fname = rest[plen + 2 :].split("__", 1)
+            idx = int(idx_s)
+            pool_sizes[pname] = max(pool_sizes.get(pname, 0), idx + 1)
+            if idx == 0:
+                if vd.kind in ("flag", "var"):
+                    pf = dd.PoolFieldDef(fname, "bool")
+                elif vd.kind == "enum":
+                    pf = dd.PoolFieldDef(fname, "enum", vd.values)
+                else:
+                    pf = dd.PoolFieldDef(fname, "int", (vd.values[0], vd.values[-1]))
+                pool_fields.setdefault(pname, []).append(pf)
+        elif (m := re.fullmatch(r"q_(\d+)_(.+)", vd.xry_name)) is not None:
+            qlen = int(m.group(1))
+            rest = m.group(2)
+            qname = rest[:qlen]
+            tail = rest[qlen + 2 :]
+            if tail == "len":
+                q_caps[qname] = int(vd.values[-1])
+            elif tail == "slot_0":
+                q_items[qname] = tuple(str(x) for x in vd.values[1:])
+        elif (m := re.fullmatch(r"b_(\d+)_(.+)", vd.xry_name)) is not None:
+            blen = int(m.group(1))
+            rest = m.group(2)
+            bname = rest[:blen]
+            tail = rest[blen + 2 :]
+            if tail == "len":
+                b_caps[bname] = int(vd.values[-1])
+            elif tail.startswith("cnt_"):
+                b_items.setdefault(bname, []).append(tail[4:])
+
+    pools = {
+        pname: dd.PoolDef(pname, sz, tuple(pool_fields[pname]), {pf.name: pf for pf in pool_fields[pname]})
+        for pname, sz in pool_sizes.items()
+    }
+    queues = {qname: dd.QueueDef(qname, cap, q_items.get(qname, ())) for qname, cap in q_caps.items()}
+    bags = {bname: dd.BagDef(bname, cap, tuple(b_items.get(bname, ()))) for bname, cap in b_caps.items()}
+    return pools, queues, bags
+
+
+def _make_domain_expr_parser(
+    expr_str: str,
+    design_decl: dd.DeclarativeSpec,
+    containers: tuple[dict[str, dd.PoolDef], dict[str, dd.QueueDef], dict[str, dd.BagDef]],
+    line: int,
+    source: str | None,
+) -> dd._ExprParser:
+    pools, queues, bags = containers
+    return dd._ExprParser(
+        expr_str,
+        design_decl.decl_by_domain,
+        allow_next=False,
+        allow_actor=False,
+        states=set(design_decl.states),
+        roles=set(design_decl.roles),
+        users=set(design_decl.users),
+        records=set(design_decl.records),
+        transition_map=None,
+        action_xry_names=set(),
+        ln=line,
+        fn=source,
+        where="mapping",
+        pools=pools,
+        queues=queues,
+        bags=bags,
+        pools_enabled=bool(design_decl.schema.features.get("pools")),
+        queues_enabled=bool(design_decl.schema.features.get("queues")),
+        bags_enabled=bool(design_decl.schema.features.get("bags")),
+        expr_macros=design_decl.schema.expr_macros,
+    )
+
+
+def parse_mapping(
+    text: str,
+    design: bc.Spec,
+    req: bc.Spec,
+    source: str | None = None,
+    *,
+    design_decl: dd.DeclarativeSpec | None = None,
+    req_decl: dd.DeclarativeSpec | None = None,
+) -> StateMap:
     """Parse state-only, typed mapping expressions and lower their abstract atoms."""
     ddecls = {d.name: d for d in design.decls}
     rdecls = {d.name: d for d in req.decls}
+    design_containers = _reconstruct_containers(design_decl) if design_decl is not None else None
+
+    req_lhs_lookup: dict[str, tuple[bc.Decl, dd.VarDecl | None]] = {}
+    req_display_by_xry: dict[str, str] = {}
+    if req_decl is not None:
+        for vd in req_decl.decls:
+            disp = _decl_display_name(vd)
+            req_display_by_xry[vd.xry_name] = disp
+            bdecl = rdecls[vd.xry_name]
+            req_lhs_lookup[disp] = (bdecl, vd)
+            req_lhs_lookup.setdefault(vd.domain_name, (bdecl, vd))
+        for vd in req_decl.decls:
+            req_lhs_lookup.setdefault(vd.xry_name, (rdecls[vd.xry_name], vd))
+    else:
+        for d in req.decls:
+            req_display_by_xry[d.name] = d.name
+            req_lhs_lookup[d.name] = (d, None)
+
+    def _parse_bool_rhs(rhs_expr: str, line_no: int) -> object:
+        if design_decl is not None:
+            assert design_containers is not None
+            ep = _make_domain_expr_parser(rhs_expr, design_decl, design_containers, line_no, source)
+            dom_ast, _ = ep.parse_full()
+            rhs_expr = dd._expr_to_xry(dom_ast, design_decl)
+        return bc._parse_expr(rhs_expr, ddecls, False, "mapping", line_no, source)
+
+    def _parse_int_rhs(rhs_expr: str, line_no: int) -> object:
+        if design_decl is not None:
+            assert design_containers is not None
+            ep = _make_domain_expr_parser(rhs_expr, design_decl, design_containers, line_no, source)
+            if not ep.toks:
+                raise ep._err("empty integer expression")
+            int_ast = ep._parse_int_expr()
+            if ep.pos != len(ep.toks):
+                raise ep._err(f"unexpected trailing token {ep.toks[ep.pos].text!r}")
+            rhs_expr = dd._int_to_xry(int_ast, design_decl.decl_by_domain)
+        parser = bc._ExprParser(
+            bc._tokenize_expr(rhs_expr, line_no, source), ddecls, False, "mapping", line_no, source
+        )
+        expr_node = parser.parse_int_expr()
+        if parser.peek() is not None:
+            raise bc._spec_error(f"Unexpected trailing token {parser.peek()!r}", line_no, source)
+        return expr_node
+
     recipes = {}
     predicates = {}
     for line, raw in enumerate(text.removeprefix("\ufeff").splitlines(), 1):
-        raw = raw.strip()
-        if not raw or raw.startswith("#"):
+        raw = raw.split("#", 1)[0].strip()
+        if not raw:
             continue
         name, sep, rhs = raw.partition(":=")
         name, rhs = name.strip(), rhs.strip()
         if not sep or not rhs:
             raise bc._spec_error("Expected `<requirement variable> := <expression>`", line, source)
-        if name not in rdecls:
+        if name not in req_lhs_lookup:
             raise bc._spec_error(f"Unknown requirement variable {name!r}", line, source)
-        if name in recipes:
+        decl, req_vd = req_lhs_lookup[name]
+        if decl.name in recipes:
             raise bc._spec_error(f"Duplicate mapping for {name!r}", line, source)
-        decl = rdecls[name]
         if decl.kind == "bool":
             if rhs.startswith("case") and rhs[4:].lstrip().startswith("("):
                 raise bc._spec_error("case is only allowed for enum mappings; expected a boolean expression",
                                      line, source)
-            expr = bc._parse_expr(rhs, ddecls, False, "mapping", line, source)
-            predicates[name, None] = expr
+            expr = _parse_bool_rhs(rhs, line)
+            predicates[decl.name, None] = expr
         elif decl.kind == "int":
-            parser = bc._ExprParser(bc._tokenize_expr(rhs, line, source), ddecls,
-                                    False, "mapping", line, source)
-            expr = parser.parse_int_expr()
-            if parser.peek() is not None:
-                raise bc._spec_error(f"Unexpected trailing token {parser.peek()!r}", line, source)
+            expr = _parse_int_rhs(rhs, line)
             for value in decl.values:
-                predicates[name, value] = bc._lower_int_cmp(
+                predicates[decl.name, value] = bc._lower_int_cmp(
                     "==", expr, bc.IntConst(value), ddecls, line, source,
                 )
         else:
             words = rhs.split(maxsplit=1)
             if words[0] != "case" or len(words) != 2:
                 raise bc._spec_error("Expected `case (<condition>) -> <value> | ...`", line, source)
+            val_lookup: dict[str, str]
+            if req_vd is not None:
+                val_lookup = {str(dv): str(xv) for dv, xv in zip(req_vd.values, req_vd.xry_values)}
+                for xv in req_vd.xry_values:
+                    val_lookup.setdefault(str(xv), str(xv))
+            else:
+                val_lookup = {str(v): str(v) for v in decl.values}
             branches = []
             for branch in words[1].split("|"):
                 # The last arrow separates the result; earlier arrows are boolean operators.
@@ -81,17 +258,20 @@ def parse_mapping(text: str, design: bc.Spec, req: bc.Spec, source: str | None =
                 cond, value = cond.strip(), value.strip()
                 if not arrow or not (cond.startswith("(") and cond.endswith(")")):
                     raise bc._spec_error("Expected `(<condition>) -> <value>`", line, source)
-                if value not in decl.values:
+                if value not in val_lookup:
                     raise bc._spec_error(f"Unknown enum value {value!r} for {name!r}", line, source)
-                branches.append((bc._parse_expr(cond, ddecls, False, "mapping", line, source), value))
+                branches.append((_parse_bool_rhs(cond, line), val_lookup[value]))
             expr = tuple(branches)
             for value in decl.values:
-                predicates[name, value] = bc._make_or(tuple(cond for cond, v in expr if v == value))
-        recipes[name] = expr
-    missing = rdecls.keys() - recipes.keys()
+                predicates[decl.name, value] = bc._make_or(tuple(cond for cond, v in expr if v == value))
+        recipes[decl.name] = expr
+    missing = [req_display_by_xry[k] for k in (rdecls.keys() - recipes.keys())]
     if missing:
         raise bc._spec_error(f"Missing mapping for: {', '.join(sorted(missing))}", file=source)
     return StateMap(tuple((d, recipes[d.name]) for d in req.decls), predicates)
+
+
+parse_refinement_map = parse_mapping
 
 
 @dataclass(frozen=True)
@@ -274,22 +454,117 @@ def obligations(design: bc.Spec, req: bc.Spec, mapping: StateMap) -> Iterator[Re
             return
 
 
-def run(design_path: Path, req_path: Path, map_path: Path) -> int:
-    design = runner._parse(runner._read_input(design_path), design_path.parent, str(design_path))
-    req = runner._parse(runner._read_input(req_path), req_path.parent, str(req_path))
+def _resolve_declarative_schema(domain: str, flag_name: str = "--domain") -> dd.DeclarativeSchema:
+    schema_path = dd.is_declarative_domain(domain)
+    if schema_path is None:
+        if (dd.DOMAINS_DIR / domain).is_dir() or Path(domain).is_dir():
+            raise runner.XiryuError(
+                f"`refine {flag_name}` received Python DSFL {domain!r}; "
+                "`refine --domain` supports declarative .toml DSFLs only"
+            )
+        raise runner.XiryuError(
+            f"unknown domain {domain!r}; `refine --domain` supports declarative .toml DSFLs"
+        )
+    return dd.load_declarative_schema(schema_path)
+
+
+def _load_spec_input(
+    spec_path: Path,
+    domain: str | None,
+    flag_name: str,
+) -> tuple[bc.Spec, dd.DeclarativeSpec | None]:
+    text = runner._read_input(spec_path)
+    if domain is None:
+        return runner._parse(text, spec_path.parent, str(spec_path)), None
+    schema = _resolve_declarative_schema(domain, flag_name)
+    base_dir, _ = runner.include_base(spec_path)
+    decl_spec = dd.parse_declarative_spec(schema, text, base_dir=base_dir, source_name=str(spec_path))
+    xry_text = dd.emit_xry(decl_spec)
+    parsed_xry = bc.parse_spec(xry_text, source_name=str(spec_path))
+    sem_obj = dd.build_semantics(decl_spec)
+    sem_b = domain_tv.parse_semantics(sem_obj)
+    tv = domain_tv.validate_translation(sem_b, parsed_xry)
+    if tv.status == domain_tv.TV_FAIL:
+        raise domain_engine.DomainMismatchError(
+            f"DOMAIN MISMATCH: 1-step translation validation failed on {spec_path} "
+            f"(declarative domain '{schema.name}'): {tv.reason}"
+        )
+    if tv.status != domain_tv.TV_PASS:
+        raise runner.XiryuError(f"translation validation did not complete on {spec_path}: {tv.reason}")
+    return parsed_xry, decl_spec
+
+
+def _format_state_for_output(state: dict, decl_spec: dd.DeclarativeSpec | None) -> dict:
+    if decl_spec is None:
+        return state
+    out = {}
+    for vd in decl_spec.decls:
+        disp = _decl_display_name(vd)
+        raw_val = state[vd.xry_name]
+        if vd.kind in ("state", "enum", "record"):
+            rev = {str(xv): str(dv) for dv, xv in zip(vd.values, vd.xry_values)}
+            if isinstance(raw_val, dict) and "matches" in raw_val:
+                out[disp] = {"matches": [rev.get(str(m), m) for m in raw_val["matches"]]}
+            else:
+                out[disp] = rev.get(str(raw_val), raw_val)
+        else:
+            out[disp] = raw_val
+    return out
+
+
+def _format_obligation_name(name: str, design_decl: dd.DeclarativeSpec | None) -> str:
+    if design_decl is None:
+        return name
+    act_labels = {a.xry_name: a.label for a in design_decl.actions}
+    for prefix in ("Step(", "DRuleStep("):
+        if name.startswith(prefix) and name.endswith(")"):
+            inner = name[len(prefix) : -1]
+            if inner in act_labels:
+                return f"{prefix}{act_labels[inner]})"
+    return name
+
+
+def run(
+    design_path: Path,
+    req_path: Path,
+    map_path: Path,
+    *,
+    domain: str | None = None,
+    design_domain: str | None = None,
+    req_domain: str | None = None,
+) -> int:
+    if domain is not None:
+        _resolve_declarative_schema(domain, "--domain")
+    eff_design_domain = design_domain if design_domain is not None else domain
+    eff_req_domain = req_domain if req_domain is not None else domain
+    design_flag = "--design-domain" if design_domain is not None else "--domain"
+    req_flag = "--req-domain" if req_domain is not None else "--domain"
+
+    design, design_decl = _load_spec_input(design_path, eff_design_domain, design_flag)
+    req, req_decl = _load_spec_input(req_path, eff_req_domain, req_flag)
     try:
-        mapping = parse_mapping(runner._read_input(map_path), design, req, str(map_path))
+        mapping = parse_mapping(
+            runner._read_input(map_path),
+            design,
+            req,
+            str(map_path),
+            design_decl=design_decl,
+            req_decl=req_decl,
+        )
     except bc.XrySpecError:
         raise
     except ValueError as e:
         raise bc.XrySpecError(f"{map_path}: invalid mapping: {e}") from e
     for result in obligations(design, req, mapping):
         if result.design is not None:
-            lines = [f"REFINEMENT VIOLATION: {result.name}"]
+            ob_name = _format_obligation_name(result.name, design_decl)
+            lines = [f"REFINEMENT VIOLATION: {ob_name}"]
             for i, (label, state) in enumerate(zip(("s", "s'"), result.design)):
-                lines.append(f"  {label} = {json.dumps(state, sort_keys=True)}")
+                shown_s = _format_state_for_output(state, design_decl)
+                lines.append(f"  {label} = {json.dumps(shown_s, sort_keys=True)}")
                 if result.mapped is not None:
-                    lines.append(f"  map({label}) = {json.dumps(result.mapped[i], sort_keys=True)}")
+                    shown_m = _format_state_for_output(result.mapped[i], req_decl)
+                    lines.append(f"  map({label}) = {json.dumps(shown_m, sort_keys=True)}")
             if result.name == "DRuleInit":
                 lines.append("  This initial state does not satisfy the design rules.")
             elif result.mapped is None:

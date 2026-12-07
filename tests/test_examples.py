@@ -26,6 +26,25 @@ CHECK_EXPECTED = {
 }
 PROVE_EXPECTED = {
     "poc_theorem/add_zero.xrytt": ["QED [add]", "QED [add_zero_left]", "QED [add_zero_right]"],
+    "poc_tt_bridge/macro_laws.xrytt": [
+        "QED [b2n]",
+        "QED [bnot]",
+        "QED [band]",
+        "QED [bor]",
+        "QED [bimp]",
+        "QED [biff]",
+        "QED [bxor]",
+        "QED [add]",
+        "QED [le_nat]",
+        "QED [add_zero_r]",
+        "QED [add_succ_r]",
+        "QED [bnot_b2n_involutive]",
+        "QED [de_morgan_and]",
+        "QED [contrapositive]",
+        "QED [workflow_require_before_law]",
+        "QED [config_policy_auth_when_law]",
+        "QED [protocol_invariant_strengthening]",
+    ],
 }
 # Inputs exercised together by tests/test_refine.py.
 REFINE_EXAMPLE = {"refine/design.xry", "refine/requirements.xry", "refine/map.txt"}

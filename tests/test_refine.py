@@ -23,13 +23,13 @@ EXAMPLE = ROOT / "examples/refine"
 DESIGN, REQ, MAP = ((EXAMPLE / name).read_text() for name in ("design.xry", "requirements.xry", "map.txt"))
 
 
-def _cli(design=DESIGN, req=REQ, mapping=MAP):
+def _cli(design=DESIGN, req=REQ, mapping=MAP, extra_args=()):
     with tempfile.TemporaryDirectory() as temp:
         files = tuple(Path(temp) / n for n in ("d.xry", "r.xry", "map.txt"))
         for path, text in zip(files, (design, req, mapping)):
             path.write_text(text)
         return subprocess.run(
-            [sys.executable, str(ROOT / "xiryu.py"), "refine", *files],
+            [sys.executable, str(ROOT / "xiryu.py"), "refine", *extra_args, *files],
             cwd=ROOT, capture_output=True, text=True, check=False,
         )
 
@@ -201,6 +201,334 @@ class RefineCLI(unittest.TestCase):
         self.assertEqual(res.returncode, 1, res)
         self.assertIn("REFINEMENT VIOLATION: MapTotal", res.stdout)
         self.assertIn('"matches": ["yes", "no"]', res.stdout)
+
+    def test_map_trailing_hash_comments_and_line_numbers(self):
+        self.assertIs(refine.parse_refinement_map, refine.parse_mapping)
+        d = "var p\nint n 0..2\ninit n==0\nrule n < 2\ntrans next.n==n\nforbid false\n"
+        r = "enum e = yes | no\nint x 0..2\nvar q\nforbid false\n"
+        m_ok = (
+            "   # leading indented comment with := and ->\n"
+            "e := case (p) -> yes | (not p) -> no # enum trailing comment | -> :=\n"
+            "\n"
+            "x := n + 1 # int trailing comment\n"
+            "q := p and true # bool trailing comment # second hash\n"
+        )
+        res = _cli(d, r, m_ok)
+        self.assertEqual(res.returncode, 0, res)
+        self.assertEqual(res.stdout, "REFINES\n")
+
+        # Line numbers in SPEC ERROR diagnostics must stay exact after comment stripping.
+        m_bad_line5 = (
+            "# line 1 comment\n"
+            "e := case (p) -> yes | (not p) -> no # line 2 ok\n"
+            "\n"
+            "x := n + 1 # line 4 ok\n"
+            "q := undeclared_var # line 5 bad\n"
+        )
+        res_bad = _cli(d, r, m_bad_line5)
+        self.assertEqual(res_bad.returncode, 2, res_bad)
+        self.assertIn("map.txt:5:", res_bad.stderr)
+        self.assertIn("undeclared_var", res_bad.stderr)
+
+        # `:= # comment` has an empty RHS after stripping `#` and must report the exact line.
+        m_empty_rhs = (
+            "e := case (p) -> yes | (not p) -> no\n"
+            "x := n + 1\n"
+            "q := # nothing before comment\n"
+        )
+        res_empty = _cli(d, r, m_empty_rhs)
+        self.assertEqual(res_empty.returncode, 2, res_empty)
+        self.assertIn("map.txt:3:", res_empty.stderr)
+        self.assertIn("Expected `<requirement variable> := <expression>`", res_empty.stderr)
+
+
+class DeclarativeRefineTest(unittest.TestCase):
+    WORKFLOW_DESIGN = """\
+mode bmc
+horizon 6
+states draft, manager_review, finance_review, approved, paid
+initial draft
+roles clerk, manager, finance
+flags manager_ok, finance_ok
+counter returns 2
+
+assume (state == draft or state == manager_review) -> (not manager_ok and not finance_ok)
+assume state == finance_review -> (manager_ok and not finance_ok)
+assume state == approved -> (manager_ok and finance_ok)
+
+transition send: draft -> manager_review by clerk
+transition manager_pass: manager_review -> finance_review by manager set manager_ok
+transition send_back: finance_review -> manager_review by finance when returns < 2 clear manager_ok inc returns
+transition finance_pass: finance_review -> approved by finance set finance_ok
+transition pay: approved -> paid by finance
+
+forbid_state paid when not (manager_ok and finance_ok)
+"""
+
+    SM_REQ = """\
+mode induction
+steps 1
+states draft, submitted, approved, paid
+initial draft
+flags authorized
+
+assume state == approved -> authorized
+
+transition submit: draft -> submitted
+transition approve: submitted -> approved set authorized
+transition pay: approved -> paid
+
+never state == paid and not authorized
+"""
+
+    DSL_MAP = """\
+# Concrete workflow -> abstract state_machine refinement map
+state := case (state == draft) -> draft | (state == manager_review or state == finance_review) -> submitted | (state == approved) -> approved | (state == paid) -> paid # trailing comment
+authorized := manager_ok and finance_ok # both approvals required
+"""
+
+    def test_same_domain_state_machine_verified_and_violation(self):
+        d_sm = """\
+mode bmc
+steps 4
+states idle, step1, step2, done
+initial idle
+flags a_ok, b_ok
+assume state == idle -> (not a_ok and not b_ok)
+assume state == step1 -> (a_ok and not b_ok)
+assume state == step2 -> (a_ok and b_ok)
+assume state == done -> (a_ok and b_ok)
+transition start: idle -> step1 set a_ok
+transition finish_prep: step1 -> step2 set b_ok
+transition complete: step2 -> done when a_ok and b_ok
+never state == done and not (a_ok and b_ok)
+"""
+        r_sm = """\
+mode induction
+steps 1
+states idle, working, done
+initial idle
+flags ready
+assume state == done -> ready
+transition begin: idle -> working
+transition mark_ready: working -> working set ready
+transition complete: working -> done when ready
+never state == done and not ready
+"""
+        m_sm = (
+            "state := case (state == idle) -> idle | (state == step1 or state == step2) -> working | (state == done) -> done # map states\n"
+            "ready := a_ok and b_ok # readiness\n"
+        )
+        res = _cli(d_sm, r_sm, m_sm, extra_args=("--domain", "state_machine"))
+        self.assertEqual(res.returncode, 0, res)
+        self.assertEqual(res.stdout, "REFINES\n")
+
+        # Fault: allow `step1 -> done` without `b_ok` (after dropping `assume state == done -> ...` so DRuleStep doesn't catch it first)
+        d_bad = d_sm.replace("assume state == done -> (a_ok and b_ok)\n", "") + "transition shortcut: step1 -> done\n"
+        r_no_rule = r_sm.replace("assume state == done -> ready\n", "")
+        res_bad = _cli(d_bad, r_no_rule, m_sm, extra_args=("--domain", "state_machine"))
+        self.assertEqual(res_bad.returncode, 1, res_bad)
+        self.assertIn("REFINEMENT VIOLATION: Step(shortcut)", res_bad.stdout)
+        self.assertIn('"state": "step1"', res_bad.stdout)
+        self.assertIn('"state": "done"', res_bad.stdout)
+        self.assertIn('"ready": false', res_bad.stdout)
+
+    def test_cross_domain_workflow_refines_state_machine_and_violation(self):
+        res = _cli(
+            self.WORKFLOW_DESIGN,
+            self.SM_REQ,
+            self.DSL_MAP,
+            extra_args=("--design-domain", "workflow", "--req-domain", "state_machine"),
+        )
+        self.assertEqual(res.returncode, 0, res)
+        self.assertEqual(res.stdout, "REFINES\n")
+
+        # Fault: map finance_review back to draft -> manager_pass violates Step
+        bad_map = self.DSL_MAP.replace(
+            "(state == manager_review or state == finance_review) -> submitted",
+            "(state == manager_review) -> submitted | (state == finance_review) -> draft",
+        )
+        res_bad = _cli(
+            self.WORKFLOW_DESIGN,
+            self.SM_REQ,
+            bad_map,
+            extra_args=("--design-domain", "workflow", "--req-domain", "state_machine"),
+        )
+        self.assertEqual(res_bad.returncode, 1, res_bad)
+        self.assertIn("REFINEMENT VIOLATION: Step(manager_pass)", res_bad.stdout)
+        self.assertIn('"state": "manager_review"', res_bad.stdout)
+        self.assertIn('"state": "finance_review"', res_bad.stdout)
+        self.assertIn('map(s) = {"authorized": false, "state": "submitted"}', res_bad.stdout)
+        self.assertIn('map(s\') = {"authorized": false, "state": "draft"}', res_bad.stdout)
+
+    def test_cluster_pool_refines_state_machine_and_mixed_dsl_xry(self):
+        cluster_design = """\
+mode induction
+steps 1
+pool nodes 3 {
+  healthy: bool = true
+  leader: bool = false
+}
+assume forall(n in nodes: n.leader -> n.healthy)
+assume count(n in nodes: n.leader) <= 1
+action elect(n in nodes): n.healthy and count(m in nodes: m.leader) == 0 => next(n.leader)
+action step_down(n in nodes): n.leader => not next(n.leader)
+quorum_ready nodes
+single_leader nodes
+"""
+        sm_req = """\
+mode induction
+steps 1
+states leaderless, active
+initial leaderless
+transition elect_any: leaderless -> active
+transition lose_leader: active -> leaderless
+never false
+"""
+        m_cluster = (
+            "state := case (count(n in nodes: n.leader) == 0) -> leaderless "
+            "| (count(n in nodes: n.leader) == 1) -> active # pool aggregate in map\n"
+        )
+        res = _cli(
+            cluster_design,
+            sm_req,
+            m_cluster,
+            extra_args=("--design-domain", "cluster", "--req-domain", "state_machine"),
+        )
+        self.assertEqual(res.returncode, 0, res)
+        self.assertEqual(res.stdout, "REFINES\n")
+
+        # Mix concrete `.dsl` design (`workflow`) against raw `.xry` requirement (`REQ`)
+        res_mix1 = _cli(
+            self.WORKFLOW_DESIGN,
+            REQ,
+            self.DSL_MAP.replace("state :=", "stage :="),
+            extra_args=("--design-domain", "workflow"),
+        )
+        self.assertEqual(res_mix1.returncode, 0, res_mix1)
+
+        # Mix raw `.xry` design (`DESIGN`) against declarative `.dsl` requirement (`SM_REQ`)
+        res_mix2 = _cli(
+            DESIGN,
+            self.SM_REQ,
+            MAP.replace("stage :=", "state :="),
+            extra_args=("--req-domain", "state_machine"),
+        )
+        self.assertEqual(res_mix2.returncode, 0, res_mix2)
+
+    def test_custom_toml_schema_and_drat_tv_enforced_before_refine(self):
+        schema_toml = """\
+[domain]
+name = "custom_ref_dom"
+extends = "state_machine"
+
+[exprs.both_ok]
+params = [{ name = "a", type = "flag" }, { name = "b", type = "flag" }]
+expr = "{a} and {b}"
+"""
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            sp = td_p / "custom_ref_dom.toml"
+            sp.write_text(schema_toml, encoding="utf-8")
+            d_file = td_p / "d.dsl"
+            r_file = td_p / "r.dsl"
+            m_file = td_p / "map.txt"
+            d_file.write_text(self.WORKFLOW_DESIGN, encoding="utf-8")
+            r_file.write_text(self.SM_REQ, encoding="utf-8")
+            m_file.write_text(self.DSL_MAP, encoding="utf-8")
+
+            # Use custom .toml with [exprs.both_ok] on design side:
+            d_sm = (
+                "mode bmc\nsteps 3\nstates draft, review, approved, paid\ninitial draft\n"
+                "flags m_ok, f_ok\n"
+                "assume (state == draft or state == review) -> not both_ok(m_ok, f_ok)\n"
+                "assume state == approved -> both_ok(m_ok, f_ok)\n"
+                "transition submit: draft -> review\n"
+                "transition approve: review -> approved set m_ok, f_ok\n"
+                "transition pay: approved -> paid\n"
+                "never state == paid and not both_ok(m_ok, f_ok)\n"
+            )
+            d_sm_file = td_p / "d_sm.dsl"
+            d_sm_file.write_text(d_sm, encoding="utf-8")
+            m_sm_file = td_p / "map_sm.txt"
+            m_sm_file.write_text(
+                "state := case (state == draft) -> draft | (state == review) -> submitted "
+                "| (state == approved) -> approved | (state == paid) -> paid\n"
+                "authorized := both_ok(m_ok, f_ok) # expr macro in map.txt\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "xiryu.py"),
+                    "refine",
+                    "--design-domain",
+                    str(sp),
+                    "--req-domain",
+                    "state_machine",
+                    str(d_sm_file),
+                    str(r_file),
+                    str(m_sm_file),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc)
+            self.assertEqual(proc.stdout, "REFINES\n")
+
+            # Verify 1-step DRAT TV is called and blocks refine on TV_FAIL
+            fake_fail = refine.domain_tv.TVResult(status=refine.domain_tv.TV_FAIL, reason="injected mismatch")
+            argv = [
+                "xiryu.py",
+                "refine",
+                "--design-domain",
+                "workflow",
+                "--req-domain",
+                "state_machine",
+                str(d_file),
+                str(r_file),
+                str(m_file),
+            ]
+            with patch.object(sys, "argv", argv), patch.object(
+                refine.domain_tv, "validate_translation", return_value=fake_fail
+            ) as tv_mock, redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as raised:
+                    xiryu.main()
+                self.assertEqual(raised.exception.code, 2)
+                self.assertEqual(tv_mock.call_count, 1)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn("DOMAIN MISMATCH", err.getvalue())
+
+    def test_python_dsfl_and_unknown_domain_errors(self):
+        for flag in ("--domain", "--design-domain", "--req-domain"):
+            with self.subTest(flag=flag, domain="approval_flow"):
+                res = _cli(extra_args=(flag, "approval_flow"))
+                self.assertEqual(res.returncode, 2, res)
+                self.assertEqual(res.stdout, "")
+                self.assertIn("[xiryu] ERROR:", res.stderr)
+                self.assertIn("declarative .toml DSFLs", res.stderr)
+
+        res_unk = _cli(extra_args=("--domain", "nonexistent_domain_xyz"))
+        self.assertEqual(res_unk.returncode, 2, res_unk)
+        self.assertEqual(res_unk.stdout, "")
+        self.assertIn("[xiryu] ERROR:", res_unk.stderr)
+        self.assertIn("declarative .toml DSFLs", res_unk.stderr)
+
+        liveness_req = (
+            "mode ltl_complete\nsteps 1\nstates draft, paid\ninitial draft\n"
+            "transition pay: draft -> paid\nleads_to state == draft -> state == paid\n"
+        )
+        res_ltl = _cli(
+            self.WORKFLOW_DESIGN,
+            liveness_req,
+            "state := case (state == paid) -> paid | (state != paid) -> draft\n",
+            extra_args=("--design-domain", "workflow", "--req-domain", "state_machine"),
+        )
+        self.assertEqual(res_ltl.returncode, 2, res_ltl)
+        self.assertIn("SPEC ERROR", res_ltl.stderr)
+        self.assertIn("requirements must use mode bmc or induction", res_ltl.stderr)
 
 
 # Independent structured generator and interpreter. The compiler and refine never see
