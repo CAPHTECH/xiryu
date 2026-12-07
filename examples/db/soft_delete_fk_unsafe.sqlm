@@ -1,0 +1,29 @@
+# Unsafe soft-delete + physical ON DELETE CASCADE FK: soft-deleting parent leaves live child rows orphaned
+dialect postgres
+
+table users {
+  col id pk default
+  col email not_null unique
+  col deleted_at nullable soft_delete
+}
+
+table orders {
+  col id pk default
+  col user_id not_null
+  col total_cents not_null default
+  -- BUG: physical ON DELETE CASCADE never fires on UPDATE users SET deleted_at = NOW()
+  fk user_id -> users.id on_delete cascade
+}
+
+release v1 {
+  -- BUG: reads child orders without filtering on parent users.deleted_at
+  reads: [orders.id, orders.total_cents]
+  writes: [users.email, orders.user_id, orders.total_cents]
+  soft_deletes: [users]
+}
+
+initial_release v1
+
+migration {
+  create_index orders.user_id concurrently
+}

@@ -1,0 +1,12 @@
+# Unsafe workflow: `skip_to_pay` bypasses `mgr_approved` (`check --domain approval_flow` -> VIOLATION)
+horizon 4
+states draft, submitted, approved, paid
+initial draft
+roles clerk, manager
+flags submitted_ok, mgr_approved
+
+transition submit: draft -> submitted by clerk set submitted_ok
+transition approve: submitted -> approved by manager when submitted_ok set mgr_approved
+transition skip_to_pay: submitted -> paid by clerk
+
+require_before state:paid mgr_approved

@@ -115,8 +115,9 @@ DECLARATIVE_EXAMPLES = {
 KERNEL_EXPECTED = {
     ("poc_rbac/rbac.cnf", "poc_rbac/rbac.drat"): 0,
 }
-# Non-executable documents / shared include fragments / config extraction fixtures.
+# Non-executable documents / shared include fragments / config & SQL PR extraction fixtures.
 DOCS = {
+    "README.md",
     "poc_approval/requirements.md",
     "poc_peterson/peterson_model.xry",
     "infra/fixtures/compose_safe.yml",
@@ -125,6 +126,30 @@ DOCS = {
     "infra/fixtures/k8s_deploy_unsafe.yml",
     "infra/fixtures/tf_plan_safe.json",
     "infra/fixtures/tf_plan_unsafe.json",
+    "db/sql_pr_safe/001_init.sql",
+    "db/sql_pr_safe/002_expand.sql",
+    "db/sql_pr_safe/003_backfill_validate.sql",
+    "db/sql_pr_safe/004_contract.sql",
+    "db/sql_pr_safe/releases.toml",
+    "db/sql_pr_unsafe/001_init.sql",
+    "db/sql_pr_unsafe/002_unsafe_drop_and_lock.sql",
+    "db/sql_pr_unsafe/releases.toml",
+}
+# `sql_migration` (.sqlm) and `approval_flow` (.aflow) showcase specs exercised by tests/test_showcase_examples.py.
+PYTHON_DSFL_EXAMPLES = {
+    "db/expand_contract_safe.sqlm",
+    "db/expand_contract_premature_drop_unsafe.sqlm",
+    "db/backfill_null_race_unsafe.sqlm",
+    "db/postgres_lock_unsafe.sqlm",
+    "db/mysql_online_ddl_safe.sqlm",
+    "db/mysql_missing_lock_none_unsafe.sqlm",
+    "db/rollback_expand_only_safe.sqlm",
+    "db/rollback_after_drop_unsafe.sqlm",
+    "db/soft_delete_fk_unsafe.sqlm",
+    "db/soft_delete_fk_safe.sqlm",
+    "approval_flow/safe_workflow.aflow",
+    "approval_flow/unsafe_pay_without_approval.aflow",
+    "approval_flow/sod_self_approval_unsafe.aflow",
 }
 # Built-in declarative templates + expected infra example verdicts.
 INFRA_TEMPLATES = ("cluster", "config_policy", "db_migration")
@@ -141,7 +166,14 @@ INFRA_CHECK_EXPECTED = {
 class ExampleInventoryTest(unittest.TestCase):
     def test_every_example_file_has_an_expectation(self):
         found = {str(p.relative_to(EXAMPLES)) for p in EXAMPLES.rglob("*") if p.is_file()}
-        known = set(CHECK_EXPECTED) | set(PROVE_EXPECTED) | REFINE_EXAMPLE | DECLARATIVE_EXAMPLES | DOCS
+        known = (
+            set(CHECK_EXPECTED)
+            | set(PROVE_EXPECTED)
+            | REFINE_EXAMPLE
+            | DECLARATIVE_EXAMPLES
+            | PYTHON_DSFL_EXAMPLES
+            | DOCS
+        )
         for cnf, drat in KERNEL_EXPECTED:
             known |= {cnf, drat}
         self.assertEqual(found, known, "add new example files to the tables in this test")

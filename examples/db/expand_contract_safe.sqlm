@@ -1,0 +1,43 @@
+# Safe PostgreSQL zero-downtime Expand-Contract column migration (users.email -> users.contact_email)
+dialect postgres
+horizon 13
+
+table users {
+  col id pk default
+  col email not_null unique
+}
+
+release v1 {
+  reads: [users.id, users.email]
+  writes: [users.id, users.email]
+}
+
+release v1_dual {
+  reads: [users.id, users.email]
+  writes: [users.id, users.email, users.contact_email]
+}
+
+release v2 {
+  reads: [users.id, users.contact_email]
+  writes: [users.id, users.contact_email]
+}
+
+initial_release v1
+
+migration {
+  -- Phase 1 (Expand): add nullable column + online unique index, then roll pods to dual-write
+  add_column users.contact_email nullable
+  create_index users.contact_email unique concurrently
+  rolling_deploy v1 -> v1_dual (pods: 3, min_ready: 2)
+
+  -- Phase 2 (Backfill & Online Validate): backfill after v1 stops, validate CHECK NOT VALID, promote NOT NULL
+  backfill users.contact_email
+  add_check_not_null users.contact_email not_valid
+  validate_check users.contact_email
+  set_not_null users.contact_email
+
+  -- Phase 3 (Contract): relax old NOT NULL before v2 cutover, then drop legacy column after v1_dual stops
+  drop_not_null users.email
+  rolling_deploy v1_dual -> v2 (pods: 3, min_ready: 2)
+  drop_column users.email
+}

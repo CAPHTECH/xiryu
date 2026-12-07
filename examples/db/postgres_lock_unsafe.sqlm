@@ -1,0 +1,23 @@
+# Unsafe PostgreSQL DDL lock hazards: non-concurrent index build and unvalidated SET NOT NULL table scan
+dialect postgres
+
+table users {
+  col id pk default
+  col email not_null
+  col phone nullable
+}
+
+release v1 {
+  reads: [users.id, users.email]
+  writes: [users.id, users.email, users.phone]
+}
+
+initial_release v1
+
+migration {
+  -- BUG 1: CREATE UNIQUE INDEX without CONCURRENTLY acquires SHARE lock blocking concurrent writes
+  create_index users.email unique
+  backfill users.phone
+  -- BUG 2: SET NOT NULL without prior CHECK (...) NOT VALID + VALIDATE CONSTRAINT scans under ACCESS EXCLUSIVE
+  set_not_null users.phone
+}

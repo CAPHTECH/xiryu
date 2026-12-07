@@ -41,14 +41,18 @@ CLASS_PRIORITY = {
     "test_domain_dsl.DomainGateIntegrationTest": 1,
     "test_domain_tv.TVLargeSpecTest": 2,
     "test_domain_tv.TVGateSemanticsTest": 3,
+    "test_showcase_examples.SqlMigrationShowcaseEndToEndTest": 4,
+    "test_sql_migration_domain.SqlMigrationLiveGateAndCliTest": 5,
+    "test_sql_extract.SqlExtractCliAndSqlmCompatibilityTest": 6,
 }
 MODULE_PRIORITY = {
     "test_domain_dsl": 10,
     "test_domain_tv": 11,
-    "test_declarative_dsfl": 12,
-    "test_refine": 13,
-    "test_encoder_differential": 14,
-    "test_examples": 15,
+    "test_structure_audit": 12,
+    "test_declarative_dsfl": 13,
+    "test_refine": 14,
+    "test_encoder_differential": 15,
+    "test_examples": 16,
 }
 
 

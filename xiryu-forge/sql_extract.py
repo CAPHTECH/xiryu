@@ -32,6 +32,14 @@ SUPPORTED_POLICIES: tuple[str, ...] = (
     "soft_delete_integrity",
 )
 
+MAX_HORIZON = 20
+MAX_TABLES = 4
+MAX_COLS_PER_TABLE = 6
+MAX_TOTAL_COLS = 12
+MAX_RELEASES = 4
+MAX_RAW_MIG_STMTS = 12
+MAX_TOTAL_FKS = 6
+
 _SQLM_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 # Keywords that would create syntactic or enum ambiguity in `.sqlm` / `.xry`
@@ -120,9 +128,67 @@ _SQL_LITERAL_NON_COLS: frozenset[str] = frozenset({
 
 _XIRYU_PRAGMA_RE = re.compile(r"^[xX][iI][rR][yY][uU]\s*:(.*)$")
 _DEPLOY_PRAGMA_RE = re.compile(
-    r"^(rolling_deploy|start_deploy|complete_deploy)\s+([A-Za-z_][A-Za-z0-9_]*)\s*->\s*([A-Za-z_][A-Za-z0-9_]*)$"
+    r"^(rolling_deploy|start_deploy|complete_deploy)\s+([A-Za-z_][A-Za-z0-9_]*)\s*->\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*(\(.*\)))?$"
 )
 _SOFT_DELETE_PRAGMA_RE = re.compile(r"^soft_delete(?:\s+([A-Za-z_][A-Za-z0-9_.]*))?$")
+
+
+def _parse_rolling_deploy_opts_str(
+    opts_raw: str | None,
+    *,
+    dep_kind: str,
+    filename: str,
+    line: int | None,
+    snippet: str | None = None,
+) -> str:
+    if not opts_raw:
+        return ""
+    if dep_kind != "rolling_deploy":
+        raise _sql_err(
+            filename,
+            line,
+            f"`{dep_kind}` does not accept deploy parameters {opts_raw!r} (only `rolling_deploy` accepts `(pods: N, min_ready: M)`)",
+            snippet,
+        )
+    inner = opts_raw.strip()
+    if not (inner.startswith("(") and inner.endswith(")")):
+        raise _sql_err(filename, line, f"invalid rolling_deploy options {opts_raw!r}", snippet)
+    body = inner[1:-1].strip()
+    if not body:
+        return ""
+    seen: dict[str, int] = {}
+    ordered_parts: list[str] = []
+    for part in body.split(","):
+        p = part.strip()
+        if not p:
+            continue
+        if ":" not in p:
+            raise _sql_err(filename, line, f"expected `<opt>: <int>` in rolling_deploy options, got {p!r}", snippet)
+        k_raw, v_raw = (x.strip() for x in p.split(":", 1))
+        if k_raw not in ("pods", "min_ready"):
+            raise _sql_err(
+                filename,
+                line,
+                f"unknown rolling_deploy parameter {k_raw!r} (expected 'pods' or 'min_ready')",
+                snippet,
+            )
+        if k_raw in seen:
+            raise _sql_err(filename, line, f"duplicate rolling_deploy parameter {k_raw!r}", snippet)
+        if not re.fullmatch(r"0|[1-9][0-9]*", v_raw):
+            raise _sql_err(
+                filename,
+                line,
+                f"invalid integer literal {v_raw!r} for rolling_deploy `{k_raw}`",
+                snippet,
+            )
+        val = int(v_raw)
+        if k_raw == "pods" and val < 1:
+            raise _sql_err(filename, line, "`pods` must be >= 1 in rolling_deploy", snippet)
+        seen[k_raw] = val
+        ordered_parts.append(f"{k_raw}: {val}")
+    if "pods" in seen and "min_ready" in seen and seen["min_ready"] > seen["pods"]:
+        raise _sql_err(filename, line, "`min_ready` cannot exceed `pods` in rolling_deploy", snippet)
+    return f" ({', '.join(ordered_parts)})" if ordered_parts else ""
 
 
 def _one_line_text(text: str, max_len: int = 120) -> str:
@@ -239,13 +305,27 @@ def _tokenize_sql(text: str, filename: str, dialect: str) -> list[Token]:
                 else:
                     m_dep = _DEPLOY_PRAGMA_RE.match(directive)
                     if m_dep is not None:
-                        dep_kind, r1, r2 = m_dep.group(1), m_dep.group(2), m_dep.group(3)
+                        dep_kind, r1, r2, opts_raw = m_dep.group(1), m_dep.group(2), m_dep.group(3), m_dep.group(4)
                         _validate_sqlm_ident(r1, kind="release", filename=filename, line=start_line, snippet=raw_comment)
                         _validate_sqlm_ident(r2, kind="release", filename=filename, line=start_line, snippet=raw_comment)
+                        if r1.lower() == r2.lower():
+                            raise _sql_err(
+                                filename,
+                                start_line,
+                                f"`{dep_kind}` source and target release must be distinct ({r1!r})",
+                                raw_comment,
+                            )
+                        opts_suf = _parse_rolling_deploy_opts_str(
+                            opts_raw,
+                            dep_kind=dep_kind,
+                            filename=filename,
+                            line=start_line,
+                            snippet=raw_comment,
+                        )
                         tokens.append(
                             Token(
                                 "PRAGMA_STMT",
-                                f"{dep_kind} {r1} -> {r2}",
+                                f"{dep_kind} {r1} -> {r2}{opts_suf}",
                                 raw_comment,
                                 start_line,
                                 start_col,
@@ -605,6 +685,7 @@ class TableState:
     live_cols: dict[str, ColDef] = field(default_factory=dict)  # col_lower -> ColDef
     live_fks: dict[str, FkDef] = field(default_factory=dict)  # col_lower -> FkDef
     live_constraints: dict[str, ConstraintInfo] = field(default_factory=dict)  # cname_lower -> ConstraintInfo
+    known_col_names: dict[str, str] = field(default_factory=dict)  # col_lower -> canonical_name
 
 
 @dataclass
@@ -623,6 +704,8 @@ class DeployAfterRule:
     from_rel: str
     to_rel: str
     kind: str = "rolling_deploy"
+    pods: int | None = None
+    min_ready: int | None = None
 
 
 @dataclass
@@ -832,8 +915,8 @@ def _parse_manifest(releases_path: Path) -> ManifestData:
 
     if "horizon" in doc:
         h = doc["horizon"]
-        if isinstance(h, bool) or not isinstance(h, int) or h < 0:
-            raise SqlExtractError(f"{fname}: horizon must be a non-negative integer, got {h!r}")
+        if isinstance(h, bool) or not isinstance(h, int) or h < 0 or h > MAX_HORIZON:
+            raise SqlExtractError(f"{fname}: horizon must be an integer in 0..{MAX_HORIZON}, got {h!r}")
         manifest.horizon = h
 
     if "allow_rollback" in doc:
@@ -936,6 +1019,7 @@ def _parse_manifest(releases_path: Path) -> ManifestData:
                     soft_delete=soft_delete,
                 )
                 tstate.baseline_cols.append(cdef)
+                tstate.known_col_names[cname.lower()] = cname
                 tstate.live_cols[cname.lower()] = ColDef(
                     name=cname,
                     pk=pk,
@@ -1083,7 +1167,7 @@ def _parse_manifest(releases_path: Path) -> ManifestData:
         for d_idx, dep_obj in enumerate(raw_deps):
             if not isinstance(dep_obj, Mapping):
                 raise SqlExtractError(f"{fname}: deploy_after[{d_idx}] must be an object")
-            allowed_dep = {"after_file", "after_step", "from", "to", "kind"}
+            allowed_dep = {"after_file", "after_step", "from", "to", "kind", "pods", "min_ready"}
             unk_dep = set(dep_obj.keys()) - allowed_dep
             if unk_dep:
                 raise SqlExtractError(
@@ -1115,13 +1199,49 @@ def _parse_manifest(releases_path: Path) -> ManifestData:
                 raise SqlExtractError(f"{fname}: deploy_after[{d_idx}] requires string 'from' and 'to' release names")
             frm_id = _validate_sqlm_ident(frm, kind="release", filename=fname)
             to_id = _validate_sqlm_ident(to, kind="release", filename=fname)
+            if frm_id.lower() == to_id.lower():
+                raise SqlExtractError(
+                    f"{fname}: deploy_after[{d_idx}] 'from' and 'to' releases must be distinct ({frm_id!r})"
+                )
             dep_kind = dep_obj.get("kind", "rolling_deploy")
             if dep_kind not in ("rolling_deploy", "start_deploy", "complete_deploy"):
                 raise SqlExtractError(
                     f"{fname}: deploy_after[{d_idx}].kind must be rolling_deploy, start_deploy, or complete_deploy"
                 )
+            pods_opt: int | None = None
+            min_ready_opt: int | None = None
+            if "pods" in dep_obj:
+                p_raw = dep_obj["pods"]
+                if dep_kind != "rolling_deploy":
+                    raise SqlExtractError(f"{fname}: deploy_after[{d_idx}].pods is only valid for kind='rolling_deploy'")
+                if isinstance(p_raw, bool) or not isinstance(p_raw, int) or p_raw < 1:
+                    raise SqlExtractError(f"{fname}: deploy_after[{d_idx}].pods must be an integer >= 1, got {p_raw!r}")
+                pods_opt = p_raw
+            if "min_ready" in dep_obj:
+                m_raw = dep_obj["min_ready"]
+                if dep_kind != "rolling_deploy":
+                    raise SqlExtractError(
+                        f"{fname}: deploy_after[{d_idx}].min_ready is only valid for kind='rolling_deploy'"
+                    )
+                if isinstance(m_raw, bool) or not isinstance(m_raw, int) or m_raw < 0:
+                    raise SqlExtractError(
+                        f"{fname}: deploy_after[{d_idx}].min_ready must be a non-negative integer, got {m_raw!r}"
+                    )
+                min_ready_opt = m_raw
+            if pods_opt is not None and min_ready_opt is not None and min_ready_opt > pods_opt:
+                raise SqlExtractError(
+                    f"{fname}: deploy_after[{d_idx}].min_ready ({min_ready_opt}) cannot exceed pods ({pods_opt})"
+                )
             manifest.deploy_after.append(
-                DeployAfterRule(after_file=af, after_step=astep, from_rel=frm_id, to_rel=to_id, kind=dep_kind)
+                DeployAfterRule(
+                    after_file=af,
+                    after_step=astep,
+                    from_rel=frm_id,
+                    to_rel=to_id,
+                    kind=dep_kind,
+                    pods=pods_opt,
+                    min_ready=min_ready_opt,
+                )
             )
 
     return manifest
@@ -1342,6 +1462,10 @@ class _SqlMigrationExtractor:
                 if pc_def is None:
                     raise SqlExtractError(
                         f"{fname}: FK on {tstate.name}.{cdef.name} references unknown column {pt_state.name}.{pc_raw}"
+                    )
+                if (tstate.name.lower(), cdef.name.lower()) == (pt_state.name.lower(), pc_def.name.lower()):
+                    raise SqlExtractError(
+                        f"{fname}: self-column foreign key {tstate.name}.{cdef.name} -> {pt_state.name}.{pc_def.name} is invalid"
                     )
                 if cdef.name.lower() in tstate.live_fks:
                     raise SqlExtractError(
@@ -1820,6 +1944,7 @@ class _SqlMigrationExtractor:
                 soft_delete=is_sd,
             )
             tstate.baseline_cols.append(cdef)
+            tstate.known_col_names[ckey] = parsed.name
             tstate.live_cols[ckey] = ColDef(
                 name=parsed.name,
                 pk=parsed.pk,
@@ -1865,6 +1990,11 @@ class _SqlMigrationExtractor:
             pt_state = self._require_table(pt_key, pt_disp, parent_cur, line=fk_line)
             pc_def = self._resolve_parent_fk_col(pt_state, pc_raw or None, parent_cur, line=fk_line)
 
+            if (tstate.name.lower(), col_name.lower()) == (pt_state.name.lower(), pc_def.name.lower()):
+                raise parent_cur.err(
+                    f"self-column foreign key {tstate.name}.{col_name} -> {pt_state.name}.{pc_def.name} is invalid",
+                    line=fk_line,
+                )
             if col_name.lower() in tstate.live_fks:
                 raise parent_cur.err(
                     f"multiple foreign keys on column {tstate.name}.{col_name} are not supported",
@@ -2724,6 +2854,7 @@ class _SqlMigrationExtractor:
             parts.append("unique")
         self.mig_steps.append(" ".join(parts))
 
+        tstate.known_col_names[ckey] = parsed.name
         tstate.live_cols[ckey] = ColDef(
             name=parsed.name,
             pk=False,
@@ -2739,6 +2870,11 @@ class _SqlMigrationExtractor:
             pt_key, pt_disp, pc_opt, on_del, fk_cname = parsed.inline_fk
             pt_state = self._require_table(pt_key, pt_disp, cur, line=parsed.line)
             pc_def = self._resolve_parent_fk_col(pt_state, pc_opt, cur, line=parsed.line)
+            if (tstate.name.lower(), ckey) == (pt_state.name.lower(), pc_def.name.lower()):
+                raise cur.err(
+                    f"self-column foreign key {tstate.name}.{parsed.name} -> {pt_state.name}.{pc_def.name} is invalid",
+                    line=parsed.line,
+                )
             tstate.live_fks[ckey] = FkDef(
                 col=parsed.name,
                 parent_table=pt_state.name,
@@ -2797,6 +2933,11 @@ class _SqlMigrationExtractor:
             pt_key, pt_disp, pc_opt, on_del, not_valid = self._parse_references_clause(cur, allow_not_valid=True)
             pt_state = self._require_table(pt_key, pt_disp, cur, line=line)
             pc_def = self._resolve_parent_fk_col(pt_state, pc_opt, cur, line=line)
+            if (tstate.name.lower(), cdef.name.lower()) == (pt_state.name.lower(), pc_def.name.lower()):
+                raise cur.err(
+                    f"self-column foreign key {tstate.name}.{cdef.name} -> {pt_state.name}.{pc_def.name} is invalid",
+                    line=line,
+                )
 
             tstate.live_fks[cdef.name.lower()] = FkDef(
                 col=cdef.name,
@@ -2946,6 +3087,7 @@ class _SqlMigrationExtractor:
         tstate.live_cols.pop(old_key)
         old_def.name = new_c
         tstate.live_cols[new_key] = old_def
+        tstate.known_col_names[new_key] = new_c
 
         if old_key in tstate.live_fks:
             fk = tstate.live_fks.pop(old_key)
@@ -3040,6 +3182,7 @@ class _SqlMigrationExtractor:
             tstate.live_cols.pop(old_key)
             old_def.name = parsed.name
             tstate.live_cols[new_key] = old_def
+            tstate.known_col_names[new_key] = parsed.name
             if old_key in tstate.live_fks:
                 fk = tstate.live_fks.pop(old_key)
                 fk.col = parsed.name
@@ -3520,7 +3663,7 @@ class _SqlMigrationExtractor:
                     raise SqlExtractError(
                         f"{manifest.source_name if manifest else 'releases'}: release {rel.name!r} reads unknown table {rt!r}"
                     )
-                norm_reads.append((ts.name, rc))
+                norm_reads.append((ts.name, ts.known_col_names.get(rc.lower(), rc)))
 
             norm_writes: list[tuple[str, str]] = []
             for wt, wc in rel.writes:
@@ -3529,7 +3672,7 @@ class _SqlMigrationExtractor:
                     raise SqlExtractError(
                         f"{manifest.source_name if manifest else 'releases'}: release {rel.name!r} writes unknown table {wt!r}"
                     )
-                norm_writes.append((ts.name, wc))
+                norm_writes.append((ts.name, ts.known_col_names.get(wc.lower(), wc)))
 
             norm_sd: list[str] = []
             for sdt in rel.soft_deletes:
@@ -3592,6 +3735,13 @@ class _SqlMigrationExtractor:
                         f"{manifest.source_name}: deploy_after 'to' release {rule.to_rel!r} is not declared"
                     )
                 step_line = f"{rule.kind} {r_from.name} -> {r_to.name}"
+                if rule.pods is not None or rule.min_ready is not None:
+                    opt_items: list[str] = []
+                    if rule.pods is not None:
+                        opt_items.append(f"pods: {rule.pods}")
+                    if rule.min_ready is not None:
+                        opt_items.append(f"min_ready: {rule.min_ready}")
+                    step_line += f" ({', '.join(opt_items)})"
 
                 if rule.after_step is not None:
                     if rule.after_step > total_steps:
@@ -3631,7 +3781,7 @@ class _SqlMigrationExtractor:
                 raw_step = self.mig_steps[idx]
                 m_dep = _DEPLOY_PRAGMA_RE.match(raw_step)
                 if m_dep is not None:
-                    dep_kind, r1, r2 = m_dep.group(1), m_dep.group(2), m_dep.group(3)
+                    dep_kind, r1, r2, opts_raw = m_dep.group(1), m_dep.group(2), m_dep.group(3), m_dep.group(4)
                     r1_def = rel_by_lower.get(r1.lower())
                     r2_def = rel_by_lower.get(r2.lower())
                     if r1_def is None or r2_def is None:
@@ -3647,8 +3797,72 @@ class _SqlMigrationExtractor:
                         raise SqlExtractError(
                             f"SQL pragma '{raw_step}' references undeclared release {missing!r} (declare it in releases manifest)"
                         )
-                    raw_step = f"{dep_kind} {r1_def.name} -> {r2_def.name}"
+                    opts_suf = f" {opts_raw.strip()}" if opts_raw else ""
+                    raw_step = f"{dep_kind} {r1_def.name} -> {r2_def.name}{opts_suf}"
                 final_steps.append(raw_step)
+
+        ordered_tables = self._ordered_tables()
+        if len(ordered_tables) > MAX_TABLES:
+            raise SqlExtractError(
+                f"extracted schema declares {len(ordered_tables)} tables, exceeding sql_migration limit of {MAX_TABLES}"
+            )
+        if len(normalized_releases) > MAX_RELEASES:
+            raise SqlExtractError(
+                f"releases manifest declares {len(normalized_releases)} releases, exceeding sql_migration limit of {MAX_RELEASES}"
+            )
+        if len(final_steps) > MAX_RAW_MIG_STMTS:
+            raise SqlExtractError(
+                f"extracted migration has {len(final_steps)} statements, exceeding sql_migration limit of {MAX_RAW_MIG_STMTS}"
+            )
+
+        distinct_cols: set[tuple[str, str]] = set()
+        distinct_fks: set[tuple[str, str, str, str, str]] = set()
+        for ts in ordered_tables:
+            if len(ts.baseline_cols) > MAX_COLS_PER_TABLE:
+                raise SqlExtractError(
+                    f"table {ts.name!r} declares {len(ts.baseline_cols)} baseline columns, exceeding sql_migration limit of {MAX_COLS_PER_TABLE}"
+                )
+            for col in ts.baseline_cols:
+                distinct_cols.add((ts.name, col.name))
+            for fk in ts.baseline_fks:
+                distinct_fks.add((ts.name, fk.col, fk.parent_table, fk.parent_col, fk.on_delete or "restrict"))
+        for rel in normalized_releases:
+            distinct_cols.update(rel.reads)
+            distinct_cols.update(rel.writes)
+        for st in final_steps:
+            toks = st.split()
+            op = toks[0]
+            if op in ("rolling_deploy", "start_deploy", "complete_deploy"):
+                continue
+            if op == "rename_column":
+                # `rename_column t.old -> new`
+                t_part, old_c = toks[1].split(".", 1)
+                new_c = toks[3].split(".")[-1]
+                distinct_cols.add((t_part, old_c))
+                distinct_cols.add((t_part, new_c))
+            elif op == "add_fk":
+                # `add_fk ct.fkc -> pt.pc [on_delete <od>] [not_valid] [lock_none]`
+                ct_part, fkc_part = toks[1].split(".", 1)
+                pt_part, pc_part = toks[3].split(".", 1)
+                distinct_cols.add((ct_part, fkc_part))
+                distinct_cols.add((pt_part, pc_part))
+                od_mode = "restrict"
+                if "on_delete" in toks[4:]:
+                    od_idx = toks.index("on_delete", 4)
+                    od_mode = toks[od_idx + 1]
+                distinct_fks.add((ct_part, fkc_part, pt_part, pc_part, od_mode))
+            else:
+                t_part, c_part = toks[1].split(".", 1)
+                distinct_cols.add((t_part, c_part))
+
+        if len(distinct_cols) > MAX_TOTAL_COLS:
+            raise SqlExtractError(
+                f"extracted spec references {len(distinct_cols)} distinct columns, exceeding sql_migration limit of {MAX_TOTAL_COLS}"
+            )
+        if len(distinct_fks) > MAX_TOTAL_FKS:
+            raise SqlExtractError(
+                f"extracted spec references {len(distinct_fks)} distinct foreign keys, exceeding sql_migration limit of {MAX_TOTAL_FKS}"
+            )
 
         # Render `.sqlm`
         lines: list[str] = [f"dialect {self.dialect}"]
@@ -3656,7 +3870,7 @@ class _SqlMigrationExtractor:
             lines.append(f"horizon {horizon}")
         lines.append("")
 
-        for ts in self._ordered_tables():
+        for ts in ordered_tables:
             lines.append(f"table {ts.name} {{")
             for col in ts.baseline_cols:
                 cparts = [f"  col {col.name}"]
@@ -3717,7 +3931,7 @@ class _SqlMigrationExtractor:
 def extract_sql_migration(
     inputs: Sequence[Path | str] | Path | str,
     *,
-    dialect: str = "postgres",
+    dialect: str | None = None,
     releases_path: Path | str | None = None,
     allow_rollback: bool = False,
     horizon: int | None = None,
@@ -3731,7 +3945,7 @@ def extract_sql_migration(
             raise SqlExtractError(f"releases manifest file not found: {rpath}")
         manifest = _parse_manifest(rpath)
 
-    # Resolve effective dialect
+    # Resolve effective dialect (explicit argument overrides manifest; default is 'postgres')
     if dialect is None:
         eff_dialect = (manifest.dialect if manifest and manifest.dialect else "postgres")
     else:
@@ -3739,11 +3953,7 @@ def extract_sql_migration(
             raise SqlExtractError(
                 f"unsupported SQL dialect {dialect!r}; expected one of {', '.join(SUPPORTED_DIALECTS)}"
             )
-        norm_arg_dialect = dialect.lower()
-        if manifest is not None and manifest.dialect is not None and norm_arg_dialect == "postgres":
-            eff_dialect = manifest.dialect
-        else:
-            eff_dialect = norm_arg_dialect
+        eff_dialect = dialect.lower()
 
     # Resolve effective allow_rollback
     if not isinstance(allow_rollback, bool):
@@ -3753,8 +3963,8 @@ def extract_sql_migration(
     # Resolve effective horizon
     eff_horizon = horizon if horizon is not None else (manifest.horizon if manifest else None)
     if eff_horizon is not None:
-        if isinstance(eff_horizon, bool) or not isinstance(eff_horizon, int) or eff_horizon < 0:
-            raise SqlExtractError(f"horizon must be a non-negative integer, got {eff_horizon!r}")
+        if isinstance(eff_horizon, bool) or not isinstance(eff_horizon, int) or eff_horizon < 0 or eff_horizon > MAX_HORIZON:
+            raise SqlExtractError(f"horizon must be an integer in 0..{MAX_HORIZON}, got {eff_horizon!r}")
 
     # Resolve effective checks
     if checks is not None:

@@ -26,6 +26,7 @@ from helpers import (
 
 # Ensure xiryu-forge is on sys.path via root CLI module
 _ = REPO / "xiryu.py"
+import domain_engine  # noqa: E402
 import domain_tv  # noqa: E402
 import runner  # noqa: E402
 import structure_audit  # noqa: E402
@@ -286,16 +287,24 @@ class SoundnessGatesTest(unittest.TestCase):
             "ok.dsl",
             "states s0, s1\ninitial s0\ntransition go: s0 -> s1\nforbid false\n",
         )
-        # Python DSFL `approval_flow` must exit 2 cleanly
-        proc_py = run_cli("structure", str(spec_dsl), "--domain", "approval_flow")
-        self.assertEqual(proc_py.returncode, 2, proc_py.stdout + proc_py.stderr)
-        self.assertIn("Python DSFL", proc_py.stderr)
+        # Unknown `--domain` must exit 2 cleanly
+        proc_unk = run_cli("structure", str(spec_dsl), "--domain", "nonexistent_domain")
+        self.assertEqual(proc_unk.returncode, 2, proc_unk.stdout + proc_unk.stderr)
+        self.assertIn("unknown domain", proc_unk.stderr)
 
-        # Mocked 1-step TV failure -> fail-closed exit 2
+        # Mocked 1-step TV failure -> fail-closed exit 2 (both declarative and Python DSFL paths)
         fake_fail = domain_tv.TVResult(domain_tv.TV_FAIL, "simulated translator bug")
         with mock.patch.object(domain_tv, "validate_translation", return_value=fake_fail):
             with self.assertRaises(runner.XiryuError):
                 structure_audit.audit_structure(spec_dsl, domain="state_machine")
+
+        with mock.patch.object(
+            domain_engine,
+            "translate_domain_spec_gated",
+            return_value=("mode bmc\nsteps 1\nvar x\ninit not x\naction a: not x => next.x\nforbid x\n", fake_fail, True),
+        ):
+            with self.assertRaises(runner.XiryuError):
+                structure_audit.audit_structure(spec_dsl, domain="sql_migration")
 
     def test_invalid_cli_flags_and_expressions_exit_2(self) -> None:
         spec_xry = _write_file(
@@ -1210,6 +1219,102 @@ class RegressionAndMutantDefenseTest(unittest.TestCase):
         self.assertEqual(p_rc.returncode, 0, p_rc.stdout + p_rc.stderr)
         self.assertIn("COVERED (1-state DRAT-certified)", p_rc.stdout)
         self.assertIn("CONSERVED: a + b (1-step inductive DRAT)", p_rc.stdout)
+
+    def test_python_dsfl_sql_migration_and_approval_flow_structure_audit(self) -> None:
+        cache_dir = self.tmp / "gate_cache"
+        cache_dir.mkdir(mode=0o700)
+        os.chmod(cache_dir, 0o700)
+        cli_env = {**os.environ, "XIRYU_CACHE_DIR": str(cache_dir)}
+
+        # 1. Safe expand-contract migration reaches clean terminal `mig_pc == 3` with zero trap SCCs
+        safe_sqlm = _write_file(
+            self.tmp,
+            "safe_expand.sqlm",
+            (
+                "dialect postgres\n"
+                "table users {\n  col id pk default\n  col email not_null unique\n}\n"
+                "release v1 {\n  reads: [users.id, users.email]\n  writes: [users.id, users.email]\n}\n"
+                "release v2 {\n  reads: [users.id, users.email, users.bio]\n  writes: [users.id, users.email, users.bio]\n}\n"
+                "migration {\n"
+                "  add_column users.bio nullable\n"
+                "  rolling_deploy v1 -> v2\n"
+                "}\n"
+            ),
+        )
+        term_ok = (
+            "mig_pc == 3 and not err_rw and not err_null_constraint "
+            "and not err_blocking_lock and not err_fk_integrity and not err_soft_delete"
+        )
+        p_safe = run_cli(
+            "structure",
+            "--domain",
+            "sql_migration",
+            "--checks",
+            "scc",
+            "--terminal",
+            term_ok,
+            "--monotone",
+            "mig_pc",
+            "--strict",
+            str(safe_sqlm),
+            env=cli_env,
+            timeout=240,
+        )
+        self.assertEqual(p_safe.returncode, 0, p_safe.stdout + p_safe.stderr)
+        self.assertIn("(domain: sql_migration, 1-step DRAT TV: PASS)", p_safe.stdout)
+        self.assertIn("trap_sccs=0", p_safe.stdout)
+        self.assertIn("MONOTONE (>=): mig_pc (1-step inductive DRAT)", p_safe.stdout)
+        self.assertIn("[structure] Result: PASS", p_safe.stdout)
+
+        # 2. Irreversible `drop_column` while rollback to v1 is allowed creates an absorbing error trap SCC!
+        trap_sqlm = REPO / "domains" / "sql_migration" / "examples" / "rollback_after_drop_unsafe.sqlm"
+        p_trap = run_cli(
+            "structure",
+            "--domain",
+            "sql_migration",
+            "--checks",
+            "scc",
+            "--terminal",
+            term_ok,
+            "--strict",
+            str(trap_sqlm),
+            env=cli_env,
+            timeout=120,
+        )
+        self.assertEqual(p_trap.returncode, 1, p_trap.stdout + p_trap.stderr)
+        self.assertIn("(domain: sql_migration, 1-step DRAT TV: PASS)", p_trap.stdout)
+        self.assertIn("TRAP SCC", p_trap.stdout)
+        self.assertIn("[structure] Result: FAIL", p_trap.stdout)
+
+        # 3. Invalid `.sqlm` passed to `structure --domain sql_migration` fails closed with exit 2 (SPEC ERROR)
+        bad_sqlm = _write_file(self.tmp, "bad.sqlm", "dialect bogus_engine\ntable t { col id pk }\n")
+        p_bad = run_cli("structure", "--domain", "sql_migration", str(bad_sqlm), env=cli_env, timeout=120)
+        self.assertEqual(p_bad.returncode, 2, p_bad.stdout + p_bad.stderr)
+        self.assertIn("[xiryu] SPEC ERROR:", p_bad.stderr)
+
+        # 4. Accepted Python DSFL `approval_flow` also works end-to-end under `structure --domain`
+        # (using real translator + subprocess reference.semantics() + 1-step DRAT TV via xiryu-kernel)
+        aflow_dir = REPO / "domains" / "approval_flow"
+        aflow_safe = aflow_dir / "examples" / "safe_workflow.aflow"
+        aflow_trans_src = (aflow_dir / "translator.py").read_text(encoding="utf-8")
+        aflow_ref_src = (aflow_dir / "reference.py").read_text(encoding="utf-8")
+        aflow_snap = domain_engine.DomainSnapshot(
+            "approval_flow",
+            aflow_trans_src,
+            aflow_ref_src,
+            domain_engine._load_module_from_source(aflow_trans_src, "_test_aflow_struct_trans"),
+            None,
+            tv_required=True,
+        )
+        with mock.patch.object(domain_engine, "_ensure_domain_accepted_impl", return_value=aflow_snap):
+            res_aflow = structure_audit.audit_structure(
+                aflow_safe,
+                domain="approval_flow",
+                checks="determinism,scc",
+            )
+        self.assertEqual(res_aflow.exit_code, 0, "\n".join(res_aflow.lines))
+        self.assertEqual(res_aflow.status, "PASS")
+        self.assertTrue(any("(domain: approval_flow, 1-step DRAT TV: PASS)" in ln for ln in res_aflow.lines))
 
 
 if __name__ == "__main__":

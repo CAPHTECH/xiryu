@@ -3,12 +3,15 @@
 """
 from __future__ import annotations
 
+import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 
 from helpers import (
     EXAMPLES,
+    REPO,
     requires_cadical,
     requires_kernel,
     requires_tt,
@@ -18,7 +21,9 @@ from helpers import (
 
 import declarative_domain as dd
 import declarative_meta
+import domain_engine
 import domain_tv
+import runner
 
 SHOWCASE_CHECK_EXPECTED = {
     # 1. Database Design & Migration
@@ -273,6 +278,157 @@ class UniversalDependentTypeProofsTest(unittest.TestCase):
             proc_bad = run_cli("prove", str(bad_tt))
         self.assertEqual(proc_bad.returncode, 1, proc_bad.stdout + proc_bad.stderr)
         self.assertEqual(result_line(proc_bad.stdout, "[xiryu-tt] Result: "), "REJECTED")
+
+
+SQLM_SHOWCASE_EXPECTED = {
+    "db/expand_contract_safe.sqlm": ("VERIFIED", 0),
+    "db/expand_contract_premature_drop_unsafe.sqlm": ("VIOLATION", 1),
+    "db/backfill_null_race_unsafe.sqlm": ("VIOLATION", 1),
+    "db/postgres_lock_unsafe.sqlm": ("VIOLATION", 1),
+    "db/mysql_online_ddl_safe.sqlm": ("VERIFIED", 0),
+    "db/mysql_missing_lock_none_unsafe.sqlm": ("VIOLATION", 1),
+    "db/rollback_expand_only_safe.sqlm": ("VERIFIED", 0),
+    "db/rollback_after_drop_unsafe.sqlm": ("VIOLATION", 1),
+    "db/soft_delete_fk_unsafe.sqlm": ("VIOLATION", 1),
+    "db/soft_delete_fk_safe.sqlm": ("VERIFIED", 0),
+}
+
+AFLOW_SHOWCASE_EXPECTED = {
+    "approval_flow/safe_workflow.aflow": "VERIFIED",
+    "approval_flow/unsafe_pay_without_approval.aflow": "VIOLATION",
+    "approval_flow/sod_self_approval_unsafe.aflow": "VIOLATION",
+}
+
+
+@requires_cadical
+@requires_kernel
+class SqlMigrationShowcaseEndToEndTest(unittest.TestCase):
+    def test_sqlm_and_aflow_showcase_pr_sql_extract_check_and_structure_end_to_end(self):
+        # 0. Verify user-facing `examples/approval_flow/*.aflow` against translator + reference + 1-step DRAT TV
+        aflow_dir = REPO / "domains" / "approval_flow"
+        af_trans = domain_engine._load_module(aflow_dir / "translator.py", "_showcase_af_trans")
+        af_ref = domain_engine._load_module(aflow_dir / "reference.py", "_showcase_af_ref")
+        for rel, expected_status in AFLOW_SHOWCASE_EXPECTED.items():
+            txt = (EXAMPLES / rel).read_text(encoding="utf-8")
+            xry = af_trans.translate(txt)
+            parsed = runner._parse(xry)
+            ora = af_ref.evaluate(txt)
+            self.assertEqual(ora["status"], expected_status, rel)
+            sem = domain_tv.parse_semantics(json.loads(json.dumps(af_ref.semantics(txt))), allowed_modes=("bmc",))
+            tv = domain_tv.validate_translation(sem, parsed)
+            self.assertEqual(tv.status, domain_tv.TV_PASS, f"{rel}: {tv.reason}")
+            self.assertEqual(runner.verify_spec(parsed).status, expected_status, rel)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            cache_dir = td_path / "gate_cache"
+            cache_dir.mkdir(mode=0o700)
+            os.chmod(cache_dir, 0o700)
+            cli_env = {**os.environ, "XIRYU_CACHE_DIR": str(cache_dir)}
+
+            # 1. Verify all 10 standalone `examples/db/*.sqlm` showcase files via `check --domain sql_migration`
+            #    (first invocation runs the live gate and populates the HMAC-authenticated 0700 cache).
+            for rel, (expected_status, expected_rc) in SQLM_SHOWCASE_EXPECTED.items():
+                spec_path = EXAMPLES / rel
+                for raw_ln in spec_path.read_text(encoding="utf-8").splitlines():
+                    code_ln = raw_ln.split("#", 1)[0].split("--", 1)[0].strip()
+                    self.assertFalse(
+                        code_ln.startswith("assume "),
+                        f"{rel} must not rely on unchecked `assume` axioms: {raw_ln!r}",
+                    )
+                proc = run_cli("check", "--domain", "sql_migration", str(spec_path), env=cli_env, timeout=240)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertEqual(result_line(proc.stdout), expected_status, f"{rel}:\n{proc.stdout}\n{proc.stderr}")
+                self.assertEqual(proc.returncode, expected_rc, f"{rel}:\n{proc.stdout}\n{proc.stderr}")
+                self.assertIn("Assurance: translator+semantics+evaluate", proc.stdout)
+
+            # 2. Real PR `migrations/*.sql` CI flow (`domain sql-extract` -> `check --domain sql_migration`):
+            #    `examples/db/sql_pr_safe/` -> VERIFIED (exit 0); `examples/db/sql_pr_unsafe/` -> VIOLATION (exit 1).
+            pr_safe_dir = EXAMPLES / "db" / "sql_pr_safe"
+            pr_safe_out = td_path / "pr_safe.sqlm"
+            ext_safe = run_cli(
+                "domain",
+                "sql-extract",
+                str(pr_safe_dir),
+                "--releases",
+                str(pr_safe_dir / "releases.toml"),
+                "-o",
+                str(pr_safe_out),
+                env=cli_env,
+            )
+            self.assertEqual(ext_safe.returncode, 0, ext_safe.stdout + ext_safe.stderr)
+            self.assertIn("[domain-sql-extract] Wrote", ext_safe.stdout)
+            self.assertTrue(pr_safe_out.is_file())
+
+            chk_pr_safe = run_cli("check", "--domain", "sql_migration", str(pr_safe_out), env=cli_env, timeout=120)
+            self.assertEqual(chk_pr_safe.returncode, 0, chk_pr_safe.stdout + chk_pr_safe.stderr)
+            self.assertEqual(result_line(chk_pr_safe.stdout), "VERIFIED")
+            self.assertIn("Assurance: translator+semantics+evaluate", chk_pr_safe.stdout)
+
+            pr_unsafe_dir = EXAMPLES / "db" / "sql_pr_unsafe"
+            pr_unsafe_out = td_path / "pr_unsafe.sqlm"
+            ext_unsafe = run_cli(
+                "domain",
+                "sql-extract",
+                str(pr_unsafe_dir),
+                "--releases",
+                str(pr_unsafe_dir / "releases.toml"),
+                "-o",
+                str(pr_unsafe_out),
+                env=cli_env,
+            )
+            self.assertEqual(ext_unsafe.returncode, 0, ext_unsafe.stdout + ext_unsafe.stderr)
+            chk_pr_unsafe = run_cli("check", "--domain", "sql_migration", str(pr_unsafe_out), env=cli_env, timeout=120)
+            self.assertEqual(chk_pr_unsafe.returncode, 1, chk_pr_unsafe.stdout + chk_pr_unsafe.stderr)
+            self.assertEqual(result_line(chk_pr_unsafe.stdout), "VIOLATION")
+
+            # 3. Structural audit (`structure --domain sql_migration`) on safe vs premature-drop unsafe showcase:
+            safe_term = (
+                "mig_pc == 12 and not err_rw and not err_null_constraint "
+                "and not err_blocking_lock and not err_fk_integrity and not err_soft_delete"
+            )
+            st_safe = run_cli(
+                "structure",
+                "--domain",
+                "sql_migration",
+                "--checks",
+                "scc",
+                "--terminal",
+                safe_term,
+                "--monotone",
+                "mig_pc",
+                "--strict",
+                str(EXAMPLES / "db" / "expand_contract_safe.sqlm"),
+                env=cli_env,
+                timeout=120,
+            )
+            self.assertEqual(st_safe.returncode, 0, st_safe.stdout + st_safe.stderr)
+            self.assertIn("(domain: sql_migration, 1-step DRAT TV: PASS)", st_safe.stdout)
+            self.assertIn("trap_sccs=0", st_safe.stdout)
+            self.assertIn("MONOTONE (>=): mig_pc (1-step inductive DRAT)", st_safe.stdout)
+            self.assertIn("[structure] Result: PASS", st_safe.stdout)
+
+            unsafe_term = (
+                "mig_pc == 5 and not err_rw and not err_null_constraint "
+                "and not err_blocking_lock and not err_fk_integrity and not err_soft_delete"
+            )
+            st_unsafe = run_cli(
+                "structure",
+                "--domain",
+                "sql_migration",
+                "--checks",
+                "scc",
+                "--terminal",
+                unsafe_term,
+                "--strict",
+                str(EXAMPLES / "db" / "expand_contract_premature_drop_unsafe.sqlm"),
+                env=cli_env,
+                timeout=120,
+            )
+            self.assertEqual(st_unsafe.returncode, 1, st_unsafe.stdout + st_unsafe.stderr)
+            self.assertIn("(domain: sql_migration, 1-step DRAT TV: PASS)", st_unsafe.stdout)
+            self.assertIn("TRAP SCC", st_unsafe.stdout)
+            self.assertIn("[structure] Result: FAIL", st_unsafe.stdout)
 
 
 if __name__ == "__main__":

@@ -44,6 +44,7 @@ import declarative_domain
 import declarative_meta
 import domain_engine
 import domain_tv
+import sql_extract
 from domain_engine import (
     DEFAULT_FRESH_COUNT,
     DEFAULT_REFERENCE_MEMORY_MB,
@@ -275,7 +276,7 @@ def main() -> None:
         type=str,
         default=None,
         metavar="DOMAIN_OR_TOML",
-        help="Declarative .toml DSFL for <spec>",
+        help="Accepted Python DSFL under domains/NAME or declarative .toml DSFL for <spec>",
     )
     p_structure.add_argument(
         "--checks",
@@ -404,7 +405,7 @@ def main() -> None:
         "--template",
         type=str,
         default="workflow",
-        choices=["workflow", "state_machine", "protocol"],
+        choices=["workflow", "state_machine", "protocol", "db_migration"],
         help="Built-in declarative base template (default: workflow)",
     )
     p_dom_init.add_argument("--name", type=str, default=None, help="Domain identifier (default: derived from path)")
@@ -453,6 +454,61 @@ def main() -> None:
         default=[],
         metavar="KIND",
         help="Opt in to ignoring an unmodeled Kubernetes kind (repeatable or comma-separated; refuses modeled kinds)",
+    )
+
+    p_dom_sql_extract = dom_sub.add_parser(
+        "sql-extract",
+        help="Extract PostgreSQL or MySQL migration scripts (+ optional releases manifest) into a .sqlm spec",
+    )
+    p_dom_sql_extract.add_argument(
+        "inputs",
+        nargs="+",
+        type=str,
+        metavar="input",
+        help="One or more .sql migration files, directories of *.sql files, or '-' for stdin",
+    )
+    p_dom_sql_extract.add_argument(
+        "--dialect",
+        type=str,
+        choices=list(sql_extract.SUPPORTED_DIALECTS),
+        default=None,
+        help="Target SQL engine lock/DDL dialect (postgres or mysql; default: manifest dialect or postgres)",
+    )
+    p_dom_sql_extract.add_argument(
+        "--releases",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Optional TOML or JSON releases & baseline-schema manifest",
+    )
+    p_dom_sql_extract.add_argument(
+        "--allow-rollback",
+        action="store_true",
+        help="Enable concurrent rollback_release (`migration allow_rollback`) in emitted .sqlm",
+    )
+    p_dom_sql_extract.add_argument(
+        "--horizon",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Bounded verification step horizon 0..20 (default: manifest horizon or auto)",
+    )
+    p_dom_sql_extract.add_argument(
+        "--checks",
+        action="append",
+        dest="checks",
+        default=None,
+        metavar="CHECK1,CHECK2",
+        help="Comma-separated safety policy subset to emit in `check ...` (default: all 5 policies)",
+    )
+    p_dom_sql_extract.add_argument(
+        "-o",
+        "--output",
+        dest="output",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Write extracted .sqlm spec to PATH instead of stdout",
     )
 
     args = parser.parse_args()
@@ -861,6 +917,25 @@ def _dispatch(args: argparse.Namespace) -> None:
                 print(f"[domain-extract] Wrote {args.output}")
             else:
                 sys.stdout.write(dsl_text)
+            sys.exit(0)
+        elif args.domain_cmd == "sql-extract":
+            sqlm_text = sql_extract.extract_sql_migration(
+                args.inputs,
+                dialect=args.dialect,
+                releases_path=args.releases,
+                allow_rollback=bool(args.allow_rollback),
+                horizon=args.horizon,
+                checks=args.checks,
+            )
+            if args.output is not None:
+                try:
+                    args.output.parent.mkdir(parents=True, exist_ok=True)
+                    args.output.write_text(sqlm_text, encoding="utf-8")
+                except OSError as e:
+                    raise XiryuError(f"cannot write {args.output}: {e.strerror or e}") from e
+                print(f"[domain-sql-extract] Wrote {args.output}")
+            else:
+                sys.stdout.write(sqlm_text)
             sys.exit(0)
         elif args.domain_cmd == "new":
             if args.declarative:

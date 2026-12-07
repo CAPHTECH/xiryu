@@ -1,0 +1,12 @@
+# Separation-of-duties violation: multi-role bob both initiates and approves (`check --domain approval_flow` -> VIOLATION)
+horizon 3
+states draft, submitted, approved
+initial draft
+roles submitter_role, reviewer_role, manager
+user bob: submitter_role, manager
+records initiator, approver
+
+transition submit: draft -> submitted by submitter_role record initiator
+transition approve: submitted -> approved by reviewer_role, manager record approver
+
+separate initiator approver

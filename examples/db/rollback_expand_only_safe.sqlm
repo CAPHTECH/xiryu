@@ -1,0 +1,25 @@
+# Rollback-safe Expand phase: new NOT NULL column has DEFAULT so emergency rollback to v1 stays writable
+dialect postgres
+horizon 5
+
+table users {
+  col id pk default
+  col email not_null unique
+}
+
+release v1 {
+  reads: [users.id, users.email]
+  writes: [users.id, users.email]
+}
+
+release v2 {
+  reads: [users.id, users.email, users.locale]
+  writes: [users.id, users.email, users.locale]
+}
+
+initial_release v1
+
+migration allow_rollback {
+  add_column users.locale not_null default
+  rolling_deploy v1 -> v2 (pods: 4, min_ready: 3)
+}

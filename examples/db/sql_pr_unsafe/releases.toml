@@ -1,0 +1,17 @@
+dialect = "postgres"
+initial_release = "v1"
+
+[[releases]]
+name = "v1"
+reads = ["users.id", "users.email"]
+writes = ["users.email"]
+
+[[releases]]
+name = "v2"
+reads = ["users.id", "users.contact_email"]
+writes = ["users.contact_email"]
+
+[[deploy_after]]
+after_file = "002_unsafe_drop_and_lock.sql"
+from = "v1"
+to = "v2"

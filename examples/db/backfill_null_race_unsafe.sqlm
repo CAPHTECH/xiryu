@@ -1,0 +1,31 @@
+# Unsafe backfill race: backfill runs while legacy v1 writer pods are still active, re-introducing NULLs
+dialect postgres
+
+table users {
+  col id pk default
+  col email not_null unique
+}
+
+release v1 {
+  reads: [users.id, users.email]
+  writes: [users.id, users.email]
+}
+
+release v1_dual {
+  reads: [users.id, users.email]
+  writes: [users.id, users.email, users.contact_email]
+}
+
+initial_release v1
+
+migration {
+  add_column users.contact_email nullable
+  -- Start rolling deploy to dual-write, leaving v1 pods active alongside v1_dual
+  start_deploy v1 -> v1_dual
+  -- BUG: backfill runs before v1 pods finish draining; a concurrent v1 INSERT re-introduces NULL
+  backfill users.contact_email
+  add_check_not_null users.contact_email not_valid
+  validate_check users.contact_email
+  set_not_null users.contact_email
+  complete_deploy v1 -> v1_dual
+}

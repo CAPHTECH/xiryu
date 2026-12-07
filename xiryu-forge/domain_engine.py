@@ -5462,25 +5462,16 @@ def verify_domain_specs(
         )
 
 
-def _verify_domain_specs_impl(
+def _ensure_domain_accepted_impl(
     name: str,
-    spec_paths: list[Path],
+    *,
     domains_dir: Path | None = None,
-    emit_xry: Path | None = None,
-    auto_steps: int | None = None,
     live_count: int = LIVE_GATE_FIXED_COUNT,
     live_fresh_count: int = LIVE_GATE_FRESH_COUNT,
-    reference_timeout: float = DEFAULT_REFERENCE_TIMEOUT_S,
-    reference_memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
-    require_reference: bool = False,
     verbose: bool = False,
     use_cache: bool = True,
     cache_ttl_s: float = DEFAULT_GATE_CACHE_TTL_S,
-) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
-    if reference_timeout is None or reference_timeout <= 0:
-        raise XiryuError("--reference-timeout must be a positive number of seconds")
-    if reference_memory_mb is not None and reference_memory_mb <= 0:
-        raise XiryuError("--reference-memory must be a positive number of MiB")
+) -> DomainSnapshot:
     eff_domains_dir = domains_dir if domains_dir is not None else DOMAINS_DIR
     domain_dir = resolve_domain_dir(name, eff_domains_dir)
 
@@ -5573,7 +5564,151 @@ def _verify_domain_specs_impl(
             if skip_notes:
                 print(f"[domain] Gate cache skipped: {skip_notes[0]}", file=sys.stderr)
         _print_domain_gate_summary(name, report, verbose=verbose, cached=False)
+    return snapshot
 
+
+def ensure_domain_accepted(
+    name: str,
+    *,
+    domains_dir: Path | None = None,
+    live_count: int = LIVE_GATE_FIXED_COUNT,
+    live_fresh_count: int = LIVE_GATE_FRESH_COUNT,
+    verbose: bool = False,
+    use_cache: bool = True,
+    cache_ttl_s: float = DEFAULT_GATE_CACHE_TTL_S,
+) -> DomainSnapshot:
+    """Run (or verify an authenticated user-local cache of) the acceptance gate and return its snapshot."""
+    with _install_termination_handlers():
+        return _ensure_domain_accepted_impl(
+            name,
+            domains_dir=domains_dir,
+            live_count=live_count,
+            live_fresh_count=live_fresh_count,
+            verbose=verbose,
+            use_cache=use_cache,
+            cache_ttl_s=cache_ttl_s,
+        )
+
+
+def translate_domain_spec_gated(
+    name: str,
+    spec_path: Path,
+    *,
+    domains_dir: Path | None = None,
+    live_count: int = LIVE_GATE_FIXED_COUNT,
+    live_fresh_count: int = LIVE_GATE_FRESH_COUNT,
+    reference_timeout: float = DEFAULT_REFERENCE_TIMEOUT_S,
+    reference_memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
+    verbose: bool = False,
+    use_cache: bool = True,
+    cache_ttl_s: float = DEFAULT_GATE_CACHE_TTL_S,
+) -> tuple[str, domain_tv.TVResult, bool]:
+    """Gate-check Python DSFL `name`, lower `spec_path` via the gated snapshot, and run 1-step DRAT TV.
+
+    Returns `(xry_text, tv_result, tv_required)`. Never executes an ungated `translator.py`.
+    """
+    with _install_termination_handlers():
+        snapshot = _ensure_domain_accepted_impl(
+            name,
+            domains_dir=domains_dir,
+            live_count=live_count,
+            live_fresh_count=live_fresh_count,
+            verbose=verbose,
+            use_cache=use_cache,
+            cache_ttl_s=cache_ttl_s,
+        )
+        text = _read_input(spec_path)
+        pipe_err: XrySpecError | None = None
+        xry_text: Any = None
+        try:
+            if getattr(snapshot, "from_cache", False):
+                with _audit_domain_scope((), enforce=True):
+                    xry_text = snapshot.trans_mod.translate(text)
+            else:
+                xry_text = snapshot.trans_mod.translate(text)
+        except ValueError as e:
+            pipe_err = XrySpecError(_format_domain_spec_error(spec_path, str(e)))
+        except BaseException as e:
+            raise XiryuError(
+                f"domain translator '{name}' failed unexpectedly ({_describe_exc(e)})"
+            ) from None
+
+        if pipe_err is None:
+            if not isinstance(xry_text, str):
+                raise XiryuError(
+                    f"domain translator '{name}' returned {type(xry_text).__name__}, expected str"
+                )
+            try:
+                runner._parse(xry_text)
+            except XrySpecError as e:
+                pipe_err = e
+
+        if pipe_err is not None:
+            ref_outcome = run_reference_budgeted(
+                snapshot,
+                text,
+                timeout_s=reference_timeout,
+                memory_mb=reference_memory_mb,
+                func="evaluate",
+            )
+            if ref_outcome[0] != "budget":
+                _cross_check(name, spec_path, "SPEC ERROR", None, pipe_err, ref_outcome)
+            raise pipe_err
+
+        tv = run_translation_validation(
+            snapshot,
+            text,
+            xry_text,
+            timeout_s=max(reference_timeout, DEFAULT_REFERENCE_TIMEOUT_S),
+            memory_mb=reference_memory_mb,
+        )
+        if not snapshot.tv_required and tv.status == domain_tv.TV_NOT_APPLICABLE:
+            ref_outcome = run_reference_budgeted(
+                snapshot,
+                text,
+                timeout_s=reference_timeout,
+                memory_mb=reference_memory_mb,
+                func="evaluate",
+            )
+            if ref_outcome[0] == "status":
+                payload = ref_outcome[1]
+                if isinstance(payload, dict) and payload.get("status") == "SPEC ERROR":
+                    detail = " ".join(str(payload.get("detail", "")).split())
+                    raise DomainMismatchError(
+                        f"DOMAIN MISMATCH: reference rejects {domain_tv.printable(str(spec_path))} "
+                        f"(SPEC ERROR{': ' + detail if detail else ''}) while translator accepted it"
+                    )
+        return xry_text, tv, bool(snapshot.tv_required)
+
+
+def _verify_domain_specs_impl(
+    name: str,
+    spec_paths: list[Path],
+    domains_dir: Path | None = None,
+    emit_xry: Path | None = None,
+    auto_steps: int | None = None,
+    live_count: int = LIVE_GATE_FIXED_COUNT,
+    live_fresh_count: int = LIVE_GATE_FRESH_COUNT,
+    reference_timeout: float = DEFAULT_REFERENCE_TIMEOUT_S,
+    reference_memory_mb: int | None = DEFAULT_REFERENCE_MEMORY_MB,
+    require_reference: bool = False,
+    verbose: bool = False,
+    use_cache: bool = True,
+    cache_ttl_s: float = DEFAULT_GATE_CACHE_TTL_S,
+) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
+    if reference_timeout is None or reference_timeout <= 0:
+        raise XiryuError("--reference-timeout must be a positive number of seconds")
+    if reference_memory_mb is not None and reference_memory_mb <= 0:
+        raise XiryuError("--reference-memory must be a positive number of MiB")
+    snapshot = _ensure_domain_accepted_impl(
+        name,
+        domains_dir=domains_dir,
+        live_count=live_count,
+        live_fresh_count=live_fresh_count,
+        verbose=verbose,
+        use_cache=use_cache,
+        cache_ttl_s=cache_ttl_s,
+    )
     return _verify_specs_with_snapshot(
         snapshot,
         spec_paths,

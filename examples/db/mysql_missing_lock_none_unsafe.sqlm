@@ -1,0 +1,18 @@
+# Unsafe MySQL MODIFY COLUMN NOT NULL without LOCK=NONE (blocks concurrent InnoDB DML)
+dialect mysql
+
+table accounts {
+  col id pk default
+  col status nullable default
+}
+
+release v1 {
+  reads: [accounts.id, accounts.status]
+  writes: [accounts.status]
+}
+
+initial_release v1
+
+migration {
+  set_not_null accounts.status
+}

@@ -806,39 +806,77 @@ def _load_spec_input(
     spec_path: Path,
     domain: str | None,
 ) -> tuple[bc.Spec, dd.DeclarativeSpec | None, list[_ActionInfo]]:
-    text = runner._read_input(spec_path)
     base_dir, inc_name = runner.include_base(spec_path)
     src_label = inc_name if inc_name is not None else str(spec_path)
 
     if domain is None:
+        text = runner._read_input(spec_path)
         parsed = runner._parse(text, base_dir=base_dir, source_name=src_label)
         act_infos = [_ActionInfo(a, a.name) for a in parsed.actions]
         return parsed, None, act_infos
 
-    schema = dd.resolve_declarative_schema(domain, flag_name="structure --domain")
-    decl_spec = dd.parse_declarative_spec(schema, text, base_dir=base_dir, source_name=src_label)
-    xry_text = dd.emit_xry(decl_spec)
-    parsed_xry = bc.parse_spec(xry_text, source_name=src_label)
-    sem_obj = dd.build_semantics(decl_spec)
-    sem_b = domain_tv.parse_semantics(sem_obj)
-    tv = domain_tv.validate_translation(sem_b, parsed_xry)
-    if any(ob.status == "REJECTED" for ob in tv.obligations):
-        raise _ProofRejectedError(tv.reason)
-    if tv.status == domain_tv.TV_FAIL:
-        raise domain_engine.DomainMismatchError(
-            f"DOMAIN MISMATCH: 1-step translation validation failed on {spec_path} "
-            f"(declarative domain '{schema.name}'): {tv.reason}"
-        )
-    if tv.status != domain_tv.TV_PASS:
-        raise runner.XiryuError(f"translation validation did not complete on {spec_path}: {tv.reason}")
+    if any((ord(c) < 32 and c not in "\t\n\r") or ord(c) == 127 for c in domain):
+        raise runner.XiryuError("`structure --domain` must not contain control characters")
 
-    xry_act_map = {a.name: a for a in parsed_xry.actions}
-    act_infos = [
-        _ActionInfo(xry_act_map[da.xry_name], da.label)
-        for da in decl_spec.actions
-        if not da.is_stutter
-    ]
-    return parsed_xry, decl_spec, act_infos
+    schema_path = dd.is_declarative_domain(domain)
+    if schema_path is not None:
+        text = runner._read_input(spec_path)
+        schema = dd.load_declarative_schema(schema_path)
+        decl_spec = dd.parse_declarative_spec(schema, text, base_dir=base_dir, source_name=src_label)
+        xry_text = dd.emit_xry(decl_spec)
+        parsed_xry = bc.parse_spec(xry_text, source_name=src_label)
+        sem_obj = dd.build_semantics(decl_spec)
+        sem_b = domain_tv.parse_semantics(sem_obj)
+        tv = domain_tv.validate_translation(sem_b, parsed_xry)
+        if any(ob.status == "REJECTED" for ob in tv.obligations):
+            raise _ProofRejectedError(tv.reason)
+        if tv.status == domain_tv.TV_FAIL:
+            raise domain_engine.DomainMismatchError(
+                f"DOMAIN MISMATCH: 1-step translation validation failed on {spec_path} "
+                f"(declarative domain '{schema.name}'): {tv.reason}"
+            )
+        if tv.status != domain_tv.TV_PASS:
+            raise runner.XiryuError(f"translation validation did not complete on {spec_path}: {tv.reason}")
+
+        xry_act_map = {a.name: a for a in parsed_xry.actions}
+        act_infos = [
+            _ActionInfo(xry_act_map[da.xry_name], da.label)
+            for da in decl_spec.actions
+            if not da.is_stutter
+        ]
+        return parsed_xry, decl_spec, act_infos
+
+    # Accepted Python DSFL under `domains/<name>/translator.py` (with full live/cached acceptance gate + DRAT TV)
+    if (
+        domain_engine.DOMAIN_NAME_RE.fullmatch(domain)
+        and (domain_engine.DOMAINS_DIR / domain / "translator.py").is_file()
+        and not (domain_engine.DOMAINS_DIR / domain / "domain.toml").is_file()
+    ):
+        xry_text, tv, tv_required = domain_engine.translate_domain_spec_gated(domain, spec_path)
+        if any(ob.status == "REJECTED" for ob in tv.obligations):
+            raise _ProofRejectedError(tv.reason)
+        if tv.status == domain_tv.TV_FAIL:
+            raise domain_engine.DomainMismatchError(
+                f"DOMAIN MISMATCH: 1-step translation validation failed on {spec_path} "
+                f"(domain '{domain}'): {tv.reason}"
+            )
+        if tv_required and tv.status == domain_tv.TV_NOT_APPLICABLE:
+            raise domain_engine.DomainMismatchError(
+                f"DOMAIN MISMATCH: translation validation is required for domain '{domain}' (domain.json) "
+                f"but is not applicable on {spec_path} ({tv.reason})"
+            )
+        if tv.status == domain_tv.TV_ERROR or (tv_required and tv.status != domain_tv.TV_PASS):
+            raise runner.XiryuError(
+                f"domain '{domain}': translation validation did not complete on {spec_path}: {tv.reason}"
+            )
+        parsed = runner._parse(xry_text, base_dir=base_dir, source_name=src_label)
+        act_infos = [_ActionInfo(a, a.name) for a in parsed.actions]
+        return parsed, None, act_infos
+
+    raise runner.XiryuError(
+        f"unknown domain {domain!r}; `structure --domain` expects a declarative .toml DSFL "
+        "or an accepted Python DSFL under domains/<name>/"
+    )
 
 
 def _resolve_action_filter(
@@ -2354,6 +2392,10 @@ def audit_structure(
         if decl_spec is not None:
             out_lines.append(
                 f"[structure] Spec: {safe_path} (domain: {domain_tv.printable(decl_spec.schema.name)}, 1-step DRAT TV: PASS)"
+            )
+        elif domain is not None:
+            out_lines.append(
+                f"[structure] Spec: {safe_path} (domain: {domain_tv.printable(domain)}, 1-step DRAT TV: PASS)"
             )
         else:
             out_lines.append(f"[structure] Spec: {safe_path}")

@@ -96,7 +96,7 @@ jobs:
             -k "TVHonestyTest" | tee "$out"
           grep -Fq "skipped=0" "$out"
 
-      - name: Run all 10 DSFL domain gates
+      - name: Run all 11 DSFL domain gates
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
@@ -117,6 +117,8 @@ jobs:
           done
           echo "=== domain check (bounded): approval_flow ==="
           python3 xiryu.py domain check --count 75 --fresh-count 25 approval_flow
+          echo "=== domain check (bounded): sql_migration ==="
+          python3 xiryu.py domain check sql_migration --count 60 --fresh-count 30
 
   full-suite:
     name: Full Test Suite
@@ -171,12 +173,13 @@ jobs:
           python3 tests/run_tests.py | tee "$out"
           grep -Fq "skipped=0" "$out"
 
-      - name: Run full approval_flow domain gate
+      - name: Run full Python DSFL domain gates
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           set -euo pipefail
           python3 xiryu.py domain check approval_flow
+          python3 xiryu.py domain check sql_migration
 
       - name: Run differential test suite
         env:

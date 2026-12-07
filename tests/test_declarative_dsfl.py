@@ -307,12 +307,12 @@ separate req_by rev_by
     def test_domain_list_init_and_forge_declarative(self):
         p_list = run_cli("domain", "list")
         self.assertEqual(p_list.returncode, 0, p_list.stdout + p_list.stderr)
-        for tmpl in ("workflow", "state_machine", "protocol"):
+        for tmpl in ("workflow", "state_machine", "protocol", "db_migration"):
             self.assertIn(f"{tmpl}: READY", p_list.stdout)
 
         # `domain init` for every built-in template generates a valid schema passing `domain check`
         with tempfile.TemporaryDirectory() as td:
-            for tmpl in ("workflow", "state_machine", "protocol"):
+            for tmpl in ("workflow", "state_machine", "protocol", "db_migration"):
                 out_p = Path(td) / f"{tmpl}_custom.toml"
                 p_init = run_cli("domain", "init", str(out_p), "--template", tmpl)
                 self.assertEqual(p_init.returncode, 0, p_init.stdout + p_init.stderr)

@@ -1,0 +1,27 @@
+# Safe soft-delete FK design: ON DELETE RESTRICT + explicit parent users.deleted_at join filter on reads
+dialect postgres
+
+table users {
+  col id pk default
+  col email not_null unique
+  col deleted_at nullable soft_delete
+}
+
+table orders {
+  col id pk default
+  col user_id not_null
+  col total_cents not_null default
+  fk user_id -> users.id on_delete restrict
+}
+
+release v1 {
+  reads: [orders.id, orders.total_cents, users.deleted_at]
+  writes: [users.email, orders.user_id, orders.total_cents]
+  soft_deletes: [users]
+}
+
+initial_release v1
+
+migration {
+  create_index orders.user_id concurrently
+}

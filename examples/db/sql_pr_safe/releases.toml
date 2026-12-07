@@ -1,0 +1,32 @@
+dialect = "postgres"
+horizon = 13
+initial_release = "v1"
+
+[[releases]]
+name = "v1"
+reads = ["users.id", "users.email", "orders.total_cents"]
+writes = ["users.email", "orders.user_id", "orders.total_cents"]
+
+[[releases]]
+name = "v1_dual"
+reads = ["users.id", "users.email", "orders.total_cents"]
+writes = ["users.email", "users.contact_email", "orders.user_id", "orders.total_cents"]
+
+[[releases]]
+name = "v2"
+reads = ["users.id", "users.contact_email", "orders.total_cents"]
+writes = ["users.contact_email", "orders.user_id", "orders.total_cents"]
+
+[[deploy_after]]
+after_file = "002_expand.sql"
+from = "v1"
+to = "v1_dual"
+pods = 3
+min_ready = 2
+
+[[deploy_after]]
+after_file = "003_backfill_validate.sql"
+from = "v1_dual"
+to = "v2"
+pods = 3
+min_ready = 2

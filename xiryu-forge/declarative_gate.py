@@ -407,6 +407,47 @@ weak_fair clear
 leads_to req -> ack
 \"\"\"
 """
+    elif template == "db_migration":
+        content = f"""[domain]
+name = "{dom_name}"
+extends = "db_migration"
+description = "Starter zero-downtime database migration DSFL (Expand-Contract & rolling pod cutover)"
+
+[[examples]]
+name = "expand_contract_safe"
+expect = "VERIFIED"
+spec = \"\"\"
+mode bmc
+steps 4
+pool pods 1 {{
+  healthy: bool = true
+  mode: enum(v1_legacy, v2_new) = v1_legacy
+}}
+var new_col_present
+var old_col_present
+init not new_col_present and old_col_present
+action expand_col: when not new_col_present set new_col_present
+action cutover_pod(p in pods): p.healthy and p.mode == v1_legacy and new_col_present => next(p.mode) == v2_new
+action drop_old_col: when old_col_present and new_col_present and all_pods_cutover(pods) clear old_col_present
+no_broken_client_io not old_col_present and exists(p in pods: p.healthy and p.mode == v1_legacy)
+\"\"\"
+
+[[examples]]
+name = "premature_drop_unsafe"
+expect = "VIOLATION"
+spec = \"\"\"
+mode bmc
+steps 2
+pool pods 1 {{
+  healthy: bool = true
+  mode: enum(v1_legacy, v2_new) = v1_legacy
+}}
+var old_col_present
+init old_col_present
+action premature_drop: when old_col_present clear old_col_present
+no_broken_client_io not old_col_present and exists(p in pods: p.healthy and p.mode == v1_legacy)
+\"\"\"
+"""
     else:  # state_machine
         content = f"""[domain]
 name = "{dom_name}"

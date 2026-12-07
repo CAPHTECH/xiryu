@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -15,7 +16,11 @@ if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
 import helpers  # noqa: F401 — ensures `xiryu-forge` is on sys.path
+from helpers import CLI, EXAMPLES, REPO, requires_cadical, requires_kernel, run_cli
 
+import domain_engine
+import domain_tv
+import runner
 from runner import XiryuError
 import sql_extract as se
 from sql_extract import SUPPORTED_DIALECTS, SqlExtractError, extract_sql_migration
@@ -891,6 +896,165 @@ class FailClosedRejectionTest(unittest.TestCase):
             with self.assertRaises(SqlExtractError) as ctx:
                 extract_sql_migration([sql_p], releases_path=bad_rel)
             self.assertIn("unknown table 'nonexistent_table'", str(ctx.exception))
+
+            # Horizon > MAX_HORIZON (20), self-column FK, and deploy_after from == to must fail closed
+            with self.assertRaises(SqlExtractError):
+                extract_sql_migration([sql_p], horizon=21)
+
+            self._assert_sql_fails(
+                "CREATE TABLE t (id INT PRIMARY KEY REFERENCES t(id));\n",
+                expected_fragment="self-column foreign key",
+            )
+            self._assert_sql_fails(
+                "CREATE TABLE t (id INT PRIMARY KEY);\n-- xiryu: rolling_deploy v1 -> v1\n",
+                expected_fragment="must be distinct",
+            )
+
+
+class SqlExtractCliAndSqlmCompatibilityTest(unittest.TestCase):
+    def test_domain_sql_extract_cli_stdout_outfile_stdin_and_exit_2_errors(self):
+        sql = textwrap.dedent(
+            """\
+            CREATE TABLE users (
+                id SERIAL PRIMARY KEY,
+                email TEXT NOT NULL UNIQUE
+            );
+            ALTER TABLE users ADD COLUMN nickname TEXT;
+            CREATE INDEX CONCURRENTLY idx_users_nick ON users (nickname);
+            """
+        )
+        # 1. Stdin (`-`) -> stdout
+        p_stdin = subprocess.run(
+            [
+                sys.executable,
+                str(CLI),
+                "domain",
+                "sql-extract",
+                "-",
+                "--dialect",
+                "postgres",
+                "--allow-rollback",
+                "--horizon",
+                "8",
+                "--checks",
+                "read_write_safety,zero_downtime_lock",
+            ],
+            input=sql,
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(p_stdin.returncode, 0, p_stdin.stdout + p_stdin.stderr)
+        self.assertIn("dialect postgres\nhorizon 8\n", p_stdin.stdout)
+        self.assertIn("migration allow_rollback {", p_stdin.stdout)
+        self.assertIn("check read_write_safety, zero_downtime_lock", p_stdin.stdout)
+
+        # 2. Directory + `--releases` + `-o PATH`
+        with tempfile.TemporaryDirectory() as td:
+            out_p = Path(td) / "sub" / "extracted.sqlm"
+            pr_safe = EXAMPLES / "db" / "sql_pr_safe"
+            p_dir = run_cli(
+                "domain",
+                "sql-extract",
+                str(pr_safe),
+                "--releases",
+                str(pr_safe / "releases.toml"),
+                "-o",
+                str(out_p),
+            )
+            self.assertEqual(p_dir.returncode, 0, p_dir.stdout + p_dir.stderr)
+            self.assertIn("[domain-sql-extract] Wrote", p_dir.stdout)
+            extracted = out_p.read_text(encoding="utf-8")
+            self.assertIn("rolling_deploy v1 -> v1_dual (pods: 3, min_ready: 2)", extracted)
+            self.assertIn("rolling_deploy v1_dual -> v2 (pods: 3, min_ready: 2)", extracted)
+
+            # 3. Unsupported SQL (`DROP TABLE`) exits 2 with `[xiryu] ERROR:` and zero traceback
+            bad_sql = Path(td) / "bad.sql"
+            bad_sql.write_text("CREATE TABLE t (id INT PRIMARY KEY);\nDROP TABLE t;\n", encoding="utf-8")
+            p_bad = run_cli("domain", "sql-extract", str(bad_sql))
+            self.assertEqual(p_bad.returncode, 2, p_bad.stdout + p_bad.stderr)
+            self.assertIn("[xiryu] ERROR:", p_bad.stderr)
+            self.assertNotIn("Traceback", p_bad.stderr)
+
+    @requires_cadical
+    @requires_kernel
+    def test_every_extracted_sqlm_passes_translator_reference_and_1step_drat_tv(self):
+        sqlm_dir = REPO / "domains" / "sql_migration"
+        trans = domain_engine._load_module(sqlm_dir / "translator.py", "_test_se_sqlm_trans")
+        ref = domain_engine._load_module(sqlm_dir / "reference.py", "_test_se_sqlm_ref")
+
+        cases: list[tuple[str, str, str | None]] = [
+            (
+                "pr_safe",
+                extract_sql_migration(
+                    [EXAMPLES / "db" / "sql_pr_safe"],
+                    releases_path=EXAMPLES / "db" / "sql_pr_safe" / "releases.toml",
+                ),
+                "VERIFIED",
+            ),
+            (
+                "pr_unsafe",
+                extract_sql_migration(
+                    [EXAMPLES / "db" / "sql_pr_unsafe"],
+                    releases_path=EXAMPLES / "db" / "sql_pr_unsafe" / "releases.toml",
+                ),
+                "VIOLATION",
+            ),
+        ]
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            # MySQL online DDL + rolling deploy pragma with pods/min_ready
+            mysql_sql = td_p / "mysql_online.sql"
+            mysql_sql.write_text(
+                textwrap.dedent(
+                    """\
+                    CREATE TABLE `accounts` (
+                        `id` BIGINT AUTO_INCREMENT PRIMARY KEY,
+                        `handle` VARCHAR(64) NULL,
+                        `deleted_at` DATETIME NULL
+                    ) ENGINE=InnoDB;
+                    ALTER TABLE `accounts` ADD COLUMN `display_name` VARCHAR(128) NULL, ALGORITHM=INSTANT;
+                    -- xiryu: rolling_deploy v1 -> v2 (pods: 4, min_ready: 2)
+                    UPDATE `accounts` SET `display_name` = 'anon' WHERE `display_name` IS NULL;
+                    ALTER TABLE `accounts` MODIFY COLUMN `display_name` VARCHAR(128) NOT NULL, ALGORITHM=INPLACE, LOCK=NONE;
+                    CREATE UNIQUE INDEX `uq_acc_disp` ON `accounts` (`display_name`) ALGORITHM=INPLACE LOCK=NONE;
+                    """
+                ),
+                encoding="utf-8",
+            )
+            mysql_rel = td_p / "mysql_releases.toml"
+            mysql_rel.write_text(
+                textwrap.dedent(
+                    """\
+                    dialect = "mysql"
+                    [[releases]]
+                    name = "v1"
+                    reads = ["accounts.id", "accounts.handle"]
+                    writes = ["accounts.handle"]
+                    [[releases]]
+                    name = "v2"
+                    reads = ["accounts.id", "accounts.display_name"]
+                    writes = ["accounts.handle", "accounts.display_name"]
+                    """
+                ),
+                encoding="utf-8",
+            )
+            cases.append(("mysql_online_safe", extract_sql_migration([mysql_sql], releases_path=mysql_rel), "VERIFIED"))
+
+        for label, sqlm_text, expected_verdict in cases:
+            with self.subTest(case=label):
+                xry_text = trans.translate(sqlm_text)
+                parsed_xry = runner._parse(xry_text)
+                ora = ref.evaluate(sqlm_text)
+                sem = domain_tv.parse_semantics(json.loads(json.dumps(ref.semantics(sqlm_text))), allowed_modes=("bmc",))
+                tv = domain_tv.validate_translation(sem, parsed_xry)
+                self.assertEqual(tv.status, domain_tv.TV_PASS, f"{label}: {tv.reason}")
+                pipe_res = runner.verify_spec(parsed_xry)
+                self.assertEqual(pipe_res.status, ora["status"], label)
+                if expected_verdict is not None:
+                    self.assertEqual(pipe_res.status, expected_verdict, label)
 
 
 if __name__ == "__main__":
