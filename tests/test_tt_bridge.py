@@ -84,6 +84,7 @@ class TTBridgeProofTest(unittest.TestCase):
                 proc = run_cli("prove", "--equiv", lhs, rhs, "--name", thm_name)
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+                self.assertNotIn("Assumed Nat bounds", proc.stdout)
                 self.assertIn(f"QED [{thm_name}]", proc.stdout)
                 self.assertIn("VERIFIED (ALL THEOREMS QED)", proc.stdout)
 
@@ -524,6 +525,10 @@ class TTBridgeProofTest(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+            self.assertIn(
+                "Assumed Nat bounds (theorem premise): n in 1..5, q1 in 0..5, q2 in 0..5\n",
+                proc.stdout,
+            )
             self.assertIn("QED [quorum_overlap]", proc.stdout)
             self.assertIn("VERIFIED (ALL THEOREMS QED)", proc.stdout)
             self.assertTrue(out_q.is_file())
@@ -553,6 +558,7 @@ class TTBridgeProofTest(unittest.TestCase):
             nat_vars=("x=1..2",),
         )
         self.assertEqual(res.status, "VERIFIED", res.detail)
+        self.assertIn("Assumed Nat bounds (theorem premise): x in 1..2", res.detail)
         thm_start = res.xrytt_text.index("(def bounded_leaf_soundness")
         prefix = res.xrytt_text[:thm_start]
         thm_body = res.xrytt_text[thm_start:]
@@ -641,6 +647,8 @@ class TTBridgeProofTest(unittest.TestCase):
                 proc = run_cli(*cli_args)
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+                expected_bounds = ", ".join(nv.replace("=", " in ") for nv in nat_vars)
+                self.assertIn(f"Assumed Nat bounds (theorem premise): {expected_bounds}\n", proc.stdout)
                 self.assertIn(f"QED [{thm_name}]", proc.stdout)
                 self.assertIn("VERIFIED (ALL THEOREMS QED)", proc.stdout)
 
@@ -664,6 +672,10 @@ class TTBridgeProofTest(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
             self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "REJECTED")
+            self.assertIn(
+                "Assumed Nat bounds (theorem premise): n in 4..5, q1 in 0..5, q2 in 0..5\n",
+                proc.stdout,
+            )
             self.assertIn("Counterexample: n=4, q1=2, q2=2: lhs=true, rhs=false", proc.stdout)
             self.assertFalse(out_bad.exists())
 
@@ -678,6 +690,7 @@ class TTBridgeProofTest(unittest.TestCase):
             )
             self.assertEqual(proc_mix.returncode, 1, proc_mix.stdout + proc_mix.stderr)
             self.assertEqual(result_line(proc_mix.stdout, "[xiryu-tt] Result: "), "REJECTED")
+            self.assertIn("Assumed Nat bounds (theorem premise): r in 1..3\n", proc_mix.stdout)
             self.assertIn("Counterexample: r=1, enforced=true: lhs=true, rhs=false", proc_mix.stdout)
 
     def test_bounded_nat_sort_separation_subtraction_and_cap_errors_exit_2(self):

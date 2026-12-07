@@ -55,6 +55,10 @@ UNIVERSAL_TT_QEDS = (
     "QED [add_assoc]",
     "QED [add_comm]",
     "QED [ledger_transfer_conservation]",
+    "QED [pred_nat]",
+    "QED [sub_nat]",
+    "QED [sub_add_cancel]",
+    "QED [ledger_debit_credit_conservation]",
     "QED [le_nat]",
     "QED [lt_nat]",
     "QED [le_refl]",
@@ -127,6 +131,15 @@ class ShowcaseDeclarativeExamplesTest(unittest.TestCase):
         req_path = EXAMPLES / "api/payment_v1_req.dsl"
         map_path = EXAMPLES / "api/payment_v1_v2_map.txt"
 
+        # Neither specification may rely on `assume` / `rule` axioms: every invariant must be checked.
+        for spec_p in (req_path, design_path):
+            for raw_ln in spec_p.read_text(encoding="utf-8").splitlines():
+                code_ln = raw_ln.split("#", 1)[0].strip()
+                self.assertFalse(
+                    code_ln.startswith(("assume ", "rule ")),
+                    f"{spec_p.name} must contain zero assume/rule lines: {raw_ln!r}",
+                )
+
         proc = run_cli(
             "refine",
             "--design-domain",
@@ -140,7 +153,39 @@ class ShowcaseDeclarativeExamplesTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(proc.stdout, "REFINES\n")
 
-        # Negative mutation: mapping `settlement_queued` backwards to `pending` breaks `Step(enqueue_settlement)`.
+        # Strict mutation testing confirms every guard in payment_v1_req and payment_v2_design is load-bearing.
+        for dom, sp in (("state_machine", req_path), ("workflow", design_path)):
+            meta_proc = run_cli("meta", "--domain", dom, "--strict", str(sp))
+            self.assertEqual(meta_proc.returncode, 0, meta_proc.stdout + meta_proc.stderr)
+            self.assertIn("assume_required=0 survived=0", meta_proc.stdout)
+            self.assertIn("reachability_warnings=0", meta_proc.stdout)
+
+        # Negative mutation 1: weakening `complete_authorization` guard in `payment_v2_design.dsl`
+        # is caught directly by `check --domain workflow` (`VIOLATION`) AND by `refine`.
+        design_src = design_path.read_text(encoding="utf-8")
+        weak_design = design_src.replace("when risk_passed and gateway_authed", "when gateway_authed", 1)
+        self.assertNotEqual(weak_design, design_src)
+        with tempfile.TemporaryDirectory() as td:
+            bad_design = Path(td) / "bad_payment_v2.dsl"
+            bad_design.write_text(weak_design, encoding="utf-8")
+            chk_bad = run_cli("check", "--domain", "workflow", str(bad_design))
+            self.assertEqual(chk_bad.returncode, 1, chk_bad.stdout + chk_bad.stderr)
+            self.assertEqual(result_line(chk_bad.stdout), "VIOLATION", chk_bad.stdout + chk_bad.stderr)
+
+            ref_bad = run_cli(
+                "refine",
+                "--design-domain",
+                "workflow",
+                "--req-domain",
+                "state_machine",
+                str(bad_design),
+                str(req_path),
+                str(map_path),
+            )
+            self.assertEqual(ref_bad.returncode, 1, ref_bad.stdout + ref_bad.stderr)
+            self.assertIn("REFINEMENT VIOLATION:", ref_bad.stdout)
+
+        # Negative mutation 2: mapping `settlement_queued` backwards to `pending` breaks `Step(enqueue_settlement)`.
         bad_map_text = map_path.read_text(encoding="utf-8").replace(
             "(state == auth_webhook_ok or state == settlement_queued) -> authorized",
             "(state == auth_webhook_ok) -> authorized | (state == settlement_queued) -> pending",
@@ -162,6 +207,33 @@ class ShowcaseDeclarativeExamplesTest(unittest.TestCase):
         self.assertEqual(proc_bad.returncode, 1, proc_bad.stdout + proc_bad.stderr)
         self.assertIn("REFINEMENT VIOLATION:", proc_bad.stdout)
 
+    def test_idempotent_saga_conservation_and_post_debit_refund_safety(self):
+        saga_path = EXAMPLES / "api/idempotent_saga_safe.dsl"
+        st_proc = run_cli(
+            "structure",
+            "--domain",
+            "protocol",
+            "--checks",
+            "none",
+            "--conserve",
+            "stock + reserved + sold",
+            str(saga_path),
+        )
+        self.assertEqual(st_proc.returncode, 0, st_proc.stdout + st_proc.stderr)
+        self.assertIn("CONSERVED: stock + reserved + sold", st_proc.stdout)
+
+        # Fault injection: compensating a post-timeout debited failure without refunding `charged`
+        # must be rejected as VIOLATION.
+        saga_src = saga_path.read_text(encoding="utf-8")
+        unrefunded = saga_src.replace("and next.charged == charged - 1 ", "", 1)
+        self.assertNotEqual(unrefunded, saga_src)
+        with tempfile.TemporaryDirectory() as td:
+            bad_saga = Path(td) / "unrefunded_saga.dsl"
+            bad_saga.write_text(unrefunded, encoding="utf-8")
+            bad_proc = run_cli("check", "--domain", "protocol", str(bad_saga))
+        self.assertEqual(bad_proc.returncode, 1, bad_proc.stdout + bad_proc.stderr)
+        self.assertEqual(result_line(bad_proc.stdout), "VIOLATION", bad_proc.stdout + bad_proc.stderr)
+
 
 @requires_tt
 class UniversalDependentTypeProofsTest(unittest.TestCase):
@@ -170,9 +242,22 @@ class UniversalDependentTypeProofsTest(unittest.TestCase):
         proc = run_cli("prove", str(tt_path))
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+        self.assertNotIn("Assumed Nat bounds", proc.stdout)
         for qed in UNIVERSAL_TT_QEDS:
             self.assertIn(qed, proc.stdout)
         self.assertIn("VERIFIED (ALL THEOREMS QED)", proc.stdout)
+
+        # Bounded `--nat-var` bridge output explicitly reports its `LO..HI` theorem premise bounds.
+        bounded_proc = run_cli(
+            "prove",
+            "--nat-var",
+            "n=1..3",
+            "--implies",
+            "n >= 1",
+            "n + 1 >= 2",
+        )
+        self.assertEqual(bounded_proc.returncode, 0, bounded_proc.stdout + bounded_proc.stderr)
+        self.assertIn("Assumed Nat bounds (theorem premise): n in 1..3\n", bounded_proc.stdout)
 
         # Negative mutation: falsifying `lt_irrefl` (`lt_nat n n = 1`) must be rejected by `xiryu-tt`.
         src = tt_path.read_text(encoding="utf-8")

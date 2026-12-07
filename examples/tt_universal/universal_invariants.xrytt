@@ -3,7 +3,8 @@
 ; Every theorem below quantifies universally over ALL natural numbers (`Pi ... Nat`)
 ; with zero upper bounds or finite-table clamping, verified by the minimal Rust
 ; Martin-Lof Type Theory kernel (`xiryu-tt`) via `NatRec` and `EqRec`:
-;   1. Unbounded Ledger Conservation: `add_assoc`, `add_comm`, `ledger_transfer_conservation`
+;   1. Unbounded Ledger Conservation: `add_assoc`, `add_comm`, `ledger_transfer_conservation`,
+;      `pred_nat`, `sub_nat`, `sub_add_cancel`, `ledger_debit_credit_conservation`
 ;   2. Unbounded Fencing-Token / Lamport Clock Strict Order: `le_refl`, `lt_irrefl`, `epoch_step_strict`
 ;   3. Unbounded Join-Semilattice Version Merge: `max_nat_idempotent`, `max_nat_comm`,
 ;      `max_nat_assoc`, `le_max_left`, `le_max_right`
@@ -106,6 +107,75 @@
         (Refl Nat (App add rem (App add amt recv)))
         (App add recv amt)
         (App add_comm amt recv)))))
+
+(def pred_nat
+  (-> Nat Nat)
+  (Lam x Nat
+    (NatRec (Lam _ Nat Nat) Zero (Lam ((k Nat) (_ Nat)) k) x)))
+
+(def sub_nat
+  (-> Nat Nat Nat)
+  (Lam ((x Nat) (y Nat))
+    (App
+      (NatRec
+        (Lam _ Nat (-> Nat Nat))
+        (Lam n Nat n)
+        (Lam ((_ Nat) (ih (-> Nat Nat)))
+          (Lam n Nat (App ih (App pred_nat n))))
+        y)
+      x)))
+
+; Theorem: forall rem amt : Nat, sub_nat (rem + amt) amt = rem
+(def sub_add_cancel
+  (Pi ((rem Nat) (amt Nat))
+    (Eq Nat (App sub_nat (App add rem amt) amt) rem))
+  (Lam ((rem Nat) (amt Nat))
+    (NatRec
+      (Lam k Nat (Eq Nat (App sub_nat (App add rem k) k) rem))
+      (App add_zero_r rem)
+      (Lam ((k Nat) (ih (Eq Nat (App sub_nat (App add rem k) k) rem)))
+        (EqRec
+          Nat
+          (Succ (App add rem k))
+          (Lam z Nat (Eq Nat (App sub_nat z (Succ k)) rem))
+          ih
+          (App add rem (Succ k))
+          (App eq_symm
+            Nat
+            (App add rem (Succ k))
+            (Succ (App add rem k))
+            (App add_succ_r rem k))))
+      amt)))
+
+; Universal Ledger Debit-Credit Conservation (with explicit sender subtraction `sub_nat`):
+; For ANY remaining sender balance `rem : Nat`, transfer amount `amt : Nat`, and initial
+; receiver balance `recv : Nat` (so sender's pre-transfer balance `bal = rem + amt >= amt`),
+; debiting `amt` from sender `(sub_nat (rem + amt) amt)` and crediting `amt` to receiver
+; `(recv + amt)` preserves total funds: `((rem + amt) - amt) + (recv + amt) = (rem + amt) + recv`.
+(def ledger_debit_credit_conservation
+  (Pi ((rem Nat) (amt Nat) (recv Nat))
+    (Eq Nat
+      (App add (App sub_nat (App add rem amt) amt) (App add recv amt))
+      (App add (App add rem amt) recv)))
+  (Lam ((rem Nat) (amt Nat) (recv Nat))
+    (EqRec
+      Nat
+      rem
+      (Lam z Nat
+        (Eq Nat
+          (App add z (App add recv amt))
+          (App add (App add rem amt) recv)))
+      (App eq_symm
+        Nat
+        (App add (App add rem amt) recv)
+        (App add rem (App add recv amt))
+        (App ledger_transfer_conservation rem amt recv))
+      (App sub_nat (App add rem amt) amt)
+      (App eq_symm
+        Nat
+        (App sub_nat (App add rem amt) amt)
+        rem
+        (App sub_add_cancel rem amt)))))
 
 ; ---------------------------------------------------------------------------
 ; 2. Unbounded Fencing-Token / Lamport Clock Strict Order (`forall n : Nat`)

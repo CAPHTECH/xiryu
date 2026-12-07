@@ -9,6 +9,7 @@ Provides:
    `[exprs.*]` / `[properties.*]` macro parser with strict two-sorted (`Bool` vs `Nat`) type
    checking and bounded equivalence / implication verification.
 3. Dependent-type proof term synthesizer emitting unclamped universal `Pi` theorems over `Nat`
+   under explicit `LO <= x <= HI` range premises (`(Eq Nat (App bimp B_all ...) (Succ Zero))`)
    proved via nested `NatRec` case-splits (covering `0..hi` plus the unbounded symbolic tail
    `Succ^{hi+1} k`), discharging every leaf by `(Refl Nat ...)` and certifying every generated
    `.xrytt` proof through the trusted `xiryu-tt` kernel.
@@ -2197,6 +2198,13 @@ def verify_xrytt_text(xrytt_text: str, *, expected_defs: Sequence[str] | None = 
     return tt_res
 
 
+def _format_assumed_nat_bounds(nat_specs: Sequence[NatVarSpec]) -> str:
+    if not nat_specs:
+        return ""
+    bounds_s = ", ".join(f"{nv.name} in {nv.lo}..{nv.hi}" for nv in nat_specs)
+    return f"Assumed Nat bounds (theorem premise): {bounds_s}"
+
+
 def synthesize_proof(
     kind: str,
     lhs: str,
@@ -2220,23 +2228,30 @@ def synthesize_proof(
         nat_vars=tuple(nat_vars) if nat_vars else (),
     )
     def_block, params, cex = _synthesize_theorem_def(spec)
+    bounds_line = _format_assumed_nat_bounds(parse_nat_var_specs(spec.nat_vars))
     if cex is not None:
+        cex_detail = f"Counterexample: {cex}"
         return BridgeResult(
             status="REJECTED",
             theorem_name=thm_name,
             params=params,
             counterexample=cex,
-            detail=f"Counterexample: {cex}",
+            detail=f"{bounds_line}\n{cex_detail}" if bounds_line else cex_detail,
         )
 
     xrytt_text = PRELUDE_XRYTT + "\n" + def_block
     tt_res = verify_xrytt_text(xrytt_text, expected_defs=(*PRELUDE_DEF_NAMES, thm_name))
+    detail = (
+        f"{bounds_line}\n{tt_res.detail}"
+        if (bounds_line and tt_res.detail)
+        else (bounds_line or tt_res.detail)
+    )
     return BridgeResult(
         status=tt_res.status,
         theorem_name=thm_name,
         params=params,
         xrytt_text=xrytt_text,
-        detail=tt_res.detail,
+        detail=detail,
     )
 
 
