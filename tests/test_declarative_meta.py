@@ -1,10 +1,13 @@
 """Tests for `xiryu meta --domain` (`xiryu-forge/declarative_meta.py`)."""
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import REPO, requires_cadical, requires_kernel, run_cli
 
@@ -83,33 +86,55 @@ forbid_state s1
         self.assertIn("SPEC ERROR:", proc_err.stderr)
 
     def test_reachability_catches_contradictory_turn_state_dead_branch(self):
-        dead_branch_spec = """mode bmc
+        # 1. Bounded `bmc` mode reports bounded wording (`within <steps> steps`)
+        dead_branch_bmc = """mode bmc
 horizon 4
 states s0, d2_t1, s2
 initial s0
 flags ok
 
 transition go_dead: s0 -> d2_t1 set ok
-transition after_dead: d2_t1 -> s2 when ok
+transition after_dead: d2_t1 -> s2
 assume state == d2_t1 -> false
 forbid_state s2
 """
-        proc_warn = self._run_spec_meta("workflow", dead_branch_spec)
+        proc_warn = self._run_spec_meta("workflow", dead_branch_bmc)
         self.assertEqual(proc_warn.returncode, 0, proc_warn.stdout + proc_warn.stderr)
         self.assertIn("[meta] Reachability warnings:", proc_warn.stdout)
-        self.assertIn("DEAD STATE: d2_t1 is unreachable", proc_warn.stdout)
-        self.assertIn("DEAD STATE: s2 is unreachable", proc_warn.stdout)
-        self.assertIn("DEAD ACTION: go_dead can never fire", proc_warn.stdout)
-        self.assertIn("DEAD ACTION: after_dead can never fire", proc_warn.stdout)
+        self.assertIn("DEAD STATE (within 4 steps): d2_t1 not reached within BMC bound", proc_warn.stdout)
+        self.assertIn("DEAD STATE (within 4 steps): s2 not reached within BMC bound", proc_warn.stdout)
+        self.assertIn("DEAD ACTION (within 4 steps): go_dead never fires within BMC bound", proc_warn.stdout)
+        self.assertIn("DEAD ACTION (within 4 steps): after_dead never fires within BMC bound", proc_warn.stdout)
+        self.assertNotIn("is unreachable", proc_warn.stdout)
+        self.assertNotIn("can never fire", proc_warn.stdout)
 
-        proc_strict = self._run_spec_meta("workflow", dead_branch_spec, "--strict")
+        proc_strict = self._run_spec_meta("workflow", dead_branch_bmc, "--strict")
         self.assertEqual(proc_strict.returncode, 1, proc_strict.stdout + proc_strict.stderr)
-        self.assertIn("FAIL: DEAD STATE: d2_t1 is unreachable", proc_strict.stdout)
+        self.assertIn("FAIL: DEAD STATE (within 4 steps): d2_t1 not reached within BMC bound", proc_strict.stdout)
 
-        proc_noreach = self._run_spec_meta("workflow", dead_branch_spec, "--no-reachability")
+        proc_noreach = self._run_spec_meta("workflow", dead_branch_bmc, "--no-reachability")
         self.assertEqual(proc_noreach.returncode, 0, proc_noreach.stdout + proc_noreach.stderr)
         self.assertIn("Reachability: skipped (--no-reachability)", proc_noreach.stdout)
         self.assertNotIn("DEAD STATE", proc_noreach.stdout)
+
+        # 2. Non-`bmc` (`induction`) mode reports absolute `is unreachable` / `can never fire`
+        dead_branch_ind = """mode induction
+steps 1
+states s0, d2_t1, s2
+initial s0
+transition go_dead: s0 -> d2_t1
+transition after_dead: d2_t1 -> s2
+assume state == d2_t1 -> false
+never state == s2
+"""
+        proc_ind = self._run_spec_meta("state_machine", dead_branch_ind)
+        self.assertEqual(proc_ind.returncode, 0, proc_ind.stdout + proc_ind.stderr)
+        self.assertIn("DEAD STATE: d2_t1 is unreachable", proc_ind.stdout)
+        self.assertIn("DEAD ACTION: go_dead can never fire", proc_ind.stdout)
+
+        proc_ind_strict = self._run_spec_meta("state_machine", dead_branch_ind, "--strict")
+        self.assertEqual(proc_ind_strict.returncode, 1, proc_ind_strict.stdout + proc_ind_strict.stderr)
+        self.assertIn("FAIL: DEAD STATE: d2_t1 is unreachable", proc_ind_strict.stdout)
 
     def test_when_guard_conjunct_drop_caught_vs_survived(self):
         # `skip_prep` reaches `mid_s` without `ok` (only `extra` is set), so `when ok`
@@ -125,14 +150,15 @@ transition skip_prep: init_s -> mid_s set extra
 transition finish: mid_s -> done when ok and extra
 forbid_state done when not ok
 """
+        # Default mode exits 1 on unallowed SURVIVED (matching `.xry` `meta` parity).
         proc = self._run_spec_meta("workflow", spec)
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertIn("[meta] PASS (caught):", proc.stdout)
         self.assertIn("[drop guard conjunct: ok]", proc.stdout)
         self.assertIn("[meta] WARN (survived -> VERIFIED):", proc.stdout)
         self.assertIn("[drop guard conjunct: extra]", proc.stdout)
 
-        # Strict mode fails because `[drop guard conjunct: extra]` survived.
+        # Strict mode also fails because `[drop guard conjunct: extra]` survived.
         proc_strict = self._run_spec_meta("workflow", spec, "--strict")
         self.assertEqual(proc_strict.returncode, 1, proc_strict.stdout + proc_strict.stderr)
         self.assertIn("[meta] FAIL (survived -> VERIFIED):", proc_strict.stdout)
@@ -154,11 +180,16 @@ forbid_flag has_public_ingress
 forbid cfg_web_replicas < 3
 """
         proc = self._run_spec_meta("config_policy", policy_spec, files={"k8s_ext.dsl": extracted_k8s})
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("k8s_ext.dsl:2: assume not has_public_ingress  [flip config: has_public_ingress]", proc.stdout)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn(
+            "[meta] ASSUME-REQUIRED (review: removing 'assume' exposes VIOLATION — verify assumption holds in reality): "
+            "'k8s_ext.dsl:2: assume not has_public_ingress  [remove assume]'",
+            proc.stdout,
+        )
         self.assertIn("[meta] PASS (caught): 'k8s_ext.dsl:2: assume not has_public_ingress  [flip config: has_public_ingress]'", proc.stdout)
         self.assertIn("[meta] PASS (caught): 'k8s_ext.dsl:6: assume cfg_web_replicas == 3  [degrade cfg_web_replicas: 3 -> 2]'", proc.stdout)
         self.assertIn("[meta] WARN (survived -> VERIFIED): 'k8s_ext.dsl:4: assume not has_loadbalancer  [flip config: has_loadbalancer]'", proc.stdout)
+        self.assertIn("caught=2 assume_required=2 survived=2", proc.stdout)
 
         # Compose extracted snippet: `svc_db_public` used, `svc_web_healthcheck` unused.
         extracted_compose = """var svc_db_public
@@ -175,7 +206,8 @@ forbid_flag svc_db_public
 no_single_point_of_failure cfg_db_replicas
 """
         proc_c = self._run_spec_meta("config_policy", compose_policy, files={"compose_ext.dsl": extracted_compose})
-        self.assertEqual(proc_c.returncode, 0, proc_c.stdout + proc_c.stderr)
+        self.assertEqual(proc_c.returncode, 1, proc_c.stdout + proc_c.stderr)
+        self.assertIn("[meta] ASSUME-REQUIRED", proc_c.stdout)
         self.assertIn("[meta] PASS (caught): 'compose_ext.dsl:2: assume not svc_db_public  [flip config: svc_db_public]'", proc_c.stdout)
         self.assertIn("[meta] PASS (caught): 'compose_ext.dsl:6: assume cfg_db_replicas == 2  [degrade cfg_db_replicas: 2 -> 1]'", proc_c.stdout)
         self.assertIn("[meta] WARN (survived -> VERIFIED): 'compose_ext.dsl:4: assume svc_web_healthcheck  [flip config: svc_web_healthcheck]'", proc_c.stdout)
@@ -187,8 +219,11 @@ no_single_point_of_failure cfg_db_replicas
 steps 0
 var has_a
 var has_b
+# meta:allow-redundant
 assume not has_a
+# meta:allow-redundant
 assume not has_b
+# meta:allow-redundant
 assume has_a -> has_b
 forbid has_a
 """
@@ -197,7 +232,8 @@ forbid has_a
         self.assertIn("[meta] VACUOUS (not counted as caught):", proc.stdout)
         self.assertIn("flip config: has_a", proc.stdout)
         self.assertIn("vacuous=1", proc.stdout)
-        self.assertNotIn("PASS (caught): 'spec.dsl:5: assume not has_a  [flip config: has_a]'", proc.stdout)
+        self.assertIn("survived=0", proc.stdout)
+        self.assertNotIn("PASS (caught): 'spec.dsl:6: assume not has_a  [flip config: has_a]'", proc.stdout)
 
         proc_strict = self._run_spec_meta("config_policy", spec, "--strict")
         self.assertEqual(proc_strict.returncode, 1, proc_strict.stdout + proc_strict.stderr)
@@ -246,7 +282,8 @@ forbid_flag has_public_ingress
             "examples/declarative/peterson_dsl.toml",
             "examples/declarative/peterson_safety.dsl",
         )
-        self.assertEqual(proc_no_depth.returncode, 0, proc_no_depth.stdout + proc_no_depth.stderr)
+        # Peterson safety has 4 survived action guards -> default exit 1.
+        self.assertEqual(proc_no_depth.returncode, 1, proc_no_depth.stdout + proc_no_depth.stderr)
         self.assertIn("inconclusive=2", proc_no_depth.stdout)
         self.assertIn("try --depth 3", proc_no_depth.stdout)
 
@@ -261,18 +298,19 @@ forbid_flag has_public_ingress
             "2",
             "examples/declarative/peterson_safety.dsl",
         )
-        self.assertEqual(proc_depth.returncode, 0, proc_depth.stdout + proc_depth.stderr)
+        self.assertEqual(proc_depth.returncode, 1, proc_depth.stdout + proc_depth.stderr)
         self.assertIn("caught=6", proc_depth.stdout)
+        self.assertIn("survived=4", proc_depth.stdout)
         self.assertIn("inconclusive=0", proc_depth.stdout)
 
     def test_shipped_infra_examples_under_meta_domain(self):
         proc_outbox = run_cli("meta", "--domain", "cluster", "examples/infra/outbox_network_safe.dsl")
-        self.assertEqual(proc_outbox.returncode, 0, proc_outbox.stdout + proc_outbox.stderr)
+        self.assertEqual(proc_outbox.returncode, 1, proc_outbox.stdout + proc_outbox.stderr)
         self.assertIn("[meta] Base spec: VERIFIED", proc_outbox.stdout)
         self.assertIn("[meta] Summary: total=8", proc_outbox.stdout)
 
         proc_rolling = run_cli("meta", "--domain", "cluster", "examples/infra/rolling_deploy_safe.dsl")
-        self.assertEqual(proc_rolling.returncode, 0, proc_rolling.stdout + proc_rolling.stderr)
+        self.assertEqual(proc_rolling.returncode, 1, proc_rolling.stdout + proc_rolling.stderr)
         self.assertIn("[meta] Base spec: VERIFIED", proc_rolling.stdout)
         # Pool action `begin_upgrade(n in nodes)` must mutate as 1 logical unit, not 3x.
         self.assertIn("[meta] Summary: total=8", proc_rolling.stdout)
@@ -281,9 +319,10 @@ forbid_flag has_public_ingress
         proc_k8s = run_cli(
             "meta", "--domain", "config_policy", "--verify-mutants-tv", "examples/infra/k8s_policy_safe.dsl"
         )
-        self.assertEqual(proc_k8s.returncode, 0, proc_k8s.stdout + proc_k8s.stderr)
+        self.assertEqual(proc_k8s.returncode, 1, proc_k8s.stdout + proc_k8s.stderr)
         self.assertIn("[meta] Base spec: VERIFIED", proc_k8s.stdout)
-        self.assertIn("caught=12", proc_k8s.stdout)
+        self.assertIn("caught=6", proc_k8s.stdout)
+        self.assertIn("assume_required=6", proc_k8s.stdout)
         self.assertIn("survived=8", proc_k8s.stdout)
 
     def test_non_domain_xry_meta_untouched(self):
@@ -351,6 +390,200 @@ forbid not has_tls
         self.assertIn("remove_rule", kinds)
         self.assertIn("degrade_config_bool", kinds)
         self.assertIn("remove_assume_macro", kinds)
+
+    def test_assume_required_classification_and_exit_parity_end_to_end(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            schema_p = td_p / "assume_dom.toml"
+            schema_p.write_text(
+                """
+[domain]
+name = "assume_dom"
+extends = "state_machine"
+
+[features]
+flags_init_false = false
+
+[properties.req_ok]
+kind = "assume"
+params = [{ name = "s", type = "state" }, { name = "f", type = "flag" }]
+expr = "state == {s} -> {f}"
+""",
+                encoding="utf-8",
+            )
+            # Spec exercises `assume`, `rule`, and `kind="assume"` macro (`req_ok`), plus a real
+            # `when` guard (`CAUGHT`) with zero survived mutants -> exits 0 in both default & strict.
+            spec_p = td_p / "spec.dsl"
+            spec_p.write_text(
+                """mode bmc
+steps 2
+states s0, s1
+initial s0
+flags a, b, c, gate
+init not gate
+assume state == s1 -> a
+rule state == s1 -> b
+req_ok s1 c
+transition prep: s0 -> s0 set gate
+transition go: s0 -> s1 when gate
+never (state == s1 and not (a and b and c and gate))
+""",
+                encoding="utf-8",
+            )
+            proc = run_cli("meta", "--domain", str(schema_p), str(spec_p))
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("ASSUME-REQUIRED (review: removing 'assume' exposes VIOLATION", proc.stdout)
+            self.assertIn("ASSUME-REQUIRED (review: removing 'rule' exposes VIOLATION", proc.stdout)
+            self.assertIn("ASSUME-REQUIRED (review: removing 'assume macro req_ok' exposes VIOLATION", proc.stdout)
+            self.assertIn("[meta] PASS (caught): 'spec.dsl:11: transition go: s0 -> s1 when gate  [drop when]'", proc.stdout)
+            self.assertIn("caught=1 assume_required=3 survived=0", proc.stdout)
+            self.assertEqual(proc.stdout.count("[meta] PASS (caught):"), 1)
+
+            proc_strict = run_cli("meta", "--domain", str(schema_p), "--strict", str(spec_p))
+            self.assertEqual(proc_strict.returncode, 0, proc_strict.stdout + proc_strict.stderr)
+
+    def test_targeted_allow_redundant_vs_allow_redundant_all(self):
+        # Bare `# meta:allow-redundant` must NOT exempt full `when` guard drop (`weaken_guard_drop`);
+        # `# meta:allow-redundant:all` is required.
+        bare_spec = """mode bmc
+horizon 2
+states s0, s1
+initial s0
+flags ok
+
+transition prep: s0 -> s0 set ok
+# meta:allow-redundant
+transition go: s0 -> s1 when ok
+forbid_state s0 when ok and not ok
+"""
+        proc_bare = self._run_spec_meta("workflow", bare_spec)
+        self.assertEqual(proc_bare.returncode, 1, proc_bare.stdout + proc_bare.stderr)
+        self.assertIn("WARN (survived -> VERIFIED):", proc_bare.stdout)
+        self.assertIn("[drop when]", proc_bare.stdout)
+        self.assertIn("survived=1 redundant_allowed=0", proc_bare.stdout)
+
+        all_spec = bare_spec.replace("# meta:allow-redundant", "# meta:allow-redundant:all")
+        proc_all = self._run_spec_meta("workflow", all_spec)
+        self.assertEqual(proc_all.returncode, 0, proc_all.stdout + proc_all.stderr)
+        self.assertIn("[meta] REDUNDANT (allowed):", proc_all.stdout)
+        self.assertIn("survived=0 redundant_allowed=1", proc_all.stdout)
+
+        proc_all_strict = self._run_spec_meta("workflow", all_spec, "--strict")
+        self.assertEqual(proc_all_strict.returncode, 0, proc_all_strict.stdout + proc_all_strict.stderr)
+
+    def test_reachability_budget_exceeded_fails_under_strict(self):
+        with tempfile.TemporaryDirectory() as td:
+            spec_p = Path(td) / "spec.dsl"
+            spec_p.write_text(
+                """mode bmc
+horizon 3
+states s0, s1, s2, s3
+initial s0
+flags ok
+transition t1: s0 -> s1 set ok
+# meta:allow-redundant:all
+transition t2: s1 -> s2 when ok
+transition t3: s2 -> s3
+forbid_state s3 when not ok
+""",
+                encoding="utf-8",
+            )
+            with mock.patch.object(declarative_meta, "DEFAULT_REACHABILITY_MAX_STATES", 2):
+                out_def = io.StringIO()
+                with contextlib.redirect_stdout(out_def):
+                    rc_def = declarative_meta.run_declarative_meta(spec_p, "workflow", strict=False)
+                self.assertEqual(rc_def, 0, out_def.getvalue())
+                self.assertIn("explicit budget exceeded", out_def.getvalue())
+                self.assertIn("reachability_over_budget=1", out_def.getvalue())
+
+                out_strict = io.StringIO()
+                with contextlib.redirect_stdout(out_strict):
+                    rc_strict = declarative_meta.run_declarative_meta(spec_p, "workflow", strict=True)
+                self.assertEqual(rc_strict, 1, out_strict.getvalue())
+                self.assertIn("FAIL: Reachability truncated", out_strict.getvalue())
+                self.assertIn("reachability_over_budget=1", out_strict.getvalue())
+
+    def test_dynamic_keywords_renamed_end_to_end(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            schema_p = td_p / "custom_kw.toml"
+            schema_p.write_text(
+                """
+[domain]
+name = "custom_kw"
+extends = "workflow"
+
+[features]
+users = true
+raw_liveness = true
+fairness = true
+
+[keywords]
+assume = "req"
+rule = "law"
+deny = "forbid_act"
+fair = "justice"
+weak_fair = "wf"
+strong_fair = "sf"
+havoc = "nondet"
+action = "op"
+transition = "step"
+include = "import"
+""",
+                encoding="utf-8",
+            )
+            inc_p = td_p / "inc.dsl"
+            inc_p.write_text("var cfg_tls_ok\nreq cfg_tls_ok\n", encoding="utf-8")
+
+            spec_p = td_p / "spec.dsl"
+            spec_p.write_text(
+                """mode ltl_complete
+horizon 3
+import inc.dsl
+states s0, s1
+initial s0
+roles r
+user alice: r
+flags havoc, ok
+var env_ready
+forbid_act alice bad_step
+step bad_step: s0 -> s0 by r
+step spin: s0 -> s0 by r
+op prep: when not havoc set havoc, ok
+step go: s0 -> s1 by r when havoc and ok and cfg_tls_ok nondet havoc
+step stay: s1 -> s1 by r
+law env_ready
+wf prep
+wf go
+eventually_state s1
+""",
+                encoding="utf-8",
+            )
+            # Also add `and env_ready` to `go`'s `when` so `law env_ready` is required.
+            spec_p.write_text(
+                spec_p.read_text(encoding="utf-8").replace(
+                    "when havoc and ok and cfg_tls_ok nondet havoc",
+                    "when havoc and ok and cfg_tls_ok and env_ready nondet havoc",
+                ),
+                encoding="utf-8",
+            )
+            proc = run_cli("meta", "--domain", str(schema_p), "--auto-steps", "5", str(spec_p))
+            out = proc.stdout
+            self.assertIn("[meta] Base spec: VERIFIED", out, out + proc.stderr)
+            self.assertIn("ASSUME-REQUIRED (review: removing 'req' exposes VIOLATION", out)
+            self.assertIn("ASSUME-REQUIRED (review: removing 'law' exposes VIOLATION", out)
+            self.assertIn("[flip config: cfg_tls_ok]", out)
+            self.assertIn("[remove deny]", out)
+            self.assertIn("[remove weak_fair]", out)
+            # `nondet` is the renamed `havoc` clause keyword, so `when havoc and ok and cfg_tls_ok and env_ready`
+            # must split all 4 conjuncts rather than treating variable `havoc` as a clause keyword.
+            self.assertIn("[drop guard conjunct: havoc]", out)
+            self.assertIn("[drop guard conjunct: ok]", out)
+            self.assertIn("[drop guard conjunct: cfg_tls_ok]", out)
+            self.assertIn("[drop guard conjunct: env_ready]", out)
+            # `cfg_tls_ok` (flip) and `wf prep` (weak_fair) are essential (`CAUGHT`).
+            self.assertIn("[meta] PASS (caught): 'inc.dsl:2: req cfg_tls_ok  [flip config: cfg_tls_ok]'", out)
+            self.assertIn("[meta] PASS (caught): 'spec.dsl:17: wf prep  [remove weak_fair]'", out)
 
 
 if __name__ == "__main__":

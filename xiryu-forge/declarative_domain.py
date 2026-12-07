@@ -419,6 +419,17 @@ def load_declarative_schema(schema_path: Path) -> DeclarativeSchema:
         keywords[kk] = kv
 
     active = _active_directives(features)
+    # Backward compatibility: if another active canonical directive explicitly binds to
+    # "rule" or "havoc" and "rule"/"havoc" itself was not explicitly set in `[keywords]`,
+    # clear the default binding on "rule"/"havoc" instead of raising a duplicate keyword error.
+    for compat_kw in ("rule", "havoc"):
+        if compat_kw not in raw_kw and any(
+            kk != compat_kw and kk in active and kv == compat_kw
+            for kk, kv in raw_kw.items()
+        ):
+            keywords.pop(compat_kw, None)
+            active.discard(compat_kw)
+
     surface_to_canonical: dict[str, str] = {}
     for canon in sorted(active):
         surf = keywords[canon]
@@ -426,16 +437,17 @@ def load_declarative_schema(schema_path: Path) -> DeclarativeSchema:
             other = surface_to_canonical[surf]
             raise XiryuError(f"{schema_path}: duplicate surface keyword {surf!r} for `{other}` and `{canon}`")
         surface_to_canonical[surf] = canon
-    havoc_surf = keywords["havoc"]
-    other_clause_kws = set(_CLAUSE_KEYWORDS - {"havoc"})
-    if features["queues"]:
-        other_clause_kws |= _QUEUE_CLAUSE_KEYWORDS
-    if features["bags"]:
-        other_clause_kws |= _BAG_CLAUSE_KEYWORDS
-    if havoc_surf in other_clause_kws:
-        raise XiryuError(
-            f"{schema_path}: `keywords.havoc` ({havoc_surf!r}) collides with clause keyword {havoc_surf!r}"
-        )
+    havoc_surf = keywords.get("havoc")
+    if havoc_surf is not None:
+        other_clause_kws = set(_CLAUSE_KEYWORDS - {"havoc"})
+        if features["queues"]:
+            other_clause_kws |= _QUEUE_CLAUSE_KEYWORDS
+        if features["bags"]:
+            other_clause_kws |= _BAG_CLAUSE_KEYWORDS
+        if havoc_surf in other_clause_kws:
+            raise XiryuError(
+                f"{schema_path}: `keywords.havoc` ({havoc_surf!r}) collides with clause keyword {havoc_surf!r}"
+            )
 
     properties: dict[str, PropertyMacro] = {}
     raw_props = raw.get("properties", {})
@@ -1897,11 +1909,11 @@ def _parse_transition_clauses(
     fn: str | None,
     *,
     container_kws: frozenset[str] = frozenset(),
-    havoc_kw: str = "havoc",
+    havoc_kw: str | None = "havoc",
 ) -> tuple[dict[str, str], list[tuple[str, str]]]:
     """Split `<when|set|clear|inc|dec|reset|record|clear_record|do|havoc|enqueue|dequeue|drop|duplicate> ...` clauses at paren depth 0."""
     # Find spans of clause keywords separated by whitespace outside parentheses.
-    allowed_kws = (_CLAUSE_KEYWORDS - {"havoc"}) | {havoc_kw} | container_kws
+    allowed_kws = (_CLAUSE_KEYWORDS - {"havoc"}) | ({havoc_kw} if havoc_kw is not None else set()) | container_kws
     spans: list[tuple[int, int, str]] = []
     depth = 0
     i = 0
@@ -1943,7 +1955,7 @@ def _parse_transition_clauses(
         if kw in container_kws:
             container_ops.append((kw, val))
         else:
-            norm_kw = "havoc" if kw == havoc_kw else kw
+            norm_kw = "havoc" if havoc_kw is not None and kw == havoc_kw else kw
             if norm_kw in clauses:
                 raise _spec_err(f"duplicate `{kw}` clause in transition", ln, fn)
             clauses[norm_kw] = val
@@ -2559,7 +2571,8 @@ def parse_declarative_spec(
     if schema.features["state_machine"]:
         reserved_vars.add("state")
         reserved_vars.update(_CLAUSE_KEYWORDS - {"havoc"})
-        reserved_vars.add(schema.keywords["havoc"])
+        if "havoc" in schema.keywords:
+            reserved_vars.add(schema.keywords["havoc"])
         reserved_vars.update(active_container_kws)
 
     def _add_decl(d: VarDecl) -> None:
@@ -3061,7 +3074,7 @@ def parse_declarative_spec(
             eff_parts.append(do_expr)
 
         if "havoc" in clauses:
-            havoc_kw_surf = schema.keywords["havoc"]
+            havoc_kw_surf = schema.keywords.get("havoc", "havoc")
             explicit_mod_xry = set(mod_xry)
             havoc_targets = _parse_target_list(clauses["havoc"], havoc_kw_surf, bound_vars, ln, fn)
             for hname in havoc_targets:
@@ -3134,10 +3147,11 @@ def parse_declarative_spec(
         tail = after_toks[1].strip() if len(after_toks) > 1 else ""
 
         tr_roles: list[str] = []
+        havoc_kws = {schema.keywords["havoc"]} if "havoc" in schema.keywords else set()
         if tail.startswith("by ") or tail == "by":
             after_by = tail[2:].strip()
             clause_pos = len(after_by)
-            for kw in (_CLAUSE_KEYWORDS - {"havoc"}) | {schema.keywords["havoc"]} | active_container_kws:
+            for kw in (_CLAUSE_KEYWORDS - {"havoc"}) | havoc_kws | active_container_kws:
                 m_kw = re.search(rf"(?:^|\s){kw}(?:\s|$)", after_by)
                 if m_kw and m_kw.start() < clause_pos:
                     clause_pos = m_kw.start()
@@ -3159,7 +3173,7 @@ def parse_declarative_spec(
             raise _spec_err(f"transition {tname!r} requires `by <role>`", ln, fn)
 
         clauses, container_ops = _parse_transition_clauses(
-            tail, ln, fn, container_kws=active_container_kws, havoc_kw=schema.keywords["havoc"]
+            tail, ln, fn, container_kws=active_container_kws, havoc_kw=schema.keywords.get("havoc")
         )
         combos = list(itertools.product(*(range(pools[pn].size) for _vn, pn in tr_params))) if tr_params else [()]
         if len(parsed_transitions) + len(combos) > schema.limits["max_transitions"] and not users:
@@ -3242,7 +3256,7 @@ def parse_declarative_spec(
                 ln,
                 fn,
                 container_kws=active_container_kws,
-                havoc_kw=schema.keywords["havoc"],
+                havoc_kw=schema.keywords.get("havoc"),
             )
             if not clauses_a and not container_ops_a:
                 raise _spec_err(f"`{schema.keywords['action']}` needs `<name>: <guard> => <effect>`", ln, fn)
@@ -4316,6 +4330,9 @@ def _verify_one_declarative(
         return pipe_res
 
     sem_final = replace(sem_base, horizon=final_steps)
+    if meta_out is not None:
+        meta_out["decl_spec"] = decl_spec
+        meta_out["sem_final"] = sem_final
 
     # Confirm any VIOLATION trace against Side B semantics; render INCONCLUSIVE witnesses in domain terms.
     witness: list[dict] | None = None
@@ -4465,6 +4482,94 @@ def verify_declarative_specs(
     return out
 
 
+@dataclass(frozen=True)
+class ReachabilityExploreResult:
+    """Result of explicit BFS reachability exploration over Path B `BSemantics`."""
+
+    explored_states: int
+    truncated: bool
+    reached_wf_states: frozenset[str]
+    fired_actions: frozenset[str]
+
+
+def explore_reachability(
+    sem: domain_tv.BSemantics,
+    *,
+    max_states: int = DEFAULT_EXPLICIT_MAX_STATES,
+    timeout_s: float = 30.0,
+    max_depth: int | None = None,
+    respect_bmc_horizon: bool = True,
+) -> ReachabilityExploreResult:
+    """Explore reachable states and fired transitions over Path B `BSemantics` via explicit BFS."""
+    import sys
+
+    names = [v.name for v in sem.vars]
+    has_wf = "wf_state" in names
+    key = lambda st: tuple(st[n] for n in names)  # noqa: E731
+    deadline = time.monotonic() + timeout_s if timeout_s > 0 else time.monotonic()
+    bound = max_depth if max_depth is not None else (sem.horizon if respect_bmc_horizon and sem.mode == "bmc" else None)
+
+    seen: set[tuple] = set()
+    reached_wf: set[str] = set()
+    frontier: list[dict] = []
+    fired_actions: set[str] = set()
+    truncated = False
+
+    old_limit = sys.getrecursionlimit()
+    if old_limit < 2000:
+        sys.setrecursionlimit(2000)
+    try:
+        init_expr = domain_tv._fold(("and", (sem.init, sem.assume)))
+        init_states = domain_tv._models(sem, init_expr, "cur", max_states, deadline=deadline)
+        for st in init_states:
+            k = key(st)
+            if k in seen:
+                continue
+            if len(seen) >= max_states:
+                raise domain_tv.ExploreBudget(f"more than {max_states} states")
+            seen.add(k)
+            if has_wf:
+                reached_wf.add(st["wf_state"])
+            frontier.append(st)
+
+        depth = 0
+        while frontier and (bound is None or depth < bound):
+            depth += 1
+            domain_tv._check_deadline(deadline)
+            nxt: list[dict] = []
+            for st in frontier:
+                domain_tv._check_deadline(deadline)
+                for t in sem.transitions:
+                    res = domain_tv._subst(t.rel, "cur", st)
+                    for st2 in domain_tv._models(sem, res, "next", max_states, deadline=deadline):
+                        if not domain_tv.eval_b(sem.assume, st2, None):
+                            continue
+                        # Record firing even when `st2` was already visited (cycles / self-loops).
+                        fired_actions.add(t.name)
+                        k2 = key(st2)
+                        if k2 in seen:
+                            continue
+                        if len(seen) >= max_states:
+                            raise domain_tv.ExploreBudget(f"more than {max_states} states")
+                        seen.add(k2)
+                        if has_wf:
+                            reached_wf.add(st2["wf_state"])
+                        nxt.append(st2)
+            frontier = nxt
+    except domain_tv.ExploreBudget:
+        truncated = True
+    finally:
+        if old_limit < 2000:
+            sys.setrecursionlimit(old_limit)
+
+    return ReachabilityExploreResult(
+        explored_states=len(seen),
+        truncated=truncated,
+        reached_wf_states=frozenset(reached_wf),
+        fired_actions=frozenset(fired_actions),
+    )
+
+
 # ------------------------------------------------------------------ Declarative Gate (`domain check`)
 def run_declarative_gate(schema_path: Path) -> tuple[bool, dict[str, Any]]:
     """Validate a declarative `.toml` schema, all `[[examples]]`, and custom property macros."""
@@ -4482,6 +4587,7 @@ def run_declarative_gate(schema_path: Path) -> tuple[bool, dict[str, Any]]:
     used_in_examples: set[str] = set()
     violation_examples_by_macro: dict[str, list[SchemaExample]] = {}
     verified_examples_by_macro: dict[str, list[SchemaExample]] = {}
+    verified_meta_by_example: dict[str, tuple[DeclarativeSpec, domain_tv.BSemantics]] = {}
 
     if not schema.examples:
         msg = "declarative schema must define [[examples]] with at least one VERIFIED and one VIOLATION case"
@@ -4545,6 +4651,8 @@ def run_declarative_gate(schema_path: Path) -> tuple[bool, dict[str, Any]]:
         else:
             report["examples_passed"] += 1
             passed_expects.add(ex.expect)
+            if ex.expect == "VERIFIED" and "decl_spec" in meta and "sem_final" in meta:
+                verified_meta_by_example[ex.name] = (meta["decl_spec"], meta["sem_final"])
             for mname in meta.get("used_macros", ()):
                 used_in_examples.add(mname)
                 if ex.expect == "VIOLATION":
@@ -4574,6 +4682,7 @@ def run_declarative_gate(schema_path: Path) -> tuple[bool, dict[str, Any]]:
                 print(f"[domain]   FAIL: {msg}")
                 continue
             caught = False
+            frozen_only = False
             for vex in ver_exs:
                 mut_res = _verify_one_declarative(
                     schema,
@@ -4588,13 +4697,29 @@ def run_declarative_gate(schema_path: Path) -> tuple[bool, dict[str, Any]]:
                     disabled_macros=frozenset({pname}),
                 )
                 if mut_res.status != "VERIFIED":
+                    vex_art = verified_meta_by_example.get(vex.name)
+                    if vex_art is not None:
+                        vex_decl, vex_sem = vex_art
+                        non_stutter = [a for a in vex_decl.actions if not a.is_stutter]
+                        if non_stutter:
+                            reach = explore_reachability(
+                                vex_sem,
+                                max_depth=(max(1, vex_sem.horizon) if vex_sem.mode == "bmc" else None),
+                            )
+                            fired_non_stutter = any(a.xry_name in reach.fired_actions for a in non_stutter)
+                            if not fired_non_stutter and not reach.truncated:
+                                frozen_only = True
+                                continue
                     caught = True
                     break
             if not caught:
-                msg = (
-                    f"custom macro {pname!r} appears vacuous/dead: "
-                    "disabling it did not change its VERIFIED example"
-                )
+                if frozen_only:
+                    msg = f"custom macro {pname!r} freezes all transitions (possible violation masking)"
+                else:
+                    msg = (
+                        f"custom macro {pname!r} appears vacuous/dead: "
+                        "disabling it did not change its VERIFIED example"
+                    )
                 report["failures"].append(msg)
                 print(f"[domain]   FAIL: {msg}")
             continue

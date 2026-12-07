@@ -8,10 +8,15 @@ Supports `xiryu meta --domain <domain> <spec.dsl>`:
    localized contradictions (`assume state == s -> false`) that mask dead branches.
 3. Domain-Level Pre-Expansion Mutation Operators: mutates resolved `.dsl` lines (including
    `include`d snippets) before `pool`/`queue`/`bag` expansion so parameterized units mutate
-   as single logical units while preserving `file:line` labels and `# meta:allow-redundant`.
-4. Parallel Execution & Status Separation: classifies `CAUGHT` (`VIOLATION`), `SURVIVED`
-   (`VERIFIED`), `REDUNDANT (allowed)`, `VACUOUS` (never counted as caught), and
-   `INCONCLUSIVE` (escalated via `--depth` / `--auto-steps` in `induction` / `ltl_complete`).
+   as single logical units while preserving `file:line` labels, `# meta:allow-redundant`
+   (conjuncts/constraints), and `# meta:allow-redundant:all` (full guard drops).
+4. Parallel Execution & Status Separation: classifies `CAUGHT` (`VIOLATION` on safety
+   guards/fairness/config checks), `ASSUME_REQUIRED` (`VIOLATION` on removed
+   `assume`/`rule`/`kind="assume"` macro), `SURVIVED` (`VERIFIED`), `REDUNDANT (allowed)`,
+   `VACUOUS` (never counted as caught), and `INCONCLUSIVE` (escalated via `--depth` /
+   `--auto-steps` in `induction` / `ltl_complete`). Exits `1` by default on any unallowed
+   `SURVIVED`, and under `--strict` also exits `1` on reachability warnings, reachability
+   budget exceeded, `VACUOUS`, or `INCONCLUSIVE`.
 """
 from __future__ import annotations
 
@@ -19,10 +24,8 @@ import concurrent.futures
 import os
 import re
 import sys
-import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
 
 import bmc_compiler as bc
 import declarative_domain
@@ -58,7 +61,9 @@ _CONFIG_FLAG_SUFFIXES = (
     "_present",
 )
 
-_ALLOW_REDUNDANT_MARKER = "meta:allow-redundant"
+_ALLOW_REDUNDANT_ALL_RE = re.compile(r"(?<![A-Za-z0-9_:-])meta:allow-redundant:all(?![A-Za-z0-9_:-])")
+_ALLOW_REDUNDANT_RE = re.compile(r"(?<![A-Za-z0-9_:-])meta:allow-redundant(?![A-Za-z0-9_:-])")
+_ASSUME_REMOVAL_KINDS = frozenset({"remove_assume", "remove_rule", "remove_assume_macro"})
 
 _REPLICA_EQ_RE = re.compile(
     r"^(cfg_[A-Za-z0-9_]+_(?:replicas|count|min_available|pdb_min_available))\s*==\s*(\d+)$"
@@ -82,12 +87,13 @@ class MutantCase:
     mutated_text: str
     allow_redundant: bool
     kind: str
+    assume_target: str = ""
 
 
 @dataclass(frozen=True)
 class MutantOutcome:
     case: MutantCase
-    status: str  # "CAUGHT" | "SURVIVED" | "REDUNDANT_ALLOWED" | "VACUOUS" | "INCONCLUSIVE"
+    status: str  # "CAUGHT" | "ASSUME_REQUIRED" | "SURVIVED" | "REDUNDANT_ALLOWED" | "VACUOUS" | "INCONCLUSIVE"
     raw_status: str
     detail: str = ""
 
@@ -231,6 +237,30 @@ def _is_config_bool_name(name: str, is_included: bool) -> bool:
     return is_included
 
 
+def _parse_allow_redundant_mode(text: str) -> str | None:
+    if _ALLOW_REDUNDANT_ALL_RE.search(text):
+        return "all"
+    if _ALLOW_REDUNDANT_RE.search(text):
+        return "scoped"
+    return None
+
+
+def _combine_allow_modes(a: str | None, b: str | None) -> str | None:
+    if a == "all" or b == "all":
+        return "all"
+    if a == "scoped" or b == "scoped":
+        return "scoped"
+    return None
+
+
+def _allows_mutant_kind(allow_mode: str | None, kind: str) -> bool:
+    if allow_mode == "all":
+        return True
+    if allow_mode == "scoped":
+        return kind != "weaken_guard_drop"
+    return False
+
+
 def _resolve_declarative_schema(domain: str) -> declarative_domain.DeclarativeSchema:
     schema_path = declarative_domain.is_declarative_domain(domain)
     if schema_path is None:
@@ -254,63 +284,14 @@ def check_reachability(
     timeout_s: float = DEFAULT_REACHABILITY_TIMEOUT_S,
 ) -> ReachabilityReport:
     """Explicit BFS over Path B semantics to detect unreachable states and dead actions."""
-    names = [v.name for v in sem.vars]
-    key = lambda st: tuple(st[n] for n in names)  # noqa: E731
-    deadline = time.monotonic() + timeout_s if timeout_s > 0 else time.monotonic()
-
-    max_depth = sem.horizon if sem.mode == "bmc" else None
-    seen: set[tuple] = set()
-    reachable_states: list[dict] = []
-    frontier: list[dict] = []
-    fired_actions: set[str] = set()
-    truncated = False
-
-    old_limit = sys.getrecursionlimit()
-    if old_limit < 2000:
-        sys.setrecursionlimit(2000)
-    try:
-        init_expr = domain_tv._fold(("and", (sem.init, sem.assume)))
-        init_states = domain_tv._models(sem, init_expr, "cur", max_states, deadline=deadline)
-        for st in init_states:
-            k = key(st)
-            if k in seen:
-                continue
-            seen.add(k)
-            reachable_states.append(st)
-            frontier.append(st)
-
-        depth = 0
-        while frontier and (max_depth is None or depth < max_depth):
-            depth += 1
-            domain_tv._check_deadline(deadline)
-            nxt: list[dict] = []
-            for st in frontier:
-                domain_tv._check_deadline(deadline)
-                for t in sem.transitions:
-                    res = domain_tv._subst(t.rel, "cur", st)
-                    for st2 in domain_tv._models(sem, res, "next", max_states, deadline=deadline):
-                        if not domain_tv.eval_b(sem.assume, st2, None):
-                            continue
-                        # Record firing even when `st2` was already visited (cycles / self-loops).
-                        fired_actions.add(t.name)
-                        k2 = key(st2)
-                        if k2 in seen:
-                            continue
-                        seen.add(k2)
-                        if len(seen) > max_states:
-                            raise domain_tv.ExploreBudget(f"more than {max_states} states")
-                        reachable_states.append(st2)
-                        nxt.append(st2)
-            frontier = nxt
-    except domain_tv.ExploreBudget:
-        truncated = True
-    finally:
-        if old_limit < 2000:
-            sys.setrecursionlimit(old_limit)
-
-    if truncated:
+    exp_res = declarative_domain.explore_reachability(
+        sem,
+        max_states=max_states,
+        timeout_s=timeout_s,
+    )
+    if exp_res.truncated:
         return ReachabilityReport(
-            explored_states=len(reachable_states),
+            explored_states=exp_res.explored_states,
             truncated=True,
             dead_states=(),
             dead_actions=(),
@@ -318,9 +299,8 @@ def check_reachability(
 
     dead_states: list[str] = []
     if decl_spec.states:
-        reached_wf = {st["wf_state"] for st in reachable_states}
         for s in decl_spec.states:
-            if f"st_{s}" not in reached_wf:
+            if f"st_{s}" not in exp_res.reached_wf_states:
                 dead_states.append(s)
 
     dead_actions: list[str] = []
@@ -329,11 +309,11 @@ def check_reachability(
         for act in decl_spec.actions:
             if act.is_stutter:
                 continue
-            if act.xry_name not in fired_actions:
+            if act.xry_name not in exp_res.fired_actions:
                 dead_actions.append(act.label)
 
     return ReachabilityReport(
-        explored_states=len(reachable_states),
+        explored_states=exp_res.explored_states,
         truncated=False,
         dead_states=tuple(dead_states),
         dead_actions=tuple(dead_actions),
@@ -358,9 +338,20 @@ def generate_mutants(
         | (declarative_domain._BAG_CLAUSE_KEYWORDS if schema.features.get("bags") else frozenset())
     )
     extra_clause_kws = {schema.keywords["havoc"]} if "havoc" in schema.keywords else set()
-    allowed_clause_kws = declarative_domain._CLAUSE_KEYWORDS | active_container_kws | frozenset(extra_clause_kws)
+    allowed_clause_kws = (
+        (declarative_domain._CLAUSE_KEYWORDS - {"havoc"})
+        | active_container_kws
+        | frozenset(extra_clause_kws)
+    )
 
-    def _add_mutant(label: str, mutated_lines: list[str], allow_redundant: bool, kind: str) -> None:
+    def _add_mutant(
+        label: str,
+        mutated_lines: list[str],
+        allow_mode: str | None,
+        kind: str,
+        *,
+        assume_target: str = "",
+    ) -> None:
         m_text = "\n".join(mutated_lines) + "\n"
         if m_text in seen_texts:
             return
@@ -369,8 +360,9 @@ def generate_mutants(
             MutantCase(
                 label=label,
                 mutated_text=m_text,
-                allow_redundant=allow_redundant,
+                allow_redundant=_allows_mutant_kind(allow_mode, kind),
                 kind=kind,
+                assume_target=assume_target,
             )
         )
 
@@ -386,7 +378,7 @@ def generate_mutants(
         stripped: str,
         line_prefix: str,
         clauses_text: str,
-        allow_redundant: bool,
+        allow_mode: str | None,
         *,
         is_action: bool,
     ) -> None:
@@ -411,7 +403,7 @@ def generate_mutants(
         _add_mutant(
             f"{loc}{stripped}  [drop when]",
             _replace_line(idx, new_line),
-            allow_redundant,
+            allow_mode,
             "weaken_guard_drop",
         )
 
@@ -428,26 +420,29 @@ def generate_mutants(
                 _add_mutant(
                     f"{loc}{stripped}  [drop guard conjunct: {conj}]",
                     _replace_line(idx, f"{line_prefix} {new_cl}".rstrip()),
-                    allow_redundant,
+                    allow_mode,
                     "weaken_guard_conjunct",
                 )
 
     in_pool_block = False
-    pending_allow_redundant = False
+    pending_allow_mode: str | None = None
 
     for idx, sl in enumerate(resolved_lines):
         raw = sl.text
         stripped = raw.strip()
         if not stripped:
-            pending_allow_redundant = False
+            pending_allow_mode = None
             continue
         if stripped.startswith("#"):
-            if _ALLOW_REDUNDANT_MARKER in stripped:
-                pending_allow_redundant = True
+            pending_allow_mode = _combine_allow_modes(
+                pending_allow_mode, _parse_allow_redundant_mode(stripped)
+            )
             continue
 
-        line_allow = pending_allow_redundant or (_ALLOW_REDUNDANT_MARKER in stripped)
-        pending_allow_redundant = False
+        line_allow_mode = _combine_allow_modes(
+            pending_allow_mode, _parse_allow_redundant_mode(stripped)
+        )
+        pending_allow_mode = None
 
         if in_pool_block:
             if "}" in stripped:
@@ -485,11 +480,11 @@ def generate_mutants(
                         clauses_text = after_by[clause_pos:].strip()
                         prefix = f"{prefix} by {role_part}"
                         _mutate_clauses_when(
-                            idx, loc, stripped, prefix, clauses_text, line_allow, is_action=False
+                            idx, loc, stripped, prefix, clauses_text, line_allow_mode, is_action=False
                         )
                 elif tail:
                     _mutate_clauses_when(
-                        idx, loc, stripped, prefix, tail, line_allow, is_action=False
+                        idx, loc, stripped, prefix, tail, line_allow_mode, is_action=False
                     )
             continue
 
@@ -503,7 +498,7 @@ def generate_mutants(
                     _add_mutant(
                         f"{loc}{stripped}  [guard -> true]",
                         _replace_line(idx, f"{head} {hdr.strip()}: true => {eff_s}"),
-                        line_allow,
+                        line_allow_mode,
                         "weaken_guard_drop",
                     )
                     conjuncts = _split_top_level_and(guard_s)
@@ -513,7 +508,7 @@ def generate_mutants(
                             _add_mutant(
                                 f"{loc}{stripped}  [drop guard conjunct: {conj}]",
                                 _replace_line(idx, f"{head} {hdr.strip()}: {kept} => {eff_s}"),
-                                line_allow,
+                                line_allow_mode,
                                 "weaken_guard_conjunct",
                             )
             else:
@@ -525,7 +520,7 @@ def generate_mutants(
                         stripped,
                         f"{head} {hdr.strip()}:",
                         clauses_text,
-                        line_allow,
+                        line_allow_mode,
                         is_action=True,
                     )
             continue
@@ -537,16 +532,18 @@ def generate_mutants(
             _add_mutant(
                 f"{loc}{stripped}  [remove {tag}]",
                 _delete_line(idx),
-                line_allow,
+                line_allow_mode,
                 f"remove_{tag}",
+                assume_target=head if canon in ("assume", "rule") else "",
             )
 
         if canon is None and head in schema.properties and schema.properties[head].kind == "assume":
             _add_mutant(
                 f"{loc}{stripped}  [remove assume macro {head}]",
                 _delete_line(idx),
-                line_allow,
+                line_allow_mode,
                 "remove_assume_macro",
+                assume_target=f"assume macro {head}",
             )
             continue
 
@@ -573,7 +570,7 @@ def generate_mutants(
                         _add_mutant(
                             f"{loc}{stripped}  [flip config: {vname}]",
                             _replace_line(idx, flipped),
-                            line_allow,
+                            line_allow_mode,
                             "degrade_config_bool",
                         )
             elif canon in ("assume", "rule"):
@@ -590,7 +587,7 @@ def generate_mutants(
                         _add_mutant(
                             f"{loc}{stripped}  [degrade {vname}: {val} -> {val - 1}]",
                             _replace_line(idx, f"{head} {vname} == {val - 1}"),
-                            line_allow,
+                            line_allow_mode,
                             "degrade_config_replicas",
                         )
                 else:
@@ -606,7 +603,7 @@ def generate_mutants(
                             _add_mutant(
                                 f"{loc}{stripped}  [degrade {vname}: {val} -> {val + 1}]",
                                 _replace_line(idx, f"{head} {vname} == {val + 1}"),
-                                line_allow,
+                                line_allow_mode,
                                 "degrade_config_max_unavailable",
                             )
 
@@ -702,7 +699,7 @@ def _verify_single_mutant(
             hint = f"explicit search saw violation at depth {exp.depth}; try --depth {exp.depth}"
 
     if raw_status == "VIOLATION":
-        status = "CAUGHT"
+        status = "ASSUME_REQUIRED" if case.kind in _ASSUME_REMOVAL_KINDS else "CAUGHT"
     elif raw_status == "VERIFIED":
         status = "REDUNDANT_ALLOWED" if case.allow_redundant else "SURVIVED"
     elif raw_status == "VACUOUS":
@@ -784,24 +781,48 @@ def run_declarative_meta(
 
     # 2. Pre-mutation Reachability Sanity Pass
     reach_warnings = 0
+    reachability_over_budget = False
     if no_reachability:
         print("[meta] Reachability: skipped (--no-reachability)")
     else:
         sem_base = domain_tv.parse_semantics(declarative_domain.build_semantics(decl_spec))
-        reach = check_reachability(decl_spec, sem_base)
+        reach = check_reachability(
+            decl_spec,
+            sem_base,
+            max_states=DEFAULT_REACHABILITY_MAX_STATES,
+        )
         if reach.truncated:
-            print(
-                f"[meta] Reachability: truncated after {reach.explored_states} states "
-                "(explicit budget exceeded; skipping unverified dead-state/action warnings)"
-            )
+            reachability_over_budget = True
+            if strict:
+                print(
+                    f"[meta] FAIL: Reachability truncated after {reach.explored_states} states "
+                    "(explicit budget exceeded under --strict)"
+                )
+            else:
+                print(
+                    f"[meta] Reachability: truncated after {reach.explored_states} states "
+                    "(explicit budget exceeded; skipping unverified dead-state/action warnings)"
+                )
         elif reach.dead_states or reach.dead_actions:
             reach_warnings = len(reach.dead_states) + len(reach.dead_actions)
             print("[meta] Reachability warnings:")
             prefix = "FAIL" if strict else "WARN"
-            for st_name in reach.dead_states:
-                print(f"[meta]   {prefix}: DEAD STATE: {st_name} is unreachable")
-            for act_label in reach.dead_actions:
-                print(f"[meta]   {prefix}: DEAD ACTION: {act_label} can never fire")
+            if decl_spec.mode == "bmc":
+                for st_name in reach.dead_states:
+                    print(
+                        f"[meta]   {prefix}: DEAD STATE (within {decl_spec.steps} steps): "
+                        f"{st_name} not reached within BMC bound"
+                    )
+                for act_label in reach.dead_actions:
+                    print(
+                        f"[meta]   {prefix}: DEAD ACTION (within {decl_spec.steps} steps): "
+                        f"{act_label} never fires within BMC bound"
+                    )
+            else:
+                for st_name in reach.dead_states:
+                    print(f"[meta]   {prefix}: DEAD STATE: {st_name} is unreachable")
+                for act_label in reach.dead_actions:
+                    print(f"[meta]   {prefix}: DEAD ACTION: {act_label} can never fire")
         else:
             st_count = len(decl_spec.states)
             act_count = sum(1 for a in decl_spec.actions if not a.is_stutter)
@@ -865,6 +886,7 @@ def run_declarative_meta(
             sys.setrecursionlimit(old_limit)
 
     caught = 0
+    assume_required = 0
     survived = 0
     redundant_allowed = 0
     vacuous = 0
@@ -875,6 +897,13 @@ def run_declarative_meta(
         if out.status == "CAUGHT":
             caught += 1
             print(f"[meta] PASS (caught): '{lbl}'")
+        elif out.status == "ASSUME_REQUIRED":
+            assume_required += 1
+            what = domain_tv.printable(out.case.assume_target or "assume")
+            print(
+                f"[meta] ASSUME-REQUIRED (review: removing '{what}' exposes VIOLATION "
+                f"— verify assumption holds in reality): '{lbl}'"
+            )
         elif out.status == "REDUNDANT_ALLOWED":
             redundant_allowed += 1
             print(f"[meta] REDUNDANT (allowed): '{lbl}'")
@@ -890,12 +919,15 @@ def run_declarative_meta(
             extra = f"; {out.detail}" if out.detail else ""
             print(f"[meta] INCONCLUSIVE (mutant -> {out.raw_status}; not counted as caught{extra}): '{lbl}'")
 
+    over_budget_suffix = " reachability_over_budget=1" if reachability_over_budget else ""
     print(
-        f"[meta] Summary: total={len(outcomes)} caught={caught} survived={survived} "
-        f"redundant_allowed={redundant_allowed} vacuous={vacuous} inconclusive={inconclusive} "
-        f"reachability_warnings={reach_warnings}"
+        f"[meta] Summary: total={len(outcomes)} caught={caught} assume_required={assume_required} "
+        f"survived={survived} redundant_allowed={redundant_allowed} vacuous={vacuous} "
+        f"inconclusive={inconclusive} reachability_warnings={reach_warnings}{over_budget_suffix}"
     )
 
-    if strict and (reach_warnings > 0 or survived > 0 or vacuous > 0 or inconclusive > 0):
+    if survived > 0:
+        return 1
+    if strict and (reach_warnings > 0 or reachability_over_budget or vacuous > 0 or inconclusive > 0):
         return 1
     return 0

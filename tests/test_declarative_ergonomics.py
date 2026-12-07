@@ -315,7 +315,7 @@ mode bmc
 steps 2
 states idle, mid, done
 var ready
-flags authed
+var authed
 init_clear ready
 done_ready
 auth_before_done done authed
@@ -499,6 +499,114 @@ never state == b
             self.assertFalse(passed_nv)
             self.assertTrue(any("no VERIFIED example" in f for f in rep_nv["failures"]), rep_nv)
 
+    def test_gate_catches_assume_and_init_macros_freezing_all_transitions(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+
+            # Case 1: `kind = "assume"` macro freezes the only declared transition (`not {v}` blocks `when v`)
+            sp_freeze_assume = _write_schema(
+                td_p,
+                """
+[domain]
+name = "freeze_assume"
+extends = "state_machine"
+
+[features]
+flags_init_false = false
+
+[properties.block_v]
+kind = "assume"
+params = [{ name = "v", type = "flag" }]
+expr = "not {v}"
+
+[[examples]]
+name = "ok"
+expect = "VERIFIED"
+spec = \"\"\"
+mode bmc
+steps 2
+states a, b
+initial a
+flags fl
+block_v fl
+transition go: a -> b when fl
+never state == b
+\"\"\"
+
+[[examples]]
+name = "viol"
+expect = "VIOLATION"
+spec = \"\"\"
+mode bmc
+steps 2
+states a, b
+initial a
+flags fl
+transition go: a -> b when fl
+never state == b
+\"\"\"
+""",
+                "freeze_assume.toml",
+            )
+            passed_fa, rep_fa = dd.run_declarative_gate(sp_freeze_assume)
+            self.assertFalse(passed_fa, rep_fa)
+            self.assertTrue(
+                any("freezes all transitions (possible violation masking)" in f for f in rep_fa["failures"]),
+                rep_fa,
+            )
+
+            # Case 2: `kind = "init"` macro leaves all declared transitions deadlocked
+            sp_freeze_init = _write_schema(
+                td_p,
+                """
+[domain]
+name = "freeze_init"
+extends = "state_machine"
+
+[features]
+flags_init_false = false
+
+[properties.init_block]
+kind = "init"
+params = [{ name = "v", type = "flag" }]
+expr = "not {v}"
+
+[[examples]]
+name = "ok"
+expect = "VERIFIED"
+spec = \"\"\"
+mode bmc
+steps 2
+states a, b
+initial a
+flags fl
+init_block fl
+transition go: a -> b when fl
+never state == b
+\"\"\"
+
+[[examples]]
+name = "viol"
+expect = "VIOLATION"
+spec = \"\"\"
+mode bmc
+steps 2
+states a, b
+initial a
+flags fl
+transition go: a -> b when fl
+never state == b
+\"\"\"
+""",
+                "freeze_init.toml",
+            )
+            passed_fi, rep_fi = dd.run_declarative_gate(sp_freeze_init)
+            self.assertFalse(passed_fi, rep_fi)
+            self.assertTrue(
+                any("freezes all transitions (possible violation masking)" in f for f in rep_fi["failures"]),
+                rep_fi,
+            )
+
 
 @requires_cadical
 @requires_kernel
@@ -542,15 +650,51 @@ class RuleDirectiveAndFlagsInitFalseTest(unittest.TestCase):
             )
             self.assertEqual(res_ren.status, "VERIFIED", res_ren.detail)
 
-            # Collision if `[keywords]` sets `assume = "rule"` without renaming `rule`
-            sp_col = _write_schema(
+            # Backward-compatible `[keywords]` binding to "rule" / "havoc" clears default binding
+            sp_compat_rule = _write_schema(
                 td_p,
-                '[domain]\nname = "col_rule"\nextends = "state_machine"\n[keywords]\nassume = "rule"\n',
-                "col_rule.toml",
+                '[domain]\nname = "compat_rule"\nextends = "state_machine"\n[keywords]\nassume = "rule"\n',
+                "compat_rule.toml",
             )
-            with self.assertRaises(dd.XiryuError) as ctx_col:
-                dd.load_declarative_schema(sp_col)
-            self.assertIn("duplicate surface keyword 'rule'", str(ctx_col.exception))
+            sch_compat_rule = dd.load_declarative_schema(sp_compat_rule)
+            self.assertEqual(sch_compat_rule.surface_to_canonical.get("rule"), "assume")
+            self.assertNotIn("rule", sch_compat_rule.keywords)
+            res_compat_rule = _verify(sch_compat_rule, spec_txt)
+            self.assertEqual(res_compat_rule.status, "VERIFIED", res_compat_rule.detail)
+            with self.assertRaises(bc.XrySpecError) as ctx_old_assume:
+                dd.parse_declarative_spec(
+                    sch_compat_rule,
+                    spec_txt.replace("rule state == b -> ok", "assume state == b -> ok"),
+                )
+            self.assertIn("unknown directive 'assume'", str(ctx_old_assume.exception))
+
+            sp_compat_havoc = _write_schema(
+                td_p,
+                '[domain]\nname = "compat_havoc"\nextends = "state_machine"\n[keywords]\ntransition = "havoc"\n',
+                "compat_havoc.toml",
+            )
+            sch_compat_havoc = dd.load_declarative_schema(sp_compat_havoc)
+            self.assertEqual(sch_compat_havoc.surface_to_canonical.get("havoc"), "transition")
+            self.assertNotIn("havoc", sch_compat_havoc.keywords)
+            res_compat_havoc = _verify(
+                sch_compat_havoc,
+                spec_txt.replace("transition go:", "havoc go:"),
+            )
+            self.assertEqual(res_compat_havoc.status, "VERIFIED", res_compat_havoc.detail)
+
+            # Explicit duplicate surface assignments still raise a duplicate surface keyword error
+            for dup_name, kw_block in [
+                ("dup_explicit_rule.toml", '[keywords]\nassume = "rule"\nrule = "rule"\n'),
+                ("dup_explicit_foo.toml", '[keywords]\nassume = "foo"\nrule = "foo"\n'),
+            ]:
+                sp_col = _write_schema(
+                    td_p,
+                    f'[domain]\nname = "col_rule"\nextends = "state_machine"\n{kw_block}',
+                    dup_name,
+                )
+                with self.assertRaises(dd.XiryuError) as ctx_col:
+                    dd.load_declarative_schema(sp_col)
+                self.assertIn("duplicate surface keyword", str(ctx_col.exception))
 
             # Disabled when `features.assume = false`
             sp_dis = _write_schema(
