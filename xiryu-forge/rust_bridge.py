@@ -32,7 +32,7 @@ import runner
 from runner import SolverError, ToolError, ToolNotFoundError, VerifyResult, XiryuError
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-FORGE_PROTOCOL = "xiryu-forge protocol 2"
+FORGE_PROTOCOL = "xiryu-forge protocol 3"
 STALE_FORGE_MSG = "xiryu-forge binary is stale or incompatible; run cd xiryu-forge-rs && cargo build --release"
 _forge_protocol_ok: set[tuple] = set()
 _WORKER_LOCK = threading.Lock()
@@ -794,6 +794,8 @@ def refine_obligations_rust(
     mapping: Any,
     *,
     stop_on_first: bool = False,
+    allow_ltl_req: bool = False,
+    rank_predicates: tuple[Any, Any] | None = None,
     forge_bin_path: Path | None = None,
 ) -> Any:
     """Run `refine` obligations via `xiryu-forge` and yield `refine.Result` objects.
@@ -804,7 +806,8 @@ def refine_obligations_rust(
     """
     import refine
 
-    if req.mode not in ("bmc", "induction"):
+    allowed_modes = ("bmc", "induction", "ltl", "ltl_complete") if allow_ltl_req else ("bmc", "induction")
+    if req.mode not in allowed_modes:
         raise bc.XrySpecError(f"requirements must use mode bmc or induction, not {req.mode}")
 
     design_atom_slot = {a: i for i, a in enumerate(design.atoms)}
@@ -816,6 +819,16 @@ def refine_obligations_rust(
             _ast_to_json(mapping.predicates[atom], design_atom_slot, design_act_slot)
             for atom in req.atoms
         ]
+        rank_non_neg_json = (
+            _ast_to_json(rank_predicates[0], design_atom_slot, design_act_slot)
+            if rank_predicates is not None
+            else None
+        )
+        rank_decreases_json = (
+            _ast_to_json(rank_predicates[1], design_atom_slot, design_act_slot)
+            if rank_predicates is not None
+            else None
+        )
     except _CannotSerialize as e:
         if _require_rust_requested():
             raise ToolError(f"xiryu-forge cannot serialize refine input ({e})") from e
@@ -823,14 +836,19 @@ def refine_obligations_rust(
 
     cadical = runner.find_cadical()
     kernel = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+    payload: dict[str, Any] = {
+        "design": design_json,
+        "req": req_json,
+        "mapping_predicates": mapping_preds,
+        "stop_on_first": bool(stop_on_first),
+        "allow_ltl_req": bool(allow_ltl_req),
+    }
+    if rank_non_neg_json is not None and rank_decreases_json is not None:
+        payload["rank_non_neg"] = rank_non_neg_json
+        payload["rank_decreases"] = rank_decreases_json
     data = _invoke_forge(
         "refine",
-        {
-            "design": design_json,
-            "req": req_json,
-            "mapping_predicates": mapping_preds,
-            "stop_on_first": bool(stop_on_first),
-        },
+        payload,
         forge_bin_path=forge_bin_path,
         cadical_path=cadical,
         kernel_path=kernel,
@@ -847,6 +865,9 @@ def refine_obligations_rust(
         refine.Obligation("Rule"),
         *(refine.Obligation("Step", a) for a in actions),
     ]
+    if rank_predicates is not None:
+        exp_jobs.append(refine.Obligation("RankNonNeg"))
+        exp_jobs.extend(refine.Obligation("StutterDecreases", a) for a in actions)
     exp_names = [j.name for j in exp_jobs]
 
     if data.get("status") != "OK" or type(data.get("vacuous")) is not bool:
@@ -915,7 +936,9 @@ def refine_obligations_rust(
             if not isinstance(trace, list) or len(trace) != exp_len or not all(isinstance(s, dict) for s in trace):
                 raise XiryuError(f"refine: internal error: malformed SAT witness for {job.name}")
             mapped = refine._replay(job, design, req, mapping, trace)
-            parsed_results.append(refine.Result(job.name, trace, mapped))
+            parsed_results.append(
+                refine.Result(job.name, trace, mapped, ranks=refine._rank_tuple(job, mapping, trace))
+            )
             if job.kind in ("DRuleInit", "MapTotal") or stop_on_first:
                 if idx + 1 != len(raw_results):
                     raise XiryuError("refine: internal error: trailing results after stopping failure")

@@ -243,7 +243,7 @@ def main() -> None:
         help="With --equiv / --implies, write verified standalone .xrytt file to OUT.xrytt",
     )
 
-    p_refine = sub.add_parser("refine", help="Check stuttering safety refinement between .xry or declarative .dsl specs")
+    p_refine = sub.add_parser("refine", help="Check stuttering safety, enabledness, and liveness refinement between .xry or declarative .dsl specs")
     p_refine.add_argument(
         "--domain",
         type=str,
@@ -264,6 +264,40 @@ def main() -> None:
         default=None,
         metavar="DOMAIN_OR_TOML",
         help="Declarative .toml DSFL for <requirement> (overrides --domain)",
+    )
+    p_refine.add_argument(
+        "--check-deadlock-free",
+        "--check-enabledness",
+        dest="check_deadlock_free",
+        action="store_true",
+        help="Verify every legal non-terminal design state has a valid successor (DRAT-certified CEGAR)",
+    )
+    p_refine.add_argument(
+        "--terminal",
+        action="append",
+        dest="terminals",
+        default=None,
+        metavar="EXPR",
+        help="With --check-deadlock-free, predicate of intentional terminal design states (repeatable, disjoined)",
+    )
+    p_refine.add_argument(
+        "--max-states",
+        type=int,
+        default=50000,
+        metavar="N",
+        help="Maximum CEGAR blocking iterations for --check-deadlock-free (default: 50000)",
+    )
+    p_refine.add_argument(
+        "--check-liveness",
+        action="store_true",
+        help="Verify pullback LTL (eventually / always_eventually) liveness via ltl_complete",
+    )
+    p_refine.add_argument(
+        "--liveness-steps",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Maximum unrolling steps for --check-liveness pullback LTL check",
     )
     p_refine.add_argument("design", type=Path)
     p_refine.add_argument("requirements", type=Path)
@@ -808,6 +842,11 @@ def _dispatch(args: argparse.Namespace) -> None:
                 domain=args.domain,
                 design_domain=args.design_domain,
                 req_domain=args.req_domain,
+                check_deadlock_free=bool(args.check_deadlock_free),
+                terminals=args.terminals,
+                max_states=args.max_states,
+                check_liveness=bool(args.check_liveness),
+                liveness_steps=args.liveness_steps,
             )
         except (XrySpecError, XiryuError):
             raise

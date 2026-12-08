@@ -26,7 +26,7 @@ use crate::structure::{parse_batch_problems, run_structure_bfs, solve_cnf_batch,
 use crate::tv::{validate_translation, BSemantics};
 use crate::verify::verify_spec;
 
-const PROTOCOL_LINE: &str = "xiryu-forge protocol 2";
+const PROTOCOL_LINE: &str = "xiryu-forge protocol 3";
 const MAX_THREADS: usize = 32;
 
 fn err_obj(kind: &str, msg: &str) -> Json {

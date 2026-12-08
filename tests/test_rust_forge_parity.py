@@ -1087,6 +1087,169 @@ class Phase3RefineAndStructureParityTest(unittest.TestCase):
                         b_sem, True, 10, {"a": False, "b": False}, ("const", False), False, [(0, 1)], False
                     )
 
+    @requires_kernel
+    @requires_cadical
+    @requires_rust_forge
+    def test_refine_phase1_phase2_phase3_rust_parity_and_spy_kernel(self) -> None:
+        # Phase 2 ranking (pass, fail RankNonNeg, fail StutterDecreases, multi-var rank decomposition),
+        # Phase 1 DeadlockFree, and Phase 3 Liveness parity between Python and Rust backends.
+        req_rank_txt = "var q\ninit q\nforbid false\n"
+        d_conv_txt = (
+            "var q\nint k 0..2\ninit q and k==2\n"
+            "action dec: q and k > 0 => unchanged(q) and next.k==k-1\n"
+            "action finish: q and k==0 => not next.q and next.k==0\n"
+            "forbid false\n"
+        )
+        d_spin_txt = d_conv_txt.replace("next.k==k-1", "next.k==k")
+        d_neg_txt = d_conv_txt.replace("int k 0..2", "int k -1..2")
+        m_rank_txt = "q := q\nrank := k\n"
+
+        # Multi-variable rank whose sum exceeds MAX_INT_CMP_PRODUCT when doubled across (s, s') -> threshold decomposition
+        d_multivar_txt = (
+            "var q\nint a 0..9\nint b 0..9\ninit q and a==9 and b==9\n"
+            "action dec_a: q and a > 0 => unchanged(q, b) and next.a==a-1\n"
+            "action dec_b: q and b > 0 => unchanged(q, a) and next.b==b-1\n"
+            "action finish: q and a==0 and b==0 => not next.q and next.a==0 and next.b==0\n"
+            "forbid false\n"
+        )
+        m_multivar_txt = "q := q\nrank := a + b\n"
+
+        # Phase 3 Liveness (pass vs fail)
+        req_ltl_txt = "mode ltl_complete\nsteps 4\nvar done\ninit not done\neventually done\n"
+        d_ltl_ok_txt = (
+            "mode ltl_complete\nsteps 4\nenum ph = s0 | s1\ninit ph==s0\n"
+            "action spin: ph==s0 => unchanged(ph)\n"
+            "action go: ph==s0 => next.ph==s1\n"
+            "action done_stay: ph==s1 => unchanged(ph)\n"
+            "weak_fair go\neventually ph==s1\n"
+        )
+        d_ltl_bad_txt = d_ltl_ok_txt.replace("weak_fair go\n", "")
+        m_ltl_txt = "done := ph==s1\n"
+
+        cases = [
+            ("rank_conv", d_conv_txt, req_rank_txt, m_rank_txt, {"check_deadlock_free": True, "terminal_mode": None, "check_liveness": False}),
+            ("rank_spin", d_spin_txt, req_rank_txt, m_rank_txt, {"check_deadlock_free": False, "terminal_mode": None, "check_liveness": False}),
+            ("rank_neg", d_neg_txt, req_rank_txt, m_rank_txt, {"check_deadlock_free": False, "terminal_mode": None, "check_liveness": False}),
+            ("rank_multivar", d_multivar_txt, req_rank_txt, m_multivar_txt, {"check_deadlock_free": True, "terminal_mode": "not q", "check_liveness": False}),
+            ("liveness_ok", d_ltl_ok_txt, req_ltl_txt, m_ltl_txt, {"check_deadlock_free": True, "terminal_mode": None, "check_liveness": True}),
+            ("liveness_bad", d_ltl_bad_txt, req_ltl_txt, m_ltl_txt, {"check_deadlock_free": True, "terminal_mode": None, "check_liveness": True}),
+        ]
+
+        def _eval(d_txt: str, r_txt: str, m_txt: str, opts: dict, stop_on_first: bool):
+            d = bc.parse_spec(d_txt)
+            r = bc.parse_spec(r_txt)
+            mp = refine.parse_mapping(m_txt, d, r)
+            term_ast = (
+                bc._parse_expr(opts["terminal_mode"], {de.name: de for de in d.decls}, False, "--terminal", 1, None)
+                if opts["terminal_mode"]
+                else None
+            )
+            out = []
+            for res in refine.obligations(
+                d,
+                r,
+                mp,
+                stop_on_first=stop_on_first,
+                check_deadlock_free=opts["check_deadlock_free"],
+                terminal_expr=term_ast,
+                check_liveness=opts["check_liveness"],
+            ):
+                out.append((res.name, res.design is None, res.ranks, res.loop_start is not None))
+            return out
+
+        for name, d_txt, r_txt, m_txt, opts in cases:
+            for stop in (False, True):
+                with self.subTest(case=name, stop_on_first=stop):
+                    with _backend("python"):
+                        py_out = _eval(d_txt, r_txt, m_txt, opts, stop)
+                    with _backend("rust"):
+                        rs_out = _eval(d_txt, r_txt, m_txt, opts, stop)
+                    self.assertEqual(rs_out, py_out)
+
+        # Spy kernel verifies StutterDecreases + RankNonNeg DRAT proofs go through xiryu-kernel in Rust mode,
+        # and selective rejection on the RankNonNeg call fails closed with ToolError.
+        real_kernel = runner.KERNEL_BIN
+        d_conv = bc.parse_spec(d_conv_txt)
+        r_rank = bc.parse_spec(req_rank_txt)
+        mp_rank = refine.parse_mapping(m_rank_txt, d_conv, r_rank)
+        with tempfile.TemporaryDirectory() as td, _backend("rust"):
+            td_p = Path(td)
+            spy_log = td_p / "r2_spy.txt"
+            spy_kern = td_p / "r2_spy.py"
+            spy_kern.write_text(
+                f"#!{sys.executable}\n"
+                "import fcntl, os, pathlib, subprocess, sys\n"
+                "if len(sys.argv) == 2 and sys.argv[1] == '--protocol':\n"
+                "    print('xiryu-kernel protocol 2')\n"
+                "    sys.exit(0)\n"
+                "raw = sys.stdin.buffer.read()\n"
+                "hdr = next((l.strip() for l in raw.decode('utf-8', 'replace').splitlines() if l.startswith('p cnf ')), '')\n"
+                f"p = pathlib.Path({str(spy_log)!r})\n"
+                "fd = os.open(str(p) + '.lock', os.O_CREAT | os.O_RDWR, 0o600)\n"
+                "try:\n"
+                "    fcntl.flock(fd, fcntl.LOCK_EX)\n"
+                "    with open(p, 'a') as fh:\n"
+                "        fh.write(hdr + '\\n')\n"
+                "finally:\n"
+                "    fcntl.flock(fd, fcntl.LOCK_UN)\n"
+                "    os.close(fd)\n"
+                f"res = subprocess.run([{str(real_kernel)!r}, *sys.argv[1:]], input=raw)\n"
+                "sys.exit(res.returncode)\n",
+                encoding="utf-8",
+            )
+            spy_kern.chmod(0o755)
+            old_k = runner.KERNEL_BIN
+            try:
+                runner.KERNEL_BIN = spy_kern
+                runner._protocol_ok.clear()
+                res_all = list(refine.obligations(d_conv, r_rank, mp_rank, stop_on_first=False))
+                self.assertTrue(all(x.design is None for x in res_all))
+                hdrs = spy_log.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(len(hdrs), len(res_all))
+                self.assertIn("RankNonNeg", [x.name for x in res_all])
+                self.assertIn("StutterDecreases(dec)", [x.name for x in res_all])
+            finally:
+                runner.KERNEL_BIN = old_k
+                runner._protocol_ok.clear()
+
+            # Reject ONLY the LAST kernel call (final StutterDecreases obligation) -> ToolError!
+            total_calls = len(hdrs)
+            cnt_f = td_p / "r2_cnt"
+            sel_last = td_p / "r2_sel_last.py"
+            sel_last.write_text(
+                f"#!{sys.executable}\n"
+                "import fcntl, os, pathlib, subprocess, sys\n"
+                "if len(sys.argv) == 2 and sys.argv[1] == '--protocol':\n"
+                "    print('xiryu-kernel protocol 2')\n"
+                "    sys.exit(0)\n"
+                f"p = pathlib.Path({str(cnt_f)!r})\n"
+                "fd = os.open(str(p) + '.lock', os.O_CREAT | os.O_RDWR, 0o600)\n"
+                "try:\n"
+                "    fcntl.flock(fd, fcntl.LOCK_EX)\n"
+                "    n = int(p.read_text()) + 1 if p.exists() else 1\n"
+                "    p.write_text(str(n))\n"
+                "finally:\n"
+                "    fcntl.flock(fd, fcntl.LOCK_UN)\n"
+                "    os.close(fd)\n"
+                "raw = sys.stdin.buffer.read()\n"
+                f"if n == {total_calls}:\n"
+                "    sys.stderr.write('simulated final StutterDecreases rejection\\n')\n"
+                "    sys.exit(1)\n"
+                f"res = subprocess.run([{str(real_kernel)!r}, *sys.argv[1:]], input=raw)\n"
+                "sys.exit(res.returncode)\n",
+                encoding="utf-8",
+            )
+            sel_last.chmod(0o755)
+            try:
+                runner.KERNEL_BIN = sel_last
+                runner._protocol_ok.clear()
+                with self.assertRaises(ToolError) as ctx:
+                    list(refine.obligations(d_conv, r_rank, mp_rank, stop_on_first=False))
+                self.assertIn("REJECTED", str(ctx.exception))
+            finally:
+                runner.KERNEL_BIN = old_k
+                runner._protocol_ok.clear()
+
 
 if __name__ == "__main__":
     unittest.main()
