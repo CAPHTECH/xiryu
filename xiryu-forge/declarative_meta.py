@@ -770,9 +770,9 @@ def generate_property_strengthening_mutants(
                         _add(ps, "invariant_split", f"{ent.id} ({ent.label}) [check antecedent reachable: {lhs_p}]", f"{ps.head} not ({lhs_p}){tail_when}")
                         _add(ps, "invariant_split", f"{ent.id} ({ent.label}) [strengthen to: {ps.head} {rhs_q}{tail_when}]", f"{ps.head} {rhs_q}{tail_when}")
                     else:
-                        inner_inv = mutator.strip_outer_parens(body_main)
-                        if inner_inv.startswith("not ") or inner_inv.startswith("not("):
-                            conjs = mutator.split_top_level_and(inner_inv[3:].strip())
+                        neg_inner = mutator.extract_negated_group(body_main)
+                        if neg_inner is not None:
+                            conjs = mutator.split_top_level_and(neg_inner)
                             if len(conjs) >= 2:
                                 for c in conjs:
                                     _add(ps, "conjunct_split", f"{ent.id} ({ent.label}) [strengthen conjunct: {ps.head} not ({c}){tail_when}]", f"{ps.head} not ({c}){tail_when}")

@@ -82,6 +82,29 @@ def strip_outer_parens(expr: str) -> str:
     return s
 
 
+def extract_negated_group(expr: str) -> str | None:
+    """Return the inner expression if `expr` is strictly `not (<inner>)`, respecting precedence."""
+    s = strip_outer_parens(expr)
+    if not s.startswith("not"):
+        return None
+    if len(s) > 3 and (s[3].isalnum() or s[3] == "_"):
+        return None
+    rest = s[3:].lstrip()
+    if len(rest) < 2 or rest[0] != "(" or rest[-1] != ")":
+        return None
+    depth = 0
+    for i, ch in enumerate(rest):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0 and i < len(rest) - 1:
+                return None
+    if depth != 0:
+        return None
+    return rest[1:-1].strip()
+
+
 def split_top_level_and(expr: str) -> list[str]:
     """Split a boolean expression into top-level `and` conjuncts outside parens/brackets."""
     s = strip_outer_parens(expr)
@@ -307,7 +330,7 @@ def strengthen_int_comparisons(
             elif op == ">":
                 if val >= hi:
                     new_val = hi - 1 if hi - 1 >= lo else None
-                elif lo <= val < hi:
+                elif lo < val < hi:
                     new_val = val - 1
             elif op == "<=":
                 if val < lo:
@@ -317,7 +340,7 @@ def strengthen_int_comparisons(
             elif op == "<":
                 if val <= lo:
                     new_val = lo + 1 if lo + 1 <= hi else None
-                elif lo < val <= hi:
+                elif lo < val < hi:
                     new_val = val + 1
         else:
             if op == "<=":
@@ -328,7 +351,7 @@ def strengthen_int_comparisons(
             elif op == "<":
                 if val > hi:
                     new_val = hi
-                elif lo < val <= hi:
+                elif lo + 1 < val <= hi:
                     new_val = val - 1
             elif op == ">=":
                 if val <= lo:
@@ -338,7 +361,7 @@ def strengthen_int_comparisons(
             elif op == ">":
                 if val < lo:
                     new_val = lo
-                elif lo <= val < hi:
+                elif lo <= val < hi - 1:
                     new_val = val + 1
         if new_val is None:
             continue
@@ -659,7 +682,7 @@ def run_meta_verification(
                 body_l = original_lines[:idx] + [disabled] + original_lines[idx + 1 :]
                 liveness_mutants.append((f"{loc}{stripped}  [guard -> false]", "\n".join(body_l) + "\n", allow_r))
 
-    if not mutants and not (check_properties or check_liveness_support or check_reachability):
+    if not mutants and not (check_properties or check_liveness_support):
         print("[meta] FAIL: no mutants generated (no rule / assume / trans / action / fairness lines); "
               "nothing was shown to matter.")
         return False
@@ -703,9 +726,9 @@ def run_meta_verification(
                         prop_jobs.append((entry, "invariant_split", f"{entry.id} ({entry.label}) [check antecedent reachable: {lhs_p}]", _rep_prop(f"forbid {lhs_p}")))
                         prop_jobs.append((entry, "invariant_split", f"{entry.id} ({entry.label}) [strengthen to: invariant {rhs_q}]", _rep_prop(f"invariant {rhs_q}")))
                     else:
-                        inner_inv = strip_outer_parens(body)
-                        if inner_inv.startswith("not ") or inner_inv.startswith("not("):
-                            conjs = split_top_level_and(inner_inv[3:].strip())
+                        neg_inner = extract_negated_group(body)
+                        if neg_inner is not None:
+                            conjs = split_top_level_and(neg_inner)
                             if len(conjs) >= 2:
                                 for c in conjs:
                                     prop_jobs.append((entry, "conjunct_split", f"{entry.id} ({entry.label}) [strengthen conjunct: invariant not ({c})]", _rep_prop(f"invariant not ({c})")))
@@ -879,8 +902,7 @@ def run_meta_verification(
             },
         )
 
-    reach_checked = bool(reach_report and reach_report.get("checked"))
-    if extra_active and not mutants and not strengthening_rows and not liveness_rows and not reach_checked:
+    if extra_active and not mutants and not strengthening_rows and not liveness_rows:
         print("[meta] FAIL: no checks executed; nothing was shown to matter.")
         return False
 

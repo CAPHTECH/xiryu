@@ -154,6 +154,23 @@ invariant not (p and not q)
             self.assertIn("[strengthen to: invariant q]", proc_inv.stdout)
             self.assertIn("[strengthen conjunct: invariant not (p)]", proc_inv.stdout)
 
+            # Precedence safety: `invariant not p and q` is `(not p) and q`, must NOT mis-split as `not (p and q)`
+            inv_prec = """mode bmc
+steps 1
+var p
+var q
+var gate
+init not p and q and not gate
+action go: gate => next.p and not next.q and unchanged(gate)
+invariant not p and q
+"""
+            p_prec = Path(td) / "inv_prec.xry"
+            p_prec.write_text(inv_prec, encoding="utf-8")
+            proc_prec = run_cli("meta", "--check-properties", str(p_prec))
+            self.assertEqual(proc_prec.returncode, 0, proc_prec.stdout + proc_prec.stderr)
+            self.assertNotIn("strengthen conjunct: invariant not (p)", proc_prec.stdout)
+            self.assertNotIn("strengthen conjunct: invariant not (q)", proc_prec.stdout)
+
     def test_phase1_always_eventually_antecedent_failure_and_trigger_weaken(self):
         unreached_trig = """mode ltl_complete
 steps 4
@@ -333,13 +350,19 @@ always_eventually trig -> done
             self.assertTrue(any(r["status"] == "LIVENESS_TRIGGER_REQUIRED" and r["violated_properties"] == ["AE1"] for r in ae_data["liveness_support"]))
 
             # Nothing-checked guard even when --check-properties --check-reachability are passed
-            sp_empty = Path(td) / "empty.xry"
-            sp_empty.write_text("var x\ninit x\ntrans next.x==x\nrule x\n", encoding="utf-8")
+            # (with both 0-action specs and true-guard action specs)
             sp_zero = Path(td) / "zero.xry"
             sp_zero.write_text("var x\ninit x\nforbid not x\n", encoding="utf-8")
             p_zero = run_cli("meta", "--check-properties", "--check-reachability", str(sp_zero))
             self.assertEqual(p_zero.returncode, 1, p_zero.stdout + p_zero.stderr)
-            self.assertIn("FAIL: no checks executed", p_zero.stdout)
+            self.assertIn("FAIL:", p_zero.stdout)
+
+            sp_reach_only = Path(td) / "reach_only.xry"
+            sp_reach_only.write_text("var x\ninit x\naction stay: true => unchanged(x)\nforbid not x\n", encoding="utf-8")
+            for extra_flags in (("--check-reachability",), ("--check-properties", "--check-reachability")):
+                p_ro = run_cli("meta", *extra_flags, str(sp_reach_only))
+                self.assertEqual(p_ro.returncode, 1, p_ro.stdout + p_ro.stderr)
+                self.assertIn("FAIL:", p_ro.stdout)
 
             # `--check-liveness-support` on safety spec rejects with exit 2
             sp_safe = Path(td) / "safe.xry"
@@ -368,6 +391,15 @@ always_eventually trig -> done
         self.assertEqual(mutator.strengthen_int_comparisons("x >= 7", dom, is_invariant=False), [("x >= 7 -> x >= 5", "x >= 5")])
         self.assertEqual(mutator.strengthen_int_comparisons("x <= 7", dom, is_invariant=True), [("x <= 7 -> x <= 4", "x <= 4")])
         self.assertEqual(mutator.strengthen_int_comparisons("not (x >= 3)", dom, is_invariant=False), [])
+        self.assertEqual(mutator.strengthen_int_comparisons("x > 0", dom, is_invariant=False), [])
+        self.assertEqual(mutator.strengthen_int_comparisons("x < 5", dom, is_invariant=False), [])
+        self.assertEqual(mutator.strengthen_int_comparisons("x < 1", dom, is_invariant=True), [])
+        self.assertEqual(mutator.strengthen_int_comparisons("x > 4", dom, is_invariant=True), [])
+
+        self.assertEqual(mutator.extract_negated_group("not (a and b)"), "a and b")
+        self.assertIsNone(mutator.extract_negated_group("not x and y"))
+        self.assertIsNone(mutator.extract_negated_group("not (x) and (y)"))
+        self.assertIsNone(mutator.extract_negated_group("not_x and y"))
 
         O = mutator.PropertyCheckOutcome
         self.assertEqual(mutator.summarize_property_non_triviality([]), (None, "not_checked"))

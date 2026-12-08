@@ -806,6 +806,19 @@ leads_to t1 and t2 -> done
             self.assertEqual(wdata["properties"][0]["non_trivial_status"], "waived")
             self.assertIsNone(wdata["properties"][0]["non_trivial"])
 
+        # Precedence safety: `invariant not state == s1 and state != s1` must NOT mis-split
+        prec_dsl = """mode bmc
+steps 1
+states s0, s1
+initial s0
+transition stay: s0 -> s0 # meta:allow-redundant
+transition to_s1: s0 -> s1 when state == s1 # meta:allow-redundant:all
+invariant not state == s1 and state != s1
+"""
+        p_prec = self._run_spec_meta("state_machine", prec_dsl, "--check-properties", "--no-reachability", "--strict")
+        self.assertEqual(p_prec.returncode, 0, p_prec.stdout + p_prec.stderr)
+        self.assertNotIn("strengthen conjunct:", p_prec.stdout)
+
     def test_phase2_declarative_traceability_and_json_report(self):
         dsl = """mode bmc
 steps 3
