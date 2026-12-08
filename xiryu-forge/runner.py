@@ -320,8 +320,41 @@ def _parse(text: str, base_dir: Path | None = None, source_name: str | None = No
         raise XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
 
 
+_REAL_DIMACS = None
+_REAL_RUN_TOOL = None
+_REAL_SOLVE_AND_CERTIFY = None
+_REAL_COMPILER = compiler
+_REAL_BUILD_BASE_SYSTEM = compiler._build_base_system
+_REAL_ITER_PHASES = compiler.iter_phases
+_REAL_SANITY_CNF = compiler.sanity_cnf
+_REAL_TEMPDIR_CLS = tempfile.TemporaryDirectory
+
+
+def _forge_hooks_unpatched() -> bool:
+    return (
+        _solve_and_certify is _REAL_SOLVE_AND_CERTIFY
+        and _run_tool is _REAL_RUN_TOOL
+        and _dimacs is _REAL_DIMACS
+        and compiler is _REAL_COMPILER
+        and compiler._build_base_system is _REAL_BUILD_BASE_SYSTEM
+        and compiler.iter_phases is _REAL_ITER_PHASES
+        and compiler.sanity_cnf is _REAL_SANITY_CNF
+        and tempfile.TemporaryDirectory is _REAL_TEMPDIR_CLS
+    )
+
+
 def verify_spec(spec) -> VerifyResult:
     """Verify an already-parsed Spec."""
+    if _forge_hooks_unpatched():
+        import rust_bridge
+
+        if rust_bridge.active_forge_bin() is not None:
+            cadical_path = find_cadical()
+            kernel_path = _require_kernel(KERNEL_BIN, "xiryu-kernel")
+            rust_res = rust_bridge.verify_spec_rust(spec, cadical_path, kernel_path)
+            if rust_res is not None:
+                return rust_res
+
     mode, steps = spec.mode, spec.steps
 
     # Vacuity check first: init + rules at step 0 must be satisfiable. SAT is the good
@@ -530,3 +563,8 @@ def print_check_result(res: VerifyResult) -> int:
     if res.detail:
         print(f"[xiryu] Detail: {res.detail}")
     return CHECK_EXIT_CODES[res.status]
+
+
+_REAL_DIMACS = _dimacs
+_REAL_RUN_TOOL = _run_tool
+_REAL_SOLVE_AND_CERTIFY = _solve_and_certify

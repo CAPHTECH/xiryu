@@ -1,0 +1,15 @@
+[package]
+name = "xiryu-forge-rs"
+version = "0.3.1"
+edition = "2021"
+description = "High-performance zero-dependency Rust acceleration engine for xiryu-forge (CNF compiler, parallel 1-step DRAT TV, and bit-packed explicit explorer)"
+license = "Apache-2.0"
+
+[[bin]]
+name = "xiryu-forge"
+path = "src/main.rs"
+
+[dependencies]
+# Zero external dependencies: fast offline builds and minimal supply-chain surface.
+# Note: xiryu-forge is still an UNTRUSTED frontend layer; every UNSAT verdict is
+# independently certified by the isolated xiryu-kernel TCB binary.

@@ -41,16 +41,21 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             xiryu-kernel/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**') }}
+            xiryu-forge-rs/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**') }}
 
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
 
-      - name: Build and test Rust kernels
+      - name: Build and test Rust kernels and xiryu-forge
         run: |
           set -euo pipefail
+          cargo metadata --manifest-path xiryu-kernel/Cargo.toml --format-version 1 | python3 -c 'import json,sys; m=json.load(sys.stdin); k=next(p for p in m["packages"] if p["name"]=="xiryu-kernel"); assert k["dependencies"]==[], k["dependencies"]'
           cd xiryu-kernel
           XIRYU_REQUIRE_CADICAL=1 cargo test
+          cargo build --release
+          cd ../xiryu-forge-rs
+          cargo test
           cargo build --release
 
       - name: Verify solver and kernel binaries
@@ -59,10 +64,12 @@ jobs:
           command -v cadical
           test -x xiryu-kernel/target/release/xiryu-kernel
           test -x xiryu-kernel/target/release/xiryu-tt
+          test -x xiryu-forge-rs/target/release/xiryu-forge
 
       - name: Run fast unittest suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"
@@ -72,6 +79,7 @@ jobs:
       - name: Run DSFL gate unit smoke tests
         env:
           PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"
@@ -81,6 +89,7 @@ jobs:
       - name: Run targeted 1-step translation validation tests
         env:
           PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"
@@ -120,15 +129,18 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             xiryu-kernel/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**') }}
+            xiryu-forge-rs/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**') }}
 
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
 
-      - name: Build Rust kernels
+      - name: Build Rust kernels and xiryu-forge
         run: |
           set -euo pipefail
           cd xiryu-kernel
+          cargo build --release
+          cd ../xiryu-forge-rs
           cargo build --release
 
       - name: Verify solver and kernel binaries
@@ -137,10 +149,12 @@ jobs:
           command -v cadical
           test -x xiryu-kernel/target/release/xiryu-kernel
           test -x xiryu-kernel/target/release/xiryu-tt
+          test -x xiryu-forge-rs/target/release/xiryu-forge
 
       - name: Run all 11 DSFL domain gates
         env:
           PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           for gate in \
@@ -187,16 +201,20 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             xiryu-kernel/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**') }}
+            xiryu-forge-rs/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**') }}
 
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
 
-      - name: Build and test Rust kernels
+      - name: Build and test Rust kernels and xiryu-forge
         run: |
           set -euo pipefail
           cd xiryu-kernel
           XIRYU_REQUIRE_CADICAL=1 cargo test
+          cargo build --release
+          cd ../xiryu-forge-rs
+          cargo test
           cargo build --release
 
       - name: Verify solver and kernel binaries
@@ -205,10 +223,12 @@ jobs:
           command -v cadical
           test -x xiryu-kernel/target/release/xiryu-kernel
           test -x xiryu-kernel/target/release/xiryu-tt
+          test -x xiryu-forge-rs/target/release/xiryu-forge
 
       - name: Run full unittest suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"
@@ -218,6 +238,7 @@ jobs:
       - name: Run full Python DSFL domain gates
         env:
           PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           python3 xiryu.py domain check approval_flow
@@ -226,6 +247,7 @@ jobs:
       - name: Run differential test suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"

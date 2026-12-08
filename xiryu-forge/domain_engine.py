@@ -272,6 +272,12 @@ def _terminate_gate_pool(pool: Any) -> None:
 
 def _cleanup_active_children() -> None:
     """Terminate all active forked/spawned child process groups, pools, and temp dirs."""
+    try:
+        import rust_bridge
+
+        rust_bridge.close_worker()
+    except Exception:
+        pass
     for task in list(_ACTIVE_FORK_TASKS):
         _ACTIVE_FORK_TASKS.discard(task)
         _kill_fork_task(*task)
@@ -1601,6 +1607,7 @@ def _init_worker(
         _ACTIVE_TEMP_DIRS.clear()
         os.environ["TMPDIR"] = worker_tmp_str
         tempfile.tempdir = worker_tmp_str
+    os.environ["XIRYU_FORGE_THREADS"] = "1"
     sys.dont_write_bytecode = True
     _AUDIT_VIOLATIONS.clear()
     _WORKER_STATE.clear()
@@ -4907,6 +4914,9 @@ _GATE_CACHE_KEY_BYTES = 32
 _ENV_FINGERPRINT_KEYS = frozenset(
     {
         "XIRYU_CADICAL",
+        "XIRYU_FORGE",
+        "XIRYU_NO_RUST_FORGE",
+        "XIRYU_REQUIRE_RUST_FORGE",
         "LC_ALL",
         "LC_CTYPE",
         "LANG",
@@ -5137,11 +5147,21 @@ def _compute_gate_fingerprint(
     kernel_path: str,
     cadical_path: str,
 ) -> tuple[str | None, str]:
+    import rust_bridge
+
     cadical_p = Path(cadical_path).resolve()
     kernel_p = Path(kernel_path).resolve()
     python_p = Path(sys.executable).resolve()
+    tracked_bins: list[tuple[str, Path]] = [
+        ("xiryu-kernel", kernel_p),
+        ("cadical", cadical_p),
+        ("python", python_p),
+    ]
+    forge_p_raw = rust_bridge.active_forge_bin()
+    if forge_p_raw is not None:
+        tracked_bins.append(("xiryu-forge", forge_p_raw.resolve()))
     bin_bytes: list[tuple[str, Path, bytes]] = []
-    for tag, bp in (("xiryu-kernel", kernel_p), ("cadical", cadical_p), ("python", python_p)):
+    for tag, bp in tracked_bins:
         try:
             data = bp.read_bytes()
         except OSError as e:
@@ -5150,7 +5170,7 @@ def _compute_gate_fingerprint(
             return None, f"{tag} ({bp}) is not a native binary (wrapper scripts are not cached)"
         bin_bytes.append((tag, bp, data))
 
-    shared_libs, lib_err = _resolve_shared_libs([kernel_p, cadical_p, python_p])
+    shared_libs, lib_err = _resolve_shared_libs([bp for _, bp in tracked_bins])
     if shared_libs is None:
         return None, lib_err
 
@@ -5175,6 +5195,7 @@ def _compute_gate_fingerprint(
         "python_warnoptions": list(sys.warnoptions),
         "python_xoptions": sorted((str(k), str(v)) for k, v in sys._xoptions.items()),
         "env": env_filtered,
+        "rust_forge_active": forge_p_raw is not None,
     }
     _hash_chunk(h, "meta", _canonical_json_bytes(meta))
     for rel, data in sorted(domain_files.items()):
