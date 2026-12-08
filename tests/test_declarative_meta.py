@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -703,6 +704,137 @@ never state == s2 and (not ready or not done)
             self.assertIn("[drop apply: mark_flag(unused)]", proc_red.stdout)
             self.assertIn("[drop apply guard conjunct: extra]", proc_red.stdout)
             self.assertIn("WARN (survived -> VERIFIED):", proc_red.stdout)
+
+    def test_phase1_declarative_property_strengthening_and_antecedent_vacuity(self):
+        # 1. Reachable `done` state -> strengthening non-trivial under --strict (exit 0)
+        ok_dsl = """mode bmc
+steps 3
+states start, approved, done
+initial start
+flags ok
+transition approve: start -> approved set ok
+transition shortcut: start -> approved
+transition finish: approved -> done when ok
+never state == done and not ok
+"""
+        p_ok = self._run_spec_meta("state_machine", ok_dsl, "--check-properties", "--strict")
+        self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+        self.assertIn("[meta] Property strengthening:", p_ok.stdout)
+        self.assertIn("PASS (property non-trivial)", p_ok.stdout)
+
+        # 2. Unreachable `paid` masked by `# meta:allow-redundant:all` on guard -> default warns (exit 0),
+        #    --strict fails (exit 1), and `# meta:allow-stronger` suppresses under --strict (exit 0).
+        vac_dsl = """mode bmc
+steps 3
+states idle, paid
+initial idle
+flags approved
+transition pay: idle -> paid when approved and not approved # meta:allow-redundant:all
+transition idle_loop: idle -> idle
+never state == paid and not approved
+"""
+        p_warn = self._run_spec_meta("state_machine", vac_dsl, "--check-properties", "--no-reachability")
+        self.assertEqual(p_warn.returncode, 0, p_warn.stdout + p_warn.stderr)
+        self.assertIn("WARN (strengthened -> VERIFIED; vacuity risk)", p_warn.stdout)
+
+        p_strict = self._run_spec_meta("state_machine", vac_dsl, "--check-properties", "--no-reachability", "--strict")
+        self.assertEqual(p_strict.returncode, 1, p_strict.stdout + p_strict.stderr)
+        self.assertIn("FAIL (strengthened -> VERIFIED; vacuity risk)", p_strict.stdout)
+
+        vac_allowed = vac_dsl.replace("never state == paid and not approved", "never state == paid and not approved # meta:allow-stronger")
+        p_allowed = self._run_spec_meta("state_machine", vac_allowed, "--check-properties", "--no-reachability", "--strict")
+        self.assertEqual(p_allowed.returncode, 0, p_allowed.stdout + p_allowed.stderr)
+        self.assertIn("STRONGER (allowed)", p_allowed.stdout)
+
+        # 3. Declarative workflow `forbid_state` macro drop-when + counter boundary strengthening
+        wf_dsl = """mode bmc
+horizon 3
+states draft, paid
+initial draft
+roles clerk
+counter retries 3
+transition approve: draft -> paid by clerk
+forbid_state paid when retries >= 3
+"""
+        p_wf = self._run_spec_meta("workflow", wf_dsl, "--check-properties", "--no-reachability", "--strict")
+        self.assertEqual(p_wf.returncode, 1, p_wf.stdout + p_wf.stderr)
+        self.assertIn("retries >= 3 -> retries >= 2", p_wf.stdout)
+
+        # 4. LTL antecedent failure under declarative state_machine
+        ltl_vac = """mode ltl_complete
+steps 3
+states s0, s1
+initial s0
+flags trig, done
+transition go: s0 -> s1 when trig set done # meta:allow-redundant:all
+transition hold: s0 -> s0 # meta:allow-redundant:all
+always_eventually trig -> done
+"""
+        p_ant = self._run_spec_meta("state_machine", ltl_vac, "--check-properties", "--no-reachability", "--strict")
+        self.assertEqual(p_ant.returncode, 1, p_ant.stdout + p_ant.stderr)
+        self.assertIn("antecedent failure -> unreachable trigger", p_ant.stdout)
+
+    def test_phase2_declarative_traceability_and_json_report(self):
+        dsl = """mode bmc
+steps 3
+states s0, s1, s2
+initial s0
+flags ga, gb
+transition go1: s0 -> s1 when ga
+transition go2: s0 -> s2 when gb
+never state == s1
+never state == s2
+"""
+        with tempfile.TemporaryDirectory() as td:
+            sp = Path(td) / "spec.dsl"
+            jp = Path(td) / "meta.json"
+            sp.write_text(dsl, encoding="utf-8")
+            proc = run_cli(
+                "meta", "--domain", "state_machine", "--check-properties",
+                "--no-reachability", "--traceability", "--traceability-json", str(jp), "--strict", str(sp),
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("Traceability (Constraint -> Protected Requirements):", proc.stdout)
+            self.assertIn("Traceability (Requirement -> Protecting Constraints & Non-Triviality):", proc.stdout)
+            rep = json.loads(jp.read_text(encoding="utf-8"))
+            self.assertEqual(rep["domain"], "state_machine")
+            self.assertEqual(rep["base_status"], "VERIFIED")
+            self.assertEqual([p["id"] for p in rep["properties"]], ["F1", "F2"])
+            by_id = {p["id"]: p for p in rep["properties"]}
+            self.assertTrue(any("go1" in c for c in by_id["F1"]["protecting_constraints"]))
+            self.assertTrue(any("go2" in c for c in by_id["F2"]["protecting_constraints"]))
+
+    def test_phase3_declarative_liveness_support_and_flag_conflicts(self):
+        ltl_dsl = """mode ltl_complete
+steps 4
+states s0, s1
+initial s0
+transition stay_s0: s0 -> s0 # meta:allow-redundant
+transition go: s0 -> s1
+transition stay_s1: s1 -> s1
+weak_fair go
+eventually state == s1
+"""
+        p_ok = self._run_spec_meta("state_machine", ltl_dsl, "--check-liveness-support", "--strict")
+        self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+        self.assertIn("[meta] Liveness support:", p_ok.stdout)
+        self.assertIn("PASS (liveness-supporting ->", p_ok.stdout)
+        self.assertIn("REDUNDANT (allowed):", p_ok.stdout)
+
+        # Removing `# meta:allow-redundant` makes `stay_s0` fail under `--check-liveness-support --strict`
+        p_fail = self._run_spec_meta(
+            "state_machine",
+            ltl_dsl.replace(" # meta:allow-redundant", ""),
+            "--check-liveness-support",
+            "--strict",
+        )
+        self.assertEqual(p_fail.returncode, 1, p_fail.stdout + p_fail.stderr)
+        self.assertIn("FAIL (liveness-redundant -> VERIFIED)", p_fail.stdout)
+
+        # Conflicting `--check-reachability` and `--no-reachability` exits 2
+        p_conflict = self._run_spec_meta("state_machine", ltl_dsl, "--check-reachability", "--no-reachability")
+        self.assertEqual(p_conflict.returncode, 2, p_conflict.stdout + p_conflict.stderr)
+        self.assertIn("cannot combine --check-reachability and --no-reachability", p_conflict.stderr)
 
 
 if __name__ == "__main__":

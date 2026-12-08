@@ -26,11 +26,13 @@ import re
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import bmc_compiler as bc
 import declarative_domain
 import domain_engine
 import domain_tv
+import mutator
 import runner
 from runner import XiryuError
 
@@ -96,94 +98,16 @@ class MutantOutcome:
     status: str  # "CAUGHT" | "ASSUME_REQUIRED" | "SURVIVED" | "REDUNDANT_ALLOWED" | "VACUOUS" | "INCONCLUSIVE"
     raw_status: str
     detail: str = ""
+    violated_properties: tuple[str, ...] = ()
 
 
 # ------------------------------------------------------------------ Helpers
 def _strip_outer_parens(expr: str) -> str:
-    s = expr.strip()
-    while len(s) >= 2 and s[0] == "(" and s[-1] == ")":
-        depth = 0
-        wraps_all = True
-        for i, ch in enumerate(s):
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0 and i < len(s) - 1:
-                    wraps_all = False
-                    break
-        if wraps_all and depth == 0:
-            s = s[1:-1].strip()
-        else:
-            break
-    return s
+    return mutator.strip_outer_parens(expr)
 
 
 def _split_top_level_and(expr: str) -> list[str]:
-    """Split a boolean expression into top-level `and` conjuncts.
-
-    Returns `[expr]` (unsplit) if top-level `or`, `->`, or `<->` appears at
-    parenthesis depth 0 so we only drop genuine conjunction components.
-    """
-    s = _strip_outer_parens(expr)
-    if not s:
-        return [s]
-
-    pdepth = 0
-    bdepth = 0
-    split_spans: list[tuple[int, int]] = []
-    i = 0
-    n = len(s)
-    while i < n:
-        ch = s[i]
-        if ch == "(":
-            pdepth += 1
-            i += 1
-        elif ch == ")":
-            if pdepth > 0:
-                pdepth -= 1
-            i += 1
-        elif ch == "[":
-            bdepth += 1
-            i += 1
-        elif ch == "]":
-            if bdepth > 0:
-                bdepth -= 1
-            i += 1
-        elif pdepth == 0 and bdepth == 0:
-            if s.startswith("<->", i) or s.startswith("->", i):
-                return [s]
-            if ch.isalpha() or ch == "_":
-                j = i
-                while j < n and (s[j].isalnum() or s[j] == "_"):
-                    j += 1
-                word = s[i:j]
-                if word == "or":
-                    return [s]
-                if word == "and":
-                    split_spans.append((i, j))
-                i = j
-            else:
-                i += 1
-        else:
-            i += 1
-
-    if not split_spans:
-        return [s]
-
-    parts: list[str] = []
-    prev = 0
-    for start, end in split_spans:
-        chunk = s[prev:start].strip()
-        if not chunk:
-            return [s]
-        parts.append(chunk)
-        prev = end
-    tail = s[prev:].strip()
-    if not tail:
-        return [s]
-    parts.append(tail)
-    return parts
+    return mutator.split_top_level_and(expr)
 
 
 def _find_clause_spans(body: str, allowed_kws: frozenset[str]) -> list[tuple[int, int, str]]:
@@ -304,6 +228,9 @@ def check_reachability(
         dead_states=tuple(dead_states),
         dead_actions=tuple(dead_actions),
     )
+
+
+_run_reachability_check = check_reachability
 
 
 # ------------------------------------------------------------------ Mutant Generation
@@ -675,6 +602,295 @@ def generate_mutants(
     return mutants
 
 
+@dataclass(frozen=True)
+class _DeclPropSource:
+    entry: mutator.PropertyEntry
+    line_idx: int | None
+    head: str
+    rest: str
+    macro_kind: str  # "forbid" | "eventually" | "always_eventually" | "macro_forbid" | "macro_eventually" | "macro_always_eventually"
+
+
+def _extract_declarative_properties(
+    schema: declarative_domain.DeclarativeSchema,
+    decl_spec: declarative_domain.DeclarativeSpec,
+    resolved_lines: list[bc.SourceLine],
+) -> list[_DeclPropSource]:
+    """Match `declarative_parser.parse_declarative_spec` property order 1:1."""
+    raw_forbids: list[tuple[int, str, str, bool]] = []
+    raw_ev: list[tuple[int, str, str, bool]] = []
+    raw_ae: list[tuple[int, str, str, bool]] = []
+    macro_props: list[tuple[str, int, str, str, bool]] = []
+
+    in_pool = False
+    pending_stronger = False
+    for idx, sl in enumerate(resolved_lines):
+        raw = sl.text
+        hash_idx = raw.find("#")
+        comment_part = raw[hash_idx:] if hash_idx >= 0 else ""
+        stripped = (raw[:hash_idx] if hash_idx >= 0 else raw).strip()
+        if in_pool:
+            pending_stronger = False
+            if "}" in stripped:
+                in_pool = False
+            continue
+        if not stripped and not comment_part:
+            pending_stronger = False
+            continue
+        if not stripped:
+            pending_stronger = pending_stronger or mutator.has_allow_stronger(comment_part)
+            continue
+        allow_s = pending_stronger or mutator.has_allow_stronger(comment_part)
+        pending_stronger = False
+
+        parts = stripped.split(None, 1)
+        head = parts[0]
+        rest = parts[1].strip() if len(parts) > 1 else ""
+        canon = schema.surface_to_canonical.get(head)
+        if canon == "pool":
+            if "{" in rest and "}" not in rest.split("{", 1)[1]:
+                in_pool = True
+            continue
+        if canon == "forbid":
+            raw_forbids.append((idx, head, rest, allow_s))
+        elif canon == "eventually":
+            raw_ev.append((idx, head, rest, allow_s))
+        elif canon == "always_eventually":
+            raw_ae.append((idx, head, rest, allow_s))
+        elif canon is None and head in schema.properties:
+            mk = schema.properties[head].kind
+            if mk in ("forbid", "eventually", "always_eventually"):
+                macro_props.append((mk, idx, head, rest, allow_s))
+
+    out: list[_DeclPropSource] = []
+    f_idx = 0
+    if decl_spec.mode in ("bmc", "induction"):
+        for d_expr in schema.defaults_forbids:
+            out.append(_DeclPropSource(mutator.PropertyEntry(f"F{f_idx + 1}", "forbid", f_idx, f"default {d_expr}", False), None, "", d_expr, "default_forbid"))
+            f_idx += 1
+    for lidx, head, rest, allow_s in raw_forbids:
+        out.append(_DeclPropSource(mutator.PropertyEntry(f"F{f_idx + 1}", "forbid", f_idx, f"{head} {rest}", allow_s), lidx, head, rest, "forbid"))
+        f_idx += 1
+    for mk, lidx, head, rest, allow_s in macro_props:
+        if mk == "forbid":
+            out.append(_DeclPropSource(mutator.PropertyEntry(f"F{f_idx + 1}", "forbid", f_idx, f"{head} {rest}".strip(), allow_s), lidx, head, rest, "macro_forbid"))
+            f_idx += 1
+
+    e_idx = 0
+    for lidx, head, rest, allow_s in raw_ev:
+        out.append(_DeclPropSource(mutator.PropertyEntry(f"E{e_idx + 1}", "eventually", e_idx, f"{head} {rest}", allow_s), lidx, head, rest, "eventually"))
+        e_idx += 1
+    for mk, lidx, head, rest, allow_s in macro_props:
+        if mk == "eventually":
+            out.append(_DeclPropSource(mutator.PropertyEntry(f"E{e_idx + 1}", "eventually", e_idx, f"{head} {rest}".strip(), allow_s), lidx, head, rest, "macro_eventually"))
+            e_idx += 1
+
+    ae_idx = 0
+    for lidx, head, rest, allow_s in raw_ae:
+        out.append(_DeclPropSource(mutator.PropertyEntry(f"AE{ae_idx + 1}", "always_eventually", ae_idx, f"{head} {rest}", allow_s), lidx, head, rest, "always_eventually"))
+        ae_idx += 1
+    for mk, lidx, head, rest, allow_s in macro_props:
+        if mk == "always_eventually":
+            out.append(_DeclPropSource(mutator.PropertyEntry(f"AE{ae_idx + 1}", "always_eventually", ae_idx, f"{head} {rest}".strip(), allow_s), lidx, head, rest, "macro_always_eventually"))
+            ae_idx += 1
+    return out
+
+
+def generate_property_strengthening_mutants(
+    schema: declarative_domain.DeclarativeSchema,
+    decl_spec: declarative_domain.DeclarativeSpec,
+    resolved_lines: list[bc.SourceLine],
+    prop_sources: list[_DeclPropSource],
+) -> list[tuple[_DeclPropSource, str, str, MutantCase]]:
+    """Generate `(prop_source, prop_kind, check_label, MutantCase)` for Phase 1."""
+    original_lines = [sl.text for sl in resolved_lines]
+    int_domains = {
+        vd.domain_name: vd.values
+        for vd in decl_spec.decls
+        if vd.kind in ("int", "counter") and not vd.is_internal
+    }
+    cases: list[tuple[_DeclPropSource, str, str, MutantCase]] = []
+    seen_texts: set[str] = set()
+
+    def _add(ps: _DeclPropSource, kind: str, lbl: str, new_line: str) -> None:
+        assert ps.line_idx is not None
+        m_text = "\n".join([*original_lines[: ps.line_idx], new_line, *original_lines[ps.line_idx + 1 :]]) + "\n"
+        if m_text in seen_texts:
+            return
+        seen_texts.add(m_text)
+        cases.append((
+            ps,
+            kind,
+            lbl,
+            MutantCase(label=lbl, mutated_text=m_text, allow_redundant=ps.entry.allow_stronger, kind=kind),
+        ))
+
+    for ps in prop_sources:
+        if ps.line_idx is None:
+            continue
+        ent = ps.entry
+        if ps.macro_kind == "forbid":
+            conjs = mutator.split_top_level_and(ps.rest)
+            if len(conjs) >= 2:
+                for c in conjs:
+                    _add(ps, "conjunct_split", f"{ent.id} ({ent.label}) [strengthen conjunct: {ps.head} {c}]", f"{ps.head} {c}")
+            for desc, mut_e in mutator.strengthen_int_comparisons(ps.rest, int_domains, is_invariant=False):
+                _add(ps, "int_boundary", f"{ent.id} ({ent.label}) [{desc}]", f"{ps.head} {mut_e}")
+        elif ps.macro_kind == "macro_forbid":
+            macro = schema.properties[ps.head]
+            if macro.optional_when:
+                body_main, when_str = declarative_domain._strip_optional_when(ps.rest)
+                tail_when = "" if when_str == "true" else f" when {when_str}"
+                if when_str != "true":
+                    _add(ps, "drop_when", f"{ent.id} ({ent.label}) [drop when]", f"{ps.head} {body_main}".strip())
+                    w_conjs = mutator.split_top_level_and(when_str)
+                    if len(w_conjs) >= 2:
+                        for ci, wc in enumerate(w_conjs):
+                            kept = " and ".join(c for j, c in enumerate(w_conjs) if j != ci)
+                            _add(ps, "conjunct_split", f"{ent.id} ({ent.label}) [drop when conjunct: {wc}]", f"{ps.head} {body_main} when {kept}")
+                    for desc, mut_w in mutator.strengthen_int_comparisons(when_str, int_domains, is_invariant=False):
+                        _add(ps, "int_boundary", f"{ent.id} ({ent.label}) [{desc}]", f"{ps.head} {body_main} when {mut_w}")
+            else:
+                body_main = ps.rest
+                tail_when = ""
+            if len(macro.params) == 1 and macro.params[0].kind == "expr":
+                pname = macro.params[0].name
+                expr_tpl = macro.expr.strip()
+                if expr_tpl in (f"{{{pname}}}", f"({{{pname}}})", f"({{{pname}}}) and ({{when}})"):
+                    conjs = mutator.split_top_level_and(body_main)
+                    if len(conjs) >= 2:
+                        for c in conjs:
+                            _add(ps, "conjunct_split", f"{ent.id} ({ent.label}) [strengthen conjunct: {ps.head} {c}{tail_when}]", f"{ps.head} {c}{tail_when}")
+                    for desc, mut_e in mutator.strengthen_int_comparisons(body_main, int_domains, is_invariant=False):
+                        _add(ps, "int_boundary", f"{ent.id} ({ent.label}) [{desc}]", f"{ps.head} {mut_e}{tail_when}")
+                elif expr_tpl in (f"not ({{{pname}}})", f"(not ({{{pname}}})) and ({{when}})"):
+                    imp = mutator.split_top_level_imp(body_main)
+                    if imp is not None:
+                        lhs_p, rhs_q = imp
+                        _add(ps, "invariant_split", f"{ent.id} ({ent.label}) [check antecedent reachable: {lhs_p}]", f"{ps.head} not ({lhs_p}){tail_when}")
+                        _add(ps, "invariant_split", f"{ent.id} ({ent.label}) [strengthen to: {ps.head} {rhs_q}{tail_when}]", f"{ps.head} {rhs_q}{tail_when}")
+                    for desc, mut_e in mutator.strengthen_int_comparisons(body_main, int_domains, is_invariant=True):
+                        _add(ps, "int_boundary", f"{ent.id} ({ent.label}) [{desc}]", f"{ps.head} {mut_e}{tail_when}")
+        elif ps.macro_kind == "always_eventually":
+            imp = mutator.split_top_level_imp(ps.rest)
+            if imp is not None:
+                t_conjs = mutator.split_top_level_and(imp[0])
+                if len(t_conjs) >= 2:
+                    for ci, tc in enumerate(t_conjs):
+                        kept = " and ".join(c for j, c in enumerate(t_conjs) if j != ci)
+                        _add(ps, "trigger_weaken", f"{ent.id} ({ent.label}) [drop trigger conjunct: {tc}]", f"{ps.head} {kept} -> {imp[1]}")
+        elif ps.macro_kind == "macro_always_eventually":
+            macro = schema.properties[ps.head]
+            body_main = ps.rest
+            tail_when = ""
+            if macro.optional_when:
+                body_main, w_s = declarative_domain._strip_optional_when(ps.rest)
+                if w_s != "true":
+                    tail_when = f" when {w_s}"
+            arrow = declarative_domain._split_top_level_arrow(body_main)
+            if arrow is not None:
+                t_conjs = mutator.split_top_level_and(arrow[0])
+                if len(t_conjs) >= 2:
+                    for ci, tc in enumerate(t_conjs):
+                        kept = " and ".join(c for j, c in enumerate(t_conjs) if j != ci)
+                        _add(ps, "trigger_weaken", f"{ent.id} ({ent.label}) [drop trigger conjunct: {tc}]", f"{ps.head} {kept} -> {arrow[1]}{tail_when}")
+    return cases
+
+
+def generate_liveness_support_mutants(
+    schema: declarative_domain.DeclarativeSchema,
+    resolved_lines: list[bc.SourceLine],
+    *,
+    root_source_name: str | None,
+) -> list[MutantCase]:
+    """Disable each transition/action guard (`false`) to detect liveness-essential transitions."""
+    original_lines = [sl.text for sl in resolved_lines]
+    mutants: list[MutantCase] = []
+    seen_texts: set[str] = set()
+    allowed_clause_kws = declarative_domain._CLAUSE_KEYWORDS | {schema.keywords.get("apply", "apply")}
+    in_pool = False
+    pending_allow: str | None = None
+
+    for idx, sl in enumerate(resolved_lines):
+        raw = sl.text
+        hash_idx = raw.find("#")
+        stripped = (raw[:hash_idx] if hash_idx >= 0 else raw).strip()
+        comment_part = raw[hash_idx:] if hash_idx >= 0 else ""
+        if in_pool:
+            pending_allow = None
+            if "}" in stripped:
+                in_pool = False
+            continue
+        if not stripped and not comment_part:
+            pending_allow = None
+            continue
+        if not stripped:
+            pending_allow = _combine_allow_modes(pending_allow, _parse_allow_redundant_mode(comment_part))
+            continue
+        allow_mode = _combine_allow_modes(pending_allow, _parse_allow_redundant_mode(comment_part))
+        pending_allow = None
+
+        parts = stripped.split(None, 1)
+        head = parts[0]
+        rest = parts[1].strip() if len(parts) > 1 else ""
+        canon = schema.surface_to_canonical.get(head)
+        if canon == "pool":
+            if "{" in rest and "}" not in rest.split("{", 1)[1]:
+                in_pool = True
+            continue
+        loc = f"{sl.file}:{sl.line_no}: " if sl.file is not None else ""
+        is_allowed = _allows_mutant_kind(allow_mode, "disable_transition")
+
+        def _push(lbl: str, new_line: str) -> None:
+            m_text = "\n".join([*original_lines[:idx], new_line, *original_lines[idx + 1 :]]) + "\n"
+            if m_text in seen_texts:
+                return
+            seen_texts.add(m_text)
+            mutants.append(MutantCase(label=lbl, mutated_text=m_text, allow_redundant=is_allowed, kind="disable_transition"))
+
+        if canon == "transition" and ":" in rest and "->" in rest:
+            hdr, after_colon = rest.split(":", 1)
+            src_part, after_arrow = after_colon.split("->", 1)
+            after_toks = after_arrow.strip().split(None, 1)
+            if not after_toks:
+                continue
+            dst = after_toks[0]
+            tail = after_toks[1].strip() if len(after_toks) > 1 else ""
+            prefix = f"{head} {hdr.strip()}: {src_part.strip()} -> {dst}"
+            clauses_text = tail
+            if tail == "by" or tail.startswith(("by ", "by\t")):
+                after_by = tail[2:].strip()
+                by_spans = _find_clause_spans(after_by, allowed_clause_kws)
+                if by_spans:
+                    clause_pos = by_spans[0][0]
+                    prefix = f"{prefix} by {after_by[:clause_pos].strip()}"
+                    clauses_text = after_by[clause_pos:].strip()
+                else:
+                    prefix = f"{prefix} by {after_by}"
+                    clauses_text = ""
+            spans = _find_clause_spans(clauses_text, allowed_clause_kws)
+            when_idx = next((k for k, (_s, _e, kw) in enumerate(spans) if kw == "when"), None)
+            if when_idx is not None:
+                ws, we, _ = spans[when_idx]
+                nx = spans[when_idx + 1][0] if when_idx + 1 < len(spans) else len(clauses_text)
+                if clauses_text[we:nx].strip() == "false":
+                    continue
+                new_cl = (clauses_text[:ws] + "when false " + clauses_text[nx:].lstrip()).strip()
+                _push(f"{loc}{stripped}  [disable transition]", f"{prefix} {new_cl}")
+            else:
+                new_line = f"{prefix} when false" + (f" {clauses_text}" if clauses_text else "")
+                _push(f"{loc}{stripped}  [disable transition]", new_line)
+        elif canon == "action" and ":" in rest:
+            hdr, body = rest.split(":", 1)
+            arrow_pos = _split_top_level_arrow_imp(body)
+            if arrow_pos is not None:
+                guard_s = body[:arrow_pos].strip()
+                eff_s = body[arrow_pos + 2 :].strip()
+                if guard_s != "false":
+                    _push(f"{loc}{stripped}  [guard -> false]", f"{head} {hdr.strip()}: false => {eff_s}")
+    return mutants
+
+
 # ------------------------------------------------------------------ Mutant Evaluation
 def _verify_single_mutant(
     schema: declarative_domain.DeclarativeSchema,
@@ -683,6 +899,7 @@ def _verify_single_mutant(
     source_name: str,
     escalate_bound: int | None,
     verify_tv: bool,
+    prop_entries: list[mutator.PropertyEntry] | None = None,
     reference_timeout: float = DEFAULT_MUTANT_TIMEOUT_S,
     max_states: int = declarative_domain.DEFAULT_EXPLICIT_MAX_STATES,
 ) -> MutantOutcome:
@@ -763,7 +980,12 @@ def _verify_single_mutant(
         ):
             hint = f"explicit search saw violation at depth {exp.depth}; try --depth {exp.depth}"
 
+    vprops: tuple[str, ...] = ()
     if raw_status == "VIOLATION":
+        if prop_entries:
+            vprops = tuple(
+                mutator.identify_violated_properties(parsed_xry, prop_entries, pipe_res.trace, pipe_res.loop_start)
+            )
         status = "ASSUME_REQUIRED" if case.kind in _ASSUME_REMOVAL_KINDS else "CAUGHT"
     elif raw_status == "VERIFIED":
         status = "REDUNDANT_ALLOWED" if case.allow_redundant else "SURVIVED"
@@ -772,7 +994,56 @@ def _verify_single_mutant(
     else:
         status = "INCONCLUSIVE"
 
-    return MutantOutcome(case=case, status=status, raw_status=raw_status, detail=hint)
+    return MutantOutcome(case=case, status=status, raw_status=raw_status, detail=hint, violated_properties=vprops)
+
+
+def _eval_mutants_parallel(
+    schema: declarative_domain.DeclarativeSchema,
+    mutants: list[MutantCase],
+    *,
+    source_name: str,
+    escalate_bound: int | None,
+    verify_tv: bool,
+    jobs: int | None,
+    prop_entries: list[mutator.PropertyEntry] | None = None,
+) -> list[MutantOutcome]:
+    if not mutants:
+        return []
+    worker_count = jobs if jobs is not None else min(len(mutants), max(1, min(4, os.cpu_count() or 1)))
+    worker_count = max(1, min(worker_count, len(mutants)))
+    old_limit = sys.getrecursionlimit()
+    if old_limit < 2000:
+        sys.setrecursionlimit(2000)
+    try:
+        if worker_count == 1:
+            return [
+                _verify_single_mutant(
+                    schema,
+                    m,
+                    source_name=source_name,
+                    escalate_bound=escalate_bound,
+                    verify_tv=verify_tv,
+                    prop_entries=prop_entries,
+                )
+                for m in mutants
+            ]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as pool:
+            futs = [
+                pool.submit(
+                    _verify_single_mutant,
+                    schema,
+                    m,
+                    source_name=source_name,
+                    escalate_bound=escalate_bound,
+                    verify_tv=verify_tv,
+                    prop_entries=prop_entries,
+                )
+                for m in mutants
+            ]
+            return [f.result() for f in futs]
+    finally:
+        if old_limit < 2000:
+            sys.setrecursionlimit(old_limit)
 
 
 # ------------------------------------------------------------------ Public Entry Point
@@ -786,6 +1057,11 @@ def run_declarative_meta(
     strict: bool = False,
     verify_mutants_tv: bool = False,
     no_reachability: bool = False,
+    check_properties: bool = False,
+    traceability: bool = False,
+    json_out: Path | None = None,
+    check_liveness_support: bool = False,
+    check_reachability: bool = False,
 ) -> int:
     """Run base verification gate, reachability sanity pass, and parallel domain-level mutation testing."""
     if depth is not None and depth < 0:
@@ -796,6 +1072,8 @@ def run_declarative_meta(
         raise XiryuError("cannot combine --depth and --auto-steps")
     if jobs is not None and jobs < 1:
         raise XiryuError("--jobs must be >= 1")
+    if check_reachability and no_reachability:
+        raise XiryuError("cannot combine --check-reachability and --no-reachability")
 
     schema = declarative_domain.resolve_declarative_schema(domain, "meta --domain")
     text = runner._read_input(spec_path)
@@ -818,6 +1096,8 @@ def run_declarative_meta(
         base_dir=None,
         source_name=source_name,
     )
+    if check_liveness_support and decl_spec.mode not in ("ltl", "ltl_complete"):
+        raise XiryuError("--check-liveness-support requires mode ltl or ltl_complete")
 
     base_auto_steps = auto_steps
     if base_auto_steps is None and depth is not None and decl_spec.mode in ("induction", "ltl_complete"):
@@ -851,7 +1131,7 @@ def run_declarative_meta(
         print("[meta] Reachability: skipped (--no-reachability)")
     else:
         sem_base = domain_tv.parse_semantics(declarative_domain.build_semantics(decl_spec))
-        reach = check_reachability(
+        reach = _run_reachability_check(
             decl_spec,
             sem_base,
             max_states=DEFAULT_REACHABILITY_MAX_STATES,
@@ -896,14 +1176,18 @@ def run_declarative_meta(
                 f"all {st_count} declared state(s) and {act_count} action(s) reachable"
             )
 
-    # 3. Generate Domain-Level Pre-Expansion Mutants
+    # 3. Generate Domain-Level Pre-Expansion Mutants & Property Metadata
+    prop_sources = _extract_declarative_properties(schema, decl_spec, resolved_lines)
+    prop_entries = [ps.entry for ps in prop_sources]
+    track_props = prop_entries if (traceability or json_out is not None) else None
+
     mutants = generate_mutants(
         schema,
         decl_spec,
         resolved_lines,
         root_source_name=source_name,
     )
-    if not mutants:
+    if not mutants and not (check_properties or check_liveness_support):
         print(
             "[meta] FAIL: no mutants generated (no when / guard / apply / assume / rule / deny / fair clauses); "
             "nothing was shown to matter."
@@ -912,43 +1196,15 @@ def run_declarative_meta(
 
     # 4. Parallel Execution of Mutants
     escalate_bound = auto_steps if auto_steps is not None else depth
-    worker_count = jobs if jobs is not None else min(len(mutants), max(1, min(4, os.cpu_count() or 1)))
-    worker_count = max(1, min(worker_count, len(mutants)))
-
-    # Raise recursion limit once around the pool so worker threads never race on setrecursionlimit.
-    old_limit = sys.getrecursionlimit()
-    if old_limit < 2000:
-        sys.setrecursionlimit(2000)
-    try:
-        outcomes: list[MutantOutcome]
-        if worker_count == 1:
-            outcomes = [
-                _verify_single_mutant(
-                    schema,
-                    m,
-                    source_name=source_name,
-                    escalate_bound=escalate_bound,
-                    verify_tv=verify_mutants_tv,
-                )
-                for m in mutants
-            ]
-        else:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as pool:
-                futs = [
-                    pool.submit(
-                        _verify_single_mutant,
-                        schema,
-                        m,
-                        source_name=source_name,
-                        escalate_bound=escalate_bound,
-                        verify_tv=verify_mutants_tv,
-                    )
-                    for m in mutants
-                ]
-                outcomes = [f.result() for f in futs]
-    finally:
-        if old_limit < 2000:
-            sys.setrecursionlimit(old_limit)
+    outcomes = _eval_mutants_parallel(
+        schema,
+        mutants,
+        source_name=source_name,
+        escalate_bound=escalate_bound,
+        verify_tv=verify_mutants_tv,
+        jobs=jobs,
+        prop_entries=track_props,
+    )
 
     caught = 0
     assume_required = 0
@@ -957,8 +1213,16 @@ def run_declarative_meta(
     vacuous = 0
     inconclusive = 0
 
+    weakening_rows: list[dict[str, Any]] = []
     for out in outcomes:
         lbl = domain_tv.printable(out.case.label)
+        weakening_rows.append({
+            "label": lbl,
+            "kind": out.case.kind,
+            "status": out.status,
+            "raw_status": out.raw_status,
+            "violated_properties": list(out.violated_properties),
+        })
         if out.status == "CAUGHT":
             caught += 1
             print(f"[meta] PASS (caught): '{lbl}'")
@@ -991,8 +1255,175 @@ def run_declarative_meta(
         f"inconclusive={inconclusive} reachability_warnings={reach_warnings}{over_budget_suffix}"
     )
 
+    # Phase 1: Property strengthening & antecedent vacuity checks (opt-in)
+    strengthening_rows: list[mutator.PropertyCheckOutcome] = []
+    prop_failures = 0
+    if check_properties:
+        base_xry_spec = bc.parse_spec(declarative_domain.emit_xry(decl_spec))
+        print("[meta] Property strengthening:")
+        for ps in prop_sources:
+            if ps.entry.kind != "always_eventually":
+                continue
+            trig_ast, _ = base_xry_spec.always_eventuallies[ps.entry.index]
+            ant_st, ant_raw = mutator.check_antecedent_reachability(
+                base_xry_spec, trig_ast, depth=escalate_bound
+            )
+            plbl = domain_tv.printable(f"{ps.entry.id}: {ps.entry.label} [antecedent]")
+            if ant_st == "REACHABLE":
+                print(f"[meta]   PASS (property non-trivial): '{plbl}'")
+            elif ps.entry.allow_stronger:
+                print(f"[meta]   STRONGER (allowed): '{plbl}'")
+                ant_st = "STRONGER_ALLOWED"
+            elif ant_st == "ANTECEDENT_FAILURE":
+                tag = "FAIL" if strict else "WARN"
+                print(f"[meta]   {tag} (antecedent failure -> unreachable trigger): '{plbl}'")
+                prop_failures += 1
+            else:
+                tag = "FAIL" if strict else "WARN"
+                print(f"[meta]   {tag} (antecedent -> {ant_raw}): '{plbl}'")
+                prop_failures += 1
+            strengthening_rows.append(
+                mutator.PropertyCheckOutcome(
+                    ps.entry.id, plbl, "antecedent_reachability", ant_st, ant_raw, ps.entry.allow_stronger
+                )
+            )
+
+        prop_mut_specs = generate_property_strengthening_mutants(schema, decl_spec, resolved_lines, prop_sources)
+        prop_outcomes = _eval_mutants_parallel(
+            schema,
+            [mc for _, _, _, mc in prop_mut_specs],
+            source_name=source_name,
+            escalate_bound=escalate_bound,
+            verify_tv=verify_mutants_tv,
+            jobs=jobs,
+        )
+        for (ps, pkind, lbl, _mc), pout in zip(prop_mut_specs, prop_outcomes):
+            plbl = domain_tv.printable(lbl)
+            if pout.raw_status == "VIOLATION":
+                p_st = "NON_TRIVIAL"
+                print(f"[meta]   PASS (property non-trivial): '{plbl}'")
+            elif pout.raw_status == "VERIFIED":
+                if ps.entry.allow_stronger:
+                    p_st = "STRONGER_ALLOWED"
+                    print(f"[meta]   STRONGER (allowed): '{plbl}'")
+                else:
+                    p_st = "STRENGTHENED_SURVIVED"
+                    tag = "FAIL" if strict else "WARN"
+                    print(f"[meta]   {tag} (strengthened -> VERIFIED; vacuity risk): '{plbl}'")
+                    prop_failures += 1
+            else:
+                p_st = "INCONCLUSIVE"
+                tag = "FAIL" if strict else "WARN"
+                print(f"[meta]   {tag} (strengthened -> {pout.raw_status}): '{plbl}'")
+                prop_failures += 1
+            strengthening_rows.append(
+                mutator.PropertyCheckOutcome(ps.entry.id, plbl, pkind, p_st, pout.raw_status, ps.entry.allow_stronger)
+            )
+        if not strengthening_rows:
+            print("[meta]   (no strengthenable property clauses found)")
+
+    # Phase 3A: LTL liveness-support transition checks (opt-in)
+    liveness_rows: list[dict[str, Any]] = []
+    liveness_failures = 0
+    if check_liveness_support:
+        print("[meta] Liveness support:")
+        l_muts = generate_liveness_support_mutants(schema, resolved_lines, root_source_name=source_name)
+        l_outcomes = _eval_mutants_parallel(
+            schema,
+            l_muts,
+            source_name=source_name,
+            escalate_bound=escalate_bound,
+            verify_tv=verify_mutants_tv,
+            jobs=jobs,
+            prop_entries=track_props,
+        )
+        for lout in l_outcomes:
+            llbl = domain_tv.printable(lout.case.label)
+            if lout.raw_status in ("VIOLATION", "VACUOUS"):
+                l_st = "LIVENESS_REQUIRED"
+                print(f"[meta]   PASS (liveness-supporting -> {lout.raw_status}): '{llbl}'")
+            elif lout.raw_status == "VERIFIED":
+                if lout.case.allow_redundant:
+                    l_st = "REDUNDANT_ALLOWED"
+                    print(f"[meta]   REDUNDANT (allowed): '{llbl}'")
+                else:
+                    l_st = "LIVENESS_REDUNDANT"
+                    tag = "FAIL" if strict else "WARN"
+                    print(f"[meta]   {tag} (liveness-redundant -> VERIFIED): '{llbl}'")
+                    liveness_failures += 1
+            else:
+                l_st = "INCONCLUSIVE"
+                tag = "FAIL" if strict else "WARN"
+                print(f"[meta]   {tag} (liveness-support -> {lout.raw_status}): '{llbl}'")
+                liveness_failures += 1
+            liveness_rows.append({
+                "label": llbl,
+                "kind": lout.case.kind,
+                "status": l_st,
+                "raw_status": lout.raw_status,
+                "violated_properties": list(lout.violated_properties),
+            })
+        if not liveness_rows:
+            print("[meta]   (no mutable transitions/actions found)")
+
+    if traceability:
+        for ln in mutator.format_traceability_lines(prop_entries, weakening_rows + liveness_rows, strengthening_rows):
+            print(ln)
+
+    if json_out is not None:
+        prot_by_prop: dict[str, list[str]] = {p.id: [] for p in prop_entries}
+        for row in weakening_rows + liveness_rows:
+            for pid in row.get("violated_properties") or []:
+                prot_by_prop.setdefault(pid, []).append(str(row["label"]))
+        st_by_prop: dict[str, list[mutator.PropertyCheckOutcome]] = {p.id: [] for p in prop_entries}
+        for sr in strengthening_rows:
+            st_by_prop.setdefault(sr.prop_id, []).append(sr)
+        mutator.write_json_report(
+            json_out,
+            {
+                "domain": schema.name,
+                "base_status": base_res.status,
+                "mode": decl_spec.mode,
+                "properties": [
+                    {
+                        "id": p.id,
+                        "kind": p.kind,
+                        "label": domain_tv.printable(p.label),
+                        "allow_stronger": p.allow_stronger,
+                        "protecting_constraints": prot_by_prop.get(p.id, []),
+                        "non_trivial": (
+                            None
+                            if not st_by_prop.get(p.id)
+                            else all(c.status in ("NON_TRIVIAL", "REACHABLE", "STRONGER_ALLOWED") for c in st_by_prop[p.id])
+                        ),
+                    }
+                    for p in prop_entries
+                ],
+                "weakening_mutants": weakening_rows,
+                "property_strengthening": [
+                    {
+                        "prop_id": c.prop_id,
+                        "label": c.label,
+                        "kind": c.kind,
+                        "status": c.status,
+                        "raw_status": c.raw_status,
+                        "allow_stronger": c.allow_stronger,
+                    }
+                    for c in strengthening_rows
+                ],
+                "liveness_support": liveness_rows,
+            },
+        )
+
     if survived > 0:
         return 1
-    if strict and (reach_warnings > 0 or reachability_over_budget or vacuous > 0 or inconclusive > 0):
+    if strict and (
+        reach_warnings > 0
+        or reachability_over_budget
+        or vacuous > 0
+        or inconclusive > 0
+        or prop_failures > 0
+        or liveness_failures > 0
+    ):
         return 1
     return 0
