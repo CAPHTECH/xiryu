@@ -183,6 +183,37 @@ def main() -> None:
         action="store_true",
         help="With --domain, skip the pre-mutation reachability sanity pass",
     )
+    p_meta.add_argument(
+        "--check-properties",
+        "--strengthen-properties",
+        dest="check_properties",
+        action="store_true",
+        help="Check property non-triviality via property strengthening and antecedent reachability",
+    )
+    p_meta.add_argument(
+        "--traceability",
+        action="store_true",
+        help="Print bidirectional Constraint <-> Requirement traceability tables",
+    )
+    p_meta.add_argument(
+        "--json-out",
+        "--traceability-json",
+        dest="json_out",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Write structured meta & traceability JSON report to PATH",
+    )
+    p_meta.add_argument(
+        "--check-liveness-support",
+        action="store_true",
+        help="In LTL modes, verify actions/transitions actively support liveness by disabling each guard",
+    )
+    p_meta.add_argument(
+        "--check-reachability",
+        action="store_true",
+        help="Run DRAT-certified bounded action reachability check in raw .xry mode (default in --domain mode)",
+    )
 
     p_forge = sub.add_parser("forge", help="Generate .xry from requirements.md and verify")
     p_forge.add_argument("requirements", type=Path)
@@ -768,7 +799,15 @@ def _dispatch(args: argparse.Namespace) -> None:
             ]
             if bad_flags:
                 raise XiryuError(f"{' / '.join(bad_flags)} require --domain")
-            ok = run_meta_verification(args.spec, depth=args.depth)
+            ok = run_meta_verification(
+                args.spec,
+                depth=args.depth,
+                check_properties=bool(args.check_properties),
+                traceability=bool(args.traceability),
+                json_out=args.json_out,
+                check_liveness_support=bool(args.check_liveness_support),
+                check_reachability=bool(args.check_reachability),
+            )
             sys.exit(0 if ok else 1)
         sys.exit(
             _domain_guard(
@@ -781,6 +820,11 @@ def _dispatch(args: argparse.Namespace) -> None:
                     strict=bool(args.strict),
                     verify_mutants_tv=bool(args.verify_mutants_tv),
                     no_reachability=bool(args.no_reachability),
+                    check_properties=bool(args.check_properties),
+                    traceability=bool(args.traceability),
+                    json_out=args.json_out,
+                    check_liveness_support=bool(args.check_liveness_support),
+                    check_reachability=bool(args.check_reachability),
                 )
             )
         )
