@@ -415,7 +415,16 @@ pub fn solve_and_certify(cfg: &SolverConfig, compiled: &CompiledCnf) -> Result<S
             })?;
 
             match k_status.code() {
-                Some(0) => Ok(SolveOutcome::Unsat(k_stdout.trim().to_string())),
+                Some(0) => {
+                    let trimmed = k_stdout.trim();
+                    if !trimmed.contains("VERIFIED") {
+                        Ok(SolveOutcome::Rejected(
+                            "xiryu-kernel exited 0 without VERIFIED confirmation".to_string(),
+                        ))
+                    } else {
+                        Ok(SolveOutcome::Unsat(trimmed.to_string()))
+                    }
+                }
                 Some(1) | Some(2) => Ok(SolveOutcome::Rejected(k_stderr.trim().to_string())),
                 _ => Err(SolveError::Tool(abnormal_msg(
                     "xiryu-kernel",

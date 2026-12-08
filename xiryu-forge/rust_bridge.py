@@ -32,7 +32,7 @@ import runner
 from runner import SolverError, ToolError, ToolNotFoundError, VerifyResult, XiryuError
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-FORGE_PROTOCOL = "xiryu-forge protocol 1"
+FORGE_PROTOCOL = "xiryu-forge protocol 2"
 STALE_FORGE_MSG = "xiryu-forge binary is stale or incompatible; run cd xiryu-forge-rs && cargo build --release"
 _forge_protocol_ok: set[tuple] = set()
 _WORKER_LOCK = threading.Lock()
@@ -785,4 +785,360 @@ def explore_rust(
         status=data["status"],
         depth=data.get("depth"),
         states=int(data["states"]),
+    )
+
+
+def refine_obligations_rust(
+    design: bc.Spec,
+    req: bc.Spec,
+    mapping: Any,
+    *,
+    stop_on_first: bool = False,
+    forge_bin_path: Path | None = None,
+) -> Any:
+    """Run `refine` obligations via `xiryu-forge` and yield `refine.Result` objects.
+
+    Raises `refine.VacuousDesign` on vacuous design after yielding `DRuleInit`.
+    Falls back (returns normally without yielding) ONLY on `_CannotSerialize` when
+    neither `XIRYU_REQUIRE_RUST_FORGE=1` nor `XIRYU_FORGE` is set.
+    """
+    import refine
+
+    if req.mode not in ("bmc", "induction"):
+        raise bc.XrySpecError(f"requirements must use mode bmc or induction, not {req.mode}")
+
+    design_atom_slot = {a: i for i, a in enumerate(design.atoms)}
+    design_act_slot = {a.name: i for i, a in enumerate(design.actions)}
+    try:
+        design_json = serialize_spec(design)
+        req_json = serialize_spec(req)
+        mapping_preds = [
+            _ast_to_json(mapping.predicates[atom], design_atom_slot, design_act_slot)
+            for atom in req.atoms
+        ]
+    except _CannotSerialize as e:
+        if _require_rust_requested():
+            raise ToolError(f"xiryu-forge cannot serialize refine input ({e})") from e
+        return None
+
+    cadical = runner.find_cadical()
+    kernel = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+    data = _invoke_forge(
+        "refine",
+        {
+            "design": design_json,
+            "req": req_json,
+            "mapping_predicates": mapping_preds,
+            "stop_on_first": bool(stop_on_first),
+        },
+        forge_bin_path=forge_bin_path,
+        cadical_path=cadical,
+        kernel_path=kernel,
+        threads=_default_threads(),
+        kernel_protocol_verified=True,
+    )
+
+    actions = design.actions or (None,)
+    exp_jobs = [
+        refine.Obligation("DRuleInit"),
+        *(refine.Obligation("DRuleStep", a) for a in actions),
+        refine.Obligation("MapTotal"),
+        refine.Obligation("Init"),
+        refine.Obligation("Rule"),
+        *(refine.Obligation("Step", a) for a in actions),
+    ]
+    exp_names = [j.name for j in exp_jobs]
+
+    if data.get("status") != "OK" or type(data.get("vacuous")) is not bool:
+        raise XiryuError("refine: internal error: malformed response from xiryu-forge")
+    raw_results = data.get("results")
+    if not isinstance(raw_results, list) or not raw_results or len(raw_results) > len(exp_jobs):
+        raise XiryuError("refine: internal error: malformed results list from xiryu-forge")
+    got_names = [r.get("name") if isinstance(r, dict) else None for r in raw_results]
+    if got_names != exp_names[: len(raw_results)]:
+        raise XiryuError(
+            f"refine: internal error: obligation order mismatch from xiryu-forge "
+            f"(expected {exp_names[:len(raw_results)]}, got {got_names})"
+        )
+
+    vacuous = bool(data["vacuous"])
+    if vacuous:
+        if len(raw_results) != 1 or raw_results[0].get("status") != "UNSAT":
+            raise XiryuError("refine: internal error: malformed vacuous response from xiryu-forge")
+        def _gen_vacuous():
+            yield refine.Result("DRuleInit")
+            raise refine.VacuousDesign(
+                "refine: vacuous design: no legal initial state (init and rules are inconsistent)"
+            )
+        return _gen_vacuous()
+
+    first_row = raw_results[0]
+    first_st = first_row.get("status")
+    if first_st == "SAT":
+        trace = first_row.get("trace")
+        if len(raw_results) != 1 or not isinstance(trace, list) or len(trace) != 1:
+            raise XiryuError("refine: internal error: malformed DRuleInit witness from xiryu-forge")
+        mapped = refine._replay(exp_jobs[0], design, req, mapping, trace)
+        def _gen_drule_fail():
+            yield refine.Result("DRuleInit", trace, mapped)
+        return _gen_drule_fail()
+    if first_st != "UNSAT":
+        raise XiryuError(f"refine: internal error: unexpected DRuleInit status {first_st!r}")
+
+    # DRuleInit was UNSAT and not vacuous: verify InitialState witness & obligation completeness.
+    init_state = data.get("init_state")
+    if (
+        not isinstance(init_state, dict)
+        or not refine._holds(design.inits + design.rules, init_state)
+    ):
+        raise XiryuError("refine: internal error: initial state SAT model did not replay")
+
+    has_sat = any(isinstance(r, dict) and r.get("status") == "SAT" for r in raw_results)
+    if len(raw_results) < len(exp_jobs) and not has_sat:
+        raise XiryuError("refine: internal error: incomplete obligation results from xiryu-forge")
+
+    parsed_results: list[Any] = []
+    for idx, row in enumerate(raw_results):
+        job = exp_jobs[idx]
+        st = row.get("status")
+        if st == "UNSAT":
+            parsed_results.append(refine.Result(job.name))
+            continue
+        if st == "SAT":
+            trace = row.get("trace")
+            exp_len = 2 if job.is_step else 1
+            if not isinstance(trace, list) or len(trace) != exp_len or not all(isinstance(s, dict) for s in trace):
+                raise XiryuError(f"refine: internal error: malformed SAT witness for {job.name}")
+            mapped = refine._replay(job, design, req, mapping, trace)
+            parsed_results.append(refine.Result(job.name, trace, mapped))
+            if job.kind in ("DRuleInit", "MapTotal") or stop_on_first:
+                if idx + 1 != len(raw_results):
+                    raise XiryuError("refine: internal error: trailing results after stopping failure")
+                break
+            continue
+        raise XiryuError(f"refine: internal error: unexpected status {st!r} for {job.name}")
+
+    def _gen_all():
+        yield from parsed_results
+
+    return _gen_all()
+
+
+def solve_cnf_batch_rust(
+    problems: list[tuple[list[list[int]], int]],
+    *,
+    cadical_path: str,
+    kernel_path: str,
+    forge_bin_path: Path | None = None,
+) -> tuple[str, list[dict[int, bool] | None] | str]:
+    """Solve a batch of `(clauses, num_vars)` problems via `xiryu-forge solve_cnf_batch`."""
+    payload = {
+        "problems": [{"num_vars": nv, "clauses": cls} for cls, nv in problems],
+    }
+    data = _invoke_forge(
+        "solve_cnf_batch",
+        payload,
+        forge_bin_path=forge_bin_path,
+        cadical_path=cadical_path,
+        kernel_path=kernel_path,
+        threads=_default_threads(),
+        kernel_protocol_verified=True,
+    )
+    status = data.get("status")
+    if status == "REJECTED":
+        detail = str(data.get("detail") or "xiryu-kernel rejected DRAT proof")
+        return "REJECTED", detail
+    if status != "OK":
+        raise ToolError(f"unexpected solve_cnf_batch status {status!r}")
+    rows = data.get("results")
+    if not isinstance(rows, list) or len(rows) != len(problems):
+        raise ToolError("malformed solve_cnf_batch results from xiryu-forge")
+    decoded: list[dict[int, bool] | None] = []
+    for idx, ((_, nv), row) in enumerate(zip(problems, rows)):
+        if row is None:
+            decoded.append(None)
+            continue
+        if (
+            not isinstance(row, list)
+            or len(row) != nv
+            or any(type(b) is not bool for b in row)
+        ):
+            raise ToolError(f"malformed SAT assignment for batch problem {idx}")
+        decoded.append({v: val for v, val in enumerate(row, 1)})
+    return "OK", decoded
+
+
+class StructureBfsSummary:
+    """Lazy wrapper around `xiryu-forge structure_bfs` summary preserving `_BFSGraph` reachability API."""
+
+    def __init__(
+        self,
+        sem_vars: tuple[Any, ...],
+        num_states: int,
+        truncated: bool,
+        scc_count: int,
+        bottom_scc_count: int,
+        deadlock_count: int,
+        deadlock_samples: list[dict[str, Any]],
+        trap_scc_count: int,
+        trap_samples: list[tuple[str, int, list[dict[str, Any]]]],
+        info_absorbing_sizes: list[int],
+        pair_results: list[tuple[bool | None, tuple[dict[str, Any], bool] | None, bool]],
+        reachable_flat: list[int] | None,
+    ) -> None:
+        self.sem_vars = sem_vars
+        self.num_states = num_states
+        self.truncated = truncated
+        self.scc_count = scc_count
+        self.bottom_scc_count = bottom_scc_count
+        self.deadlock_count = deadlock_count
+        self.deadlock_samples = deadlock_samples
+        self.trap_scc_count = trap_scc_count
+        self.trap_samples = trap_samples
+        self.info_absorbing_sizes = info_absorbing_sizes
+        self.pair_results = pair_results
+        self._reachable_flat = reachable_flat
+        self._reach_set: set[tuple[int, ...]] | None = None
+        self._val_maps = [
+            None if v.kind == "bool" else {(type(val), val): i for i, val in enumerate(v.values)}
+            for v in sem_vars
+        ]
+
+    def _encode_state(self, state: dict[str, Any]) -> tuple[int, ...] | None:
+        out: list[int] = []
+        for v, vmap in zip(self.sem_vars, self._val_maps):
+            raw = state[v.name]
+            if v.kind == "bool":
+                if type(raw) is not bool:
+                    return None
+                out.append(0 if raw else 1)
+            else:
+                assert vmap is not None
+                idx = vmap.get((type(raw), raw))
+                if idx is None:
+                    return None
+                out.append(idx)
+        return tuple(out)
+
+    def reachability_tag(self, state: dict[str, Any]) -> str:
+        if self._reachable_flat is not None:
+            if self._reach_set is None:
+                nvars = len(self.sem_vars)
+                flat = self._reachable_flat
+                if nvars == 0:
+                    self._reach_set = {()} if self.num_states > 0 else set()
+                else:
+                    self._reach_set = {
+                        tuple(flat[i : i + nvars]) for i in range(0, len(flat), nvars)
+                    }
+            key = self._encode_state(state)
+            if key is not None and key in self._reach_set:
+                return "reachable"
+        if not self.truncated:
+            return "unreachable from init"
+        return "reachability unknown (BFS truncated)"
+
+
+def structure_bfs_rust(
+    sem: Any,
+    has_declared_actions: bool,
+    max_states: int,
+    fallback_init_state: dict[str, Any],
+    terminal_bexpr: tuple[Any, ...],
+    has_explicit_terminal: bool,
+    comm_pairs: list[tuple[int, int]],
+    need_reachability: bool,
+    *,
+    forge_bin_path: Path | None = None,
+) -> StructureBfsSummary | None:
+    """Run explicit BFS + Tarjan SCC + pair reachability summaries via `xiryu-forge`."""
+    try:
+        sem_json = serialize_semantics(sem)
+        term_json = _bexpr_to_json(terminal_bexpr)
+    except _CannotSerialize as e:
+        if _require_rust_requested():
+            raise ToolError(f"xiryu-forge cannot serialize structure BFS input ({e})") from e
+        return None
+
+    fb_indices: list[int] = []
+    for v in sem.vars:
+        raw = fallback_init_state[v.name]
+        if v.kind == "bool":
+            fb_indices.append(0 if raw else 1)
+        else:
+            vmap = {(type(val), val): i for i, val in enumerate(v.values)}
+            idx = vmap.get((type(raw), raw))
+            if idx is None:
+                raise ToolError(f"fallback_init_state invalid value {raw!r} for {v.name!r}")
+            fb_indices.append(idx)
+
+    data = _invoke_forge(
+        "structure_bfs",
+        {
+            "semantics": sem_json,
+            "has_declared_actions": bool(has_declared_actions),
+            "max_states": int(max_states),
+            "fallback_init_state": fb_indices,
+            "terminal_bexpr": term_json,
+            "has_explicit_terminal": bool(has_explicit_terminal),
+            "comm_pairs": [[a, b] for a, b in comm_pairs],
+            "need_reachability": bool(need_reachability),
+        },
+        forge_bin_path=forge_bin_path,
+    )
+
+    if data.get("status") != "OK":
+        raise ToolError(f"unexpected structure_bfs status {data.get('status')!r}")
+    nvars = len(sem.vars)
+    if data.get("num_vars") != nvars:
+        raise ToolError("malformed structure_bfs num_vars")
+
+    def _decode_state_idx(row: Any) -> dict[str, Any]:
+        if not isinstance(row, list) or len(row) != nvars:
+            raise ToolError("malformed state indices from xiryu-forge structure_bfs")
+        out: dict[str, Any] = {}
+        for v, idx in zip(sem.vars, row):
+            if type(idx) is not int or not (0 <= idx < len(v.values)):
+                raise ToolError("state index out of range from xiryu-forge structure_bfs")
+            out[v.name] = v.values[idx]
+        return out
+
+    dl_samples = [_decode_state_idx(r) for r in data.get("deadlock_samples", [])]
+    traps: list[tuple[str, int, list[dict[str, Any]]]] = []
+    for tr in data.get("trap_samples", []):
+        if not isinstance(tr, dict):
+            raise ToolError("malformed trap sample from xiryu-forge structure_bfs")
+        traps.append((
+            str(tr["kind"]),
+            int(tr["total_len"]),
+            [_decode_state_idx(s) for s in tr["states"]],
+        ))
+    pair_res: list[tuple[bool | None, tuple[dict[str, Any], bool] | None, bool]] = []
+    for pr in data.get("pair_results", []):
+        if not isinstance(pr, dict):
+            raise ToolError("malformed pair result from xiryu-forge structure_bfs")
+        aw = pr.get("asym_witness")
+        asym_dec = None
+        if aw is not None:
+            asym_dec = (_decode_state_idx(aw["state"]), bool(aw["ab_first"]))
+        pair_res.append((pr.get("rel_eq"), asym_dec, bool(pr.get("has_reachable_2step"))))
+
+    reach_flat = data.get("reachable_flat")
+    if reach_flat is not None:
+        if not isinstance(reach_flat, list) or (nvars > 0 and len(reach_flat) != int(data["num_states"]) * nvars):
+            raise ToolError("malformed reachable_flat from xiryu-forge structure_bfs")
+
+    return StructureBfsSummary(
+        sem_vars=sem.vars,
+        num_states=int(data["num_states"]),
+        truncated=bool(data["truncated"]),
+        scc_count=int(data["scc_count"]),
+        bottom_scc_count=int(data["bottom_scc_count"]),
+        deadlock_count=int(data["deadlock_count"]),
+        deadlock_samples=dl_samples,
+        trap_scc_count=int(data["trap_scc_count"]),
+        trap_samples=traps,
+        info_absorbing_sizes=[int(x) for x in data.get("info_absorbing_sizes", [])],
+        pair_results=pair_res,
+        reachable_flat=reach_flat,
     )

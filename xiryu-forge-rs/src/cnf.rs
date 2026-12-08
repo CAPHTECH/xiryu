@@ -261,7 +261,7 @@ fn parse_pair_list(j: Option<&Json>) -> Result<Vec<(BoolAst, BoolAst)>, String> 
     Ok(out)
 }
 
-fn validate_ast(root: &BoolAst, num_atoms: usize, num_actions: usize) -> Result<(), String> {
+pub(crate) fn validate_ast(root: &BoolAst, num_atoms: usize, num_actions: usize) -> Result<(), String> {
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
         match node {
@@ -293,7 +293,7 @@ fn validate_ast(root: &BoolAst, num_atoms: usize, num_actions: usize) -> Result<
     Ok(())
 }
 
-fn checked_vid(v: usize) -> Result<i32, String> {
+pub(crate) fn checked_vid(v: usize) -> Result<i32, String> {
     i32::try_from(v).map_err(|_| format!("DIMACS variable id {v} overflows i32"))
 }
 
@@ -664,7 +664,7 @@ pub fn to_nnf(node: &BoolAst, neg: bool) -> BoolAst {
 }
 
 pub trait EmitterEnv {
-    fn lit_id(&self, t: usize, positive: bool, is_next: bool, atom_idx: usize) -> i32;
+    fn lit_id(&self, t: usize, positive: bool, is_next: bool, atom_idx: usize) -> Result<i32, String>;
     fn act_id(&self, t: usize, positive: bool, act_idx: usize) -> Result<i32, String>;
 }
 
@@ -695,7 +695,7 @@ impl<'a, E: EmitterEnv> CnfEmitter<'a, E> {
                 positive,
                 is_next,
                 atom_idx,
-            } => Ok(self.env.lit_id(t, *positive, *is_next, *atom_idx)),
+            } => self.env.lit_id(t, *positive, *is_next, *atom_idx),
             BoolAst::ActionTaken {
                 positive, act_idx, ..
             } => self.env.act_id(t, *positive, *act_idx),
@@ -829,14 +829,10 @@ impl BaseEnv {
 }
 
 impl EmitterEnv for BaseEnv {
-    fn lit_id(&self, t: usize, positive: bool, is_next: bool, atom_idx: usize) -> i32 {
+    fn lit_id(&self, t: usize, positive: bool, is_next: bool, atom_idx: usize) -> Result<i32, String> {
         let step = if is_next { t + 1 } else { t };
-        let vid = (step * self.width + atom_idx + 1) as i32;
-        if positive {
-            vid
-        } else {
-            -vid
-        }
+        let vid = checked_vid(step * self.width + atom_idx + 1)?;
+        Ok(if positive { vid } else { -vid })
     }
 
     fn act_id(&self, t: usize, positive: bool, act_idx: usize) -> Result<i32, String> {

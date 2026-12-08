@@ -12,6 +12,7 @@ import domain_engine
 import domain_tv
 from domain_tv import _eval_a
 import runner
+import rust_bridge
 
 
 @dataclass(frozen=True)
@@ -431,10 +432,29 @@ def _check_nonvacuous(design: bc.Spec) -> None:
         raise runner.XiryuError("refine: internal error: initial state SAT model did not replay")
 
 
-def obligations(design: bc.Spec, req: bc.Spec, mapping: StateMap) -> Iterator[Result]:
+def obligations(
+    design: bc.Spec,
+    req: bc.Spec,
+    mapping: StateMap,
+    *,
+    stop_on_first: bool = False,
+) -> Iterator[Result]:
     """Check induction, initial satisfiability and refinement; CLI stops at the first failure."""
     if req.mode not in ("bmc", "induction"):
         raise bc.XrySpecError(f"requirements must use mode bmc or induction, not {req.mode}")
+    if runner._forge_hooks_unpatched():
+        forge_bin = rust_bridge.active_forge_bin()
+        if forge_bin is not None:
+            rust_gen = rust_bridge.refine_obligations_rust(
+                design,
+                req,
+                mapping,
+                stop_on_first=stop_on_first,
+                forge_bin_path=forge_bin,
+            )
+            if rust_gen is not None:
+                yield from rust_gen
+                return
     actions = design.actions or (None,)
     jobs = [Obligation("DRuleInit"), *(Obligation("DRuleStep", a) for a in actions),
             Obligation("MapTotal"), Obligation("Init"), Obligation("Rule"),
@@ -450,7 +470,7 @@ def obligations(design: bc.Spec, req: bc.Spec, mapping: StateMap) -> Iterator[Re
         if status != "SAT" or trace is None:
             raise runner.XiryuError(f"refine: {job.name}: no certified verdict ({status}): {detail}")
         yield Result(job.name, trace, _replay(job, design, req, mapping, trace))
-        if job.kind in ("DRuleInit", "MapTotal"):
+        if job.kind in ("DRuleInit", "MapTotal") or stop_on_first:
             return
 
 
@@ -541,7 +561,7 @@ def run(
         raise
     except ValueError as e:
         raise bc.XrySpecError(f"{map_path}: invalid mapping: {e}") from e
-    for result in obligations(design, req, mapping):
+    for result in obligations(design, req, mapping, stop_on_first=True):
         if result.design is not None:
             ob_name = _format_obligation_name(result.name, design_decl)
             lines = [f"REFINEMENT VIOLATION: {ob_name}"]

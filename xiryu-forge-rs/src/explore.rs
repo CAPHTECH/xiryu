@@ -29,7 +29,7 @@ impl ExploreError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Layer {
+pub(crate) enum Layer {
     Cur,
     Next,
 }
@@ -43,11 +43,11 @@ fn check_deadline(deadline: Option<Instant>) -> Result<(), ExploreError> {
     Ok(())
 }
 
-fn fold(e: &BExpr) -> BExpr {
+pub(crate) fn fold(e: &BExpr) -> BExpr {
     subst(e, None, &[])
 }
 
-fn subst(e: &BExpr, layer: Option<Layer>, s: &[usize]) -> BExpr {
+pub(crate) fn subst(e: &BExpr, layer: Option<Layer>, s: &[usize]) -> BExpr {
     match e {
         BExpr::Const(v) => BExpr::Const(*v),
         BExpr::Cur(vi, vali) => {
@@ -156,7 +156,7 @@ fn eval3(e: &BExpr, layer: Layer, asg: &[Option<usize>]) -> Result<Option<bool>,
     }
 }
 
-fn models(
+pub(crate) fn models(
     sem: &BSemantics,
     e: &BExpr,
     layer: Layer,

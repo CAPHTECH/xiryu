@@ -386,14 +386,10 @@ struct SideAEnv {
 }
 
 impl EmitterEnv for SideAEnv {
-    fn lit_id(&self, t: usize, positive: bool, is_next: bool, atom_idx: usize) -> i32 {
+    fn lit_id(&self, t: usize, positive: bool, is_next: bool, atom_idx: usize) -> Result<i32, String> {
         let step = if is_next { t + 1 } else { t };
         let vid = (step * self.width + atom_idx + 1) as i32;
-        if positive {
-            vid
-        } else {
-            -vid
-        }
+        Ok(if positive { vid } else { -vid })
     }
 
     fn act_id(&self, t: usize, positive: bool, act_idx: usize) -> Result<i32, String> {
