@@ -12,7 +12,10 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import shutil
+import signal
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -27,8 +30,43 @@ FORGE_PROTOCOL = "xiryu-forge protocol 1"
 STALE_FORGE_MSG = "xiryu-forge binary is stale or incompatible; run cd xiryu-forge-rs && cargo build --release"
 _forge_protocol_ok: set[tuple] = set()
 _WORKER_LOCK = threading.Lock()
-# (pid, forge_bin_str, tmpdir_val, Popen)
-_WORKER: tuple[int, str, str, subprocess.Popen[bytes]] | None = None
+_REQ_SEQ = 0
+# (pid, forge_bin_str, py_tempdir, env_tmpdir, Popen, worker_tmpdir)
+_WORKER: tuple[int, str, str, str, subprocess.Popen[bytes], str] | None = None
+
+
+def _sweep_worker_tempdirs(proc_pid: int, temp_root: str) -> None:
+    if not temp_root:
+        return
+    prefix = f"xiryu-rs-{proc_pid}-"
+    try:
+        for name in os.listdir(temp_root):
+            if name.startswith(prefix):
+                shutil.rmtree(os.path.join(temp_root, name), ignore_errors=True)
+    except OSError:
+        pass
+
+
+def _close_proc_now(proc: subprocess.Popen[bytes], worker_tmpdir: str = "") -> None:
+    for pipe in (proc.stdin, proc.stdout):
+        if pipe is not None:
+            try:
+                pipe.close()
+            except OSError:
+                pass
+    try:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=1.0)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    _sweep_worker_tempdirs(proc.pid, worker_tmpdir)
 
 
 def close_worker() -> None:
@@ -39,7 +77,7 @@ def close_worker() -> None:
         _WORKER = None
     if entry is None:
         return
-    proc = entry[3]
+    proc, worker_tmpdir = entry[4], entry[5]
     try:
         if proc.stdin is not None:
             proc.stdin.close()
@@ -49,9 +87,12 @@ def close_worker() -> None:
         proc.wait(timeout=1.0)
     except subprocess.TimeoutExpired:
         try:
-            proc.kill()
-        except OSError:
-            pass
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.kill()
+            except OSError:
+                pass
         try:
             proc.wait(timeout=1.0)
         except OSError:
@@ -63,6 +104,35 @@ def close_worker() -> None:
             proc.stdout.close()
     except OSError:
         pass
+    _sweep_worker_tempdirs(proc.pid, worker_tmpdir)
+
+
+def terminate_worker_now() -> None:
+    """Signal-handler-safe immediate SIGKILL + tempdir removal for the active serve worker."""
+    global _WORKER
+    entry = _WORKER
+    _WORKER = None
+    if entry is None:
+        return
+    proc, worker_tmpdir = entry[4], entry[5]
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            os.kill(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    try:
+        proc.wait(timeout=0.5)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    for pipe in (proc.stdin, proc.stdout):
+        if pipe is not None:
+            try:
+                pipe.close()
+            except OSError:
+                pass
+    _sweep_worker_tempdirs(proc.pid, worker_tmpdir)
 
 
 atexit.register(close_worker)
@@ -70,12 +140,13 @@ atexit.register(close_worker)
 
 def _reset_worker_after_fork() -> None:
     """Drop inherited parent worker handle in a forked child without killing parent's worker."""
-    global _WORKER, _WORKER_LOCK
+    global _WORKER, _WORKER_LOCK, _REQ_SEQ
     entry = _WORKER
     _WORKER = None
     _WORKER_LOCK = threading.Lock()
+    _REQ_SEQ = 0
     if entry is not None:
-        proc = entry[3]
+        proc = entry[4]
         # Disarm Popen.__del__ in the child so GC never waits on or warns about parent's worker.
         proc._child_created = False
         if proc.returncode is None:
@@ -164,10 +235,15 @@ def _default_threads() -> int:
     if env_threads:
         try:
             n = int(env_threads)
-            if n >= 1:
-                return min(8, n)
-        except ValueError:
-            pass
+        except ValueError as e:
+            raise ToolError(
+                f"invalid XIRYU_FORGE_THREADS={env_threads!r} (expected positive integer)"
+            ) from e
+        if n < 1:
+            raise ToolError(
+                f"invalid XIRYU_FORGE_THREADS={env_threads!r} (expected positive integer)"
+            )
+        return min(8, n)
     if hasattr(os, "sched_getaffinity"):
         try:
             n = len(os.sched_getaffinity(0))
@@ -339,74 +415,73 @@ def serialize_semantics(sem: Any) -> dict[str, Any]:
     }
 
 
-def _close_proc_now(proc: subprocess.Popen[bytes]) -> None:
-    for pipe in (proc.stdin, proc.stdout):
-        if pipe is not None:
-            try:
-                pipe.close()
-            except OSError:
-                pass
-    try:
-        if proc.poll() is None:
-            proc.kill()
-    except OSError:
-        pass
-    try:
-        proc.wait(timeout=1.0)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+def _require_rust_requested() -> bool:
+    return (
+        os.environ.get("XIRYU_REQUIRE_RUST_FORGE", "").strip() == "1"
+        or bool(os.environ.get("XIRYU_FORGE", "").strip())
+    )
 
 
 def _invoke_forge(
     subcmd: str,
     payload: dict[str, Any],
     *,
+    forge_bin_path: Path | None = None,
     cadical_path: str | None = None,
     kernel_path: str | None = None,
     threads: int | None = None,
     kernel_protocol_verified: bool = False,
 ) -> dict[str, Any]:
-    global _WORKER
-    forge_bin = _require_forge(resolve_forge_bin())
-    req_obj: dict[str, Any] = {"cmd": subcmd, "payload": payload}
-    if cadical_path is not None:
-        req_obj["cadical"] = cadical_path
-    if kernel_path is not None:
-        req_obj["kernel"] = kernel_path
-    if threads is not None:
-        req_obj["threads"] = threads
-    if kernel_protocol_verified:
-        req_obj["kernel_protocol_verified"] = True
-    req_line = json.dumps(req_obj, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n"
+    global _WORKER, _REQ_SEQ
+    forge_bin = _require_forge(forge_bin_path if forge_bin_path is not None else resolve_forge_bin())
 
     pid = os.getpid()
-    tmpdir = os.environ.get("TMPDIR", "")
+    py_tempdir = tempfile.gettempdir()
+    env_tmpdir = os.environ.get("TMPDIR", "")
     raw_line = b""
     rc_err: int | None = None
     with _WORKER_LOCK:
+        _REQ_SEQ += 1
+        req_id = _REQ_SEQ
+        req_obj: dict[str, Any] = {"req_id": req_id, "cmd": subcmd, "payload": payload}
+        if cadical_path is not None:
+            req_obj["cadical"] = cadical_path
+        if kernel_path is not None:
+            req_obj["kernel"] = kernel_path
+        if threads is not None:
+            req_obj["threads"] = threads
+        if kernel_protocol_verified:
+            req_obj["kernel_protocol_verified"] = True
+        req_line = json.dumps(req_obj, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n"
+
         entry = _WORKER
         if (
             entry is None
             or entry[0] != pid
             or entry[1] != forge_bin
-            or entry[2] != tmpdir
-            or entry[3].poll() is not None
+            or entry[2] != py_tempdir
+            or entry[3] != env_tmpdir
+            or entry[4].poll() is not None
         ):
             if entry is not None:
                 _WORKER = None
-                _close_proc_now(entry[3])
+                _close_proc_now(entry[4], entry[5])
+            worker_tmpdir = py_tempdir
+            child_env = dict(os.environ, TMPDIR=worker_tmpdir)
             try:
                 proc = subprocess.Popen(
-                    [forge_bin, "serve"],
+                    [forge_bin, "serve", "--parent-pid", str(pid)],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
+                    env=child_env,
+                    start_new_session=True,
                 )
             except OSError as e:
                 raise ToolError(f"cannot run xiryu-forge ({forge_bin}): {e.strerror or e}") from e
-            entry = (pid, forge_bin, tmpdir, proc)
+            entry = (pid, forge_bin, py_tempdir, env_tmpdir, proc, worker_tmpdir)
             _WORKER = entry
-        proc = entry[3]
+        proc, worker_tmpdir = entry[4], entry[5]
         assert proc.stdin is not None and proc.stdout is not None
         try:
             proc.stdin.write(req_line)
@@ -414,9 +489,15 @@ def _invoke_forge(
             raw_line = proc.stdout.readline()
         except OSError:
             raw_line = b""
+        except BaseException:
+            # Must discard worker on SIGALRM / KeyboardInterrupt / any abort so unread pipe
+            # output from the interrupted request can never desync subsequent requests.
+            _WORKER = None
+            _close_proc_now(proc, worker_tmpdir)
+            raise
         if not raw_line:
             _WORKER = None
-            _close_proc_now(proc)
+            _close_proc_now(proc, worker_tmpdir)
             rc_err = proc.returncode if proc.returncode is not None else -1
 
     if not raw_line:
@@ -433,6 +514,14 @@ def _invoke_forge(
         data = json.loads(line_str)
     except json.JSONDecodeError as e:
         raise ToolError(f"xiryu-forge wrote invalid JSON: {e}") from e
+    if type(data.get("req_id")) is not int or data.get("req_id") != req_id:
+        with _WORKER_LOCK:
+            if _WORKER is not None and _WORKER[4] is proc:
+                _WORKER = None
+            _close_proc_now(proc, worker_tmpdir)
+        raise ToolError(
+            f"xiryu-forge response req_id mismatch (expected {req_id}, got {data.get('req_id')!r})"
+        )
     err_kind = data.get("error_kind")
     if err_kind is not None:
         msg = str(data.get("message", "xiryu-forge error"))
@@ -447,15 +536,24 @@ def _invoke_forge(
     return data
 
 
-def verify_spec_rust(spec: bc.Spec, cadical_path: str, kernel_path: str) -> VerifyResult | None:
+def verify_spec_rust(
+    spec: bc.Spec,
+    cadical_path: str,
+    kernel_path: str,
+    *,
+    forge_bin_path: Path | None = None,
+) -> VerifyResult | None:
     """Run `verify-spec` via `xiryu-forge`; returns None if serialization must fall back."""
     try:
         spec_json = serialize_spec(spec)
-    except _CannotSerialize:
+    except _CannotSerialize as e:
+        if _require_rust_requested():
+            raise ToolError(f"xiryu-forge cannot serialize spec ({e})") from e
         return None
     data = _invoke_forge(
         "verify-spec",
         spec_json,
+        forge_bin_path=forge_bin_path,
         cadical_path=cadical_path,
         kernel_path=kernel_path,
         threads=_default_threads(),
@@ -472,18 +570,28 @@ def verify_spec_rust(spec: bc.Spec, cadical_path: str, kernel_path: str) -> Veri
 
 
 def validate_translation_rust(
-    sem: Any, spec: bc.Spec, cadical_path: str, kernel_path: str, t_start: float
+    sem: Any,
+    spec: bc.Spec,
+    jobs: list[tuple[str, str, int, Any, tuple, bool]],
+    cadical_path: str,
+    kernel_path: str,
+    t_start: float,
+    *,
+    forge_bin_path: Path | None = None,
 ) -> Any | None:
     """Run `tv` via `xiryu-forge`; returns TVResult or None to fall back on edge serialization."""
     import domain_tv
 
     try:
         payload = {"semantics": serialize_semantics(sem), "spec": serialize_spec(spec)}
-    except _CannotSerialize:
+    except _CannotSerialize as e:
+        if _require_rust_requested():
+            raise ToolError(f"xiryu-forge cannot serialize TV input ({e})") from e
         return None
     data = _invoke_forge(
         "tv",
         payload,
+        forge_bin_path=forge_bin_path,
         cadical_path=cadical_path,
         kernel_path=kernel_path,
         threads=_default_threads(),
@@ -499,35 +607,95 @@ def validate_translation_rust(
         )
         for o in data.get("obligations", [])
     ]
-    reason = data.get("reason", "")
-    w = data.get("witness")
-    if data["status"] == domain_tv.TV_FAIL and isinstance(w, dict):
+    expected_names = [j[0] for j in jobs]
+    got_names = [o.name for o in obligations]
+    status = data.get("status")
+    elapsed = time.monotonic() - t_start
+
+    if status == domain_tv.TV_PASS:
+        if got_names != expected_names or any(o.status != "UNSAT" for o in obligations):
+            return domain_tv.TVResult(
+                domain_tv.TV_ERROR,
+                f"internal inconsistency: Rust TV obligations mismatch (expected {expected_names}, got {[(o.name, o.status) for o in obligations]})",
+                obligations,
+                elapsed,
+                sem,
+            )
+        return domain_tv.TVResult(status, data.get("reason", ""), obligations, elapsed, sem)
+
+    if status == domain_tv.TV_FAIL:
+        w = data.get("witness")
+        n_obs = len(obligations)
+        job_by_name = {j[0]: j for j in jobs}
+        if (
+            n_obs == 0
+            or n_obs > len(expected_names)
+            or got_names != expected_names[:n_obs]
+            or any(o.status != "UNSAT" for o in obligations[:-1])
+            or obligations[-1].status != "SAT"
+            or not isinstance(w, dict)
+            or w.get("ob_name") != obligations[-1].name
+            or w.get("ob_name") not in job_by_name
+        ):
+            return domain_tv.TVResult(
+                domain_tv.TV_ERROR,
+                "internal inconsistency: malformed TV FAIL response from xiryu-forge",
+                obligations,
+                elapsed,
+                sem,
+            )
+        _nm, a_desc, layers, a_ast, b_expr, _inc = job_by_name[w["ob_name"]]
         s = w["s"]
         s2 = w.get("s2")
         chosen_action = w.get("chosen_action")
         val_a = bool(w["val_a"])
         val_b = bool(w["val_b"])
+        if layers != (2 if s2 is not None else 1):
+            return domain_tv.TVResult(
+                domain_tv.TV_ERROR,
+                f"internal inconsistency: obligation {w['ob_name']} witness arity mismatch",
+                obligations,
+                elapsed,
+                sem,
+            )
+        py_val_a = domain_tv._eval_a(a_ast, s, s2, action=chosen_action)
+        py_val_b = domain_tv.eval_b(b_expr, s, s2, action=chosen_action)
+        if py_val_a != val_a or py_val_b != val_b or py_val_a == py_val_b:
+            return domain_tv.TVResult(
+                domain_tv.TV_ERROR,
+                f"internal inconsistency: obligation {w['ob_name']} witness evaluation mismatch "
+                f"(rust=({val_a},{val_b}) python=({py_val_a},{py_val_b}))",
+                obligations,
+                elapsed,
+                sem,
+            )
         where = f"s = {domain_tv.format_state(sem, s)}"
         if s2 is not None:
             where += f", s' = {domain_tv.format_state(sem, s2, base=s)}"
         if chosen_action is not None:
             where += f", action = {chosen_action}"
-        side_a = f"the translator's .xry ({w['a_desc']}) {'holds' if val_a else 'does not hold'}"
+        side_a = f"the translator's .xry ({a_desc}) {'holds' if val_a else 'does not hold'}"
         side_b = f"the independent semantics {'holds' if val_b else 'does not hold'}"
         reason = (
             f"obligation {w['ob_name']} is satisfiable (sides differ; the model was re-evaluated on both "
             f"sides): for {where}: {side_a}, {side_b}"
         )
-    return domain_tv.TVResult(
-        status=data["status"],
-        reason=reason,
-        obligations=obligations,
-        seconds=time.monotonic() - t_start,
-        semantics=sem,
-    )
+        return domain_tv.TVResult(domain_tv.TV_FAIL, reason, obligations, elapsed, sem)
+
+    if status == domain_tv.TV_ERROR:
+        return domain_tv.TVResult(domain_tv.TV_ERROR, data.get("reason", "translation validation error"), obligations, elapsed, sem)
+
+    return domain_tv.TVResult(domain_tv.TV_ERROR, f"unexpected TV status {status!r}", obligations, elapsed, sem)
 
 
-def explore_rust(sem: Any, explore_mode: str, max_states: int, deadline: float | None) -> Any | None:
+def explore_rust(
+    sem: Any,
+    explore_mode: str,
+    max_states: int,
+    deadline: float | None,
+    *,
+    forge_bin_path: Path | None = None,
+) -> Any | None:
     """Run `explore` / `explore_induction` / `explore_ltl` via `xiryu-forge`."""
     import domain_tv
 
@@ -540,7 +708,9 @@ def explore_rust(sem: Any, explore_mode: str, max_states: int, deadline: float |
 
     try:
         sem_json = serialize_semantics(sem)
-    except _CannotSerialize:
+    except _CannotSerialize as e:
+        if _require_rust_requested():
+            raise ToolError(f"xiryu-forge cannot serialize semantics ({e})") from e
         return None
     data = _invoke_forge(
         "explore",
@@ -550,6 +720,7 @@ def explore_rust(sem: Any, explore_mode: str, max_states: int, deadline: float |
             "timeout_ms": timeout_ms,
             "semantics": sem_json,
         },
+        forge_bin_path=forge_bin_path,
     )
     return domain_tv.ExploreResult(
         status=data["status"],

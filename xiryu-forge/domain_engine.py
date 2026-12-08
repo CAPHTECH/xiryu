@@ -396,6 +396,12 @@ def _terminate_now(signum: int) -> None:
                 pass
 
     try:
+        try:
+            import rust_bridge
+
+            rust_bridge.terminate_worker_now()
+        except BaseException:
+            pass
         # Snapshot and kill the whole descendant tree before anything else: once a parent is
         # killed its children are reparented and can no longer be found by walking from here.
         for pid in _descendants():
@@ -505,14 +511,20 @@ def _install_termination_handlers():
     # tracked root, so a termination removes them even though their owners never get to clean up.
     run_root = ""
     prev_tempdir = tempfile.tempdir
+    prev_tmpdir_env = os.environ.get("TMPDIR")
     if installed:
         run_root = _mkdtemp_tracked("xiryu-domain-run-")
         tempfile.tempdir = run_root
+        os.environ["TMPDIR"] = run_root
     try:
         yield
     finally:
         if run_root:
             tempfile.tempdir = prev_tempdir
+            if prev_tmpdir_env is None:
+                os.environ.pop("TMPDIR", None)
+            else:
+                os.environ["TMPDIR"] = prev_tmpdir_env
             _ACTIVE_TEMP_DIRS.discard(run_root)
             shutil.rmtree(run_root, ignore_errors=True)
         for sig, prev in reversed(installed):

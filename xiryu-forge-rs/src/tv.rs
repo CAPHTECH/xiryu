@@ -577,12 +577,12 @@ fn run_one_obligation(
                 continue;
             }
             let ids: Vec<i32> = d.atom_slots.iter().map(|&s| layer_base + s as i32 + 1).collect();
+            clauses.push(ids.clone());
             for i in 0..ids.len() {
                 for j in (i + 1)..ids.len() {
                     clauses.push(vec![-ids[i], -ids[j]]);
                 }
             }
-            clauses.push(ids);
         }
     }
 
@@ -596,10 +596,6 @@ fn run_one_obligation(
         .tseitin_bool(&job.a_ast, 0)
         .map_err(SolveError::Tool)?;
 
-    // Remap BExpr Action(trans_idx) to spec action slot offset via a helper if action order differs:
-    // Actually in action_leaf we use `trans_to_act_idx[ai]`? Wait: trans names match spec actions
-    // 1:1 (bijection checked before TV runs), though their list order may differ!
-    // Map action slots cleanly using `trans_action_slots` indexed by transition index!
     let mut trans_slot_ids: Vec<usize> = Vec::new();
     if let Some(base) = act_slot_base {
         trans_slot_ids.extend(trans_to_act_idx.iter().map(|&ai| base + ai));
@@ -614,7 +610,6 @@ fn run_one_obligation(
         if use_actions { Some(spec.num_atoms) } else { None },
         emitter.clauses,
     );
-    // Note: pass mapped BExpr action slots if action ordering differs from transition ordering:
     let z_b = encode_bexpr(&mut benc, &job.b_expr, &trans_slot_ids).map_err(SolveError::Tool)?;
     benc.clauses.push(vec![z_a, z_b]);
     benc.clauses.push(vec![-z_a, -z_b]);
@@ -1071,7 +1066,7 @@ pub fn validate_translation(
                     if idx >= total {
                         break;
                     }
-                    if idx >= earliest_fail.load(Ordering::Acquire) {
+                    if idx >= earliest_fail.load(Ordering::Acquire) || cfg.is_cancelled() {
                         break;
                     }
                     let res = run_one_obligation(

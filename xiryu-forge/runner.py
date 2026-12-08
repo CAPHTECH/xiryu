@@ -323,6 +323,9 @@ def _parse(text: str, base_dir: Path | None = None, source_name: str | None = No
 _REAL_DIMACS = None
 _REAL_RUN_TOOL = None
 _REAL_SOLVE_AND_CERTIFY = None
+_REAL_VALIDATED_MODEL = None
+_REAL_FIND_CADICAL = None
+_REAL_REQUIRE_KERNEL = None
 _REAL_COMPILER = compiler
 _REAL_BUILD_BASE_SYSTEM = compiler._build_base_system
 _REAL_ITER_PHASES = compiler.iter_phases
@@ -335,6 +338,9 @@ def _forge_hooks_unpatched() -> bool:
         _solve_and_certify is _REAL_SOLVE_AND_CERTIFY
         and _run_tool is _REAL_RUN_TOOL
         and _dimacs is _REAL_DIMACS
+        and _validated_model is _REAL_VALIDATED_MODEL
+        and find_cadical is _REAL_FIND_CADICAL
+        and _require_kernel is _REAL_REQUIRE_KERNEL
         and compiler is _REAL_COMPILER
         and compiler._build_base_system is _REAL_BUILD_BASE_SYSTEM
         and compiler.iter_phases is _REAL_ITER_PHASES
@@ -348,10 +354,13 @@ def verify_spec(spec) -> VerifyResult:
     if _forge_hooks_unpatched():
         import rust_bridge
 
-        if rust_bridge.active_forge_bin() is not None:
+        forge_bin = rust_bridge.active_forge_bin()
+        if forge_bin is not None:
             cadical_path = find_cadical()
             kernel_path = _require_kernel(KERNEL_BIN, "xiryu-kernel")
-            rust_res = rust_bridge.verify_spec_rust(spec, cadical_path, kernel_path)
+            rust_res = rust_bridge.verify_spec_rust(
+                spec, cadical_path, kernel_path, forge_bin_path=forge_bin
+            )
             if rust_res is not None:
                 return rust_res
 
@@ -568,3 +577,6 @@ def print_check_result(res: VerifyResult) -> int:
 _REAL_DIMACS = _dimacs
 _REAL_RUN_TOOL = _run_tool
 _REAL_SOLVE_AND_CERTIFY = _solve_and_certify
+_REAL_VALIDATED_MODEL = _validated_model
+_REAL_FIND_CADICAL = find_cadical
+_REAL_REQUIRE_KERNEL = _require_kernel

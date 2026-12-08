@@ -367,7 +367,7 @@ if [ "$NO_BUILD" -eq 0 ]; then
       say "Building Rust kernels (debug mode)..."
       (cd "$INSTALL_DIR/xiryu-kernel" && cargo build)
       if [ -f "$INSTALL_DIR/xiryu-forge-rs/Cargo.toml" ]; then
-        (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build)
+        (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build) || warn "Optional xiryu-forge build failed; xiryu will fall back to pure-Python xiryu-forge"
       fi
       BIN_SUBDIR="debug"
       ;;
@@ -375,7 +375,7 @@ if [ "$NO_BUILD" -eq 0 ]; then
       say "Building Rust kernels from source (release mode)..."
       (cd "$INSTALL_DIR/xiryu-kernel" && cargo build --release)
       if [ -f "$INSTALL_DIR/xiryu-forge-rs/Cargo.toml" ]; then
-        (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release)
+        (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release) || warn "Optional xiryu-forge build failed; xiryu will fall back to pure-Python xiryu-forge"
       fi
       BIN_SUBDIR="release"
       ;;
@@ -389,7 +389,7 @@ if [ "$NO_BUILD" -eq 0 ]; then
           say "Building Rust kernels from local checkout (release mode)..."
           (cd "$INSTALL_DIR/xiryu-kernel" && cargo build --release)
           if [ -f "$INSTALL_DIR/xiryu-forge-rs/Cargo.toml" ]; then
-            (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release)
+            (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release) || warn "Optional xiryu-forge build failed; xiryu will fall back to pure-Python xiryu-forge"
           fi
           BIN_SUBDIR="release"
         elif install_prebuilt_kernels; then
@@ -404,7 +404,7 @@ if [ "$NO_BUILD" -eq 0 ]; then
           warn "Prebuilt kernels unavailable; falling back to local \`cargo build --release\`..."
           (cd "$INSTALL_DIR/xiryu-kernel" && cargo build --release)
           if [ -f "$INSTALL_DIR/xiryu-forge-rs/Cargo.toml" ]; then
-            (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release)
+            (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release) || warn "Optional xiryu-forge build failed; xiryu will fall back to pure-Python xiryu-forge"
           fi
           BIN_SUBDIR="release"
         else

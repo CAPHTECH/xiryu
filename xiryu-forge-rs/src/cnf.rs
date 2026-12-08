@@ -261,6 +261,42 @@ fn parse_pair_list(j: Option<&Json>) -> Result<Vec<(BoolAst, BoolAst)>, String> 
     Ok(out)
 }
 
+fn validate_ast(root: &BoolAst, num_atoms: usize, num_actions: usize) -> Result<(), String> {
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        match node {
+            BoolAst::Const(_) => {}
+            BoolAst::Lit { atom_idx, .. } => {
+                if *atom_idx >= num_atoms {
+                    return Err(format!("atom index {atom_idx} out of range (num_atoms={num_atoms})"));
+                }
+            }
+            BoolAst::ActionTaken { act_idx, .. } => {
+                if *act_idx >= num_actions {
+                    return Err(format!(
+                        "action index {act_idx} out of range (num_actions={num_actions})"
+                    ));
+                }
+            }
+            BoolAst::Not(sub) => stack.push(sub),
+            BoolAst::And(items) | BoolAst::Or(items) => {
+                for it in items {
+                    stack.push(it);
+                }
+            }
+            BoolAst::Imp(lhs, rhs) | BoolAst::Iff { lhs, rhs, .. } => {
+                stack.push(lhs);
+                stack.push(rhs);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn checked_vid(v: usize) -> Result<i32, String> {
+    i32::try_from(v).map_err(|_| format!("DIMACS variable id {v} overflows i32"))
+}
+
 impl Spec {
     pub fn from_json(j: &Json) -> Result<Self, String> {
         let mode_str = j
@@ -377,6 +413,9 @@ impl Spec {
                 aj.get("effect")
                     .ok_or_else(|| "action missing effect".to_string())?,
             )?;
+            for step in [&guard, &effect] {
+                validate_ast(step, raw_atoms.len(), raw_actions.len())?;
+            }
             actions.push(ActionSpec {
                 name,
                 guard,
@@ -384,20 +423,46 @@ impl Spec {
             });
         }
 
+        let num_atoms = raw_atoms.len();
+        let num_actions = actions.len();
+        let inits = parse_ast_list(j.get("inits"))?;
+        let rules = parse_ast_list(j.get("rules"))?;
+        let transitions = parse_ast_list(j.get("transitions"))?;
+        let forbids = parse_ast_list(j.get("forbids"))?;
+        let eventuallies = parse_ast_list(j.get("eventuallies"))?;
+        let always_eventuallies = parse_pair_list(j.get("always_eventuallies"))?;
+        let justices = parse_ast_list(j.get("justices"))?;
+        let compassions = parse_pair_list(j.get("compassions"))?;
+
+        for ast in inits
+            .iter()
+            .chain(rules.iter())
+            .chain(transitions.iter())
+            .chain(forbids.iter())
+            .chain(eventuallies.iter())
+            .chain(justices.iter())
+        {
+            validate_ast(ast, num_atoms, num_actions)?;
+        }
+        for (a, b) in always_eventuallies.iter().chain(compassions.iter()) {
+            validate_ast(a, num_atoms, num_actions)?;
+            validate_ast(b, num_atoms, num_actions)?;
+        }
+
         Ok(Spec {
             mode,
             steps,
             decls,
-            num_atoms: raw_atoms.len(),
-            inits: parse_ast_list(j.get("inits"))?,
-            rules: parse_ast_list(j.get("rules"))?,
-            transitions: parse_ast_list(j.get("transitions"))?,
+            num_atoms,
+            inits,
+            rules,
+            transitions,
             actions,
-            forbids: parse_ast_list(j.get("forbids"))?,
-            eventuallies: parse_ast_list(j.get("eventuallies"))?,
-            always_eventuallies: parse_pair_list(j.get("always_eventuallies"))?,
-            justices: parse_ast_list(j.get("justices"))?,
-            compassions: parse_pair_list(j.get("compassions"))?,
+            forbids,
+            eventuallies,
+            always_eventuallies,
+            justices,
+            compassions,
         })
     }
 }
@@ -815,12 +880,12 @@ fn build_base_system<'a>(
             let step_acts: Vec<i32> = (0..spec.actions.len())
                 .map(|ai| env.act_vid(t, ai))
                 .collect();
+            emitter.clauses.push(step_acts.clone());
             for i in 0..step_acts.len() {
                 for j in (i + 1)..step_acts.len() {
                     emitter.clauses.push(vec![-step_acts[i], -step_acts[j]]);
                 }
             }
-            emitter.clauses.push(step_acts);
             for (ai, act) in spec.actions.iter().enumerate() {
                 let av = env.act_vid(t, ai);
                 emitter.emit_implies(&[-av], &to_nnf(&act.guard, false), t)?;
@@ -831,18 +896,21 @@ fn build_base_system<'a>(
     Ok(emitter)
 }
 
-fn make_base_env(spec: &Spec, steps: usize) -> BaseEnv {
+fn make_base_env(spec: &Spec, steps: usize) -> Result<BaseEnv, String> {
     let width = spec.num_atoms;
-    let act_base = ((steps + 1) * width + 1) as i32;
-    BaseEnv {
+    let base_val = (steps + 1)
+        .checked_mul(width)
+        .and_then(|v| v.checked_add(1))
+        .ok_or_else(|| "DIMACS variable count overflow".to_string())?;
+    Ok(BaseEnv {
         width,
         num_actions: spec.actions.len(),
-        act_base,
-    }
+        act_base: checked_vid(base_val)?,
+    })
 }
 
 pub fn sanity_cnf(spec: &Spec) -> Result<CompiledCnf, String> {
-    let env = make_base_env(spec, 0);
+    let env = make_base_env(spec, 0)?;
     let emitter = build_base_system(0, spec, true, &env)?;
     Ok(CompiledCnf {
         steps: 0,
@@ -859,7 +927,7 @@ pub fn build_safety(
     include_init: bool,
     inductive_step: bool,
 ) -> Result<CompiledCnf, String> {
-    let env = make_base_env(spec, k);
+    let env = make_base_env(spec, k)?;
     let mut emitter = build_base_system(k, spec, include_init, &env)?;
     if inductive_step {
         for forbid_expr in &spec.forbids {
@@ -887,7 +955,7 @@ pub fn build_safety(
 
 pub fn build_ltl_lasso_cnf(spec: &Spec, with_property: bool) -> Result<CompiledCnf, String> {
     let steps = spec.steps;
-    let env = make_base_env(spec, steps);
+    let env = make_base_env(spec, steps)?;
     let mut emitter = build_base_system(steps, spec, true, &env)?;
     let width = spec.num_atoms;
 
@@ -1014,7 +1082,7 @@ pub enum CompProp<'a> {
 
 pub fn build_ltl_completeness_cnf(spec: &Spec, prop: CompProp<'_>) -> Result<CompiledCnf, String> {
     let steps = spec.steps;
-    let env = make_base_env(spec, steps);
+    let env = make_base_env(spec, steps)?;
     let mut emitter = build_base_system(steps, spec, true, &env)?;
     let width = spec.num_atoms;
 

@@ -1,4 +1,4 @@
-//! Compact integer-packed explicit-state BFS & Fair-SCC LTL explorer (`explore`).
+//! Explicit-state BFS & Fair-SCC LTL explorer using integer-indexed state vectors (`Vec<usize>`).
 //! Semantic 1:1 mirror of `domain_tv.{_models, explore, explore_induction, explore_ltl}`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -8,7 +8,25 @@ use crate::json::Json;
 use crate::tv::{eval_b, BExpr, BSemantics, BTransition};
 
 #[derive(Debug)]
-pub struct BudgetError(pub String);
+pub enum ExploreError {
+    Budget(String),
+    Tool(String),
+}
+
+impl ExploreError {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            ExploreError::Budget(_) => "budget",
+            ExploreError::Tool(_) => "tool",
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        match self {
+            ExploreError::Budget(m) | ExploreError::Tool(m) => m,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Layer {
@@ -16,10 +34,10 @@ enum Layer {
     Next,
 }
 
-fn check_deadline(deadline: Option<Instant>) -> Result<(), BudgetError> {
+fn check_deadline(deadline: Option<Instant>) -> Result<(), ExploreError> {
     if let Some(dl) = deadline {
         if Instant::now() > dl {
-            return Err(BudgetError("explicit search timed out".to_string()));
+            return Err(ExploreError::Budget("explicit search timed out".to_string()));
         }
     }
     Ok(())
@@ -96,18 +114,18 @@ fn atom_vars(e: &BExpr, layer: Layer, out: &mut Vec<usize>) {
     }
 }
 
-fn eval3(e: &BExpr, layer: Layer, asg: &[Option<usize>]) -> Result<Option<bool>, BudgetError> {
+fn eval3(e: &BExpr, layer: Layer, asg: &[Option<usize>]) -> Result<Option<bool>, ExploreError> {
     match e {
         BExpr::Const(v) => Ok(Some(*v)),
         BExpr::Cur(vi, vali) => {
             if layer != Layer::Cur {
-                return Err(BudgetError("unexpected cur atom".to_string()));
+                return Err(ExploreError::Tool("unexpected cur atom".to_string()));
             }
             Ok(asg[*vi].map(|v| v == *vali))
         }
         BExpr::Next(vi, vali) => {
             if layer != Layer::Next {
-                return Err(BudgetError("unexpected next atom".to_string()));
+                return Err(ExploreError::Tool("unexpected next atom".to_string()));
             }
             Ok(asg[*vi].map(|v| v == *vali))
         }
@@ -144,7 +162,7 @@ fn models(
     layer: Layer,
     cap: usize,
     deadline: Option<Instant>,
-) -> Result<Vec<Vec<usize>>, BudgetError> {
+) -> Result<Vec<Vec<usize>>, ExploreError> {
     check_deadline(deadline)?;
     if matches!(e, BExpr::Const(false)) {
         return Ok(Vec::new());
@@ -228,8 +246,10 @@ fn models(
         cvars.push(vs);
     }
 
-    // Group conjunct indices by connected component root, ordered deterministically by min var name.
+    // Group conjunct indices by connected component root, preserving first-seen insertion order
+    // (mirroring Python dict insertion order in `domain_tv._models`).
     let mut groups_map: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut group_roots: Vec<usize> = Vec::new();
     for (i, vs) in cvars.iter().enumerate() {
         if vs.is_empty() {
             let empty_asg = vec![None; nvars];
@@ -239,18 +259,14 @@ fn models(
             continue;
         }
         let root = find(&mut parent, vs[0]);
-        groups_map.entry(root).or_default().push(i);
+        groups_map
+            .entry(root)
+            .or_insert_with(|| {
+                group_roots.push(root);
+                Vec::new()
+            })
+            .push(i);
     }
-
-    // Match Python dict insertion order / deterministic group ordering:
-    let mut group_roots: Vec<usize> = groups_map.keys().copied().collect();
-    group_roots.sort_by_key(|r| {
-        cvars[groups_map[r][0]]
-            .iter()
-            .map(|&vi| sem.vars[vi].name.as_str())
-            .min()
-            .unwrap_or("")
-    });
 
     // Each part is (component vars, Vec<Vec<usize>> assignments for those vars).
     let mut parts: Vec<(Vec<usize>, Vec<Vec<usize>>)> = Vec::new();
@@ -286,7 +302,7 @@ fn models(
             cur_part: &mut [usize],
             asg: &mut [Option<usize>],
             sols: &mut Vec<Vec<usize>>,
-        ) -> Result<(), BudgetError> {
+        ) -> Result<(), ExploreError> {
             *search_ticks += 1;
             if (*search_ticks & 255) == 0 {
                 check_deadline(deadline)?;
@@ -294,7 +310,7 @@ fn models(
             if k == gvars.len() {
                 sols.push(cur_part.to_vec());
                 if sols.len() > cap {
-                    return Err(BudgetError(format!("more than {cap} assignments")));
+                    return Err(ExploreError::Budget(format!("more than {cap} assignments")));
                 }
                 return Ok(());
             }
@@ -348,7 +364,7 @@ fn models(
         total = total
             .checked_mul(p_sols.len())
             .filter(|&t| t <= cap)
-            .ok_or_else(|| BudgetError(format!("more than {cap} assignments")))?;
+            .ok_or_else(|| ExploreError::Budget(format!("more than {cap} assignments")))?;
     }
 
     let mut out: Vec<Vec<usize>> = vec![vec![0usize; nvars]; total];
@@ -392,7 +408,7 @@ fn safety_bfs(
     max_states: usize,
     max_depth: Option<usize>,
     deadline: Option<Instant>,
-) -> Result<ExploreOutput, BudgetError> {
+) -> Result<ExploreOutput, ExploreError> {
     check_deadline(deadline)?;
     let init_expr = fold(&BExpr::And(vec![sem.init.clone(), sem.assume.clone()]));
     let init_states = models(sem, &init_expr, Layer::Cur, max_states, deadline)?;
@@ -405,7 +421,7 @@ fn safety_bfs(
     }
 
     let trans = &sem.transitions;
-    let eval_err = |e: String| BudgetError(e);
+    let eval_err = |e: String| ExploreError::Tool(e);
 
     let mut seen: HashSet<Vec<usize>> = HashSet::with_capacity(init_states.len().min(max_states));
     let mut frontier: Vec<Vec<usize>> = Vec::with_capacity(init_states.len());
@@ -439,7 +455,7 @@ fn safety_bfs(
                         continue;
                     }
                     if seen.len() >= max_states {
-                        return Err(BudgetError(format!("more than {max_states} states")));
+                        return Err(ExploreError::Budget(format!("more than {max_states} states")));
                     }
                     seen.insert(st2.clone());
                     if eval_b(&sem.bad, &st2, None, None, trans).map_err(eval_err)? {
@@ -467,7 +483,7 @@ fn tarjan_sccs(
     nodes: &[usize],
     cur_adj: &HashMap<usize, Vec<(usize, usize)>>,
     deadline: Option<Instant>,
-) -> Result<Vec<Vec<usize>>, BudgetError> {
+) -> Result<Vec<Vec<usize>>, ExploreError> {
     let mut index: usize = 0;
     let mut indices: HashMap<usize, usize> = HashMap::with_capacity(nodes.len());
     let mut lowlink: HashMap<usize, usize> = HashMap::with_capacity(nodes.len());
@@ -541,7 +557,7 @@ fn check_fair_scc(
     states: &[Vec<usize>],
     sem: &BSemantics,
     deadline: Option<Instant>,
-) -> Result<bool, BudgetError> {
+) -> Result<bool, ExploreError> {
     check_deadline(deadline)?;
     let cset: HashSet<usize> = comp.iter().copied().collect();
     let mut sub_adj: HashMap<usize, Vec<(usize, usize)>> = HashMap::with_capacity(comp.len());
@@ -558,7 +574,7 @@ fn check_fair_scc(
     }
 
     let trans: &[BTransition] = &sem.transitions;
-    let eval_err = |e: String| BudgetError(e);
+    let eval_err = |e: String| ExploreError::Tool(e);
 
     for jexpr in &sem.justices {
         let mut sat = false;
@@ -639,7 +655,7 @@ fn has_fair_scc(
     states: &[Vec<usize>],
     sem: &BSemantics,
     deadline: Option<Instant>,
-) -> Result<bool, BudgetError> {
+) -> Result<bool, ExploreError> {
     let mut seeds: Vec<usize> = starts.iter().copied().filter(|u| subset.contains(u)).collect();
     seeds.sort_unstable();
     if seeds.is_empty() {
@@ -677,7 +693,7 @@ fn explore_ltl(
     sem: &BSemantics,
     max_states: usize,
     deadline: Option<Instant>,
-) -> Result<ExploreOutput, BudgetError> {
+) -> Result<ExploreOutput, ExploreError> {
     check_deadline(deadline)?;
     let init_expr = fold(&BExpr::And(vec![sem.init.clone(), sem.assume.clone()]));
     let init_states = models(sem, &init_expr, Layer::Cur, max_states, deadline)?;
@@ -690,7 +706,7 @@ fn explore_ltl(
     }
 
     let trans = &sem.transitions;
-    let eval_err = |e: String| BudgetError(e);
+    let eval_err = |e: String| ExploreError::Tool(e);
 
     let mut states: Vec<Vec<usize>> = Vec::new();
     let mut idx_by_key: HashMap<Vec<usize>, usize> = HashMap::new();
@@ -702,7 +718,7 @@ fn explore_ltl(
             Some(&i) => i,
             None => {
                 if states.len() >= max_states {
-                    return Err(BudgetError(format!("more than {max_states} states")));
+                    return Err(ExploreError::Budget(format!("more than {max_states} states")));
                 }
                 let i = states.len();
                 idx_by_key.insert(st.clone(), i);
@@ -732,7 +748,7 @@ fn explore_ltl(
                             continue;
                         }
                         if states.len() >= max_states {
-                            return Err(BudgetError(format!("more than {max_states} states")));
+                            return Err(ExploreError::Budget(format!("more than {max_states} states")));
                         }
                         let i = states.len();
                         idx_by_key.insert(st2.clone(), i);
@@ -810,13 +826,13 @@ pub fn run_explore(
     explore_mode: &str,
     max_states: usize,
     timeout_ms: Option<u64>,
-) -> Result<ExploreOutput, BudgetError> {
+) -> Result<ExploreOutput, ExploreError> {
     let deadline = timeout_ms.map(|ms| Instant::now() + Duration::from_millis(ms));
     match explore_mode {
         "explore" => safety_bfs(sem, max_states, Some(sem.horizon), deadline),
         "explore_induction" => safety_bfs(sem, max_states, None, deadline),
         "explore_ltl" => explore_ltl(sem, max_states, deadline),
-        other => Err(BudgetError(format!("unknown explore mode {other:?}"))),
+        other => Err(ExploreError::Tool(format!("unknown explore mode {other:?}"))),
     }
 }
 
@@ -850,7 +866,7 @@ mod tests {
         assert_eq!(out.depth, Some(2));
 
         let err = run_explore(&sem, "explore", 2, None).unwrap_err();
-        assert!(err.0.contains("more than 2"));
+        assert!(err.message().contains("more than 2"));
     }
 
     #[test]

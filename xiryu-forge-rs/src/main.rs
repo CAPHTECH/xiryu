@@ -11,6 +11,9 @@ mod verify;
 use std::io::{self, BufRead as _, BufWriter, Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 use crate::cnf::Spec;
 use crate::explore::run_explore;
@@ -20,13 +23,13 @@ use crate::tv::{validate_translation, BSemantics};
 use crate::verify::verify_spec;
 
 const PROTOCOL_LINE: &str = "xiryu-forge protocol 1";
+const MAX_THREADS: usize = 32;
 
-fn err_json(kind: &str, msg: &str) -> String {
+fn err_obj(kind: &str, msg: &str) -> Json {
     Json::Object(vec![
         ("error_kind".to_string(), Json::Str(kind.to_string())),
         ("message".to_string(), Json::Str(msg.to_string())),
     ])
-    .to_json_string()
 }
 
 fn default_threads() -> usize {
@@ -59,7 +62,7 @@ fn parse_solver_args(args: &[String]) -> Result<SolverConfig, String> {
                 threads = v
                     .parse::<usize>()
                     .map_err(|_| format!("invalid --threads value {v:?}"))?
-                    .max(1);
+                    .clamp(1, MAX_THREADS);
             }
             "--kernel-protocol-verified" => {
                 skip_protocol_check = true;
@@ -73,10 +76,11 @@ fn parse_solver_args(args: &[String]) -> Result<SolverConfig, String> {
         kernel: kernel.ok_or_else(|| "missing required --kernel".to_string())?,
         threads,
         skip_protocol_check,
+        cancel: None,
     })
 }
 
-fn solver_config_from_json(j: &Json) -> Result<SolverConfig, String> {
+fn solver_config_from_json(j: &Json, cancel: Option<Arc<AtomicBool>>) -> Result<SolverConfig, String> {
     let cadical = j
         .get("cadical")
         .and_then(Json::as_str)
@@ -89,7 +93,7 @@ fn solver_config_from_json(j: &Json) -> Result<SolverConfig, String> {
         .ok_or_else(|| "missing required 'kernel'".to_string())?;
     let threads = match j.get("threads") {
         None | Some(Json::Null) => default_threads(),
-        Some(Json::Int(n)) if *n >= 1 => (*n as usize).max(1),
+        Some(Json::Int(n)) if *n >= 1 => usize::try_from(*n).unwrap_or(MAX_THREADS).clamp(1, MAX_THREADS),
         Some(_) => return Err("invalid 'threads' in serve request".to_string()),
     };
     let skip_protocol_check = match j.get("kernel_protocol_verified") {
@@ -102,6 +106,7 @@ fn solver_config_from_json(j: &Json) -> Result<SolverConfig, String> {
         kernel: PathBuf::from(kernel),
         threads,
         skip_protocol_check,
+        cancel,
     })
 }
 
@@ -113,44 +118,44 @@ fn read_stdin_json() -> Result<Json, String> {
     parse_json(&raw)
 }
 
-fn handle_verify_spec(cfg: &SolverConfig, j: &Json) -> (bool, String) {
+fn handle_verify_spec(cfg: &SolverConfig, j: &Json) -> (bool, Json) {
     let spec = match Spec::from_json(j) {
         Ok(s) => s,
-        Err(m) => return (false, err_json("tool", &m)),
+        Err(m) => return (false, err_obj("tool", &m)),
     };
     match verify_spec(cfg, &spec) {
-        Ok(out) => (true, out.to_json(&spec).to_json_string()),
-        Err(e) => (false, err_json(e.kind(), e.message())),
+        Ok(out) => (true, out.to_json(&spec)),
+        Err(e) => (false, err_obj(e.kind(), e.message())),
     }
 }
 
-fn handle_tv(cfg: &SolverConfig, j: &Json) -> (bool, String) {
+fn handle_tv(cfg: &SolverConfig, j: &Json) -> (bool, Json) {
     let sem_j = match j.get("semantics") {
         Some(v) => v,
-        None => return (false, err_json("tool", "missing 'semantics' in tv request")),
+        None => return (false, err_obj("tool", "missing 'semantics' in tv request")),
     };
     let spec_j = match j.get("spec") {
         Some(v) => v,
-        None => return (false, err_json("tool", "missing 'spec' in tv request")),
+        None => return (false, err_obj("tool", "missing 'spec' in tv request")),
     };
     let sem = match BSemantics::from_json(sem_j) {
         Ok(s) => s,
-        Err(m) => return (false, err_json("tool", &m)),
+        Err(m) => return (false, err_obj("tool", &m)),
     };
     let spec = match Spec::from_json(spec_j) {
         Ok(s) => s,
-        Err(m) => return (false, err_json("tool", &m)),
+        Err(m) => return (false, err_obj("tool", &m)),
     };
     match validate_translation(cfg, &sem, &spec) {
-        Ok(out) => (true, out.to_json(&sem).to_json_string()),
-        Err(e) => (false, err_json(e.kind(), e.message())),
+        Ok(out) => (true, out.to_json(&sem)),
+        Err(e) => (false, err_obj(e.kind(), e.message())),
     }
 }
 
-fn handle_explore(j: &Json) -> (bool, String) {
+fn handle_explore(j: &Json) -> (bool, Json) {
     let mode = match j.get("explore_mode").and_then(Json::as_str) {
         Some(m) => m.to_string(),
-        None => return (false, err_json("tool", "missing 'explore_mode' in explore request")),
+        None => return (false, err_obj("tool", "missing 'explore_mode' in explore request")),
     };
     let max_states = match j
         .get("max_states")
@@ -158,62 +163,133 @@ fn handle_explore(j: &Json) -> (bool, String) {
         .and_then(|v| usize::try_from(v).ok())
     {
         Some(m) => m,
-        None => return (false, err_json("tool", "missing or invalid 'max_states'")),
+        None => return (false, err_obj("tool", "missing or invalid 'max_states'")),
     };
     let timeout_ms = match j.get("timeout_ms") {
         Some(Json::Null) | None => None,
         Some(Json::Int(ms)) => Some((*ms).max(0) as u64),
-        Some(_) => return (false, err_json("tool", "invalid 'timeout_ms'")),
+        Some(_) => return (false, err_obj("tool", "invalid 'timeout_ms'")),
     };
     let sem_j = match j.get("semantics") {
         Some(v) => v,
-        None => return (false, err_json("tool", "missing 'semantics' in explore request")),
+        None => return (false, err_obj("tool", "missing 'semantics' in explore request")),
     };
     let sem = match BSemantics::from_json(sem_j) {
         Ok(s) => s,
-        Err(m) => return (false, err_json("tool", &m)),
+        Err(m) => return (false, err_obj("tool", &m)),
     };
     match run_explore(&sem, &mode, max_states, timeout_ms) {
-        Ok(out) => (true, out.to_json().to_json_string()),
-        Err(e) => (false, err_json("budget", &e.0)),
+        Ok(out) => (true, out.to_json()),
+        Err(e) => (false, err_obj(e.kind(), e.message())),
     }
 }
 
-fn dispatch_serve_line(line: &str) -> String {
+fn with_req_id(obj: Json, req_id: Option<i64>) -> String {
+    match (obj, req_id) {
+        (Json::Object(mut fields), Some(id)) => {
+            fields.push(("req_id".to_string(), Json::Int(id)));
+            Json::Object(fields).to_json_string()
+        }
+        (other, _) => other.to_json_string(),
+    }
+}
+
+fn dispatch_serve_line(line: &str, cancel: Option<Arc<AtomicBool>>) -> String {
     let j = match parse_json(line) {
         Ok(v) => v,
-        Err(m) => return err_json("tool", &m),
+        Err(m) => return err_obj("tool", &m).to_json_string(),
+    };
+    let req_id = match j.get("req_id") {
+        None | Some(Json::Null) => None,
+        Some(Json::Int(id)) => Some(*id),
+        Some(_) => return err_obj("tool", "invalid 'req_id' in serve request").to_json_string(),
     };
     let cmd = match j.get("cmd").and_then(Json::as_str) {
         Some(c) => c,
-        None => return err_json("tool", "missing 'cmd' in serve request"),
+        None => return with_req_id(err_obj("tool", "missing 'cmd' in serve request"), req_id),
     };
     let payload = match j.get("payload") {
         Some(p) => p,
-        None => return err_json("tool", "missing 'payload' in serve request"),
+        None => return with_req_id(err_obj("tool", "missing 'payload' in serve request"), req_id),
     };
-    match cmd {
+    let obj = match cmd {
         "explore" => handle_explore(payload).1,
-        "verify-spec" => match solver_config_from_json(&j) {
+        "verify-spec" => match solver_config_from_json(&j, cancel) {
             Ok(cfg) => handle_verify_spec(&cfg, payload).1,
-            Err(m) => err_json("tool", &m),
+            Err(m) => err_obj("tool", &m),
         },
-        "tv" => match solver_config_from_json(&j) {
+        "tv" => match solver_config_from_json(&j, cancel) {
             Ok(cfg) => handle_tv(&cfg, payload).1,
-            Err(m) => err_json("tool", &m),
+            Err(m) => err_obj("tool", &m),
         },
-        other => err_json("tool", &format!("unknown serve command {other:?}")),
-    }
+        other => err_obj("tool", &format!("unknown serve command {other:?}")),
+    };
+    with_req_id(obj, req_id)
 }
 
-fn run_serve() -> ExitCode {
+#[cfg(target_os = "linux")]
+fn read_ppid() -> Option<u32> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let rparen = stat.rfind(')')?;
+    let after = stat.get(rparen + 1..)?.trim_start();
+    after.split_whitespace().nth(1)?.parse::<u32>().ok()
+}
+
+fn parse_serve_parent_pid(args: &[String]) -> Option<u32> {
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--parent-pid" {
+            if let Some(v) = args.get(i + 1) {
+                if let Ok(pid) = v.parse::<u32>() {
+                    return Some(pid);
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn run_serve(args: &[String]) -> ExitCode {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let idle = Arc::new(AtomicBool::new(true));
+
+    #[cfg(target_os = "linux")]
+    if let Some(expected_ppid) = parse_serve_parent_pid(args) {
+        let cancel_w = Arc::clone(&cancel);
+        let idle_w = Arc::clone(&idle);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(50));
+            if read_ppid() != Some(expected_ppid) {
+                cancel_w.store(true, Ordering::Release);
+                if idle_w.load(Ordering::Acquire) {
+                    std::process::exit(0);
+                }
+                // Wait briefly for active request to kill children and unwind TempDirGuard.
+                for _ in 0..40 {
+                    std::thread::sleep(Duration::from_millis(25));
+                    if idle_w.load(Ordering::Acquire) {
+                        std::process::exit(0);
+                    }
+                }
+                std::process::exit(0);
+            }
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = parse_serve_parent_pid(args);
+
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut reader = io::BufReader::new(stdin.lock());
     let mut writer = BufWriter::new(stdout.lock());
     let mut line = String::new();
     loop {
+        if cancel.load(Ordering::Acquire) {
+            break;
+        }
         line.clear();
+        idle.store(true, Ordering::Release);
         match reader.read_line(&mut line) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
@@ -222,7 +298,15 @@ fn run_serve() -> ExitCode {
         if trimmed.is_empty() {
             continue;
         }
-        let resp = dispatch_serve_line(trimmed);
+        if cancel.load(Ordering::Acquire) {
+            break;
+        }
+        idle.store(false, Ordering::Release);
+        let resp = dispatch_serve_line(trimmed, Some(Arc::clone(&cancel)));
+        idle.store(true, Ordering::Release);
+        if cancel.load(Ordering::Acquire) {
+            break;
+        }
         if writeln!(writer, "{resp}").is_err() || writer.flush().is_err() {
             break;
         }
@@ -230,8 +314,8 @@ fn run_serve() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn exit_with_handled((ok, line): (bool, String)) -> ExitCode {
-    println!("{line}");
+fn exit_with_handled((ok, obj): (bool, Json)) -> ExitCode {
+    println!("{}", obj.to_json_string());
     if ok {
         ExitCode::SUCCESS
     } else {
@@ -246,19 +330,19 @@ fn main() -> ExitCode {
             println!("{PROTOCOL_LINE}");
             ExitCode::SUCCESS
         }
-        Some("serve") => run_serve(),
+        Some("serve") => run_serve(&args[1..]),
         Some("verify-spec") => {
             let cfg = match parse_solver_args(&args[1..]) {
                 Ok(c) => c,
                 Err(m) => {
-                    println!("{}", err_json("tool", &m));
+                    println!("{}", err_obj("tool", &m).to_json_string());
                     return ExitCode::from(2);
                 }
             };
             let j = match read_stdin_json() {
                 Ok(v) => v,
                 Err(m) => {
-                    println!("{}", err_json("tool", &m));
+                    println!("{}", err_obj("tool", &m).to_json_string());
                     return ExitCode::from(2);
                 }
             };
@@ -268,14 +352,14 @@ fn main() -> ExitCode {
             let cfg = match parse_solver_args(&args[1..]) {
                 Ok(c) => c,
                 Err(m) => {
-                    println!("{}", err_json("tool", &m));
+                    println!("{}", err_obj("tool", &m).to_json_string());
                     return ExitCode::from(2);
                 }
             };
             let j = match read_stdin_json() {
                 Ok(v) => v,
                 Err(m) => {
-                    println!("{}", err_json("tool", &m));
+                    println!("{}", err_obj("tool", &m).to_json_string());
                     return ExitCode::from(2);
                 }
             };
@@ -285,7 +369,7 @@ fn main() -> ExitCode {
             let j = match read_stdin_json() {
                 Ok(v) => v,
                 Err(m) => {
-                    println!("{}", err_json("tool", &m));
+                    println!("{}", err_obj("tool", &m).to_json_string());
                     return ExitCode::from(2);
                 }
             };
@@ -304,14 +388,18 @@ mod tests {
 
     #[test]
     fn serve_dispatch_handles_errors_and_continues() {
-        let bad = parse_json(&dispatch_serve_line("{not valid json")).unwrap();
+        let bad = parse_json(&dispatch_serve_line("{not valid json", None)).unwrap();
         assert_eq!(bad.get("error_kind").and_then(Json::as_str), Some("tool"));
 
-        let bad_cmd = parse_json(&dispatch_serve_line(r#"{"cmd":"bogus","payload":{}}"#)).unwrap();
+        let bad_cmd =
+            parse_json(&dispatch_serve_line(r#"{"req_id":7,"cmd":"bogus","payload":{}}"#, None))
+                .unwrap();
         assert_eq!(bad_cmd.get("error_kind").and_then(Json::as_str), Some("tool"));
+        assert_eq!(bad_cmd.get("req_id").and_then(Json::as_i64), Some(7));
 
-        let explore_req = r#"{"cmd":"explore","payload":{"explore_mode":"explore","max_states":100,"timeout_ms":null,"semantics":{"mode":"bmc","horizon":1,"vars":[{"name":"a","kind":"bool"}],"init":["cur","a",false],"assume":["const",true],"bad":["cur","a",true],"transitions":[{"name":"stay","label":"stay","rel":["next","a",false]}],"eventuallies":[],"always_eventuallies":[],"justices":[],"compassions":[]}}}"#;
-        let ok = parse_json(&dispatch_serve_line(explore_req)).unwrap();
+        let explore_req = r#"{"req_id":42,"cmd":"explore","payload":{"explore_mode":"explore","max_states":100,"timeout_ms":null,"semantics":{"mode":"bmc","horizon":1,"vars":[{"name":"a","kind":"bool"}],"init":["cur","a",false],"assume":["const",true],"bad":["cur","a",true],"transitions":[{"name":"stay","label":"stay","rel":["next","a",false]}],"eventuallies":[],"always_eventuallies":[],"justices":[],"compassions":[]}}}"#;
+        let ok = parse_json(&dispatch_serve_line(explore_req, None)).unwrap();
         assert_eq!(ok.get("status").and_then(Json::as_str), Some("VERIFIED"));
+        assert_eq!(ok.get("req_id").and_then(Json::as_i64), Some(42));
     }
 }

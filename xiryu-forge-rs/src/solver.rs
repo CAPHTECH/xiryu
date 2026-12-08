@@ -4,9 +4,10 @@
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::cnf::CompiledCnf;
 
@@ -18,6 +19,15 @@ pub struct SolverConfig {
     pub kernel: PathBuf,
     pub threads: usize,
     pub skip_protocol_check: bool,
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
+impl SolverConfig {
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Acquire))
+    }
 }
 
 #[derive(Debug)]
@@ -63,7 +73,8 @@ impl TempDirGuard {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+                .map_err(|e| SolveError::Tool(format!("temporary file error: {e}")))?;
         }
         Ok(Self(dir))
     }
@@ -232,51 +243,148 @@ fn validated_model(stdout: &str, compiled: &CompiledCnf) -> Result<Vec<bool>, So
     Ok(vals)
 }
 
+fn read_pipe_bytes(pipe: Option<impl std::io::Read>) -> Vec<u8> {
+    let mut buf = Vec::new();
+    if let Some(mut r) = pipe {
+        let _ = r.read_to_end(&mut buf);
+    }
+    buf
+}
+
+fn wait_child_cancellable(
+    tool_name: &str,
+    mut child: Child,
+    stdin_bytes: Option<&[u8]>,
+    cfg: &SolverConfig,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), SolveError> {
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stdin_pipe = child.stdin.take();
+
+    let (status, out_res, err_res, stdin_err) = std::thread::scope(|s| {
+        let h_in = stdin_pipe.map(|mut w| {
+            s.spawn(move || -> std::io::Result<()> {
+                if let Some(bytes) = stdin_bytes {
+                    if let Err(e) = w.write_all(bytes) {
+                        if e.kind() != std::io::ErrorKind::BrokenPipe {
+                            return Err(e);
+                        }
+                    }
+                }
+                Ok(())
+            })
+        });
+        let h_out = s.spawn(move || read_pipe_bytes(stdout_pipe));
+        let h_err = s.spawn(move || read_pipe_bytes(stderr_pipe));
+
+        let st = loop {
+            if cfg.is_cancelled() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return (
+                    None,
+                    h_out.join().unwrap_or_default(),
+                    h_err.join().unwrap_or_default(),
+                    Ok(()),
+                );
+            }
+            match child.try_wait() {
+                Ok(Some(st)) => break Some(st),
+                Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = h_out.join();
+                    let _ = h_err.join();
+                    return (
+                        None,
+                        Vec::new(),
+                        Vec::new(),
+                        Err(format!("failed waiting on {tool_name}: {e}")),
+                    );
+                }
+            }
+        };
+        let stdin_status = match h_in {
+            Some(h) => match h.join() {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(e)) => Err(format!("failed writing CNF to {tool_name}: {e}")),
+                Err(_) => Err(format!("failed writing CNF to {tool_name}")),
+            },
+            None => Ok(()),
+        };
+        let out_b = h_out.join().unwrap_or_default();
+        let err_b = h_err.join().unwrap_or_default();
+        (st, out_b, err_b, stdin_status)
+    });
+
+    if cfg.is_cancelled() {
+        return Err(SolveError::Tool(format!("{tool_name} cancelled")));
+    }
+    if let Err(msg) = stdin_err {
+        return Err(SolveError::Tool(msg));
+    }
+    match status {
+        Some(st) => Ok((st, out_res, err_res)),
+        None => Err(SolveError::Tool(format!("{tool_name} interrupted"))),
+    }
+}
+
 pub fn solve_and_certify(cfg: &SolverConfig, compiled: &CompiledCnf) -> Result<SolveOutcome, SolveError> {
+    if cfg.is_cancelled() {
+        return Err(SolveError::Tool("verification cancelled".to_string()));
+    }
     let data = compiled.to_dimacs_bytes();
     let tmp = TempDirGuard::new()?;
     let cnf_path = tmp.path().join("problem.cnf");
     let drat_path = tmp.path().join("proof.drat");
     fs::write(&cnf_path, &data).map_err(|e| SolveError::Tool(format!("temporary file error: {e}")))?;
 
-    let cad_out = Command::new(&cfg.cadical)
+    let cad_child = Command::new(&cfg.cadical)
         .arg("--no-binary")
         .arg(&cnf_path)
         .arg(&drat_path)
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| {
             SolveError::Solver(format!(
                 "cannot run CaDiCaL ({}): {e}",
                 cfg.cadical.display()
             ))
         })?;
+    let (cad_status, cad_out_b, cad_err_b) =
+        wait_child_cancellable("CaDiCaL", cad_child, None, cfg)?;
 
-    let cad_stdout = String::from_utf8(cad_out.stdout).map_err(|_| {
+    let cad_stdout = String::from_utf8(cad_out_b).map_err(|_| {
         SolveError::Solver(format!(
             "CaDiCaL wrote non-UTF-8 output (exit code {:?})",
-            cad_out.status.code()
+            cad_status.code()
         ))
     })?;
-    let cad_stderr = String::from_utf8(cad_out.stderr).map_err(|_| {
+    let cad_stderr = String::from_utf8(cad_err_b).map_err(|_| {
         SolveError::Solver(format!(
             "CaDiCaL wrote non-UTF-8 output (exit code {:?})",
-            cad_out.status.code()
+            cad_status.code()
         ))
     })?;
 
-    match cad_out.status.code() {
+    match cad_status.code() {
         Some(10) => {
             let vals = validated_model(&cad_stdout, compiled)?;
             Ok(SolveOutcome::Sat(vals))
         }
         Some(20) => {
+            if cfg.is_cancelled() {
+                return Err(SolveError::Tool("verification cancelled".to_string()));
+            }
             if !drat_path.is_file() {
                 return Err(SolveError::Solver(
                     "CaDiCaL answered UNSAT but wrote no proof file; no verdict".to_string(),
                 ));
             }
-            let mut child = Command::new(&cfg.kernel)
+            let child = Command::new(&cfg.kernel)
                 .arg("-")
                 .arg(&drat_path)
                 .stdin(Stdio::piped())
@@ -290,37 +398,27 @@ pub fn solve_and_certify(cfg: &SolverConfig, compiled: &CompiledCnf) -> Result<S
                     ))
                 })?;
 
-            if let Some(mut stdin) = child.stdin.take() {
-                if let Err(e) = stdin.write_all(&data) {
-                    if e.kind() != std::io::ErrorKind::BrokenPipe {
-                        return Err(SolveError::Tool(format!(
-                            "failed writing CNF to xiryu-kernel: {e}"
-                        )));
-                    }
-                }
-            }
-            let k_out = child.wait_with_output().map_err(|e| {
-                SolveError::Tool(format!("failed waiting on xiryu-kernel: {e}"))
-            })?;
-            let k_stdout = String::from_utf8(k_out.stdout).map_err(|_| {
+            let (k_status, k_out_b, k_err_b) =
+                wait_child_cancellable("xiryu-kernel", child, Some(&data), cfg)?;
+            let k_stdout = String::from_utf8(k_out_b).map_err(|_| {
                 SolveError::Tool(format!(
                     "xiryu-kernel wrote non-UTF-8 output (exit code {:?})",
-                    k_out.status.code()
+                    k_status.code()
                 ))
             })?;
-            let k_stderr = String::from_utf8(k_out.stderr).map_err(|_| {
+            let k_stderr = String::from_utf8(k_err_b).map_err(|_| {
                 SolveError::Tool(format!(
                     "xiryu-kernel wrote non-UTF-8 output (exit code {:?})",
-                    k_out.status.code()
+                    k_status.code()
                 ))
             })?;
 
-            match k_out.status.code() {
+            match k_status.code() {
                 Some(0) => Ok(SolveOutcome::Unsat(k_stdout.trim().to_string())),
                 Some(1) | Some(2) => Ok(SolveOutcome::Rejected(k_stderr.trim().to_string())),
                 _ => Err(SolveError::Tool(abnormal_msg(
                     "xiryu-kernel",
-                    k_out.status,
+                    k_status,
                     &k_stderr,
                 ))),
             }
@@ -335,8 +433,37 @@ pub fn solve_and_certify(cfg: &SolverConfig, compiled: &CompiledCnf) -> Result<S
         }
         None => Err(SolveError::Solver(abnormal_msg(
             "CaDiCaL",
-            cad_out.status,
+            cad_status,
             &cad_stderr,
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_cnf() -> CompiledCnf {
+        CompiledCnf {
+            steps: 0,
+            num_atoms: 2,
+            num_vars: 2,
+            clauses: vec![vec![1, 2], vec![-1, 2]],
+            loop_vars: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn validated_model_checks_all_conditions() {
+        let cnf = sample_cnf();
+        let ok = validated_model("s SATISFIABLE\nv 1 2 0\n", &cnf).unwrap();
+        assert_eq!(ok[1], true);
+        assert_eq!(ok[2], true);
+
+        assert!(validated_model("s SATISFIABLE\n", &cnf).is_err());
+        assert!(validated_model("s SATISFIABLE\nv 1 -1 2 0\n", &cnf).is_err());
+        assert!(validated_model("s SATISFIABLE\nv 1 -2 0\n", &cnf).is_err());
+        assert!(validated_model("s SATISFIABLE\nv 1 0\n", &cnf).is_err());
+        assert!(validated_model("s SATISFIABLE\nv 1 2 3 0\n", &cnf).is_err());
     }
 }

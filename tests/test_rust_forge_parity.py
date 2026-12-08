@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ import time
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
+from unittest import mock
 
 _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
@@ -24,7 +26,7 @@ import domain_engine  # noqa: E402
 import domain_tv  # noqa: E402
 import runner  # noqa: E402
 import rust_bridge  # noqa: E402
-from runner import ToolNotFoundError, verify_text  # noqa: E402
+from runner import ToolError, ToolNotFoundError, verify_text  # noqa: E402
 
 
 def _has_rust_forge() -> bool:
@@ -148,8 +150,10 @@ class VerifyAndTVParityTest(unittest.TestCase):
             with self.subTest(case=label):
                 with _backend("python"):
                     py_res = verify_text(text, base_dir=base_dir)
+                seq_before = rust_bridge._REQ_SEQ
                 with _backend("rust"):
                     rs_res = verify_text(text, base_dir=base_dir)
+                self.assertGreater(rust_bridge._REQ_SEQ, seq_before)
                 self.assertEqual(rs_res.status, py_res.status)
                 self.assertEqual(rs_res.mode, py_res.mode)
                 self.assertEqual(rs_res.phase, py_res.phase)
@@ -383,20 +387,20 @@ class ExplicitExploreParityTest(unittest.TestCase):
                 r1 = domain_tv.explore(sem)
                 w1 = rust_bridge._WORKER
                 self.assertIsNotNone(w1)
-                pid1 = w1[3].pid
+                pid1 = w1[4].pid
 
                 r2 = domain_tv.explore(sem)
                 self.assertEqual((r1.status, r1.states), (r2.status, r2.states))
-                self.assertEqual(rust_bridge._WORKER[3].pid, pid1)
+                self.assertEqual(rust_bridge._WORKER[4].pid, pid1)
 
                 # Changing TMPDIR respawns the worker cleanly with zero stray tempdirs.
                 os.environ["TMPDIR"] = td2
                 r3 = domain_tv.explore(sem)
                 self.assertEqual((r3.status, r3.states), ("VERIFIED", 1))
-                self.assertNotEqual(rust_bridge._WORKER[3].pid, pid1)
+                self.assertNotEqual(rust_bridge._WORKER[4].pid, pid1)
 
-                # Killing the worker mid-session surfaces ToolError cleanly and recovers on next call.
-                w_cur = rust_bridge._WORKER[3]
+                # Killing the worker between calls causes next invoke to see EOF/poll exit and respawn cleanly.
+                w_cur = rust_bridge._WORKER[4]
                 w_cur.kill()
                 w_cur.wait(timeout=2.0)
                 r4 = domain_tv.explore(sem)
@@ -407,6 +411,167 @@ class ExplicitExploreParityTest(unittest.TestCase):
                 os.environ.pop("TMPDIR", None)
             else:
                 os.environ["TMPDIR"] = old_tmp
+
+    @requires_rust_forge
+    def test_b1_sigalrm_interrupt_never_desyncs_subsequent_verdict(self) -> None:
+        if not hasattr(signal, "SIGALRM"):
+            self.skipTest("SIGALRM unavailable")
+        real_cadical = runner.find_cadical()
+        with tempfile.TemporaryDirectory() as td, _backend("rust"):
+            td_p = Path(td)
+            iso_tmp = td_p / "iso_tmp"
+            iso_tmp.mkdir()
+            slow_cad = td_p / "slow_cadical.sh"
+            flag = td_p / "slept_once"
+            slow_cad.write_text(
+                f"#!/bin/sh\nif [ ! -f '{flag}' ]; then touch '{flag}'; sleep 1.5; fi\nexec '{real_cadical}' \"$@\"\n",
+                encoding="utf-8",
+            )
+            slow_cad.chmod(0o755)
+
+            old_tmp = os.environ.get("TMPDIR")
+            old_cad = os.environ.get("XIRYU_CADICAL")
+            old_handler = signal.getsignal(signal.SIGALRM)
+
+            class _AlarmAbort(BaseException):
+                pass
+
+            def _on_alarm(_sig, _frame):
+                raise _AlarmAbort("interrupted")
+
+            try:
+                rust_bridge.close_worker()
+                os.environ["TMPDIR"] = str(iso_tmp)
+                os.environ["XIRYU_CADICAL"] = str(slow_cad)
+                signal.signal(signal.SIGALRM, _on_alarm)
+                signal.setitimer(signal.ITIMER_REAL, 0.25)
+                with self.assertRaises(_AlarmAbort):
+                    verify_text("mode bmc\nsteps 1\nvar a\ninit not a\ntrans next.a -> a\nforbid a\n")
+                signal.setitimer(signal.ITIMER_REAL, 0.0)
+
+                # Subsequent spec with a VIOLATION must never read the interrupted VERIFIED response!
+                res_b = verify_text("mode bmc\nsteps 1\nvar a\ninit a\nforbid a\n")
+                self.assertEqual(res_b.status, "VIOLATION")
+                rust_bridge.close_worker()
+                self.assertEqual(list(iso_tmp.iterdir()), [])
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0.0)
+                signal.signal(signal.SIGALRM, old_handler)
+                rust_bridge.close_worker()
+                if old_tmp is None:
+                    os.environ.pop("TMPDIR", None)
+                else:
+                    os.environ["TMPDIR"] = old_tmp
+                if old_cad is None:
+                    os.environ.pop("XIRYU_CADICAL", None)
+                else:
+                    os.environ["XIRYU_CADICAL"] = old_cad
+
+    @requires_rust_forge
+    def test_m1_tv_verifies_obligations_and_init_kernel_rejection(self) -> None:
+        schema = dd.load_declarative_schema(EXAMPLES / "declarative" / "peterson_dsl.toml")
+        dsl_text = (EXAMPLES / "declarative" / "peterson_safety.dsl").read_text(encoding="utf-8")
+        decl = dd.parse_declarative_spec(schema, dsl_text, base_dir=EXAMPLES / "declarative")
+        xry_text = dd.emit_xry(decl)
+        sem = domain_tv.parse_semantics(json.loads(json.dumps(dd.build_semantics(decl))))
+        spec = bc.parse_spec(xry_text)
+
+        # (a) Fake xiryu-kernel passes --protocol, rejects Init UNSAT proof -> TV MUST fail closed.
+        real_kernel = runner.KERNEL_BIN
+        with tempfile.TemporaryDirectory() as td, _backend("rust"):
+            td_p = Path(td)
+            calls_log = td_p / "kcalls"
+            fake_kern = td_p / "fake_kernel.py"
+            fake_kern.write_text(
+                f"#!{sys.executable}\n"
+                "import sys\n"
+                "if len(sys.argv) == 2 and sys.argv[1] == '--protocol':\n"
+                "    print('xiryu-kernel protocol 2')\n"
+                "    sys.exit(0)\n"
+                f"open({str(calls_log)!r}, 'a').write('call\\n')\n"
+                "sys.stderr.write('simulated kernel rejection\\n')\n"
+                "sys.exit(1)\n",
+                encoding="utf-8",
+            )
+            fake_kern.chmod(0o755)
+            old_k = runner.KERNEL_BIN
+            try:
+                runner.KERNEL_BIN = fake_kern
+                runner._protocol_ok.clear()
+                tv_res = domain_tv.validate_translation(sem, spec)
+                self.assertEqual(tv_res.status, domain_tv.TV_ERROR)
+                self.assertIn("rejected", tv_res.reason)
+                self.assertTrue(calls_log.is_file())
+            finally:
+                runner.KERNEL_BIN = old_k
+                runner._protocol_ok.clear()
+
+        # (b) Tampered Rust TV response missing obligations is rejected on Python side.
+        cad = runner.find_cadical()
+        kern = runner._require_kernel(real_kernel, "xiryu-kernel")
+        fake_jobs = [
+            ("Init", "init", 1, bc.BoolConst(True), ("const", True), False),
+            ("Bad", "forbid", 1, bc.BoolConst(False), ("const", False), False),
+        ]
+        with mock.patch.object(
+            rust_bridge,
+            "_invoke_forge",
+            return_value={
+                "status": domain_tv.TV_PASS,
+                "reason": "",
+                "obligations": [{"name": "Init", "status": "UNSAT", "num_vars": 1, "num_clauses": 1, "seconds": 0.01}],
+            },
+        ):
+            bad_res = rust_bridge.validate_translation_rust(sem, spec, fake_jobs, cad, kern, time.monotonic())
+        self.assertEqual(bad_res.status, domain_tv.TV_ERROR)
+        self.assertIn("obligations mismatch", bad_res.reason)
+
+    @requires_rust_forge
+    def test_m2_sigint_cleans_up_worker_tempdirs_and_minor_thread_validation(self) -> None:
+        real_cadical = runner.find_cadical()
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            iso_tmp = td_p / "iso_tmp"
+            iso_tmp.mkdir()
+            spec_p = td_p / "s.xry"
+            spec_p.write_text("mode bmc\nsteps 1\nvar a\ninit not a\ntrans next.a -> a\nforbid a\n", encoding="utf-8")
+            slow_cad = td_p / "slow_cad.sh"
+            slow_cad.write_text(f"#!/bin/sh\nsleep 2.0\nexec '{real_cadical}' \"$@\"\n", encoding="utf-8")
+            slow_cad.chmod(0o755)
+            env = {
+                **os.environ,
+                "TMPDIR": str(iso_tmp),
+                "XIRYU_CADICAL": str(slow_cad),
+                "XIRYU_REQUIRE_RUST_FORGE": "1",
+            }
+            p = subprocess.Popen(
+                [sys.executable, str(REPO / "xiryu.py"), "check", str(spec_p)],
+                cwd=REPO,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and not any(iso_tmp.iterdir()):
+                time.sleep(0.02)
+            p.send_signal(signal.SIGINT)
+            p.communicate(timeout=15)
+            time.sleep(0.2)
+            self.assertEqual(list(iso_tmp.iterdir()), [], f"leaked tempdirs on SIGINT: {list(iso_tmp.iterdir())}")
+
+        # Invalid XIRYU_FORGE_THREADS must fail closed rather than silently defaulting.
+        old_th = os.environ.get("XIRYU_FORGE_THREADS")
+        try:
+            for bad_val in ("0", "-2", "abc"):
+                os.environ["XIRYU_FORGE_THREADS"] = bad_val
+                with self.assertRaises(ToolError):
+                    rust_bridge._default_threads()
+        finally:
+            if old_th is None:
+                os.environ.pop("XIRYU_FORGE_THREADS", None)
+            else:
+                os.environ["XIRYU_FORGE_THREADS"] = old_th
 
 
 if __name__ == "__main__":

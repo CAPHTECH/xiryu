@@ -121,18 +121,21 @@ fn eval_single_phase(
 }
 
 fn run_phases_parallel<F>(
-    threads: usize,
+    cfg: &SolverConfig,
     total: usize,
     build_and_eval: F,
 ) -> Result<Option<VerifyOutput>, SolveError>
 where
     F: Fn(usize) -> Result<Option<VerifyOutput>, SolveError> + Sync,
 {
-    if total == 0 {
+    if total == 0 || cfg.is_cancelled() {
         return Ok(None);
     }
-    if threads <= 1 || total == 1 {
+    if cfg.threads <= 1 || total == 1 {
         for idx in 0..total {
+            if cfg.is_cancelled() {
+                return Err(SolveError::Tool("verification cancelled".to_string()));
+            }
             if let Some(term) = build_and_eval(idx)? {
                 return Ok(Some(term));
             }
@@ -140,7 +143,7 @@ where
         return Ok(None);
     }
 
-    let workers = threads.min(total);
+    let workers = cfg.threads.min(total);
     let next_idx = AtomicUsize::new(0);
     let earliest_term = AtomicUsize::new(usize::MAX);
     let slots: Vec<Mutex<Option<Result<Option<VerifyOutput>, SolveError>>>> =
@@ -153,7 +156,7 @@ where
                 if idx >= total {
                     break;
                 }
-                if idx >= earliest_term.load(Ordering::Acquire) {
+                if idx >= earliest_term.load(Ordering::Acquire) || cfg.is_cancelled() {
                     break;
                 }
                 let res = build_and_eval(idx);
@@ -255,7 +258,7 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
         if spec.mode == Mode::LtlComplete {
             let ev_count = spec.eventuallies.len();
             let total_comp = ev_count + spec.always_eventuallies.len();
-            if let Some(term) = run_phases_parallel(cfg.threads, total_comp, |idx| {
+            if let Some(term) = run_phases_parallel(cfg, total_comp, |idx| {
                 let cnf = if idx < ev_count {
                     build_ltl_completeness_cnf(spec, CompProp::Eventually(&spec.eventuallies[idx]))
                 } else {
@@ -274,7 +277,7 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
         let total = base_count + usize::from(has_ind);
         let base_name = if spec.mode == Mode::Bmc { "bmc" } else { "base_case" };
 
-        if let Some(term) = run_phases_parallel(cfg.threads, total, |idx| {
+        if let Some(term) = run_phases_parallel(cfg, total, |idx| {
             if idx < base_count {
                 let cnf = build_safety(spec, idx, true, false).map_err(SolveError::Tool)?;
                 eval_single_phase(cfg, spec, base_name, cnf)

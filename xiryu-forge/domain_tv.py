@@ -749,18 +749,6 @@ def validate_translation(sem: BSemantics, spec: bc.Spec) -> TVResult:
         bad_corr.semantics = sem
         return bad_corr
 
-    if _solve_obligation_ex is _REAL_SOLVE_OBLIGATION_EX and runner._forge_hooks_unpatched():
-        import rust_bridge
-
-        if rust_bridge.active_forge_bin() is not None:
-            cadical_path = runner.find_cadical()
-            kernel_path = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
-            rust_tv = rust_bridge.validate_translation_rust(
-                sem, spec, cadical_path, kernel_path, t_start
-            )
-            if rust_tv is not None:
-                return rust_tv
-
     trans_top = list(spec.transitions)
     acts = {a.name: a for a in spec.actions}
     # (name, a_desc, layers, a_ast, b_expr, include_actions)
@@ -797,6 +785,19 @@ def validate_translation(sem: BSemantics, spec: bc.Spec) -> TVResult:
         for i, ((a_en, a_tk), (b_en, b_tk)) in enumerate(zip(spec.compassions, sem.compassions)):
             jobs.append((f"Compassion({i}).enabled", f"strong_fair #{i} enabled", 2, a_en, b_en, has_acts))
             jobs.append((f"Compassion({i}).taken", f"strong_fair #{i} taken", 2, a_tk, b_tk, has_acts))
+
+    if _solve_obligation_ex is _REAL_SOLVE_OBLIGATION_EX and runner._forge_hooks_unpatched():
+        import rust_bridge
+
+        forge_bin = rust_bridge.active_forge_bin()
+        if forge_bin is not None:
+            cadical_path = runner.find_cadical()
+            kernel_path = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+            rust_tv = rust_bridge.validate_translation_rust(
+                sem, spec, jobs, cadical_path, kernel_path, t_start, forge_bin_path=forge_bin
+            )
+            if rust_tv is not None:
+                return rust_tv
 
     obligations: list[Obligation] = []
     for name, a_desc, layers, a_ast, b_expr, include_actions in jobs:
@@ -1233,12 +1234,16 @@ def _explore_safety_bfs(
 
 def explore(sem: BSemantics, max_states: int = 200_000, deadline: float | None = None) -> ExploreResult:
     """Breadth-first explicit-state reading of the Side B data (see the comment above)."""
-    import rust_bridge
+    if _explore_safety_bfs is _REAL_EXPLORE_SAFETY_BFS and runner._forge_hooks_unpatched():
+        import rust_bridge
 
-    if rust_bridge.active_forge_bin() is not None:
-        res = rust_bridge.explore_rust(sem, "explore", max_states, deadline)
-        if res is not None:
-            return res
+        forge_bin = rust_bridge.active_forge_bin()
+        if forge_bin is not None:
+            res = rust_bridge.explore_rust(
+                sem, "explore", max_states, deadline, forge_bin_path=forge_bin
+            )
+            if res is not None:
+                return res
     return _explore_safety_bfs(sem, max_states=max_states, max_depth=sem.horizon, deadline=deadline)
 
 
@@ -1246,12 +1251,16 @@ def explore_induction(
     sem: BSemantics, max_states: int = 200_000, deadline: float | None = None
 ) -> ExploreResult:
     """Exact unbounded reachability over Side B states (no horizon cutoff)."""
-    import rust_bridge
+    if _explore_safety_bfs is _REAL_EXPLORE_SAFETY_BFS and runner._forge_hooks_unpatched():
+        import rust_bridge
 
-    if rust_bridge.active_forge_bin() is not None:
-        res = rust_bridge.explore_rust(sem, "explore_induction", max_states, deadline)
-        if res is not None:
-            return res
+        forge_bin = rust_bridge.active_forge_bin()
+        if forge_bin is not None:
+            res = rust_bridge.explore_rust(
+                sem, "explore_induction", max_states, deadline, forge_bin_path=forge_bin
+            )
+            if res is not None:
+                return res
     return _explore_safety_bfs(sem, max_states=max_states, max_depth=None, deadline=deadline)
 
 
@@ -1259,12 +1268,16 @@ def explore_ltl(
     sem: BSemantics, max_states: int = 200_000, deadline: float | None = None
 ) -> ExploreResult:
     """Exact explicit-state fair-SCC LTL verification over the Side B data."""
-    import rust_bridge
+    if runner._forge_hooks_unpatched():
+        import rust_bridge
 
-    if rust_bridge.active_forge_bin() is not None:
-        res = rust_bridge.explore_rust(sem, "explore_ltl", max_states, deadline)
-        if res is not None:
-            return res
+        forge_bin = rust_bridge.active_forge_bin()
+        if forge_bin is not None:
+            res = rust_bridge.explore_rust(
+                sem, "explore_ltl", max_states, deadline, forge_bin_path=forge_bin
+            )
+            if res is not None:
+                return res
     names = [v.name for v in sem.vars]
     key = lambda st: tuple(st[n] for n in names)  # noqa: E731
     _check_deadline(deadline)
@@ -1572,3 +1585,4 @@ def mutate_semantics(sem: BSemantics, kind: str, pos: int) -> BSemantics | None:
 
 
 _REAL_SOLVE_OBLIGATION_EX = _solve_obligation_ex
+_REAL_EXPLORE_SAFETY_BFS = _explore_safety_bfs
