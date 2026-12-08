@@ -28,7 +28,7 @@ Options:
                        (default: <prefix>/share/xiryu)
   --ref GIT_REF        Branch or tag to clone/update in remote mode
                        (default: ${XIRYU_REF:-main})
-  --prebuilt           Download SHA-256-verified prebuilt kernels from GitHub Releases
+  --prebuilt           Download SHA-256-verified prebuilt binaries from GitHub Releases
   --build-from-source  Build release kernels locally with `cargo build --release`
   --debug              Build debug kernels (`cargo build`) instead of release
   --no-build           Skip installing or building the Rust kernels
@@ -79,6 +79,135 @@ detect_platform() {
   esac
 }
 
+check_sha256_entry() {
+  python3 - "$1" "$2" <<'PYEOF'
+import sys
+
+sums_path, archive_name = sys.argv[1], sys.argv[2]
+matches = []
+with open(sums_path, "r", encoding="utf-8") as fh:
+    for raw in fh:
+        parts = raw.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        digest, fname = parts[0].lower(), parts[1].lstrip("*").strip()
+        if fname == archive_name or fname.endswith("/" + archive_name):
+            matches.append(digest)
+
+if not matches:
+    sys.exit(10)
+if len(matches) > 1:
+    sys.stderr.write(f"[xiryu-install] ERROR: multiple SHA-256 entries for {archive_name} in SHA256SUMS.txt\n")
+    sys.exit(2)
+expected = matches[0]
+if len(expected) != 64 or any(ch not in "0123456789abcdef" for ch in expected):
+    sys.stderr.write(f"[xiryu-install] ERROR: invalid SHA-256 digest for {archive_name} in SHA256SUMS.txt\n")
+    sys.exit(2)
+PYEOF
+}
+
+verify_archive_sha256() {
+  python3 - "$1" "$2" "$3" <<'PYEOF'
+import hashlib
+import sys
+
+sums_path, archive_path, archive_name = sys.argv[1], sys.argv[2], sys.argv[3]
+matches = []
+with open(sums_path, "r", encoding="utf-8") as fh:
+    for raw in fh:
+        parts = raw.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        digest, fname = parts[0].lower(), parts[1].lstrip("*").strip()
+        if fname == archive_name or fname.endswith("/" + archive_name):
+            matches.append(digest)
+
+if not matches:
+    sys.stderr.write(f"[xiryu-install] ERROR: missing SHA-256 entry for {archive_name} in SHA256SUMS.txt\n")
+    sys.exit(2)
+if len(matches) > 1:
+    sys.stderr.write(f"[xiryu-install] ERROR: multiple SHA-256 entries for {archive_name} in SHA256SUMS.txt\n")
+    sys.exit(2)
+expected = matches[0]
+if len(expected) != 64 or any(ch not in "0123456789abcdef" for ch in expected):
+    sys.stderr.write(f"[xiryu-install] ERROR: invalid SHA-256 digest for {archive_name} in SHA256SUMS.txt\n")
+    sys.exit(2)
+
+h = hashlib.sha256()
+with open(archive_path, "rb") as fh:
+    while True:
+        chunk = fh.read(65536)
+        if not chunk:
+            break
+        h.update(chunk)
+
+actual = h.hexdigest().lower()
+if actual != expected:
+    sys.stderr.write(
+        f"[xiryu-install] ERROR: SHA-256 checksum mismatch for {archive_name}: "
+        f"expected {expected}, got {actual}\n"
+    )
+    sys.exit(3)
+PYEOF
+}
+
+safe_extract_binaries() {
+  python3 - "$1" "$2" "$3" <<'PYEOF'
+import os
+import shutil
+import sys
+import tarfile
+from pathlib import Path
+
+archive_path = Path(sys.argv[1])
+out_dir = Path(sys.argv[2])
+allowed = {name for name in sys.argv[3].split(",") if name}
+seen = set()
+
+with tarfile.open(archive_path, "r:gz") as tf:
+    members = tf.getmembers()
+    to_extract = []
+    for m in members:
+        clean_name = m.name[2:] if m.name.startswith("./") else m.name
+        if clean_name in ("", "."):
+            continue
+        if clean_name not in allowed or clean_name in seen or "/" in clean_name or not m.isreg():
+            sys.stderr.write(f"[xiryu-install] ERROR: unexpected archive member: {m.name!r}\n")
+            sys.exit(4)
+        seen.add(clean_name)
+        to_extract.append((m, clean_name))
+
+    if seen != allowed:
+        missing = sorted(allowed - seen)
+        sys.stderr.write(f"[xiryu-install] ERROR: incomplete binary archive (missing: {', '.join(missing)})\n")
+        sys.exit(4)
+
+    staged = []
+    try:
+        for m, clean_name in to_extract:
+            src = tf.extractfile(m)
+            if src is None:
+                sys.stderr.write(f"[xiryu-install] ERROR: unreadable archive member: {m.name!r}\n")
+                sys.exit(4)
+            dest = out_dir / clean_name
+            tmp_dest = out_dir / f".{clean_name}.tmp.{os.getpid()}"
+            with src, open(tmp_dest, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            os.chmod(tmp_dest, 0o755)
+            staged.append((tmp_dest, dest))
+        for tmp_dest, dest in staged:
+            os.replace(tmp_dest, dest)
+    except BaseException:
+        for tmp_dest, _ in staged:
+            try:
+                if tmp_dest.exists():
+                    tmp_dest.unlink()
+            except OSError:
+                pass
+        raise
+PYEOF
+}
+
 install_prebuilt_kernels() {
   platform="$(detect_platform)"
   if [ -z "$platform" ]; then
@@ -123,94 +252,47 @@ install_prebuilt_kernels() {
   fi
 
   # SHA-256 mismatch or missing entry is strictly fatal (never fall back silently).
-  if ! python3 - "$tmp_dl/SHA256SUMS.txt" "$tmp_dl/$archive_name" "$archive_name" <<'PYEOF'
-import hashlib
-import sys
-
-sums_path, archive_path, archive_name = sys.argv[1], sys.argv[2], sys.argv[3]
-expected = None
-with open(sums_path, "r", encoding="utf-8") as fh:
-    for raw in fh:
-        parts = raw.strip().split(None, 1)
-        if len(parts) != 2:
-            continue
-        digest, fname = parts[0].lower(), parts[1].lstrip("*").strip()
-        if fname == archive_name or fname.endswith("/" + archive_name):
-            expected = digest
-            break
-
-if not expected or len(expected) != 64:
-    sys.stderr.write(f"[xiryu-install] ERROR: missing SHA-256 entry for {archive_name} in SHA256SUMS.txt\n")
-    sys.exit(2)
-
-h = hashlib.sha256()
-with open(archive_path, "rb") as fh:
-    while True:
-        chunk = fh.read(65536)
-        if not chunk:
-            break
-        h.update(chunk)
-
-actual = h.hexdigest().lower()
-if actual != expected:
-    sys.stderr.write(
-        f"[xiryu-install] ERROR: SHA-256 checksum mismatch for {archive_name}: "
-        f"expected {expected}, got {actual}\n"
-    )
-    sys.exit(3)
-PYEOF
-  then
+  if ! verify_archive_sha256 "$tmp_dl/SHA256SUMS.txt" "$tmp_dl/$archive_name" "$archive_name"; then
     cleanup_tmp_dl
     die "SHA-256 checksum verification failed for $archive_name"
   fi
 
   out_dir="$INSTALL_DIR/xiryu-kernel/target/release"
   mkdir -p "$out_dir"
-  if ! python3 - "$tmp_dl/$archive_name" "$out_dir" <<'PYEOF'
-import os
-import shutil
-import sys
-import tarfile
-from pathlib import Path
-
-archive_path = Path(sys.argv[1])
-out_dir = Path(sys.argv[2])
-allowed = {"xiryu-kernel", "xiryu-tt"}
-seen = set()
-
-with tarfile.open(archive_path, "r:gz") as tf:
-    members = tf.getmembers()
-    for m in members:
-        clean_name = m.name[2:] if m.name.startswith("./") else m.name
-        if clean_name in ("", "."):
-            continue
-        if clean_name not in allowed or "/" in clean_name or not m.isreg():
-            sys.stderr.write(f"[xiryu-install] ERROR: unexpected archive member: {m.name!r}\n")
-            sys.exit(4)
-        src = tf.extractfile(m)
-        if src is None:
-            sys.stderr.write(f"[xiryu-install] ERROR: unreadable archive member: {m.name!r}\n")
-            sys.exit(4)
-        dest = out_dir / clean_name
-        tmp_dest = out_dir / f".{clean_name}.tmp.{os.getpid()}"
-        with src, open(tmp_dest, "wb") as dst:
-            shutil.copyfileobj(src, dst)
-        os.chmod(tmp_dest, 0o755)
-        os.replace(tmp_dest, dest)
-        seen.add(clean_name)
-
-if seen != allowed:
-    missing = sorted(allowed - seen)
-    sys.stderr.write(f"[xiryu-install] ERROR: incomplete kernel archive (missing: {', '.join(missing)})\n")
-    sys.exit(4)
-PYEOF
-  then
+  if ! safe_extract_binaries "$tmp_dl/$archive_name" "$out_dir" "xiryu-kernel,xiryu-tt"; then
     cleanup_tmp_dl
     die "Failed to safely extract prebuilt kernels from $archive_name"
   fi
+  say "Verified SHA-256 and installed prebuilt kernels ($platform) to $out_dir"
+
+  forge_archive="xiryu-forge-${platform}.tar.gz"
+  forge_rc=0
+  check_sha256_entry "$tmp_dl/SHA256SUMS.txt" "$forge_archive" || forge_rc=$?
+  if [ "$forge_rc" -eq 10 ]; then
+    warn "No prebuilt xiryu-forge entry in SHA256SUMS.txt for $platform; xiryu will fall back to pure-Python xiryu-forge"
+  elif [ "$forge_rc" -ne 0 ]; then
+    cleanup_tmp_dl
+    die "SHA-256 manifest validation failed for $forge_archive"
+  else
+    say "Downloading prebuilt xiryu-forge ($forge_archive)..."
+    if ! curl -fsSL "$base_url/$forge_archive" -o "$tmp_dl/$forge_archive"; then
+      cleanup_tmp_dl
+      die "Could not download $base_url/$forge_archive"
+    fi
+    if ! verify_archive_sha256 "$tmp_dl/SHA256SUMS.txt" "$tmp_dl/$forge_archive" "$forge_archive"; then
+      cleanup_tmp_dl
+      die "SHA-256 checksum verification failed for $forge_archive"
+    fi
+    forge_out_dir="$INSTALL_DIR/xiryu-forge-rs/target/release"
+    mkdir -p "$forge_out_dir"
+    if ! safe_extract_binaries "$tmp_dl/$forge_archive" "$forge_out_dir" "xiryu-forge"; then
+      cleanup_tmp_dl
+      die "Failed to safely extract prebuilt xiryu-forge from $forge_archive"
+    fi
+    say "Verified SHA-256 and installed prebuilt xiryu-forge ($platform) to $forge_out_dir"
+  fi
 
   cleanup_tmp_dl
-  say "Verified SHA-256 and installed prebuilt kernels ($platform) to $out_dir"
   return 0
 }
 
@@ -455,6 +537,9 @@ fi
 if [ "$NO_BUILD" -eq 0 ]; then
   "$INSTALL_DIR/xiryu-kernel/target/$BIN_SUBDIR/xiryu-kernel" --protocol >/dev/null
   "$INSTALL_DIR/xiryu-kernel/target/$BIN_SUBDIR/xiryu-tt" --protocol >/dev/null
+  if [ -x "$INSTALL_DIR/xiryu-forge-rs/target/$BIN_SUBDIR/xiryu-forge" ]; then
+    "$INSTALL_DIR/xiryu-forge-rs/target/$BIN_SUBDIR/xiryu-forge" --protocol >/dev/null
+  fi
   say "Verified Rust kernel protocols ($BIN_SUBDIR)"
   if [ "$HAS_CADICAL" -eq 1 ] && [ -f "$INSTALL_DIR/examples/poc_rbac/policy.xry" ]; then
     "$WRAPPER_PATH" check "$INSTALL_DIR/examples/poc_rbac/policy.xry" >/dev/null

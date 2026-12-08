@@ -57,7 +57,7 @@ class VersionAndKernelResolutionTest(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(proc.stdout.strip(), "xiryu 0.3.1")
+        self.assertEqual(proc.stdout.strip(), "xiryu 0.3.2")
 
     def test_resolve_default_kernel_precedence(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -136,7 +136,7 @@ class InstallScriptTest(unittest.TestCase):
             # Wrapper executes cleanly even outside the repo directory
             ver = subprocess.run([str(wrapper), "--version"], cwd=td_path, capture_output=True, text=True)
             self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
-            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.1")
+            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.2")
 
             # Uninstall removes wrapper while preserving the local checkout
             uninst = subprocess.run(
@@ -150,6 +150,16 @@ class InstallScriptTest(unittest.TestCase):
             self.assertFalse(wrapper.exists())
             self.assertTrue((REPO / "xiryu.py").is_file())
 
+    def _prepare_prebuilt_checkout(self, checkout: Path) -> None:
+        checkout.mkdir()
+        shutil.copy2(INSTALL_SH, checkout / "install.sh")
+        shutil.copy2(REPO / "xiryu.py", checkout / "xiryu.py")
+        shutil.copytree(REPO / "xiryu-forge", checkout / "xiryu-forge", ignore=shutil.ignore_patterns("__pycache__"))
+        (checkout / "xiryu-kernel").mkdir()
+        shutil.copy2(REPO / "xiryu-kernel" / "Cargo.toml", checkout / "xiryu-kernel" / "Cargo.toml")
+        (checkout / "xiryu-forge-rs").mkdir()
+        shutil.copy2(REPO / "xiryu-forge-rs" / "Cargo.toml", checkout / "xiryu-forge-rs" / "Cargo.toml")
+
     def test_prebuilt_download_sha256_verify_and_tamper_rejection(self) -> None:
         plat = _host_platform()
         if plat is None or shutil.which("curl") is None:
@@ -160,24 +170,22 @@ class InstallScriptTest(unittest.TestCase):
 
             # Build an isolated local checkout copy (so real repo target/ is never touched)
             checkout = td_path / "checkout"
-            checkout.mkdir()
-            shutil.copy2(INSTALL_SH, checkout / "install.sh")
-            shutil.copy2(REPO / "xiryu.py", checkout / "xiryu.py")
-            shutil.copytree(REPO / "xiryu-forge", checkout / "xiryu-forge", ignore=shutil.ignore_patterns("__pycache__"))
-            (checkout / "xiryu-kernel").mkdir()
-            shutil.copy2(REPO / "xiryu-kernel" / "Cargo.toml", checkout / "xiryu-kernel" / "Cargo.toml")
+            self._prepare_prebuilt_checkout(checkout)
 
-            # Prepare synthetic protocol-compliant archive + SHA256SUMS.txt served via file://
+            # Prepare synthetic protocol-compliant archives + SHA256SUMS.txt served via file://
             rel_dir = td_path / "release_assets"
             rel_dir.mkdir()
             stage = td_path / "stage"
             stage.mkdir()
             k_bin = stage / "xiryu-kernel"
             tt_bin = stage / "xiryu-tt"
+            fg_bin = stage / "xiryu-forge"
             k_bin.write_text("#!/bin/sh\necho 'xiryu-kernel protocol 2'\n", encoding="utf-8")
             tt_bin.write_text("#!/bin/sh\necho 'xiryu-tt protocol 2'\n", encoding="utf-8")
+            fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 2'\n", encoding="utf-8")
             os.chmod(k_bin, 0o755)
             os.chmod(tt_bin, 0o755)
+            os.chmod(fg_bin, 0o755)
 
             archive_name = f"xiryu-kernels-{plat}.tar.gz"
             archive_path = rel_dir / archive_name
@@ -185,8 +193,17 @@ class InstallScriptTest(unittest.TestCase):
                 tf.add(k_bin, arcname="xiryu-kernel")
                 tf.add(tt_bin, arcname="xiryu-tt")
 
+            forge_archive_name = f"xiryu-forge-{plat}.tar.gz"
+            forge_archive_path = rel_dir / forge_archive_name
+            with tarfile.open(forge_archive_path, "w:gz") as tf:
+                tf.add(fg_bin, arcname="xiryu-forge")
+
             digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
-            (rel_dir / "SHA256SUMS.txt").write_text(f"{digest}  {archive_name}\n", encoding="utf-8")
+            forge_digest = hashlib.sha256(forge_archive_path.read_bytes()).hexdigest()
+            (rel_dir / "SHA256SUMS.txt").write_text(
+                f"{digest}  {archive_name}\n{forge_digest}  {forge_archive_name}\n",
+                encoding="utf-8",
+            )
 
             # Construct PATH without any directory containing `cargo` (proving Rust is unnecessary)
             path_no_cargo = os.pathsep.join(
@@ -212,12 +229,14 @@ class InstallScriptTest(unittest.TestCase):
             self.assertIn("Verified SHA-256", ok_proc.stdout)
             self.assertTrue((checkout / "xiryu-kernel/target/release/xiryu-kernel").is_file())
             self.assertTrue((checkout / "xiryu-kernel/target/release/xiryu-tt").is_file())
+            self.assertTrue((checkout / "xiryu-forge-rs/target/release/xiryu-forge").is_file())
             ver = subprocess.run([str(prefix / "bin" / "xiryu"), "--version"], cwd=td_path, capture_output=True, text=True)
             self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
-            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.1")
+            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.2")
 
-            # Tamper 1 byte in tarball -> install.sh must fail closed on SHA-256 mismatch
+            # Tamper 1 byte in kernel tarball -> install.sh must fail closed on SHA-256 mismatch
             shutil.rmtree(checkout / "xiryu-kernel/target")
+            shutil.rmtree(checkout / "xiryu-forge-rs/target")
             raw = bytearray(archive_path.read_bytes())
             raw[-1] ^= 0xFF
             archive_path.write_bytes(bytes(raw))
@@ -232,6 +251,128 @@ class InstallScriptTest(unittest.TestCase):
             self.assertNotEqual(bad_proc.returncode, 0, bad_proc.stdout + bad_proc.stderr)
             self.assertIn("SHA-256", bad_proc.stderr)
             self.assertFalse((checkout / "xiryu-kernel/target/release/xiryu-kernel").exists())
+            self.assertFalse((checkout / "xiryu-forge-rs/target/release/xiryu-forge").exists())
+
+    def test_prebuilt_forge_verify_tamper_unexpected_member_missing_and_legacy_fallback(self) -> None:
+        plat = _host_platform()
+        if plat is None or shutil.which("curl") is None:
+            self.skipTest("host platform mapping or curl unavailable")
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            checkout = td_path / "checkout"
+            self._prepare_prebuilt_checkout(checkout)
+
+            rel_dir = td_path / "release_assets"
+            rel_dir.mkdir()
+            stage = td_path / "stage"
+            stage.mkdir()
+            k_bin = stage / "xiryu-kernel"
+            tt_bin = stage / "xiryu-tt"
+            fg_bin = stage / "xiryu-forge"
+            evil_file = stage / "evil"
+            k_bin.write_text("#!/bin/sh\necho 'xiryu-kernel protocol 2'\n", encoding="utf-8")
+            tt_bin.write_text("#!/bin/sh\necho 'xiryu-tt protocol 2'\n", encoding="utf-8")
+            fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 2'\n", encoding="utf-8")
+            evil_file.write_text("#!/bin/sh\necho evil\n", encoding="utf-8")
+            for p in (k_bin, tt_bin, fg_bin, evil_file):
+                os.chmod(p, 0o755)
+
+            k_archive = f"xiryu-kernels-{plat}.tar.gz"
+            k_path = rel_dir / k_archive
+            with tarfile.open(k_path, "w:gz") as tf:
+                tf.add(k_bin, arcname="xiryu-kernel")
+                tf.add(tt_bin, arcname="xiryu-tt")
+            k_digest = hashlib.sha256(k_path.read_bytes()).hexdigest()
+
+            f_archive = f"xiryu-forge-{plat}.tar.gz"
+            f_path = rel_dir / f_archive
+
+            path_no_cargo = os.pathsep.join(
+                d for d in os.environ.get("PATH", "").split(os.pathsep)
+                if d and not (Path(d) / "cargo").exists()
+            )
+            prefix = td_path / "prefix"
+            env = {
+                **os.environ,
+                "PATH": path_no_cargo or os.environ.get("PATH", ""),
+                "XIRYU_RELEASE_BASE_URL": rel_dir.as_uri(),
+            }
+            env.pop("XIRYU_CADICAL", None)
+
+            # 1. Tampered forge tarball -> fail closed on SHA-256 mismatch
+            with tarfile.open(f_path, "w:gz") as tf:
+                tf.add(fg_bin, arcname="xiryu-forge")
+            f_digest = hashlib.sha256(f_path.read_bytes()).hexdigest()
+            (rel_dir / "SHA256SUMS.txt").write_text(
+                f"{k_digest}  {k_archive}\n{f_digest}  {f_archive}\n",
+                encoding="utf-8",
+            )
+            tampered = bytearray(f_path.read_bytes())
+            tampered[-1] ^= 0xFF
+            f_path.write_bytes(bytes(tampered))
+
+            p_tamper = subprocess.run(
+                ["sh", str(checkout / "install.sh"), "--prefix", str(prefix), "--prebuilt"],
+                cwd=checkout,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(p_tamper.returncode, 0, p_tamper.stdout + p_tamper.stderr)
+            self.assertIn("SHA-256", p_tamper.stderr)
+            self.assertFalse((checkout / "xiryu-forge-rs/target/release/xiryu-forge").exists())
+
+            # 2. Extra unexpected archive member in forge tarball (even with valid SHA-256) -> fail closed
+            shutil.rmtree(checkout / "xiryu-kernel/target")
+            with tarfile.open(f_path, "w:gz") as tf:
+                tf.add(fg_bin, arcname="xiryu-forge")
+                tf.add(evil_file, arcname="evil")
+            evil_digest = hashlib.sha256(f_path.read_bytes()).hexdigest()
+            (rel_dir / "SHA256SUMS.txt").write_text(
+                f"{k_digest}  {k_archive}\n{evil_digest}  {f_archive}\n",
+                encoding="utf-8",
+            )
+            p_member = subprocess.run(
+                ["sh", str(checkout / "install.sh"), "--prefix", str(prefix), "--prebuilt"],
+                cwd=checkout,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(p_member.returncode, 0, p_member.stdout + p_member.stderr)
+            self.assertIn("unexpected archive member", p_member.stderr)
+            self.assertFalse((checkout / "xiryu-forge-rs/target/release/xiryu-forge").exists())
+
+            # 3. Missing forge tarball when listed in SHA256SUMS.txt -> fail closed
+            shutil.rmtree(checkout / "xiryu-kernel/target")
+            f_path.unlink()
+            p_missing = subprocess.run(
+                ["sh", str(checkout / "install.sh"), "--prefix", str(prefix), "--prebuilt"],
+                cwd=checkout,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(p_missing.returncode, 0, p_missing.stdout + p_missing.stderr)
+            self.assertIn(f_archive, p_missing.stderr)
+            self.assertFalse((checkout / "xiryu-forge-rs/target/release/xiryu-forge").exists())
+
+            # 4. Legacy v0.3.0/v0.3.1 manifest without xiryu-forge entry -> installs kernels cleanly & warns
+            shutil.rmtree(checkout / "xiryu-kernel/target")
+            (rel_dir / "SHA256SUMS.txt").write_text(f"{k_digest}  {k_archive}\n", encoding="utf-8")
+            p_legacy = subprocess.run(
+                ["sh", str(checkout / "install.sh"), "--prefix", str(prefix), "--prebuilt"],
+                cwd=checkout,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(p_legacy.returncode, 0, p_legacy.stdout + p_legacy.stderr)
+            self.assertIn("No prebuilt xiryu-forge entry", p_legacy.stderr)
+            self.assertTrue((checkout / "xiryu-kernel/target/release/xiryu-kernel").is_file())
+            self.assertTrue((checkout / "xiryu-kernel/target/release/xiryu-tt").is_file())
+            self.assertFalse((checkout / "xiryu-forge-rs/target/release/xiryu-forge").exists())
 
 
 if __name__ == "__main__":
