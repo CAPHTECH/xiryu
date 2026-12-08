@@ -15,7 +15,10 @@ sys.path.insert(0, str(REPO / "xiryu-forge"))
 import bmc_compiler as bc  # noqa: E402
 import domain_engine  # noqa: E402
 import domain_tv  # noqa: E402
+import refine  # noqa: E402
 import runner  # noqa: E402
+import structure_audit  # noqa: E402
+import tempfile  # noqa: E402
 
 
 def _make_bfs_sem(n_flags: int, c_max: int, horizon: int):
@@ -94,6 +97,38 @@ def _bench_subprocess(label: str, cmd: list[str]) -> None:
     print(f"{label:42s} | Python: {results['python']:6.2f}s | Rust: {results['rust']:6.2f}s | {sp:5.2f}x")
 
 
+def _make_structure_12_actions(tmp_path: Path) -> Path:
+    lines = ["mode bmc", "steps 1"]
+    for i in range(12):
+        lines.append(f"var f{i}")
+    lines.append("init " + " and ".join(f"not f{i}" for i in range(12)))
+    for i in range(12):
+        unch = " and ".join(f"(next.f{j} <-> f{j})" for j in range(12) if j != i)
+        lines.append(f"action a{i}: not f{i} => next.f{i} and {unch}")
+    lines.append("forbid false")
+    p = tmp_path / "struct_12.xry"
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return p
+
+
+def _make_structure_large_bfs(tmp_path: Path) -> Path:
+    # 12 flags with single toggle transitions from all-false + cyclic traps (~4,096 states BFS+SCC)
+    lines = ["mode bmc", "steps 1"]
+    for i in range(12):
+        lines.append(f"var f{i}")
+    lines.append("init " + " and ".join(f"not f{i}" for i in range(12)))
+    for i in range(6):
+        unch = " and ".join(f"(next.f{j} <-> f{j})" for j in range(12) if j != i)
+        lines.append(f"action set{i}: not f{i} => next.f{i} and {unch}")
+    for i in range(6, 12):
+        unch = " and ".join(f"(next.f{j} <-> f{j})" for j in range(12) if j != i)
+        lines.append(f"action flip{i}: f0 => (next.f{i} <-> not f{i}) and {unch}")
+    lines.append("forbid false")
+    p = tmp_path / "struct_bfs.xry"
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return p
+
+
 def main() -> None:
     runner.find_cadical()
 
@@ -107,28 +142,41 @@ def main() -> None:
 
     bfs_sem = _make_bfs_sem(14, 7, 6)
 
-    print(f"{'Benchmark':42s} | {'Python':>14s} | {'Rust':>12s} | Speedup")
-    print("-" * 86)
+    ref_ex = REPO / "examples/refine"
+    ref_design = bc.parse_spec((ref_ex / "design.xry").read_text(encoding="utf-8"))
+    ref_req = bc.parse_spec((ref_ex / "requirements.xry").read_text(encoding="utf-8"))
+    ref_map = refine.parse_mapping((ref_ex / "map.txt").read_text(encoding="utf-8"), ref_design, ref_req)
 
-    for label, fn in (
-        ("verify_spec: expand_contract_safe.sqlm", lambda: runner.verify_spec(sqlm_spec)),
-        ("1-step TV: expand_contract_safe.sqlm", lambda: domain_tv.validate_translation(sqlm_sem, sqlm_spec)),
-        ("explore BFS (14 flags+c0..7, h=6, ~14.7k)", lambda: domain_tv.explore(bfs_sem, max_states=100_000)),
-    ):
-        tp, rp = _time_mode("python", fn)
-        tr, rr = _time_mode("rust", fn)
-        if getattr(rp, "status", None) != getattr(rr, "status", None):
-            raise AssertionError(f"status mismatch on {label}: {rp} vs {rr}")
-        print(f"{label:42s} | Python: {tp:6.2f}s | Rust: {tr:6.2f}s | {tp/tr:5.2f}x")
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        struct12_p = _make_structure_12_actions(td_p)
+        struct_bfs_p = _make_structure_large_bfs(td_p)
 
-    _bench_subprocess(
-        "CLI domain check sql_migration (bounded)",
-        ["domain", "check", "--count", "75", "--fresh-count", "35", "sql_migration"],
-    )
-    _bench_subprocess(
-        "CLI domain check approval_flow (bounded)",
-        ["domain", "check", "--count", "75", "--fresh-count", "25", "approval_flow"],
-    )
+        print(f"{'Benchmark':42s} | {'Python':>14s} | {'Rust':>12s} | Speedup")
+        print("-" * 86)
+
+        for label, fn in (
+            ("verify_spec: expand_contract_safe.sqlm", lambda: runner.verify_spec(sqlm_spec)),
+            ("1-step TV: expand_contract_safe.sqlm", lambda: domain_tv.validate_translation(sqlm_sem, sqlm_spec)),
+            ("explore BFS (14 flags+c0..7, h=6, ~14.7k)", lambda: domain_tv.explore(bfs_sem, max_states=100_000)),
+            ("refine: examples/refine x20", lambda: [list(refine.obligations(ref_design, ref_req, ref_map)) for _ in range(20)][-1][-1]),
+            ("structure: 12-action pairwise DRAT+BFS", lambda: structure_audit.audit_structure(struct12_p, max_states=500)),
+            ("structure: large BFS+Tarjan SCC (12f)", lambda: structure_audit.audit_structure(struct_bfs_p, checks="scc", max_states=10_000)),
+        ):
+            tp, rp = _time_mode("python", fn)
+            tr, rr = _time_mode("rust", fn)
+            if getattr(rp, "status", None) != getattr(rr, "status", None):
+                raise AssertionError(f"status mismatch on {label}: {rp} vs {rr}")
+            print(f"{label:42s} | Python: {tp:6.2f}s | Rust: {tr:6.2f}s | {tp/tr:5.2f}x")
+
+        _bench_subprocess(
+            "CLI domain check sql_migration (bounded)",
+            ["domain", "check", "--count", "75", "--fresh-count", "35", "sql_migration"],
+        )
+        _bench_subprocess(
+            "CLI domain check approval_flow (bounded)",
+            ["domain", "check", "--count", "75", "--fresh-count", "25", "approval_flow"],
+        )
 
 
 if __name__ == "__main__":

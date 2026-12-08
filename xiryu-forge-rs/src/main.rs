@@ -4,7 +4,9 @@
 mod cnf;
 mod explore;
 mod json;
+mod refine;
 mod solver;
+mod structure;
 mod tv;
 mod verify;
 
@@ -18,11 +20,13 @@ use std::time::Duration;
 use crate::cnf::Spec;
 use crate::explore::run_explore;
 use crate::json::{parse_json, Json};
+use crate::refine::{run_refine, RefineRequest};
 use crate::solver::SolverConfig;
+use crate::structure::{parse_batch_problems, run_structure_bfs, solve_cnf_batch, StructureBfsRequest};
 use crate::tv::{validate_translation, BSemantics};
 use crate::verify::verify_spec;
 
-const PROTOCOL_LINE: &str = "xiryu-forge protocol 1";
+const PROTOCOL_LINE: &str = "xiryu-forge protocol 2";
 const MAX_THREADS: usize = 32;
 
 fn err_obj(kind: &str, msg: &str) -> Json {
@@ -184,6 +188,40 @@ fn handle_explore(j: &Json) -> (bool, Json) {
     }
 }
 
+fn handle_refine(cfg: &SolverConfig, j: &Json) -> (bool, Json) {
+    let req = match RefineRequest::from_json(j) {
+        Ok(r) => r,
+        Err(m) => return (false, err_obj("tool", &m)),
+    };
+    match run_refine(cfg, &req) {
+        Ok(out) => (true, out.to_json(&req.design)),
+        Err(e) => (false, err_obj(e.kind(), e.message())),
+    }
+}
+
+fn handle_solve_cnf_batch(cfg: &SolverConfig, j: &Json) -> (bool, Json) {
+    let problems = match parse_batch_problems(j) {
+        Ok(p) => p,
+        Err(m) => return (false, err_obj("tool", &m)),
+    };
+    match solve_cnf_batch(cfg, &problems) {
+        Ok(out) => (true, out.to_json()),
+        Err(e) => (false, err_obj(e.kind(), e.message())),
+    }
+}
+
+fn handle_structure_bfs(j: &Json, cancel: Option<&Arc<AtomicBool>>) -> (bool, Json) {
+    let req = match StructureBfsRequest::from_json(j) {
+        Ok(r) => r,
+        Err(m) => return (false, err_obj("tool", &m)),
+    };
+    let cancel_ref = cancel.map(|c| c.as_ref());
+    match run_structure_bfs(&req, cancel_ref) {
+        Ok(out) => (true, out.to_json()),
+        Err(e) => (false, err_obj(e.kind(), e.message())),
+    }
+}
+
 fn with_req_id(obj: Json, req_id: Option<i64>) -> String {
     match (obj, req_id) {
         (Json::Object(mut fields), Some(id)) => {
@@ -214,12 +252,21 @@ fn dispatch_serve_line(line: &str, cancel: Option<Arc<AtomicBool>>) -> String {
     };
     let obj = match cmd {
         "explore" => handle_explore(payload).1,
+        "structure_bfs" => handle_structure_bfs(payload, cancel.as_ref()).1,
         "verify-spec" => match solver_config_from_json(&j, cancel) {
             Ok(cfg) => handle_verify_spec(&cfg, payload).1,
             Err(m) => err_obj("tool", &m),
         },
         "tv" => match solver_config_from_json(&j, cancel) {
             Ok(cfg) => handle_tv(&cfg, payload).1,
+            Err(m) => err_obj("tool", &m),
+        },
+        "refine" => match solver_config_from_json(&j, cancel) {
+            Ok(cfg) => handle_refine(&cfg, payload).1,
+            Err(m) => err_obj("tool", &m),
+        },
+        "solve_cnf_batch" => match solver_config_from_json(&j, cancel) {
+            Ok(cfg) => handle_solve_cnf_batch(&cfg, payload).1,
             Err(m) => err_obj("tool", &m),
         },
         other => err_obj("tool", &format!("unknown serve command {other:?}")),
@@ -315,6 +362,24 @@ fn exit_with_handled((ok, obj): (bool, Json)) -> ExitCode {
     }
 }
 
+fn run_solver_cli(args: &[String], f: fn(&SolverConfig, &Json) -> (bool, Json)) -> ExitCode {
+    let cfg = match parse_solver_args(args) {
+        Ok(c) => c,
+        Err(m) => {
+            println!("{}", err_obj("tool", &m).to_json_string());
+            return ExitCode::from(2);
+        }
+    };
+    let j = match read_stdin_json() {
+        Ok(v) => v,
+        Err(m) => {
+            println!("{}", err_obj("tool", &m).to_json_string());
+            return ExitCode::from(2);
+        }
+    };
+    exit_with_handled(f(&cfg, &j))
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -323,14 +388,12 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("serve") => run_serve(&args[1..]),
-        Some("verify-spec") => {
-            let cfg = match parse_solver_args(&args[1..]) {
-                Ok(c) => c,
-                Err(m) => {
-                    println!("{}", err_obj("tool", &m).to_json_string());
-                    return ExitCode::from(2);
-                }
-            };
+        Some("verify-spec") => run_solver_cli(&args[1..], handle_verify_spec),
+        Some("tv") => run_solver_cli(&args[1..], handle_tv),
+        Some("refine") => run_solver_cli(&args[1..], handle_refine),
+        Some("solve_cnf_batch") => run_solver_cli(&args[1..], handle_solve_cnf_batch),
+        Some("explore") | Some("structure_bfs") => {
+            let cmd = args[0].as_str();
             let j = match read_stdin_json() {
                 Ok(v) => v,
                 Err(m) => {
@@ -338,37 +401,14 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
-            exit_with_handled(handle_verify_spec(&cfg, &j))
-        }
-        Some("tv") => {
-            let cfg = match parse_solver_args(&args[1..]) {
-                Ok(c) => c,
-                Err(m) => {
-                    println!("{}", err_obj("tool", &m).to_json_string());
-                    return ExitCode::from(2);
-                }
-            };
-            let j = match read_stdin_json() {
-                Ok(v) => v,
-                Err(m) => {
-                    println!("{}", err_obj("tool", &m).to_json_string());
-                    return ExitCode::from(2);
-                }
-            };
-            exit_with_handled(handle_tv(&cfg, &j))
-        }
-        Some("explore") => {
-            let j = match read_stdin_json() {
-                Ok(v) => v,
-                Err(m) => {
-                    println!("{}", err_obj("tool", &m).to_json_string());
-                    return ExitCode::from(2);
-                }
-            };
-            exit_with_handled(handle_explore(&j))
+            if cmd == "explore" {
+                exit_with_handled(handle_explore(&j))
+            } else {
+                exit_with_handled(handle_structure_bfs(&j, None))
+            }
         }
         _ => {
-            eprintln!("Usage: xiryu-forge (--protocol | serve | verify-spec ... | tv ... | explore)");
+            eprintln!("Usage: xiryu-forge (--protocol | serve | verify-spec ... | tv ... | refine ... | solve_cnf_batch ... | explore | structure_bfs)");
             ExitCode::from(2)
         }
     }

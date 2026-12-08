@@ -24,9 +24,11 @@ import bmc_compiler as bc  # noqa: E402
 import declarative_domain as dd  # noqa: E402
 import domain_engine  # noqa: E402
 import domain_tv  # noqa: E402
+import refine  # noqa: E402
 import runner  # noqa: E402
 import rust_bridge  # noqa: E402
-from runner import ToolError, ToolNotFoundError, verify_text  # noqa: E402
+import structure_audit  # noqa: E402
+from runner import ToolError, ToolNotFoundError, XiryuError, verify_text  # noqa: E402
 
 
 def _has_rust_forge() -> bool:
@@ -339,7 +341,7 @@ class ExplicitExploreParityTest(unittest.TestCase):
             forge_copy.chmod(0o755)
 
             wrapper = td_p / "xiryu-forge-wrap.sh"
-            wrapper.write_text("#!/bin/sh\necho 'xiryu-forge protocol 1'\n", encoding="utf-8")
+            wrapper.write_text(f"#!/bin/sh\necho '{rust_bridge.FORGE_PROTOCOL}'\n", encoding="utf-8")
             wrapper.chmod(0o755)
 
             old_forge = os.environ.get("XIRYU_FORGE")
@@ -648,6 +650,442 @@ class ExplicitExploreParityTest(unittest.TestCase):
                 os.environ.pop("XIRYU_FORGE_THREADS", None)
             else:
                 os.environ["XIRYU_FORGE_THREADS"] = old_th
+
+
+class Phase3RefineAndStructureParityTest(unittest.TestCase):
+    @requires_kernel
+    @requires_cadical
+    @requires_rust_forge
+    def test_refine_parity_faults_vacuous_and_stop_on_first(self) -> None:
+        ref_dir = EXAMPLES / "refine"
+        base_d = (ref_dir / "design.xry").read_text(encoding="utf-8")
+        base_r = (ref_dir / "requirements.xry").read_text(encoding="utf-8")
+        base_m = (ref_dir / "map.txt").read_text(encoding="utf-8")
+
+        cases = [
+            ("pass", base_d, base_r, base_m),
+            (
+                "weaken pay guard",
+                base_d.replace("action pay: phase==approved", "action pay: phase==approved or phase==finance_review"),
+                base_r,
+                base_m,
+            ),
+            (
+                "drop rule",
+                base_d.replace("rule phase==approved -> (manager_ok and finance_ok)\n", ""),
+                base_r,
+                base_m,
+            ),
+            (
+                "enum gap",
+                base_d,
+                base_r,
+                base_m.replace(" | (phase==paid) -> paid", ""),
+            ),
+            (
+                "bad drule init",
+                base_d + "\nrule false\n",
+                base_r,
+                base_m,
+            ),
+            (
+                "vacuous design",
+                base_d.replace("init phase==draft and", "init phase==paid and not phase==paid and"),
+                base_r,
+                base_m,
+            ),
+        ]
+
+        def _collect(d_txt: str, r_txt: str, m_txt: str, stop_on_first: bool) -> tuple[list[tuple[str, bool]], bool]:
+            d = bc.parse_spec(d_txt)
+            r = bc.parse_spec(r_txt)
+            mp = refine.parse_mapping(m_txt, d, r)
+            rows = []
+            vac = False
+            try:
+                for res in refine.obligations(d, r, mp, stop_on_first=stop_on_first):
+                    rows.append((res.name, res.design is None))
+            except refine.VacuousDesign:
+                vac = True
+            return rows, vac
+
+        for name, d_txt, r_txt, m_txt in cases:
+            for stop in (False, True):
+                with self.subTest(case=name, stop_on_first=stop):
+                    with _backend("python"):
+                        py_out = _collect(d_txt, r_txt, m_txt, stop)
+                    with _backend("rust"):
+                        rs_out = _collect(d_txt, r_txt, m_txt, stop)
+                    self.assertEqual(rs_out, py_out)
+
+    @requires_kernel
+    @requires_cadical
+    @requires_rust_forge
+    def test_refine_spy_kernel_selective_rejection_and_malformed(self) -> None:
+        ref_dir = EXAMPLES / "refine"
+        d = bc.parse_spec((ref_dir / "design.xry").read_text(encoding="utf-8"))
+        r = bc.parse_spec((ref_dir / "requirements.xry").read_text(encoding="utf-8"))
+        mp = refine.parse_mapping((ref_dir / "map.txt").read_text(encoding="utf-8"), d, r)
+        real_kernel = runner.KERNEL_BIN
+
+        with tempfile.TemporaryDirectory() as td, _backend("rust"):
+            td_p = Path(td)
+            spy_log = td_p / "refine_spy.txt"
+            spy_kern = td_p / "spy_kern.py"
+            spy_kern.write_text(
+                f"#!{sys.executable}\n"
+                "import subprocess, sys\n"
+                "if len(sys.argv) == 2 and sys.argv[1] == '--protocol':\n"
+                "    print('xiryu-kernel protocol 2')\n"
+                "    sys.exit(0)\n"
+                "raw = sys.stdin.buffer.read()\n"
+                "hdr = next((l.strip() for l in raw.decode('utf-8', 'replace').splitlines() if l.startswith('p cnf ')), '')\n"
+                f"open({str(spy_log)!r}, 'a').write(hdr + '\\n')\n"
+                f"res = subprocess.run([{str(real_kernel)!r}, *sys.argv[1:]], input=raw)\n"
+                "sys.exit(res.returncode)\n",
+                encoding="utf-8",
+            )
+            spy_kern.chmod(0o755)
+            old_k = runner.KERNEL_BIN
+            try:
+                runner.KERNEL_BIN = spy_kern
+                runner._protocol_ok.clear()
+                res_list = list(refine.obligations(d, r, mp, stop_on_first=False))
+                self.assertTrue(all(x.design is None for x in res_list))
+                logged = spy_log.read_text(encoding="utf-8").splitlines()
+                # All refine obligations are UNSAT (and InitialState is SAT, so 1 kernel call per UNSAT obligation).
+                self.assertEqual(len(logged), len(res_list))
+                self.assertGreaterEqual(len(logged), 10)
+            finally:
+                runner.KERNEL_BIN = old_k
+                runner._protocol_ok.clear()
+
+            # Selective rejection on ONLY the first UNSAT header (DRuleInit) while delegating all others.
+            first_hdr = logged[0]
+            sel_kern = td_p / "sel_reject_first.py"
+            sel_kern.write_text(
+                f"#!{sys.executable}\n"
+                "import subprocess, sys\n"
+                "if len(sys.argv) == 2 and sys.argv[1] == '--protocol':\n"
+                "    print('xiryu-kernel protocol 2')\n"
+                "    sys.exit(0)\n"
+                "raw = sys.stdin.buffer.read()\n"
+                "hdr = next((l.strip() for l in raw.decode('utf-8', 'replace').splitlines() if l.startswith('p cnf ')), '')\n"
+                f"if hdr == {first_hdr!r}:\n"
+                "    sys.stderr.write('simulated first-obligation rejection\\n')\n"
+                "    sys.exit(1)\n"
+                f"res = subprocess.run([{str(real_kernel)!r}, *sys.argv[1:]], input=raw)\n"
+                "sys.exit(res.returncode)\n",
+                encoding="utf-8",
+            )
+            sel_kern.chmod(0o755)
+            try:
+                runner.KERNEL_BIN = sel_kern
+                runner._protocol_ok.clear()
+                with self.assertRaises(ToolError) as ctx:
+                    list(refine.obligations(d, r, mp))
+                self.assertIn("REJECTED", str(ctx.exception))
+            finally:
+                runner.KERNEL_BIN = old_k
+                runner._protocol_ok.clear()
+
+        # Malformed Rust refine payloads fail closed with XiryuError.
+        bad_payloads = [
+            {"status": "BOGUS", "vacuous": False, "results": []},
+            {"status": "OK", "vacuous": False, "results": []},
+            {"status": "OK", "vacuous": False, "results": [{"name": "Wrong", "status": "UNSAT"}]},
+            {"status": "OK", "vacuous": False, "init_state": None, "results": [{"name": "DRuleInit", "status": "UNSAT"}]},
+            # Mid-list SAT followed by truncated list when stop_on_first=False must also fail closed.
+            {
+                "status": "OK",
+                "vacuous": False,
+                "init_state": {de.name: (False if de.kind == "bool" else de.values[0]) for de in d.decls},
+                "results": [{"name": "DRuleInit", "status": "UNSAT"}, {"name": "DRuleStep(send)", "status": "SAT", "trace": []}],
+            },
+        ]
+        with _backend("rust"):
+            for p in bad_payloads:
+                with mock.patch.object(rust_bridge, "_invoke_forge", return_value=p):
+                    with self.assertRaises(XiryuError):
+                        list(refine.obligations(d, r, mp, stop_on_first=False))
+
+    @requires_kernel
+    @requires_cadical
+    @requires_rust_forge
+    def test_structure_exact_line_parity_and_truncation(self) -> None:
+        multi_spec = (
+            "mode bmc\n"
+            "steps 1\n"
+            "var a\n"
+            "var b\n"
+            "enum st = s0 | s1 | s2\n"
+            "int c 0..2\n"
+            "init not a and not b and st==s0 and c==0\n"
+            "action step_a: st==s0 => next.a and (next.b <-> b) and next.st==s1 and next.c==c+1\n"
+            "action step_b: st==s0 => (next.a <-> a) and next.b and next.st==s1 and next.c==c+1\n"
+            "action loop1: st==s1 => (next.a <-> a) and (next.b <-> b) and next.st==s2 and next.c==c\n"
+            "action loop2: st==s2 => (next.a <-> a) and (next.b <-> b) and next.st==s1 and next.c==c\n"
+            "forbid false\n"
+        )
+        # Non-deterministic + deadlock + rel_eq divergent spec for Rust/Python parity of Minor 3 paths.
+        nondet_dl_spec = (
+            "mode bmc\n"
+            "steps 1\n"
+            "var a\n"
+            "var b\n"
+            "init not a and not b\n"
+            "action nd_a: not a => next.a\n"
+            "action set_b: not b => (next.a <-> a) and next.b\n"
+            "forbid false\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            sp = Path(td) / "multi.xry"
+            sp.write_text(multi_spec, encoding="utf-8")
+            nd_p = Path(td) / "nd_dl.xry"
+            nd_p.write_text(nondet_dl_spec, encoding="utf-8")
+
+            queries = [
+                (EXAMPLES / "declarative" / "peterson_safety.dsl", {"domain": str(EXAMPLES / "declarative" / "peterson_dsl.toml"), "symmetries": ["pc0:pc1,flag0:flag1"]}),
+                (sp, {"max_states": 500, "monotones": ["c"], "conserves": ["c"]}),
+                (sp, {"max_states": 2, "strict": True}),
+                (nd_p, {"max_states": 500}),
+            ]
+            for path, kw in queries:
+                with self.subTest(path=path.name, kw=kw):
+                    with _backend("python"):
+                        py_res = structure_audit.audit_structure(path, **kw)
+                    with _backend("rust"):
+                        rs_res = structure_audit.audit_structure(path, **kw)
+                    self.assertEqual(rs_res.status, py_res.status)
+                    self.assertEqual(rs_res.exit_code, py_res.exit_code)
+                    self.assertEqual(rs_res.lines, py_res.lines)
+
+    @requires_kernel
+    @requires_cadical
+    @requires_rust_forge
+    def test_structure_spy_kernel_selective_rejection_and_lying_solver(self) -> None:
+        spec_txt = (
+            "mode bmc\n"
+            "steps 1\n"
+            "var a\n"
+            "var b\n"
+            "init not a and not b\n"
+            "action set_a: not a => next.a and (next.b <-> b)\n"
+            "action set_b: not b => (next.a <-> a) and next.b\n"
+            "forbid false\n"
+        )
+        real_kernel = runner.KERNEL_BIN
+        real_cadical = runner.find_cadical()
+        with tempfile.TemporaryDirectory() as td, _backend("rust"):
+            td_p = Path(td)
+            sp = td_p / "s.xry"
+            sp.write_text(spec_txt, encoding="utf-8")
+
+            # 1. Spy kernel checks all UNSAT DRAT proofs pass through xiryu-kernel.
+            spy_log = td_p / "s_spy.txt"
+            spy_kern = td_p / "s_spy.py"
+            spy_kern.write_text(
+                f"#!{sys.executable}\n"
+                "import subprocess, sys\n"
+                "if len(sys.argv) == 2 and sys.argv[1] == '--protocol':\n"
+                "    print('xiryu-kernel protocol 2')\n"
+                "    sys.exit(0)\n"
+                "raw = sys.stdin.buffer.read()\n"
+                "hdr = next((l.strip() for l in raw.decode('utf-8', 'replace').splitlines() if l.startswith('p cnf ')), '')\n"
+                f"open({str(spy_log)!r}, 'a').write(hdr + '\\n')\n"
+                f"res = subprocess.run([{str(real_kernel)!r}, *sys.argv[1:]], input=raw)\n"
+                "sys.exit(res.returncode)\n",
+                encoding="utf-8",
+            )
+            spy_kern.chmod(0o755)
+            old_k = runner.KERNEL_BIN
+            try:
+                runner.KERNEL_BIN = spy_kern
+                runner._protocol_ok.clear()
+                res = structure_audit.audit_structure(sp, checks="determinism")
+                self.assertEqual(res.status, "PASS")
+                hdrs = spy_log.read_text(encoding="utf-8").splitlines()
+                # determinism (2 intra + 1 overlap or conflict): at least intra-det UNSAT calls go through kernel.
+                self.assertGreaterEqual(len(hdrs), 2)
+            finally:
+                runner.KERNEL_BIN = old_k
+                runner._protocol_ok.clear()
+
+            # 2. Selective single-call rejection (reject ONLY the 2nd kernel invocation while delegating all others) -> REJECTED (exit 4)!
+            cnt_file = td_p / "kcnt"
+            sel_kern = td_p / "sel_2nd.py"
+            sel_kern.write_text(
+                f"#!{sys.executable}\n"
+                "import fcntl, os, pathlib, subprocess, sys\n"
+                "if len(sys.argv) == 2 and sys.argv[1] == '--protocol':\n"
+                "    print('xiryu-kernel protocol 2')\n"
+                "    sys.exit(0)\n"
+                f"p = pathlib.Path({str(cnt_file)!r})\n"
+                "fd = os.open(str(p) + '.lock', os.O_CREAT | os.O_RDWR, 0o600)\n"
+                "try:\n"
+                "    fcntl.flock(fd, fcntl.LOCK_EX)\n"
+                "    n = int(p.read_text()) + 1 if p.exists() else 1\n"
+                "    p.write_text(str(n))\n"
+                "finally:\n"
+                "    fcntl.flock(fd, fcntl.LOCK_UN)\n"
+                "    os.close(fd)\n"
+                "raw = sys.stdin.buffer.read()\n"
+                "if n == 2:\n"
+                "    sys.stderr.write('simulated selective batch proof rejection\\n')\n"
+                "    sys.exit(1)\n"
+                f"res = subprocess.run([{str(real_kernel)!r}, *sys.argv[1:]], input=raw)\n"
+                "sys.exit(res.returncode)\n",
+                encoding="utf-8",
+            )
+            sel_kern.chmod(0o755)
+            try:
+                runner.KERNEL_BIN = sel_kern
+                runner._protocol_ok.clear()
+                rej = structure_audit.audit_structure(sp, checks="determinism")
+                self.assertEqual(rej.exit_code, 4)
+                self.assertEqual(rej.status, "REJECTED")
+            finally:
+                runner.KERNEL_BIN = old_k
+                runner._protocol_ok.clear()
+
+            # 2b. Major: Reject ONLY the LAST element of batches (both [sat, unsat] and [unsat1, unsat2]
+            # and full audit_structure's final kernel call) under both threads=1 and threads=8!
+            sat_cnf = ([[1]], 1)
+            unsat_1 = ([[1], [-1]], 1)
+            unsat_2 = ([[1, 2], [-1], [-2], [2]], 2)
+            unsat_2_hdr = "p cnf 2 4"
+            last_hdr_kern = td_p / "sel_last_hdr.py"
+            last_hdr_kern.write_text(
+                f"#!{sys.executable}\n"
+                "import subprocess, sys\n"
+                "if len(sys.argv) == 2 and sys.argv[1] == '--protocol':\n"
+                "    print('xiryu-kernel protocol 2')\n"
+                "    sys.exit(0)\n"
+                "raw = sys.stdin.buffer.read()\n"
+                "hdr = next((l.strip() for l in raw.decode('utf-8', 'replace').splitlines() if l.startswith('p cnf ')), '')\n"
+                f"if hdr == {unsat_2_hdr!r}:\n"
+                "    sys.stderr.write('simulated last-element batch rejection\\n')\n"
+                "    sys.exit(1)\n"
+                f"res = subprocess.run([{str(real_kernel)!r}, *sys.argv[1:]], input=raw)\n"
+                "sys.exit(res.returncode)\n",
+                encoding="utf-8",
+            )
+            last_hdr_kern.chmod(0o755)
+
+            last_call_cnt = len(hdrs)
+            last_cnt_file = td_p / "kcnt_last"
+            last_cnt_kern = td_p / "sel_last_call.py"
+            last_cnt_kern.write_text(
+                f"#!{sys.executable}\n"
+                "import fcntl, os, pathlib, subprocess, sys\n"
+                "if len(sys.argv) == 2 and sys.argv[1] == '--protocol':\n"
+                "    print('xiryu-kernel protocol 2')\n"
+                "    sys.exit(0)\n"
+                f"p = pathlib.Path({str(last_cnt_file)!r})\n"
+                "fd = os.open(str(p) + '.lock', os.O_CREAT | os.O_RDWR, 0o600)\n"
+                "try:\n"
+                "    fcntl.flock(fd, fcntl.LOCK_EX)\n"
+                "    n = int(p.read_text()) + 1 if p.exists() else 1\n"
+                "    p.write_text(str(n))\n"
+                "finally:\n"
+                "    fcntl.flock(fd, fcntl.LOCK_UN)\n"
+                "    os.close(fd)\n"
+                "raw = sys.stdin.buffer.read()\n"
+                f"if n == {last_call_cnt}:\n"
+                "    sys.stderr.write('simulated final-call batch rejection\\n')\n"
+                "    sys.exit(1)\n"
+                f"res = subprocess.run([{str(real_kernel)!r}, *sys.argv[1:]], input=raw)\n"
+                "sys.exit(res.returncode)\n",
+                encoding="utf-8",
+            )
+            last_cnt_kern.chmod(0o755)
+
+            old_th = os.environ.get("XIRYU_FORGE_THREADS")
+            try:
+                for th in ("1", "8"):
+                    os.environ["XIRYU_FORGE_THREADS"] = th
+                    for batch in ([sat_cnf, unsat_2], [unsat_1, unsat_2]):
+                        st_b, _ = rust_bridge.solve_cnf_batch_rust(
+                            batch, cadical_path=real_cadical, kernel_path=str(last_hdr_kern),
+                        )
+                        self.assertEqual(st_b, "REJECTED", f"threads={th} failed to reject last batch element")
+
+                    last_cnt_file.unlink(missing_ok=True)
+                    runner.KERNEL_BIN = last_cnt_kern
+                    runner._protocol_ok.clear()
+                    rej_last = structure_audit.audit_structure(sp, checks="determinism")
+                    self.assertEqual(rej_last.exit_code, 4, f"threads={th} missed last kernel call rejection")
+                    self.assertEqual(rej_last.status, "REJECTED")
+            finally:
+                runner.KERNEL_BIN = old_k
+                runner._protocol_ok.clear()
+                if old_th is None:
+                    os.environ.pop("XIRYU_FORGE_THREADS", None)
+                else:
+                    os.environ["XIRYU_FORGE_THREADS"] = old_th
+
+            # 3. Silent or misleading ("NOT VERIFIED") kernel exiting 0 -> REJECTED (exit 4).
+            for bad_out in ("OK_NO_MAGIC_WORD", "NOT VERIFIED"):
+                silent_kern = td_p / "silent_kern.sh"
+                silent_kern.write_text(
+                    f"#!/bin/sh\nif [ \"$1\" = \"--protocol\" ]; then echo 'xiryu-kernel protocol 2'; exit 0; fi\necho '{bad_out}'\nexit 0\n",
+                    encoding="utf-8",
+                )
+                silent_kern.chmod(0o755)
+                try:
+                    runner.KERNEL_BIN = silent_kern
+                    runner._protocol_ok.clear()
+                    sil = structure_audit.audit_structure(sp, checks="determinism")
+                    self.assertEqual(sil.exit_code, 4)
+                    self.assertEqual(sil.status, "REJECTED")
+                finally:
+                    runner.KERNEL_BIN = old_k
+                    runner._protocol_ok.clear()
+
+            # 4. Lying solver via solve_cnf_batch -> SolverError.
+            liar = td_p / "liar.sh"
+            liar.write_text("#!/bin/sh\necho 's SATISFIABLE'\necho 'v -1 0'\nexit 10\n", encoding="utf-8")
+            liar.chmod(0o755)
+            with self.assertRaises(runner.SolverError) as sctx:
+                rust_bridge.solve_cnf_batch_rust([([[1]], 1)], cadical_path=str(liar), kernel_path=str(real_kernel))
+            self.assertIn("falsifies clause", str(sctx.exception))
+
+            # 5. Malformed / swapped batch index / mismatched pair_results fail closed with ToolError.
+            with mock.patch.object(rust_bridge, "_invoke_forge", return_value={"status": "OK", "results": []}):
+                with self.assertRaises(ToolError):
+                    rust_bridge.solve_cnf_batch_rust([([[1]], 1)], cadical_path=real_cadical, kernel_path=str(real_kernel))
+            with mock.patch.object(
+                rust_bridge,
+                "_invoke_forge",
+                return_value={"status": "OK", "results": [{"index": 1, "assignment": None}, {"index": 0, "assignment": None}]},
+            ):
+                with self.assertRaises(ToolError):
+                    rust_bridge.solve_cnf_batch_rust(
+                        [([[1]], 1), ([[1]], 1)], cadical_path=real_cadical, kernel_path=str(real_kernel)
+                    )
+            with mock.patch.object(rust_bridge, "_invoke_forge", return_value={"status": "OK", "num_vars": 99}):
+                with self.assertRaises(ToolError):
+                    b_sem, _ = structure_audit._build_bfs_semantics(bc.parse_spec(spec_txt), [], False)
+                    rust_bridge.structure_bfs_rust(b_sem, False, 10, {"a": False, "b": False}, ("const", False), False, [], False)
+            with mock.patch.object(
+                rust_bridge,
+                "_invoke_forge",
+                return_value={
+                    "status": "OK", "num_states": 1, "num_vars": 2, "truncated": False, "scc_count": 1,
+                    "bottom_scc_count": 1, "deadlock_count": 0, "deadlock_samples": [],
+                    "trap_scc_count": 0, "trap_samples": [], "info_absorbing_sizes": [],
+                    "pair_results": [{"pair": [1, 0], "rel_eq": True, "asym_witness": None, "has_reachable_2step": False}],
+                    "reachable_flat": None,
+                },
+            ):
+                with self.assertRaises(ToolError):
+                    parsed_s = bc.parse_spec(spec_txt)
+                    b_sem, _ = structure_audit._build_bfs_semantics(
+                        parsed_s, [structure_audit._ActionInfo(a, a.name) for a in parsed_s.actions], True
+                    )
+                    rust_bridge.structure_bfs_rust(
+                        b_sem, True, 10, {"a": False, "b": False}, ("const", False), False, [(0, 1)], False
+                    )
 
 
 if __name__ == "__main__":
