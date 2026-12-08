@@ -1,6 +1,6 @@
 [package]
 name = "xiryu-forge-rs"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 description = "High-performance zero-dependency Rust acceleration engine for xiryu-forge (CNF compiler, parallel 1-step DRAT TV, and explicit BFS/LTL explorer)"
 license = "Apache-2.0"
