@@ -1705,6 +1705,9 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             shutil.copytree(d, repo_copy / "domains" / "cache_flow")
             (repo_copy / "xiryu-kernel").mkdir()
             (repo_copy / "xiryu-kernel" / "target").symlink_to(REPO / "xiryu-kernel" / "target")
+            if (REPO / "xiryu-forge-rs" / "target").exists():
+                (repo_copy / "xiryu-forge-rs").mkdir()
+                (repo_copy / "xiryu-forge-rs" / "target").symlink_to(REPO / "xiryu-forge-rs" / "target")
             eng_env = self._env(td_p / "eng_cache", {"XIRYU_CADICAL": str(cad_copy)})
             pr1 = subprocess.run(
                 [sys.executable, "xiryu.py", "check", "--domain", "cache_flow", str(unsafe)],
@@ -1863,6 +1866,9 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
         shutil.copytree(APPROVAL_DIR, repo_copy / "domains" / name, ignore=shutil.ignore_patterns("__pycache__", ".gate.json"))
         (repo_copy / "xiryu-kernel").mkdir()
         (repo_copy / "xiryu-kernel" / "target").symlink_to(REPO / "xiryu-kernel" / "target")
+        if (REPO / "xiryu-forge-rs" / "target").exists():
+            (repo_copy / "xiryu-forge-rs").mkdir()
+            (repo_copy / "xiryu-forge-rs" / "target").symlink_to(REPO / "xiryu-forge-rs" / "target")
         return repo_copy, repo_copy / "domains" / name
 
     def test_c1_poca_external_module_not_cached(self):

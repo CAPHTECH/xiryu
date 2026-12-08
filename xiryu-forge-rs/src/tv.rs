@@ -1,0 +1,1138 @@
+//! Parallel 1-step DRAT Translation Validation (`tv`).
+//!
+//! Architectural invariant: Side B uses an independent Tseitin encoder (`BEncoder`)
+//! that shares NO CNF-construction code with Side A (`cnf::CnfEmitter`). Every
+//! UNSAT equivalence obligation is certified by `xiryu-kernel` via `solver::solve_and_certify`.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::Instant;
+
+use crate::cnf::{eval_ast, make_and, make_or, BoolAst, CompiledCnf, CnfEmitter, Decl, DeclKind, EmitterEnv, Mode, Spec, Val};
+use crate::json::Json;
+use crate::solver::{solve_and_certify, verify_kernel_protocol, SolveError, SolveOutcome, SolverConfig};
+
+#[derive(Debug, Clone)]
+pub struct BVar {
+    pub name: String,
+    pub kind: DeclKind,
+    pub values: Vec<Val>,
+}
+
+#[derive(Debug, Clone)]
+pub enum BExpr {
+    Const(bool),
+    Cur(usize, usize),   // (var_idx, val_idx)
+    Next(usize, usize),  // (var_idx, val_idx)
+    Action(usize),       // action_idx in `sem.transitions`
+    Not(Box<BExpr>),
+    And(Vec<BExpr>),
+    Or(Vec<BExpr>),
+}
+
+#[derive(Debug, Clone)]
+pub struct BTransition {
+    pub name: String,
+    pub label: String,
+    pub rel: BExpr,
+}
+
+#[derive(Debug, Clone)]
+pub struct BSemantics {
+    pub mode: Mode,
+    pub horizon: usize,
+    pub vars: Vec<BVar>,
+    pub init: BExpr,
+    pub assume: BExpr,
+    pub bad: BExpr,
+    pub transitions: Vec<BTransition>,
+    pub eventuallies: Vec<BExpr>,
+    pub always_eventuallies: Vec<(BExpr, BExpr)>,
+    pub justices: Vec<BExpr>,
+    pub compassions: Vec<(BExpr, BExpr)>,
+}
+
+impl BExpr {
+    pub fn from_json(
+        j: &Json,
+        var_by_name: &HashMap<String, usize>,
+        vars: &[BVar],
+        trans_names: Option<&[String]>,
+    ) -> Result<Self, String> {
+        let arr = j
+            .as_array()
+            .ok_or_else(|| "BExpr node must be JSON array".to_string())?;
+        let tag = arr
+            .first()
+            .and_then(Json::as_str)
+            .ok_or_else(|| "BExpr missing tag".to_string())?;
+        match tag {
+            "const" => Ok(BExpr::Const(
+                arr.get(1)
+                    .and_then(Json::as_bool)
+                    .ok_or_else(|| "invalid BExpr const".to_string())?,
+            )),
+            "cur" | "next" => {
+                let vname = arr
+                    .get(1)
+                    .and_then(Json::as_str)
+                    .ok_or_else(|| "BExpr missing var name".to_string())?;
+                let &vi = var_by_name
+                    .get(vname)
+                    .ok_or_else(|| format!("unknown semantics var {vname:?}"))?;
+                let val_j = arr.get(2).ok_or_else(|| "BExpr missing val".to_string())?;
+                let val = Val::from_json(val_j)?;
+                let val_i = vars[vi]
+                    .values
+                    .iter()
+                    .position(|x| x == &val)
+                    .ok_or_else(|| format!("invalid value {val:?} for var {vname:?}"))?;
+                if tag == "cur" {
+                    Ok(BExpr::Cur(vi, val_i))
+                } else {
+                    Ok(BExpr::Next(vi, val_i))
+                }
+            }
+            "action" => {
+                let aname = arr
+                    .get(1)
+                    .and_then(Json::as_str)
+                    .ok_or_else(|| "BExpr action missing name".to_string())?;
+                let list = trans_names.ok_or_else(|| "action reference without transition table".to_string())?;
+                let ai = list
+                    .iter()
+                    .position(|n| n == aname)
+                    .ok_or_else(|| format!("unknown semantics transition {aname:?}"))?;
+                Ok(BExpr::Action(ai))
+            }
+            "not" => Ok(BExpr::Not(Box::new(BExpr::from_json(
+                arr.get(1).ok_or_else(|| "BExpr not missing sub".to_string())?,
+                var_by_name,
+                vars,
+                trans_names,
+            )?))),
+            "and" | "or" => {
+                let items_j = arr
+                    .get(1)
+                    .and_then(Json::as_array)
+                    .ok_or_else(|| "BExpr logical missing args".to_string())?;
+                let mut items = Vec::with_capacity(items_j.len());
+                for item in items_j {
+                    items.push(BExpr::from_json(item, var_by_name, vars, trans_names)?);
+                }
+                if tag == "and" {
+                    Ok(BExpr::And(items))
+                } else {
+                    Ok(BExpr::Or(items))
+                }
+            }
+            other => Err(format!("unknown BExpr op {other:?}")),
+        }
+    }
+}
+
+impl BSemantics {
+    pub fn from_json(j: &Json) -> Result<Self, String> {
+        let mode = Mode::parse(
+            j.get("mode")
+                .and_then(Json::as_str)
+                .ok_or_else(|| "missing sem.mode".to_string())?,
+        )?;
+        let horizon = usize::try_from(
+            j.get("horizon")
+                .and_then(Json::as_i64)
+                .ok_or_else(|| "missing sem.horizon".to_string())?,
+        )
+        .map_err(|_| "negative sem.horizon".to_string())?;
+
+        let raw_vars = j
+            .get("vars")
+            .and_then(Json::as_array)
+            .ok_or_else(|| "missing sem.vars".to_string())?;
+        let mut vars = Vec::with_capacity(raw_vars.len());
+        let mut var_by_name = HashMap::with_capacity(raw_vars.len());
+        for (idx, rv) in raw_vars.iter().enumerate() {
+            let name = rv
+                .get("name")
+                .and_then(Json::as_str)
+                .ok_or_else(|| "sem.var missing name".to_string())?
+                .to_string();
+            let kind = match rv.get("kind").and_then(Json::as_str) {
+                Some("bool") => DeclKind::Bool,
+                Some("enum") => DeclKind::Enum,
+                Some("int") => DeclKind::Int,
+                other => return Err(format!("invalid sem.var kind {other:?}")),
+            };
+            let values = if kind == DeclKind::Bool {
+                vec![Val::Bool(true), Val::Bool(false)]
+            } else {
+                let raw_vals = rv
+                    .get("values")
+                    .and_then(Json::as_array)
+                    .ok_or_else(|| format!("sem.var {name:?} missing values"))?;
+                raw_vals
+                    .iter()
+                    .map(Val::from_json)
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            var_by_name.insert(name.clone(), idx);
+            vars.push(BVar { name, kind, values });
+        }
+
+        let raw_trans = j
+            .get("transitions")
+            .and_then(Json::as_array)
+            .ok_or_else(|| "missing sem.transitions".to_string())?;
+        let trans_names: Vec<String> = raw_trans
+            .iter()
+            .map(|rt| {
+                rt.get("name")
+                    .and_then(Json::as_str)
+                    .map(str::to_string)
+                    .ok_or_else(|| "sem.transition missing name".to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut transitions = Vec::with_capacity(raw_trans.len());
+        for (i, rt) in raw_trans.iter().enumerate() {
+            let label = rt
+                .get("label")
+                .and_then(Json::as_str)
+                .unwrap_or(&trans_names[i])
+                .to_string();
+            let rel_j = rt
+                .get("rel")
+                .ok_or_else(|| "sem.transition missing rel".to_string())?;
+            let rel = BExpr::from_json(rel_j, &var_by_name, &vars, Some(&trans_names))?;
+            transitions.push(BTransition {
+                name: trans_names[i].clone(),
+                label,
+                rel,
+            });
+        }
+
+        let parse_b = |key: &str| -> Result<BExpr, String> {
+            let node = j
+                .get(key)
+                .ok_or_else(|| format!("missing sem.{key}"))?;
+            BExpr::from_json(node, &var_by_name, &vars, Some(&trans_names))
+        };
+        let parse_list = |key: &str| -> Result<Vec<BExpr>, String> {
+            let arr = j
+                .get(key)
+                .and_then(Json::as_array)
+                .ok_or_else(|| format!("missing sem.{key}"))?;
+            arr.iter()
+                .map(|x| BExpr::from_json(x, &var_by_name, &vars, Some(&trans_names)))
+                .collect()
+        };
+        let parse_pairs = |key: &str| -> Result<Vec<(BExpr, BExpr)>, String> {
+            let arr = j
+                .get(key)
+                .and_then(Json::as_array)
+                .ok_or_else(|| format!("missing sem.{key}"))?;
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let pair = item
+                    .as_array()
+                    .ok_or_else(|| format!("sem.{key} entry must be pair"))?;
+                if pair.len() != 2 {
+                    return Err(format!("sem.{key} pair length != 2"));
+                }
+                out.push((
+                    BExpr::from_json(&pair[0], &var_by_name, &vars, Some(&trans_names))?,
+                    BExpr::from_json(&pair[1], &var_by_name, &vars, Some(&trans_names))?,
+                ));
+            }
+            Ok(out)
+        };
+
+        let init = parse_b("init")?;
+        let assume = parse_b("assume")?;
+        let bad = parse_b("bad")?;
+        let eventuallies = parse_list("eventuallies")?;
+        let always_eventuallies = parse_pairs("always_eventuallies")?;
+        let justices = parse_list("justices")?;
+        let compassions = parse_pairs("compassions")?;
+
+        Ok(BSemantics {
+            mode,
+            horizon,
+            vars,
+            init,
+            assume,
+            bad,
+            transitions,
+            eventuallies,
+            always_eventuallies,
+            justices,
+            compassions,
+        })
+    }
+}
+
+/// Strictly independent Side B Tseitin CNF encoder (shares no logic with `cnf::CnfEmitter`).
+struct BEncoder<'a> {
+    next_id: i32,
+    width: usize,
+    layers: usize,
+    vars: &'a [BVar],
+    var_to_decl_slots: &'a [Vec<i32>], // per BVar: DIMACS base atom ids (1-based) per val_idx (for Bool: single id)
+    trans_action_slot_offset: Option<usize>, // atom offset within a layer for transitions
+    clauses: Vec<Vec<i32>>,
+    true_var: Option<i32>,
+}
+
+impl<'a> BEncoder<'a> {
+    fn new(
+        next_id: i32,
+        width: usize,
+        layers: usize,
+        vars: &'a [BVar],
+        var_to_decl_slots: &'a [Vec<i32>],
+        trans_action_slot_offset: Option<usize>,
+        clauses: Vec<Vec<i32>>,
+    ) -> Self {
+        Self {
+            next_id,
+            width,
+            layers,
+            vars,
+            var_to_decl_slots,
+            trans_action_slot_offset,
+            clauses,
+            true_var: None,
+        }
+    }
+
+    fn fresh(&mut self) -> i32 {
+        let v = self.next_id;
+        self.next_id += 1;
+        v
+    }
+
+    fn const_lit(&mut self, value: bool) -> i32 {
+        let tv = match self.true_var {
+            Some(v) => v,
+            None => {
+                let v = self.fresh();
+                self.clauses.push(vec![v]);
+                self.true_var = Some(v);
+                v
+            }
+        };
+        if value {
+            tv
+        } else {
+            -tv
+        }
+    }
+
+    fn leaf(&self, is_next: bool, var_idx: usize, val_idx: usize) -> Result<i32, String> {
+        let t = if is_next { 1 } else { 0 };
+        if t >= self.layers {
+            return Err("translation validation: next-state reference in a 1-state obligation".to_string());
+        }
+        let layer_base = (t * self.width) as i32;
+        if self.vars[var_idx].kind == DeclKind::Bool {
+            let vid = layer_base + self.var_to_decl_slots[var_idx][0] + 1;
+            // In BVar::from_json: values = [Bool(true), Bool(false)]
+            Ok(if val_idx == 0 { vid } else { -vid })
+        } else {
+            Ok(layer_base + self.var_to_decl_slots[var_idx][val_idx] + 1)
+        }
+    }
+}
+
+pub fn eval_b(
+    e: &BExpr,
+    s_vals: &[usize],
+    s2_vals: Option<&[usize]>,
+    action: Option<&str>,
+    trans: &[BTransition],
+) -> Result<bool, String> {
+    match e {
+        BExpr::Const(v) => Ok(*v),
+        BExpr::Cur(vi, vali) => Ok(s_vals[*vi] == *vali),
+        BExpr::Next(vi, vali) => {
+            let s2 = s2_vals.ok_or_else(|| "`next` evaluated without a next state".to_string())?;
+            Ok(s2[*vi] == *vali)
+        }
+        BExpr::Action(ai) => Ok(action == Some(trans[*ai].name.as_str())),
+        BExpr::Not(sub) => Ok(!eval_b(sub, s_vals, s2_vals, action, trans)?),
+        BExpr::And(args) => {
+            for x in args {
+                if !eval_b(x, s_vals, s2_vals, action, trans)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        BExpr::Or(args) => {
+            for x in args {
+                if eval_b(x, s_vals, s2_vals, action, trans)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+    }
+}
+
+struct SideAEnv {
+    width: usize,
+    act_slot_base: Option<usize>,
+}
+
+impl EmitterEnv for SideAEnv {
+    fn lit_id(&self, t: usize, positive: bool, is_next: bool, atom_idx: usize) -> i32 {
+        let step = if is_next { t + 1 } else { t };
+        let vid = (step * self.width + atom_idx + 1) as i32;
+        if positive {
+            vid
+        } else {
+            -vid
+        }
+    }
+
+    fn act_id(&self, t: usize, positive: bool, act_idx: usize) -> Result<i32, String> {
+        let base = self
+            .act_slot_base
+            .ok_or_else(|| "translation validation: unexpected action reference".to_string())?;
+        let vid = (t * self.width + base + act_idx + 1) as i32;
+        Ok(if positive { vid } else { -vid })
+    }
+}
+
+struct TvJob {
+    name: String,
+    a_desc: String,
+    layers: usize,
+    a_ast: BoolAst,
+    b_expr: BExpr,
+    include_actions: bool,
+}
+
+pub struct ObligationRecord {
+    pub name: String,
+    pub status: &'static str,
+    pub num_vars: usize,
+    pub num_clauses: usize,
+    pub seconds: f64,
+}
+
+#[derive(Clone)]
+pub struct FailWitness {
+    pub ob_name: String,
+    pub a_desc: String,
+    pub val_a: bool,
+    pub val_b: bool,
+    pub s: Vec<Val>,
+    pub s2: Option<Vec<Val>>,
+    pub chosen_action: Option<String>,
+}
+
+enum TvOutcomeKind {
+    Fail {
+        reason: String,
+        witness: FailWitness,
+    },
+    Error {
+        reason: String,
+    },
+}
+
+pub struct TvOutput {
+    status: &'static str,
+    reason: String,
+    obligations: Vec<ObligationRecord>,
+    seconds: f64,
+    witness: Option<FailWitness>,
+}
+
+impl TvOutput {
+    pub fn to_json(&self, sem: &BSemantics) -> Json {
+        let obs_j: Vec<Json> = self
+            .obligations
+            .iter()
+            .map(|o| {
+                Json::Object(vec![
+                    ("name".to_string(), Json::Str(o.name.clone())),
+                    ("status".to_string(), Json::Str(o.status.to_string())),
+                    ("num_vars".to_string(), Json::Int(o.num_vars as i64)),
+                    ("num_clauses".to_string(), Json::Int(o.num_clauses as i64)),
+                    ("seconds".to_string(), Json::Float(o.seconds)),
+                ])
+            })
+            .collect();
+        let witness_j = match &self.witness {
+            None => Json::Null,
+            Some(w) => {
+                let s_obj = Json::Object(
+                    sem.vars
+                        .iter()
+                        .zip(w.s.iter())
+                        .map(|(v, val)| (v.name.clone(), val.to_json()))
+                        .collect(),
+                );
+                let s2_obj = match &w.s2 {
+                    None => Json::Null,
+                    Some(vals) => Json::Object(
+                        sem.vars
+                            .iter()
+                            .zip(vals.iter())
+                            .map(|(v, val)| (v.name.clone(), val.to_json()))
+                            .collect(),
+                    ),
+                };
+                let act_j = match &w.chosen_action {
+                    Some(a) => Json::Str(a.clone()),
+                    None => Json::Null,
+                };
+                Json::Object(vec![
+                    ("ob_name".to_string(), Json::Str(w.ob_name.clone())),
+                    ("a_desc".to_string(), Json::Str(w.a_desc.clone())),
+                    ("val_a".to_string(), Json::Bool(w.val_a)),
+                    ("val_b".to_string(), Json::Bool(w.val_b)),
+                    ("s".to_string(), s_obj),
+                    ("s2".to_string(), s2_obj),
+                    ("chosen_action".to_string(), act_j),
+                ])
+            }
+        };
+        Json::Object(vec![
+            ("status".to_string(), Json::Str(self.status.to_string())),
+            ("reason".to_string(), Json::Str(self.reason.clone())),
+            ("obligations".to_string(), Json::Array(obs_j)),
+            ("seconds".to_string(), Json::Float(self.seconds)),
+            ("witness".to_string(), witness_j),
+        ])
+    }
+}
+
+fn fmt_value(v: &BVar, val: &Val) -> String {
+    match (v.kind, val) {
+        (DeclKind::Bool, Val::Bool(true)) => "true".to_string(),
+        (DeclKind::Bool, Val::Bool(false)) => "false".to_string(),
+        (_, Val::Enum(s)) => s.clone(),
+        (_, Val::Int(n)) => n.to_string(),
+        (_, Val::Bool(b)) => b.to_string(),
+    }
+}
+
+fn format_state_msg(vars: &[BVar], vals: &[Val], base: Option<&[Val]>) -> String {
+    let mut parts = Vec::new();
+    for (i, v) in vars.iter().enumerate() {
+        if let Some(b) = base {
+            if b[i] == vals[i] {
+                continue;
+            }
+        }
+        parts.push(format!("{}={}", v.name, fmt_value(v, &vals[i])));
+    }
+    if base.is_some() {
+        if parts.is_empty() {
+            "s (unchanged)".to_string()
+        } else {
+            format!("s except {{{}}}", parts.join(", "))
+        }
+    } else {
+        format!("{{{}}}", parts.join(", "))
+    }
+}
+
+fn run_one_obligation(
+    cfg: &SolverConfig,
+    spec: &Spec,
+    sem: &BSemantics,
+    var_to_decl_slots: &[Vec<i32>],
+    bvar_to_decl_idx: &[usize],
+    trans_to_act_idx: &[usize],
+    job: &TvJob,
+) -> Result<(ObligationRecord, Option<TvOutcomeKind>), SolveError> {
+    let mut ext_decls = spec.decls.clone();
+    let use_actions = job.include_actions && !spec.actions.is_empty();
+    let act_slot_base = if use_actions { Some(spec.num_atoms) } else { None };
+    let width = if use_actions {
+        spec.num_atoms + spec.actions.len()
+    } else {
+        spec.num_atoms
+    };
+
+    if use_actions {
+        ext_decls.push(Decl {
+            name: "__tv_action".to_string(),
+            kind: DeclKind::Enum,
+            values: spec.actions.iter().map(|a| Val::Enum(a.name.clone())).collect(),
+            atom_slots: (0..spec.actions.len()).map(|i| spec.num_atoms + i).collect(),
+        });
+    }
+
+    let mut clauses: Vec<Vec<i32>> = Vec::new();
+    for t in 0..job.layers {
+        let layer_base = (t * width) as i32;
+        for d in &ext_decls {
+            if d.kind == DeclKind::Bool {
+                continue;
+            }
+            let ids: Vec<i32> = d.atom_slots.iter().map(|&s| layer_base + s as i32 + 1).collect();
+            clauses.push(ids.clone());
+            for i in 0..ids.len() {
+                for j in (i + 1)..ids.len() {
+                    clauses.push(vec![-ids[i], -ids[j]]);
+                }
+            }
+        }
+    }
+
+    let side_a_env = SideAEnv {
+        width,
+        act_slot_base,
+    };
+    let mut emitter = CnfEmitter::new((job.layers * width + 1) as i32, &side_a_env);
+    emitter.clauses = clauses;
+    let z_a = emitter
+        .tseitin_bool(&job.a_ast, 0)
+        .map_err(SolveError::Tool)?;
+
+    let mut trans_slot_ids: Vec<usize> = Vec::new();
+    if let Some(base) = act_slot_base {
+        trans_slot_ids.extend(trans_to_act_idx.iter().map(|&ai| base + ai));
+    }
+
+    let mut benc = BEncoder::new(
+        emitter.next_id,
+        width,
+        job.layers,
+        &sem.vars,
+        var_to_decl_slots,
+        if use_actions { Some(spec.num_atoms) } else { None },
+        emitter.clauses,
+    );
+    let z_b = encode_bexpr(&mut benc, &job.b_expr, &trans_slot_ids).map_err(SolveError::Tool)?;
+    benc.clauses.push(vec![z_a, z_b]);
+    benc.clauses.push(vec![-z_a, -z_b]);
+
+    let compiled = CompiledCnf {
+        steps: job.layers - 1,
+        num_atoms: width,
+        num_vars: (benc.next_id - 1) as usize,
+        clauses: benc.clauses,
+        loop_vars: Vec::new(),
+    };
+
+    let t0 = Instant::now();
+    let outcome = solve_and_certify(cfg, &compiled)?;
+    let dt = t0.elapsed().as_secs_f64();
+
+    match outcome {
+        SolveOutcome::Unsat(_) => Ok((
+            ObligationRecord {
+                name: job.name.clone(),
+                status: "UNSAT",
+                num_vars: compiled.num_vars,
+                num_clauses: compiled.clauses.len(),
+                seconds: dt,
+            },
+            None,
+        )),
+        SolveOutcome::Rejected(_) => Ok((
+            ObligationRecord {
+                name: job.name.clone(),
+                status: "REJECTED",
+                num_vars: compiled.num_vars,
+                num_clauses: compiled.clauses.len(),
+                seconds: dt,
+            },
+            Some(TvOutcomeKind::Error {
+                reason: format!(
+                    "xiryu-kernel rejected the DRAT certificate of obligation {}",
+                    job.name
+                ),
+            }),
+        )),
+        SolveOutcome::Sat(assign) => {
+            let mut s_atoms = vec![false; spec.num_atoms];
+            for idx in 0..spec.num_atoms {
+                s_atoms[idx] = assign[idx + 1];
+            }
+            let s2_atoms_vec = if job.layers == 2 {
+                let mut v = vec![false; spec.num_atoms];
+                for idx in 0..spec.num_atoms {
+                    v[idx] = assign[width + idx + 1];
+                }
+                Some(v)
+            } else {
+                None
+            };
+            let chosen_action: Option<&str> = if use_actions {
+                let act_vals = compiled
+                    .decode_state(&ext_decls, &assign, 0)
+                    .map_err(SolveError::Solver)?;
+                match act_vals.last() {
+                    Some(Val::Enum(s)) => spec
+                        .actions
+                        .iter()
+                        .find(|a| &a.name == s)
+                        .map(|a| a.name.as_str()),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+
+            let val_a = eval_ast(&job.a_ast, &s_atoms, s2_atoms_vec.as_deref(), chosen_action)
+                .map_err(SolveError::Tool)?;
+
+            // Reconstruct s_val_idx and s_vals in `sem.vars` order.
+            let decl_trace0 = compiled
+                .decode_state(&spec.decls, &assign, 0)
+                .map_err(SolveError::Solver)?;
+            let decl_trace1 = if job.layers == 2 {
+                Some(
+                    compiled
+                        .decode_state(&spec.decls, &assign, 1)
+                        .map_err(SolveError::Solver)?,
+                )
+            } else {
+                None
+            };
+
+            let map_indices = |vals_by_decl: &[Val]| -> Result<(Vec<Val>, Vec<usize>), SolveError> {
+                let mut out_vals = Vec::with_capacity(sem.vars.len());
+                let mut out_idxs = Vec::with_capacity(sem.vars.len());
+                for (bvi, bv) in sem.vars.iter().enumerate() {
+                    let v = &vals_by_decl[bvar_to_decl_idx[bvi]];
+                    let vi = bv
+                        .values
+                        .iter()
+                        .position(|x| x == v)
+                        .ok_or_else(|| SolveError::Solver(format!("witness value invalid for {}", bv.name)))?;
+                    out_vals.push(v.clone());
+                    out_idxs.push(vi);
+                }
+                Ok((out_vals, out_idxs))
+            };
+
+            let (s_sem_vals, s_sem_idxs) = map_indices(&decl_trace0)?;
+            let s2_mapped = match &decl_trace1 {
+                Some(d1) => Some(map_indices(d1)?),
+                None => None,
+            };
+            let s2_sem_idxs = s2_mapped.as_ref().map(|x| x.1.as_slice());
+
+            let val_b = eval_b(
+                &job.b_expr,
+                &s_sem_idxs,
+                s2_sem_idxs,
+                chosen_action,
+                &sem.transitions,
+            )
+            .map_err(SolveError::Tool)?;
+
+            let ob = ObligationRecord {
+                name: job.name.clone(),
+                status: "SAT",
+                num_vars: compiled.num_vars,
+                num_clauses: compiled.clauses.len(),
+                seconds: dt,
+            };
+            if val_a == val_b {
+                return Ok((
+                    ob,
+                    Some(TvOutcomeKind::Error {
+                        reason: format!(
+                            "internal inconsistency: obligation {} has a SAT model on which both sides \
+                             evaluate to {} (encoder disagreement); refusing to decide",
+                            job.name,
+                            if val_a { "True" } else { "False" }
+                        ),
+                    }),
+                ));
+            }
+            let mut where_str = format!("s = {}", format_state_msg(&sem.vars, &s_sem_vals, None));
+            if let Some((ref s2_vals, _)) = s2_mapped {
+                where_str.push_str(&format!(
+                    ", s' = {}",
+                    format_state_msg(&sem.vars, s2_vals, Some(&s_sem_vals))
+                ));
+            }
+            if let Some(ca) = chosen_action {
+                where_str.push_str(&format!(", action = {ca}"));
+            }
+            let side_a = format!(
+                "the translator's .xry ({}) {}",
+                job.a_desc,
+                if val_a { "holds" } else { "does not hold" }
+            );
+            let side_b = format!(
+                "the independent semantics {}",
+                if val_b { "holds" } else { "does not hold" }
+            );
+            let witness = FailWitness {
+                ob_name: job.name.clone(),
+                a_desc: job.a_desc.clone(),
+                val_a,
+                val_b,
+                s: s_sem_vals.clone(),
+                s2: s2_mapped.as_ref().map(|x| x.0.clone()),
+                chosen_action: chosen_action.map(str::to_string),
+            };
+            Ok((
+                ob,
+                Some(TvOutcomeKind::Fail {
+                    reason: format!(
+                        "obligation {} is satisfiable (sides differ; the model was re-evaluated on both \
+                         sides): for {where_str}: {side_a}, {side_b}",
+                        job.name
+                    ),
+                    witness,
+                }),
+            ))
+        }
+    }
+}
+
+fn encode_bexpr(benc: &mut BEncoder<'_>, e: &BExpr, trans_slots: &[usize]) -> Result<i32, String> {
+    match e {
+        BExpr::Const(v) => Ok(benc.const_lit(*v)),
+        BExpr::Cur(vi, vali) => benc.leaf(false, *vi, *vali),
+        BExpr::Next(vi, vali) => benc.leaf(true, *vi, *vali),
+        BExpr::Action(ti) => {
+            if benc.trans_action_slot_offset.is_none() || *ti >= trans_slots.len() {
+                return Err("translation validation: unexpected action reference".to_string());
+            }
+            Ok((trans_slots[*ti] + 1) as i32)
+        }
+        BExpr::Not(sub) => Ok(-encode_bexpr(benc, sub, trans_slots)?),
+        BExpr::And(args) => {
+            let mut items = Vec::with_capacity(args.len());
+            for x in args {
+                items.push(encode_bexpr(benc, x, trans_slots)?);
+            }
+            if items.is_empty() {
+                return Ok(benc.const_lit(true));
+            }
+            if items.len() == 1 {
+                return Ok(items[0]);
+            }
+            let z = benc.fresh();
+            for &a in &items {
+                benc.clauses.push(vec![-z, a]);
+            }
+            let mut big = Vec::with_capacity(items.len() + 1);
+            big.push(z);
+            for a in items {
+                big.push(-a);
+            }
+            benc.clauses.push(big);
+            Ok(z)
+        }
+        BExpr::Or(args) => {
+            let mut items = Vec::with_capacity(args.len());
+            for x in args {
+                items.push(encode_bexpr(benc, x, trans_slots)?);
+            }
+            if items.is_empty() {
+                return Ok(benc.const_lit(false));
+            }
+            if items.len() == 1 {
+                return Ok(items[0]);
+            }
+            let z = benc.fresh();
+            for &a in &items {
+                benc.clauses.push(vec![z, -a]);
+            }
+            let mut big = Vec::with_capacity(items.len() + 1);
+            big.push(-z);
+            big.extend(items);
+            benc.clauses.push(big);
+            Ok(z)
+        }
+    }
+}
+
+pub fn validate_translation(
+    cfg: &SolverConfig,
+    sem: &BSemantics,
+    spec: &Spec,
+) -> Result<TvOutput, SolveError> {
+    if !cfg.skip_protocol_check {
+        verify_kernel_protocol(&cfg.kernel)?;
+    }
+    let t_start = Instant::now();
+
+    let decl_by_name: HashMap<&str, usize> = spec
+        .decls
+        .iter()
+        .enumerate()
+        .map(|(i, d)| (d.name.as_str(), i))
+        .collect();
+    let act_by_name: HashMap<&str, usize> = spec
+        .actions
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.name.as_str(), i))
+        .collect();
+
+    let mut bvar_to_decl_idx = Vec::with_capacity(sem.vars.len());
+    let mut var_to_decl_slots = Vec::with_capacity(sem.vars.len());
+    for bv in &sem.vars {
+        let &di = decl_by_name
+            .get(bv.name.as_str())
+            .ok_or_else(|| SolveError::Tool(format!("missing decl for var {}", bv.name)))?;
+        bvar_to_decl_idx.push(di);
+        if bv.kind == DeclKind::Bool {
+            var_to_decl_slots.push(vec![spec.decls[di].atom_slots[0] as i32]);
+        } else {
+            let mut slots = Vec::with_capacity(bv.values.len());
+            for v in &bv.values {
+                let d_vi = spec.decls[di]
+                    .values
+                    .iter()
+                    .position(|x| x == v)
+                    .ok_or_else(|| SolveError::Tool(format!("missing domain value in decl {}", bv.name)))?;
+                slots.push(spec.decls[di].atom_slots[d_vi] as i32);
+            }
+            var_to_decl_slots.push(slots);
+        }
+    }
+
+    let mut trans_to_act_idx = Vec::with_capacity(sem.transitions.len());
+    if !spec.actions.is_empty() {
+        for tr in &sem.transitions {
+            let &ai = act_by_name
+                .get(tr.name.as_str())
+                .ok_or_else(|| SolveError::Tool(format!("missing action {}", tr.name)))?;
+            trans_to_act_idx.push(ai);
+        }
+    }
+
+    let mut jobs: Vec<TvJob> = Vec::new();
+    jobs.push(TvJob {
+        name: "Init".to_string(),
+        a_desc: "init".to_string(),
+        layers: 1,
+        a_ast: make_and(spec.inits.clone()),
+        b_expr: sem.init.clone(),
+        include_actions: false,
+    });
+    jobs.push(TvJob {
+        name: "Assume".to_string(),
+        a_desc: "rule".to_string(),
+        layers: 1,
+        a_ast: make_and(spec.rules.clone()),
+        b_expr: sem.assume.clone(),
+        include_actions: false,
+    });
+
+    if sem.mode == Mode::Bmc && sem.horizon == 0 {
+        // No step is ever taken at horizon 0
+    } else if !spec.actions.is_empty() {
+        for (ti, tr) in sem.transitions.iter().enumerate() {
+            let a = &spec.actions[trans_to_act_idx[ti]];
+            let mut conj = spec.transitions.clone();
+            conj.push(a.guard.clone());
+            conj.push(a.effect.clone());
+            jobs.push(TvJob {
+                name: format!("Trans({})", tr.label),
+                a_desc: format!("action {}", a.name),
+                layers: 2,
+                a_ast: make_and(conj),
+                b_expr: tr.rel.clone(),
+                include_actions: false,
+            });
+        }
+    } else {
+        jobs.push(TvJob {
+            name: "Trans(no transitions)".to_string(),
+            a_desc: "trans".to_string(),
+            layers: 2,
+            a_ast: make_and(spec.transitions.clone()),
+            b_expr: BExpr::Const(false),
+            include_actions: false,
+        });
+    }
+
+    if matches!(sem.mode, Mode::Bmc | Mode::Induction) {
+        jobs.push(TvJob {
+            name: "Bad".to_string(),
+            a_desc: "forbid".to_string(),
+            layers: 1,
+            a_ast: make_or(spec.forbids.clone()),
+            b_expr: sem.bad.clone(),
+            include_actions: false,
+        });
+    } else {
+        let has_acts = !spec.actions.is_empty();
+        for (i, (a_ev, b_ev)) in spec.eventuallies.iter().zip(sem.eventuallies.iter()).enumerate() {
+            jobs.push(TvJob {
+                name: format!("Eventually({i})"),
+                a_desc: format!("eventually #{i}"),
+                layers: 1,
+                a_ast: a_ev.clone(),
+                b_expr: b_ev.clone(),
+                include_actions: false,
+            });
+        }
+        for (i, ((a_tr, a_gl), (b_tr, b_gl))) in spec
+            .always_eventuallies
+            .iter()
+            .zip(sem.always_eventuallies.iter())
+            .enumerate()
+        {
+            jobs.push(TvJob {
+                name: format!("AlwaysEventually({i}).trigger"),
+                a_desc: format!("always_eventually #{i} trigger"),
+                layers: 1,
+                a_ast: a_tr.clone(),
+                b_expr: b_tr.clone(),
+                include_actions: false,
+            });
+            jobs.push(TvJob {
+                name: format!("AlwaysEventually({i}).goal"),
+                a_desc: format!("always_eventually #{i} goal"),
+                layers: 1,
+                a_ast: a_gl.clone(),
+                b_expr: b_gl.clone(),
+                include_actions: false,
+            });
+        }
+        for (i, (a_j, b_j)) in spec.justices.iter().zip(sem.justices.iter()).enumerate() {
+            jobs.push(TvJob {
+                name: format!("Justice({i})"),
+                a_desc: format!("fair #{i}"),
+                layers: 2,
+                a_ast: a_j.clone(),
+                b_expr: b_j.clone(),
+                include_actions: has_acts,
+            });
+        }
+        for (i, ((a_en, a_tk), (b_en, b_tk))) in spec
+            .compassions
+            .iter()
+            .zip(sem.compassions.iter())
+            .enumerate()
+        {
+            jobs.push(TvJob {
+                name: format!("Compassion({i}).enabled"),
+                a_desc: format!("strong_fair #{i} enabled"),
+                layers: 2,
+                a_ast: a_en.clone(),
+                b_expr: b_en.clone(),
+                include_actions: has_acts,
+            });
+            jobs.push(TvJob {
+                name: format!("Compassion({i}).taken"),
+                a_desc: format!("strong_fair #{i} taken"),
+                layers: 2,
+                a_ast: a_tk.clone(),
+                b_expr: b_tk.clone(),
+                include_actions: has_acts,
+            });
+        }
+    }
+
+    let total = jobs.len();
+    let workers = cfg.threads.max(1).min(total.max(1));
+    let next_idx = AtomicUsize::new(0);
+    let earliest_fail = AtomicUsize::new(usize::MAX);
+    let slots: Vec<Mutex<Option<Result<(ObligationRecord, Option<TvOutcomeKind>), SolveError>>>> =
+        (0..total).map(|_| Mutex::new(None)).collect();
+
+    if workers <= 1 {
+        for idx in 0..total {
+            if cfg.is_cancelled() {
+                return Err(SolveError::Tool(
+                    "translation validation cancelled".to_string(),
+                ));
+            }
+            let res = run_one_obligation(
+                cfg,
+                spec,
+                sem,
+                &var_to_decl_slots,
+                &bvar_to_decl_idx,
+                &trans_to_act_idx,
+                &jobs[idx],
+            );
+            let fail_or_err = !matches!(&res, Ok((_, None)));
+            *slots[idx].lock().unwrap() = Some(res);
+            if fail_or_err {
+                break;
+            }
+        }
+    } else {
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                s.spawn(|| loop {
+                    let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                    if idx >= total {
+                        break;
+                    }
+                    if idx >= earliest_fail.load(Ordering::Acquire) || cfg.is_cancelled() {
+                        break;
+                    }
+                    let res = run_one_obligation(
+                        cfg,
+                        spec,
+                        sem,
+                        &var_to_decl_slots,
+                        &bvar_to_decl_idx,
+                        &trans_to_act_idx,
+                        &jobs[idx],
+                    );
+                    if !matches!(&res, Ok((_, None))) {
+                        earliest_fail.fetch_min(idx, Ordering::AcqRel);
+                    }
+                    if let Ok(mut g) = slots[idx].lock() {
+                        *g = Some(res);
+                    }
+                });
+            }
+        });
+    }
+
+    let mut obligations = Vec::with_capacity(total);
+    for slot in slots {
+        let Some(res) = slot.into_inner().ok().flatten() else {
+            break;
+        };
+        let (ob, term) = res?;
+        obligations.push(ob);
+        if let Some(kind) = term {
+            let elapsed = t_start.elapsed().as_secs_f64();
+            return Ok(match kind {
+                TvOutcomeKind::Fail { reason, witness } => TvOutput {
+                    status: "FAIL",
+                    reason,
+                    obligations,
+                    seconds: elapsed,
+                    witness: Some(witness),
+                },
+                TvOutcomeKind::Error { reason } => TvOutput {
+                    status: "ERROR",
+                    reason,
+                    obligations,
+                    seconds: elapsed,
+                    witness: None,
+                },
+            });
+        }
+    }
+
+    if cfg.is_cancelled() {
+        return Err(SolveError::Tool(
+            "translation validation cancelled".to_string(),
+        ));
+    }
+
+    Ok(TvOutput {
+        status: "PASS",
+        reason: String::new(),
+        obligations,
+        seconds: t_start.elapsed().as_secs_f64(),
+        witness: None,
+    })
+}

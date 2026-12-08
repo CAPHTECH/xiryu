@@ -366,11 +366,17 @@ if [ "$NO_BUILD" -eq 0 ]; then
     debug)
       say "Building Rust kernels (debug mode)..."
       (cd "$INSTALL_DIR/xiryu-kernel" && cargo build)
+      if [ -f "$INSTALL_DIR/xiryu-forge-rs/Cargo.toml" ]; then
+        (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build) || warn "Optional xiryu-forge build failed; xiryu will fall back to pure-Python xiryu-forge"
+      fi
       BIN_SUBDIR="debug"
       ;;
     source)
       say "Building Rust kernels from source (release mode)..."
       (cd "$INSTALL_DIR/xiryu-kernel" && cargo build --release)
+      if [ -f "$INSTALL_DIR/xiryu-forge-rs/Cargo.toml" ]; then
+        (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release) || warn "Optional xiryu-forge build failed; xiryu will fall back to pure-Python xiryu-forge"
+      fi
       BIN_SUBDIR="release"
       ;;
     prebuilt)
@@ -382,6 +388,9 @@ if [ "$NO_BUILD" -eq 0 ]; then
         if command -v cargo >/dev/null 2>&1; then
           say "Building Rust kernels from local checkout (release mode)..."
           (cd "$INSTALL_DIR/xiryu-kernel" && cargo build --release)
+          if [ -f "$INSTALL_DIR/xiryu-forge-rs/Cargo.toml" ]; then
+            (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release) || warn "Optional xiryu-forge build failed; xiryu will fall back to pure-Python xiryu-forge"
+          fi
           BIN_SUBDIR="release"
         elif install_prebuilt_kernels; then
           BIN_SUBDIR="release"
@@ -394,6 +403,9 @@ if [ "$NO_BUILD" -eq 0 ]; then
         elif command -v cargo >/dev/null 2>&1; then
           warn "Prebuilt kernels unavailable; falling back to local \`cargo build --release\`..."
           (cd "$INSTALL_DIR/xiryu-kernel" && cargo build --release)
+          if [ -f "$INSTALL_DIR/xiryu-forge-rs/Cargo.toml" ]; then
+            (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release) || warn "Optional xiryu-forge build failed; xiryu will fall back to pure-Python xiryu-forge"
+          fi
           BIN_SUBDIR="release"
         else
           die "Prebuilt kernels are unavailable for this platform/ref and Rust \`cargo\` is not installed (install Rust via https://rustup.rs)"
