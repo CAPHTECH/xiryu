@@ -1,6 +1,6 @@
 """One-step, stuttering safety refinement between finite .xry systems."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 import re
@@ -20,6 +20,7 @@ class StateMap:
     # Keep the concrete recipes for SAT replay, separately from their atom predicates.
     recipes: tuple[tuple[bc.Decl, object], ...]
     predicates: dict[tuple, object]
+    rank_expr: object | None = None
 
     def evaluate(self, state: dict) -> tuple[dict, bool]:
         image = {}
@@ -38,6 +39,11 @@ class StateMap:
                 value = matches[0] if len(matches) == 1 else {"matches": matches}
             image[decl.name] = value
         return image, total
+
+    def evaluate_rank(self, state: dict) -> int | None:
+        if self.rank_expr is None:
+            return None
+        return bc._eval_int(self.rank_expr, {(False, n): v for n, v in state.items()})
 
 
 def _decl_display_name(vd: dd.VarDecl) -> str:
@@ -216,6 +222,7 @@ def parse_mapping(
 
     recipes = {}
     predicates = {}
+    rank_expr = None
     for line, raw in enumerate(text.removeprefix("\ufeff").splitlines(), 1):
         raw = raw.split("#", 1)[0].strip()
         if not raw:
@@ -224,6 +231,17 @@ def parse_mapping(
         name, rhs = name.strip(), rhs.strip()
         if not sep or not rhs:
             raise bc._spec_error("Expected `<requirement variable> := <expression>`", line, source)
+        if name == "@rank" or (name == "rank" and "rank" not in req_lhs_lookup):
+            if rank_expr is not None:
+                raise bc._spec_error("Duplicate ranking function `rank`", line, source)
+            if rhs.split(maxsplit=1)[0] == "case":
+                raise bc._spec_error(
+                    "case is only allowed for enum mappings; expected an integer expression for `rank`",
+                    line,
+                    source,
+                )
+            rank_expr = _parse_int_rhs(rhs, line)
+            continue
         if name not in req_lhs_lookup:
             raise bc._spec_error(f"Unknown requirement variable {name!r}", line, source)
         decl, req_vd = req_lhs_lookup[name]
@@ -269,7 +287,7 @@ def parse_mapping(
     missing = [req_display_by_xry[k] for k in (rdecls.keys() - recipes.keys())]
     if missing:
         raise bc._spec_error(f"Missing mapping for: {', '.join(sorted(missing))}", file=source)
-    return StateMap(tuple((d, recipes[d.name]) for d in req.decls), predicates)
+    return StateMap(tuple((d, recipes[d.name]) for d in req.decls), predicates, rank_expr=rank_expr)
 
 
 parse_refinement_map = parse_mapping
@@ -282,13 +300,13 @@ class Obligation:
 
     @property
     def name(self) -> str:
-        if self.is_step:
+        if self.kind in ("Step", "DRuleStep", "StutterDecreases"):
             return f"{self.kind}({self.action.name if self.action is not None else 'trans'})"
         return self.kind
 
     @property
     def is_step(self) -> bool:
-        return self.kind in ("Step", "DRuleStep")
+        return self.kind in ("Step", "DRuleStep", "StutterDecreases")
 
 
 class VacuousDesign(runner.XiryuError):
@@ -301,6 +319,8 @@ class Result:
     # None means the obligation was proved; otherwise a validated and replayed witness.
     design: list[dict] | None = None
     mapped: list[dict] | None = None
+    loop_start: int | None = None
+    ranks: tuple[int, ...] | None = None
 
 
 def _domain(spec: bc.Spec) -> tuple:
@@ -315,7 +335,66 @@ def _holds(exprs, current, nxt=None) -> bool:
     return all(_eval_a(expr, current, nxt) for expr in exprs)
 
 
-def _compile(job: Obligation, design: bc.Spec, req: bc.Spec, mapping: StateMap) -> bc.CompiledCNF:
+def _shift_int_expr_to_next(expr):
+    if isinstance(expr, bc.IntConst):
+        return expr
+    if isinstance(expr, bc.IntVar):
+        return bc.IntVar(True, expr.name)
+    if isinstance(expr, bc.IntBinOp):
+        return bc.IntBinOp(expr.op, _shift_int_expr_to_next(expr.lhs), _shift_int_expr_to_next(expr.rhs))
+    raise TypeError(f"Unexpected IntExpr: {expr!r}")
+
+
+def _int_expr_bounds(expr, ddecls: dict[str, bc.Decl]) -> tuple[int, int]:
+    if isinstance(expr, bc.IntConst):
+        return expr.value, expr.value
+    if isinstance(expr, bc.IntVar):
+        vals = ddecls[expr.name].values
+        return min(vals), max(vals)
+    if isinstance(expr, bc.IntBinOp):
+        l_lo, l_hi = _int_expr_bounds(expr.lhs, ddecls)
+        r_lo, r_hi = _int_expr_bounds(expr.rhs, ddecls)
+        if expr.op == "+":
+            return l_lo + r_lo, l_hi + r_hi
+        return l_lo - r_hi, l_hi - r_lo
+    raise TypeError(f"Unexpected IntExpr: {expr!r}")
+
+
+def _compile_rank_predicates(rank_expr: object, design: bc.Spec) -> tuple[object, object]:
+    ddecls = {d.name: d for d in design.decls}
+    rank_non_neg = bc._lower_int_cmp(">=", rank_expr, bc.IntConst(0), ddecls, 1, None)
+    rank_next = _shift_int_expr_to_next(rank_expr)
+    vars_list: list[tuple[bool, str]] = []
+    bc._collect_int_vars(rank_next, vars_list)
+    bc._collect_int_vars(rank_expr, vars_list)
+    prod = 1
+    for _, vname in vars_list:
+        prod *= len(ddecls[vname].values)
+    if prod <= bc.MAX_INT_CMP_PRODUCT:
+        rank_decreases = bc._lower_int_cmp("<", rank_next, rank_expr, ddecls, 1, None)
+    else:
+        lo, hi = _int_expr_bounds(rank_expr, ddecls)
+        if hi - lo > 512:
+            raise bc.XryLimitError("Ranking expression value span > 512")
+        # Decompose rank(s') < rank(s) via threshold v: ∃v in [lo+1..hi]. rank(s) >= v ∧ rank(s') < v.
+        rank_decreases = bc._make_or(tuple(
+            bc.AndNode((
+                bc._lower_int_cmp(">=", rank_expr, bc.IntConst(v), ddecls, 1, None),
+                bc._lower_int_cmp("<", rank_next, bc.IntConst(v), ddecls, 1, None),
+            ))
+            for v in range(lo + 1, hi + 1)
+        ))
+    return rank_non_neg, rank_decreases
+
+
+def _compile(
+    job: Obligation,
+    design: bc.Spec,
+    req: bc.Spec,
+    mapping: StateMap,
+    *,
+    rank_predicates: tuple[object, object] | None = None,
+) -> bc.CompiledCNF:
     layers = 2 if job.is_step else 1
     width = len(design.atoms)
     slots = {atom: i for i, atom in enumerate(design.atoms, 1)}
@@ -349,6 +428,23 @@ def _compile(job: Obligation, design: bc.Spec, req: bc.Spec, mapping: StateMap) 
         require(_step_premise(design, job.action), 0)
     if job.kind in ("DRuleInit", "Init"):
         require(design.inits, 0)
+
+    if job.kind == "RankNonNeg":
+        assert rank_predicates is not None
+        emitter.emit_implies([], bc._to_nnf(rank_predicates[0], neg=True), 0)
+        return bc.CompiledCNF(layers - 1, design.decls, design.atoms, emitter.next_id - 1, clauses)
+
+    if job.kind == "StutterDecreases":
+        assert rank_predicates is not None
+        emitter.emit_implies([], bc._to_nnf(rank_predicates[1], neg=True), 0)
+        for t in range(layers):
+            for atom, expr in mapping.predicates.items():
+                mapped_ids[t, atom] = emitter._tseitin_bool(expr, t)
+        same = bc._make_and(tuple(
+            bc.IffNode(bc.LitNode(True, False, atom), bc.LitNode(True, True, atom)) for atom in req.atoms
+        ))
+        emitter.emit_implies([], bc._to_nnf(same), layers)
+        return bc.CompiledCNF(layers - 1, design.decls, design.atoms, emitter.next_id - 1, clauses)
 
     conclusion_layer = layers  # mapped current state, not another design state
     if job.kind in ("DRuleInit", "DRuleStep"):
@@ -394,11 +490,25 @@ def _replay(job: Obligation, design: bc.Spec, req: bc.Spec, mapping: StateMap,
         premise = all(_holds(design.rules, st) for st in trace)
         mapped = [mapping.evaluate(st) for st in trace]
         images = [image for image, _ in mapped]
-        conclusion = _mapped_conclusion(job, req, images, all(valid for _, valid in mapped))
-        if job.kind == "Init":
-            premise &= _holds(design.inits, s)
-        elif job.is_step:
-            premise &= _holds(_step_premise(design, job.action), s, s2)
+        all_total = all(valid for _, valid in mapped)
+        if job.kind == "RankNonNeg":
+            if not all_total:
+                raise runner.XiryuError(f"refine: internal error: non-total map after proving MapTotal ({job.name})")
+            rv = mapping.evaluate_rank(s)
+            conclusion = rv is not None and rv >= 0
+        elif job.kind == "StutterDecreases":
+            if not all_total:
+                raise runner.XiryuError(f"refine: internal error: non-total map after proving MapTotal ({job.name})")
+            premise &= _holds(_step_premise(design, job.action), s, s2) and (images[0] == images[1])
+            r0 = mapping.evaluate_rank(s)
+            r1 = mapping.evaluate_rank(s2)
+            conclusion = r0 is not None and r1 is not None and r1 < r0
+        else:
+            conclusion = _mapped_conclusion(job, req, images, all_total)
+            if job.kind == "Init":
+                premise &= _holds(design.inits, s)
+            elif job.is_step:
+                premise &= _holds(_step_premise(design, job.action), s, s2)
     if not premise or conclusion:
         raise runner.XiryuError(f"refine: internal error: SAT model did not replay as a violation of {job.name}")
     return images
@@ -432,16 +542,414 @@ def _check_nonvacuous(design: bc.Spec) -> None:
         raise runner.XiryuError("refine: internal error: initial state SAT model did not replay")
 
 
+def _rank_tuple(job: Obligation, mapping: StateMap, trace: list[dict]) -> tuple[int, ...] | None:
+    if job.kind not in ("RankNonNeg", "StutterDecreases"):
+        return None
+    vals = []
+    for st in trace:
+        rv = mapping.evaluate_rank(st)
+        assert rv is not None
+        vals.append(rv)
+    return tuple(vals)
+
+
+def _collect_lit_vars(node) -> tuple[set[str], bool]:
+    vnames: set[str] = set()
+    has_act = False
+    for sub in bc._walk_ast(node):
+        if isinstance(sub, bc.LitNode):
+            vnames.add(sub.atom[0])
+        elif isinstance(sub, bc.ActionTaken):
+            has_act = True
+    return vnames, has_act
+
+
+def _iter_and_conjuncts(expr) -> Iterator[object]:
+    if isinstance(expr, bc.AndNode):
+        for item in expr.items:
+            yield from _iter_and_conjuncts(item)
+    else:
+        yield expr
+
+
+def _active_vars_for_action(design: bc.Spec, action: bc.Action | None, *, generalize: bool) -> set[str]:
+    if not generalize:
+        return {d.name for d in design.decls}
+    decls_by_name = {d.name: d for d in design.decls}
+    active: set[str] = set()
+    for expr in design.transitions:
+        cvars, _ = _collect_lit_vars(expr)
+        active.update(cvars)
+    if action is None:
+        return active
+    guard_vars, _ = _collect_lit_vars(action.guard)
+    active.update(guard_vars)
+    for conj in _iter_and_conjuncts(action.effect):
+        cvars, has_act = _collect_lit_vars(conj)
+        if has_act or len(cvars) > 1:
+            active.update(cvars)
+            continue
+        if not cvars:
+            continue
+        (vname,) = tuple(cvars)
+        if vname in active:
+            continue
+        decl = decls_by_name[vname]
+        domain_vals = (False, True) if decl.kind == "bool" else decl.values
+        if not all(_eval_a(conj, {vname: val}, {vname: val}) for val in domain_vals):
+            active.add(vname)
+    return active
+
+
+def _state_negated_cube(design: bc.Spec, state: dict, vnames: set[str]) -> object:
+    decls_by_name = {d.name: d for d in design.decls}
+    lits = []
+    for vname in sorted(vnames):
+        decl = decls_by_name[vname]
+        if decl.kind == "bool":
+            lits.append(bc.LitNode(not bool(state[vname]), False, (vname, None)))
+        else:
+            lits.append(bc.LitNode(False, False, (vname, state[vname])))
+    return bc._make_or(tuple(lits))
+
+
+def _compile_one_layer_constraints(design: bc.Spec, extras: list[object]) -> bc.CompiledCNF:
+    width = len(design.atoms)
+    slots = {atom: i for i, atom in enumerate(design.atoms, 1)}
+    clauses: list[list[int]] = []
+
+    def lit_id(t, lit):
+        if t != 0 or lit.is_next:
+            raise runner.XiryuError("refine: unexpected next-state reference in 1-layer deadlock check")
+        var = slots[lit.atom]
+        return var if lit.positive else -var
+
+    def act_id(_t, _node):
+        raise runner.XiryuError("refine: unexpected action reference")
+
+    emitter = bc._CNFEmitter(width + 1, lit_id, act_id, clauses)
+    for expr in design.rules:
+        emitter.emit_implies([], bc._to_nnf(expr), 0)
+    for expr in extras:
+        emitter.emit_implies([], bc._to_nnf(expr), 0)
+    return bc.CompiledCNF(0, design.decls, design.atoms, emitter.next_id - 1, clauses)
+
+
+def _compile_inner_poststate_cnf(design: bc.Spec, state: dict) -> bc.CompiledCNF:
+    layers = 2
+    width = len(design.atoms)
+    slots = {atom: i for i, atom in enumerate(design.atoms, 1)}
+    clauses: list[list[int]] = []
+
+    def lit_id(t, lit):
+        layer = t + lit.is_next
+        if t >= layers or layer >= layers:
+            raise runner.XiryuError("refine: unexpected layer reference in post-state check")
+        var = layer * width + slots[lit.atom]
+        return var if lit.positive else -var
+
+    def act_id(_t, _node):
+        raise runner.XiryuError("refine: unexpected action reference")
+
+    emitter = bc._CNFEmitter(layers * width + 1, lit_id, act_id, clauses)
+    for d in design.decls:
+        if d.kind == "bool":
+            vid = slots[d.name, None]
+            clauses.append([vid] if state[d.name] else [-vid])
+        else:
+            for val in d.values:
+                vid = slots[d.name, val]
+                clauses.append([vid] if state[d.name] == val else [-vid])
+    for expr in design.rules:
+        emitter.emit_implies([], bc._to_nnf(expr), 1)
+    for expr in design.transitions:
+        emitter.emit_implies([], bc._to_nnf(expr), 0)
+    if design.actions:
+        act_step = bc._make_or(tuple(bc.AndNode((a.guard, a.effect)) for a in design.actions))
+        emitter.emit_implies([], bc._to_nnf(act_step), 0)
+    return bc.CompiledCNF(1, design.decls, design.atoms, emitter.next_id - 1, clauses)
+
+
+def _check_deadlock_free(
+    design: bc.Spec,
+    mapping: StateMap,
+    *,
+    terminal_expr: object | None,
+    all_drule_steps_proved: bool,
+    max_states: int,
+) -> Result:
+    terminal = bc.BoolConst(False) if terminal_expr is None else terminal_expr
+    neg_terminal = bc._neg_ast(terminal)
+
+    # Layer 1A: 1-step DRAT-certified guard partition check when actions exist.
+    if design.actions:
+        guard_miss = _compile_one_layer_constraints(
+            design,
+            [neg_terminal, *(bc._neg_ast(a.guard) for a in design.actions)],
+        )
+        st, tr, _, detail = runner._solve_and_certify(guard_miss)
+        if st == "SAT":
+            if tr is None or len(tr) != 1 or not _holds(design.rules, tr[0]) or _eval_a(terminal, tr[0], None):
+                raise runner.XiryuError("refine: internal error: DeadlockFree guard SAT model did not replay")
+            if any(_eval_a(a.guard, tr[0], None) for a in design.actions):
+                raise runner.XiryuError("refine: internal error: DeadlockFree guard witness satisfies a guard")
+            img, total = mapping.evaluate(tr[0])
+            if not total:
+                raise runner.XiryuError("refine: internal error: non-total map after proving MapTotal (DeadlockFree)")
+            return Result("DeadlockFree", [tr[0]], [img])
+        if st != "UNSAT":
+            raise runner.XiryuError(f"refine: DeadlockFree: no certified verdict ({st}): {detail}")
+
+    # Layer 1B: sound frame-generalized preimage-blocked 2QBF CEGAR.
+    act_slots: tuple[bc.Action | None, ...] = design.actions if design.actions else (None,)
+    active_by_act = {
+        (None if a is None else a.name): _active_vars_for_action(
+            design, a, generalize=all_drule_steps_proved
+        )
+        for a in act_slots
+    }
+    blocked_cubes: list[object] = []
+
+    for _ in range(max_states):
+        outer_cnf = _compile_one_layer_constraints(design, [neg_terminal, *blocked_cubes])
+        st_out, tr_out, _, det_out = runner._solve_and_certify(outer_cnf)
+        if st_out == "UNSAT":
+            return Result("DeadlockFree")
+        if st_out != "SAT" or tr_out is None or len(tr_out) != 1:
+            raise runner.XiryuError(f"refine: DeadlockFree: no certified verdict ({st_out}): {det_out}")
+        s = tr_out[0]
+        if not _holds(design.rules, s) or _eval_a(terminal, s, None):
+            raise runner.XiryuError("refine: internal error: DeadlockFree CEGAR outer witness did not replay")
+
+        inner_cnf = _compile_inner_poststate_cnf(design, s)
+        st_in, tr_in, _, det_in = runner._solve_and_certify(inner_cnf)
+        if st_in == "UNSAT":
+            image, total = mapping.evaluate(s)
+            if not total:
+                raise runner.XiryuError("refine: internal error: non-total map after proving MapTotal (DeadlockFree)")
+            return Result("DeadlockFree", [s], [image])
+        if st_in != "SAT" or tr_in is None or len(tr_in) != 2 or tr_in[0] != s:
+            raise runner.XiryuError(f"refine: DeadlockFree inner check: no certified verdict ({st_in}): {det_in}")
+        s2 = tr_in[1]
+        if not _holds(design.rules, s2):
+            raise runner.XiryuError("refine: internal error: DeadlockFree inner witness fails rules(s')")
+        hit_act_name: str | None = None
+        matched = False
+        for a in act_slots:
+            if _holds(_step_premise(design, a), s, s2):
+                hit_act_name = None if a is None else a.name
+                matched = True
+                break
+        if not matched:
+            raise runner.XiryuError("refine: internal error: DeadlockFree inner witness fails transition relation")
+        blocked_cubes.append(_state_negated_cube(design, s, active_by_act[hit_act_name]))
+
+    raise runner.XiryuError(f"refine: DeadlockFree CEGAR exceeded --max-states={max_states}; no verdict")
+
+
+def _shift_bool_ast_to_next(node):
+    if isinstance(node, bc.BoolConst):
+        return node
+    if isinstance(node, bc.LitNode):
+        return bc.LitNode(node.positive, True, node.atom)
+    if isinstance(node, bc.ActionTaken):
+        return node
+    if isinstance(node, bc.NotNode):
+        return bc.NotNode(_shift_bool_ast_to_next(node.sub))
+    if isinstance(node, bc.AndNode):
+        return bc.AndNode(tuple(_shift_bool_ast_to_next(x) for x in node.items))
+    if isinstance(node, bc.OrNode):
+        return bc.OrNode(tuple(_shift_bool_ast_to_next(x) for x in node.items))
+    if isinstance(node, bc.ImpNode):
+        return bc.ImpNode(_shift_bool_ast_to_next(node.lhs), _shift_bool_ast_to_next(node.rhs))
+    if isinstance(node, bc.IffNode):
+        return bc.IffNode(_shift_bool_ast_to_next(node.lhs), _shift_bool_ast_to_next(node.rhs), node.negated)
+    raise TypeError(f"Unexpected AST node: {node!r}")
+
+
+def _pullback_ast(node, predicates: dict[tuple, object]):
+    if isinstance(node, bc.BoolConst):
+        return node
+    if isinstance(node, bc.LitNode):
+        base = predicates[node.atom]
+        pulled = _shift_bool_ast_to_next(base) if node.is_next else base
+        return pulled if node.positive else bc._neg_ast(pulled)
+    if isinstance(node, bc.ActionTaken):
+        raise runner.XiryuError("refine --check-liveness: unexpected action reference in requirement LTL property")
+    if isinstance(node, bc.NotNode):
+        return bc.NotNode(_pullback_ast(node.sub, predicates))
+    if isinstance(node, bc.AndNode):
+        return bc.AndNode(tuple(_pullback_ast(x, predicates) for x in node.items))
+    if isinstance(node, bc.OrNode):
+        return bc.OrNode(tuple(_pullback_ast(x, predicates) for x in node.items))
+    if isinstance(node, bc.ImpNode):
+        return bc.ImpNode(_pullback_ast(node.lhs, predicates), _pullback_ast(node.rhs, predicates))
+    if isinstance(node, bc.IffNode):
+        return bc.IffNode(_pullback_ast(node.lhs, predicates), _pullback_ast(node.rhs, predicates), node.negated)
+    raise TypeError(f"Unexpected AST node: {node!r}")
+
+
+def _edge_satisfies_fair(expr, design: bc.Spec, s0: dict, s1: dict) -> bool:
+    if not design.actions:
+        return _eval_a(expr, s0, s1)
+    return any(
+        _holds(_step_premise(design, a), s0, s1) and _eval_a(expr, s0, s1, action=a.name)
+        for a in design.actions
+    )
+
+
+def _replay_liveness_lasso(
+    design: bc.Spec,
+    req: bc.Spec,
+    mapping: StateMap,
+    trace: list[dict] | None,
+    loop_start: int | None,
+) -> list[dict]:
+    if (
+        not trace
+        or loop_start is None
+        or not (0 <= loop_start < len(trace) - 1)
+        or trace[-1] != trace[loop_start]
+    ):
+        raise runner.XiryuError("refine: internal error: malformed Liveness lasso trace")
+    if not _holds(design.inits, trace[0]) or not all(_holds(design.rules, st) for st in trace):
+        raise runner.XiryuError("refine: internal error: Liveness lasso fails design init or rules")
+    for t in range(len(trace) - 1):
+        if not _holds(design.transitions, trace[t], trace[t + 1]):
+            raise runner.XiryuError("refine: internal error: Liveness lasso fails design trans")
+        if design.actions and not any(
+            _holds((a.guard, a.effect), trace[t], trace[t + 1]) for a in design.actions
+        ):
+            raise runner.XiryuError("refine: internal error: Liveness lasso step matches no action")
+    for justice in design.justices:
+        if not any(_edge_satisfies_fair(justice, design, trace[t], trace[t + 1]) for t in range(loop_start, len(trace) - 1)):
+            raise runner.XiryuError("refine: internal error: Liveness lasso violates design fair/weak_fair constraint")
+    for en, tk in design.compassions:
+        if any(_edge_satisfies_fair(en, design, trace[t], trace[t + 1]) for t in range(loop_start, len(trace) - 1)):
+            if not any(_edge_satisfies_fair(tk, design, trace[t], trace[t + 1]) for t in range(loop_start, len(trace) - 1)):
+                raise runner.XiryuError("refine: internal error: Liveness lasso violates design strong_fair constraint")
+
+    mapped = [mapping.evaluate(st) for st in trace]
+    if any(not valid for _, valid in mapped):
+        raise runner.XiryuError("refine: internal error: non-total map in Liveness lasso")
+    images = [img for img, _ in mapped]
+
+    violated = False
+    for goal in req.eventuallies:
+        if all(not _eval_a(goal, img, None) for img in images):
+            violated = True
+            break
+    if not violated:
+        n = len(images)
+        for trig, goal in req.always_eventuallies:
+            for t0 in range(n - 1):
+                if not _eval_a(trig, images[t0], None):
+                    continue
+                tail_start = t0 if t0 < loop_start else loop_start
+                if all(not _eval_a(goal, images[t], None) for t in range(tail_start, n)):
+                    violated = True
+                    break
+            if violated:
+                break
+    if not violated:
+        raise runner.XiryuError("refine: internal error: Liveness lasso does not violate any requirement LTL goal")
+    return images
+
+
+def _check_liveness(
+    design: bc.Spec,
+    req: bc.Spec,
+    mapping: StateMap,
+    *,
+    liveness_steps: int | None,
+) -> Result:
+    if liveness_steps is not None and liveness_steps < 1:
+        raise runner.XiryuError("--liveness-steps must be >= 1")
+    pulled_ev = [_pullback_ast(goal, mapping.predicates) for goal in req.eventuallies]
+    pulled_ae = [
+        (_pullback_ast(trig, mapping.predicates), _pullback_ast(goal, mapping.predicates))
+        for trig, goal in req.always_eventuallies
+    ]
+    start_k = max(1, design.steps, req.steps)
+    max_k = liveness_steps if liveness_steps is not None else max(16, start_k)
+    if max_k < start_k:
+        start_k = max_k
+    pullback_spec = bc.Spec(
+        mode="ltl_complete",
+        steps=start_k,
+        decls=design.decls,
+        atoms=design.atoms,
+        inits=design.inits,
+        rules=design.rules,
+        transitions=design.transitions,
+        forbids=[],
+        eventuallies=pulled_ev,
+        always_eventuallies=pulled_ae,
+        actions=design.actions,
+        justices=design.justices,
+        compassions=design.compassions,
+    )
+    for cur in range(start_k, max_k + 1):
+        res = runner.verify_spec(replace(pullback_spec, steps=cur))
+        if res.status == "VERIFIED":
+            return Result("Liveness")
+        if res.status == "VIOLATION":
+            mapped = _replay_liveness_lasso(design, req, mapping, res.trace, res.loop_start)
+            return Result("Liveness", res.trace, mapped, loop_start=res.loop_start)
+        if res.status == "REJECTED":
+            raise runner.XiryuError(f"refine: Liveness: no certified verdict (REJECTED): {res.detail}")
+        if (res.status == "INCONCLUSIVE" or (res.status == "VACUOUS" and res.phase == "fair_run")) and cur < max_k:
+            continue
+        raise runner.XiryuError(f"refine: Liveness: {res.status} at steps={cur} ({res.phase}): {res.detail}")
+    raise runner.XiryuError(f"refine: Liveness: exhausted --liveness-steps={max_k}")
+
+
 def obligations(
     design: bc.Spec,
     req: bc.Spec,
     mapping: StateMap,
     *,
     stop_on_first: bool = False,
+    allow_ltl_req: bool = False,
+    check_deadlock_free: bool = False,
+    terminal_expr: object | None = None,
+    max_states: int = 50000,
+    check_liveness: bool = False,
+    liveness_steps: int | None = None,
 ) -> Iterator[Result]:
-    """Check induction, initial satisfiability and refinement; CLI stops at the first failure."""
-    if req.mode not in ("bmc", "induction"):
+    """Check induction, initial satisfiability, refinement, enabledness, and liveness."""
+    if max_states < 1:
+        raise runner.XiryuError("--max-states must be >= 1")
+    if terminal_expr is not None and not check_deadlock_free:
+        raise runner.XiryuError("--terminal requires --check-deadlock-free / --check-enabledness")
+    if liveness_steps is not None and not check_liveness:
+        raise runner.XiryuError("--liveness-steps requires --check-liveness")
+    if check_liveness and req.mode not in ("ltl", "ltl_complete"):
+        raise bc.XrySpecError(
+            f"refine --check-liveness requires requirements with mode ltl or ltl_complete, not {req.mode}"
+        )
+    eff_allow_ltl = allow_ltl_req or check_liveness
+    allowed_modes = ("bmc", "induction", "ltl", "ltl_complete") if eff_allow_ltl else ("bmc", "induction")
+    if req.mode not in allowed_modes:
         raise bc.XrySpecError(f"requirements must use mode bmc or induction, not {req.mode}")
+    rank_predicates = _compile_rank_predicates(mapping.rank_expr, design) if mapping.rank_expr is not None else None
+    drule_step_failed = False
+
+    def _run_extra_checks() -> Iterator[Result]:
+        if check_deadlock_free:
+            dl_res = _check_deadlock_free(
+                design,
+                mapping,
+                terminal_expr=terminal_expr,
+                all_drule_steps_proved=not drule_step_failed,
+                max_states=max_states,
+            )
+            yield dl_res
+            if dl_res.design is not None and stop_on_first:
+                return
+        if check_liveness:
+            yield _check_liveness(design, req, mapping, liveness_steps=liveness_steps)
+
     if runner._forge_hooks_unpatched():
         forge_bin = rust_bridge.active_forge_bin()
         if forge_bin is not None:
@@ -450,17 +958,30 @@ def obligations(
                 req,
                 mapping,
                 stop_on_first=stop_on_first,
+                allow_ltl_req=eff_allow_ltl,
+                rank_predicates=rank_predicates,
                 forge_bin_path=forge_bin,
             )
             if rust_gen is not None:
-                yield from rust_gen
+                for res in rust_gen:
+                    if res.name.startswith("DRuleStep(") and res.design is not None:
+                        drule_step_failed = True
+                    yield res
+                    if res.design is not None and (stop_on_first or res.name in ("DRuleInit", "MapTotal")):
+                        return
+                yield from _run_extra_checks()
                 return
     actions = design.actions or (None,)
     jobs = [Obligation("DRuleInit"), *(Obligation("DRuleStep", a) for a in actions),
             Obligation("MapTotal"), Obligation("Init"), Obligation("Rule"),
             *(Obligation("Step", a) for a in actions)]
+    if rank_predicates is not None:
+        jobs.append(Obligation("RankNonNeg"))
+        jobs.extend(Obligation("StutterDecreases", a) for a in actions)
     for job in jobs:
-        status, trace, _, detail = runner._solve_and_certify(_compile(job, design, req, mapping))
+        status, trace, _, detail = runner._solve_and_certify(
+            _compile(job, design, req, mapping, rank_predicates=rank_predicates)
+        )
         if status == "UNSAT":
             yield Result(job.name)
             if job.kind == "DRuleInit":
@@ -469,9 +990,13 @@ def obligations(
             continue
         if status != "SAT" or trace is None:
             raise runner.XiryuError(f"refine: {job.name}: no certified verdict ({status}): {detail}")
-        yield Result(job.name, trace, _replay(job, design, req, mapping, trace))
+        if job.kind == "DRuleStep":
+            drule_step_failed = True
+        mapped = _replay(job, design, req, mapping, trace)
+        yield Result(job.name, trace, mapped, ranks=_rank_tuple(job, mapping, trace))
         if job.kind in ("DRuleInit", "MapTotal") or stop_on_first:
             return
+    yield from _run_extra_checks()
 
 
 def _load_spec_input(
@@ -522,12 +1047,49 @@ def _format_obligation_name(name: str, design_decl: dd.DeclarativeSpec | None) -
     if design_decl is None:
         return name
     act_labels = {a.xry_name: a.label for a in design_decl.actions}
-    for prefix in ("Step(", "DRuleStep("):
+    for prefix in ("Step(", "DRuleStep(", "StutterDecreases("):
         if name.startswith(prefix) and name.endswith(")"):
             inner = name[len(prefix) : -1]
             if inner in act_labels:
                 return f"{prefix}{act_labels[inner]})"
     return name
+
+
+def _walk_domain_bool(node: dd.BoolExpr):
+    yield node
+    if isinstance(node, dd.BNot):
+        yield from _walk_domain_bool(node.sub)
+    elif isinstance(node, (dd.BAnd, dd.BOr)):
+        for ch in node.items:
+            yield from _walk_domain_bool(ch)
+    elif isinstance(node, (dd.BImp, dd.BIff)):
+        yield from _walk_domain_bool(node.lhs)
+        yield from _walk_domain_bool(node.rhs)
+
+
+def _parse_terminal_exprs(
+    terminals: list[str] | tuple[str, ...] | None,
+    design: bc.Spec,
+    design_decl: dd.DeclarativeSpec | None,
+) -> object | None:
+    if not terminals:
+        return None
+    ddecls = {d.name: d for d in design.decls}
+    design_containers = _reconstruct_containers(design_decl) if design_decl is not None else None
+    parsed = []
+    for raw_t in terminals:
+        raw = raw_t.strip()
+        if not raw:
+            raise bc.XrySpecError("--terminal: empty expression")
+        if design_decl is not None:
+            assert design_containers is not None
+            ep = _make_domain_expr_parser(raw, design_decl, design_containers, 1, None)
+            dom_ast, _ = ep.parse_full()
+            if any(isinstance(n, dd.UnchangedExpr) for n in _walk_domain_bool(dom_ast)):
+                raise bc.XrySpecError("--terminal: `unchanged(...)` is not allowed in --terminal")
+            raw = dd._expr_to_xry(dom_ast, design_decl)
+        parsed.append(bc._parse_expr(raw, ddecls, False, "--terminal", 1, None))
+    return bc._make_or(tuple(parsed))
 
 
 def run(
@@ -538,7 +1100,20 @@ def run(
     domain: str | None = None,
     design_domain: str | None = None,
     req_domain: str | None = None,
+    check_deadlock_free: bool = False,
+    terminals: list[str] | tuple[str, ...] | None = None,
+    max_states: int = 50000,
+    check_liveness: bool = False,
+    liveness_steps: int | None = None,
 ) -> int:
+    if terminals and not check_deadlock_free:
+        raise runner.XiryuError("--terminal requires --check-deadlock-free / --check-enabledness")
+    if max_states < 1:
+        raise runner.XiryuError("--max-states must be >= 1")
+    if liveness_steps is not None and not check_liveness:
+        raise runner.XiryuError("--liveness-steps requires --check-liveness")
+    if liveness_steps is not None and liveness_steps < 1:
+        raise runner.XiryuError("--liveness-steps must be >= 1")
     if domain is not None:
         dd.resolve_declarative_schema(domain, "refine --domain")
     eff_design_domain = design_domain if design_domain is not None else domain
@@ -548,6 +1123,7 @@ def run(
 
     design, design_decl = _load_spec_input(design_path, eff_design_domain, design_flag)
     req, req_decl = _load_spec_input(req_path, eff_req_domain, req_flag)
+    terminal_expr = _parse_terminal_exprs(terminals, design, design_decl)
     try:
         mapping = parse_mapping(
             runner._read_input(map_path),
@@ -561,21 +1137,46 @@ def run(
         raise
     except ValueError as e:
         raise bc.XrySpecError(f"{map_path}: invalid mapping: {e}") from e
-    for result in obligations(design, req, mapping, stop_on_first=True):
+    for result in obligations(
+        design,
+        req,
+        mapping,
+        stop_on_first=True,
+        check_deadlock_free=check_deadlock_free,
+        terminal_expr=terminal_expr,
+        max_states=max_states,
+        check_liveness=check_liveness,
+        liveness_steps=liveness_steps,
+    ):
         if result.design is not None:
             ob_name = _format_obligation_name(result.name, design_decl)
             lines = [f"REFINEMENT VIOLATION: {ob_name}"]
-            for i, (label, state) in enumerate(zip(("s", "s'"), result.design)):
-                shown_s = _format_state_for_output(state, design_decl)
-                lines.append(f"  {label} = {json.dumps(shown_s, sort_keys=True)}")
-                if result.mapped is not None:
-                    shown_m = _format_state_for_output(result.mapped[i], req_decl)
-                    lines.append(f"  map({label}) = {json.dumps(shown_m, sort_keys=True)}")
-            if result.name == "DRuleInit":
-                lines.append("  This initial state does not satisfy the design rules.")
-            elif result.mapped is None:
-                lines.append("  Design rules are not inductive; strengthen them with an inductive invariant, "
-                             "or revise the initial states or transitions.")
+            if result.name == "Liveness":
+                lines.append(f"  Lasso trace (loop back to step {result.loop_start}):")
+                assert result.mapped is not None
+                for step_idx, (st, mp_st) in enumerate(zip(result.design, result.mapped)):
+                    shown_s = _format_state_for_output(st, design_decl)
+                    shown_m = _format_state_for_output(mp_st, req_decl)
+                    lines.append(
+                        f"  step {step_idx}: s = {json.dumps(shown_s, sort_keys=True)}"
+                        f" | map(s) = {json.dumps(shown_m, sort_keys=True)}"
+                    )
+            else:
+                for i, (label, state) in enumerate(zip(("s", "s'"), result.design)):
+                    shown_s = _format_state_for_output(state, design_decl)
+                    lines.append(f"  {label} = {json.dumps(shown_s, sort_keys=True)}")
+                    if result.mapped is not None:
+                        shown_m = _format_state_for_output(result.mapped[i], req_decl)
+                        lines.append(f"  map({label}) = {json.dumps(shown_m, sort_keys=True)}")
+                    if result.ranks is not None:
+                        lines.append(f"  rank({label}) = {result.ranks[i]}")
+                if result.name == "DRuleInit":
+                    lines.append("  This initial state does not satisfy the design rules.")
+                elif result.name == "DeadlockFree":
+                    lines.append("  This legal non-terminal design state has no valid post-state.")
+                elif result.mapped is None:
+                    lines.append("  Design rules are not inductive; strengthen them with an inductive invariant, "
+                                 "or revise the initial states or transitions.")
             print("\n".join(lines))
             return 1
     print("REFINES")

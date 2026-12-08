@@ -802,5 +802,589 @@ class DifferentialRefine(unittest.TestCase):
               f"broken oracle: {len(broken_cases)} mismatching pairs, first case={broken_cases[0]}", flush=True)
 
 
+def _explicit_tarjan_sccs(nodes: list, adj: dict) -> list[list]:
+    idx_counter = [0]
+    indices = {}
+    low = {}
+    on_stack = set()
+    stack = []
+    sccs = []
+
+    def strongconnect(v):
+        indices[v] = low[v] = idx_counter[0]
+        idx_counter[0] += 1
+        stack.append(v)
+        on_stack.add(v)
+        for w in adj.get(v, ()):
+            if w not in indices:
+                strongconnect(w)
+                low[v] = min(low[v], low[w])
+            elif w in on_stack:
+                low[v] = min(low[v], indices[w])
+        if low[v] == indices[v]:
+            comp = []
+            while True:
+                w = stack.pop()
+                on_stack.remove(w)
+                comp.append(w)
+                if w == v:
+                    break
+            sccs.append(comp)
+
+    for n in nodes:
+        if n not in indices:
+            strongconnect(n)
+    return sccs
+
+
+class Phase1DeadlockFreeTest(unittest.TestCase):
+    REQ = "var q\ninit not q\nforbid false\n"
+    MAP = "q := p\n"
+
+    def test_deadlock_guards_unsat_effect_overflow_and_actionless(self):
+        # 1. Initial state exists, all action guards false -> DeadlockFree violation
+        d_guard = "var p\ninit not p\naction go: false => next.p\nforbid false\n"
+        r1 = _cli(d_guard, self.REQ, self.MAP, extra_args=("--check-deadlock-free",))
+        self.assertEqual(r1.returncode, 1, r1)
+        self.assertIn("REFINEMENT VIOLATION: DeadlockFree", r1.stdout)
+        self.assertIn('s = {"p": false}', r1.stdout)
+        self.assertIn('map(s) = {"q": false}', r1.stdout)
+
+        # Default mode without --check-deadlock-free still passes for backwards compatibility
+        r_def = _cli(d_guard, self.REQ, self.MAP)
+        self.assertEqual(r_def.returncode, 0, r_def)
+
+        # 2. Guard is true, but effect is unsatisfiable (next.p and not next.p)
+        d_eff = "var p\ninit not p\naction bad: true => next.p and not next.p\nforbid false\n"
+        r2 = _cli(d_eff, self.REQ, self.MAP, extra_args=("--check-deadlock-free",))
+        self.assertEqual(r2.returncode, 1, r2)
+        self.assertIn("REFINEMENT VIOLATION: DeadlockFree", r2.stdout)
+
+        # 3. Guard is true, but bounded int overflow blocks n==2
+        d_ovf = "var p\nint n 0..2\ninit not p and n==0\naction inc: true => next.n==n+1 and next.p\nforbid false\n"
+        r3 = _cli(d_ovf, self.REQ, self.MAP, extra_args=("--check-deadlock-free",))
+        self.assertEqual(r3.returncode, 1, r3)
+        self.assertIn("REFINEMENT VIOLATION: DeadlockFree", r3.stdout)
+        self.assertIn('"n": 2', r3.stdout)
+
+        # 4. Actionless trans false
+        d_actless = "var p\ninit not p\ntrans false\nforbid false\n"
+        r4 = _cli(d_actless, self.REQ, self.MAP, extra_args=("--check-deadlock-free",))
+        self.assertEqual(r4.returncode, 1, r4)
+        self.assertIn("REFINEMENT VIOLATION: DeadlockFree", r4.stdout)
+
+    def test_terminal_exclusion_alias_declarative_and_flag_errors(self):
+        # Approval example terminates intentionally at phase==paid
+        r_fail = _cli(extra_args=("--check-deadlock-free",))
+        self.assertEqual(r_fail.returncode, 1, r_fail)
+        self.assertIn("REFINEMENT VIOLATION: DeadlockFree", r_fail.stdout)
+        self.assertIn('"phase": "paid"', r_fail.stdout)
+
+        for flag in ("--check-deadlock-free", "--check-enabledness"):
+            r_ok = _cli(extra_args=(flag, "--terminal", "phase==paid"))
+            self.assertEqual(r_ok.returncode, 0, r_ok)
+            self.assertEqual(r_ok.stdout, "REFINES\n")
+
+        # --terminal without --check-deadlock-free is an error (exit 2)
+        r_bad_term = _cli(extra_args=("--terminal", "phase==paid"))
+        self.assertEqual(r_bad_term.returncode, 2, r_bad_term)
+        self.assertIn("--terminal requires --check-deadlock-free", r_bad_term.stderr)
+
+        # --max-states < 1 is an error (exit 2)
+        r_bad_ms = _cli(extra_args=("--check-deadlock-free", "--max-states", "0"))
+        self.assertEqual(r_bad_ms.returncode, 2, r_bad_ms)
+        self.assertIn("--max-states", r_bad_ms.stderr)
+
+        # Declarative state_machine with --check-deadlock-free --terminal
+        d_sm = (
+            "mode bmc\nsteps 2\nstates idle, done\ninitial idle\nflags ok\n"
+            "assume state == done -> ok\n"
+            "transition finish: idle -> done set ok\n"
+            "never state == done and not ok\n"
+        )
+        r_sm = (
+            "mode bmc\nsteps 1\nstates idle, done\ninitial idle\n"
+            "transition go: idle -> done\n"
+            "never false\n"
+        )
+        m_sm = "state := case (state == idle) -> idle | (state == done) -> done\n"
+        r_dsl = _cli(
+            d_sm, r_sm, m_sm,
+            extra_args=("--domain", "state_machine", "--check-deadlock-free", "--terminal", "state == done"),
+        )
+        self.assertEqual(r_dsl.returncode, 0, r_dsl)
+        self.assertEqual(r_dsl.stdout, "REFINES\n")
+
+    def test_frame_generalized_cegar_scales_to_16_untouched_flags(self):
+        flags = [f"f{i}" for i in range(16)]
+        decls = "\n".join(f"var {f}" for f in flags)
+        d = (
+            "var p\n"
+            + decls
+            + "\ninit not p\n"
+            + "action keep_p: p => next.p and unchanged(" + ", ".join(flags) + ")\n"
+            + "action set_p: not p => next.p and unchanged(" + ", ".join(flags) + ")\n"
+            + "forbid false\n"
+        )
+        r = _cli(d, self.REQ, self.MAP, extra_args=("--check-deadlock-free", "--max-states", "20"))
+        self.assertEqual(r.returncode, 0, r)
+        self.assertEqual(r.stdout, "REFINES\n")
+
+    def test_deadlock_free_finite_state_differential_oracle(self):
+        rng = random.Random(0xD3AD10C4)
+        req_spec = bc.parse_spec("var qa\nenum qe = s0 | s1\ninit not qa and qe==s0\nforbid false\n")
+        passed, failed = 0, 0
+        for case_idx in range(100):
+            use_actions = case_idx % 5 != 0
+            n_max = 2
+            rule_a = rng.choice([None, 0, 1])  # if not None: rule `e==s1 -> not a` or `rule n < 2`
+            term_mode = rng.choice(["false", "e==s1", "a and n==2"])
+
+            lines = ["var a", "enum e = s0 | s1", f"int n 0..{n_max}", "init not a and e==s0 and n==0", "forbid false"]
+            if rule_a == 0:
+                lines.append("rule e==s1 -> not a")
+            elif rule_a == 1:
+                lines.append("rule n < 2")
+
+            # Global trans filter on odd cases
+            use_trans_block = rng.randrange(4) == 0
+            if use_trans_block:
+                lines.append("trans not (e==s1 and next.e==s0 and next.n==0)")
+
+            actions_spec = []
+            if use_actions:
+                # 2 randomized actions whose guards may leave gaps, or whose effects may overflow n or break rules
+                for j in range(2):
+                    g_cond = rng.choice(["true", "not a", "e==s0", "e==s1", "n < 2"])
+                    n_upd = rng.choice(["next.n==n", "next.n==n+1", "next.n==0"])
+                    e_upd = rng.choice(["unchanged(e)", "next.e==s0", "next.e==s1"])
+                    a_upd = rng.choice(["unchanged(a)", "next.a", "not next.a"])
+                    lines.append(f"action act{j}: {g_cond} => {n_upd} and {e_upd} and {a_upd}")
+                    actions_spec.append((g_cond, n_upd, e_upd, a_upd))
+            else:
+                if rng.randrange(3) == 0:
+                    lines.append("trans next.n==n+1 and unchanged(a) and unchanged(e)")
+                else:
+                    lines.append("trans (n < 2 -> next.n==n+1) and (n==2 -> next.n==0) and unchanged(a) and unchanged(e)")
+
+            d_txt = "\n".join(lines) + "\n"
+            m_txt = "qa := a\nqe := case (e==s0) -> s0 | (e==s1) -> s1\n"
+            d_spec = bc.parse_spec(d_txt)
+            mapping = refine.parse_mapping(m_txt, d_spec, req_spec)
+            term_ast = bc._parse_expr(term_mode, {d.name: d for d in d_spec.decls}, False, "--terminal", 1, None)
+
+            # Skip if DRuleInit/DRuleStep fails so we test DeadlockFree cleanly on valid designs,
+            # OR check exact correspondence of DeadlockFree decision when reached.
+            actual_results = list(
+                refine.obligations(
+                    d_spec,
+                    req_spec,
+                    mapping,
+                    stop_on_first=False,
+                    check_deadlock_free=True,
+                    terminal_expr=term_ast,
+                    max_states=200,
+                )
+            )
+            dl_row = next(r for r in actual_results if r.name == "DeadlockFree")
+            actual_dl_free = dl_row.design is None
+
+            # Explicit brute-force oracle over all 2 * 2 * 3 = 12 states
+            states = [(a, e, n) for a in (False, True) for e in ("s0", "s1") for n in (0, 1, 2)]
+
+            def legal(st):
+                a, e, n = st
+                if rule_a == 0 and e == "s1" and a:
+                    return False
+                if rule_a == 1 and n >= 2:
+                    return False
+                return True
+
+            def is_term(st):
+                a, e, n = st
+                if term_mode == "e==s1":
+                    return e == "s1"
+                if term_mode == "a and n==2":
+                    return a and n == 2
+                return False
+
+            def step_ok(s0, s1):
+                st0 = {"a": s0[0], "e": s0[1], "n": s0[2]}
+                st1 = {"a": s1[0], "e": s1[1], "n": s1[2]}
+                if not refine._holds(d_spec.transitions, st0, st1):
+                    return False
+                if not d_spec.actions:
+                    return True
+                return any(refine._holds((act.guard, act.effect), st0, st1) for act in d_spec.actions)
+
+            legal_states = [st for st in states if legal(st)]
+            expected_dl_free = all(
+                is_term(st) or any(step_ok(st, st2) for st2 in legal_states)
+                for st in legal_states
+            )
+            self.assertEqual(actual_dl_free, expected_dl_free, f"case {case_idx}\n{d_txt}\nterm={term_mode}")
+            if expected_dl_free:
+                passed += 1
+            else:
+                failed += 1
+        self.assertGreater(passed, 20)
+        self.assertGreater(failed, 20)
+
+
+class Phase2RankingTest(unittest.TestCase):
+    REQ = "var q\ninit q\ntrans (q -> (next.q or not next.q)) and ((not q) -> (not next.q))\nforbid false\n"
+
+    def test_stutter_loop_negative_rank_convergent_and_at_rank(self):
+        # 1. Stuttering spin loop violating StutterDecreases
+        d_spin = (
+            "var q\nint k 0..2\ninit q and k==2\n"
+            "action spin: q => unchanged(q) and next.k==k\n"
+            "action finish: q and k==0 => not next.q and next.k==0\n"
+            "forbid false\n"
+        )
+        m_rank = "q := q\nrank := k\n"
+        r_spin = _cli(d_spin, self.REQ, m_rank)
+        self.assertEqual(r_spin.returncode, 1, r_spin)
+        self.assertIn("REFINEMENT VIOLATION: StutterDecreases(spin)", r_spin.stdout)
+        self.assertIn("  rank(s) = ", r_spin.stdout)
+        self.assertIn("  rank(s') = ", r_spin.stdout)
+
+        # 2. Negative rank violating RankNonNeg
+        d_neg = (
+            "var q\nint k -1..2\ninit q and k==2\n"
+            "action dec: q and k > 0 => unchanged(q) and next.k==k-1\n"
+            "action stay: not q => unchanged(q) and unchanged(k)\n"
+            "forbid false\n"
+        )
+        r_neg = _cli(d_neg, self.REQ, m_rank)
+        self.assertEqual(r_neg.returncode, 1, r_neg)
+        self.assertIn("REFINEMENT VIOLATION: RankNonNeg", r_neg.stdout)
+        self.assertIn("  rank(s) = -1", r_neg.stdout)
+
+        # 3. Convergent bounded stuttering + terminal non-decreasing is skipped because terminal has no stuttering?
+        # Wait: when !q, `finish` or `stay` leaves q==false, which is map-stuttering -> only if stay decreases OR goes to deadlock!
+        d_conv = (
+            "var q\nint k 0..2\ninit q and k==2\n"
+            "action dec: q and k > 0 => unchanged(q) and next.k==k-1\n"
+            "action finish: q and k==0 => not next.q and next.k==0\n"
+            "forbid false\n"
+        )
+        r_conv = _cli(d_conv, self.REQ, m_rank)
+        self.assertEqual(r_conv.returncode, 0, r_conv)
+        self.assertEqual(r_conv.stdout, "REFINES\n")
+
+        # 4. `@rank := ...` disambiguates when requirement itself declares `int rank`
+        req_with_rank = "var q\nint rank 0..2\ninit q and rank==0\nforbid false\n"
+        d_with_k = (
+            "var q\nint k 0..2\nint r 0..2\ninit q and k==2 and r==0\n"
+            "action dec: q and k > 0 => unchanged(q, r) and next.k==k-1\n"
+            "action step: q and k==0 => not next.q and next.k==0 and next.r==1\n"
+            "forbid false\n"
+        )
+        m_at = "q := q\nrank := r\n@rank := k\n"
+        r_at = _cli(d_with_k, req_with_rank, m_at)
+        self.assertEqual(r_at.returncode, 0, r_at)
+        self.assertEqual(r_at.stdout, "REFINES\n")
+
+        # 5. Declarative .dsl + `rank := ...` on integer counter
+        d_sm = (
+            "mode bmc\nsteps 2\nstates idle, prep, done\ninitial idle\ncounter work 2\n"
+            "assume state == idle -> work == 0\n"
+            "assume state == prep -> work == 1\n"
+            "assume state == done -> work == 2\n"
+            "transition p1: idle -> prep inc work\n"
+            "transition p2: prep -> done inc work\n"
+            "never false\n"
+        )
+        r_sm = (
+            "mode induction\nsteps 1\nstates start, done\ninitial start\n"
+            "transition go: start -> done\n"
+            "never false\n"
+        )
+        m_sm = (
+            "state := case (state == idle or state == prep) -> start | (state == done) -> done\n"
+            "rank := 2 - work\n"
+        )
+        r_dsl = _cli(d_sm, r_sm, m_sm, extra_args=("--domain", "state_machine"))
+        self.assertEqual(r_dsl.returncode, 0, r_dsl)
+        self.assertEqual(r_dsl.stdout, "REFINES\n")
+
+        # 6. Duplicate rank or `case` on rank fails cleanly (exit 2)
+        for bad_map in (m_rank + "rank := k\n", "q := q\nrank := case (q) -> 0\n"):
+            r_err = _cli(d_conv, self.REQ, bad_map)
+            self.assertEqual(r_err.returncode, 2, r_err)
+            self.assertIn("SPEC ERROR", r_err.stderr)
+
+    def test_ranking_finite_state_differential_oracle(self):
+        rng = random.Random(0x2A4C02A1)
+        req_txt = "var q\ninit q\nforbid false\n"
+        req_spec = bc.parse_spec(req_txt)
+        passed_nn, failed_nn, passed_sd, failed_sd = 0, 0, 0, 0
+
+        for idx in range(100):
+            lo_k = rng.choice([-1, 0])
+            hi_k = 2
+            offset = rng.choice([-1, 0, 1])
+            rule_k = rng.choice([None, "k >= 0", "k <= 2"])
+            # Two actions
+            d_lines = ["var q", f"int k {lo_k}..{hi_k}", "init q and k==2", "forbid false"]
+            if rule_k:
+                d_lines.append(f"rule {rule_k}")
+            act0_eff = rng.choice([
+                f"next.k==k-1 and unchanged(q)" if lo_k == 0 else "next.k==k-1 and unchanged(q)",
+                "next.k==k and unchanged(q)",
+                "next.k==0 and not next.q",
+            ])
+            act1_eff = rng.choice([
+                "next.k==k and not next.q",
+                "next.k==k-1 and (next.q <-> q)",
+                "unchanged(k, q)",
+            ])
+            d_lines.append(f"action a0: k > {lo_k} => {act0_eff}")
+            d_lines.append(f"action a1: k == 0 => {act1_eff}")
+            d_txt = "\n".join(d_lines) + "\n"
+            m_txt = f"q := q\nrank := k + ({offset})\n"
+
+            d_spec = bc.parse_spec(d_txt)
+            mapping = refine.parse_mapping(m_txt, d_spec, req_spec)
+            results = list(refine.obligations(d_spec, req_spec, mapping, stop_on_first=False))
+            by_name = {r.name: r.design is None for r in results}
+
+            # Explicit oracle
+            states = [(q, k) for q in (False, True) for k in range(lo_k, hi_k + 1)]
+            legal = [
+                st for st in states
+                if refine._holds(d_spec.rules, {"q": st[0], "k": st[1]})
+            ]
+            exp_nn = all(st[1] + offset >= 0 for st in legal)
+            self.assertEqual(by_name["RankNonNeg"], exp_nn, f"idx={idx}\n{d_txt}\n{m_txt}")
+            if exp_nn:
+                passed_nn += 1
+            else:
+                failed_nn += 1
+
+            for act in d_spec.actions:
+                exp_sd = True
+                for s0 in legal:
+                    d0 = {"q": s0[0], "k": s0[1]}
+                    for s1 in legal:
+                        d1 = {"q": s1[0], "k": s1[1]}
+                        if refine._holds((act.guard, act.effect), d0, d1):
+                            if s0[0] == s1[0] and (s1[1] + offset) >= (s0[1] + offset):
+                                exp_sd = False
+                ob_name = f"StutterDecreases({act.name})"
+                self.assertEqual(by_name[ob_name], exp_sd, f"idx={idx} {ob_name}\n{d_txt}\n{m_txt}")
+                if exp_sd:
+                    passed_sd += 1
+                else:
+                    failed_sd += 1
+
+        self.assertGreater(passed_nn, 15)
+        self.assertGreater(failed_nn, 15)
+        self.assertGreater(passed_sd, 30)
+        self.assertGreater(failed_sd, 30)
+
+
+class Phase3LivenessTest(unittest.TestCase):
+    def test_liveness_eventually_always_eventually_fairness_and_errors(self):
+        req_ev = "mode ltl_complete\nsteps 4\nvar done\ninit not done\neventually done\n"
+        req_ae = "mode ltl_complete\nsteps 4\nvar req_pend\nvar done\nalways_eventually req_pend -> done\n"
+
+        # 1. Multi-step stuttering design with weak_fair passes eventually
+        d_fair = (
+            "mode ltl_complete\nsteps 4\n"
+            "enum ph = init_p | prep | finished\n"
+            "init ph==init_p\n"
+            "action spin: ph==init_p => next.ph==init_p\n"
+            "action go_prep: ph==init_p => next.ph==prep\n"
+            "action finish: ph==prep => next.ph==finished\n"
+            "action idle: ph==finished => next.ph==finished\n"
+            "weak_fair go_prep\n"
+            "weak_fair finish\n"
+            "eventually ph==finished\n"
+        )
+        m_ev = "done := ph==finished\n"
+        res_ok = _cli(d_fair, req_ev, m_ev, extra_args=("--check-liveness", "--check-deadlock-free"))
+        self.assertEqual(res_ok.returncode, 0, res_ok)
+        self.assertEqual(res_ok.stdout, "REFINES\n")
+
+        # 2. Drop weak_fair -> spin loop breaks eventually -> REFINEMENT VIOLATION: Liveness + lasso trace
+        d_unfair = d_fair.replace("weak_fair go_prep\n", "")
+        res_bad = _cli(d_unfair, req_ev, m_ev, extra_args=("--check-liveness",))
+        self.assertEqual(res_bad.returncode, 1, res_bad)
+        self.assertIn("REFINEMENT VIOLATION: Liveness", res_bad.stdout)
+        self.assertIn("Lasso trace (loop back to step", res_bad.stdout)
+        self.assertIn("map(s) =", res_bad.stdout)
+
+        # 3. always_eventually: good request handler passes, forgotten handler fails with lasso
+        d_ae_good = (
+            "mode ltl_complete\nsteps 4\nvar pend\nvar served\n"
+            "init not pend and not served\n"
+            "action req_in: not pend and not served => next.pend and not next.served\n"
+            "action handle: pend => not next.pend and next.served\n"
+            "action clear: served => unchanged(pend) and not next.served\n"
+            "action idle: true => unchanged(pend, served)\n"
+            "weak_fair handle\n"
+            "always_eventually pend -> served\n"
+        )
+        m_ae = "req_pend := pend\ndone := served\n"
+        self.assertEqual(_cli(d_ae_good, req_ae, m_ae, extra_args=("--check-liveness",)).returncode, 0)
+        d_ae_bad = d_ae_good.replace("weak_fair handle\n", "")
+        res_ae_bad = _cli(d_ae_bad, req_ae, m_ae, extra_args=("--check-liveness",))
+        self.assertEqual(res_ae_bad.returncode, 1, res_ae_bad)
+        self.assertIn("REFINEMENT VIOLATION: Liveness", res_ae_bad.stdout)
+
+        # 4. Deadlocked design with --check-liveness alone fails closed (exit 2),
+        #    and with --check-deadlock-free --check-liveness catches DeadlockFree (exit 1).
+        d_dead = "var p\ninit not p\naction never_go: false => next.p\nforbid false\n"
+        r_dl_live = _cli(d_dead, req_ev, "done := p\n", extra_args=("--check-liveness",))
+        self.assertEqual(r_dl_live.returncode, 2, r_dl_live)
+        r_both = _cli(d_dead, req_ev, "done := p\n", extra_args=("--check-deadlock-free", "--check-liveness"))
+        self.assertEqual(r_both.returncode, 1, r_both)
+        self.assertIn("REFINEMENT VIOLATION: DeadlockFree", r_both.stdout)
+
+        # 5. CLI flag validation errors
+        r_ls_no_cl = _cli(d_fair, req_ev, m_ev, extra_args=("--liveness-steps", "4"))
+        self.assertEqual(r_ls_no_cl.returncode, 2, r_ls_no_cl)
+        r_safety_req = _cli("var q\ninit q\nforbid false\n", "var q\nforbid false\n", "q := q\n", extra_args=("--check-liveness",))
+        self.assertEqual(r_safety_req.returncode, 2, r_safety_req)
+
+    def test_liveness_explicit_tarjan_fair_scc_differential_oracle(self):
+        rng = random.Random(0x117E55C)
+        req_ev_spec = bc.parse_spec("mode ltl_complete\nsteps 4\nvar g\ninit not g\neventually g\n")
+        req_ae_spec = bc.parse_spec("mode ltl_complete\nsteps 4\nvar tr\nvar g\ninit not tr and not g\nalways_eventually tr -> g\n")
+
+        passed, failed = 0, 0
+        for idx in range(60):
+            use_ae = (idx % 2 == 1)
+            # 3-state enum pc = s0 | s1 | s2, bool flag `t`
+            s0_next = rng.choice(["s0", "s1", "s2"])
+            s1_next = rng.choice(["s1", "s2", "s0"])
+            s2_next = rng.choice(["s2", "s0", "s1"])
+            spin0 = rng.choice([True, False])
+            spin1 = rng.choice([True, False])
+            fair_adv0 = rng.choice([True, False])
+            fair_adv1 = rng.choice([True, False])
+
+            d_lines = [
+                "mode ltl_complete",
+                "steps 6",
+                "enum pc = s0 | s1 | s2",
+                "var trig",
+                "init pc==s0 and (not trig)",
+                f"action adv0: pc==s0 => next.pc=={s0_next} and next.trig",
+                f"action adv1: pc==s1 => next.pc=={s1_next} and next.trig",
+                f"action adv2: pc==s2 => next.pc=={s2_next} and not next.trig",
+            ]
+            if spin0:
+                d_lines.append("action stay0: pc==s0 => unchanged(pc, trig)")
+            if spin1:
+                d_lines.append("action stay1: pc==s1 => unchanged(pc, trig)")
+            if fair_adv0:
+                d_lines.append("weak_fair adv0")
+            if fair_adv1:
+                d_lines.append("weak_fair adv1")
+            goal_state = rng.choice(["s1", "s2"])
+            if use_ae:
+                d_lines.append(f"always_eventually trig -> pc=={goal_state}")
+                req_spec = req_ae_spec
+                m_txt = f"tr := trig\ng := pc=={goal_state}\n"
+            else:
+                d_lines.append(f"eventually pc=={goal_state}")
+                req_spec = req_ev_spec
+                m_txt = f"g := pc=={goal_state}\n"
+
+            d_txt = "\n".join(d_lines) + "\n"
+            d_spec = bc.parse_spec(d_txt)
+            mapping = refine.parse_mapping(m_txt, d_spec, req_spec)
+
+            res_list = list(
+                refine.obligations(
+                    d_spec,
+                    req_spec,
+                    mapping,
+                    stop_on_first=True,
+                    check_liveness=True,
+                    liveness_steps=10,
+                )
+            )
+            live_row = next(r for r in res_list if r.name == "Liveness")
+            actual_ok = live_row.design is None
+
+            # Explicit BFS + Tarjan Fair-SCC oracle on concrete states (pc, trig)
+            all_states = [(pc, tr) for pc in ("s0", "s1", "s2") for tr in (False, True)]
+            edges = []
+            for s in all_states:
+                st0 = {"pc": s[0], "trig": s[1]}
+                for act in d_spec.actions:
+                    if refine._holds((act.guard,), st0):
+                        for s2 in all_states:
+                            st1 = {"pc": s2[0], "trig": s2[1]}
+                            if refine._holds((act.effect,), st0, st1):
+                                edges.append((s, s2, act.name))
+
+            adj = {s: set() for s in all_states}
+            for s, s2, _ in edges:
+                adj[s].add(s2)
+
+            # Reachable from init = {("s0", False)}
+            reach = {("s0", False)}
+            stack = [("s0", False)]
+            while stack:
+                u = stack.pop()
+                for v in adj[u]:
+                    if v not in reach:
+                        reach.add(v)
+                        stack.append(v)
+
+            def has_fair_bad_cycle(start_nodes, bad_set):
+                sub_nodes = sorted(start_nodes & bad_set)
+                # Restrict reachable in bad_set from start_nodes
+                r_bad = set(sub_nodes)
+                q = list(sub_nodes)
+                while q:
+                    u = q.pop()
+                    for v in adj[u]:
+                        if v in bad_set and v not in r_bad:
+                            r_bad.add(v)
+                            q.append(v)
+                nodes_list = sorted(r_bad)
+                sub_adj = {u: [v for v in sorted(adj[u]) if v in r_bad] for u in nodes_list}
+                for comp in _explicit_tarjan_sccs(nodes_list, sub_adj):
+                    cset = set(comp)
+                    if len(comp) == 1 and comp[0] not in sub_adj[comp[0]]:
+                        continue
+                    comp_edges = [(u, v, aname) for (u, v, aname) in edges if u in cset and v in cset]
+                    # Check all design justices satisfied on comp_edges
+                    fair_ok = True
+                    for jexpr in d_spec.justices:
+                        if not any(
+                            refine._eval_a(jexpr, {"pc": u[0], "trig": u[1]}, {"pc": v[0], "trig": v[1]}, action=an)
+                            for (u, v, an) in comp_edges
+                        ):
+                            fair_ok = False
+                            break
+                    if fair_ok:
+                        return True
+                return False
+
+            if not use_ae:
+                bad = {s for s in all_states if s[0] != goal_state}
+                expected_ok = not has_fair_bad_cycle({("s0", False)}, bad)
+            else:
+                bad = {s for s in all_states if s[0] != goal_state}
+                trig_bad = {s for s in reach if s[1] and s[0] != goal_state}
+                expected_ok = not has_fair_bad_cycle(trig_bad, bad)
+
+            self.assertEqual(actual_ok, expected_ok, f"idx={idx}\n{d_txt}\nactual={actual_ok}, exp={expected_ok}")
+            if expected_ok:
+                passed += 1
+            else:
+                failed += 1
+
+        self.assertGreater(passed, 15)
+        self.assertGreater(failed, 15)
+
+
 if __name__ == "__main__":
     unittest.main()

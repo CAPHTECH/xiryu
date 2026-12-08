@@ -19,6 +19,9 @@ pub struct RefineRequest {
     pub req: Spec,
     pub mapping_predicates: Vec<BoolAst>,
     pub stop_on_first: bool,
+    pub allow_ltl_req: bool,
+    pub rank_non_neg: Option<BoolAst>,
+    pub rank_decreases: Option<BoolAst>,
 }
 
 impl RefineRequest {
@@ -56,11 +59,42 @@ impl RefineRequest {
             Some(_) => return Err("invalid 'stop_on_first' in refine request".to_string()),
         };
 
+        let allow_ltl_req = match j.get("allow_ltl_req") {
+            None | Some(Json::Null) => false,
+            Some(Json::Bool(b)) => *b,
+            Some(_) => return Err("invalid 'allow_ltl_req' in refine request".to_string()),
+        };
+
+        let rank_non_neg = match j.get("rank_non_neg") {
+            None | Some(Json::Null) => None,
+            Some(v) => {
+                let ast = BoolAst::from_json(v)?;
+                validate_ast(&ast, design.num_atoms, design.actions.len())?;
+                Some(ast)
+            }
+        };
+        let rank_decreases = match j.get("rank_decreases") {
+            None | Some(Json::Null) => None,
+            Some(v) => {
+                let ast = BoolAst::from_json(v)?;
+                validate_ast(&ast, design.num_atoms, design.actions.len())?;
+                Some(ast)
+            }
+        };
+        if rank_non_neg.is_some() != rank_decreases.is_some() {
+            return Err(
+                "rank_non_neg and rank_decreases must both be provided or both omitted".to_string(),
+            );
+        }
+
         Ok(Self {
             design,
             req,
             mapping_predicates,
             stop_on_first,
+            allow_ltl_req,
+            rank_non_neg,
+            rank_decreases,
         })
     }
 }
@@ -74,6 +108,8 @@ enum JobKind {
     Init,
     Rule,
     Step(Option<usize>),
+    RankNonNeg,
+    StutterDecreases(Option<usize>),
 }
 
 struct RefineJob {
@@ -84,7 +120,7 @@ struct RefineJob {
 impl RefineJob {
     fn layers(&self) -> usize {
         match self.kind {
-            JobKind::DRuleStep(_) | JobKind::Step(_) => 2,
+            JobKind::DRuleStep(_) | JobKind::Step(_) | JobKind::StutterDecreases(_) => 2,
             _ => 1,
         }
     }
@@ -183,11 +219,33 @@ fn require_list<E: EmitterEnv>(
     Ok(())
 }
 
+fn build_same_ast(num_atoms: usize) -> BoolAst {
+    let mut same_items = Vec::with_capacity(num_atoms);
+    for atom_idx in 0..num_atoms {
+        same_items.push(BoolAst::Iff {
+            lhs: Box::new(BoolAst::Lit {
+                positive: true,
+                is_next: false,
+                atom_idx,
+            }),
+            rhs: Box::new(BoolAst::Lit {
+                positive: true,
+                is_next: true,
+                atom_idx,
+            }),
+            negated: false,
+        });
+    }
+    make_and(same_items)
+}
+
 fn compile_refine_job(
     job: &RefineJob,
     design: &Spec,
     req: &Spec,
     mapping_predicates: &[BoolAst],
+    rank_non_neg: Option<&BoolAst>,
+    rank_decreases: Option<&BoolAst>,
 ) -> Result<CompiledCnf, String> {
     if matches!(job.kind, JobKind::InitialState) {
         return sanity_cnf(design);
@@ -213,7 +271,7 @@ fn compile_refine_job(
     }
 
     let action_idx = match job.kind {
-        JobKind::DRuleStep(ai) | JobKind::Step(ai) => Some(ai),
+        JobKind::DRuleStep(ai) | JobKind::Step(ai) | JobKind::StutterDecreases(ai) => Some(ai),
         _ => None,
     };
     if let Some(opt_ai) = action_idx {
@@ -234,6 +292,52 @@ fn compile_refine_job(
         require_list(&mut emitter, &design.inits, 0)?;
     }
 
+    if matches!(job.kind, JobKind::RankNonNeg) {
+        let pred = rank_non_neg.ok_or_else(|| "missing rank_non_neg".to_string())?;
+        emitter.emit_implies(&[], &to_nnf(pred, true), 0)?;
+        let num_vars = usize::try_from(emitter.next_id - 1)
+            .map_err(|_| "negative DIMACS variable count".to_string())?;
+        return Ok(CompiledCnf {
+            steps: layers - 1,
+            num_atoms: width,
+            num_vars,
+            clauses: emitter.clauses,
+            loop_vars: Vec::new(),
+        });
+    }
+
+    if matches!(job.kind, JobKind::StutterDecreases(_)) {
+        let pred = rank_decreases.ok_or_else(|| "missing rank_decreases".to_string())?;
+        emitter.emit_implies(&[], &to_nnf(pred, true), 0)?;
+        let mut mapped_ids = Vec::with_capacity(layers);
+        for t in 0..layers {
+            let mut row = Vec::with_capacity(req.num_atoms);
+            for mpred in mapping_predicates {
+                row.push(emitter.tseitin_bool(mpred, t)?);
+            }
+            mapped_ids.push(row);
+        }
+        let next_id = emitter.next_id;
+        let clauses = emitter.clauses;
+        let mapped_env = MappedConclusionEnv {
+            base_layers: layers,
+            mapped_ids,
+        };
+        let mut mapped_emitter = CnfEmitter::new(next_id, &mapped_env);
+        mapped_emitter.clauses = clauses;
+        let same = build_same_ast(req.num_atoms);
+        mapped_emitter.emit_implies(&[], &to_nnf(&same, false), layers)?;
+        let num_vars = usize::try_from(mapped_emitter.next_id - 1)
+            .map_err(|_| "negative DIMACS variable count".to_string())?;
+        return Ok(CompiledCnf {
+            steps: layers - 1,
+            num_atoms: width,
+            num_vars,
+            clauses: mapped_emitter.clauses,
+            loop_vars: Vec::new(),
+        });
+    }
+
     let conclusion = match job.kind {
         JobKind::DRuleInit | JobKind::DRuleStep(_) => make_and(design.rules.clone()),
         JobKind::MapTotal => make_and(domain_exprs(req)),
@@ -250,26 +354,10 @@ fn compile_refine_job(
                 step_items.push(make_or(acts));
             }
             let step = make_and(step_items);
-            let mut same_items = Vec::with_capacity(req.num_atoms);
-            for atom_idx in 0..req.num_atoms {
-                same_items.push(BoolAst::Iff {
-                    lhs: Box::new(BoolAst::Lit {
-                        positive: true,
-                        is_next: false,
-                        atom_idx,
-                    }),
-                    rhs: Box::new(BoolAst::Lit {
-                        positive: true,
-                        is_next: true,
-                        atom_idx,
-                    }),
-                    negated: false,
-                });
-            }
-            let same = make_and(same_items);
+            let same = build_same_ast(req.num_atoms);
             BoolAst::Or(vec![step, same])
         }
-        JobKind::InitialState => unreachable!(),
+        JobKind::InitialState | JobKind::RankNonNeg | JobKind::StutterDecreases(_) => unreachable!(),
     };
 
     if matches!(job.kind, JobKind::DRuleInit | JobKind::DRuleStep(_)) {
@@ -389,6 +477,8 @@ fn eval_refine_job(
         &req_data.design,
         &req_data.req,
         &req_data.mapping_predicates,
+        req_data.rank_non_neg.as_ref(),
+        req_data.rank_decreases.as_ref(),
     )
     .map_err(SolveError::Tool)?;
     match solve_and_certify(cfg, &compiled)? {
@@ -412,7 +502,10 @@ pub fn run_refine(cfg: &SolverConfig, req: &RefineRequest) -> Result<RefineOutpu
     if cfg.is_cancelled() {
         return Err(SolveError::Tool("refinement cancelled".to_string()));
     }
-    if !matches!(req.req.mode, crate::cnf::Mode::Bmc | crate::cnf::Mode::Induction) {
+    let mode_ok = matches!(req.req.mode, crate::cnf::Mode::Bmc | crate::cnf::Mode::Induction)
+        || (req.allow_ltl_req
+            && matches!(req.req.mode, crate::cnf::Mode::Ltl | crate::cnf::Mode::LtlComplete));
+    if !mode_ok {
         return Err(SolveError::Tool(format!(
             "requirements must use mode bmc or induction, not {}",
             req.req.mode.as_str()
@@ -465,6 +558,21 @@ pub fn run_refine(cfg: &SolverConfig, req: &RefineRequest) -> Result<RefineOutpu
             name: format!("Step({aname})"),
             kind: JobKind::Step(opt_ai),
         });
+    }
+    if req.rank_non_neg.is_some() && req.rank_decreases.is_some() {
+        jobs.push(RefineJob {
+            name: "RankNonNeg".to_string(),
+            kind: JobKind::RankNonNeg,
+        });
+        for &opt_ai in &action_slots {
+            let aname = opt_ai
+                .map(|i| req.design.actions[i].name.as_str())
+                .unwrap_or("trans");
+            jobs.push(RefineJob {
+                name: format!("StutterDecreases({aname})"),
+                kind: JobKind::StutterDecreases(opt_ai),
+            });
+        }
     }
 
     let total = jobs.len();
@@ -660,7 +768,15 @@ mod tests {
             name: "Step(flip)".to_string(),
             kind: JobKind::Step(Some(0)),
         };
-        let cnf = compile_refine_job(&job_step, &req.design, &req.req, &req.mapping_predicates).unwrap();
+        let cnf = compile_refine_job(
+            &job_step,
+            &req.design,
+            &req.req,
+            &req.mapping_predicates,
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(cnf.steps, 1);
         assert!(cnf.num_vars >= 4);
         assert!(!cnf.clauses.is_empty());
@@ -669,8 +785,48 @@ mod tests {
             name: "DRuleInit".to_string(),
             kind: JobKind::DRuleInit,
         };
-        let cnf_dr = compile_refine_job(&job_drule, &req.design, &req.req, &req.mapping_predicates).unwrap();
+        let cnf_dr = compile_refine_job(
+            &job_drule,
+            &req.design,
+            &req.req,
+            &req.mapping_predicates,
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(cnf_dr.steps, 0);
+
+        let rank_nn = BoolAst::Const(true);
+        let rank_dec = BoolAst::Const(false);
+        let job_rnn = RefineJob {
+            name: "RankNonNeg".to_string(),
+            kind: JobKind::RankNonNeg,
+        };
+        let cnf_rnn = compile_refine_job(
+            &job_rnn,
+            &req.design,
+            &req.req,
+            &req.mapping_predicates,
+            Some(&rank_nn),
+            Some(&rank_dec),
+        )
+        .unwrap();
+        assert_eq!(cnf_rnn.steps, 0);
+
+        let job_sdec = RefineJob {
+            name: "StutterDecreases(flip)".to_string(),
+            kind: JobKind::StutterDecreases(Some(0)),
+        };
+        let cnf_sdec = compile_refine_job(
+            &job_sdec,
+            &req.design,
+            &req.req,
+            &req.mapping_predicates,
+            Some(&rank_nn),
+            Some(&rank_dec),
+        )
+        .unwrap();
+        assert_eq!(cnf_sdec.steps, 1);
 
         let cfg = SolverConfig {
             cadical: std::path::PathBuf::from("cadical"),
