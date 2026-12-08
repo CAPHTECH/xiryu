@@ -70,13 +70,14 @@ impl TempDirGuard {
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!("xiryu-rs-{pid}-{seq}-{nanos}"));
         fs::create_dir(&dir).map_err(|e| SolveError::Tool(format!("temporary file error: {e}")))?;
+        let guard = Self(dir);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+            fs::set_permissions(&guard.0, fs::Permissions::from_mode(0o700))
                 .map_err(|e| SolveError::Tool(format!("temporary file error: {e}")))?;
         }
-        Ok(Self(dir))
+        Ok(guard)
     }
 
     fn path(&self) -> &Path {

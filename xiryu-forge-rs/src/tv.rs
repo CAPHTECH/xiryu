@@ -1043,6 +1043,11 @@ pub fn validate_translation(
 
     if workers <= 1 {
         for idx in 0..total {
+            if cfg.is_cancelled() {
+                return Err(SolveError::Tool(
+                    "translation validation cancelled".to_string(),
+                ));
+            }
             let res = run_one_obligation(
                 cfg,
                 spec,
@@ -1115,6 +1120,12 @@ pub fn validate_translation(
                 },
             });
         }
+    }
+
+    if cfg.is_cancelled() {
+        return Err(SolveError::Tool(
+            "translation validation cancelled".to_string(),
+        ));
     }
 
     Ok(TvOutput {

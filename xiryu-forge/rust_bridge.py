@@ -3,9 +3,15 @@
 Architecture & trust boundary:
 - `xiryu-forge` (Rust) is an UNTRUSTED frontend accelerator (just like Python `xiryu-forge/`).
 - Every UNSAT proof MUST still be certified by the isolated `xiryu-kernel` TCB binary.
+- For TV, Python independently checks obligation names/order/statuses and re-evaluates `FAIL`
+  witnesses via `_eval_a`/`eval_b`, while relying on `xiryu-forge` (verified by spy-kernel &
+  selective-rejection tests) to invoke `xiryu-kernel` for every UNSAT obligation; Python cannot
+  cryptographically prove from outside `xiryu-forge` that `xiryu-kernel` ran on each sub-call.
 - `XIRYU_NO_RUST_FORGE=1` disables this bridge for pure-Python A/B parity & benchmark runs.
 - `XIRYU_REQUIRE_RUST_FORGE=1` fails closed (`ToolNotFoundError` / `ToolError`) if the Rust
   binary is unavailable (enforced in CI).
+- Note: invalid `XIRYU_FORGE_THREADS` fails closed with `ToolError` whenever the Rust backend
+  is active (even without `XIRYU_REQUIRE_RUST_FORGE=1`), whereas pure-Python mode ignores it.
 """
 from __future__ import annotations
 
@@ -243,7 +249,7 @@ def _default_threads() -> int:
             raise ToolError(
                 f"invalid XIRYU_FORGE_THREADS={env_threads!r} (expected positive integer)"
             )
-        return min(8, n)
+        return min(32, n)
     if hasattr(os, "sched_getaffinity"):
         try:
             n = len(os.sched_getaffinity(0))
@@ -597,20 +603,48 @@ def validate_translation_rust(
         threads=_default_threads(),
         kernel_protocol_verified=True,
     )
-    obligations = [
-        domain_tv.Obligation(
-            name=o["name"],
-            status=o["status"],
-            num_vars=int(o["num_vars"]),
-            num_clauses=int(o["num_clauses"]),
-            seconds=float(o["seconds"]),
+    elapsed = time.monotonic() - t_start
+    raw_obs = data.get("obligations", [])
+    if not isinstance(raw_obs, list):
+        return domain_tv.TVResult(
+            domain_tv.TV_ERROR,
+            "internal inconsistency: malformed obligations list in TV response from xiryu-forge",
+            [],
+            elapsed,
+            sem,
         )
-        for o in data.get("obligations", [])
-    ]
+    obligations: list[Any] = []
+    for o in raw_obs:
+        if (
+            not isinstance(o, dict)
+            or not isinstance(o.get("name"), str)
+            or not isinstance(o.get("status"), str)
+            or isinstance(o.get("num_vars"), bool)
+            or not isinstance(o.get("num_vars"), int)
+            or isinstance(o.get("num_clauses"), bool)
+            or not isinstance(o.get("num_clauses"), int)
+            or isinstance(o.get("seconds"), bool)
+            or not isinstance(o.get("seconds"), (int, float))
+        ):
+            return domain_tv.TVResult(
+                domain_tv.TV_ERROR,
+                "internal inconsistency: malformed TV obligation entry from xiryu-forge",
+                obligations,
+                elapsed,
+                sem,
+            )
+        obligations.append(
+            domain_tv.Obligation(
+                name=o["name"],
+                status=o["status"],
+                num_vars=int(o["num_vars"]),
+                num_clauses=int(o["num_clauses"]),
+                seconds=float(o["seconds"]),
+            )
+        )
     expected_names = [j[0] for j in jobs]
     got_names = [o.name for o in obligations]
     status = data.get("status")
-    elapsed = time.monotonic() - t_start
 
     if status == domain_tv.TV_PASS:
         if got_names != expected_names or any(o.status != "UNSAT" for o in obligations):
@@ -645,11 +679,27 @@ def validate_translation_rust(
                 sem,
             )
         _nm, a_desc, layers, a_ast, b_expr, _inc = job_by_name[w["ob_name"]]
-        s = w["s"]
+        s = w.get("s")
         s2 = w.get("s2")
         chosen_action = w.get("chosen_action")
-        val_a = bool(w["val_a"])
-        val_b = bool(w["val_b"])
+        raw_val_a = w.get("val_a")
+        raw_val_b = w.get("val_b")
+        if (
+            not isinstance(s, dict)
+            or (s2 is not None and not isinstance(s2, dict))
+            or (chosen_action is not None and not isinstance(chosen_action, str))
+            or not isinstance(raw_val_a, bool)
+            or not isinstance(raw_val_b, bool)
+        ):
+            return domain_tv.TVResult(
+                domain_tv.TV_ERROR,
+                "internal inconsistency: malformed TV FAIL witness from xiryu-forge",
+                obligations,
+                elapsed,
+                sem,
+            )
+        val_a = raw_val_a
+        val_b = raw_val_b
         if layers != (2 if s2 is not None else 1):
             return domain_tv.TVResult(
                 domain_tv.TV_ERROR,
@@ -658,8 +708,17 @@ def validate_translation_rust(
                 elapsed,
                 sem,
             )
-        py_val_a = domain_tv._eval_a(a_ast, s, s2, action=chosen_action)
-        py_val_b = domain_tv.eval_b(b_expr, s, s2, action=chosen_action)
+        try:
+            py_val_a = domain_tv._eval_a(a_ast, s, s2, action=chosen_action)
+            py_val_b = domain_tv.eval_b(b_expr, s, s2, action=chosen_action)
+        except (KeyError, TypeError, ValueError) as exc:
+            return domain_tv.TVResult(
+                domain_tv.TV_ERROR,
+                f"internal inconsistency: obligation {w['ob_name']} witness evaluation error ({exc})",
+                obligations,
+                elapsed,
+                sem,
+            )
         if py_val_a != val_a or py_val_b != val_b or py_val_a == py_val_b:
             return domain_tv.TVResult(
                 domain_tv.TV_ERROR,

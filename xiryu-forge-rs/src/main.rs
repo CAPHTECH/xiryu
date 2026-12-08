@@ -227,14 +227,6 @@ fn dispatch_serve_line(line: &str, cancel: Option<Arc<AtomicBool>>) -> String {
     with_req_id(obj, req_id)
 }
 
-#[cfg(target_os = "linux")]
-fn read_ppid() -> Option<u32> {
-    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
-    let rparen = stat.rfind(')')?;
-    let after = stat.get(rparen + 1..)?.trim_start();
-    after.split_whitespace().nth(1)?.parse::<u32>().ok()
-}
-
 fn parse_serve_parent_pid(args: &[String]) -> Option<u32> {
     let mut i = 0;
     while i < args.len() {
@@ -254,13 +246,13 @@ fn run_serve(args: &[String]) -> ExitCode {
     let cancel = Arc::new(AtomicBool::new(false));
     let idle = Arc::new(AtomicBool::new(true));
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     if let Some(expected_ppid) = parse_serve_parent_pid(args) {
         let cancel_w = Arc::clone(&cancel);
         let idle_w = Arc::clone(&idle);
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_millis(50));
-            if read_ppid() != Some(expected_ppid) {
+            if std::os::unix::process::parent_id() != expected_ppid {
                 cancel_w.store(true, Ordering::Release);
                 if idle_w.load(Ordering::Acquire) {
                     std::process::exit(0);
@@ -276,7 +268,7 @@ fn run_serve(args: &[String]) -> ExitCode {
             }
         });
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     let _ = parse_serve_parent_pid(args);
 
     let stdin = io::stdin();

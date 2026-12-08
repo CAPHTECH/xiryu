@@ -476,32 +476,83 @@ class ExplicitExploreParityTest(unittest.TestCase):
         sem = domain_tv.parse_semantics(json.loads(json.dumps(dd.build_semantics(decl))))
         spec = bc.parse_spec(xry_text)
 
-        # (a) Fake xiryu-kernel passes --protocol, rejects Init UNSAT proof -> TV MUST fail closed.
+        # (a1) Spy wrapper: verify xiryu-kernel is invoked once for every TV obligation (including Init).
         real_kernel = runner.KERNEL_BIN
         with tempfile.TemporaryDirectory() as td, _backend("rust"):
             td_p = Path(td)
-            calls_log = td_p / "kcalls"
-            fake_kern = td_p / "fake_kernel.py"
-            fake_kern.write_text(
+            spy_log = td_p / "spy_calls.txt"
+            spy_kern = td_p / "spy_kernel.py"
+            spy_kern.write_text(
                 f"#!{sys.executable}\n"
-                "import sys\n"
+                "import subprocess, sys\n"
                 "if len(sys.argv) == 2 and sys.argv[1] == '--protocol':\n"
                 "    print('xiryu-kernel protocol 2')\n"
                 "    sys.exit(0)\n"
-                f"open({str(calls_log)!r}, 'a').write('call\\n')\n"
-                "sys.stderr.write('simulated kernel rejection\\n')\n"
-                "sys.exit(1)\n",
+                "raw = sys.stdin.buffer.read()\n"
+                "hdr = ''\n"
+                "for line in raw.decode('utf-8', 'replace').splitlines():\n"
+                "    if line.startswith('p cnf '):\n"
+                "        hdr = line.strip()\n"
+                "        break\n"
+                f"with open({str(spy_log)!r}, 'a', encoding='utf-8') as f:\n"
+                "    f.write(hdr + '\\n')\n"
+                f"res = subprocess.run([{str(real_kernel)!r}, *sys.argv[1:]], input=raw)\n"
+                "sys.exit(res.returncode)\n",
                 encoding="utf-8",
             )
-            fake_kern.chmod(0o755)
+            spy_kern.chmod(0o755)
             old_k = runner.KERNEL_BIN
             try:
-                runner.KERNEL_BIN = fake_kern
+                runner.KERNEL_BIN = spy_kern
+                runner._protocol_ok.clear()
+                spy_res = domain_tv.validate_translation(sem, spec)
+                self.assertEqual(spy_res.status, domain_tv.TV_PASS)
+                self.assertGreaterEqual(len(spy_res.obligations), 3)
+                self.assertEqual(spy_res.obligations[0].name, "Init")
+                logged_headers = spy_log.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(len(logged_headers), len(spy_res.obligations))
+                init_header = f"p cnf {spy_res.obligations[0].num_vars} {spy_res.obligations[0].num_clauses}"
+                self.assertIn(init_header, logged_headers)
+            finally:
+                runner.KERNEL_BIN = old_k
+                runner._protocol_ok.clear()
+
+            # (a2) Selective Init-only rejection: reject ONLY Init's CNF header and delegate
+            # every other obligation to the real kernel so skipping Init's kernel check cannot pass.
+            init_reject_log = td_p / "init_reject_calls.txt"
+            init_reject_kern = td_p / "init_reject_kernel.py"
+            init_reject_kern.write_text(
+                f"#!{sys.executable}\n"
+                "import subprocess, sys\n"
+                "if len(sys.argv) == 2 and sys.argv[1] == '--protocol':\n"
+                "    print('xiryu-kernel protocol 2')\n"
+                "    sys.exit(0)\n"
+                "raw = sys.stdin.buffer.read()\n"
+                "hdr = ''\n"
+                "for line in raw.decode('utf-8', 'replace').splitlines():\n"
+                "    if line.startswith('p cnf '):\n"
+                "        hdr = line.strip()\n"
+                "        break\n"
+                f"with open({str(init_reject_log)!r}, 'a', encoding='utf-8') as f:\n"
+                "    f.write(hdr + '\\n')\n"
+                f"if hdr == {init_header!r}:\n"
+                "    sys.stderr.write('simulated Init kernel rejection\\n')\n"
+                "    sys.exit(1)\n"
+                f"res = subprocess.run([{str(real_kernel)!r}, *sys.argv[1:]], input=raw)\n"
+                "sys.exit(res.returncode)\n",
+                encoding="utf-8",
+            )
+            init_reject_kern.chmod(0o755)
+            try:
+                runner.KERNEL_BIN = init_reject_kern
                 runner._protocol_ok.clear()
                 tv_res = domain_tv.validate_translation(sem, spec)
                 self.assertEqual(tv_res.status, domain_tv.TV_ERROR)
+                self.assertEqual(tv_res.obligations[0].name, "Init")
+                self.assertEqual(tv_res.obligations[0].status, "REJECTED")
+                self.assertIn("Init", tv_res.reason)
                 self.assertIn("rejected", tv_res.reason)
-                self.assertTrue(calls_log.is_file())
+                self.assertIn(init_header, init_reject_log.read_text(encoding="utf-8").splitlines())
             finally:
                 runner.KERNEL_BIN = old_k
                 runner._protocol_ok.clear()
@@ -525,6 +576,31 @@ class ExplicitExploreParityTest(unittest.TestCase):
             bad_res = rust_bridge.validate_translation_rust(sem, spec, fake_jobs, cad, kern, time.monotonic())
         self.assertEqual(bad_res.status, domain_tv.TV_ERROR)
         self.assertIn("obligations mismatch", bad_res.reason)
+
+        # (c) Malformed TV payloads (bad num_vars / missing or non-dict witness fields) return TV_ERROR cleanly.
+        malformed_payloads = [
+            {
+                "status": domain_tv.TV_PASS,
+                "reason": "",
+                "obligations": [{"name": "Init", "status": "UNSAT", "num_vars": "x", "num_clauses": 1, "seconds": 0.01}],
+            },
+            {
+                "status": domain_tv.TV_FAIL,
+                "reason": "diff",
+                "obligations": [{"name": "Init", "status": "SAT", "num_vars": 1, "num_clauses": 1, "seconds": 0.01}],
+                "witness": {"ob_name": "Init", "val_a": True, "val_b": False},
+            },
+            {
+                "status": domain_tv.TV_FAIL,
+                "reason": "diff",
+                "obligations": [{"name": "Init", "status": "SAT", "num_vars": 1, "num_clauses": 1, "seconds": 0.01}],
+                "witness": {"ob_name": "Init", "s": {}, "val_b": False},
+            },
+        ]
+        for payload in malformed_payloads:
+            with mock.patch.object(rust_bridge, "_invoke_forge", return_value=payload):
+                m_res = rust_bridge.validate_translation_rust(sem, spec, fake_jobs, cad, kern, time.monotonic())
+            self.assertEqual(m_res.status, domain_tv.TV_ERROR)
 
     @requires_rust_forge
     def test_m2_sigint_cleans_up_worker_tempdirs_and_minor_thread_validation(self) -> None:

@@ -128,7 +128,10 @@ fn run_phases_parallel<F>(
 where
     F: Fn(usize) -> Result<Option<VerifyOutput>, SolveError> + Sync,
 {
-    if total == 0 || cfg.is_cancelled() {
+    if cfg.is_cancelled() {
+        return Err(SolveError::Tool("verification cancelled".to_string()));
+    }
+    if total == 0 {
         return Ok(None);
     }
     if cfg.threads <= 1 || total == 1 {
@@ -180,6 +183,9 @@ where
             Ok(Some(term)) => return Ok(Some(term)),
             Err(e) => return Err(e),
         }
+    }
+    if cfg.is_cancelled() {
+        return Err(SolveError::Tool("verification cancelled".to_string()));
     }
     Ok(None)
 }

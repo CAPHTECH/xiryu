@@ -855,11 +855,16 @@ fn build_base_system<'a>(
     env: &'a BaseEnv,
 ) -> Result<CnfEmitter<'a, BaseEnv>, String> {
     let total_act = if !spec.actions.is_empty() && steps > 0 {
-        steps * spec.actions.len()
+        steps
+            .checked_mul(spec.actions.len())
+            .ok_or_else(|| "DIMACS action variable count overflow".to_string())?
     } else {
         0
     };
-    let next_id = env.act_base + total_act as i32;
+    let next_id_usize = (env.act_base as usize)
+        .checked_add(total_act)
+        .ok_or_else(|| "DIMACS variable count overflow".to_string())?;
+    let next_id = checked_vid(next_id_usize)?;
     let mut emitter = CnfEmitter::new(next_id, env);
 
     if include_init {
