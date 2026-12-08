@@ -769,6 +769,13 @@ def generate_property_strengthening_mutants(
                         lhs_p, rhs_q = imp
                         _add(ps, "invariant_split", f"{ent.id} ({ent.label}) [check antecedent reachable: {lhs_p}]", f"{ps.head} not ({lhs_p}){tail_when}")
                         _add(ps, "invariant_split", f"{ent.id} ({ent.label}) [strengthen to: {ps.head} {rhs_q}{tail_when}]", f"{ps.head} {rhs_q}{tail_when}")
+                    else:
+                        inner_inv = mutator.strip_outer_parens(body_main)
+                        if inner_inv.startswith("not ") or inner_inv.startswith("not("):
+                            conjs = mutator.split_top_level_and(inner_inv[3:].strip())
+                            if len(conjs) >= 2:
+                                for c in conjs:
+                                    _add(ps, "conjunct_split", f"{ent.id} ({ent.label}) [strengthen conjunct: {ps.head} not ({c}){tail_when}]", f"{ps.head} not ({c}){tail_when}")
                     for desc, mut_e in mutator.strengthen_int_comparisons(body_main, int_domains, is_invariant=True):
                         _add(ps, "int_boundary", f"{ent.id} ({ent.label}) [{desc}]", f"{ps.head} {mut_e}{tail_when}")
         elif ps.macro_kind == "always_eventually":
@@ -787,13 +794,14 @@ def generate_property_strengthening_mutants(
                 body_main, w_s = declarative_domain._strip_optional_when(ps.rest)
                 if w_s != "true":
                     tail_when = f" when {w_s}"
-            arrow = declarative_domain._split_top_level_arrow(body_main)
-            if arrow is not None:
-                t_conjs = mutator.split_top_level_and(arrow[0])
-                if len(t_conjs) >= 2:
-                    for ci, tc in enumerate(t_conjs):
-                        kept = " and ".join(c for j, c in enumerate(t_conjs) if j != ci)
-                        _add(ps, "trigger_weaken", f"{ent.id} ({ent.label}) [drop trigger conjunct: {tc}]", f"{ps.head} {kept} -> {arrow[1]}{tail_when}")
+            if len(macro.params) == 2 and macro.params[0].kind == "expr":
+                arrow = mutator.split_top_level_imp(body_main)
+                if arrow is not None:
+                    t_conjs = mutator.split_top_level_and(arrow[0])
+                    if len(t_conjs) >= 2:
+                        for ci, tc in enumerate(t_conjs):
+                            kept = " and ".join(c for j, c in enumerate(t_conjs) if j != ci)
+                            _add(ps, "trigger_weaken", f"{ent.id} ({ent.label}) [drop trigger conjunct: {tc}]", f"{ps.head} {kept} -> {arrow[1]}{tail_when}")
     return cases
 
 
@@ -1337,13 +1345,58 @@ def run_declarative_meta(
             jobs=jobs,
             prop_entries=track_props,
         )
+        ae_prop_sources = [ps for ps in prop_sources if ps.entry.kind == "always_eventually"]
+        base_reachable_ae: list[mutator.PropertyEntry] | None = None
+
+        def _get_base_reachable_ae() -> list[mutator.PropertyEntry]:
+            nonlocal base_reachable_ae
+            if base_reachable_ae is None:
+                base_xry = bc.parse_spec(declarative_domain.emit_xry(decl_spec))
+                base_reachable_ae = []
+                for ps_ae in ae_prop_sources:
+                    trig_ast, _ = base_xry.always_eventuallies[ps_ae.entry.index]
+                    ant_st, _ = mutator.check_antecedent_reachability(
+                        base_xry, trig_ast, depth=escalate_bound
+                    )
+                    if ant_st == "REACHABLE":
+                        base_reachable_ae.append(ps_ae.entry)
+            return base_reachable_ae
+
         for lout in l_outcomes:
             llbl = domain_tv.printable(lout.case.label)
-            if lout.raw_status in ("VIOLATION", "VACUOUS"):
+            vprops = list(lout.violated_properties)
+            raw_st_out = lout.raw_status
+            if lout.raw_status == "VIOLATION":
                 l_st = "LIVENESS_REQUIRED"
-                print(f"[meta]   PASS (liveness-supporting -> {lout.raw_status}): '{llbl}'")
+                print(f"[meta]   PASS (liveness-supporting -> VIOLATION): '{llbl}'")
+            elif lout.raw_status == "VACUOUS":
+                l_st = "VACUOUS"
+                tag = "FAIL" if strict else "WARN"
+                print(f"[meta]   {tag} (liveness-support -> VACUOUS; fair run eliminated, not counted as supporting): '{llbl}'")
+                liveness_failures += 1
             elif lout.raw_status == "VERIFIED":
-                if lout.case.allow_redundant:
+                broken_aes: list[str] = []
+                if ae_prop_sources:
+                    reach_aes = _get_base_reachable_ae()
+                    if reach_aes:
+                        m_decl = declarative_domain.parse_declarative_spec(
+                            schema, lout.case.mutated_text, source_name=source_name
+                        )
+                        m_xry = bc.parse_spec(declarative_domain.emit_xry(m_decl))
+                        for pe in reach_aes:
+                            m_trig, _ = m_xry.always_eventuallies[pe.index]
+                            m_ant, _ = mutator.check_antecedent_reachability(
+                                m_xry, m_trig, depth=escalate_bound
+                            )
+                            if m_ant == "ANTECEDENT_FAILURE":
+                                broken_aes.append(pe.id)
+                if broken_aes:
+                    l_st = "LIVENESS_TRIGGER_REQUIRED"
+                    raw_st_out = "VERIFIED (trigger unreachable)"
+                    print(f"[meta]   PASS (liveness-supporting -> trigger unreachable): '{llbl}'")
+                    if track_props is not None:
+                        vprops = broken_aes
+                elif lout.case.allow_redundant:
                     l_st = "REDUNDANT_ALLOWED"
                     print(f"[meta]   REDUNDANT (allowed): '{llbl}'")
                 else:
@@ -1360,8 +1413,8 @@ def run_declarative_meta(
                 "label": llbl,
                 "kind": lout.case.kind,
                 "status": l_st,
-                "raw_status": lout.raw_status,
-                "violated_properties": list(lout.violated_properties),
+                "raw_status": raw_st_out,
+                "violated_properties": vprops,
             })
         if not liveness_rows:
             print("[meta]   (no mutable transitions/actions found)")
@@ -1378,27 +1431,26 @@ def run_declarative_meta(
         st_by_prop: dict[str, list[mutator.PropertyCheckOutcome]] = {p.id: [] for p in prop_entries}
         for sr in strengthening_rows:
             st_by_prop.setdefault(sr.prop_id, []).append(sr)
+        prop_json_rows: list[dict[str, Any]] = []
+        for p in prop_entries:
+            nt_val, nt_status = mutator.summarize_property_non_triviality(st_by_prop.get(p.id, []))
+            prop_json_rows.append({
+                "id": p.id,
+                "kind": p.kind,
+                "label": domain_tv.printable(p.label),
+                "allow_stronger": p.allow_stronger,
+                "protecting_constraints": prot_by_prop.get(p.id, []),
+                "non_trivial": nt_val,
+                "non_trivial_status": nt_status,
+            })
         mutator.write_json_report(
             json_out,
             {
                 "domain": schema.name,
                 "base_status": base_res.status,
                 "mode": decl_spec.mode,
-                "properties": [
-                    {
-                        "id": p.id,
-                        "kind": p.kind,
-                        "label": domain_tv.printable(p.label),
-                        "allow_stronger": p.allow_stronger,
-                        "protecting_constraints": prot_by_prop.get(p.id, []),
-                        "non_trivial": (
-                            None
-                            if not st_by_prop.get(p.id)
-                            else all(c.status in ("NON_TRIVIAL", "REACHABLE", "STRONGER_ALLOWED") for c in st_by_prop[p.id])
-                        ),
-                    }
-                    for p in prop_entries
-                ],
+                "traceability_scope": "single_counterexample_witness",
+                "properties": prop_json_rows,
                 "weakening_mutants": weakening_rows,
                 "property_strengthening": [
                     {
@@ -1414,6 +1466,13 @@ def run_declarative_meta(
                 "liveness_support": liveness_rows,
             },
         )
+
+    if not mutants and not strengthening_rows and not liveness_rows:
+        print(
+            "[meta] FAIL: no checks executed (no weakening mutants, strengthenable properties, "
+            "or liveness-support transitions); nothing was shown to matter."
+        )
+        return 1
 
     if survived > 0:
         return 1

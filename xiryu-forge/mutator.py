@@ -15,8 +15,8 @@ import runner
 from runner import InputFileError, XiryuError, _read_input, verify_text
 
 
-_ALLOW_STRONGER_RE = re.compile(r"(?<![A-Za-z0-9_:-])meta:allow-stronger(?![A-Za-z0-9_:-])")
-_ALLOW_REDUNDANT_RE = re.compile(r"(?<![A-Za-z0-9_:-])meta:allow-redundant(?![A-Za-z0-9_:-])")
+_ALLOW_STRONGER_RE = re.compile(r"(?<![A-Za-z0-9_:-])meta:allow-stronger(?![A-Za-z0-9_-])")
+_ALLOW_REDUNDANT_RE = re.compile(r"(?<![A-Za-z0-9_:-])meta:allow-redundant(?![A-Za-z0-9_-])")
 _INT_CMP_RE = re.compile(r"(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)\s*(>=|<=|>|<)\s*(-?\d+)(?![A-Za-z0-9_])")
 _WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -35,10 +35,23 @@ class PropertyCheckOutcome:
     prop_id: str
     label: str
     kind: str  # "conjunct_split" | "drop_when" | "int_boundary" | "antecedent_reachability" | "trigger_weaken" | "invariant_split"
-    status: str  # "NON_TRIVIAL" | "STRENGTHENED_SURVIVED" | "ANTECEDENT_FAILURE" | "STRONGER_ALLOWED" | "INCONCLUSIVE"
+    status: str  # "NON_TRIVIAL" | "REACHABLE" | "STRENGTHENED_SURVIVED" | "ANTECEDENT_FAILURE" | "STRONGER_ALLOWED" | "INCONCLUSIVE"
     raw_status: str
     allow_stronger: bool = False
     detail: str = ""
+
+
+def summarize_property_non_triviality(checks: list[PropertyCheckOutcome]) -> tuple[bool | None, str]:
+    """Summarize property non-triviality checks into `(non_trivial_bool, non_trivial_status)`."""
+    if not checks:
+        return None, "not_checked"
+    if any(c.status in ("STRENGTHENED_SURVIVED", "ANTECEDENT_FAILURE") for c in checks):
+        return False, "vacuity_risk"
+    if any(c.status == "INCONCLUSIVE" for c in checks):
+        return None, "inconclusive"
+    if any(c.status == "STRONGER_ALLOWED" for c in checks):
+        return None, "waived"
+    return True, "non_trivial"
 
 
 def has_allow_stronger(text: str) -> bool:
@@ -283,27 +296,52 @@ def strengthen_int_comparisons(
         dom = int_domains.get(var_name)
         if not dom:
             continue
-        dom_set = set(dom)
-        delta = None
+        lo, hi = min(dom), max(dom)
+        new_val: int | None = None
         if not is_invariant:
-            if op in (">=", ">"):
-                delta = -1
-            elif op in ("<=", "<"):
-                delta = 1
+            if op == ">=":
+                if val > hi:
+                    new_val = hi
+                elif lo < val <= hi:
+                    new_val = val - 1
+            elif op == ">":
+                if val >= hi:
+                    new_val = hi - 1 if hi - 1 >= lo else None
+                elif lo <= val < hi:
+                    new_val = val - 1
+            elif op == "<=":
+                if val < lo:
+                    new_val = lo
+                elif lo <= val < hi:
+                    new_val = val + 1
+            elif op == "<":
+                if val <= lo:
+                    new_val = lo + 1 if lo + 1 <= hi else None
+                elif lo < val <= hi:
+                    new_val = val + 1
         else:
-            if op in ("<=", "<"):
-                delta = -1
-            elif op in (">=", ">"):
-                delta = 1
-        if delta is None:
+            if op == "<=":
+                if val >= hi:
+                    new_val = hi - 1 if hi - 1 >= lo else None
+                elif lo < val < hi:
+                    new_val = val - 1
+            elif op == "<":
+                if val > hi:
+                    new_val = hi
+                elif lo < val <= hi:
+                    new_val = val - 1
+            elif op == ">=":
+                if val <= lo:
+                    new_val = lo + 1 if lo + 1 <= hi else None
+                elif lo < val < hi:
+                    new_val = val + 1
+            elif op == ">":
+                if val < lo:
+                    new_val = lo
+                elif lo <= val < hi:
+                    new_val = val + 1
+        if new_val is None:
             continue
-        new_val = val + delta
-        # Keep shifted constant (and strict `<`/`>` effective threshold) within declared domain bounds.
-        if new_val not in dom_set:
-            if op in (">", "<") and val in dom_set:
-                pass
-            else:
-                continue
         new_cmp = f"{var_name} {op} {new_val}"
         mutated = expr[:start] + new_cmp + expr[end:]
         if mutated not in seen and mutated != expr:
@@ -427,7 +465,7 @@ def format_traceability_lines(
     weakening_rows: list[dict[str, Any]],
     strengthening_rows: list[PropertyCheckOutcome],
 ) -> list[str]:
-    lines: list[str] = ["[meta] Traceability (Constraint -> Protected Requirements):"]
+    lines: list[str] = ["[meta] Traceability (Constraint -> Witnessed Violated Requirements):"]
     prop_by_id: dict[str, list[str]] = {p.id: [] for p in properties}
     st_by_id: dict[str, list[PropertyCheckOutcome]] = {p.id: [] for p in properties}
     for sr in strengthening_rows:
@@ -444,21 +482,19 @@ def format_traceability_lines(
     if not any_constraint:
         lines.append("[meta]   (no constraint mapped to a violated requirement)")
 
-    lines.append("[meta] Traceability (Requirement -> Protecting Constraints & Non-Triviality):")
+    status_labels = {
+        "not_checked": "not checked",
+        "vacuity_risk": "VACUITY RISK",
+        "inconclusive": "INCONCLUSIVE",
+        "waived": "STRONGER (allowed)",
+        "non_trivial": "NON-TRIVIAL",
+    }
+    lines.append("[meta] Traceability (Requirement -> Witnessed Protecting Constraints & Non-Triviality):")
     for p in properties:
         prots = prop_by_id.get(p.id, [])
         prot_txt = ", ".join(prots) if prots else "(none)"
-        checks = st_by_id.get(p.id, [])
-        if not checks:
-            nt_txt = "not checked"
-        elif any(c.status in ("STRENGTHENED_SURVIVED", "ANTECEDENT_FAILURE") for c in checks):
-            nt_txt = "VACUITY RISK"
-        elif any(c.status == "INCONCLUSIVE" for c in checks):
-            nt_txt = "INCONCLUSIVE"
-        elif any(c.status == "STRONGER_ALLOWED" for c in checks) and not any(c.status in ("NON_TRIVIAL", "REACHABLE") for c in checks):
-            nt_txt = "STRONGER (allowed)"
-        else:
-            nt_txt = "NON-TRIVIAL"
+        _, nt_code = summarize_property_non_triviality(st_by_id.get(p.id, []))
+        nt_txt = status_labels[nt_code]
         lines.append(f"[meta]   {p.id} ({p.kind}: {p.label}): non_trivial={nt_txt}; protected_by=[{prot_txt}]")
     return lines
 
@@ -623,7 +659,7 @@ def run_meta_verification(
                 body_l = original_lines[:idx] + [disabled] + original_lines[idx + 1 :]
                 liveness_mutants.append((f"{loc}{stripped}  [guard -> false]", "\n".join(body_l) + "\n", allow_r))
 
-    if not mutants and not (check_properties or check_liveness_support):
+    if not mutants and not (check_properties or check_liveness_support or check_reachability):
         print("[meta] FAIL: no mutants generated (no rule / assume / trans / action / fairness lines); "
               "nothing was shown to matter.")
         return False
@@ -666,6 +702,13 @@ def run_meta_verification(
                         lhs_p, rhs_q = imp_parts
                         prop_jobs.append((entry, "invariant_split", f"{entry.id} ({entry.label}) [check antecedent reachable: {lhs_p}]", _rep_prop(f"forbid {lhs_p}")))
                         prop_jobs.append((entry, "invariant_split", f"{entry.id} ({entry.label}) [strengthen to: invariant {rhs_q}]", _rep_prop(f"invariant {rhs_q}")))
+                    else:
+                        inner_inv = strip_outer_parens(body)
+                        if inner_inv.startswith("not ") or inner_inv.startswith("not("):
+                            conjs = split_top_level_and(inner_inv[3:].strip())
+                            if len(conjs) >= 2:
+                                for c in conjs:
+                                    prop_jobs.append((entry, "conjunct_split", f"{entry.id} ({entry.label}) [strengthen conjunct: invariant not ({c})]", _rep_prop(f"invariant not ({c})")))
                     for desc, mut_e in strengthen_int_comparisons(body, int_domains, is_invariant=True):
                         prop_jobs.append((entry, "int_boundary", f"{entry.id} ({entry.label}) [{desc}]", _rep_prop(f"invariant {mut_e}")))
                 else:
@@ -729,16 +772,54 @@ def run_meta_verification(
     # Phase 3A: LTL Liveness-supporting action checks
     liveness_rows: list[dict[str, Any]] = []
     if check_liveness_support:
+        ae_entries = [p for p in prop_entries if p.kind == "always_eventually"]
+        base_reachable_ae: list[tuple[int, PropertyEntry]] | None = None
+
+        def _get_base_reachable_ae() -> list[tuple[int, PropertyEntry]]:
+            nonlocal base_reachable_ae
+            if base_reachable_ae is None:
+                base_reachable_ae = []
+                for ae_i, pe in enumerate(ae_entries):
+                    trig_ast, _ = base_spec.always_eventuallies[ae_i]
+                    ast_st, _ = check_antecedent_reachability(base_spec, trig_ast, depth=depth)
+                    if ast_st == "REACHABLE":
+                        base_reachable_ae.append((ae_i, pe))
+            return base_reachable_ae
+
+        if not liveness_mutants:
+            print("[meta] Liveness support: (no mutable actions found)")
         for lbl, m_text, allow_r in liveness_mutants:
             st, tr, ls = _run_xry_text_with_depth(m_text, depth)
-            vprops = []
-            if st in ("VIOLATION", "VACUOUS"):
-                if st == "VIOLATION" and (traceability or json_out is not None):
+            vprops: list[str] = []
+            if st == "VIOLATION":
+                if traceability or json_out is not None:
                     vprops = identify_violated_properties(compiler.parse_spec(m_text), prop_entries, tr, ls)
-                print(f"[meta] PASS (liveness-supporting action -> {st}): '{lbl}'")
+                print(f"[meta] PASS (liveness-supporting action -> VIOLATION): '{lbl}'")
                 liveness_rows.append({"label": lbl, "status": "LIVENESS_REQUIRED", "raw_status": st, "violated_properties": vprops})
+            elif st == "VACUOUS":
+                print(f"[meta] UNDECIDED (liveness-support -> VACUOUS; fair run eliminated, not counted as supporting): '{lbl}'")
+                all_caught = False
+                liveness_rows.append({"label": lbl, "status": "VACUOUS", "raw_status": st, "violated_properties": []})
             elif st == "VERIFIED":
-                if allow_r:
+                broken_aes: list[str] = []
+                if ae_entries:
+                    reach_aes = _get_base_reachable_ae()
+                    if reach_aes:
+                        m_parsed = compiler.parse_spec(m_text)
+                        for ae_i, pe in reach_aes:
+                            m_trig, _ = m_parsed.always_eventuallies[ae_i]
+                            m_ant, _ = check_antecedent_reachability(m_parsed, m_trig, depth=depth)
+                            if m_ant == "ANTECEDENT_FAILURE":
+                                broken_aes.append(pe.id)
+                if broken_aes:
+                    print(f"[meta] PASS (liveness-supporting action -> trigger unreachable): '{lbl}'")
+                    liveness_rows.append({
+                        "label": lbl,
+                        "status": "LIVENESS_TRIGGER_REQUIRED",
+                        "raw_status": "VERIFIED (trigger unreachable)",
+                        "violated_properties": broken_aes if (traceability or json_out is not None) else [],
+                    })
+                elif allow_r:
                     print(f"[meta] REDUNDANT (allowed): '{lbl}'")
                     liveness_rows.append({"label": lbl, "status": "REDUNDANT_ALLOWED", "raw_status": st, "violated_properties": []})
                 else:
@@ -762,26 +843,25 @@ def run_meta_verification(
         st_by_prop: dict[str, list[PropertyCheckOutcome]] = {p.id: [] for p in prop_entries}
         for sr in strengthening_rows:
             st_by_prop.setdefault(sr.prop_id, []).append(sr)
+        prop_json_rows: list[dict[str, Any]] = []
+        for p in prop_entries:
+            nt_val, nt_status = summarize_property_non_triviality(st_by_prop.get(p.id, []))
+            prop_json_rows.append({
+                "id": p.id,
+                "kind": p.kind,
+                "label": p.label,
+                "allow_stronger": p.allow_stronger,
+                "protecting_constraints": prot_by_prop.get(p.id, []),
+                "non_trivial": nt_val,
+                "non_trivial_status": nt_status,
+            })
         write_json_report(
             json_out,
             {
                 "base_status": base.status,
                 "mode": base_spec.mode,
-                "properties": [
-                    {
-                        "id": p.id,
-                        "kind": p.kind,
-                        "label": p.label,
-                        "allow_stronger": p.allow_stronger,
-                        "protecting_constraints": prot_by_prop.get(p.id, []),
-                        "non_trivial": (
-                            None
-                            if not st_by_prop.get(p.id)
-                            else all(c.status in ("NON_TRIVIAL", "REACHABLE", "STRONGER_ALLOWED") for c in st_by_prop[p.id])
-                        ),
-                    }
-                    for p in prop_entries
-                ],
+                "traceability_scope": "single_counterexample_witness",
+                "properties": prop_json_rows,
                 "weakening_mutants": weakening_rows,
                 "property_strengthening": [
                     {
@@ -799,8 +879,9 @@ def run_meta_verification(
             },
         )
 
-    if extra_active and not mutants and not strengthening_rows and not liveness_rows and not reach_report:
-        print("[meta] FAIL: no mutants generated; nothing was shown to matter.")
+    reach_checked = bool(reach_report and reach_report.get("checked"))
+    if extra_active and not mutants and not strengthening_rows and not liveness_rows and not reach_checked:
+        print("[meta] FAIL: no checks executed; nothing was shown to matter.")
         return False
 
     return all_caught

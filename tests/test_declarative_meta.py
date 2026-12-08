@@ -774,6 +774,38 @@ always_eventually trig -> done
         self.assertEqual(p_ant.returncode, 1, p_ant.stdout + p_ant.stderr)
         self.assertIn("antecedent failure -> unreachable trigger", p_ant.stdout)
 
+        # 5. Declarative macro `always_eventually` (`leads_to`) strengthening + crash regression
+        macro_ae_dsl = """mode ltl_complete
+steps 4
+states s0, s1
+initial s0
+flags t1, t2, done
+transition set1: s0 -> s0 set t1 # meta:allow-redundant:all
+transition set2: s0 -> s0 set t2 # meta:allow-redundant:all
+transition finish: s0 -> s0 when t1 and t2 set done # meta:allow-redundant:all
+transition idle: s0 -> s0 # meta:allow-redundant:all
+weak_fair finish
+leads_to t1 and t2 -> done
+"""
+        p_mae = self._run_spec_meta("state_machine", macro_ae_dsl, "--check-properties", "--no-reachability", "--strict")
+        self.assertEqual(p_mae.returncode, 0, p_mae.stdout + p_mae.stderr)
+        self.assertIn("[drop trigger conjunct: t1]", p_mae.stdout)
+        self.assertIn("[drop trigger conjunct: t2]", p_mae.stdout)
+
+        # Waived property with colon reason sets JSON `non_trivial=None` & `non_trivial_status="waived"`
+        with tempfile.TemporaryDirectory() as td:
+            sp_w = Path(td) / "waived.dsl"
+            jp_w = Path(td) / "waived.json"
+            sp_w.write_text(
+                vac_dsl.replace("never state == paid and not approved", "never state == paid and not approved # meta:allow-stronger: impossible"),
+                encoding="utf-8",
+            )
+            pw = run_cli("meta", "--domain", "state_machine", "--check-properties", "--no-reachability", "--strict", "--json-out", str(jp_w), str(sp_w))
+            self.assertEqual(pw.returncode, 0, pw.stdout + pw.stderr)
+            wdata = json.loads(jp_w.read_text(encoding="utf-8"))
+            self.assertEqual(wdata["properties"][0]["non_trivial_status"], "waived")
+            self.assertIsNone(wdata["properties"][0]["non_trivial"])
+
     def test_phase2_declarative_traceability_and_json_report(self):
         dsl = """mode bmc
 steps 3
@@ -794,11 +826,12 @@ never state == s2
                 "--no-reachability", "--traceability", "--traceability-json", str(jp), "--strict", str(sp),
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertIn("Traceability (Constraint -> Protected Requirements):", proc.stdout)
-            self.assertIn("Traceability (Requirement -> Protecting Constraints & Non-Triviality):", proc.stdout)
+            self.assertIn("Traceability (Constraint -> Witnessed Violated Requirements):", proc.stdout)
+            self.assertIn("Traceability (Requirement -> Witnessed Protecting Constraints & Non-Triviality):", proc.stdout)
             rep = json.loads(jp.read_text(encoding="utf-8"))
             self.assertEqual(rep["domain"], "state_machine")
             self.assertEqual(rep["base_status"], "VERIFIED")
+            self.assertEqual(rep["traceability_scope"], "single_counterexample_witness")
             self.assertEqual([p["id"] for p in rep["properties"]], ["F1", "F2"])
             by_id = {p["id"]: p for p in rep["properties"]}
             self.assertTrue(any("go1" in c for c in by_id["F1"]["protecting_constraints"]))
@@ -809,19 +842,22 @@ never state == s2
 steps 4
 states s0, s1
 initial s0
+flags done
 transition stay_s0: s0 -> s0 # meta:allow-redundant
-transition go: s0 -> s1
-transition stay_s1: s1 -> s1
-weak_fair go
-eventually state == s1
+transition go1: s0 -> s1
+transition stay_s1: s1 -> s1 # meta:allow-redundant
+transition go2: s1 -> s0 set done
+weak_fair go1
+weak_fair go2
+eventually done
 """
         p_ok = self._run_spec_meta("state_machine", ltl_dsl, "--check-liveness-support", "--strict")
         self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
         self.assertIn("[meta] Liveness support:", p_ok.stdout)
-        self.assertIn("PASS (liveness-supporting ->", p_ok.stdout)
+        self.assertIn("PASS (liveness-supporting -> VIOLATION)", p_ok.stdout)
         self.assertIn("REDUNDANT (allowed):", p_ok.stdout)
 
-        # Removing `# meta:allow-redundant` makes `stay_s0` fail under `--check-liveness-support --strict`
+        # Removing `# meta:allow-redundant` makes `stay` fail under `--check-liveness-support --strict`
         p_fail = self._run_spec_meta(
             "state_machine",
             ltl_dsl.replace(" # meta:allow-redundant", ""),
@@ -830,6 +866,33 @@ eventually state == s1
         )
         self.assertEqual(p_fail.returncode, 1, p_fail.stdout + p_fail.stderr)
         self.assertIn("FAIL (liveness-redundant -> VERIFIED)", p_fail.stdout)
+
+        # VACUOUS liveness mutant (eliminates the only infinite loop at s1) is WARN/FAIL, NOT PASS
+        vac_liveness_dsl = """mode ltl_complete
+steps 4
+states s0, s1
+initial s0
+transition go: s0 -> s1
+transition stay_s1: s1 -> s1
+eventually state == s1
+"""
+        p_vac_warn = self._run_spec_meta("state_machine", vac_liveness_dsl, "--check-liveness-support")
+        self.assertEqual(p_vac_warn.returncode, 0, p_vac_warn.stdout + p_vac_warn.stderr)
+        self.assertIn("WARN (liveness-support -> VACUOUS; fair run eliminated, not counted as supporting)", p_vac_warn.stdout)
+        p_vac_strict = self._run_spec_meta("state_machine", vac_liveness_dsl, "--check-liveness-support", "--strict")
+        self.assertEqual(p_vac_strict.returncode, 1, p_vac_strict.stdout + p_vac_strict.stderr)
+        self.assertIn("FAIL (liveness-support -> VACUOUS; fair run eliminated, not counted as supporting)", p_vac_strict.stdout)
+
+        # Nothing-checked guard on 0-mutant non-strengthenable spec
+        zero_dsl = """mode bmc
+steps 1
+states s0, s1
+initial s0
+never state != s0
+"""
+        p_zero = self._run_spec_meta("state_machine", zero_dsl, "--check-properties", "--no-reachability", "--strict")
+        self.assertEqual(p_zero.returncode, 1, p_zero.stdout + p_zero.stderr)
+        self.assertIn("FAIL: no checks executed", p_zero.stdout)
 
         # Conflicting `--check-reachability` and `--no-reachability` exits 2
         p_conflict = self._run_spec_meta("state_machine", ltl_dsl, "--check-reachability", "--no-reachability")
