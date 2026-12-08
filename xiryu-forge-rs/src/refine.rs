@@ -564,6 +564,9 @@ pub fn run_refine(cfg: &SolverConfig, req: &RefineRequest) -> Result<RefineOutpu
                 )));
             }
             (JobKind::InitialState, JobEval::Unsat) => {
+                if cfg.is_cancelled() {
+                    return Err(SolveError::Tool("refinement cancelled".to_string()));
+                }
                 return Ok(RefineOutput {
                     vacuous: true,
                     init_state: None,
@@ -593,6 +596,9 @@ pub fn run_refine(cfg: &SolverConfig, req: &RefineRequest) -> Result<RefineOutpu
                     trace: Some(trace),
                 });
                 if matches!(kind, JobKind::DRuleInit | JobKind::MapTotal) || req.stop_on_first {
+                    if cfg.is_cancelled() {
+                        return Err(SolveError::Tool("refinement cancelled".to_string()));
+                    }
                     return Ok(RefineOutput {
                         vacuous: false,
                         init_state,
@@ -603,6 +609,9 @@ pub fn run_refine(cfg: &SolverConfig, req: &RefineRequest) -> Result<RefineOutpu
         }
     }
 
+    if cfg.is_cancelled() {
+        return Err(SolveError::Tool("refinement cancelled".to_string()));
+    }
     Ok(RefineOutput {
         vacuous: false,
         init_state,
@@ -662,5 +671,14 @@ mod tests {
         };
         let cnf_dr = compile_refine_job(&job_drule, &req.design, &req.req, &req.mapping_predicates).unwrap();
         assert_eq!(cnf_dr.steps, 0);
+
+        let cfg = SolverConfig {
+            cadical: std::path::PathBuf::from("cadical"),
+            kernel: std::path::PathBuf::from("xiryu-kernel"),
+            threads: 1,
+            skip_protocol_check: true,
+            cancel: Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true))),
+        };
+        assert!(run_refine(&cfg, &req).is_err());
     }
 }

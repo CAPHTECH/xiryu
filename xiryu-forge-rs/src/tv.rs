@@ -9,7 +9,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use crate::cnf::{eval_ast, make_and, make_or, BoolAst, CompiledCnf, CnfEmitter, Decl, DeclKind, EmitterEnv, Mode, Spec, Val};
+use crate::cnf::{
+    checked_vid, eval_ast, make_and, make_or, BoolAst, CompiledCnf, CnfEmitter, Decl, DeclKind,
+    EmitterEnv, Mode, Spec, Val,
+};
 use crate::json::Json;
 use crate::solver::{solve_and_certify, verify_kernel_protocol, SolveError, SolveOutcome, SolverConfig};
 
@@ -388,7 +391,7 @@ struct SideAEnv {
 impl EmitterEnv for SideAEnv {
     fn lit_id(&self, t: usize, positive: bool, is_next: bool, atom_idx: usize) -> Result<i32, String> {
         let step = if is_next { t + 1 } else { t };
-        let vid = (step * self.width + atom_idx + 1) as i32;
+        let vid = checked_vid(step * self.width + atom_idx + 1)?;
         Ok(if positive { vid } else { -vid })
     }
 
@@ -396,7 +399,7 @@ impl EmitterEnv for SideAEnv {
         let base = self
             .act_slot_base
             .ok_or_else(|| "translation validation: unexpected action reference".to_string())?;
-        let vid = (t * self.width + base + act_idx + 1) as i32;
+        let vid = checked_vid(t * self.width + base + act_idx + 1)?;
         Ok(if positive { vid } else { -vid })
     }
 }

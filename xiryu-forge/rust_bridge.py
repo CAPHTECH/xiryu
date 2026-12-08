@@ -893,8 +893,13 @@ def refine_obligations_rust(
     ):
         raise XiryuError("refine: internal error: initial state SAT model did not replay")
 
-    has_sat = any(isinstance(r, dict) and r.get("status") == "SAT" for r in raw_results)
-    if len(raw_results) < len(exp_jobs) and not has_sat:
+    last_row = raw_results[-1]
+    stopped_short = (
+        isinstance(last_row, dict)
+        and last_row.get("status") == "SAT"
+        and (stop_on_first or last_row.get("name") in ("DRuleInit", "MapTotal"))
+    )
+    if len(raw_results) < len(exp_jobs) and not stopped_short:
         raise XiryuError("refine: internal error: incomplete obligation results from xiryu-forge")
 
     parsed_results: list[Any] = []
@@ -954,7 +959,15 @@ def solve_cnf_batch_rust(
     if not isinstance(rows, list) or len(rows) != len(problems):
         raise ToolError("malformed solve_cnf_batch results from xiryu-forge")
     decoded: list[dict[int, bool] | None] = []
-    for idx, ((_, nv), row) in enumerate(zip(problems, rows)):
+    for idx, ((_, nv), entry) in enumerate(zip(problems, rows)):
+        if (
+            not isinstance(entry, dict)
+            or type(entry.get("index")) is not int
+            or entry["index"] != idx
+            or "assignment" not in entry
+        ):
+            raise ToolError(f"malformed or mismatched batch entry index for problem {idx}")
+        row = entry["assignment"]
         if row is None:
             decoded.append(None)
             continue
@@ -1113,10 +1126,16 @@ def structure_bfs_rust(
             int(tr["total_len"]),
             [_decode_state_idx(s) for s in tr["states"]],
         ))
+    raw_pairs = data.get("pair_results")
+    expected_pairs = [[a, b] for a, b in comm_pairs] if has_declared_actions else []
+    if not isinstance(raw_pairs, list) or len(raw_pairs) != len(expected_pairs):
+        raise ToolError(
+            f"malformed structure_bfs pair_results count (expected {len(expected_pairs)}, got {len(raw_pairs) if isinstance(raw_pairs, list) else type(raw_pairs).__name__})"
+        )
     pair_res: list[tuple[bool | None, tuple[dict[str, Any], bool] | None, bool]] = []
-    for pr in data.get("pair_results", []):
-        if not isinstance(pr, dict):
-            raise ToolError("malformed pair result from xiryu-forge structure_bfs")
+    for exp_pair, pr in zip(expected_pairs, raw_pairs):
+        if not isinstance(pr, dict) or pr.get("pair") != exp_pair:
+            raise ToolError(f"mismatched structure_bfs pair result (expected {exp_pair}, got {pr.get('pair') if isinstance(pr, dict) else pr!r})")
         aw = pr.get("asym_witness")
         asym_dec = None
         if aw is not None:

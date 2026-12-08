@@ -34,9 +34,18 @@ impl BatchOutput {
             BatchOutput::Ok(rows) => {
                 let items: Vec<Json> = rows
                     .iter()
-                    .map(|row| match row {
-                        None => Json::Null,
-                        Some(vals) => Json::Array(vals.iter().copied().map(Json::Bool).collect()),
+                    .enumerate()
+                    .map(|(idx, row)| {
+                        let asg = match row {
+                            None => Json::Null,
+                            Some(vals) => {
+                                Json::Array(vals.iter().copied().map(Json::Bool).collect())
+                            }
+                        };
+                        Json::Object(vec![
+                            ("index".to_string(), Json::Int(idx as i64)),
+                            ("assignment".to_string(), asg),
+                        ])
                     })
                     .collect();
                 Json::Object(vec![
@@ -317,6 +326,8 @@ pub struct TrapSample {
 }
 
 pub struct PairSummary {
+    pub a: usize,
+    pub b: usize,
     pub rel_eq: Option<bool>,
     pub asym_state: Option<(Vec<usize>, bool)>, // (state, ab_first)
     pub has_reachable_2step: bool,
@@ -386,6 +397,10 @@ impl StructureBfsOutput {
                         None => Json::Null,
                     };
                     Json::Object(vec![
+                        (
+                            "pair".to_string(),
+                            Json::Array(vec![Json::Int(p.a as i64), Json::Int(p.b as i64)]),
+                        ),
                         ("rel_eq".to_string(), rel_j),
                         ("asym_witness".to_string(), asym_j),
                         (
@@ -786,6 +801,8 @@ pub fn run_structure_bfs(
             });
 
             pair_results.push(PairSummary {
+                a: ai,
+                b: bi,
                 rel_eq,
                 asym_state,
                 has_reachable_2step,
