@@ -266,9 +266,9 @@ jobs:
           ! grep -Fq "skipped=" "$out"
 
   verify-windows:
-    name: Native Windows CI (x86_64-pc-windows-msvc)
+    name: Native Windows Smoke (x86_64-pc-windows-msvc)
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -366,7 +366,115 @@ jobs:
           if ((& .\xiryu-kernel\target\release\xiryu-tt.exe --protocol) -ne "xiryu-tt protocol 2") { throw "xiryu-tt protocol mismatch" }
           if ((& .\xiryu-forge-rs\target\release\xiryu-forge.exe --protocol) -ne "xiryu-forge protocol 6") { throw "xiryu-forge protocol mismatch" }
 
-      - name: Run portable Python suites on Windows (Rust forge & pure-Python fallback)
+      - name: Run Windows Python & declarative DSFL smoke checks
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONPATH: tests
+          XIRYU_REQUIRE_RUST_FORGE: "1"
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python -m unittest -v \
+            tests/test_cross_platform.py \
+            tests/test_prove.py \
+            tests/test_tt_bridge.py \
+            tests/test_lazy_phases.py \
+            tests/test_trace.py 2>&1 | tee "$out"
+          if grep -q "skipped=" "$out"; then
+            echo "ERROR: skipped tests detected in Windows smoke suite" >&2
+            exit 1
+          fi
+          python xiryu.py domain check workflow
+          python xiryu.py domain check state_machine
+
+  full-suite-windows:
+    name: Full Windows Test Suite
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Windows CaDiCaL binary
+        id: cadical-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\cadical-bin
+          key: windows-cadical-f13d74439a5b-v1
+
+      - name: Set up MSYS2 for CaDiCaL build
+        if: steps.cadical-cache.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            make
+            git
+
+      - name: Build static cadical.exe (if cache miss)
+        if: steps.cadical-cache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          git init /tmp/cadical-src
+          cd /tmp/cadical-src
+          git fetch --depth 1 https://github.com/arminbiere/cadical.git f13d74439a5b5c963ac5b02d05ce93a8098018b8
+          git checkout --detach FETCH_HEAD
+          CXX="g++ -static" ./configure
+          make -j4 CXX="g++ -static" cadical
+          mkdir -p /c/cadical-bin
+          cp build/cadical.exe /c/cadical-bin/cadical.exe
+          rm -rf /tmp/cadical-src
+
+      - name: Export XIRYU_CADICAL and verify outside MSYS2
+        shell: pwsh
+        run: |
+          "XIRYU_CADICAL=C:\cadical-bin\cadical.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & C:\cadical-bin\cadical.exe --version
+
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            xiryu-kernel/target
+            xiryu-forge-rs/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+
+      - name: Build and test Rust kernels and xiryu-forge (native Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Push-Location xiryu-kernel
+          $env:XIRYU_REQUIRE_CADICAL = "1"
+          cargo test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+          Push-Location xiryu-forge-rs
+          cargo test --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+      - name: Run full portable Python suites on Windows (Rust forge & pure-Python fallback)
         shell: bash
         run: |
           set -euo pipefail
