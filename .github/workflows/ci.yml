@@ -42,7 +42,7 @@ jobs:
             ~/.cargo/git/db
             xiryu-kernel/target
             xiryu-forge-rs/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
 
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
@@ -51,11 +51,12 @@ jobs:
         run: |
           set -euo pipefail
           cargo metadata --manifest-path xiryu-kernel/Cargo.toml --format-version 1 | python3 -c 'import json,sys; m=json.load(sys.stdin); k=next(p for p in m["packages"] if p["name"]=="xiryu-kernel"); assert k["dependencies"]==[], k["dependencies"]'
+          cargo metadata --manifest-path xiryu-forge-rs/Cargo.toml --format-version 1 | python3 -c 'import json,sys; m=json.load(sys.stdin); ws=set(m["workspace_members"]); pkgs={p["name"]: p for p in m["packages"] if p["id"] in ws}; ext=[p["name"] for p in m["packages"] if p["id"] not in ws]; assert not ext, f"unexpected external crates: {ext}"; assert {d["name"] for d in pkgs["xiryu-decl-xry"]["dependencies"]} == {"xiryu-decl-ir"}; assert {d["name"] for d in pkgs["xiryu-decl-semantics"]["dependencies"]} == {"xiryu-decl-ir"}'
           cd xiryu-kernel
           XIRYU_REQUIRE_CADICAL=1 cargo test
           cargo build --release
           cd ../xiryu-forge-rs
-          cargo test
+          cargo test --workspace
           cargo build --release
 
       - name: Verify solver and kernel binaries
@@ -140,7 +141,7 @@ jobs:
             ~/.cargo/git/db
             xiryu-kernel/target
             xiryu-forge-rs/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
 
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
@@ -212,7 +213,7 @@ jobs:
             ~/.cargo/git/db
             xiryu-kernel/target
             xiryu-forge-rs/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
 
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
@@ -224,7 +225,7 @@ jobs:
           XIRYU_REQUIRE_CADICAL=1 cargo test
           cargo build --release
           cd ../xiryu-forge-rs
-          cargo test
+          cargo test --workspace
           cargo build --release
 
       - name: Verify solver and kernel binaries

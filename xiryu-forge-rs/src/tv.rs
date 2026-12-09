@@ -443,14 +443,23 @@ enum TvOutcomeKind {
 }
 
 pub struct TvOutput {
-    status: &'static str,
-    reason: String,
+    pub status: &'static str,
+    pub reason: String,
     obligations: Vec<ObligationRecord>,
     seconds: f64,
     witness: Option<FailWitness>,
 }
 
 impl TvOutput {
+    pub fn summary(&self) -> String {
+        let n = self.obligations.len();
+        format!(
+            "{n} obligation{} kernel-checked in {:.2}s",
+            if n == 1 { "" } else { "s" },
+            self.seconds
+        )
+    }
+
     pub fn to_json(&self, sem: &BSemantics) -> Json {
         let obs_j: Vec<Json> = self
             .obligations
@@ -852,6 +861,215 @@ fn encode_bexpr(benc: &mut BEncoder<'_>, e: &BExpr, trans_slots: &[usize]) -> Re
     }
 }
 
+fn has_action_taken(node: &BoolAst) -> bool {
+    match node {
+        BoolAst::Const(_) | BoolAst::Lit { .. } => false,
+        BoolAst::ActionTaken { .. } => true,
+        BoolAst::Not(sub) => has_action_taken(sub),
+        BoolAst::And(items) | BoolAst::Or(items) => items.iter().any(has_action_taken),
+        BoolAst::Imp(l, r) | BoolAst::Iff { lhs: l, rhs: r, .. } => {
+            has_action_taken(l) || has_action_taken(r)
+        }
+    }
+}
+
+fn kind_name(k: DeclKind) -> &'static str {
+    match k {
+        DeclKind::Bool => "bool",
+        DeclKind::Enum => "enum",
+        DeclKind::Int => "int",
+    }
+}
+
+fn tv_fail_empty(status: &'static str, reason: String) -> TvOutput {
+    TvOutput {
+        status,
+        reason,
+        obligations: Vec::new(),
+        seconds: 0.0,
+        witness: None,
+    }
+}
+
+/// Structural correspondence check between Side B (`BSemantics`) and parsed `.xry` (`Spec`).
+/// Returns `Some(TvOutput { status: "FAIL" | "NOT_APPLICABLE", .. })` if correspondence fails or is N/A.
+pub fn check_correspondence(sem: &BSemantics, spec: &Spec) -> Option<TvOutput> {
+    if spec.mode != sem.mode {
+        return Some(tv_fail_empty(
+            "FAIL",
+            format!(
+                "the .xry uses `mode {}` but the domain semantics uses `mode {}`",
+                spec.mode.as_str(),
+                sem.mode.as_str()
+            ),
+        ));
+    }
+    if spec.steps != sem.horizon {
+        return Some(tv_fail_empty(
+            "FAIL",
+            format!(
+                "the .xry has `steps {}` but the domain horizon is {}",
+                spec.steps, sem.horizon
+            ),
+        ));
+    }
+    let decl_by_name: HashMap<&str, &Decl> =
+        spec.decls.iter().map(|d| (d.name.as_str(), d)).collect();
+    let sem_names: std::collections::HashSet<&str> =
+        sem.vars.iter().map(|v| v.name.as_str()).collect();
+
+    let mut missing: Vec<&str> = sem_names
+        .iter()
+        .copied()
+        .filter(|n| !decl_by_name.contains_key(*n))
+        .collect();
+    missing.sort_unstable();
+    if !missing.is_empty() {
+        let head = missing.iter().take(5).copied().collect::<Vec<_>>().join(", ");
+        let tail = if missing.len() > 5 { " ..." } else { "" };
+        return Some(tv_fail_empty(
+            "FAIL",
+            format!("the .xry does not declare the domain state variable(s) {head}{tail}"),
+        ));
+    }
+
+    let mut extra: Vec<&str> = decl_by_name
+        .keys()
+        .copied()
+        .filter(|n| !sem_names.contains(*n))
+        .collect();
+    extra.sort_unstable();
+    if !extra.is_empty() {
+        let head = extra.iter().take(5).copied().collect::<Vec<_>>().join(", ");
+        let tail = if extra.len() > 5 { " ..." } else { "" };
+        return Some(tv_fail_empty(
+            "NOT_APPLICABLE",
+            format!(
+                "TV not applicable: auxiliary state (the .xry declares state variable(s) with no domain counterpart: {head}{tail})"
+            ),
+        ));
+    }
+
+    for v in &sem.vars {
+        let d = decl_by_name[v.name.as_str()];
+        if v.kind != d.kind {
+            return Some(tv_fail_empty(
+                "FAIL",
+                format!(
+                    "state variable {:?} is {} in the .xry but {} in the domain semantics",
+                    v.name,
+                    kind_name(d.kind),
+                    kind_name(v.kind)
+                ),
+            ));
+        }
+        if v.kind != DeclKind::Bool {
+            let same_domain = v.values.iter().all(|vv| d.values.iter().any(|dv| dv == vv))
+                && d.values.iter().all(|dv| v.values.iter().any(|vv| vv == dv));
+            if !same_domain {
+                return Some(tv_fail_empty(
+                    "FAIL",
+                    format!(
+                        "state variable {:?} has domain {:?} in the .xry but {:?} in the domain semantics",
+                        v.name, d.values, v.values
+                    ),
+                ));
+            }
+        }
+    }
+
+    for group in [
+        &spec.inits,
+        &spec.rules,
+        &spec.transitions,
+        &spec.forbids,
+        &spec.eventuallies,
+    ] {
+        if group.iter().any(has_action_taken) {
+            return Some(tv_fail_empty(
+                "NOT_APPLICABLE",
+                "TV not applicable: the .xry refers to actions outside `action` / fairness lines"
+                    .to_string(),
+            ));
+        }
+    }
+    if spec
+        .always_eventuallies
+        .iter()
+        .any(|(tr, gl)| has_action_taken(tr) || has_action_taken(gl))
+    {
+        return Some(tv_fail_empty(
+            "NOT_APPLICABLE",
+            "TV not applicable: the .xry refers to actions outside `action` / fairness lines"
+                .to_string(),
+        ));
+    }
+    if spec
+        .actions
+        .iter()
+        .any(|a| has_action_taken(&a.guard) || has_action_taken(&a.effect))
+    {
+        return Some(tv_fail_empty(
+            "NOT_APPLICABLE",
+            "TV not applicable: an `action` refers to other actions".to_string(),
+        ));
+    }
+
+    if !spec.actions.is_empty() || !sem.transitions.is_empty() {
+        let act_names: std::collections::HashSet<&str> =
+            spec.actions.iter().map(|a| a.name.as_str()).collect();
+        let tr_names: std::collections::HashSet<&str> =
+            sem.transitions.iter().map(|t| t.name.as_str()).collect();
+        if act_names != tr_names {
+            let mut only_a: Vec<&str> = act_names.difference(&tr_names).copied().collect();
+            let mut only_b: Vec<&str> = tr_names.difference(&act_names).copied().collect();
+            only_a.sort_unstable();
+            only_b.sort_unstable();
+            let mut msg = "no bijection between domain transitions and .xry actions".to_string();
+            if !only_a.is_empty() {
+                msg.push_str(&format!(
+                    "; .xry-only actions: {}",
+                    only_a.into_iter().take(5).collect::<Vec<_>>().join(", ")
+                ));
+            }
+            if !only_b.is_empty() {
+                msg.push_str(&format!(
+                    "; domain transitions without an action: {}",
+                    only_b.into_iter().take(5).collect::<Vec<_>>().join(", ")
+                ));
+            }
+            return Some(tv_fail_empty("FAIL", msg));
+        }
+    }
+
+    if matches!(sem.mode, Mode::Ltl | Mode::LtlComplete) {
+        let counts = [
+            ("eventually", spec.eventuallies.len(), sem.eventuallies.len()),
+            (
+                "always_eventually",
+                spec.always_eventuallies.len(),
+                sem.always_eventuallies.len(),
+            ),
+            ("fair (justice)", spec.justices.len(), sem.justices.len()),
+            (
+                "strong_fair (compassion)",
+                spec.compassions.len(),
+                sem.compassions.len(),
+            ),
+        ];
+        for (label, a_len, b_len) in counts {
+            if a_len != b_len {
+                return Some(tv_fail_empty(
+                    "FAIL",
+                    format!(".xry has {a_len} `{label}` directive(s) but domain semantics has {b_len}"),
+                ));
+            }
+        }
+    }
+
+    None
+}
+
 pub fn validate_translation(
     cfg: &SolverConfig,
     sem: &BSemantics,
@@ -859,6 +1077,9 @@ pub fn validate_translation(
 ) -> Result<TvOutput, SolveError> {
     if !cfg.skip_protocol_check {
         verify_kernel_protocol(&cfg.kernel)?;
+    }
+    if let Some(fail_or_na) = check_correspondence(sem, spec) {
+        return Ok(fail_or_na);
     }
     let t_start = Instant::now();
 
@@ -1134,4 +1355,71 @@ pub fn validate_translation(
         seconds: t_start.elapsed().as_secs_f64(),
         witness: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::xry_parser::parse_xry_spec;
+
+    fn base_ltl_pair() -> (BSemantics, Spec) {
+        let sem_j = crate::json::parse_json(
+            r#"{
+                "mode":"ltl_complete","horizon":2,
+                "vars":[{"name":"var_done","kind":"bool"}],
+                "init":["cur","var_done",false],
+                "assume":["const",true],
+                "bad":["const",false],
+                "transitions":[{"name":"act_go","label":"go","rel":["next","var_done",true]}],
+                "eventuallies":[["cur","var_done",true]],
+                "always_eventuallies":[],
+                "justices":[["action","act_go"]],
+                "compassions":[]
+            }"#,
+        )
+        .unwrap();
+        let sem = BSemantics::from_json(&sem_j).unwrap();
+        let xry = "mode ltl_complete\nsteps 2\nvar var_done\ninit not var_done\naction act_go: true => next.var_done\neventually var_done\nfair act_go\n";
+        let spec = parse_xry_spec(xry).unwrap();
+        (sem, spec)
+    }
+
+    #[test]
+    fn check_correspondence_catches_fault_injections() {
+        let (sem, spec) = base_ltl_pair();
+        assert!(check_correspondence(&sem, &spec).is_none());
+
+        // B1 Fault 1: Path A drops an `eventually` constraint -> FAIL
+        let mut dropped_ev = spec.clone();
+        dropped_ev.eventuallies.clear();
+        let r_ev = check_correspondence(&sem, &dropped_ev).expect("must fail");
+        assert_eq!(r_ev.status, "FAIL");
+        assert!(r_ev.reason.contains("eventually"));
+
+        // B1 Fault 2: Path A has 0 actions while Side B has transition `act_go` -> FAIL
+        let mut no_acts = spec.clone();
+        no_acts.actions.clear();
+        let r_act = check_correspondence(&sem, &no_acts).expect("must fail");
+        assert_eq!(r_act.status, "FAIL");
+        assert!(r_act.reason.contains("no bijection"));
+
+        // B1 Fault 3: Auxiliary var in Path A -> NOT_APPLICABLE
+        let mut aux_var = spec.clone();
+        aux_var.decls.push(Decl {
+            name: "aux".to_string(),
+            kind: DeclKind::Bool,
+            values: Vec::new(),
+            atom_slots: vec![1],
+        });
+        let r_aux = check_correspondence(&sem, &aux_var).expect("must return N/A");
+        assert_eq!(r_aux.status, "NOT_APPLICABLE");
+
+        // B1 Fault 4: mode / horizon mismatch -> FAIL
+        let mut bad_horizon = spec.clone();
+        bad_horizon.steps = 99;
+        assert_eq!(check_correspondence(&sem, &bad_horizon).unwrap().status, "FAIL");
+        let mut bad_mode = spec;
+        bad_mode.mode = Mode::Ltl;
+        assert_eq!(check_correspondence(&sem, &bad_mode).unwrap().status, "FAIL");
+    }
 }

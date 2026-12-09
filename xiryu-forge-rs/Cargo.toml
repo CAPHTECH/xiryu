@@ -1,8 +1,22 @@
+[workspace]
+members = [
+    ".",
+    "crates/xiryu-decl-ir",
+    "crates/xiryu-decl-xry",
+    "crates/xiryu-decl-semantics",
+]
+default-members = [
+    ".",
+    "crates/xiryu-decl-ir",
+    "crates/xiryu-decl-xry",
+    "crates/xiryu-decl-semantics",
+]
+
 [package]
 name = "xiryu-forge-rs"
 version = "0.3.2"
 edition = "2021"
-description = "High-performance zero-dependency Rust acceleration engine for xiryu-forge (CNF compiler, parallel 1-step DRAT TV, and explicit BFS/LTL explorer)"
+description = "High-performance zero-dependency Rust acceleration engine for xiryu-forge (CNF compiler, parallel 1-step DRAT TV, explicit BFS/LTL explorer, and declarative DSFL engine)"
 license = "Apache-2.0"
 
 [[bin]]
@@ -10,6 +24,9 @@ name = "xiryu-forge"
 path = "src/main.rs"
 
 [dependencies]
+xiryu-decl-ir = { path = "crates/xiryu-decl-ir" }
+xiryu-decl-xry = { path = "crates/xiryu-decl-xry" }
+xiryu-decl-semantics = { path = "crates/xiryu-decl-semantics" }
 # Zero external dependencies: fast offline builds and minimal supply-chain surface.
 # Note: xiryu-forge is still an UNTRUSTED frontend layer; every UNSAT verdict is
 # independently certified by the isolated xiryu-kernel TCB binary.

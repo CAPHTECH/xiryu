@@ -1,0 +1,9 @@
+[package]
+name = "xiryu-decl-xry"
+version = "0.3.2"
+edition = "2021"
+description = "Path A independent .xry IR code generator for declarative DSFL specs (physically isolated from Path B)"
+license = "Apache-2.0"
+
+[dependencies]
+xiryu-decl-ir = { path = "../xiryu-decl-ir" }

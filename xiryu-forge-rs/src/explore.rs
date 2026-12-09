@@ -34,7 +34,7 @@ pub(crate) enum Layer {
     Next,
 }
 
-fn check_deadline(deadline: Option<Instant>) -> Result<(), ExploreError> {
+pub(crate) fn check_deadline(deadline: Option<Instant>) -> Result<(), ExploreError> {
     if let Some(dl) = deadline {
         if Instant::now() > dl {
             return Err(ExploreError::Budget("explicit search timed out".to_string()));

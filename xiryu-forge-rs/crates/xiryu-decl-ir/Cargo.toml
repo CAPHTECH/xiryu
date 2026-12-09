@@ -1,0 +1,8 @@
+[package]
+name = "xiryu-decl-ir"
+version = "0.3.2"
+edition = "2021"
+description = "Zero-dependency declarative DSFL schema loader, expression parser, and lowered AST for xiryu-forge"
+license = "Apache-2.0"
+
+[dependencies]
