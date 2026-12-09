@@ -3958,12 +3958,13 @@ mod tests {
     fn test_tt_and_templates() -> Option<(PathBuf, String)> {
         let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let tdir = repo_root.join("xiryu-forge/declarative_templates");
+        let tt_bin = format!("xiryu-tt{}", std::env::consts::EXE_SUFFIX);
         let tt = std::env::var_os("XIRYU_TT")
             .map(PathBuf::from)
             .filter(|p| p.is_file())
             .or_else(|| {
-                let rel = repo_root.join("xiryu-kernel/target/release/xiryu-tt");
-                let dbg = repo_root.join("xiryu-kernel/target/debug/xiryu-tt");
+                let rel = repo_root.join(format!("xiryu-kernel/target/release/{tt_bin}"));
+                let dbg = repo_root.join(format!("xiryu-kernel/target/debug/{tt_bin}"));
                 if rel.is_file() {
                     Some(rel)
                 } else if dbg.is_file() {

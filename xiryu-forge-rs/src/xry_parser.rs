@@ -2110,12 +2110,21 @@ mod tests {
     fn parses_every_non_error_builtin_example_via_path_a_and_path_b() {
         let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let tdir = repo_root.join("xiryu-forge/declarative_templates");
+        let cad_bin = format!("cadical{}", std::env::consts::EXE_SUFFIX);
+        let ker_bin = format!("xiryu-kernel{}", std::env::consts::EXE_SUFFIX);
         let cadical = std::env::var_os("XIRYU_CADICAL")
             .map(std::path::PathBuf::from)
-            .filter(|p| p.is_file());
+            .filter(|p| p.is_file())
+            .or_else(|| {
+                std::env::var_os("PATH").and_then(|pv| {
+                    std::env::split_paths(&pv)
+                        .map(|d| d.join(&cad_bin))
+                        .find(|p| p.is_file())
+                })
+            });
         let kernel = [
-            repo_root.join("xiryu-kernel/target/release/xiryu-kernel"),
-            repo_root.join("xiryu-kernel/target/debug/xiryu-kernel"),
+            repo_root.join(format!("xiryu-kernel/target/release/{ker_bin}")),
+            repo_root.join(format!("xiryu-kernel/target/debug/{ker_bin}")),
         ]
         .into_iter()
         .find(|p| p.is_file());

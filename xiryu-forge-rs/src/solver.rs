@@ -192,7 +192,9 @@ pub fn verify_tt_protocol(tt_bin: &Path) -> Result<(), TtRunErr> {
             format_exit_code(out.status)
         ))
     })?;
-    if out.status.code() != Some(0) || stdout != "xiryu-tt protocol 2\n" {
+    let proto_ok = stdout == "xiryu-tt protocol 2\n"
+        || (cfg!(windows) && stdout == "xiryu-tt protocol 2\r\n");
+    if out.status.code() != Some(0) || !proto_ok {
         let got = stdout.trim().lines().last().unwrap_or("no protocol line");
         return Err(TtRunErr::Tool(format!(
             "kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build \
@@ -305,7 +307,9 @@ pub fn verify_kernel_protocol(kernel: &Path) -> Result<(), SolveError> {
             out.status.code()
         ))
     })?;
-    if out.status.code() != Some(0) || stdout != "xiryu-kernel protocol 2\n" {
+    let ker_proto_ok = stdout == "xiryu-kernel protocol 2\n"
+        || (cfg!(windows) && stdout == "xiryu-kernel protocol 2\r\n");
+    if out.status.code() != Some(0) || !ker_proto_ok {
         let got = stdout.trim().lines().last().unwrap_or("no protocol line");
         return Err(SolveError::Tool(format!(
             "kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build \

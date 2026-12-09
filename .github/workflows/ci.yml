@@ -42,7 +42,7 @@ jobs:
             ~/.cargo/git/db
             xiryu-kernel/target
             xiryu-forge-rs/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
 
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
@@ -141,7 +141,7 @@ jobs:
             ~/.cargo/git/db
             xiryu-kernel/target
             xiryu-forge-rs/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
 
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
@@ -213,7 +213,7 @@ jobs:
             ~/.cargo/git/db
             xiryu-kernel/target
             xiryu-forge-rs/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
 
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
@@ -264,3 +264,285 @@ jobs:
           out="$(mktemp)"
           python3 -m unittest discover -s tests/differential -v 2>&1 | tee "$out"
           ! grep -Fq "skipped=" "$out"
+
+  verify-windows:
+    name: Native Windows Smoke (x86_64-pc-windows-msvc)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Windows CaDiCaL binary
+        id: cadical-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\cadical-bin
+          key: windows-cadical-f13d74439a5b-v1
+
+      - name: Set up MSYS2 for CaDiCaL build
+        if: steps.cadical-cache.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            make
+            git
+
+      - name: Build static cadical.exe (if cache miss)
+        if: steps.cadical-cache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          git init /tmp/cadical-src
+          cd /tmp/cadical-src
+          git fetch --depth 1 https://github.com/arminbiere/cadical.git f13d74439a5b5c963ac5b02d05ce93a8098018b8
+          git checkout --detach FETCH_HEAD
+          CXX="g++ -static" ./configure
+          make -j4 CXX="g++ -static" cadical
+          mkdir -p /c/cadical-bin
+          cp build/cadical.exe /c/cadical-bin/cadical.exe
+          rm -rf /tmp/cadical-src
+
+      - name: Export XIRYU_CADICAL and verify outside MSYS2
+        shell: pwsh
+        run: |
+          "XIRYU_CADICAL=C:\cadical-bin\cadical.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & C:\cadical-bin\cadical.exe --version
+
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            xiryu-kernel/target
+            xiryu-forge-rs/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+
+      - name: Build and test Rust kernels and xiryu-forge (native Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $km = cargo metadata --manifest-path xiryu-kernel/Cargo.toml --format-version 1 | Out-String
+          $km | python -c "import json,sys; m=json.load(sys.stdin); k=next(p for p in m['packages'] if p['name']=='xiryu-kernel'); assert k['dependencies']==[], k['dependencies']"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $fm = cargo metadata --manifest-path xiryu-forge-rs/Cargo.toml --format-version 1 | Out-String
+          $fm | python -c "import json,sys; m=json.load(sys.stdin); ws=set(m['workspace_members']); pkgs={p['name']: p for p in m['packages'] if p['id'] in ws}; ext=[p['name'] for p in m['packages'] if p['id'] not in ws]; assert not ext, f'unexpected external crates: {ext}'; assert {d['name'] for d in pkgs['xiryu-decl-xry']['dependencies']} == {'xiryu-decl-ir'}; assert {d['name'] for d in pkgs['xiryu-decl-semantics']['dependencies']} == {'xiryu-decl-ir'}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Push-Location xiryu-kernel
+          $env:XIRYU_REQUIRE_CADICAL = "1"
+          cargo test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+          Push-Location xiryu-forge-rs
+          cargo test --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+      - name: Verify native Windows binaries and protocols
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ((& .\xiryu-kernel\target\release\xiryu-kernel.exe --protocol) -ne "xiryu-kernel protocol 2") { throw "xiryu-kernel protocol mismatch" }
+          if ((& .\xiryu-kernel\target\release\xiryu-tt.exe --protocol) -ne "xiryu-tt protocol 2") { throw "xiryu-tt protocol mismatch" }
+          if ((& .\xiryu-forge-rs\target\release\xiryu-forge.exe --protocol) -ne "xiryu-forge protocol 6") { throw "xiryu-forge protocol mismatch" }
+
+      - name: Run Windows Python & declarative DSFL smoke checks
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONPATH: tests
+          XIRYU_REQUIRE_RUST_FORGE: "1"
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python -m unittest -v \
+            tests/test_cross_platform.py \
+            tests/test_prove.py \
+            tests/test_tt_bridge.py \
+            tests/test_lazy_phases.py \
+            tests/test_trace.py 2>&1 | tee "$out"
+          if grep -q "skipped=" "$out"; then
+            echo "ERROR: skipped tests detected in Windows smoke suite" >&2
+            exit 1
+          fi
+          python xiryu.py domain check workflow
+          python xiryu.py domain check state_machine
+
+  full-suite-windows:
+    name: Full Windows Test Suite (${{ matrix.mode }})
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [rust, python]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Windows CaDiCaL binary
+        id: cadical-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\cadical-bin
+          key: windows-cadical-f13d74439a5b-v1
+
+      - name: Set up MSYS2 for CaDiCaL build
+        if: steps.cadical-cache.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            make
+            git
+
+      - name: Build static cadical.exe (if cache miss)
+        if: steps.cadical-cache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          git init /tmp/cadical-src
+          cd /tmp/cadical-src
+          git fetch --depth 1 https://github.com/arminbiere/cadical.git f13d74439a5b5c963ac5b02d05ce93a8098018b8
+          git checkout --detach FETCH_HEAD
+          CXX="g++ -static" ./configure
+          make -j4 CXX="g++ -static" cadical
+          mkdir -p /c/cadical-bin
+          cp build/cadical.exe /c/cadical-bin/cadical.exe
+          rm -rf /tmp/cadical-src
+
+      - name: Export XIRYU_CADICAL and verify outside MSYS2
+        shell: pwsh
+        run: |
+          "XIRYU_CADICAL=C:\cadical-bin\cadical.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & C:\cadical-bin\cadical.exe --version
+
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            xiryu-kernel/target
+            xiryu-forge-rs/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+
+      - name: Build and test Rust kernels and xiryu-forge (native Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Push-Location xiryu-kernel
+          $env:XIRYU_REQUIRE_CADICAL = "1"
+          cargo test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+          Push-Location xiryu-forge-rs
+          cargo test --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+      - name: Run full portable Python suites on Windows (${{ matrix.mode }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1
+          export PYTHONPATH=tests
+          PORTABLE_TESTS=(
+            tests/test_cross_platform.py
+            tests/test_declarative_ergonomics.py
+            tests/test_declarative_macros.py
+            tests/test_declarative_meta.py
+            tests/test_declarative_pools_containers.py
+            tests/test_declarative_dsfl.py
+            tests/test_rust_declarative_parity.py
+            tests/test_rust_meta_parity.py
+            tests/test_infra_e2e.py
+            tests/test_config_extract.py
+            tests/test_sql_extract.py
+            tests/test_examples.py
+            tests/test_lazy_phases.py
+            tests/test_missing_tools.py
+            tests/test_mutator.py
+            tests/test_prove.py
+            tests/test_tt_bridge.py
+            tests/test_rust_tt_bridge_parity.py
+            tests/test_refine.py
+            tests/test_trace.py
+            tests/test_xry_unification.py
+            tests/test_encoder_differential.py
+            tests/test_domain_tv.py
+          )
+          mode="${{ matrix.mode }}"
+          echo "=== Windows unittest suite: mode=$mode ==="
+          out="$(mktemp)"
+          if [ "$mode" = "rust" ]; then
+            XIRYU_REQUIRE_RUST_FORGE=1 XIRYU_NO_RUST_FORGE= python -m unittest -v "${PORTABLE_TESTS[@]}" 2>&1 | tee "$out"
+          else
+            XIRYU_REQUIRE_RUST_FORGE= XIRYU_NO_RUST_FORGE=1 python -m unittest -v "${PORTABLE_TESTS[@]}" 2>&1 | tee "$out"
+          fi
+          if grep -q "skipped=" "$out"; then
+            echo "ERROR: skipped tests detected in mode=$mode" >&2
+            exit 1
+          fi
+
+      - name: Run declarative and bounded Python DSFL gates on Windows
+        if: matrix.mode == 'rust'
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_REQUIRE_RUST_FORGE: "1"
+        run: |
+          set -euo pipefail
+          for gate in \
+            workflow \
+            state_machine \
+            protocol \
+            cluster \
+            config_policy \
+            db_migration \
+            examples/declarative/order_flow.toml \
+            examples/declarative/peterson_dsl.toml \
+            examples/declarative/approval_declarative.toml
+          do
+            echo "=== Windows domain check: $gate ==="
+            python xiryu.py domain check "$gate"
+          done
+          echo "=== Windows bounded live Python DSFL: approval_flow ==="
+          python xiryu.py domain check --count 75 --fresh-count 25 approval_flow

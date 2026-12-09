@@ -25,16 +25,18 @@ if __name__ == "__main__" and _needs_fixed_hashseed(sys.argv[1:]):
     os.environ["PYTHONHASHSEED"] = "0"
     os.environ["_XIRYU_HASHSEED_REEXEC"] = "1"
     # Keep the interpreter flags (-O, -X, -W, -s, ...) of the original invocation.
-    os.execv(
-        sys.executable,
-        [sys.executable, *_subprocess._args_from_interpreter_flags(), *sys.argv],
-    )
+    cmd = [sys.executable, *_subprocess._args_from_interpreter_flags(), *sys.argv]
+    if sys.platform == "win32":
+        try:
+            raise SystemExit(_subprocess.run(cmd).returncode)
+        except KeyboardInterrupt:
+            raise SystemExit(130)
+    os.execv(sys.executable, cmd)
 
 os.environ.pop("_XIRYU_HASHSEED_REEXEC", None)
 
 import argparse
 import math
-import shlex
 from pathlib import Path
 
 VERSION = "0.3.2"
@@ -64,7 +66,7 @@ from domain_engine import (
 from domain_forge import forge_domain
 from forge import forge_from_requirements
 from mutator import run_meta_verification
-from runner import XiryuError, _read_input, print_check_result, run_pipeline, run_tt_proof
+from runner import XiryuError, _read_input, print_check_result, run_pipeline, run_tt_proof, split_llm_cmd
 
 # Exit codes (README "Results and exit codes"):
 #   check/forge: VERIFIED 0, VIOLATION 1, SPEC ERROR / ERROR 2, INCONCLUSIVE / VACUOUS 3, REJECTED 4
@@ -88,7 +90,10 @@ def main() -> None:
     # print an escape instead of failing with UnicodeEncodeError (a traceback, not exit 2).
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
-            stream.reconfigure(errors="backslashreplace")
+            if sys.platform == "win32" and not os.environ.get("PYTHONIOENCODING"):
+                stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            else:
+                stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(
         prog="xiryu",
         description="xiryu (犀龍): AI-forged DSFL + Minimal Trusted Proof Kernels (DRAT & Dependent Types)",
@@ -586,8 +591,9 @@ def main() -> None:
     except domain_engine._TerminationSignal as e:
         domain_engine._cleanup_active_children()
         print(f"[xiryu] ERROR: terminated by signal {e.signum}", file=sys.stderr, flush=True)
-        signal.signal(e.signum, signal.SIG_DFL)
-        os.kill(os.getpid(), e.signum)
+        if sys.platform != "win32":
+            signal.signal(e.signum, signal.SIG_DFL)
+            os.kill(os.getpid(), e.signum)
         sys.exit(128 + e.signum)
     except XrySpecError as e:
         print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stderr)
@@ -833,7 +839,7 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.cmd == "forge":
         try:
-            llm_cmd = shlex.split(args.llm_cmd)
+            llm_cmd = split_llm_cmd(args.llm_cmd)
         except ValueError as e:
             raise XiryuError(f"--llm-cmd cannot be split into a command line ({e}): {args.llm_cmd!r}") from e
         sys.exit(forge_from_requirements(args.requirements, args.out, llm_cmd))

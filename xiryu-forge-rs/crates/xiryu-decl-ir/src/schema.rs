@@ -876,7 +876,7 @@ fn resolve_extends_source(
     cur_dir: Option<&Path>,
     templates_dir: Option<&Path>,
 ) -> Result<LoadedTomlSource, DeclError> {
-    if !ext.contains('/') && !ext.ends_with(".toml") && is_domain_name(ext) {
+    if !ext.contains('/') && !ext.contains('\\') && !ext.ends_with(".toml") && is_domain_name(ext) {
         if let Some(tdir) = templates_dir {
             let tp = tdir.join(format!("{ext}.toml"));
             if tp.is_file() {
@@ -897,7 +897,7 @@ fn resolve_extends_source(
     };
     let mut cand = dir.join(ext);
     if let Ok(canon) = cand.canonicalize() {
-        cand = canon;
+        cand = crate::expr::strip_verbatim_prefix(canon);
     }
     if cand.is_dir() {
         cand = cand.join("domain.toml");
@@ -925,7 +925,9 @@ fn read_raw_toml_merged(
 ) -> Result<MergedRaw, DeclError> {
     let (vkey, label, raw_text, cur_dir): (SchemaVisitKey, String, String, Option<PathBuf>) = match source {
         LoadedTomlSource::Disk(p) => {
-            let canon = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+            let canon = crate::expr::strip_verbatim_prefix(
+                p.canonicalize().unwrap_or_else(|_| p.to_path_buf()),
+            );
             if !canon.is_file() {
                 return Err(DeclError::schema(format!(
                     "declarative schema file not found: {}",
@@ -2300,7 +2302,9 @@ pub fn load_declarative_schema_from_source(
     }
 
     let schema_path = match resolved_src {
-        LoadedTomlSource::Disk(p) => p.canonicalize().unwrap_or(p),
+        LoadedTomlSource::Disk(p) => {
+            crate::expr::strip_verbatim_prefix(p.canonicalize().unwrap_or(p))
+        }
         LoadedTomlSource::Embedded { name: nm, .. } => PathBuf::from(format!("<builtin:{nm}.toml>")),
     };
 
@@ -2347,7 +2351,7 @@ fn resolve_schema_source(
             target
         )));
     }
-    if !target.contains('/') && !target.ends_with(".toml") && is_domain_name(target) {
+    if !target.contains('/') && !target.contains('\\') && !target.ends_with(".toml") && is_domain_name(target) {
         if let Some(tdir) = templates_dir {
             let tpath = tdir.join(format!("{target}.toml"));
             if tpath.is_file() {

@@ -79,6 +79,26 @@ pub fn split_spec_lines(text: &str, file: Option<&str>) -> Result<Vec<SourceLine
     Ok(lines)
 }
 
+#[cfg(any(windows, test))]
+fn strip_verbatim_str(s: &str) -> Option<&str> {
+    let rest = s.strip_prefix(r"\\?\")?;
+    if rest.starts_with(r"UNC\") {
+        None
+    } else {
+        Some(rest)
+    }
+}
+
+pub fn strip_verbatim_prefix(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(s) = p.to_str().and_then(strip_verbatim_str) {
+            return PathBuf::from(s);
+        }
+    }
+    p
+}
+
 fn relpath_display(target: &Path, root_base: &Path) -> String {
     let t_comps: Vec<_> = target.components().collect();
     let b_comps: Vec<_> = root_base.components().collect();
@@ -89,17 +109,17 @@ fn relpath_display(target: &Path, root_base: &Path) -> String {
     if common == 0 {
         return target.display().to_string();
     }
-    let mut out = PathBuf::new();
+    let mut parts: Vec<String> = Vec::new();
     for _ in common..b_comps.len() {
-        out.push("..");
+        parts.push("..".to_string());
     }
     for c in &t_comps[common..] {
-        out.push(c.as_os_str());
+        parts.push(c.as_os_str().to_string_lossy().into_owned());
     }
-    if out.as_os_str().is_empty() {
+    if parts.is_empty() {
         ".".to_string()
     } else {
-        out.display().to_string()
+        parts.join("/")
     }
 }
 
@@ -110,14 +130,14 @@ pub fn resolve_includes(
     base_dir: Option<&Path>,
     source_name: Option<&str>,
 ) -> Result<Vec<SourceLine>, DeclError> {
-    let root_base = base_dir.map(|b| b.canonicalize().unwrap_or_else(|_| b.to_path_buf()));
+    let root_base = base_dir.map(|b| strip_verbatim_prefix(b.canonicalize().unwrap_or_else(|_| b.to_path_buf())));
     let mut active: Vec<PathBuf> = Vec::new();
     let mut seen_done: HashSet<PathBuf> = HashSet::new();
 
     if let (Some(src), Some(rb)) = (source_name, root_base.as_ref()) {
         let p = Path::new(src);
         let root_cand = if p.is_absolute() { p.to_path_buf() } else { rb.join(p) };
-        let canon = root_cand.canonicalize().unwrap_or(root_cand);
+        let canon = strip_verbatim_prefix(root_cand.canonicalize().unwrap_or(root_cand));
         if canon.is_file() {
             active.push(canon);
         }
@@ -170,7 +190,7 @@ pub fn resolve_includes(
                 ));
             };
             let raw_target = cdir.join(arg);
-            let target = raw_target.canonicalize().unwrap_or(raw_target);
+            let target = strip_verbatim_prefix(raw_target.canonicalize().unwrap_or(raw_target));
             if let Some(idx) = active.iter().position(|p| p == &target) {
                 let mut chain: Vec<String> = active[idx..]
                     .iter()
@@ -2775,7 +2795,7 @@ pub fn expand_alpha_template(
 
 #[cfg(test)]
 mod tests {
-    use super::strip_optional_when;
+    use super::{strip_optional_when, strip_verbatim_str};
 
     #[test]
     fn strip_optional_when_handles_non_ascii_safely() {
@@ -2787,5 +2807,12 @@ mod tests {
             strip_optional_when("forbid_flag(é)"),
             ("forbid_flag(é)".to_string(), "true".to_string())
         );
+    }
+
+    #[test]
+    fn strip_verbatim_str_strips_drive_but_keeps_unc() {
+        assert_eq!(strip_verbatim_str(r"\\?\C:\foo\bar"), Some(r"C:\foo\bar"));
+        assert_eq!(strip_verbatim_str(r"C:\foo\bar"), None);
+        assert_eq!(strip_verbatim_str(r"\\?\UNC\server\share"), None);
     }
 }

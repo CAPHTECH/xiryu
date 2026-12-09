@@ -18,10 +18,12 @@ from __future__ import annotations
 import atexit
 import json
 import math
+import ntpath
 import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -33,6 +35,8 @@ import runner
 from runner import SolverError, ToolError, ToolNotFoundError, VerifyResult, XiryuError
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
+_EXE = ".exe" if sys.platform == "win32" else ""
+_HAS_KILLPG = hasattr(os, "killpg") and hasattr(signal, "SIGKILL")
 FORGE_PROTOCOL = "xiryu-forge protocol 6"
 STALE_FORGE_MSG = "xiryu-forge binary is stale or incompatible; run cd xiryu-forge-rs && cargo build --release"
 _forge_protocol_ok: set[tuple] = set()
@@ -54,6 +58,38 @@ def _sweep_worker_tempdirs(proc_pid: int, temp_root: str) -> None:
         pass
 
 
+def _windows_taskkill_exe() -> str:
+    sys_root = (os.environ.get("SystemRoot") or os.environ.get("WINDIR") or "").strip()
+    if not sys_root or not ntpath.splitdrive(sys_root)[0] or not ntpath.isabs(sys_root):
+        sys_root = r"C:\Windows"
+    return ntpath.join(sys_root, "System32", "taskkill.exe")
+
+
+def _kill_proc_group(proc: subprocess.Popen[bytes]) -> None:
+    """Terminate `proc` and its process tree cleanly across POSIX and Windows."""
+    if _HAS_KILLPG:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+    elif sys.platform == "win32":
+        try:
+            subprocess.run(
+                [_windows_taskkill_exe(), "/F", "/T", "/PID", str(proc.pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
 def _close_proc_now(proc: subprocess.Popen[bytes], worker_tmpdir: str = "") -> None:
     for pipe in (proc.stdin, proc.stdout):
         if pipe is not None:
@@ -63,10 +99,7 @@ def _close_proc_now(proc: subprocess.Popen[bytes], worker_tmpdir: str = "") -> N
                 pass
     try:
         if proc.poll() is None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError, OSError):
-                proc.kill()
+            _kill_proc_group(proc)
     except OSError:
         pass
     try:
@@ -93,13 +126,7 @@ def close_worker() -> None:
     try:
         proc.wait(timeout=1.0)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, OSError):
-            try:
-                proc.kill()
-            except OSError:
-                pass
+        _kill_proc_group(proc)
         try:
             proc.wait(timeout=1.0)
         except OSError:
@@ -115,20 +142,14 @@ def close_worker() -> None:
 
 
 def terminate_worker_now() -> None:
-    """Signal-handler-safe immediate SIGKILL + tempdir removal for the active serve worker."""
+    """Signal-handler-safe immediate termination + tempdir removal for the active serve worker."""
     global _WORKER
     entry = _WORKER
     _WORKER = None
     if entry is None:
         return
     proc, worker_tmpdir = entry[4], entry[5]
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError, OSError):
-        try:
-            os.kill(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
+    _kill_proc_group(proc)
     try:
         proc.wait(timeout=0.5)
     except (OSError, subprocess.TimeoutExpired):
@@ -179,8 +200,8 @@ def resolve_forge_bin() -> Path:
     env_val = os.environ.get("XIRYU_FORGE", "").strip()
     if env_val:
         return Path(env_val).expanduser().resolve()
-    release_bin = _REPO_ROOT / "xiryu-forge-rs/target/release/xiryu-forge"
-    debug_bin = _REPO_ROOT / "xiryu-forge-rs/target/debug/xiryu-forge"
+    release_bin = _REPO_ROOT / f"xiryu-forge-rs/target/release/xiryu-forge{_EXE}"
+    debug_bin = _REPO_ROOT / f"xiryu-forge-rs/target/debug/xiryu-forge{_EXE}"
     rel_ok = release_bin.is_file() and os.access(release_bin, os.X_OK)
     dbg_ok = debug_bin.is_file() and os.access(debug_bin, os.X_OK)
     if rel_ok and dbg_ok:
@@ -444,7 +465,11 @@ def _invoke_forge(
 
     pid = os.getpid()
     py_tempdir = tempfile.gettempdir()
-    env_tmpdir = os.environ.get("TMPDIR", "")
+    env_tmpdir = (
+        os.environ.get("TMPDIR", "")
+        if sys.platform != "win32"
+        else f"{os.environ.get('TMPDIR', '')}|{os.environ.get('TEMP', '')}|{os.environ.get('TMP', '')}"
+    )
     raw_line = b""
     rc_err: int | None = None
     with _WORKER_LOCK:
@@ -475,6 +500,14 @@ def _invoke_forge(
                 _close_proc_now(entry[4], entry[5])
             worker_tmpdir = py_tempdir
             child_env = dict(os.environ, TMPDIR=worker_tmpdir)
+            if sys.platform == "win32":
+                child_env["TEMP"] = worker_tmpdir
+                child_env["TMP"] = worker_tmpdir
+            popen_kw: dict[str, Any] = (
+                {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+                if sys.platform == "win32"
+                else {"start_new_session": True}
+            )
             try:
                 proc = subprocess.Popen(
                     [forge_bin, "serve", "--parent-pid", str(pid)],
@@ -482,7 +515,7 @@ def _invoke_forge(
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     env=child_env,
-                    start_new_session=True,
+                    **popen_kw,
                 )
             except OSError as e:
                 raise ToolError(f"cannot run xiryu-forge ({forge_bin}): {e.strerror or e}") from e

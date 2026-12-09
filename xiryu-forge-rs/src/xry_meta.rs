@@ -1409,19 +1409,21 @@ mod tests {
 
     fn test_cfg() -> Option<SolverConfig> {
         let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let cad_bin = format!("cadical{}", std::env::consts::EXE_SUFFIX);
+        let ker_bin = format!("xiryu-kernel{}", std::env::consts::EXE_SUFFIX);
         let cad = std::env::var_os("XIRYU_CADICAL")
             .map(PathBuf::from)
             .filter(|p| p.is_file())
             .or_else(|| {
                 std::env::var_os("PATH").and_then(|pv| {
                     std::env::split_paths(&pv)
-                        .map(|d| d.join("cadical"))
+                        .map(|d| d.join(&cad_bin))
                         .find(|p| p.is_file())
                 })
             });
         let ker = [
-            repo_root.join("xiryu-kernel/target/release/xiryu-kernel"),
-            repo_root.join("xiryu-kernel/target/debug/xiryu-kernel"),
+            repo_root.join(format!("xiryu-kernel/target/release/{ker_bin}")),
+            repo_root.join(format!("xiryu-kernel/target/debug/{ker_bin}")),
         ]
         .into_iter()
         .find(|p| p.is_file());

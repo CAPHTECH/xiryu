@@ -12,7 +12,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import EXAMPLES, requires_tt, result_line, run_cli, speaks_protocol
+from helpers import EXAMPLES, make_python_exe, requires_tt, result_line, run_cli, speaks_protocol
 
 import xiryu  # adds xiryu-forge to sys.path
 import tt_bridge
@@ -473,20 +473,20 @@ class TTBridgeProofTest(unittest.TestCase):
 
     def test_fake_tt_exit_0_without_expected_qed_lines_raises_error(self):
         with tempfile.TemporaryDirectory() as td:
-            fake_tt = Path(td) / "fake_tt.sh"
+            qeds = "\n".join(f'print("QED [{n}]")' for n in (*tt_bridge.PRELUDE_DEF_NAMES, "equiv_thm"))
             for label, body in (
-                ("garbage_stdout", '#!/bin/sh\necho "garbage"\nexit 0\n'),
-                ("missing_thm_qed", '#!/bin/sh\necho "VERIFIED (ALL THEOREMS QED)"\nexit 0\n'),
-                (
-                    "missing_final_banner",
-                    "#!/bin/sh\n"
-                    + "".join(f'echo "QED [{n}]"\n' for n in (*tt_bridge.PRELUDE_DEF_NAMES, "equiv_thm"))
-                    + "exit 0\n",
-                ),
+                ("garbage_stdout", 'print("garbage")\nsys.exit(0)\n'),
+                ("missing_thm_qed", 'print("VERIFIED (ALL THEOREMS QED)")\nsys.exit(0)\n'),
+                ("missing_final_banner", qeds + "\nsys.exit(0)\n"),
             ):
                 with self.subTest(case=label):
-                    fake_tt.write_text(speaks_protocol(body, attr="TT_BIN"), encoding="utf-8")
-                    os.chmod(fake_tt, 0o755)
+                    py_body = (
+                        "if len(sys.argv) > 1 and sys.argv[1] == '--protocol':\n"
+                        "    print('xiryu-tt protocol 2')\n"
+                        "    sys.exit(0)\n"
+                        + body
+                    )
+                    fake_tt = make_python_exe(Path(td), f"fake_tt_{label}", py_body)
                     with mock.patch.object(tt_bridge.runner, "TT_BIN", fake_tt):
                         with self.assertRaises(tt_bridge.XiryuError):
                             tt_bridge.synthesize_proof("equiv", "a and b", "b and a")

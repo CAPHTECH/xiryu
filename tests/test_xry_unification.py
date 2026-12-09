@@ -606,7 +606,8 @@ class TrailingCommentTest(unittest.TestCase):
             (root / "defs.xry").write_text(
                 "var active # boolean state\n"
                 "enum phase = init_p | work_p | done_p # lifecycle phases\n"
-                "int retries 0..2 # bounded counter\n"
+                "int retries 0..2 # bounded counter\n",
+                encoding="utf-8",
             )
             main_safety = (
                 "mode induction # unbounded k-induction\n"
@@ -622,7 +623,7 @@ class TrailingCommentTest(unittest.TestCase):
                 "forbid phase==done_p and active # safety 1\n"
                 "invariant retries <= 2 # safety 2\n"
             )
-            (root / "safety.xry").write_text(main_safety)
+            (root / "safety.xry").write_text(main_safety, encoding="utf-8")
             proc = run_cli("check", str(root / "safety.xry"))
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertEqual(result_line(proc.stdout), "VERIFIED")
@@ -641,7 +642,7 @@ class TrailingCommentTest(unittest.TestCase):
                 "eventually phase==done_p # goal\r\n"
                 "always_eventually phase==work_p -> phase==done_p # response\r\n"
             )
-            (root / "live.xry").write_text(main_ltl)
+            (root / "live.xry").write_text(main_ltl, encoding="utf-8", newline="")
             proc_ltl = run_cli("check", str(root / "live.xry"))
             self.assertEqual(proc_ltl.returncode, 0, proc_ltl.stdout + proc_ltl.stderr)
             self.assertEqual(result_line(proc_ltl.stdout), "VERIFIED")
