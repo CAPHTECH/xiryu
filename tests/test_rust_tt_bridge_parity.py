@@ -291,6 +291,150 @@ class RustTtBridgeParityTest(unittest.TestCase):
                         tt_bridge.synthesize_proof("equiv", "true", "true")
                 self.assertIn("QED [", str(ctx.exception))
 
+    def test_fake_tt_qed_and_exit_code_faults_both_paths(self) -> None:
+        prelude_qeds = "".join(f"echo 'QED [{d}]'\n" for d in sorted(tt_bridge.PRELUDE_DEF_NAMES))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            t1_tt = Path(tmpdir) / "fake_t1.sh"
+            t1_tt.write_text(
+                "#!/bin/sh\nif [ \"$1\" = \"--protocol\" ]; then\n"
+                "  echo 'xiryu-tt protocol 2'\n  exit 0\nfi\n"
+                + prelude_qeds
+                + "echo 'QED [wrong_theorem]'\necho 'VERIFIED (ALL THEOREMS QED)'\nexit 0\n",
+                encoding="utf-8",
+            )
+            t1_tt.chmod(0o755)
+
+            t8_tt = Path(tmpdir) / "fake_t8.sh"
+            t8_tt.write_text(
+                "#!/bin/sh\nif [ \"$1\" = \"--protocol\" ]; then\n"
+                "  echo 'xiryu-tt protocol 2'\n  exit 0\nfi\n"
+                + prelude_qeds
+                + "echo 'QED [b1]'\necho 'QED [equiv_thm]'\necho 'VERIFIED (ALL THEOREMS QED)'\nexit 1\n",
+                encoding="utf-8",
+            )
+            t8_tt.chmod(0o755)
+
+            e3_tt = Path(tmpdir) / "fake_e3.sh"
+            e3_tt.write_text(
+                "#!/bin/sh\nif [ \"$1\" = \"--protocol\" ]; then\n"
+                "  echo 'xiryu-tt protocol 2'\n  exit 0\nfi\necho 'boom' >&2\nexit 3\n",
+                encoding="utf-8",
+            )
+            e3_tt.chmod(0o755)
+
+            bundle_specs = (tt_bridge.TheoremSpec("b1", "equiv", "true", "true"),)
+            for use_rust, env_patch in (
+                (False, {"XIRYU_NO_RUST_FORGE": "1"}),
+                (True, {"XIRYU_REQUIRE_RUST_FORGE": "1"}),
+            ):
+                with self.subTest(use_rust=use_rust):
+                    with mock.patch.dict(os.environ, env_patch, clear=False):
+                        os.environ.pop("XIRYU_REQUIRE_RUST_FORGE" if not use_rust else "XIRYU_NO_RUST_FORGE", None)
+                        with mock.patch.object(tt_bridge.runner, "TT_BIN", t1_tt):
+                            with self.assertRaises(tt_bridge.XiryuError):
+                                tt_bridge.synthesize_proof("equiv", "true", "true")
+                            with self.assertRaises(tt_bridge.XiryuError):
+                                tt_bridge.synthesize_bundle(bundle_specs)
+                        with mock.patch.object(tt_bridge.runner, "TT_BIN", t8_tt):
+                            res = tt_bridge.synthesize_proof("equiv", "true", "true")
+                            self.assertEqual(res.status, "REJECTED")
+                            with self.assertRaises(tt_bridge.XiryuError):
+                                tt_bridge.synthesize_bundle(bundle_specs)
+                        with mock.patch.object(tt_bridge.runner, "TT_BIN", e3_tt):
+                            with self.assertRaises(tt_bridge.runner.ToolError):
+                                tt_bridge.synthesize_proof("equiv", "true", "true")
+
+    def test_m1_cli_untrusted_cwd_and_explicit_env_and_unicode_and_whitespace_parity(self) -> None:
+        # M1: CLI must never pick up an untrusted <cwd>/xiryu-kernel/target/release/xiryu-tt
+        forge_bin, _tt_bin = _find_forge_and_tt()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cwd_dir = Path(tmpdir)
+            fake_dir = cwd_dir / "xiryu-kernel" / "target" / "release"
+            fake_dir.mkdir(parents=True)
+            fake_tt = fake_dir / ("xiryu-tt.exe" if sys.platform == "win32" else "xiryu-tt")
+            prelude_qeds = "".join(f"echo 'QED [{d}]'\n" for d in sorted(tt_bridge.PRELUDE_DEF_NAMES))
+            fake_tt.write_text(
+                "#!/bin/sh\nif [ \"$1\" = \"--protocol\" ]; then\n"
+                "  echo 'xiryu-tt protocol 2'\n  exit 0\nfi\n"
+                + prelude_qeds
+                + "echo 'QED [equiv_thm]'\necho 'FAKE-TT-FROM-CWD'\necho 'VERIFIED (ALL THEOREMS QED)'\nexit 0\n",
+                encoding="utf-8",
+            )
+            fake_tt.chmod(0o755)
+            env_clean = dict(os.environ)
+            env_clean.pop("XIRYU_TT", None)
+            proc = subprocess.run(
+                [forge_bin, "tt-prove", "--equiv", "a and b", "b and a"],
+                cwd=str(cwd_dir),
+                env=env_clean,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertNotIn("FAKE-TT-FROM-CWD", proc.stdout)
+
+            # Explicit XIRYU_TT pointing to missing binary must fail (no silent fallback)
+            env_bad = dict(os.environ)
+            env_bad["XIRYU_TT"] = str(cwd_dir / "nonexistent-xiryu-tt")
+            bad_proc = subprocess.run(
+                [forge_bin, "tt-prove", "--equiv", "a and b", "b and a"],
+                cwd=str(REPO),
+                env=env_bad,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(bad_proc.returncode, 2)
+            self.assertIn("XIRYU_TT not found", bad_proc.stderr)
+
+        # M2 + M3 + comment whitespace parity
+        self._assert_cli_parity(
+            lambda out: [
+                "prove",
+                "--domain",
+                "workflow",
+                "--equiv",
+                "forbid_flag(x)\u3000when y",
+                "not (x and y)",
+                "-o",
+                out,
+            ],
+            expected_rc=0,
+        )
+        # Note: Python tokenizes `é` as Unicode isalpha and rejects it in validate_flag_arg;
+        # Rust rejects non-ASCII identifiers strictly in the ASCII tokenizer (M3).
+        # Both must fail cleanly with rc=2 (never Rust panic / exit 101).
+        for use_rust in (False, True):
+            p_err = _run_xiryu(
+                ["prove", "--domain", "workflow", "--equiv", "forbid_flag(é)", "true"],
+                use_rust=use_rust,
+            )
+            self.assertEqual(p_err.returncode, 2, p_err.stderr)
+            self.assertIn("[xiryu] ERROR:", p_err.stderr)
+            self.assertNotIn("unexpected code 101", p_err.stderr)
+        for bad_ident in ("a\u093e", "Ⓐ"):
+            self._assert_cli_parity(
+                lambda _out, s=bad_ident: ["prove", "--equiv", s, s],
+                expected_rc=2,
+            )
+        self._assert_cli_parity(
+            lambda out: ["prove", "--equiv", "a   and   b", "b and a", "-o", out],
+            expected_rc=0,
+        )
+
+        # Huge NatVarSpec bound parity (must raise XiryuError cleanly without ToolError / req_id mismatch)
+        huge_nv = (tt_bridge.NatVarSpec("n", 0, 10**30),)
+        with mock.patch.dict(os.environ, {"XIRYU_NO_RUST_FORGE": "1"}, clear=False):
+            os.environ.pop("XIRYU_REQUIRE_RUST_FORGE", None)
+            with self.assertRaises(tt_bridge.XiryuError) as py_err:
+                tt_bridge.synthesize_proof("equiv", "true", "true", nat_vars=huge_nv)
+        with mock.patch.dict(os.environ, {"XIRYU_REQUIRE_RUST_FORGE": "1"}, clear=False):
+            os.environ.pop("XIRYU_NO_RUST_FORGE", None)
+            with self.assertRaises(tt_bridge.XiryuError) as rs_err:
+                tt_bridge.synthesize_proof("equiv", "true", "true", nat_vars=huge_nv)
+        self.assertEqual(str(py_err.exception), str(rs_err.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -672,18 +672,17 @@ pub fn resolve_target_ref_name(
 }
 
 pub fn strip_optional_when(body: &str) -> (String, String) {
-    let bytes = body.as_bytes();
-    let n = bytes.len();
+    let n = body.len();
     let mut depth = 0usize;
     let mut m: Option<usize> = None;
-    for idx in 0..n {
-        if bytes[idx] == b'(' {
+    for (idx, ch) in body.char_indices() {
+        if ch == '(' {
             depth += 1;
-        } else if bytes[idx] == b')' && depth > 0 {
+        } else if ch == ')' && depth > 0 {
             depth -= 1;
         } else if depth == 0 && body[idx..].starts_with("when") {
-            let prev_ok = idx > 0 && body[..idx].chars().next_back().map_or(false, char::is_whitespace);
-            let next_ok = idx + 4 < n && body[idx + 4..].chars().next().map_or(false, char::is_whitespace);
+            let prev_ok = idx > 0 && body[..idx].chars().next_back().is_some_and(char::is_whitespace);
+            let next_ok = idx + 4 < n && body[idx + 4..].chars().next().is_some_and(char::is_whitespace);
             if prev_ok && next_ok {
                 m = Some(idx);
                 break;
@@ -2772,4 +2771,21 @@ pub fn expand_alpha_template(
             return cand;
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_optional_when;
+
+    #[test]
+    fn strip_optional_when_handles_non_ascii_safely() {
+        assert_eq!(
+            strip_optional_when("forbid_flag(x)\u{3000}when y"),
+            ("forbid_flag(x)".to_string(), "y".to_string())
+        );
+        assert_eq!(
+            strip_optional_when("forbid_flag(é)"),
+            ("forbid_flag(é)".to_string(), "true".to_string())
+        );
+    }
 }

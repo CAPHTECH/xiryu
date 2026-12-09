@@ -74,15 +74,20 @@ impl TempDirGuard {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!("xiryu-rs-{pid}-{seq}-{nanos}"));
-        fs::create_dir(&dir).map_err(|e| SolveError::Tool(format!("temporary file error: {e}")))?;
-        let guard = Self(dir);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&guard.0, fs::Permissions::from_mode(0o700))
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&dir)
                 .map_err(|e| SolveError::Tool(format!("temporary file error: {e}")))?;
         }
-        Ok(guard)
+        #[cfg(not(unix))]
+        {
+            fs::create_dir(&dir)
+                .map_err(|e| SolveError::Tool(format!("temporary file error: {e}")))?;
+        }
+        Ok(Self(dir))
     }
 
     fn path(&self) -> &Path {
@@ -161,6 +166,13 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
+fn format_exit_code(status: ExitStatus) -> String {
+    status
+        .code()
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "signal".to_string())
+}
+
 /// Checks `xiryu-tt --protocol` before any proof certificate is handed to it.
 pub fn verify_tt_protocol(tt_bin: &Path) -> Result<(), TtRunErr> {
     if !is_executable_file(tt_bin) {
@@ -176,8 +188,8 @@ pub fn verify_tt_protocol(tt_bin: &Path) -> Result<(), TtRunErr> {
         .map_err(|e| TtRunErr::Tool(format!("cannot run xiryu-tt ({}): {e}", tt_bin.display())))?;
     let stdout = String::from_utf8(out.stdout).map_err(|_| {
         TtRunErr::Tool(format!(
-            "xiryu-tt wrote non-UTF-8 output (exit code {:?})",
-            out.status.code()
+            "xiryu-tt wrote non-UTF-8 output (exit code {})",
+            format_exit_code(out.status)
         ))
     })?;
     if out.status.code() != Some(0) || stdout != "xiryu-tt protocol 2\n" {
@@ -217,14 +229,19 @@ pub fn run_tt_proof_text(
 
     let tmp = TempDirGuard::new().map_err(|e| TtRunErr::Tool(e.message().to_string()))?;
     let snap = tmp.path().join("proof.xrytt");
-    fs::write(&snap, xrytt_text.as_bytes())
-        .map_err(|e| TtRunErr::Tool(format!("temporary file error: {e}")))?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&snap, fs::Permissions::from_mode(0o444))
-            .map_err(|e| TtRunErr::Tool(format!("temporary file error: {e}")))?;
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o444);
     }
+    let mut file = opts
+        .open(&snap)
+        .map_err(|e| TtRunErr::Tool(format!("temporary file error: {e}")))?;
+    file.write_all(xrytt_text.as_bytes())
+        .and_then(|_| file.flush())
+        .map_err(|e| TtRunErr::Tool(format!("temporary file error: {e}")))?;
 
     let child = Command::new(tt_bin)
         .arg(&snap)
@@ -240,14 +257,14 @@ pub fn run_tt_proof_text(
 
     let stdout = String::from_utf8(out_b).map_err(|_| {
         TtRunErr::Tool(format!(
-            "xiryu-tt wrote non-UTF-8 output (exit code {:?})",
-            status.code()
+            "xiryu-tt wrote non-UTF-8 output (exit code {})",
+            format_exit_code(status)
         ))
     })?;
     let stderr = String::from_utf8(err_b).map_err(|_| {
         TtRunErr::Tool(format!(
-            "xiryu-tt wrote non-UTF-8 output (exit code {:?})",
-            status.code()
+            "xiryu-tt wrote non-UTF-8 output (exit code {})",
+            format_exit_code(status)
         ))
     })?;
 

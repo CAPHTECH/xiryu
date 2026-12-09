@@ -1413,13 +1413,25 @@ def decl_meta_rust(
     )
 
 
+def _serialize_tt_bound(v: Any) -> Any:
+    if isinstance(v, int) and not isinstance(v, bool) and abs(v) > (1 << 62):
+        return str(v)
+    return v
+
+
 def _serialize_tt_nat_vars(nat_vars: Any) -> list[Any]:
     out: list[Any] = []
     for item in nat_vars or ():
         if isinstance(item, str):
             out.append(item)
         else:
-            out.append({"name": item.name, "lo": item.lo, "hi": item.hi})
+            out.append(
+                {
+                    "name": item.name,
+                    "lo": _serialize_tt_bound(item.lo),
+                    "hi": _serialize_tt_bound(item.hi),
+                }
+            )
     return out
 
 

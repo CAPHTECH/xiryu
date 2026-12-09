@@ -543,11 +543,31 @@ pub fn parse_nat_var_str(raw: &str) -> Result<NatVarSpec, BridgeErr> {
     })
 }
 
-fn validate_nat_var_struct(name: &str, lo: i64, hi: i64) -> Result<NatVarSpec, BridgeErr> {
+fn parse_big_bound_str(j: &Json, name: &str) -> Result<String, BridgeErr> {
+    match j {
+        Json::Int(n) => Ok(n.to_string()),
+        Json::Str(s) => {
+            let trimmed = s.trim();
+            let digits = trimmed.strip_prefix('-').unwrap_or(trimmed);
+            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                Ok(trimmed.to_string())
+            } else {
+                Err(BridgeErr::Xiryu(format!(
+                    "invalid --nat-var '{name}': bounds must be non-bool integers"
+                )))
+            }
+        }
+        _ => Err(BridgeErr::Xiryu(format!(
+            "invalid --nat-var '{name}': bounds must be non-bool integers"
+        ))),
+    }
+}
+
+fn validate_nat_var_bound_strs(name: &str, lo_s: &str, hi_s: &str) -> Result<NatVarSpec, BridgeErr> {
     validate_no_control_chars(name, "--nat-var name")?;
     if !is_ascii_ident(name) {
         return Err(BridgeErr::Xiryu(format!(
-            "invalid --nat-var identifier {}: must match `[A-Za-z_][A-Za-z0-9_]*`",
+            "invalid --nat-var identifier {}: expected `[A-Za-z_][A-Za-z0-9_]*`",
             py_repr(name)
         )));
     }
@@ -563,25 +583,33 @@ fn validate_nat_var_struct(name: &str, lo: i64, hi: i64) -> Result<NatVarSpec, B
             py_repr(name)
         )));
     }
-    if lo < 0 || hi < 0 {
+    let spec_label = format!("{name}={lo_s}..{hi_s}");
+    if lo_s.starts_with('-') || hi_s.starts_with('-') {
         return Err(BridgeErr::Xiryu(format!(
-            "invalid --nat-var '{name}={lo}..{hi}': bounds must be integers >= 0"
+            "invalid --nat-var {}: bounds must be non-negative integers in 0..{MAX_NAT_BOUND}",
+            py_repr(&spec_label)
         )));
     }
-    if lo > hi {
+    let lo_nz = lo_s.trim_start_matches('0');
+    let hi_nz = hi_s.trim_start_matches('0');
+    let lo_gt_hi = lo_nz.len() > hi_nz.len() || (lo_nz.len() == hi_nz.len() && lo_nz > hi_nz);
+    if lo_gt_hi {
         return Err(BridgeErr::Xiryu(format!(
-            "invalid --nat-var '{name}={lo}..{hi}': lower bound exceeds upper bound"
+            "invalid --nat-var {}: lower bound {lo_s} exceeds upper bound {hi_s}",
+            py_repr(&spec_label)
         )));
     }
-    if (hi as usize) > MAX_NAT_BOUND {
-        return Err(BridgeErr::Xiryu(format!(
-            "invalid --nat-var '{name}={lo}..{hi}': upper bound {hi} exceeds maximum ({MAX_NAT_BOUND})"
-        )));
-    }
+    let hi: usize = hi_s.parse().ok().filter(|&v| v <= MAX_NAT_BOUND).ok_or_else(|| {
+        BridgeErr::Xiryu(format!(
+            "invalid --nat-var {}: upper bound {hi_s} exceeds maximum ({MAX_NAT_BOUND})",
+            py_repr(&spec_label)
+        ))
+    })?;
+    let lo: usize = lo_s.parse().unwrap_or(0);
     Ok(NatVarSpec {
         name: name.to_string(),
-        lo: lo as usize,
-        hi: hi as usize,
+        lo,
+        hi,
     })
 }
 
@@ -605,15 +633,15 @@ fn parse_nat_var_specs_from_json(arr: Option<&Json>) -> Result<Vec<NatVarSpec>, 
                     .get("name")
                     .and_then(Json::as_str)
                     .ok_or_else(|| BridgeErr::Tool("invalid 'nat_vars' object: missing 'name'".to_string()))?;
-                let lo = item
+                let lo_j = item
                     .get("lo")
-                    .and_then(Json::as_i64)
                     .ok_or_else(|| BridgeErr::Xiryu(format!("invalid --nat-var '{name}': bounds must be non-bool integers")))?;
-                let hi = item
+                let hi_j = item
                     .get("hi")
-                    .and_then(Json::as_i64)
                     .ok_or_else(|| BridgeErr::Xiryu(format!("invalid --nat-var '{name}': bounds must be non-bool integers")))?;
-                validate_nat_var_struct(name, lo, hi)?
+                let lo_s = parse_big_bound_str(lo_j, name)?;
+                let hi_s = parse_big_bound_str(hi_j, name)?;
+                validate_nat_var_bound_strs(name, &lo_s, &hi_s)?
             }
             _ => {
                 return Err(BridgeErr::Tool(
@@ -841,7 +869,7 @@ fn tokenize_expr(raw: &str, allow_nat: bool) -> Result<Vec<Tok>, BridgeErr> {
             }
             if j < n {
                 let nxt = raw[j..].chars().next().unwrap();
-                if nxt.is_alphabetic() || nxt == '_' {
+                if nxt.is_ascii_alphabetic() || nxt == '_' {
                     let bad_end = j + nxt.len_utf8();
                     return Err(BridgeErr::Xiryu(format!(
                         "invalid numeric token `{}` in {}; write `{lit} * ...` for multiplication",
@@ -868,12 +896,12 @@ fn tokenize_expr(raw: &str, allow_nat: bool) -> Result<Vec<Tok>, BridgeErr> {
             i = j;
             continue;
         }
-        if ch.is_alphabetic() || ch == '_' {
+        if ch.is_ascii_alphabetic() || ch == '_' {
             let start = i;
             let mut j = i + ch.len_utf8();
             while j < n {
                 let c = raw[j..].chars().next().unwrap();
-                if c.is_alphanumeric() || c == '_' {
+                if c.is_ascii_alphanumeric() || c == '_' {
                     j += c.len_utf8();
                 } else {
                     break;
@@ -1101,17 +1129,30 @@ fn expand_macro_body(
             matches!(p.kind.as_str(), "flag" | "state_or_flag" | "expr")
         };
         if !supported {
+            let suffix = if allow_nat {
+                " (plus `int` with `--nat-var`)"
+            } else {
+                ""
+            };
             return Err(BridgeErr::Xiryu(format!(
-                "macro `{mname}` has parameter `{}` of kind {}; boolean proof synthesis only supports `flag`, `state_or_flag`, `int`, and `expr` parameters",
+                "macro `{mname}` parameter `{}` has non-boolean type {}; boolean proof synthesis supports only `flag`, `state_or_flag`, and `expr` parameters{suffix}",
                 p.name,
                 py_repr(&p.kind)
             )));
         }
     }
     if raw_args.len() != params.len() {
+        if params.is_empty() {
+            return Err(BridgeErr::Xiryu(format!(
+                "macro `{mname}` takes 0 arguments, got {}",
+                raw_args.len()
+            )));
+        }
+        let expected: Vec<String> = params.iter().map(|p| format!("<{}>", p.name)).collect();
         return Err(BridgeErr::Xiryu(format!(
-            "macro `{mname}` expects {} argument(s), got {}",
+            "macro `{mname}` expects {} argument(s) ({}), got {}",
             params.len(),
+            expected.join(", "),
             raw_args.len()
         )));
     }
@@ -2698,8 +2739,7 @@ fn sanitize_comment_line(text: &str) -> String {
             cleaned.push(ch);
         }
     }
-    let parts: Vec<&str> = cleaned.split_whitespace().collect();
-    parts.join(" ")
+    cleaned
 }
 
 #[derive(Debug, Clone)]
@@ -3666,46 +3706,69 @@ pub fn handle_tt_bundle(payload: &Json, cancel: Option<&AtomicBool>) -> (bool, J
     }
 }
 
-fn auto_discover_tt_bin() -> Option<PathBuf> {
-    if let Some(v) = std::env::var_os("XIRYU_TT") {
-        let p = PathBuf::from(v);
-        if p.is_file() {
-            return Some(p);
-        }
+fn workspace_root_from_exe() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    // Only probe direct workspace checkout layout (`.../xiryu-forge-rs/target/<profile>/xiryu-forge`).
+    let in_forge_target = dir
+        .parent()
+        .and_then(|t| t.file_name().zip(t.parent()))
+        .is_some_and(|(tname, cr)| {
+            tname == "target" && cr.file_name().is_some_and(|n| n == "xiryu-forge-rs")
+        });
+    if in_forge_target {
+        dir.parent()
+            .and_then(|t| t.parent())
+            .and_then(|cr| cr.parent())
+            .map(Path::to_path_buf)
+    } else {
+        None
     }
-    let exe = std::env::current_exe().ok();
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(ref e) = exe {
-        if let Some(d) = e.parent() {
-            dirs.push(d.to_path_buf());
+}
+
+fn auto_discover_tt_bin() -> Result<PathBuf, String> {
+    if let Some(p) = std::env::var_os("XIRYU_TT").filter(|s| !s.is_empty()) {
+        let pb = PathBuf::from(p);
+        if pb.is_file() {
+            return Ok(pb);
         }
-    }
-    let cwd_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let manifest_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    for root in [cwd_root, manifest_root] {
-        dirs.push(root.join("xiryu-kernel/target/release"));
-        dirs.push(root.join("xiryu-kernel/target/debug"));
+        return Err(format!("XIRYU_TT not found: {}", pb.display()));
     }
     let bin_name = if cfg!(windows) { "xiryu-tt.exe" } else { "xiryu-tt" };
-    for d in dirs {
-        let cand = d.join(bin_name);
-        if cand.is_file() {
-            return Some(cand);
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sib = dir.join(bin_name);
+            if sib.is_file() {
+                return Ok(sib);
+            }
         }
     }
-    None
+    if let Some(repo_root) = workspace_root_from_exe() {
+        for prof in ["release", "debug"] {
+            let cand = repo_root.join(format!("xiryu-kernel/target/{prof}/{bin_name}"));
+            if cand.is_file() {
+                return Ok(cand);
+            }
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let cand = dir.join(bin_name);
+            if cand.is_file() {
+                return Ok(cand);
+            }
+        }
+    }
+    Err(
+        "xiryu-tt binary not found (build xiryu-kernel, set XIRYU_TT, pass --tt <path>, or put on PATH)"
+            .to_string(),
+    )
 }
 
 fn auto_discover_domains_dir() -> Option<PathBuf> {
-    let cwd_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let manifest_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    for root in [cwd_root, manifest_root] {
-        let cand = root.join("domains");
-        if cand.is_dir() {
-            return Some(cand);
-        }
-    }
-    None
+    workspace_root_from_exe()
+        .map(|root| root.join("domains"))
+        .filter(|d| d.is_dir())
 }
 
 pub fn run_tt_prove_cli(args: &[String]) -> ExitCode {
@@ -3717,6 +3780,7 @@ pub fn run_tt_prove_cli(args: &[String]) -> ExitCode {
     let mut out_path: Option<PathBuf> = None;
     let mut tt_bin: Option<PathBuf> = None;
     let mut templates_dir: Option<PathBuf> = None;
+    let mut domains_dir: Option<PathBuf> = None;
     let mut nat_vars: Vec<Json> = Vec::new();
 
     let mut i = 0usize;
@@ -3784,6 +3848,14 @@ pub fn run_tt_prove_cli(args: &[String]) -> ExitCode {
                 };
                 templates_dir = Some(PathBuf::from(v));
             }
+            "--domains-dir" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    eprintln!("[xiryu] ERROR: missing --domains-dir value");
+                    return ExitCode::from(2);
+                };
+                domains_dir = Some(PathBuf::from(v));
+            }
             other => {
                 eprintln!("[xiryu] ERROR: unknown tt-prove argument {other:?}");
                 return ExitCode::from(2);
@@ -3796,12 +3868,15 @@ pub fn run_tt_prove_cli(args: &[String]) -> ExitCode {
         eprintln!("[xiryu] ERROR: tt-prove requires --equiv <LHS> <RHS> or --implies <LHS> <RHS>");
         return ExitCode::from(2);
     };
-    let tt_path = match tt_bin.or_else(auto_discover_tt_bin) {
+    let tt_path = match tt_bin {
         Some(p) => p,
-        None => {
-            eprintln!("[xiryu] ERROR: xiryu-tt binary not found (pass --tt <path>)");
-            return ExitCode::from(2);
-        }
+        None => match auto_discover_tt_bin() {
+            Ok(p) => p,
+            Err(err) => {
+                eprintln!("[xiryu] ERROR: {err}");
+                return ExitCode::from(2);
+            }
+        },
     };
 
     let payload = Json::Object(vec![
@@ -3814,6 +3889,12 @@ pub fn run_tt_prove_cli(args: &[String]) -> ExitCode {
         (
             "templates_dir".to_string(),
             templates_dir
+                .map(|p| Json::Str(p.to_string_lossy().into_owned()))
+                .unwrap_or(Json::Null),
+        ),
+        (
+            "domains_dir".to_string(),
+            domains_dir
                 .map(|p| Json::Str(p.to_string_lossy().into_owned()))
                 .unwrap_or(Json::Null),
         ),
@@ -4051,10 +4132,193 @@ mod tests {
                 ]),
             ),
             ("templates_dir".to_string(), Json::Str(tdir)),
-            ("tt_bin".to_string(), Json::Str(tts)),
+            ("tt_bin".to_string(), Json::Str(tts.clone())),
         ]);
         let (okb, rb) = handle_tt_bundle(&pbun, None);
         assert!(okb, "{rb:?}");
         assert_eq!(rb.get("status").and_then(Json::as_str), Some("VERIFIED"));
+
+        // M2: non-ASCII in workflow macro + when clause must never panic
+        let pm2_ok = Json::Object(vec![
+            ("kind".to_string(), Json::Str("equiv".to_string())),
+            (
+                "lhs".to_string(),
+                Json::Str("forbid_flag(x)\u{3000}when y".to_string()),
+            ),
+            ("rhs".to_string(), Json::Str("not (x and y)".to_string())),
+            ("domain".to_string(), Json::Str("workflow".to_string())),
+            ("tt_bin".to_string(), Json::Str(tts.clone())),
+        ]);
+        let (ok_m2, r_m2) = handle_tt_prove(&pm2_ok, None);
+        assert!(ok_m2, "{r_m2:?}");
+        assert_eq!(r_m2.get("status").and_then(Json::as_str), Some("VERIFIED"));
+
+        let pm2_err = Json::Object(vec![
+            ("kind".to_string(), Json::Str("equiv".to_string())),
+            ("lhs".to_string(), Json::Str("forbid_flag(é)".to_string())),
+            ("rhs".to_string(), Json::Str("true".to_string())),
+            ("domain".to_string(), Json::Str("workflow".to_string())),
+            ("tt_bin".to_string(), Json::Str(tts.clone())),
+        ]);
+        let (ok_m2e, r_m2e) = handle_tt_prove(&pm2_err, None);
+        assert!(!ok_m2e);
+        assert_eq!(r_m2e.get("error_kind").and_then(Json::as_str), Some("xiryu"));
+
+        // M3: non-ASCII Unicode identifiers rejected (matching Python [A-Za-z_][A-Za-z0-9_]*)
+        for bad in ["a\u{093e}", "Ⓐ"] {
+            let pm3 = Json::Object(vec![
+                ("kind".to_string(), Json::Str("equiv".to_string())),
+                ("lhs".to_string(), Json::Str(bad.to_string())),
+                ("rhs".to_string(), Json::Str(bad.to_string())),
+                ("tt_bin".to_string(), Json::Str(tts.clone())),
+            ]);
+            let (ok_m3, r_m3) = handle_tt_prove(&pm3, None);
+            assert!(!ok_m3, "expected M3 rejection for {bad:?}");
+            assert_eq!(r_m3.get("error_kind").and_then(Json::as_str), Some("xiryu"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fake_tt_qed_and_exit_code_faults_are_rejected() {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let seq = 9999u64;
+        let base = std::env::temp_dir().join(format!(
+            "xiryu-tt-fault-test-{}-{seq}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        let make_script = |name: &str, body: &str| -> String {
+            let p = base.join(name);
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create(true).truncate(true).mode(0o755);
+            let mut f = opts.open(&p).unwrap();
+            use std::io::Write as _;
+            f.write_all(body.as_bytes()).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+
+        let mut prelude_qeds = String::new();
+        for d in PRELUDE_DEF_NAMES {
+            prelude_qeds.push_str(&format!("echo 'QED [{d}]'\n"));
+        }
+
+        // T1: wrong theorem name in QED, exit 0 -> rejected as xiryu error
+        let fake_t1 = make_script(
+            "fake_t1.sh",
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--protocol\" ]; then echo 'xiryu-tt protocol 2'; exit 0; fi\n\
+                 {prelude_qeds}echo 'QED [wrong_thm]'\necho 'VERIFIED (ALL THEOREMS QED)'\nexit 0\n"
+            ),
+        );
+        let p_t1 = Json::Object(vec![
+            ("kind".to_string(), Json::Str("equiv".to_string())),
+            ("lhs".to_string(), Json::Str("true".to_string())),
+            ("rhs".to_string(), Json::Str("true".to_string())),
+            ("tt_bin".to_string(), Json::Str(fake_t1.clone())),
+        ]);
+        let (ok1, r1) = handle_tt_prove(&p_t1, None);
+        assert!(!ok1, "{r1:?}");
+        assert_eq!(r1.get("error_kind").and_then(Json::as_str), Some("xiryu"));
+
+        let b_t1 = Json::Object(vec![
+            (
+                "specs".to_string(),
+                Json::Array(vec![Json::Object(vec![
+                    ("name".to_string(), Json::Str("b1".to_string())),
+                    ("kind".to_string(), Json::Str("equiv".to_string())),
+                    ("lhs".to_string(), Json::Str("true".to_string())),
+                    ("rhs".to_string(), Json::Str("true".to_string())),
+                ])]),
+            ),
+            ("tt_bin".to_string(), Json::Str(fake_t1)),
+        ]);
+        let (okb1, rb1) = handle_tt_bundle(&b_t1, None);
+        assert!(!okb1, "{rb1:?}");
+        assert_eq!(rb1.get("error_kind").and_then(Json::as_str), Some("xiryu"));
+
+        // Extra trailing line after VERIFIED -> rejected
+        let fake_extra = make_script(
+            "fake_extra.sh",
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--protocol\" ]; then echo 'xiryu-tt protocol 2'; exit 0; fi\n\
+                 {prelude_qeds}echo 'QED [equiv_thm]'\necho 'VERIFIED (ALL THEOREMS QED)'\necho 'TRAILING'\nexit 0\n"
+            ),
+        );
+        let p_ext = Json::Object(vec![
+            ("kind".to_string(), Json::Str("equiv".to_string())),
+            ("lhs".to_string(), Json::Str("true".to_string())),
+            ("rhs".to_string(), Json::Str("true".to_string())),
+            ("tt_bin".to_string(), Json::Str(fake_extra)),
+        ]);
+        let (ok_ext, r_ext) = handle_tt_prove(&p_ext, None);
+        assert!(!ok_ext, "{r_ext:?}");
+        assert_eq!(r_ext.get("error_kind").and_then(Json::as_str), Some("xiryu"));
+
+        // T8: all QEDs + VERIFIED printed, but exit 1 -> NEVER VERIFIED
+        let fake_t8 = make_script(
+            "fake_t8.sh",
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--protocol\" ]; then echo 'xiryu-tt protocol 2'; exit 0; fi\n\
+                 {prelude_qeds}echo 'QED [b1]'\necho 'QED [equiv_thm]'\necho 'VERIFIED (ALL THEOREMS QED)'\nexit 1\n"
+            ),
+        );
+        let p_t8 = Json::Object(vec![
+            ("kind".to_string(), Json::Str("equiv".to_string())),
+            ("lhs".to_string(), Json::Str("true".to_string())),
+            ("rhs".to_string(), Json::Str("true".to_string())),
+            ("tt_bin".to_string(), Json::Str(fake_t8.clone())),
+        ]);
+        let (ok8, r8) = handle_tt_prove(&p_t8, None);
+        assert!(ok8, "{r8:?}");
+        assert_eq!(r8.get("status").and_then(Json::as_str), Some("REJECTED"), "{r8:?}");
+
+        let b_t8 = Json::Object(vec![
+            (
+                "specs".to_string(),
+                Json::Array(vec![Json::Object(vec![
+                    ("name".to_string(), Json::Str("b1".to_string())),
+                    ("kind".to_string(), Json::Str("equiv".to_string())),
+                    ("lhs".to_string(), Json::Str("true".to_string())),
+                    ("rhs".to_string(), Json::Str("true".to_string())),
+                ])]),
+            ),
+            ("tt_bin".to_string(), Json::Str(fake_t8)),
+        ]);
+        let (okb8, rb8) = handle_tt_bundle(&b_t8, None);
+        assert!(!okb8, "{rb8:?}");
+        assert_eq!(rb8.get("error_kind").and_then(Json::as_str), Some("xiryu"));
+
+        // Abnormal exit 3 -> tool error
+        let fake_exit3 = make_script(
+            "fake_exit3.sh",
+            "#!/bin/sh\nif [ \"$1\" = \"--protocol\" ]; then echo 'xiryu-tt protocol 2'; exit 0; fi\necho 'boom' >&2\nexit 3\n",
+        );
+        let p_e3 = Json::Object(vec![
+            ("kind".to_string(), Json::Str("equiv".to_string())),
+            ("lhs".to_string(), Json::Str("true".to_string())),
+            ("rhs".to_string(), Json::Str("true".to_string())),
+            ("tt_bin".to_string(), Json::Str(fake_exit3)),
+        ]);
+        let (ok3, r3) = handle_tt_prove(&p_e3, None);
+        assert!(!ok3, "{r3:?}");
+        assert_eq!(r3.get("error_kind").and_then(Json::as_str), Some("tool"));
+
+        // Invalid --protocol output -> tool error
+        let fake_proto = make_script("fake_proto.sh", "#!/bin/sh\necho 'xiryu-tt protocol 1'\nexit 0\n");
+        let p_pr = Json::Object(vec![
+            ("kind".to_string(), Json::Str("equiv".to_string())),
+            ("lhs".to_string(), Json::Str("true".to_string())),
+            ("rhs".to_string(), Json::Str("true".to_string())),
+            ("tt_bin".to_string(), Json::Str(fake_proto)),
+        ]);
+        let (okp, rp) = handle_tt_prove(&p_pr, None);
+        assert!(!okp, "{rp:?}");
+        assert_eq!(rp.get("error_kind").and_then(Json::as_str), Some("tool"));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
