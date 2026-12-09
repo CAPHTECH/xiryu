@@ -1,0 +1,9 @@
+[package]
+name = "xiryu-decl-semantics"
+version = "0.3.2"
+edition = "2021"
+description = "Path B independent BSemantics builder for declarative DSFL specs (physically isolated from Path A)"
+license = "Apache-2.0"
+
+[dependencies]
+xiryu-decl-ir = { path = "../xiryu-decl-ir" }

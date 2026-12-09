@@ -8,6 +8,7 @@ from typing import Any
 
 import bmc_compiler as bc
 import domain_tv
+import runner
 from declarative_parser import parse_declarative_spec
 from declarative_schema import (
     DEFAULT_EXPLICIT_MAX_STATES,
@@ -28,8 +29,34 @@ from declarative_semantics import (
 from declarative_xry import emit_xry
 from runner import XiryuError, _read_input
 
+_REAL_LOAD_SCHEMA = load_declarative_schema
+_REAL_VERIFY_ONE = _verify_one_declarative
+
+
 def run_declarative_gate(schema_path: Path) -> tuple[bool, dict[str, Any]]:
     """Validate a declarative `.toml` schema, all `[[examples]]`, and custom property macros."""
+    if (
+        runner._forge_hooks_unpatched()
+        and load_declarative_schema is _REAL_LOAD_SCHEMA
+        and _verify_one_declarative is _REAL_VERIFY_ONE
+        and domain_tv._solve_obligation_ex is domain_tv._REAL_SOLVE_OBLIGATION_EX
+    ):
+        import rust_bridge
+
+        forge_bin = rust_bridge.active_forge_bin()
+        if forge_bin is not None:
+            cadical_path = runner.find_cadical()
+            kernel_path = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+            passed, report, logs = rust_bridge.decl_gate_rust(
+                schema_path,
+                cadical_path,
+                kernel_path,
+                forge_bin_path=forge_bin,
+            )
+            for line in logs:
+                print(line)
+            return passed, report
+
     schema = load_declarative_schema(schema_path)
     report: dict[str, Any] = {
         "domain": schema.name,

@@ -32,7 +32,7 @@ import runner
 from runner import SolverError, ToolError, ToolNotFoundError, VerifyResult, XiryuError
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-FORGE_PROTOCOL = "xiryu-forge protocol 3"
+FORGE_PROTOCOL = "xiryu-forge protocol 4"
 STALE_FORGE_MSG = "xiryu-forge binary is stale or incompatible; run cd xiryu-forge-rs && cargo build --release"
 _forge_protocol_ok: set[tuple] = set()
 _WORKER_LOCK = threading.Lock()
@@ -531,6 +531,13 @@ def _invoke_forge(
     err_kind = data.get("error_kind")
     if err_kind is not None:
         msg = str(data.get("message", "xiryu-forge error"))
+        if err_kind == "limit":
+            raise bc.XryLimitError(msg)
+        if err_kind == "spec":
+            raise bc.XrySpecError(msg)
+        if err_kind == "domain_mismatch":
+            import domain_engine
+            raise domain_engine.DomainMismatchError(msg)
         if err_kind == "solver":
             raise SolverError(msg)
         if err_kind == "budget":
@@ -1184,3 +1191,109 @@ def structure_bfs_rust(
         pair_results=pair_res,
         reachable_flat=reach_flat,
     )
+
+
+def decl_compile_rust(
+    schema_source: str | Path,
+    spec_text: str,
+    *,
+    base_dir: Path | None = None,
+    source_name: str | None = None,
+    templates_dir: Path | None = None,
+    disabled_macros: frozenset[str] = frozenset(),
+    expr_macro_overrides: dict[str, bool] | None = None,
+    disabled_effect_macros: frozenset[str] = frozenset(),
+    forge_bin_path: Path | None = None,
+) -> dict[str, Any]:
+    """Run `decl-compile` via `xiryu-forge`, returning Rust Path A `.xry` and Path B `semantics`."""
+    import declarative_schema
+
+    tdir = templates_dir if templates_dir is not None else declarative_schema.TEMPLATES_DIR
+    payload: dict[str, Any] = {
+        "schema_source": str(schema_source),
+        "spec_text": spec_text,
+        "base_dir": str(base_dir) if base_dir is not None else None,
+        "source_name": source_name,
+        "templates_dir": str(tdir),
+        "disabled_macros": sorted(disabled_macros),
+        "expr_macro_overrides": dict(expr_macro_overrides) if expr_macro_overrides else None,
+        "disabled_effect_macros": sorted(disabled_effect_macros),
+    }
+    return _invoke_forge("decl-compile", payload, forge_bin_path=forge_bin_path)
+
+
+def decl_check_rust(
+    schema_source: str | Path,
+    spec_text: str,
+    cadical_path: str,
+    kernel_path: str,
+    *,
+    base_dir: Path | None = None,
+    source_name: str | None = None,
+    templates_dir: Path | None = None,
+    auto_steps: int | None = None,
+    require_reference: bool = False,
+    reference_timeout_s: float = 60.0,
+    max_states: int = 50_000,
+    disabled_macros: frozenset[str] = frozenset(),
+    expr_macro_overrides: dict[str, bool] | None = None,
+    disabled_effect_macros: frozenset[str] = frozenset(),
+    include_xry: bool = False,
+    forge_bin_path: Path | None = None,
+) -> dict[str, Any]:
+    """Run full declarative single-spec check (`decl-check`) via `xiryu-forge`."""
+    import declarative_schema
+
+    tdir = templates_dir if templates_dir is not None else declarative_schema.TEMPLATES_DIR
+    payload: dict[str, Any] = {
+        "schema_source": str(schema_source),
+        "spec_text": spec_text,
+        "base_dir": str(base_dir) if base_dir is not None else None,
+        "source_name": source_name,
+        "templates_dir": str(tdir),
+        "auto_steps": auto_steps,
+        "require_reference": bool(require_reference),
+        "reference_timeout_s": float(reference_timeout_s),
+        "max_states": int(max_states),
+        "disabled_macros": sorted(disabled_macros),
+        "expr_macro_overrides": dict(expr_macro_overrides) if expr_macro_overrides else None,
+        "disabled_effect_macros": sorted(disabled_effect_macros),
+        "include_xry": bool(include_xry),
+    }
+    return _invoke_forge(
+        "decl-check",
+        payload,
+        forge_bin_path=forge_bin_path,
+        cadical_path=cadical_path,
+        kernel_path=kernel_path,
+        threads=_default_threads(),
+        kernel_protocol_verified=True,
+    )
+
+
+def decl_gate_rust(
+    schema_source: str | Path,
+    cadical_path: str,
+    kernel_path: str,
+    *,
+    templates_dir: Path | None = None,
+    forge_bin_path: Path | None = None,
+) -> tuple[bool, dict[str, Any], list[str]]:
+    """Run declarative schema gate (`decl-gate`) via `xiryu-forge`."""
+    import declarative_schema
+
+    tdir = templates_dir if templates_dir is not None else declarative_schema.TEMPLATES_DIR
+    payload: dict[str, Any] = {
+        "schema_source": str(schema_source),
+        "templates_dir": str(tdir),
+    }
+    data = _invoke_forge(
+        "decl-gate",
+        payload,
+        forge_bin_path=forge_bin_path,
+        cadical_path=cadical_path,
+        kernel_path=kernel_path,
+        threads=_default_threads(),
+        kernel_protocol_verified=True,
+    )
+    return bool(data["passed"]), dict(data["report"]), [str(x) for x in data.get("logs", ())]

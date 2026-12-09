@@ -182,7 +182,7 @@ class InstallScriptTest(unittest.TestCase):
             fg_bin = stage / "xiryu-forge"
             k_bin.write_text("#!/bin/sh\necho 'xiryu-kernel protocol 2'\n", encoding="utf-8")
             tt_bin.write_text("#!/bin/sh\necho 'xiryu-tt protocol 2'\n", encoding="utf-8")
-            fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 3'\n", encoding="utf-8")
+            fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 4'\n", encoding="utf-8")
             os.chmod(k_bin, 0o755)
             os.chmod(tt_bin, 0o755)
             os.chmod(fg_bin, 0o755)
@@ -273,7 +273,7 @@ class InstallScriptTest(unittest.TestCase):
             evil_file = stage / "evil"
             k_bin.write_text("#!/bin/sh\necho 'xiryu-kernel protocol 2'\n", encoding="utf-8")
             tt_bin.write_text("#!/bin/sh\necho 'xiryu-tt protocol 2'\n", encoding="utf-8")
-            fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 3'\n", encoding="utf-8")
+            fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 4'\n", encoding="utf-8")
             evil_file.write_text("#!/bin/sh\necho evil\n", encoding="utf-8")
             for p in (k_bin, tt_bin, fg_bin, evil_file):
                 os.chmod(p, 0o755)

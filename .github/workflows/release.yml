@@ -75,7 +75,7 @@ jobs:
           if [ "${{ matrix.native_exec }}" = "true" ]; then
             test "$("$bin_dir/xiryu-kernel" --protocol)" = "xiryu-kernel protocol 2"
             test "$("$bin_dir/xiryu-tt" --protocol)" = "xiryu-tt protocol 2"
-            test "$("$forge_dir/xiryu-forge" --protocol)" = "xiryu-forge protocol 3"
+            test "$("$forge_dir/xiryu-forge" --protocol)" = "xiryu-forge protocol 4"
           fi
 
       - name: Package release archives

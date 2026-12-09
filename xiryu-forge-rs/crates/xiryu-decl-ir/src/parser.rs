@@ -1,0 +1,3753 @@
+//! Full `.dsl` declarative specification parser & lowering to `DeclarativeSpec`.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
+
+use crate::ast::{
+    ActionDef, BagDef, BoolExpr, DeclError, DeclarativeSchema, DeclarativeSpec, FairImpItem,
+    FairItem, IntExpr, PoolDef, PoolFieldDef, PoolFieldDefault, PoolFieldKind, QueueDef,
+    TransitionMeta, VarDecl, VarKind, VarValues,
+};
+use crate::expr::{
+    did_you_mean, expand_alpha_template, parse_expr, rename_caller_bound_vars_in_arg,
+    resolve_includes, resolve_target_ref_name, split_top_level_arrow, strip_line_comment,
+    strip_optional_when, substitute_placeholders, validate_macro_args, ParseExprEnv,
+};
+use crate::schema::{
+    is_enum_val_ident, is_ident, parse_transition_clauses, spec_err, split_balanced_call,
+    BAG_CLAUSE_KEYWORDS, CLAUSE_KEYWORDS, MAX_DOMAIN_VALUES, MODES, QUEUE_CLAUSE_KEYWORDS,
+    RESERVED_BASE,
+};
+
+#[derive(Debug, Clone, Default)]
+pub struct ParseOptions<'a> {
+    pub base_dir: Option<&'a Path>,
+    pub source_name: Option<&'a str>,
+    pub disabled_macros: HashSet<String>,
+    pub expr_macro_overrides: HashMap<String, bool>,
+    pub disabled_effect_macros: HashSet<String>,
+}
+
+fn parse_ident_list(
+    text: &str,
+    what: &str,
+    ln: Option<usize>,
+    file: Option<&str>,
+) -> Result<Vec<String>, DeclError> {
+    let normalized = text.replace(',', " ");
+    let items: Vec<&str> = normalized
+        .split_whitespace()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if items.is_empty() {
+        return Err(spec_err(&format!("`{what}` requires at least one identifier"), ln, file));
+    }
+    for it in &items {
+        if !is_ident(it) {
+            return Err(spec_err(&format!("invalid identifier {it:?} in `{what}`"), ln, file));
+        }
+    }
+    Ok(items.into_iter().map(str::to_string).collect())
+}
+
+fn split_target_refs(text: &str) -> Result<Vec<String>, DeclError> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut bdepth = 0usize;
+    let mut pdepth = 0usize;
+    for ch in text.chars() {
+        match ch {
+            '[' => {
+                bdepth += 1;
+                cur.push(ch);
+            }
+            ']' => {
+                if bdepth == 0 {
+                    return Err(DeclError::spec(format!("unexpected ']' in target list {text:?}")));
+                }
+                bdepth -= 1;
+                cur.push(ch);
+            }
+            '(' => {
+                pdepth += 1;
+                cur.push(ch);
+            }
+            ')' => {
+                if pdepth == 0 {
+                    return Err(DeclError::spec(format!("unexpected ')' in target list {text:?}")));
+                }
+                pdepth -= 1;
+                cur.push(ch);
+            }
+            _ if bdepth == 0 && pdepth == 0 && (ch == ',' || ch.is_whitespace()) => {
+                if !cur.is_empty() {
+                    parts.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if bdepth != 0 || pdepth != 0 {
+        return Err(DeclError::spec(format!("unclosed bracket or parenthesis in target list {text:?}")));
+    }
+    if !cur.is_empty() {
+        parts.push(cur);
+    }
+    Ok(parts)
+}
+
+fn substitute_actor_in_expr(expr: &BoolExpr, user: &str) -> BoolExpr {
+    match expr {
+        BoolExpr::ActorEqSlot { slot, positive } => BoolExpr::RecEqUser {
+            slot: slot.clone(),
+            user: user.to_string(),
+            positive: *positive,
+            is_next: false,
+        },
+        BoolExpr::Not(sub) => BoolExpr::Not(Box::new(substitute_actor_in_expr(sub, user))),
+        BoolExpr::And(items) => {
+            BoolExpr::And(items.iter().map(|i| substitute_actor_in_expr(i, user)).collect())
+        }
+        BoolExpr::Or(items) => {
+            BoolExpr::Or(items.iter().map(|i| substitute_actor_in_expr(i, user)).collect())
+        }
+        BoolExpr::Imp(l, r) => BoolExpr::Imp(
+            Box::new(substitute_actor_in_expr(l, user)),
+            Box::new(substitute_actor_in_expr(r, user)),
+        ),
+        BoolExpr::Iff(l, r) => BoolExpr::Iff(
+            Box::new(substitute_actor_in_expr(l, user)),
+            Box::new(substitute_actor_in_expr(r, user)),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn b_and(items: Vec<BoolExpr>) -> BoolExpr {
+    if items.is_empty() {
+        BoolExpr::Const(true)
+    } else {
+        BoolExpr::And(items)
+    }
+}
+
+pub fn parse_declarative_spec(
+    schema: &DeclarativeSchema,
+    text: &str,
+    opts: &ParseOptions<'_>,
+) -> Result<DeclarativeSpec, DeclError> {
+    let resolved_lines = resolve_includes(
+        text,
+        &schema.keywords["include"],
+        schema.features.includes,
+        opts.base_dir,
+        opts.source_name,
+    )?;
+
+    let mut mode: Option<String> = None;
+    let mut steps: Option<usize> = None;
+    let mut states: Option<Vec<String>> = None;
+    let mut initial_state: Option<String> = None;
+    let mut roles: Option<Vec<String>> = None;
+    let mut users: Vec<(String, Vec<String>)> = Vec::new();
+    let mut user_map: HashMap<String, Vec<String>> = HashMap::new();
+    let mut records: Option<Vec<String>> = None;
+
+    let mut flags: Vec<String> = Vec::new();
+    let mut flag_set: HashSet<String> = HashSet::new();
+    let mut vars_bool: Vec<String> = Vec::new();
+    let mut counters: Vec<(String, i64, i64)> = Vec::new();
+    let mut ints: Vec<(String, i64, i64)> = Vec::new();
+    let mut enums: Vec<(String, Vec<String>)> = Vec::new();
+    let mut pools: Vec<PoolDef> = Vec::new();
+    let mut pool_map: HashMap<String, usize> = HashMap::new();
+    let mut queues: Vec<QueueDef> = Vec::new();
+    let mut queue_map: HashMap<String, usize> = HashMap::new();
+    let mut bags: Vec<BagDef> = Vec::new();
+    let mut bag_map: HashMap<String, usize> = HashMap::new();
+
+    struct RawLine {
+        ln: usize,
+        fn_opt: Option<String>,
+        rest: String,
+    }
+    struct RawMacroCall {
+        ln: usize,
+        fn_opt: Option<String>,
+        head: String,
+        rest: String,
+    }
+    struct RawKv {
+        ln: usize,
+        fn_opt: Option<String>,
+        head: String,
+        rest: String,
+    }
+
+    let mut init_raw: Vec<RawLine> = Vec::new();
+    let mut assume_raw: Vec<RawLine> = Vec::new();
+    let mut tr_raw: Vec<RawKv> = Vec::new();
+    let mut act_raw: Vec<RawKv> = Vec::new();
+    let mut raw_trans_raw: Vec<RawLine> = Vec::new();
+    let mut deny_raw: Vec<RawKv> = Vec::new();
+    let mut forbid_raw: Vec<RawLine> = Vec::new();
+    let mut ev_raw: Vec<RawLine> = Vec::new();
+    let mut ae_raw: Vec<RawLine> = Vec::new();
+    let mut macro_calls: Vec<RawMacroCall> = Vec::new();
+    let mut fair_raw: Vec<(String, usize, Option<String>, String)> = Vec::new();
+
+    // Multi-line pool accumulator
+    let mut pool_acc: Option<(usize, Option<String>, String)> = None;
+
+    let parse_pool_block = |block_text: &str,
+                            ln: usize,
+                            fn_opt: Option<&str>,
+                            pools: &mut Vec<PoolDef>,
+                            pool_map: &mut HashMap<String, usize>|
+     -> Result<(), DeclError> {
+        let lb = block_text
+            .find('{')
+            .ok_or_else(|| spec_err("`pool` requires `{ <fields> }`", Some(ln), fn_opt))?;
+        let rb = block_text
+            .rfind('}')
+            .ok_or_else(|| spec_err("unclosed '{' in `pool`", Some(ln), fn_opt))?;
+        let hdr = block_text[..lb].trim();
+        let body = block_text[lb + 1..rb].trim();
+        let trail = block_text[rb + 1..].trim();
+        if !trail.is_empty() {
+            return Err(spec_err(
+                &format!("unexpected trailing text {trail:?} after `pool` '}}'"),
+                Some(ln),
+                fn_opt,
+            ));
+        }
+        if body.contains('{') {
+            return Err(spec_err("nested '{' is not allowed inside `pool` body", Some(ln), fn_opt));
+        }
+        let hp: Vec<&str> = hdr.split_whitespace().collect();
+        if hp.len() != 2 || !is_ident(hp[0]) || !hp[1].bytes().all(|b| b.is_ascii_digit()) {
+            return Err(spec_err(
+                "invalid `pool` header; use `pool <name> <size> { <field>: <type>[=<def>], ... }`",
+                Some(ln),
+                fn_opt,
+            ));
+        }
+        let pname = hp[0];
+        let psize: usize = hp[1]
+            .parse()
+            .map_err(|_| spec_err("pool size overflow", Some(ln), fn_opt))?;
+        if pname.contains("__") {
+            return Err(spec_err(&format!("pool name {pname:?} must not contain '__'"), Some(ln), fn_opt));
+        }
+        if pool_map.contains_key(pname) {
+            return Err(spec_err(&format!("duplicate pool {pname:?}"), Some(ln), fn_opt));
+        }
+        if pools.len() >= schema.limits.max_pools {
+            return Err(DeclError::limit(format!(
+                "pool count exceeds `max_pools`={}",
+                schema.limits.max_pools
+            )));
+        }
+        if psize < 1 || psize > schema.limits.max_pool_size {
+            return Err(spec_err(
+                &format!(
+                    "pool {pname:?} size {psize} must be in 1..{}",
+                    schema.limits.max_pool_size
+                ),
+                Some(ln),
+                fn_opt,
+            ));
+        }
+
+        let mut field_specs = Vec::new();
+        let mut cur_f = String::new();
+        let mut pdepth = 0usize;
+        for ch in body.chars() {
+            if ch == '(' {
+                pdepth += 1;
+                cur_f.push(ch);
+            } else if ch == ')' {
+                if pdepth == 0 {
+                    return Err(spec_err(&format!("unmatched ')' in pool {pname:?}"), Some(ln), fn_opt));
+                }
+                pdepth -= 1;
+                cur_f.push(ch);
+            } else if (ch == ',' || ch == ';' || ch == '\n') && pdepth == 0 {
+                let s = cur_f.trim();
+                if !s.is_empty() {
+                    field_specs.push(s.to_string());
+                }
+                cur_f.clear();
+            } else {
+                cur_f.push(ch);
+            }
+        }
+        if pdepth != 0 {
+            return Err(spec_err(&format!("unclosed '(' in pool {pname:?}"), Some(ln), fn_opt));
+        }
+        let tail_s = cur_f.trim();
+        if !tail_s.is_empty() {
+            field_specs.push(tail_s.to_string());
+        }
+        if field_specs.is_empty() {
+            return Err(spec_err(&format!("pool {pname:?} must declare at least one field"), Some(ln), fn_opt));
+        }
+        if field_specs.len() > schema.limits.max_pool_fields {
+            return Err(DeclError::limit(format!(
+                "pool {pname:?} has {} fields (> `max_pool_fields`={})",
+                field_specs.len(),
+                schema.limits.max_pool_fields
+            )));
+        }
+
+        let mut pfields = Vec::new();
+        let mut seen_fn = HashSet::new();
+        for fspec in field_specs {
+            let Some((fleft, fright)) = fspec.split_once(':') else {
+                return Err(spec_err(
+                    &format!("invalid pool field {fspec:?} in pool {pname:?}; expected `<field>: <type>[=<default>]`"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            };
+            let fname = fleft.trim();
+            if !is_ident(fname) {
+                return Err(spec_err(
+                    &format!("invalid pool field name {fname:?} in pool {pname:?}"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            if fname.contains("__") {
+                return Err(spec_err(
+                    &format!("pool field {fname:?} in pool {pname:?} must not contain '__'"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            if !seen_fn.insert(fname.to_string()) {
+                return Err(spec_err(
+                    &format!("duplicate field {fname:?} in pool {pname:?}"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            let (tpart, def_part): (&str, Option<&str>) = if let Some((tl, dl)) = fright.split_once('=') {
+                (tl.trim(), Some(dl.trim()))
+            } else {
+                (fright.trim(), None)
+            };
+
+            if tpart == "bool" {
+                let def_val = match def_part {
+                    None => PoolFieldDefault::None,
+                    Some("true") => PoolFieldDefault::Bool(true),
+                    Some("false") => PoolFieldDefault::Bool(false),
+                    Some(other) => {
+                        return Err(spec_err(
+                            &format!("bool field `{pname}.{fname}` default must be 'true' or 'false', got {other:?}"),
+                            Some(ln),
+                            fn_opt,
+                        ));
+                    }
+                };
+                pfields.push(PoolFieldDef {
+                    name: fname.to_string(),
+                    kind: PoolFieldKind::Bool,
+                    default: def_val,
+                });
+            } else if tpart.starts_with("enum(") && tpart.ends_with(')') {
+                let raw_vals = tpart[5..tpart.len() - 1].trim();
+                let mut evals = Vec::new();
+                for v in raw_vals.replace('|', " ").replace(',', " ").split_whitespace() {
+                    evals.push(v.to_string());
+                }
+                if evals.is_empty() {
+                    return Err(spec_err(
+                        &format!("enum field `{pname}.{fname}` needs >= 1 value"),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                let ev_limit = schema.limits.max_enum_values.min(MAX_DOMAIN_VALUES);
+                if evals.len() > ev_limit {
+                    return Err(DeclError::limit(format!(
+                        "enum field `{pname}.{fname}` exceeds {ev_limit} values"
+                    )));
+                }
+                let mut seen_ev = HashSet::new();
+                for v in &evals {
+                    if !is_enum_val_ident(v) {
+                        return Err(spec_err(
+                            &format!("invalid enum value {v:?} in `{pname}.{fname}`"),
+                            Some(ln),
+                            fn_opt,
+                        ));
+                    }
+                    if v.contains("__") {
+                        return Err(spec_err(
+                            &format!("enum value {v:?} in `{pname}.{fname}` must not contain '__'"),
+                            Some(ln),
+                            fn_opt,
+                        ));
+                    }
+                    if RESERVED_BASE.contains(&v.as_str()) {
+                        return Err(spec_err(
+                            &format!("enum value {v:?} in `{pname}.{fname}` is reserved"),
+                            Some(ln),
+                            fn_opt,
+                        ));
+                    }
+                    if !seen_ev.insert(v.as_str()) {
+                        return Err(spec_err(
+                            &format!("duplicate enum value {v:?} in `{pname}.{fname}`"),
+                            Some(ln),
+                            fn_opt,
+                        ));
+                    }
+                }
+                let def_val = match def_part {
+                    None => PoolFieldDefault::None,
+                    Some(dv) => {
+                        if !evals.iter().any(|x| x == dv) {
+                            return Err(spec_err(
+                                &format!("unknown enum default {dv:?} for `{pname}.{fname}`"),
+                                Some(ln),
+                                fn_opt,
+                            ));
+                        }
+                        PoolFieldDefault::Str(dv.to_string())
+                    }
+                };
+                pfields.push(PoolFieldDef {
+                    name: fname.to_string(),
+                    kind: PoolFieldKind::Enum(evals),
+                    default: def_val,
+                });
+            } else if tpart.starts_with("int")
+                && tpart[3..].chars().next().map_or(false, char::is_whitespace)
+                && tpart.contains("..")
+            {
+                let rng = tpart[3..].trim();
+                let Some((lo_s, hi_s)) = rng.split_once("..") else {
+                    return Err(spec_err(
+                        &format!("invalid int range in pool field `{pname}.{fname}`"),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                };
+                let (Ok(lo), Ok(hi)) = (lo_s.trim().parse::<i64>(), hi_s.trim().parse::<i64>()) else {
+                    return Err(spec_err(
+                        &format!("invalid int range in pool field `{pname}.{fname}`"),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                };
+                if lo > hi {
+                    return Err(spec_err(
+                        &format!("pool field `{pname}.{fname}` has lo > hi ({lo}..{hi})"),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                let max_iw = schema.limits.max_int_width.min(MAX_DOMAIN_VALUES) as i128;
+                if (hi as i128 - lo as i128 + 1) > max_iw {
+                    return Err(DeclError::limit(format!(
+                        "pool field `{pname}.{fname}` width exceeds max_int_width ({max_iw})"
+                    )));
+                }
+                let def_val = match def_part {
+                    None => PoolFieldDefault::None,
+                    Some(ds) => {
+                        let Ok(dv) = ds.parse::<i64>() else {
+                            return Err(spec_err(
+                                &format!("int field `{pname}.{fname}` default must be an integer, got {ds:?}"),
+                                Some(ln),
+                                fn_opt,
+                            ));
+                        };
+                        if dv < lo || dv > hi {
+                            return Err(spec_err(
+                                &format!("default {dv} outside bounds {lo}..{hi} for `{pname}.{fname}`"),
+                                Some(ln),
+                                fn_opt,
+                            ));
+                        }
+                        PoolFieldDefault::Int(dv)
+                    }
+                };
+                pfields.push(PoolFieldDef {
+                    name: fname.to_string(),
+                    kind: PoolFieldKind::Int(lo, hi),
+                    default: def_val,
+                });
+            } else {
+                return Err(spec_err(
+                    &format!("invalid field type {tpart:?} in pool `{pname}.{fname}`; use `bool`, `enum(...)`, or `int <lo>..<hi>`"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+        }
+        let pidx = pools.len();
+        pool_map.insert(pname.to_string(), pidx);
+        pools.push(PoolDef {
+            name: pname.to_string(),
+            size: psize,
+            fields: pfields,
+        });
+        Ok(())
+    };
+
+    for sl in &resolved_lines {
+        let ln = sl.line_no;
+        let fn_opt = sl.file.as_deref();
+        let stripped = strip_line_comment(&sl.text).trim();
+
+        if let Some((p_ln, ref p_fn, ref mut p_buf)) = pool_acc {
+            if stripped.contains('{') {
+                return Err(spec_err("nested '{' is not allowed inside `pool` body", Some(ln), fn_opt));
+            }
+            if !stripped.is_empty() {
+                p_buf.push('\n');
+                p_buf.push_str(stripped);
+            }
+            if stripped.contains('}') {
+                let taken = std::mem::take(p_buf);
+                let saved_fn = p_fn.clone();
+                pool_acc = None;
+                parse_pool_block(&taken, p_ln, saved_fn.as_deref(), &mut pools, &mut pool_map)?;
+            }
+            continue;
+        }
+
+        if stripped.is_empty() {
+            continue;
+        }
+        let (head, rest) = match stripped.split_once(char::is_whitespace) {
+            Some((h, r)) => (h, r.trim()),
+            None => (stripped, ""),
+        };
+        let Some(canon) = schema.surface_to_canonical.get(head).map(String::as_str) else {
+            if let Some(mdef) = schema.properties.get(head) {
+                if rest.is_empty() && !mdef.params.is_empty() {
+                    return Err(spec_err(&format!("`{head}` expects arguments"), Some(ln), fn_opt));
+                }
+                macro_calls.push(RawMacroCall {
+                    ln,
+                    fn_opt: sl.file.clone(),
+                    head: head.to_string(),
+                    rest: rest.to_string(),
+                });
+                continue;
+            }
+            if schema.expr_macros.contains_key(head) {
+                return Err(spec_err(
+                    &format!("expression macro `{head}` cannot be used as a top-level directive"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            if schema.effect_macros.contains_key(head) {
+                let apply_surf = &schema.keywords["apply"];
+                return Err(spec_err(
+                    &format!("effect macro `{head}` cannot be used as a top-level directive; use `{apply_surf} {head}` inside a transition/action"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            if let Some((canon_key, _)) = schema.keywords.iter().find(|(_, surf)| surf.as_str() == head) {
+                let _ = canon_key;
+                return Err(spec_err(
+                    &format!("`{head}` is not enabled in domain `{}`", schema.name),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            let cands = schema
+                .surface_to_canonical
+                .keys()
+                .chain(schema.properties.keys())
+                .map(String::as_str);
+            return Err(spec_err(
+                &format!("unknown directive {head:?}{}", did_you_mean(head, cands)),
+                Some(ln),
+                fn_opt,
+            ));
+        };
+
+        match canon {
+            "mode" => {
+                if mode.is_some() {
+                    return Err(spec_err(&format!("duplicate `{head}` directive"), Some(ln), fn_opt));
+                }
+                if !MODES.contains(&rest) {
+                    return Err(spec_err(
+                        &format!("unknown mode {rest:?}; use {}", MODES.join(", ")),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                if !schema.allowed_modes.iter().any(|m| m == rest) {
+                    return Err(spec_err(
+                        &format!(
+                            "mode {rest:?} is not allowed in domain `{}`; allowed: {}",
+                            schema.name,
+                            schema.allowed_modes.join(", ")
+                        ),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                mode = Some(rest.to_string());
+            }
+            "steps" => {
+                if steps.is_some() {
+                    return Err(spec_err(&format!("duplicate `{head}` directive"), Some(ln), fn_opt));
+                }
+                if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(spec_err(&format!("`{head}` expects a non-negative integer"), Some(ln), fn_opt));
+                }
+                let val: usize = rest
+                    .parse()
+                    .map_err(|_| DeclError::limit(format!("`{head}` value overflows")))?;
+                if val > schema.limits.max_steps {
+                    return Err(DeclError::limit(format!(
+                        "`{head} {val}` exceeds domain `max_steps`={}",
+                        schema.limits.max_steps
+                    )));
+                }
+                steps = Some(val);
+            }
+            "states" => {
+                if states.is_some() {
+                    return Err(spec_err(&format!("duplicate `{head}` directive"), Some(ln), fn_opt));
+                }
+                let st_list = parse_ident_list(rest, head, Some(ln), fn_opt)?;
+                let mut seen_s = HashSet::new();
+                for s in &st_list {
+                    if s.contains("__") {
+                        return Err(spec_err(&format!("`{head}` name {s:?} must not contain '__'"), Some(ln), fn_opt));
+                    }
+                    if !seen_s.insert(s.as_str()) {
+                        return Err(spec_err(&format!("duplicate state {s:?}"), Some(ln), fn_opt));
+                    }
+                }
+                if st_list.len() < 2 {
+                    return Err(spec_err(&format!("`{head}` requires at least 2 states"), Some(ln), fn_opt));
+                }
+                if st_list.len() > schema.limits.max_states {
+                    return Err(DeclError::limit(format!(
+                        "{} states exceeds `max_states`={}",
+                        st_list.len(),
+                        schema.limits.max_states
+                    )));
+                }
+                states = Some(st_list);
+            }
+            "initial" => {
+                if initial_state.is_some() {
+                    return Err(spec_err(&format!("duplicate `{head}` directive"), Some(ln), fn_opt));
+                }
+                if !is_ident(rest) {
+                    return Err(spec_err(&format!("`{head}` expects one state name, got {rest:?}"), Some(ln), fn_opt));
+                }
+                initial_state = Some(rest.to_string());
+            }
+            "roles" => {
+                if roles.is_some() {
+                    return Err(spec_err("duplicate `roles` directive", Some(ln), fn_opt));
+                }
+                let r_list = parse_ident_list(rest, "roles", Some(ln), fn_opt)?;
+                let mut seen_r = HashSet::new();
+                for r in &r_list {
+                    if r.contains("__") {
+                        return Err(spec_err(&format!("`roles` name {r:?} must not contain '__'"), Some(ln), fn_opt));
+                    }
+                    if !seen_r.insert(r.as_str()) {
+                        return Err(spec_err(&format!("duplicate role {r:?}"), Some(ln), fn_opt));
+                    }
+                }
+                if r_list.len() > schema.limits.max_roles {
+                    return Err(DeclError::limit(format!(
+                        "{} roles exceeds `max_roles`={}",
+                        r_list.len(),
+                        schema.limits.max_roles
+                    )));
+                }
+                roles = Some(r_list);
+            }
+            "user" => {
+                let Some((uname_r, uroles_r)) = rest.split_once(':') else {
+                    return Err(spec_err("`user` syntax: `user <name>: <role1>, <role2>`", Some(ln), fn_opt));
+                };
+                let uname = uname_r.trim();
+                if !is_ident(uname) {
+                    return Err(spec_err(&format!("invalid user name {uname:?}"), Some(ln), fn_opt));
+                }
+                if uname.contains("__") {
+                    return Err(spec_err(&format!("`user` name {uname:?} must not contain '__'"), Some(ln), fn_opt));
+                }
+                if user_map.contains_key(uname) {
+                    return Err(spec_err(&format!("duplicate user {uname:?}"), Some(ln), fn_opt));
+                }
+                let rlist = parse_ident_list(uroles_r.trim(), &format!("user {uname}"), Some(ln), fn_opt)?;
+                let mut dedup = Vec::new();
+                for r in rlist {
+                    if !dedup.contains(&r) {
+                        dedup.push(r);
+                    }
+                }
+                if users.len() >= schema.limits.max_users {
+                    return Err(DeclError::limit(format!(
+                        "user count exceeds `max_users`={}",
+                        schema.limits.max_users
+                    )));
+                }
+                user_map.insert(uname.to_string(), dedup.clone());
+                users.push((uname.to_string(), dedup));
+            }
+            "records" => {
+                if records.is_some() {
+                    return Err(spec_err("duplicate `records` directive", Some(ln), fn_opt));
+                }
+                let rec_list = parse_ident_list(rest, "records", Some(ln), fn_opt)?;
+                let mut seen_rec = HashSet::new();
+                for r in &rec_list {
+                    if r.contains("__") {
+                        return Err(spec_err(&format!("`records` name {r:?} must not contain '__'"), Some(ln), fn_opt));
+                    }
+                    if !seen_rec.insert(r.as_str()) {
+                        return Err(spec_err(&format!("duplicate record slot {r:?}"), Some(ln), fn_opt));
+                    }
+                }
+                if rec_list.len() > schema.limits.max_records {
+                    return Err(DeclError::limit(format!(
+                        "{} records exceeds `max_records`={}",
+                        rec_list.len(),
+                        schema.limits.max_records
+                    )));
+                }
+                records = Some(rec_list);
+            }
+            "flags" => {
+                for f in parse_ident_list(rest, "flags", Some(ln), fn_opt)? {
+                    if f.contains("__") {
+                        return Err(spec_err(&format!("`flags` name {f:?} must not contain '__'"), Some(ln), fn_opt));
+                    }
+                    if !flag_set.insert(f.clone()) {
+                        return Err(spec_err(&format!("duplicate flag {f:?}"), Some(ln), fn_opt));
+                    }
+                    flags.push(f);
+                }
+            }
+            "var" => {
+                if !is_ident(rest) {
+                    return Err(spec_err(&format!("`var` expects one identifier, got {rest:?}"), Some(ln), fn_opt));
+                }
+                if rest.contains("__") {
+                    return Err(spec_err(&format!("`var` name {rest:?} must not contain '__'"), Some(ln), fn_opt));
+                }
+                vars_bool.push(rest.to_string());
+            }
+            "counter" => {
+                let parts: Vec<&str> = rest.split_whitespace().collect();
+                if parts.len() != 2 || !is_ident(parts[0]) {
+                    return Err(spec_err("`counter` syntax: `counter <name> <max>`", Some(ln), fn_opt));
+                }
+                let cname = parts[0];
+                if cname.contains("__") {
+                    return Err(spec_err(&format!("`counter` name {cname:?} must not contain '__'"), Some(ln), fn_opt));
+                }
+                let hi_str = parts[1].strip_prefix("0..").unwrap_or(parts[1]);
+                if hi_str.is_empty() || !hi_str.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(spec_err(&format!("invalid counter max {:?}", parts[1]), Some(ln), fn_opt));
+                }
+                let hi: i64 = hi_str.parse().map_err(|_| spec_err("counter max overflow", Some(ln), fn_opt))?;
+                if hi < 1 {
+                    return Err(spec_err(&format!("counter {cname:?} max must be >= 1"), Some(ln), fn_opt));
+                }
+                let max_iw = schema.limits.max_int_width.min(MAX_DOMAIN_VALUES) as i64;
+                if hi + 1 > max_iw {
+                    return Err(DeclError::limit(format!(
+                        "counter {cname:?} width {} exceeds max_int_width ({max_iw})",
+                        hi + 1
+                    )));
+                }
+                counters.push((cname.to_string(), 0, hi));
+            }
+            "int" => {
+                let parts: Vec<&str> = rest.split_whitespace().collect();
+                let mut parsed_rng: Option<(i64, i64)> = None;
+                if parts.len() == 2 && is_ident(parts[0]) {
+                    if let Some((lo_s, hi_s)) = parts[1].split_once("..") {
+                        if let (Ok(lo), Ok(hi)) = (lo_s.parse::<i64>(), hi_s.parse::<i64>()) {
+                            parsed_rng = Some((lo, hi));
+                        }
+                    }
+                }
+                let Some((lo, hi)) = parsed_rng else {
+                    return Err(spec_err("`int` syntax: `int <name> <lo>..<hi>`", Some(ln), fn_opt));
+                };
+                let iname = parts[0];
+                if iname.contains("__") {
+                    return Err(spec_err(&format!("`int` name {iname:?} must not contain '__'"), Some(ln), fn_opt));
+                }
+                if lo > hi {
+                    return Err(spec_err(&format!("int {iname:?} has lo > hi ({lo}..{hi})"), Some(ln), fn_opt));
+                }
+                let max_iw = schema.limits.max_int_width.min(MAX_DOMAIN_VALUES) as i128;
+                if (hi as i128 - lo as i128 + 1) > max_iw {
+                    return Err(DeclError::limit(format!(
+                        "int {iname:?} width exceeds max_int_width ({max_iw})"
+                    )));
+                }
+                ints.push((iname.to_string(), lo, hi));
+            }
+            "enum" => {
+                let Some((lhs, rhs)) = rest.split_once('=') else {
+                    return Err(spec_err("`enum` syntax: `enum <name> = v1 | v2 | ...`", Some(ln), fn_opt));
+                };
+                let ename = lhs.trim();
+                if !is_ident(ename) {
+                    return Err(spec_err(&format!("invalid enum name {ename:?}"), Some(ln), fn_opt));
+                }
+                if ename.contains("__") {
+                    return Err(spec_err(&format!("`enum` name {ename:?} must not contain '__'"), Some(ln), fn_opt));
+                }
+                let evals: Vec<String> = rhs
+                    .split('|')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                let ev_limit = schema.limits.max_enum_values.min(MAX_DOMAIN_VALUES);
+                if evals.is_empty() || evals.len() > ev_limit {
+                    return Err(DeclError::limit(format!(
+                        "enum {ename:?} value count must be in 1..{ev_limit}"
+                    )));
+                }
+                let mut seen_ev = HashSet::new();
+                for v in &evals {
+                    if !is_enum_val_ident(v) {
+                        return Err(spec_err(&format!("invalid enum value {v:?} in {ename:?}"), Some(ln), fn_opt));
+                    }
+                    if v.contains("__") {
+                        return Err(spec_err(&format!("`enum` value {v:?} must not contain '__'"), Some(ln), fn_opt));
+                    }
+                    if RESERVED_BASE.contains(&v.as_str()) {
+                        return Err(spec_err(&format!("enum value {v:?} in {ename:?} is reserved"), Some(ln), fn_opt));
+                    }
+                    if !seen_ev.insert(v.as_str()) {
+                        return Err(spec_err(&format!("duplicate value {v:?} in enum {ename:?}"), Some(ln), fn_opt));
+                    }
+                }
+                enums.push((ename.to_string(), evals));
+            }
+            "pool" => {
+                if rest.contains('{') && rest.contains('}') {
+                    parse_pool_block(rest, ln, fn_opt, &mut pools, &mut pool_map)?;
+                } else if rest.contains('{') {
+                    pool_acc = Some((ln, sl.file.clone(), rest.to_string()));
+                } else {
+                    return Err(spec_err("`pool` requires `{ <fields> }`", Some(ln), fn_opt));
+                }
+            }
+            "queue" => {
+                let parts: Vec<&str> = rest.split_whitespace().collect();
+                let Some(of_pos) = parts.iter().position(|&p| p == "of") else {
+                    return Err(spec_err(
+                        "`queue` syntax: `queue <name> cap <N> of (<item1>, <item2>, ...)`",
+                        Some(ln),
+                        fn_opt,
+                    ));
+                };
+                if parts.len() < 5 || parts[1] != "cap" || of_pos != 3 {
+                    return Err(spec_err(
+                        "`queue` syntax: `queue <name> cap <N> of (<item1>, <item2>, ...)`",
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                let qname = parts[0];
+                let cap_s = parts[2];
+                if !is_ident(qname) || qname.contains("__") {
+                    return Err(spec_err(&format!("invalid queue name {qname:?}"), Some(ln), fn_opt));
+                }
+                if queue_map.contains_key(qname) {
+                    return Err(spec_err(&format!("duplicate queue {qname:?}"), Some(ln), fn_opt));
+                }
+                if queues.len() >= schema.limits.max_queues {
+                    return Err(DeclError::limit(format!(
+                        "queue count exceeds `max_queues`={}",
+                        schema.limits.max_queues
+                    )));
+                }
+                let cap: usize = cap_s
+                    .parse()
+                    .ok()
+                    .filter(|_| cap_s.bytes().all(|b| b.is_ascii_digit()))
+                    .ok_or_else(|| spec_err(&format!("invalid queue capacity {cap_s:?}"), Some(ln), fn_opt))?;
+                if cap < 1 || cap > schema.limits.max_queue_cap {
+                    return Err(spec_err(
+                        &format!("queue {qname:?} cap {cap} must be in 1..{}", schema.limits.max_queue_cap),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                let max_iw = schema.limits.max_int_width.min(MAX_DOMAIN_VALUES);
+                if cap + 1 > max_iw {
+                    return Err(DeclError::limit(format!(
+                        "queue {qname:?} cap+1 exceeds `max_int_width`={max_iw}"
+                    )));
+                }
+                let after_of = parts[of_pos + 1..].join(" ");
+                let trimmed = after_of.trim();
+                let inner = trimmed
+                    .strip_prefix('(')
+                    .and_then(|s| s.strip_suffix(')'))
+                    .unwrap_or(trimmed);
+                let qitems: Vec<String> = inner
+                    .replace(',', " ")
+                    .replace('|', " ")
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect();
+                let ev_limit = schema.limits.max_enum_values.min(MAX_DOMAIN_VALUES);
+                if qitems.is_empty() || qitems.len() + 1 > ev_limit {
+                    return Err(DeclError::limit(format!(
+                        "queue {qname:?} items count {} invalid (must be 1..{})",
+                        qitems.len(),
+                        ev_limit - 1
+                    )));
+                }
+                let mut seen_qi = HashSet::new();
+                for it in &qitems {
+                    if !is_enum_val_ident(it) || it.contains("__") {
+                        return Err(spec_err(&format!("invalid queue item {it:?} in {qname:?}"), Some(ln), fn_opt));
+                    }
+                    if it == "none" || RESERVED_BASE.contains(&it.as_str()) {
+                        return Err(spec_err(&format!("queue item {it:?} in {qname:?} is reserved (`none` cannot be queued)"), Some(ln), fn_opt));
+                    }
+                    if !seen_qi.insert(it.as_str()) {
+                        return Err(spec_err(&format!("duplicate item {it:?} in queue {qname:?}"), Some(ln), fn_opt));
+                    }
+                }
+                queue_map.insert(qname.to_string(), queues.len());
+                queues.push(QueueDef {
+                    name: qname.to_string(),
+                    cap,
+                    items: qitems,
+                });
+            }
+            "bag" => {
+                let parts: Vec<&str> = rest.split_whitespace().collect();
+                let Some(of_pos) = parts.iter().position(|&p| p == "of") else {
+                    return Err(spec_err(
+                        "`bag` syntax: `bag <name> cap <N> of (<item1>, <item2>, ...)`",
+                        Some(ln),
+                        fn_opt,
+                    ));
+                };
+                if parts.len() < 5 || parts[1] != "cap" || of_pos != 3 {
+                    return Err(spec_err(
+                        "`bag` syntax: `bag <name> cap <N> of (<item1>, <item2>, ...)`",
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                let bname = parts[0];
+                let cap_s = parts[2];
+                if !is_ident(bname) || bname.contains("__") {
+                    return Err(spec_err(&format!("invalid bag name {bname:?}"), Some(ln), fn_opt));
+                }
+                if bag_map.contains_key(bname) {
+                    return Err(spec_err(&format!("duplicate bag {bname:?}"), Some(ln), fn_opt));
+                }
+                if bags.len() >= schema.limits.max_bags {
+                    return Err(DeclError::limit(format!(
+                        "bag count exceeds `max_bags`={}",
+                        schema.limits.max_bags
+                    )));
+                }
+                let cap: usize = cap_s
+                    .parse()
+                    .ok()
+                    .filter(|_| cap_s.bytes().all(|b| b.is_ascii_digit()))
+                    .ok_or_else(|| spec_err(&format!("invalid bag capacity {cap_s:?}"), Some(ln), fn_opt))?;
+                if cap < 1 || cap > schema.limits.max_bag_cap {
+                    return Err(spec_err(
+                        &format!("bag {bname:?} cap {cap} must be in 1..{}", schema.limits.max_bag_cap),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                let max_iw = schema.limits.max_int_width.min(MAX_DOMAIN_VALUES);
+                if cap + 1 > max_iw {
+                    return Err(DeclError::limit(format!(
+                        "bag {bname:?} cap+1 exceeds `max_int_width`={max_iw}"
+                    )));
+                }
+                let after_of = parts[of_pos + 1..].join(" ");
+                let trimmed = after_of.trim();
+                let inner = trimmed
+                    .strip_prefix('(')
+                    .and_then(|s| s.strip_suffix(')'))
+                    .unwrap_or(trimmed);
+                let bitems: Vec<String> = inner
+                    .replace(',', " ")
+                    .replace('|', " ")
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect();
+                if bitems.is_empty() || bitems.len() > schema.limits.max_bag_items {
+                    return Err(DeclError::limit(format!(
+                        "bag {bname:?} items count {} invalid (must be 1..`max_bag_items`={})",
+                        bitems.len(),
+                        schema.limits.max_bag_items
+                    )));
+                }
+                let mut seen_bi = HashSet::new();
+                for it in &bitems {
+                    if !is_enum_val_ident(it) || it.contains("__") {
+                        return Err(spec_err(&format!("invalid bag item {it:?} in {bname:?}"), Some(ln), fn_opt));
+                    }
+                    if RESERVED_BASE.contains(&it.as_str()) {
+                        return Err(spec_err(&format!("bag item {it:?} in {bname:?} is reserved"), Some(ln), fn_opt));
+                    }
+                    if !seen_bi.insert(it.as_str()) {
+                        return Err(spec_err(&format!("duplicate item {it:?} in bag {bname:?}"), Some(ln), fn_opt));
+                    }
+                }
+                bag_map.insert(bname.to_string(), bags.len());
+                bags.push(BagDef {
+                    name: bname.to_string(),
+                    cap,
+                    items: bitems,
+                });
+            }
+            "assume" | "rule" => {
+                if rest.is_empty() {
+                    return Err(spec_err(&format!("`{head}` requires an expression"), Some(ln), fn_opt));
+                }
+                assume_raw.push(RawLine { ln, fn_opt: sl.file.clone(), rest: rest.to_string() });
+            }
+            "init" => {
+                if rest.is_empty() {
+                    return Err(spec_err(&format!("`{head}` requires an expression"), Some(ln), fn_opt));
+                }
+                init_raw.push(RawLine { ln, fn_opt: sl.file.clone(), rest: rest.to_string() });
+            }
+            "deny" => deny_raw.push(RawKv { ln, fn_opt: sl.file.clone(), head: head.to_string(), rest: rest.to_string() }),
+            "transition" => tr_raw.push(RawKv { ln, fn_opt: sl.file.clone(), head: head.to_string(), rest: rest.to_string() }),
+            "action" => act_raw.push(RawKv { ln, fn_opt: sl.file.clone(), head: head.to_string(), rest: rest.to_string() }),
+            "trans" => {
+                if rest.is_empty() {
+                    return Err(spec_err(&format!("`{head}` requires an expression"), Some(ln), fn_opt));
+                }
+                raw_trans_raw.push(RawLine { ln, fn_opt: sl.file.clone(), rest: rest.to_string() });
+            }
+            "forbid" => {
+                if rest.is_empty() {
+                    return Err(spec_err(&format!("`{head}` requires an expression"), Some(ln), fn_opt));
+                }
+                forbid_raw.push(RawLine { ln, fn_opt: sl.file.clone(), rest: rest.to_string() });
+            }
+            "eventually" => {
+                if rest.is_empty() {
+                    return Err(spec_err(&format!("`{head}` requires an expression"), Some(ln), fn_opt));
+                }
+                ev_raw.push(RawLine { ln, fn_opt: sl.file.clone(), rest: rest.to_string() });
+            }
+            "always_eventually" => {
+                if rest.is_empty() {
+                    return Err(spec_err(&format!("`{head}` requires `<trig> -> <goal>`"), Some(ln), fn_opt));
+                }
+                ae_raw.push(RawLine { ln, fn_opt: sl.file.clone(), rest: rest.to_string() });
+            }
+            "fair" | "weak_fair" | "strong_fair" => {
+                if rest.is_empty() {
+                    return Err(spec_err(&format!("`{head}` requires an action or expression"), Some(ln), fn_opt));
+                }
+                fair_raw.push((canon.to_string(), ln, sl.file.clone(), rest.to_string()));
+            }
+            other => {
+                return Err(spec_err(&format!("unhandled directive {other:?}"), Some(ln), fn_opt));
+            }
+        }
+    }
+
+    if let Some((p_ln, p_fn, _)) = pool_acc {
+        return Err(spec_err("unclosed '{' in `pool`", Some(p_ln), p_fn.as_deref()));
+    }
+
+    let final_mode = mode.unwrap_or_else(|| schema.default_mode.clone());
+    let final_steps = steps.unwrap_or(schema.default_steps);
+
+    // Structural validation
+    let state_list = match states {
+        Some(sl) => sl,
+        None => {
+            if schema.features.state_machine {
+                return Err(spec_err(
+                    &format!("missing required `{}` directive", schema.keywords["states"]),
+                    None,
+                    opts.source_name,
+                ));
+            }
+            Vec::new()
+        }
+    };
+    if schema.features.state_machine && schema.features.initial_required && initial_state.is_none() {
+        return Err(spec_err(
+            &format!("missing required `{}` directive", schema.keywords["initial"]),
+            None,
+            opts.source_name,
+        ));
+    }
+    if let Some(ref init_st) = initial_state {
+        if !state_list.iter().any(|s| s == init_st) {
+            return Err(spec_err(
+                &format!(
+                    "`{}` state {:?} not declared in `{}`{}",
+                    schema.keywords["initial"],
+                    init_st,
+                    schema.keywords["states"],
+                    did_you_mean(init_st, state_list.iter().map(String::as_str))
+                ),
+                None,
+                opts.source_name,
+            ));
+        }
+    }
+    let role_list = roles.unwrap_or_default();
+    let role_set: HashSet<String> = role_list.iter().cloned().collect();
+    for (uname, uroles) in &users {
+        if role_set.is_empty() {
+            return Err(spec_err(
+                &format!("`user {uname}` declared without `roles` directive"),
+                None,
+                opts.source_name,
+            ));
+        }
+        for r in uroles {
+            if !role_set.contains(r) {
+                return Err(spec_err(
+                    &format!(
+                        "user {uname:?} references unknown role {r:?}{}",
+                        did_you_mean(r, role_list.iter().map(String::as_str))
+                    ),
+                    None,
+                    opts.source_name,
+                ));
+            }
+        }
+    }
+    let rec_list = records.unwrap_or_default();
+    if !rec_list.is_empty() && users.is_empty() {
+        return Err(spec_err("`records` requires at least one `user` directive", None, opts.source_name));
+    }
+
+    // Aggregate limits
+    let pool_flags: usize = pools
+        .iter()
+        .map(|p| p.size * p.fields.iter().filter(|f| matches!(f.kind, PoolFieldKind::Bool)).count())
+        .sum();
+    let pool_ints: usize = pools
+        .iter()
+        .map(|p| p.size * p.fields.iter().filter(|f| matches!(f.kind, PoolFieldKind::Int(_, _))).count())
+        .sum();
+    let pool_enums: usize = pools
+        .iter()
+        .map(|p| p.size * p.fields.iter().filter(|f| matches!(f.kind, PoolFieldKind::Enum(_))).count())
+        .sum();
+    let queue_ints = queues.len();
+    let queue_enums: usize = queues.iter().map(|q| q.cap).sum();
+    let bag_ints: usize = bags.iter().map(|b| 1 + b.items.len()).sum();
+
+    let total_flags = flags.len() + vars_bool.len() + pool_flags;
+    if total_flags > schema.limits.max_flags {
+        return Err(DeclError::limit(format!(
+            "{total_flags} flags/bools exceeds `max_flags`={}",
+            schema.limits.max_flags
+        )));
+    }
+    let total_ints = counters.len() + ints.len() + pool_ints + queue_ints + bag_ints;
+    if total_ints > schema.limits.max_ints {
+        return Err(DeclError::limit(format!(
+            "{total_ints} counters/ints exceeds `max_ints`={}",
+            schema.limits.max_ints
+        )));
+    }
+    let total_enums = usize::from(!state_list.is_empty()) + rec_list.len() + enums.len() + pool_enums + queue_enums;
+    if total_enums > schema.limits.max_enums {
+        return Err(DeclError::limit(format!(
+            "{total_enums} enum/state/record vars exceeds `max_enums`={}",
+            schema.limits.max_enums
+        )));
+    }
+
+    // Identifier disjointness
+    let mut reserved_vars: HashSet<String> = RESERVED_BASE.iter().map(|s| (*s).to_string()).collect();
+    if !users.is_empty() || !rec_list.is_empty() {
+        for s in ["none", "actor", "has_role"] {
+            reserved_vars.insert(s.to_string());
+        }
+    }
+    if schema.features.pools {
+        for s in ["forall", "exists", "count", "in"] {
+            reserved_vars.insert(s.to_string());
+        }
+    }
+    if schema.features.queues {
+        reserved_vars.insert("none".to_string());
+    }
+    if schema.features.state_machine {
+        reserved_vars.insert("state".to_string());
+        for ck in CLAUSE_KEYWORDS {
+            if *ck != "havoc" && *ck != "apply" {
+                reserved_vars.insert((*ck).to_string());
+            }
+        }
+        reserved_vars.insert(schema.keywords["havoc"].clone());
+        reserved_vars.insert(schema.keywords["apply"].clone());
+        if schema.features.queues {
+            for k in QUEUE_CLAUSE_KEYWORDS {
+                reserved_vars.insert((*k).to_string());
+            }
+        }
+        if schema.features.bags {
+            for k in BAG_CLAUSE_KEYWORDS {
+                reserved_vars.insert((*k).to_string());
+            }
+        }
+    }
+
+    let mut all_names: HashSet<String> = HashSet::new();
+    let mut all_xry: HashSet<String> = HashSet::new();
+    fn check_var_name(
+        vname: &str,
+        xname: &str,
+        reserved_vars: &HashSet<String>,
+        schema: &DeclarativeSchema,
+        all_names: &mut HashSet<String>,
+        all_xry: &mut HashSet<String>,
+        source_name: Option<&str>,
+    ) -> Result<(), DeclError> {
+        if reserved_vars.contains(vname) {
+            return Err(spec_err(&format!("variable name {vname:?} is reserved"), None, source_name));
+        }
+        if schema.expr_macros.contains_key(vname) {
+            return Err(spec_err(
+                &format!("identifier {vname:?} collides with expression macro `{vname}`"),
+                None,
+                source_name,
+            ));
+        }
+        if !all_names.insert(vname.to_string()) {
+            return Err(spec_err(&format!("duplicate variable/record name {vname:?}"), None, source_name));
+        }
+        if !all_xry.insert(xname.to_string()) {
+            return Err(spec_err(&format!("internal lowered variable name collision: {xname:?}"), None, source_name));
+        }
+        Ok(())
+    }
+
+    if !state_list.is_empty() {
+        all_names.insert("state".to_string());
+        all_xry.insert("wf_state".to_string());
+    }
+    for f in &flags { check_var_name(f, &format!("flg_{f}"), &reserved_vars, schema, &mut all_names, &mut all_xry, opts.source_name)?; }
+    for v in &vars_bool { check_var_name(v, &format!("var_{v}"), &reserved_vars, schema, &mut all_names, &mut all_xry, opts.source_name)?; }
+    for (c, _, _) in &counters { check_var_name(c, &format!("cnt_{c}"), &reserved_vars, schema, &mut all_names, &mut all_xry, opts.source_name)?; }
+    for (iv, _, _) in &ints { check_var_name(iv, &format!("int_{iv}"), &reserved_vars, schema, &mut all_names, &mut all_xry, opts.source_name)?; }
+    for (e, _) in &enums { check_var_name(e, &format!("enm_{e}"), &reserved_vars, schema, &mut all_names, &mut all_xry, opts.source_name)?; }
+    for r in &rec_list { check_var_name(r, &format!("rec_{r}"), &reserved_vars, schema, &mut all_names, &mut all_xry, opts.source_name)?; }
+    for p in &pools {
+        if reserved_vars.contains(&p.name) {
+            return Err(spec_err(&format!("pool name {:?} is reserved", p.name), None, opts.source_name));
+        }
+        if schema.expr_macros.contains_key(&p.name) {
+            return Err(spec_err(
+                &format!("identifier {:?} collides with expression macro `{}`", p.name, p.name),
+                None,
+                opts.source_name,
+            ));
+        }
+        if !all_names.insert(p.name.clone()) {
+            return Err(spec_err(&format!("duplicate variable/container name {:?}", p.name), None, opts.source_name));
+        }
+    }
+    for q in &queues {
+        if reserved_vars.contains(&q.name) {
+            return Err(spec_err(&format!("queue name {:?} is reserved", q.name), None, opts.source_name));
+        }
+        if schema.expr_macros.contains_key(&q.name) {
+            return Err(spec_err(
+                &format!("identifier {:?} collides with expression macro `{}`", q.name, q.name),
+                None,
+                opts.source_name,
+            ));
+        }
+        if !all_names.insert(q.name.clone()) {
+            return Err(spec_err(&format!("duplicate variable/container name {:?}", q.name), None, opts.source_name));
+        }
+    }
+    for b in &bags {
+        if reserved_vars.contains(&b.name) {
+            return Err(spec_err(&format!("bag name {:?} is reserved", b.name), None, opts.source_name));
+        }
+        if schema.expr_macros.contains_key(&b.name) {
+            return Err(spec_err(
+                &format!("identifier {:?} collides with expression macro `{}`", b.name, b.name),
+                None,
+                opts.source_name,
+            ));
+        }
+        if !all_names.insert(b.name.clone()) {
+            return Err(spec_err(&format!("duplicate variable/container name {:?}", b.name), None, opts.source_name));
+        }
+    }
+    for (uname, _) in &users {
+        if all_names.contains(uname) {
+            return Err(spec_err(&format!("user {uname:?} collides with variable name"), None, opts.source_name));
+        }
+        if schema.expr_macros.contains_key(uname) {
+            return Err(spec_err(
+                &format!("user {uname:?} collides with expression macro `{uname}`"),
+                None,
+                opts.source_name,
+            ));
+        }
+    }
+    for rname in &role_list {
+        if all_names.contains(rname) {
+            return Err(spec_err(&format!("role {rname:?} collides with variable name"), None, opts.source_name));
+        }
+        if schema.expr_macros.contains_key(rname) {
+            return Err(spec_err(
+                &format!("role {rname:?} collides with expression macro `{rname}`"),
+                None,
+                opts.source_name,
+            ));
+        }
+    }
+
+    // Build decls table
+    let mut decls: Vec<VarDecl> = Vec::new();
+    let mut decl_idx_by_domain: HashMap<String, usize> = HashMap::new();
+    let add_decl = |d: VarDecl, decls: &mut Vec<VarDecl>, map: &mut HashMap<String, usize>| {
+        let idx = decls.len();
+        map.insert(d.domain_name.clone(), idx);
+        decls.push(d);
+    };
+
+    if !state_list.is_empty() {
+        let xvals: Vec<String> = state_list.iter().map(|s| format!("st_{s}")).collect();
+        add_decl(
+            VarDecl {
+                domain_name: "state".to_string(),
+                xry_name: "wf_state".to_string(),
+                kind: VarKind::State,
+                values: VarValues::Strings(state_list.clone()),
+                xry_values: VarValues::Strings(xvals),
+                is_internal: false,
+                is_container_internal: false,
+            },
+            &mut decls,
+            &mut decl_idx_by_domain,
+        );
+    }
+    for f in &flags {
+        add_decl(
+            VarDecl {
+                domain_name: f.clone(),
+                xry_name: format!("flg_{f}"),
+                kind: VarKind::Flag,
+                values: VarValues::Empty,
+                xry_values: VarValues::Empty,
+                is_internal: false,
+                is_container_internal: false,
+            },
+            &mut decls,
+            &mut decl_idx_by_domain,
+        );
+    }
+    for v in &vars_bool {
+        add_decl(
+            VarDecl {
+                domain_name: v.clone(),
+                xry_name: format!("var_{v}"),
+                kind: VarKind::Var,
+                values: VarValues::Empty,
+                xry_values: VarValues::Empty,
+                is_internal: false,
+                is_container_internal: false,
+            },
+            &mut decls,
+            &mut decl_idx_by_domain,
+        );
+    }
+    for (c, lo, hi) in &counters {
+        let vals: Vec<i64> = (*lo..=*hi).collect();
+        add_decl(
+            VarDecl {
+                domain_name: c.clone(),
+                xry_name: format!("cnt_{c}"),
+                kind: VarKind::Counter,
+                values: VarValues::Ints(vals.clone()),
+                xry_values: VarValues::Ints(vals),
+                is_internal: false,
+                is_container_internal: false,
+            },
+            &mut decls,
+            &mut decl_idx_by_domain,
+        );
+    }
+    for (iv, lo, hi) in &ints {
+        let vals: Vec<i64> = (*lo..=*hi).collect();
+        add_decl(
+            VarDecl {
+                domain_name: iv.clone(),
+                xry_name: format!("int_{iv}"),
+                kind: VarKind::Int,
+                values: VarValues::Ints(vals.clone()),
+                xry_values: VarValues::Ints(vals),
+                is_internal: false,
+                is_container_internal: false,
+            },
+            &mut decls,
+            &mut decl_idx_by_domain,
+        );
+    }
+    for (e, evs) in &enums {
+        let xvals: Vec<String> = evs.iter().map(|v| format!("ev_{v}")).collect();
+        add_decl(
+            VarDecl {
+                domain_name: e.clone(),
+                xry_name: format!("enm_{e}"),
+                kind: VarKind::Enum,
+                values: VarValues::Strings(evs.clone()),
+                xry_values: VarValues::Strings(xvals),
+                is_internal: false,
+                is_container_internal: false,
+            },
+            &mut decls,
+            &mut decl_idx_by_domain,
+        );
+    }
+    for r in &rec_list {
+        let mut vals = vec!["none".to_string()];
+        for (u, _) in &users {
+            vals.push(u.clone());
+        }
+        let xvals: Vec<String> = vals.iter().map(|u| format!("u_{u}")).collect();
+        add_decl(
+            VarDecl {
+                domain_name: r.clone(),
+                xry_name: format!("rec_{r}"),
+                kind: VarKind::Record,
+                values: VarValues::Strings(vals),
+                xry_values: VarValues::Strings(xvals),
+                is_internal: false,
+                is_container_internal: false,
+            },
+            &mut decls,
+            &mut decl_idx_by_domain,
+        );
+    }
+    for p in &pools {
+        for idx in 0..p.size {
+            for pf in &p.fields {
+                let dname = format!("{}__{idx}__{}", p.name, pf.name);
+                let xname = format!("pl_{}_{}__{idx}__{}", p.name.len(), p.name, pf.name);
+                if !all_xry.insert(xname.clone()) {
+                    return Err(spec_err(&format!("internal pool variable collision: {xname:?}"), None, opts.source_name));
+                }
+                let (vk, vals, xvals) = match &pf.kind {
+                    PoolFieldKind::Bool => (VarKind::Var, VarValues::Empty, VarValues::Empty),
+                    PoolFieldKind::Enum(evs) => (
+                        VarKind::Enum,
+                        VarValues::Strings(evs.clone()),
+                        VarValues::Strings(evs.iter().map(|v| format!("ev_{v}")).collect()),
+                    ),
+                    PoolFieldKind::Int(lo, hi) => {
+                        let iv: Vec<i64> = (*lo..=*hi).collect();
+                        (VarKind::Int, VarValues::Ints(iv.clone()), VarValues::Ints(iv))
+                    }
+                };
+                add_decl(
+                    VarDecl {
+                        domain_name: dname,
+                        xry_name: xname,
+                        kind: vk,
+                        values: vals,
+                        xry_values: xvals,
+                        is_internal: true,
+                        is_container_internal: false,
+                    },
+                    &mut decls,
+                    &mut decl_idx_by_domain,
+                );
+            }
+        }
+    }
+    for q in &queues {
+        let len_dname = format!("{}__len", q.name);
+        let len_xname = format!("q_{}_{}__len", q.name.len(), q.name);
+        if !all_xry.insert(len_xname.clone()) {
+            return Err(spec_err(&format!("internal queue variable collision: {len_xname:?}"), None, opts.source_name));
+        }
+        let lvals: Vec<i64> = (0..=(q.cap as i64)).collect();
+        add_decl(
+            VarDecl {
+                domain_name: len_dname,
+                xry_name: len_xname,
+                kind: VarKind::Int,
+                values: VarValues::Ints(lvals.clone()),
+                xry_values: VarValues::Ints(lvals),
+                is_internal: true,
+                is_container_internal: true,
+            },
+            &mut decls,
+            &mut decl_idx_by_domain,
+        );
+        let mut svals = vec!["none".to_string()];
+        svals.extend(q.items.iter().cloned());
+        let sxvals: Vec<String> = svals.iter().map(|v| format!("ev_{v}")).collect();
+        for k in 0..q.cap {
+            let sdname = format!("{}__slot_{k}", q.name);
+            let sxname = format!("q_{}_{}__slot_{k}", q.name.len(), q.name);
+            if !all_xry.insert(sxname.clone()) {
+                return Err(spec_err(&format!("internal queue variable collision: {sxname:?}"), None, opts.source_name));
+            }
+            add_decl(
+                VarDecl {
+                    domain_name: sdname,
+                    xry_name: sxname,
+                    kind: VarKind::Enum,
+                    values: VarValues::Strings(svals.clone()),
+                    xry_values: VarValues::Strings(sxvals.clone()),
+                    is_internal: true,
+                    is_container_internal: true,
+                },
+                &mut decls,
+                &mut decl_idx_by_domain,
+            );
+        }
+    }
+    for b in &bags {
+        let len_dname = format!("{}__len", b.name);
+        let len_xname = format!("b_{}_{}__len", b.name.len(), b.name);
+        if !all_xry.insert(len_xname.clone()) {
+            return Err(spec_err(&format!("internal bag variable collision: {len_xname:?}"), None, opts.source_name));
+        }
+        let bvals: Vec<i64> = (0..=(b.cap as i64)).collect();
+        add_decl(
+            VarDecl {
+                domain_name: len_dname,
+                xry_name: len_xname,
+                kind: VarKind::Int,
+                values: VarValues::Ints(bvals.clone()),
+                xry_values: VarValues::Ints(bvals.clone()),
+                is_internal: true,
+                is_container_internal: true,
+            },
+            &mut decls,
+            &mut decl_idx_by_domain,
+        );
+        for item in &b.items {
+            let cdname = format!("{}__cnt_{item}", b.name);
+            let cxname = format!("b_{}_{}__cnt_{item}", b.name.len(), b.name);
+            if !all_xry.insert(cxname.clone()) {
+                return Err(spec_err(&format!("internal bag variable collision: {cxname:?}"), None, opts.source_name));
+            }
+            add_decl(
+                VarDecl {
+                    domain_name: cdname,
+                    xry_name: cxname,
+                    kind: VarKind::Int,
+                    values: VarValues::Ints(bvals.clone()),
+                    xry_values: VarValues::Ints(bvals.clone()),
+                    is_internal: true,
+                    is_container_internal: true,
+                },
+                &mut decls,
+                &mut decl_idx_by_domain,
+            );
+        }
+    }
+
+    if decls.is_empty() {
+        return Err(spec_err("spec declares no state variables", None, opts.source_name));
+    }
+
+    if matches!(final_mode.as_str(), "ltl" | "ltl_complete") && final_steps < 1 {
+        return Err(spec_err(
+            &format!("mode {final_mode:?} requires `{} >= 1` for lasso loop detection", schema.keywords["steps"]),
+            None,
+            opts.source_name,
+        ));
+    }
+
+    let state_set: HashSet<String> = state_list.iter().cloned().collect();
+    let user_set: HashSet<String> = users.iter().map(|(u, _)| u.clone()).collect();
+    let rec_set: HashSet<String> = rec_list.iter().cloned().collect();
+    let pools_by_name: HashMap<String, PoolDef> = pools.iter().map(|p| (p.name.clone(), p.clone())).collect();
+    let queues_by_name: HashMap<String, QueueDef> = queues.iter().map(|q| (q.name.clone(), q.clone())).collect();
+    let bags_by_name: HashMap<String, BagDef> = bags.iter().map(|b| (b.name.clone(), b.clone())).collect();
+
+    let mut active_container_kws = HashSet::new();
+    if schema.features.queues {
+        for k in QUEUE_CLAUSE_KEYWORDS {
+            active_container_kws.insert((*k).to_string());
+        }
+    }
+    if schema.features.bags {
+        for k in BAG_CLAUSE_KEYWORDS {
+            active_container_kws.insert((*k).to_string());
+        }
+    }
+
+    let mut existing_syms_bt: BTreeSet<String> = BTreeSet::new();
+    for k in decl_idx_by_domain.keys() { existing_syms_bt.insert(k.clone()); }
+    for s in &state_list { existing_syms_bt.insert(s.clone()); }
+    for r in &role_list { existing_syms_bt.insert(r.clone()); }
+    for (u, _) in &users { existing_syms_bt.insert(u.clone()); }
+    for r in &rec_list { existing_syms_bt.insert(r.clone()); }
+    for p in &pools { existing_syms_bt.insert(p.name.clone()); }
+    for q in &queues { existing_syms_bt.insert(q.name.clone()); }
+    for b in &bags { existing_syms_bt.insert(b.name.clone()); }
+    for em in schema.expr_macros.keys() { existing_syms_bt.insert(em.clone()); }
+    let existing_syms_hs: HashSet<String> = existing_syms_bt.iter().cloned().collect();
+
+    let parse_env = ParseExprEnv {
+        decls: &decls,
+        decl_idx_by_domain: &decl_idx_by_domain,
+        states: &state_set,
+        roles: &role_set,
+        users: &user_set,
+        records: &rec_set,
+        pools: &pools_by_name,
+        queues: &queues_by_name,
+        bags: &bags_by_name,
+        expr_macros: &schema.expr_macros,
+        pools_enabled: schema.features.pools,
+        queues_enabled: schema.features.queues,
+        bags_enabled: schema.features.bags,
+        expr_macro_overrides: &opts.expr_macro_overrides,
+    };
+
+    let mut fresh_bv_counter = 0usize;
+    let mut used_expr_macros: Vec<String> = Vec::new();
+    let mut used_effect_macros: Vec<String> = Vec::new();
+    let mut used_macros: Vec<String> = Vec::new();
+
+    fn run_parse_expr_fn(
+        raw_s: &str,
+        ln: Option<usize>,
+        fn_opt: Option<&str>,
+        where_ctx: &str,
+        allow_next: bool,
+        allow_actor: bool,
+        bvs: &HashMap<String, (String, usize)>,
+        fctr: &mut usize,
+        parse_env: &ParseExprEnv<'_>,
+        existing_syms_hs: &HashSet<String>,
+        used_expr_macros: &mut Vec<String>,
+    ) -> Result<(BoolExpr, HashSet<String>, HashSet<String>), DeclError> {
+        let res = parse_expr(
+            raw_s,
+            ln,
+            fn_opt,
+            where_ctx,
+            parse_env,
+            allow_next,
+            allow_actor,
+            bvs,
+            fctr,
+            existing_syms_hs,
+        )
+        .map_err(|e| e.decl)?;
+        for em in res.used_expr_macros {
+            if !used_expr_macros.contains(&em) {
+                used_expr_macros.push(em);
+            }
+        }
+        Ok((res.expr, res.modified_xry, res.next_containers))
+    }
+
+    // Initializations
+    let empty_bvs = HashMap::new();
+    let mut inits: Vec<BoolExpr> = Vec::new();
+    if let Some(ref init_st) = initial_state {
+        inits.push(BoolExpr::StateEq {
+            state: init_st.clone(),
+            positive: true,
+            is_next: false,
+        });
+    }
+    if schema.features.flags_init_false {
+        for f in &flags {
+            inits.push(BoolExpr::BoolRef {
+                name: f.clone(),
+                positive: false,
+                is_next: false,
+            });
+        }
+    }
+    for (cname, lo, hi) in &counters {
+        let cinit = if *lo <= 0 && 0 <= *hi { 0 } else { *lo };
+        inits.push(BoolExpr::IntCmp {
+            op: "==".to_string(),
+            lhs: IntExpr::Var {
+                name: cname.clone(),
+                is_next: false,
+            },
+            rhs: IntExpr::Const(cinit),
+        });
+    }
+    for r in &rec_list {
+        inits.push(BoolExpr::RecEqUser {
+            slot: r.clone(),
+            user: "none".to_string(),
+            positive: true,
+            is_next: false,
+        });
+    }
+    for p in &pools {
+        for idx in 0..p.size {
+            for pf in &p.fields {
+                let dname = format!("{}__{idx}__{}", p.name, pf.name);
+                match &pf.default {
+                    PoolFieldDefault::Bool(b) => {
+                        inits.push(BoolExpr::BoolRef {
+                            name: dname,
+                            positive: *b,
+                            is_next: false,
+                        });
+                    }
+                    PoolFieldDefault::Str(s) => {
+                        inits.push(BoolExpr::EnumEq {
+                            var: dname,
+                            value: s.clone(),
+                            positive: true,
+                            is_next: false,
+                        });
+                    }
+                    PoolFieldDefault::Int(n) => {
+                        inits.push(BoolExpr::IntCmp {
+                            op: "==".to_string(),
+                            lhs: IntExpr::Var { name: dname, is_next: false },
+                            rhs: IntExpr::Const(*n),
+                        });
+                    }
+                    PoolFieldDefault::None => {}
+                }
+            }
+        }
+    }
+    for q in &queues {
+        inits.push(BoolExpr::IntCmp {
+            op: "==".to_string(),
+            lhs: IntExpr::Var {
+                name: format!("{}__len", q.name),
+                is_next: false,
+            },
+            rhs: IntExpr::Const(0),
+        });
+        for k in 0..q.cap {
+            inits.push(BoolExpr::EnumEq {
+                var: format!("{}__slot_{k}", q.name),
+                value: "none".to_string(),
+                positive: true,
+                is_next: false,
+            });
+        }
+    }
+    for b in &bags {
+        inits.push(BoolExpr::IntCmp {
+            op: "==".to_string(),
+            lhs: IntExpr::Var {
+                name: format!("{}__len", b.name),
+                is_next: false,
+            },
+            rhs: IntExpr::Const(0),
+        });
+        for item in &b.items {
+            inits.push(BoolExpr::IntCmp {
+                op: "==".to_string(),
+                lhs: IntExpr::Var {
+                    name: format!("{}__cnt_{item}", b.name),
+                    is_next: false,
+                },
+                rhs: IntExpr::Const(0),
+            });
+        }
+    }
+    for ir in &init_raw {
+        let (e, _, _) = run_parse_expr_fn(
+            &ir.rest,
+            Some(ir.ln),
+            ir.fn_opt.as_deref(),
+            "init",
+            false,
+            false,
+            &empty_bvs,
+            &mut fresh_bv_counter,
+            &parse_env,
+            &existing_syms_hs,
+            &mut used_expr_macros,
+        )?;
+        inits.push(e);
+    }
+
+    // Assumes (defaults first, then user assumes/rules)
+    let mut assumes: Vec<BoolExpr> = Vec::new();
+    for da in &schema.defaults_assumes {
+        let exp = expand_alpha_template(da, &mut fresh_bv_counter, &existing_syms_bt)?;
+        let (e, _, _) = run_parse_expr_fn(
+            &exp,
+            None,
+            None,
+            "default assume",
+            false,
+            false,
+            &empty_bvs,
+            &mut fresh_bv_counter,
+            &parse_env,
+            &existing_syms_hs,
+            &mut used_expr_macros,
+        )?;
+        assumes.push(e);
+    }
+    for ar in &assume_raw {
+        let (e, _, _) = run_parse_expr_fn(
+            &ar.rest,
+            Some(ar.ln),
+            ar.fn_opt.as_deref(),
+            "assume",
+            false,
+            false,
+            &empty_bvs,
+            &mut fresh_bv_counter,
+            &parse_env,
+            &existing_syms_hs,
+            &mut used_expr_macros,
+        )?;
+        assumes.push(e);
+    }
+
+    // Helper: _parse_tr_params
+    let parse_tr_params = |hdr: &str, ln: usize, fn_opt: Option<&str>| -> Result<(String, Vec<(String, String)>), DeclError> {
+        let Some(lp) = hdr.find('(') else {
+            let nm = hdr.trim();
+            if !is_ident(nm) {
+                return Err(spec_err(&format!("invalid transition/action name {nm:?}"), Some(ln), fn_opt));
+            }
+            return Ok((nm.to_string(), Vec::new()));
+        };
+        if !hdr.ends_with(')') {
+            return Err(spec_err(&format!("invalid parameterized header {hdr:?}"), Some(ln), fn_opt));
+        }
+        if !schema.features.pools {
+            return Err(spec_err(
+                "parameterized transitions/actions require `pools` feature to be enabled",
+                Some(ln),
+                fn_opt,
+            ));
+        }
+        let nm = hdr[..lp].trim();
+        let params_raw = hdr[lp + 1..hdr.len() - 1].trim();
+        if !is_ident(nm) {
+            return Err(spec_err(&format!("invalid transition/action name {nm:?}"), Some(ln), fn_opt));
+        }
+        if params_raw.is_empty() {
+            return Err(spec_err(&format!("empty parameter list in `{nm}()`"), Some(ln), fn_opt));
+        }
+        let mut pdefs = Vec::new();
+        let mut seen_pv = HashSet::new();
+        for piece in params_raw.split(',') {
+            let p_str = piece.trim();
+            let toks: Vec<&str> = p_str.split_whitespace().collect();
+            if toks.len() != 3 || !is_ident(toks[0]) || toks[1] != "in" || !is_ident(toks[2]) {
+                return Err(spec_err(
+                    &format!("invalid parameter {p_str:?} in `{nm}(...)`; expected `<var> in <pool>`"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            let (vname, pname) = (toks[0], toks[2]);
+            if vname.contains("__") {
+                return Err(spec_err(&format!("parameter {vname:?} must not contain '__'"), Some(ln), fn_opt));
+            }
+            if !seen_pv.insert(vname.to_string()) {
+                return Err(spec_err(&format!("duplicate parameter {vname:?} in `{nm}`"), Some(ln), fn_opt));
+            }
+            if !pools_by_name.contains_key(pname) {
+                return Err(spec_err(
+                    &format!(
+                        "parameterized `{nm}`: unknown pool {pname:?}{}",
+                        did_you_mean(pname, pools_by_name.keys().map(String::as_str))
+                    ),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            if reserved_vars.contains(vname)
+                || matches!(vname, "in" | "forall" | "exists" | "count" | "actor" | "none" | "has_role" | "state")
+                || decl_idx_by_domain.contains_key(vname)
+                || pools_by_name.contains_key(vname)
+                || queues_by_name.contains_key(vname)
+                || bags_by_name.contains_key(vname)
+                || schema.expr_macros.contains_key(vname)
+                || state_set.contains(vname)
+                || role_set.contains(vname)
+                || user_set.contains(vname)
+                || rec_set.contains(vname)
+            {
+                return Err(spec_err(
+                    &format!("parameter {vname:?} collides with a reserved keyword or declared symbol"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            pdefs.push((vname.to_string(), pname.to_string()));
+        }
+        Ok((nm.to_string(), pdefs))
+    };
+
+    // Helper: _expand_clause_bundle (effect macro expansion)
+    fn expand_clause_bundle<'a>(
+        who_label: &str,
+        clauses: HashMap<String, String>,
+        container_ops: Vec<(String, String)>,
+        apply_calls: Vec<String>,
+        bound_vars: &HashMap<String, (String, usize)>,
+        allow_actor: bool,
+        ln: Option<usize>,
+        fn_opt: Option<&str>,
+        stack: &[String],
+        schema: &DeclarativeSchema,
+        parse_env: &ParseExprEnv<'a>,
+        existing_syms_bt: &BTreeSet<String>,
+        existing_syms_hs: &HashSet<String>,
+        active_container_kws: &HashSet<String>,
+        disabled_effect_macros: &HashSet<String>,
+        used_effect_macros: &mut Vec<String>,
+        used_expr_macros: &mut Vec<String>,
+        fresh_bv_counter: &mut usize,
+    ) -> Result<
+        (
+            HashMap<String, Vec<(String, HashMap<String, (String, usize)>)>>,
+            Vec<(String, String)>,
+        ),
+        DeclError,
+    > {
+        let mut grouped: HashMap<String, Vec<(String, HashMap<String, (String, usize)>)>> = HashMap::new();
+        for (k, v) in clauses {
+            grouped.entry(k).or_default().push((v, bound_vars.clone()));
+        }
+        let mut all_cops = container_ops;
+        let apply_kw_surf = &schema.keywords["apply"];
+        for ac in apply_calls {
+            let Some((ename, raw_args)) = split_balanced_call(&ac) else {
+                return Err(spec_err(
+                    &format!("{who_label}: invalid `{apply_kw_surf}` call {ac:?}"),
+                    ln,
+                    fn_opt,
+                ));
+            };
+            let Some(emacro) = schema.effect_macros.get(&ename) else {
+                return Err(spec_err(
+                    &format!(
+                        "{who_label}: unknown effect macro {ename:?}{}",
+                        did_you_mean(&ename, schema.effect_macros.keys().map(String::as_str))
+                    ),
+                    ln,
+                    fn_opt,
+                ));
+            };
+            if stack.contains(&ename) {
+                let mut chain = stack.to_vec();
+                chain.push(ename);
+                return Err(spec_err(
+                    &format!("{who_label}: cyclic `{apply_kw_surf}` reference: {}", chain.join(" -> ")),
+                    ln,
+                    fn_opt,
+                ));
+            }
+            let subs = validate_macro_args(
+                &ename,
+                &emacro.params,
+                &emacro.distinct_params,
+                &raw_args,
+                parse_env,
+                bound_vars,
+                true,
+                &mut |e_s, w_s| {
+                    let res = parse_expr(
+                        e_s,
+                        ln,
+                        fn_opt,
+                        w_s,
+                        parse_env,
+                        true,
+                        allow_actor,
+                        bound_vars,
+                        fresh_bv_counter,
+                        existing_syms_hs,
+                    )?;
+                    for em in res.used_expr_macros {
+                        if !used_expr_macros.contains(&em) {
+                            used_expr_macros.push(em);
+                        }
+                    }
+                    Ok(())
+                },
+                ln,
+                fn_opt,
+            )
+            .map_err(|e| e.decl)?;
+
+            if !used_effect_macros.contains(&ename) {
+                used_effect_macros.push(ename.clone());
+            }
+            if disabled_effect_macros.contains(&ename) {
+                continue;
+            }
+
+            let mut callee_bvs = HashMap::new();
+            let mut final_subs = subs;
+            if !bound_vars.is_empty() && !final_subs.is_empty() {
+                let mut non_bv_lhs: HashSet<String> = parse_env.decl_idx_by_domain.keys().cloned().collect();
+                non_bv_lhs.insert("state".to_string());
+                non_bv_lhs.insert("actor".to_string());
+                for r in parse_env.records {
+                    non_bv_lhs.insert(r.clone());
+                }
+                let mut bv_rename = HashMap::new();
+                let mut bv_keys: Vec<String> = bound_vars.keys().cloned().collect();
+                bv_keys.sort();
+                for bv in bv_keys {
+                    let cbv = loop {
+                        let cand = format!("_cbv{}", *fresh_bv_counter);
+                        *fresh_bv_counter += 1;
+                        if !existing_syms_hs.contains(&cand) && !bound_vars.contains_key(&cand) {
+                            break cand;
+                        }
+                    };
+                    callee_bvs.insert(cbv.clone(), bound_vars[&bv].clone());
+                    bv_rename.insert(bv, cbv);
+                }
+                let mut renamed = HashMap::new();
+                for (pk, pv) in final_subs {
+                    renamed.insert(
+                        pk,
+                        rename_caller_bound_vars_in_arg(&pv, &bv_rename, &non_bv_lhs, ln, fn_opt)?,
+                    );
+                }
+                final_subs = renamed;
+            }
+
+            let mut nxt_stack = stack.to_vec();
+            nxt_stack.push(ename);
+            for cl_tmpl in &emacro.clauses {
+                let alpha_cl = expand_alpha_template(cl_tmpl, fresh_bv_counter, existing_syms_bt)?;
+                let cl_exp = substitute_placeholders(&alpha_cl, &final_subs);
+                let sub_parsed = parse_transition_clauses(
+                    &cl_exp,
+                    ln,
+                    fn_opt,
+                    active_container_kws,
+                    Some(&schema.keywords["havoc"]),
+                    Some(&schema.keywords["apply"]),
+                )?;
+                let (sub_grouped, sub_cops) = expand_clause_bundle(
+                    who_label,
+                    sub_parsed.clauses,
+                    sub_parsed.container_ops,
+                    sub_parsed.apply_calls,
+                    &callee_bvs,
+                    allow_actor,
+                    ln,
+                    fn_opt,
+                    &nxt_stack,
+                    schema,
+                    parse_env,
+                    existing_syms_bt,
+                    existing_syms_hs,
+                    active_container_kws,
+                    disabled_effect_macros,
+                    used_effect_macros,
+                    used_expr_macros,
+                    fresh_bv_counter,
+                )?;
+                for (sk, sv_list) in sub_grouped {
+                    grouped.entry(sk).or_default().extend(sv_list);
+                }
+                all_cops.extend(sub_cops);
+            }
+        }
+        Ok((grouped, all_cops))
+    }
+
+    // Helper: _compile_clauses
+    struct CompiledClauses {
+        guard_parts: Vec<BoolExpr>,
+        eff_parts: Vec<BoolExpr>,
+        mod_xry: HashSet<String>,
+        rec_slots: Vec<String>,
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_clauses_fn(
+        who_label: &str,
+        body: &str,
+        bound_vars: &HashMap<String, (String, usize)>,
+        allow_records: bool,
+        allow_actor: bool,
+        ln: usize,
+        fn_opt: Option<&str>,
+        schema: &DeclarativeSchema,
+        parse_env: &ParseExprEnv<'_>,
+        existing_syms_bt: &BTreeSet<String>,
+        existing_syms_hs: &HashSet<String>,
+        active_container_kws: &HashSet<String>,
+        disabled_effect_macros: &HashSet<String>,
+        used_effect_macros: &mut Vec<String>,
+        used_expr_macros: &mut Vec<String>,
+        fresh_bv_counter: &mut usize,
+    ) -> Result<CompiledClauses, DeclError> {
+        let decls = parse_env.decls;
+        let decl_idx_by_domain = parse_env.decl_idx_by_domain;
+        let rec_set = parse_env.records;
+        let pools_by_name = parse_env.pools;
+        let queues_by_name = parse_env.queues;
+        let bags_by_name = parse_env.bags;
+        let mut guard_parts = Vec::new();
+        let mut eff_parts = Vec::new();
+        let mut mod_xry = HashSet::new();
+        let parsed = parse_transition_clauses(
+            body,
+            Some(ln),
+            fn_opt,
+            active_container_kws,
+            Some(&schema.keywords["havoc"]),
+            Some(&schema.keywords["apply"]),
+        )?;
+        let (grouped, all_cops) = expand_clause_bundle(
+            who_label,
+            parsed.clauses,
+            parsed.container_ops,
+            parsed.apply_calls,
+            bound_vars,
+            allow_actor,
+            Some(ln),
+            fn_opt,
+            &[],
+            schema,
+            parse_env,
+            existing_syms_bt,
+            existing_syms_hs,
+            active_container_kws,
+            disabled_effect_macros,
+            used_effect_macros,
+            used_expr_macros,
+            fresh_bv_counter,
+        )?;
+
+        let parse_target_list = |txt: &str, what: &str, bvs: &HashMap<String, (String, usize)>| -> Result<Vec<String>, DeclError> {
+            let raw_items = split_target_refs(txt).map_err(|e| spec_err(&e.message, Some(ln), fn_opt))?;
+            let mut out = Vec::with_capacity(raw_items.len());
+            for tok in raw_items {
+                out.push(resolve_target_ref_name(&tok, what, pools_by_name, bvs, Some(ln), fn_opt)?);
+            }
+            Ok(out)
+        };
+
+        if let Some(whens) = grouped.get("when") {
+            for (wv, w_bvs) in whens {
+                let (w_ast, _, _) = run_parse_expr_fn(
+                    wv,
+                    Some(ln),
+                    fn_opt,
+                    &format!("{who_label} when"),
+                    false,
+                    allow_actor,
+                    w_bvs,
+                    fresh_bv_counter,
+                    parse_env,
+                    existing_syms_hs,
+                    used_expr_macros,
+                )?;
+                guard_parts.push(w_ast);
+            }
+        }
+
+        let mut set_bools: HashSet<String> = HashSet::new();
+        if let Some(sets) = grouped.get("set") {
+            for (sv, s_bvs) in sets {
+                for t in parse_target_list(sv, "set", s_bvs)? {
+                    set_bools.insert(t);
+                }
+            }
+        }
+        let mut clr_bools: HashSet<String> = HashSet::new();
+        if let Some(clrs) = grouped.get("clear") {
+            for (cv, c_bvs) in clrs {
+                for t in parse_target_list(cv, "clear", c_bvs)? {
+                    clr_bools.insert(t);
+                }
+            }
+        }
+        let mut overlap_b: Vec<&str> = set_bools.intersection(&clr_bools).map(String::as_str).collect();
+        overlap_b.sort_unstable();
+        if !overlap_b.is_empty() {
+            return Err(spec_err(
+                &format!("{who_label} both sets and clears {}", overlap_b.join(", ")),
+                Some(ln),
+                fn_opt,
+            ));
+        }
+        let mut union_b: Vec<String> = set_bools.union(&clr_bools).cloned().collect();
+        union_b.sort();
+        for bname in union_b {
+            let Some(&didx) = decl_idx_by_domain.get(&bname) else {
+                return Err(spec_err(&format!("{who_label}: unknown boolean {bname:?}"), Some(ln), fn_opt));
+            };
+            let bd = &decls[didx];
+            if !matches!(bd.kind, VarKind::Flag | VarKind::Var) {
+                return Err(spec_err(&format!("{who_label}: unknown boolean {bname:?}"), Some(ln), fn_opt));
+            }
+            mod_xry.insert(bd.xry_name.clone());
+            eff_parts.push(BoolExpr::BoolRef {
+                name: bname.clone(),
+                positive: set_bools.contains(&bname),
+                is_next: true,
+            });
+        }
+
+        let mut inc_ints = Vec::new();
+        if let Some(incs) = grouped.get("inc") {
+            for (iv, i_bvs) in incs { inc_ints.extend(parse_target_list(iv, "inc", i_bvs)?); }
+        }
+        let mut dec_ints = Vec::new();
+        if let Some(decs) = grouped.get("dec") {
+            for (dv, d_bvs) in decs { dec_ints.extend(parse_target_list(dv, "dec", d_bvs)?); }
+        }
+        let mut rst_ints = Vec::new();
+        if let Some(rsts) = grouped.get("reset") {
+            for (rv, r_bvs) in rsts { rst_ints.extend(parse_target_list(rv, "reset", r_bvs)?); }
+        }
+        let mut seen_int_ops = HashSet::new();
+        for (kind_op, lst) in [("inc", inc_ints), ("dec", dec_ints), ("reset", rst_ints)] {
+            for iname in lst {
+                if !seen_int_ops.insert(iname.clone()) {
+                    return Err(spec_err(
+                        &format!("{who_label} modifies counter/int {iname:?} multiple times"),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                let Some(&didx) = decl_idx_by_domain.get(&iname) else {
+                    return Err(spec_err(&format!("{who_label}: unknown counter/int {iname:?}"), Some(ln), fn_opt));
+                };
+                let id_decl = &decls[didx];
+                if !matches!(id_decl.kind, VarKind::Counter | VarKind::Int) {
+                    return Err(spec_err(&format!("{who_label}: unknown counter/int {iname:?}"), Some(ln), fn_opt));
+                }
+                let VarValues::Ints(ref vals) = id_decl.values else { unreachable!() };
+                let (lo, hi) = (*vals.first().unwrap(), *vals.last().unwrap());
+                mod_xry.insert(id_decl.xry_name.clone());
+                match kind_op {
+                    "inc" => {
+                        guard_parts.push(BoolExpr::IntCmp {
+                            op: "<".to_string(),
+                            lhs: IntExpr::Var { name: iname.clone(), is_next: false },
+                            rhs: IntExpr::Const(hi),
+                        });
+                        eff_parts.push(BoolExpr::IntCmp {
+                            op: "==".to_string(),
+                            lhs: IntExpr::Var { name: iname.clone(), is_next: true },
+                            rhs: IntExpr::Bin {
+                                op: '+',
+                                lhs: Box::new(IntExpr::Var { name: iname, is_next: false }),
+                                rhs: Box::new(IntExpr::Const(1)),
+                            },
+                        });
+                    }
+                    "dec" => {
+                        guard_parts.push(BoolExpr::IntCmp {
+                            op: ">".to_string(),
+                            lhs: IntExpr::Var { name: iname.clone(), is_next: false },
+                            rhs: IntExpr::Const(lo),
+                        });
+                        eff_parts.push(BoolExpr::IntCmp {
+                            op: "==".to_string(),
+                            lhs: IntExpr::Var { name: iname.clone(), is_next: true },
+                            rhs: IntExpr::Bin {
+                                op: '-',
+                                lhs: Box::new(IntExpr::Var { name: iname, is_next: false }),
+                                rhs: Box::new(IntExpr::Const(1)),
+                            },
+                        });
+                    }
+                    _ => {
+                        let rval = if lo <= 0 && 0 <= hi { 0 } else { lo };
+                        eff_parts.push(BoolExpr::IntCmp {
+                            op: "==".to_string(),
+                            lhs: IntExpr::Var { name: iname, is_next: true },
+                            rhs: IntExpr::Const(rval),
+                        });
+                    }
+                }
+            }
+        }
+
+        let mut rec_slots = Vec::new();
+        if let Some(recs) = grouped.get("record") {
+            for (rv, _) in recs {
+                for sname in parse_ident_list(rv, "record", Some(ln), fn_opt)? {
+                    if !rec_slots.contains(&sname) { rec_slots.push(sname); }
+                }
+            }
+        }
+        let mut clr_rec_slots = Vec::new();
+        if let Some(crecs) = grouped.get("clear_record") {
+            for (rv, _) in crecs {
+                for sname in parse_ident_list(rv, "clear_record", Some(ln), fn_opt)? {
+                    if !clr_rec_slots.contains(&sname) { clr_rec_slots.push(sname); }
+                }
+            }
+        }
+        if (!rec_slots.is_empty() || !clr_rec_slots.is_empty()) && !allow_records {
+            return Err(spec_err(
+                &format!("`record`/`clear_record` require at least one `{}`", schema.keywords["user"]),
+                Some(ln),
+                fn_opt,
+            ));
+        }
+        let mut overlap_r: Vec<&str> = rec_slots
+            .iter()
+            .filter(|s| clr_rec_slots.contains(s))
+            .map(String::as_str)
+            .collect();
+        overlap_r.sort_unstable();
+        if !overlap_r.is_empty() {
+            return Err(spec_err(
+                &format!("{who_label} both records and clears {}", overlap_r.join(", ")),
+                Some(ln),
+                fn_opt,
+            ));
+        }
+        for sname in rec_slots.iter().chain(clr_rec_slots.iter()) {
+            if !rec_set.contains(sname) {
+                return Err(spec_err(&format!("{who_label}: unknown record slot {sname:?}"), Some(ln), fn_opt));
+            }
+            mod_xry.insert(decls[decl_idx_by_domain[sname]].xry_name.clone());
+        }
+        for sname in clr_rec_slots {
+            eff_parts.push(BoolExpr::RecEqUser {
+                slot: sname,
+                user: "none".to_string(),
+                positive: true,
+                is_next: true,
+            });
+        }
+
+        // Container ops
+        let mut seen_containers = HashSet::new();
+        for (kw, val) in all_cops {
+            let val_norm = val.replace(',', " ");
+            let toks: Vec<&str> = val_norm.split_whitespace().collect();
+            if toks.is_empty() {
+                return Err(spec_err(&format!("{who_label}: `{kw}` requires a container name"), Some(ln), fn_opt));
+            }
+            let cname = toks[0];
+            if !seen_containers.insert(cname.to_string()) {
+                return Err(spec_err(
+                    &format!("{who_label} modifies container {cname:?} multiple times"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            if let Some(q) = queues_by_name.get(cname) {
+                let mark_q = |mod_x: &mut HashSet<String>| {
+                    mod_x.insert(decls[decl_idx_by_domain[&format!("{cname}__len")]].xry_name.clone());
+                    for k in 0..q.cap {
+                        mod_x.insert(decls[decl_idx_by_domain[&format!("{cname}__slot_{k}")]].xry_name.clone());
+                    }
+                };
+                if kw == "enqueue" {
+                    if toks.len() != 2 {
+                        return Err(spec_err(&format!("{who_label}: `enqueue {cname} <item>` expects exactly 1 item"), Some(ln), fn_opt));
+                    }
+                    let item = toks[1];
+                    if !q.items.iter().any(|x| x == item) {
+                        return Err(spec_err(
+                            &format!("{who_label}: unknown item {item:?} for queue {cname:?}{}", did_you_mean(item, q.items.iter().map(String::as_str))),
+                            Some(ln),
+                            fn_opt,
+                        ));
+                    }
+                    mark_q(&mut mod_xry);
+                    let qlen = format!("{cname}__len");
+                    guard_parts.push(BoolExpr::IntCmp {
+                        op: "<".to_string(),
+                        lhs: IntExpr::Var { name: qlen.clone(), is_next: false },
+                        rhs: IntExpr::Const(q.cap as i64),
+                    });
+                    eff_parts.push(BoolExpr::IntCmp {
+                        op: "==".to_string(),
+                        lhs: IntExpr::Var { name: qlen.clone(), is_next: true },
+                        rhs: IntExpr::Bin {
+                            op: '+',
+                            lhs: Box::new(IntExpr::Var { name: qlen.clone(), is_next: false }),
+                            rhs: Box::new(IntExpr::Const(1)),
+                        },
+                    });
+                    for k in 0..q.cap {
+                        let sd = format!("{cname}__slot_{k}");
+                        eff_parts.push(BoolExpr::Imp(
+                            Box::new(BoolExpr::IntCmp {
+                                op: "==".to_string(),
+                                lhs: IntExpr::Var { name: qlen.clone(), is_next: false },
+                                rhs: IntExpr::Const(k as i64),
+                            }),
+                            Box::new(BoolExpr::EnumEq {
+                                var: sd.clone(),
+                                value: item.to_string(),
+                                positive: true,
+                                is_next: true,
+                            }),
+                        ));
+                        eff_parts.push(BoolExpr::Imp(
+                            Box::new(BoolExpr::IntCmp {
+                                op: "!=".to_string(),
+                                lhs: IntExpr::Var { name: qlen.clone(), is_next: false },
+                                rhs: IntExpr::Const(k as i64),
+                            }),
+                            Box::new(BoolExpr::Unchanged(vec![sd])),
+                        ));
+                    }
+                } else if kw == "dequeue" {
+                    let qitem = match toks.len() {
+                        1 => None,
+                        2 => {
+                            let item = toks[1];
+                            if !q.items.iter().any(|x| x == item) {
+                                return Err(spec_err(
+                                    &format!("{who_label}: unknown item {item:?} for queue {cname:?}{}", did_you_mean(item, q.items.iter().map(String::as_str))),
+                                    Some(ln),
+                                    fn_opt,
+                                ));
+                            }
+                            Some(item)
+                        }
+                        _ => return Err(spec_err(&format!("{who_label}: `dequeue {cname} [<item>]` takes at most 1 item"), Some(ln), fn_opt)),
+                    };
+                    mark_q(&mut mod_xry);
+                    let qlen = format!("{cname}__len");
+                    guard_parts.push(BoolExpr::IntCmp {
+                        op: ">".to_string(),
+                        lhs: IntExpr::Var { name: qlen.clone(), is_next: false },
+                        rhs: IntExpr::Const(0),
+                    });
+                    if let Some(it) = qitem {
+                        guard_parts.push(BoolExpr::EnumEq {
+                            var: format!("{cname}__slot_0"),
+                            value: it.to_string(),
+                            positive: true,
+                            is_next: false,
+                        });
+                    }
+                    eff_parts.push(BoolExpr::IntCmp {
+                        op: "==".to_string(),
+                        lhs: IntExpr::Var { name: qlen.clone(), is_next: true },
+                        rhs: IntExpr::Bin {
+                            op: '-',
+                            lhs: Box::new(IntExpr::Var { name: qlen, is_next: false }),
+                            rhs: Box::new(IntExpr::Const(1)),
+                        },
+                    });
+                    for k in 0..(q.cap - 1) {
+                        eff_parts.push(BoolExpr::EnumEqEnum {
+                            var1: format!("{cname}__slot_{k}"),
+                            var2: format!("{cname}__slot_{}", k + 1),
+                            positive: true,
+                            is_next1: true,
+                            is_next2: false,
+                        });
+                    }
+                    eff_parts.push(BoolExpr::EnumEq {
+                        var: format!("{cname}__slot_{}", q.cap - 1),
+                        value: "none".to_string(),
+                        positive: true,
+                        is_next: true,
+                    });
+                } else {
+                    return Err(spec_err(&format!("{who_label}: `{kw}` is only supported on bags, not queue {cname:?}"), Some(ln), fn_opt));
+                }
+            } else if let Some(b) = bags_by_name.get(cname) {
+                if toks.len() != 2 {
+                    if kw == "dequeue" && toks.len() == 1 {
+                        return Err(spec_err(&format!("{who_label}: bag needs `dequeue {cname} <item>`"), Some(ln), fn_opt));
+                    }
+                    return Err(spec_err(&format!("{who_label}: `{kw} {cname} <item>` expects exactly 1 item"), Some(ln), fn_opt));
+                }
+                let item = toks[1];
+                if !b.items.iter().any(|x| x == item) {
+                    return Err(spec_err(
+                        &format!("{who_label}: unknown item {item:?} for bag {cname:?}{}", did_you_mean(item, b.items.iter().map(String::as_str))),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                let blen = format!("{cname}__len");
+                let bcnt = format!("{cname}__cnt_{item}");
+                mod_xry.insert(decls[decl_idx_by_domain[&blen]].xry_name.clone());
+                mod_xry.insert(decls[decl_idx_by_domain[&bcnt]].xry_name.clone());
+                match kw.as_str() {
+                    "enqueue" => {
+                        guard_parts.push(BoolExpr::IntCmp {
+                            op: "<".to_string(),
+                            lhs: IntExpr::Var { name: blen.clone(), is_next: false },
+                            rhs: IntExpr::Const(b.cap as i64),
+                        });
+                        eff_parts.push(BoolExpr::IntCmp {
+                            op: "==".to_string(),
+                            lhs: IntExpr::Var { name: blen.clone(), is_next: true },
+                            rhs: IntExpr::Bin { op: '+', lhs: Box::new(IntExpr::Var { name: blen, is_next: false }), rhs: Box::new(IntExpr::Const(1)) },
+                        });
+                        eff_parts.push(BoolExpr::IntCmp {
+                            op: "==".to_string(),
+                            lhs: IntExpr::Var { name: bcnt.clone(), is_next: true },
+                            rhs: IntExpr::Bin { op: '+', lhs: Box::new(IntExpr::Var { name: bcnt, is_next: false }), rhs: Box::new(IntExpr::Const(1)) },
+                        });
+                    }
+                    "dequeue" | "drop" => {
+                        guard_parts.push(BoolExpr::IntCmp {
+                            op: ">".to_string(),
+                            lhs: IntExpr::Var { name: bcnt.clone(), is_next: false },
+                            rhs: IntExpr::Const(0),
+                        });
+                        guard_parts.push(BoolExpr::IntCmp {
+                            op: ">".to_string(),
+                            lhs: IntExpr::Var { name: blen.clone(), is_next: false },
+                            rhs: IntExpr::Const(0),
+                        });
+                        eff_parts.push(BoolExpr::IntCmp {
+                            op: "==".to_string(),
+                            lhs: IntExpr::Var { name: blen.clone(), is_next: true },
+                            rhs: IntExpr::Bin { op: '-', lhs: Box::new(IntExpr::Var { name: blen, is_next: false }), rhs: Box::new(IntExpr::Const(1)) },
+                        });
+                        eff_parts.push(BoolExpr::IntCmp {
+                            op: "==".to_string(),
+                            lhs: IntExpr::Var { name: bcnt.clone(), is_next: true },
+                            rhs: IntExpr::Bin { op: '-', lhs: Box::new(IntExpr::Var { name: bcnt, is_next: false }), rhs: Box::new(IntExpr::Const(1)) },
+                        });
+                    }
+                    "duplicate" => {
+                        guard_parts.push(BoolExpr::IntCmp {
+                            op: ">".to_string(),
+                            lhs: IntExpr::Var { name: bcnt.clone(), is_next: false },
+                            rhs: IntExpr::Const(0),
+                        });
+                        guard_parts.push(BoolExpr::IntCmp {
+                            op: "<".to_string(),
+                            lhs: IntExpr::Var { name: blen.clone(), is_next: false },
+                            rhs: IntExpr::Const(b.cap as i64),
+                        });
+                        eff_parts.push(BoolExpr::IntCmp {
+                            op: "==".to_string(),
+                            lhs: IntExpr::Var { name: blen.clone(), is_next: true },
+                            rhs: IntExpr::Bin { op: '+', lhs: Box::new(IntExpr::Var { name: blen, is_next: false }), rhs: Box::new(IntExpr::Const(1)) },
+                        });
+                        eff_parts.push(BoolExpr::IntCmp {
+                            op: "==".to_string(),
+                            lhs: IntExpr::Var { name: bcnt.clone(), is_next: true },
+                            rhs: IntExpr::Bin { op: '+', lhs: Box::new(IntExpr::Var { name: bcnt, is_next: false }), rhs: Box::new(IntExpr::Const(1)) },
+                        });
+                    }
+                    _ => unreachable!(),
+                }
+            } else {
+                let mut cands: Vec<&str> = queues_by_name.keys().chain(bags_by_name.keys()).map(String::as_str).collect();
+                cands.sort_unstable();
+                return Err(spec_err(
+                    &format!("{who_label}: unknown queue/bag {cname:?}{}", did_you_mean(cname, cands)),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+        }
+
+        let structured_mod_xry = mod_xry.clone();
+        let mut seen_do_xry: HashSet<String> = HashSet::new();
+        let mut seen_do_containers: HashSet<String> = HashSet::new();
+        if let Some(dos) = grouped.get("do") {
+            for (dv, d_bvs) in dos {
+                let (do_expr, do_mods, do_nc) = run_parse_expr_fn(
+                    dv,
+                    Some(ln),
+                    fn_opt,
+                    &format!("{who_label} do"),
+                    true,
+                    false,
+                    d_bvs,
+                    fresh_bv_counter,
+                    parse_env,
+                    existing_syms_hs,
+                    used_expr_macros,
+                )?;
+                let overlap_do_s: Vec<&str> = do_mods.intersection(&structured_mod_xry).map(String::as_str).collect();
+                if !overlap_do_s.is_empty() {
+                    return Err(spec_err(
+                        &format!("{who_label}: `do` updates variable(s) already updated by structured clauses: {overlap_do_s:?}"),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                let overlap_dc: Vec<&str> = do_nc.intersection(&seen_containers).map(String::as_str).collect();
+                if !overlap_dc.is_empty() {
+                    return Err(spec_err(
+                        &format!("{who_label} modifies container {:?} in both container clause and `do`", overlap_dc[0]),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                if !do_mods.is_disjoint(&seen_do_xry) || !do_nc.is_disjoint(&seen_do_containers) {
+                    return Err(spec_err(
+                        &format!("{who_label}: multiple `do` clauses modify overlapping variables"),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                seen_do_xry.extend(do_mods.iter().cloned());
+                seen_do_containers.extend(do_nc);
+                mod_xry.extend(do_mods);
+                eff_parts.push(do_expr);
+            }
+        }
+
+        let explicit_mod_xry = mod_xry.clone();
+        let havoc_surf = &schema.keywords["havoc"];
+        if let Some(havs) = grouped.get("havoc") {
+            for (hv, h_bvs) in havs {
+                for hname in parse_target_list(hv, havoc_surf, h_bvs)? {
+                    if queues_by_name.contains_key(&hname) || bags_by_name.contains_key(&hname) || pools_by_name.contains_key(&hname) {
+                        return Err(spec_err(
+                            &format!("{who_label}: `{havoc_surf}` cannot target container/pool {hname:?}; list a specific `<pool>[idx].<field>`"),
+                            Some(ln),
+                            fn_opt,
+                        ));
+                    }
+                    let Some(&didx) = decl_idx_by_domain.get(&hname) else {
+                        let mut cands: Vec<&str> = decls
+                            .iter()
+                            .filter(|d| !d.is_internal && matches!(d.kind, VarKind::Flag | VarKind::Var | VarKind::Counter | VarKind::Int | VarKind::Enum | VarKind::Record))
+                            .map(|d| d.domain_name.as_str())
+                            .collect();
+                        cands.sort_unstable();
+                        return Err(spec_err(
+                            &format!("{who_label}: unknown `{havoc_surf}` target {hname:?}{}", did_you_mean(&hname, cands)),
+                            Some(ln),
+                            fn_opt,
+                        ));
+                    };
+                    let hd = &decls[didx];
+                    if hd.is_container_internal || !matches!(hd.kind, VarKind::Flag | VarKind::Var | VarKind::Counter | VarKind::Int | VarKind::Enum | VarKind::Record) {
+                        return Err(spec_err(
+                            &format!("{who_label}: {hname:?} is not a mutable state variable for `{havoc_surf}`"),
+                            Some(ln),
+                            fn_opt,
+                        ));
+                    }
+                    if explicit_mod_xry.contains(&hd.xry_name) {
+                        return Err(spec_err(
+                            &format!("{who_label}: variable {hname:?} cannot be both explicitly updated and in `{havoc_surf}`"),
+                            Some(ln),
+                            fn_opt,
+                        ));
+                    }
+                    mod_xry.insert(hd.xry_name.clone());
+                }
+            }
+        }
+
+        Ok(CompiledClauses {
+            guard_parts,
+            eff_parts,
+            mod_xry,
+            rec_slots,
+        })
+    }
+
+    // Build transitions + parameterized instances
+    struct ParsedTrEntry {
+        tname: String,
+        inst_name: String,
+        tr_roles: Vec<String>,
+        raw_guard: BoolExpr,
+        eff_parts: Vec<BoolExpr>,
+        mod_xry: HashSet<String>,
+        rec_slots: Vec<String>,
+    }
+    struct ParsedArrowAct {
+        inst_name: String,
+        guard: BoolExpr,
+        effect: BoolExpr,
+        mod_xry: HashSet<String>,
+    }
+
+    let mut parsed_tr_entries: Vec<ParsedTrEntry> = Vec::new();
+    let mut parsed_arrow_actions: Vec<ParsedArrowAct> = Vec::new();
+    let mut seen_tr_names: HashSet<String> = HashSet::new();
+    let mut param_tr_instances: HashMap<String, Vec<String>> = HashMap::new();
+
+    for tr in &tr_raw {
+        let Some((hdr_r, rest_r)) = tr.rest.split_once(':') else {
+            return Err(spec_err(
+                &format!("`{}` requires `<name>: <src> -> <dst> ...`", tr.head),
+                Some(tr.ln),
+                tr.fn_opt.as_deref(),
+            ));
+        };
+        let (tname, pdefs) = parse_tr_params(hdr_r.trim(), tr.ln, tr.fn_opt.as_deref())?;
+        if !seen_tr_names.insert(tname.clone()) {
+            return Err(spec_err(
+                &format!("duplicate transition/action name {tname:?}"),
+                Some(tr.ln),
+                tr.fn_opt.as_deref(),
+            ));
+        }
+        let body = rest_r.trim();
+        let Some((src_raw, after_arrow_r)) = body.split_once("->") else {
+            return Err(spec_err(
+                &format!("`{} {tname}` requires `<src> -> <dst>`", tr.head),
+                Some(tr.ln),
+                tr.fn_opt.as_deref(),
+            ));
+        };
+        let src = src_raw.trim();
+        if src != "*" && !state_set.contains(src) {
+            return Err(spec_err(
+                &format!("transition {tname:?}: unknown source state {src:?}{}", did_you_mean(src, state_list.iter().map(String::as_str))),
+                Some(tr.ln),
+                tr.fn_opt.as_deref(),
+            ));
+        }
+        let after_arrow = after_arrow_r.trim();
+        let mut after_split = after_arrow.splitn(2, char::is_whitespace);
+        let dst = after_split.next().unwrap_or("").trim();
+        if dst.is_empty() {
+            return Err(spec_err(&format!("transition {tname:?} missing destination state"), Some(tr.ln), tr.fn_opt.as_deref()));
+        }
+        if dst != "*" && !state_set.contains(dst) {
+            return Err(spec_err(
+                &format!("transition {tname:?}: unknown destination state {dst:?}{}", did_you_mean(dst, state_list.iter().map(String::as_str))),
+                Some(tr.ln),
+                tr.fn_opt.as_deref(),
+            ));
+        }
+        let mut tail = after_split.next().unwrap_or("").trim().to_string();
+
+        // Parse optional `by <roles>`
+        let mut tr_roles: Vec<String> = Vec::new();
+        if tail == "by" || tail.starts_with("by ") || tail.starts_with("by\t") {
+            if role_list.is_empty() {
+                return Err(spec_err(&format!("transition {tname:?}: `by` used without `roles` directive"), Some(tr.ln), tr.fn_opt.as_deref()));
+            }
+            let by_body = tail[2..].trim();
+            let mut stop_kws: HashSet<String> = CLAUSE_KEYWORDS
+                .iter()
+                .copied()
+                .filter(|&k| k != "havoc" && k != "apply")
+                .map(str::to_string)
+                .collect();
+            stop_kws.insert(schema.keywords["havoc"].clone());
+            stop_kws.insert(schema.keywords["apply"].clone());
+            stop_kws.extend(active_container_kws.iter().cloned());
+
+            let by_bytes = by_body.as_bytes();
+            let mut first_kw_pos = None;
+            let mut i = 0usize;
+            while i < by_bytes.len() {
+                let c = by_bytes[i];
+                if c.is_ascii_alphabetic() || c == b'_' {
+                    let mut j = i;
+                    while j < by_bytes.len() && (by_bytes[j].is_ascii_alphanumeric() || by_bytes[j] == b'_') {
+                        j += 1;
+                    }
+                    let prev_ok = i == 0 || by_body[..i].chars().next_back().map_or(false, char::is_whitespace);
+                    let next_ok = j < by_bytes.len() && by_body[j..].chars().next().map_or(false, char::is_whitespace);
+                    if prev_ok && next_ok && stop_kws.contains(&by_body[i..j]) {
+                        first_kw_pos = Some(i);
+                        break;
+                    }
+                    i = j;
+                } else {
+                    i += 1;
+                }
+            }
+            let (roles_part, rem_tail) = match first_kw_pos {
+                Some(idx) => (&by_body[..idx], by_body[idx..].trim().to_string()),
+                None => (by_body, String::new()),
+            };
+            tr_roles = parse_ident_list(roles_part.trim(), &format!("transition {tname} by"), Some(tr.ln), tr.fn_opt.as_deref())?;
+            if tr_roles.len() > 1 && users.is_empty() {
+                return Err(spec_err(
+                    &format!("transition {tname:?}: multiple roles in `by` require `user` declarations"),
+                    Some(tr.ln),
+                    tr.fn_opt.as_deref(),
+                ));
+            }
+            for r in &tr_roles {
+                if !role_set.contains(r) {
+                    return Err(spec_err(
+                        &format!("transition {tname:?}: unknown role {r:?}{}", did_you_mean(r, role_list.iter().map(String::as_str))),
+                        Some(tr.ln),
+                        tr.fn_opt.as_deref(),
+                    ));
+                }
+            }
+            tail = rem_tail;
+        } else if !role_list.is_empty() {
+            return Err(spec_err(
+                &format!("transition {tname:?}: missing required `by <role>` clause"),
+                Some(tr.ln),
+                tr.fn_opt.as_deref(),
+            ));
+        }
+
+        // Cartesian product of pool sizes
+        let mut combos: Vec<Vec<usize>> = vec![Vec::new()];
+        for (_, pname) in &pdefs {
+            let psize = pools_by_name[pname].size;
+            let mut nxt = Vec::with_capacity(combos.len() * psize);
+            for c in &combos {
+                for iv in 0..psize {
+                    let mut c2 = c.clone();
+                    c2.push(iv);
+                    nxt.push(c2);
+                }
+            }
+            combos = nxt;
+        }
+        let mut inst_names = Vec::new();
+        for combo in combos {
+            let (inst_name, bvs): (String, HashMap<String, (String, usize)>) = if pdefs.is_empty() {
+                (tname.clone(), HashMap::new())
+            } else {
+                let suf: Vec<String> = combo.iter().map(|i| i.to_string()).collect();
+                let mut m = HashMap::new();
+                for ((vn, pn), iv) in pdefs.iter().zip(combo.iter()) {
+                    m.insert(vn.clone(), (pn.clone(), *iv));
+                }
+                (format!("{tname}__{}", suf.join("__")), m)
+            };
+            inst_names.push(inst_name.clone());
+            let cc = compile_clauses_fn(
+                &format!("transition {inst_name:?}"),
+                &tail,
+                &bvs,
+                !users.is_empty(),
+                true,
+                tr.ln,
+                tr.fn_opt.as_deref(),
+                schema,
+                &parse_env,
+                &existing_syms_bt,
+                &existing_syms_hs,
+                &active_container_kws,
+                &opts.disabled_effect_macros,
+                &mut used_effect_macros,
+                &mut used_expr_macros,
+                &mut fresh_bv_counter,
+            )?;
+            let mut guard_parts = cc.guard_parts;
+            let mut eff_parts = cc.eff_parts;
+            let mut mod_xry = cc.mod_xry;
+            if src != "*" {
+                guard_parts.insert(0, BoolExpr::StateEq { state: src.to_string(), positive: true, is_next: false });
+            }
+            if dst != "*" {
+                eff_parts.insert(0, BoolExpr::StateEq { state: dst.to_string(), positive: true, is_next: true });
+                mod_xry.insert("wf_state".to_string());
+            }
+            parsed_tr_entries.push(ParsedTrEntry {
+                tname: tname.clone(),
+                inst_name,
+                tr_roles: tr_roles.clone(),
+                raw_guard: b_and(guard_parts),
+                eff_parts,
+                mod_xry,
+                rec_slots: cc.rec_slots,
+            });
+        }
+        if !pdefs.is_empty() {
+            param_tr_instances.insert(tname, inst_names);
+        }
+    }
+
+    // Actions (`action <name>: <guard> => <effect>` OR clauses)
+    for act in &act_raw {
+        let Some((hdr_r, rest_r)) = act.rest.split_once(':') else {
+            return Err(spec_err(
+                &format!("`{}` requires `<name>: <guard> => <effect>` or `<name>: <clauses>`", act.head),
+                Some(act.ln),
+                act.fn_opt.as_deref(),
+            ));
+        };
+        let (aname, pdefs) = parse_tr_params(hdr_r.trim(), act.ln, act.fn_opt.as_deref())?;
+        if !seen_tr_names.insert(aname.clone()) {
+            return Err(spec_err(
+                &format!("duplicate transition/action name {aname:?}"),
+                Some(act.ln),
+                act.fn_opt.as_deref(),
+            ));
+        }
+        let body = rest_r.trim();
+        let mut combos: Vec<Vec<usize>> = vec![Vec::new()];
+        for (_, pname) in &pdefs {
+            let psize = pools_by_name[pname].size;
+            let mut nxt = Vec::with_capacity(combos.len() * psize);
+            for c in &combos {
+                for iv in 0..psize {
+                    let mut c2 = c.clone();
+                    c2.push(iv);
+                    nxt.push(c2);
+                }
+            }
+            combos = nxt;
+        }
+        let mut inst_names = Vec::new();
+        for combo in combos {
+            let (inst_name, bvs): (String, HashMap<String, (String, usize)>) = if pdefs.is_empty() {
+                (aname.clone(), HashMap::new())
+            } else {
+                let suf: Vec<String> = combo.iter().map(|i| i.to_string()).collect();
+                let mut m = HashMap::new();
+                for ((vn, pn), iv) in pdefs.iter().zip(combo.iter()) {
+                    m.insert(vn.clone(), (pn.clone(), *iv));
+                }
+                (format!("{aname}__{}", suf.join("__")), m)
+            };
+            inst_names.push(inst_name.clone());
+            if let Some((g_str, e_str)) = body.split_once("=>") {
+                let g_trim = g_str.trim();
+                let e_trim = e_str.trim();
+                if g_trim.is_empty() || e_trim.is_empty() {
+                    return Err(spec_err(&format!("action {inst_name:?} needs `<guard> => <effect>`"), Some(act.ln), act.fn_opt.as_deref()));
+                }
+                let (g_ast, _, _) = run_parse_expr_fn(
+                    g_trim,
+                    Some(act.ln),
+                    act.fn_opt.as_deref(),
+                    &format!("action {inst_name:?} guard"),
+                    false,
+                    false,
+                    &bvs,
+                    &mut fresh_bv_counter,
+                    &parse_env,
+                    &existing_syms_hs,
+                    &mut used_expr_macros,
+                )?;
+                let (e_ast, e_mods, _) = run_parse_expr_fn(
+                    e_trim,
+                    Some(act.ln),
+                    act.fn_opt.as_deref(),
+                    &format!("action {inst_name:?} effect"),
+                    true,
+                    false,
+                    &bvs,
+                    &mut fresh_bv_counter,
+                    &parse_env,
+                    &existing_syms_hs,
+                    &mut used_expr_macros,
+                )?;
+                parsed_arrow_actions.push(ParsedArrowAct {
+                    inst_name,
+                    guard: g_ast,
+                    effect: e_ast,
+                    mod_xry: e_mods,
+                });
+            } else {
+                let cc = compile_clauses_fn(
+                    &format!("action {inst_name:?}"),
+                    body,
+                    &bvs,
+                    false,
+                    false,
+                    act.ln,
+                    act.fn_opt.as_deref(),
+                    schema,
+                    &parse_env,
+                    &existing_syms_bt,
+                    &existing_syms_hs,
+                    &active_container_kws,
+                    &opts.disabled_effect_macros,
+                    &mut used_effect_macros,
+                    &mut used_expr_macros,
+                    &mut fresh_bv_counter,
+                )?;
+                parsed_arrow_actions.push(ParsedArrowAct {
+                    inst_name,
+                    guard: b_and(cc.guard_parts),
+                    effect: b_and(cc.eff_parts),
+                    mod_xry: cc.mod_xry,
+                });
+            }
+        }
+        if !pdefs.is_empty() {
+            param_tr_instances.insert(aname, inst_names);
+        }
+    }
+
+    // `deny`
+    let mut denied_role_tr: HashSet<(String, String)> = HashSet::new();
+    let mut denied_user_tr: HashSet<(String, String)> = HashSet::new();
+    for dr in &deny_raw {
+        let parts: Vec<&str> = dr.rest.split_whitespace().collect();
+        if parts.len() != 2 {
+            return Err(spec_err("`deny` syntax: `deny <role|user> <transition>`", Some(dr.ln), dr.fn_opt.as_deref()));
+        }
+        let (who, tname) = (parts[0], parts[1]);
+        if !seen_tr_names.contains(tname) {
+            return Err(spec_err(
+                &format!("`deny`: unknown transition {tname:?}{}", did_you_mean(tname, seen_tr_names.iter().map(String::as_str))),
+                Some(dr.ln),
+                dr.fn_opt.as_deref(),
+            ));
+        }
+        if user_set.contains(who) {
+            denied_user_tr.insert((who.to_string(), tname.to_string()));
+        } else if role_set.contains(who) {
+            denied_role_tr.insert((who.to_string(), tname.to_string()));
+        } else {
+            let cands = users.iter().map(|(u, _)| u.as_str()).chain(role_list.iter().map(String::as_str));
+            return Err(spec_err(
+                &format!("`deny`: unknown role or user {who:?}{}", did_you_mean(who, cands)),
+                Some(dr.ln),
+                dr.fn_opt.as_deref(),
+            ));
+        }
+    }
+
+    // Expand transitions into actions + transition_meta
+    let mut actions: Vec<ActionDef> = Vec::new();
+    let mut action_xry_set: HashSet<String> = HashSet::new();
+    let mut transition_meta: HashMap<String, TransitionMeta> = HashMap::new();
+    let mut param_children_actions: HashMap<String, Vec<String>> = HashMap::new();
+
+    for pe in parsed_tr_entries {
+        let mut mod_sorted: Vec<String> = pe.mod_xry.into_iter().collect();
+        mod_sorted.sort();
+        if !users.is_empty() {
+            let elig_users: Vec<&str> = users
+                .iter()
+                .filter(|(uname, uroles)| {
+                    uroles.iter().any(|ur| pe.tr_roles.contains(ur))
+                        && !uroles.iter().any(|r| denied_role_tr.contains(&(r.clone(), pe.tname.clone())))
+                        && !denied_user_tr.contains(&(uname.clone(), pe.tname.clone()))
+                })
+                .map(|(u, _)| u.as_str())
+                .collect();
+            if elig_users.is_empty() {
+                let xname = format!("act_{}", pe.inst_name);
+                if !action_xry_set.insert(xname.clone()) {
+                    return Err(spec_err(&format!("internal action name collision: {xname:?}"), None, opts.source_name));
+                }
+                actions.push(ActionDef {
+                    xry_name: xname,
+                    label: pe.inst_name.clone(),
+                    guard: BoolExpr::Const(false),
+                    effect: BoolExpr::Const(true),
+                    modified: Vec::new(),
+                    is_stutter: false,
+                });
+                transition_meta.insert(
+                    pe.inst_name.clone(),
+                    TransitionMeta {
+                        name: pe.inst_name,
+                        roles: pe.tr_roles,
+                        raw_guard: pe.raw_guard,
+                        action_names: Vec::new(),
+                    },
+                );
+            } else {
+                let mut act_list = Vec::new();
+                for uname in elig_users {
+                    let xname = format!("act_{}_{}__{uname}", pe.inst_name.len(), pe.inst_name);
+                    if !action_xry_set.insert(xname.clone()) {
+                        return Err(spec_err(&format!("internal action name collision: {xname:?}"), None, opts.source_name));
+                    }
+                    let u_guard = substitute_actor_in_expr(&pe.raw_guard, uname);
+                    let mut u_eff_parts = pe.eff_parts.clone();
+                    for slot in &pe.rec_slots {
+                        u_eff_parts.push(BoolExpr::RecEqUser {
+                            slot: slot.clone(),
+                            user: uname.to_string(),
+                            positive: true,
+                            is_next: true,
+                        });
+                    }
+                    actions.push(ActionDef {
+                        xry_name: xname.clone(),
+                        label: format!("{} by {uname}", pe.inst_name),
+                        guard: u_guard,
+                        effect: b_and(u_eff_parts),
+                        modified: mod_sorted.clone(),
+                        is_stutter: false,
+                    });
+                    act_list.push(xname);
+                }
+                param_children_actions.entry(pe.tname.clone()).or_default().extend(act_list.iter().cloned());
+                transition_meta.insert(
+                    pe.inst_name.clone(),
+                    TransitionMeta {
+                        name: pe.inst_name,
+                        roles: pe.tr_roles,
+                        raw_guard: pe.raw_guard,
+                        action_names: act_list,
+                    },
+                );
+            }
+        } else {
+            let disabled = pe
+                .tr_roles
+                .iter()
+                .any(|r| denied_role_tr.contains(&(r.clone(), pe.tname.clone())));
+            let xname = format!("act_{}", pe.inst_name);
+            if !action_xry_set.insert(xname.clone()) {
+                return Err(spec_err(&format!("internal action name collision: {xname:?}"), None, opts.source_name));
+            }
+            let eff_fin = b_and(pe.eff_parts);
+            let (guard_fin, act_list) = if disabled {
+                (BoolExpr::Const(false), Vec::new())
+            } else {
+                let al = vec![xname.clone()];
+                param_children_actions.entry(pe.tname.clone()).or_default().extend(al.iter().cloned());
+                (pe.raw_guard.clone(), al)
+            };
+            let mod_fin = mod_sorted;
+            actions.push(ActionDef {
+                xry_name: xname,
+                label: pe.inst_name.clone(),
+                guard: guard_fin.clone(),
+                effect: eff_fin,
+                modified: mod_fin,
+                is_stutter: false,
+            });
+            transition_meta.insert(
+                pe.inst_name.clone(),
+                TransitionMeta {
+                    name: pe.inst_name,
+                    roles: pe.tr_roles,
+                    raw_guard: guard_fin,
+                    action_names: act_list,
+                },
+            );
+        }
+    }
+
+    for pa in parsed_arrow_actions {
+        let mut mod_sorted: Vec<String> = pa.mod_xry.into_iter().collect();
+        mod_sorted.sort();
+        let xname = format!("act_{}", pa.inst_name);
+        if !action_xry_set.insert(xname.clone()) {
+            return Err(spec_err(&format!("internal action name collision: {xname:?}"), None, opts.source_name));
+        }
+        actions.push(ActionDef {
+            xry_name: xname.clone(),
+            label: pa.inst_name.clone(),
+            guard: pa.guard.clone(),
+            effect: pa.effect,
+            modified: mod_sorted,
+            is_stutter: false,
+        });
+        transition_meta.insert(
+            pa.inst_name.clone(),
+            TransitionMeta {
+                name: pa.inst_name,
+                roles: Vec::new(),
+                raw_guard: pa.guard,
+                action_names: vec![xname],
+            },
+        );
+    }
+
+    for (pname, inst_names) in &param_tr_instances {
+        let mut agg_acts = Vec::new();
+        for inst in inst_names {
+            if let Some(tm) = transition_meta.get(inst) {
+                agg_acts.extend(tm.action_names.iter().cloned());
+            }
+        }
+        transition_meta.insert(
+            pname.clone(),
+            TransitionMeta {
+                name: pname.clone(),
+                roles: Vec::new(),
+                raw_guard: BoolExpr::Const(true),
+                action_names: agg_acts,
+            },
+        );
+    }
+
+    if actions.len() > schema.limits.max_transitions {
+        return Err(DeclError::limit(format!(
+            "{} expanded actions exceeds `max_transitions`={}",
+            actions.len(),
+            schema.limits.max_transitions
+        )));
+    }
+
+    if schema.features.stutter {
+        let mut stut_name = "act___stutter".to_string();
+        while action_xry_set.contains(&stut_name) {
+            stut_name.push('_');
+        }
+        action_xry_set.insert(stut_name.clone());
+        actions.push(ActionDef {
+            xry_name: stut_name,
+            label: "idle".to_string(),
+            guard: BoolExpr::Const(true),
+            effect: BoolExpr::Const(true),
+            modified: Vec::new(),
+            is_stutter: true,
+        });
+    }
+
+    // raw_trans
+    let mut raw_trans = Vec::new();
+    for rt in &raw_trans_raw {
+        let (e, _, _) = run_parse_expr_fn(
+            &rt.rest,
+            Some(rt.ln),
+            rt.fn_opt.as_deref(),
+            "trans",
+            true,
+            false,
+            &empty_bvs,
+            &mut fresh_bv_counter,
+            &parse_env,
+            &existing_syms_hs,
+            &mut used_expr_macros,
+        )?;
+        raw_trans.push(e);
+    }
+
+    // forbids / eventuallies / always_eventuallies + property macros
+    let mut forbids: Vec<BoolExpr> = Vec::new();
+    if matches!(final_mode.as_str(), "bmc" | "induction") {
+        for df in &schema.defaults_forbids {
+            let exp = expand_alpha_template(df, &mut fresh_bv_counter, &existing_syms_bt)?;
+            let (e, _, _) = run_parse_expr_fn(
+                &exp,
+                None,
+                None,
+                "default forbid",
+                false,
+                false,
+                &empty_bvs,
+                &mut fresh_bv_counter,
+                &parse_env,
+                &existing_syms_hs,
+                &mut used_expr_macros,
+            )?;
+            forbids.push(e);
+        }
+    }
+    for fr in &forbid_raw {
+        let (e, _, _) = run_parse_expr_fn(
+            &fr.rest,
+            Some(fr.ln),
+            fr.fn_opt.as_deref(),
+            "forbid",
+            false,
+            false,
+            &empty_bvs,
+            &mut fresh_bv_counter,
+            &parse_env,
+            &existing_syms_hs,
+            &mut used_expr_macros,
+        )?;
+        forbids.push(e);
+    }
+    let mut eventuallies: Vec<BoolExpr> = Vec::new();
+    for er in &ev_raw {
+        let (e, _, _) = run_parse_expr_fn(
+            &er.rest,
+            Some(er.ln),
+            er.fn_opt.as_deref(),
+            "eventually",
+            false,
+            false,
+            &empty_bvs,
+            &mut fresh_bv_counter,
+            &parse_env,
+            &existing_syms_hs,
+            &mut used_expr_macros,
+        )?;
+        eventuallies.push(e);
+    }
+    let mut always_eventuallies: Vec<(BoolExpr, BoolExpr)> = Vec::new();
+    for aer in &ae_raw {
+        let Some((tr_s, gl_s)) = split_top_level_arrow(&aer.rest) else {
+            return Err(spec_err(
+                &format!("`{}` needs `<trig> -> <goal>`", schema.keywords["always_eventually"]),
+                Some(aer.ln),
+                aer.fn_opt.as_deref(),
+            ));
+        };
+        let (tr_ast, _, _) = run_parse_expr_fn(
+            &tr_s,
+            Some(aer.ln),
+            aer.fn_opt.as_deref(),
+            &schema.keywords["always_eventually"],
+            false,
+            false,
+            &empty_bvs,
+            &mut fresh_bv_counter,
+            &parse_env,
+            &existing_syms_hs,
+            &mut used_expr_macros,
+        )?;
+        let (gl_ast, _, _) = run_parse_expr_fn(
+            &gl_s,
+            Some(aer.ln),
+            aer.fn_opt.as_deref(),
+            &schema.keywords["always_eventually"],
+            false,
+            false,
+            &empty_bvs,
+            &mut fresh_bv_counter,
+            &parse_env,
+            &existing_syms_hs,
+            &mut used_expr_macros,
+        )?;
+        always_eventuallies.push((tr_ast, gl_ast));
+    }
+
+    let mut skipped_macro_kind = false;
+    for mc in macro_calls {
+        let pmacro = &schema.properties[&mc.head];
+        let (body_main, when_str) = if pmacro.optional_when {
+            strip_optional_when(&mc.rest)
+        } else {
+            (mc.rest.clone(), "true".to_string())
+        };
+        let raw_args: Vec<String> = if pmacro.kind == "always_eventually" && pmacro.params.len() == 2 {
+            if let Some((a0, a1)) = split_top_level_arrow(&body_main) {
+                vec![a0, a1]
+            } else if pmacro.params[0].kind == "expr" || pmacro.params[1].kind == "expr" {
+                return Err(spec_err(
+                    &format!("`{}` needs `<trig> -> <goal>`", mc.head),
+                    Some(mc.ln),
+                    mc.fn_opt.as_deref(),
+                ));
+            } else {
+                body_main.split_whitespace().map(str::to_string).collect()
+            }
+        } else if pmacro.params.len() == 1 && pmacro.params[0].kind == "expr" {
+            vec![body_main.trim().to_string()]
+        } else {
+            body_main
+                .replace(',', " ")
+                .split_whitespace()
+                .map(str::to_string)
+                .collect()
+        };
+
+        let mut subs = validate_macro_args(
+            &mc.head,
+            &pmacro.params,
+            &pmacro.distinct_params,
+            &raw_args,
+            &parse_env,
+            &empty_bvs,
+            false,
+            &mut |e_s, w_s| {
+                let res = parse_expr(
+                    e_s,
+                    Some(mc.ln),
+                    mc.fn_opt.as_deref(),
+                    w_s,
+                    &parse_env,
+                    false,
+                    false,
+                    &empty_bvs,
+                    &mut fresh_bv_counter,
+                    &existing_syms_hs,
+                )?;
+                for em in res.used_expr_macros {
+                    if !used_expr_macros.contains(&em) {
+                        used_expr_macros.push(em);
+                    }
+                }
+                Ok(())
+            },
+            Some(mc.ln),
+            mc.fn_opt.as_deref(),
+        )
+        .map_err(|e| e.decl)?;
+
+        if pmacro.optional_when {
+            let _ = run_parse_expr_fn(
+                &when_str,
+                Some(mc.ln),
+                mc.fn_opt.as_deref(),
+                &format!("{} when", mc.head),
+                false,
+                false,
+                &empty_bvs,
+                &mut fresh_bv_counter,
+                &parse_env,
+                &existing_syms_hs,
+                &mut used_expr_macros,
+            )?;
+            subs.insert("when".to_string(), format!("({when_str})"));
+        }
+
+        if !used_macros.contains(&mc.head) {
+            used_macros.push(mc.head.clone());
+        }
+        let expand_tmpl = |tmpl: &str, fctr: &mut usize, uem: &mut Vec<String>| -> Result<BoolExpr, DeclError> {
+            let alpha = expand_alpha_template(tmpl, fctr, &existing_syms_bt)?;
+            let expanded = substitute_placeholders(&alpha, &subs);
+            let res = parse_expr(
+                &expanded,
+                Some(mc.ln),
+                mc.fn_opt.as_deref(),
+                &mc.head,
+                &parse_env,
+                false,
+                false,
+                &empty_bvs,
+                fctr,
+                &existing_syms_hs,
+            )
+            .map_err(|e| e.decl)?;
+            for em in res.used_expr_macros {
+                if !uem.contains(&em) {
+                    uem.push(em);
+                }
+            }
+            Ok(res.expr)
+        };
+
+        match pmacro.kind.as_str() {
+            "always_eventually" => {
+                let tr_e = expand_tmpl(&pmacro.trigger, &mut fresh_bv_counter, &mut used_expr_macros)?;
+                let gl_e = expand_tmpl(&pmacro.goal, &mut fresh_bv_counter, &mut used_expr_macros)?;
+                if opts.disabled_macros.contains(&mc.head) {
+                    skipped_macro_kind = true;
+                } else {
+                    always_eventuallies.push((tr_e, gl_e));
+                }
+            }
+            "forbid" | "eventually" | "assume" | "init" => {
+                let ev_e = expand_tmpl(&pmacro.expr, &mut fresh_bv_counter, &mut used_expr_macros)?;
+                if opts.disabled_macros.contains(&mc.head) {
+                    skipped_macro_kind = true;
+                } else {
+                    match pmacro.kind.as_str() {
+                        "forbid" => forbids.push(ev_e),
+                        "eventually" => eventuallies.push(ev_e),
+                        "assume" => assumes.push(ev_e),
+                        "init" => inits.push(ev_e),
+                        _ => unreachable!(),
+                    }
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    if skipped_macro_kind {
+        if matches!(final_mode.as_str(), "bmc" | "induction") && forbids.is_empty() {
+            forbids.push(BoolExpr::Const(false));
+        } else if matches!(final_mode.as_str(), "ltl" | "ltl_complete")
+            && eventuallies.is_empty()
+            && always_eventuallies.is_empty()
+        {
+            eventuallies.push(BoolExpr::Const(true));
+        }
+    }
+
+    if matches!(final_mode.as_str(), "bmc" | "induction") {
+        if !eventuallies.is_empty() || !always_eventuallies.is_empty() {
+            return Err(spec_err(&format!("liveness property requires mode ltl or ltl_complete (mode is {final_mode})"), None, opts.source_name));
+        }
+        if !fair_raw.is_empty() {
+            return Err(spec_err(&format!("fairness requires mode ltl or ltl_complete (mode is {final_mode})"), None, opts.source_name));
+        }
+        if forbids.is_empty() {
+            return Err(spec_err(
+                &format!("mode {final_mode} needs at least one safety (`{}` or property macro) requirement", schema.keywords["forbid"]),
+                None,
+                opts.source_name,
+            ));
+        }
+    } else {
+        if !forbids.is_empty() {
+            return Err(spec_err(&format!("safety property requires mode bmc or induction (mode is {final_mode})"), None, opts.source_name));
+        }
+        if eventuallies.is_empty() && always_eventuallies.is_empty() {
+            return Err(spec_err(&format!("mode {final_mode} needs at least one liveness property"), None, opts.source_name));
+        }
+    }
+
+    // Fairness
+    let mut fairs: Vec<FairItem> = Vec::new();
+    let mut weak_fairs: Vec<FairImpItem> = Vec::new();
+    let mut strong_fairs: Vec<FairImpItem> = Vec::new();
+
+    if matches!(final_mode.as_str(), "ltl" | "ltl_complete") {
+        let resolve_fair_actions = |arg: &str, fkw: &str, ln: Option<usize>, fn_opt: Option<&str>| -> Result<Option<Vec<String>>, DeclError> {
+            if let Some((tn, un)) = arg.split_once('@') {
+                if !is_ident(tn) || !is_ident(un) {
+                    return Err(spec_err(&format!("invalid `{fkw}` target {arg:?}"), ln, fn_opt));
+                }
+                if let Some(insts) = param_tr_instances.get(tn) {
+                    let samp = insts.first().map(|s| format!("{s}@{un}")).unwrap_or_default();
+                    return Err(spec_err(
+                        &format!("cannot target parameterized transition {tn:?} with `@{un}` directly; target a concrete instance like `{samp}`"),
+                        ln,
+                        fn_opt,
+                    ));
+                }
+                if !transition_meta.contains_key(tn) {
+                    return Err(spec_err(
+                        &format!("`{fkw}`: unknown transition {tn:?}{}", did_you_mean(tn, transition_meta.keys().map(String::as_str))),
+                        ln,
+                        fn_opt,
+                    ));
+                }
+                if !user_set.contains(un) {
+                    return Err(spec_err(
+                        &format!("`{fkw}`: unknown user {un:?}{}", did_you_mean(un, user_set.iter().map(String::as_str))),
+                        ln,
+                        fn_opt,
+                    ));
+                }
+                let xact = format!("act_{}_{}__{un}", tn.len(), tn);
+                if action_xry_set.contains(&xact) {
+                    return Ok(Some(vec![xact]));
+                }
+                return Ok(Some(Vec::new()));
+            }
+            if let Some(tm) = transition_meta.get(arg) {
+                return Ok(Some(tm.action_names.clone()));
+            }
+            if action_xry_set.contains(arg) {
+                return Ok(Some(vec![arg.to_string()]));
+            }
+            Ok(None)
+        };
+
+        for df in &schema.defaults_fair {
+            let exp = expand_alpha_template(df, &mut fresh_bv_counter, &existing_syms_bt)?;
+            if let Some(anames) = resolve_fair_actions(exp.trim(), "fair", None, opts.source_name)? {
+                if anames.is_empty() {
+                    fairs.push(FairItem::Expr(BoolExpr::Const(false)));
+                } else {
+                    for an in anames { fairs.push(FairItem::Action(an)); }
+                }
+            } else {
+                let (e, _, _) = run_parse_expr_fn(
+                    &exp,
+                    None,
+                    None,
+                    "default fair",
+                    true,
+                    false,
+                    &empty_bvs,
+                    &mut fresh_bv_counter,
+                    &parse_env,
+                    &existing_syms_hs,
+                    &mut used_expr_macros,
+                )?;
+                fairs.push(FairItem::Expr(e));
+            }
+        }
+
+        for (fkw, ln, fn_opt_owned, rest) in &fair_raw {
+            let fn_opt = fn_opt_owned.as_deref();
+            if let Some(anames) = resolve_fair_actions(rest, fkw, Some(*ln), fn_opt)? {
+                if anames.is_empty() {
+                    match fkw.as_str() {
+                        "fair" => fairs.push(FairItem::Expr(BoolExpr::Const(false))),
+                        "weak_fair" => weak_fairs.push(FairImpItem::Imp(BoolExpr::Const(false), BoolExpr::Const(false))),
+                        _ => strong_fairs.push(FairImpItem::Imp(BoolExpr::Const(false), BoolExpr::Const(false))),
+                    }
+                } else {
+                    for an in anames {
+                        match fkw.as_str() {
+                            "fair" => fairs.push(FairItem::Action(an)),
+                            "weak_fair" => weak_fairs.push(FairImpItem::Action(an)),
+                            _ => strong_fairs.push(FairImpItem::Action(an)),
+                        }
+                    }
+                }
+            } else if fkw == "fair" {
+                let (e, _, _) = run_parse_expr_fn(
+                    rest,
+                    Some(*ln),
+                    fn_opt,
+                    "fair",
+                    true,
+                    false,
+                    &empty_bvs,
+                    &mut fresh_bv_counter,
+                    &parse_env,
+                    &existing_syms_hs,
+                    &mut used_expr_macros,
+                )?;
+                fairs.push(FairItem::Expr(e));
+            } else {
+                if is_ident(rest) && !RESERVED_BASE.contains(&rest.as_str()) {
+                    return Err(spec_err(
+                        &format!("`{fkw}`: unknown transition/action {rest:?}{}", did_you_mean(rest, transition_meta.keys().map(String::as_str))),
+                        Some(*ln),
+                        fn_opt,
+                    ));
+                }
+                let Some((en_s, tk_s)) = split_top_level_arrow(rest) else {
+                    return Err(spec_err(
+                        &format!("`{fkw}` needs a transition/action name or `<enabled> -> <taken>`"),
+                        Some(*ln),
+                        fn_opt,
+                    ));
+                };
+                let (en_e, _, _) = run_parse_expr_fn(
+                    &en_s,
+                    Some(*ln),
+                    fn_opt,
+                    fkw,
+                    true,
+                    false,
+                    &empty_bvs,
+                    &mut fresh_bv_counter,
+                    &parse_env,
+                    &existing_syms_hs,
+                    &mut used_expr_macros,
+                )?;
+                let (tk_e, _, _) = run_parse_expr_fn(
+                    &tk_s,
+                    Some(*ln),
+                    fn_opt,
+                    fkw,
+                    true,
+                    false,
+                    &empty_bvs,
+                    &mut fresh_bv_counter,
+                    &parse_env,
+                    &existing_syms_hs,
+                    &mut used_expr_macros,
+                )?;
+                if fkw == "weak_fair" {
+                    weak_fairs.push(FairImpItem::Imp(en_e, tk_e));
+                } else {
+                    strong_fairs.push(FairImpItem::Imp(en_e, tk_e));
+                }
+            }
+        }
+
+        if matches!(schema.features.default_fairness.as_str(), "weak" | "strong") {
+            let target = if schema.features.default_fairness == "weak" {
+                &mut weak_fairs
+            } else {
+                &mut strong_fairs
+            };
+            for a in &actions {
+                if !a.is_stutter {
+                    target.push(FairImpItem::Action(a.xry_name.clone()));
+                }
+            }
+        }
+    }
+
+    Ok(DeclarativeSpec {
+        schema_name: schema.name.clone(),
+        mode: final_mode,
+        steps: final_steps,
+        decls,
+        decl_idx_by_domain,
+        states: state_list,
+        initial_state,
+        roles: role_list,
+        users,
+        records: rec_list,
+        inits,
+        assumes,
+        raw_trans,
+        actions,
+        forbids,
+        eventuallies,
+        always_eventuallies,
+        fairs,
+        weak_fairs,
+        strong_fairs,
+        used_macros,
+        used_expr_macros,
+        used_effect_macros,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use crate::schema::load_declarative_schema_from_source;
+    use crate::templates::BUILTIN_TEMPLATES;
+
+    #[test]
+    fn parses_every_example_across_builtin_and_shipped_schemas() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let tdir = repo_root.join("xiryu-forge/declarative_templates");
+
+        let mut sources: Vec<(String, Option<PathBuf>)> = BUILTIN_TEMPLATES
+            .iter()
+            .map(|(n, _)| ((*n).to_string(), None))
+            .collect();
+        for rel in [
+            "examples/declarative/approval_declarative.toml",
+            "examples/declarative/order_flow.toml",
+            "examples/declarative/peterson_dsl.toml",
+        ] {
+            let p = repo_root.join(rel);
+            let parent = p.parent().map(Path::to_path_buf);
+            sources.push((p.to_str().unwrap().to_string(), parent));
+        }
+
+        for (src, bdir) in &sources {
+            let schema = load_declarative_schema_from_source(src, None, Some(&tdir)).unwrap();
+            for ex in &schema.examples {
+                let sname = format!("{}#example:{}", schema.name, ex.name);
+                let opts = ParseOptions {
+                    base_dir: bdir.as_deref(),
+                    source_name: Some(&sname),
+                    ..Default::default()
+                };
+                let res = parse_declarative_spec(&schema, &ex.spec, &opts);
+                if ex.expect == "SPEC ERROR" {
+                    let err = res.expect_err(&format!("{sname} expected SPEC ERROR"));
+                    if let Some(ref exp_sub) = ex.expect_error {
+                        assert!(
+                            err.message.contains(exp_sub),
+                            "{sname}: error {:?} missing substring {:?}",
+                            err.message,
+                            exp_sub
+                        );
+                    }
+                } else {
+                    res.unwrap_or_else(|e| panic!("{sname} failed to parse: {e}"));
+                }
+            }
+        }
+    }
+}

@@ -2,6 +2,7 @@
 //! Protocol 1: reads JSON request from stdin, writes JSON response to stdout.
 
 mod cnf;
+mod decl;
 mod explore;
 mod json;
 mod refine;
@@ -9,6 +10,7 @@ mod solver;
 mod structure;
 mod tv;
 mod verify;
+mod xry_parser;
 
 use std::io::{self, BufRead as _, BufWriter, Read as _, Write as _};
 use std::path::PathBuf;
@@ -26,7 +28,7 @@ use crate::structure::{parse_batch_problems, run_structure_bfs, solve_cnf_batch,
 use crate::tv::{validate_translation, BSemantics};
 use crate::verify::verify_spec;
 
-const PROTOCOL_LINE: &str = "xiryu-forge protocol 3";
+const PROTOCOL_LINE: &str = "xiryu-forge protocol 4";
 const MAX_THREADS: usize = 32;
 
 fn err_obj(kind: &str, msg: &str) -> Json {
@@ -253,6 +255,15 @@ fn dispatch_serve_line(line: &str, cancel: Option<Arc<AtomicBool>>) -> String {
     let obj = match cmd {
         "explore" => handle_explore(payload).1,
         "structure_bfs" => handle_structure_bfs(payload, cancel.as_ref()).1,
+        "decl-compile" => decl::handle_decl_compile(payload).1,
+        "decl-check" => match solver_config_from_json(&j, cancel) {
+            Ok(cfg) => decl::handle_decl_check(&cfg, payload).1,
+            Err(m) => err_obj("tool", &m),
+        },
+        "decl-gate" => match solver_config_from_json(&j, cancel) {
+            Ok(cfg) => decl::handle_decl_gate(&cfg, payload).1,
+            Err(m) => err_obj("tool", &m),
+        },
         "verify-spec" => match solver_config_from_json(&j, cancel) {
             Ok(cfg) => handle_verify_spec(&cfg, payload).1,
             Err(m) => err_obj("tool", &m),
@@ -388,6 +399,18 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("serve") => run_serve(&args[1..]),
+        Some("decl-compile") => {
+            let j = match read_stdin_json() {
+                Ok(v) => v,
+                Err(m) => {
+                    println!("{}", err_obj("tool", &m).to_json_string());
+                    return ExitCode::from(2);
+                }
+            };
+            exit_with_handled(decl::handle_decl_compile(&j))
+        }
+        Some("decl-check") => decl::run_decl_check_cli(&args[1..]),
+        Some("decl-gate") => decl::run_decl_gate_cli(&args[1..]),
         Some("verify-spec") => run_solver_cli(&args[1..], handle_verify_spec),
         Some("tv") => run_solver_cli(&args[1..], handle_tv),
         Some("refine") => run_solver_cli(&args[1..], handle_refine),
@@ -408,7 +431,7 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("Usage: xiryu-forge (--protocol | serve | verify-spec ... | tv ... | refine ... | solve_cnf_batch ... | explore | structure_bfs)");
+            eprintln!("Usage: xiryu-forge (--protocol | serve | verify-spec ... | tv ... | refine ... | solve_cnf_batch ... | explore | structure_bfs | decl-compile | decl-check ... | decl-gate ...)");
             ExitCode::from(2)
         }
     }
@@ -433,5 +456,12 @@ mod tests {
         let ok = parse_json(&dispatch_serve_line(explore_req, None)).unwrap();
         assert_eq!(ok.get("status").and_then(Json::as_str), Some("VERIFIED"));
         assert_eq!(ok.get("req_id").and_then(Json::as_i64), Some(42));
+
+        let decl_req = r#"{"req_id":99,"cmd":"decl-compile","payload":{"schema_source":"state_machine","spec_text":"mode bmc\nsteps 2\nstates s0 s1\ninitial s0\ntransition go: s0 -> s1\nforbid state == s1"}}"#;
+        let dok = parse_json(&dispatch_serve_line(decl_req, None)).unwrap();
+        assert_eq!(dok.get("ok").and_then(Json::as_bool), Some(true));
+        assert_eq!(dok.get("req_id").and_then(Json::as_i64), Some(99));
+        assert!(dok.get("xry").and_then(Json::as_str).unwrap().contains("mode bmc"));
+        assert_eq!(dok.get("mode").and_then(Json::as_str), Some("bmc"));
     }
 }

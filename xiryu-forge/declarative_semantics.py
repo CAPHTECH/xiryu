@@ -42,6 +42,8 @@ from declarative_schema import (
 )
 from runner import XiryuError, _read_input
 
+_REAL_PARSE_DECL_SPEC = parse_declarative_spec
+
 def _b_not(e: Any) -> Any:
     if isinstance(e, bool):
         return not e
@@ -397,6 +399,63 @@ def _verify_one_declarative(
     import sys
     import domain_engine
     from declarative_xry import emit_xry
+
+    if (
+        meta_out is None
+        and runner._forge_hooks_unpatched()
+        and parse_declarative_spec is _REAL_PARSE_DECL_SPEC
+        and domain_tv._solve_obligation_ex is domain_tv._REAL_SOLVE_OBLIGATION_EX
+    ):
+        import rust_bridge
+
+        forge_bin = rust_bridge.active_forge_bin()
+        if forge_bin is not None:
+            cadical_path = runner.find_cadical()
+            kernel_path = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+            data = rust_bridge.decl_check_rust(
+                schema.path,
+                spec_text,
+                cadical_path,
+                kernel_path,
+                base_dir=base_dir,
+                source_name=source_name,
+                auto_steps=auto_steps,
+                require_reference=require_reference,
+                reference_timeout_s=reference_timeout,
+                max_states=max_states,
+                disabled_macros=disabled_macros,
+                expr_macro_overrides=expr_macro_overrides,
+                disabled_effect_macros=disabled_effect_macros,
+                include_xry=emit_xry_path is not None,
+                forge_bin_path=forge_bin,
+            )
+            if data["status"] == "REJECTED":
+                return runner.VerifyResult(
+                    status="REJECTED",
+                    mode=data["mode"],
+                    phase=data["phase"],
+                    detail=data["detail"],
+                )
+            if emit_xry_path is not None and data["status"] in ("VERIFIED", "VIOLATION"):
+                try:
+                    emit_xry_path.parent.mkdir(parents=True, exist_ok=True)
+                    emit_xry_path.write_text(data["xry"], encoding="utf-8")
+                except OSError as e:
+                    raise XiryuError(f"cannot write --emit-xry {emit_xry_path}: {e.strerror or e}") from e
+            return domain_engine.DomainVerifyResult(
+                status=data["status"],
+                mode=data["mode"],
+                phase=data["phase"],
+                trace=None,
+                loop_start=None,
+                detail=data["detail"],
+                translator_trace=data["translator_trace"],
+                translator_loop_start=data["translator_loop_start"],
+                reference_witness=data["reference_witness"],
+                witness_title=data["witness_title"],
+                assurance=data["assurance"],
+                tv_status=data["tv_status"],
+            )
 
     decl_spec = parse_declarative_spec(
         schema,

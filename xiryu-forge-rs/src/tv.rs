@@ -443,14 +443,23 @@ enum TvOutcomeKind {
 }
 
 pub struct TvOutput {
-    status: &'static str,
-    reason: String,
+    pub status: &'static str,
+    pub reason: String,
     obligations: Vec<ObligationRecord>,
     seconds: f64,
     witness: Option<FailWitness>,
 }
 
 impl TvOutput {
+    pub fn summary(&self) -> String {
+        let n = self.obligations.len();
+        format!(
+            "{n} obligation{} kernel-checked in {:.2}s",
+            if n == 1 { "" } else { "s" },
+            self.seconds
+        )
+    }
+
     pub fn to_json(&self, sem: &BSemantics) -> Json {
         let obs_j: Vec<Json> = self
             .obligations
