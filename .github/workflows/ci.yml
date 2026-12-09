@@ -42,7 +42,7 @@ jobs:
             ~/.cargo/git/db
             xiryu-kernel/target
             xiryu-forge-rs/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
 
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
@@ -141,7 +141,7 @@ jobs:
             ~/.cargo/git/db
             xiryu-kernel/target
             xiryu-forge-rs/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
 
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
@@ -213,7 +213,7 @@ jobs:
             ~/.cargo/git/db
             xiryu-kernel/target
             xiryu-forge-rs/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
 
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
@@ -286,7 +286,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\cadical-bin
-          key: windows-cadical-rel-2.1.3-v1
+          key: windows-cadical-f13d74439a5b-v1
 
       - name: Set up MSYS2 for CaDiCaL build
         if: steps.cadical-cache.outputs.cache-hit != 'true'
@@ -304,8 +304,10 @@ jobs:
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch rel-2.1.3 https://github.com/arminbiere/cadical.git /tmp/cadical-src
+          git init /tmp/cadical-src
           cd /tmp/cadical-src
+          git fetch --depth 1 https://github.com/arminbiere/cadical.git f13d74439a5b5c963ac5b02d05ce93a8098018b8
+          git checkout --detach FETCH_HEAD
           CXX="g++ -static" ./configure
           make -j4 CXX="g++ -static" cadical
           mkdir -p /c/cadical-bin
@@ -327,7 +329,7 @@ jobs:
             ~/.cargo/git/db
             xiryu-kernel/target
             xiryu-forge-rs/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
 
       - name: Build and test Rust kernels and xiryu-forge (native Windows)
         shell: pwsh

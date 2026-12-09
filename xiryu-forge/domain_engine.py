@@ -271,8 +271,14 @@ def _terminate_gate_pool(pool: Any) -> None:
 
 
 def _rmtree_force(path: str | Path) -> None:
-    """Recursively remove `path`, clearing read-only attributes (Windows 0o444) best-effort."""
+    """Recursively remove `path`, clearing read-only attributes (Windows 0o444 & POSIX 0o555) best-effort."""
     def _clear_ro_and_retry(func: Any, target: str, _exc: Any) -> None:
+        parent = os.path.dirname(target)
+        if parent:
+            try:
+                os.chmod(parent, stat.S_IRWXU)
+            except OSError:
+                pass
         try:
             os.chmod(target, stat.S_IRWXU if os.path.isdir(target) else (stat.S_IWRITE | stat.S_IREAD))
             func(target)
@@ -297,6 +303,17 @@ def _kill_pid_or_proc(pid: int | None, proc: Any = None) -> None:
             killpg(pid, sigkill)
             return
         except (ProcessLookupError, PermissionError, OSError):
+            pass
+    if sys.platform == "win32" and isinstance(pid, int) and pid > 0:
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError):
             pass
     if proc is not None:
         try:
@@ -923,12 +940,21 @@ def _preimport_pure_stdlib() -> None:
 
 
 def _path_under_prefixes(real_path: str, prefixes: tuple[str, ...]) -> bool:
-    rp = os.path.normcase(real_path) if sys.platform == "win32" else real_path
+    if sys.platform != "win32":
+        for p in prefixes:
+            if not p:
+                continue
+            if real_path == p or real_path.startswith(p + os.sep):
+                return True
+        return False
+    rp = os.path.normcase(real_path)
     for p in prefixes:
         if not p:
             continue
-        pn = os.path.normcase(p) if sys.platform == "win32" else p
-        if rp == pn or rp.startswith(pn.rstrip(os.sep) + os.sep):
+        pn = os.path.normcase(p)
+        if len(pn) > len(os.sep):
+            pn = pn.rstrip(os.sep)
+        if rp == pn or rp.startswith(pn + os.sep):
             return True
     return False
 

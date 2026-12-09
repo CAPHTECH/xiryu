@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -550,10 +549,7 @@ def forge_declarative_domain(
     if dest.exists() and not force:
         raise XiryuError(f"{dest} already exists (use --force to overwrite)")
     try:
-        llm_cmd = [
-            (t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in ("'", '"') else t)
-            for t in shlex.split(llm_cmd_str, posix=(sys.platform != "win32"))
-        ]
+        llm_cmd = runner.split_llm_cmd(llm_cmd_str)
     except ValueError as e:
         raise XiryuError(f"--llm-cmd cannot be split ({e}): {llm_cmd_str!r}") from e
     if not llm_cmd:

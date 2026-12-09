@@ -58,12 +58,23 @@ def _sweep_worker_tempdirs(proc_pid: int, temp_root: str) -> None:
 
 
 def _kill_proc_group(proc: subprocess.Popen[bytes]) -> None:
-    """Terminate `proc` (and its POSIX process group when supported) cleanly on Unix & Windows."""
+    """Terminate `proc` and its process tree cleanly across POSIX and Windows."""
     if _HAS_KILLPG:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
             return
         except (ProcessLookupError, PermissionError, OSError):
+            pass
+    elif sys.platform == "win32":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError):
             pass
     try:
         proc.kill()

@@ -27,14 +27,16 @@ if __name__ == "__main__" and _needs_fixed_hashseed(sys.argv[1:]):
     # Keep the interpreter flags (-O, -X, -W, -s, ...) of the original invocation.
     cmd = [sys.executable, *_subprocess._args_from_interpreter_flags(), *sys.argv]
     if sys.platform == "win32":
-        raise SystemExit(_subprocess.run(cmd).returncode)
+        try:
+            raise SystemExit(_subprocess.run(cmd).returncode)
+        except KeyboardInterrupt:
+            raise SystemExit(130)
     os.execv(sys.executable, cmd)
 
 os.environ.pop("_XIRYU_HASHSEED_REEXEC", None)
 
 import argparse
 import math
-import shlex
 from pathlib import Path
 
 VERSION = "0.3.2"
@@ -64,7 +66,7 @@ from domain_engine import (
 from domain_forge import forge_domain
 from forge import forge_from_requirements
 from mutator import run_meta_verification
-from runner import XiryuError, _read_input, print_check_result, run_pipeline, run_tt_proof
+from runner import XiryuError, _read_input, print_check_result, run_pipeline, run_tt_proof, split_llm_cmd
 
 # Exit codes (README "Results and exit codes"):
 #   check/forge: VERIFIED 0, VIOLATION 1, SPEC ERROR / ERROR 2, INCONCLUSIVE / VACUOUS 3, REJECTED 4
@@ -834,10 +836,7 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.cmd == "forge":
         try:
-            llm_cmd = [
-                (t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in ("'", '"') else t)
-                for t in shlex.split(args.llm_cmd, posix=(sys.platform != "win32"))
-            ]
+            llm_cmd = split_llm_cmd(args.llm_cmd)
         except ValueError as e:
             raise XiryuError(f"--llm-cmd cannot be split into a command line ({e}): {args.llm_cmd!r}") from e
         sys.exit(forge_from_requirements(args.requirements, args.out, llm_cmd))

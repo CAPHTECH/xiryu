@@ -1,5 +1,6 @@
 import contextlib
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -546,6 +547,60 @@ def _format_state(state: dict) -> str:
         else:
             shown.append(f"{name}=={value}")
     return ", ".join(shown) if shown else "(none)"
+
+
+def split_llm_cmd(raw: str) -> list[str]:
+    """Split an `--llm-cmd` command string cleanly across POSIX and Windows."""
+    if sys.platform != "win32":
+        return shlex.split(raw)
+    # Windows splitting: preserve backslashes unless escaping `"`, matching CommandLineToArgvW,
+    # while still accepting `'...'` and raising ValueError on unclosed quotes.
+    out: list[str] = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        while i < n and raw[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        buf: list[str] = []
+        quote: str | None = None
+        while i < n:
+            ch = raw[i]
+            if quote is None and ch.isspace():
+                break
+            if ch == "\\" and quote != "'":
+                bs = 0
+                while i < n and raw[i] == "\\":
+                    bs += 1
+                    i += 1
+                if i < n and raw[i] == '"':
+                    buf.append("\\" * (bs // 2))
+                    if bs % 2 == 1:
+                        buf.append('"')
+                        i += 1
+                        continue
+                    continue
+                buf.append("\\" * bs)
+                continue
+            if quote is None and ch in ('"', "'"):
+                quote = ch
+                i += 1
+                continue
+            if ch == quote:
+                if quote == '"' and i + 1 < n and raw[i + 1] == '"':
+                    buf.append('"')
+                    i += 2
+                    continue
+                quote = None
+                i += 1
+                continue
+            buf.append(ch)
+            i += 1
+        if quote is not None:
+            raise ValueError("No closing quotation")
+        out.append("".join(buf))
+    return out
 
 
 def format_trace(

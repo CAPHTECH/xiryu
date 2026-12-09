@@ -2,10 +2,8 @@
 from __future__ import annotations
 
 import re
-import shlex
 import shutil
 import subprocess
-import sys
 from pathlib import Path, PurePosixPath
 
 from domain_engine import (
@@ -161,10 +159,9 @@ def forge_domain(
     if fresh_count is not None and fresh_count < MIN_FRESH_COUNT:
         raise XiryuError(f"gate --fresh-count ({fresh_count}) must be >= {MIN_FRESH_COUNT}")
     try:
-        llm_cmd = [
-            (t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in ("'", '"') else t)
-            for t in shlex.split(llm_cmd_str, posix=(sys.platform != "win32"))
-        ]
+        import runner
+
+        llm_cmd = runner.split_llm_cmd(llm_cmd_str)
     except ValueError as e:
         raise XiryuError(f"--llm-cmd cannot be split into a command line ({e}): {llm_cmd_str!r}") from e
     if not llm_cmd:
