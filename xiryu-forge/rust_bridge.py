@@ -18,6 +18,7 @@ from __future__ import annotations
 import atexit
 import json
 import math
+import ntpath
 import os
 import shutil
 import signal
@@ -57,6 +58,13 @@ def _sweep_worker_tempdirs(proc_pid: int, temp_root: str) -> None:
         pass
 
 
+def _windows_taskkill_exe() -> str:
+    sys_root = (os.environ.get("SystemRoot") or os.environ.get("WINDIR") or "").strip()
+    if not sys_root or not ntpath.splitdrive(sys_root)[0] or not ntpath.isabs(sys_root):
+        sys_root = r"C:\Windows"
+    return ntpath.join(sys_root, "System32", "taskkill.exe")
+
+
 def _kill_proc_group(proc: subprocess.Popen[bytes]) -> None:
     """Terminate `proc` and its process tree cleanly across POSIX and Windows."""
     if _HAS_KILLPG:
@@ -68,7 +76,7 @@ def _kill_proc_group(proc: subprocess.Popen[bytes]) -> None:
     elif sys.platform == "win32":
         try:
             subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                [_windows_taskkill_exe(), "/F", "/T", "/PID", str(proc.pid)],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

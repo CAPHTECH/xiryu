@@ -47,6 +47,7 @@ def _run_xiryu(
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
     )
 
@@ -118,6 +119,7 @@ class RustMetaXryParityTest(unittest.TestCase):
                     cwd=str(REPO),
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
                     timeout=60,
                 )
                 self.assertEqual(cli_proc.returncode, proc_rs.returncode, cli_proc.stderr)
@@ -282,6 +284,7 @@ class RustMetaXryParityTest(unittest.TestCase):
                 cwd=str(REPO),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=60,
             )
             self.assertEqual(cli_proc.returncode, 2)

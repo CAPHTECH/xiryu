@@ -25,6 +25,7 @@ import importlib.util
 import inspect
 import json
 import multiprocessing as mp
+import ntpath
 import os
 import pickle
 import re
@@ -270,15 +271,40 @@ def _terminate_gate_pool(pool: Any) -> None:
         pass
 
 
+def _windows_taskkill_exe() -> str:
+    sys_root = (os.environ.get("SystemRoot") or os.environ.get("WINDIR") or "").strip()
+    if not sys_root or not ntpath.splitdrive(sys_root)[0] or not ntpath.isabs(sys_root):
+        sys_root = r"C:\Windows"
+    return ntpath.join(sys_root, "System32", "taskkill.exe")
+
+
 def _rmtree_force(path: str | Path) -> None:
     """Recursively remove `path`, clearing read-only attributes (Windows 0o444 & POSIX 0o555) best-effort."""
-    def _clear_ro_and_retry(func: Any, target: str, _exc: Any) -> None:
+    path_str = os.fspath(path)
+    if not os.path.lexists(path_str):
+        return
+    root_real = os.path.realpath(path_str)
+
+    def _inside_root(candidate: str) -> bool:
+        cand_real = os.path.realpath(candidate)
+        try:
+            return os.path.commonpath([root_real, cand_real]) == root_real
+        except ValueError:
+            return False
+
+    def _clear_ro_and_retry(func: Any, target: str, exc: Any) -> None:
+        if isinstance(exc, FileNotFoundError) or (
+            isinstance(exc, tuple) and len(exc) >= 2 and isinstance(exc[1], FileNotFoundError)
+        ):
+            return
         parent = os.path.dirname(target)
-        if parent:
+        if parent and _inside_root(parent):
             try:
                 os.chmod(parent, stat.S_IRWXU)
             except OSError:
                 pass
+        if not _inside_root(target):
+            return
         try:
             os.chmod(target, stat.S_IRWXU if os.path.isdir(target) else (stat.S_IWRITE | stat.S_IREAD))
             func(target)
@@ -287,9 +313,9 @@ def _rmtree_force(path: str | Path) -> None:
 
     try:
         if sys.version_info >= (3, 12):
-            shutil.rmtree(path, onexc=_clear_ro_and_retry)
+            shutil.rmtree(path_str, onexc=_clear_ro_and_retry)
         else:
-            shutil.rmtree(path, onerror=_clear_ro_and_retry)
+            shutil.rmtree(path_str, onerror=_clear_ro_and_retry)
     except OSError:
         pass
 
@@ -307,7 +333,7 @@ def _kill_pid_or_proc(pid: int | None, proc: Any = None) -> None:
     if sys.platform == "win32" and isinstance(pid, int) and pid > 0:
         try:
             subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                [_windows_taskkill_exe(), "/F", "/T", "/PID", str(pid)],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

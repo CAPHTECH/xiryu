@@ -37,6 +37,7 @@ def _run_xiryu(args: list[str], *, use_rust: bool) -> subprocess.CompletedProces
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
     )
 
@@ -90,6 +91,7 @@ class RustTtBridgeParityTest(unittest.TestCase):
                     cwd=str(REPO),
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
                     timeout=60,
                 )
                 self.assertEqual(cli_proc.returncode, proc_rs.returncode, cli_proc.stderr)
@@ -365,6 +367,7 @@ class RustTtBridgeParityTest(unittest.TestCase):
                 env=env_clean,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=60,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -379,6 +382,7 @@ class RustTtBridgeParityTest(unittest.TestCase):
                 env=env_bad,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=60,
             )
             self.assertEqual(bad_proc.returncode, 2)

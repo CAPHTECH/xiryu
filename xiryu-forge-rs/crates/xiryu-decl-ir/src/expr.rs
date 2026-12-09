@@ -109,17 +109,17 @@ fn relpath_display(target: &Path, root_base: &Path) -> String {
     if common == 0 {
         return target.display().to_string();
     }
-    let mut out = PathBuf::new();
+    let mut parts: Vec<String> = Vec::new();
     for _ in common..b_comps.len() {
-        out.push("..");
+        parts.push("..".to_string());
     }
     for c in &t_comps[common..] {
-        out.push(c.as_os_str());
+        parts.push(c.as_os_str().to_string_lossy().into_owned());
     }
-    if out.as_os_str().is_empty() {
+    if parts.is_empty() {
         ".".to_string()
     } else {
-        out.display().to_string()
+        parts.join("/")
     }
 }
 

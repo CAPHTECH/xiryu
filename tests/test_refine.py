@@ -20,17 +20,17 @@ import refine
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples/refine"
-DESIGN, REQ, MAP = ((EXAMPLE / name).read_text() for name in ("design.xry", "requirements.xry", "map.txt"))
+DESIGN, REQ, MAP = ((EXAMPLE / name).read_text(encoding="utf-8") for name in ("design.xry", "requirements.xry", "map.txt"))
 
 
 def _cli(design=DESIGN, req=REQ, mapping=MAP, extra_args=()):
     with tempfile.TemporaryDirectory() as temp:
         files = tuple(Path(temp) / n for n in ("d.xry", "r.xry", "map.txt"))
         for path, text in zip(files, (design, req, mapping)):
-            path.write_text(text)
+            path.write_text(text, encoding="utf-8")
         return subprocess.run(
             [sys.executable, str(ROOT / "xiryu.py"), "refine", *extra_args, *files],
-            cwd=ROOT, capture_output=True, text=True, check=False,
+            cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=False,
         )
 
 

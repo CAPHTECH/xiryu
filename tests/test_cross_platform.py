@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import sys
 import tempfile
 import unittest
@@ -22,7 +23,14 @@ import rust_bridge
 class CrossPlatformUnitTest(unittest.TestCase):
     def test_rmtree_force_clears_readonly_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / "ro_tree"
+            parent_dir = Path(tmp) / "parent_outer"
+            parent_dir.mkdir()
+            if sys.platform != "win32":
+                parent_dir.chmod(0o755)
+                domain_engine._rmtree_force(parent_dir / "does_not_exist")
+                self.assertEqual(stat.S_IMODE(parent_dir.stat().st_mode), 0o755)
+
+            target = parent_dir / "ro_tree"
             sub = target / "nested"
             sub.mkdir(parents=True)
             ro_file = sub / "proof.xrytt"
@@ -32,6 +40,8 @@ class CrossPlatformUnitTest(unittest.TestCase):
             try:
                 domain_engine._rmtree_force(target)
                 self.assertFalse(target.exists())
+                if sys.platform != "win32":
+                    self.assertEqual(stat.S_IMODE(parent_dir.stat().st_mode), 0o755)
             finally:
                 if sub.exists():
                     sub.chmod(0o700)
@@ -54,24 +64,46 @@ class CrossPlatformUnitTest(unittest.TestCase):
                 domain_engine._kill_pid_or_proc(424242, fake_proc2)
         fake_proc2.kill.assert_called_once()
 
-        # Windows path must invoke `taskkill /F /T /PID <pid>` for process-tree cleanup
+        # Windows path must invoke `<SystemRoot>\System32\taskkill.exe /F /T /PID <pid>`
         fake_win_proc = mock.MagicMock()
         fake_win_proc.pid = 778899
-        with mock.patch.object(rust_bridge, "_HAS_KILLPG", False):
-            with mock.patch.object(rust_bridge.sys, "platform", "win32"):
-                with mock.patch.object(rust_bridge.subprocess, "run") as m_run:
-                    rust_bridge._kill_proc_group(fake_win_proc)
+        with mock.patch.dict(os.environ, {"SystemRoot": r"C:\Windows"}, clear=False):
+            with mock.patch.object(rust_bridge, "_HAS_KILLPG", False):
+                with mock.patch.object(rust_bridge.sys, "platform", "win32"):
+                    with mock.patch.object(rust_bridge.subprocess, "run") as m_run:
+                        rust_bridge._kill_proc_group(fake_win_proc)
         m_run.assert_called_once()
-        self.assertEqual(m_run.call_args[0][0], ["taskkill", "/F", "/T", "/PID", "778899"])
+        self.assertEqual(
+            m_run.call_args[0][0],
+            [r"C:\Windows\System32\taskkill.exe", "/F", "/T", "/PID", "778899"],
+        )
+
+        # Untrusted relative SystemRoot must fall back to C:\Windows\System32\taskkill.exe
+        fake_win_proc_rel = mock.MagicMock()
+        fake_win_proc_rel.pid = 112233
+        with mock.patch.dict(os.environ, {"SystemRoot": "relative_dir", "WINDIR": "relative_dir"}, clear=False):
+            with mock.patch.object(rust_bridge, "_HAS_KILLPG", False):
+                with mock.patch.object(rust_bridge.sys, "platform", "win32"):
+                    with mock.patch.object(rust_bridge.subprocess, "run") as m_run_rel:
+                        rust_bridge._kill_proc_group(fake_win_proc_rel)
+        m_run_rel.assert_called_once()
+        self.assertEqual(
+            m_run_rel.call_args[0][0],
+            [r"C:\Windows\System32\taskkill.exe", "/F", "/T", "/PID", "112233"],
+        )
 
         fake_win_proc2 = mock.MagicMock()
         fake_win_proc2.pid = 889900
-        with mock.patch.object(domain_engine.os, "killpg", None, create=True):
-            with mock.patch.object(domain_engine.sys, "platform", "win32"):
-                with mock.patch.object(domain_engine.subprocess, "run") as m_run2:
-                    domain_engine._kill_pid_or_proc(889900, fake_win_proc2)
+        with mock.patch.dict(os.environ, {"SystemRoot": r"C:\Windows"}, clear=False):
+            with mock.patch.object(domain_engine.os, "killpg", None, create=True):
+                with mock.patch.object(domain_engine.sys, "platform", "win32"):
+                    with mock.patch.object(domain_engine.subprocess, "run") as m_run2:
+                        domain_engine._kill_pid_or_proc(889900, fake_win_proc2)
         m_run2.assert_called_once()
-        self.assertEqual(m_run2.call_args[0][0], ["taskkill", "/F", "/T", "/PID", "889900"])
+        self.assertEqual(
+            m_run2.call_args[0][0],
+            [r"C:\Windows\System32\taskkill.exe", "/F", "/T", "/PID", "889900"],
+        )
 
     def test_windows_exe_resolution_and_fail_closed_shared_libs(self) -> None:
         with mock.patch.object(runner, "_EXE", ".exe"):
@@ -87,8 +119,9 @@ class CrossPlatformUnitTest(unittest.TestCase):
                 self.assertEqual(fb.name, "xiryu-forge.exe")
 
         with mock.patch.object(domain_engine.sys, "platform", "linux"):
-            self.assertFalse(domain_engine._path_under_prefixes("/usr/lib/python/x.py", ("/",)))
-            self.assertTrue(domain_engine._path_under_prefixes("/usr/lib/python/x.py", ("/usr/lib",)))
+            with mock.patch.object(domain_engine.os, "sep", "/"):
+                self.assertFalse(domain_engine._path_under_prefixes("/usr/lib/python/x.py", ("/",)))
+                self.assertTrue(domain_engine._path_under_prefixes("/usr/lib/python/x.py", ("/usr/lib",)))
 
         with mock.patch.object(domain_engine.sys, "platform", "win32"):
             libs, why = domain_engine._resolve_shared_libs([Path(sys.executable)])

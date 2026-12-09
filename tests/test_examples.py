@@ -165,7 +165,7 @@ INFRA_CHECK_EXPECTED = {
 
 class ExampleInventoryTest(unittest.TestCase):
     def test_every_example_file_has_an_expectation(self):
-        found = {str(p.relative_to(EXAMPLES)) for p in EXAMPLES.rglob("*") if p.is_file()}
+        found = {p.relative_to(EXAMPLES).as_posix() for p in EXAMPLES.rglob("*") if p.is_file()}
         known = (
             set(CHECK_EXPECTED)
             | set(PROVE_EXPECTED)
@@ -210,12 +210,12 @@ class CheckExamplesTest(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        src = (EXAMPLES / "poc_ltl/liveness_approval.xry").read_text()
+        src = (EXAMPLES / "poc_ltl/liveness_approval.xry").read_text(encoding="utf-8")
         fixed = src.replace("next.status==review or next.status==approved", "next.status==approved")
         self.assertNotEqual(src, fixed)
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "fixed.xry"
-            p.write_text(fixed)
+            p.write_text(fixed, encoding="utf-8")
             proc = run_cli("check", str(p))
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertIn("[xiryu] Detail: NO LASSO WITHIN 4 STEPS (bounded LTL)", proc.stdout)

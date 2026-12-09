@@ -80,6 +80,7 @@ def run_cli(*args: str, env: dict | None = None, timeout: int = 120) -> subproce
         env=env if env is not None else os.environ.copy(),
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=timeout,
     )
 

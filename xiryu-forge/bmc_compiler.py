@@ -1021,7 +1021,7 @@ def resolve_includes(
     def display_name(p: Path) -> str:
         if root_base is not None:
             try:
-                return os.path.relpath(p, root_base)
+                return Path(os.path.relpath(p, root_base)).as_posix()
             except ValueError:
                 pass
         return str(p)
