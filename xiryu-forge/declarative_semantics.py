@@ -1,6 +1,7 @@
 """Path B `BSemantics` builder, explicit BFS explorer, and dual-path + 1-step DRAT TV verification pipeline."""
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -404,6 +405,9 @@ def _verify_one_declarative(
     import domain_engine
     from declarative_xry import emit_xry
 
+    if math.isnan(reference_timeout) or reference_timeout < 0.0:
+        raise XiryuError("--reference-timeout must be a non-negative number (not NaN)")
+
     if (
         meta_out is None
         and runner._forge_hooks_unpatched()
@@ -435,6 +439,8 @@ def _verify_one_declarative(
                 include_xry=emit_xry_path is not None,
                 forge_bin_path=forge_bin,
             )
+            for progress_line in data.get("auto_steps_log", ()):
+                print(progress_line, file=sys.stderr)
             if data["status"] == "REJECTED":
                 return runner.VerifyResult(
                     status="REJECTED",

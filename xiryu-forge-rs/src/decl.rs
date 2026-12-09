@@ -879,20 +879,33 @@ fn verify_one_decl(
         crate::solver::SolveError::Solver(m) => DeclRunErr::Solver(m),
         crate::solver::SolveError::Tool(m) => DeclRunErr::Tool(m),
     })?;
-    if tv_res.status == "FAIL" {
-        return Err(DeclRunErr::DomainMismatch(format!(
-            "DOMAIN MISMATCH: 1-step translation validation failed on {src_label} (declarative domain '{}'): {}",
-            schema.name, tv_res.reason
-        )));
-    }
-    if tv_res.status != "PASS" {
-        return Err(DeclRunErr::Tool(format!(
-            "translation validation did not complete on {src_label}: {}",
-            tv_res.reason
-        )));
+    match tv_res.status {
+        "PASS" => {}
+        "FAIL" => {
+            return Err(DeclRunErr::DomainMismatch(format!(
+                "DOMAIN MISMATCH: 1-step translation validation failed on {src_label} (declarative domain '{}'): {}",
+                schema.name, tv_res.reason
+            )));
+        }
+        // Declarative `.xry` lowering never introduces auxiliary state or action references
+        // outside action/fairness directives, so NOT_APPLICABLE is unreachable under valid
+        // lowering; keep it as a non-verdict tool error matching `declarative_semantics.py`.
+        "NOT_APPLICABLE" => {
+            return Err(DeclRunErr::Tool(format!(
+                "translation validation not applicable on {src_label} (declarative specs require 1-step TV PASS): {}",
+                tv_res.reason
+            )));
+        }
+        _ => {
+            return Err(DeclRunErr::Tool(format!(
+                "translation validation did not complete on {src_label}: {}",
+                tv_res.reason
+            )));
+        }
     }
     let tv_summary = tv_res.summary();
 
+    let mut auto_steps_log: Vec<String> = Vec::new();
     let (mut pipe_res, final_steps) = if let Some(auto_steps) = params.auto_steps {
         let start_st = decl_spec.steps.max(if decl_spec.mode == "ltl_complete" { 1 } else { 0 });
         let mut last_res: Option<VerifyOutput> = None;
@@ -910,6 +923,12 @@ fn verify_one_decl(
             }
             let retry = (r.status == "INCONCLUSIVE" || (r.status == "VACUOUS" && r.phase == "fair_run"))
                 && cur < auto_steps;
+            if retry {
+                auto_steps_log.push(format!(
+                    "[xiryu] steps={cur}: {} ({}), trying steps={}...",
+                    r.status, r.phase, cur + 1
+                ));
+            }
             last_res = Some(r);
             if !retry {
                 break;
@@ -984,6 +1003,10 @@ fn verify_one_decl(
                         .map(Json::Str)
                         .collect(),
                 ),
+            ),
+            (
+                "auto_steps_log".to_string(),
+                Json::Array(auto_steps_log.iter().cloned().map(Json::Str).collect()),
             ),
         ];
         if params.include_xry {
@@ -1359,8 +1382,26 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         let reference_timeout_s = match payload.get("reference_timeout_s") {
             None => Some(60.0),
             Some(Json::Null) => None,
-            Some(Json::Float(f)) => Some(*f),
-            Some(Json::Int(n)) => Some(*n as f64),
+            Some(Json::Float(f)) => {
+                if f.is_nan() || *f < 0.0 {
+                    return Err(DeclRunErr::Tool(
+                        "--reference-timeout must be a non-negative number (not NaN)".to_string(),
+                    ));
+                }
+                if !f.is_finite() {
+                    None
+                } else {
+                    Some(*f)
+                }
+            }
+            Some(Json::Int(n)) => {
+                if *n < 0 {
+                    return Err(DeclRunErr::Tool(
+                        "--reference-timeout must be a non-negative number (not NaN)".to_string(),
+                    ));
+                }
+                Some(*n as f64)
+            }
             Some(_) => {
                 return Err(DeclRunErr::Tool(
                     "invalid 'reference_timeout_s' (expected float or null)".to_string(),
@@ -2098,7 +2139,11 @@ pub fn run_decl_check_cli(args: &[String]) -> ExitCode {
                     return ExitCode::from(2);
                 };
                 match v.parse::<f64>() {
-                    Ok(t) => reference_timeout = t,
+                    Ok(t) if !t.is_nan() && t >= 0.0 => reference_timeout = t,
+                    Ok(_) => {
+                        eprintln!("decl-check: --reference-timeout must be a non-negative number (not NaN)");
+                        return ExitCode::from(2);
+                    }
                     Err(_) => {
                         eprintln!("decl-check: invalid --reference-timeout {v:?}");
                         return ExitCode::from(2);
@@ -2160,13 +2205,7 @@ pub fn run_decl_check_cli(args: &[String]) -> ExitCode {
     };
     let want_xry = emit_xry_path.is_some();
     let timeout_j = if !reference_timeout.is_finite() {
-        if reference_timeout.is_nan() || reference_timeout.is_sign_positive() {
-            Json::Null
-        } else {
-            Json::Float(0.0)
-        }
-    } else if reference_timeout <= 0.0 {
-        Json::Float(0.0)
+        Json::Null
     } else {
         Json::Float(reference_timeout)
     };
@@ -2194,6 +2233,14 @@ pub fn run_decl_check_cli(args: &[String]) -> ExitCode {
         let msg = resp.get("message").and_then(Json::as_str).unwrap_or("unknown");
         eprintln!("[xiryu] Error ({ekind}): {msg}");
         return ExitCode::from(2);
+    }
+
+    if let Some(arr) = resp.get("auto_steps_log").and_then(Json::as_array) {
+        for item in arr {
+            if let Some(line) = item.as_str() {
+                eprintln!("{line}");
+            }
+        }
     }
 
     let status = resp.get("status").and_then(Json::as_str).unwrap_or("UNKNOWN");

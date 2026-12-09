@@ -3498,24 +3498,45 @@ pub fn parse_declarative_spec(
 
     if matches!(final_mode.as_str(), "bmc" | "induction") {
         if !eventuallies.is_empty() || !always_eventuallies.is_empty() {
-            return Err(spec_err(&format!("liveness property requires mode ltl or ltl_complete (mode is {final_mode})"), None, opts.source_name));
+            return Err(spec_err(
+                &format!("liveness properties require `mode ltl` or `mode ltl_complete` (mode is {final_mode})"),
+                None,
+                opts.source_name,
+            ));
         }
-        if !fair_raw.is_empty() {
-            return Err(spec_err(&format!("fairness requires mode ltl or ltl_complete (mode is {final_mode})"), None, opts.source_name));
+        if let Some((fk, fln, ffile, _)) = fair_raw.first() {
+            let fkw = schema
+                .keywords
+                .get(fk.as_str())
+                .map(String::as_str)
+                .unwrap_or(fk.as_str());
+            return Err(spec_err(
+                &format!("`{fkw}` requires `mode ltl` or `mode ltl_complete` (mode is {final_mode})"),
+                Some(*fln),
+                ffile.as_deref().or(opts.source_name),
+            ));
         }
         if forbids.is_empty() {
             return Err(spec_err(
-                &format!("mode {final_mode} needs at least one safety (`{}` or property macro) requirement", schema.keywords["forbid"]),
+                &format!("`mode {final_mode}` requires at least one safety property; nothing to verify"),
                 None,
                 opts.source_name,
             ));
         }
     } else {
         if !forbids.is_empty() {
-            return Err(spec_err(&format!("safety property requires mode bmc or induction (mode is {final_mode})"), None, opts.source_name));
+            return Err(spec_err(
+                "safety `forbid` properties require `mode bmc` or `mode induction`",
+                None,
+                opts.source_name,
+            ));
         }
         if eventuallies.is_empty() && always_eventuallies.is_empty() {
-            return Err(spec_err(&format!("mode {final_mode} needs at least one liveness property"), None, opts.source_name));
+            return Err(spec_err(
+                &format!("`mode {final_mode}` requires at least one liveness property (`eventually` / `always_eventually`)"),
+                None,
+                opts.source_name,
+            ));
         }
     }
 

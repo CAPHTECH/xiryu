@@ -1247,10 +1247,10 @@ def decl_check_rust(
 
     tdir = templates_dir if templates_dir is not None else declarative_schema.TEMPLATES_DIR
     runner_timeout_val: float | None
-    if math.isnan(reference_timeout_s) or (math.isinf(reference_timeout_s) and reference_timeout_s > 0):
+    if math.isnan(reference_timeout_s) or reference_timeout_s < 0.0:
+        raise ToolError("--reference-timeout must be a non-negative number (not NaN)")
+    if math.isinf(reference_timeout_s):
         runner_timeout_val = None
-    elif reference_timeout_s <= 0.0:
-        runner_timeout_val = 0.0
     else:
         runner_timeout_val = float(reference_timeout_s)
 

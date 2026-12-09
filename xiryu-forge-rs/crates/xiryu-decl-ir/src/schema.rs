@@ -345,10 +345,11 @@ fn tokenize_expr_clean(expr: &str, ln: Option<usize>, file: Option<&str>) -> Res
 }
 
 pub fn spec_err(msg: &str, ln: Option<usize>, file: Option<&str>) -> DeclError {
-    let full = match (file, ln) {
+    let full = match (file.filter(|f| !f.is_empty()), ln) {
         (Some(f), Some(l)) => format!("{f}:{l}: {msg}"),
         (None, Some(l)) => format!("line {l}: {msg}"),
-        _ => msg.to_string(),
+        (Some(f), None) => format!("{f}: {msg}"),
+        (None, None) => msg.to_string(),
     };
     DeclError::spec(full)
 }

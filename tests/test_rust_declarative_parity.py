@@ -21,6 +21,7 @@ import declarative_domain as dd
 import declarative_gate
 import declarative_schema
 import domain_tv
+import runner
 import rust_bridge
 
 ALL_SCHEMAS = [
@@ -253,27 +254,89 @@ class RustDeclarativeParityTest(unittest.TestCase):
             self.assertEqual(py_b3.status, "VIOLATION")
             self.assertEqual(rs_b3.status, "VIOLATION")
 
-            # M4: inf and nan --reference-timeout accepted by both Python and Rust
+            # Issue #11 / M4: +inf allowed, whereas nan and negative --reference-timeout rejected everywhere
             ok_dsl = td_p / "ok.dsl"
             ok_dsl.write_text(
                 "mode bmc\nsteps 1\nstates s0, s1\ninitial s0\ntransition go: s0 -> s1\nnever false\n",
                 encoding="utf-8",
             )
-            for tout in (float("inf"), float("nan")):
+            with mock.patch.dict(os.environ, {"XIRYU_NO_RUST_FORGE": "1"}):
+                py_t = dd.verify_declarative_specs(
+                    declarative_schema.TEMPLATES_DIR / "state_machine.toml",
+                    [ok_dsl],
+                    reference_timeout=float("inf"),
+                )[0][1]
+            with mock.patch.dict(os.environ, {"XIRYU_REQUIRE_RUST_FORGE": "1"}):
+                rs_t = dd.verify_declarative_specs(
+                    declarative_schema.TEMPLATES_DIR / "state_machine.toml",
+                    [ok_dsl],
+                    reference_timeout=float("inf"),
+                )[0][1]
+            self.assertEqual(py_t.status, "VERIFIED")
+            self.assertEqual(rs_t.status, "VERIFIED")
+            self.assertEqual(rs_t.assurance, py_t.assurance)
+
+            for bad_t, bad_str in ((float("nan"), "nan"), (-1.0, "-1"), (float("-inf"), "-inf")):
                 with mock.patch.dict(os.environ, {"XIRYU_NO_RUST_FORGE": "1"}):
-                    py_t = dd.verify_declarative_specs(
+                    _, _, py_err = dd.verify_declarative_specs(
                         declarative_schema.TEMPLATES_DIR / "state_machine.toml",
                         [ok_dsl],
-                        reference_timeout=tout,
-                    )[0][1]
+                        reference_timeout=bad_t,
+                    )[0]
                 with mock.patch.dict(os.environ, {"XIRYU_REQUIRE_RUST_FORGE": "1"}):
-                    rs_t = dd.verify_declarative_specs(
+                    _, _, rs_err = dd.verify_declarative_specs(
                         declarative_schema.TEMPLATES_DIR / "state_machine.toml",
                         [ok_dsl],
-                        reference_timeout=tout,
-                    )[0][1]
-                self.assertEqual(py_t.status, "VERIFIED")
-                self.assertEqual(rs_t.status, "VERIFIED")
+                        reference_timeout=bad_t,
+                    )[0]
+                self.assertIsInstance(py_err, runner.XiryuError)
+                self.assertIsInstance(rs_err, runner.XiryuError)
+                with self.assertRaises(rust_bridge.ToolError):
+                    rust_bridge.decl_check_rust(
+                        declarative_schema.TEMPLATES_DIR / "state_machine.toml",
+                        ok_dsl.read_text(encoding="utf-8"),
+                        runner.find_cadical(),
+                        runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel"),
+                        reference_timeout_s=bad_t,
+                        forge_bin_path=forge_bin,
+                    )
+                for env_over in ({"XIRYU_NO_RUST_FORGE": "1"}, {"XIRYU_REQUIRE_RUST_FORGE": "1"}):
+                    p_cli = subprocess.run(
+                        [
+                            sys.executable,
+                            str(REPO / "xiryu.py"),
+                            "check",
+                            "--domain",
+                            "state_machine",
+                            "--reference-timeout",
+                            bad_str,
+                            str(ok_dsl),
+                        ],
+                        cwd=REPO,
+                        env={**os.environ, **env_over},
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(p_cli.returncode, 2, p_cli.stderr)
+                p_rs = subprocess.run(
+                    [
+                        str(forge_bin),
+                        "decl-check",
+                        "--domain",
+                        "state_machine",
+                        "--cadical",
+                        runner.find_cadical(),
+                        "--kernel",
+                        runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel"),
+                        "--reference-timeout",
+                        bad_str,
+                        str(ok_dsl),
+                    ],
+                    cwd=REPO,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(p_rs.returncode, 2, p_rs.stderr)
 
             # Multi-mode decl-check verdict parity & decl-gate failure parity
             for dpath, dtext, exp_status in [
@@ -367,6 +430,86 @@ class RustDeclarativeParityTest(unittest.TestCase):
                         __import__("runner")._require_kernel(__import__("runner").KERNEL_BIN, "xiryu-kernel"),
                         forge_bin_path=forge_bin,
                     )
+
+            # Issue #11: --auto-steps progress stderr parity + SPEC ERROR wording/filename parity
+            auto_dsl = td_p / "auto_step.dsl"
+            auto_dsl.write_text(
+                "mode ltl_complete\nsteps 1\nstates s0, s1\ninitial s0\n"
+                "transition go: s0 -> s1\ntransition stay: s1 -> s1\neventually state == s1\n",
+                encoding="utf-8",
+            )
+            p_auto_py = subprocess.run(
+                [sys.executable, str(REPO / "xiryu.py"), "check", "--domain", "state_machine", "--auto-steps", "4", str(auto_dsl)],
+                cwd=REPO,
+                env={**os.environ, "XIRYU_NO_RUST_FORGE": "1"},
+                capture_output=True,
+                text=True,
+            )
+            p_auto_rs = subprocess.run(
+                [sys.executable, str(REPO / "xiryu.py"), "check", "--domain", "state_machine", "--auto-steps", "4", str(auto_dsl)],
+                cwd=REPO,
+                env={**os.environ, "XIRYU_REQUIRE_RUST_FORGE": "1"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(p_auto_py.returncode, 0, p_auto_py.stderr)
+            self.assertEqual(p_auto_rs.returncode, 0, p_auto_rs.stderr)
+            self.assertIn("[xiryu] steps=1: VACUOUS (fair_run), trying steps=2...", p_auto_py.stderr)
+            self.assertIn("[xiryu] steps=1: VACUOUS (fair_run), trying steps=2...", p_auto_rs.stderr)
+            self.assertEqual(p_auto_rs.stderr, p_auto_py.stderr)
+
+            p_auto_bin = subprocess.run(
+                [
+                    str(forge_bin),
+                    "decl-check",
+                    "--domain",
+                    "state_machine",
+                    "--cadical",
+                    runner.find_cadical(),
+                    "--kernel",
+                    runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel"),
+                    "--auto-steps",
+                    "4",
+                    str(auto_dsl),
+                ],
+                cwd=REPO,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(p_auto_bin.returncode, 0, p_auto_bin.stderr)
+            self.assertIn("[xiryu] steps=1: VACUOUS (fair_run), trying steps=2...", p_auto_bin.stderr)
+
+            p_mod_py = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO / "xiryu.py"),
+                    "check",
+                    "--domain",
+                    "examples/declarative/peterson_dsl.toml",
+                    "examples/declarative/peterson_model.dsl",
+                ],
+                cwd=REPO,
+                env={**os.environ, "XIRYU_NO_RUST_FORGE": "1"},
+                capture_output=True,
+                text=True,
+            )
+            p_mod_rs = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO / "xiryu.py"),
+                    "check",
+                    "--domain",
+                    "examples/declarative/peterson_dsl.toml",
+                    "examples/declarative/peterson_model.dsl",
+                ],
+                cwd=REPO,
+                env={**os.environ, "XIRYU_REQUIRE_RUST_FORGE": "1"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(p_mod_py.returncode, 2)
+            self.assertEqual(p_mod_rs.returncode, 2)
+            self.assertEqual(p_mod_rs.stderr, p_mod_py.stderr)
 
 
 if __name__ == "__main__":
