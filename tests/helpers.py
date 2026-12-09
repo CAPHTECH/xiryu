@@ -89,3 +89,27 @@ def result_line(stdout: str, prefix: str = "[xiryu] Result: ") -> str | None:
         if line.startswith(prefix):
             return line[len(prefix):]
     return None
+
+
+def make_python_exe(directory: Path, stem: str, py_body: str) -> Path:
+    """Create a directly-executable Python helper script/wrapper on both POSIX and Windows."""
+    prelude = (
+        "import sys\n"
+        "if hasattr(sys.stdout, 'reconfigure'):\n"
+        "    sys.stdout.reconfigure(encoding='utf-8', newline='\\n')\n"
+        "if hasattr(sys.stderr, 'reconfigure'):\n"
+        "    sys.stderr.reconfigure(encoding='utf-8', newline='\\n')\n"
+    )
+    if sys.platform == "win32":
+        py_path = directory / f"{stem}.py"
+        cmd_path = directory / f"{stem}.cmd"
+        py_path.write_text(prelude + py_body, encoding="utf-8")
+        cmd_path.write_text(
+            f'@echo off\r\n"{sys.executable}" -X utf8 "%~dp0\\{stem}.py" %*\r\n',
+            encoding="utf-8",
+        )
+        return cmd_path
+    exe_path = directory / stem
+    exe_path.write_text(f"#!{sys.executable}\n" + prelude + py_body, encoding="utf-8")
+    exe_path.chmod(0o755)
+    return exe_path

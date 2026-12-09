@@ -270,6 +270,61 @@ def _terminate_gate_pool(pool: Any) -> None:
         pass
 
 
+def _rmtree_force(path: str | Path) -> None:
+    """Recursively remove `path`, clearing read-only attributes (Windows 0o444) best-effort."""
+    def _clear_ro_and_retry(func: Any, target: str, _exc: Any) -> None:
+        try:
+            os.chmod(target, stat.S_IRWXU if os.path.isdir(target) else (stat.S_IWRITE | stat.S_IREAD))
+            func(target)
+        except OSError:
+            pass
+
+    try:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=_clear_ro_and_retry)
+        else:
+            shutil.rmtree(path, onerror=_clear_ro_and_retry)
+    except OSError:
+        pass
+
+
+def _kill_pid_or_proc(pid: int | None, proc: Any = None) -> None:
+    """Terminate a child process / group cleanly across POSIX and Windows."""
+    killpg = getattr(os, "killpg", None)
+    sigkill = getattr(signal, "SIGKILL", None)
+    if callable(killpg) and sigkill is not None and isinstance(pid, int) and pid > 0:
+        try:
+            killpg(pid, sigkill)
+            return
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+    if proc is not None:
+        try:
+            proc.kill()
+            return
+        except Exception:
+            pass
+    if isinstance(pid, int) and pid > 0:
+        sig = getattr(signal, "SIGKILL", signal.SIGTERM)
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+
+
+def _popen_session_kwargs() -> dict[str, Any]:
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+def _set_temp_env(env: Any, tmp_dir: str) -> None:
+    env["TMPDIR"] = tmp_dir
+    if sys.platform == "win32":
+        env["TEMP"] = tmp_dir
+        env["TMP"] = tmp_dir
+
+
 def _cleanup_active_children() -> None:
     """Terminate all active forked/spawned child process groups, pools, and temp dirs."""
     try:
@@ -291,13 +346,7 @@ def _cleanup_active_children() -> None:
         try:
             pid = getattr(proc, "pid", None)
             if pid and proc.is_alive():
-                try:
-                    os.killpg(pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError, OSError):
-                    try:
-                        proc.kill()
-                    except Exception:
-                        pass
+                _kill_pid_or_proc(pid, proc)
                 proc.join(5)
         except Exception:
             pass
@@ -313,7 +362,7 @@ def _cleanup_active_children() -> None:
         _terminate_gate_pool(pool)
     for tdir in list(_ACTIVE_TEMP_DIRS):
         _ACTIVE_TEMP_DIRS.discard(tdir)
-        shutil.rmtree(tdir, ignore_errors=True)
+        _rmtree_force(tdir)
 
 
 atexit.register(_cleanup_active_children)
@@ -334,7 +383,7 @@ def _tracked_tempdir(prefix: str):
         yield d
     finally:
         _ACTIVE_TEMP_DIRS.discard(d)
-        shutil.rmtree(d, ignore_errors=True)
+        _rmtree_force(d)
 
 
 def _descendants() -> list[int]:
@@ -387,13 +436,7 @@ def _terminate_now(signum: int) -> None:
     pids: list[int] = []
 
     def _kill_group(pid: int) -> None:
-        try:
-            os.killpg(pid, signal.SIGKILL)
-        except OSError:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
+        _kill_pid_or_proc(pid)
 
     try:
         try:
@@ -405,10 +448,7 @@ def _terminate_now(signum: int) -> None:
         # Snapshot and kill the whole descendant tree before anything else: once a parent is
         # killed its children are reparented and can no longer be found by walking from here.
         for pid in _descendants():
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
+            _kill_pid_or_proc(pid)
         for pid, _r_fd, _tmp in list(_ACTIVE_FORK_TASKS):
             if pid > 0:
                 _kill_group(pid)
@@ -416,7 +456,7 @@ def _terminate_now(signum: int) -> None:
         for proc, _conn in list(_ACTIVE_REF_HANDLES):
             pid = getattr(proc, "pid", None)
             if pid:
-                _kill_group(pid)
+                _kill_pid_or_proc(pid, proc)
                 pids.append(pid)
         for pgid in list(_ACTIVE_PGIDS):
             _kill_group(pgid)
@@ -431,7 +471,7 @@ def _terminate_now(signum: int) -> None:
                         th._state = "TERMINATE"
                     except Exception:
                         pass
-        # Then SIGKILL every descendant (pool workers incl. replacements made meanwhile, solver
+        # Then kill every descendant (pool workers incl. replacements made meanwhile, solver
         # subprocesses, untracked stragglers) until none is left for a few rounds.
         quiet_rounds = 0
         sweep_deadline = time.monotonic() + 3.0
@@ -441,18 +481,12 @@ def _terminate_now(signum: int) -> None:
                 for w in list(getattr(pool, "_pool", ()) or ()):
                     pid = getattr(w, "pid", None)
                     if pid and pid not in pids:
-                        try:
-                            os.kill(pid, signal.SIGKILL)
-                        except OSError:
-                            pass
+                        _kill_pid_or_proc(pid, w)
                         pids.append(pid)
                         found = True
             for pid in _descendants():
                 if pid not in pids:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
+                    _kill_pid_or_proc(pid)
                     pids.append(pid)
                     found = True
             quiet_rounds = 0 if found else quiet_rounds + 1
@@ -462,7 +496,10 @@ def _terminate_now(signum: int) -> None:
         while pending and time.monotonic() < deadline:
             for pid in list(pending):
                 try:
-                    done, _st = os.waitpid(pid, os.WNOHANG)
+                    if hasattr(os, "WNOHANG"):
+                        done, _st = os.waitpid(pid, os.WNOHANG)
+                    else:
+                        done = pid
                 except ChildProcessError:
                     done = pid
                 except OSError:
@@ -473,7 +510,7 @@ def _terminate_now(signum: int) -> None:
                 time.sleep(0.01)
         for tdir in list(_ACTIVE_TEMP_DIRS) + [t for _p, _r, t in list(_ACTIVE_FORK_TASKS) if t]:
             try:
-                shutil.rmtree(tdir, ignore_errors=True)
+                _rmtree_force(tdir)
             except BaseException:
                 pass
     finally:
@@ -512,10 +549,12 @@ def _install_termination_handlers():
     run_root = ""
     prev_tempdir = tempfile.tempdir
     prev_tmpdir_env = os.environ.get("TMPDIR")
+    prev_temp_env = os.environ.get("TEMP")
+    prev_tmp_env = os.environ.get("TMP")
     if installed:
         run_root = _mkdtemp_tracked("xiryu-domain-run-")
         tempfile.tempdir = run_root
-        os.environ["TMPDIR"] = run_root
+        _set_temp_env(os.environ, run_root)
     try:
         yield
     finally:
@@ -525,8 +564,17 @@ def _install_termination_handlers():
                 os.environ.pop("TMPDIR", None)
             else:
                 os.environ["TMPDIR"] = prev_tmpdir_env
+            if sys.platform == "win32":
+                if prev_temp_env is None:
+                    os.environ.pop("TEMP", None)
+                else:
+                    os.environ["TEMP"] = prev_temp_env
+                if prev_tmp_env is None:
+                    os.environ.pop("TMP", None)
+                else:
+                    os.environ["TMP"] = prev_tmp_env
             _ACTIVE_TEMP_DIRS.discard(run_root)
-            shutil.rmtree(run_root, ignore_errors=True)
+            _rmtree_force(run_root)
         for sig, prev in reversed(installed):
             try:
                 signal.signal(sig, prev)
@@ -875,10 +923,12 @@ def _preimport_pure_stdlib() -> None:
 
 
 def _path_under_prefixes(real_path: str, prefixes: tuple[str, ...]) -> bool:
+    rp = os.path.normcase(real_path) if sys.platform == "win32" else real_path
     for p in prefixes:
         if not p:
             continue
-        if real_path == p or real_path.startswith(p + os.sep):
+        pn = os.path.normcase(p) if sys.platform == "win32" else p
+        if rp == pn or rp.startswith(pn.rstrip(os.sep) + os.sep):
             return True
     return False
 
@@ -1617,7 +1667,7 @@ def _init_worker(
         _ACTIVE_REF_HANDLES.clear()
         _ACTIVE_GATE_POOLS.clear()
         _ACTIVE_TEMP_DIRS.clear()
-        os.environ["TMPDIR"] = worker_tmp_str
+        _set_temp_env(os.environ, worker_tmp_str)
         tempfile.tempdir = worker_tmp_str
     os.environ["XIRYU_FORGE_THREADS"] = "1"
     sys.dont_write_bytecode = True
@@ -2167,7 +2217,7 @@ def _check_hashseed_determinism(
     probe_tmp = snap_dir / "_tmp"
     probe_tmp.mkdir(exist_ok=True)
     base_env = {k: v for k, v in os.environ.items() if k != "PYTHONHASHSEED"}
-    base_env["TMPDIR"] = str(probe_tmp)
+    _set_temp_env(base_env, str(probe_tmp))
     try:
         for hs in _HASHSEED_PROBE_SEEDS:
             env = dict(base_env, PYTHONHASHSEED=hs)
@@ -2181,7 +2231,7 @@ def _check_hashseed_determinism(
                 stderr=subprocess.PIPE,
                 text=True,
                 env=env,
-                start_new_session=True,
+                **_popen_session_kwargs(),
             )
             procs.append((hs, p))
             _ACTIVE_PGIDS.add(p.pid)
@@ -2228,13 +2278,7 @@ def _check_hashseed_determinism(
     finally:
         for _hs, p in procs:
             if p.poll() is None:
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError, OSError):
-                    try:
-                        p.kill()
-                    except Exception:
-                        pass
+                _kill_pid_or_proc(p.pid, p)
                 try:
                     p.wait(timeout=5)
                 except Exception:
@@ -2489,7 +2533,7 @@ def _check_cache_determinism(
     probe_tmp = snap_dir / "_tmp"
     probe_tmp.mkdir(exist_ok=True)
     base_env = {k: v for k, v in os.environ.items() if k != "PYTHONHASHSEED"}
-    base_env["TMPDIR"] = str(probe_tmp)
+    _set_temp_env(base_env, str(probe_tmp))
     eff_cpu_budget = _CACHE_PROBE_CPU_BUDGET_S if cpu_budget_s is None else float(cpu_budget_s)
     wall_timeout = max(_CACHE_PROBE_WALL_MIN_S, 20.0 * len(_HASHSEED_PROBE_SEEDS) / max(1, _effective_cpu_count()))
     wall_deadline = time.monotonic() + wall_timeout
@@ -2514,7 +2558,7 @@ def _check_cache_determinism(
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 env=dict(base_env, PYTHONHASHSEED=hs),
-                start_new_session=True,
+                **_popen_session_kwargs(),
             )
             procs.append((idx, hs, p, p2_out, xry_out, sem_out, cfg_path))
             _ACTIVE_PGIDS.add(p.pid)
@@ -2649,13 +2693,7 @@ def _check_cache_determinism(
     finally:
         for _idx, _hs, p, p2_out, xry_out, sem_out, cfg_path in procs:
             if p.poll() is None:
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError, OSError):
-                    try:
-                        p.kill()
-                    except Exception:
-                        pass
+                _kill_pid_or_proc(p.pid, p)
                 try:
                     p.wait(timeout=5)
                 except Exception:
@@ -3470,10 +3508,11 @@ def _reference_child(
     have patched the module object the gate used.
     """
     _reset_child_signals()
-    try:
-        os.setsid()
-    except OSError:
-        pass
+    if hasattr(os, "setsid"):
+        try:
+            os.setsid()
+        except OSError:
+            pass
     try:
         conn_fd = conn.fileno()
     except Exception:
@@ -3672,7 +3711,7 @@ def _start_reference_budgeted(
             parent_conn.close()
         if ref_dir:
             _ACTIVE_TEMP_DIRS.discard(ref_dir)
-            shutil.rmtree(ref_dir, ignore_errors=True)
+            _rmtree_force(ref_dir)
         raise
     except Exception as e:
         if proc is not None:
@@ -3689,7 +3728,7 @@ def _start_reference_budgeted(
             parent_conn.close()
         if ref_dir:
             _ACTIVE_TEMP_DIRS.discard(ref_dir)
-            shutil.rmtree(ref_dir, ignore_errors=True)
+            _rmtree_force(ref_dir)
         raise XiryuError(f"cannot run the independent reference cross-check: {_describe_exc(e)}") from None
 
 
@@ -3740,15 +3779,7 @@ def _finish_reference_budgeted(
         try:
             if proc is not None and proc.is_alive():
                 pid = getattr(proc, "pid", None)
-                killed = False
-                if isinstance(pid, int) and pid > 0:
-                    try:
-                        os.killpg(pid, signal.SIGKILL)
-                        killed = True
-                    except (ProcessLookupError, PermissionError, OSError):
-                        pass
-                if not killed:
-                    proc.kill()
+                _kill_pid_or_proc(pid, proc)
                 proc.join(5)
         except Exception:
             pass
@@ -3759,7 +3790,7 @@ def _finish_reference_budgeted(
             parent_conn.close()
         if ref_dir:
             _ACTIVE_TEMP_DIRS.discard(ref_dir)
-            shutil.rmtree(ref_dir, ignore_errors=True)
+            _rmtree_force(ref_dir)
 
 
 def run_reference_budgeted(
@@ -4311,16 +4342,17 @@ def _spawn_fork_task(fn, *args) -> tuple[int, int, str]:
         _ACTIVE_TEMP_DIRS.discard(tmp_dir)
         os.close(r_fd)
         os.close(w_fd)
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        _rmtree_force(tmp_dir)
         raise
     if pid == 0:
         exit_code = 1
         try:
             _reset_child_signals()
-            try:
-                os.setsid()
-            except OSError:
-                pass
+            if hasattr(os, "setsid"):
+                try:
+                    os.setsid()
+                except OSError:
+                    pass
             _close_inherited_fds((w_fd,), (r_fd,) + fds_to_close)
             _ACTIVE_PARENT_PIPE_FDS.clear()
             _ACTIVE_FORK_TASKS.clear()
@@ -4328,7 +4360,7 @@ def _spawn_fork_task(fn, *args) -> tuple[int, int, str]:
             _ACTIVE_GATE_POOLS.clear()
             _ACTIVE_TEMP_DIRS.clear()
             _redirect_stdio_to_devnull((w_fd,))
-            os.environ["TMPDIR"] = tmp_dir
+            _set_temp_env(os.environ, tmp_dir)
             tempfile.tempdir = tmp_dir
             try:
                 val = fn(*args)
@@ -4385,7 +4417,7 @@ def _collect_fork_task(pid: int, r_fd: int, tmp_dir: str) -> Any:
                 pass
         if tmp_dir:
             _ACTIVE_TEMP_DIRS.discard(tmp_dir)
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+            _rmtree_force(tmp_dir)
     if not chunks:
         raise XiryuError(f"verification child exited without a result (status {status})")
     tag, val = pickle.loads(b"".join(chunks))
@@ -4397,13 +4429,7 @@ def _collect_fork_task(pid: int, r_fd: int, tmp_dir: str) -> Any:
 def _kill_fork_task(pid: int, r_fd: int, tmp_dir: str) -> None:
     # Kill first, untrack after: a signal in between must still find the child.
     if pid > 0:
-        try:
-            os.killpg(pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, OSError):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except (ProcessLookupError, OSError):
-                pass
+        _kill_pid_or_proc(pid)
         try:
             os.waitpid(pid, 0)
         except ChildProcessError:
@@ -4417,7 +4443,7 @@ def _kill_fork_task(pid: int, r_fd: int, tmp_dir: str) -> None:
             pass
     if tmp_dir:
         _ACTIVE_TEMP_DIRS.discard(tmp_dir)
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        _rmtree_force(tmp_dir)
 
 
 def _tv_validate_child(sem: dict, spec: Any) -> tuple[str, str, list, float]:
@@ -4995,7 +5021,11 @@ def _load_or_create_hmac_key(cache_dir: Path, create: bool) -> tuple[bytes | Non
         if not create:
             return None, ""
         try:
-            fd = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            fd = os.open(
+                str(key_path),
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
+                0o600,
+            )
         except FileExistsError:
             pass
         except OSError as e:
@@ -5381,7 +5411,11 @@ def _save_cached_gate(
     rec_path = _cache_record_path(cache_dir, name, fingerprint)
     tmp_path = cache_dir / f".tmp_{rec_path.name}_{os.getpid()}_{secrets.token_hex(4)}"
     try:
-        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(
+            str(tmp_path),
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
+            0o600,
+        )
         try:
             os.write(fd, record.encode("utf-8"))
         finally:

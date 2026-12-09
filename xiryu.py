@@ -25,10 +25,10 @@ if __name__ == "__main__" and _needs_fixed_hashseed(sys.argv[1:]):
     os.environ["PYTHONHASHSEED"] = "0"
     os.environ["_XIRYU_HASHSEED_REEXEC"] = "1"
     # Keep the interpreter flags (-O, -X, -W, -s, ...) of the original invocation.
-    os.execv(
-        sys.executable,
-        [sys.executable, *_subprocess._args_from_interpreter_flags(), *sys.argv],
-    )
+    cmd = [sys.executable, *_subprocess._args_from_interpreter_flags(), *sys.argv]
+    if sys.platform == "win32":
+        raise SystemExit(_subprocess.run(cmd).returncode)
+    os.execv(sys.executable, cmd)
 
 os.environ.pop("_XIRYU_HASHSEED_REEXEC", None)
 
@@ -586,8 +586,9 @@ def main() -> None:
     except domain_engine._TerminationSignal as e:
         domain_engine._cleanup_active_children()
         print(f"[xiryu] ERROR: terminated by signal {e.signum}", file=sys.stderr, flush=True)
-        signal.signal(e.signum, signal.SIG_DFL)
-        os.kill(os.getpid(), e.signum)
+        if sys.platform != "win32":
+            signal.signal(e.signum, signal.SIG_DFL)
+            os.kill(os.getpid(), e.signum)
         sys.exit(128 + e.signum)
     except XrySpecError as e:
         print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stderr)
@@ -833,7 +834,10 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.cmd == "forge":
         try:
-            llm_cmd = shlex.split(args.llm_cmd)
+            llm_cmd = [
+                (t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in ("'", '"') else t)
+                for t in shlex.split(args.llm_cmd, posix=(sys.platform != "win32"))
+            ]
         except ValueError as e:
             raise XiryuError(f"--llm-cmd cannot be split into a command line ({e}): {args.llm_cmd!r}") from e
         sys.exit(forge_from_requirements(args.requirements, args.out, llm_cmd))

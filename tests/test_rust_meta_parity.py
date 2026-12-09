@@ -15,7 +15,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import KERNEL_BIN, REPO, cadical_path, requires_cadical, requires_kernel
+from helpers import KERNEL_BIN, REPO, cadical_path, make_python_exe, requires_cadical, requires_kernel
 
 import rust_bridge
 
@@ -304,10 +304,10 @@ class RustMetaXryParityTest(unittest.TestCase):
             td = Path(tmpdir)
             spec = td / "m1.xry"
             spec.write_text(spec_txt, encoding="utf-8")
-            wrapper = td / "cad_delay_first.py"
-            wrapper.write_text(
-                f"#!{sys.executable}\n"
-                "import subprocess, sys, time\n"
+            wrapper = make_python_exe(
+                td,
+                "cad_delay_first",
+                "import subprocess, time\n"
                 "cnf = sys.argv[-2]\n"
                 "lines = [l.strip() for l in open(cnf) if l.strip() and not l.startswith('p cnf')]\n"
                 "# Mutant 0 deletes `rule not a` -> one '-1 0' clause, two '-2 0' clauses\n"
@@ -321,9 +321,7 @@ class RustMetaXryParityTest(unittest.TestCase):
                 "    sys.exit(1)\n"
                 f"r = subprocess.run([{real_cadical!r}] + sys.argv[1:], capture_output=True, text=True)\n"
                 "sys.stdout.write(r.stdout); sys.stderr.write(r.stderr); sys.exit(r.returncode)\n",
-                encoding="utf-8",
             )
-            wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
             env = {"XIRYU_CADICAL": str(wrapper)}
             proc_py = _run_xiryu(["meta", str(spec)], use_rust=False, extra_env=env)
             self.assertEqual(proc_py.returncode, 2, proc_py.stderr)
@@ -645,10 +643,10 @@ class RustDeclMetaParityTest(unittest.TestCase):
             td = Path(tmpdir)
             spec = td / "m1_decl.dsl"
             spec.write_text(spec_txt, encoding="utf-8")
-            wrapper = td / "cad_decl_delay_first.py"
-            wrapper.write_text(
-                f"#!{sys.executable}\n"
-                "import subprocess, sys, time\n"
+            wrapper = make_python_exe(
+                td,
+                "cad_decl_delay_first",
+                "import subprocess, time\n"
                 "cnf = sys.argv[-2]\n"
                 "lines = [l.strip() for l in open(cnf) if l.strip() and not l.startswith('p cnf')]\n"
                 "# First mutant deletes `assume not fa` -> '-3 0' appears once, '-4 0' twice\n"
@@ -662,9 +660,7 @@ class RustDeclMetaParityTest(unittest.TestCase):
                 "    sys.exit(1)\n"
                 f"r = subprocess.run([{real_cadical!r}] + sys.argv[1:], capture_output=True, text=True)\n"
                 "sys.stdout.write(r.stdout); sys.stderr.write(r.stderr); sys.exit(r.returncode)\n",
-                encoding="utf-8",
             )
-            wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
             env = {"XIRYU_CADICAL": str(wrapper)}
             args = ["meta", "--domain", "state_machine", "--jobs", "2", str(spec)]
 

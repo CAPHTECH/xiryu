@@ -1941,7 +1941,8 @@ fn auto_discover_cadical() -> Result<PathBuf, String> {
         }
         return Err(format!("XIRYU_CADICAL not found: {}", pb.display()));
     }
-    find_on_path("cadical").ok_or_else(|| {
+    let cad_bin = format!("cadical{}", std::env::consts::EXE_SUFFIX);
+    find_on_path(&cad_bin).ok_or_else(|| {
         "cadical not found (set XIRYU_CADICAL or install cadical on PATH)".to_string()
     })
 }
@@ -1954,9 +1955,10 @@ fn auto_discover_kernel() -> Result<PathBuf, String> {
         }
         return Err(format!("XIRYU_KERNEL not found: {}", pb.display()));
     }
+    let ker_bin = format!("xiryu-kernel{}", std::env::consts::EXE_SUFFIX);
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let sib = dir.join("xiryu-kernel");
+            let sib = dir.join(&ker_bin);
             if sib.is_file() {
                 return Ok(sib);
             }
@@ -1970,7 +1972,7 @@ fn auto_discover_kernel() -> Result<PathBuf, String> {
             if in_forge_target {
                 if let Some(repo_root) = dir.parent().and_then(|t| t.parent()).and_then(|cr| cr.parent()) {
                     for prof in ["release", "debug"] {
-                        let cand = repo_root.join(format!("xiryu-kernel/target/{prof}/xiryu-kernel"));
+                        let cand = repo_root.join(format!("xiryu-kernel/target/{prof}/{ker_bin}"));
                         if cand.is_file() {
                             return Ok(cand);
                         }
@@ -1979,7 +1981,7 @@ fn auto_discover_kernel() -> Result<PathBuf, String> {
             }
         }
     }
-    find_on_path("xiryu-kernel").ok_or_else(|| {
+    find_on_path(&ker_bin).ok_or_else(|| {
         "xiryu-kernel not found (build xiryu-kernel or set XIRYU_KERNEL or put on PATH)".to_string()
     })
 }

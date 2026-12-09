@@ -39,12 +39,22 @@ jobs:
             os: macos-latest
             target: x86_64-apple-darwin
             native_exec: false
+          - platform: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            native_exec: true
 
     steps:
       - name: Checkout tag
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Python 3.12
+        if: runner.os == 'Windows'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -56,49 +66,67 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - name: Build Rust kernels and xiryu-forge
+        shell: bash
         run: |
           set -euo pipefail
           (cd xiryu-kernel && cargo build --release --target "${{ matrix.target }}")
           (cd xiryu-forge-rs && cargo build --release --target "${{ matrix.target }}")
 
       - name: Verify built binaries
+        shell: bash
         run: |
           set -euo pipefail
           bin_dir="xiryu-kernel/target/${{ matrix.target }}/release"
           forge_dir="xiryu-forge-rs/target/${{ matrix.target }}/release"
-          test -x "$bin_dir/xiryu-kernel"
-          test -x "$bin_dir/xiryu-tt"
-          test -x "$forge_dir/xiryu-forge"
-          file "$bin_dir/xiryu-kernel"
-          file "$bin_dir/xiryu-tt"
-          file "$forge_dir/xiryu-forge"
+          exe=""
+          if [ "${{ runner.os }}" = "Windows" ]; then exe=".exe"; fi
+          test -f "$bin_dir/xiryu-kernel$exe"
+          test -f "$bin_dir/xiryu-tt$exe"
+          test -f "$forge_dir/xiryu-forge$exe"
+          if [ "${{ runner.os }}" != "Windows" ]; then
+            test -x "$bin_dir/xiryu-kernel$exe"
+            test -x "$bin_dir/xiryu-tt$exe"
+            test -x "$forge_dir/xiryu-forge$exe"
+            file "$bin_dir/xiryu-kernel$exe"
+            file "$bin_dir/xiryu-tt$exe"
+            file "$forge_dir/xiryu-forge$exe"
+          fi
           if [ "${{ matrix.native_exec }}" = "true" ]; then
-            test "$("$bin_dir/xiryu-kernel" --protocol)" = "xiryu-kernel protocol 2"
-            test "$("$bin_dir/xiryu-tt" --protocol)" = "xiryu-tt protocol 2"
-            test "$("$forge_dir/xiryu-forge" --protocol)" = "xiryu-forge protocol 4"
+            test "$("$bin_dir/xiryu-kernel$exe" --protocol | tr -d '\r')" = "xiryu-kernel protocol 2"
+            test "$("$bin_dir/xiryu-tt$exe" --protocol | tr -d '\r')" = "xiryu-tt protocol 2"
+            test "$("$forge_dir/xiryu-forge$exe" --protocol | tr -d '\r')" = "xiryu-forge protocol 6"
           fi
 
       - name: Package release archives
+        shell: bash
         run: |
           set -euo pipefail
           bin_dir="xiryu-kernel/target/${{ matrix.target }}/release"
           forge_dir="xiryu-forge-rs/target/${{ matrix.target }}/release"
           mkdir -p dist/stage dist/stage-forge
-          cp "$bin_dir/xiryu-kernel" dist/stage/xiryu-kernel
-          cp "$bin_dir/xiryu-tt" dist/stage/xiryu-tt
-          chmod 755 dist/stage/xiryu-kernel dist/stage/xiryu-tt
-          tar -C dist/stage -czf "dist/xiryu-kernels-${{ matrix.platform }}.tar.gz" xiryu-kernel xiryu-tt
-          cp "$forge_dir/xiryu-forge" dist/stage-forge/xiryu-forge
-          chmod 755 dist/stage-forge/xiryu-forge
-          tar -C dist/stage-forge -czf "dist/xiryu-forge-${{ matrix.platform }}.tar.gz" xiryu-forge
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp "$bin_dir/xiryu-kernel.exe" dist/stage/xiryu-kernel.exe
+            cp "$bin_dir/xiryu-tt.exe" dist/stage/xiryu-tt.exe
+            cp "$forge_dir/xiryu-forge.exe" dist/stage-forge/xiryu-forge.exe
+            python -c "import zipfile; z=zipfile.ZipFile('dist/xiryu-kernels-${{ matrix.platform }}.zip','w',zipfile.ZIP_DEFLATED); z.write('dist/stage/xiryu-kernel.exe','xiryu-kernel.exe'); z.write('dist/stage/xiryu-tt.exe','xiryu-tt.exe'); z.close()"
+            python -c "import zipfile; z=zipfile.ZipFile('dist/xiryu-forge-${{ matrix.platform }}.zip','w',zipfile.ZIP_DEFLATED); z.write('dist/stage-forge/xiryu-forge.exe','xiryu-forge.exe'); z.close()"
+          else
+            cp "$bin_dir/xiryu-kernel" dist/stage/xiryu-kernel
+            cp "$bin_dir/xiryu-tt" dist/stage/xiryu-tt
+            chmod 755 dist/stage/xiryu-kernel dist/stage/xiryu-tt
+            tar -C dist/stage -czf "dist/xiryu-kernels-${{ matrix.platform }}.tar.gz" xiryu-kernel xiryu-tt
+            cp "$forge_dir/xiryu-forge" dist/stage-forge/xiryu-forge
+            chmod 755 dist/stage-forge/xiryu-forge
+            tar -C dist/stage-forge -czf "dist/xiryu-forge-${{ matrix.platform }}.tar.gz" xiryu-forge
+          fi
 
       - name: Upload platform archive
         uses: actions/upload-artifact@v4
         with:
           name: xiryu-release-${{ matrix.platform }}
           path: |
-            dist/xiryu-kernels-${{ matrix.platform }}.tar.gz
-            dist/xiryu-forge-${{ matrix.platform }}.tar.gz
+            dist/xiryu-kernels-*
+            dist/xiryu-forge-*
           if-no-files-found: error
 
   release:
@@ -118,7 +146,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          LC_ALL=C sha256sum xiryu-kernels-*.tar.gz xiryu-forge-*.tar.gz > SHA256SUMS.txt
+          LC_ALL=C sha256sum xiryu-kernels-* xiryu-forge-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Attach assets to GitHub Release
@@ -135,9 +163,9 @@ jobs:
               ;;
           esac
           if gh release view "$RAW_TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$RAW_TAG" dist/xiryu-kernels-*.tar.gz dist/xiryu-forge-*.tar.gz dist/SHA256SUMS.txt \
+            gh release upload "$RAW_TAG" dist/xiryu-kernels-* dist/xiryu-forge-* dist/SHA256SUMS.txt \
               --clobber -R "${{ github.repository }}"
           else
-            gh release create "$RAW_TAG" dist/xiryu-kernels-*.tar.gz dist/xiryu-forge-*.tar.gz dist/SHA256SUMS.txt \
+            gh release create "$RAW_TAG" dist/xiryu-kernels-* dist/xiryu-forge-* dist/SHA256SUMS.txt \
               --title "xiryu $RAW_TAG" --generate-notes -R "${{ github.repository }}"
           fi

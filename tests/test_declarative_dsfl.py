@@ -17,7 +17,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import REPO, requires_cadical, requires_kernel, result_line, run_cli
+from helpers import REPO, make_python_exe, requires_cadical, requires_kernel, result_line, run_cli
 
 import bmc_compiler as bc
 import declarative_domain as dd
@@ -323,10 +323,10 @@ separate req_by rev_by
             # `domain new --declarative` with a mock LLM command writes TOML and runs gate without Python
             req = Path(td) / "req.md"
             req.write_text("# Simple Door DSL\n", encoding="utf-8")
-            mock_llm = Path(td) / "mock_llm.py"
-            mock_llm.write_text(
-                "#!/usr/bin/env python3\n"
-                "import sys; sys.stdin.read()\n"
+            mock_llm = make_python_exe(
+                Path(td),
+                "mock_llm",
+                "sys.stdin.read()\n"
                 "print('''=== FILE: domain.toml ===\n"
                 "[domain]\nname = \"door_dsl\"\nextends = \"state_machine\"\n"
                 "[[examples]]\nname = \"door_safe\"\nexpect = \"VERIFIED\"\n"
@@ -338,13 +338,11 @@ separate req_by rev_by
                 "flags unlocked\ntransition force_open: closed -> open\n"
                 "never state == open and not unlocked\n\"\"\"\n"
                 "=== END ===''')\n",
-                encoding="utf-8",
             )
-            os.chmod(mock_llm, stat.S_IRWXU)
             out_decl = Path(td) / "door.toml"
             p_new = run_cli(
                 "domain", "new", "door_dsl", str(req),
-                "--declarative", "--out", str(out_decl), "--llm-cmd", str(mock_llm),
+                "--declarative", "--out", str(out_decl), "--llm-cmd", f'"{mock_llm}"',
             )
             self.assertEqual(p_new.returncode, 0, p_new.stdout + p_new.stderr)
             self.assertIn("Declarative gate PASSED: door_dsl", p_new.stdout)

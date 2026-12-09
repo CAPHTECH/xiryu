@@ -11,6 +11,7 @@ import bmc_compiler as compiler  # module attribute so tests can swap in a fault
 from bmc_compiler import CompiledCNF, XrySpecError
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
+_EXE = ".exe" if sys.platform == "win32" else ""
 
 
 def _resolve_default_kernel(env_var: str, bin_name: str) -> Path:
@@ -18,8 +19,9 @@ def _resolve_default_kernel(env_var: str, bin_name: str) -> Path:
     env_val = os.environ.get(env_var, "").strip()
     if env_val:
         return Path(env_val).expanduser().resolve()
-    release_bin = _REPO_ROOT / "xiryu-kernel/target/release" / bin_name
-    debug_bin = _REPO_ROOT / "xiryu-kernel/target/debug" / bin_name
+    exe_name = bin_name if (not _EXE or bin_name.endswith(_EXE)) else f"{bin_name}{_EXE}"
+    release_bin = _REPO_ROOT / "xiryu-kernel/target/release" / exe_name
+    debug_bin = _REPO_ROOT / "xiryu-kernel/target/debug" / exe_name
     rel_ok = release_bin.is_file() and os.access(release_bin, os.X_OK)
     dbg_ok = debug_bin.is_file() and os.access(debug_bin, os.X_OK)
     if rel_ok and dbg_ok:
@@ -516,7 +518,13 @@ def run_tt_proof(xrytt_path: Path) -> VerifyResult:
         snap = tmp / "proof.xrytt"
         snap.write_bytes(data)
         snap.chmod(0o444)
-        code, out, err = _run_tool([tt, str(snap)], "xiryu-tt")
+        try:
+            code, out, err = _run_tool([tt, str(snap)], "xiryu-tt")
+        finally:
+            try:
+                snap.chmod(0o600)
+            except OSError:
+                pass
     if code == 0:
         return VerifyResult(status="VERIFIED", mode="tt", detail=out.strip())
     if code == 1:  # parse error, ill-typed or duplicate definition

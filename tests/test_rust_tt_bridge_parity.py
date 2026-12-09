@@ -14,7 +14,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import REPO, requires_tt
+from helpers import REPO, make_python_exe, requires_tt
 
 import runner
 import rust_bridge
@@ -277,14 +277,13 @@ class RustTtBridgeParityTest(unittest.TestCase):
         self.assertEqual(py_res.detail, rs_res.detail)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            fake_tt = Path(tmpdir) / "fake_tt.sh"
-            fake_tt.write_text(
-                "#!/bin/sh\nif [ \"$1\" = \"--protocol\" ]; then\n"
-                "  echo 'xiryu-tt protocol 2'\n  exit 0\nfi\n"
-                "echo 'VERIFIED (ALL THEOREMS QED)'\nexit 0\n",
-                encoding="utf-8",
+            fake_tt = make_python_exe(
+                Path(tmpdir),
+                "fake_tt",
+                "if len(sys.argv) > 1 and sys.argv[1] == '--protocol':\n"
+                "    print('xiryu-tt protocol 2'); sys.exit(0)\n"
+                "print('VERIFIED (ALL THEOREMS QED)'); sys.exit(0)\n",
             )
-            fake_tt.chmod(fake_tt.stat().st_mode | stat.S_IXUSR)
             with mock.patch.object(tt_bridge.runner, "TT_BIN", fake_tt):
                 with mock.patch.dict(os.environ, {"XIRYU_REQUIRE_RUST_FORGE": "1"}, clear=False):
                     os.environ.pop("XIRYU_NO_RUST_FORGE", None)
@@ -293,35 +292,31 @@ class RustTtBridgeParityTest(unittest.TestCase):
                 self.assertIn("QED [", str(ctx.exception))
 
     def test_fake_tt_qed_and_exit_code_faults_both_paths(self) -> None:
-        prelude_qeds = "".join(f"echo 'QED [{d}]'\n" for d in sorted(tt_bridge.PRELUDE_DEF_NAMES))
+        prelude_qeds = "".join(f"print('QED [{d}]')\n" for d in sorted(tt_bridge.PRELUDE_DEF_NAMES))
+        proto_hdr = (
+            "if len(sys.argv) > 1 and sys.argv[1] == '--protocol':\n"
+            "    print('xiryu-tt protocol 2'); sys.exit(0)\n"
+        )
         with tempfile.TemporaryDirectory() as tmpdir:
-            t1_tt = Path(tmpdir) / "fake_t1.sh"
-            t1_tt.write_text(
-                "#!/bin/sh\nif [ \"$1\" = \"--protocol\" ]; then\n"
-                "  echo 'xiryu-tt protocol 2'\n  exit 0\nfi\n"
+            t1_tt = make_python_exe(
+                Path(tmpdir),
+                "fake_t1",
+                proto_hdr
                 + prelude_qeds
-                + "echo 'QED [wrong_theorem]'\necho 'VERIFIED (ALL THEOREMS QED)'\nexit 0\n",
-                encoding="utf-8",
+                + "print('QED [wrong_theorem]')\nprint('VERIFIED (ALL THEOREMS QED)')\nsys.exit(0)\n",
             )
-            t1_tt.chmod(0o755)
-
-            t8_tt = Path(tmpdir) / "fake_t8.sh"
-            t8_tt.write_text(
-                "#!/bin/sh\nif [ \"$1\" = \"--protocol\" ]; then\n"
-                "  echo 'xiryu-tt protocol 2'\n  exit 0\nfi\n"
+            t8_tt = make_python_exe(
+                Path(tmpdir),
+                "fake_t8",
+                proto_hdr
                 + prelude_qeds
-                + "echo 'QED [b1]'\necho 'QED [equiv_thm]'\necho 'VERIFIED (ALL THEOREMS QED)'\nexit 1\n",
-                encoding="utf-8",
+                + "print('QED [b1]')\nprint('QED [equiv_thm]')\nprint('VERIFIED (ALL THEOREMS QED)')\nsys.exit(1)\n",
             )
-            t8_tt.chmod(0o755)
-
-            e3_tt = Path(tmpdir) / "fake_e3.sh"
-            e3_tt.write_text(
-                "#!/bin/sh\nif [ \"$1\" = \"--protocol\" ]; then\n"
-                "  echo 'xiryu-tt protocol 2'\n  exit 0\nfi\necho 'boom' >&2\nexit 3\n",
-                encoding="utf-8",
+            e3_tt = make_python_exe(
+                Path(tmpdir),
+                "fake_e3",
+                proto_hdr + "sys.stderr.write('boom\\n'); sys.exit(3)\n",
             )
-            e3_tt.chmod(0o755)
 
             bundle_specs = (tt_bridge.TheoremSpec("b1", "equiv", "true", "true"),)
             for use_rust, env_patch in (
