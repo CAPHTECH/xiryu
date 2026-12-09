@@ -33,6 +33,7 @@ if __name__ == "__main__" and _needs_fixed_hashseed(sys.argv[1:]):
 os.environ.pop("_XIRYU_HASHSEED_REEXEC", None)
 
 import argparse
+import math
 import shlex
 from pathlib import Path
 
@@ -632,11 +633,12 @@ def _add_reference_budget_args(p: argparse.ArgumentParser) -> None:
 
 
 def _reference_budget(args: argparse.Namespace) -> dict:
+    timeout = args.reference_timeout if args.reference_timeout is not None else DEFAULT_REFERENCE_TIMEOUT_S
+    if math.isnan(timeout) or timeout < 0:
+        raise XiryuError("--reference-timeout must be a non-negative number (not NaN)")
     return {
         "require_reference": bool(getattr(args, "require_reference", False)),
-        "reference_timeout": (
-            args.reference_timeout if args.reference_timeout is not None else DEFAULT_REFERENCE_TIMEOUT_S
-        ),
+        "reference_timeout": timeout,
         "reference_memory_mb": (
             args.reference_memory if args.reference_memory is not None else DEFAULT_REFERENCE_MEMORY_MB
         ),
