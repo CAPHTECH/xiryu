@@ -177,6 +177,17 @@ class CrossPlatformUnitTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ref_mod.semantics(bad)
 
+        faults_mod = domain_engine._load_module(approval_dir / "faults.py", "_test_aflow_faults")
+        trans_crlf = (approval_dir / "translator.py").read_text(encoding="utf-8").replace("\r\n", "\n").replace("\n", "\r\n")
+        trans_norm = trans_crlf.replace("\r\n", "\n")
+        for fname, (_desc, injector) in faults_mod.FAULTS.items():
+            if callable(injector):
+                continue
+            buf = trans_norm
+            for old, new in injector:
+                self.assertEqual(buf.count(old), 1, f"{fname}: {old!r}")
+                buf = buf.replace(old, new, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

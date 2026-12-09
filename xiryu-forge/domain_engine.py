@@ -3188,7 +3188,7 @@ def _run_gate_body_in_tmpdir(
                     return _fail_gate(
                         report, f"fault {fname!r} has empty replacements", "fault_maintenance", quiet
                     )
-                mutated_src = trans_src
+                mutated_src = trans_src.replace("\r\n", "\n")
                 for pair in injector:
                     if not isinstance(pair, (list, tuple)) or len(pair) != 2:
                         return _fail_gate(
