@@ -28,15 +28,22 @@ LIES = {
 }
 
 
-def make_lying_solver(tmp: Path, lie: str, lie_at: int) -> str:
+def make_lying_solver(tmp: Path, lie: str, lie_at: int, *, min_vars: int = 0) -> str:
     """Call number `lie_at` (1-based) prints the fabricated model and exits 10;
-    every other call is answered by the real CaDiCaL."""
+    every other call is answered by the real CaDiCaL.
+    If `min_vars > 0`, only CNF queries with at least `min_vars` variables are counted.
+    """
     counter = tmp / "calls"
     counter.write_text("0")
     script = tmp / "lying_solver.py"
     script.write_text(
         f"#!{sys.executable}\n"
         "import fcntl, subprocess, sys\n"
+        "cnf = sys.argv[-2]\n"
+        "nv = int(next(l for l in open(cnf) if l.startswith('p cnf')).split()[2])\n"
+        f"if nv < {min_vars}:\n"
+        f"    res = subprocess.run([{cadical_path()!r}] + sys.argv[1:], capture_output=True, text=True)\n"
+        "    sys.stdout.write(res.stdout); sys.stderr.write(res.stderr); sys.exit(res.returncode)\n"
         f"with open({str(counter)!r}, 'r+') as f:\n"
         "    fcntl.flock(f, fcntl.LOCK_EX)\n"
         "    f.seek(0)\n"
@@ -48,8 +55,6 @@ def make_lying_solver(tmp: Path, lie: str, lie_at: int) -> str:
         f"if n != {lie_at}:\n"
         f"    res = subprocess.run([{cadical_path()!r}] + sys.argv[1:], capture_output=True, text=True)\n"
         "    sys.stdout.write(res.stdout); sys.stderr.write(res.stderr); sys.exit(res.returncode)\n"
-        "cnf = sys.argv[-2]\n"
-        "nv = int(next(l for l in open(cnf) if l.startswith('p cnf')).split()[2])\n"
         + LIES[lie] +
         "sys.exit(10)\n"
     )
@@ -57,10 +62,10 @@ def make_lying_solver(tmp: Path, lie: str, lie_at: int) -> str:
     return str(script)
 
 
-def run_with_solver(cmd: str, text: str, lie: str, lie_at: int) -> subprocess.CompletedProcess:
+def run_with_solver(cmd: str, text: str, lie: str, lie_at: int, *, min_vars: int = 0) -> subprocess.CompletedProcess:
     with tempfile.TemporaryDirectory() as tmp:
         env = os.environ.copy()
-        env["XIRYU_CADICAL"] = make_lying_solver(Path(tmp), lie, lie_at)
+        env["XIRYU_CADICAL"] = make_lying_solver(Path(tmp), lie, lie_at, min_vars=min_vars)
         spec = Path(tmp) / "s.xry"
         spec.write_text(text)
         return subprocess.run([sys.executable, str(CLI), cmd, str(spec)], cwd=REPO, env=env,
@@ -118,9 +123,12 @@ class InvalidModelTest(unittest.TestCase):
                 self.assert_error(run_with_solver("check", VACUOUS_SPEC, lie, lie_at=1))
 
     def test_meta_mutant(self):
+        # Base spec makes 3 depth queries with nv >= 3 (depths 0..2); call 4 with nv >= 3 is
+        # guaranteed to be a mutant depth query rather than a nv == 2 mutant sanity query whose
+        # clauses (-1, -2) are genuinely satisfied by all-false, even under parallel scheduling.
         for lie in LIES:
             with self.subTest(lie=lie):
-                self.assert_error(run_with_solver("meta", META_SPEC, lie, lie_at=6))
+                self.assert_error(run_with_solver("meta", META_SPEC, lie, lie_at=4, min_vars=3))
 
 
 class ModelParserTest(unittest.TestCase):

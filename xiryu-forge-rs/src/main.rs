@@ -3,13 +3,16 @@
 
 mod cnf;
 mod decl;
+mod decl_meta;
 mod explore;
 mod json;
+mod meta_common;
 mod refine;
 mod solver;
 mod structure;
 mod tv;
 mod verify;
+mod xry_meta;
 mod xry_parser;
 
 use std::io::{self, BufRead as _, BufWriter, Read as _, Write as _};
@@ -28,7 +31,7 @@ use crate::structure::{parse_batch_problems, run_structure_bfs, solve_cnf_batch,
 use crate::tv::{validate_translation, BSemantics};
 use crate::verify::verify_spec;
 
-const PROTOCOL_LINE: &str = "xiryu-forge protocol 4";
+const PROTOCOL_LINE: &str = "xiryu-forge protocol 5";
 const MAX_THREADS: usize = 32;
 
 fn err_obj(kind: &str, msg: &str) -> Json {
@@ -83,6 +86,7 @@ fn parse_solver_args(args: &[String]) -> Result<SolverConfig, String> {
         threads,
         skip_protocol_check,
         cancel: None,
+        parent_cancel: None,
     })
 }
 
@@ -113,6 +117,7 @@ fn solver_config_from_json(j: &Json, cancel: Option<Arc<AtomicBool>>) -> Result<
         threads,
         skip_protocol_check,
         cancel,
+        parent_cancel: None,
     })
 }
 
@@ -264,6 +269,14 @@ fn dispatch_serve_line(line: &str, cancel: Option<Arc<AtomicBool>>) -> String {
             Ok(cfg) => decl::handle_decl_gate(&cfg, payload).1,
             Err(m) => err_obj("tool", &m),
         },
+        "meta-xry" => match solver_config_from_json(&j, cancel) {
+            Ok(cfg) => xry_meta::handle_meta_xry(&cfg, payload).1,
+            Err(m) => err_obj("tool", &m),
+        },
+        "decl-meta" => match solver_config_from_json(&j, cancel) {
+            Ok(cfg) => decl_meta::handle_decl_meta(&cfg, payload).1,
+            Err(m) => err_obj("tool", &m),
+        },
         "verify-spec" => match solver_config_from_json(&j, cancel) {
             Ok(cfg) => handle_verify_spec(&cfg, payload).1,
             Err(m) => err_obj("tool", &m),
@@ -411,6 +424,8 @@ fn main() -> ExitCode {
         }
         Some("decl-check") => decl::run_decl_check_cli(&args[1..]),
         Some("decl-gate") => decl::run_decl_gate_cli(&args[1..]),
+        Some("meta-xry") => xry_meta::run_meta_xry_cli(&args[1..]),
+        Some("decl-meta") => decl_meta::run_decl_meta_cli(&args[1..]),
         Some("verify-spec") => run_solver_cli(&args[1..], handle_verify_spec),
         Some("tv") => run_solver_cli(&args[1..], handle_tv),
         Some("refine") => run_solver_cli(&args[1..], handle_refine),
@@ -431,7 +446,7 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("Usage: xiryu-forge (--protocol | serve | verify-spec ... | tv ... | refine ... | solve_cnf_batch ... | explore | structure_bfs | decl-compile | decl-check ... | decl-gate ...)");
+            eprintln!("Usage: xiryu-forge (--protocol | serve | verify-spec ... | tv ... | refine ... | solve_cnf_batch ... | explore | structure_bfs | decl-compile | decl-check ... | decl-gate ... | meta-xry ... | decl-meta ...)");
             ExitCode::from(2)
         }
     }

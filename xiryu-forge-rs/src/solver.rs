@@ -20,6 +20,7 @@ pub struct SolverConfig {
     pub threads: usize,
     pub skip_protocol_check: bool,
     pub cancel: Option<Arc<AtomicBool>>,
+    pub parent_cancel: Option<Arc<AtomicBool>>,
 }
 
 impl SolverConfig {
@@ -27,6 +28,10 @@ impl SolverConfig {
         self.cancel
             .as_ref()
             .is_some_and(|c| c.load(Ordering::Acquire))
+            || self
+                .parent_cancel
+                .as_ref()
+                .is_some_and(|c| c.load(Ordering::Acquire))
     }
 }
 

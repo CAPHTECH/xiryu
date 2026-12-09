@@ -954,6 +954,25 @@ pub fn build_safety(
     })
 }
 
+/// Assert that action `action_idx` fires at least once within steps `0..k`.
+pub fn build_action_reachability_cnf(
+    spec: &Spec,
+    k: usize,
+    action_idx: usize,
+) -> Result<CompiledCnf, String> {
+    let env = make_base_env(spec, k)?;
+    let mut emitter = build_base_system(k, spec, true, &env)?;
+    let fire_clause: Vec<i32> = (0..k).map(|t| env.act_vid(t, action_idx)).collect();
+    emitter.clauses.push(fire_clause);
+    Ok(CompiledCnf {
+        steps: k,
+        num_atoms: spec.num_atoms,
+        num_vars: (emitter.next_id - 1) as usize,
+        clauses: emitter.clauses,
+        loop_vars: Vec::new(),
+    })
+}
+
 pub fn build_ltl_lasso_cnf(spec: &Spec, with_property: bool) -> Result<CompiledCnf, String> {
     let steps = spec.steps;
     let env = make_base_env(spec, steps)?;
@@ -973,12 +992,12 @@ pub fn build_ltl_lasso_cnf(spec: &Spec, with_property: bool) -> Result<CompiledC
     }
 
     let lvs: Vec<i32> = loop_vars.iter().map(|&(_, lv)| lv).collect();
+    emitter.clauses.push(lvs.clone());
     for i in 0..lvs.len() {
         for j in (i + 1)..lvs.len() {
             emitter.clauses.push(vec![-lvs[i], -lvs[j]]);
         }
     }
-    emitter.clauses.push(lvs.clone());
 
     let mut in_loop: Vec<i32> = Vec::with_capacity(steps);
     in_loop.push(lvs[0]);

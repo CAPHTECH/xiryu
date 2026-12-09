@@ -834,6 +834,7 @@ mod tests {
             threads: 1,
             skip_protocol_check: true,
             cancel: Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true))),
+            parent_cancel: None,
         };
         assert!(run_refine(&cfg, &req).is_err());
     }

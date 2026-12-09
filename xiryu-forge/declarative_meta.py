@@ -1089,6 +1089,66 @@ def run_declarative_meta(
     if source_name is None:
         source_name = str(spec_path)
 
+    if (
+        runner._forge_hooks_unpatched()
+        and declarative_domain._verify_one_declarative is _REAL_VERIFY_ONE_DECL
+        and declarative_domain.parse_declarative_spec is _REAL_PARSE_DECL_SPEC
+        and declarative_domain.emit_xry is _REAL_EMIT_XRY
+        and declarative_domain.build_semantics is _REAL_BUILD_SEMANTICS
+        and declarative_domain._cross_check_explicit is _REAL_CROSS_CHECK_EXPLICIT
+        and declarative_domain.explore_reachability is _REAL_EXPLORE_REACHABILITY
+        and domain_tv._solve_obligation_ex is domain_tv._REAL_SOLVE_OBLIGATION_EX
+        and domain_tv.validate_translation is _REAL_VALIDATE_TRANSLATION
+        and _run_reachability_check is _REAL_CHECK_REACHABILITY
+        and generate_mutants is _REAL_GENERATE_MUTANTS
+        and generate_property_strengthening_mutants is _REAL_GEN_PROP_MUTANTS
+        and generate_liveness_support_mutants is _REAL_GEN_LIVENESS_MUTANTS
+        and _verify_single_mutant is _REAL_VERIFY_SINGLE_MUTANT
+        and _eval_mutants_parallel is _REAL_EVAL_MUTANTS_PARALLEL
+        and _extract_declarative_properties is _REAL_EXTRACT_DECL_PROPS
+        and mutator.identify_violated_properties is _REAL_IDENTIFY_VIOLATED
+        and mutator.strengthen_int_comparisons is _REAL_STRENGTHEN_INT
+        and mutator.format_traceability_lines is _REAL_FORMAT_TRACE
+        and mutator.write_json_report is _REAL_WRITE_JSON
+    ):
+        import rust_bridge
+
+        forge_bin = rust_bridge.active_forge_bin()
+        if forge_bin is not None:
+            cadical_path = runner.find_cadical()
+            kernel_path = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+            data = rust_bridge.decl_meta_rust(
+                schema.path,
+                text,
+                cadical_path,
+                kernel_path,
+                base_dir=base_dir,
+                source_name=source_name,
+                depth=depth,
+                auto_steps=auto_steps,
+                jobs=jobs,
+                strict=strict,
+                verify_mutants_tv=verify_mutants_tv,
+                no_reachability=no_reachability,
+                check_properties=check_properties,
+                traceability=traceability,
+                include_json_report=json_out is not None,
+                check_liveness_support=check_liveness_support,
+                check_reachability=bool(check_reachability),
+                reachability_max_states=DEFAULT_REACHABILITY_MAX_STATES,
+                reachability_timeout_s=DEFAULT_REACHABILITY_TIMEOUT_S,
+                mutant_timeout_s=DEFAULT_MUTANT_TIMEOUT_S,
+                forge_bin_path=forge_bin,
+            )
+            for sln in data.get("stderr_logs", ()):
+                print(sln, file=sys.stderr)
+            for ln in data.get("logs", ()):
+                print(ln)
+            jrep = data.get("json_report")
+            if json_out is not None and jrep is not None:
+                mutator.write_json_report(json_out, jrep)
+            return int(data["exit_code"])
+
     # Resolve includes & parse once to validate and capture exact source snapshot
     resolved_lines = declarative_domain._resolve_includes(
         text,
@@ -1486,3 +1546,23 @@ def run_declarative_meta(
     ):
         return 1
     return 0
+
+
+_REAL_VERIFY_ONE_DECL = declarative_domain._verify_one_declarative
+_REAL_PARSE_DECL_SPEC = declarative_domain.parse_declarative_spec
+_REAL_EMIT_XRY = declarative_domain.emit_xry
+_REAL_BUILD_SEMANTICS = declarative_domain.build_semantics
+_REAL_CROSS_CHECK_EXPLICIT = declarative_domain._cross_check_explicit
+_REAL_EXPLORE_REACHABILITY = declarative_domain.explore_reachability
+_REAL_VALIDATE_TRANSLATION = domain_tv.validate_translation
+_REAL_CHECK_REACHABILITY = check_reachability
+_REAL_GENERATE_MUTANTS = generate_mutants
+_REAL_GEN_PROP_MUTANTS = generate_property_strengthening_mutants
+_REAL_GEN_LIVENESS_MUTANTS = generate_liveness_support_mutants
+_REAL_VERIFY_SINGLE_MUTANT = _verify_single_mutant
+_REAL_EVAL_MUTANTS_PARALLEL = _eval_mutants_parallel
+_REAL_EXTRACT_DECL_PROPS = _extract_declarative_properties
+_REAL_IDENTIFY_VIOLATED = mutator.identify_violated_properties
+_REAL_STRENGTHEN_INT = mutator.strengthen_int_comparisons
+_REAL_FORMAT_TRACE = mutator.format_traceability_lines
+_REAL_WRITE_JSON = mutator.write_json_report
