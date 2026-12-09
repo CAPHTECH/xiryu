@@ -262,9 +262,6 @@ def _split_transition_clauses(tail: str, line_no: int, *, allow_user_clauses: bo
 
 
 def parse_flow_spec(text: str) -> FlowSpec:
-    if "\r" in text:
-        raise ValueError("approval_flow: CR characters are not supported")
-
     horizon = 5
     horizon_seen = False
     states: list[str] | None = None
@@ -289,7 +286,12 @@ def parse_flow_spec(text: str) -> FlowSpec:
     raw_requires: list[tuple[int, str]] = []
     raw_separates: list[tuple[int, str]] = []
 
-    for line_no, raw in enumerate(text.split("\n"), start=1):
+    raw_lines = text.split("\n")
+    for line_no, raw in enumerate(raw_lines, start=1):
+        if raw.endswith("\r") and line_no < len(raw_lines):
+            raw = raw[:-1]
+        if "\r" in raw:
+            raise _err(line_no, "bare CR characters are not supported")
         line = raw.strip()
         if not line or line.startswith("#"):
             continue

@@ -389,10 +389,14 @@ jobs:
           python xiryu.py domain check state_machine
 
   full-suite-windows:
-    name: Full Windows Test Suite
+    name: Full Windows Test Suite (${{ matrix.mode }})
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [rust, python]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -474,7 +478,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
 
-      - name: Run full portable Python suites on Windows (Rust forge & pure-Python fallback)
+      - name: Run full portable Python suites on Windows (${{ matrix.mode }})
         shell: bash
         run: |
           set -euo pipefail
@@ -505,21 +509,21 @@ jobs:
             tests/test_encoder_differential.py
             tests/test_domain_tv.py
           )
-          for mode in rust python; do
-            echo "=== Windows unittest suite: mode=$mode ==="
-            out="$(mktemp)"
-            if [ "$mode" = "rust" ]; then
-              XIRYU_REQUIRE_RUST_FORGE=1 XIRYU_NO_RUST_FORGE= python -m unittest -v "${PORTABLE_TESTS[@]}" 2>&1 | tee "$out"
-            else
-              XIRYU_REQUIRE_RUST_FORGE= XIRYU_NO_RUST_FORGE=1 python -m unittest -v "${PORTABLE_TESTS[@]}" 2>&1 | tee "$out"
-            fi
-            if grep -q "skipped=" "$out"; then
-              echo "ERROR: skipped tests detected in mode=$mode" >&2
-              exit 1
-            fi
-          done
+          mode="${{ matrix.mode }}"
+          echo "=== Windows unittest suite: mode=$mode ==="
+          out="$(mktemp)"
+          if [ "$mode" = "rust" ]; then
+            XIRYU_REQUIRE_RUST_FORGE=1 XIRYU_NO_RUST_FORGE= python -m unittest -v "${PORTABLE_TESTS[@]}" 2>&1 | tee "$out"
+          else
+            XIRYU_REQUIRE_RUST_FORGE= XIRYU_NO_RUST_FORGE=1 python -m unittest -v "${PORTABLE_TESTS[@]}" 2>&1 | tee "$out"
+          fi
+          if grep -q "skipped=" "$out"; then
+            echo "ERROR: skipped tests detected in mode=$mode" >&2
+            exit 1
+          fi
 
       - name: Run declarative and bounded Python DSFL gates on Windows
+        if: matrix.mode == 'rust'
         shell: bash
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -541,4 +545,4 @@ jobs:
             python xiryu.py domain check "$gate"
           done
           echo "=== Windows bounded live Python DSFL: approval_flow ==="
-          python xiryu.py domain check --count 25 --fresh-count 5 approval_flow
+          python xiryu.py domain check --count 75 --fresh-count 25 approval_flow

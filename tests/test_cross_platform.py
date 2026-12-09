@@ -158,6 +158,25 @@ class CrossPlatformUnitTest(unittest.TestCase):
                 self.assertEqual(res.status, "VERIFIED")
                 self.assertEqual(list(Path(iso_tmp).iterdir()), [])
 
+    def test_approval_flow_accepts_crlf_and_rejects_bare_cr(self) -> None:
+        approval_dir = REPO / "domains" / "approval_flow"
+        trans_mod = domain_engine._load_module(approval_dir / "translator.py", "_test_aflow_trans")
+        ref_mod = domain_engine._load_module(approval_dir / "reference.py", "_test_aflow_ref")
+        lf_text = (approval_dir / "examples" / "safe_workflow.aflow").read_text(encoding="utf-8").replace("\r\n", "\n")
+        crlf_text = lf_text.replace("\n", "\r\n")
+
+        self.assertEqual(trans_mod.translate(crlf_text), trans_mod.translate(lf_text))
+        self.assertEqual(ref_mod.evaluate(crlf_text), ref_mod.evaluate(lf_text))
+        self.assertEqual(ref_mod.semantics(crlf_text), ref_mod.semantics(lf_text))
+
+        for bad in (lf_text + "\r", lf_text.replace("\n", "\r", 1), lf_text.replace("\n", "\r\r\n", 1)):
+            with self.assertRaises(ValueError):
+                trans_mod.translate(bad)
+            with self.assertRaises(ValueError):
+                ref_mod.evaluate(bad)
+            with self.assertRaises(ValueError):
+                ref_mod.semantics(bad)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -557,8 +557,9 @@ def _parse_program(text: str) -> dict:
     Shared by `evaluate` (explicit-state BFS) and `semantics` (symbolic 1-step semantics).
     Raises ValueError for every program `spec.md` declares invalid.
     """
+    text = text.replace("\r\n", "\n")
     if "\r" in text:
-        raise ValueError("approval_flow: CR characters are not supported")
+        raise ValueError("approval_flow: bare CR characters are not supported")
 
     horizon = 5
     horizon_seen = False
