@@ -2227,6 +2227,40 @@ def synthesize_proof(
         domain=domain,
         nat_vars=tuple(nat_vars) if nat_vars else (),
     )
+    if (
+        runner._forge_hooks_unpatched()
+        and runner.run_tt_proof is _REAL_RUN_TT_PROOF
+        and runner._require_kernel is _REAL_REQUIRE_KERNEL
+        and verify_xrytt_text is _REAL_VERIFY_XRYTT_TEXT
+        and _assert_tt_verified_output is _REAL_ASSERT_TT_VERIFIED_OUTPUT
+        and _synthesize_theorem_def is _REAL_SYNTHESIZE_THEOREM_DEF
+        and resolve_declarative_schema is _REAL_RESOLVE_DECL_SCHEMA
+        and parse_bool_expr is _REAL_PARSE_BOOL_EXPR
+        and parse_nat_var_specs is _REAL_PARSE_NAT_VAR_SPECS
+    ):
+        import rust_bridge
+
+        forge_bin = rust_bridge.active_forge_bin()
+        if forge_bin is not None:
+            data = rust_bridge.tt_prove_rust(
+                kind,
+                lhs,
+                rhs,
+                runner.TT_BIN,
+                domain=domain,
+                name=thm_name,
+                nat_vars=spec.nat_vars,
+                tt_protocol_verified=False,
+                forge_bin_path=forge_bin,
+            )
+            return BridgeResult(
+                status=str(data["status"]),
+                theorem_name=str(data["theorem_name"]),
+                params=tuple(str(p) for p in data["params"]),
+                xrytt_text=str(data.get("xrytt_text", "")),
+                counterexample=str(data.get("counterexample") or ""),
+                detail=str(data.get("detail", "")),
+            )
     def_block, params, cex = _synthesize_theorem_def(spec)
     bounds_line = _format_assumed_nat_bounds(parse_nat_var_specs(spec.nat_vars))
     if cex is not None:
@@ -2261,6 +2295,43 @@ def synthesize_bundle(specs: Sequence[TheoremSpec]) -> tuple[str, VerifyResult]:
     """
     if not specs:
         raise XiryuError("synthesize_bundle requires at least one TheoremSpec")
+    if (
+        runner._forge_hooks_unpatched()
+        and runner.run_tt_proof is _REAL_RUN_TT_PROOF
+        and runner._require_kernel is _REAL_REQUIRE_KERNEL
+        and verify_xrytt_text is _REAL_VERIFY_XRYTT_TEXT
+        and _assert_tt_verified_output is _REAL_ASSERT_TT_VERIFIED_OUTPUT
+        and _synthesize_theorem_def is _REAL_SYNTHESIZE_THEOREM_DEF
+        and resolve_declarative_schema is _REAL_RESOLVE_DECL_SCHEMA
+        and parse_bool_expr is _REAL_PARSE_BOOL_EXPR
+        and parse_nat_var_specs is _REAL_PARSE_NAT_VAR_SPECS
+    ):
+        import rust_bridge
+
+        forge_bin = rust_bridge.active_forge_bin()
+        if forge_bin is not None:
+            spec_payload = [
+                {
+                    "name": sp.name,
+                    "kind": sp.kind,
+                    "lhs": sp.lhs,
+                    "rhs": sp.rhs,
+                    "domain": sp.domain,
+                    "nat_vars": rust_bridge._serialize_tt_nat_vars(sp.nat_vars),
+                }
+                for sp in specs
+            ]
+            data = rust_bridge.tt_bundle_rust(
+                spec_payload,
+                runner.TT_BIN,
+                tt_protocol_verified=False,
+                forge_bin_path=forge_bin,
+            )
+            return str(data["xrytt_text"]), VerifyResult(
+                status=str(data["status"]),
+                mode="tt",
+                detail=str(data.get("detail", "")),
+            )
     used: set[str] = set()
     thm_names: list[str] = []
     blocks: list[str] = [PRELUDE_XRYTT]
@@ -2299,3 +2370,13 @@ def run_prove_bridge_cli(
     if res.detail:
         print(res.detail)
     return 0 if res.status == "VERIFIED" else 1
+
+
+_REAL_RUN_TT_PROOF = runner.run_tt_proof
+_REAL_REQUIRE_KERNEL = runner._require_kernel
+_REAL_VERIFY_XRYTT_TEXT = verify_xrytt_text
+_REAL_ASSERT_TT_VERIFIED_OUTPUT = _assert_tt_verified_output
+_REAL_SYNTHESIZE_THEOREM_DEF = _synthesize_theorem_def
+_REAL_RESOLVE_DECL_SCHEMA = resolve_declarative_schema
+_REAL_PARSE_BOOL_EXPR = parse_bool_expr
+_REAL_PARSE_NAT_VAR_SPECS = parse_nat_var_specs

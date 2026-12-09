@@ -10,6 +10,7 @@ mod meta_common;
 mod refine;
 mod solver;
 mod structure;
+mod tt_bridge;
 mod tv;
 mod verify;
 mod xry_meta;
@@ -31,7 +32,7 @@ use crate::structure::{parse_batch_problems, run_structure_bfs, solve_cnf_batch,
 use crate::tv::{validate_translation, BSemantics};
 use crate::verify::verify_spec;
 
-const PROTOCOL_LINE: &str = "xiryu-forge protocol 5";
+const PROTOCOL_LINE: &str = "xiryu-forge protocol 6";
 const MAX_THREADS: usize = 32;
 
 fn err_obj(kind: &str, msg: &str) -> Json {
@@ -277,6 +278,8 @@ fn dispatch_serve_line(line: &str, cancel: Option<Arc<AtomicBool>>) -> String {
             Ok(cfg) => decl_meta::handle_decl_meta(&cfg, payload).1,
             Err(m) => err_obj("tool", &m),
         },
+        "tt-prove" => tt_bridge::handle_tt_prove(payload, cancel.as_deref()).1,
+        "tt-bundle" => tt_bridge::handle_tt_bundle(payload, cancel.as_deref()).1,
         "verify-spec" => match solver_config_from_json(&j, cancel) {
             Ok(cfg) => handle_verify_spec(&cfg, payload).1,
             Err(m) => err_obj("tool", &m),
@@ -426,6 +429,7 @@ fn main() -> ExitCode {
         Some("decl-gate") => decl::run_decl_gate_cli(&args[1..]),
         Some("meta-xry") => xry_meta::run_meta_xry_cli(&args[1..]),
         Some("decl-meta") => decl_meta::run_decl_meta_cli(&args[1..]),
+        Some("tt-prove") => tt_bridge::run_tt_prove_cli(&args[1..]),
         Some("verify-spec") => run_solver_cli(&args[1..], handle_verify_spec),
         Some("tv") => run_solver_cli(&args[1..], handle_tv),
         Some("refine") => run_solver_cli(&args[1..], handle_refine),
@@ -446,7 +450,7 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("Usage: xiryu-forge (--protocol | serve | verify-spec ... | tv ... | refine ... | solve_cnf_batch ... | explore | structure_bfs | decl-compile | decl-check ... | decl-gate ... | meta-xry ... | decl-meta ...)");
+            eprintln!("Usage: xiryu-forge (--protocol | serve | verify-spec ... | tv ... | refine ... | solve_cnf_batch ... | explore | structure_bfs | decl-compile | decl-check ... | decl-gate ... | meta-xry ... | decl-meta ... | tt-prove ...)");
             ExitCode::from(2)
         }
     }

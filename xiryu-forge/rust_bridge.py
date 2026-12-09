@@ -33,7 +33,7 @@ import runner
 from runner import SolverError, ToolError, ToolNotFoundError, VerifyResult, XiryuError
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-FORGE_PROTOCOL = "xiryu-forge protocol 5"
+FORGE_PROTOCOL = "xiryu-forge protocol 6"
 STALE_FORGE_MSG = "xiryu-forge binary is stale or incompatible; run cd xiryu-forge-rs && cargo build --release"
 _forge_protocol_ok: set[tuple] = set()
 _WORKER_LOCK = threading.Lock()
@@ -544,6 +544,8 @@ def _invoke_forge(
         if err_kind == "budget":
             import domain_tv
             raise domain_tv.ExploreBudget(msg)
+        if err_kind == "tool_not_found":
+            raise ToolNotFoundError(msg)
         if err_kind == "tool":
             raise ToolError(msg)
         raise XiryuError(msg)
@@ -1409,3 +1411,71 @@ def decl_meta_rust(
         threads=_default_threads(),
         kernel_protocol_verified=True,
     )
+
+
+def _serialize_tt_nat_vars(nat_vars: Any) -> list[Any]:
+    out: list[Any] = []
+    for item in nat_vars or ():
+        if isinstance(item, str):
+            out.append(item)
+        else:
+            out.append({"name": item.name, "lo": item.lo, "hi": item.hi})
+    return out
+
+
+def tt_prove_rust(
+    kind: str,
+    lhs: str,
+    rhs: str,
+    tt_bin: str | Path,
+    *,
+    domain: str | None = None,
+    name: str | None = None,
+    nat_vars: Any = None,
+    templates_dir: Path | None = None,
+    domains_dir: Path | None = None,
+    tt_protocol_verified: bool = False,
+    forge_bin_path: Path | None = None,
+) -> dict[str, Any]:
+    """Run dependent-type proof synthesis & verification (`tt-prove`) via `xiryu-forge`."""
+    import declarative_schema
+
+    tdir = templates_dir if templates_dir is not None else declarative_schema.TEMPLATES_DIR
+    ddir = domains_dir if domains_dir is not None else declarative_schema.DOMAINS_DIR
+    payload: dict[str, Any] = {
+        "kind": kind,
+        "lhs": lhs,
+        "rhs": rhs,
+        "domain": domain,
+        "name": name,
+        "nat_vars": _serialize_tt_nat_vars(nat_vars),
+        "templates_dir": str(tdir),
+        "domains_dir": str(ddir),
+        "tt_bin": str(tt_bin),
+        "tt_protocol_verified": bool(tt_protocol_verified),
+    }
+    return _invoke_forge("tt-prove", payload, forge_bin_path=forge_bin_path)
+
+
+def tt_bundle_rust(
+    specs: list[dict[str, Any]],
+    tt_bin: str | Path,
+    *,
+    templates_dir: Path | None = None,
+    domains_dir: Path | None = None,
+    tt_protocol_verified: bool = False,
+    forge_bin_path: Path | None = None,
+) -> dict[str, Any]:
+    """Run bundled dependent-type proof synthesis & verification (`tt-bundle`) via `xiryu-forge`."""
+    import declarative_schema
+
+    tdir = templates_dir if templates_dir is not None else declarative_schema.TEMPLATES_DIR
+    ddir = domains_dir if domains_dir is not None else declarative_schema.DOMAINS_DIR
+    payload: dict[str, Any] = {
+        "specs": specs,
+        "templates_dir": str(tdir),
+        "domains_dir": str(ddir),
+        "tt_bin": str(tt_bin),
+        "tt_protocol_verified": bool(tt_protocol_verified),
+    }
+    return _invoke_forge("tt-bundle", payload, forge_bin_path=forge_bin_path)
