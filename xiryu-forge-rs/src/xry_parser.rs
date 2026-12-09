@@ -40,11 +40,68 @@ fn is_digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn spec_err(msg: impl Into<String>, line_no: Option<usize>) -> String {
+#[derive(Debug, Clone, Copy)]
+pub struct XryLine<'a> {
+    pub text: &'a str,
+    pub file: Option<&'a str>,
+    pub line_no: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Loc<'a> {
+    file: Option<&'a str>,
+    line_no: usize,
+}
+
+fn spec_err(msg: impl Into<String>, loc: Option<Loc<'_>>) -> String {
     let m = msg.into();
-    match line_no {
-        Some(ln) => format!("line {ln}: {m}"),
+    match loc {
+        Some(l) => match l.file {
+            Some(f) => format!("{f}:{}: {m}", l.line_no),
+            None => format!("line {}: {m}", l.line_no),
+        },
         None => m,
+    }
+}
+
+fn py_repr(s: &str) -> String {
+    let quote = if s.contains('\'') && !s.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push(quote);
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(quote);
+            }
+            c if c.is_control() => {
+                let cp = c as u32;
+                if cp <= 0xff {
+                    out.push_str(&format!("\\x{cp:02x}"));
+                } else {
+                    out.push_str(&format!("\\u{cp:04x}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+fn kind_str(kind: DeclKind) -> &'static str {
+    match kind {
+        DeclKind::Bool => "bool",
+        DeclKind::Enum => "enum",
+        DeclKind::Int => "int",
     }
 }
 
@@ -55,17 +112,19 @@ fn strip_inline_comment(line: &str) -> &str {
     }
 }
 
-fn split_spec_lines(text: &str) -> Result<Vec<String>, String> {
-    let mut out = Vec::new();
-    for (idx, raw) in text.split('\n').enumerate() {
-        let line_no = idx + 1;
-        let line = raw.strip_suffix('\r').unwrap_or(raw);
+fn validate_resolved_lines(lines: &[XryLine<'_>]) -> Result<Vec<String>, String> {
+    let mut out = Vec::with_capacity(lines.len());
+    for xl in lines {
+        let line = xl.text.strip_suffix('\r').unwrap_or(xl.text);
         for ch in line.chars() {
             let cp = ch as u32;
             if (cp < 32 && ch != '\t') || matches!(ch, '\x7f' | '\u{0085}' | '\u{2028}' | '\u{2029}') {
                 return Err(spec_err(
                     format!("control or line-separator character U+{cp:04X} is not allowed"),
-                    Some(line_no),
+                    Some(Loc {
+                        file: xl.file,
+                        line_no: xl.line_no,
+                    }),
                 ));
             }
         }
@@ -74,17 +133,18 @@ fn split_spec_lines(text: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-fn tokenize_expr(expr: &str, line_no: usize) -> Result<Vec<String>, String> {
+fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
     let mut tokens = Vec::new();
     let bytes = expr.as_bytes();
     let n = bytes.len();
     let mut i = 0usize;
     while i < n {
-        let b = bytes[i];
-        if b.is_ascii_whitespace() {
-            i += 1;
+        let ch = expr[i..].chars().next().unwrap();
+        if ch.is_whitespace() {
+            i += ch.len_utf8();
             continue;
         }
+        let b = bytes[i];
         if b == b'#' {
             break;
         }
@@ -106,9 +166,9 @@ fn tokenize_expr(expr: &str, line_no: usize) -> Result<Vec<String>, String> {
         if b.is_ascii_alphanumeric() || b == b'_' || b == b'.' {
             let start = i;
             while i < n {
-                let c = bytes[i];
-                if c.is_ascii_whitespace()
-                    || matches!(c, b'(' | b')' | b',' | b'+' | b'-' | b'<' | b'>' | b'#')
+                let c = expr[i..].chars().next().unwrap();
+                if c.is_whitespace()
+                    || matches!(c, '(' | ')' | ',' | '+' | '-' | '<' | '>' | '#')
                 {
                     break;
                 }
@@ -117,13 +177,16 @@ fn tokenize_expr(expr: &str, line_no: usize) -> Result<Vec<String>, String> {
                 {
                     break;
                 }
-                if c.is_ascii_alphanumeric() || c == b'_' || c == b'.' {
-                    i += 1;
+                if c.is_ascii_alphanumeric() || c == '_' || c == '.' {
+                    i += c.len_utf8();
                 } else {
-                    let bad_ch = expr[i..].chars().next().unwrap_or('?');
                     return Err(spec_err(
-                        format!("Unexpected character {bad_ch:?} in expression {expr:?}"),
-                        Some(line_no),
+                        format!(
+                            "Unexpected character {} in expression {}",
+                            py_repr(&c.to_string()),
+                            py_repr(expr)
+                        ),
+                        Some(loc),
                     ));
                 }
             }
@@ -131,8 +194,12 @@ fn tokenize_expr(expr: &str, line_no: usize) -> Result<Vec<String>, String> {
             continue;
         }
         return Err(spec_err(
-            format!("Unexpected token starting at {:?} in {:?}", &expr[i..], expr),
-            Some(line_no),
+            format!(
+                "Unexpected token starting at {} in {}",
+                py_repr(&expr[i..]),
+                py_repr(expr)
+            ),
+            Some(loc),
         ));
     }
     Ok(tokens)
@@ -215,7 +282,7 @@ fn raw_to_bool_ast(node: RawBool) -> BoolAst {
     }
 }
 
-fn strip_top_level_havoc(node: RawBool, top: bool, line_no: usize) -> Result<RawBool, String> {
+fn strip_top_level_havoc(node: RawBool, top: bool, loc: Loc<'_>) -> Result<RawBool, String> {
     match node {
         RawBool::Havoc => {
             if top {
@@ -223,7 +290,7 @@ fn strip_top_level_havoc(node: RawBool, top: bool, line_no: usize) -> Result<Raw
             } else {
                 Err(spec_err(
                     "'havoc(...)' may only appear as a positive top-level conjunct of an action effect",
-                    Some(line_no),
+                    Some(loc),
                 ))
             }
         }
@@ -231,27 +298,27 @@ fn strip_top_level_havoc(node: RawBool, top: bool, line_no: usize) -> Result<Raw
         RawBool::And(items) => {
             let mut out = Vec::with_capacity(items.len());
             for it in items {
-                out.push(strip_top_level_havoc(it, top, line_no)?);
+                out.push(strip_top_level_havoc(it, top, loc)?);
             }
             Ok(RawBool::And(out))
         }
         RawBool::Not(sub) => Ok(RawBool::Not(Box::new(strip_top_level_havoc(
-            *sub, false, line_no,
+            *sub, false, loc,
         )?))),
         RawBool::Or(items) => {
             let mut out = Vec::with_capacity(items.len());
             for it in items {
-                out.push(strip_top_level_havoc(it, false, line_no)?);
+                out.push(strip_top_level_havoc(it, false, loc)?);
             }
             Ok(RawBool::Or(out))
         }
         RawBool::Imp(l, r) => Ok(RawBool::Imp(
-            Box::new(strip_top_level_havoc(*l, false, line_no)?),
-            Box::new(strip_top_level_havoc(*r, false, line_no)?),
+            Box::new(strip_top_level_havoc(*l, false, loc)?),
+            Box::new(strip_top_level_havoc(*r, false, loc)?),
         )),
         RawBool::Iff { lhs, rhs, negated } => Ok(RawBool::Iff {
-            lhs: Box::new(strip_top_level_havoc(*lhs, false, line_no)?),
-            rhs: Box::new(strip_top_level_havoc(*rhs, false, line_no)?),
+            lhs: Box::new(strip_top_level_havoc(*lhs, false, loc)?),
+            rhs: Box::new(strip_top_level_havoc(*rhs, false, loc)?),
             negated,
         }),
     }
@@ -314,19 +381,19 @@ fn collect_int_vars(expr: &IntAst, out: &mut Vec<(bool, String)>) {
     }
 }
 
-fn eval_int(expr: &IntAst, env: &HashMap<(bool, String), i64>, line_no: usize) -> Result<i128, String> {
+fn eval_int(expr: &IntAst, env: &HashMap<(bool, String), i64>, loc: Loc<'_>) -> Result<i128, String> {
     match expr {
         IntAst::Const(v) => Ok(*v),
         IntAst::Var { is_next, name } => Ok(i128::from(env[&(*is_next, name.clone())])),
         IntAst::Bin { op, lhs, rhs } => {
-            let lv = eval_int(lhs, env, line_no)?;
-            let rv = eval_int(rhs, env, line_no)?;
+            let lv = eval_int(lhs, env, loc)?;
+            let rv = eval_int(rhs, env, loc)?;
             let res = if *op == '+' {
                 lv.checked_add(rv)
             } else {
                 lv.checked_sub(rv)
             };
-            res.ok_or_else(|| spec_err("Integer arithmetic overflow", Some(line_no)))
+            res.ok_or_else(|| spec_err("Integer arithmetic overflow", Some(loc)))
         }
     }
 }
@@ -400,7 +467,7 @@ fn lower_int_cmp(
     rhs: &IntAst,
     decls: &[Decl],
     decl_by_name: &HashMap<String, usize>,
-    line_no: usize,
+    loc: Loc<'_>,
 ) -> Result<RawBool, String> {
     let mut vars_list = Vec::new();
     collect_int_vars(lhs, &mut vars_list);
@@ -410,8 +477,8 @@ fn lower_int_cmp(
         let empty = HashMap::new();
         return Ok(RawBool::Ast(BoolAst::Const(cmp_int(
             op,
-            eval_int(lhs, &empty, line_no)?,
-            eval_int(rhs, &empty, line_no)?,
+            eval_int(lhs, &empty, loc)?,
+            eval_int(rhs, &empty, loc)?,
         ))));
     }
 
@@ -423,7 +490,7 @@ fn lower_int_cmp(
         for (vi, v) in d.values.iter().enumerate() {
             let Val::Int(iv) = *v else { unreachable!() };
             env.insert((is_nxt, vname.clone()), iv);
-            if cmp_int(op, eval_int(lhs, &env, line_no)?, eval_int(rhs, &env, line_no)?) {
+            if cmp_int(op, eval_int(lhs, &env, loc)?, eval_int(rhs, &env, loc)?) {
                 sat.push(vi);
             }
         }
@@ -464,7 +531,7 @@ fn lower_int_cmp(
             for (oi, ov) in od.values.iter().enumerate() {
                 let Val::Int(oiv) = *ov else { unreachable!() };
                 env.insert((o_next, o_name.clone()), oiv);
-                let tv = eval_int(eside, &env, line_no)?;
+                let tv = eval_int(eside, &env, loc)?;
                 let o_slot = od.atom_slots[oi];
                 let ant = RawBool::Ast(BoolAst::Lit {
                     positive: true,
@@ -516,7 +583,7 @@ fn lower_int_cmp(
         if prod > MAX_INT_CMP_PRODUCT {
             return Err(spec_err(
                 format!("Integer arithmetic/comparison spans > {MAX_INT_CMP_PRODUCT} combinations"),
-                Some(line_no),
+                Some(loc),
             ));
         }
     }
@@ -550,7 +617,7 @@ fn lower_int_cmp(
         for (lvi, lv) in last_d.values.iter().enumerate() {
             let Val::Int(liv) = *lv else { unreachable!() };
             env.insert((last_var.0, last_var.1.clone()), liv);
-            if cmp_int(op, eval_int(lhs, &env, line_no)?, eval_int(rhs, &env, line_no)?) {
+            if cmp_int(op, eval_int(lhs, &env, loc)?, eval_int(rhs, &env, loc)?) {
                 sat.push(lvi);
             }
         }
@@ -604,7 +671,7 @@ struct ExprParser<'a> {
     allow_next: bool,
     allow_havoc: bool,
     next_ctx: &'a str,
-    line_no: usize,
+    loc: Loc<'a>,
     next_vars: HashSet<String>,
     unchanged_vars: HashSet<String>,
     havoc_vars: HashSet<String>,
@@ -623,14 +690,14 @@ impl<'a> ExprParser<'a> {
             };
             return Err(spec_err(
                 format!("Expected {want}, got end of line"),
-                Some(self.line_no),
+                Some(self.loc),
             ));
         };
         if let Some(exp) = expected {
             if tok != exp {
                 return Err(spec_err(
-                    format!("Expected `{exp}`, got {tok:?}"),
-                    Some(self.line_no),
+                    format!("Expected `{exp}`, got {}", py_repr(&tok)),
+                    Some(self.loc),
                 ));
             }
         }
@@ -640,13 +707,13 @@ impl<'a> ExprParser<'a> {
 
     fn parse(&mut self) -> Result<RawBool, String> {
         if self.peek().is_none() {
-            return Err(spec_err("Empty expression", Some(self.line_no)));
+            return Err(spec_err("Empty expression", Some(self.loc)));
         }
         let mut node = self.parse_iff()?;
         if let Some(rem) = self.peek() {
             return Err(spec_err(
-                format!("Unexpected trailing token {rem:?}"),
-                Some(self.line_no),
+                format!("Unexpected trailing token {}", py_repr(rem)),
+                Some(self.loc),
             ));
         }
         let mut conflict: Vec<&str> = self
@@ -658,14 +725,15 @@ impl<'a> ExprParser<'a> {
         if !conflict.is_empty() {
             return Err(spec_err(
                 format!(
-                    "Conflicting `unchanged` and `havoc` for variable {:?} in `{}`",
-                    conflict[0], self.next_ctx
+                    "Conflicting `unchanged` and `havoc` for variable {} in `{}`",
+                    py_repr(conflict[0]),
+                    self.next_ctx
                 ),
-                Some(self.line_no),
+                Some(self.loc),
             ));
         }
         if !self.havoc_vars.is_empty() {
-            node = strip_top_level_havoc(node, true, self.line_no)?;
+            node = strip_top_level_havoc(node, true, self.loc)?;
         }
         Ok(node)
     }
@@ -674,7 +742,7 @@ impl<'a> ExprParser<'a> {
         if self.depth >= MAX_XRY_DEPTH {
             return Err(spec_err(
                 format!("Expression nesting exceeds maximum depth ({MAX_XRY_DEPTH})"),
-                Some(self.line_no),
+                Some(self.loc),
             ));
         }
         self.depth += 1;
@@ -736,7 +804,7 @@ impl<'a> ExprParser<'a> {
             if self.depth >= MAX_XRY_DEPTH {
                 return Err(spec_err(
                     format!("Expression nesting exceeds maximum depth ({MAX_XRY_DEPTH})"),
-                    Some(self.line_no),
+                    Some(self.loc),
                 ));
             }
             self.depth += 1;
@@ -755,15 +823,15 @@ impl<'a> ExprParser<'a> {
     fn split_var_tok(&self, tok: &str) -> Result<(bool, String), String> {
         if tok == "next.not" || tok.starts_with("next.not.") {
             return Err(spec_err(
-                format!("Invalid literal {tok:?} (`next.not x`): write `not next.x`"),
-                Some(self.line_no),
+                format!("Invalid literal {} (`next.not x`): write `not next.x`", py_repr(tok)),
+                Some(self.loc),
             ));
         }
         if let Some(name) = tok.strip_prefix("next.") {
             if name == "not" || name.is_empty() {
                 return Err(spec_err(
-                    format!("Invalid literal {tok:?} (`next.not x`): write `not next.x`"),
-                    Some(self.line_no),
+                    format!("Invalid literal {} (`next.not x`): write `not next.x`", py_repr(tok)),
+                    Some(self.loc),
                 ));
             }
             if !self.allow_next {
@@ -772,7 +840,7 @@ impl<'a> ExprParser<'a> {
                         "`next.` is only allowed in `trans`, `action` effect, or fairness (not in `{}`)",
                         self.next_ctx
                     ),
-                    Some(self.line_no),
+                    Some(self.loc),
                 ));
             }
             return Ok((true, name.to_string()));
@@ -819,7 +887,7 @@ impl<'a> ExprParser<'a> {
         if self.depth >= MAX_XRY_DEPTH {
             return Err(spec_err(
                 format!("Expression nesting exceeds maximum depth ({MAX_XRY_DEPTH})"),
-                Some(self.line_no),
+                Some(self.loc),
             ));
         }
         self.depth += 1;
@@ -841,7 +909,7 @@ impl<'a> ExprParser<'a> {
             return match sub {
                 IntAst::Const(v) => Ok(IntAst::Const(
                     v.checked_neg()
-                        .ok_or_else(|| spec_err("Integer literal overflow", Some(self.line_no)))?,
+                        .ok_or_else(|| spec_err("Integer literal overflow", Some(self.loc)))?,
                 )),
                 other => Ok(IntAst::Bin {
                     op: '-',
@@ -854,36 +922,37 @@ impl<'a> ExprParser<'a> {
         if is_digits(&tok) {
             let v: i128 = tok
                 .parse()
-                .map_err(|_| spec_err(format!("Integer literal overflow {tok:?}"), Some(self.line_no)))?;
+                .map_err(|_| spec_err(format!("Integer literal overflow {}", py_repr(&tok)), Some(self.loc)))?;
             return Ok(IntAst::Const(v));
         }
         let (is_next, name) = self.split_var_tok(&tok)?;
         if is_reserved(&name) {
             return Err(spec_err(
-                format!("Reserved word {name:?} cannot be used as a variable in {tok:?}"),
-                Some(self.line_no),
+                format!("Reserved word {} cannot be used as a variable in {}", py_repr(&name), py_repr(&tok)),
+                Some(self.loc),
             ));
         }
         if !is_name(&name) {
             return Err(spec_err(
-                format!("Unsupported integer expression token {tok:?}"),
-                Some(self.line_no),
+                format!("Unsupported integer expression token {}", py_repr(&tok)),
+                Some(self.loc),
             ));
         }
         let Some(&di) = self.decl_by_name.get(&name) else {
             return Err(spec_err(
-                format!("Undeclared variable '{name}' in '{tok}'"),
-                Some(self.line_no),
+                format!("Undeclared variable '{}' in '{}'", name, tok),
+                Some(self.loc),
             ));
         };
         let d = &self.decls[di];
         if d.kind != DeclKind::Int {
             return Err(spec_err(
                 format!(
-                    "Arithmetic/ordered comparison is only supported on `int` variables, not {:?} {name:?}",
-                    d.kind
+                    "Arithmetic/ordered comparison is only supported on `int` variables, not {} {}",
+                    kind_str(d.kind),
+                    py_repr(&name)
                 ),
-                Some(self.line_no),
+                Some(self.loc),
             ));
         }
         if is_next {
@@ -918,10 +987,12 @@ impl<'a> ExprParser<'a> {
                 let orig = format!("{}{op}{}", fmt_side(lhs), fmt_side(rhs));
                 return Err(spec_err(
                     format!(
-                        "Out-of-range integer comparison {orig:?}: {:?} is not a declared value of int {vname:?} ({lo}..{hi})",
-                        c.to_string()
+                        "Out-of-range integer comparison {}: {} is not a declared value of int {} ({lo}..{hi})",
+                        py_repr(&orig),
+                        py_repr(&c.to_string()),
+                        py_repr(vname),
                     ),
-                    Some(self.line_no),
+                    Some(self.loc),
                 ));
             }
         }
@@ -942,13 +1013,21 @@ impl<'a> ExprParser<'a> {
             if let IntAst::Var { ref name, .. } = lhs {
                 let ft = first_tok.unwrap_or("");
                 return Err(spec_err(
-                    format!("{name:?} is an enum/int; compare it with a value (`{name}==v` / `{name}!=v`) in {ft:?}"),
-                    Some(self.line_no),
+                    format!(
+                        "{} is an enum/int; compare it with a value (`{name}==v` / `{name}!=v`) in {}",
+                        py_repr(name),
+                        py_repr(ft)
+                    ),
+                    Some(self.loc),
                 ));
             }
+            let op_disp = match op.as_deref() {
+                Some(o) => py_repr(o),
+                None => "None".to_string(),
+            };
             return Err(spec_err(
-                format!("Expected comparison operator (`==`, `!=`, `<`, `<=`, `>`, `>=`) after integer expression, got {op:?}"),
-                Some(self.line_no),
+                format!("Expected comparison operator (`==`, `!=`, `<`, `<=`, `>`, `>=`) after integer expression, got {op_disp}"),
+                Some(self.loc),
             ));
         }
         let op = self.take(None)?;
@@ -962,9 +1041,12 @@ impl<'a> ExprParser<'a> {
                             let orig = format!("{}{op}{val_tok}", first_tok.unwrap_or(""));
                             return Err(spec_err(
                                 format!(
-                                    "Unknown value or unsupported comparison in {orig:?}: {val_tok:?} is not a declared value of int {name:?}"
+                                    "Unknown value or unsupported comparison in {}: {} is not a declared value of int {}",
+                                    py_repr(&orig),
+                                    py_repr(&val_tok),
+                                    py_repr(name)
                                 ),
-                                Some(self.line_no),
+                                Some(self.loc),
                             ));
                         }
                     }
@@ -973,7 +1055,7 @@ impl<'a> ExprParser<'a> {
         }
         let rhs = self.parse_int_expr()?;
         self.check_direct_int_bounds(&op, &lhs, &rhs)?;
-        lower_int_cmp(&op, &lhs, &rhs, self.decls, self.decl_by_name, self.line_no)
+        lower_int_cmp(&op, &lhs, &rhs, self.decls, self.decl_by_name, self.loc)
     }
 
     fn parse_atom(&mut self) -> Result<RawBool, String> {
@@ -986,7 +1068,7 @@ impl<'a> ExprParser<'a> {
                     let op = self.take(None)?;
                     let rhs = self.parse_int_expr()?;
                     self.check_direct_int_bounds(&op, &cand, &rhs)?;
-                    return lower_int_cmp(&op, &cand, &rhs, self.decls, self.decl_by_name, self.line_no);
+                    return lower_int_cmp(&op, &cand, &rhs, self.decls, self.decl_by_name, self.loc);
                 }
             }
             self.pos = saved_pos;
@@ -1021,7 +1103,7 @@ impl<'a> ExprParser<'a> {
         if self.peek() == Some(")") {
             return Err(spec_err(
                 format!("`{fn_name}(...)` requires at least one variable name"),
-                Some(self.line_no),
+                Some(self.loc),
             ));
         }
         let mut names = Vec::new();
@@ -1029,20 +1111,20 @@ impl<'a> ExprParser<'a> {
             let name_tok = self.take(None)?;
             if name_tok.starts_with("next.") {
                 return Err(spec_err(
-                    format!("Write variable name without `next.` inside `{fn_name}(...)`: {name_tok:?}"),
-                    Some(self.line_no),
+                    format!("Write variable name without `next.` inside `{fn_name}(...)`: {}", py_repr(&name_tok)),
+                    Some(self.loc),
                 ));
             }
             if is_reserved(&name_tok) || !is_name(&name_tok) {
                 return Err(spec_err(
-                    format!("Invalid variable name {name_tok:?} in `{fn_name}(...)`"),
-                    Some(self.line_no),
+                    format!("Invalid variable name {} in `{fn_name}(...)`", py_repr(&name_tok)),
+                    Some(self.loc),
                 ));
             }
             if !self.decl_by_name.contains_key(&name_tok) {
                 return Err(spec_err(
                     format!("Undeclared variable '{name_tok}' in `{fn_name}(...)`"),
-                    Some(self.line_no),
+                    Some(self.loc),
                 ));
             }
             names.push(name_tok);
@@ -1051,7 +1133,7 @@ impl<'a> ExprParser<'a> {
                 if self.peek() == Some(")") {
                     return Err(spec_err(
                         format!("Trailing comma in `{fn_name}(...)`"),
-                        Some(self.line_no),
+                        Some(self.loc),
                     ));
                 }
             } else {
@@ -1070,7 +1152,7 @@ impl<'a> ExprParser<'a> {
                     "`unchanged(...)` is only allowed in `trans`, `action` effect, or fairness (not in `{}`)",
                     self.next_ctx
                 ),
-                Some(self.line_no),
+                Some(self.loc),
             ));
         }
         let names = self.parse_var_list("unchanged")?;
@@ -1089,7 +1171,7 @@ impl<'a> ExprParser<'a> {
                     "`havoc(...)` is only allowed in an `action` effect (not in `{}`)",
                     self.next_ctx
                 ),
-                Some(self.line_no),
+                Some(self.loc),
             ));
         }
         let names = self.parse_var_list("havoc")?;
@@ -1104,21 +1186,21 @@ impl<'a> ExprParser<'a> {
         let tok = self.take(None)?;
         if is_non_value_tok(&tok) {
             return Err(spec_err(
-                format!("Unsupported literal or expression form {tok:?}"),
-                Some(self.line_no),
+                format!("Unsupported literal or expression form {}", py_repr(&tok)),
+                Some(self.loc),
             ));
         }
         let (is_next, name) = self.split_var_tok(&tok)?;
         if is_reserved(&name) {
             return Err(spec_err(
-                format!("Reserved word {name:?} cannot be used as a variable in {tok:?}"),
-                Some(self.line_no),
+                format!("Reserved word {} cannot be used as a variable in {}", py_repr(&name), py_repr(&tok)),
+                Some(self.loc),
             ));
         }
         if !is_name(&name) {
             return Err(spec_err(
-                format!("Unsupported literal or expression form {tok:?}"),
-                Some(self.line_no),
+                format!("Unsupported literal or expression form {}", py_repr(&tok)),
+                Some(self.loc),
             ));
         }
 
@@ -1127,15 +1209,11 @@ impl<'a> ExprParser<'a> {
             let kind = self
                 .decl_by_name
                 .get(&name)
-                .map(|&di| match self.decls[di].kind {
-                    DeclKind::Bool => "bool",
-                    DeclKind::Enum => "enum",
-                    DeclKind::Int => "int",
-                })
+                .map(|&di| kind_str(self.decls[di].kind))
                 .unwrap_or("undeclared");
             return Err(spec_err(
-                format!("Ordered comparison `{op}` is only supported on `int` variables, not {kind} {name:?}"),
-                Some(self.line_no),
+                format!("Ordered comparison `{op}` is only supported on `int` variables, not {kind} {}", py_repr(&name)),
+                Some(self.loc),
             ));
         }
 
@@ -1149,13 +1227,13 @@ impl<'a> ExprParser<'a> {
             let Some(nxt) = self.peek().map(str::to_string) else {
                 return Err(spec_err(
                     format!("Expected value after `{tok}{op}`"),
-                    Some(self.line_no),
+                    Some(self.loc),
                 ));
             };
             if is_non_value_tok(&nxt) {
                 return Err(spec_err(
                     format!("Expected value after `{tok}{op}`"),
-                    Some(self.line_no),
+                    Some(self.loc),
                 ));
             }
             let mut val_tok = self.take(None)?;
@@ -1166,41 +1244,55 @@ impl<'a> ExprParser<'a> {
             let Some(&di) = self.decl_by_name.get(&name) else {
                 return Err(spec_err(
                     format!("Undeclared variable '{name}' in '{orig}'"),
-                    Some(self.line_no),
+                    Some(self.loc),
                 ));
             };
             let decl = &self.decls[di];
             if decl.kind == DeclKind::Bool {
                 if neg_val {
                     return Err(spec_err(
-                        format!("Unknown value or unsupported comparison in {orig:?}: {val_tok:?} is not a boolean `var`"),
-                        Some(self.line_no),
+                        format!(
+                            "Unknown value or unsupported comparison in {}: {} is not a boolean `var`",
+                            py_repr(&orig),
+                            py_repr(&val_tok)
+                        ),
+                        Some(self.loc),
                     ));
                 }
                 let (rhs_is_next, rhs_name) = self.split_var_tok(&val_tok)?;
                 if is_reserved(&rhs_name) {
                     return Err(spec_err(
-                        format!("Reserved word {rhs_name:?} cannot be used as a variable in {orig:?}"),
-                        Some(self.line_no),
+                        format!("Reserved word {} cannot be used as a variable in {}", py_repr(&rhs_name), py_repr(&orig)),
+                        Some(self.loc),
                     ));
                 }
                 if !is_name(&rhs_name) {
                     return Err(spec_err(
-                        format!("Unknown value or unsupported comparison in {orig:?}: {val_tok:?} is not a boolean `var`"),
-                        Some(self.line_no),
+                        format!(
+                            "Unknown value or unsupported comparison in {}: {} is not a boolean `var`",
+                            py_repr(&orig),
+                            py_repr(&val_tok)
+                        ),
+                        Some(self.loc),
                     ));
                 }
                 let Some(&rdi) = self.decl_by_name.get(&rhs_name) else {
                     return Err(spec_err(
                         format!("Undeclared variable '{rhs_name}' in '{orig}'"),
-                        Some(self.line_no),
+                        Some(self.loc),
                     ));
                 };
                 let rdecl = &self.decls[rdi];
                 if rdecl.kind != DeclKind::Bool {
                     return Err(spec_err(
-                        format!("Cannot compare boolean `var` {name:?} with {:?} {rhs_name:?} in {orig:?}", rdecl.kind),
-                        Some(self.line_no),
+                        format!(
+                            "Cannot compare boolean `var` {} with {} {} in {}",
+                            py_repr(&name),
+                            kind_str(rdecl.kind),
+                            py_repr(&rhs_name),
+                            py_repr(&orig)
+                        ),
+                        Some(self.loc),
                     ));
                 }
                 if is_next {
@@ -1236,28 +1328,34 @@ impl<'a> ExprParser<'a> {
                 let (rhs_is_next, rhs_name) = self.split_var_tok(&val_tok)?;
                 if is_reserved(&rhs_name) {
                     return Err(spec_err(
-                        format!("Reserved word {rhs_name:?} cannot be used as a variable in {orig:?}"),
-                        Some(self.line_no),
+                        format!("Reserved word {} cannot be used as a variable in {}", py_repr(&rhs_name), py_repr(&orig)),
+                        Some(self.loc),
                     ));
                 }
                 if is_name(&rhs_name) && (rhs_is_next || self.decl_by_name.contains_key(&rhs_name)) {
                     let Some(&rdi) = self.decl_by_name.get(&rhs_name) else {
                         return Err(spec_err(
                             format!("Undeclared variable '{rhs_name}' in '{orig}'"),
-                            Some(self.line_no),
+                            Some(self.loc),
                         ));
                     };
                     let rdecl = &self.decls[rdi];
                     if rdecl.kind != DeclKind::Enum {
                         return Err(spec_err(
-                            format!("Cannot compare enum {name:?} with {:?} {rhs_name:?} in {orig:?}", rdecl.kind),
-                            Some(self.line_no),
+                            format!(
+                                "Cannot compare enum {} with {} {} in {}",
+                                py_repr(&name),
+                                kind_str(rdecl.kind),
+                                py_repr(&rhs_name),
+                                py_repr(&orig)
+                            ),
+                            Some(self.loc),
                         ));
                     }
                     if decl.values != rdecl.values {
                         return Err(spec_err(
-                            format!("enum value sets do not match in {orig:?}"),
-                            Some(self.line_no),
+                            format!("enum value sets do not match in {}", py_repr(&orig)),
+                            Some(self.loc),
                         ));
                     }
                     if is_next {
@@ -1296,21 +1394,37 @@ impl<'a> ExprParser<'a> {
 
             if neg_val || !is_enum_val(&val_tok) {
                 return Err(spec_err(
-                    format!("Unknown value or unsupported comparison in {orig:?}: {val_tok:?} is not a declared value of enum {name:?}"),
-                    Some(self.line_no),
+                    format!(
+                        "Unknown value or unsupported comparison in {}: {} is not a declared value of enum {}",
+                        py_repr(&orig),
+                        py_repr(&val_tok),
+                        py_repr(&name)
+                    ),
+                    Some(self.loc),
                 ));
             }
             let Some(vi) = in_vals else {
                 return Err(spec_err(
-                    format!("Unknown value or unsupported comparison in {orig:?}: {val_tok:?} is not a declared value of enum {name:?}"),
-                    Some(self.line_no),
+                    format!(
+                        "Unknown value or unsupported comparison in {}: {} is not a declared value of enum {}",
+                        py_repr(&orig),
+                        py_repr(&val_tok),
+                        py_repr(&name)
+                    ),
+                    Some(self.loc),
                 ));
             };
             if let Some(&vdi) = self.decl_by_name.get(&val_tok) {
                 if self.decls[vdi].kind == DeclKind::Enum {
                     return Err(spec_err(
-                        format!("Ambiguous identifier {val_tok:?} in {orig:?}: matches both an enum value of {name:?} and declared enum variable {val_tok:?}"),
-                        Some(self.line_no),
+                        format!(
+                            "Ambiguous identifier {} in {}: matches both an enum value of {} and declared enum variable {}",
+                            py_repr(&val_tok),
+                            py_repr(&orig),
+                            py_repr(&name),
+                            py_repr(&val_tok)
+                        ),
+                        Some(self.loc),
                     ));
                 }
             }
@@ -1327,14 +1441,18 @@ impl<'a> ExprParser<'a> {
         let Some(&di) = self.decl_by_name.get(&name) else {
             return Err(spec_err(
                 format!("Undeclared variable '{name}' in '{tok}'"),
-                Some(self.line_no),
+                Some(self.loc),
             ));
         };
         let decl = &self.decls[di];
         if decl.kind != DeclKind::Bool {
             return Err(spec_err(
-                format!("{name:?} is an enum/int; compare it with a value (`{name}==v` / `{name}!=v`) in {tok:?}"),
-                Some(self.line_no),
+                format!(
+                    "{} is an enum/int; compare it with a value (`{name}==v` / `{name}!=v`) in {}",
+                    py_repr(&name),
+                    py_repr(&tok)
+                ),
+                Some(self.loc),
             ));
         }
         if is_next {
@@ -1354,10 +1472,10 @@ fn parse_expr_with_next(
     decl_by_name: &HashMap<String, usize>,
     allow_next: bool,
     next_ctx: &str,
-    line_no: usize,
+    loc: Loc<'_>,
     allow_havoc: bool,
 ) -> Result<(BoolAst, HashSet<String>), String> {
-    let tokens = tokenize_expr(expr, line_no)?;
+    let tokens = tokenize_expr(expr, loc)?;
     let mut parser = ExprParser {
         tokens,
         pos: 0,
@@ -1367,7 +1485,7 @@ fn parse_expr_with_next(
         allow_next,
         allow_havoc,
         next_ctx,
-        line_no,
+        loc,
         next_vars: HashSet::new(),
         unchanged_vars: HashSet::new(),
         havoc_vars: HashSet::new(),
@@ -1382,9 +1500,9 @@ fn parse_expr(
     decl_by_name: &HashMap<String, usize>,
     allow_next: bool,
     next_ctx: &str,
-    line_no: usize,
+    loc: Loc<'_>,
 ) -> Result<BoolAst, String> {
-    Ok(parse_expr_with_next(expr, decls, decl_by_name, allow_next, next_ctx, line_no, false)?.0)
+    Ok(parse_expr_with_next(expr, decls, decl_by_name, allow_next, next_ctx, loc, false)?.0)
 }
 
 fn neg_bool_ast(node: BoolAst) -> BoolAst {
@@ -1438,9 +1556,24 @@ fn exactly_one(d: &Decl) -> Vec<BoolAst> {
 
 /// Parse `.xry` source text into `cnf::Spec` without invoking Python.
 pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
-    let lines = split_spec_lines(xry_text)?;
+    let lines: Vec<XryLine<'_>> = xry_text
+        .split('\n')
+        .enumerate()
+        .map(|(i, t)| XryLine {
+            text: t,
+            file: None,
+            line_no: i + 1,
+        })
+        .collect();
+    parse_xry_resolved(&lines)
+}
+
+/// Parse pre-resolved `.xry` lines (preserving original `file` and `line_no` across `include`)
+/// into `cnf::Spec`.
+pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String> {
+    let lines = validate_resolved_lines(resolved_lines)?;
     let mut steps: usize = 0;
-    let mut steps_loc: Option<usize> = None;
+    let mut steps_loc: Option<Loc<'_>> = None;
     let mut mode = Mode::Bmc;
     let mut seen_mode = false;
 
@@ -1449,75 +1582,84 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
     let mut num_atoms: usize = 0;
     let mut one_hot: Vec<BoolAst> = Vec::new();
 
-    struct ActionRaw {
-        line_no: usize,
+    struct ActionRaw<'a> {
+        loc: Loc<'a>,
         name: String,
         guard_str: String,
         effect_str: String,
     }
-    let mut actions_raw: Vec<ActionRaw> = Vec::new();
-    let mut rules_raw: Vec<(usize, &str, String)> = Vec::new();
-    let mut safety_raw: Vec<(usize, &str, String)> = Vec::new();
-    let mut init_raw: Vec<(usize, String)> = Vec::new();
-    let mut trans_raw: Vec<(usize, String)> = Vec::new();
-    let mut ev_raw: Vec<(usize, String)> = Vec::new();
-    let mut ae_raw: Vec<(usize, String)> = Vec::new();
-    let mut fair_raw: Vec<(usize, String)> = Vec::new();
-    let mut wf_raw: Vec<(usize, String)> = Vec::new();
-    let mut sf_raw: Vec<(usize, String)> = Vec::new();
+    let mut actions_raw: Vec<ActionRaw<'_>> = Vec::new();
+    let mut rules_raw: Vec<(Loc<'_>, &str, String)> = Vec::new();
+    let mut safety_raw: Vec<(Loc<'_>, &str, String)> = Vec::new();
+    let mut init_raw: Vec<(Loc<'_>, String)> = Vec::new();
+    let mut trans_raw: Vec<(Loc<'_>, String)> = Vec::new();
+    let mut ev_raw: Vec<(Loc<'_>, String)> = Vec::new();
+    let mut ae_raw: Vec<(Loc<'_>, String)> = Vec::new();
+    let mut fair_raw: Vec<(Loc<'_>, String)> = Vec::new();
+    let mut wf_raw: Vec<(Loc<'_>, String)> = Vec::new();
+    let mut sf_raw: Vec<(Loc<'_>, String)> = Vec::new();
 
-    let check_decl_name = |raw_name: &str, line: &str, decl_by: &HashMap<String, usize>, line_no: usize| -> Result<String, String> {
+    let check_decl_name = |raw_name: &str, line: &str, decl_by: &HashMap<String, usize>, loc: Loc<'_>| -> Result<String, String> {
         let name = raw_name.trim();
         if !is_name(name) {
             return Err(spec_err(
-                format!("Invalid name {name:?} in {line:?} (use letters, digits and _)"),
-                Some(line_no),
+                format!("Invalid name {} in {} (use letters, digits and _)", py_repr(name), py_repr(line)),
+                Some(loc),
             ));
         }
         if is_reserved(name) {
             return Err(spec_err(
-                format!("{name:?} is a reserved word and cannot be declared: {line:?}"),
-                Some(line_no),
+                format!("{} is a reserved word and cannot be declared: {}", py_repr(name), py_repr(line)),
+                Some(loc),
             ));
         }
         if decl_by.contains_key(name) {
             return Err(spec_err(
-                format!("{name:?} is already declared ({line:?}); each var/enum/int name may be declared once"),
-                Some(line_no),
+                format!(
+                    "{} is already declared ({}); each var/enum/int name may be declared once",
+                    py_repr(name),
+                    py_repr(line)
+                ),
+                Some(loc),
             ));
         }
         Ok(name.to_string())
     };
 
-    for (idx, raw_line) in lines.iter().enumerate() {
-        let line_no = idx + 1;
+    for (xl, raw_line) in resolved_lines.iter().zip(lines.iter()) {
+        let loc = Loc {
+            file: xl.file,
+            line_no: xl.line_no,
+        };
         let line = strip_inline_comment(raw_line).trim();
         if line.is_empty() {
             continue;
         }
         if let Some(rest) = line.strip_prefix("mode ") {
             if seen_mode {
-                return Err(spec_err("Duplicate `mode` directive", Some(line_no)));
+                return Err(spec_err("Duplicate `mode` directive", Some(loc)));
             }
             seen_mode = true;
-            mode = Mode::parse(rest.trim()).map_err(|e| spec_err(e, Some(line_no)))?;
+            let raw_mode = rest.trim();
+            mode = Mode::parse(raw_mode)
+                .map_err(|_| spec_err(format!("Unknown mode {}", py_repr(raw_mode)), Some(loc)))?;
         } else if let Some(rest) = line.strip_prefix("steps ") {
             let arg = rest.trim();
             if !is_digits(arg) {
                 return Err(spec_err(
-                    format!("`steps` needs a non-negative integer: {line:?}"),
-                    Some(line_no),
+                    format!("`steps` needs a non-negative integer: {}", py_repr(line)),
+                    Some(loc),
                 ));
             }
             if steps_loc.is_some() {
-                return Err(spec_err("Duplicate `steps` directive", Some(line_no)));
+                return Err(spec_err("Duplicate `steps` directive", Some(loc)));
             }
             steps = arg
                 .parse()
-                .map_err(|_| spec_err("`steps` integer overflow", Some(line_no)))?;
-            steps_loc = Some(line_no);
+                .map_err(|_| spec_err("`steps` integer overflow", Some(loc)))?;
+            steps_loc = Some(loc);
         } else if let Some(rest) = line.strip_prefix("var ") {
-            let name = check_decl_name(rest, line, &decl_by_name, line_no)?;
+            let name = check_decl_name(rest, line, &decl_by_name, loc)?;
             let di = decls.len();
             decl_by_name.insert(name.clone(), di);
             decls.push(Decl {
@@ -1530,36 +1672,40 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
         } else if let Some(rest) = line.strip_prefix("enum ") {
             let Some((lhs, rhs)) = rest.split_once('=') else {
                 return Err(spec_err(
-                    format!("`enum` needs the form `enum <name> = v1 | v2 ...`: {line:?}"),
-                    Some(line_no),
+                    format!("`enum` needs the form `enum <name> = v1 | v2 ...`: {}", py_repr(line)),
+                    Some(loc),
                 ));
             };
-            let name = check_decl_name(lhs, line, &decl_by_name, line_no)?;
+            let name = check_decl_name(lhs, line, &decl_by_name, loc)?;
             let vals: Vec<String> = rhs.split('|').map(|v| v.trim().to_string()).collect();
             if vals.len() > MAX_DOMAIN_VALUES {
                 return Err(spec_err(
-                    format!("{name:?} has {} values; an enum/int may have at most {MAX_DOMAIN_VALUES}", vals.len()),
-                    Some(line_no),
+                    format!(
+                        "{} has {} values; an enum/int may have at most {MAX_DOMAIN_VALUES}",
+                        py_repr(&name),
+                        vals.len()
+                    ),
+                    Some(loc),
                 ));
             }
             let mut seen_v = HashSet::new();
             for v in &vals {
                 if !is_enum_val(v) {
                     return Err(spec_err(
-                        format!("Invalid enum value {v:?} in {line:?}"),
-                        Some(line_no),
+                        format!("Invalid enum value {} in {}", py_repr(v), py_repr(line)),
+                        Some(loc),
                     ));
                 }
                 if is_reserved(v) {
                     return Err(spec_err(
-                        format!("{v:?} is a reserved word and cannot be an enum value: {line:?}"),
-                        Some(line_no),
+                        format!("{} is a reserved word and cannot be an enum value: {}", py_repr(v), py_repr(line)),
+                        Some(loc),
                     ));
                 }
                 if !seen_v.insert(v.clone()) {
                     return Err(spec_err(
-                        format!("duplicate value {v:?} in enum {name:?}: {line:?}"),
-                        Some(line_no),
+                        format!("duplicate value {} in enum {}: {}", py_repr(v), py_repr(&name), py_repr(line)),
+                        Some(loc),
                     ));
                 }
             }
@@ -1584,40 +1730,43 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
             let rtrim = rest.trim();
             let Some((raw_name, range_s)) = rtrim.split_once(char::is_whitespace) else {
                 return Err(spec_err(
-                    format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {line:?}"),
-                    Some(line_no),
+                    format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {}", py_repr(line)),
+                    Some(loc),
                 ));
             };
             let Some((lo_s, hi_s)) = range_s.trim().split_once("..") else {
                 return Err(spec_err(
-                    format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {line:?}"),
-                    Some(line_no),
+                    format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {}", py_repr(line)),
+                    Some(loc),
                 ));
             };
             let lo: i64 = lo_s.trim().parse().map_err(|_| {
                 spec_err(
-                    format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {line:?}"),
-                    Some(line_no),
+                    format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {}", py_repr(line)),
+                    Some(loc),
                 )
             })?;
             let hi: i64 = hi_s.trim().parse().map_err(|_| {
                 spec_err(
-                    format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {line:?}"),
-                    Some(line_no),
+                    format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {}", py_repr(line)),
+                    Some(loc),
                 )
             })?;
             if lo > hi {
                 return Err(spec_err(
-                    format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {line:?}"),
-                    Some(line_no),
+                    format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {}", py_repr(line)),
+                    Some(loc),
                 ));
             }
-            let name = check_decl_name(raw_name, line, &decl_by_name, line_no)?;
+            let name = check_decl_name(raw_name, line, &decl_by_name, loc)?;
             let width_i = (hi as i128) - (lo as i128) + 1;
             if width_i > MAX_DOMAIN_VALUES as i128 {
                 return Err(spec_err(
-                    format!("{name:?} has too many values; an enum/int may have at most {MAX_DOMAIN_VALUES}"),
-                    Some(line_no),
+                    format!(
+                        "{} has too many values; an enum/int may have at most {MAX_DOMAIN_VALUES}",
+                        py_repr(&name)
+                    ),
+                    Some(loc),
                 ));
             }
             let width = width_i as usize;
@@ -1643,30 +1792,34 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
             let Some((aname_raw, rhs)) = body.split_once(':') else {
                 return Err(spec_err(
                     "`action` needs the form `action <name>: <guard> => <effect>`",
-                    Some(line_no),
+                    Some(loc),
                 ));
             };
             let aname = aname_raw.trim();
             if !is_name(aname) {
                 return Err(spec_err(
-                    format!("Invalid action name {aname:?} in {line:?}"),
-                    Some(line_no),
+                    format!("Invalid action name {} in {}", py_repr(aname), py_repr(line)),
+                    Some(loc),
                 ));
             }
             if is_reserved(aname) {
                 return Err(spec_err(
-                    format!("{aname:?} is a reserved word and cannot be an action name: {line:?}"),
-                    Some(line_no),
+                    format!(
+                        "{} is a reserved word and cannot be an action name: {}",
+                        py_repr(aname),
+                        py_repr(line)
+                    ),
+                    Some(loc),
                 ));
             }
             let Some((g_str, e_str)) = rhs.split_once("=>") else {
                 return Err(spec_err(
                     "`action` needs the form `action <name>: <guard> => <effect>` (use `=>` between guard and effect)",
-                    Some(line_no),
+                    Some(loc),
                 ));
             };
             actions_raw.push(ActionRaw {
-                line_no,
+                loc,
                 name: aname.to_string(),
                 guard_str: g_str.trim().to_string(),
                 effect_str: e_str.trim().to_string(),
@@ -1674,43 +1827,43 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
         } else if let Some(rest) = line.strip_prefix("rule ") {
             let expr_str = rest.trim();
             if expr_str.is_empty() {
-                return Err(spec_err(format!("Unsupported syntax: {line}"), Some(line_no)));
+                return Err(spec_err(format!("Unsupported syntax: {line}"), Some(loc)));
             }
-            rules_raw.push((line_no, "rule", expr_str.to_string()));
+            rules_raw.push((loc, "rule", expr_str.to_string()));
         } else if let Some(rest) = line.strip_prefix("assume ") {
             let expr_str = rest.trim();
             if expr_str.is_empty() {
-                return Err(spec_err(format!("Unsupported syntax: {line}"), Some(line_no)));
+                return Err(spec_err(format!("Unsupported syntax: {line}"), Some(loc)));
             }
-            rules_raw.push((line_no, "assume", expr_str.to_string()));
+            rules_raw.push((loc, "assume", expr_str.to_string()));
         } else if let Some(rest) = line.strip_prefix("forbid ") {
             let expr_str = rest.trim();
             if expr_str.is_empty() {
-                return Err(spec_err(format!("Unsupported syntax: {line}"), Some(line_no)));
+                return Err(spec_err(format!("Unsupported syntax: {line}"), Some(loc)));
             }
-            safety_raw.push((line_no, "forbid", expr_str.to_string()));
+            safety_raw.push((loc, "forbid", expr_str.to_string()));
         } else if let Some(rest) = line.strip_prefix("invariant ") {
             let expr_str = rest.trim();
             if expr_str.is_empty() {
-                return Err(spec_err(format!("Unsupported syntax: {line}"), Some(line_no)));
+                return Err(spec_err(format!("Unsupported syntax: {line}"), Some(loc)));
             }
-            safety_raw.push((line_no, "invariant", expr_str.to_string()));
+            safety_raw.push((loc, "invariant", expr_str.to_string()));
         } else if let Some(rest) = line.strip_prefix("init ") {
-            init_raw.push((line_no, rest.trim().to_string()));
+            init_raw.push((loc, rest.trim().to_string()));
         } else if let Some(rest) = line.strip_prefix("trans ") {
-            trans_raw.push((line_no, rest.trim().to_string()));
+            trans_raw.push((loc, rest.trim().to_string()));
         } else if let Some(rest) = line.strip_prefix("eventually ") {
-            ev_raw.push((line_no, rest.trim().to_string()));
+            ev_raw.push((loc, rest.trim().to_string()));
         } else if let Some(rest) = line.strip_prefix("always_eventually ") {
-            ae_raw.push((line_no, rest.trim().to_string()));
+            ae_raw.push((loc, rest.trim().to_string()));
         } else if let Some(rest) = line.strip_prefix("fair ") {
-            fair_raw.push((line_no, rest.trim().to_string()));
+            fair_raw.push((loc, rest.trim().to_string()));
         } else if let Some(rest) = line.strip_prefix("weak_fair ") {
-            wf_raw.push((line_no, rest.trim().to_string()));
+            wf_raw.push((loc, rest.trim().to_string()));
         } else if let Some(rest) = line.strip_prefix("strong_fair ") {
-            sf_raw.push((line_no, rest.trim().to_string()));
+            sf_raw.push((loc, rest.trim().to_string()));
         } else {
-            return Err(spec_err(format!("Unsupported syntax: {line}"), Some(line_no)));
+            return Err(spec_err(format!("Unsupported syntax: {line}"), Some(loc)));
         }
     }
 
@@ -1718,36 +1871,36 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
     for ar in &actions_raw {
         if decl_by_name.contains_key(&ar.name) {
             return Err(spec_err(
-                format!("Action name {:?} collides with a declared variable", ar.name),
-                Some(ar.line_no),
+                format!("Action name {} collides with a declared variable", py_repr(&ar.name)),
+                Some(ar.loc),
             ));
         }
         if !seen_actions.insert(ar.name.clone()) {
             return Err(spec_err(
-                format!("Action {:?} is already declared", ar.name),
-                Some(ar.line_no),
+                format!("Action {} is already declared", py_repr(&ar.name)),
+                Some(ar.loc),
             ));
         }
     }
 
     if matches!(mode, Mode::Bmc | Mode::Induction) {
-        if let Some((ln, _)) = ev_raw.first() {
+        if let Some((loc, _)) = ev_raw.first() {
             return Err(spec_err(
                 format!("`eventually` requires `mode ltl` or `mode ltl_complete` (mode is {})", mode.as_str()),
-                Some(*ln),
+                Some(*loc),
             ));
         }
-        if let Some((ln, _)) = ae_raw.first() {
+        if let Some((loc, _)) = ae_raw.first() {
             return Err(spec_err(
                 format!("`always_eventually` requires `mode ltl` or `mode ltl_complete` (mode is {})", mode.as_str()),
-                Some(*ln),
+                Some(*loc),
             ));
         }
         for (fkw, list) in [("fair", &fair_raw), ("weak_fair", &wf_raw), ("strong_fair", &sf_raw)] {
-            if let Some((ln, _)) = list.first() {
+            if let Some((loc, _)) = list.first() {
                 return Err(spec_err(
                     format!("`{fkw}` requires `mode ltl` or `mode ltl_complete` (mode is {})", mode.as_str()),
-                    Some(*ln),
+                    Some(*loc),
                 ));
             }
         }
@@ -1758,10 +1911,10 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
             ));
         }
     } else {
-        if let Some((s_ln, s_kw, _)) = safety_raw.first() {
+        if let Some((s_loc, s_kw, _)) = safety_raw.first() {
             return Err(spec_err(
                 format!("`{s_kw}` is a safety property; use `mode bmc` or `mode induction`"),
-                Some(*s_ln),
+                Some(*s_loc),
             ));
         }
         if steps < 1 {
@@ -1779,33 +1932,33 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
     }
 
     let mut inits = Vec::with_capacity(init_raw.len());
-    for (ln, e) in &init_raw {
-        inits.push(parse_expr(e, &decls, &decl_by_name, false, "init", *ln)?);
+    for (loc, e) in &init_raw {
+        inits.push(parse_expr(e, &decls, &decl_by_name, false, "init", *loc)?);
     }
     let mut rules = one_hot;
-    for (ln, kw, e) in &rules_raw {
-        rules.push(parse_expr(e, &decls, &decl_by_name, false, kw, *ln)?);
+    for (loc, kw, e) in &rules_raw {
+        rules.push(parse_expr(e, &decls, &decl_by_name, false, kw, *loc)?);
     }
     let mut transitions = Vec::with_capacity(trans_raw.len());
-    for (ln, e) in &trans_raw {
-        transitions.push(parse_expr(e, &decls, &decl_by_name, true, "trans", *ln)?);
+    for (loc, e) in &trans_raw {
+        transitions.push(parse_expr(e, &decls, &decl_by_name, true, "trans", *loc)?);
     }
     let mut forbids = Vec::with_capacity(safety_raw.len());
-    for (ln, kw, e) in &safety_raw {
-        let ast = parse_expr(e, &decls, &decl_by_name, false, kw, *ln)?;
+    for (loc, kw, e) in &safety_raw {
+        let ast = parse_expr(e, &decls, &decl_by_name, false, kw, *loc)?;
         forbids.push(if *kw == "forbid" { ast } else { neg_bool_ast(ast) });
     }
     let mut eventuallies = Vec::with_capacity(ev_raw.len());
-    for (ln, e) in &ev_raw {
-        eventuallies.push(parse_expr(e, &decls, &decl_by_name, false, "eventually", *ln)?);
+    for (loc, e) in &ev_raw {
+        eventuallies.push(parse_expr(e, &decls, &decl_by_name, false, "eventually", *loc)?);
     }
     let mut always_eventuallies = Vec::with_capacity(ae_raw.len());
-    for (ln, e) in &ae_raw {
-        let ast = parse_expr(e, &decls, &decl_by_name, false, "always_eventually", *ln)?;
+    for (loc, e) in &ae_raw {
+        let ast = parse_expr(e, &decls, &decl_by_name, false, "always_eventually", *loc)?;
         let BoolAst::Imp(lhs, rhs) = ast else {
             return Err(spec_err(
-                format!("`always_eventually` needs the form `<trig> -> <goal>`: {e:?}"),
-                Some(*ln),
+                format!("`always_eventually` needs the form `<trig> -> <goal>`: {}", py_repr(e)),
+                Some(*loc),
             ));
         };
         always_eventuallies.push((*lhs, *rhs));
@@ -1817,9 +1970,9 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
     for (ai, ar) in actions_raw.iter().enumerate() {
         let g_ctx = format!("action {} guard", ar.name);
         let e_ctx = format!("action {} effect", ar.name);
-        let guard = parse_expr(&ar.guard_str, &decls, &decl_by_name, false, &g_ctx, ar.line_no)?;
+        let guard = parse_expr(&ar.guard_str, &decls, &decl_by_name, false, &g_ctx, ar.loc)?;
         let (mut effect, modified) =
-            parse_expr_with_next(&ar.effect_str, &decls, &decl_by_name, true, &e_ctx, ar.line_no, true)?;
+            parse_expr_with_next(&ar.effect_str, &decls, &decl_by_name, true, &e_ctx, ar.loc, true)?;
         let frame_vars: Vec<String> = all_decl_names
             .iter()
             .filter(|v| !modified.contains(*v))
@@ -1840,7 +1993,7 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
     let mut justices: Vec<BoolAst> = Vec::new();
     let mut compassions: Vec<(BoolAst, BoolAst)> = Vec::new();
 
-    for (ln, arg) in &fair_raw {
+    for (loc, arg) in &fair_raw {
         if is_name(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
                 justices.push(BoolAst::ActionTaken {
@@ -1851,10 +2004,10 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
                 continue;
             }
         }
-        justices.push(parse_expr(arg, &decls, &decl_by_name, true, "fair", *ln)?);
+        justices.push(parse_expr(arg, &decls, &decl_by_name, true, "fair", *loc)?);
     }
 
-    for (ln, arg) in &wf_raw {
+    for (loc, arg) in &wf_raw {
         if is_name(arg) && !is_reserved(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
                 let guard = actions[ai].guard.clone();
@@ -1870,26 +2023,26 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
             }
             if !decl_by_name.contains_key(arg) {
                 return Err(spec_err(
-                    format!("Unknown action {arg:?} in `weak_fair` (expected an `action` name or `<enabled> -> <taken>`)"),
-                    Some(*ln),
+                    format!("Unknown action {} in `weak_fair` (expected an `action` name or `<enabled> -> <taken>`)", py_repr(arg)),
+                    Some(*loc),
                 ));
             }
             return Err(spec_err(
                 "`weak_fair` needs an action name or `<enabled> -> <taken>`",
-                Some(*ln),
+                Some(*loc),
             ));
         }
-        let ast = parse_expr(arg, &decls, &decl_by_name, true, "weak_fair", *ln)?;
+        let ast = parse_expr(arg, &decls, &decl_by_name, true, "weak_fair", *loc)?;
         let BoolAst::Imp(lhs, rhs) = ast else {
             return Err(spec_err(
                 "`weak_fair` needs an action name or `<enabled> -> <taken>`",
-                Some(*ln),
+                Some(*loc),
             ));
         };
         justices.push(BoolAst::Or(vec![neg_bool_ast(*lhs), *rhs]));
     }
 
-    for (ln, arg) in &sf_raw {
+    for (loc, arg) in &sf_raw {
         if is_name(arg) && !is_reserved(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
                 let guard = actions[ai].guard.clone();
@@ -1905,20 +2058,20 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
             }
             if !decl_by_name.contains_key(arg) {
                 return Err(spec_err(
-                    format!("Unknown action {arg:?} in `strong_fair` (expected an `action` name or `<enabled> -> <taken>`)"),
-                    Some(*ln),
+                    format!("Unknown action {} in `strong_fair` (expected an `action` name or `<enabled> -> <taken>`)", py_repr(arg)),
+                    Some(*loc),
                 ));
             }
             return Err(spec_err(
                 "`strong_fair` needs an action name or `<enabled> -> <taken>`",
-                Some(*ln),
+                Some(*loc),
             ));
         }
-        let ast = parse_expr(arg, &decls, &decl_by_name, true, "strong_fair", *ln)?;
+        let ast = parse_expr(arg, &decls, &decl_by_name, true, "strong_fair", *loc)?;
         let BoolAst::Imp(lhs, rhs) = ast else {
             return Err(spec_err(
                 "`strong_fair` needs an action name or `<enabled> -> <taken>`",
-                Some(*ln),
+                Some(*loc),
             ));
         };
         compassions.push((*lhs, *rhs));
@@ -1973,6 +2126,7 @@ mod tests {
                 threads: 2,
                 skip_protocol_check: false,
                 cancel: None,
+                parent_cancel: None,
             }),
             _ => None,
         };

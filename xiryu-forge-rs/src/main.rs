@@ -86,6 +86,7 @@ fn parse_solver_args(args: &[String]) -> Result<SolverConfig, String> {
         threads,
         skip_protocol_check,
         cancel: None,
+        parent_cancel: None,
     })
 }
 
@@ -116,6 +117,7 @@ fn solver_config_from_json(j: &Json, cancel: Option<Arc<AtomicBool>>) -> Result<
         threads,
         skip_protocol_check,
         cancel,
+        parent_cancel: None,
     })
 }
 

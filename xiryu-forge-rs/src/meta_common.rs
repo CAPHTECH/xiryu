@@ -37,7 +37,7 @@ pub fn is_py_printable(ch: char) -> bool {
     if ch == ' ' {
         return true;
     }
-    if ch.is_control() {
+    if ch.is_control() || ch.is_whitespace() {
         return false;
     }
     let cp = ch as u32;
@@ -826,10 +826,9 @@ pub fn format_traceability_lines(
             "waived" => "STRONGER (allowed)",
             _ => "NON-TRIVIAL",
         };
-        let p_lbl = printable(&p.label);
         lines.push(format!(
             "[meta]   {} ({}: {}): non_trivial={nt_txt}; protected_by=[{prot_txt}]",
-            p.id, p.kind, p_lbl
+            p.id, p.kind, p.label
         ));
     }
     lines
@@ -848,6 +847,7 @@ pub fn make_worker_solver_cfg(
         threads: per_worker_threads,
         skip_protocol_check: true,
         cancel: Some(cancel),
+        parent_cancel: cfg.cancel.clone().or_else(|| cfg.parent_cancel.clone()),
     }
 }
 
@@ -911,5 +911,31 @@ mod tests {
         assert!(has_allow_redundant_all("# meta:allow-redundant:all"));
 
         assert_eq!(printable("ok_α\n\t\x07"), "ok_α\\u{a}\\u{9}\\u{7}");
+        assert!(!is_py_printable('\u{00a0}'));
+        assert!(!is_py_printable('\u{2003}'));
+        assert!(!is_py_printable('\u{3000}'));
+    }
+
+    #[test]
+    fn make_worker_solver_cfg_propagates_parent_cancel() {
+        let parent = Arc::new(AtomicBool::new(false));
+        let worker = Arc::new(AtomicBool::new(false));
+        let base = SolverConfig {
+            cadical: std::path::PathBuf::from("cadical"),
+            kernel: std::path::PathBuf::from("xiryu-kernel"),
+            threads: 4,
+            skip_protocol_check: false,
+            cancel: Some(Arc::clone(&parent)),
+            parent_cancel: None,
+        };
+        let wcfg = make_worker_solver_cfg(&base, 2, Arc::clone(&worker));
+        assert!(!wcfg.is_cancelled());
+        parent.store(true, std::sync::atomic::Ordering::Release);
+        assert!(wcfg.is_cancelled());
+
+        parent.store(false, std::sync::atomic::Ordering::Release);
+        assert!(!wcfg.is_cancelled());
+        worker.store(true, std::sync::atomic::Ordering::Release);
+        assert!(wcfg.is_cancelled());
     }
 }

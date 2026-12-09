@@ -23,7 +23,7 @@ use crate::meta_common::{
 };
 use crate::solver::{solve_and_certify, verify_kernel_protocol, SolveError, SolveOutcome, SolverConfig};
 use crate::verify::verify_spec;
-use crate::xry_parser::parse_xry_spec;
+use crate::xry_parser::{parse_xry_resolved, parse_xry_spec, XryLine};
 
 fn err_json(kind: &str, msg: &str) -> (bool, Json) {
     (
@@ -194,7 +194,17 @@ fn run_xry_text_with_depth(
     if res.status == "INCONCLUSIVE" && mspec.mode == Mode::Induction {
         if let Some(max_d) = depth {
             for d in (mspec.steps + 1)..=max_d {
-                let cnf = build_safety(&mspec, d, true, false).map_err(SolveError::Tool)?;
+                let cnf = match build_safety(&mspec, d, true, false) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        return Ok(XryRunOutcome {
+                            status: format!("SPEC ERROR: {e}"),
+                            trace: None,
+                            loop_start: None,
+                            parsed_spec: None,
+                        });
+                    }
+                };
                 match solve_and_certify(cfg, &cnf)? {
                     SolveOutcome::Sat(vals) => {
                         let (btrace, _) =
@@ -251,32 +261,40 @@ where
         return Ok(out);
     }
 
-    let cancel = Arc::new(AtomicBool::new(false));
-    let wcfg = make_worker_solver_cfg(cfg, worker_count, Arc::clone(&cancel));
-    let first_err: Mutex<Option<SolveError>> = Mutex::new(None);
+    let min_err_idx = std::sync::atomic::AtomicUsize::new(usize::MAX);
+    let best_err: Mutex<Option<(usize, SolveError)>> = Mutex::new(None);
+    let job_cancels: Vec<Arc<AtomicBool>> =
+        (0..count).map(|_| Arc::new(AtomicBool::new(false))).collect();
     let slots: Vec<Mutex<Option<T>>> = (0..count).map(|_| Mutex::new(None)).collect();
     let next_idx = std::sync::atomic::AtomicUsize::new(0);
 
     std::thread::scope(|s| {
         for _ in 0..worker_count {
             s.spawn(|| loop {
-                if cancel.load(Ordering::Acquire) || cfg.is_cancelled() {
+                if cfg.is_cancelled() {
                     break;
                 }
                 let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-                if idx >= count {
+                if idx >= count || idx >= min_err_idx.load(Ordering::Acquire) {
                     break;
                 }
-                match f(idx, &wcfg) {
+                let jcfg = make_worker_solver_cfg(cfg, worker_count, Arc::clone(&job_cancels[idx]));
+                match f(idx, &jcfg) {
                     Ok(val) => {
                         if let Ok(mut guard) = slots[idx].lock() {
                             *guard = Some(val);
                         }
                     }
                     Err(e) => {
-                        if !cancel.swap(true, Ordering::AcqRel) {
-                            if let Ok(mut g) = first_err.lock() {
-                                *g = Some(e);
+                        if !job_cancels[idx].load(Ordering::Acquire) {
+                            min_err_idx.fetch_min(idx, Ordering::AcqRel);
+                            if let Ok(mut g) = best_err.lock() {
+                                if g.as_ref().is_none_or(|(bi, _)| idx < *bi) {
+                                    *g = Some((idx, e));
+                                }
+                            }
+                            for c in &job_cancels[(idx + 1)..] {
+                                c.store(true, Ordering::Release);
                             }
                         }
                         break;
@@ -286,7 +304,7 @@ where
         }
     });
 
-    if let Some(e) = first_err.into_inner().unwrap() {
+    if let Some((_, e)) = best_err.into_inner().unwrap() {
         return Err(e);
     }
     let mut out = Vec::with_capacity(count);
@@ -401,12 +419,15 @@ pub fn handle_meta_xry(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         Err((k, m)) => return err_json(&k, &m),
     };
     let original_lines: Vec<String> = resolved_lines.iter().map(|sl| sl.text.clone()).collect();
-    let joined_spec = if original_lines.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", original_lines.join("\n"))
-    };
-    let base_spec = match parse_xry_spec(&joined_spec) {
+    let xry_lines: Vec<XryLine<'_>> = resolved_lines
+        .iter()
+        .map(|sl| XryLine {
+            text: sl.text.as_str(),
+            file: sl.file.as_deref(),
+            line_no: sl.line_no,
+        })
+        .collect();
+    let base_spec = match parse_xry_resolved(&xry_lines) {
         Ok(s) => s,
         Err(m) => return err_json("spec", &m),
     };
@@ -429,6 +450,7 @@ pub fn handle_meta_xry(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         threads: cfg.threads,
         skip_protocol_check: true,
         cancel: cfg.cancel.clone(),
+        parent_cancel: cfg.parent_cancel.clone(),
     };
 
     let mut logs: Vec<String> = Vec::new();
@@ -1410,9 +1432,33 @@ mod tests {
                 threads: 2,
                 skip_protocol_check: false,
                 cancel: None,
+                parent_cancel: None,
             }),
-            _ => None,
+            _ => {
+                if std::env::var_os("XIRYU_REQUIRE_RUST_FORGE").is_some()
+                    || std::env::var_os("CI").is_some()
+                {
+                    panic!("cadical or xiryu-kernel binary not found in CI/XIRYU_REQUIRE_RUST_FORGE environment");
+                }
+                None
+            }
         }
+    }
+
+    #[test]
+    fn meta_xry_respects_parent_cancellation() {
+        let Some(mut cfg) = test_cfg() else {
+            return;
+        };
+        cfg.cancel = Some(Arc::new(AtomicBool::new(true)));
+        let spec = "mode bmc\nsteps 1\nvar a\ninit not a\nrule a -> a\nforbid a\n";
+        let payload = Json::Object(vec![("spec_text".to_string(), Json::Str(spec.to_string()))]);
+        let (ok, resp) = handle_meta_xry(&cfg, &payload);
+        assert!(!ok);
+        assert_eq!(
+            resp.get("error_kind").and_then(Json::as_str),
+            Some("tool")
+        );
     }
 
     #[test]

@@ -992,12 +992,12 @@ pub fn build_ltl_lasso_cnf(spec: &Spec, with_property: bool) -> Result<CompiledC
     }
 
     let lvs: Vec<i32> = loop_vars.iter().map(|&(_, lv)| lv).collect();
+    emitter.clauses.push(lvs.clone());
     for i in 0..lvs.len() {
         for j in (i + 1)..lvs.len() {
             emitter.clauses.push(vec![-lvs[i], -lvs[j]]);
         }
     }
-    emitter.clauses.push(lvs.clone());
 
     let mut in_loop: Vec<i32> = Vec::with_capacity(steps);
     in_loop.push(lvs[0]);

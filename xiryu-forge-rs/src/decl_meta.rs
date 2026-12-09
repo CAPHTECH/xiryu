@@ -1544,25 +1544,7 @@ fn verify_single_mutant(
     let (mut sem_base, _) = sem_object_to_tv(&sem_obj).map_err(DeclRunErr::Tool)?;
 
     if verify_tv {
-        let tv_res = validate_translation(cfg, &sem_base, &parsed_xry).map_err(|e| match e {
-            SolveError::Solver(m) => DeclRunErr::Solver(m),
-            SolveError::Tool(m) => DeclRunErr::Tool(m),
-        })?;
-        match tv_res.status {
-            "PASS" => {}
-            "FAIL" => {
-                return Err(DeclRunErr::DomainMismatch(format!(
-                    "DOMAIN MISMATCH: 1-step translation validation failed on mutant {:?} (declarative domain '{}'): {}",
-                    case.label, schema.name, tv_res.reason
-                )));
-            }
-            _ => {
-                return Err(DeclRunErr::Tool(format!(
-                    "translation validation did not complete on mutant {:?}: {}",
-                    case.label, tv_res.reason
-                )));
-            }
-        }
+        run_mutant_tv_and_check(cfg, &sem_base, &parsed_xry, &case.label, &schema.name)?;
     }
 
     let (pipe_res, final_steps): (VerifyOutput, usize) =
@@ -1678,6 +1660,30 @@ fn verify_single_mutant(
     })
 }
 
+fn run_mutant_tv_and_check(
+    cfg: &SolverConfig,
+    sem_base: &crate::tv::BSemantics,
+    parsed_xry: &crate::cnf::Spec,
+    case_label: &str,
+    schema_name: &str,
+) -> Result<(), DeclRunErr> {
+    let tv_res = validate_translation(cfg, sem_base, parsed_xry).map_err(|e| match e {
+        SolveError::Solver(m) => DeclRunErr::Solver(m),
+        SolveError::Tool(m) => DeclRunErr::Tool(m),
+    })?;
+    match tv_res.status {
+        "PASS" => Ok(()),
+        "FAIL" => Err(DeclRunErr::DomainMismatch(format!(
+            "DOMAIN MISMATCH: 1-step translation validation failed on mutant {:?} (declarative domain '{}'): {}",
+            case_label, schema_name, tv_res.reason
+        ))),
+        _ => Err(DeclRunErr::Tool(format!(
+            "translation validation did not complete on mutant {:?}: {}",
+            case_label, tv_res.reason
+        ))),
+    }
+}
+
 fn eval_mutants_parallel(
     cfg: &SolverConfig,
     schema: &DeclarativeSchema,
@@ -1721,9 +1727,11 @@ fn eval_mutants_parallel(
         return Ok(out);
     }
 
-    let cancel = Arc::new(AtomicBool::new(false));
-    let wcfg = make_worker_solver_cfg(cfg, worker_count, Arc::clone(&cancel));
-    let first_err: Mutex<Option<DeclRunErr>> = Mutex::new(None);
+    let min_err_idx = std::sync::atomic::AtomicUsize::new(usize::MAX);
+    let best_err: Mutex<Option<(usize, DeclRunErr)>> = Mutex::new(None);
+    let job_cancels: Vec<Arc<AtomicBool>> = (0..mutants.len())
+        .map(|_| Arc::new(AtomicBool::new(false)))
+        .collect();
     let slots: Vec<Mutex<Option<MutantOutcome>>> =
         (0..mutants.len()).map(|_| Mutex::new(None)).collect();
     let next_idx = std::sync::atomic::AtomicUsize::new(0);
@@ -1731,15 +1739,16 @@ fn eval_mutants_parallel(
     std::thread::scope(|s| {
         for _ in 0..worker_count {
             s.spawn(|| loop {
-                if cancel.load(Ordering::Acquire) || cfg.is_cancelled() {
+                if cfg.is_cancelled() {
                     break;
                 }
                 let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-                if idx >= mutants.len() {
+                if idx >= mutants.len() || idx >= min_err_idx.load(Ordering::Acquire) {
                     break;
                 }
+                let jcfg = make_worker_solver_cfg(cfg, worker_count, Arc::clone(&job_cancels[idx]));
                 match verify_single_mutant(
-                    &wcfg,
+                    &jcfg,
                     schema,
                     &mutants[idx],
                     source_name,
@@ -1755,9 +1764,15 @@ fn eval_mutants_parallel(
                         }
                     }
                     Err(e) => {
-                        if !cancel.swap(true, Ordering::AcqRel) {
-                            if let Ok(mut g) = first_err.lock() {
-                                *g = Some(e);
+                        if !job_cancels[idx].load(Ordering::Acquire) {
+                            min_err_idx.fetch_min(idx, Ordering::AcqRel);
+                            if let Ok(mut g) = best_err.lock() {
+                                if g.as_ref().is_none_or(|(bi, _)| idx < *bi) {
+                                    *g = Some((idx, e));
+                                }
+                            }
+                            for c in &job_cancels[(idx + 1)..] {
+                                c.store(true, Ordering::Release);
                             }
                         }
                         break;
@@ -1767,7 +1782,7 @@ fn eval_mutants_parallel(
         }
     });
 
-    if let Some(e) = first_err.into_inner().unwrap() {
+    if let Some((_, e)) = best_err.into_inner().unwrap() {
         return Err(e);
     }
     let mut out = Vec::with_capacity(mutants.len());
@@ -1905,6 +1920,12 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             .get("source_name")
             .and_then(Json::as_str)
             .unwrap_or("<spec>");
+        let domain_display = payload
+            .get("schema_display_path")
+            .and_then(Json::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| schema.path.display().to_string());
 
         let resolved_lines = resolve_includes(
             spec_text,
@@ -1951,6 +1972,7 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             threads: cfg.threads,
             skip_protocol_check: true,
             cancel: cfg.cancel.clone(),
+            parent_cancel: cfg.parent_cancel.clone(),
         };
 
         let mut base_auto_steps = auto_steps;
@@ -1983,11 +2005,7 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         let stderr_logs = base_meta.auto_steps_log;
         let mut logs: Vec<String> = Vec::new();
 
-        logs.push(format!(
-            "[meta] Domain: {} ({})",
-            schema.name,
-            schema.path.display()
-        ));
+        logs.push(format!("[meta] Domain: {} ({domain_display})", schema.name));
         let base_suffix = if base_meta.detail.is_empty() {
             String::new()
         } else {
@@ -2916,11 +2934,69 @@ mod tests {
                     threads: 2,
                     skip_protocol_check: false,
                     cancel: None,
+                    parent_cancel: None,
                 },
                 tdir.to_string_lossy().into_owned(),
             )),
-            _ => None,
+            _ => {
+                if std::env::var_os("XIRYU_REQUIRE_RUST_FORGE").is_some()
+                    || std::env::var_os("CI").is_some()
+                {
+                    panic!("cadical or xiryu-kernel binary not found in CI/XIRYU_REQUIRE_RUST_FORGE environment");
+                }
+                None
+            }
         }
+    }
+
+    #[test]
+    fn mutant_tv_failure_returns_domain_mismatch_and_parent_cancel_aborts() {
+        let Some((cfg, tdir)) = test_cfg_and_templates() else {
+            return;
+        };
+        let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
+            "state_machine",
+            None,
+            Some(Path::new(&tdir)),
+        )
+        .unwrap();
+        let dsl_a = "mode bmc\nsteps 1\nstates s0, s1\ninitial s0\ntransition go: s0 -> s1\nforbid state == s1\n";
+        let dsl_b = "mode bmc\nsteps 1\nstates s0, s1\ninitial s0\ntransition go: s0 -> s1\nforbid state == s0\n";
+        let opts = ParseOptions::default();
+        let dec_a = parse_declarative_spec(&schema, dsl_a, &opts).unwrap();
+        let dec_b = parse_declarative_spec(&schema, dsl_b, &opts).unwrap();
+        let xry_b = parse_xry_spec(&emit_xry(&dec_b)).unwrap();
+        let sem_a = build_semantics(&dec_a).unwrap();
+        let (tv_sem_a, _) = sem_object_to_tv(&sem_a).unwrap();
+        let err = run_mutant_tv_and_check(&cfg, &tv_sem_a, &xry_b, "faulty_mutant", &schema.name)
+            .expect_err("TV failure on mismatched mutant must return DomainMismatch");
+        assert!(matches!(err, DeclRunErr::DomainMismatch(_)), "{err:?}");
+
+        let mut cancelled_cfg = cfg.clone();
+        cancelled_cfg.cancel = Some(Arc::new(AtomicBool::new(true)));
+        let mutants = vec![MutantCase {
+            kind: "delete_constraint".to_string(),
+            label: "m1".to_string(),
+            mutated_text: dsl_a.to_string(),
+            allow_redundant: false,
+            assume_target: String::new(),
+        }];
+        let cerr = match eval_mutants_parallel(
+            &cancelled_cfg,
+            &schema,
+            &mutants,
+            "m.dsl",
+            None,
+            false,
+            Some(2),
+            None,
+            None,
+            100,
+        ) {
+            Ok(_) => panic!("cancelled parent cfg must abort eval_mutants_parallel"),
+            Err(e) => e,
+        };
+        assert!(matches!(cerr, DeclRunErr::Tool(_)), "{cerr:?}");
     }
 
     #[test]

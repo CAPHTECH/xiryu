@@ -2003,6 +2003,7 @@ pub(crate) fn make_cli_solver_config(
         threads: threads.clamp(1, 32),
         skip_protocol_check: false,
         cancel: None,
+        parent_cancel: None,
     })
 }
 

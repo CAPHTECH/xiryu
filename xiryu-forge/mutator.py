@@ -623,11 +623,26 @@ def run_meta_verification(
         and compiler._build_safety is _REAL_BUILD_SAFETY
         and compiler._compiled is _REAL_COMPILED
         and compiler.parse_spec is _REAL_PARSE_SPEC
+        and compiler.parse_resolved is _REAL_PARSE_RESOLVED
+        and _extract_xry_properties is _REAL_EXTRACT_XRY_PROPS
+        and identify_violated_properties is _REAL_IDENTIFY_VIOLATED
+        and strengthen_int_comparisons is _REAL_STRENGTHEN_INT
+        and format_traceability_lines is _REAL_FORMAT_TRACE
+        and write_json_report is _REAL_WRITE_JSON
         and _run_xry_text_with_depth is _REAL_RUN_XRY_DEPTH
         and check_antecedent_reachability is _REAL_CHECK_ANT
         and check_xry_action_reachability is _REAL_CHECK_ACT_REACH
         and domain_tv._eval_a is _REAL_EVAL_A
     ):
+        try:
+            base_spec = compiler.parse_resolved(resolved_lines)
+        except XrySpecError:
+            raise
+        except (ValueError, IndexError, KeyError) as e:  # same mapping as runner._parse
+            raise XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
+        if check_liveness_support and base_spec.mode not in ("ltl", "ltl_complete"):
+            raise XiryuError("--check-liveness-support requires mode ltl or ltl_complete")
+
         import rust_bridge
 
         forge_bin = rust_bridge.active_forge_bin()
@@ -957,6 +972,12 @@ _REAL_VERIFY_SPEC = runner.verify_spec
 _REAL_BUILD_SAFETY = compiler._build_safety
 _REAL_COMPILED = compiler._compiled
 _REAL_PARSE_SPEC = compiler.parse_spec
+_REAL_PARSE_RESOLVED = compiler.parse_resolved
+_REAL_EXTRACT_XRY_PROPS = _extract_xry_properties
+_REAL_IDENTIFY_VIOLATED = identify_violated_properties
+_REAL_STRENGTHEN_INT = strengthen_int_comparisons
+_REAL_FORMAT_TRACE = format_traceability_lines
+_REAL_WRITE_JSON = write_json_report
 _REAL_RUN_XRY_DEPTH = _run_xry_text_with_depth
 _REAL_CHECK_ANT = check_antecedent_reachability
 _REAL_CHECK_ACT_REACH = check_xry_action_reachability

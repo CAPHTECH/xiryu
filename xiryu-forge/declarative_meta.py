@@ -1105,6 +1105,11 @@ def run_declarative_meta(
         and generate_liveness_support_mutants is _REAL_GEN_LIVENESS_MUTANTS
         and _verify_single_mutant is _REAL_VERIFY_SINGLE_MUTANT
         and _eval_mutants_parallel is _REAL_EVAL_MUTANTS_PARALLEL
+        and _extract_declarative_properties is _REAL_EXTRACT_DECL_PROPS
+        and mutator.identify_violated_properties is _REAL_IDENTIFY_VIOLATED
+        and mutator.strengthen_int_comparisons is _REAL_STRENGTHEN_INT
+        and mutator.format_traceability_lines is _REAL_FORMAT_TRACE
+        and mutator.write_json_report is _REAL_WRITE_JSON
     ):
         import rust_bridge
 
@@ -1556,3 +1561,8 @@ _REAL_GEN_PROP_MUTANTS = generate_property_strengthening_mutants
 _REAL_GEN_LIVENESS_MUTANTS = generate_liveness_support_mutants
 _REAL_VERIFY_SINGLE_MUTANT = _verify_single_mutant
 _REAL_EVAL_MUTANTS_PARALLEL = _eval_mutants_parallel
+_REAL_EXTRACT_DECL_PROPS = _extract_declarative_properties
+_REAL_IDENTIFY_VIOLATED = mutator.identify_violated_properties
+_REAL_STRENGTHEN_INT = mutator.strengthen_int_comparisons
+_REAL_FORMAT_TRACE = mutator.format_traceability_lines
+_REAL_WRITE_JSON = mutator.write_json_report

@@ -1380,6 +1380,7 @@ def decl_meta_rust(
     tdir = templates_dir if templates_dir is not None else declarative_schema.TEMPLATES_DIR
     payload: dict[str, Any] = {
         "schema_source": str(schema_source),
+        "schema_display_path": str(schema_source),
         "spec_text": spec_text,
         "base_dir": str(base_dir) if base_dir is not None else None,
         "source_name": source_name,

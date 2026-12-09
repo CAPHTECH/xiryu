@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import REPO, requires_cadical, requires_kernel
+from helpers import KERNEL_BIN, REPO, cadical_path, requires_cadical, requires_kernel
 
 import rust_bridge
 
@@ -25,7 +26,12 @@ def _norm_stdout(text: str) -> str:
     return re.sub(r"\d+\.\d+s", "<TIME>s", text)
 
 
-def _run_xiryu(args: list[str], *, use_rust: bool) -> subprocess.CompletedProcess[str]:
+def _run_xiryu(
+    args: list[str],
+    *,
+    use_rust: bool,
+    extra_env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     if use_rust:
         env.pop("XIRYU_NO_RUST_FORGE", None)
@@ -33,6 +39,8 @@ def _run_xiryu(args: list[str], *, use_rust: bool) -> subprocess.CompletedProces
     else:
         env.pop("XIRYU_REQUIRE_RUST_FORGE", None)
         env["XIRYU_NO_RUST_FORGE"] = "1"
+    if extra_env:
+        env.update(extra_env)
     return subprocess.run(
         [sys.executable, XIRYU_PY, *args],
         cwd=str(REPO),
@@ -51,15 +59,12 @@ def _find_forge_bin() -> str:
 
 
 def _find_cadical_and_kernel() -> tuple[str, str]:
-    cadical = rust_bridge.resolve_cadical_bin() if hasattr(rust_bridge, "resolve_cadical_bin") else None
-    if not cadical:
-        cadical = os.environ.get("XIRYU_CADICAL", "")
-    if not cadical:
+    cadical = cadical_path()
+    if not cadical or not Path(cadical).is_file():
         raise unittest.SkipTest("cadical binary not found")
-    kernel = str(REPO / "xiryu-kernel/target/release/xiryu-kernel")
-    if not Path(kernel).is_file():
+    if not KERNEL_BIN.is_file():
         raise unittest.SkipTest("xiryu-kernel binary not found")
-    return cadical, kernel
+    return cadical, str(KERNEL_BIN)
 
 
 @requires_cadical
@@ -94,6 +99,7 @@ class RustMetaXryParityTest(unittest.TestCase):
             if expected_rc is not None:
                 self.assertEqual(proc_rs.returncode, expected_rc, proc_rs.stdout + proc_rs.stderr)
             self.assertEqual(_norm_stdout(proc_py.stdout), _norm_stdout(proc_rs.stdout))
+            self.assertEqual(_norm_stdout(proc_py.stderr), _norm_stdout(proc_rs.stderr))
             if py_json.is_file() or rs_json.is_file():
                 self.assertTrue(py_json.is_file() and rs_json.is_file())
                 self.assertEqual(
@@ -236,6 +242,100 @@ class RustMetaXryParityTest(unittest.TestCase):
 
         self._assert_meta_ab_parity(build_warn, expected_rc=1)
 
+    def test_xry_nbsp_and_include_error_parity(self) -> None:
+        def build_nbsp(tmpdir: str, json_out: str) -> list[str]:
+            spec_path = Path(tmpdir) / "nbsp.xry"
+            spec_path.write_text(
+                "mode bmc\n"
+                "steps 1\n"
+                "var a\n"
+                "init not\u00a0a\n"
+                "rule not\u00a0a\n"
+                "forbid a\n",
+                encoding="utf-8",
+            )
+            return ["meta", "--json-out", json_out, str(spec_path)]
+
+        self._assert_meta_ab_parity(build_nbsp, expected_rc=0, check_standalone_cli=True)
+
+        def build_inc_err(tmpdir: str, _json_out: str) -> list[str]:
+            inc_path = Path(tmpdir) / "inc_bad.xry"
+            spec_path = Path(tmpdir) / "main_bad.xry"
+            inc_path.write_text("var a\nforbid ghost_var\n", encoding="utf-8")
+            spec_path.write_text("include inc_bad.xry\nmode bmc\nsteps 1\n", encoding="utf-8")
+            return ["meta", str(spec_path)]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            args = build_inc_err(tmpdir, "")
+            proc_py = _run_xiryu(args, use_rust=False)
+            proc_rs = _run_xiryu(args, use_rust=True)
+            self.assertEqual(proc_py.returncode, 2)
+            self.assertEqual(proc_rs.returncode, 2)
+            self.assertEqual(proc_py.stdout, proc_rs.stdout)
+            self.assertEqual(proc_py.stderr, proc_rs.stderr)
+            self.assertIn("inc_bad.xry:2:", proc_rs.stderr)
+
+            forge_bin = _find_forge_bin()
+            cadical, kernel = _find_cadical_and_kernel()
+            cli_proc = subprocess.run(
+                [forge_bin, "meta-xry", "--cadical", cadical, "--kernel", kernel, *args[1:]],
+                cwd=str(REPO),
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(cli_proc.returncode, 2)
+            self.assertIn("inc_bad.xry:2:", cli_proc.stderr)
+
+    def test_xry_parallel_worker_error_min_index_deterministic(self) -> None:
+        real_cadical, _ = _find_cadical_and_kernel()
+        spec_txt = (
+            "mode bmc\n"
+            "steps 0\n"
+            "var a\n"
+            "var b\n"
+            "init not a\n"
+            "init not b\n"
+            "rule not a\n"
+            "rule not b\n"
+            "forbid a or b\n"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            td = Path(tmpdir)
+            spec = td / "m1.xry"
+            spec.write_text(spec_txt, encoding="utf-8")
+            wrapper = td / "cad_delay_first.py"
+            wrapper.write_text(
+                f"#!{sys.executable}\n"
+                "import subprocess, sys, time\n"
+                "cnf = sys.argv[-2]\n"
+                "lines = [l.strip() for l in open(cnf) if l.strip() and not l.startswith('p cnf')]\n"
+                "# Mutant 0 deletes `rule not a` -> one '-1 0' clause, two '-2 0' clauses\n"
+                "if lines.count('-1 0') == 1 and lines.count('-2 0') == 2:\n"
+                "    time.sleep(0.25)\n"
+                "    sys.stderr.write('ERR_FIRST_MUTANT\\n')\n"
+                "    sys.exit(1)\n"
+                "# Mutant 1 deletes `rule not b` -> two '-1 0' clauses, one '-2 0' clause\n"
+                "if lines.count('-1 0') == 2 and lines.count('-2 0') == 1:\n"
+                "    sys.stderr.write('ERR_LATER_MUTANT\\n')\n"
+                "    sys.exit(1)\n"
+                f"r = subprocess.run([{real_cadical!r}] + sys.argv[1:], capture_output=True, text=True)\n"
+                "sys.stdout.write(r.stdout); sys.stderr.write(r.stderr); sys.exit(r.returncode)\n",
+                encoding="utf-8",
+            )
+            wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+            env = {"XIRYU_CADICAL": str(wrapper)}
+            proc_py = _run_xiryu(["meta", str(spec)], use_rust=False, extra_env=env)
+            self.assertEqual(proc_py.returncode, 2, proc_py.stderr)
+            self.assertIn("ERR_FIRST_MUTANT", proc_py.stderr)
+            self.assertNotIn("ERR_LATER_MUTANT", proc_py.stderr)
+
+            for _ in range(3):
+                proc_rs = _run_xiryu(["meta", str(spec)], use_rust=True, extra_env=env)
+                self.assertEqual(proc_rs.returncode, 2, proc_rs.stderr)
+                self.assertIn("ERR_FIRST_MUTANT", proc_rs.stderr)
+                self.assertNotIn("ERR_LATER_MUTANT", proc_rs.stderr)
+
 
 @requires_cadical
 @requires_kernel
@@ -269,6 +369,7 @@ class RustDeclMetaParityTest(unittest.TestCase):
             if expected_rc is not None:
                 self.assertEqual(proc_rs.returncode, expected_rc, proc_rs.stdout + proc_rs.stderr)
             self.assertEqual(_norm_stdout(proc_py.stdout), _norm_stdout(proc_rs.stdout))
+            self.assertEqual(_norm_stdout(proc_py.stderr), _norm_stdout(proc_rs.stderr))
             if py_json.is_file() or rs_json.is_file():
                 self.assertTrue(py_json.is_file() and rs_json.is_file())
                 self.assertEqual(
@@ -471,18 +572,19 @@ class RustDeclMetaParityTest(unittest.TestCase):
         self._assert_decl_ab_parity(build)
 
     def test_existing_peterson_examples(self) -> None:
-        peterson_schema = REPO / "examples/declarative/peterson_dsl.toml"
+        peterson_rel = "examples/declarative/peterson_dsl.toml"
+        peterson_schema = REPO / peterson_rel
         peterson_safety = REPO / "examples/declarative/peterson_safety.dsl"
         peterson_liveness = REPO / "examples/declarative/peterson_liveness.dsl"
         if not peterson_schema.is_file() or not peterson_liveness.is_file():
             self.skipTest("peterson declarative example missing")
 
-        # Liveness with default steps -> INCONCLUSIVE (exit 3) parity
+        # Relative --domain path + Liveness with default steps -> INCONCLUSIVE (exit 3) parity
         def build_inc(_tmpdir: str, json_out: str) -> list[str]:
             return [
                 "meta",
                 "--domain",
-                str(peterson_schema),
+                peterson_rel,
                 "--json-out",
                 json_out,
                 str(peterson_liveness),
@@ -495,7 +597,7 @@ class RustDeclMetaParityTest(unittest.TestCase):
                 return [
                     "meta",
                     "--domain",
-                    str(peterson_schema),
+                    peterson_rel,
                     "--jobs",
                     "2",
                     "--check-properties",
@@ -506,6 +608,76 @@ class RustDeclMetaParityTest(unittest.TestCase):
                 ]
 
             self._assert_decl_ab_parity(build_safe)
+
+    def test_protocol_idempotent_saga_safe_parity(self) -> None:
+        saga_spec = REPO / "examples/api/idempotent_saga_safe.dsl"
+        if not saga_spec.is_file():
+            self.skipTest("idempotent_saga_safe.dsl missing")
+
+        def build(_tmpdir: str, json_out: str) -> list[str]:
+            return [
+                "meta",
+                "--domain",
+                "protocol",
+                "--check-properties",
+                "--traceability",
+                "--json-out",
+                json_out,
+                str(saga_spec),
+            ]
+
+        self._assert_decl_ab_parity(build, expected_rc=1)
+
+    def test_decl_parallel_worker_error_min_index_deterministic(self) -> None:
+        real_cadical, _ = _find_cadical_and_kernel()
+        spec_txt = (
+            "mode bmc\n"
+            "steps 1\n"
+            "states s0, s1\n"
+            "initial s0\n"
+            "flags fa, fb\n"
+            "assume not fa\n"
+            "assume not fb\n"
+            "transition stay: s0 -> s0\n"
+            "forbid state == s1\n"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            td = Path(tmpdir)
+            spec = td / "m1_decl.dsl"
+            spec.write_text(spec_txt, encoding="utf-8")
+            wrapper = td / "cad_decl_delay_first.py"
+            wrapper.write_text(
+                f"#!{sys.executable}\n"
+                "import subprocess, sys, time\n"
+                "cnf = sys.argv[-2]\n"
+                "lines = [l.strip() for l in open(cnf) if l.strip() and not l.startswith('p cnf')]\n"
+                "# First mutant deletes `assume not fa` -> '-3 0' appears once, '-4 0' twice\n"
+                "if lines.count('-3 0') == 1 and lines.count('-4 0') == 2:\n"
+                "    time.sleep(0.25)\n"
+                "    sys.stderr.write('ERR_FIRST_MUTANT\\n')\n"
+                "    sys.exit(1)\n"
+                "# Second mutant deletes `assume not fb` -> '-4 0' appears once, '-3 0' twice\n"
+                "if lines.count('-4 0') == 1 and lines.count('-3 0') == 2:\n"
+                "    sys.stderr.write('ERR_LATER_MUTANT\\n')\n"
+                "    sys.exit(1)\n"
+                f"r = subprocess.run([{real_cadical!r}] + sys.argv[1:], capture_output=True, text=True)\n"
+                "sys.stdout.write(r.stdout); sys.stderr.write(r.stderr); sys.exit(r.returncode)\n",
+                encoding="utf-8",
+            )
+            wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+            env = {"XIRYU_CADICAL": str(wrapper)}
+            args = ["meta", "--domain", "state_machine", "--jobs", "2", str(spec)]
+
+            proc_py = _run_xiryu(args, use_rust=False, extra_env=env)
+            self.assertEqual(proc_py.returncode, 2, proc_py.stderr)
+            self.assertIn("ERR_FIRST_MUTANT", proc_py.stderr)
+            self.assertNotIn("ERR_LATER_MUTANT", proc_py.stderr)
+
+            for _ in range(3):
+                proc_rs = _run_xiryu(args, use_rust=True, extra_env=env)
+                self.assertEqual(proc_rs.returncode, 2, proc_rs.stderr)
+                self.assertIn("ERR_FIRST_MUTANT", proc_rs.stderr)
+                self.assertNotIn("ERR_LATER_MUTANT", proc_rs.stderr)
 
 
 if __name__ == "__main__":
