@@ -274,7 +274,7 @@ fn lcs_matching_chars(a: &[char], b: &[char]) -> usize {
     dp[m][n]
 }
 
-pub fn cmp_int_domain(op: &str, a: i64, b: i64) -> bool {
+pub fn cmp_int_domain(op: &str, a: i128, b: i128) -> bool {
     match op {
         "==" => a == b,
         "!=" => a != b,
@@ -391,7 +391,7 @@ pub fn desugar_count(
     let k = target - true_cnt;
     let n = rem.len() as i64;
     if n == 0 {
-        return Ok(BoolExpr::Const(cmp_int_domain(op, 0, k)));
+        return Ok(BoolExpr::Const(cmp_int_domain(op, 0, k as i128)));
     }
     match op {
         ">=" => at_least_bool(&rem, k, ln, file),
@@ -1114,6 +1114,7 @@ fn parse_expr_inner(
         raw,
         toks,
         pos: 0,
+        depth: 0,
         ln,
         file,
         where_ctx,
@@ -1148,10 +1149,13 @@ enum TargetRef {
     BagHas(String, String),
 }
 
+const MAX_EXPR_DEPTH: usize = 256;
+
 struct ParserState<'a, 'b> {
     raw: &'a str,
     toks: Vec<Tok>,
     pos: usize,
+    depth: usize,
     ln: Option<usize>,
     file: Option<&'a str>,
     where_ctx: &'a str,
@@ -1215,16 +1219,24 @@ impl<'a, 'b> ParserState<'a, 'b> {
     }
 
     fn parse_iff(&mut self) -> Result<BoolExpr, ExprErr> {
-        let mut lhs = self.parse_imp()?;
-        while self
-            .peek(0)
-            .map_or(false, |t| t.kind == TokKind::Op && t.text == "<->")
-        {
-            self.pop();
-            let rhs = self.parse_imp()?;
-            lhs = BoolExpr::Iff(Box::new(lhs), Box::new(rhs));
+        if self.depth >= MAX_EXPR_DEPTH {
+            return Err(self.err(format!("expression nesting exceeds maximum depth ({MAX_EXPR_DEPTH})")));
         }
-        Ok(lhs)
+        self.depth += 1;
+        let res = (|| {
+            let mut lhs = self.parse_imp()?;
+            while self
+                .peek(0)
+                .map_or(false, |t| t.kind == TokKind::Op && t.text == "<->")
+            {
+                self.pop();
+                let rhs = self.parse_imp()?;
+                lhs = BoolExpr::Iff(Box::new(lhs), Box::new(rhs));
+            }
+            Ok(lhs)
+        })();
+        self.depth -= 1;
+        res
     }
 
     fn parse_imp(&mut self) -> Result<BoolExpr, ExprErr> {
@@ -1276,9 +1288,14 @@ impl<'a, 'b> ParserState<'a, 'b> {
         if self.peek(0).map_or(false, |t| {
             (t.kind == TokKind::Ident && t.text == "not") || (t.kind == TokKind::Op && t.text == "!")
         }) {
+            if self.depth >= MAX_EXPR_DEPTH {
+                return Err(self.err(format!("expression nesting exceeds maximum depth ({MAX_EXPR_DEPTH})")));
+            }
+            self.depth += 1;
             self.pop();
-            let sub = self.parse_not()?;
-            return Ok(BoolExpr::Not(Box::new(sub)));
+            let res = self.parse_not().map(|sub| BoolExpr::Not(Box::new(sub)));
+            self.depth -= 1;
+            return res;
         }
         self.parse_atom()
     }
@@ -1986,7 +2003,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
             });
         }
 
-        if t.kind == TokKind::Ident && matches!(t.text.as_str(), "forall" | "exists") {
+        if t.kind == TokKind::Ident
+            && matches!(t.text.as_str(), "forall" | "exists")
+            && self.env.pools_enabled
+        {
             let is_all = t.text == "forall";
             let (pool, items) = self.parse_quantifier_body(&t.text)?;
             let _ = pool;
@@ -2669,6 +2689,16 @@ impl<'a, 'b> ParserState<'a, 'b> {
     }
 
     fn parse_int_term(&mut self) -> Result<IntExpr, ExprErr> {
+        if self.depth >= MAX_EXPR_DEPTH {
+            return Err(self.err(format!("expression nesting exceeds maximum depth ({MAX_EXPR_DEPTH})")));
+        }
+        self.depth += 1;
+        let res = self.parse_int_term_inner();
+        self.depth -= 1;
+        res
+    }
+
+    fn parse_int_term_inner(&mut self) -> Result<IntExpr, ExprErr> {
         let Some(t) = self.peek(0).cloned() else {
             return Err(self.err(format!("expected integer term in {:?}", self.raw)));
         };
@@ -2676,7 +2706,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
             self.pop();
             let sub = self.parse_int_term()?;
             return match sub {
-                IntExpr::Const(v) => Ok(IntExpr::Const(-v)),
+                IntExpr::Const(v) => Ok(IntExpr::Const(
+                    v.checked_neg()
+                        .ok_or_else(|| self.err("integer constant overflow"))?,
+                )),
                 other => Ok(IntExpr::Neg(Box::new(other))),
             };
         }

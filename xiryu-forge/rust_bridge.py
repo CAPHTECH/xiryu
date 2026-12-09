@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import math
 import os
 import shutil
 import signal
@@ -1245,6 +1246,14 @@ def decl_check_rust(
     import declarative_schema
 
     tdir = templates_dir if templates_dir is not None else declarative_schema.TEMPLATES_DIR
+    runner_timeout_val: float | None
+    if math.isnan(reference_timeout_s) or (math.isinf(reference_timeout_s) and reference_timeout_s > 0):
+        runner_timeout_val = None
+    elif reference_timeout_s <= 0.0:
+        runner_timeout_val = 0.0
+    else:
+        runner_timeout_val = float(reference_timeout_s)
+
     payload: dict[str, Any] = {
         "schema_source": str(schema_source),
         "spec_text": spec_text,
@@ -1253,7 +1262,7 @@ def decl_check_rust(
         "templates_dir": str(tdir),
         "auto_steps": auto_steps,
         "require_reference": bool(require_reference),
-        "reference_timeout_s": float(reference_timeout_s),
+        "reference_timeout_s": runner_timeout_val,
         "max_states": int(max_states),
         "disabled_macros": sorted(disabled_macros),
         "expr_macro_overrides": dict(expr_macro_overrides) if expr_macro_overrides else None,

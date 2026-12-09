@@ -3,12 +3,16 @@
 use std::collections::HashSet;
 use std::fmt;
 
+const MAX_TOML_DEPTH: usize = 128;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum TomlVal {
     Table(Vec<(String, TomlVal)>),
     Array(Vec<TomlVal>),
     Str(String),
     Int(i64),
+    BigInt(String),
+    Datetime(String),
     Float(f64),
     Bool(bool),
 }
@@ -61,7 +65,8 @@ impl TomlVal {
             TomlVal::Table(_) => "dict",
             TomlVal::Array(_) => "list",
             TomlVal::Str(_) => "str",
-            TomlVal::Int(_) => "int",
+            TomlVal::Int(_) | TomlVal::BigInt(_) => "int",
+            TomlVal::Datetime(_) => "datetime",
             TomlVal::Float(_) => "float",
             TomlVal::Bool(_) => "bool",
         }
@@ -107,6 +112,7 @@ struct Parser<'a> {
     b: &'a [u8],
     pos: usize,
     line: usize,
+    depth: usize,
     explicit_tables: HashSet<Vec<String>>,
     implicit_tables: HashSet<Vec<String>>,
     dotted_tables: HashSet<Vec<String>>,
@@ -121,6 +127,7 @@ impl<'a> Parser<'a> {
             b: src.as_bytes(),
             pos: 0,
             line: 1,
+            depth: 0,
             explicit_tables: HashSet::new(),
             implicit_tables: HashSet::new(),
             dotted_tables: HashSet::new(),
@@ -492,7 +499,11 @@ impl<'a> Parser<'a> {
         if self.pos + digits > self.b.len() {
             return self.err("truncated unicode escape");
         }
-        let hex = &self.src[self.pos..self.pos + digits];
+        let slice_b = &self.b[self.pos..self.pos + digits];
+        if !slice_b.iter().all(|b| b.is_ascii_hexdigit()) {
+            return self.err("invalid unicode escape");
+        }
+        let hex = std::str::from_utf8(slice_b).unwrap();
         self.pos += digits;
         let code = u32::from_str_radix(hex, 16)
             .map_err(|_| TomlError { line: self.line, msg: format!("invalid unicode escape {hex:?}") })?;
@@ -542,68 +553,130 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_array(&mut self) -> Result<TomlVal, TomlError> {
-        self.pos += 1;
-        let mut items = Vec::new();
-        loop {
-            self.skip_ws_newlines_comments()?;
-            if self.peek() == Some(b']') {
-                self.pos += 1;
-                return Ok(TomlVal::Array(items));
-            }
-            let val = self.parse_value(&mut Vec::new())?;
-            items.push(val);
-            self.skip_ws_newlines_comments()?;
-            match self.peek() {
-                Some(b',') => {
-                    self.pos += 1;
-                    self.skip_ws_newlines_comments()?;
-                }
-                Some(b']') => {
+        if self.depth >= MAX_TOML_DEPTH {
+            return self.err(format!("TOML nesting depth exceeds {MAX_TOML_DEPTH}"));
+        }
+        self.depth += 1;
+        let res = (|| {
+            self.pos += 1;
+            let mut items = Vec::new();
+            loop {
+                self.skip_ws_newlines_comments()?;
+                if self.peek() == Some(b']') {
                     self.pos += 1;
                     return Ok(TomlVal::Array(items));
                 }
-                _ => return self.err("expected ',' or ']' in array"),
+                let val = self.parse_value(&mut Vec::new())?;
+                items.push(val);
+                self.skip_ws_newlines_comments()?;
+                match self.peek() {
+                    Some(b',') => {
+                        self.pos += 1;
+                        self.skip_ws_newlines_comments()?;
+                    }
+                    Some(b']') => {
+                        self.pos += 1;
+                        return Ok(TomlVal::Array(items));
+                    }
+                    _ => return self.err("expected ',' or ']' in array"),
+                }
             }
-        }
+        })();
+        self.depth -= 1;
+        res
     }
 
     fn parse_inline_table(&mut self) -> Result<TomlVal, TomlError> {
-        self.pos += 1;
-        let mut entries: Vec<(String, TomlVal)> = Vec::new();
-        let mut local_paths: HashSet<Vec<String>> = HashSet::new();
-        let mut local_tables: HashSet<Vec<String>> = HashSet::new();
-        self.skip_ws();
-        if self.peek() == Some(b'}') {
-            self.pos += 1;
-            return Ok(TomlVal::Table(entries));
+        if self.depth >= MAX_TOML_DEPTH {
+            return self.err(format!("TOML nesting depth exceeds {MAX_TOML_DEPTH}"));
         }
-        loop {
-            self.skip_ws();
-            let keys = self.parse_key_path()?;
-            self.skip_ws();
-            if self.peek() != Some(b'=') {
-                return self.err("expected '=' in inline table");
-            }
+        self.depth += 1;
+        let res = (|| {
             self.pos += 1;
+            let mut entries: Vec<(String, TomlVal)> = Vec::new();
+            let mut local_paths: HashSet<Vec<String>> = HashSet::new();
+            let mut local_tables: HashSet<Vec<String>> = HashSet::new();
             self.skip_ws();
-            let val = self.parse_value(&mut Vec::new())?;
-            Self::insert_dotted_into(&mut entries, &keys, val, &mut local_paths, &mut local_tables, self.line)?;
-            self.skip_ws();
-            match self.peek() {
-                Some(b',') => {
-                    self.pos += 1;
-                    self.skip_ws();
-                    if self.peek() == Some(b'}') {
-                        return self.err("trailing comma not allowed in inline table");
+            if self.peek() == Some(b'}') {
+                self.pos += 1;
+                return Ok(TomlVal::Table(entries));
+            }
+            loop {
+                self.skip_ws();
+                let keys = self.parse_key_path()?;
+                self.skip_ws();
+                if self.peek() != Some(b'=') {
+                    return self.err("expected '=' in inline table");
+                }
+                self.pos += 1;
+                self.skip_ws();
+                let val = self.parse_value(&mut Vec::new())?;
+                Self::insert_dotted_into(&mut entries, &keys, val, &mut local_paths, &mut local_tables, self.line)?;
+                self.skip_ws();
+                match self.peek() {
+                    Some(b',') => {
+                        self.pos += 1;
+                        self.skip_ws();
+                        if self.peek() == Some(b'}') {
+                            return self.err("trailing comma not allowed in inline table");
+                        }
                     }
+                    Some(b'}') => {
+                        self.pos += 1;
+                        return Ok(TomlVal::Table(entries));
+                    }
+                    _ => return self.err("expected ',' or '}' in inline table"),
                 }
-                Some(b'}') => {
-                    self.pos += 1;
-                    return Ok(TomlVal::Table(entries));
+            }
+        })();
+        self.depth -= 1;
+        res
+    }
+
+    fn valid_underscored_digits(s: &str, pred: fn(u8) -> bool) -> bool {
+        let b = s.as_bytes();
+        if b.is_empty() || b[0] == b'_' || b[b.len() - 1] == b'_' {
+            return false;
+        }
+        let mut prev_us = false;
+        for &c in b {
+            if c == b'_' {
+                if prev_us {
+                    return false;
                 }
-                _ => return self.err("expected ',' or '}' in inline table"),
+                prev_us = true;
+            } else if pred(c) {
+                prev_us = false;
+            } else {
+                return false;
             }
         }
+        true
+    }
+
+    fn valid_dec_int_body(s: &str) -> bool {
+        if !Self::valid_underscored_digits(s, |c| c.is_ascii_digit()) {
+            return false;
+        }
+        let b = s.as_bytes();
+        !(b.len() > 1 && b[0] == b'0')
+    }
+
+    fn is_toml_datetime(tok: &str) -> bool {
+        let b = tok.as_bytes();
+        let looks_date = b.len() >= 10
+            && b[0..4].iter().all(u8::is_ascii_digit)
+            && b[4] == b'-'
+            && b[5..7].iter().all(u8::is_ascii_digit)
+            && b[7] == b'-'
+            && b[8..10].iter().all(u8::is_ascii_digit);
+        let looks_time = b.len() >= 8
+            && b[0..2].iter().all(u8::is_ascii_digit)
+            && b[2] == b':'
+            && b[3..5].iter().all(u8::is_ascii_digit)
+            && b[5] == b':'
+            && b[6..8].iter().all(u8::is_ascii_digit);
+        looks_date || looks_time
     }
 
     fn parse_number(&mut self) -> Result<TomlVal, TomlError> {
@@ -618,6 +691,9 @@ impl<'a> Parser<'a> {
         if tok.is_empty() {
             return self.err("expected value");
         }
+        if Self::is_toml_datetime(tok) {
+            return Ok(TomlVal::Datetime(tok.to_string()));
+        }
         if matches!(tok, "inf" | "+inf" | "-inf" | "nan" | "+nan" | "-nan") {
             let f = tok.replace("inf", "infinity");
             let parsed = f.parse::<f64>().map_err(|_| TomlError {
@@ -627,34 +703,78 @@ impl<'a> Parser<'a> {
             return Ok(TomlVal::Float(parsed));
         }
         if let Some(hex) = tok.strip_prefix("0x") {
+            if !Self::valid_underscored_digits(hex, |c| c.is_ascii_hexdigit()) {
+                return self.err(format!("invalid hex int {tok:?}"));
+            }
             let clean = hex.replace('_', "");
-            let v = i64::from_str_radix(&clean, 16)
-                .map_err(|_| TomlError { line: self.line, msg: format!("invalid hex int {tok:?}") })?;
-            return Ok(TomlVal::Int(v));
+            if let Ok(v) = i64::from_str_radix(&clean, 16) {
+                return Ok(TomlVal::Int(v));
+            }
+            return Ok(TomlVal::BigInt(tok.to_string()));
         }
         if let Some(oct) = tok.strip_prefix("0o") {
+            if !Self::valid_underscored_digits(oct, |c| matches!(c, b'0'..=b'7')) {
+                return self.err(format!("invalid oct int {tok:?}"));
+            }
             let clean = oct.replace('_', "");
-            let v = i64::from_str_radix(&clean, 8)
-                .map_err(|_| TomlError { line: self.line, msg: format!("invalid oct int {tok:?}") })?;
-            return Ok(TomlVal::Int(v));
+            if let Ok(v) = i64::from_str_radix(&clean, 8) {
+                return Ok(TomlVal::Int(v));
+            }
+            return Ok(TomlVal::BigInt(tok.to_string()));
         }
         if let Some(bin) = tok.strip_prefix("0b") {
+            if !Self::valid_underscored_digits(bin, |c| matches!(c, b'0' | b'1')) {
+                return self.err(format!("invalid bin int {tok:?}"));
+            }
             let clean = bin.replace('_', "");
-            let v = i64::from_str_radix(&clean, 2)
-                .map_err(|_| TomlError { line: self.line, msg: format!("invalid bin int {tok:?}") })?;
-            return Ok(TomlVal::Int(v));
+            if let Ok(v) = i64::from_str_radix(&clean, 2) {
+                return Ok(TomlVal::Int(v));
+            }
+            return Ok(TomlVal::BigInt(tok.to_string()));
         }
-        let clean = tok.replace('_', "");
-        if tok.contains('.') || tok.contains('e') || tok.contains('E') {
+
+        let unsigned = tok.strip_prefix(['+', '-']).unwrap_or(tok);
+        if unsigned.is_empty() {
+            return self.err(format!("invalid number {tok:?}"));
+        }
+        if unsigned.contains('.') || unsigned.contains('e') || unsigned.contains('E') {
+            let (mant, exp_opt) = match unsigned.find(['e', 'E']) {
+                Some(ei) => (&unsigned[..ei], Some(&unsigned[ei + 1..])),
+                None => (unsigned, None),
+            };
+            let mant_ok = match mant.split_once('.') {
+                Some((ip, fp)) => {
+                    Self::valid_dec_int_body(ip)
+                        && Self::valid_underscored_digits(fp, |c| c.is_ascii_digit())
+                }
+                None => exp_opt.is_some() && Self::valid_dec_int_body(mant),
+            };
+            let exp_ok = match exp_opt {
+                Some(es) => {
+                    let ebody = es.strip_prefix(['+', '-']).unwrap_or(es);
+                    Self::valid_underscored_digits(ebody, |c| c.is_ascii_digit())
+                }
+                None => true,
+            };
+            if !(mant_ok && exp_ok) {
+                return self.err(format!("invalid float {tok:?}"));
+            }
+            let clean = tok.replace('_', "");
             let f = clean
                 .parse::<f64>()
                 .map_err(|_| TomlError { line: self.line, msg: format!("invalid float {tok:?}") })?;
             return Ok(TomlVal::Float(f));
         }
-        let iv = clean
-            .parse::<i64>()
-            .map_err(|_| TomlError { line: self.line, msg: format!("invalid integer or bare value {tok:?}") })?;
-        Ok(TomlVal::Int(iv))
+
+        if !Self::valid_dec_int_body(unsigned) {
+            return self.err(format!("invalid integer or bare value {tok:?}"));
+        }
+        let clean = tok.replace('_', "");
+        if let Ok(iv) = clean.parse::<i64>() {
+            Ok(TomlVal::Int(iv))
+        } else {
+            Ok(TomlVal::BigInt(tok.to_string()))
+        }
     }
 
     fn navigate_last_aot_aware<'v>(
@@ -716,9 +836,6 @@ impl<'a> Parser<'a> {
             match pos_opt {
                 Some(idx_e) => {
                     if aot_paths.contains(&path) {
-                        if is_last {
-                            return Ok((&mut entries[idx_e].1, path));
-                        }
                         let arr = match &mut entries[idx_e].1 {
                             TomlVal::Array(a) => a,
                             _ => return Err(TomlError { line, msg: format!("{} is not an array", path.join(".")) }),
@@ -727,6 +844,9 @@ impl<'a> Parser<'a> {
                             line,
                             msg: format!("empty AOT {}", path.join(".")),
                         })?;
+                        if is_last {
+                            return Ok((cur, path));
+                        }
                     } else if matches!(entries[idx_e].1, TomlVal::Table(_)) {
                         if !is_last && dotted_tables.contains(&path) {
                             // Dotted table can have sub-headers in TOML? Actually in TOML:
@@ -812,11 +932,22 @@ impl<'a> Parser<'a> {
             msg: format!("parent of [[{}]] is not a table", keys.join(".")),
         })?;
         if let Some((_, existing)) = entries.iter_mut().find(|(ek, _)| ek == last) {
+            if !self.aot_paths.contains(&full) {
+                return self.err(format!("cannot redefine static value '{}' as array of tables", keys.join(".")));
+            }
             let arr = match existing {
                 TomlVal::Array(a) => a,
                 _ => return Err(TomlError { line: self.line, msg: format!("'{}' is not an array of tables", keys.join(".")) }),
             };
             arr.push(TomlVal::Table(Vec::new()));
+            let clear_prefix = |set: &mut HashSet<Vec<String>>| {
+                set.retain(|p| !(p.len() > full.len() && p[..full.len()] == full[..]));
+            };
+            clear_prefix(&mut self.explicit_tables);
+            clear_prefix(&mut self.implicit_tables);
+            clear_prefix(&mut self.dotted_tables);
+            clear_prefix(&mut self.aot_paths);
+            clear_prefix(&mut self.closed_tables);
         } else {
             entries.push((last.clone(), TomlVal::Array(vec![TomlVal::Table(Vec::new())])));
             self.aot_paths.insert(full);
@@ -973,5 +1104,28 @@ arr = [
 
         assert!(parse_toml("[a]\nx = 1\nx = 2\n").is_err());
         assert!(parse_toml("[a]\n[a]\n").is_err());
+
+        // M2: non-ASCII after \u (must error, never panic) and \u+041 sign
+        assert!(parse_toml("a = \"\\uあ123\"\n").is_err());
+        assert!(parse_toml("a = \"\\u+041\"\n").is_err());
+
+        // M2: leading-zero / invalid underscores rejected
+        assert!(parse_toml("n = 0_6_4\n").is_err());
+        assert!(parse_toml("n = 01\n").is_err());
+        assert!(parse_toml("n = 1__2\n").is_err());
+        assert!(parse_toml("n = 0x_1\n").is_err());
+
+        // M2: [[a]] followed by [a.b] in multiple elements allowed
+        let aot_sub = parse_toml("[[a]]\nk = 1\n[a.b]\nv = 2\n[[a]]\nk = 3\n[a.b]\nv = 4\n").unwrap();
+        assert_eq!(aot_sub.get("a").unwrap().as_array().unwrap().len(), 2);
+
+        // M2: inline array followed by [[a]] rejected
+        assert!(parse_toml("a = []\n[[a]]\nx = 1\n").is_err());
+
+        // M2: datetime & large integer supported without panic; nesting depth capped
+        assert!(parse_toml("d = 2026-12-09T10:00:00Z\n").is_ok());
+        assert!(parse_toml("big = 99999999999999999999999\n").is_ok());
+        let deep = format!("{}1{}", "[".repeat(140), "]".repeat(140));
+        assert!(parse_toml(&format!("x = {deep}\n")).is_err());
     }
 }

@@ -31,6 +31,9 @@ from runner import XiryuError, _read_input
 
 _REAL_LOAD_SCHEMA = load_declarative_schema
 _REAL_VERIFY_ONE = _verify_one_declarative
+_REAL_BUILD_SEMANTICS = build_semantics
+_REAL_EMIT_XRY = emit_xry
+_REAL_VALIDATE_TRANSLATION = domain_tv.validate_translation
 
 
 def run_declarative_gate(schema_path: Path) -> tuple[bool, dict[str, Any]]:
@@ -39,7 +42,10 @@ def run_declarative_gate(schema_path: Path) -> tuple[bool, dict[str, Any]]:
         runner._forge_hooks_unpatched()
         and load_declarative_schema is _REAL_LOAD_SCHEMA
         and _verify_one_declarative is _REAL_VERIFY_ONE
+        and build_semantics is _REAL_BUILD_SEMANTICS
+        and emit_xry is _REAL_EMIT_XRY
         and domain_tv._solve_obligation_ex is domain_tv._REAL_SOLVE_OBLIGATION_EX
+        and domain_tv.validate_translation is _REAL_VALIDATE_TRANSLATION
     ):
         import rust_bridge
 

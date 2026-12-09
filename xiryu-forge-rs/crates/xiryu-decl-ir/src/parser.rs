@@ -1846,6 +1846,13 @@ pub fn parse_declarative_spec(
             if !is_ident(nm) {
                 return Err(spec_err(&format!("invalid transition/action name {nm:?}"), Some(ln), fn_opt));
             }
+            if nm.contains("__") {
+                return Err(spec_err(
+                    &format!("transition/action name {nm:?} must not contain '__'"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
             return Ok((nm.to_string(), Vec::new()));
         };
         if !hdr.ends_with(')') {
@@ -1862,6 +1869,13 @@ pub fn parse_declarative_spec(
         let params_raw = hdr[lp + 1..hdr.len() - 1].trim();
         if !is_ident(nm) {
             return Err(spec_err(&format!("invalid transition/action name {nm:?}"), Some(ln), fn_opt));
+        }
+        if nm.contains("__") {
+            return Err(spec_err(
+                &format!("transition/action name {nm:?} must not contain '__'"),
+                Some(ln),
+                fn_opt,
+            ));
         }
         if params_raw.is_empty() {
             return Err(spec_err(&format!("empty parameter list in `{nm}()`"), Some(ln), fn_opt));
@@ -2108,6 +2122,7 @@ pub fn parse_declarative_spec(
         bound_vars: &HashMap<String, (String, usize)>,
         allow_records: bool,
         allow_actor: bool,
+        pre_mod_xry: &[&str],
         ln: usize,
         fn_opt: Option<&str>,
         schema: &DeclarativeSchema,
@@ -2128,7 +2143,7 @@ pub fn parse_declarative_spec(
         let bags_by_name = parse_env.bags;
         let mut guard_parts = Vec::new();
         let mut eff_parts = Vec::new();
-        let mut mod_xry = HashSet::new();
+        let mut mod_xry: HashSet<String> = pre_mod_xry.iter().map(|s| (*s).to_string()).collect();
         let parsed = parse_transition_clauses(
             body,
             Some(ln),
@@ -2849,12 +2864,14 @@ pub fn parse_declarative_spec(
                 (format!("{tname}__{}", suf.join("__")), m)
             };
             inst_names.push(inst_name.clone());
+            let pre_mods: &[&str] = if dst != "*" { &["wf_state"] } else { &[] };
             let cc = compile_clauses_fn(
                 &format!("transition {inst_name:?}"),
                 &tail,
                 &bvs,
                 !users.is_empty(),
                 true,
+                pre_mods,
                 tr.ln,
                 tr.fn_opt.as_deref(),
                 schema,
@@ -2981,6 +2998,7 @@ pub fn parse_declarative_spec(
                     &bvs,
                     false,
                     false,
+                    &[],
                     act.ln,
                     act.fn_opt.as_deref(),
                     schema,

@@ -43,6 +43,7 @@ from declarative_schema import (
 from runner import XiryuError, _read_input
 
 _REAL_PARSE_DECL_SPEC = parse_declarative_spec
+_REAL_VALIDATE_TRANSLATION = domain_tv.validate_translation
 
 def _b_not(e: Any) -> Any:
     if isinstance(e, bool):
@@ -288,6 +289,9 @@ def build_semantics(spec: DeclarativeSpec) -> dict[str, Any]:
     return out
 
 
+_REAL_BUILD_SEMANTICS = build_semantics
+
+
 # ------------------------------------------------------------------ Verification Pipeline
 def _cross_check_explicit(
     pipe_res: runner.VerifyResult,
@@ -404,7 +408,9 @@ def _verify_one_declarative(
         meta_out is None
         and runner._forge_hooks_unpatched()
         and parse_declarative_spec is _REAL_PARSE_DECL_SPEC
+        and build_semantics is _REAL_BUILD_SEMANTICS
         and domain_tv._solve_obligation_ex is domain_tv._REAL_SOLVE_OBLIGATION_EX
+        and domain_tv.validate_translation is _REAL_VALIDATE_TRANSLATION
     ):
         import rust_bridge
 

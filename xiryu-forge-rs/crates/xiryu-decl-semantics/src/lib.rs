@@ -122,20 +122,23 @@ fn collect_int_vars_domain(e: &IntExpr, out: &mut Vec<(bool, String)>) {
     }
 }
 
-fn eval_int_domain(e: &IntExpr, env: &HashMap<(bool, String), i64>) -> i64 {
+fn eval_int_domain(e: &IntExpr, env: &HashMap<(bool, String), i64>) -> Result<i128, DeclError> {
     match e {
-        IntExpr::Const(v) => *v,
-        IntExpr::Var { name, is_next } => env[&(*is_next, name.clone())],
-        IntExpr::Neg(sub) => -eval_int_domain(sub, env),
+        IntExpr::Const(v) => Ok(i128::from(*v)),
+        IntExpr::Var { name, is_next } => Ok(i128::from(env[&(*is_next, name.clone())])),
+        IntExpr::Neg(sub) => eval_int_domain(sub, env)?
+            .checked_neg()
+            .ok_or_else(|| DeclError::spec("integer arithmetic overflow")),
         IntExpr::Bin { op, lhs, rhs } => {
-            let lv = eval_int_domain(lhs, env);
-            let rv = eval_int_domain(rhs, env);
-            match *op {
-                '+' => lv + rv,
-                '-' => lv - rv,
-                '*' => lv * rv,
+            let lv = eval_int_domain(lhs, env)?;
+            let rv = eval_int_domain(rhs, env)?;
+            let res = match *op {
+                '+' => lv.checked_add(rv),
+                '-' => lv.checked_sub(rv),
+                '*' => lv.checked_mul(rv),
                 _ => unreachable!("unexpected IntExpr op {op}"),
-            }
+            };
+            res.ok_or_else(|| DeclError::spec("integer arithmetic overflow"))
         }
     }
 }
@@ -153,8 +156,8 @@ fn lower_int_cmp_to_b(
         let empty = HashMap::new();
         return Ok(SemExpr::Const(cmp_int_domain(
             op,
-            eval_int_domain(lhs, &empty),
-            eval_int_domain(rhs, &empty),
+            eval_int_domain(lhs, &empty)?,
+            eval_int_domain(rhs, &empty)?,
         )));
     }
 
@@ -189,12 +192,12 @@ fn lower_int_cmp_to_b(
         env: &mut HashMap<(bool, String), i64>,
         atoms: &mut Vec<SemExpr>,
         sat_conj: &mut Vec<SemExpr>,
-    ) {
+    ) -> Result<(), DeclError> {
         if idx == vars_used.len() {
-            if cmp_int_domain(op, eval_int_domain(lhs, env), eval_int_domain(rhs, env)) {
+            if cmp_int_domain(op, eval_int_domain(lhs, env)?, eval_int_domain(rhs, env)?) {
                 sat_conj.push(sem_and(atoms.clone()));
             }
-            return;
+            return Ok(());
         }
         let (is_nxt, ref vname) = vars_used[idx];
         let xname = spec.decl(vname).xry_name.clone();
@@ -217,10 +220,11 @@ fn lower_int_cmp_to_b(
                 env,
                 atoms,
                 sat_conj,
-            );
+            )?;
             atoms.pop();
             env.remove(&(is_nxt, vname.clone()));
         }
+        Ok(())
     }
 
     enum_combos(
@@ -234,7 +238,7 @@ fn lower_int_cmp_to_b(
         &mut env,
         &mut atoms,
         &mut sat_conj,
-    );
+    )?;
     Ok(sem_or(sat_conj))
 }
 

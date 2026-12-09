@@ -1,5 +1,5 @@
 //! Standalone `.xry` parser lowering `.xry` source text directly into `cnf::Spec`.
-//! Exact mirror of `xiryu-forge/bmc_compiler.py` (`parse_spec`, `_ExprParser`, `_lower_int_cmp`).
+//! Aligned with `xiryu-forge/bmc_compiler.py` (`parse_spec`, `_ExprParser`, `_lower_int_cmp`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -7,6 +7,7 @@ use crate::cnf::{ActionSpec, BoolAst, Decl, DeclKind, Mode, Spec, Val};
 
 const MAX_DOMAIN_VALUES: usize = 1024;
 const MAX_INT_CMP_PRODUCT: usize = 4096;
+const MAX_XRY_DEPTH: usize = 256;
 
 fn is_reserved(s: &str) -> bool {
     matches!(
@@ -87,13 +88,13 @@ fn tokenize_expr(expr: &str, line_no: usize) -> Result<Vec<String>, String> {
         if b == b'#' {
             break;
         }
-        if expr[i..].starts_with("<->") {
+        if bytes[i..].starts_with(b"<->") {
             tokens.push("<->".to_string());
             i += 3;
             continue;
         }
-        if i + 2 <= n && matches!(&expr[i..i + 2], "->" | "==" | "!=" | "<=" | ">=") {
-            tokens.push(expr[i..i + 2].to_string());
+        if i + 2 <= n && matches!(&bytes[i..i + 2], b"->" | b"==" | b"!=" | b"<=" | b">=") {
+            tokens.push(std::str::from_utf8(&bytes[i..i + 2]).unwrap().to_string());
             i += 2;
             continue;
         }
@@ -111,16 +112,17 @@ fn tokenize_expr(expr: &str, line_no: usize) -> Result<Vec<String>, String> {
                 {
                     break;
                 }
-                if expr[i..].starts_with("<->")
-                    || (i + 2 <= n && matches!(&expr[i..i + 2], "->" | "==" | "!=" | "<=" | ">="))
+                if bytes[i..].starts_with(b"<->")
+                    || (i + 2 <= n && matches!(&bytes[i..i + 2], b"->" | b"==" | b"!=" | b"<=" | b">="))
                 {
                     break;
                 }
                 if c.is_ascii_alphanumeric() || c == b'_' || c == b'.' {
                     i += 1;
                 } else {
+                    let bad_ch = expr[i..].chars().next().unwrap_or('?');
                     return Err(spec_err(
-                        format!("Unexpected character {:?} in expression {:?}", c as char, expr),
+                        format!("Unexpected character {bad_ch:?} in expression {expr:?}"),
                         Some(line_no),
                     ));
                 }
@@ -138,7 +140,7 @@ fn tokenize_expr(expr: &str, line_no: usize) -> Result<Vec<String>, String> {
 
 #[derive(Debug, Clone)]
 enum IntAst {
-    Const(i64),
+    Const(i128),
     Var { is_next: bool, name: String },
     Bin { op: char, lhs: Box<IntAst>, rhs: Box<IntAst> },
 }
@@ -312,19 +314,24 @@ fn collect_int_vars(expr: &IntAst, out: &mut Vec<(bool, String)>) {
     }
 }
 
-fn eval_int(expr: &IntAst, env: &HashMap<(bool, String), i64>) -> i64 {
+fn eval_int(expr: &IntAst, env: &HashMap<(bool, String), i64>, line_no: usize) -> Result<i128, String> {
     match expr {
-        IntAst::Const(v) => *v,
-        IntAst::Var { is_next, name } => env[&(*is_next, name.clone())],
+        IntAst::Const(v) => Ok(*v),
+        IntAst::Var { is_next, name } => Ok(i128::from(env[&(*is_next, name.clone())])),
         IntAst::Bin { op, lhs, rhs } => {
-            let lv = eval_int(lhs, env);
-            let rv = eval_int(rhs, env);
-            if *op == '+' { lv + rv } else { lv - rv }
+            let lv = eval_int(lhs, env, line_no)?;
+            let rv = eval_int(rhs, env, line_no)?;
+            let res = if *op == '+' {
+                lv.checked_add(rv)
+            } else {
+                lv.checked_sub(rv)
+            };
+            res.ok_or_else(|| spec_err("Integer arithmetic overflow", Some(line_no)))
         }
     }
 }
 
-fn cmp_int(op: &str, a: i64, b: i64) -> bool {
+fn cmp_int(op: &str, a: i128, b: i128) -> bool {
     match op {
         "==" => a == b,
         "!=" => a != b,
@@ -336,10 +343,11 @@ fn cmp_int(op: &str, a: i64, b: i64) -> bool {
     }
 }
 
-fn int_val_slot(d: &Decl, target: i64) -> Option<usize> {
+fn int_val_slot(d: &Decl, target: i128) -> Option<usize> {
+    let t64 = i64::try_from(target).ok()?;
     d.values
         .iter()
-        .position(|v| *v == Val::Int(target))
+        .position(|v| *v == Val::Int(t64))
         .map(|idx| d.atom_slots[idx])
 }
 
@@ -402,8 +410,8 @@ fn lower_int_cmp(
         let empty = HashMap::new();
         return Ok(RawBool::Ast(BoolAst::Const(cmp_int(
             op,
-            eval_int(lhs, &empty),
-            eval_int(rhs, &empty),
+            eval_int(lhs, &empty, line_no)?,
+            eval_int(rhs, &empty, line_no)?,
         ))));
     }
 
@@ -415,7 +423,7 @@ fn lower_int_cmp(
         for (vi, v) in d.values.iter().enumerate() {
             let Val::Int(iv) = *v else { unreachable!() };
             env.insert((is_nxt, vname.clone()), iv);
-            if cmp_int(op, eval_int(lhs, &env), eval_int(rhs, &env)) {
+            if cmp_int(op, eval_int(lhs, &env, line_no)?, eval_int(rhs, &env, line_no)?) {
                 sat.push(vi);
             }
         }
@@ -456,7 +464,7 @@ fn lower_int_cmp(
             for (oi, ov) in od.values.iter().enumerate() {
                 let Val::Int(oiv) = *ov else { unreachable!() };
                 env.insert((o_next, o_name.clone()), oiv);
-                let tv = eval_int(eside, &env);
+                let tv = eval_int(eside, &env, line_no)?;
                 let o_slot = od.atom_slots[oi];
                 let ant = RawBool::Ast(BoolAst::Lit {
                     positive: true,
@@ -542,7 +550,7 @@ fn lower_int_cmp(
         for (lvi, lv) in last_d.values.iter().enumerate() {
             let Val::Int(liv) = *lv else { unreachable!() };
             env.insert((last_var.0, last_var.1.clone()), liv);
-            if cmp_int(op, eval_int(lhs, &env), eval_int(rhs, &env)) {
+            if cmp_int(op, eval_int(lhs, &env, line_no)?, eval_int(rhs, &env, line_no)?) {
                 sat.push(lvi);
             }
         }
@@ -590,6 +598,7 @@ fn lower_int_cmp(
 struct ExprParser<'a> {
     tokens: Vec<String>,
     pos: usize,
+    depth: usize,
     decls: &'a [Decl],
     decl_by_name: &'a HashMap<String, usize>,
     allow_next: bool,
@@ -662,17 +671,28 @@ impl<'a> ExprParser<'a> {
     }
 
     fn parse_iff(&mut self) -> Result<RawBool, String> {
-        let mut lhs = self.parse_imp()?;
-        while self.peek() == Some("<->") {
-            let _ = self.take(None)?;
-            let rhs = self.parse_imp()?;
-            lhs = RawBool::Iff {
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                negated: false,
-            };
+        if self.depth >= MAX_XRY_DEPTH {
+            return Err(spec_err(
+                format!("Expression nesting exceeds maximum depth ({MAX_XRY_DEPTH})"),
+                Some(self.line_no),
+            ));
         }
-        Ok(lhs)
+        self.depth += 1;
+        let res = (|| {
+            let mut lhs = self.parse_imp()?;
+            while self.peek() == Some("<->") {
+                let _ = self.take(None)?;
+                let rhs = self.parse_imp()?;
+                lhs = RawBool::Iff {
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                    negated: false,
+                };
+            }
+            Ok(lhs)
+        })();
+        self.depth -= 1;
+        res
     }
 
     fn parse_imp(&mut self) -> Result<RawBool, String> {
@@ -713,8 +733,17 @@ impl<'a> ExprParser<'a> {
 
     fn parse_unary(&mut self) -> Result<RawBool, String> {
         if self.peek() == Some("not") {
+            if self.depth >= MAX_XRY_DEPTH {
+                return Err(spec_err(
+                    format!("Expression nesting exceeds maximum depth ({MAX_XRY_DEPTH})"),
+                    Some(self.line_no),
+                ));
+            }
+            self.depth += 1;
             let _ = self.take(None)?;
-            let sub = self.parse_unary()?;
+            let sub_res = self.parse_unary();
+            self.depth -= 1;
+            let sub = sub_res?;
             if !self.havoc_vars.is_empty() && contains_havoc(&sub) {
                 return Ok(RawBool::Not(Box::new(sub)));
             }
@@ -787,6 +816,19 @@ impl<'a> ExprParser<'a> {
     }
 
     fn parse_int_term(&mut self) -> Result<IntAst, String> {
+        if self.depth >= MAX_XRY_DEPTH {
+            return Err(spec_err(
+                format!("Expression nesting exceeds maximum depth ({MAX_XRY_DEPTH})"),
+                Some(self.line_no),
+            ));
+        }
+        self.depth += 1;
+        let res = self.parse_int_term_inner();
+        self.depth -= 1;
+        res
+    }
+
+    fn parse_int_term_inner(&mut self) -> Result<IntAst, String> {
         if self.peek() == Some("(") {
             let _ = self.take(Some("("))?;
             let inner = self.parse_int_expr()?;
@@ -797,7 +839,10 @@ impl<'a> ExprParser<'a> {
             let _ = self.take(Some("-"))?;
             let sub = self.parse_int_term()?;
             return match sub {
-                IntAst::Const(v) => Ok(IntAst::Const(-v)),
+                IntAst::Const(v) => Ok(IntAst::Const(
+                    v.checked_neg()
+                        .ok_or_else(|| spec_err("Integer literal overflow", Some(self.line_no)))?,
+                )),
                 other => Ok(IntAst::Bin {
                     op: '-',
                     lhs: Box::new(IntAst::Const(0)),
@@ -807,7 +852,7 @@ impl<'a> ExprParser<'a> {
         }
         let tok = self.take(None)?;
         if is_digits(&tok) {
-            let v: i64 = tok
+            let v: i128 = tok
                 .parse()
                 .map_err(|_| spec_err(format!("Integer literal overflow {tok:?}"), Some(self.line_no)))?;
             return Ok(IntAst::Const(v));
@@ -856,7 +901,10 @@ impl<'a> ExprParser<'a> {
         }
         if let Some(((_, vname), c)) = pair {
             let d = &self.decls[self.decl_by_name[vname]];
-            if !d.values.iter().any(|v| *v == Val::Int(c)) {
+            let in_dom = i64::try_from(c)
+                .ok()
+                .map_or(false, |c64| d.values.iter().any(|v| *v == Val::Int(c64)));
+            if !in_dom {
                 let Val::Int(lo) = d.values[0] else { unreachable!() };
                 let Val::Int(hi) = *d.values.last().unwrap() else { unreachable!() };
                 let fmt_side = |s: &IntAst| -> String {
@@ -1313,6 +1361,7 @@ fn parse_expr_with_next(
     let mut parser = ExprParser {
         tokens,
         pos: 0,
+        depth: 0,
         decls,
         decl_by_name,
         allow_next,
@@ -1968,5 +2017,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn handles_non_ascii_large_int_and_depth_without_panic() {
+        // Non-ASCII operator / token returns clean Err, never slices inside UTF-8 codepoint
+        assert!(parse_xry_spec("mode bmc\nsteps 1\nvar a\nforbid aα\n").is_err());
+        assert!(parse_xry_spec("mode bmc\nsteps 1\nvar a\nforbid α\n").is_err());
+
+        // B3: v + i64::MAX > 1 where v in 2..2 must evaluate true (Const(true)), never wrap to negative
+        let xry_ovf = "mode bmc\nsteps 1\nint v 2..2\ninit true\ntrans true\nforbid (v + 9223372036854775807) > 1\n";
+        let sp = parse_xry_spec(xry_ovf).unwrap();
+        assert_eq!(sp.forbids.len(), 1);
+        assert!(matches!(sp.forbids[0], BoolAst::Const(true)));
+
+        // Excessive nesting returns clean Err instead of stack overflow
+        let deep = format!("{}true{}", "(".repeat(300), ")".repeat(300));
+        assert!(parse_xry_spec(&format!("mode bmc\nsteps 1\nvar a\nforbid {deep}\n")).is_err());
     }
 }

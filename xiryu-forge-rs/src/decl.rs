@@ -367,35 +367,40 @@ fn replay_assign_fair_actions(
         return Ok(Some(chosen));
     }
     let n_j = sem.justices.len();
-    let full_j = if n_j == 64 { u64::MAX } else { (1u64 << n_j).wrapping_sub(1) };
+    let n_c = sem.compassions.len();
+    let j_words = n_j.div_ceil(64);
+    let c_words = n_c.div_ceil(64);
+    let mut full_j = vec![0u64; j_words];
+    for ji in 0..n_j {
+        full_j[ji / 64] |= 1u64 << (ji % 64);
+    }
 
-    let mut step_cands: Vec<Vec<(usize, u64, u64, u64)>> = Vec::with_capacity(n_steps - loop_start);
+    type CandMasks = (usize, Vec<u64>, Vec<u64>, Vec<u64>);
+    let mut step_cands: Vec<Vec<CandMasks>> = Vec::with_capacity(n_steps - loop_start);
     for k in loop_start..n_steps {
         let s0 = &states[k];
         let s1 = &states[k + 1];
         let mut opts = Vec::new();
-        let mut seen_masks: HashSet<(u64, u64, u64)> = HashSet::new();
+        let mut seen_masks: HashSet<(Vec<u64>, Vec<u64>, Vec<u64>)> = HashSet::new();
         for &ti in &matches[k] {
             let tr_name = sem.transitions[ti].name.as_str();
-            let mut jm = 0u64;
+            let mut jm = vec![0u64; j_words];
             for (ji, jexpr) in sem.justices.iter().enumerate() {
-                if ji < 64 && eval_b(jexpr, s0, Some(s1), Some(tr_name), &sem.transitions)? {
-                    jm |= 1u64 << ji;
+                if eval_b(jexpr, s0, Some(s1), Some(tr_name), &sem.transitions)? {
+                    jm[ji / 64] |= 1u64 << (ji % 64);
                 }
             }
-            let mut em = 0u64;
-            let mut tm = 0u64;
+            let mut em = vec![0u64; c_words];
+            let mut tm = vec![0u64; c_words];
             for (ci, (en, tk)) in sem.compassions.iter().enumerate() {
-                if ci < 64 {
-                    if eval_b(en, s0, Some(s1), Some(tr_name), &sem.transitions)? {
-                        em |= 1u64 << ci;
-                    }
-                    if eval_b(tk, s0, Some(s1), Some(tr_name), &sem.transitions)? {
-                        tm |= 1u64 << ci;
-                    }
+                if eval_b(en, s0, Some(s1), Some(tr_name), &sem.transitions)? {
+                    em[ci / 64] |= 1u64 << (ci % 64);
+                }
+                if eval_b(tk, s0, Some(s1), Some(tr_name), &sem.transitions)? {
+                    tm[ci / 64] |= 1u64 << (ci % 64);
                 }
             }
-            if seen_masks.insert((jm, em, tm)) {
+            if seen_masks.insert((jm.clone(), em.clone(), tm.clone())) {
                 opts.push((ti, jm, em, tm));
             }
         }
@@ -405,13 +410,14 @@ fn replay_assign_fair_actions(
     let mut budget = 50_000usize;
     let mut picked: Vec<usize> = matches[loop_start..].iter().map(|m| m[0]).collect();
 
+    #[allow(clippy::too_many_arguments)]
     fn dfs(
         pos: usize,
-        j_mask: u64,
-        e_mask: u64,
-        t_mask: u64,
-        full_j: u64,
-        step_cands: &[Vec<(usize, u64, u64, u64)>],
+        j_mask: &[u64],
+        e_mask: &[u64],
+        t_mask: &[u64],
+        full_j: &[u64],
+        step_cands: &[Vec<CandMasks>],
         budget: &mut usize,
         picked: &mut [usize],
     ) -> bool {
@@ -420,27 +426,28 @@ fn replay_assign_fair_actions(
             return false;
         }
         if pos == step_cands.len() {
-            return j_mask == full_j && (e_mask & !t_mask) == 0;
+            return j_mask == full_j
+                && e_mask
+                    .iter()
+                    .zip(t_mask.iter())
+                    .all(|(&e, &t)| (e & !t) == 0);
         }
-        for &(ti, jm, em, tm) in &step_cands[pos] {
-            picked[pos] = ti;
-            if dfs(
-                pos + 1,
-                j_mask | jm,
-                e_mask | em,
-                t_mask | tm,
-                full_j,
-                step_cands,
-                budget,
-                picked,
-            ) {
+        for (ti, jm, em, tm) in &step_cands[pos] {
+            picked[pos] = *ti;
+            let nj: Vec<u64> = j_mask.iter().zip(jm.iter()).map(|(&a, &b)| a | b).collect();
+            let ne: Vec<u64> = e_mask.iter().zip(em.iter()).map(|(&a, &b)| a | b).collect();
+            let nt: Vec<u64> = t_mask.iter().zip(tm.iter()).map(|(&a, &b)| a | b).collect();
+            if dfs(pos + 1, &nj, &ne, &nt, full_j, step_cands, budget, picked) {
                 return true;
             }
         }
         false
     }
 
-    if dfs(0, 0, 0, 0, full_j, &step_cands, &mut budget, &mut picked) {
+    let j0 = vec![0u64; j_words];
+    let e0 = vec![0u64; c_words];
+    let t0 = vec![0u64; c_words];
+    if dfs(0, &j0, &e0, &t0, &full_j, &step_cands, &mut budget, &mut picked) {
         for (offset, k) in (loop_start..n_steps).enumerate() {
             chosen[k] = picked[offset];
         }
@@ -677,17 +684,24 @@ fn cross_check_explicit(
     sem: &BSemantics,
     final_steps: usize,
     max_states: usize,
-    timeout_s: f64,
+    timeout_s: Option<f64>,
 ) -> Result<Option<(usize, &'static str)>, DeclRunErr> {
     let explore_mode = match sem.mode {
         Mode::Bmc => "explore",
         Mode::Induction => "explore_induction",
         Mode::Ltl | Mode::LtlComplete => "explore_ltl",
     };
-    let timeout_ms = if timeout_s > 0.0 {
-        Some((timeout_s * 1000.0) as u64)
-    } else {
-        Some(0)
+    let timeout_ms = match timeout_s {
+        None => None,
+        Some(t) if !t.is_finite() => {
+            if t.is_nan() || t.is_sign_positive() {
+                None
+            } else {
+                Some(0)
+            }
+        }
+        Some(t) if t > 0.0 => Some((t * 1000.0).min(u64::MAX as f64) as u64),
+        Some(_) => Some(0),
     };
     let exp = match run_explore(sem, explore_mode, max_states, timeout_ms) {
         Ok(o) => o,
@@ -796,18 +810,34 @@ struct CheckMeta {
     detail: String,
 }
 
-#[derive(Default)]
 struct CheckParams<'a> {
     base_dir: Option<&'a Path>,
     source_name: Option<&'a str>,
     auto_steps: Option<usize>,
     require_reference: bool,
-    reference_timeout_s: f64,
+    reference_timeout_s: Option<f64>,
     max_states: usize,
     disabled_macros: HashSet<String>,
     expr_macro_overrides: HashMap<String, bool>,
     disabled_effect_macros: HashSet<String>,
     include_xry: bool,
+}
+
+impl Default for CheckParams<'_> {
+    fn default() -> Self {
+        Self {
+            base_dir: None,
+            source_name: None,
+            auto_steps: None,
+            require_reference: false,
+            reference_timeout_s: Some(60.0),
+            max_states: DEFAULT_EXPLICIT_MAX_STATES,
+            disabled_macros: HashSet::new(),
+            expr_macro_overrides: HashMap::new(),
+            disabled_effect_macros: HashSet::new(),
+            include_xry: false,
+        }
+    }
 }
 
 fn verify_one_decl(
@@ -1044,9 +1074,13 @@ fn verify_one_decl(
     let is_verdict = pipe_res.status == "VERIFIED" || pipe_res.status == "VIOLATION";
     if exp.is_none() {
         if params.require_reference {
+            let tout_str = match params.reference_timeout_s {
+                Some(t) => format!("{t}s"),
+                None => "infs".to_string(),
+            };
             let detail = format!(
-                "explicit search exceeded budget (max_states={}, timeout={}s) under --require-reference; pipeline said {}; 1-step TV passed ({tv_summary})",
-                params.max_states, params.reference_timeout_s, pipe_res.status
+                "explicit search exceeded budget (max_states={}, timeout={tout_str}) under --require-reference; pipeline said {}; 1-step TV passed ({tv_summary})",
+                params.max_states, pipe_res.status
             );
             let j = build_res_json(
                 "INCONCLUSIVE",
@@ -1323,15 +1357,24 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             .and_then(Json::as_bool)
             .unwrap_or(false);
         let reference_timeout_s = match payload.get("reference_timeout_s") {
-            None | Some(Json::Null) => 60.0,
-            Some(Json::Float(f)) => *f,
-            Some(Json::Int(n)) => *n as f64,
-            Some(_) => 60.0,
+            None => Some(60.0),
+            Some(Json::Null) => None,
+            Some(Json::Float(f)) => Some(*f),
+            Some(Json::Int(n)) => Some(*n as f64),
+            Some(_) => {
+                return Err(DeclRunErr::Tool(
+                    "invalid 'reference_timeout_s' (expected float or null)".to_string(),
+                ))
+            }
         };
         let max_states = match payload.get("max_states") {
             None | Some(Json::Null) => DEFAULT_EXPLICIT_MAX_STATES,
             Some(Json::Int(n)) if *n >= 0 => *n as usize,
-            Some(_) => DEFAULT_EXPLICIT_MAX_STATES,
+            Some(_) => {
+                return Err(DeclRunErr::Tool(
+                    "--max-states must be a non-negative integer".to_string(),
+                ))
+            }
         };
         let include_xry = payload
             .get("include_xry")
@@ -1468,7 +1511,6 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 source_name: Some(&sname),
                 auto_steps: ex.auto_steps,
                 require_reference: false,
-                reference_timeout_s: 60.0,
                 max_states: DEFAULT_EXPLICIT_MAX_STATES,
                 ..Default::default()
             };
@@ -1585,46 +1627,44 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                         source_name: Some(&sname),
                         auto_steps: vex.auto_steps,
                         require_reference: false,
-                        reference_timeout_s: 60.0,
                         max_states: DEFAULT_EXPLICIT_MAX_STATES,
                         disabled_macros: disabled,
                         ..Default::default()
                     };
-                    if let Ok(mut_res) = verify_one_decl(cfg, &schema, &vex.spec, &params) {
-                        if mut_res.status != "VERIFIED" {
-                            if let Some((vex_decl, vex_sem)) = verified_meta_by_example.get(&vex.name) {
-                                let non_stutter: Vec<&str> = vex_decl
-                                    .actions
+                    let mut_res = verify_one_decl(cfg, &schema, &vex.spec, &params)?;
+                    if mut_res.status != "VERIFIED" {
+                        if let Some((vex_decl, vex_sem)) = verified_meta_by_example.get(&vex.name) {
+                            let non_stutter: Vec<&str> = vex_decl
+                                .actions
+                                .iter()
+                                .filter(|a| !a.is_stutter)
+                                .map(|a| a.xry_name.as_str())
+                                .collect();
+                            if !non_stutter.is_empty() {
+                                let md = if vex_sem.mode == Mode::Bmc {
+                                    Some(vex_sem.horizon.max(1))
+                                } else {
+                                    None
+                                };
+                                let reach = explore_reachability_b(
+                                    vex_sem,
+                                    DEFAULT_EXPLICIT_MAX_STATES,
+                                    30.0,
+                                    md,
+                                    true,
+                                )
+                                .map_err(|e| DeclRunErr::Tool(e.message().to_string()))?;
+                                let fired_non_stutter = non_stutter
                                     .iter()
-                                    .filter(|a| !a.is_stutter)
-                                    .map(|a| a.xry_name.as_str())
-                                    .collect();
-                                if !non_stutter.is_empty() {
-                                    let md = if vex_sem.mode == Mode::Bmc {
-                                        Some(vex_sem.horizon.max(1))
-                                    } else {
-                                        None
-                                    };
-                                    let reach = explore_reachability_b(
-                                        vex_sem,
-                                        DEFAULT_EXPLICIT_MAX_STATES,
-                                        30.0,
-                                        md,
-                                        true,
-                                    )
-                                    .map_err(|e| DeclRunErr::Tool(e.message().to_string()))?;
-                                    let fired_non_stutter = non_stutter
-                                        .iter()
-                                        .any(|an| reach.fired_actions.contains(*an));
-                                    if !fired_non_stutter && !reach.truncated {
-                                        frozen_only = true;
-                                        continue;
-                                    }
+                                    .any(|an| reach.fired_actions.contains(*an));
+                                if !fired_non_stutter && !reach.truncated {
+                                    frozen_only = true;
+                                    continue;
                                 }
                             }
-                            caught = true;
-                            break;
                         }
+                        caught = true;
+                        break;
                     }
                 }
                 if !caught {
@@ -1664,16 +1704,14 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                     source_name: Some(&sname),
                     auto_steps: vex.auto_steps,
                     require_reference: false,
-                    reference_timeout_s: 60.0,
                     max_states: DEFAULT_EXPLICIT_MAX_STATES,
                     disabled_macros: disabled,
                     ..Default::default()
                 };
-                if let Ok(mut_res) = verify_one_decl(cfg, &schema, &vex.spec, &params) {
-                    if mut_res.status != "VIOLATION" {
-                        caught = true;
-                        break;
-                    }
+                let mut_res = verify_one_decl(cfg, &schema, &vex.spec, &params)?;
+                if mut_res.status != "VIOLATION" {
+                    caught = true;
+                    break;
                 }
             }
             if !caught {
@@ -1714,20 +1752,18 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                         source_name: Some(&sname),
                         auto_steps: ex_item.auto_steps,
                         require_reference: false,
-                        reference_timeout_s: 60.0,
                         max_states: DEFAULT_EXPLICIT_MAX_STATES,
                         expr_macro_overrides: overrides,
                         ..Default::default()
                     };
-                    if let Ok(mut_res) = verify_one_decl(cfg, &schema, &ex_item.spec, &params) {
-                        if expr_verdict_flipped(&ex_item.expect, &mut_res.status) {
-                            if ov_val {
-                                flipped_true = true;
-                            } else {
-                                flipped_false = true;
-                            }
-                            break;
+                    let mut_res = verify_one_decl(cfg, &schema, &ex_item.spec, &params)?;
+                    if expr_verdict_flipped(&ex_item.expect, &mut_res.status) {
+                        if ov_val {
+                            flipped_true = true;
+                        } else {
+                            flipped_false = true;
                         }
+                        break;
                     }
                 }
             }
@@ -1765,18 +1801,16 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                     source_name: Some(&sname),
                     auto_steps: ex_item.auto_steps,
                     require_reference: false,
-                    reference_timeout_s: 60.0,
                     max_states: DEFAULT_EXPLICIT_MAX_STATES,
                     disabled_effect_macros: disabled_eff,
                     ..Default::default()
                 };
-                if let Ok(mut_res) = verify_one_decl(cfg, &schema, &ex_item.spec, &params) {
-                    if (ex_item.expect == "VERIFIED" && mut_res.status == "VIOLATION")
-                        || (ex_item.expect == "VIOLATION" && mut_res.status == "VERIFIED")
-                    {
-                        flipped_eff = true;
-                        break;
-                    }
+                let mut_res = verify_one_decl(cfg, &schema, &ex_item.spec, &params)?;
+                if (ex_item.expect == "VERIFIED" && mut_res.status == "VIOLATION")
+                    || (ex_item.expect == "VIOLATION" && mut_res.status == "VERIFIED")
+                {
+                    flipped_eff = true;
+                    break;
                 }
             }
             if !flipped_eff {
@@ -1863,11 +1897,20 @@ fn auto_discover_kernel() -> Result<PathBuf, String> {
             if sib.is_file() {
                 return Ok(sib);
             }
-            for anc in exe.ancestors() {
-                for prof in ["release", "debug"] {
-                    let cand = anc.join(format!("xiryu-kernel/target/{prof}/xiryu-kernel"));
-                    if cand.is_file() {
-                        return Ok(cand);
+            // Only probe direct workspace checkout layout (`.../xiryu-forge-rs/target/<profile>/xiryu-forge`).
+            let in_forge_target = dir
+                .parent()
+                .and_then(|t| t.file_name().zip(t.parent()))
+                .is_some_and(|(tname, cr)| {
+                    tname == "target" && cr.file_name().is_some_and(|n| n == "xiryu-forge-rs")
+                });
+            if in_forge_target {
+                if let Some(repo_root) = dir.parent().and_then(|t| t.parent()).and_then(|cr| cr.parent()) {
+                    for prof in ["release", "debug"] {
+                        let cand = repo_root.join(format!("xiryu-kernel/target/{prof}/xiryu-kernel"));
+                        if cand.is_file() {
+                            return Ok(cand);
+                        }
                     }
                 }
             }
@@ -2017,7 +2060,13 @@ pub fn run_decl_check_cli(args: &[String]) -> ExitCode {
                     eprintln!("decl-check: missing --threads value");
                     return ExitCode::from(2);
                 };
-                threads = v.parse().unwrap_or(4);
+                match v.parse::<usize>() {
+                    Ok(n) if n >= 1 => threads = n,
+                    _ => {
+                        eprintln!("decl-check: invalid --threads value {v:?}");
+                        return ExitCode::from(2);
+                    }
+                }
             }
             "--auto-steps" => {
                 i += 1;
@@ -2035,19 +2084,39 @@ pub fn run_decl_check_cli(args: &[String]) -> ExitCode {
             }
             "--emit-xry" => {
                 i += 1;
-                emit_xry_path = args.get(i).map(PathBuf::from);
+                let Some(v) = args.get(i) else {
+                    eprintln!("decl-check: missing --emit-xry value");
+                    return ExitCode::from(2);
+                };
+                emit_xry_path = Some(PathBuf::from(v));
             }
             "--require-reference" => require_reference = true,
             "--reference-timeout" => {
                 i += 1;
-                if let Some(v) = args.get(i) {
-                    reference_timeout = v.parse().unwrap_or(60.0);
+                let Some(v) = args.get(i) else {
+                    eprintln!("decl-check: missing --reference-timeout value");
+                    return ExitCode::from(2);
+                };
+                match v.parse::<f64>() {
+                    Ok(t) => reference_timeout = t,
+                    Err(_) => {
+                        eprintln!("decl-check: invalid --reference-timeout {v:?}");
+                        return ExitCode::from(2);
+                    }
                 }
             }
             "--max-states" => {
                 i += 1;
-                if let Some(v) = args.get(i) {
-                    max_states = v.parse().unwrap_or(DEFAULT_EXPLICIT_MAX_STATES);
+                let Some(v) = args.get(i) else {
+                    eprintln!("decl-check: missing --max-states value");
+                    return ExitCode::from(2);
+                };
+                match v.parse::<usize>() {
+                    Ok(n) => max_states = n,
+                    Err(_) => {
+                        eprintln!("decl-check: invalid --max-states {v:?}");
+                        return ExitCode::from(2);
+                    }
                 }
             }
             s if s.starts_with('-') => {
@@ -2090,6 +2159,17 @@ pub fn run_decl_check_cli(args: &[String]) -> ExitCode {
         }
     };
     let want_xry = emit_xry_path.is_some();
+    let timeout_j = if !reference_timeout.is_finite() {
+        if reference_timeout.is_nan() || reference_timeout.is_sign_positive() {
+            Json::Null
+        } else {
+            Json::Float(0.0)
+        }
+    } else if reference_timeout <= 0.0 {
+        Json::Float(0.0)
+    } else {
+        Json::Float(reference_timeout)
+    };
     let payload = Json::Object(vec![
         ("schema_source".to_string(), Json::Str(schema_source)),
         ("spec_text".to_string(), Json::Str(spec_text)),
@@ -2103,7 +2183,7 @@ pub fn run_decl_check_cli(args: &[String]) -> ExitCode {
             auto_steps.map(|n| Json::Int(n as i64)).unwrap_or(Json::Null),
         ),
         ("require_reference".to_string(), Json::Bool(require_reference)),
-        ("reference_timeout_s".to_string(), Json::Float(reference_timeout)),
+        ("reference_timeout_s".to_string(), timeout_j),
         ("max_states".to_string(), Json::Int(max_states as i64)),
         ("include_xry".to_string(), Json::Bool(want_xry)),
     ]);
@@ -2117,6 +2197,7 @@ pub fn run_decl_check_cli(args: &[String]) -> ExitCode {
     }
 
     let status = resp.get("status").and_then(Json::as_str).unwrap_or("UNKNOWN");
+    let assurance = resp.get("assurance").and_then(Json::as_str).unwrap_or("none");
     let detail = resp.get("detail").and_then(Json::as_str).unwrap_or("");
     let is_verdict = status == "VERIFIED" || status == "VIOLATION";
     if is_verdict {
@@ -2131,7 +2212,25 @@ pub fn run_decl_check_cli(args: &[String]) -> ExitCode {
         }
     }
 
-    println!("[xiryu] Result: {status}");
+    let suffix = if assurance == "declarative_tv" {
+        " (TV-only; explicit search skipped)"
+    } else {
+        ""
+    };
+    println!("[xiryu] Result: {status}{suffix}");
+    if status != "REJECTED" {
+        let assurance_line = match assurance {
+            "declarative_tv_explore" => {
+                "declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)"
+            }
+            "declarative_tv" => {
+                "declarative+tv (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed; explicit-state explore() skipped or over budget)"
+            }
+            "none" => "none (not a verdict)",
+            other => other,
+        };
+        println!("[xiryu] Assurance: {assurance_line}");
+    }
     if let Some(wt) = resp.get("witness_title").and_then(Json::as_str) {
         println!("{wt}");
         if let Some(steps) = resp.get("reference_witness").and_then(Json::as_array) {
@@ -2144,9 +2243,68 @@ pub fn run_decl_check_cli(args: &[String]) -> ExitCode {
         println!("[xiryu] Detail: {detail}");
     }
 
-    if status == "VERIFIED" {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
+    match status {
+        "VERIFIED" => ExitCode::SUCCESS,
+        "VIOLATION" => ExitCode::from(1),
+        "INCONCLUSIVE" | "VACUOUS" => ExitCode::from(3),
+        "REJECTED" => ExitCode::from(4),
+        _ => ExitCode::from(2),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_lasso_handles_over_64_fairness_constraints() {
+        let mut vars = Vec::new();
+        vars.push(BVar {
+            name: "s".to_string(),
+            kind: DeclKind::Bool,
+            values: vec![Val::Bool(true), Val::Bool(false)],
+        });
+        let justices: Vec<BExpr> = (0..70)
+            .map(|i| {
+                if i < 68 {
+                    BExpr::Const(true)
+                } else {
+                    BExpr::Action(0)
+                }
+            })
+            .collect();
+        let compassions: Vec<(BExpr, BExpr)> = (0..70)
+            .map(|i| {
+                if i == 69 {
+                    (BExpr::Const(true), BExpr::Action(0))
+                } else {
+                    (BExpr::Const(false), BExpr::Const(false))
+                }
+            })
+            .collect();
+        let sem = BSemantics {
+            mode: Mode::LtlComplete,
+            horizon: 1,
+            vars,
+            init: BExpr::Cur(0, 1),
+            assume: BExpr::Const(true),
+            bad: BExpr::Const(false),
+            transitions: vec![BTransition {
+                name: "a0".to_string(),
+                label: "a0".to_string(),
+                rel: BExpr::Const(true),
+            }],
+            eventuallies: vec![BExpr::Cur(0, 0)],
+            always_eventuallies: Vec::new(),
+            justices,
+            compassions,
+        };
+        let meta = vec![VarDisplayMeta {
+            label: "s".to_string(),
+            value_labels: Vec::new(),
+        }];
+        let states = vec![vec![1usize], vec![1usize]];
+        let w = replay_lasso_b(&sem, &meta, &states, Some(0)).unwrap();
+        assert_eq!(w.len(), 2);
     }
 }

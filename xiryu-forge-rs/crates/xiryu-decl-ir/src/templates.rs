@@ -1,5 +1,7 @@
 //! Built-in declarative DSFL TOML templates embedded at compile time so
 //! `xiryu-forge` can execute `decl-check` and `decl-gate` cleanly without Python or external files.
+//! When `templates_dir` is supplied at runtime (for example by the Python Strangler-Fig bridge),
+//! on-disk `.toml` files in `templates_dir` take precedence over these embedded defaults.
 
 pub const BUILTIN_TEMPLATES: &[(&str, &str)] = &[
     (
