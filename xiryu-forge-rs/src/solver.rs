@@ -74,15 +74,20 @@ impl TempDirGuard {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!("xiryu-rs-{pid}-{seq}-{nanos}"));
-        fs::create_dir(&dir).map_err(|e| SolveError::Tool(format!("temporary file error: {e}")))?;
-        let guard = Self(dir);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&guard.0, fs::Permissions::from_mode(0o700))
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&dir)
                 .map_err(|e| SolveError::Tool(format!("temporary file error: {e}")))?;
         }
-        Ok(guard)
+        #[cfg(not(unix))]
+        {
+            fs::create_dir(&dir)
+                .map_err(|e| SolveError::Tool(format!("temporary file error: {e}")))?;
+        }
+        Ok(Self(dir))
     }
 
     fn path(&self) -> &Path {
@@ -134,6 +139,150 @@ fn abnormal_msg(tool: &str, status: std::process::ExitStatus, stderr: &str) -> S
         format!("{tool} {how}; no verdict")
     } else {
         format!("{tool} {how}: {last}; no verdict")
+    }
+}
+
+#[derive(Debug)]
+pub enum TtRunErr {
+    NotFound(String),
+    Tool(String),
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(path) {
+            return (meta.permissions().mode() & 0o111) != 0;
+        }
+        return false;
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn format_exit_code(status: ExitStatus) -> String {
+    status
+        .code()
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "signal".to_string())
+}
+
+/// Checks `xiryu-tt --protocol` before any proof certificate is handed to it.
+pub fn verify_tt_protocol(tt_bin: &Path) -> Result<(), TtRunErr> {
+    if !is_executable_file(tt_bin) {
+        return Err(TtRunErr::NotFound(format!(
+            "kernel binary not built: {} (run `cd xiryu-kernel && cargo build`)",
+            tt_bin.display()
+        )));
+    }
+    let out = Command::new(tt_bin)
+        .arg("--protocol")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| TtRunErr::Tool(format!("cannot run xiryu-tt ({}): {e}", tt_bin.display())))?;
+    let stdout = String::from_utf8(out.stdout).map_err(|_| {
+        TtRunErr::Tool(format!(
+            "xiryu-tt wrote non-UTF-8 output (exit code {})",
+            format_exit_code(out.status)
+        ))
+    })?;
+    if out.status.code() != Some(0) || stdout != "xiryu-tt protocol 2\n" {
+        let got = stdout.trim().lines().last().unwrap_or("no protocol line");
+        return Err(TtRunErr::Tool(format!(
+            "kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build \
+             ({}: `--protocol` gave exit {:?} and {:?}, expected \"xiryu-tt protocol 2\")",
+            tt_bin.display(),
+            out.status.code(),
+            got
+        )));
+    }
+    Ok(())
+}
+
+/// Execute `xiryu-tt` on an in-memory `.xrytt` proof string via a private 0o444 snapshot.
+pub fn run_tt_proof_text(
+    tt_bin: &Path,
+    xrytt_text: &str,
+    skip_protocol_check: bool,
+    cancel: Option<&AtomicBool>,
+) -> Result<(String, String), TtRunErr> {
+    let cancelled = || cancel.is_some_and(|c| c.load(Ordering::Acquire));
+    if cancelled() {
+        return Err(TtRunErr::Tool("verification cancelled".to_string()));
+    }
+    if skip_protocol_check {
+        if !is_executable_file(tt_bin) {
+            return Err(TtRunErr::NotFound(format!(
+                "kernel binary not built: {} (run `cd xiryu-kernel && cargo build`)",
+                tt_bin.display()
+            )));
+        }
+    } else {
+        verify_tt_protocol(tt_bin)?;
+    }
+
+    let tmp = TempDirGuard::new().map_err(|e| TtRunErr::Tool(e.message().to_string()))?;
+    let snap = tmp.path().join("proof.xrytt");
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o444);
+    }
+    let mut file = opts
+        .open(&snap)
+        .map_err(|e| TtRunErr::Tool(format!("temporary file error: {e}")))?;
+    file.write_all(xrytt_text.as_bytes())
+        .and_then(|_| file.flush())
+        .map_err(|e| TtRunErr::Tool(format!("temporary file error: {e}")))?;
+
+    let child = Command::new(tt_bin)
+        .arg(&snap)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| TtRunErr::Tool(format!("cannot run xiryu-tt ({}): {e}", tt_bin.display())))?;
+
+    let (status, out_b, err_b) =
+        wait_child_cancellable_pred("xiryu-tt", child, None, cancelled)
+            .map_err(|e| TtRunErr::Tool(e.message().to_string()))?;
+
+    let stdout = String::from_utf8(out_b).map_err(|_| {
+        TtRunErr::Tool(format!(
+            "xiryu-tt wrote non-UTF-8 output (exit code {})",
+            format_exit_code(status)
+        ))
+    })?;
+    let stderr = String::from_utf8(err_b).map_err(|_| {
+        TtRunErr::Tool(format!(
+            "xiryu-tt wrote non-UTF-8 output (exit code {})",
+            format_exit_code(status)
+        ))
+    })?;
+
+    match status.code() {
+        Some(0) => Ok(("VERIFIED".to_string(), stdout.trim().to_string())),
+        Some(1) => {
+            let mut parts = Vec::new();
+            let o = stdout.trim();
+            let e = stderr.trim();
+            if !o.is_empty() {
+                parts.push(o);
+            }
+            if !e.is_empty() {
+                parts.push(e);
+            }
+            Ok(("REJECTED".to_string(), parts.join("\n")))
+        }
+        _ => Err(TtRunErr::Tool(abnormal_msg("xiryu-tt", status, &stderr))),
     }
 }
 
@@ -257,12 +406,15 @@ fn read_pipe_bytes(pipe: Option<impl std::io::Read>) -> Vec<u8> {
     buf
 }
 
-fn wait_child_cancellable(
+fn wait_child_cancellable_pred<F>(
     tool_name: &str,
     mut child: Child,
     stdin_bytes: Option<&[u8]>,
-    cfg: &SolverConfig,
-) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), SolveError> {
+    is_cancelled: F,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), SolveError>
+where
+    F: Fn() -> bool,
+{
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let stdin_pipe = child.stdin.take();
@@ -284,7 +436,7 @@ fn wait_child_cancellable(
         let h_err = s.spawn(move || read_pipe_bytes(stderr_pipe));
 
         let st = loop {
-            if cfg.is_cancelled() {
+            if is_cancelled() {
                 let _ = child.kill();
                 let _ = child.wait();
                 return (
@@ -324,7 +476,7 @@ fn wait_child_cancellable(
         (st, out_b, err_b, stdin_status)
     });
 
-    if cfg.is_cancelled() {
+    if is_cancelled() {
         return Err(SolveError::Tool(format!("{tool_name} cancelled")));
     }
     if let Err(msg) = stdin_err {
@@ -334,6 +486,15 @@ fn wait_child_cancellable(
         Some(st) => Ok((st, out_res, err_res)),
         None => Err(SolveError::Tool(format!("{tool_name} interrupted"))),
     }
+}
+
+fn wait_child_cancellable(
+    tool_name: &str,
+    child: Child,
+    stdin_bytes: Option<&[u8]>,
+    cfg: &SolverConfig,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), SolveError> {
+    wait_child_cancellable_pred(tool_name, child, stdin_bytes, || cfg.is_cancelled())
 }
 
 pub fn solve_and_certify(cfg: &SolverConfig, compiled: &CompiledCnf) -> Result<SolveOutcome, SolveError> {
