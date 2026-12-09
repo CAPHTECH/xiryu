@@ -872,7 +872,7 @@ impl<'a> ExprParser<'a> {
         }
         let Some(&di) = self.decl_by_name.get(&name) else {
             return Err(spec_err(
-                format!("Undeclared variable {name:?} in {tok:?}"),
+                format!("Undeclared variable '{name}' in '{tok}'"),
                 Some(self.line_no),
             ));
         };
@@ -1041,7 +1041,7 @@ impl<'a> ExprParser<'a> {
             }
             if !self.decl_by_name.contains_key(&name_tok) {
                 return Err(spec_err(
-                    format!("Undeclared variable {name_tok:?} in `{fn_name}(...)`"),
+                    format!("Undeclared variable '{name_tok}' in `{fn_name}(...)`"),
                     Some(self.line_no),
                 ));
             }
@@ -1165,7 +1165,7 @@ impl<'a> ExprParser<'a> {
             let orig = format!("{tok}{op}{val_tok}");
             let Some(&di) = self.decl_by_name.get(&name) else {
                 return Err(spec_err(
-                    format!("Undeclared variable {name:?} in {orig:?}"),
+                    format!("Undeclared variable '{name}' in '{orig}'"),
                     Some(self.line_no),
                 ));
             };
@@ -1192,7 +1192,7 @@ impl<'a> ExprParser<'a> {
                 }
                 let Some(&rdi) = self.decl_by_name.get(&rhs_name) else {
                     return Err(spec_err(
-                        format!("Undeclared variable {rhs_name:?} in {orig:?}"),
+                        format!("Undeclared variable '{rhs_name}' in '{orig}'"),
                         Some(self.line_no),
                     ));
                 };
@@ -1243,7 +1243,7 @@ impl<'a> ExprParser<'a> {
                 if is_name(&rhs_name) && (rhs_is_next || self.decl_by_name.contains_key(&rhs_name)) {
                     let Some(&rdi) = self.decl_by_name.get(&rhs_name) else {
                         return Err(spec_err(
-                            format!("Undeclared variable {rhs_name:?} in {orig:?}"),
+                            format!("Undeclared variable '{rhs_name}' in '{orig}'"),
                             Some(self.line_no),
                         ));
                     };
@@ -1326,7 +1326,7 @@ impl<'a> ExprParser<'a> {
 
         let Some(&di) = self.decl_by_name.get(&name) else {
             return Err(spec_err(
-                format!("Undeclared variable {name:?} in {tok:?}"),
+                format!("Undeclared variable '{name}' in '{tok}'"),
                 Some(self.line_no),
             ));
         };

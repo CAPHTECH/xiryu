@@ -28,7 +28,7 @@ const CTI_TITLE: &str = "Counterexample-to-Induction (CTI) Trace (Step 0 may be 
 const COMPLETENESS_TITLE: &str = "Simple Product Path Witness (completeness bound not yet reached):";
 
 #[derive(Debug)]
-enum DeclRunErr {
+pub(crate) enum DeclRunErr {
     Schema(String),
     Spec(String),
     Limit(String),
@@ -38,7 +38,7 @@ enum DeclRunErr {
 }
 
 impl DeclRunErr {
-    fn from_decl(e: DeclError) -> Self {
+    pub(crate) fn from_decl(e: DeclError) -> Self {
         match e.kind {
             DeclErrorKind::Schema => DeclRunErr::Schema(e.message),
             DeclErrorKind::Limit => DeclRunErr::Limit(e.message),
@@ -46,7 +46,7 @@ impl DeclRunErr {
         }
     }
 
-    fn to_json_pair(&self) -> (bool, Json) {
+    pub(crate) fn to_json_pair(&self) -> (bool, Json) {
         let (kind, msg) = match self {
             DeclRunErr::Schema(m) => ("schema", m.as_str()),
             DeclRunErr::Spec(m) => ("spec", m.as_str()),
@@ -64,7 +64,7 @@ impl DeclRunErr {
         )
     }
 
-    fn message(&self) -> &str {
+    pub(crate) fn message(&self) -> &str {
         match self {
             DeclRunErr::Schema(m)
             | DeclRunErr::Spec(m)
@@ -141,13 +141,13 @@ fn sem_expr_to_bexpr(
 }
 
 #[derive(Debug, Clone)]
-struct VarDisplayMeta {
-    label: String,
-    value_labels: Vec<String>,
+pub(crate) struct VarDisplayMeta {
+    pub(crate) label: String,
+    pub(crate) value_labels: Vec<String>,
 }
 
 /// Convert `SemObject` directly to `tv::BSemantics` plus display metadata (`label`, `value_labels`).
-fn sem_object_to_tv(sem: &SemObject) -> Result<(BSemantics, Vec<VarDisplayMeta>), String> {
+pub(crate) fn sem_object_to_tv(sem: &SemObject) -> Result<(BSemantics, Vec<VarDisplayMeta>), String> {
     let mode = Mode::parse(&sem.mode)?;
     let mut vars = Vec::with_capacity(sem.vars.len());
     let mut meta = Vec::with_capacity(sem.vars.len());
@@ -592,12 +592,14 @@ fn format_domain_trace_b(
     Ok(out)
 }
 
-struct ReachabilityResult {
-    truncated: bool,
-    fired_actions: HashSet<String>,
+pub(crate) struct ReachabilityResult {
+    pub(crate) explored_states: usize,
+    pub(crate) truncated: bool,
+    pub(crate) reached_wf_states: HashSet<String>,
+    pub(crate) fired_actions: HashSet<String>,
 }
 
-fn explore_reachability_b(
+pub(crate) fn explore_reachability_b(
     sem: &BSemantics,
     max_states: usize,
     timeout_s: f64,
@@ -617,10 +619,20 @@ fn explore_reachability_b(
         }
     });
 
+    let wf_idx = sem.vars.iter().position(|v| v.name == "wf_state");
     let mut seen: HashSet<Vec<usize>> = HashSet::new();
     let mut frontier: Vec<Vec<usize>> = Vec::new();
+    let mut reached_wf_states: HashSet<String> = HashSet::new();
     let mut fired_actions: HashSet<String> = HashSet::new();
     let mut truncated = false;
+
+    let mut record_wf = |st: &[usize]| {
+        if let Some(wi) = wf_idx {
+            if let Some(Val::Enum(ref s)) = sem.vars[wi].values.get(st[wi]) {
+                reached_wf_states.insert(s.clone());
+            }
+        }
+    };
 
     let res: Result<(), ExploreError> = (|| {
         let init_expr = fold(&BExpr::And(vec![sem.init.clone(), sem.assume.clone()]));
@@ -631,6 +643,7 @@ fn explore_reachability_b(
             if seen.len() >= max_states {
                 return Err(ExploreError::Budget(format!("more than {max_states} states")));
             }
+            record_wf(&st);
             seen.insert(st.clone());
             frontier.push(st);
         }
@@ -657,6 +670,7 @@ fn explore_reachability_b(
                         if seen.len() >= max_states {
                             return Err(ExploreError::Budget(format!("more than {max_states} states")));
                         }
+                        record_wf(&st2);
                         seen.insert(st2.clone());
                         nxt.push(st2);
                     }
@@ -674,18 +688,20 @@ fn explore_reachability_b(
         }
     }
     Ok(ReachabilityResult {
+        explored_states: seen.len(),
         truncated,
+        reached_wf_states,
         fired_actions,
     })
 }
 
-fn cross_check_explicit(
+pub(crate) fn cross_check_explicit(
     pipe_res: &VerifyOutput,
     sem: &BSemantics,
     final_steps: usize,
     max_states: usize,
     timeout_s: Option<f64>,
-) -> Result<Option<(usize, &'static str)>, DeclRunErr> {
+) -> Result<Option<(usize, &'static str, Option<usize>)>, DeclRunErr> {
     let explore_mode = match sem.mode {
         Mode::Bmc => "explore",
         Mode::Induction => "explore_induction",
@@ -799,28 +815,29 @@ fn cross_check_explicit(
     if let Some(m) = mismatch {
         return Err(DeclRunErr::DomainMismatch(m));
     }
-    Ok(Some((exp.states, exp.status)))
+    Ok(Some((exp.states, exp.status, exp.depth)))
 }
 
-struct CheckMeta {
-    decl_spec: DeclarativeSpec,
-    sem_final: BSemantics,
-    result_json: Json,
-    status: String,
-    detail: String,
+pub(crate) struct CheckMeta {
+    pub(crate) decl_spec: DeclarativeSpec,
+    pub(crate) sem_final: BSemantics,
+    pub(crate) result_json: Json,
+    pub(crate) status: String,
+    pub(crate) detail: String,
+    pub(crate) auto_steps_log: Vec<String>,
 }
 
-struct CheckParams<'a> {
-    base_dir: Option<&'a Path>,
-    source_name: Option<&'a str>,
-    auto_steps: Option<usize>,
-    require_reference: bool,
-    reference_timeout_s: Option<f64>,
-    max_states: usize,
-    disabled_macros: HashSet<String>,
-    expr_macro_overrides: HashMap<String, bool>,
-    disabled_effect_macros: HashSet<String>,
-    include_xry: bool,
+pub(crate) struct CheckParams<'a> {
+    pub(crate) base_dir: Option<&'a Path>,
+    pub(crate) source_name: Option<&'a str>,
+    pub(crate) auto_steps: Option<usize>,
+    pub(crate) require_reference: bool,
+    pub(crate) reference_timeout_s: Option<f64>,
+    pub(crate) max_states: usize,
+    pub(crate) disabled_macros: HashSet<String>,
+    pub(crate) expr_macro_overrides: HashMap<String, bool>,
+    pub(crate) disabled_effect_macros: HashSet<String>,
+    pub(crate) include_xry: bool,
 }
 
 impl Default for CheckParams<'_> {
@@ -840,7 +857,7 @@ impl Default for CheckParams<'_> {
     }
 }
 
-fn verify_one_decl(
+pub(crate) fn verify_one_decl(
     cfg: &SolverConfig,
     schema: &DeclarativeSchema,
     spec_text: &str,
@@ -1037,6 +1054,7 @@ fn verify_one_decl(
             result_json: j,
             status: pipe_res.status.to_string(),
             detail: pipe_res.detail,
+            auto_steps_log,
         });
     }
 
@@ -1122,6 +1140,7 @@ fn verify_one_decl(
                 result_json: j,
                 status: "INCONCLUSIVE".to_string(),
                 detail,
+                auto_steps_log,
             });
         }
         let (assurance, exp_note) = if is_verdict {
@@ -1154,10 +1173,11 @@ fn verify_one_decl(
             result_json: j,
             status: pipe_res.status.to_string(),
             detail,
+            auto_steps_log,
         });
     }
 
-    let (exp_states, exp_status) = exp.unwrap();
+    let (exp_states, exp_status, _exp_depth) = exp.unwrap();
     if decl_spec.mode == "ltl" && exp_status == "VIOLATION" && pipe_res.status == "VERIFIED" {
         let detail = format!(
             "NO LASSO WITHIN {final_steps} STEPS (bounded LTL), but explicit search found an infinite fair counterexample beyond this bound ({exp_states} states); increase `{}` or use `mode ltl_complete`; 1-step TV passed ({tv_summary})",
@@ -1180,6 +1200,7 @@ fn verify_one_decl(
             result_json: j,
             status: "INCONCLUSIVE".to_string(),
             detail,
+            auto_steps_log,
         });
     }
 
@@ -1230,6 +1251,7 @@ fn verify_one_decl(
         result_json: j,
         status: pipe_res.status.to_string(),
         detail: final_detail,
+        auto_steps_log,
     })
 }
 
@@ -1273,7 +1295,7 @@ fn parse_bool_map(j: Option<&Json>) -> Result<HashMap<String, bool>, DeclRunErr>
     Ok(out)
 }
 
-fn load_schema_from_payload(payload: &Json) -> Result<DeclarativeSchema, DeclRunErr> {
+pub(crate) fn load_schema_from_payload(payload: &Json) -> Result<DeclarativeSchema, DeclRunErr> {
     let source = payload
         .get("schema_source")
         .and_then(Json::as_str)
@@ -1962,7 +1984,7 @@ fn auto_discover_kernel() -> Result<PathBuf, String> {
     })
 }
 
-fn make_cli_solver_config(
+pub(crate) fn make_cli_solver_config(
     cadical: Option<PathBuf>,
     kernel: Option<PathBuf>,
     threads: usize,

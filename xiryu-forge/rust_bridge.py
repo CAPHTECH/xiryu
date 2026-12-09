@@ -33,7 +33,7 @@ import runner
 from runner import SolverError, ToolError, ToolNotFoundError, VerifyResult, XiryuError
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-FORGE_PROTOCOL = "xiryu-forge protocol 4"
+FORGE_PROTOCOL = "xiryu-forge protocol 5"
 STALE_FORGE_MSG = "xiryu-forge binary is stale or incompatible; run cd xiryu-forge-rs && cargo build --release"
 _forge_protocol_ok: set[tuple] = set()
 _WORKER_LOCK = threading.Lock()
@@ -1306,3 +1306,105 @@ def decl_gate_rust(
         kernel_protocol_verified=True,
     )
     return bool(data["passed"]), dict(data["report"]), [str(x) for x in data.get("logs", ())]
+
+
+def meta_xry_rust(
+    resolved_lines: list[Any],
+    cadical_path: str,
+    kernel_path: str,
+    *,
+    depth: int | None = None,
+    check_properties: bool = False,
+    traceability: bool = False,
+    include_json_report: bool = False,
+    check_liveness_support: bool = False,
+    check_reachability: bool = False,
+    forge_bin_path: Path | None = None,
+) -> dict[str, Any]:
+    """Run raw `.xry` mutation audit (`meta-xry`) via `xiryu-forge`."""
+    payload: dict[str, Any] = {
+        "resolved_lines": [
+            {
+                "text": str(sl.text),
+                "line_no": int(sl.line_no),
+                "file": sl.file,
+            }
+            for sl in resolved_lines
+        ],
+        "depth": int(depth) if depth is not None else None,
+        "check_properties": bool(check_properties),
+        "traceability": bool(traceability),
+        "include_json_report": bool(include_json_report),
+        "check_liveness_support": bool(check_liveness_support),
+        "check_reachability": bool(check_reachability),
+    }
+    return _invoke_forge(
+        "meta-xry",
+        payload,
+        forge_bin_path=forge_bin_path,
+        cadical_path=cadical_path,
+        kernel_path=kernel_path,
+        threads=_default_threads(),
+        kernel_protocol_verified=True,
+    )
+
+
+def decl_meta_rust(
+    schema_source: str | Path,
+    spec_text: str,
+    cadical_path: str,
+    kernel_path: str,
+    *,
+    base_dir: Path | None = None,
+    source_name: str | None = None,
+    templates_dir: Path | None = None,
+    depth: int | None = None,
+    auto_steps: int | None = None,
+    jobs: int | None = None,
+    strict: bool = False,
+    verify_mutants_tv: bool = False,
+    no_reachability: bool = False,
+    check_properties: bool = False,
+    traceability: bool = False,
+    include_json_report: bool = False,
+    check_liveness_support: bool = False,
+    check_reachability: bool = False,
+    reachability_max_states: int = 50_000,
+    reachability_timeout_s: float = 30.0,
+    mutant_timeout_s: float = 60.0,
+    forge_bin_path: Path | None = None,
+) -> dict[str, Any]:
+    """Run declarative mutation audit (`decl-meta`) via `xiryu-forge`."""
+    import declarative_schema
+
+    tdir = templates_dir if templates_dir is not None else declarative_schema.TEMPLATES_DIR
+    payload: dict[str, Any] = {
+        "schema_source": str(schema_source),
+        "spec_text": spec_text,
+        "base_dir": str(base_dir) if base_dir is not None else None,
+        "source_name": source_name,
+        "templates_dir": str(tdir),
+        "depth": int(depth) if depth is not None else None,
+        "auto_steps": int(auto_steps) if auto_steps is not None else None,
+        "jobs": int(jobs) if jobs is not None else None,
+        "strict": bool(strict),
+        "verify_mutants_tv": bool(verify_mutants_tv),
+        "no_reachability": bool(no_reachability),
+        "check_properties": bool(check_properties),
+        "traceability": bool(traceability),
+        "include_json_report": bool(include_json_report),
+        "check_liveness_support": bool(check_liveness_support),
+        "check_reachability": bool(check_reachability),
+        "reachability_max_states": int(reachability_max_states),
+        "reachability_timeout_s": float(reachability_timeout_s),
+        "mutant_timeout_s": float(mutant_timeout_s),
+    }
+    return _invoke_forge(
+        "decl-meta",
+        payload,
+        forge_bin_path=forge_bin_path,
+        cadical_path=cadical_path,
+        kernel_path=kernel_path,
+        threads=_default_threads(),
+        kernel_protocol_verified=True,
+    )
