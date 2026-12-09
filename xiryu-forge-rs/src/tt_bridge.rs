@@ -546,19 +546,20 @@ pub fn parse_nat_var_str(raw: &str) -> Result<NatVarSpec, BridgeErr> {
 fn parse_big_bound_str(j: &Json, name: &str) -> Result<String, BridgeErr> {
     match j {
         Json::Int(n) => Ok(n.to_string()),
-        Json::Str(s) => {
-            let trimmed = s.trim();
-            let digits = trimmed.strip_prefix('-').unwrap_or(trimmed);
-            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-                Ok(trimmed.to_string())
-            } else {
-                Err(BridgeErr::Xiryu(format!(
-                    "invalid --nat-var '{name}': bounds must be non-bool integers"
-                )))
+        Json::Object(_) => {
+            if let Some(Json::Str(s)) = j.get("__xiryu_bigint__") {
+                let trimmed = s.trim();
+                let digits = trimmed.strip_prefix('-').unwrap_or(trimmed);
+                if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return Ok(trimmed.to_string());
+                }
             }
+            Err(BridgeErr::Xiryu(format!(
+                "invalid --nat-var '{name}': bounds must be non-negative integers in 0..{MAX_NAT_BOUND}"
+            )))
         }
         _ => Err(BridgeErr::Xiryu(format!(
-            "invalid --nat-var '{name}': bounds must be non-bool integers"
+            "invalid --nat-var '{name}': bounds must be non-negative integers in 0..{MAX_NAT_BOUND}"
         ))),
     }
 }
@@ -2685,7 +2686,7 @@ fn validate_theorem_name(name: &str, existing: &HashSet<String>) -> Result<Strin
     validate_no_control_chars(name, "theorem name")?;
     if name.is_empty() || !is_ascii_ident(name) {
         return Err(BridgeErr::Xiryu(format!(
-            "invalid theorem name {}: must match `[A-Za-z_][A-Za-z0-9_]*`",
+            "invalid theorem name {}: expected `[A-Za-z_][A-Za-z0-9_]*`",
             py_repr(name)
         )));
     }

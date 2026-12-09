@@ -239,6 +239,7 @@ class RustTtBridgeParityTest(unittest.TestCase):
             ["prove", "--nat-var", "a=0..16", "--nat-var", "b=0..15", "--equiv", "a == b", "true"],
             ["prove", "--nat-var", "bad..=0..1", "--equiv", "true", "true"],
             ["prove", "--name", "b2n", "--equiv", "true", "true"],
+            ["prove", "--name", "bad-name", "--equiv", "true", "true"],
             ["prove", "--domain", "nonexistent_domain", "--equiv", "true", "true"],
             ["prove", "--domain", "sql_migration", "--equiv", "true", "true"],
         ]
@@ -402,18 +403,11 @@ class RustTtBridgeParityTest(unittest.TestCase):
             ],
             expected_rc=0,
         )
-        # Note: Python tokenizes `é` as Unicode isalpha and rejects it in validate_flag_arg;
-        # Rust rejects non-ASCII identifiers strictly in the ASCII tokenizer (M3).
-        # Both must fail cleanly with rc=2 (never Rust panic / exit 101).
-        for use_rust in (False, True):
-            p_err = _run_xiryu(
-                ["prove", "--domain", "workflow", "--equiv", "forbid_flag(é)", "true"],
-                use_rust=use_rust,
-            )
-            self.assertEqual(p_err.returncode, 2, p_err.stderr)
-            self.assertIn("[xiryu] ERROR:", p_err.stderr)
-            self.assertNotIn("unexpected code 101", p_err.stderr)
-        for bad_ident in ("a\u093e", "Ⓐ"):
+        self._assert_cli_parity(
+            lambda _out: ["prove", "--domain", "workflow", "--equiv", "forbid_flag(é)", "true"],
+            expected_rc=2,
+        )
+        for bad_ident in ("é", "café", "α", "日本", "a\u093e", "Ⓐ"):
             self._assert_cli_parity(
                 lambda _out, s=bad_ident: ["prove", "--equiv", s, s],
                 expected_rc=2,
@@ -422,6 +416,19 @@ class RustTtBridgeParityTest(unittest.TestCase):
             lambda out: ["prove", "--equiv", "a   and   b", "b and a", "-o", out],
             expected_rc=0,
         )
+
+        # Bare string bound must be rejected on both paths; huge int bound must raise XiryuError
+        bare_str_nv = (tt_bridge.NatVarSpec("n", 0, "3"),)  # type: ignore[arg-type]
+        for use_rust, env_patch in (
+            (False, {"XIRYU_NO_RUST_FORGE": "1"}),
+            (True, {"XIRYU_REQUIRE_RUST_FORGE": "1"}),
+        ):
+            with mock.patch.dict(os.environ, env_patch, clear=False):
+                os.environ.pop(
+                    "XIRYU_REQUIRE_RUST_FORGE" if not use_rust else "XIRYU_NO_RUST_FORGE", None
+                )
+                with self.assertRaises(tt_bridge.XiryuError):
+                    tt_bridge.synthesize_proof("equiv", "true", "true", nat_vars=bare_str_nv)
 
         # Huge NatVarSpec bound parity (must raise XiryuError cleanly without ToolError / req_id mismatch)
         huge_nv = (tt_bridge.NatVarSpec("n", 0, 10**30),)

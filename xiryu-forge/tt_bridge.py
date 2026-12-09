@@ -553,7 +553,7 @@ def _tokenize_expr(raw: str, *, allow_nat: bool = False) -> list[_Tok]:
                 raise XiryuError(
                     f"non-boolean integer literal {lit!r} is not supported in boolean proof synthesis (use `true` or `false`)"
                 )
-            if j < n and (raw[j].isalpha() or raw[j] == "_"):
+            if j < n and ((raw[j].isascii() and raw[j].isalpha()) or raw[j] == "_"):
                 raise XiryuError(
                     f"invalid numeric token `{raw[i : j + 1]}` in {raw!r}; write `{lit} * ...` for multiplication"
                 )
@@ -563,9 +563,9 @@ def _tokenize_expr(raw: str, *, allow_nat: bool = False) -> list[_Tok]:
             toks.append(_Tok("INT", lit, i, j))
             i = j
             continue
-        if ch.isalpha() or ch == "_":
+        if (ch.isascii() and ch.isalpha()) or ch == "_":
             j = i
-            while j < n and (raw[j].isalnum() or raw[j] == "_"):
+            while j < n and ((raw[j].isascii() and raw[j].isalnum()) or raw[j] == "_"):
                 j += 1
             toks.append(_Tok("IDENT", raw[i:j], i, j))
             i = j
