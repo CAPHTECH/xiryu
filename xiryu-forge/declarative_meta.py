@@ -162,6 +162,7 @@ def _is_config_bool_name(name: str, is_included: bool) -> bool:
 
 
 def _parse_allow_redundant_mode(text: str) -> str | None:
+    text = text.split("#:", 1)[0]
     if _ALLOW_REDUNDANT_ALL_RE.search(text):
         return "all"
     if _ALLOW_REDUNDANT_RE.search(text):

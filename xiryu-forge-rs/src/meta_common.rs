@@ -58,6 +58,7 @@ pub fn is_py_printable(ch: char) -> bool {
 }
 
 fn has_directive_tag(text: &str, needle: &str, allow_trailing_colon: bool) -> bool {
+    let text = text.split("#:").next().unwrap_or(text);
     let bytes = text.as_bytes();
     let nbytes = needle.as_bytes();
     if bytes.len() < nbytes.len() {
@@ -904,11 +905,18 @@ mod tests {
 
         assert!(has_allow_stronger("# meta:allow-stronger: intentional"));
         assert!(!has_allow_stronger("# foo_meta:allow-stronger"));
+        assert!(!has_allow_stronger("#: meta:allow-stronger description"));
+        assert!(!has_allow_stronger("# note #: meta:allow-stronger"));
+        assert!(has_allow_stronger("# meta:allow-stronger #: note"));
 
         assert!(has_allow_redundant_xry("# meta:allow-redundant: reason"));
+        assert!(!has_allow_redundant_xry("#: meta:allow-redundant"));
         assert!(has_allow_redundant_decl("# meta:allow-redundant"));
         assert!(!has_allow_redundant_decl("# meta:allow-redundant:all"));
+        assert!(!has_allow_redundant_decl("#: meta:allow-redundant"));
+        assert!(!has_allow_redundant_decl("# desc #: meta:allow-redundant"));
         assert!(has_allow_redundant_all("# meta:allow-redundant:all"));
+        assert!(!has_allow_redundant_all("#: meta:allow-redundant:all"));
 
         assert_eq!(printable("ok_α\n\t\x07"), "ok_α\\u{a}\\u{9}\\u{7}");
         assert!(!is_py_printable('\u{00a0}'));
