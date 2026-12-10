@@ -374,6 +374,113 @@ class InstallScriptTest(unittest.TestCase):
             self.assertTrue((checkout / "xiryu-kernel/target/release/xiryu-tt").is_file())
             self.assertFalse((checkout / "xiryu-forge-rs/target/release/xiryu-forge").exists())
 
+    def test_prebuilt_native_xiryu_installs_with_zero_python(self) -> None:
+        plat = _host_platform()
+        if plat is None or shutil.which("curl") is None:
+            self.skipTest("host platform mapping or curl unavailable")
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            checkout = td_path / "checkout"
+            self._prepare_prebuilt_checkout(checkout)
+
+            rel_dir = td_path / "release_assets"
+            rel_dir.mkdir()
+            stage = td_path / "stage"
+            stage.mkdir()
+            k_bin = stage / "xiryu-kernel"
+            tt_bin = stage / "xiryu-tt"
+            fg_bin = stage / "xiryu-forge"
+            cli_bin = stage / "xiryu"
+            k_bin.write_text("#!/bin/sh\necho 'xiryu-kernel protocol 2'\n", encoding="utf-8")
+            tt_bin.write_text("#!/bin/sh\necho 'xiryu-tt protocol 2'\n", encoding="utf-8")
+            fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 8'\n", encoding="utf-8")
+            cli_bin.write_text("#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then echo 'xiryu 0.3.2'; fi\n", encoding="utf-8")
+            for p in (k_bin, tt_bin, fg_bin, cli_bin):
+                os.chmod(p, 0o755)
+
+            k_archive = f"xiryu-kernels-{plat}.tar.gz"
+            k_path = rel_dir / k_archive
+            with tarfile.open(k_path, "w:gz") as tf:
+                tf.add(k_bin, arcname="xiryu-kernel")
+                tf.add(tt_bin, arcname="xiryu-tt")
+
+            f_archive = f"xiryu-forge-{plat}.tar.gz"
+            f_path = rel_dir / f_archive
+            with tarfile.open(f_path, "w:gz") as tf:
+                tf.add(fg_bin, arcname="xiryu-forge")
+                tf.add(cli_bin, arcname="xiryu")
+
+            k_digest = hashlib.sha256(k_path.read_bytes()).hexdigest()
+            f_digest = hashlib.sha256(f_path.read_bytes()).hexdigest()
+            (rel_dir / "SHA256SUMS.txt").write_text(
+                f"{k_digest}  {k_archive}\n{f_digest}  {f_archive}\n",
+                encoding="utf-8",
+            )
+
+            # Poison cargo, python3, and python on PATH to prove zero Python / Cargo dependency.
+            poison = td_path / "poison"
+            poison.mkdir()
+            for blocked in ("cargo", "python3", "python"):
+                b = poison / blocked
+                b.write_text(f"#!/bin/sh\necho 'UNEXPECTED CALL TO {blocked}' >&2\nexit 99\n", encoding="utf-8")
+                os.chmod(b, 0o755)
+
+            prefix = td_path / "prefix"
+            env = {
+                **os.environ,
+                "PATH": f"{poison}{os.pathsep}{os.environ.get('PATH', '')}",
+                "XIRYU_RELEASE_BASE_URL": rel_dir.as_uri(),
+            }
+            env.pop("XIRYU_CADICAL", None)
+
+            proc = subprocess.run(
+                ["sh", str(checkout / "install.sh"), "--prefix", str(prefix), "--prebuilt"],
+                cwd=checkout,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertNotIn("UNEXPECTED CALL", proc.stderr)
+            self.assertTrue((checkout / "xiryu-forge-rs/target/release/xiryu").is_file())
+            ver = subprocess.run([str(prefix / "bin" / "xiryu"), "--version"], env=env, cwd=td_path, capture_output=True, text=True)
+            self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
+            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.2")
+
+            # Path traversal / symlink member inside forge tarball must fail closed without Python
+            sym_path = stage / "xiryu-forge-sym"
+            os.symlink("/bin/sh", sym_path)
+            with tarfile.open(f_path, "w:gz") as tf:
+                tf.add(fg_bin, arcname="xiryu-forge")
+                tf.add(sym_path, arcname="../evil")
+            sym_digest = hashlib.sha256(f_path.read_bytes()).hexdigest()
+            (rel_dir / "SHA256SUMS.txt").write_text(
+                f"{k_digest}  {k_archive}\n{sym_digest}  {f_archive}\n",
+                encoding="utf-8",
+            )
+            shutil.rmtree(checkout / "xiryu-kernel/target")
+            shutil.rmtree(checkout / "xiryu-forge-rs/target")
+            bad_sym = subprocess.run(
+                ["sh", str(checkout / "install.sh"), "--prefix", str(prefix), "--prebuilt"],
+                cwd=checkout,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad_sym.returncode, 0, bad_sym.stdout + bad_sym.stderr)
+            self.assertIn("unexpected archive member", bad_sym.stderr)
+            self.assertFalse((checkout / "xiryu-forge-rs/target/release/xiryu").exists())
+
+    def test_install_ps1_exists_and_declares_prebuilt_contract(self) -> None:
+        ps1 = REPO / "install.ps1"
+        self.assertTrue(ps1.is_file())
+        text = ps1.read_text(encoding="utf-8")
+        self.assertIn("xiryu-kernels-windows-x86_64.zip", text)
+        self.assertIn("xiryu-forge-windows-x86_64.zip", text)
+        self.assertIn("Get-FileHash", text)
+        self.assertIn("xiryu.exe", text)
+
 
 if __name__ == "__main__":
     unittest.main()

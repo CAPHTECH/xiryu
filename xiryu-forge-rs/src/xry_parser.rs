@@ -1641,8 +1641,15 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
             }
             seen_mode = true;
             let raw_mode = rest.trim();
-            mode = Mode::parse(raw_mode)
-                .map_err(|_| spec_err(format!("Unknown mode {}", py_repr(raw_mode)), Some(loc)))?;
+            mode = Mode::parse(raw_mode).map_err(|_| {
+                spec_err(
+                    format!(
+                        "Unknown mode {} (expected one of: bmc, induction, ltl, ltl_complete)",
+                        py_repr(raw_mode)
+                    ),
+                    Some(loc),
+                )
+            })?;
         } else if let Some(rest) = line.strip_prefix("steps ") {
             let arg = rest.trim();
             if !is_digits(arg) {

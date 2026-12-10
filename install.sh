@@ -1,5 +1,5 @@
 #!/bin/sh
-# One-command installer for xiryu (犀龍)
+# One-command installer for xiryu (犀龍) — zero Python required for native binaries.
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh
 #   ./install.sh [OPTIONS]
@@ -22,7 +22,7 @@ Usage:
   install.sh [OPTIONS]
 
 Options:
-  --prefix DIR         Install the `xiryu` CLI wrapper into DIR/bin/xiryu
+  --prefix DIR         Install the `xiryu` CLI entrypoint into DIR/bin/xiryu
                        (default: ${XIRYU_PREFIX:-$HOME/.local})
   --install-dir DIR    Clone/update directory for remote installs
                        (default: <prefix>/share/xiryu)
@@ -31,7 +31,7 @@ Options:
   --prebuilt           Download SHA-256-verified prebuilt binaries from GitHub Releases
   --build-from-source  Build release kernels locally with `cargo build --release`
   --debug              Build debug kernels (`cargo build`) instead of release
-  --no-build           Skip installing or building the Rust kernels
+  --no-build           Skip installing or building the Rust binaries
   --install-skill      Also install the AI agent skill to ${XIRYU_SKILL_DIR:-$HOME/.agents/skills/xiryu}
   --uninstall          Remove <prefix>/bin/xiryu (and managed clone if created by install.sh)
   -h, --help           Show this help message and exit
@@ -79,133 +79,239 @@ detect_platform() {
   esac
 }
 
-check_sha256_entry() {
-  python3 - "$1" "$2" <<'PYEOF'
-import sys
+sha256_of_file() {
+  target_file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$target_file" | awk '{print tolower($1)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$target_file" | awk '{print tolower($1)}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "$target_file" | awk '{print tolower($NF)}'
+  else
+    die "Missing SHA-256 verification tool (need sha256sum, shasum, or openssl)"
+  fi
+}
 
-sums_path, archive_name = sys.argv[1], sys.argv[2]
-matches = []
-with open(sums_path, "r", encoding="utf-8") as fh:
-    for raw in fh:
-        parts = raw.strip().split(None, 1)
-        if len(parts) != 2:
-            continue
-        digest, fname = parts[0].lower(), parts[1].lstrip("*").strip()
-        if fname == archive_name or fname.endswith("/" + archive_name):
-            matches.append(digest)
-
-if not matches:
-    sys.exit(10)
-if len(matches) > 1:
-    sys.stderr.write(f"[xiryu-install] ERROR: multiple SHA-256 entries for {archive_name} in SHA256SUMS.txt\n")
-    sys.exit(2)
-expected = matches[0]
-if len(expected) != 64 or any(ch not in "0123456789abcdef" for ch in expected):
-    sys.stderr.write(f"[xiryu-install] ERROR: invalid SHA-256 digest for {archive_name} in SHA256SUMS.txt\n")
-    sys.exit(2)
-PYEOF
+# Print validated expected lowercase SHA-256 digest on stdout; exit 10 if absent, exit 2 on malformed manifest.
+lookup_sha256_entry() {
+  sums_path="$1"
+  archive_name="$2"
+  awk -v target="$archive_name" '
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      if (match(line, /^[ \t]*([^ \t]+)[ \t]+(.+)$/)) {
+        # Split manually in POSIX awk
+        sub(/^[ \t]+/, "", line)
+        idx = index(line, " ")
+        tidx = index(line, "\t")
+        if (tidx > 0 && (idx == 0 || tidx < idx)) idx = tidx
+        if (idx > 0) {
+          digest = tolower(substr(line, 1, idx - 1))
+          fname = substr(line, idx + 1)
+          sub(/^[ \t]+/, "", fname)
+          if (substr(fname, 1, 1) == "*") fname = substr(fname, 2)
+          sub(/^[ \t]+/, "", fname)
+          sub(/[ \t]+$/, "", fname)
+          n = length(fname)
+          tn = length(target)
+          if (fname == target || (n > tn + 1 && substr(fname, n - tn) == "/" target)) {
+            count++
+            found = digest
+          }
+        }
+      }
+    }
+    END {
+      if (count == 0) exit 10
+      if (count > 1) {
+        printf "[xiryu-install] ERROR: multiple SHA-256 entries for %s in SHA256SUMS.txt\n", target > "/dev/stderr"
+        exit 2
+      }
+      if (length(found) != 64 || found !~ /^[0-9a-f]+$/) {
+        printf "[xiryu-install] ERROR: invalid SHA-256 digest for %s in SHA256SUMS.txt\n", target > "/dev/stderr"
+        exit 2
+      }
+      print found
+    }
+  ' "$sums_path"
 }
 
 verify_archive_sha256() {
-  python3 - "$1" "$2" "$3" <<'PYEOF'
-import hashlib
-import sys
+  sums_path="$1"
+  archive_path="$2"
+  archive_name="$3"
 
-sums_path, archive_path, archive_name = sys.argv[1], sys.argv[2], sys.argv[3]
-matches = []
-with open(sums_path, "r", encoding="utf-8") as fh:
-    for raw in fh:
-        parts = raw.strip().split(None, 1)
-        if len(parts) != 2:
-            continue
-        digest, fname = parts[0].lower(), parts[1].lstrip("*").strip()
-        if fname == archive_name or fname.endswith("/" + archive_name):
-            matches.append(digest)
+  entry_rc=0
+  expected="$(lookup_sha256_entry "$sums_path" "$archive_name")" || entry_rc=$?
+  if [ "$entry_rc" -eq 10 ]; then
+    printf '[xiryu-install] ERROR: missing SHA-256 entry for %s in SHA256SUMS.txt\n' "$archive_name" >&2
+    return 2
+  elif [ "$entry_rc" -ne 0 ]; then
+    return 2
+  fi
 
-if not matches:
-    sys.stderr.write(f"[xiryu-install] ERROR: missing SHA-256 entry for {archive_name} in SHA256SUMS.txt\n")
-    sys.exit(2)
-if len(matches) > 1:
-    sys.stderr.write(f"[xiryu-install] ERROR: multiple SHA-256 entries for {archive_name} in SHA256SUMS.txt\n")
-    sys.exit(2)
-expected = matches[0]
-if len(expected) != 64 or any(ch not in "0123456789abcdef" for ch in expected):
-    sys.stderr.write(f"[xiryu-install] ERROR: invalid SHA-256 digest for {archive_name} in SHA256SUMS.txt\n")
-    sys.exit(2)
+  actual="$(sha256_of_file "$archive_path")"
+  if [ "$actual" != "$expected" ]; then
+    printf '[xiryu-install] ERROR: SHA-256 checksum mismatch for %s: expected %s, got %s\n' "$archive_name" "$expected" "$actual" >&2
+    return 3
+  fi
+  return 0
+}
 
-h = hashlib.sha256()
-with open(archive_path, "rb") as fh:
-    while True:
-        chunk = fh.read(65536)
-        if not chunk:
-            break
-        h.update(chunk)
-
-actual = h.hexdigest().lower()
-if actual != expected:
-    sys.stderr.write(
-        f"[xiryu-install] ERROR: SHA-256 checksum mismatch for {archive_name}: "
-        f"expected {expected}, got {actual}\n"
-    )
-    sys.exit(3)
-PYEOF
+csv_sort_unique() {
+  printf '%s\n' "$1" | tr ',' '\n' | awk 'NF > 0 && !seen[$0]++ { print $0 }' | sort | tr '\n' ',' | sed 's/,$//'
 }
 
 safe_extract_binaries() {
-  python3 - "$1" "$2" "$3" <<'PYEOF'
-import os
-import shutil
-import sys
-import tarfile
-from pathlib import Path
+  archive_path="$1"
+  out_dir="$2"
+  allowed_primary="$3"
+  allowed_alt="${4:-}"
 
-archive_path = Path(sys.argv[1])
-out_dir = Path(sys.argv[2])
-allowed = {name for name in sys.argv[3].split(",") if name}
-seen = set()
+  norm_primary="$(csv_sort_unique "$allowed_primary")"
+  norm_alt=""
+  if [ -n "$allowed_alt" ]; then
+    norm_alt="$(csv_sort_unique "$allowed_alt")"
+  fi
 
-with tarfile.open(archive_path, "r:gz") as tf:
-    members = tf.getmembers()
-    to_extract = []
-    for m in members:
-        clean_name = m.name[2:] if m.name.startswith("./") else m.name
-        if clean_name in ("", "."):
-            continue
-        if clean_name not in allowed or clean_name in seen or "/" in clean_name or not m.isreg():
-            sys.stderr.write(f"[xiryu-install] ERROR: unexpected archive member: {m.name!r}\n")
-            sys.exit(4)
-        seen.add(clean_name)
-        to_extract.append((m, clean_name))
+  list_file="$(mktemp "${TMPDIR:-/tmp}/xiryu-tarlist.XXXXXX")" || return 4
+  vlist_file="$(mktemp "${TMPDIR:-/tmp}/xiryu-tarv.XXXXXX")" || { rm -f -- "$list_file"; return 4; }
+  clean_file="$(mktemp "${TMPDIR:-/tmp}/xiryu-tarclean.XXXXXX")" || { rm -f -- "$list_file" "$vlist_file"; return 4; }
+  stage_dir="$out_dir/.xiryu-stage.$$"
 
-    if seen != allowed:
-        missing = sorted(allowed - seen)
-        sys.stderr.write(f"[xiryu-install] ERROR: incomplete binary archive (missing: {', '.join(missing)})\n")
-        sys.exit(4)
+  cleanup_extract() {
+    rm -f -- "$list_file" "$vlist_file" "$clean_file"
+    rm -rf -- "$stage_dir"
+  }
 
-    staged = []
-    try:
-        for m, clean_name in to_extract:
-            src = tf.extractfile(m)
-            if src is None:
-                sys.stderr.write(f"[xiryu-install] ERROR: unreadable archive member: {m.name!r}\n")
-                sys.exit(4)
-            dest = out_dir / clean_name
-            tmp_dest = out_dir / f".{clean_name}.tmp.{os.getpid()}"
-            with src, open(tmp_dest, "wb") as dst:
-                shutil.copyfileobj(src, dst)
-            os.chmod(tmp_dest, 0o755)
-            staged.append((tmp_dest, dest))
-        for tmp_dest, dest in staged:
-            os.replace(tmp_dest, dest)
-    except BaseException:
-        for tmp_dest, _ in staged:
-            try:
-                if tmp_dest.exists():
-                    tmp_dest.unlink()
-            except OSError:
-                pass
-        raise
-PYEOF
+  if ! tar -ztf "$archive_path" >"$list_file" 2>/dev/null || ! tar -ztvf "$archive_path" >"$vlist_file" 2>/dev/null; then
+    cleanup_extract
+    printf '[xiryu-install] ERROR: unreadable tar archive %s\n' "$archive_path" >&2
+    return 4
+  fi
+
+  # Verify tar member types (no symlinks, hardlinks, devices, FIFOs, or subdirs)
+  if ! awk '
+    {
+      ft = substr($1, 1, 1)
+      if (ft != "-" && ft != "d") exit 1
+    }
+  ' "$vlist_file"; then
+    cleanup_extract
+    printf '[xiryu-install] ERROR: unexpected archive member in %s (non-regular entry)\n' "$archive_path" >&2
+    return 4
+  fi
+
+  # Validate member paths & record accepted member list BEFORE sorting so awk exit 4 is never masked
+  awk -v vfile="$vlist_file" '
+    BEGIN {
+      vi = 0
+      while ((getline vl < vfile) > 0) {
+        vi++
+        vtype[vi] = substr(vl, 1, 1)
+      }
+      close(vfile)
+      early_exit = 0
+    }
+    {
+      raw = $0
+      sub(/\r$/, "", raw)
+      if (raw == "" || raw == "." || raw == "./") next
+      clean = raw
+      if (substr(clean, 1, 2) == "./") clean = substr(clean, 3)
+      if (clean == "" || clean == ".") next
+      if (index(clean, "/") > 0 || clean == "..") {
+        printf "[xiryu-install] ERROR: unexpected archive member: %s\n", raw > "/dev/stderr"
+        early_exit = 4
+        exit 4
+      }
+      if (vtype[NR] != "-") {
+        printf "[xiryu-install] ERROR: unexpected archive member: %s\n", raw > "/dev/stderr"
+        early_exit = 4
+        exit 4
+      }
+      if (seen[clean]++) {
+        printf "[xiryu-install] ERROR: unexpected archive member: %s\n", raw > "/dev/stderr"
+        early_exit = 4
+        exit 4
+      }
+      members[++n] = clean
+    }
+    END {
+      if (early_exit != 0) exit early_exit
+      if (NR != vi) {
+        printf "[xiryu-install] ERROR: archive member count mismatch\n" > "/dev/stderr"
+        exit 4
+      }
+      for (i = 1; i <= n; i++) printf "%s\n", members[i]
+    }
+  ' "$list_file" >"$clean_file" || {
+    cleanup_extract
+    return 4
+  }
+  seen_csv="$(sort "$clean_file" | tr '\n' ',' | sed 's/,$//')"
+
+  # Verify every listed path was accepted against either primary or alt allowed set
+  matched_set=""
+  if [ "$seen_csv" = "$norm_primary" ]; then
+    matched_set="$norm_primary"
+  elif [ -n "$norm_alt" ] && [ "$seen_csv" = "$norm_alt" ]; then
+    matched_set="$norm_alt"
+  else
+    # Determine exact rejection message matching contract: unexpected member first, else missing.
+    bad_member=""
+    all_allowed="$norm_primary${norm_alt:+,$norm_alt}"
+    old_ifs="$IFS"
+    IFS=','
+    for m in $seen_csv; do
+      is_allowed=0
+      for a in $all_allowed; do
+        if [ "$m" = "$a" ]; then
+          is_allowed=1
+          break
+        fi
+      done
+      if [ "$is_allowed" -eq 0 ]; then
+        bad_member="$m"
+        break
+      fi
+    done
+    IFS="$old_ifs"
+    cleanup_extract
+    if [ -n "$bad_member" ]; then
+      printf '[xiryu-install] ERROR: unexpected archive member: %s\n' "$bad_member" >&2
+    else
+      printf '[xiryu-install] ERROR: incomplete binary archive (got: %s)\n' "$seen_csv" >&2
+    fi
+    return 4
+  fi
+
+  rm -rf -- "$stage_dir"
+  mkdir -p "$stage_dir"
+  if ! tar -zxf "$archive_path" -C "$stage_dir"; then
+    cleanup_extract
+    return 4
+  fi
+
+  old_ifs="$IFS"
+  IFS=','
+  for m in $matched_set; do
+    if [ ! -f "$stage_dir/$m" ] || [ -L "$stage_dir/$m" ]; then
+      IFS="$old_ifs"
+      cleanup_extract
+      printf '[xiryu-install] ERROR: unexpected archive member: %s\n' "$m" >&2
+      return 4
+    fi
+    chmod 755 "$stage_dir/$m"
+  done
+  for m in $matched_set; do
+    mv -f "$stage_dir/$m" "$out_dir/$m"
+  done
+  IFS="$old_ifs"
+
+  cleanup_extract
+  return 0
 }
 
 install_prebuilt_kernels() {
@@ -267,7 +373,7 @@ install_prebuilt_kernels() {
 
   forge_archive="xiryu-forge-${platform}.tar.gz"
   forge_rc=0
-  check_sha256_entry "$tmp_dl/SHA256SUMS.txt" "$forge_archive" || forge_rc=$?
+  lookup_sha256_entry "$tmp_dl/SHA256SUMS.txt" "$forge_archive" >/dev/null || forge_rc=$?
   if [ "$forge_rc" -eq 10 ]; then
     warn "No prebuilt xiryu-forge entry in SHA256SUMS.txt for $platform; xiryu will fall back to pure-Python xiryu-forge"
   elif [ "$forge_rc" -ne 0 ]; then
@@ -285,11 +391,11 @@ install_prebuilt_kernels() {
     fi
     forge_out_dir="$INSTALL_DIR/xiryu-forge-rs/target/release"
     mkdir -p "$forge_out_dir"
-    if ! safe_extract_binaries "$tmp_dl/$forge_archive" "$forge_out_dir" "xiryu-forge"; then
+    if ! safe_extract_binaries "$tmp_dl/$forge_archive" "$forge_out_dir" "xiryu,xiryu-forge" "xiryu-forge"; then
       cleanup_tmp_dl
-      die "Failed to safely extract prebuilt xiryu-forge from $forge_archive"
+      die "Failed to safely extract prebuilt xiryu binaries from $forge_archive"
     fi
-    say "Verified SHA-256 and installed prebuilt xiryu-forge ($platform) to $forge_out_dir"
+    say "Verified SHA-256 and installed prebuilt xiryu binaries ($platform) to $forge_out_dir"
   fi
 
   cleanup_tmp_dl
@@ -414,12 +520,6 @@ if [ "$UNINSTALL" -eq 1 ]; then
   exit 0
 fi
 
-command -v python3 >/dev/null 2>&1 || die "python3 (>= 3.10) is required but was not found on PATH"
-if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; then
-  PY_VER="$(python3 -c 'import sys; print(".".join(map(str, sys.version_info[:3])))' 2>/dev/null || echo "unknown")"
-  die "Python 3.10+ is required (found Python $PY_VER)"
-fi
-
 if [ "$NO_BUILD" -eq 0 ] && { [ "$BUILD_MODE" = "debug" ] || [ "$BUILD_MODE" = "source" ]; }; then
   command -v cargo >/dev/null 2>&1 || die "Rust \`cargo\` is required for --build-from-source / --debug (install via https://rustup.rs)"
 fi
@@ -501,16 +601,32 @@ mkdir -p "$PREFIX/bin"
 PREFIX="$(cd "$PREFIX" && pwd -P)"
 INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd -P)"
 
+NATIVE_XIRYU="$INSTALL_DIR/xiryu-forge-rs/target/$BIN_SUBDIR/xiryu"
 ESCAPED_INSTALL_DIR="$(printf '%s' "$INSTALL_DIR" | sed "s/'/'\\\\''/g")"
 WRAPPER_PATH="$PREFIX/bin/xiryu"
 WRAPPER_TMP="$PREFIX/bin/.xiryu.tmp.$$"
-cat >"$WRAPPER_TMP" <<EOF
+
+if [ -x "$NATIVE_XIRYU" ]; then
+  ESCAPED_NATIVE_XIRYU="$(printf '%s' "$NATIVE_XIRYU" | sed "s/'/'\\\\''/g")"
+  cat >"$WRAPPER_TMP" <<EOF
+#!/bin/sh
+export XIRYU_HOME='${ESCAPED_INSTALL_DIR}'
+exec '${ESCAPED_NATIVE_XIRYU}' "\$@"
+EOF
+else
+  command -v python3 >/dev/null 2>&1 || die "python3 (>= 3.10) is required when native xiryu binary is absent, but was not found on PATH"
+  if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; then
+    PY_VER="$(python3 -c 'import sys; print(".".join(map(str, sys.version_info[:3])))' 2>/dev/null || echo "unknown")"
+    die "Python 3.10+ is required (found Python $PY_VER)"
+  fi
+  cat >"$WRAPPER_TMP" <<EOF
 #!/bin/sh
 exec python3 '${ESCAPED_INSTALL_DIR}/xiryu.py' "\$@"
 EOF
+fi
 chmod 755 "$WRAPPER_TMP"
 mv -f "$WRAPPER_TMP" "$WRAPPER_PATH"
-say "Installed CLI wrapper: $WRAPPER_PATH"
+say "Installed CLI entrypoint: $WRAPPER_PATH"
 
 VER_OUT="$("$WRAPPER_PATH" --version)"
 say "Verified CLI: $VER_OUT"

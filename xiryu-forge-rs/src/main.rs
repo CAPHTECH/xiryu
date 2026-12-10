@@ -1,22 +1,10 @@
 //! `xiryu-forge` CLI entrypoint: fast Rust acceleration backend for `xiryu-forge`.
 //! Protocol 1: reads JSON request from stdin, writes JSON response to stdout.
 
-mod cnf;
-mod config_extract;
-mod decl;
-mod decl_meta;
-mod explore;
-mod json;
-mod meta_common;
-mod refine;
-mod solver;
-mod sql_extract;
-mod structure;
-mod tt_bridge;
-mod tv;
-mod verify;
-mod xry_meta;
-mod xry_parser;
+use xiryu_forge_rs::{
+    config_extract, decl, decl_meta, explore, json, refine, solver, sql_extract, structure,
+    tt_bridge, tv, verify, xry_meta, cnf,
+};
 
 use std::io::{self, BufRead as _, BufWriter, Read as _, Write as _};
 use std::path::PathBuf;
@@ -25,14 +13,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::cnf::Spec;
-use crate::explore::run_explore;
-use crate::json::{parse_json, Json};
-use crate::refine::{run_refine, RefineRequest};
-use crate::solver::SolverConfig;
-use crate::structure::{parse_batch_problems, run_structure_bfs, solve_cnf_batch, StructureBfsRequest};
-use crate::tv::{validate_translation, BSemantics};
-use crate::verify::verify_spec;
+use cnf::Spec;
+use explore::run_explore;
+use json::{parse_json, Json};
+use refine::{run_refine, RefineRequest};
+use solver::SolverConfig;
+use structure::{parse_batch_problems, run_structure_bfs, solve_cnf_batch, StructureBfsRequest};
+use tv::{validate_translation, BSemantics};
+use verify::verify_spec;
 
 const PROTOCOL_LINE: &str = "xiryu-forge protocol 8";
 const MAX_THREADS: usize = 32;

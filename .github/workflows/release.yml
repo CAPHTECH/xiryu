@@ -83,18 +83,22 @@ jobs:
           test -f "$bin_dir/xiryu-kernel$exe"
           test -f "$bin_dir/xiryu-tt$exe"
           test -f "$forge_dir/xiryu-forge$exe"
+          test -f "$forge_dir/xiryu$exe"
           if [ "${{ runner.os }}" != "Windows" ]; then
             test -x "$bin_dir/xiryu-kernel$exe"
             test -x "$bin_dir/xiryu-tt$exe"
             test -x "$forge_dir/xiryu-forge$exe"
+            test -x "$forge_dir/xiryu$exe"
             file "$bin_dir/xiryu-kernel$exe"
             file "$bin_dir/xiryu-tt$exe"
             file "$forge_dir/xiryu-forge$exe"
+            file "$forge_dir/xiryu$exe"
           fi
           if [ "${{ matrix.native_exec }}" = "true" ]; then
             test "$("$bin_dir/xiryu-kernel$exe" --protocol | tr -d '\r')" = "xiryu-kernel protocol 2"
             test "$("$bin_dir/xiryu-tt$exe" --protocol | tr -d '\r')" = "xiryu-tt protocol 2"
             test "$("$forge_dir/xiryu-forge$exe" --protocol | tr -d '\r')" = "xiryu-forge protocol 8"
+            test "$("$forge_dir/xiryu$exe" --version | tr -d '\r')" = "xiryu 0.3.2"
           fi
 
       - name: Package release archives
@@ -108,16 +112,18 @@ jobs:
             cp "$bin_dir/xiryu-kernel.exe" dist/stage/xiryu-kernel.exe
             cp "$bin_dir/xiryu-tt.exe" dist/stage/xiryu-tt.exe
             cp "$forge_dir/xiryu-forge.exe" dist/stage-forge/xiryu-forge.exe
+            cp "$forge_dir/xiryu.exe" dist/stage-forge/xiryu.exe
             python -c "import zipfile; z=zipfile.ZipFile('dist/xiryu-kernels-${{ matrix.platform }}.zip','w',zipfile.ZIP_DEFLATED); z.write('dist/stage/xiryu-kernel.exe','xiryu-kernel.exe'); z.write('dist/stage/xiryu-tt.exe','xiryu-tt.exe'); z.close()"
-            python -c "import zipfile; z=zipfile.ZipFile('dist/xiryu-forge-${{ matrix.platform }}.zip','w',zipfile.ZIP_DEFLATED); z.write('dist/stage-forge/xiryu-forge.exe','xiryu-forge.exe'); z.close()"
+            python -c "import zipfile; z=zipfile.ZipFile('dist/xiryu-forge-${{ matrix.platform }}.zip','w',zipfile.ZIP_DEFLATED); z.write('dist/stage-forge/xiryu-forge.exe','xiryu-forge.exe'); z.write('dist/stage-forge/xiryu.exe','xiryu.exe'); z.close()"
           else
             cp "$bin_dir/xiryu-kernel" dist/stage/xiryu-kernel
             cp "$bin_dir/xiryu-tt" dist/stage/xiryu-tt
             chmod 755 dist/stage/xiryu-kernel dist/stage/xiryu-tt
             tar -C dist/stage -czf "dist/xiryu-kernels-${{ matrix.platform }}.tar.gz" xiryu-kernel xiryu-tt
             cp "$forge_dir/xiryu-forge" dist/stage-forge/xiryu-forge
-            chmod 755 dist/stage-forge/xiryu-forge
-            tar -C dist/stage-forge -czf "dist/xiryu-forge-${{ matrix.platform }}.tar.gz" xiryu-forge
+            cp "$forge_dir/xiryu" dist/stage-forge/xiryu
+            chmod 755 dist/stage-forge/xiryu-forge dist/stage-forge/xiryu
+            tar -C dist/stage-forge -czf "dist/xiryu-forge-${{ matrix.platform }}.tar.gz" xiryu-forge xiryu
           fi
 
       - name: Upload platform archive

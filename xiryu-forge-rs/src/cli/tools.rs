@@ -1,0 +1,835 @@
+//! Environment discovery, tool/LLM subprocess execution, formatting, and Python escape hatch.
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+use xiryu_decl_ir::templates::BUILTIN_TEMPLATES;
+
+use crate::cnf::{Spec, Val};
+use crate::decl::load_schema_from_payload;
+use crate::json::Json;
+use crate::meta_common::printable;
+use crate::verify::VerifyOutput;
+
+pub const VERSION: &str = "0.3.2";
+
+pub const MIN_GATE_COUNT: i64 = 50;
+pub const MIN_FRESH_COUNT: i64 = 25;
+pub const DEFAULT_GATE_COUNT: i64 = 150;
+pub const DEFAULT_FRESH_COUNT: i64 = 100;
+pub const DEFAULT_GATE_SEED: i64 = 2026;
+pub const DEFAULT_REFERENCE_TIMEOUT_S: f64 = 60.0;
+pub const DEFAULT_REFERENCE_MEMORY_MB: i64 = 2048;
+
+pub const CADICAL_INSTALL_HINT: &str =
+    "install it (Debian/Ubuntu: `sudo apt install cadical`, macOS: `brew install cadical`) or set XIRYU_CADICAL to the cadical binary path";
+
+pub const REFERENCE_WITNESS_TITLE: &str =
+    "Counterexample from the independent reference (domain terms):";
+pub const TRANSLATOR_TRACE_TITLE: &str =
+    "Translator-level .xry trace (NOT independently confirmed):";
+
+#[derive(Debug, Clone)]
+pub enum CliErr {
+    Spec(String),
+    Msg(String),
+}
+
+impl CliErr {
+    pub fn spec(msg: impl Into<String>) -> Self {
+        Self::Spec(msg.into())
+    }
+    pub fn msg(msg: impl Into<String>) -> Self {
+        Self::Msg(msg.into())
+    }
+    pub fn print_and_exit(&self) -> ExitCode {
+        match self {
+            CliErr::Spec(m) => eprintln!("[xiryu] SPEC ERROR: {}", one_line(m)),
+            CliErr::Msg(m) => eprintln!("[xiryu] ERROR: {}", one_line(m)),
+        }
+        ExitCode::from(2)
+    }
+}
+
+pub fn printable_str(s: &str) -> String {
+    printable(s)
+}
+
+pub fn one_line(msg: &str) -> String {
+    let collapsed = msg.split_whitespace().collect::<Vec<_>>().join(" ");
+    printable(&collapsed)
+}
+
+pub fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(path) {
+            return (meta.permissions().mode() & 0o111) != 0;
+        }
+        false
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+pub fn find_on_path_names(names: &[&str]) -> Option<PathBuf> {
+    let path_var = env::var_os("PATH")?;
+    for dir in env::split_paths(&path_var) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        for name in names {
+            let cand = dir.join(name);
+            if is_executable_file(&cand) {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+pub fn find_repo_root() -> Option<PathBuf> {
+    if let Some(v) = env::var_os("XIRYU_HOME").filter(|s| !s.is_empty()) {
+        let p = PathBuf::from(v);
+        if p.join("xiryu.py").is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = env::current_exe() {
+        for anc in exe.ancestors() {
+            if anc.join("xiryu.py").is_file() {
+                return Some(anc.to_path_buf());
+            }
+        }
+    }
+    if let Ok(cwd) = env::current_dir() {
+        for anc in cwd.ancestors() {
+            if anc.join("xiryu.py").is_file() {
+                return Some(anc.to_path_buf());
+            }
+        }
+    }
+    None
+}
+
+pub fn templates_dir_if_present() -> Option<PathBuf> {
+    find_repo_root()
+        .map(|r| r.join("xiryu-forge").join("declarative_templates"))
+        .filter(|p| p.is_dir())
+}
+
+pub fn domains_dir_if_present() -> Option<PathBuf> {
+    find_repo_root()
+        .map(|r| r.join("domains"))
+        .filter(|p| p.is_dir())
+}
+
+pub fn find_cadical() -> Result<PathBuf, CliErr> {
+    if let Some(env_val) = env::var_os("XIRYU_CADICAL").filter(|s| !s.is_empty()) {
+        let pb = PathBuf::from(&env_val);
+        if is_executable_file(&pb) {
+            return Ok(pb.canonicalize().unwrap_or(pb));
+        }
+        return Err(CliErr::msg(format!(
+            "XIRYU_CADICAL={} is not an executable file; {CADICAL_INSTALL_HINT}",
+            pb.display()
+        )));
+    }
+    let exe_name = format!("cadical{}", env::consts::EXE_SUFFIX);
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sib = dir.join(&exe_name);
+            if is_executable_file(&sib) {
+                return Ok(sib);
+            }
+        }
+    }
+    if let Some(found) = find_on_path_names(&[&exe_name]) {
+        return Ok(found.canonicalize().unwrap_or(found));
+    }
+    Err(CliErr::msg(format!(
+        "CaDiCaL SAT solver not found on PATH; {CADICAL_INSTALL_HINT}"
+    )))
+}
+
+pub fn find_kernel(env_var: &str, bin_name: &str) -> Result<PathBuf, CliErr> {
+    if let Some(env_val) = env::var_os(env_var).filter(|s| !s.is_empty()) {
+        let pb = PathBuf::from(&env_val);
+        if is_executable_file(&pb) {
+            return Ok(pb);
+        }
+        return Err(CliErr::msg(format!(
+            "kernel binary not built: {} (run `cd xiryu-kernel && cargo build`)",
+            pb.display()
+        )));
+    }
+
+    let exe_name = format!("{bin_name}{}", env::consts::EXE_SUFFIX);
+
+    // 1. Sibling binary in standalone install directory (e.g. ~/.local/share/xiryu/bin or <prefix>/bin).
+    // If inside repo target/<profile>, resolve release/debug recency below first so rebuilding
+    // xiryu-kernel overrides an older sibling.
+    let in_repo_target = env::current_exe().ok().is_some_and(|exe| {
+        exe.parent()
+            .and_then(|d| d.parent())
+            .and_then(|t| t.parent())
+            .is_some_and(|cr| cr.join("Cargo.toml").is_file() && cr.file_name().is_some_and(|n| n == "xiryu-forge-rs"))
+    });
+
+    if !in_repo_target {
+        if let Ok(exe) = env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let sib = dir.join(&exe_name);
+                if is_executable_file(&sib) {
+                    return Ok(sib);
+                }
+            }
+        }
+    }
+
+    // 2. Repo checkout lookup matching `runner._resolve_default_kernel`.
+    if let Some(root) = find_repo_root() {
+        let rel = root.join("xiryu-kernel/target/release").join(&exe_name);
+        let dbg = root.join("xiryu-kernel/target/debug").join(&exe_name);
+        let rel_ok = is_executable_file(&rel);
+        let dbg_ok = is_executable_file(&dbg);
+        match (rel_ok, dbg_ok) {
+            (true, true) => {
+                let rel_m = fs::metadata(&rel).and_then(|m| m.modified()).ok();
+                let dbg_m = fs::metadata(&dbg).and_then(|m| m.modified()).ok();
+                if matches!((dbg_m, rel_m), (Some(d), Some(r)) if d > r) {
+                    return Ok(dbg);
+                }
+                return Ok(rel);
+            }
+            (true, false) => return Ok(rel),
+            (false, true) => return Ok(dbg),
+            (false, false) => {}
+        }
+    }
+
+    // 3. Sibling fallback (e.g. binaries copied into a target folder) & PATH.
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sib = dir.join(&exe_name);
+            if is_executable_file(&sib) {
+                return Ok(sib);
+            }
+        }
+    }
+    if let Some(found) = find_on_path_names(&[&exe_name]) {
+        return Ok(found);
+    }
+
+    let hint = find_repo_root()
+        .map(|r| r.join("xiryu-kernel/target/debug").join(&exe_name))
+        .unwrap_or_else(|| PathBuf::from(exe_name));
+    Err(CliErr::msg(format!(
+        "kernel binary not built: {} (run `cd xiryu-kernel && cargo build`)",
+        hint.display()
+    )))
+}
+
+pub fn check_exit_code(status: &str) -> i32 {
+    match status {
+        "VERIFIED" => 0,
+        "VIOLATION" => 1,
+        "INCONCLUSIVE" | "VACUOUS" => 3,
+        "REJECTED" => 4,
+        _ => 2,
+    }
+}
+
+fn format_val_py(v: &Val) -> String {
+    match v {
+        Val::Bool(true) => "True".to_string(),
+        Val::Bool(false) => "False".to_string(),
+        Val::Int(n) => n.to_string(),
+        Val::Enum(s) => s.clone(),
+    }
+}
+
+pub fn format_trace_xry(
+    spec: &Spec,
+    trace: &[Vec<Val>],
+    loop_start: Option<usize>,
+    title: &str,
+) -> String {
+    let mut lines = vec![title.to_string()];
+    for (t, row) in trace.iter().enumerate() {
+        let mut shown = Vec::new();
+        for (decl, val) in spec.decls.iter().zip(row.iter()) {
+            match val {
+                Val::Bool(true) => shown.push(decl.name.clone()),
+                Val::Bool(false) => {}
+                Val::Int(n) => shown.push(format!("{}=={n}", decl.name)),
+                Val::Enum(s) => shown.push(format!("{}=={s}", decl.name)),
+            }
+        }
+        let body = if shown.is_empty() {
+            "(none)".to_string()
+        } else {
+            shown.join(", ")
+        };
+        let prefix = if loop_start == Some(t) {
+            "  [LOOP START] "
+        } else {
+            "               "
+        };
+        lines.push(format!("{prefix}Step {t}: {body}"));
+    }
+    if let Some(ls) = loop_start {
+        if !trace.is_empty() {
+            let last = trace.len() - 1;
+            let end_loop = last.saturating_sub(1);
+            lines.push(format!(
+                "  ---> Step {last} equals Step {ls}: Steps {ls}..{end_loop} repeat forever (Liveness violated)"
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+pub fn format_trace_json(
+    trace: &[Json],
+    loop_start: Option<usize>,
+    title: &str,
+) -> String {
+    let mut lines = vec![title.to_string()];
+    for (t, step) in trace.iter().enumerate() {
+        let mut shown = Vec::new();
+        if let Json::Object(entries) = step {
+            for (name, val) in entries {
+                match val {
+                    Json::Bool(true) => shown.push(name.clone()),
+                    Json::Bool(false) => {}
+                    Json::Int(n) => shown.push(format!("{name}=={n}")),
+                    Json::Str(s) => shown.push(format!("{name}=={s}")),
+                    other => shown.push(format!("{name}=={}", json_scalar_py_str(other))),
+                }
+            }
+        }
+        let body = if shown.is_empty() {
+            "(none)".to_string()
+        } else {
+            shown.join(", ")
+        };
+        let prefix = if loop_start == Some(t) {
+            "  [LOOP START] "
+        } else {
+            "               "
+        };
+        lines.push(format!("{prefix}Step {t}: {body}"));
+    }
+    if let Some(ls) = loop_start {
+        if !trace.is_empty() {
+            let last = trace.len() - 1;
+            let end_loop = last.saturating_sub(1);
+            lines.push(format!(
+                "  ---> Step {last} equals Step {ls}: Steps {ls}..{end_loop} repeat forever (Liveness violated)"
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+fn json_scalar_py_str(v: &Json) -> String {
+    match v {
+        Json::Null => "None".to_string(),
+        Json::Bool(true) => "True".to_string(),
+        Json::Bool(false) => "False".to_string(),
+        Json::Int(n) => n.to_string(),
+        Json::Float(f) => format!("{f}"),
+        Json::Str(s) => s.clone(),
+        Json::Array(arr) => {
+            let items: Vec<String> = arr.iter().map(json_scalar_py_str).collect();
+            format!("{{{}}}", items.join(", "))
+        }
+        Json::Object(entries) => {
+            let items: Vec<String> = entries
+                .iter()
+                .map(|(k, val)| format!("{k}={}", json_scalar_py_str(val)))
+                .collect();
+            format!("{{{}}}", items.join(", "))
+        }
+    }
+}
+
+pub fn format_reference_witness(witness: &[Json], title: &str) -> String {
+    let mut lines = vec![title.to_string()];
+    let mut loop_start: Option<usize> = None;
+    for (i, step) in witness.iter().enumerate() {
+        let Json::Object(entries) = step else {
+            continue;
+        };
+        let step_num = step
+            .get("step")
+            .and_then(Json::as_i64)
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| i.to_string());
+        if step.get("loop_start").and_then(Json::as_bool) == Some(true) {
+            loop_start = Some(i);
+        }
+        let mut parts = Vec::new();
+        if let Some(tr) = step.get("transition").filter(|v| !matches!(v, Json::Null)) {
+            let mut via = format!("--{}", json_scalar_py_str(tr));
+            let user = step.get("user").filter(|v| !matches!(v, Json::Null));
+            let role = step.get("role").filter(|v| !matches!(v, Json::Null));
+            match (user, role) {
+                (Some(u), Some(r)) => via.push_str(&format!(
+                    " by {} ({})",
+                    json_scalar_py_str(u),
+                    json_scalar_py_str(r)
+                )),
+                (Some(u), None) => via.push_str(&format!(" by {}", json_scalar_py_str(u))),
+                (None, Some(r)) => via.push_str(&format!(" by {}", json_scalar_py_str(r))),
+                (None, None) => {}
+            }
+            via.push_str("-->");
+            parts.push(via);
+        }
+        for (k, v) in entries {
+            if matches!(
+                k.as_str(),
+                "step" | "transition" | "role" | "user" | "loop_start"
+            ) {
+                continue;
+            }
+            parts.push(format!("{k}={}", json_scalar_py_str(v)));
+        }
+        let prefix = if step.get("loop_start").and_then(Json::as_bool) == Some(true) {
+            "  [LOOP START] "
+        } else {
+            "  "
+        };
+        lines.push(format!("{prefix}Step {step_num}: {}", parts.join(" ")));
+    }
+    if let Some(ls) = loop_start {
+        if witness.len() > 1 {
+            let last = witness.len() - 1;
+            let end_loop = last.saturating_sub(1);
+            lines.push(format!(
+                "  ---> Step {last} equals Step {ls}: Steps {ls}..{end_loop} repeat forever (Liveness violated)"
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+pub fn print_check_result(spec: &Spec, out: &VerifyOutput) -> i32 {
+    println!("[xiryu] Result: {}", out.status);
+    if let Some(ref trace) = out.trace {
+        if !trace.is_empty() {
+            let title = if out.status == "INCONCLUSIVE" {
+                if out.phase == "ltl_completeness" {
+                    "Simple Product Path Witness (completeness bound not yet reached):"
+                } else {
+                    "Counterexample-to-Induction (CTI) Trace (Step 0 may be unreachable):"
+                }
+            } else {
+                "Counterexample Trace:"
+            };
+            println!("{}", format_trace_xry(spec, trace, out.loop_start, title));
+        }
+    }
+    if !out.detail.is_empty() {
+        println!("[xiryu] Detail: {}", out.detail);
+    }
+    let _ = format_val_py;
+    check_exit_code(out.status)
+}
+
+pub fn print_domain_check_response(resp: &Json, verbose: bool) -> i32 {
+    let status = resp.get("status").and_then(Json::as_str).unwrap_or("ERROR");
+    let assurance = resp.get("assurance").and_then(Json::as_str).unwrap_or("none");
+    let detail = resp.get("detail").and_then(Json::as_str).unwrap_or("");
+    let suffix = if assurance == "declarative_tv" {
+        " (TV-only; explicit search skipped)"
+    } else if assurance == "tv" {
+        " (2-implementation agreement; explicit reference skipped)"
+    } else {
+        ""
+    };
+    println!("[xiryu] Result: {status}{suffix}");
+    let assurance_line = match assurance {
+        "declarative_tv_explore" => {
+            "declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)"
+        }
+        "declarative_tv" => {
+            "declarative+tv (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed; explicit-state explore() skipped or over budget)"
+        }
+        "none" => "none (not a verdict)",
+        other => other,
+    };
+    println!("[xiryu] Assurance: {assurance_line}");
+    if let Some(witness) = resp.get("reference_witness").and_then(Json::as_array) {
+        if !witness.is_empty() {
+            let title = resp
+                .get("witness_title")
+                .and_then(Json::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(REFERENCE_WITNESS_TITLE);
+            println!("{}", format_reference_witness(witness, title));
+        }
+    }
+    if verbose {
+        if let Some(ttrace) = resp.get("translator_trace").and_then(Json::as_array) {
+            if !ttrace.is_empty() {
+                let tloop = resp
+                    .get("translator_loop_start")
+                    .and_then(Json::as_i64)
+                    .map(|n| n as usize);
+                println!(
+                    "{}",
+                    format_trace_json(ttrace, tloop, TRANSLATOR_TRACE_TITLE)
+                );
+            }
+        }
+    }
+    if !detail.is_empty() {
+        println!("[xiryu] Detail: {detail}");
+    }
+    check_exit_code(status)
+}
+
+/// Split `--llm-cmd` matching `runner.split_llm_cmd` across POSIX and Windows.
+pub fn split_llm_cmd(raw: &str) -> Result<Vec<String>, String> {
+    if cfg!(not(windows)) {
+        split_shlex_posix(raw)
+    } else {
+        split_windows_cmd(raw)
+    }
+}
+
+fn split_shlex_posix(raw: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = raw.chars().collect();
+    let mut i = 0usize;
+    let n = chars.len();
+    while i < n {
+        while i < n && chars[i].is_whitespace() {
+            i += 1;
+        }
+        if i >= n {
+            break;
+        }
+        let mut buf = String::new();
+        while i < n && !chars[i].is_whitespace() {
+            match chars[i] {
+                '\'' => {
+                    i += 1;
+                    while i < n && chars[i] != '\'' {
+                        buf.push(chars[i]);
+                        i += 1;
+                    }
+                    if i >= n {
+                        return Err("No closing quotation".to_string());
+                    }
+                    i += 1;
+                }
+                '"' => {
+                    i += 1;
+                    while i < n && chars[i] != '"' {
+                        if chars[i] == '\\' && i + 1 < n {
+                            let next = chars[i + 1];
+                            if matches!(next, '"' | '\\' | '$' | '`' | '\n') {
+                                if next != '\n' {
+                                    buf.push(next);
+                                }
+                                i += 2;
+                                continue;
+                            }
+                        }
+                        buf.push(chars[i]);
+                        i += 1;
+                    }
+                    if i >= n {
+                        return Err("No closing quotation".to_string());
+                    }
+                    i += 1;
+                }
+                '\\' => {
+                    if i + 1 >= n {
+                        return Err("No escaped character".to_string());
+                    }
+                    if chars[i + 1] != '\n' {
+                        buf.push(chars[i + 1]);
+                    }
+                    i += 2;
+                }
+                c => {
+                    buf.push(c);
+                    i += 1;
+                }
+            }
+        }
+        out.push(buf);
+    }
+    Ok(out)
+}
+
+fn split_windows_cmd(raw: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = raw.chars().collect();
+    let n = chars.len();
+    let mut i = 0usize;
+    while i < n {
+        while i < n && chars[i].is_whitespace() {
+            i += 1;
+        }
+        if i >= n {
+            break;
+        }
+        let mut buf = String::new();
+        let mut quote: Option<char> = None;
+        while i < n {
+            let ch = chars[i];
+            if quote.is_none() && ch.is_whitespace() {
+                break;
+            }
+            if ch == '\\' && quote != Some('\'') {
+                let mut bs = 0usize;
+                while i < n && chars[i] == '\\' {
+                    bs += 1;
+                    i += 1;
+                }
+                if i < n && chars[i] == '"' {
+                    for _ in 0..(bs / 2) {
+                        buf.push('\\');
+                    }
+                    if bs % 2 == 1 {
+                        buf.push('"');
+                        i += 1;
+                        continue;
+                    }
+                    continue;
+                }
+                for _ in 0..bs {
+                    buf.push('\\');
+                }
+                continue;
+            }
+            if quote.is_none() && (ch == '"' || ch == '\'') {
+                quote = Some(ch);
+                i += 1;
+                continue;
+            }
+            if Some(ch) == quote {
+                if quote == Some('"') && i + 1 < n && chars[i + 1] == '"' {
+                    buf.push('"');
+                    i += 2;
+                    continue;
+                }
+                quote = None;
+                i += 1;
+                continue;
+            }
+            buf.push(ch);
+            i += 1;
+        }
+        if quote.is_some() {
+            return Err("No closing quotation".to_string());
+        }
+        out.push(buf);
+    }
+    Ok(out)
+}
+
+pub fn run_llm(llm_cmd: &[String], prompt: &str) -> Result<String, CliErr> {
+    let Some((prog, rest)) = llm_cmd.split_first() else {
+        return Err(CliErr::msg("--llm-cmd is empty"));
+    };
+    let mut child = Command::new(prog)
+        .args(rest)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                CliErr::msg(format!("LLM command not found: {prog}"))
+            } else {
+                CliErr::msg(format!("cannot run LLM command {prog}: {e}"))
+            }
+        })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write as _;
+        let _ = stdin.write_all(prompt.as_bytes());
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|e| CliErr::msg(format!("cannot run LLM command {prog}: {e}")))?;
+    let stdout = String::from_utf8(output.stdout).map_err(|_| {
+        CliErr::msg(format!("LLM command wrote non-UTF-8 output: {prog}"))
+    })?;
+    let stderr = String::from_utf8(output.stderr).map_err(|_| {
+        CliErr::msg(format!("LLM command wrote non-UTF-8 output: {prog}"))
+    })?;
+    if !output.status.success() {
+        let last = stderr.trim().lines().last().unwrap_or("");
+        let how = match output.status.code() {
+            Some(c) => format!("exited with code {c}"),
+            None => "was terminated by signal".to_string(),
+        };
+        let tail = if last.is_empty() {
+            String::new()
+        } else {
+            format!(": {last}")
+        };
+        return Err(CliErr::msg(format!(
+            "LLM command failed ({prog} {how}){tail}"
+        )));
+    }
+    Ok(stdout)
+}
+
+pub fn resolve_schema_source_arg(domain: &str) -> String {
+    let p = Path::new(domain);
+    if p.is_file() {
+        return domain.to_string();
+    }
+    if BUILTIN_TEMPLATES.iter().any(|(n, _)| *n == domain) {
+        return domain.to_string();
+    }
+    if let Some(dom_dir) = domains_dir_if_present() {
+        let toml_path = dom_dir.join(domain).join("domain.toml");
+        if toml_path.is_file() {
+            return toml_path.to_string_lossy().into_owned();
+        }
+    }
+    domain.to_string()
+}
+
+pub fn is_declarative_domain_arg(domain: &str) -> bool {
+    if BUILTIN_TEMPLATES.iter().any(|(n, _)| *n == domain) {
+        return true;
+    }
+    let p = Path::new(domain);
+    if p.is_file() {
+        return true;
+    }
+    if let Some(dom_dir) = domains_dir_if_present() {
+        if dom_dir.join(domain).join("domain.toml").is_file() {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn is_python_domain_dir(domain: &str) -> bool {
+    let Some(dom_dir) = domains_dir_if_present() else {
+        return false;
+    };
+    let d = dom_dir.join(domain);
+    d.is_dir() && !d.join("domain.toml").is_file()
+}
+
+pub fn declarative_schema_mode(toml_path: &Path) -> Result<String, String> {
+    let src = toml_path.to_string_lossy().into_owned();
+    let payload = Json::Object(vec![("schema_source".to_string(), Json::Str(src))]);
+    // Ensure templates_dir is passed via resolve; load_schema_from_payload falls back cleanly.
+    let mut payload_vec = vec![("schema_source".to_string(), Json::Str(toml_path.to_string_lossy().into_owned()))];
+    if let Some(tdir) = templates_dir_if_present() {
+        payload_vec.push((
+            "templates_dir".to_string(),
+            Json::Str(tdir.to_string_lossy().into_owned()),
+        ));
+    }
+    let p2 = Json::Object(payload_vec);
+    let _ = payload;
+    load_schema_from_payload(&p2)
+        .map(|s| s.default_mode)
+        .map_err(|e| format!("{e:?}"))
+}
+
+pub fn find_python_exe() -> Option<PathBuf> {
+    if let Some(v) = env::var_os("XIRYU_PYTHON").filter(|s| !s.is_empty()) {
+        let pb = PathBuf::from(v);
+        if pb.is_file() || pb.components().count() == 1 {
+            return Some(pb);
+        }
+    }
+    if cfg!(windows) {
+        find_on_path_names(&["python.exe", "python3.exe"])
+    } else {
+        find_on_path_names(&["python3", "python"])
+    }
+}
+
+pub fn delegate_to_python(raw_args: &[String]) -> ExitCode {
+    let Some(repo_root) = find_repo_root() else {
+        eprintln!(
+            "[xiryu] ERROR: custom Python DSFL / `refine` / `structure` commands require a xiryu repository checkout containing xiryu.py (set XIRYU_HOME if running from an installed location)"
+        );
+        return ExitCode::from(2);
+    };
+    let xiryu_py = repo_root.join("xiryu.py");
+    let Some(py) = find_python_exe() else {
+        eprintln!(
+            "[xiryu] ERROR: python3 is required for custom Python DSFL / `refine` / `structure` commands, but was not found on PATH"
+        );
+        return ExitCode::from(2);
+    };
+
+    let mut cmd = Command::new(&py);
+    cmd.arg(&xiryu_py).args(raw_args);
+    let first_pos = raw_args.iter().find(|a| !a.starts_with('-')).map(String::as_str);
+    let needs_hashseed = first_pos == Some("domain")
+        || raw_args.iter().any(|a| {
+            let head = a.split('=').next().unwrap_or("");
+            head.len() >= 3 && "--domain".starts_with(head)
+        });
+    if needs_hashseed && env::var_os("PYTHONHASHSEED").is_none() {
+        cmd.env("PYTHONHASHSEED", "0");
+    }
+
+    match cmd.status() {
+        Ok(st) => {
+            if let Some(code) = st.code() {
+                ExitCode::from(code.clamp(0, 255) as u8)
+            } else {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::ExitStatusExt;
+                    let sig = st.signal().unwrap_or(1);
+                    ExitCode::from((128 + sig).clamp(0, 255) as u8)
+                }
+                #[cfg(not(unix))]
+                {
+                    ExitCode::from(2)
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("[xiryu] ERROR: cannot launch Python fallback {}: {e}", py.display());
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_posix_and_windows_cmd() {
+        assert_eq!(
+            split_shlex_posix(r#"claude -p --model "sonnet 4""#).unwrap(),
+            vec!["claude", "-p", "--model", "sonnet 4"]
+        );
+        assert!(split_shlex_posix("claude 'unclosed").is_err());
+        assert_eq!(
+            split_windows_cmd(r#"C:\tools\llm.exe "arg with spaces" 'single'"#).unwrap(),
+            vec![r"C:\tools\llm.exe", "arg with spaces", "single"]
+        );
+        assert!(split_windows_cmd(r#"llm "unclosed"#).is_err());
+    }
+}
