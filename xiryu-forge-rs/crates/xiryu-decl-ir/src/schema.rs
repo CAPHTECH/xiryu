@@ -2337,21 +2337,9 @@ fn resolve_schema_source(
     domains_dir: Option<&Path>,
     templates_dir: Option<&Path>,
 ) -> Result<LoadedTomlSource, DeclError> {
-    let cand = Path::new(target);
-    if cand.is_file() {
-        return Ok(LoadedTomlSource::Disk(cand.to_path_buf()));
-    }
-    if cand.is_dir() {
-        let dom = cand.join("domain.toml");
-        if dom.is_file() {
-            return Ok(LoadedTomlSource::Disk(dom));
-        }
-        return Err(DeclError::schema(format!(
-            "`--domain` directory {} is not a declarative domain (missing domain.toml); declarative `.toml` DSFLs only",
-            target
-        )));
-    }
-    if !target.contains('/') && !target.contains('\\') && !target.ends_with(".toml") && is_domain_name(target) {
+    let looks_like_path =
+        target.ends_with(".toml") || target.contains('/') || target.contains('\\');
+    if !looks_like_path && is_domain_name(target) {
         if let Some(tdir) = templates_dir {
             let tpath = tdir.join(format!("{target}.toml"));
             if tpath.is_file() {
@@ -2375,6 +2363,20 @@ fn resolve_schema_source(
                 text: raw,
             });
         }
+    }
+    let cand = Path::new(target);
+    if looks_like_path && cand.is_file() {
+        return Ok(LoadedTomlSource::Disk(cand.to_path_buf()));
+    }
+    if cand.is_dir() {
+        let dom = cand.join("domain.toml");
+        if dom.is_file() {
+            return Ok(LoadedTomlSource::Disk(dom));
+        }
+        return Err(DeclError::schema(format!(
+            "`--domain` directory {} is not a declarative domain (missing domain.toml); declarative `.toml` DSFLs only",
+            target
+        )));
     }
     Err(DeclError::schema(format!(
         "unknown domain {target:?} (not a `.toml` file or declarative template; declarative `.toml` DSFLs only)"

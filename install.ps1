@@ -83,7 +83,7 @@ function Verify-ZipSha256([string]$SumsPath, [string]$ZipPath, [string]$ArchiveN
     if ($null -eq $expected) { Fail "missing SHA-256 entry for $ArchiveName in SHA256SUMS.txt" }
     $actual = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actual -ne $expected) {
-        Fail "SHA-256 checksum mismatch for $ArchiveName: expected $expected, got $actual"
+        Fail "SHA-256 checksum mismatch for ${ArchiveName}: expected $expected, got $actual"
     }
 }
 

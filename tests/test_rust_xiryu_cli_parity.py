@@ -340,6 +340,9 @@ class RustXiryuCliParityTest(unittest.TestCase):
                 "INVALID GARBAGE [[[\n",
                 encoding="utf-8",
             )
+            (evil_cwd / "workflow").write_text("INVALID GARBAGE [[[\n", encoding="utf-8")
+            (evil_cwd / "state_machine").mkdir()
+            (evil_cwd / "state_machine" / "domain.toml").write_text("INVALID GARBAGE [[[\n", encoding="utf-8")
             (evil_cwd / "domains" / "evil").mkdir(parents=True)
 
             unsafe_dsl = evil_cwd / "unsafe.dsl"
@@ -351,7 +354,7 @@ class RustXiryuCliParityTest(unittest.TestCase):
             env_clean = {**os.environ, "XIRYU_CADICAL": cadical}
             env_clean.pop("XIRYU_HOME", None)
 
-            # Embedded built-in workflow template must NOT be overridden by untrusted cwd
+            # Embedded built-in workflow template must NOT be overridden by untrusted cwd file/dir
             chk = _run_rs(
                 solo_xiryu,
                 ["check", "--domain", "workflow", str(unsafe_dsl)],
@@ -360,6 +363,14 @@ class RustXiryuCliParityTest(unittest.TestCase):
             )
             self.assertEqual(chk.returncode, 1, chk.stderr)
             self.assertNotIn("PWNED_FROM_CWD", chk.stdout + chk.stderr)
+
+            gate = _run_rs(
+                solo_xiryu,
+                ["domain", "check", "state_machine"],
+                cwd=evil_cwd,
+                env=env_clean,
+            )
+            self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
 
             # Escape hatch must NOT execute cwd/xiryu.py
             esc = _run_rs(

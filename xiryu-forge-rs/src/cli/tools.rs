@@ -684,37 +684,41 @@ pub fn run_llm(llm_cmd: &[String], prompt: &str) -> Result<String, CliErr> {
     Ok(stdout)
 }
 
+fn looks_like_schema_path(domain: &str) -> bool {
+    domain.ends_with(".toml") || domain.contains('/') || domain.contains('\\')
+}
+
 pub fn resolve_schema_source_arg(domain: &str) -> String {
-    let p = Path::new(domain);
-    if p.is_file() {
-        return domain.to_string();
-    }
-    if BUILTIN_TEMPLATES.iter().any(|(n, _)| *n == domain) {
-        return domain.to_string();
-    }
-    if let Some(dom_dir) = domains_dir_if_present() {
-        let toml_path = dom_dir.join(domain).join("domain.toml");
-        if toml_path.is_file() {
-            return toml_path.to_string_lossy().into_owned();
+    if !looks_like_schema_path(domain) {
+        if BUILTIN_TEMPLATES.iter().any(|(n, _)| *n == domain) {
+            return domain.to_string();
+        }
+        if let Some(dom_dir) = domains_dir_if_present() {
+            let toml_path = dom_dir.join(domain).join("domain.toml");
+            if toml_path.is_file() {
+                return toml_path.to_string_lossy().into_owned();
+            }
         }
     }
     domain.to_string()
 }
 
 pub fn is_declarative_domain_arg(domain: &str) -> bool {
-    if BUILTIN_TEMPLATES.iter().any(|(n, _)| *n == domain) {
-        return true;
-    }
-    let p = Path::new(domain);
-    if p.is_file() {
-        return true;
-    }
-    if let Some(dom_dir) = domains_dir_if_present() {
-        if dom_dir.join(domain).join("domain.toml").is_file() {
+    if !looks_like_schema_path(domain) {
+        if BUILTIN_TEMPLATES.iter().any(|(n, _)| *n == domain) {
             return true;
         }
+        if let Some(dom_dir) = domains_dir_if_present() {
+            if dom_dir.join(domain).join("domain.toml").is_file() {
+                return true;
+            }
+        }
     }
-    false
+    let p = Path::new(domain);
+    if looks_like_schema_path(domain) && p.is_file() {
+        return true;
+    }
+    p.is_dir() && p.join("domain.toml").is_file()
 }
 
 pub fn is_python_domain_dir(domain: &str) -> bool {
