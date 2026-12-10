@@ -1,0 +1,19 @@
+//! Zero-dependency library crates and modules backing both `xiryu` and `xiryu-forge`.
+
+pub mod cli;
+pub mod cnf;
+pub mod config_extract;
+pub mod decl;
+pub mod decl_meta;
+pub mod explore;
+pub mod json;
+pub mod meta_common;
+pub mod refine;
+pub mod solver;
+pub mod sql_extract;
+pub mod structure;
+pub mod tt_bridge;
+pub mod tv;
+pub mod verify;
+pub mod xry_meta;
+pub mod xry_parser;

@@ -365,6 +365,42 @@ jobs:
           if ((& .\xiryu-kernel\target\release\xiryu-kernel.exe --protocol) -ne "xiryu-kernel protocol 2") { throw "xiryu-kernel protocol mismatch" }
           if ((& .\xiryu-kernel\target\release\xiryu-tt.exe --protocol) -ne "xiryu-tt protocol 2") { throw "xiryu-tt protocol mismatch" }
           if ((& .\xiryu-forge-rs\target\release\xiryu-forge.exe --protocol) -ne "xiryu-forge protocol 8") { throw "xiryu-forge protocol mismatch" }
+          if ((& .\xiryu-forge-rs\target\release\xiryu.exe --version) -ne "xiryu 0.3.2") { throw "xiryu version mismatch" }
+          $errs = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path install.ps1).Path, [ref]$null, [ref]$errs)
+          if ($errs.Count -gt 0) { throw $errs[0].Message }
+          # Live end-to-end test of install.ps1: prebuilt install, SHA-256 tamper fail-closed, unexpected entry fail-closed, uninstall
+          $tmpRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("xiryu-ps1-test-" + $PID)
+          if (Test-Path $tmpRoot) { Remove-Item -Recurse -Force $tmpRoot }
+          $relDir = Join-Path $tmpRoot "rel"
+          $prefixDir = Join-Path $tmpRoot "prefix"
+          New-Item -ItemType Directory -Force -Path $relDir | Out-Null
+          try {
+            $kZip = Join-Path $relDir "xiryu-kernels-windows-x86_64.zip"
+            $fZip = Join-Path $relDir "xiryu-forge-windows-x86_64.zip"
+            python -c "import zipfile; z=zipfile.ZipFile(r'$kZip','w',zipfile.ZIP_DEFLATED); z.write(r'xiryu-kernel/target/release/xiryu-kernel.exe','xiryu-kernel.exe'); z.write(r'xiryu-kernel/target/release/xiryu-tt.exe','xiryu-tt.exe'); z.close()"
+            python -c "import zipfile; z=zipfile.ZipFile(r'$fZip','w',zipfile.ZIP_DEFLATED); z.write(r'xiryu-forge-rs/target/release/xiryu.exe','xiryu.exe'); z.write(r'xiryu-forge-rs/target/release/xiryu-forge.exe','xiryu-forge.exe'); z.close()"
+            $kHash = (Get-FileHash $kZip -Algorithm SHA256).Hash.ToLowerInvariant()
+            $fHash = (Get-FileHash $fZip -Algorithm SHA256).Hash.ToLowerInvariant()
+            Set-Content -Path (Join-Path $relDir "SHA256SUMS.txt") -Value "$kHash  xiryu-kernels-windows-x86_64.zip`n$fHash  xiryu-forge-windows-x86_64.zip" -Encoding UTF8
+            $relUri = ([System.Uri]::new($relDir)).AbsoluteUri
+            powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Prebuilt -Prefix $prefixDir -ReleaseBaseUrl $relUri
+            if ($LASTEXITCODE -ne 0) { throw "install.ps1 -Prebuilt failed" }
+            if ((& (Join-Path $prefixDir "bin\xiryu.exe") --version) -ne "xiryu 0.3.2") { throw "installed xiryu.exe --version mismatch" }
+            # Unexpected archive member (even with valid SHA-256) must fail closed
+            $badZip = Join-Path $relDir "xiryu-forge-windows-x86_64.zip"
+            python -c "import zipfile; z=zipfile.ZipFile(r'$badZip','w',zipfile.ZIP_DEFLATED); z.write(r'xiryu-forge-rs/target/release/xiryu.exe','xiryu.exe'); z.write(r'xiryu-forge-rs/target/release/xiryu-forge.exe','xiryu-forge.exe'); z.writestr('evil.exe','nope'); z.close()"
+            $badHash = (Get-FileHash $badZip -Algorithm SHA256).Hash.ToLowerInvariant()
+            Set-Content -Path (Join-Path $relDir "SHA256SUMS.txt") -Value "$kHash  xiryu-kernels-windows-x86_64.zip`n$badHash  xiryu-forge-windows-x86_64.zip" -Encoding UTF8
+            $badPrefix = Join-Path $tmpRoot "prefix_bad"
+            powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Prebuilt -Prefix $badPrefix -ReleaseBaseUrl $relUri
+            if ($LASTEXITCODE -eq 0) { throw "install.ps1 accepted unexpected evil.exe entry" }
+            powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall -Prefix $prefixDir
+            if ($LASTEXITCODE -ne 0) { throw "install.ps1 -Uninstall failed" }
+            if (Test-Path (Join-Path $prefixDir "bin\xiryu.exe")) { throw "xiryu.exe still present after uninstall" }
+          } finally {
+            if (Test-Path $tmpRoot) { Remove-Item -Recurse -Force $tmpRoot }
+          }
 
       - name: Run Windows Python & declarative DSFL smoke checks
         shell: bash
@@ -381,6 +417,7 @@ jobs:
             tests/test_tt_bridge.py \
             tests/test_rust_sql_extract_parity.py \
             tests/test_rust_config_extract_parity.py \
+            tests/test_rust_xiryu_cli_parity.py \
             tests/test_lazy_phases.py \
             tests/test_trace.py 2>&1 | tee "$out"
           if grep -q "skipped=" "$out"; then
@@ -500,6 +537,7 @@ jobs:
             tests/test_sql_extract.py
             tests/test_rust_sql_extract_parity.py
             tests/test_rust_config_extract_parity.py
+            tests/test_rust_xiryu_cli_parity.py
             tests/test_examples.py
             tests/test_lazy_phases.py
             tests/test_missing_tools.py

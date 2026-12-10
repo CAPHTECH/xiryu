@@ -19,9 +19,17 @@ edition = "2021"
 description = "High-performance zero-dependency Rust acceleration engine for xiryu-forge (CNF compiler, parallel 1-step DRAT TV, explicit BFS/LTL explorer, and declarative DSFL engine)"
 license = "Apache-2.0"
 
+[lib]
+name = "xiryu_forge_rs"
+path = "src/lib.rs"
+
 [[bin]]
 name = "xiryu-forge"
 path = "src/main.rs"
+
+[[bin]]
+name = "xiryu"
+path = "src/bin/xiryu.rs"
 
 [dependencies]
 xiryu-decl-ir = { path = "crates/xiryu-decl-ir" }
