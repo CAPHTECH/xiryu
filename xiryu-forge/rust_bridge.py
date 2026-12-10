@@ -27,6 +27,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +38,7 @@ from runner import SolverError, ToolError, ToolNotFoundError, VerifyResult, Xiry
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _EXE = ".exe" if sys.platform == "win32" else ""
 _HAS_KILLPG = hasattr(os, "killpg") and hasattr(signal, "SIGKILL")
-FORGE_PROTOCOL = "xiryu-forge protocol 6"
+FORGE_PROTOCOL = "xiryu-forge protocol 7"
 STALE_FORGE_MSG = "xiryu-forge binary is stale or incompatible; run cd xiryu-forge-rs && cargo build --release"
 _forge_protocol_ok: set[tuple] = set()
 _WORKER_LOCK = threading.Lock()
@@ -572,6 +573,9 @@ def _invoke_forge(
         if err_kind == "domain_mismatch":
             import domain_engine
             raise domain_engine.DomainMismatchError(msg)
+        if err_kind == "sql_extract":
+            import sql_extract
+            raise sql_extract.SqlExtractError(msg)
         if err_kind == "solver":
             raise SolverError(msg)
         if err_kind == "budget":
@@ -1524,3 +1528,95 @@ def tt_bundle_rust(
         "tt_protocol_verified": bool(tt_protocol_verified),
     }
     return _invoke_forge("tt-bundle", payload, forge_bin_path=forge_bin_path)
+
+
+def sql_extract_rust(
+    inputs: Any,
+    *,
+    dialect: Any = None,
+    releases_path: Any = None,
+    allow_rollback: Any = False,
+    horizon: Any = None,
+    checks: Any = None,
+    forge_bin_path: Path | None = None,
+) -> str:
+    """Lower SQL migration input(s) (+ optional releases manifest) via `xiryu-forge`."""
+    import sql_extract
+
+    if isinstance(inputs, (str, Path)):
+        raw_inputs: list[Any] = [inputs]
+    elif isinstance(inputs, Sequence) and not isinstance(inputs, (bytes, bytearray)):
+        raw_inputs = list(inputs)
+    else:
+        raise sql_extract.SqlExtractError("inputs must be a sequence of file/directory paths or '-'")
+
+    norm_inputs: list[str] = []
+    for entry in raw_inputs:
+        if not isinstance(entry, (str, Path)):
+            raise sql_extract.SqlExtractError(f"invalid SQL input path {entry!r}")
+        norm_inputs.append(str(entry))
+
+    rel_str: str | None
+    if releases_path is None:
+        rel_str = None
+    elif isinstance(releases_path, (str, Path)):
+        rel_str = str(releases_path)
+    else:
+        raise sql_extract.SqlExtractError(f"releases manifest path must be a path or string, got {releases_path!r}")
+
+    if dialect is not None and not isinstance(dialect, str):
+        raise sql_extract.SqlExtractError(
+            f"unsupported SQL dialect {dialect!r}; expected one of {', '.join(sql_extract.SUPPORTED_DIALECTS)}"
+        )
+
+    if not isinstance(allow_rollback, bool):
+        raise sql_extract.SqlExtractError(f"allow_rollback must be a boolean, got {allow_rollback!r}")
+
+    if horizon is not None and (
+        isinstance(horizon, bool) or not isinstance(horizon, int) or horizon < -(1 << 62) or horizon > (1 << 62)
+    ):
+        raise sql_extract.SqlExtractError(
+            f"horizon must be an integer in 0..{sql_extract.MAX_HORIZON}, got {horizon!r}"
+        )
+
+    norm_checks: list[str] | str | None
+    if checks is None:
+        norm_checks = None
+    elif isinstance(checks, str):
+        norm_checks = checks
+    elif isinstance(checks, Sequence) and not isinstance(checks, (bytes, bytearray)):
+        norm_checks = []
+        for entry in checks:
+            if not isinstance(entry, str):
+                raise sql_extract.SqlExtractError(f"checks: check policy name must be a string, got {entry!r}")
+            norm_checks.append(entry)
+    else:
+        raise sql_extract.SqlExtractError(f"checks: invalid checks parameter {checks!r}")
+
+    stdin_text: str | None = None
+    if (
+        norm_inputs.count("-") == 1
+        and (rel_str is None or Path(rel_str).is_file())
+        and (dialect is None or dialect.lower() in sql_extract.SUPPORTED_DIALECTS)
+        and (horizon is None or 0 <= horizon <= sql_extract.MAX_HORIZON)
+    ):
+        try:
+            raw_buf = getattr(sys.stdin, "buffer", None)
+            if raw_buf is not None:
+                stdin_text = raw_buf.read().decode("utf-8")
+            else:
+                stdin_text = sys.stdin.read()
+        except (OSError, UnicodeDecodeError) as e:
+            raise sql_extract.SqlExtractError(f"cannot read SQL from stdin: {e}") from e
+
+    payload: dict[str, Any] = {
+        "inputs": norm_inputs,
+        "dialect": dialect,
+        "releases_path": rel_str,
+        "allow_rollback": allow_rollback,
+        "horizon": horizon,
+        "checks": norm_checks,
+        "stdin_text": stdin_text,
+    }
+    data = _invoke_forge("sql-extract", payload, forge_bin_path=forge_bin_path)
+    return str(data["sqlm"])

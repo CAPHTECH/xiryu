@@ -4277,6 +4277,20 @@ def extract_sql_migration(
     checks: Sequence[str] | str | None = None,
 ) -> str:
     """Lower SQL migration file(s)/directory/stdin (+ optional releases manifest) to `.sqlm`."""
+    import rust_bridge
+
+    forge_bin = rust_bridge.active_forge_bin()
+    if forge_bin is not None:
+        return rust_bridge.sql_extract_rust(
+            inputs,
+            dialect=dialect,
+            releases_path=releases_path,
+            allow_rollback=allow_rollback,
+            horizon=horizon,
+            checks=checks,
+            forge_bin_path=forge_bin,
+        )
+
     manifest: ManifestData | None = None
     if releases_path is not None:
         rpath = Path(releases_path)

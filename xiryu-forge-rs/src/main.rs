@@ -9,6 +9,7 @@ mod json;
 mod meta_common;
 mod refine;
 mod solver;
+mod sql_extract;
 mod structure;
 mod tt_bridge;
 mod tv;
@@ -32,7 +33,7 @@ use crate::structure::{parse_batch_problems, run_structure_bfs, solve_cnf_batch,
 use crate::tv::{validate_translation, BSemantics};
 use crate::verify::verify_spec;
 
-const PROTOCOL_LINE: &str = "xiryu-forge protocol 6";
+const PROTOCOL_LINE: &str = "xiryu-forge protocol 7";
 const MAX_THREADS: usize = 32;
 
 fn err_obj(kind: &str, msg: &str) -> Json {
@@ -280,6 +281,7 @@ fn dispatch_serve_line(line: &str, cancel: Option<Arc<AtomicBool>>) -> String {
         },
         "tt-prove" => tt_bridge::handle_tt_prove(payload, cancel.as_deref()).1,
         "tt-bundle" => tt_bridge::handle_tt_bundle(payload, cancel.as_deref()).1,
+        "sql-extract" => sql_extract::handle_sql_extract(payload).1,
         "verify-spec" => match solver_config_from_json(&j, cancel) {
             Ok(cfg) => handle_verify_spec(&cfg, payload).1,
             Err(m) => err_obj("tool", &m),
@@ -430,6 +432,7 @@ fn main() -> ExitCode {
         Some("meta-xry") => xry_meta::run_meta_xry_cli(&args[1..]),
         Some("decl-meta") => decl_meta::run_decl_meta_cli(&args[1..]),
         Some("tt-prove") => tt_bridge::run_tt_prove_cli(&args[1..]),
+        Some("sql-extract") => sql_extract::run_sql_extract_cli(&args[1..]),
         Some("verify-spec") => run_solver_cli(&args[1..], handle_verify_spec),
         Some("tv") => run_solver_cli(&args[1..], handle_tv),
         Some("refine") => run_solver_cli(&args[1..], handle_refine),
@@ -450,7 +453,7 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("Usage: xiryu-forge (--protocol | serve | verify-spec ... | tv ... | refine ... | solve_cnf_batch ... | explore | structure_bfs | decl-compile | decl-check ... | decl-gate ... | meta-xry ... | decl-meta ... | tt-prove ...)");
+            eprintln!("Usage: xiryu-forge (--protocol | serve | verify-spec ... | tv ... | refine ... | solve_cnf_batch ... | explore | structure_bfs | decl-compile | decl-check ... | decl-gate ... | meta-xry ... | decl-meta ... | tt-prove ... | sql-extract ...)");
             ExitCode::from(2)
         }
     }
@@ -482,5 +485,11 @@ mod tests {
         assert_eq!(dok.get("req_id").and_then(Json::as_i64), Some(99));
         assert!(dok.get("xry").and_then(Json::as_str).unwrap().contains("mode bmc"));
         assert_eq!(dok.get("mode").and_then(Json::as_str), Some("bmc"));
+
+        let sql_req = r#"{"req_id":100,"cmd":"sql-extract","payload":{"inputs":["-"],"stdin_text":"CREATE TABLE items (id INT PRIMARY KEY);"}}"#;
+        let sok = parse_json(&dispatch_serve_line(sql_req, None)).unwrap();
+        assert_eq!(sok.get("ok").and_then(Json::as_bool), Some(true));
+        assert_eq!(sok.get("req_id").and_then(Json::as_i64), Some(100));
+        assert!(sok.get("sqlm").and_then(Json::as_str).unwrap().contains("table items"));
     }
 }
