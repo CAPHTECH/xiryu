@@ -419,7 +419,14 @@ jobs:
             tests/test_rust_config_extract_parity.py \
             tests/test_rust_xiryu_cli_parity.py \
             tests/test_lazy_phases.py \
-            tests/test_trace.py 2>&1 | tee "$out"
+            tests/test_trace.py \
+            test_annotations.XryAnnotationsTest \
+            test_annotations.DslAnnotationsTest \
+            test_annotations.SrcNormalizationTest \
+            test_annotations.AnnotationErrorMatrixTest \
+            test_annotations.ZeroImpactAndShippedSchemasTest \
+            test_annotations.PragmaSeparationUnitTest \
+            test_annotations.FaultInjectionSelfTest 2>&1 | tee "$out"
           if grep -q "skipped=" "$out"; then
             echo "ERROR: skipped tests detected in Windows smoke suite" >&2
             exit 1
@@ -525,6 +532,7 @@ jobs:
           export PYTHONPATH=tests
           PORTABLE_TESTS=(
             tests/test_cross_platform.py
+            tests/test_annotations.py
             tests/test_declarative_ergonomics.py
             tests/test_declarative_macros.py
             tests/test_declarative_meta.py

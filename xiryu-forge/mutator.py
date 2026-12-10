@@ -55,10 +55,12 @@ def summarize_property_non_triviality(checks: list[PropertyCheckOutcome]) -> tup
 
 
 def has_allow_stronger(text: str) -> bool:
+    text = text.split("#:", 1)[0]
     return bool(_ALLOW_STRONGER_RE.search(text))
 
 
 def has_allow_redundant(text: str) -> bool:
+    text = text.split("#:", 1)[0]
     return bool(_ALLOW_REDUNDANT_RE.search(text))
 
 
