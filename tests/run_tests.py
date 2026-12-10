@@ -226,7 +226,10 @@ def _prewarm_sql_migration_cache(tmp_root: Path) -> Path | None:
             cwd=REPO,
             env=env,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=600,
         )
     except subprocess.TimeoutExpired:
@@ -241,15 +244,18 @@ def _prewarm_sql_migration_cache(tmp_root: Path) -> Path | None:
             file=sys.stderr,
         )
         return None
+    last_err = next((l.strip() for l in reversed((proc.stderr or "").splitlines()) if l.strip()), "")
     if proc.returncode != 0:
+        detail = f" ({last_err})" if last_err else ""
         print(
-            f"[run_tests] warning: sql_migration gate pre-warm exited rc={proc.returncode}; workers will run live gate directly",
+            f"[run_tests] warning: sql_migration gate pre-warm exited rc={proc.returncode}{detail}; workers will run live gate directly",
             file=sys.stderr,
         )
         return None
     if not (prewarm_dir / "hmac.key").is_file() or not any(prewarm_dir.glob("gate_*.json")):
+        detail = f" ({last_err})" if last_err else ""
         print(
-            "[run_tests] warning: sql_migration gate pre-warm produced no cache files; workers will run live gate directly",
+            f"[run_tests] warning: sql_migration gate pre-warm produced no cache files{detail}; workers will run live gate directly",
             file=sys.stderr,
         )
         return None

@@ -1617,6 +1617,7 @@ def sql_extract_rust(
         "horizon": horizon,
         "checks": norm_checks,
         "stdin_text": stdin_text,
+        "cwd": os.getcwd(),
     }
     data = _invoke_forge("sql-extract", payload, forge_bin_path=forge_bin_path)
     return str(data["sqlm"])

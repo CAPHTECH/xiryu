@@ -43,22 +43,34 @@ impl ManifestVal {
         }
     }
 
-    fn from_json(v: Json) -> Self {
+    fn from_json_checked(v: Json, fname: &str) -> Result<Self, SqlExtractError> {
         match v {
-            Json::Object(entries) => ManifestVal::Table(
-                entries
-                    .into_iter()
-                    .map(|(k, val)| (k, Self::from_json(val)))
-                    .collect(),
-            ),
-            Json::Array(items) => {
-                ManifestVal::Array(items.into_iter().map(Self::from_json).collect())
+            Json::Object(entries) => {
+                let mut seen = HashSet::with_capacity(entries.len());
+                let mut out = Vec::with_capacity(entries.len());
+                for (k, val) in entries {
+                    if !seen.insert(k.clone()) {
+                        return Err(SqlExtractError::new(format!(
+                            "{fname}: duplicate JSON key {}",
+                            py_repr(&k)
+                        )));
+                    }
+                    out.push((k, Self::from_json_checked(val, fname)?));
+                }
+                Ok(ManifestVal::Table(out))
             }
-            Json::Str(s) => ManifestVal::Str(s),
-            Json::Int(n) => ManifestVal::Int(n),
-            Json::Bool(b) => ManifestVal::Bool(b),
-            Json::Null => ManifestVal::Repr("None".to_string()),
-            Json::Float(f) => ManifestVal::Repr(f.to_string()),
+            Json::Array(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(Self::from_json_checked(item, fname)?);
+                }
+                Ok(ManifestVal::Array(out))
+            }
+            Json::Str(s) => Ok(ManifestVal::Str(s)),
+            Json::Int(n) => Ok(ManifestVal::Int(n)),
+            Json::Bool(b) => Ok(ManifestVal::Bool(b)),
+            Json::Null => Ok(ManifestVal::Repr("None".to_string())),
+            Json::Float(f) => Ok(ManifestVal::Repr(f.to_string())),
         }
     }
 
@@ -162,19 +174,20 @@ pub fn parse_manifest(releases_path: &Path) -> Result<ManifestData, SqlExtractEr
         .unwrap_or_default();
 
     let doc = match suffix.as_str() {
-        ".json" => parse_json(&raw_text)
-            .map(ManifestVal::from_json)
-            .map_err(|e| SqlExtractError::new(format!("invalid releases manifest {fname}: {e}")))?,
+        ".json" => {
+            let j = parse_json(&raw_text)
+                .map_err(|e| SqlExtractError::new(format!("invalid releases manifest {fname}: {e}")))?;
+            ManifestVal::from_json_checked(j, &fname)?
+        }
         ".toml" => parse_toml(&raw_text)
             .map(ManifestVal::from_toml)
             .map_err(|e| SqlExtractError::new(format!("invalid releases manifest {fname}: {e}")))?,
         _ => {
             if raw_text.trim_start().starts_with('{') {
-                parse_json(&raw_text)
-                    .map(ManifestVal::from_json)
-                    .map_err(|e| {
-                        SqlExtractError::new(format!("invalid releases manifest {fname}: {e}"))
-                    })?
+                let j = parse_json(&raw_text).map_err(|e| {
+                    SqlExtractError::new(format!("invalid releases manifest {fname}: {e}"))
+                })?;
+                ManifestVal::from_json_checked(j, &fname)?
             } else {
                 parse_toml(&raw_text)
                     .map(ManifestVal::from_toml)

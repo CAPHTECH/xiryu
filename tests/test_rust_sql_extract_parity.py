@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -330,6 +331,12 @@ class RustSqlExtractParityTest(unittest.TestCase):
                 {"expected_fragment": "VALIDATE CONSTRAINT"},
             ),
             (
+                "c10_pg_multi_action_validate",
+                "postgres",
+                "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n",
+                {"expected_fragment": "VALIDATE CONSTRAINT"},
+            ),
+            (
                 "c6_mysql_check_lock_none",
                 "mysql",
                 "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n",
@@ -469,6 +476,118 @@ class RustSqlExtractParityTest(unittest.TestCase):
                     with self.assertRaises(sql_extract.SqlExtractError) as rs_in:
                         rust_bridge.sql_extract_rust(bad_in, forge_bin_path=forge_bin)
                     self.assertEqual(str(py_in.exception), str(rs_in.exception))
+
+    def test_duplicate_json_keys_bom_utf8_and_double_stdin_parity(self) -> None:
+        forge_bin = _find_forge()
+        # B3: UTF-8 BOM, full-width punct/space, CJK table name, emoji, euro sign, and operator + non-ASCII (=é)
+        multibyte_cases = [
+            ("bom", b"\xef\xbb\xbfCREATE TABLE u (id INT PRIMARY KEY);\n"),
+            ("fullwidth_semi", "CREATE TABLE u (id INT PRIMARY KEY)；\n".encode("utf-8")),
+            ("cjk_ident", "CREATE TABLE 日本 (id INT PRIMARY KEY);\n".encode("utf-8")),
+            ("fullwidth_space", "CREATE\u3000TABLE u (id INT PRIMARY KEY);\n".encode("utf-8")),
+            ("emoji", "CREATE TABLE u (id INT PRIMARY KEY); 😀\n".encode("utf-8")),
+            ("euro", "CREATE TABLE u (id INT PRIMARY KEY, n TEXT DEFAULT €);\n".encode("utf-8")),
+            ("op_nonascii", "CREATE TABLE u (id INT PRIMARY KEY) =é;\n".encode("utf-8")),
+            ("nonascii_lead", "§ééé;\n".encode("utf-8")),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            for name, raw in multibyte_cases:
+                with self.subTest(utf8_case=name):
+                    p = Path(td) / f"{name}.sql"
+                    p.write_bytes(raw)
+                    with self.assertRaises(sql_extract.SqlExtractError):
+                        _extract_python([p])
+                    with self.assertRaises(sql_extract.SqlExtractError):
+                        rust_bridge.sql_extract_rust([p], forge_bin_path=forge_bin)
+
+            # B2: duplicate JSON keys rejected fail-closed in both Python and Rust
+            ok_sql = Path(td) / "ok.sql"
+            ok_sql.write_text("CREATE TABLE u (id INT PRIMARY KEY);\n", encoding="utf-8")
+            dup_manifests = [
+                '{"allow_rollback": true, "allow_rollback": false}',
+                '{"horizon": 3, "horizon": 40}',
+                '{"checks": ["fk_integrity"], "checks": ["read_write_safety"]}',
+                '{"tables": [{"name": "t", "columns": [{"name": "id", "pk": true, "pk": false}]}]}',
+            ]
+            for idx, body in enumerate(dup_manifests):
+                with self.subTest(dup_json=idx):
+                    jp = Path(td) / f"dup_{idx}.json"
+                    jp.write_text(body, encoding="utf-8")
+                    with self.assertRaises(sql_extract.SqlExtractError) as py_ctx:
+                        _extract_python([ok_sql], releases_path=jp)
+                    with self.assertRaises(sql_extract.SqlExtractError) as rs_ctx:
+                        rust_bridge.sql_extract_rust([ok_sql], releases_path=jp, forge_bin_path=forge_bin)
+                    self.assertIn("duplicate JSON key", str(py_ctx.exception))
+                    self.assertEqual(str(py_ctx.exception), str(rs_ctx.exception))
+
+        # M1: `serve` mode must never block trying to read OS stdin when '-' appears twice
+        p_py = _run_cli([sys.executable, XIRYU_PY, "domain", "sql-extract", "-", "-"], use_rust=False, stdin_text="")
+        p_rs = _run_cli([sys.executable, XIRYU_PY, "domain", "sql-extract", "-", "-"], use_rust=True, stdin_text="")
+        self.assertEqual(p_py.returncode, 2)
+        self.assertEqual(p_rs.returncode, 2)
+        self.assertIn("stdin ('-') cannot be specified more than once", p_py.stderr)
+        self.assertEqual(p_py.stderr, p_rs.stderr)
+
+        # B1: Non-UTF-8 SQL filename in directory must fail closed on Linux (no silent omission)
+        if sys.platform.startswith("linux"):
+            with tempfile.TemporaryDirectory() as td_b1:
+                d = Path(td_b1) / "mig"
+                d.mkdir()
+                (d / "001_init.sql").write_text("CREATE TABLE u (id INT PRIMARY KEY, n INT);\n", encoding="utf-8")
+                bad_path = os.path.join(os.fsencode(d), b"002_\xff.sql")
+                with open(bad_path, "wb") as f:
+                    f.write(b"DROP TABLE u;\n")
+                with self.assertRaises(sql_extract.SqlExtractError):
+                    rust_bridge.sql_extract_rust([d], forge_bin_path=forge_bin)
+
+    def test_relative_input_path_normalization_parity(self) -> None:
+        forge_bin = _find_forge()
+        src = REPO / "examples" / "db" / "sql_pr_safe"
+        rel_after_native = os.path.join("mig", "002_expand.sql")
+        rel_after_dot = os.path.join(".", "mig", "002_expand.sql")
+        orig_tmpl = (src / "releases.toml").read_text(encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as td:
+            shutil.copytree(src, Path(td) / "mig")
+            (Path(td) / "ok.sql").write_text("CREATE TABLE u (id INT PRIMARY KEY);\n", encoding="utf-8")
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(td)
+                for after, inputs in (
+                    (rel_after_native, ["./mig"]),
+                    (rel_after_native, ["mig/"]),
+                    (rel_after_native, ["mig"]),
+                    (
+                        rel_after_native,
+                        ["./mig/001_init.sql", "./mig/002_expand.sql", "./mig/003_backfill_validate.sql", "./mig/004_contract.sql"],
+                    ),
+                    (rel_after_dot, ["./mig"]),
+                ):
+                    with self.subTest(after=after, inputs=inputs):
+                        escaped_after = after.replace("\\", "\\\\")
+                        Path("r.toml").write_text(
+                            orig_tmpl.replace('after_file = "002_expand.sql"', f'after_file = "{escaped_after}"'),
+                            encoding="utf-8",
+                        )
+                        try:
+                            py_out = _extract_python(inputs, releases_path="r.toml")
+                            py_res = ("ok", py_out)
+                        except sql_extract.SqlExtractError as e:
+                            py_res = ("err", str(e))
+                        try:
+                            rs_out = rust_bridge.sql_extract_rust(inputs, releases_path="r.toml", forge_bin_path=forge_bin)
+                            rs_res = ("ok", rs_out)
+                        except sql_extract.SqlExtractError as e:
+                            rs_res = ("err", str(e))
+                        self.assertEqual(py_res, rs_res)
+
+                if os.name == "posix":
+                    self.assertEqual(
+                        _extract_python(["ok.sql/"]),
+                        rust_bridge.sql_extract_rust(["ok.sql/"], forge_bin_path=forge_bin),
+                    )
+            finally:
+                os.chdir(old_cwd)
 
 
 if __name__ == "__main__":

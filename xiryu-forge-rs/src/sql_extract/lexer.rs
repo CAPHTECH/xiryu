@@ -676,8 +676,8 @@ pub fn tokenize_sql(text: &str, filename: &str, dialect: &str) -> Result<Vec<Tok
         }
         if i + 2 <= n
             && matches!(
-                &text[i..i + 2],
-                "::" | "!=" | "<>" | "<=" | ">=" | "||" | "->" | "@@"
+                &bytes[i..i + 2],
+                b"::" | b"!=" | b"<>" | b"<=" | b">=" | b"||" | b"->" | b"@@"
             )
         {
             let two = &text[i..i + 2];

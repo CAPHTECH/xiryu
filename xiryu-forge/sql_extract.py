@@ -910,16 +910,24 @@ def _parse_manifest(releases_path: Path) -> ManifestData:
     except (OSError, UnicodeDecodeError) as e:
         raise SqlExtractError(f"cannot read releases manifest {releases_path}: {e}") from e
 
+    def _reject_dup_json_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for k, v in pairs:
+            if k in out:
+                raise SqlExtractError(f"{fname}: duplicate JSON key {k!r}")
+            out[k] = v
+        return out
+
     suffix = releases_path.suffix.lower()
     try:
         if suffix == ".json":
-            doc = json.loads(raw_text)
+            doc = json.loads(raw_text, object_pairs_hook=_reject_dup_json_pairs)
         elif suffix == ".toml":
             doc = tomllib.loads(raw_text)
         else:
             stripped = raw_text.lstrip()
             if stripped.startswith("{"):
-                doc = json.loads(raw_text)
+                doc = json.loads(raw_text, object_pairs_hook=_reject_dup_json_pairs)
             else:
                 doc = tomllib.loads(raw_text)
     except (json.JSONDecodeError, tomllib.TOMLDecodeError) as e:

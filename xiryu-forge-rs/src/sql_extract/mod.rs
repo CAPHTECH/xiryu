@@ -550,9 +550,38 @@ fn read_sql_file_raw(path: &Path) -> Result<String, SqlExtractError> {
         .map_err(|e| SqlExtractError::new(format!("cannot read SQL file {}: invalid UTF-8 ({e})", path.display())))
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum StdinSource<'a> {
+    Provided(&'a str),
+    ReadOsStdin,
+    Forbidden,
+}
+
+fn normalize_input_path(raw: &str) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in Path::new(raw).components() {
+        if !matches!(comp, std::path::Component::CurDir) {
+            out.push(comp);
+        }
+    }
+    if out.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        out
+    }
+}
+
+fn resolve_fs_path(cwd: Option<&Path>, p: &Path) -> PathBuf {
+    match cwd {
+        Some(base) if p.is_relative() => base.join(p),
+        _ => p.to_path_buf(),
+    }
+}
+
 pub fn collect_sql_inputs(
     inputs: &[String],
-    stdin_text: Option<&str>,
+    stdin_src: StdinSource<'_>,
+    cwd: Option<&Path>,
 ) -> Result<Vec<SqlInputUnit>, SqlExtractError> {
     if inputs.is_empty() {
         return Err(SqlExtractError::new("no SQL input files or directories provided"));
@@ -560,21 +589,28 @@ pub fn collect_sql_inputs(
     let mut units = Vec::new();
     let mut seen_stdin = false;
 
-    for entry_str in inputs {
+    for (idx, entry_str) in inputs.iter().enumerate() {
         if entry_str == "-" {
             if seen_stdin {
                 return Err(SqlExtractError::new("stdin ('-') cannot be specified more than once"));
             }
             seen_stdin = true;
-            let content = if let Some(s) = stdin_text {
-                s.to_string()
-            } else {
-                let mut bytes = Vec::new();
-                std::io::stdin()
-                    .read_to_end(&mut bytes)
-                    .map_err(|e| SqlExtractError::new(format!("cannot read SQL from stdin: {e}")))?;
-                String::from_utf8(bytes)
-                    .map_err(|e| SqlExtractError::new(format!("cannot read SQL from stdin: invalid UTF-8 ({e})")))?
+            let content = match stdin_src {
+                StdinSource::Provided(s) => s.to_string(),
+                StdinSource::ReadOsStdin => {
+                    let mut bytes = Vec::new();
+                    std::io::stdin()
+                        .read_to_end(&mut bytes)
+                        .map_err(|e| SqlExtractError::new(format!("cannot read SQL from stdin: {e}")))?;
+                    String::from_utf8(bytes)
+                        .map_err(|e| SqlExtractError::new(format!("cannot read SQL from stdin: invalid UTF-8 ({e})")))?
+                }
+                StdinSource::Forbidden => {
+                    if inputs[idx + 1..].iter().any(|x| x == "-") {
+                        return Err(SqlExtractError::new("stdin ('-') cannot be specified more than once"));
+                    }
+                    return Err(SqlExtractError::new("stdin ('-') requires 'stdin_text' in serve mode"));
+                }
             };
             units.push(SqlInputUnit {
                 label: "<stdin>".to_string(),
@@ -584,57 +620,66 @@ pub fn collect_sql_inputs(
             continue;
         }
 
-        let p = Path::new(entry_str);
-        if !p.exists() {
-            return Err(SqlExtractError::new(format!("SQL input path does not exist: {entry_str}")));
+        let p = normalize_input_path(entry_str);
+        let p_str = p.to_string_lossy().into_owned();
+        let fs_p = resolve_fs_path(cwd, &p);
+        if !fs_p.exists() {
+            return Err(SqlExtractError::new(format!("SQL input path does not exist: {p_str}")));
         }
-        if p.is_dir() {
-            let rd = std::fs::read_dir(p).map_err(|e| {
-                SqlExtractError::new(format!("cannot list SQL directory {}: {e}", p.display()))
+        if fs_p.is_dir() {
+            let rd = std::fs::read_dir(&fs_p).map_err(|e| {
+                SqlExtractError::new(format!("cannot list SQL directory {p_str}: {e}"))
             })?;
-            let mut sql_files: Vec<(String, PathBuf)> = Vec::new();
+            let mut sql_files: Vec<(String, PathBuf, PathBuf)> = Vec::new();
             for dent_res in rd {
                 let dent = dent_res.map_err(|e| {
-                    SqlExtractError::new(format!("cannot list SQL directory {}: {e}", p.display()))
+                    SqlExtractError::new(format!("cannot list SQL directory {p_str}: {e}"))
                 })?;
                 let child = dent.path();
                 if child.is_file() {
-                    if let Some(fname) = child.file_name().and_then(|s| s.to_str()) {
+                    let Some(os_name) = child.file_name() else {
+                        continue;
+                    };
+                    if let Some(fname) = os_name.to_str() {
                         if fname.to_ascii_lowercase().ends_with(".sql") {
-                            sql_files.push((fname.to_string(), child));
+                            sql_files.push((fname.to_string(), p.join(fname), fs_p.join(fname)));
                         }
+                    } else if os_name.to_string_lossy().to_ascii_lowercase().ends_with(".sql") {
+                        return Err(SqlExtractError::new(format!(
+                            "cannot read SQL file with non-UTF-8 filename in directory {p_str}: {os_name:?}"
+                        )));
                     }
                 }
             }
             sql_files.sort_by(|a, b| a.0.cmp(&b.0));
             if sql_files.is_empty() {
                 return Err(SqlExtractError::new(format!(
-                    "directory contains no .sql migration files: {entry_str}"
+                    "directory contains no .sql migration files: {p_str}"
                 )));
             }
-            for (fname, sf) in sql_files {
-                let content = read_sql_file_raw(&sf)?;
+            for (fname, logical_sf, fs_sf) in sql_files {
+                let content = read_sql_file_raw(&fs_sf)?;
                 units.push(SqlInputUnit {
                     label: fname.clone(),
-                    match_names: vec![fname, sf.to_string_lossy().into_owned()],
+                    match_names: vec![fname, logical_sf.to_string_lossy().into_owned()],
                     content,
                 });
             }
-        } else if p.is_file() {
-            let content = read_sql_file_raw(p)?;
+        } else if fs_p.is_file() {
+            let content = read_sql_file_raw(&fs_p)?;
             let label = p
                 .file_name()
                 .and_then(|s| s.to_str())
-                .unwrap_or(entry_str)
-                .to_string();
+                .map(String::from)
+                .unwrap_or_else(|| p_str.clone());
             units.push(SqlInputUnit {
                 label: label.clone(),
-                match_names: vec![label, p.to_string_lossy().into_owned()],
+                match_names: vec![label, p_str],
                 content,
             });
         } else {
             return Err(SqlExtractError::new(format!(
-                "SQL input path is neither a regular file nor a directory: {entry_str}"
+                "SQL input path is neither a regular file nor a directory: {p_str}"
             )));
         }
     }
@@ -644,21 +689,24 @@ pub fn collect_sql_inputs(
 
 pub fn extract_sql_migration(
     inputs: &[String],
-    stdin_text: Option<&str>,
+    stdin_src: StdinSource<'_>,
     dialect: Option<&str>,
     releases_path: Option<&Path>,
     allow_rollback: bool,
     horizon: Option<i64>,
     checks: Option<&[String]>,
+    cwd: Option<&Path>,
 ) -> Result<String, SqlExtractError> {
-    let manifest_opt = if let Some(rpath) = releases_path {
-        if !rpath.is_file() {
+    let manifest_opt = if let Some(rpath_raw) = releases_path {
+        let rpath = normalize_input_path(&rpath_raw.to_string_lossy());
+        let rpath_fs = resolve_fs_path(cwd, &rpath);
+        if !rpath_fs.is_file() {
             return Err(SqlExtractError::new(format!(
                 "releases manifest file not found: {}",
                 rpath.display()
             )));
         }
-        Some(manifest::parse_manifest(rpath)?)
+        Some(manifest::parse_manifest(&rpath_fs)?)
     } else {
         None
     };
@@ -705,7 +753,7 @@ pub fn extract_sql_migration(
         None
     };
 
-    let units = collect_sql_inputs(inputs, stdin_text)?;
+    let units = collect_sql_inputs(inputs, stdin_src, cwd)?;
     let mut ext = extractor::SqlMigrationExtractor::new(eff_dialect);
     if let Some(m) = &manifest_opt {
         if !m.tables.is_empty() {
@@ -839,14 +887,26 @@ pub fn handle_sql_extract(payload: &Json) -> (bool, Json) {
         }
     };
 
+    let cwd_buf: Option<PathBuf> = match payload.get("cwd") {
+        None | Some(Json::Null) => None,
+        Some(Json::Str(s)) => Some(PathBuf::from(s)),
+        Some(_) => return err_sql_extract("invalid 'cwd' in sql-extract payload"),
+    };
+
+    let stdin_src = match stdin_text {
+        Some(s) => StdinSource::Provided(s),
+        None => StdinSource::Forbidden,
+    };
+
     match extract_sql_migration(
         &inputs,
-        stdin_text,
+        stdin_src,
         dialect,
         releases_path_buf.as_deref(),
         allow_rollback,
         horizon,
         checks_vec.as_deref(),
+        cwd_buf.as_deref(),
     ) {
         Ok(sqlm) => (
             true,
@@ -939,12 +999,13 @@ pub fn run_sql_extract_cli(args: &[String]) -> ExitCode {
     let checks_opt = if has_checks { Some(checks.as_slice()) } else { None };
     let sqlm_text = match extract_sql_migration(
         &inputs,
-        None,
+        StdinSource::ReadOsStdin,
         dialect.as_deref(),
         releases_path.as_deref(),
         allow_rollback,
         horizon,
         checks_opt,
+        None,
     ) {
         Ok(s) => s,
         Err(e) => {
@@ -980,10 +1041,11 @@ mod tests {
     fn extract_stdin(sql: &str, dialect: Option<&str>, allow_rollback: bool) -> Result<String, SqlExtractError> {
         extract_sql_migration(
             &["-".to_string()],
-            Some(sql),
+            StdinSource::Provided(sql),
             dialect,
             None,
             allow_rollback,
+            None,
             None,
             None,
         )
@@ -1059,10 +1121,11 @@ writes = ["users.email_v2"]
                    ALTER TABLE users DROP COLUMN email;\n";
         let res = extract_sql_migration(
             &["-".to_string()],
-            Some(sql),
+            StdinSource::Provided(sql),
             Some("postgres"),
             Some(&tmp),
             false,
+            None,
             None,
             None,
         );
@@ -1070,5 +1133,87 @@ writes = ["users.email_v2"]
         let out = res.expect("manifest extract should succeed");
         assert!(out.contains("release v1 {\n  reads: [users.id, users.email]\n  writes: [users.id]\n}"), "got:\n{out}");
         assert!(out.contains("rolling_deploy v1 -> v2"), "got:\n{out}");
+    }
+
+    #[test]
+    fn rejects_multibyte_utf8_in_lexer_without_panicking() {
+        for sql in [
+            "\u{feff}CREATE TABLE u (id INT PRIMARY KEY);\n",
+            "CREATE TABLE u (id INT PRIMARY KEY)\u{ff1b}\n",
+            "CREATE TABLE u (id INT PRIMARY KEY, n TEXT DEFAULT \u{20ac});\n",
+            "CREATE TABLE u (id INT PRIMARY KEY); \u{1f600}\n",
+            "CREATE TABLE u (id INT PRIMARY KEY) =é;\n",
+        ] {
+            let err = extract_stdin(sql, Some("postgres"), false).unwrap_err();
+            assert!(!err.0.is_empty());
+        }
+        assert!(extract_stdin("CREATE TABLE u (id INT PRIMARY KEY, n INT DEFAULT =é);\n", Some("postgres"), false).is_ok());
+    }
+
+    #[test]
+    fn rejects_duplicate_json_keys_in_manifest() {
+        let tmp = std::env::temp_dir().join(format!("xiryu_sql_dup_{}.json", std::process::id()));
+        std::fs::write(&tmp, r#"{"allow_rollback": true, "allow_rollback": false}"#).unwrap();
+        let res = extract_sql_migration(
+            &["-".to_string()],
+            StdinSource::Provided("CREATE TABLE u (id INT PRIMARY KEY);\n"),
+            Some("postgres"),
+            Some(&tmp),
+            false,
+            None,
+            None,
+            None,
+        );
+        let _ = std::fs::remove_file(&tmp);
+        let err = res.unwrap_err();
+        assert!(err.0.contains("duplicate JSON key 'allow_rollback'"), "got: {}", err.0);
+    }
+
+    #[test]
+    fn serve_rejects_stdin_without_reading_os_stdin() {
+        let payload = Json::Object(vec![
+            ("inputs".to_string(), Json::Array(vec![Json::Str("-".to_string()), Json::Str("-".to_string())])),
+            ("stdin_text".to_string(), Json::Null),
+        ]);
+        let (ok, resp) = handle_sql_extract(&payload);
+        assert!(!ok);
+        assert_eq!(resp.get("error_kind").and_then(Json::as_str), Some("sql_extract"));
+        let msg = resp.get("message").and_then(Json::as_str).unwrap();
+        assert!(msg.contains("stdin ('-') cannot be specified more than once"), "got: {msg}");
+    }
+
+    #[test]
+    fn normalizes_dot_and_trailing_slash_paths() {
+        assert_eq!(normalize_input_path("./mig"), PathBuf::from("mig"));
+        assert_eq!(normalize_input_path("ok.sql/"), PathBuf::from("ok.sql"));
+        assert_eq!(normalize_input_path("./mig/002.sql"), PathBuf::from("mig/002.sql"));
+        assert_eq!(normalize_input_path("."), PathBuf::from("."));
+        assert_eq!(normalize_input_path(""), PathBuf::from("."));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_non_utf8_sql_filename_in_dir() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let dir = std::env::temp_dir().join(format!("xiryu_nonutf_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("001_init.sql"), b"CREATE TABLE u (id INT PRIMARY KEY);\n").unwrap();
+        let bad_name = OsStr::from_bytes(b"002_\xff.sql");
+        std::fs::write(dir.join(bad_name), b"DROP TABLE u;\n").unwrap();
+        let res = extract_sql_migration(
+            &[dir.to_string_lossy().into_owned()],
+            StdinSource::Forbidden,
+            Some("postgres"),
+            None,
+            false,
+            None,
+            None,
+            None,
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let err = res.unwrap_err();
+        assert!(err.0.contains("non-UTF-8"), "got: {}", err.0);
     }
 }
