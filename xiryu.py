@@ -601,7 +601,11 @@ def main() -> None:
     p_trace_check.add_argument("trace", type=str, metavar="TRACE", help="Path to trace file, or '-' for stdin")
     fmt_group = p_trace_check.add_mutually_exclusive_group()
     fmt_group.add_argument("--jsonl", action="store_true", help="Parse TRACE as JSON-lines instead of JSON")
-    fmt_group.add_argument("--from-cex", action="store_true", help="Parse TRACE as `xiryu check` counterexample text")
+    fmt_group.add_argument(
+        "--from-cex",
+        action="store_true",
+        help="Parse TRACE as pure `.xry` `xiryu.py check` counterexample text (rejects `[xiryu] Assurance:` and non-VIOLATION blocks)",
+    )
     p_trace_check.add_argument(
         "--json-out",
         dest="json_out",

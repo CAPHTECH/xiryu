@@ -289,6 +289,51 @@ always_eventually req -> ack
         self.assertEqual(rep_ae_fail["status"], "PROPERTY_VIOLATED")
         self.assertEqual(rep_ae_fail["violated_properties"][0]["witness_trigger_step"], 2)
 
+        # `eventually` satisfied strictly BEFORE loop_start (prefix only) -> CONFORMS (satisfied)
+        ev_prefix_spec = """\
+mode ltl_complete
+steps 2
+var ok
+init ok
+action drop: ok => not next.ok
+action stay: not ok => not next.ok
+eventually ok
+"""
+        ev_prefix_trace = {
+            "steps": [{"state": {"ok": True}}, {"state": {"ok": False}}, {"state": {"ok": False}}],
+            "loop_start": 1,
+        }
+        rep_ev_pre = trace_check.check_trace(ev_prefix_spec, json.dumps(ev_prefix_trace))
+        self.assertEqual(rep_ev_pre["status"], "CONFORMS")
+        self.assertEqual(rep_ev_pre["liveness"], "satisfied")
+
+        # `always_eventually` satisfied by cycle wrap (`goal` holds at loop step 2 BEFORE `t0=3` within loop 1..4)
+        ae_wrap_spec = """\
+mode ltl_complete
+steps 4
+var trig
+var goal
+init not trig and not goal
+action to_goal: not trig and not goal => not next.trig and next.goal
+action to_trig: not trig and goal => next.trig and not next.goal
+action reset: trig and not goal => not next.trig and not next.goal
+action idle: not trig and not goal => not next.trig and not next.goal
+always_eventually trig -> goal
+"""
+        ae_wrap_trace = {
+            "steps": [
+                {"state": {"trig": False, "goal": False}},
+                {"action": "idle", "state": {"trig": False, "goal": False}},
+                {"action": "to_goal", "state": {"trig": False, "goal": True}},
+                {"action": "to_trig", "state": {"trig": True, "goal": False}},
+                {"action": "reset", "state": {"trig": False, "goal": False}},
+            ],
+            "loop_start": 1,
+        }
+        rep_wrap = trace_check.check_trace(ae_wrap_spec, json.dumps(ae_wrap_trace))
+        self.assertEqual(rep_wrap["status"], "CONFORMS")
+        self.assertEqual(rep_wrap["liveness"], "satisfied")
+
 
 class FairnessAndFireablePerformanceTest(unittest.TestCase):
     def test_fairness_long_lasso_ambiguity_unfair_and_budget(self):
@@ -353,6 +398,54 @@ eventually tick and not tick
             with self.assertRaises(runner.XiryuError):
                 trace_check.check_trace(budget_spec, budget_trace)
 
+    def test_strong_fair_compassion_inference_unfair_and_vacuous(self):
+        sf_spec = """\
+mode ltl_complete
+steps 1
+var en
+init en
+action a: true => next.en == en
+action b: en => next.en == en
+strong_fair b
+eventually not en
+"""
+        # Enabled `b` everywhere on loop, explicit `a` -> UNFAIR_LASSO
+        tr_exp = {
+            "steps": [{"state": {"en": True}}, {"action": "a", "state": {"en": True}}],
+            "loop_start": 0,
+        }
+        rep_exp = trace_check.check_trace(sf_spec, json.dumps(tr_exp))
+        self.assertEqual(rep_exp["reason_code"], "UNFAIR_LASSO")
+
+        # Omitted action with `b` enabled -> infers `b` to satisfy `strong_fair b`
+        tr_inf = {
+            "steps": [{"state": {"en": True}}, {"state": {"en": True}}],
+            "loop_start": 0,
+        }
+        rep_inf = trace_check.check_trace(sf_spec, json.dumps(tr_inf))
+        self.assertEqual(rep_inf["fairness_outcome"], "fair")
+        self.assertEqual(rep_inf["steps"][1]["action"], "b")
+        self.assertTrue(rep_inf["steps"][1]["inferred"])
+
+        # Loop where `b` guard (`en`) is False everywhere -> `a` satisfies compassion vacuously
+        sf_vac_spec = """\
+mode ltl_complete
+steps 1
+var en
+init not en
+action a: true => next.en == en
+action b: en => next.en == en
+strong_fair b
+eventually en
+"""
+        tr_vac = {
+            "steps": [{"state": {"en": False}}, {"action": "a", "state": {"en": False}}],
+            "loop_start": 0,
+        }
+        rep_vac = trace_check.check_trace(sf_vac_spec, json.dumps(tr_vac))
+        self.assertEqual(rep_vac["fairness_outcome"], "fair")
+        self.assertEqual(rep_vac["status"], "PROPERTY_VIOLATED")
+
     def test_havoc_fireable_and_20_var_iff_chain_performance(self):
         # `int c 0..2`, `int p 0..9`, `havoc(p)`: c == 2 -> DEADLOCKED_ACTION without budget exhaustion
         havoc_spec = """\
@@ -407,6 +500,54 @@ forbid false
                     spec_bt_real,
                     json.dumps({"steps": [{"state": {"a": 0, "b": 0}}, {"action": "step", "state": {"a": 0, "b": 0}}]}),
                 )
+
+    def test_fireable_negated_unit_literal_pruning_and_negated_iff(self):
+        # Negated unit literals (`next.c != 0 and next.c != 1` over `0..1`) -> DEADLOCKED_ACTION (`fireable=False`)
+        spec_neg = """\
+mode bmc
+steps 1
+int c 0..1
+init c == 0
+action dead_neg: true => next.c != 0 and next.c != 1
+action ok_neg: true => next.c != 0
+forbid false
+"""
+        rep_dn = trace_check.check_trace(
+            spec_neg, json.dumps({"steps": [{"state": {"c": 0}}, {"action": "dead_neg", "state": {"c": 0}}]})
+        )
+        self.assertEqual(rep_dn["reason_code"], "DEADLOCKED_ACTION")
+        self.assertFalse(rep_dn["diagnostic"]["fireable"])
+
+        rep_on = trace_check.check_trace(
+            spec_neg, json.dumps({"steps": [{"state": {"c": 0}}, {"action": "ok_neg", "state": {"c": 0}}]})
+        )
+        self.assertEqual(rep_on["reason_code"], "EFFECT_MISMATCH")
+        self.assertTrue(rep_on["diagnostic"]["fireable"])
+
+        # Negated compound `<->` (`not (next.a <-> next.b)`) in `_eval3_folded`
+        spec_xor = """\
+mode bmc
+steps 1
+var a
+var b
+init not a and not b
+action dead_xor: true => (not (next.a <-> next.b)) and (next.a <-> next.b)
+action ok_xor: true => not (next.a <-> next.b)
+forbid false
+"""
+        rep_dx = trace_check.check_trace(
+            spec_xor,
+            json.dumps({"steps": [{"state": {"a": False, "b": False}}, {"action": "dead_xor", "state": {"a": False, "b": True}}]}),
+        )
+        self.assertEqual(rep_dx["reason_code"], "DEADLOCKED_ACTION")
+        self.assertFalse(rep_dx["diagnostic"]["fireable"])
+
+        rep_ox = trace_check.check_trace(
+            spec_xor,
+            json.dumps({"steps": [{"state": {"a": False, "b": False}}, {"action": "ok_xor", "state": {"a": True, "b": True}}]}),
+        )
+        self.assertEqual(rep_ox["reason_code"], "EFFECT_MISMATCH")
+        self.assertTrue(rep_ox["diagnostic"]["fireable"])
 
 
 class ReasonCodesAndModesTest(unittest.TestCase):
@@ -472,6 +613,30 @@ forbid c == 2
         # Explicit action in trans-only -> exit 2
         with self.assertRaises(runner.XiryuError):
             trace_check.check_trace(trans_spec, json.dumps({"steps": [{"state": {"c": 0}}, {"action": "foo", "state": {"c": 1}}]}))
+
+    def test_action_plus_trans_enforces_trans_on_explicit_and_inferred_edges(self):
+        combo_spec = """\
+mode bmc
+steps 1
+var x
+var y
+init not x and not y
+action step: true => next.x and havoc(y)
+trans next.y
+forbid false
+"""
+        tr_bad = lambda act: json.dumps(
+            {
+                "steps": [
+                    {"state": {"x": False, "y": False}},
+                    ({"action": act, "state": {"x": True, "y": False}} if act else {"state": {"x": True, "y": False}}),
+                ]
+            }
+        )
+        rep_exp = trace_check.check_trace(combo_spec, tr_bad("step"))
+        self.assertEqual(rep_exp["reason_code"], "EFFECT_MISMATCH")
+        rep_inf = trace_check.check_trace(combo_spec, tr_bad(None))
+        self.assertEqual(rep_inf["reason_code"], "NO_MATCHING_TRANSITION")
 
 
 class CexAndErrorMatrixTest(unittest.TestCase):
@@ -584,36 +749,46 @@ forbid bad
         jsonl_step = '{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": true}\n{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": false}\n'
         self.assertEqual(trace_check.check_trace(spec_ltl, jsonl_step, fmt="jsonl")["lasso_loop_start"], 0)
 
-        # Deep JSON nesting -> exit 2 (no traceback)
-        deep = "[" * 1500 + "0" + "]" * 1500
-        # Bad inputs list (all exit 2)
+        # Deep JSON nesting (10000 nested objects exceeds C `_json` limit across CPython 3.12/3.13) -> exit 2
+        deep = '{"a":' * 10000 + "0" + "}" * 10000
+        # Bad inputs list (all exit 2) with isolated reason verification via stderr substrings
         bad_json_payloads = [
-            ("{bad json", ()),
-            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}], "steps": []}', ()),  # dup key
-            ('{"steps": [{"state": {"b": true, "n": NaN, "e": "u"}}]}', ()),  # NaN
-            (deep, ()),
-            ('{"steps": []}', ()),  # empty trace
-            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}], "extra": 1}', ()),  # unknown top key
-            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}, "k": 1}]}', ()),  # unknown step key
-            ('{"steps": [{"action": "a", "state": {"b": true, "n": 0, "e": "u"}}]}', ()),  # step 0 action
-            ('{"steps": [{"state": {"b": true, "n": true, "e": "u"}}]}', ()),  # true for int
-            ('{"steps": [{"state": {"b": true, "n": 99, "e": "u"}}]}', ()),  # int out of range
-            ('{"steps": [{"state": {"b": "yes", "n": 0, "e": "u"}}]}', ()),  # str for bool
-            ('{"steps": [{"state": {"b": true, "n": 0, "e": "bad"}}]}', ()),  # enum bad
-            ('{"steps": [{"state": {"b": true, "n": 0}}]}', ()),  # missing var
-            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u", "z": false}}]}', ()),  # undeclared var
-            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}, {"action": "nope", "state": {"b": true, "n": 0, "e": "u"}}]}', ()),  # bad action
-            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}], "loop_start": 0}', ()),  # loop_start in bmc
-            ('{"state": {"b": true, "n": 0, "e": "u"}}\n{"meta": {"loop_start": 0}}\n', ("--jsonl",)),  # meta on line 2
-            ('{"meta": {"loop_start": 0}}\n{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": true}\n{"state": {"b": true, "n": 0, "e": "u"}}\n', ("--jsonl",)),  # conflict
-            ('{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": true}\n{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": true}\n', ("--jsonl",)),  # dup loop_start
-            ('{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": 0}\n', ("--jsonl",)),  # non-bool loop_start
+            ("{bad json", (), b"invalid JSON"),
+            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}], "steps": [{"state": {"b": true, "n": 0, "e": "u"}}]}', (), b"duplicate JSON key"),
+            ('{"steps": [{"state": {"b": true, "n": NaN, "e": "u"}}]}', (), b"non-standard JSON constant"),
+            (deep, (), b"depth exceeded"),
+            ('{"steps": []}', (), b"at least 1 step"),
+            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}], "extra": 1}', (), b"unknown top-level"),
+            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}, "k": 1}]}', (), b"unknown key"),
+            ('{"steps": [{"action": "a", "state": {"b": true, "n": 0, "e": "u"}}]}', (), b"step 0 must not specify"),
+            ('{"steps": [{"state": {"b": true, "n": true, "e": "u"}}]}', (), b"expected int"),
+            ('{"steps": [{"state": {"b": true, "n": 99, "e": "u"}}]}', (), b"outside"),
+            ('{"steps": [{"state": {"b": "yes", "n": 0, "e": "u"}}]}', (), b"expected bool"),
+            ('{"steps": [{"state": {"b": true, "n": 0, "e": "bad"}}]}', (), b"invalid enum"),
+            ('{"steps": [{"state": {"b": true, "n": 0}}]}', (), b"missing:"),
+            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u", "z": false}}]}', (), b"undeclared:"),
+            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}, {"action": "nope", "state": {"b": true, "n": 0, "e": "u"}}]}', (), b"undeclared action"),
+            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}, {"action": "a", "state": {"b": true, "n": 0, "e": "u"}}], "loop_start": 0}', (), b"mode bmc"),
+            ('{"state": {"b": true, "n": 0, "e": "u"}}\n{"meta": {"loop_start": 0}}\n', ("--jsonl",), b"sole key on the first record"),
+            ('{"meta": {"loop_start": 0}}\n{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": true}\n{"state": {"b": true, "n": 0, "e": "u"}}\n', ("--jsonl",), b"conflicting"),
+            ('{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": true}\n{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": true}\n', ("--jsonl",), b"duplicate"),
+            ('{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": 0}\n', ("--jsonl",), b"must be a boolean"),
         ]
-        for payload, flags in bad_json_payloads:
+        for payload, flags, err_sub in bad_json_payloads:
             target_sp = spec_ltl if flags == ("--jsonl",) and "loop_start" in payload and "bmc" not in payload else spec
             p = _run_trace_cli(target_sp, payload, *flags)
             self.assertEqual(p.returncode, 2, (payload, flags, p.stderr))
+            self.assertIn(err_sub, p.stderr, (payload, flags, p.stderr))
             self.assertNotIn(b"Traceback", p.stderr)
+
+        # Explicitly verify `loop_start == N` and `loop_start < 0` in LTL -> out of range exit 2
+        for bad_ls in (1, -1):
+            p_ls = _run_trace_cli(
+                spec_ltl,
+                json.dumps({"steps": [{"state": {"b": True, "n": 0, "e": "u"}}, {"action": "a", "state": {"b": True, "n": 0, "e": "u"}}], "loop_start": bad_ls}),
+            )
+            self.assertEqual(p_ls.returncode, 2, p_ls.stderr)
+            self.assertIn(b"out of range", p_ls.stderr)
 
         # Mutually exclusive --jsonl / --from-cex -> exit 2
         p_mx = _run_trace_cli(spec, '{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}]}', "--jsonl", "--from-cex")
