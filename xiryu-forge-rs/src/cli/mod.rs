@@ -1690,8 +1690,18 @@ fn print_top_help() {
     println!("xiryu (犀龍): AI-forged DSFL + Minimal Trusted Proof Kernels (DRAT & Dependent Types)");
 }
 
+fn print_top_help_err() {
+    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,structure,domain}} ...");
+}
+
 fn print_domain_help() {
     println!(
+        "usage: xiryu domain [-h] {{list,check,verify,new,init,extract,sql-extract}} ..."
+    );
+}
+
+fn print_domain_help_err() {
+    eprintln!(
         "usage: xiryu domain [-h] {{list,check,verify,new,init,extract,sql-extract}} ..."
     );
 }
@@ -1703,7 +1713,7 @@ pub fn run_xiryu_cli() -> ExitCode {
 
 pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
     let Some(first) = raw_args.first().map(String::as_str) else {
-        print_top_help();
+        print_top_help_err();
         return ExitCode::from(2);
     };
     match first {
@@ -1722,7 +1732,7 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         "refine" | "structure" => delegate_to_python(raw_args),
         "domain" => {
             let Some(sub) = raw_args.get(1).map(String::as_str) else {
-                print_domain_help();
+                print_domain_help_err();
                 return ExitCode::from(2);
             };
             match sub {

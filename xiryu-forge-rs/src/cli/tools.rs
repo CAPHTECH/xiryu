@@ -110,13 +110,6 @@ pub fn find_repo_root() -> Option<PathBuf> {
             }
         }
     }
-    if let Ok(cwd) = env::current_dir() {
-        for anc in cwd.ancestors() {
-            if anc.join("xiryu.py").is_file() {
-                return Some(anc.to_path_buf());
-            }
-        }
-    }
     None
 }
 
@@ -750,18 +743,44 @@ pub fn declarative_schema_mode(toml_path: &Path) -> Result<String, String> {
         .map_err(|e| format!("{e:?}"))
 }
 
+fn python_is_ge_310(py: &Path) -> bool {
+    Command::new(py)
+        .args([
+            "-c",
+            "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|st| st.success())
+}
+
 pub fn find_python_exe() -> Option<PathBuf> {
     if let Some(v) = env::var_os("XIRYU_PYTHON").filter(|s| !s.is_empty()) {
         let pb = PathBuf::from(v);
-        if pb.is_file() || pb.components().count() == 1 {
+        if (pb.is_file() || pb.components().count() == 1) && python_is_ge_310(&pb) {
             return Some(pb);
         }
     }
-    if cfg!(windows) {
-        find_on_path_names(&["python.exe", "python3.exe"])
+    let names: &[&str] = if cfg!(windows) {
+        &["python.exe", "python3.exe"]
     } else {
-        find_on_path_names(&["python3", "python"])
+        &["python3", "python"]
+    };
+    let path_var = env::var_os("PATH")?;
+    for dir in env::split_paths(&path_var) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        for name in names {
+            let cand = dir.join(name);
+            if is_executable_file(&cand) && python_is_ge_310(&cand) {
+                return Some(cand);
+            }
+        }
     }
+    None
 }
 
 pub fn delegate_to_python(raw_args: &[String]) -> ExitCode {

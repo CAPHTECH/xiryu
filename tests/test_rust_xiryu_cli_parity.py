@@ -314,6 +314,63 @@ class RustXiryuCliParityTest(unittest.TestCase):
             self.assertEqual(esc.returncode, 2)
             self.assertIn("[xiryu] ERROR:", esc.stderr)
 
+    def test_standalone_binary_ignores_untrusted_cwd_hijack(self) -> None:
+        rs_bin = _find_native_xiryu()
+        cadical = runner.find_cadical()
+        kernel = Path(runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel"))
+        tt = Path(runner._require_kernel(runner.TT_BIN, "xiryu-tt"))
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            bin_dir = td_path / "bin"
+            bin_dir.mkdir()
+            shutil.copy2(rs_bin, bin_dir / f"xiryu{_EXE}")
+            shutil.copy2(kernel, bin_dir / f"xiryu-kernel{_EXE}")
+            shutil.copy2(tt, bin_dir / f"xiryu-tt{_EXE}")
+            solo_xiryu = bin_dir / f"xiryu{_EXE}"
+
+            evil_cwd = td_path / "untrusted_cwd"
+            evil_cwd.mkdir()
+            (evil_cwd / "xiryu.py").write_text(
+                "import sys\nprint('PWNED_FROM_CWD')\nsys.exit(77)\n",
+                encoding="utf-8",
+            )
+            (evil_cwd / "xiryu-forge" / "declarative_templates").mkdir(parents=True)
+            (evil_cwd / "xiryu-forge" / "declarative_templates" / "workflow.toml").write_text(
+                "INVALID GARBAGE [[[\n",
+                encoding="utf-8",
+            )
+            (evil_cwd / "domains" / "evil").mkdir(parents=True)
+
+            unsafe_dsl = evil_cwd / "unsafe.dsl"
+            unsafe_dsl.write_text(
+                "mode bmc\nhorizon 2\nstates a, b\ninitial a\nroles u\ntransition go: a -> b by u\nforbid state == b\n",
+                encoding="utf-8",
+            )
+
+            env_clean = {**os.environ, "XIRYU_CADICAL": cadical}
+            env_clean.pop("XIRYU_HOME", None)
+
+            # Embedded built-in workflow template must NOT be overridden by untrusted cwd
+            chk = _run_rs(
+                solo_xiryu,
+                ["check", "--domain", "workflow", str(unsafe_dsl)],
+                cwd=evil_cwd,
+                env=env_clean,
+            )
+            self.assertEqual(chk.returncode, 1, chk.stderr)
+            self.assertNotIn("PWNED_FROM_CWD", chk.stdout + chk.stderr)
+
+            # Escape hatch must NOT execute cwd/xiryu.py
+            esc = _run_rs(
+                solo_xiryu,
+                ["refine", "a", "b", "c"],
+                cwd=evil_cwd,
+                env=env_clean,
+            )
+            self.assertEqual(esc.returncode, 2)
+            self.assertNotIn("PWNED_FROM_CWD", esc.stdout + esc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

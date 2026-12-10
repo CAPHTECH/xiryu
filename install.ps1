@@ -46,7 +46,7 @@ if ($Uninstall) {
 }
 
 function Get-Sha256Entry([string]$SumsPath, [string]$ArchiveName) {
-    $matches = @()
+    $foundDigests = @()
     foreach ($raw in (Get-Content -Path $SumsPath -Encoding UTF8)) {
         $trimmed = $raw.Trim()
         if (-not $trimmed) { continue }
@@ -55,13 +55,27 @@ function Get-Sha256Entry([string]$SumsPath, [string]$ArchiveName) {
         $digest = $parts[0].ToLowerInvariant()
         $fname = $parts[1].TrimStart('*').Trim()
         if ($fname -eq $ArchiveName -or $fname.EndsWith("/$ArchiveName")) {
-            $matches += $digest
+            $foundDigests += $digest
         }
     }
-    if ($matches.Count -eq 0) { return $null }
-    if ($matches.Count -gt 1) { Fail "multiple SHA-256 entries for $ArchiveName in SHA256SUMS.txt" }
-    if ($matches[0] -notmatch '^[0-9a-f]{64}$') { Fail "invalid SHA-256 digest for $ArchiveName in SHA256SUMS.txt" }
-    return $matches[0]
+    if ($foundDigests.Count -eq 0) { return $null }
+    if ($foundDigests.Count -gt 1) { Fail "multiple SHA-256 entries for $ArchiveName in SHA256SUMS.txt" }
+    if ($foundDigests[0] -notmatch '^[0-9a-f]{64}$') { Fail "invalid SHA-256 digest for $ArchiveName in SHA256SUMS.txt" }
+    return $foundDigests[0]
+}
+
+function Fetch-Asset([string]$Uri, [string]$OutFile) {
+    if ($Uri -like "file://*") {
+        $localPath = ([System.Uri]::new($Uri)).LocalPath
+        if (-not (Test-Path $localPath)) { Fail "missing local asset: $localPath" }
+        Copy-Item -Force -Path $localPath -Destination $OutFile
+    }
+    elseif ((Test-Path $Uri)) {
+        Copy-Item -Force -Path $Uri -Destination $OutFile
+    }
+    else {
+        Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile
+    }
 }
 
 function Verify-ZipSha256([string]$SumsPath, [string]$ZipPath, [string]$ArchiveName) {
@@ -120,7 +134,8 @@ function Safe-ExtractZip([string]$ZipPath, [string]$OutDir, [string[]]$AllowedNa
 $BinDir = Join-Path $Prefix "bin"
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ScriptPath = $MyInvocation.MyCommand.Path
+$ScriptDir = if ($ScriptPath) { Split-Path -Parent $ScriptPath } else { "" }
 $IsLocalCheckout = ($ScriptDir -and (Test-Path (Join-Path $ScriptDir "xiryu-kernel\Cargo.toml")) -and (Test-Path (Join-Path $ScriptDir "xiryu-forge-rs\Cargo.toml")))
 
 if ($BuildFromSource -or (-not $Prebuilt -and $IsLocalCheckout -and (Get-Command cargo -ErrorAction SilentlyContinue))) {
@@ -149,17 +164,18 @@ else {
         $KZip = Join-Path $Tmp "xiryu-kernels-windows-x86_64.zip"
         $FZip = Join-Path $Tmp "xiryu-forge-windows-x86_64.zip"
         Say "Downloading prebuilt Windows binaries from $Base..."
-        Invoke-WebRequest -UseBasicParsing -Uri "$Base/SHA256SUMS.txt" -OutFile $SumsPath
-        Invoke-WebRequest -UseBasicParsing -Uri "$Base/xiryu-kernels-windows-x86_64.zip" -OutFile $KZip
+        Fetch-Asset "$Base/SHA256SUMS.txt" $SumsPath
+        Fetch-Asset "$Base/xiryu-kernels-windows-x86_64.zip" $KZip
         Verify-ZipSha256 $SumsPath $KZip "xiryu-kernels-windows-x86_64.zip"
         Safe-ExtractZip $KZip $BinDir @("xiryu-kernel.exe", "xiryu-tt.exe")
 
         $ForgeEntry = Get-Sha256Entry $SumsPath "xiryu-forge-windows-x86_64.zip"
-        if ($ForgeEntry) {
-            Invoke-WebRequest -UseBasicParsing -Uri "$Base/xiryu-forge-windows-x86_64.zip" -OutFile $FZip
-            Verify-ZipSha256 $SumsPath $FZip "xiryu-forge-windows-x86_64.zip"
-            Safe-ExtractZip $FZip $BinDir @("xiryu.exe", "xiryu-forge.exe") @("xiryu-forge.exe")
+        if (-not $ForgeEntry) {
+            Fail "missing SHA-256 entry for xiryu-forge-windows-x86_64.zip in SHA256SUMS.txt"
         }
+        Fetch-Asset "$Base/xiryu-forge-windows-x86_64.zip" $FZip
+        Verify-ZipSha256 $SumsPath $FZip "xiryu-forge-windows-x86_64.zip"
+        Safe-ExtractZip $FZip $BinDir @("xiryu.exe", "xiryu-forge.exe") @("xiryu-forge.exe")
     }
     finally {
         if (Test-Path $Tmp) { Remove-Item -Recurse -Force $Tmp }
@@ -174,10 +190,12 @@ $ForgeExe = Join-Path $BinDir "xiryu-forge.exe"
 if ((& $KernelExe --protocol) -ne "xiryu-kernel protocol 2") { Fail "xiryu-kernel protocol mismatch" }
 if ((& $TtExe --protocol) -ne "xiryu-tt protocol 2") { Fail "xiryu-tt protocol mismatch" }
 if ((Test-Path $ForgeExe) -and ((& $ForgeExe --protocol) -ne "xiryu-forge protocol 8")) { Fail "xiryu-forge protocol mismatch" }
-if (Test-Path $XiryuExe) {
-    $VerOut = & $XiryuExe --version
-    Say "Verified native Windows CLI: $VerOut"
+if (-not (Test-Path $XiryuExe)) {
+    Fail "xiryu.exe was not installed into $BinDir"
 }
+$VerOut = & $XiryuExe --version
+if ($LASTEXITCODE -ne 0) { Fail "xiryu.exe --version failed" }
+Say "Verified native Windows CLI: $VerOut"
 
 if ($InstallSkill -and $IsLocalCheckout) {
     $SkillDest = if ($env:XIRYU_SKILL_DIR) { $env:XIRYU_SKILL_DIR } else { Join-Path $HOME ".agents\skills\xiryu" }
