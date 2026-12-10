@@ -83,6 +83,9 @@ from runner import XiryuError, _read_input, print_check_result, run_pipeline, ru
 #                3 base VACUOUS/INCONCLUSIVE under meta --domain, 4 base REJECTED under meta --domain
 #   prove:       VERIFIED 0, REJECTED 1 (the proof term does not type-check), ERROR 2
 #                (including xiryu-tt killed by a signal or exiting with another code)
+#   trace check: CONFORMS 0 (1 with --expect-violation), PROPERTY_VIOLATED 1 (0 with --expect-violation),
+#                SPEC ERROR / ERROR 2 (CLI/input/JSON/CEX/budget errors),
+#                INVALID_TRACE 5 (trace violates init/assume/transition/lasso/fairness, always 5 even with --expect-violation)
 
 
 def main() -> None:
@@ -585,6 +588,39 @@ def main() -> None:
         help="Write extracted .sqlm spec to PATH instead of stdout",
     )
 
+    p_trace = sub.add_parser(
+        "trace",
+        help="Check runtime trace conformance against a `.xry` spec (exit 0/1/2/5)",
+    )
+    trace_sub = p_trace.add_subparsers(dest="trace_cmd", required=True)
+    p_trace_check = trace_sub.add_parser(
+        "check",
+        help="Check a runtime trace against a `.xry` spec (pure Python; exits 0 CONFORMS, 1 PROPERTY_VIOLATED, 2 SPEC ERROR/ERROR, 5 INVALID_TRACE)",
+    )
+    p_trace_check.add_argument("spec", type=str, metavar="SPEC", help="Path to `.xry` spec file")
+    p_trace_check.add_argument("trace", type=str, metavar="TRACE", help="Path to trace file, or '-' for stdin")
+    fmt_group = p_trace_check.add_mutually_exclusive_group()
+    fmt_group.add_argument("--jsonl", action="store_true", help="Parse TRACE as JSON-lines instead of JSON")
+    fmt_group.add_argument("--from-cex", action="store_true", help="Parse TRACE as `xiryu check` counterexample text")
+    p_trace_check.add_argument(
+        "--json-out",
+        dest="json_out",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help="Write JSON report (`xiryu-trace-check/v1`) to PATH, or '-' for stdout-only JSON",
+    )
+    p_trace_check.add_argument(
+        "--expect-violation",
+        action="store_true",
+        help="Flip property verdict exit codes (PROPERTY_VIOLATED -> 0, CONFORMS -> 1); INVALID_TRACE still exits 5",
+    )
+    p_trace_check.add_argument(
+        "--no-check-init",
+        action="store_true",
+        help="Skip `init` validation at step 0 (`assume` constraints are still checked)",
+    )
+
     args = parser.parse_args()
     try:
         _dispatch(args)
@@ -843,6 +879,22 @@ def _dispatch(args: argparse.Namespace) -> None:
         except ValueError as e:
             raise XiryuError(f"--llm-cmd cannot be split into a command line ({e}): {args.llm_cmd!r}") from e
         sys.exit(forge_from_requirements(args.requirements, args.out, llm_cmd))
+
+    elif args.cmd == "trace":
+        if args.trace_cmd == "check":
+            import trace_check
+
+            fmt = "jsonl" if args.jsonl else ("cex" if args.from_cex else "json")
+            sys.exit(
+                trace_check.run_trace_check_cli(
+                    args.spec,
+                    args.trace,
+                    fmt=fmt,
+                    json_out=args.json_out,
+                    expect_violation=bool(args.expect_violation),
+                    check_init=not bool(args.no_check_init),
+                )
+            )
 
     elif args.cmd == "prove":
         bridge_kind = "equiv" if args.equiv is not None else ("implies" if args.implies is not None else None)
