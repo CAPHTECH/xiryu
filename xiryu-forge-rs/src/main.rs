@@ -2,6 +2,7 @@
 //! Protocol 1: reads JSON request from stdin, writes JSON response to stdout.
 
 mod cnf;
+mod config_extract;
 mod decl;
 mod decl_meta;
 mod explore;
@@ -33,7 +34,7 @@ use crate::structure::{parse_batch_problems, run_structure_bfs, solve_cnf_batch,
 use crate::tv::{validate_translation, BSemantics};
 use crate::verify::verify_spec;
 
-const PROTOCOL_LINE: &str = "xiryu-forge protocol 7";
+const PROTOCOL_LINE: &str = "xiryu-forge protocol 8";
 const MAX_THREADS: usize = 32;
 
 fn err_obj(kind: &str, msg: &str) -> Json {
@@ -282,6 +283,7 @@ fn dispatch_serve_line(line: &str, cancel: Option<Arc<AtomicBool>>) -> String {
         "tt-prove" => tt_bridge::handle_tt_prove(payload, cancel.as_deref()).1,
         "tt-bundle" => tt_bridge::handle_tt_bundle(payload, cancel.as_deref()).1,
         "sql-extract" => sql_extract::handle_sql_extract(payload).1,
+        "config-extract" => config_extract::handle_config_extract(payload).1,
         "verify-spec" => match solver_config_from_json(&j, cancel) {
             Ok(cfg) => handle_verify_spec(&cfg, payload).1,
             Err(m) => err_obj("tool", &m),
@@ -433,6 +435,7 @@ fn main() -> ExitCode {
         Some("decl-meta") => decl_meta::run_decl_meta_cli(&args[1..]),
         Some("tt-prove") => tt_bridge::run_tt_prove_cli(&args[1..]),
         Some("sql-extract") => sql_extract::run_sql_extract_cli(&args[1..]),
+        Some("config-extract") => config_extract::run_config_extract_cli(&args[1..]),
         Some("verify-spec") => run_solver_cli(&args[1..], handle_verify_spec),
         Some("tv") => run_solver_cli(&args[1..], handle_tv),
         Some("refine") => run_solver_cli(&args[1..], handle_refine),
@@ -453,7 +456,7 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("Usage: xiryu-forge (--protocol | serve | verify-spec ... | tv ... | refine ... | solve_cnf_batch ... | explore | structure_bfs | decl-compile | decl-check ... | decl-gate ... | meta-xry ... | decl-meta ... | tt-prove ... | sql-extract ...)");
+            eprintln!("Usage: xiryu-forge (--protocol | serve | verify-spec ... | tv ... | refine ... | solve_cnf_batch ... | explore | structure_bfs | decl-compile | decl-check ... | decl-gate ... | meta-xry ... | decl-meta ... | tt-prove ... | sql-extract ... | config-extract ...)");
             ExitCode::from(2)
         }
     }
@@ -491,5 +494,11 @@ mod tests {
         assert_eq!(sok.get("ok").and_then(Json::as_bool), Some(true));
         assert_eq!(sok.get("req_id").and_then(Json::as_i64), Some(100));
         assert!(sok.get("sqlm").and_then(Json::as_str).unwrap().contains("table items"));
+
+        let cfg_req = r#"{"req_id":101,"cmd":"config-extract","payload":{"action":"extract","format":"auto","text":"services:\n  web:\n    image: nginx\n"}}"#;
+        let cok = parse_json(&dispatch_serve_line(cfg_req, None)).unwrap();
+        assert_eq!(cok.get("ok").and_then(Json::as_bool), Some(true));
+        assert_eq!(cok.get("req_id").and_then(Json::as_i64), Some(101));
+        assert!(cok.get("dsl").and_then(Json::as_str).unwrap().contains("int cfg_web_replicas 0..4"));
     }
 }

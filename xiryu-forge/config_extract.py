@@ -998,6 +998,13 @@ def _is_k8s_doc(doc: Any) -> bool:
 
 def detect_format(text: str, filename: str = "") -> str:
     """Auto-detect config format (`'compose' | 'k8s' | 'terraform'`), or raise `XiryuError`."""
+    import rust_bridge
+
+    forge_bin = rust_bridge.active_forge_bin()
+    if forge_bin is not None:
+        return rust_bridge.config_detect_format_rust(
+            text, filename=filename, forge_bin_path=forge_bin
+        )
     if isinstance(text, str) and text.startswith("\ufeff"):
         text = text[1:]
     if not isinstance(text, str) or not text.strip():
@@ -1147,6 +1154,17 @@ def _compose_depends_on(svc: dict[str, Any], svc_name: str) -> list[str]:
 
 def extract_compose(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -> str:
     """Extract Docker Compose configuration (YAML or JSON) into `.dsl` declarations."""
+    import rust_bridge
+
+    forge_bin = rust_bridge.active_forge_bin()
+    if forge_bin is not None:
+        return rust_bridge.config_extract_rust(
+            text,
+            fmt="compose",
+            max_replicas=max_replicas,
+            emit_pools=emit_pools,
+            forge_bin_path=forge_bin,
+        )
     _validate_max_replicas(max_replicas)
     docs = [d for d in _try_parse_json_or_yaml(text) if d is not None]
     if len(docs) != 1 or not isinstance(docs[0], dict):
@@ -1652,6 +1670,18 @@ def extract_k8s(
     ignore_kinds: Collection[str] = (),
 ) -> str:
     """Extract Kubernetes manifests (multi-doc YAML or JSON) into `.dsl` declarations."""
+    import rust_bridge
+
+    forge_bin = rust_bridge.active_forge_bin()
+    if forge_bin is not None:
+        return rust_bridge.config_extract_rust(
+            text,
+            fmt="k8s",
+            max_replicas=max_replicas,
+            emit_pools=emit_pools,
+            ignore_kinds=ignore_kinds,
+            forge_bin_path=forge_bin,
+        )
     _validate_max_replicas(max_replicas)
     normalized_ignore = frozenset(_normalize_ignore_kinds(ignore_kinds))
     docs = _try_parse_json_or_yaml(text)
@@ -2650,6 +2680,17 @@ def _tf_check_firewall_ports(ports: Any, proto: Any = None) -> bool:
 
 def extract_terraform(text: str, *, max_replicas: int = 4, emit_pools: bool = False) -> str:
     """Extract Terraform plan JSON (`planned_values.root_module`) into `.dsl` declarations."""
+    import rust_bridge
+
+    forge_bin = rust_bridge.active_forge_bin()
+    if forge_bin is not None:
+        return rust_bridge.config_extract_rust(
+            text,
+            fmt="terraform",
+            max_replicas=max_replicas,
+            emit_pools=emit_pools,
+            forge_bin_path=forge_bin,
+        )
     _validate_max_replicas(max_replicas)
     if isinstance(text, str) and text.startswith("\ufeff"):
         text = text[1:]
@@ -4738,6 +4779,19 @@ def extract_config(
     ignore_kinds: Collection[str] = (),
 ) -> str:
     """Extract an infrastructure config into a deterministic `.dsl` snippet."""
+    import rust_bridge
+
+    forge_bin = rust_bridge.active_forge_bin()
+    if forge_bin is not None:
+        return rust_bridge.config_extract_rust(
+            text,
+            fmt=fmt,
+            filename=filename,
+            max_replicas=max_replicas,
+            emit_pools=emit_pools,
+            ignore_kinds=ignore_kinds,
+            forge_bin_path=forge_bin,
+        )
     if fmt not in SUPPORTED_FORMATS:
         raise ConfigExtractError(
             f"unsupported config format {fmt!r} (expected one of: {', '.join(SUPPORTED_FORMATS)})"

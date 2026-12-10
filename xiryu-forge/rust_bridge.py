@@ -27,7 +27,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +38,7 @@ from runner import SolverError, ToolError, ToolNotFoundError, VerifyResult, Xiry
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _EXE = ".exe" if sys.platform == "win32" else ""
 _HAS_KILLPG = hasattr(os, "killpg") and hasattr(signal, "SIGKILL")
-FORGE_PROTOCOL = "xiryu-forge protocol 7"
+FORGE_PROTOCOL = "xiryu-forge protocol 8"
 STALE_FORGE_MSG = "xiryu-forge binary is stale or incompatible; run cd xiryu-forge-rs && cargo build --release"
 _forge_protocol_ok: set[tuple] = set()
 _WORKER_LOCK = threading.Lock()
@@ -576,6 +576,9 @@ def _invoke_forge(
         if err_kind == "sql_extract":
             import sql_extract
             raise sql_extract.SqlExtractError(msg)
+        if err_kind == "config_extract":
+            import config_extract
+            raise config_extract.ConfigExtractError(msg)
         if err_kind == "solver":
             raise SolverError(msg)
         if err_kind == "budget":
@@ -1621,3 +1624,91 @@ def sql_extract_rust(
     }
     data = _invoke_forge("sql-extract", payload, forge_bin_path=forge_bin_path)
     return str(data["sqlm"])
+
+
+def config_detect_format_rust(
+    text: str,
+    filename: str = "",
+    *,
+    forge_bin_path: Path | None = None,
+) -> str:
+    """Detect infrastructure config format (`compose`/`k8s`/`terraform`) via `xiryu-forge`."""
+    import config_extract
+
+    if not isinstance(filename, str):
+        raise config_extract.ConfigExtractError(
+            f"filename must be a string, got {type(filename).__name__}"
+        )
+    if not isinstance(text, str):
+        file_hint = f" for {filename!r}" if filename else ""
+        raise config_extract.ConfigExtractError(
+            f"cannot detect config format{file_hint}: empty input"
+        )
+    payload: dict[str, Any] = {
+        "action": "detect",
+        "text": text,
+        "filename": filename,
+    }
+    data = _invoke_forge("config-extract", payload, forge_bin_path=forge_bin_path)
+    return str(data["format"])
+
+
+def config_extract_rust(
+    text: str,
+    *,
+    fmt: str = "auto",
+    filename: str = "",
+    max_replicas: int = 4,
+    emit_pools: bool = False,
+    ignore_kinds: Collection[str] = (),
+    forge_bin_path: Path | None = None,
+) -> str:
+    """Extract Compose / K8s / Terraform config into `.dsl` via `xiryu-forge`."""
+    import config_extract
+
+    if not isinstance(fmt, str):
+        raise config_extract.ConfigExtractError(
+            f"unsupported config format {fmt!r} (expected one of: {', '.join(config_extract.SUPPORTED_FORMATS)})"
+        )
+    if not isinstance(filename, str):
+        raise config_extract.ConfigExtractError(
+            f"filename must be a string, got {type(filename).__name__}"
+        )
+    if not isinstance(max_replicas, int) or isinstance(max_replicas, bool) or max_replicas < 1:
+        raise config_extract.ConfigExtractError(
+            f"max_replicas must be a positive integer, got {max_replicas!r}"
+        )
+    if isinstance(ignore_kinds, (str, bytes, bytearray)) or not isinstance(ignore_kinds, Collection):
+        raise config_extract.ConfigExtractError(
+            f"--ignore-kind requires a collection of kind strings, not {type(ignore_kinds).__name__}"
+        )
+    norm_ignore_kinds: list[str] = []
+    for k in ignore_kinds:
+        if not isinstance(k, str):
+            raise config_extract.ConfigExtractError(
+                f"--ignore-kind entries must be strings, got {k!r}"
+            )
+        norm_ignore_kinds.append(k)
+    if not isinstance(text, str):
+        if fmt == "auto":
+            file_hint = f" for {filename!r}" if filename else ""
+            raise config_extract.ConfigExtractError(
+                f"cannot detect config format{file_hint}: empty input"
+            )
+        raise config_extract.ConfigExtractError(
+            f"config text must be a string, got {type(text).__name__}"
+        )
+
+    payload: dict[str, Any] = {
+        "action": "extract",
+        "format": fmt,
+        "text": text,
+        "filename": filename,
+        "max_replicas": max_replicas,
+        "emit_pools": bool(emit_pools),
+        "ignore_kinds": norm_ignore_kinds,
+    }
+    data = _invoke_forge("config-extract", payload, forge_bin_path=forge_bin_path)
+    for w in data.get("warnings") or ():
+        print(w, file=sys.stderr)
+    return str(data["dsl"])

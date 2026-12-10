@@ -94,7 +94,7 @@ jobs:
           if [ "${{ matrix.native_exec }}" = "true" ]; then
             test "$("$bin_dir/xiryu-kernel$exe" --protocol | tr -d '\r')" = "xiryu-kernel protocol 2"
             test "$("$bin_dir/xiryu-tt$exe" --protocol | tr -d '\r')" = "xiryu-tt protocol 2"
-            test "$("$forge_dir/xiryu-forge$exe" --protocol | tr -d '\r')" = "xiryu-forge protocol 7"
+            test "$("$forge_dir/xiryu-forge$exe" --protocol | tr -d '\r')" = "xiryu-forge protocol 8"
           fi
 
       - name: Package release archives
