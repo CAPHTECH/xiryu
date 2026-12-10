@@ -20,7 +20,7 @@ jobs:
   verify-suite:
     name: Fast Unittest Suite & TV
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -364,7 +364,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           if ((& .\xiryu-kernel\target\release\xiryu-kernel.exe --protocol) -ne "xiryu-kernel protocol 2") { throw "xiryu-kernel protocol mismatch" }
           if ((& .\xiryu-kernel\target\release\xiryu-tt.exe --protocol) -ne "xiryu-tt protocol 2") { throw "xiryu-tt protocol mismatch" }
-          if ((& .\xiryu-forge-rs\target\release\xiryu-forge.exe --protocol) -ne "xiryu-forge protocol 6") { throw "xiryu-forge protocol mismatch" }
+          if ((& .\xiryu-forge-rs\target\release\xiryu-forge.exe --protocol) -ne "xiryu-forge protocol 7") { throw "xiryu-forge protocol mismatch" }
 
       - name: Run Windows Python & declarative DSFL smoke checks
         shell: bash
@@ -379,6 +379,7 @@ jobs:
             tests/test_cross_platform.py \
             tests/test_prove.py \
             tests/test_tt_bridge.py \
+            tests/test_rust_sql_extract_parity.py \
             tests/test_lazy_phases.py \
             tests/test_trace.py 2>&1 | tee "$out"
           if grep -q "skipped=" "$out"; then
@@ -496,6 +497,7 @@ jobs:
             tests/test_infra_e2e.py
             tests/test_config_extract.py
             tests/test_sql_extract.py
+            tests/test_rust_sql_extract_parity.py
             tests/test_examples.py
             tests/test_lazy_phases.py
             tests/test_missing_tools.py

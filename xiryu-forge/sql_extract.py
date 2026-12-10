@@ -910,16 +910,24 @@ def _parse_manifest(releases_path: Path) -> ManifestData:
     except (OSError, UnicodeDecodeError) as e:
         raise SqlExtractError(f"cannot read releases manifest {releases_path}: {e}") from e
 
+    def _reject_dup_json_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for k, v in pairs:
+            if k in out:
+                raise SqlExtractError(f"{fname}: duplicate JSON key {k!r}")
+            out[k] = v
+        return out
+
     suffix = releases_path.suffix.lower()
     try:
         if suffix == ".json":
-            doc = json.loads(raw_text)
+            doc = json.loads(raw_text, object_pairs_hook=_reject_dup_json_pairs)
         elif suffix == ".toml":
             doc = tomllib.loads(raw_text)
         else:
             stripped = raw_text.lstrip()
             if stripped.startswith("{"):
-                doc = json.loads(raw_text)
+                doc = json.loads(raw_text, object_pairs_hook=_reject_dup_json_pairs)
             else:
                 doc = tomllib.loads(raw_text)
     except (json.JSONDecodeError, tomllib.TOMLDecodeError) as e:
@@ -4277,6 +4285,20 @@ def extract_sql_migration(
     checks: Sequence[str] | str | None = None,
 ) -> str:
     """Lower SQL migration file(s)/directory/stdin (+ optional releases manifest) to `.sqlm`."""
+    import rust_bridge
+
+    forge_bin = rust_bridge.active_forge_bin()
+    if forge_bin is not None:
+        return rust_bridge.sql_extract_rust(
+            inputs,
+            dialect=dialect,
+            releases_path=releases_path,
+            allow_rollback=allow_rollback,
+            horizon=horizon,
+            checks=checks,
+            forge_bin_path=forge_bin,
+        )
+
     manifest: ManifestData | None = None
     if releases_path is not None:
         rpath = Path(releases_path)
