@@ -42,14 +42,28 @@
 ## クイックスタート
 
 ### 前提環境
-* 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（`arm64` / `x86_64`）。Windows では **WSL2（Ubuntu / Debian）** を推奨します（`apt install cadical`・カスタム Python DSFL・Linux 向け静的ビルド済みカーネルを含め全機能がそのまま動作します）
+* 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（`arm64` / `x86_64`）・ネイティブ Windows（`x86_64-pc-windows-msvc` — コアの `.xry`・宣言的 `.toml` DSFL・`tt_bridge`・上限付きのライブ Python DSFL に対応）。Windows で `apt install cadical`・`install.sh`・`fork` 並列の Python DSFL ゲート・HMAC ゲートキャッシュが必要な場合は、引き続き **WSL2（Ubuntu / Debian）** を推奨します
 * Python 3.10+（標準ライブラリのみ・`pip` 依存なし）
-* CaDiCaL SATソルバ（macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`）
-  * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に `PATH` 上の `cadical` から探します
+* CaDiCaL SATソルバ — 単一リリースアーカイブ（`mise`・`install.sh --prebuilt`・`install.ps1`）には、固定リビジョンから静的ビルドした `cadical`（MIT、`THIRD_PARTY_LICENSES` 参照）が `xiryu` と同じディレクトリに**同梱**されるため、別途の導入は不要です。それ以外の場合は macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`
+  * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に実行中のネイティブ `xiryu` / `xiryu-forge` と同じディレクトリの `cadical`（`cadical.exe`。Python ランナーは解決済み `xiryu-kernel` と同じディレクトリ）から、最後に `PATH` 上の `cadical` から探します
     （例: `export XIRYU_CADICAL=/opt/cadical/bin/cadical`）。見つからない場合は1行のエラーを出して終了コード2で終了します。
 * Rust (`cargo`): **任意** — Linux（`x86_64` / `aarch64`）および macOS（`arm64` / `x86_64`）では `install.sh` が GitHub Releases のビルド済みカーネルを SHA-256 検証付きで自動取得するため不要です（`--build-from-source` やローカル開発時のみ使用）。
 
 ### 1. インストールと極小カーネル（犀）の準備
+
+#### 方法 0: `mise`（単一リリースアーカイブ。Python / Rust / CaDiCaL の準備不要）
+
+```bash
+mise use -g github:CAPHTECH/xiryu     # Linux (x86_64 / aarch64)・macOS (arm64 / x86_64)・Windows (x86_64)
+xiryu --version
+xiryu check path/to/spec.xry
+```
+
+v0.3.2 の次のリリース以降、GitHub Releases はプラットフォームごとに**1 つのアーカイブ** `xiryu-<platform>.tar.gz`（Windows は `xiryu-windows-x86_64.zip`）と `SHA256SUMS.txt`（mise が検証）を配布します。アーカイブはサブディレクトリなしで `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・固定リビジョンの `cadical`（Windows は `.exe`）・`THIRD_PARTY_LICENSES`（CaDiCaL の MIT ライセンス）・`LICENSE` を含みます。Linux 版は musl の完全静的リンクなので Alpine や古い glibc のディストリビューションでも動き、macOS の `cadical` はシステムライブラリのみにリンクしたユニバーサルバイナリです。`xiryu` は同じディレクトリの `cadical`・`xiryu-kernel`・`xiryu-tt` を使うので、任意の場所に展開してそのディレクトリに `PATH` を通すだけでも同じです。リリースワークフローは、展開したアーカイブだけ（`PATH` や `XIRYU_*` のソルバなし）で `.xry` の `xiryu check` が通ることを確認しています。ネイティブ CLI が Python に委譲するコマンド（`refine`・`structure`・カスタム Python DSFL）は引き続きリポジトリのチェックアウト（`XIRYU_HOME`）と Python 3.10+ が必要で、`trace` は現在 Python CLI（`python3 xiryu.py trace`）にのみあります。v0.3.2 以前のリリースは分割アーカイブ（`xiryu-kernels-*` / `xiryu-forge-*`）しかないため mise では使えません（`install.sh` を使ってください）。短縮名 `mise use xiryu` には後述「配布チャネル」の登録が必要です。
+
+#### macOS Gatekeeper（未署名バイナリ）
+
+リリースバイナリは現在 Apple の **コード署名・公証（notarization）を受けていません**（arm64 にはリンカによるアドホック署名のみ）。Gatekeeper が止めるのは `com.apple.quarantine` 属性の付いたファイルだけで、この属性はブラウザや一部の展開ツールが付けます。`mise`・`install.sh`（`curl`）・`aqua` でのダウンロードには通常付かないため、そのまま実行できます。「開発元を検証できないため開けません」と表示された場合は、展開したディレクトリから属性を外すか（例: `xattr -dr com.apple.quarantine ~/Downloads/xiryu-darwin-aarch64`）、「システム設定 → プライバシーとセキュリティ → このまま開く」で一度だけ許可してください。Developer ID 証明書での署名と公証を `release.yml` に組み込むのは今後の対応予定です（Apple Developer の認証情報をリポジトリのシークレットとして用意する必要があります）。それまでは `SHA256SUMS.txt` でダウンロードを検証してください。
 
 #### 方法 A: 1 コマンドインストール（推奨）
 
@@ -57,7 +71,7 @@
 curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh
 ```
 
-`~/.local/share/xiryu` にリポジトリを取得し、GitHub Releases からプラットフォーム向けの `xiryu-kernel` / `xiryu-tt` をダウンロードして SHA-256 検証したうえで `~/.local/bin/xiryu` にラッパを配置します（配布対象外の環境では `cargo build --release` へ自動フォールバック）。`~/.local/bin` に `PATH` を通せばどこからでも `xiryu --version` 等で実行できます。主なオプション:
+`~/.local/share/xiryu` にリポジトリを取得し、GitHub Releases から単一アーカイブ `xiryu-<platform>.tar.gz`（`xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・同梱 `cadical`。v0.3.2 以前のリリースでは CaDiCaL を含まない分割アーカイブ `xiryu-kernels-*` / `xiryu-forge-*`）をダウンロードして SHA-256 検証したうえで `~/.local/bin/xiryu` にラッパを配置します（配布対象外の環境では `cargo build --release` へ自動フォールバック）。想定外・不足・リンク・入れ子のアーカイブ要素や SHA-256 不一致があればインストールを中止します。ネイティブ Windows では `install.ps1 -Prebuilt` が `xiryu-windows-x86_64.zip` を `%LOCALAPPDATA%\xiryu\bin` に同様に展開します。`~/.local/bin` に `PATH` を通せばどこからでも `xiryu --version` 等で実行できます。主なオプション:
 * `--install-skill`: AI エージェント用スキルも `~/.agents/skills/xiryu` に配置（`gh skill install CAPHTECH/xiryu xiryu` も利用可能）
 * `--build-from-source`: 配布バイナリを使わずローカルの `cargo build --release` でビルド
 * `--prefix DIR`: インストール先プレフィックスを変更
@@ -294,6 +308,25 @@ python3 tests/differential/calibrate.py --count 2000 --seed 3
 ```
 
 ---
+
+## 配布チャネル（mise レジストリ / aqua / pre-commit）
+
+* **リリースアーカイブ**: `.github/workflows/release.yml` が `packaging/package_release.py` でプラットフォームごとのアーカイブを作り、`packaging/build_cadical.sh` で固定リビジョンの CaDiCaL を静的ビルドし、要素の集合が厳密に一致することを検査し、展開したアーカイブを同梱ソルバだけで動かすスモークテスト（同梱ソルバを消した故障注入を含む）と Linux 版の Alpine / Ubuntu 16.04 コンテナでの実行を行ってから、`SHA256SUMS.txt` とともに公開します。ワークフローや `packaging/` を変更するプルリクエストでは、公開せずに同じビルドと検査を実行します。
+* **`mise use github:CAPHTECH/xiryu`** はこのアーカイブでそのまま動きます（mise は OS / アーキテクチャ名でアセットを選びます）。
+* **`mise use xiryu` / aqua**: `packaging/aqua/registry.yaml` が [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry) に提出するパッケージ定義です（`pkgs/CAPHTECH/xiryu/registry.yaml` として、リリース版を書いた `pkg.yaml` と一緒に提出）。取り込まれたあと [jdx/mise](https://github.com/jdx/mise) の `registry.toml` に `xiryu`（`backends = ["aqua:CAPHTECH/xiryu", "github:CAPHTECH/xiryu"]`）を追加する PR を出すと、短縮名 `mise use xiryu` が使えます。どちらも単一アーカイブのリリース公開後に行います。
+* **pre-commit**: リポジトリに `.pre-commit-hooks.yaml`（フック `xiryu-check`: ステージされた `.xry` に `xiryu check`。`language: system` のため mise などで `xiryu` を `PATH` に置く必要があります）を同梱しています。
+
+  ```yaml
+  # .pre-commit-config.yaml
+  repos:
+    - repo: https://github.com/CAPHTECH/xiryu
+      rev: vX.Y.Z          # リリースタグ
+      hooks:
+        - id: xiryu-check
+          # exclude: ^specs/fragments/   # 他の仕様から include されるだけの .xry
+  ```
+
+  `VERIFIED`（終了コード 0）以外の判定はコミットを失敗させます。
 
 ## AIエージェントからの利用
 

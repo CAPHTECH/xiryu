@@ -82,9 +82,19 @@ class ToolError(XiryuError):
 CHECK_EXIT_CODES = {"VERIFIED": 0, "VIOLATION": 1, "INCONCLUSIVE": 3, "VACUOUS": 3, "REJECTED": 4}
 
 
+def _sibling_cadical() -> str | None:
+    """`cadical` next to the resolved `xiryu-kernel`: the single release archive (Issue #24)
+    ships the solver in the same directory as the kernels and the native `xiryu`."""
+    sib = Path(KERNEL_BIN).parent / f"cadical{_EXE}"
+    if sib.is_file() and os.access(sib, os.X_OK):
+        return os.path.abspath(sib)
+    return None
+
+
 def find_cadical() -> str:
     """XIRYU_CADICAL if set (returned as an absolute path, so the file that was checked
-    is the file that runs, even for a bare relative name), else `cadical` on PATH."""
+    is the file that runs, even for a bare relative name), else `cadical` next to the
+    resolved `xiryu-kernel` binary, else `cadical` on PATH."""
     env_path = os.environ.get("XIRYU_CADICAL")
     if env_path:
         if os.path.isfile(env_path) and os.access(env_path, os.X_OK):
@@ -92,6 +102,9 @@ def find_cadical() -> str:
         raise ToolNotFoundError(
             f"XIRYU_CADICAL={env_path} is not an executable file; {CADICAL_INSTALL_HINT}"
         )
+    sibling = _sibling_cadical()
+    if sibling is not None:
+        return sibling
     found = shutil.which("cadical")
     if found is None:
         raise ToolNotFoundError(f"CaDiCaL SAT solver not found on PATH; {CADICAL_INSTALL_HINT}")

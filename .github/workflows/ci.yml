@@ -430,6 +430,29 @@ jobs:
             powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall -Prefix $prefixDir
             if ($LASTEXITCODE -ne 0) { throw "install.ps1 -Uninstall failed" }
             if (Test-Path (Join-Path $prefixDir "bin\xiryu.exe")) { throw "xiryu.exe still present after uninstall" }
+            # Single release archive (Issue #24): 5 binaries incl. bundled cadical.exe; preferred over legacy zips
+            $singleDir = Join-Path $tmpRoot "rel_single"
+            python packaging/package_release.py package --platform windows-x86_64 --kernel-dir xiryu-kernel/target/release --forge-dir xiryu-forge-rs/target/release --cadical C:\cadical-bin\cadical.exe --out-dir $singleDir
+            if ($LASTEXITCODE -ne 0) { throw "package_release.py package failed" }
+            $sZip = Join-Path $singleDir "xiryu-windows-x86_64.zip"
+            $sHash = (Get-FileHash $sZip -Algorithm SHA256).Hash.ToLowerInvariant()
+            Set-Content -Path (Join-Path $singleDir "SHA256SUMS.txt") -Value "$sHash  xiryu-windows-x86_64.zip" -Encoding UTF8
+            $singlePrefix = Join-Path $tmpRoot "prefix_single"
+            $savedCadical = $env:XIRYU_CADICAL
+            Remove-Item Env:XIRYU_CADICAL
+            try {
+              $singleUri = ([System.Uri]::new($singleDir)).AbsoluteUri
+              powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Prebuilt -Prefix $singlePrefix -ReleaseBaseUrl $singleUri
+              if ($LASTEXITCODE -ne 0) { throw "install.ps1 -Prebuilt (single archive) failed" }
+              if (-not (Test-Path (Join-Path $singlePrefix "bin\cadical.exe"))) { throw "bundled cadical.exe was not installed" }
+              if (Get-Command cadical.exe -ErrorAction SilentlyContinue) { throw "cadical.exe unexpectedly on PATH; adjacent-solver test would be vacuous" }
+              $chk = & (Join-Path $singlePrefix "bin\xiryu.exe") check examples\poc_rbac\policy.xry
+              if ($LASTEXITCODE -ne 0 -or -not ($chk -match "VERIFIED")) { throw "xiryu.exe check with bundled cadical.exe failed: $chk" }
+              python packaging/package_release.py smoke $sZip --examples examples
+              if ($LASTEXITCODE -ne 0) { throw "package_release.py smoke failed" }
+            } finally {
+              $env:XIRYU_CADICAL = $savedCadical
+            }
           } finally {
             if (Test-Path $tmpRoot) { Remove-Item -Recurse -Force $tmpRoot }
           }
