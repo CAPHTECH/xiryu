@@ -187,6 +187,38 @@ jobs:
           echo "=== domain check (bounded): sql_migration ==="
           python3 xiryu.py domain check --count 75 --fresh-count 35 sql_migration
 
+  verify-lean:
+    name: Lean Proofs (xiryu-proof)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache elan toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: ${{ runner.os }}-elan-${{ hashFiles('xiryu-proof/lean-toolchain') }}
+
+      - name: Install elan (toolchain from xiryu-proof/lean-toolchain)
+        run: |
+          set -euo pipefail
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
+            sh elan-init.sh -y --default-toolchain none
+            rm elan-init.sh
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Check Lean proofs (no sorry, standard axioms only)
+        working-directory: xiryu-proof
+        run: |
+          set -euo pipefail
+          lean --version
+          lean XiryuSoundness.lean
+          lean XiryuTTSoundness.lean
+
   full-suite:
     name: Full Test Suite
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
