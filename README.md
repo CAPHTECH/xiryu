@@ -247,6 +247,7 @@ Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Resul
 | `refine` | `REFINES` | `REFINEMENT VIOLATION` | `SPEC ERROR` / `ERROR` | | | |
 | `trace check` | `CONFORMS` | `PROPERTY_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | | | `INVALID_TRACE` |
 | `trace refine` | `CONFORMS` | `REFINEMENT_VIOLATED` / `PROPERTY_VIOLATED` / `NON_LINEARIZABLE` | `SPEC ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |
+| `guard` | `PASS` (every check `VERIFIED`, or `VIOLATION` covered by a valid waiver) | `FAIL` (`VIOLATION`, `WAIVER EXPIRED`) | `ERROR` / `SPEC ERROR` / `DOMAIN MISMATCH` (incl. extraction, pack, waiver file errors) | `INCONCLUSIVE` / `VACUOUS` | `REJECTED` | |
 | `domain check`, `domain new` | gate passed | gate failed | error | | | |
 | `domain list`, `domain init`, `domain extract`, `domain sql-extract` | done | | error | | | |
 <!-- exit-codes:end -->
