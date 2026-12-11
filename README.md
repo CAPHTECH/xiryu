@@ -29,11 +29,12 @@ property (at least 2 healthy nodes) fails after two interleaved steps:
 $ xiryu check --domain cluster examples/infra/rolling_deploy_unsafe.dsl
 [xiryu] Result: VIOLATION
 [xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)
-Counterexample (confirmed in domain terms):
+Counterexample (confirmed in domain terms): [diff: Step 0 is the full state, later steps list only changed fields; --full-trace for full states]
   Step 0: nodes__0__version=v1 nodes__1__version=v1 nodes__2__version=v1 true={nodes__0__healthy, nodes__1__healthy, nodes__2__healthy}
-  Step 1: --begin_upgrade__2--> nodes__0__version=v1 nodes__1__version=v1 nodes__2__version=v2 true={nodes__0__healthy, nodes__1__healthy}
-  Step 2: --begin_upgrade__1--> nodes__0__version=v1 nodes__1__version=v2 nodes__2__version=v2 true={nodes__0__healthy}
+  Step 1: --begin_upgrade__2--> nodes__2__version=v2 true={nodes__0__healthy, nodes__1__healthy}
+  Step 2: --begin_upgrade__1--> nodes__1__version=v2 true={nodes__0__healthy}
 [xiryu] Detail: cross-checked by explicit search (5 states); 1-step TV passed (9 obligations kernel-checked in 0.10s)
+[xiryu] Scope: one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)
 $ echo $?
 1
 ```
@@ -46,7 +47,8 @@ under weak fairness every node is eventually upgraded and healthy:
 $ xiryu check --domain cluster examples/infra/rolling_deploy_safe.dsl
 [xiryu] Result: VERIFIED
 [xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)
-[xiryu] Detail: INFINITE-STEP VERIFIED (complete LTL, steps=8); cross-checked by explicit search (20 states); 1-step TV passed (18 obligations kernel-checked in 0.19s)
+[xiryu] Detail: INFINITE-STEP VERIFIED (complete LTL, steps=8); cross-checked by explicit search (20 states); 1-step TV passed (18 obligations kernel-checked in 0.21s)
+[xiryu] Scope: unbounded: every fair run (complete LTL, completeness bound 8, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: finite (deadlocking) runs, anything not declared in the spec or not modeled by the DSFL, rule/assume/fairness are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)
 $ echo $?
 0
 ```
@@ -71,6 +73,7 @@ $ xiryu check --domain config_policy examples/infra/tf_split_sg_policy.dsl
 Counterexample (confirmed in domain terms):
   Step 0: cfg_orders_count=1 true={has_public_ingress, has_broad_public_ingress, public_db_exposed, broad_public_db_exposed, external_db_exposed}
 [xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in 0.03s)
+[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)
 $ echo $?
 1
 ```
@@ -95,15 +98,15 @@ exit codes.
 | Channel | Installs | Python |
 | :--- | :--- | :--- |
 | `mise use -g github:CAPHTECH/xiryu` | the single release archive: native `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, bundled `cadical` | not needed for **native** commands; **delegated** commands also need a checkout (`XIRYU_HOME`) |
-| `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh` (Linux / macOS) | the same archive plus a checkout in `~/.local/share/xiryu`; the `~/.local/bin/xiryu` wrapper sets `XIRYU_HOME` to it | Python 3.10+ for **delegated** commands |
+| `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh` (Linux / macOS) | the same archive plus a checkout in `~/.local/share/xiryu`; the `~/.local/bin/xiryu` wrapper sets `XIRYU_HOME` to it | Python 3.11+ for **delegated** commands |
 | `install.ps1 -Prebuilt` (native Windows) | the same archive (`xiryu-windows-x86_64.zip`) in `%LOCALAPPDATA%\xiryu\bin` | as for mise |
-| `git clone` + `./install.sh` or `cargo build --release` | `install.sh` in a checkout builds with `cargo` when it is installed and otherwise downloads the prebuilt binaries (`--build-from-source` forces a source build) | Python 3.10+ for `xiryu.py` |
+| `git clone` + `./install.sh` or `cargo build --release` | `install.sh` in a checkout builds with `cargo` when it is installed and otherwise downloads the prebuilt binaries (`--build-from-source` forces a source build) | Python 3.11+ for `xiryu.py` |
 
 **Native** and **delegated** are defined in [Native `xiryu` vs `python3 xiryu.py`](#native-xiryu-vs-python3-xiryupy).
 
 ### Requirements
 * OS: Linux (`x86_64` / `aarch64`), macOS (`arm64` / `x86_64`), or native Windows (`x86_64-pc-windows-msvc` — core `.xry`, declarative `.toml` DSFLs, `tt_bridge`, and bounded live Python DSFLs supported; on Windows, **WSL2 (Ubuntu/Debian)** remains recommended if you need `apt install cadical`, `install.sh`, `fork`-parallel Python DSFL gates, or HMAC gate caching)
-* Python 3.10+ (standard library only; no `pip` dependencies): only for `python3 xiryu.py`, for the commands the native binary delegates to it, and for the test suite. The native binary from the release archive needs no Python.
+* Python 3.11+ (standard library only; no `pip` dependencies): only for `python3 xiryu.py`, for the commands the native binary delegates to it, and for the test suite. The native binary from the release archive needs no Python.
 * CaDiCaL SAT solver — **bundled** in the single release archive (`mise`, `install.sh --prebuilt`, `install.ps1`): a static `cadical` (pinned revision, MIT, see `THIRD_PARTY_LICENSES`) ships next to `xiryu`, so nothing else to install. Otherwise: `brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu, or `cadical.exe` on Windows
   * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` (`cadical.exe`) in the same directory as the running native `xiryu` / `xiryu-forge` binary (the Python runner: next to the resolved `xiryu-kernel`), then for `cadical` on `PATH`
     (e.g. `export XIRYU_CADICAL=/opt/cadical/bin/cadical`). If it is not found, xiryu prints a one-line error and exits with code 2.
@@ -126,7 +129,7 @@ against system libraries. `xiryu` finds `cadical`, `xiryu-kernel` and `xiryu-tt`
 archive anywhere and putting the directory on `PATH` is equivalent to the mise install. The release workflow
 smoke-tests `xiryu check` on `.xry` specs from the extracted archive alone (no `PATH` / `XIRYU_*` solver); commands
 that the native CLI delegates to `xiryu.py` (see [Native `xiryu` vs `python3 xiryu.py`](#native-xiryu-vs-python3-xiryupy))
-still need a repository checkout (`XIRYU_HOME`) and Python 3.10+.
+still need a repository checkout (`XIRYU_HOME`) and Python 3.11+.
 Releases up to v0.3.2 only have the older split `xiryu-kernels-*` / `xiryu-forge-*` archives and do not work with mise;
 use `install.sh` for those. `mise use xiryu` (short name) needs the registry entry described in
 [Distribution channels](#distribution-channels-mise-registry--aqua--pre-commit).
@@ -180,11 +183,11 @@ usage), and xiryu stops with `[xiryu] ERROR: kernel binary is stale or incompati
 
 ## Native `xiryu` vs `python3 xiryu.py`
 
-`python3 xiryu.py` (Python 3.10+, standard library only) implements every command. The native `xiryu` binary (Rust)
+`python3 xiryu.py` (Python 3.11+, standard library only) implements every command. The native `xiryu` binary (Rust)
 runs the **native** rows itself and re-runs the **delegated** rows as `python3 xiryu.py <same arguments>`, passing
 stdout, stderr and the exit code through unchanged (on Unix, a child killed by signal N gives `128 + N`). It finds the checkout
 through `XIRYU_HOME` (set by the `install.sh` wrapper) or a directory above the binary that contains `xiryu.py`, and
-Python through `XIRYU_PYTHON` or `python3` / `python` (3.10+) on `PATH`. Without them a delegated command prints one
+Python through `XIRYU_PYTHON` or `python3` / `python` (3.11+) on `PATH`. Without them a delegated command prints one
 line `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu.py, which needs ...` and
 exits 2, and a Python DSFL name such as `sql_migration` gives `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu
 checkout found: ...)` (exit 2). So the release archive alone (mise, `install.ps1`) runs only the native rows.
@@ -196,7 +199,7 @@ against it in `tests/test_rust_*_parity.py` (on the cases those tests cover); de
 | :--- | :--- | :--- |
 | `check` | native | `.xry`, and declarative DSFLs (`--domain` built-in template or `.toml`) |
 | `check --domain <Python DSFL>` | delegated | `domains/<name>/` without `domain.toml`: the shipped `sql_migration` (`.sqlm`) and `approval_flow` (`.aflow`), and DSFLs from `domain new` |
-| `check --json` / `check --json-out` | delegated | agent JSON report `xiryu-check/v1` |
+| `check --json` / `check --json-out` | delegated | agent JSON reports `xiryu-check/v1` and, with `--domain`, `xiryu-domain-check/v1`; `xiryu.py` is their only producer, so both CLIs print the same JSON ([docs/agent-output.en.md](docs/agent-output.en.md)) |
 | `meta` | native | `--domain` accepts declarative DSFLs only; a Python DSFL is rejected with exit 2 by both CLIs |
 | `forge` | native | |
 | `prove` | native | `--domain` accepts declarative DSFLs only (both CLIs) |
@@ -204,6 +207,7 @@ against it in `tests/test_rust_*_parity.py` (on the cases those tests cover); de
 | `structure` | delegated | Rust port planned in Issue #1 Phase 3 |
 | `trace check` | delegated | pure-Python trace conformance (Issue #13; native port is Slice 2) |
 | `trace refine` | delegated | pure-Python trace refinement |
+| `guard` | delegated | data-driven extract + policy + check ([docs/guard.en.md](docs/guard.en.md)); its `postgres` / `mysql` packs need the `sql_migration` Python DSFL; Scope line and `--json` / `--json-out` (`xiryu-guard/v1`): [docs/guard.en.md](docs/guard.en.md#agent-output-scope-line-and---json) |
 | `domain list` | native | built-in templates and declarative `domains/*/domain.toml` |
 | `domain list` (checkout has Python DSFLs) | delegated | so their gate status is shown; native listing if Python is not found |
 | `domain check` | native | declarative DSFLs |
@@ -224,6 +228,11 @@ the subcommands of `xiryu.py --help` and of the native `--help`, and, for every 
 runs it itself or hands it to `xiryu.py` (with a stub `xiryu.py` that records its arguments and exit code), plus the
 exit-2 messages without a checkout.
 
+In both CLIs, `--auto-steps` takes the next argument as `MAX` only if it is an integer
+(`check --auto-steps spec.dsl` means `--auto-steps 32 spec.dsl`); `--help` of a native row prints the usage and exits 0
+with or without a checkout; and a bare `--domain NAME` means `domains/NAME/` or the built-in template `NAME` even when
+the current directory has a file or directory called `NAME` (write `./NAME` or a `.toml` path for a local schema).
+
 ## Exit codes
 
 Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Results and exit codes](#results-and-exit-codes).
@@ -243,7 +252,19 @@ Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Resul
 <!-- exit-codes:end -->
 
 `trace check --expect-violation` swaps 0 and 1 (`INVALID_TRACE` stays 5). Command-line usage errors exit 2 in every
-command. On Unix, the native binary reports a delegated `xiryu.py` that was killed by signal N as exit `128 + N`.
+command. On Unix, the native binary reports a delegated `xiryu.py` that was killed by signal N as exit `128 + N`;
+SIGTERM / SIGINT / SIGHUP sent to the native process are forwarded to that child, and the native process then ends
+by the same signal, so `kill -TERM <native PID>` shows 143 in a shell and leaves no `xiryu.py` behind. On Windows the native binary puts the child in a Job Object (kill on close), so the child ends with the native process; this is best effort: if the job cannot be created or the child cannot be assigned to it (for example, the native process already runs in a job that does not allow it), the child still runs without it and can outlive a native process that is killed, e.g. by `taskkill /F`.
+
+## CI guard: `xiryu guard` and the GitHub Action
+
+`xiryu guard <pack> [target ...]` runs extract -> default policy -> check in one command. A pack is a data-only
+`.toml` file (built-in: `k8s`, `compose`, `terraform`, `postgres`, `mysql`) that selects one of the two bundled
+extractors and lists the checks; it cannot run commands. Other extractors only through a pipe
+(`terraform show -json plan.out | xiryu guard --from-stdin terraform`). Waivers need a target, a check and a reason
+(expired ones fail; `--strict` lists and audit-logs every waiver), `--sarif` writes SARIF 2.1.0, and
+[`action.yml`](action.yml) runs it in GitHub Actions (pin the action to a commit SHA). Details, limits and exit codes:
+[docs/guard.en.md](docs/guard.en.md); real-repository results: [docs/guard-corpus.md](docs/guard-corpus.md).
 
 ---
 
@@ -362,13 +383,13 @@ Read the status line (`[xiryu] Result: ...`), not only the exit code.
 | Command | Status | Exit | Meaning |
 | :--- | :--- | :---: | :--- |
 | `check`, `forge` | `VERIFIED` | 0 | Every UNSAT certificate was accepted by `xiryu-kernel`. Every verdict (all statuses below) ends with one line `[xiryu] Scope: <scope>; unmodeled: <...>` stating the bound actually checked, or `not a proof ...` for INCONCLUSIVE / VACUOUS / REJECTED. The `Detail:` line states the scope: `VERIFIED UP TO N STEPS (BMC)` = no forbidden state (`forbid` / negated `invariant`) is reachable within N transitions; `INFINITE-STEP VERIFIED (k-Induction)` = safety at any depth; `NO LASSO WITHIN N STEPS (bounded LTL)` = no fair lasso within N transitions (bounded); `INFINITE-STEP VERIFIED (complete LTL, steps=N)` = no fair counterexample of any length (simple product-path completeness), under the `rule`/`assume` and fairness assumptions; deadlocking runs are never counterexamples. |
-| | `VIOLATION` | 1 | Counterexample trace starting from `init` (solver model; before it is used it must assign every CNF variable exactly once and satisfy every clause, but it is not kernel-checked). BMC / k-induction traces end at the shallowest violating step. LTL traces have exactly N transitions (the requested bound, not necessarily the shortest lasso); the last step equals the `[LOOP START]` step. Traces are diff-compressed by default (title `Counterexample Trace: [diff: ...]`; Step 0 in full, later steps only the changed variables, `!v` = became false, `(no change)` = stutter); `check --full-trace` prints full states. `check --json` prints one compact line (schema `xiryu-check/v1`, also with `--json-out PATH`; core `.xry` only, exit 2 with `--domain`). |
+| | `VIOLATION` | 1 | Counterexample trace starting from `init` (solver model; before it is used it must assign every CNF variable exactly once and satisfy every clause, but it is not kernel-checked). BMC / k-induction traces end at the shallowest violating step. LTL traces have exactly N transitions (the requested bound, not necessarily the shortest lasso); the last step equals the `[LOOP START]` step. Traces are diff-compressed by default (title `Counterexample Trace: [diff: ...]`; Step 0 in full, later steps only the changed variables, `!v` = became false, `(no change)` = stutter); `check --full-trace` prints full states. `check --json` prints one compact line (schema `xiryu-check/v1`, also with `--json-out PATH`; with `--domain` schema `xiryu-domain-check/v1`). |
 | | `SPEC ERROR` | 2 | Invalid `.xry`: one line `[xiryu] SPEC ERROR: <file>:<line>: <msg>` (or `line N: <msg>` from stdin, with 1-based line number when tied to a directive) on stderr, nothing verified. (`forge` prints `[forge] Generated .xry is invalid: ...` instead.) |
 | | `ERROR` | 2 | Missing CaDiCaL / kernel, unreadable input file, or a tool failure: CaDiCaL cannot be started, exits with a code other than 10/20, writes non-UTF-8 output, answers SAT with a missing, contradictory or clause-falsifying model, or answers UNSAT without a proof file; a kernel cannot be started, is killed by a signal or exits with an unexpected code. One line `[xiryu] ERROR: <msg>` on stderr, no `Result:` line. `forge` uses the same line for an unreadable requirements file, an unwritable `-o` file, an empty or unparsable `--llm-cmd`, and an LLM command that is not found, fails or writes non-UTF-8 output (on stdout or stderr). |
 | | `INCONCLUSIVE` | 3 | `induction`: no violation within `steps` from `init` (kernel-certified), but the inductive step failed (CTI trace whose Step 0 may be unreachable; add helper `invariant` / `forbid` lines or increase `steps`). `ltl_complete`: no fair lasso within `steps`, but a simple product path of length `steps` still exists (increase `steps`). |
 | | `VACUOUS` | 3 | The `init` + `rule`/`assume` constraints are contradictory (kernel-certified UNSAT at step 0), or, in `ltl` / `ltl_complete`, no fair infinite run with N transitions exists from `init` (fairness that cannot hold, every run deadlocks, or N too small; kernel-certified). Any VERIFIED would be meaningless. |
 | | `REJECTED` | 4 | `xiryu-kernel` refused the solver's UNSAT certificate (of a verification phase or of the vacuity check): the proof does not establish UNSAT, or the proof/CNF does not parse (kernel exit 1 or 2). No conclusion either way. |
-| `check --domain`, `domain verify` | as `check` (but without the `[xiryu] Scope:` line), plus: | | A verdict is printed only when the translator's `.xry` passes the 1-step translation validation against `reference.py`'s semantics (`Detail:` `1-step translation validated (DRAT-certified; ...)`) and/or the independent `reference.py` search agrees (`cross-checked by independent reference: <STATUS>`). Every result has a mandatory line `[xiryu] Assurance: <level> (...)`: `translator+semantics+evaluate` (normal), `translator+evaluate` (translation validation not applied), `translator+semantics` (reference over budget, see below), `none` (not a verdict). |
+| `check --domain`, `domain verify` | as `check` (including the `[xiryu] Scope:` line, which here also names the evidence behind the verdict; witnesses are diff-compressed, `--full-trace` prints full steps), plus: | | A verdict is printed only when the translator's `.xry` passes the 1-step translation validation against `reference.py`'s semantics (`Detail:` `1-step translation validated (DRAT-certified; ...)`) and/or the independent `reference.py` search agrees (`cross-checked by independent reference: <STATUS>`). Every result has a mandatory line `[xiryu] Assurance: <level> (...)`: `translator+semantics+evaluate` (normal), `translator+evaluate` (translation validation not applied), `translator+semantics` (reference over budget, see below), `none` (not a verdict). Scope line and `--json`: [docs/agent-output.en.md](docs/agent-output.en.md). |
 | | `VERIFIED (2-implementation agreement; explicit reference skipped)` / `VIOLATION (...)` | 0 / 1 | Weaker verdict: `reference.py`'s explicit search was over budget, so only the translator and `reference.py`'s `semantics()` agree (translation validation passed); a mistake both make the same way is not caught. `[xiryu] Assurance: translator+semantics (...)`. Given only for specs within the sizes the gate exercised (`domain.json` `coverage`), and never with `--require-reference`. |
 | | `INCONCLUSIVE` with `[xiryu] Assurance: none` | 3 | Reference over budget and translation validation passed, but the spec is larger than the gate's size envelope or `--require-reference` was given: not a verdict. |
 | | `ERROR: DOMAIN MISMATCH: ...` | 2 | `translator pipeline=A, reference=B` (verdicts differ) or `1-step translation validation failed ...` (the lowered transition system differs, with a domain-level witness `s`, `s'`): no verdict (a bug in `translator.py` and/or `reference.py`). Also exit 2 if the live gate fails or the reference crashes. |
@@ -416,7 +437,7 @@ cargo test
 
 The CaDiCaL round-trip test in `cargo test` is skipped (with a `SKIP:` message) if CaDiCaL is not found; set `XIRYU_REQUIRE_CADICAL=1` to make it fail instead.
 
-GitHub Actions CI (`.github/workflows/ci.yml`) runs exact-hash Cargo-cached `XIRYU_REQUIRE_CADICAL=1 cargo test` + `cargo build --release` (no broad `restore-keys` fallback on `target/`) across parallel verification jobs, `python3 tests/run_tests.py --fast` (`skipped=0`), DSFL gate unit smoke checks (`test_domain_dsl.py -k GateUnitTest`), targeted 1-step DRAT translation validation tests (`test_domain_tv.py`), and `domain check` across all 11 DSFL domain gates (9 declarative `.toml` gates — `workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`, `order_flow.toml`, `peterson_dsl.toml`, `approval_declarative.toml` — plus bounded `approval_flow` and `sql_migration`) on every `push` to `main`, `pull_request`, `schedule`, and `workflow_dispatch`, plus an exhaustive `full-suite` job (`python3 tests/run_tests.py`, full `domain check approval_flow` & `domain check sql_migration`, and `tests/differential`) running automatically nightly (`cron: "0 18 * * *"` UTC) and on `workflow_dispatch`.
+GitHub Actions CI (`.github/workflows/ci.yml`) runs exact-hash Cargo-cached `XIRYU_REQUIRE_CADICAL=1 cargo test` + `cargo build --release` (no broad `restore-keys` fallback on `target/`) across parallel verification jobs, `python3 tests/run_tests.py --fast` (`skipped=0`), DSFL gate unit smoke checks (`test_domain_dsl.py -k GateUnitTest`), targeted 1-step DRAT translation validation tests (`test_domain_tv.py`), and `domain check` across all 11 DSFL domain gates (9 declarative `.toml` gates — `workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`, `order_flow.toml`, `peterson_dsl.toml`, `approval_declarative.toml` — plus bounded `approval_flow` and `sql_migration`) on every `push` to `main`, `pull_request`, and `workflow_dispatch`, plus an exhaustive `full-suite` job (`python3 tests/run_tests.py`, full `domain check approval_flow` & `domain check sql_migration`, and `tests/differential`) running only on manual `workflow_dispatch` (there are no scheduled runs).
 
 ---
 

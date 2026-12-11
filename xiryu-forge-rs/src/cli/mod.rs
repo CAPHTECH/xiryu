@@ -1,7 +1,7 @@
 //! Native unified `xiryu` CLI entrypoint (Phase 6C).
 //! Executes core `.xry`, declarative `.toml` DSFL, `prove`, `meta`, `forge`, `domain init/list/extract/sql-extract`
 //! natively without a Python runtime, while transparently delegating custom Python DSFLs, `refine`,
-//! `structure`, `trace` and `check --json`/`--json-out` to `xiryu.py` when present (coverage contract:
+//! `structure`, `trace`, `guard` and `check --json`/`--json-out` to `xiryu.py` when present (coverage contract:
 //! README.md "Native `xiryu` vs `python3 xiryu.py`", enforced by tests/test_cli_coverage.py).
 
 pub mod agent;
@@ -215,6 +215,7 @@ fn check_decl_specs(
     reference_timeout: Option<f64>,
     reference_memory: Option<i64>,
     require_reference: bool,
+    full_trace: bool,
     raw_args: &[String],
 ) -> ExitCode {
     if is_python_domain_dir(domain) {
@@ -372,7 +373,7 @@ fn check_decl_specs(
             }
         }
         let status = resp.get("status").and_then(Json::as_str).unwrap_or("ERROR");
-        let code = print_domain_check_response(&resp, verbose);
+        let code = print_domain_check_response(&resp, verbose, full_trace);
         worst = worst.max(code);
         summary.push((safe_path, status.to_string(), code));
     }
@@ -385,13 +386,59 @@ fn check_decl_specs(
     ExitCode::from(worst.clamp(0, 255) as u8)
 }
 
+/// `check` options that take a separate value (`--auto-steps` takes one only if it is an integer).
+const CHECK_VALUE_FLAGS: &[&str] = &[
+    "--domain",
+    "--emit-xry",
+    "--json-out",
+    "--reference-timeout",
+    "--reference-memory",
+];
+
+fn print_check_usage() {
+    println!(
+        "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] spec [spec ...]"
+    );
+}
+
+/// `-h` / `--help` given as an option: an exact token before the first `--` that is not the value of
+/// one of `value_flags`. As in argparse, a token after `--` is a positional (`check --json -- --help`
+/// checks a file named `--help`) and `--help=x` is not a help request (argparse rejects it, exit 2), so
+/// both go to xiryu.py like any other `--json` command line.
+fn help_requested(args: &[String], value_flags: &[&str]) -> bool {
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            return false;
+        }
+        if arg == "-h" || arg == "--help" {
+            return true;
+        }
+        let (flag, inline) = split_flag(arg);
+        if inline.is_none() && value_flags.contains(&flag) {
+            i += 1;
+        }
+        i += 1;
+    }
+    false
+}
+
 fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
-    // `--json` / `--json-out` (compact xiryu-check/v1, Issue #26) attribute violations with `#:`
-    // annotations through the Python trace checker, so they run in xiryu.py.
+    // `--json` / `--json-out` (compact xiryu-check/v1, Issue #26; with --domain
+    // xiryu-domain-check/v1, Issue #36) have one producer, xiryu.py: core results attribute
+    // violations with `#:` annotations through the Python trace checker, which the native binary
+    // does not have. Delegating keeps both CLIs' JSON byte-identical; without Python this is the
+    // documented exit 2 (`delegate_to_python`), never a partial native JSON.
     if args.iter().any(|a| {
         let head = split_flag(a).0;
         head == "--json" || head == "--json-out"
     }) {
+        // `--help` is answered here, not by the delegated xiryu.py, so it works without a checkout too.
+        if help_requested(args, CHECK_VALUE_FLAGS) {
+            print_check_usage();
+            return ExitCode::SUCCESS;
+        }
         return delegate_to_python(raw_args, "`xiryu check --json` / `--json-out`");
     }
     let mut specs: Vec<PathBuf> = Vec::new();
@@ -410,9 +457,7 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
             "-h" | "--help" => {
-                println!(
-                    "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] spec [spec ...]"
-                );
+                print_check_usage();
                 return ExitCode::SUCCESS;
             }
             "--auto-steps" => {
@@ -497,10 +542,6 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         .print_and_exit();
     }
 
-    if domain.is_some() && full_trace {
-        return CliErr::msg("--full-trace / --json / --json-out are not supported with --domain")
-            .print_and_exit();
-    }
     if let Some(ref dom) = domain {
         return check_decl_specs(
             dom,
@@ -512,6 +553,7 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
             reference_timeout,
             reference_memory,
             require_reference,
+            full_trace,
             raw_args,
         );
     }
@@ -1208,6 +1250,7 @@ fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
     let mut reference_timeout: Option<f64> = None;
     let mut reference_memory: Option<i64> = None;
     let mut require_reference = false;
+    let mut full_trace = false;
 
     let mut i = 0usize;
     while i < args.len() {
@@ -1215,7 +1258,7 @@ fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
         match flag {
             "-h" | "--help" => {
                 println!(
-                    "usage: xiryu domain verify [-h] [--emit-xry PATH] [--auto-steps [MAX]] [-v] [--no-cache] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] name spec [spec ...]"
+                    "usage: xiryu domain verify [-h] [--emit-xry PATH] [--auto-steps [MAX]] [-v] [--no-cache] [--full-trace] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] name spec [spec ...]"
                 );
                 return ExitCode::SUCCESS;
             }
@@ -1247,6 +1290,7 @@ fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
             }
             "-v" | "--verbose" => verbose = true,
             "--no-cache" => no_cache = true,
+            "--full-trace" => full_trace = true,
             "--require-reference" => require_reference = true,
             "--reference-timeout" => match take_opt_f64(args, &mut i, inline, "--reference-timeout")
             {
@@ -1290,6 +1334,7 @@ fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
         reference_timeout,
         reference_memory,
         require_reference,
+        full_trace,
         raw_args,
     )
 }
@@ -1707,13 +1752,13 @@ fn cmd_domain_new(args: &[String]) -> ExitCode {
 }
 
 fn print_top_help() {
-    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,structure,domain,trace}} ...");
+    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,structure,domain,trace,guard}} ...");
     println!();
     println!("xiryu (犀龍): AI-forged DSFL + Minimal Trusted Proof Kernels (DRAT & Dependent Types)");
 }
 
 fn print_top_help_err() {
-    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,structure,domain,trace}} ...");
+    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,structure,domain,trace,guard}} ...");
 }
 
 fn print_domain_help() {
@@ -1765,7 +1810,9 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         "prove" => cmd_prove(&raw_args[1..]),
         // Implemented only in xiryu.py (Issue #1 Phase 3 / Issue #13 Slice 2 track their Rust ports);
         // the native binary re-runs them through `python3 xiryu.py` with the same argv and exit code.
-        "refine" | "structure" | "trace" => delegate_to_python(raw_args, &format!("`xiryu {first}`")),
+        // `guard` (Issue #25) is data-driven extract + policy + check in xiryu.py; it needs the checkout
+        // anyway for its sql_migration packs (Python DSFL).
+        "refine" | "structure" | "trace" | "guard" => delegate_to_python(raw_args, &format!("`xiryu {first}`")),
         "domain" => {
             let Some(sub) = raw_args.get(1).map(String::as_str) else {
                 print_domain_help_err();

@@ -396,13 +396,8 @@ class CheckCliContractTest(unittest.TestCase):
             out = run_cli("check", _write(tmp, "inc.xry", INCONCLUSIVE_IND)).stdout
             self.assertIn("Counterexample-to-Induction (CTI) Trace (Step 0 may be unreachable): [diff:", out)
 
-    def test_domain_rejects_agent_flags(self):
-        for flag in ("--full-trace", "--json"):
-            with self.subTest(flag=flag):
-                proc = run_cli("check", "--domain", "workflow", flag, "x.dsl")
-                self.assertEqual(proc.returncode, 2)
-                self.assertIn("not supported with --domain", proc.stderr)
-                self.assertEqual(proc.stdout, "")
+    # `--full-trace` / `--json` / `--json-out` with `--domain` (exit 2 before Issue #36) are covered by
+    # tests/test_domain_agent_output.py.
 
 
 CHECK_RESULT_KEYS = [
@@ -535,7 +530,8 @@ class NativeHumanParityTest(unittest.TestCase):
             arg_sets += [["--full-trace", specs["violation"]], ["--full-trace", specs["inconclusive"]]]
             arg_sets += [["examples/poc_ltl/liveness_approval.xry"], ["--full-trace", "examples/poc_ltl/liveness_approval.xry"]]
             arg_sets += [[specs["violation"], specs["verified_bmc"]], ["--auto-steps", "3", specs["inconclusive"]]]
-            arg_sets += [["--domain", "workflow", "--full-trace", specs["violation"]]]
+            # `--domain` parity (incl. `--full-trace`, Issue #36) is in tests/test_domain_agent_output.py, with
+            # timings normalized: domain results print solver timings in their Detail line.
             for args in arg_sets:
                 with self.subTest(args=args):
                     py = run_cli("check", *args)

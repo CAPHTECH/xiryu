@@ -1,0 +1,17 @@
+# `xiryu guard compose examples/guard/compose_unsafe` -> FAIL (exit 1): the database port is published on
+# every host interface and the API has no healthcheck. `--waivers examples/guard/waivers.toml` waives both.
+services:
+  api:
+    image: ghcr.io/example/api:1.4.2
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - db
+  db:
+    image: postgres:16-alpine
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 10s
+      retries: 5
