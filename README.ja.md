@@ -272,7 +272,7 @@ python3 tests/differential/calibrate.py --count 2000 --seed 3
 
 ## AIエージェントからの利用
 
-`skills/xiryu/` に Claude Code 等の AI エージェント向けスキル定義（`SKILL.md` とリファレンス）を同梱しています。`.claude/skills/xiryu` へ配置するだけで、AIエージェントが自律的に要件定義の形式検証や定理証明を実行できます。
+`skills/xiryu/` に Claude Code 等の AI エージェント向けスキル定義（`SKILL.md` とリファレンス）を同梱しています。`.claude/skills/xiryu` へ配置するだけで、AIエージェントが自律的に要件定義の形式検証や定理証明を実行できます。MCP サーバは持たず、スキルは必要時のみ読み込まれます。その「Agent quick contract」（コマンド選択・終了コード `0`〜`5`・コンパクト `--json` スキーマ・反例からの自己修正ループ）は CI（`tests/test_skill_contract.py`）で実装と照合されます。`check` の反例は既定で差分圧縮（全変数は `--full-trace`）、各判定の末尾に `[xiryu] Scope: ...; unmodeled: ...` の 1 行が付きます。
 
 ---
 

@@ -418,6 +418,12 @@ pub fn format_reference_witness(witness: &[Json], title: &str) -> String {
 }
 
 pub fn print_check_result(spec: &Spec, out: &VerifyOutput) -> i32 {
+    print_check_result_opts(spec, out, false)
+}
+
+/// `check` result printer: diff-compressed trace unless `full_trace`, then the mandatory
+/// one-line scope contract (Issue #26; mirrors `runner.print_check_result`).
+pub fn print_check_result_opts(spec: &Spec, out: &VerifyOutput, full_trace: bool) -> i32 {
     println!("[xiryu] Result: {}", out.status);
     if let Some(ref trace) = out.trace {
         if !trace.is_empty() {
@@ -430,12 +436,19 @@ pub fn print_check_result(spec: &Spec, out: &VerifyOutput) -> i32 {
             } else {
                 "Counterexample Trace:"
             };
-            println!("{}", format_trace_xry(spec, trace, out.loop_start, title));
+            println!(
+                "{}",
+                super::agent::format_trace(spec, trace, out.loop_start, title, full_trace)
+            );
         }
     }
     if !out.detail.is_empty() {
         println!("[xiryu] Detail: {}", out.detail);
     }
+    let trace_len = out.trace.as_ref().filter(|t| !t.is_empty()).map(Vec::len);
+    let (scope, unmodeled) =
+        super::agent::scope_contract(out.status, out.mode, spec.steps, &out.phase, trace_len);
+    println!("{}", super::agent::scope_line(&scope, &unmodeled));
     let _ = format_val_py;
     check_exit_code(out.status)
 }

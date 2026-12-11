@@ -53,7 +53,8 @@ class TraceShapeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "spec.xry"
             p.write_text(text)
-            return run_cli("check", str(p))
+            # Full-state rendering (the default is diff-compressed since #26; see test_agent_output).
+            return run_cli("check", "--full-trace", str(p))
 
     def test_bmc_violation_exact_trace(self):
         proc = self.run_spec(DETERMINISTIC_BMC)
@@ -71,7 +72,7 @@ class TraceShapeTest(unittest.TestCase):
         self.assertNotIn("repeat forever", proc.stdout)
 
     def test_ltl_violation_lasso_shape(self):
-        proc = run_cli("check", "examples/poc_ltl/liveness_approval.xry")
+        proc = run_cli("check", "--full-trace", "examples/poc_ltl/liveness_approval.xry")
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertEqual(result_line(proc.stdout), "VIOLATION")
         steps, loop_marks, loop_back = parse_trace(proc.stdout)

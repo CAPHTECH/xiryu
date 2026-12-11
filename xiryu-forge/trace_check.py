@@ -9,6 +9,7 @@ import re
 import sys
 from typing import Any
 
+import agent_output
 import annotation_reader
 import bmc_compiler as bc
 import domain_tv
@@ -266,6 +267,50 @@ def _parse_cex_state(body: str, spec: bc.Spec, ln_no: int) -> dict[str, Any]:
     return state
 
 
+def _apply_cex_diff(prev: dict[str, Any], body: str, spec: bc.Spec, ln_no: int) -> dict[str, Any]:
+    """Re-expand one diff-compressed `--from-cex` step against the previous full state.
+
+    Strict: each token names a declared variable once and actually changes it (`v` = bool became
+    true, `!v` = bool became false, `v==x` = enum/int set to x); `(no change)` = stutter step."""
+    decls_by_name = {d.name: d for d in spec.decls}
+    s = body.strip()
+    state = dict(prev)
+    if s == agent_output.NO_CHANGE:
+        return state
+    if not s:
+        raise runner.XiryuError(f"--from-cex line {ln_no}: empty diff step")
+    seen: set[str] = set()
+    for tok in s.split(", "):
+        if not tok or tok != tok.strip():
+            raise runner.XiryuError(f"--from-cex line {ln_no}: malformed diff token {tok!r}")
+        if "==" in tok:
+            vname, raw_val = tok.split("==", 1)
+            d = decls_by_name.get(vname)
+            if d is None or d.kind == "bool" or not raw_val or "==" in raw_val:
+                raise runner.XiryuError(f"--from-cex line {ln_no}: malformed diff assignment {tok!r}")
+            if d.kind == "enum":
+                if raw_val not in d.values:
+                    raise runner.XiryuError(f"--from-cex line {ln_no}: invalid value {raw_val!r} for enum {vname!r}")
+                val: Any = raw_val
+            else:
+                if not _INT_LITERAL_RE.fullmatch(raw_val) or int(raw_val) not in d.values:
+                    raise runner.XiryuError(f"--from-cex line {ln_no}: invalid int value {raw_val!r} for {vname!r}")
+                val = int(raw_val)
+        else:
+            vname = tok[1:] if tok.startswith("!") else tok
+            d = decls_by_name.get(vname)
+            if d is None or d.kind != "bool":
+                raise runner.XiryuError(f"--from-cex line {ln_no}: invalid diff bool token {tok!r}")
+            val = not tok.startswith("!")
+        if vname in seen:
+            raise runner.XiryuError(f"--from-cex line {ln_no}: variable {vname!r} listed twice in one diff step")
+        seen.add(vname)
+        if state[vname] == val:
+            raise runner.XiryuError(f"--from-cex line {ln_no}: diff token {tok!r} does not change {vname!r}")
+        state[vname] = val
+    return state
+
+
 def _parse_cex_trace(text: str, spec: bc.Spec) -> _ParsedTrace:
     try:
         lines = bc.split_spec_lines(text, "<trace>")
@@ -287,8 +332,11 @@ def _parse_cex_trace(text: str, spec: bc.Spec) -> _ParsedTrace:
         while idx < n and not lines[idx].strip():
             idx += 1
 
-    if idx >= n or lines[idx].strip() != "Counterexample Trace:":
-        got = lines[idx].strip() if idx < n else "<EOF>"
+    title = lines[idx].strip() if idx < n else None
+    # Diff-compressed (default `check` output since #26) or full (`check --full-trace`) form.
+    diff_form = title == f"Counterexample Trace: {agent_output.DIFF_LEGEND}"
+    if title != "Counterexample Trace:" and not diff_form:
+        got = title if title is not None else "<EOF>"
         raise runner.XiryuError(f"--from-cex line {min(idx + 1, max(1, n))}: expected `Counterexample Trace:`, got {got!r}")
     idx += 1
 
@@ -309,7 +357,10 @@ def _parse_cex_trace(text: str, spec: bc.Spec) -> _ParsedTrace:
             if seen_loop_start is not None:
                 raise runner.XiryuError(f"--from-cex line {idx + 1}: duplicate [LOOP START] marker")
             seen_loop_start = step_num
-        steps.append((_parse_cex_state(body, spec, idx + 1), None))
+        if diff_form and steps:
+            steps.append((_apply_cex_diff(steps[-1][0], body, spec, idx + 1), None))
+        else:
+            steps.append((_parse_cex_state(body, spec, idx + 1), None))
         expected_step += 1
         idx += 1
 
@@ -339,6 +390,11 @@ def _parse_cex_trace(text: str, spec: bc.Spec) -> _ParsedTrace:
         idx += 1
 
     if idx < n and lines[idx].strip().startswith("[xiryu] Detail:"):
+        idx += 1
+        while idx < n and not lines[idx].strip():
+            idx += 1
+
+    if idx < n and lines[idx].strip().startswith("[xiryu] Scope:"):
         idx += 1
         while idx < n and not lines[idx].strip():
             idx += 1
@@ -1484,6 +1540,7 @@ def run_trace_check_cli(
     json_out: str | None = None,
     expect_violation: bool = False,
     check_init: bool = True,
+    json_compact: bool = False,
 ) -> int:
     """CLI handler for `xiryu.py trace check`; returns integer exit code (`0` | `1` | `2` | `5`)."""
     if _is_stdin_target(spec_arg) and _is_stdin_target(trace_arg):
@@ -1508,16 +1565,26 @@ def run_trace_check_cli(
         check_init=check_init,
     )
 
+    report = agent_output.with_trace_scope(report)
     json_payload = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
-    if json_out == "-":
+    if json_compact:
+        # `--json`: single-line compact JSON on stdout only (`--json-out PATH` still writes indented JSON).
+        if json_out not in (None, "-"):
+            _write_json_out(json_out, json_payload)
+        sys.stdout.write(agent_output.dumps_compact(report) + "\n")
+    elif json_out == "-":
         sys.stdout.write(json_payload)
     else:
         if json_out is not None:
-            out_path = Path(json_out)
-            try:
-                out_path.parent.mkdir(parents=True, exist_ok=True)
-                out_path.write_text(json_payload, encoding="utf-8")
-            except OSError as e:
-                raise runner.XiryuError(f"cannot write {json_out}: {e.strerror or e}") from e
+            _write_json_out(json_out, json_payload)
         sys.stdout.write(format_text_report(report))
     return int(report["exit_code"])
+
+
+def _write_json_out(json_out: str, json_payload: str) -> None:
+    out_path = Path(json_out)
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json_payload, encoding="utf-8")
+    except OSError as e:
+        raise runner.XiryuError(f"cannot write {json_out}: {e.strerror or e}") from e

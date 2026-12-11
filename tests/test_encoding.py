@@ -51,7 +51,8 @@ SIGNED_VERIFIED = "mode induction\nsteps 1\nint n -2..0\ninit n==-2\ntrans n==-2
 class EncodingCliTest(unittest.TestCase):
     def check(self, text):
         with tempfile.TemporaryDirectory() as tmp:
-            return run_cli("check", write(tmp, text))
+            # Full-state rendering (the default is diff-compressed since #26; see test_agent_output).
+            return run_cli("check", "--full-trace", write(tmp, text))
 
     def assert_violation(self, text, trace):
         proc = self.check(text)
