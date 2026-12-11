@@ -485,3 +485,334 @@ def trace_scope_contract(report: dict) -> tuple[str, str]:
 def with_trace_scope(report: dict) -> dict:
     scope, unmodeled = trace_scope_contract(report)
     return {**report, "scope": scope, "unmodeled": unmodeled}
+
+
+# ------------------------------------------------------------------ check --domain (Issue #36)
+DOMAIN_CHECK_SCHEMA = "xiryu-domain-check/v1"
+
+DOMAIN_DIFF_LEGEND = (
+    "[diff: Step 0 is the full state, later steps list only changed fields; --full-trace for full states]"
+)
+# Keys of a reference-witness step that describe the step, not the state.
+WITNESS_META_KEYS = ("step", "transition", "role", "user", "loop_start")
+# Printed as fields but describing the step (sql_migration's `action=...`, absent on Step 0):
+# always shown in the diff form and never diffed.
+WITNESS_DESCRIPTOR_KEYS = ("action",)
+_WITNESS_STEP_KEYS = WITNESS_META_KEYS + WITNESS_DESCRIPTOR_KEYS
+
+# assurance level -> (what backs the verdict, the shared mistake it cannot catch)
+_DOMAIN_EVIDENCE = {
+    "tv+reference": (
+        "the translator's .xry passed 1-step translation validation against semantics() (DRAT-certified) "
+        "and the independent reference evaluate() agrees",
+        "a mistake shared by translator, semantics() and evaluate()",
+    ),
+    "reference": (
+        "the independent reference evaluate() agrees (cross-check only; translation not validated)",
+        "a mistake shared by translator and evaluate()",
+    ),
+    "tv": (
+        "the translator's .xry passed 1-step translation validation against semantics() (DRAT-certified) only; "
+        "the explicit reference evaluate() did not run to completion",
+        "a mistake shared by translator and semantics()",
+    ),
+    "declarative_tv_explore": (
+        "the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) "
+        "and explicit-state explore() agrees",
+        "a mistake in the shared declarative frontend (both sides come from one parse)",
+    ),
+    "declarative_tv": (
+        "the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) only; "
+        "explicit-state explore() skipped or over budget",
+        "a mistake in the shared declarative frontend (both sides come from one parse)",
+    ),
+}
+_DOMAIN_NOT_MODELED = "anything not declared in the spec or not modeled by the DSFL"
+
+
+def domain_scope_contract(
+    status: str,
+    mode: str | None,
+    steps: int | None,
+    phase: str | None,
+    assurance: str | None,
+    trace_len: int | None = None,
+) -> tuple[str, str]:
+    """(scope, unmodeled) for one `check --domain` result. Never claims more than the verdict and its
+    assurance establish: a verdict names its evidence and the shared mistake it cannot catch; every
+    non-verdict (assurance `none`, budgets, INCONCLUSIVE / VACUOUS / REJECTED) starts with `not a proof`."""
+    phase = phase or ""
+    n = str(steps) if steps is not None else "`steps`"
+    if phase == "reference_budget":
+        return (
+            "not a proof (no verdict): the independent reference could not confirm within its budget",
+            "everything: no verdict was reported",
+        )
+    if phase == "explicit_budget":
+        return (
+            "not a proof (no verdict): explicit-state search over budget under --require-reference",
+            "everything: no verdict was reported",
+        )
+    if phase == "bounded_ltl_beyond_bound":
+        return (
+            f"not a proof (no verdict): no fair lasso of exactly {n} steps, but explicit search found a fair "
+            "counterexample beyond this bound",
+            f"fair runs longer than {n} steps, {_DOMAIN_NOT_MODELED}",
+        )
+    scope, unmodeled = scope_contract(status, mode, steps, phase, trace_len)
+    unmodeled = unmodeled.replace(_NOT_DECLARED, _DOMAIN_NOT_MODELED)
+    if status not in ("VERIFIED", "VIOLATION"):
+        return scope, unmodeled
+    evidence = _DOMAIN_EVIDENCE.get(assurance or "")
+    if evidence is None:  # assurance `none` (or unknown) on a verdict status: never a proof
+        return ("not a proof (no verdict): no independent assurance", "everything")
+    return f"{scope}; evidence: {evidence[0]}", f"{unmodeled}, {evidence[1]}"
+
+
+def _witness_state_items(step: dict) -> list[tuple[str, Any]]:
+    """The state fields of a witness step (step descriptors excluded)."""
+    return [(k, v) for k, v in step.items() if k not in _WITNESS_STEP_KEYS]
+
+
+def _witness_value_str(v: Any) -> str:
+    if isinstance(v, list):
+        return "{" + ", ".join(str(x) for x in v) + "}"
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{a}={b}" for a, b in v.items()) + "}"
+    return str(v)
+
+
+def _witness_via(step: dict) -> str | None:
+    if step.get("transition") is None:
+        return None
+    via = f"--{step['transition']}"
+    if step.get("user") is not None and step.get("role") is not None:
+        via += f" by {step['user']} ({step['role']})"
+    elif step.get("user") is not None:
+        via += f" by {step['user']}"
+    elif step.get("role") is not None:
+        via += f" by {step['role']}"
+    return via + "-->"
+
+
+def witness_diffable(witness: list[dict]) -> bool:
+    """Diff form needs >= 2 steps that all list the same state fields in the same order."""
+    if len(witness) < 2:
+        return False
+    keys0 = [k for k, _ in _witness_state_items(witness[0])]
+    return all([k for k, _ in _witness_state_items(s)] == keys0 for s in witness[1:])
+
+
+def _witness_shown(prev: list[tuple[str, str]], cur: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The fields of `cur` whose rendered value differs from `prev` (same field order)."""
+    before = dict(prev)
+    return [(k, s) for k, s in cur if before[k] != s]
+
+
+def format_domain_witness(witness: list[dict], title: str, *, full: bool = False) -> str:
+    """Render a domain-terms witness. `full` (or a witness that cannot be diffed) gives the
+    pre-#36 rendering byte for byte; otherwise Step 0 is full and later steps list the transition
+    and only the fields whose rendered value changed (`(no change)` if none)."""
+    diff = not full and witness_diffable(witness)
+    lines = [f"{title} {DOMAIN_DIFF_LEGEND}" if diff else title]
+    loop_start: int | None = None
+    full_tokens: list[list[tuple[str, str]]] = []
+    shown_tokens: list[list[tuple[str, str]]] = []
+    for i, step in enumerate(witness):
+        n = step.get("step", i)
+        if step.get("loop_start"):
+            loop_start = i
+        tokens = [(k, _witness_value_str(v)) for k, v in _witness_state_items(step)]
+        full_tokens.append(tokens)
+        descriptors = [(k, _witness_value_str(step[k])) for k in step if k in WITNESS_DESCRIPTOR_KEYS]
+        shown = _witness_shown(full_tokens[i - 1], tokens) if diff and i > 0 else tokens
+        shown_tokens.append(shown)
+        parts: list[str] = []
+        via = _witness_via(step)
+        if via is not None:
+            parts.append(via)
+        if diff:
+            parts.extend(f"{k}={s}" for k, s in descriptors)
+            parts.extend(f"{k}={s}" for k, s in shown)
+        else:  # the pre-#36 rendering: every non-meta field in step order
+            parts.extend(f"{k}={_witness_value_str(v)}" for k, v in step.items() if k not in WITNESS_META_KEYS)
+        if diff and i > 0 and not shown:
+            parts.append(NO_CHANGE)
+        prefix = "  [LOOP START] " if step.get("loop_start") else "  "
+        lines.append(f"{prefix}Step {n}: " + " ".join(parts))
+    if diff:
+        # Lossless self-check: re-expanding the shown fields must give every full step.
+        rebuilt = [list(full_tokens[0])]
+        for shown in shown_tokens[1:]:
+            cur = dict(rebuilt[-1])
+            cur.update(shown)
+            rebuilt.append(list(cur.items()))
+        if rebuilt != full_tokens:
+            raise DiffError("internal error: witness diff compression is not lossless")
+    if loop_start is not None and len(witness) > 1:
+        last = len(witness) - 1
+        lines.append(
+            f"  ---> Step {last} equals Step {loop_start}: Steps {loop_start}..{last - 1} "
+            "repeat forever (Liveness violated)"
+        )
+    return "\n".join(lines)
+
+
+def witness_json(witness: list[dict], title: str, *, full: bool) -> dict:
+    """JSON form of a domain witness: `full` lists every step; `diff` gives `initial` (Step 0) and,
+    per later step, its step fields (`step`, `transition`, `user`, `role`, `loop_start`, `action`
+    when present) plus `set`, the state fields whose value changed."""
+    loop_start = next((i for i, s in enumerate(witness) if s.get("loop_start")), None)
+    if full or not witness_diffable(witness):
+        return {"title": title, "format": "full", "loop_start": loop_start, "steps": [dict(s) for s in witness]}
+    changes = []
+    for prev, cur in zip(witness, witness[1:]):
+        entry = {k: cur[k] for k in _WITNESS_STEP_KEYS if k in cur}
+        entry["set"] = {
+            k: v for k, v in _witness_state_items(cur) if prev[k] != v or type(prev[k]) is not type(v)
+        }
+        changes.append(entry)
+    return {"title": title, "format": "diff", "loop_start": loop_start, "initial": dict(witness[0]), "changes": changes}
+
+
+def reconstruct_witness(doc: dict) -> list[dict]:
+    """Full witness steps from `witness_json` output (either format)."""
+    if doc["format"] == "full":
+        return [dict(s) for s in doc["steps"]]
+    steps = [dict(doc["initial"])]
+    for ch in doc["changes"]:
+        prev_state = {k: v for k, v in steps[-1].items() if k not in _WITNESS_STEP_KEYS}
+        for k, v in ch["set"].items():
+            if k not in prev_state:
+                raise DiffError(f"witness change names unknown field {k!r}")
+            if prev_state[k] == v and type(prev_state[k]) is type(v):
+                raise DiffError(f"witness change of {k!r} does not change it")
+            prev_state[k] = v
+        step = {k: v for k, v in ch.items() if k != "set"}
+        step.update(prev_state)
+        steps.append(step)
+    return steps
+
+
+def domain_assurance_level(res: Any) -> str | None:
+    """The machine-greppable level of the `[xiryu] Assurance:` line (None: no such line)."""
+    import domain_engine  # noqa: PLC0415
+
+    if not isinstance(res, domain_engine.DomainVerifyResult):
+        return None
+    line = domain_engine.ASSURANCE_LINES.get(res.assurance, res.assurance)
+    return line.split(" (", 1)[0]
+
+
+def domain_trace_len(res: Any) -> int | None:
+    tt = getattr(res, "translator_trace", None) or getattr(res, "trace", None)
+    if tt:
+        return len(tt)
+    w = getattr(res, "reference_witness", None)
+    return len(w) if w else None
+
+
+def domain_result_scope(res: Any) -> tuple[str, str]:
+    return domain_scope_contract(
+        res.status, res.mode, getattr(res, "steps", None), res.phase, getattr(res, "assurance", None),
+        domain_trace_len(res),
+    )
+
+
+def domain_hint(status: str, mode: str | None, phase: str | None) -> str | None:
+    phase = phase or ""
+    if phase in ("reference_budget", "explicit_budget"):
+        return "no verdict: raise --reference-timeout (and --reference-memory for Python DSFLs) and rerun"
+    if phase == "bounded_ltl_beyond_bound":
+        return "raise `steps` or use `mode ltl_complete`: a fair counterexample exists beyond the bound"
+    if status == "VERIFIED" and mode in ("bmc", "ltl"):
+        return (
+            "bounded result: raise the spec's step bound (the DSFL's `steps` keyword, e.g. `horizon`), or use an "
+            "unbounded mode if the DSFL offers one"
+        )
+    if status == "VIOLATION":
+        return (
+            "read the witness (domain terms): fix the spec so its last transition is not allowed, or the property "
+            "if the run is legitimate; rerun"
+        )
+    if status == "DOMAIN MISMATCH":
+        return "tool/DSFL problem: two independent implementations disagree; report it, no verdict either way"
+    return check_hint(status, mode, phase)
+
+
+def domain_result_record(spec_label: str, res: Any, *, full: bool, verbose: bool) -> dict:
+    import runner  # noqa: PLC0415
+
+    scope, unmodeled = domain_result_scope(res)
+    witness = getattr(res, "reference_witness", None)
+    title = getattr(res, "witness_title", None)
+    if witness and not title:
+        import domain_engine  # noqa: PLC0415
+
+        title = domain_engine.REFERENCE_WITNESS_TITLE
+    ttrace = getattr(res, "translator_trace", None)
+    tloop = getattr(res, "translator_loop_start", None)
+    if ttrace is None and not hasattr(res, "translator_trace"):
+        ttrace, tloop = res.trace, res.loop_start
+    translator = None
+    if verbose and ttrace:
+        translator = trace_json(ttrace, tloop, trace_kind(res.status, res.phase), full=full)
+    return {
+        "spec": spec_label,
+        "status": res.status,
+        "exit_code": runner.CHECK_EXIT_CODES[res.status],
+        "mode": res.mode,
+        "steps": getattr(res, "steps", None),
+        "phase": res.phase or None,
+        "detail": res.detail,
+        "assurance": domain_assurance_level(res),
+        "scope": scope,
+        "unmodeled": unmodeled,
+        "witness": witness_json(witness, title, full=full) if witness else None,
+        "translator_trace": translator,
+        "hint": domain_hint(res.status, res.mode, res.phase),
+        "error": None,
+    }
+
+
+def domain_error_record(spec_label: str, status: str, message: str) -> dict:
+    return {
+        "spec": spec_label,
+        "status": status,
+        "exit_code": 2,
+        "mode": None,
+        "steps": None,
+        "phase": None,
+        "detail": "",
+        "assurance": None,
+        "scope": "not a proof (no verdict)",
+        "unmodeled": "everything",
+        "witness": None,
+        "translator_trace": None,
+        "hint": domain_hint(status, None, None),
+        "error": message,
+    }
+
+
+def domain_check_document(domain: str, records: list[dict]) -> dict:
+    return {
+        "schema": DOMAIN_CHECK_SCHEMA,
+        "exit_code": max((r["exit_code"] for r in records), default=0),
+        "domain": domain,
+        "results": records,
+    }
+
+
+def write_json_outputs(doc: dict, *, to_stdout: bool, file_out: str | None) -> None:
+    import runner  # noqa: PLC0415
+
+    payload = dumps_compact(doc) + "\n"
+    if file_out is not None:
+        out_path = Path(file_out)
+        try:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(payload, encoding="utf-8")
+        except OSError as e:
+            raise runner.XiryuError(f"cannot write {file_out}: {e.strerror or e}") from e
+    if to_stdout:
+        sys.stdout.write(payload)

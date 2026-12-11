@@ -1,8 +1,9 @@
 """CI check (Issue #26): the "Agent quick contract" in skills/xiryu/SKILL.md matches the implementation.
 
 Checked between `<!-- skill-contract:begin -->` and `<!-- skill-contract:end -->`:
-* the exit-code table against `runner.CHECK_EXIT_CODES` and live `check` / `trace check` runs;
-* the documented JSON schema names and key lists against real `--json` output;
+* the exit-code table against `runner.CHECK_EXIT_CODES` and live `check` / `trace check` runs
+  (the `check --domain` column: the same plus `DOMAIN MISMATCH` at exit 2, Issue #36);
+* the documented JSON schema names and key lists against real `--json` output (core and `--domain`);
 * every flag in the command table against the CLI parsers (`--help`);
 * every ```bash block with `# expect-exit:` / `# expect-stdout:` / `# expect-json:` markers is executed.
 Validators return problem lists, so a fault-injected SKILL.md is shown to be rejected.
@@ -73,6 +74,11 @@ def exit_table_problems(block: str, trace_observed: dict[str, int]) -> list[str]
     got_check = {k: v for k, v in table.get("check", {}).items() if v}
     if got_check != want_check:
         problems.append(f"check exit table {got_check} != implementation {want_check}")
+    want_domain = {k: set(v) for k, v in want_check.items()}
+    want_domain[2].add("DOMAIN MISMATCH")
+    got_domain = {k: v for k, v in table.get("check --domain", {}).items() if v}
+    if got_domain != want_domain:
+        problems.append(f"check --domain exit table {got_domain} != implementation {want_domain}")
     got_trace = {k: v for k, v in table.get("trace check", {}).items() if v}
     for status, code in trace_observed.items():
         if status not in got_trace.get(code, set()):
@@ -85,28 +91,42 @@ def exit_table_problems(block: str, trace_observed: dict[str, int]) -> list[str]
     return problems
 
 
-def documented_check_keys(block: str) -> tuple[list[str], list[str]]:
-    top = re.search(r"top-level keys `([^`]+)`", block)
-    res = re.search(r"every result has exactly the keys `([^`]+)`", block)
+def documented_check_keys(block: str, schema: str = agent_output.CHECK_SCHEMA) -> tuple[list[str], list[str]]:
+    """Key lists of the first `top-level keys` / `every result has exactly the keys` after `(schema `NAME`)`."""
+    anchor = block.find(f"(schema `{schema}`)")
+    if anchor < 0:
+        raise AssertionError(f"{schema} key lists not documented")
+    tail = block[anchor:]
+    top = re.search(r"top-level keys `([^`]+)`", tail)
+    res = re.search(r"every result has exactly the keys `([^`]+)`", tail)
     if not top or not res:
-        raise AssertionError("check JSON key lists not documented")
+        raise AssertionError(f"{schema} key lists not documented")
     split = lambda s: [k.strip() for k in s.split(",")]  # noqa: E731
     return split(top.group(1)), split(res.group(1))
 
 
-def schema_problems(block: str, check_doc: dict, trace_doc: dict) -> list[str]:
+def schema_problems(block: str, check_doc: dict, trace_doc: dict, domain_doc: dict) -> list[str]:
     problems = []
-    for name in (agent_output.CHECK_SCHEMA, trace_check.SCHEMA_VERSION):
+    for name in (agent_output.CHECK_SCHEMA, agent_output.DOMAIN_CHECK_SCHEMA, trace_check.SCHEMA_VERSION):
         if f"`{name}`" not in block:
             problems.append(f"schema {name} not documented")
-    if check_doc.get("schema") != agent_output.CHECK_SCHEMA or trace_doc.get("schema") != trace_check.SCHEMA_VERSION:
+    if (
+        check_doc.get("schema") != agent_output.CHECK_SCHEMA
+        or trace_doc.get("schema") != trace_check.SCHEMA_VERSION
+        or domain_doc.get("schema") != agent_output.DOMAIN_CHECK_SCHEMA
+    ):
         problems.append("runtime schema names differ from the module constants")
-    top, res = documented_check_keys(block)
-    if list(check_doc) != top:
-        problems.append(f"check top-level keys {list(check_doc)} != documented {top}")
-    for r in check_doc.get("results", []):
-        if list(r) != res:
-            problems.append(f"check result keys {list(r)} != documented {res}")
+    for schema, doc in ((agent_output.CHECK_SCHEMA, check_doc), (agent_output.DOMAIN_CHECK_SCHEMA, domain_doc)):
+        try:
+            top, res = documented_check_keys(block, schema)
+        except AssertionError as e:
+            problems.append(str(e))
+            continue
+        if list(doc) != top:
+            problems.append(f"{schema} top-level keys {list(doc)} != documented {top}")
+        for r in doc.get("results", []):
+            if list(r) != res:
+                problems.append(f"{schema} result keys {list(r)} != documented {res}")
     tail = re.search(r"both end with the keys `([^`]+)`", block)
     if not tail or list(trace_doc)[-2:] != [k.strip() for k in tail.group(1).split(",")]:
         problems.append(f"trace check JSON tail {list(trace_doc)[-2:]} != documented")
@@ -166,6 +186,7 @@ def example_problems(marks: dict[str, str], proc: subprocess.CompletedProcess[st
 
 
 _MINI = "mode bmc\nsteps 2\nvar a\ninit not a\naction set: not a => next.a\naction idle: true => true\nforbid a\n"
+_MINI_DSL = "mode bmc\nhorizon 2\nstates a, b\ninitial a\nroles u\ntransition go: a -> b by u\nforbid state == b\n"
 
 
 def _observe_trace_check_codes(tmp: Path) -> dict[str, int]:
@@ -200,6 +221,9 @@ class SkillContractTest(unittest.TestCase):
         cls.trace_codes = _observe_trace_check_codes(cls.tmp_path)
         spec = cls.tmp_path / "mini.xry"
         cls.check_doc = json.loads(run_cli("check", "--json", str(spec)).stdout)
+        dsl = cls.tmp_path / "mini.dsl"
+        dsl.write_text(_MINI_DSL, encoding="utf-8")
+        cls.domain_doc = json.loads(run_cli("check", "--json", "--domain", "workflow", str(dsl)).stdout)
         cls.trace_doc = json.loads(
             run_cli("trace", "check", "--json", str(spec), str(cls.tmp_path / "PROPERTY_VIOLATED.json")).stdout
         )
@@ -217,7 +241,8 @@ class SkillContractTest(unittest.TestCase):
         self.assertEqual(exit_table_problems(self.block, self.trace_codes), [])
 
     def test_json_schemas_match(self):
-        self.assertEqual(schema_problems(self.block, self.check_doc, self.trace_doc), [])
+        self.assertEqual(self.domain_doc["results"][0]["status"], "VIOLATION")
+        self.assertEqual(schema_problems(self.block, self.check_doc, self.trace_doc, self.domain_doc), [])
 
     def test_command_flags_exist(self):
         self.assertEqual(flag_problems(self.block, self.help), [])
@@ -234,22 +259,36 @@ class SkillContractTest(unittest.TestCase):
         """Each validator must flag a SKILL.md that drifted from the implementation."""
         mutations = {
             "exit 5 moved to check": (
-                self.block.replace("| 5 | - | `INVALID_TRACE` |", "| 5 | `INVALID_TRACE` | - |"),
+                self.block.replace("| 5 | - | - | `INVALID_TRACE` |", "| 5 | `INVALID_TRACE` | - | - |"),
                 lambda b: exit_table_problems(b, self.trace_codes),
             ),
             "REJECTED documented as exit 3": (
-                self.block.replace("| 4 | `REJECTED` | - |", "| 4 | - | - |").replace(
-                    "| 3 | `INCONCLUSIVE` / `VACUOUS` | - |", "| 3 | `INCONCLUSIVE` / `VACUOUS` / `REJECTED` | - |"
+                self.block.replace("| 4 | `REJECTED` | `REJECTED` | - |", "| 4 | - | `REJECTED` | - |").replace(
+                    "| 3 | `INCONCLUSIVE` / `VACUOUS` | `INCONCLUSIVE` / `VACUOUS` | - |",
+                    "| 3 | `INCONCLUSIVE` / `VACUOUS` / `REJECTED` | `INCONCLUSIVE` / `VACUOUS` | - |",
                 ),
                 lambda b: exit_table_problems(b, self.trace_codes),
             ),
             "renamed JSON key": (
                 self.block.replace("unmodeled, trace, violated", "unmodelled, trace, violated"),
-                lambda b: schema_problems(b, self.check_doc, self.trace_doc),
+                lambda b: schema_problems(b, self.check_doc, self.trace_doc, self.domain_doc),
             ),
             "wrong schema version": (
                 self.block.replace("`xiryu-check/v1`", "`xiryu-check/v2`"),
-                lambda b: schema_problems(b, self.check_doc, self.trace_doc),
+                lambda b: schema_problems(b, self.check_doc, self.trace_doc, self.domain_doc),
+            ),
+            "dropped domain JSON key": (
+                self.block.replace("assurance, scope, unmodeled, witness", "scope, unmodeled, witness"),
+                lambda b: schema_problems(b, self.check_doc, self.trace_doc, self.domain_doc),
+            ),
+            "DOMAIN MISMATCH documented as exit 3": (
+                self.block.replace(
+                    "`SPEC ERROR` / `ERROR` / `DOMAIN MISMATCH` |", "`SPEC ERROR` / `ERROR` |"
+                ).replace(
+                    "| 3 | `INCONCLUSIVE` / `VACUOUS` | `INCONCLUSIVE` / `VACUOUS` |",
+                    "| 3 | `INCONCLUSIVE` / `VACUOUS` | `INCONCLUSIVE` / `VACUOUS` / `DOMAIN MISMATCH` |",
+                ),
+                lambda b: exit_table_problems(b, self.trace_codes),
             ),
             "nonexistent flag": (
                 self.block.replace("check [--json] [--json-out PATH] [--full-trace]", "check [--json] [--compact] [--full-trace]"),
