@@ -99,7 +99,7 @@ Each mutant is the full file with one textual change; expected result exit 1.
 
 | Mutant | Result |
 |---|---|
-| `inferImpl (type u)` returns `type u` (type in type) | exit 1 (Part 2 proof fails, because the algorithm no longer matches `HasType`). Changing `HasType.type` the same way and flipping one example gives exit 0: see "The universe rules are not checked" above |
+| `inferImpl (type u)` returns `type u` (type in type) | exit 1 (Part 2 proof fails, because the algorithm no longer matches `HasType`). Changing `HasType.type` the same way and flipping one example also gives exit 1 since Part 3 (`fundamental` fails at the `type` case); before Part 3 it gave exit 0 |
 | `defEqImpl` treats any two universes as equal | exit 1 |
 | `motiveOk` drops the motive-domain check (`EqRec`/`NatRec` motive) | exit 1 |
 | `upSub` forgets to lift under a binder (capture) | exit 1 (fails in the substitution algebra of Part 1). **Part 2 alone does not detect it** (exit 0 on Part 2 only), because the declarative rules and the algorithm share `inst`; only Part 1 (subject reduction and its lemmas) makes the substitution meaningful |
@@ -120,10 +120,10 @@ Each mutant is the full file with one textual change; expected result exit 1.
 | 6 | `infer` | `inferImpl` | One case per constructor, same premises. Order differs in `EqRec`, which does not matter because every premise must pass and fuel is per call. `Var` case: Lean lifts the context entry (de Bruijn); Rust needs no lift (unique names) |
 | 7 | `infer(Type u)`: `u.checked_add(1)`, error on overflow | `type (u + 1)` on `Nat` | **Known divergence**: Rust rejects `Type 18446744073709551615`, Lean accepts. Rust is stricter, so not a soundness gap |
 | 8 | `expect_type`, `check` | `expectTypeImpl`, `checkImpl` | Same |
-| 9 | `check` error branch: `pretty_single`, `reduction_hint` (display only, budgeted by `NORMALIZE_FUEL`/`HINT_MAX_NODES`) | not modeled | [R] They cannot affect the verdict: they run only after `def_eq` has returned `false`, and the `Err` propagates with `?` up to `main`, which exits 1. No caller recovers from an `Err` (no `or_else`/`is_err` on this path). The hint does advance the counter, but only on a path that rejects |
+| 9 | `check` error branch: `pretty_single`, `reduction_hint` (display only, budgeted by `NORMALIZE_FUEL`/`HINT_MAX_NODES`) | not modeled | [R] They cannot affect the verdict: they run only after `def_eq` has returned `false`, and the `Err` propagates with `?` up to `main`, which exits 1 (exception: if the counter overflows inside this display code, `fresh` exits 2 — still no `VERIFIED`). No caller recovers from an `Err` (no `or_else`/`is_err` on this path). The hint does advance the counter, but only on a path that rejects |
 | 10 | duplicate `(def name …)` rejected; a name sees only earlier defs | definitions are indices, so no names | Handled by the converter in §3 (duplicates rejected in the front end; forward and self references become unbound variables) |
 | 11 | fresh-name counter `usize` | none | Every increment goes through `fresh`, which uses `checked_add`. Overflow ends the run with **exit 2** and `ERROR: internal error: fresh-name counter overflow (no verdict)` (issue #41; it was exit 1, i.e. shown as `REJECTED`, although it is an internal limit, not a wrong proof). `xiryu.py prove` and the Rust `xiryu prove` report it as `[xiryu] ERROR: xiryu-tt stopped without a verdict (exit 2): ...`, exit 2. Unit test `tests::fresh_overflow_exits_2` (child process). Not reachable in practice on 64-bit [R] |
-| 12 | unbounded recursion in `whnf`/`def_eq`/`infer`/`subst` | fuel | Deep terms can overflow the Rust stack. The process then aborts (SIGABRT, exit 134). That is a rejection, never `VERIFIED`; `xiryu.py prove` treats any exit code other than 0/1 as `ERROR` (exit 2). Lean's out-of-fuel is a rejection |
+| 12 | unbounded recursion in `whnf`/`def_eq`/`infer`/`subst` | fuel | Deep terms can overflow the Rust stack. The process then aborts (SIGABRT, exit 134). That is no verdict (never `VERIFIED`), not a `REJECTED`; `xiryu.py prove` treats any exit code other than 0/1 as `ERROR` (exit 2). Lean's out-of-fuel is a rejection |
 | 13 | `MAX_NAT_LITERAL = 1024` (parser) | not modeled | Literals above 1024 are parse errors (front end) |
 | 14 | `HashMap` contexts | `List` | Same lookup/insert semantics for the operations used [R] |
 

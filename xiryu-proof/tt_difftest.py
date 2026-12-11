@@ -479,7 +479,9 @@ MUTANTS = {
 }
 
 
-_IMPORT_RE = re.compile(r"import[ \t]+([^\s]+)[ \t]*(?:--[^\n]*)?(?:\n|$)")
+# `import A B` (one or more module names); a trailing `--` / `/- -/` comment is left to the
+# header loop, so `import Lean /- why -/` is recognised too.
+_IMPORT_RE = re.compile(r"import[ \t]+([\w.«»'!?]+(?:[ \t]+(?!--|/-)[\w.«»'!?]+)*)")
 
 
 def split_lean_header(text):
@@ -515,8 +517,7 @@ def split_lean_header(text):
         else:
             m = _IMPORT_RE.match(text, i)
             if m:
-                imports.append(m.group(1))
-                out.append("\n")
+                imports.extend(m.group(1).split())
                 i = m.end()
                 continue
             if re.match(r"prelude\b", text[i:i + 8]):
@@ -565,9 +566,15 @@ def run_lean_batch(prefix, harness, cases, path, workdir, timeout):
         r = subprocess.run(["lean", str(path)], cwd=workdir, capture_output=True, text=True,
                            timeout=timeout)
         out = r.stdout + r.stderr
+        if r.returncode != 0:
+            # An elaboration error anywhere in the file makes its `R` lines untrustworthy (Lean
+            # still prints the #eval output before failing): the batch's cases become errors
+            # (retried one per file, then reported as lean-error), never rejections.
+            return {}, "LEAN EXIT %d\n%s" % (r.returncode, out)
     except subprocess.TimeoutExpired as e:
         out = "TIMEOUT\n" + ((e.stdout or b"").decode("utf-8", "replace")
                              if isinstance(e.stdout, bytes) else (e.stdout or ""))
+        return {}, out
     res = {}
     for line in out.splitlines():
         m = re.match(r"^R (\d+) (true|false) (true|false)$", line.strip())
@@ -619,6 +626,18 @@ def lean_eval(prefix, harness, cases, workdir, tag, batch, jobs, timeout):
 
 
 FRONTEND_MSGS = ("Expected (def name type term)", "Parse error:", "Expected ')' after def")
+
+
+def rust_no_verdict_kind(rust, lean_acc):
+    """None if Rust gave a verdict (accept / reject); otherwise the mismatch kind. A run without a
+    verdict (exit 2 = internal error / usage, another exit code, a signal, a timeout) must not
+    count as agreeing with a Lean rejection. A stack-overflow abort (SIGABRT) on a term Lean also
+    rejects is the documented row-12 behaviour (TT_MODEL_GAP.md §1), reported as known."""
+    if rust in ("accept", "accept-no-banner", "reject"):
+        return None
+    if rust in ("crash(-6)", "crash(134)") and lean_acc is False:
+        return "rust-abort (known: stack overflow)"
+    return "RUST-NO-VERDICT"
 
 
 def run_rust(tt, path, timeout):
@@ -1262,7 +1281,7 @@ class Gen:
         """`EqRec` whose every premise holds except (usually) the equality premise: `e` is
         well-typed but is not a proof of `Eq A x y` (wrong endpoints, reversed or unrelated
         hypothesis, a non-equality, an equality at another type). A checker that skips
-        `check(eq, Eq A x y)` accepts these, the model rejects them. About 1 in 5 is the
+        `check(eq, Eq A x y)` accepts these, the model rejects them. About 1 in 7 is the
         correct use (accepted by both), so the template is not reject-only."""
         r = self.rng
         x, y, h, z, A = self.bnames(5)
@@ -1981,6 +2000,10 @@ def main():
         if lean_acc is None:
             mismatches.append((c, "lean-error"))
             continue
+        nv = rust_no_verdict_kind(c["rust"], lean_acc)
+        if nv is not None:
+            mismatches.append((c, nv))
+            continue
         if rust_acc != lean_acc:
             # Known divergence is one-directional: Rust rejects (u + 1 overflows), Lean accepts.
             known = c["frontend"] is None and c["overflow"] and not rust_acc and lean_acc
@@ -1993,7 +2016,7 @@ def main():
 
     for c in structural:
         mismatches.append((c, "FRONTEND-STRUCTURE"))
-    unexplained = [m for m in mismatches if m[1] != "usize-overflow (known)"]
+    unexplained = [m for m in mismatches if not m[1].endswith("(known)") and "(known:" not in m[1]]
     for j, (c, kind) in enumerate(mismatches[:args.save_mismatches]):
         d = out / "mismatch" / ("m%02d_c%05d" % (j, c["id"]))
         d.mkdir(exist_ok=True)
@@ -2025,7 +2048,7 @@ def main():
     print("lean                 accept=%d reject=%d error=%d" % (
         cnt.get("lean:accept", 0), cnt.get("lean:reject", 0), cnt.get("lean:error", 0)))
     print("agree                accept=%d reject=%d" % (cnt.get("agree:accept", 0), cnt.get("agree:reject", 0)))
-    print("mismatches           %d (unexplained=%d, known usize-overflow=%d)" % (
+    print("mismatches           %d (unexplained=%d, known: usize-overflow / stack-overflow abort=%d)" % (
         len(mismatches), len(unexplained), len(mismatches) - len(unexplained)))
     for c, kind in mismatches[:10]:
         print("  - case %d [%s] %s rust=%s lean=%s labels=%s" % (

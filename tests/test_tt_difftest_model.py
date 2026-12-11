@@ -3,7 +3,9 @@ Lean file. Lean accepts `import` only at the start of a file, so the header impo
 must be hoisted to the top (deduplicated) instead of ending up in the middle (issue #41, item 3).
 Pure Python: the end-to-end run with `lean` is documented in xiryu-proof/TT_MODEL_GAP.md §3."""
 import importlib.util
+import subprocess
 import unittest
+from unittest import mock
 
 from helpers import REPO
 
@@ -60,6 +62,42 @@ class MergeModelSourcesTest(unittest.TestCase):
             tt_difftest.merge_model_sources([self.A, "prelude\nimport Init.Core\n"])
         with self.assertRaises(ValueError):
             tt_difftest.merge_model_sources(["/- open comment\nimport Lean\n"])
+
+
+class ReviewRegression48Test(unittest.TestCase):
+    """Independent review of PR #48."""
+
+    def test_import_with_trailing_comments_and_several_modules(self):
+        a = "import Lean /- why -/\nimport Std.Data Init -- two\nnamespace TT\ndef a := 1\nend TT\n"
+        b = "import Lean/- glued -/\nnamespace TT\ndef b := a\nend TT\n"
+        imports, rest = tt_difftest.split_lean_header(a)
+        self.assertEqual(imports, ["Lean", "Std.Data", "Init"])
+        self.assertIn("/- why -/", rest)
+        merged = tt_difftest.merge_model_sources([a, b])
+        self.assertEqual(tt_difftest.split_lean_header(merged)[0], ["Lean", "Std.Data", "Init"])
+        self.assertEqual(import_lines_after_header(merged), [])
+
+    def test_failing_lean_file_yields_no_results(self):
+        fake = subprocess.CompletedProcess(["lean"], 1, stdout="R 0 false false\n", stderr="error: unknown identifier\n")
+        with mock.patch.object(tt_difftest.subprocess, "run", return_value=fake), \
+                mock.patch.object(tt_difftest.Path, "write_text", return_value=0):
+            res, out = tt_difftest.run_lean_batch("", "", [(0, "[]")], "/nonexistent/x.lean", "/", 5)
+        self.assertEqual(res, {})
+        self.assertIn("LEAN EXIT 1", out)
+        ok = subprocess.CompletedProcess(["lean"], 0, stdout="R 0 false false\n", stderr="")
+        with mock.patch.object(tt_difftest.subprocess, "run", return_value=ok), \
+                mock.patch.object(tt_difftest.Path, "write_text", return_value=0):
+            res, _ = tt_difftest.run_lean_batch("", "", [(0, "[]")], "/nonexistent/x.lean", "/", 5)
+        self.assertEqual(res, {0: (False, False)})
+
+    def test_rust_without_verdict_is_never_agreement(self):
+        f = tt_difftest.rust_no_verdict_kind
+        self.assertIsNone(f("reject", False))
+        self.assertIsNone(f("accept", True))
+        for rust in ("crash(2)", "timeout", "crash(-11)", "crash(101)"):
+            self.assertEqual(f(rust, False), "RUST-NO-VERDICT", rust)
+        self.assertEqual(f("crash(-6)", False), "rust-abort (known: stack overflow)")
+        self.assertEqual(f("crash(-6)", True), "RUST-NO-VERDICT")
 
 
 if __name__ == "__main__":
