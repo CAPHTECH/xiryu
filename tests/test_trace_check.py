@@ -1009,6 +1009,47 @@ eventually ok
         self.assertEqual(rep_l["violated_properties"][0]["id"], "liveness_ok")
         self.assertEqual(rep_l["violated_properties"][0]["ref"], ["LIV-1"])
 
+        # Also verify LTL annotated `always_eventually` violation (`AE1`) in both text and JSON
+        ae_spec = """\
+mode ltl_complete
+steps 2
+var req
+var ack
+init req and not ack
+action wait: true => true
+#: Request must always eventually be acknowledged
+#: id: req_ack
+#: ref: LIV-2
+#: src: liveness.md#ae
+always_eventually req -> ack
+"""
+        ae_trace = json.dumps({
+            "steps": [
+                {"state": {"req": True, "ack": False}},
+                {"action": "wait", "state": {"req": True, "ack": False}},
+                {"action": "wait", "state": {"req": True, "ack": False}},
+            ],
+            "loop_start": 1,
+        })
+        with tempfile.TemporaryDirectory() as tmp_ae:
+            ae_jout = Path(tmp_ae) / "ae.json"
+            proc_ae = _run_trace_cli(ae_spec, ae_trace, "--json-out", str(ae_jout))
+            self.assertEqual(proc_ae.returncode, 1, proc_ae.stderr)
+            ae_stdout = proc_ae.stdout.decode("utf-8")
+            self.assertIn(
+                "  AE1 [req_ack] Request must always eventually be acknowledged (ref: LIV-2; src: liveness.md#ae) -- always_eventually req -> ack",
+                ae_stdout,
+            )
+            rep_ae = json.loads(ae_jout.read_text(encoding="utf-8"))
+            vp_ae = rep_ae["violated_properties"]
+            self.assertEqual(len(vp_ae), 1)
+            self.assertEqual(vp_ae[0]["positional_id"], "AE1")
+            self.assertEqual(vp_ae[0]["kind"], "always_eventually")
+            self.assertEqual(vp_ae[0]["id"], "req_ack")
+            self.assertEqual(vp_ae[0]["doc_label"], "Request must always eventually be acknowledged")
+            self.assertEqual(vp_ae[0]["ref"], ["LIV-2"])
+            self.assertEqual(vp_ae[0]["src"], ["liveness.md#ae"])
+
     def test_unannotated_conformance_and_violation_unchanged(self):
         unann = """\
 mode bmc
