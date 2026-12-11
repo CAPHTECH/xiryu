@@ -739,6 +739,19 @@ pub fn is_declarative_domain_arg(domain: &str) -> bool {
     p.is_dir() && p.join("domain.toml").is_file()
 }
 
+/// `unknown domain "<name>"`, plus a hint when no xiryu checkout is reachable: Python DSFLs
+/// (`domains/<name>/`, e.g. the shipped `sql_migration` and `approval_flow`) are only visible
+/// from a checkout, so from a bare release archive they would otherwise look nonexistent.
+pub fn unknown_domain_err(domain: &str) -> CliErr {
+    if find_repo_root().is_none() {
+        CliErr::msg(format!(
+            "unknown domain {domain:?} (no xiryu checkout found: Python DSFLs such as sql_migration and approval_flow live in domains/<name>/ of a checkout and run through xiryu.py; set XIRYU_HOME)"
+        ))
+    } else {
+        CliErr::msg(format!("unknown domain {domain:?}"))
+    }
+}
+
 pub fn is_python_domain_dir(domain: &str) -> bool {
     let Some(dom_dir) = domains_dir_if_present() else {
         return false;
@@ -805,17 +818,22 @@ pub fn find_python_exe() -> Option<PathBuf> {
     None
 }
 
-pub fn delegate_to_python(raw_args: &[String]) -> ExitCode {
+/// Re-run the invocation as `python3 xiryu.py <raw_args>` (stdout/stderr inherited, exit code passed
+/// through). `what` names the part of the CLI that is only implemented in xiryu.py (e.g. "`xiryu
+/// trace`" or "custom Python DSFL \"sql_migration\""); it appears in the exit-2 error when the
+/// checkout or Python is missing. The native-vs-xiryu.py coverage contract is the table in
+/// README.md "Native `xiryu` vs `python3 xiryu.py`", enforced by tests/test_cli_coverage.py.
+pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
     let Some(repo_root) = find_repo_root() else {
         eprintln!(
-            "[xiryu] ERROR: custom Python DSFL / `refine` / `structure` commands require a xiryu repository checkout containing xiryu.py (set XIRYU_HOME if running from an installed location)"
+            "[xiryu] ERROR: {what} is not implemented in the native binary and runs through xiryu.py, which needs a xiryu repository checkout containing xiryu.py (set XIRYU_HOME if running from an installed location)"
         );
         return ExitCode::from(2);
     };
     let xiryu_py = repo_root.join("xiryu.py");
     let Some(py) = find_python_exe() else {
         eprintln!(
-            "[xiryu] ERROR: python3 is required for custom Python DSFL / `refine` / `structure` commands, but was not found on PATH"
+            "[xiryu] ERROR: {what} is not implemented in the native binary and runs through xiryu.py, which needs Python 3.10+ (python3 on PATH or XIRYU_PYTHON), but none was found"
         );
         return ExitCode::from(2);
     };

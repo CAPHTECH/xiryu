@@ -274,7 +274,7 @@ pub fn run_domain_list(raw_args: &[String]) -> ExitCode {
             }
         }
         if has_custom_py && find_repo_root().is_some() && find_python_exe().is_some() {
-            return delegate_to_python(raw_args);
+            return delegate_to_python(raw_args, "`xiryu domain list` with custom Python DSFLs");
         }
     }
 

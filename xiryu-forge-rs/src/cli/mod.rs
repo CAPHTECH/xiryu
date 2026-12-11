@@ -1,7 +1,8 @@
 //! Native unified `xiryu` CLI entrypoint (Phase 6C).
 //! Executes core `.xry`, declarative `.toml` DSFL, `prove`, `meta`, `forge`, `domain init/list/extract/sql-extract`
 //! natively without a Python runtime, while transparently delegating custom Python DSFLs, `refine`,
-//! and `structure` to `xiryu.py` when present.
+//! `structure`, `trace` and `check --json`/`--json-out` to `xiryu.py` when present (coverage contract:
+//! README.md "Native `xiryu` vs `python3 xiryu.py`", enforced by tests/test_cli_coverage.py).
 
 pub mod agent;
 pub mod domain_init;
@@ -31,7 +32,7 @@ use crate::xry_parser::{parse_xry_resolved, XryLine};
 use self::domain_init::{run_domain_init, run_domain_list};
 use self::forge::{run_domain_new_declarative, run_forge, synthesize_python_domain_bundle};
 use self::tools::{
-    delegate_to_python, domains_dir_if_present, find_cadical, find_kernel,
+    delegate_to_python, domains_dir_if_present, unknown_domain_err, find_cadical, find_kernel,
     is_declarative_domain_arg, is_python_domain_dir, print_check_result_opts,
     print_domain_check_response, resolve_schema_source_arg, templates_dir_if_present, CliErr,
     DEFAULT_FRESH_COUNT, DEFAULT_GATE_COUNT, DEFAULT_GATE_SEED, DEFAULT_REFERENCE_MEMORY_MB,
@@ -217,10 +218,10 @@ fn check_decl_specs(
     raw_args: &[String],
 ) -> ExitCode {
     if is_python_domain_dir(domain) {
-        return delegate_to_python(raw_args);
+        return delegate_to_python(raw_args, &format!("custom Python DSFL {domain:?}"));
     }
     if !is_declarative_domain_arg(domain) {
-        return CliErr::msg(format!("unknown domain {domain:?}")).print_and_exit();
+        return unknown_domain_err(domain).print_and_exit();
     }
 
     let timeout_s = reference_timeout.unwrap_or(DEFAULT_REFERENCE_TIMEOUT_S);
@@ -391,7 +392,7 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         let head = split_flag(a).0;
         head == "--json" || head == "--json-out"
     }) {
-        return delegate_to_python(raw_args);
+        return delegate_to_python(raw_args, "`xiryu check --json` / `--json-out`");
     }
     let mut specs: Vec<PathBuf> = Vec::new();
     let mut full_trace = false;
@@ -1139,10 +1140,10 @@ fn cmd_domain_check(args: &[String], raw_args: &[String]) -> ExitCode {
         return CliErr::msg("the following arguments are required: name").print_and_exit();
     };
     if is_python_domain_dir(&dom) {
-        return delegate_to_python(raw_args);
+        return delegate_to_python(raw_args, &format!("custom Python DSFL {dom:?}"));
     }
     if !is_declarative_domain_arg(&dom) {
-        return CliErr::msg(format!("unknown domain {dom:?}")).print_and_exit();
+        return unknown_domain_err(&dom).print_and_exit();
     }
     if has_case {
         return CliErr::msg("--case is not applicable to declarative (.toml) domains")
@@ -1702,17 +1703,17 @@ fn cmd_domain_new(args: &[String]) -> ExitCode {
         check_args.push("--fresh-count".to_string());
         check_args.push(fc.to_string());
     }
-    delegate_to_python(&check_args)
+    delegate_to_python(&check_args, "the acceptance gate of a generated Python DSFL")
 }
 
 fn print_top_help() {
-    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,structure,domain}} ...");
+    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,structure,domain,trace}} ...");
     println!();
     println!("xiryu (犀龍): AI-forged DSFL + Minimal Trusted Proof Kernels (DRAT & Dependent Types)");
 }
 
 fn print_top_help_err() {
-    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,structure,domain}} ...");
+    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,structure,domain,trace}} ...");
 }
 
 fn print_domain_help() {
@@ -1750,7 +1751,9 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         "meta" => cmd_meta(&raw_args[1..]),
         "forge" => cmd_forge(&raw_args[1..]),
         "prove" => cmd_prove(&raw_args[1..]),
-        "refine" | "structure" => delegate_to_python(raw_args),
+        // Implemented only in xiryu.py (Issue #1 Phase 3 / Issue #13 Slice 2 track their Rust ports);
+        // the native binary re-runs them through `python3 xiryu.py` with the same argv and exit code.
+        "refine" | "structure" | "trace" => delegate_to_python(raw_args, &format!("`xiryu {first}`")),
         "domain" => {
             let Some(sub) = raw_args.get(1).map(String::as_str) else {
                 print_domain_help_err();
