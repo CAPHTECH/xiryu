@@ -120,7 +120,11 @@ Final run, on this branch's release binary (fresh-counter change included) and t
   (SIGABRT). Lean rejects it, probably by running out of fuel [R], so this result is fuel-sensitive. The theorem is
   false, so no amount of fuel could make Lean accept it.
 * Harness sensitivity: `--mutant-model univ` (defEq ignores universe levels) → 103 mismatches; `--mutant-model nolift`
-  (variable rule forgets to lift) → 549 mismatches (seed 7, 2000 cases each).
+  (variable rule forgets to lift) → 549 mismatches (seed 7, 2000 cases each). All of them are verdict mismatches
+  (Lean returned a verdict that differs from Rust): lean-error 0, front-end-structure 0. Mutant mode exits 0 only if
+  there is at least one verdict mismatch and no lean-error. Fault injection: with `inst` renamed in the model, so that
+  the mutant template no longer compiles, all 180 cases sent to Lean are lean-errors and mutant mode exits 1 (seed 7,
+  200 cases; before this fix it would have exited 0).
 * Before this run, the same script was run against the parent `8b23c29` binary and the same model definitions:
   seeds 7 and 11 with 2000 and 20000 cases each, 0 mismatches. Four converter faults injected on purpose (def lookup
   before binders, Python whitespace, `+` levels, a bindable arrow binder) each gave 10–231 mismatches. The fault

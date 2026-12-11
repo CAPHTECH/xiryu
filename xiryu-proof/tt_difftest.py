@@ -29,7 +29,12 @@ Pipeline per case:
 `--mutant-model univ|nolift` evaluates a deliberately broken copy of the algorithm (defEq that
 ignores universe levels / a context lookup that forgets to lift) instead of the model, to show
 that the harness detects divergence. Exit status: 0 iff no unexplained mismatch (normal mode),
-or iff at least one mismatch was detected (mutant mode).
+or iff at least one *verdict* mismatch (Lean returned a verdict that differs from Rust) was
+detected and no Lean evaluation failed (mutant mode; lean-error / front-end-structure entries do
+not count as detection).
+
+With `--recheck-fuel`, a Lean rejection that turns into acceptance at the higher fuel replaces the
+fuel-`--fuel` verdict in the comparison (Lean acceptance is sound at every fuel).
 """
 import argparse
 import os
@@ -1815,6 +1820,9 @@ def main():
                                 args.lean_timeout)
             recheck_changed = [cid for cid in r2 if r2[cid][0] != lres[cid][0]]
             n_rechecked = len(r2)
+            # Use the higher-fuel verdict in the comparison (acceptance is sound at any fuel).
+            for cid in recheck_changed:
+                lres[cid] = (r2[cid][0], lres[cid][1])
         t_recheck = time.time() - t0
 
     # ---- compare
@@ -1862,7 +1870,9 @@ def main():
             mismatches.append((c, "lean-error"))
             continue
         if rust_acc != lean_acc:
-            kind = "usize-overflow (known)" if c["frontend"] is None and c["overflow"] else "UNEXPLAINED"
+            # Known divergence is one-directional: Rust rejects (u + 1 overflows), Lean accepts.
+            known = c["frontend"] is None and c["overflow"] and not rust_acc and lean_acc
+            kind = "usize-overflow (known)" if known else "UNEXPLAINED"
             mismatches.append((c, kind))
         else:
             inc("agree:" + ("accept" if rust_acc else "reject"))
@@ -1928,7 +1938,11 @@ def main():
     print("wall time            gen+convert=%.1fs rust=%.1fs lean=%.1fs recheck=%.1fs total=%.1fs"
           % (t_gen, t_rust, t_lean, t_recheck, time.time() - t_all))
     if args.mutant_model:
-        return 0 if mismatches else 1
+        verdict_mm = [m for m in mismatches if m[1] not in ("lean-error", "FRONTEND-STRUCTURE")]
+        n_lean_err = sum(1 for m in mismatches if m[1] == "lean-error")
+        print("mutant detection     verdict mismatches=%d (lean-error=%d, front-end-structure=%d)"
+              % (len(verdict_mm), n_lean_err, len(structural)))
+        return 0 if verdict_mm and not n_lean_err else 1
     return 1 if unexplained else 0
 
 
