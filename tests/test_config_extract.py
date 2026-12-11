@@ -1616,6 +1616,25 @@ class K8sExtractorTest(unittest.TestCase):
 
 
 class TerraformExtractorTest(unittest.TestCase):
+    def test_split_sg_demo_fixture_union_is_public(self):
+        """README 60-second demo (Issue #27): two SGs on one DB, 0.0.0.0/1 and 128.0.0.0/1."""
+        raw = (FIXTURES_DIR / "tf_plan_split_sg.json").read_text(encoding="utf-8")
+        out = ce.extract_terraform(raw)
+        self.assertEqual(
+            ce.extract_config(raw, fmt="terraform", filename="tf_plan_split_sg.json"),
+            (REPO / "examples/infra/tf_split_sg_extracted.dsl").read_text(encoding="utf-8"),
+        )
+        for line in ("assume public_db_exposed", "assume not publicly_accessible", "assume not has_unencrypted_storage"):
+            self.assertIn(line + "\n", out)
+        # Each group alone opens half of IPv4: broad, but not the whole space.
+        for keep in ("sg-office-vpn", "sg-partner-api"):
+            with self.subTest(only=keep):
+                plan = json.loads(raw)
+                plan["planned_values"]["root_module"]["resources"][0]["values"]["vpc_security_group_ids"] = [keep]
+                one = ce.extract_terraform(json.dumps(plan))
+                self.assertIn("assume not public_db_exposed\n", one)
+                self.assertIn("assume broad_public_db_exposed\n", one)
+
     def test_safe_and_unsafe_terraform_fixtures(self):
         safe_out = ce.extract_terraform((FIXTURES_DIR / "tf_plan_safe.json").read_text(encoding="utf-8"))
         unsafe_out = ce.extract_terraform((FIXTURES_DIR / "tf_plan_unsafe.json").read_text(encoding="utf-8"))
