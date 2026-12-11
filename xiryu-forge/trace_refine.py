@@ -1,0 +1,1516 @@
+"""Serial trace refinement (`xiryu.py trace refine`): raw-JSON implementation traces vs. a `.xry` spec.
+
+Phase 1 of issue #29.  A deterministic, fail-closed observation projection (`obs.toml`) maps each
+raw JSON snapshot of an implementation to the finite abstract state of a `.xry` spec, optionally
+through declarative ghost (history) variables.  Abstract variables that the implementation cannot
+observe are listed as `hidden` and tracked as a belief set (all abstract states consistent with the
+observations so far).  Each concrete step must be explained by an abstract action (guard, effect with
+automatic frame, `trans`) or by an abstract stutter (unchanged abstract state), mirroring the
+`Step` obligation of `xiryu refine`; an optional `rank` mirrors `RankNonNeg` / `StutterDecreases`.
+
+The verdict is dynamic conformance of finitely many observed traces (`CONFORMS`), never a proof.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import decimal
+from decimal import Decimal
+import itertools
+import json
+from pathlib import Path
+import re
+import sys
+import tomllib
+from typing import Any
+
+import annotation_reader
+import bmc_compiler as bc
+import domain_tv
+import runner
+import structure_audit
+import trace_check
+
+SCHEMA_VERSION = "xiryu-trace-refine/v1"
+OBS_SCHEMA = "xiryu-obs/v1"
+
+MAX_HIDDEN_ASSIGNMENTS = 4096
+MAX_PAIR_CHECKS = 500_000  # per trace: (belief state, candidate successor) pairs examined
+MAX_REPORTED_UNMAPPED = 10
+MAX_REPORTED_BELIEF = 8
+MAX_EXPR_DEPTH = 64
+MAX_AGGREGATE_STEPS = 1_000_000  # per snapshot: element visits by count/any/all/contains (nested aggregates multiply)
+MAX_DECIMAL_EXPONENT = 1000  # |adjusted exponent| of JSON numbers with a fraction/exponent
+
+STUTTER = "<stutter>"
+TRANS = "<trans>"
+
+REASON_ASSUME_VIOLATED = "ASSUME_VIOLATED"
+REASON_INIT_VIOLATED = "INIT_VIOLATED"
+REASON_GUARD_FALSE = "GUARD_FALSE"
+REASON_EFFECT_MISMATCH = "EFFECT_MISMATCH"
+REASON_NO_MATCHING_TRANSITION = "NO_MATCHING_TRANSITION"
+REASON_STUTTER_NOT_DECREASING = "STUTTER_NOT_DECREASING"
+REASON_RANK_NEGATIVE = "RANK_NEGATIVE"
+REASON_MAP_NOT_TOTAL = "MAP_NOT_TOTAL"
+REASON_UNMAPPED_FIELD = "UNMAPPED_FIELD"
+
+_DEC_CTX = decimal.Context(
+    prec=200,
+    traps=[decimal.Inexact, decimal.Rounded, decimal.Overflow, decimal.InvalidOperation, decimal.DivisionByZero],
+)
+
+
+# ------------------------------------------------------------------ Errors
+class ObsError(runner.XiryuError):
+    """Static `obs.toml` error (exit 2)."""
+
+
+class _Undefined(Exception):
+    def __init__(self, path_text: str):
+        super().__init__(path_text)
+        self.path_text = path_text
+
+
+class _EvalTypeError(Exception):
+    pass
+
+
+class _NotTotal(Exception):
+    pass
+
+
+class _WorkBudgetExceeded(Exception):
+    pass
+
+
+# ------------------------------------------------------------------ Expression language
+_TOKEN_RE = re.compile(
+    r"""
+    (?P<ws>\s+)
+   |(?P<num>\d+(?:\.\d+)?)
+   |(?P<str>"(?:[^"\\\x00-\x1f]|\\.)*")
+   |(?P<root>\$prev\b|\$|@)
+   |(?P<ident>[A-Za-z_][A-Za-z0-9_]*)
+   |(?P<op>->|==|!=|<=|>=|[<>+\-*(),.;{}\[\]])
+    """,
+    re.X,
+)
+_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_KEYWORDS = frozenset({"and", "or", "not", "true", "false", "null", "case", "else", "ghost"})
+_FUNCS = {
+    "exists": (1, 1),
+    "is_null": (1, 1),
+    "coalesce": (2, None),
+    "len": (1, 1),
+    "count": (2, 2),
+    "any": (2, 2),
+    "all": (2, 2),
+    "contains": (2, 2),
+    "clamp": (3, 3),
+}
+_ELEM_FUNCS = frozenset({"count", "any", "all"})
+_CMP_OPS = frozenset({"==", "!=", "<", "<=", ">", ">="})
+
+
+class _Wild:
+    """Index/key wildcard `[*]` (only in `ignore` patterns); distinct from a JSON key named "*"."""
+
+    def __repr__(self) -> str:
+        return "[*]"
+
+
+WILD = _Wild()
+
+
+@dataclass(frozen=True)
+class _Tok:
+    kind: str
+    text: str
+    pos: int
+
+
+def _tokenize(src: str, where: str) -> list[_Tok]:
+    toks: list[_Tok] = []
+    pos = 0
+    while pos < len(src):
+        m = _TOKEN_RE.match(src, pos)
+        if m is None:
+            raise ObsError(f"{where}: unexpected character {src[pos]!r} at offset {pos}")
+        kind = m.lastgroup
+        assert kind is not None
+        if kind != "ws":
+            toks.append(_Tok(kind, m.group(), pos))
+        pos = m.end()
+    return toks
+
+
+def _path_text(root: str, segs: tuple[Any, ...]) -> str:
+    out = [root]
+    for s in segs:
+        if s is WILD:
+            out.append("[*]")
+        elif isinstance(s, int):
+            out.append(f"[{s}]")
+        elif _IDENT_RE.fullmatch(s):
+            out.append(f".{s}")
+        else:
+            out.append(f"[{json.dumps(s, ensure_ascii=False)}]")
+    return "".join(out)
+
+
+class _Parser:
+    def __init__(
+        self,
+        src: str,
+        where: str,
+        *,
+        ghosts: frozenset[str],
+        allow_ghost: bool,
+        allow_prev: bool,
+        allow_wild: bool = False,
+    ):
+        self.where = where
+        self.toks = _tokenize(src, where)
+        self.pos = 0
+        self.ghosts = ghosts
+        self.allow_ghost = allow_ghost
+        self.allow_prev = allow_prev
+        self.allow_wild = allow_wild
+        self.elem_depth = 0
+
+    def err(self, msg: str) -> ObsError:
+        if self.pos < len(self.toks):
+            return ObsError(f"{self.where}: {msg} (at {self.toks[self.pos].text!r}, offset {self.toks[self.pos].pos})")
+        return ObsError(f"{self.where}: {msg} (at end of expression)")
+
+    def peek(self, k: int = 0) -> _Tok | None:
+        i = self.pos + k
+        return self.toks[i] if i < len(self.toks) else None
+
+    def at(self, text: str) -> bool:
+        t = self.peek()
+        return t is not None and t.text == text and t.kind in ("op", "ident")
+
+    def expect(self, text: str) -> _Tok:
+        if not self.at(text):
+            raise self.err(f"expected {text!r}")
+        t = self.toks[self.pos]
+        self.pos += 1
+        return t
+
+    def str_lit(self, t: _Tok) -> str:
+        try:
+            return json.loads(t.text)
+        except ValueError as e:
+            raise ObsError(f"{self.where}: invalid string literal {t.text} at offset {t.pos} ({e})") from None
+
+    def parse_full(self) -> tuple:
+        if not self.toks:
+            raise ObsError(f"{self.where}: empty expression")
+        try:
+            node = self.parse_expr()
+        except RecursionError:
+            raise ObsError(f"{self.where}: expression nested too deeply") from None
+        if self.pos != len(self.toks):
+            raise self.err("unexpected trailing token")
+        if _depth(node) > MAX_EXPR_DEPTH:
+            raise ObsError(f"{self.where}: expression nested deeper than {MAX_EXPR_DEPTH}")
+        return node
+
+    def parse_expr(self) -> tuple:
+        return self.parse_or()
+
+    def parse_or(self) -> tuple:
+        items = [self.parse_and()]
+        while self.at("or"):
+            self.pos += 1
+            items.append(self.parse_and())
+        return items[0] if len(items) == 1 else ("or", tuple(items))
+
+    def parse_and(self) -> tuple:
+        items = [self.parse_not()]
+        while self.at("and"):
+            self.pos += 1
+            items.append(self.parse_not())
+        return items[0] if len(items) == 1 else ("and", tuple(items))
+
+    def parse_not(self) -> tuple:
+        if self.at("not"):
+            self.pos += 1
+            return ("not", self.parse_not())
+        return self.parse_cmp()
+
+    def parse_cmp(self) -> tuple:
+        lhs = self.parse_add()
+        t = self.peek()
+        if t is not None and t.kind == "op" and t.text in _CMP_OPS:
+            self.pos += 1
+            rhs = self.parse_add()
+            t2 = self.peek()
+            if t2 is not None and t2.kind == "op" and t2.text in _CMP_OPS:
+                raise self.err("chained comparison is not allowed; use `and`")
+            return ("cmp", t.text, lhs, rhs)
+        return lhs
+
+    def parse_add(self) -> tuple:
+        node = self.parse_mul()
+        while self.at("+") or self.at("-"):
+            op = self.toks[self.pos].text
+            self.pos += 1
+            node = ("arith", op, node, self.parse_mul())
+        return node
+
+    def parse_mul(self) -> tuple:
+        node = self.parse_unary()
+        while self.at("*"):
+            self.pos += 1
+            node = ("arith", "*", node, self.parse_unary())
+        return node
+
+    def parse_unary(self) -> tuple:
+        if self.at("-"):
+            self.pos += 1
+            return ("neg", self.parse_unary())
+        return self.parse_primary()
+
+    def parse_path(self) -> tuple:
+        root_tok = self.toks[self.pos]
+        root = root_tok.text
+        if root == "@" and self.elem_depth == 0:
+            raise self.err("`@` is only allowed inside the predicate of count/any/all")
+        if root == "$prev" and not self.allow_prev:
+            raise self.err("`$prev` is only allowed in ghost `next` expressions")
+        self.pos += 1
+        segs: list[Any] = []
+        while True:
+            if self.at("."):
+                self.pos += 1
+                t = self.peek()
+                if t is None or t.kind != "ident":
+                    raise self.err("expected a field name after `.`")
+                segs.append(t.text)
+                self.pos += 1
+            elif self.at("["):
+                self.pos += 1
+                t = self.peek()
+                if t is None:
+                    raise self.err("unterminated `[`")
+                if t.kind == "num" and "." not in t.text:
+                    segs.append(int(t.text))
+                elif t.kind == "str":
+                    segs.append(self.str_lit(t))
+                elif t.kind == "op" and t.text == "*" and self.allow_wild:
+                    segs.append(WILD)
+                else:
+                    raise self.err("expected a non-negative integer index or a string key in `[...]`")
+                self.pos += 1
+                self.expect("]")
+            else:
+                break
+        return ("path", root, tuple(segs), _path_text(root, tuple(segs)))
+
+    def parse_case(self) -> tuple:
+        self.expect("case")
+        self.expect("{")
+        branches: list[tuple[tuple | None, tuple]] = []
+        saw_else = False
+        while True:
+            if self.at("}"):
+                break
+            if saw_else:
+                raise self.err("`else` must be the last case branch")
+            if self.at("else"):
+                self.pos += 1
+                cond = None
+                saw_else = True
+            else:
+                cond = self.parse_expr()
+            self.expect("->")
+            t = self.peek()
+            t1 = self.peek(1)
+            if (
+                t is not None
+                and t.kind == "ident"
+                and t.text not in _KEYWORDS
+                and not (t1 is not None and t1.text == "(")
+            ):
+                self.pos += 1
+                value: tuple = ("sym", t.text)
+            else:
+                value = self.parse_expr()
+            branches.append((cond, value))
+            if self.at(";"):
+                self.pos += 1
+                continue
+            if not self.at("}"):
+                raise self.err("expected `;` or `}` after a case branch")
+        self.expect("}")
+        if not branches:
+            raise self.err("`case` needs at least one branch")
+        return ("case", tuple(branches))
+
+    def parse_primary(self) -> tuple:
+        t = self.peek()
+        if t is None:
+            raise self.err("unexpected end of expression")
+        if t.kind == "num":
+            self.pos += 1
+            if "." in t.text:
+                return ("lit", Decimal(t.text))
+            try:
+                return ("lit", int(t.text))
+            except ValueError:
+                raise self.err(f"integer literal too large ({len(t.text)} digits)") from None
+        if t.kind == "str":
+            self.pos += 1
+            return ("lit", self.str_lit(t))
+        if t.kind == "root":
+            return self.parse_path()
+        if t.kind == "op" and t.text == "(":
+            self.pos += 1
+            node = self.parse_expr()
+            self.expect(")")
+            return node
+        if t.kind == "ident":
+            if t.text == "true":
+                self.pos += 1
+                return ("lit", True)
+            if t.text == "false":
+                self.pos += 1
+                return ("lit", False)
+            if t.text == "null":
+                self.pos += 1
+                return ("lit", None)
+            if t.text == "case":
+                return self.parse_case()
+            if t.text == "ghost":
+                if not self.allow_ghost:
+                    raise self.err("ghost variables are not allowed here")
+                self.pos += 1
+                self.expect(".")
+                nt = self.peek()
+                if nt is None or nt.kind != "ident":
+                    raise self.err("expected a ghost name after `ghost.`")
+                if nt.text not in self.ghosts:
+                    raise self.err(f"unknown ghost variable {nt.text!r}")
+                self.pos += 1
+                return ("ghost", nt.text)
+            if t.text in _FUNCS:
+                return self.parse_call()
+            raise self.err(
+                f"unknown identifier {t.text!r} (JSON paths start with `$`; string literals use double quotes)"
+            )
+        raise self.err("unexpected token")
+
+    def parse_call(self) -> tuple:
+        name = self.toks[self.pos].text
+        self.pos += 1
+        self.expect("(")
+        args: list[tuple] = []
+        if not self.at(")"):
+            while True:
+                if name in _ELEM_FUNCS and len(args) == 1:
+                    self.elem_depth += 1
+                    try:
+                        args.append(self.parse_expr())
+                    finally:
+                        self.elem_depth -= 1
+                else:
+                    args.append(self.parse_expr())
+                if self.at(","):
+                    self.pos += 1
+                    continue
+                break
+        self.expect(")")
+        lo, hi = _FUNCS[name]
+        if len(args) < lo or (hi is not None and len(args) > hi):
+            want = f"{lo}" if lo == hi else (f"at least {lo}" if hi is None else f"{lo}..{hi}")
+            raise ObsError(f"{self.where}: {name}() takes {want} argument(s), got {len(args)}")
+        if name == "exists" and args[0][0] != "path":
+            raise ObsError(f"{self.where}: exists() takes a JSON path (`$...` or `@...`)")
+        return ("call", name, tuple(args))
+
+
+def _children(cur: tuple) -> list[tuple]:
+    op = cur[0]
+    if op in ("and", "or"):
+        return list(cur[1])
+    if op in ("not", "neg"):
+        return [cur[1]]
+    if op in ("cmp", "arith"):
+        return [cur[2], cur[3]]
+    if op == "call":
+        return list(cur[2])
+    if op == "case":
+        out = []
+        for cond, val in cur[1]:
+            if cond is not None:
+                out.append(cond)
+            out.append(val)
+        return out
+    return []
+
+
+def _depth(node: tuple) -> int:
+    best = 0
+    stack = [(node, 1)]
+    while stack:
+        cur, d = stack.pop()
+        best = max(best, d)
+        stack.extend((ch, d + 1) for ch in _children(cur))
+    return best
+
+
+def _walk_nodes(node: tuple):
+    stack = [node]
+    while stack:
+        cur = stack.pop()
+        yield cur
+        op = cur[0]
+        if op in ("and", "or"):
+            stack.extend(cur[1])
+        elif op in ("not", "neg"):
+            stack.append(cur[1])
+        elif op in ("cmp", "arith"):
+            stack.append(cur[2])
+            stack.append(cur[3])
+        elif op == "call":
+            stack.extend(cur[2])
+        elif op == "case":
+            for cond, val in cur[1]:
+                if cond is not None:
+                    stack.append(cond)
+                stack.append(val)
+
+
+# ------------------------------------------------------------------ Evaluation
+def _is_num(v: Any) -> bool:
+    return isinstance(v, (int, Decimal)) and not isinstance(v, bool)
+
+
+def _kind(v: Any) -> str:
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "bool"
+    if _is_num(v):
+        return "number"
+    if isinstance(v, str):
+        return "string"
+    if isinstance(v, list):
+        return "array"
+    if isinstance(v, dict):
+        return "object"
+    return type(v).__name__
+
+
+def _scalar_eq(a: Any, b: Any) -> bool:
+    if a is None or b is None:
+        if isinstance(a, (list, dict)) or isinstance(b, (list, dict)):
+            raise _EvalTypeError(f"cannot compare {_kind(a)} with {_kind(b)}")
+        return a is None and b is None
+    ka, kb = _kind(a), _kind(b)
+    if ka in ("array", "object") or kb in ("array", "object"):
+        raise _EvalTypeError(f"cannot compare {ka} with {kb} (only scalars are comparable)")
+    if ka != kb:
+        raise _EvalTypeError(f"cannot compare {ka} with {kb}")
+    return a == b
+
+
+def _arith(op: str, a: Any, b: Any) -> Any:
+    if not (_is_num(a) and _is_num(b)):
+        raise _EvalTypeError(f"arithmetic `{op}` needs numbers, got {_kind(a)} and {_kind(b)}")
+    if isinstance(a, int) and isinstance(b, int):
+        return a + b if op == "+" else (a - b if op == "-" else a * b)
+    try:
+        da, db = Decimal(a), Decimal(b)
+        if op == "+":
+            return _DEC_CTX.add(da, db)
+        if op == "-":
+            return _DEC_CTX.subtract(da, db)
+        return _DEC_CTX.multiply(da, db)
+    except decimal.DecimalException as e:
+        raise _EvalTypeError(f"inexact or overflowing decimal arithmetic `{op}` ({type(e).__name__})") from e
+
+
+def _require_bool(v: Any, what: str) -> bool:
+    if not isinstance(v, bool):
+        raise _EvalTypeError(f"{what} must be a boolean, got {_kind(v)}")
+    return v
+
+
+class _Env:
+    __slots__ = ("cur", "prev", "ghost", "elems", "work")
+
+    def __init__(self, cur: Any, prev: Any, ghost: dict[str, Any], work: list[int] | None = None):
+        self.cur = cur
+        self.prev = prev
+        self.ghost = ghost
+        self.elems: list[Any] = []
+        # Remaining aggregate element visits, shared by every expression of one snapshot.
+        self.work = work if work is not None else [MAX_AGGREGATE_STEPS]
+
+    def spend(self, n: int) -> None:
+        self.work[0] -= n
+        if self.work[0] < 0:
+            raise _WorkBudgetExceeded(
+                f"projection exceeded {MAX_AGGREGATE_STEPS} aggregate element visits for one snapshot (no verdict)"
+            )
+
+
+def _resolve_path(node: tuple, env: _Env) -> Any:
+    _, root, segs, text = node
+    if root == "$":
+        val = env.cur
+    elif root == "$prev":
+        val = env.prev
+    else:
+        val = env.elems[-1]
+    for s in segs:
+        if isinstance(s, int):
+            if not isinstance(val, list) or s >= len(val):
+                raise _Undefined(text)
+            val = val[s]
+        else:
+            if not isinstance(val, dict) or s not in val:
+                raise _Undefined(text)
+            val = val[s]
+    return val
+
+
+def _eval(node: tuple, env: _Env) -> Any:
+    op = node[0]
+    if op == "lit":
+        return node[1]
+    if op == "path":
+        return _resolve_path(node, env)
+    if op == "ghost":
+        return env.ghost[node[1]]
+    if op == "sym":
+        return node[1]
+    if op == "not":
+        return not _require_bool(_eval(node[1], env), "operand of `not`")
+    if op == "and":
+        for ch in node[1]:
+            if not _require_bool(_eval(ch, env), "operand of `and`"):
+                return False
+        return True
+    if op == "or":
+        for ch in node[1]:
+            if _require_bool(_eval(ch, env), "operand of `or`"):
+                return True
+        return False
+    if op == "cmp":
+        cop = node[1]
+        a = _eval(node[2], env)
+        b = _eval(node[3], env)
+        if cop == "==":
+            return _scalar_eq(a, b)
+        if cop == "!=":
+            return not _scalar_eq(a, b)
+        if not (_is_num(a) and _is_num(b)):
+            raise _EvalTypeError(f"ordering `{cop}` needs numbers, got {_kind(a)} and {_kind(b)}")
+        if cop == "<":
+            return a < b
+        if cop == "<=":
+            return a <= b
+        if cop == ">":
+            return a > b
+        return a >= b
+    if op == "arith":
+        return _arith(node[1], _eval(node[2], env), _eval(node[3], env))
+    if op == "neg":
+        v = _eval(node[1], env)
+        if not _is_num(v):
+            raise _EvalTypeError(f"unary `-` needs a number, got {_kind(v)}")
+        if isinstance(v, int):
+            return -v
+        try:
+            return _DEC_CTX.minus(v)
+        except decimal.DecimalException as e:
+            raise _EvalTypeError(f"inexact or overflowing decimal negation ({type(e).__name__})") from e
+    if op == "case":
+        return _eval_case(node, env)
+    if op == "call":
+        return _eval_call(node, env)
+    raise AssertionError(f"unexpected node {op}")
+
+
+def _eval_case(node: tuple, env: _Env) -> Any:
+    hits: list[int] = []
+    else_val: tuple | None = None
+    for i, (cond, val) in enumerate(node[1]):
+        if cond is None:
+            else_val = val
+            continue
+        if _require_bool(_eval(cond, env), f"case branch {i + 1} condition"):
+            hits.append(i)
+    if len(hits) > 1:
+        raise _NotTotal(f"case branches {', '.join(str(h + 1) for h in hits)} hold simultaneously (not exclusive)")
+    if hits:
+        return _eval(node[1][hits[0]][1], env)
+    if else_val is not None:
+        return _eval(else_val, env)
+    raise _NotTotal("no case branch holds and there is no `else` branch (not exhaustive)")
+
+
+def _eval_call(node: tuple, env: _Env) -> Any:
+    name, args = node[1], node[2]
+    if name == "exists":
+        try:
+            _resolve_path(args[0], env)
+        except _Undefined:
+            return False
+        return True
+    if name == "coalesce":
+        for a in args:
+            if a[0] == "path":
+                try:
+                    v = _resolve_path(a, env)
+                except _Undefined:
+                    continue
+            else:
+                v = _eval(a, env)
+            if v is not None:
+                return v
+        return None
+    if name == "is_null":
+        return _eval(args[0], env) is None
+    if name == "len":
+        v = _eval(args[0], env)
+        if not isinstance(v, (list, dict, str)):
+            raise _EvalTypeError(f"len() needs an array, object or string, got {_kind(v)}")
+        return len(v)
+    if name == "contains":
+        arr = _eval(args[0], env)
+        if not isinstance(arr, list):
+            raise _EvalTypeError(f"contains() needs an array, got {_kind(arr)}")
+        needle = _eval(args[1], env)
+        env.spend(len(arr))
+        return any(_scalar_eq(x, needle) for x in arr)
+    if name == "clamp":
+        v, lo, hi = (_eval(a, env) for a in args)
+        if not (_is_num(v) and _is_num(lo) and _is_num(hi)):
+            raise _EvalTypeError("clamp() needs numbers")
+        if lo > hi:
+            raise _EvalTypeError(f"clamp() lower bound {lo} exceeds upper bound {hi}")
+        return lo if v < lo else (hi if v > hi else v)
+    # count / any / all
+    arr = _eval(args[0], env)
+    if not isinstance(arr, list):
+        raise _EvalTypeError(f"{name}() needs an array, got {_kind(arr)}")
+    n_true = 0
+    for item in arr:
+        env.spend(1)
+        env.elems.append(item)
+        try:
+            r = _require_bool(_eval(args[1], env), f"{name}() predicate")
+        finally:
+            env.elems.pop()
+        if r:
+            n_true += 1
+            if name == "any":
+                return True
+        elif name == "all":
+            return False
+    if name == "any":
+        return False
+    if name == "all":
+        return True
+    return n_true
+
+
+# ------------------------------------------------------------------ obs.toml
+@dataclass(frozen=True)
+class _Target:
+    """Finite type of a projected abstract variable or ghost."""
+
+    kind: str  # bool | int | enum
+    values: Any = ()  # enum: tuple of names; int: tuple or range of all values (contiguous)
+
+    def describe(self) -> str:
+        if self.kind == "bool":
+            return "bool"
+        if self.kind == "enum":
+            return "enum {" + ", ".join(self.values) + "}"
+        return f"int {self.values[0]}..{self.values[-1]}"
+
+
+@dataclass(frozen=True)
+class _Ghost:
+    name: str
+    target: _Target
+    init: tuple
+    next: tuple
+
+
+@dataclass
+class ObsConfig:
+    maps: dict[str, tuple]  # abstract var -> expression AST
+    hidden: tuple[str, ...]
+    ghosts: tuple[_Ghost, ...]
+    rank: tuple | None
+    reject_unmapped: bool
+    patterns: tuple[tuple[Any, ...], ...]  # referenced `$` paths (each covers its subtree) + ignore patterns
+    targets: dict[str, _Target] = field(default_factory=dict)
+
+
+_OBS_TOP_KEYS = frozenset({"schema", "hidden", "rank", "@rank", "unmapped_fields", "ignore", "map", "ghost"})
+_GHOST_KEYS = frozenset({"type", "range", "values", "init", "next"})
+
+
+def _decl_target(d: bc.Decl) -> _Target:
+    if d.kind == "bool":
+        return _Target("bool")
+    return _Target(d.kind, tuple(d.values))
+
+
+def _ghost_target(name: str, tbl: dict[str, Any]) -> _Target:
+    where = f"obs [ghost.{name}]"
+    gtype = tbl.get("type")
+    if gtype == "bool":
+        if "range" in tbl or "values" in tbl:
+            raise ObsError(f"{where}: `range`/`values` are not allowed for type \"bool\"")
+        return _Target("bool")
+    if gtype == "int":
+        if "values" in tbl:
+            raise ObsError(f"{where}: `values` is not allowed for type \"int\"")
+        rng = tbl.get("range")
+        if (
+            not isinstance(rng, list)
+            or len(rng) != 2
+            or any(isinstance(x, bool) or not isinstance(x, int) for x in rng)
+            or rng[0] > rng[1]
+        ):
+            raise ObsError(f"{where}: type \"int\" needs `range = [lo, hi]` with integers lo <= hi")
+        if rng[1] - rng[0] > 1_000_000:
+            raise ObsError(f"{where}: int range wider than 1000000")
+        return _Target("int", range(rng[0], rng[1] + 1))
+    if gtype == "enum":
+        if "range" in tbl:
+            raise ObsError(f"{where}: `range` is not allowed for type \"enum\"")
+        vals = tbl.get("values")
+        if (
+            not isinstance(vals, list)
+            or not vals
+            or any(not isinstance(v, str) or not _IDENT_RE.fullmatch(v) for v in vals)
+            or len(set(vals)) != len(vals)
+        ):
+            raise ObsError(f"{where}: type \"enum\" needs `values` = a non-empty list of distinct identifiers")
+        return _Target("enum", tuple(vals))
+    raise ObsError(f"{where}: `type` must be \"bool\", \"int\" or \"enum\"")
+
+
+def _check_syms(node: tuple, target: _Target, where: str) -> None:
+    """Enum symbols are only legal as case results of enum targets, and must be declared values."""
+    def visit(n: tuple, value_pos: bool) -> None:
+        op = n[0]
+        if op == "sym":
+            if not value_pos or target.kind != "enum":
+                raise ObsError(f"{where}: bare identifier {n[1]!r} is only allowed as a case result of an enum")
+            if n[1] not in target.values:
+                raise ObsError(f"{where}: {n[1]!r} is not a value of {target.describe()}")
+            return
+        if op == "case":
+            for cond, val in n[1]:
+                if cond is not None:
+                    visit(cond, False)
+                visit(val, value_pos)
+            return
+        if op in ("and", "or"):
+            for ch in n[1]:
+                visit(ch, False)
+        elif op in ("not", "neg"):
+            visit(n[1], False)
+        elif op in ("cmp", "arith"):
+            visit(n[2], False)
+            visit(n[3], False)
+        elif op == "call":
+            for ch in n[2]:
+                visit(ch, False)
+
+    visit(node, True)
+
+
+def _collect_patterns(node: tuple) -> list[tuple[Any, ...]]:
+    out: list[tuple[Any, ...]] = []
+    for n in _walk_nodes(node):
+        if n[0] == "path" and n[1] == "$":
+            out.append(n[2])
+    return out
+
+
+def load_obs(text: str, spec: bc.Spec, source: str = "obs") -> ObsConfig:
+    try:
+        doc = tomllib.loads(text.removeprefix("﻿"))
+    except tomllib.TOMLDecodeError as e:
+        raise ObsError(f"{source}: invalid TOML ({e})") from e
+    extra = sorted(set(doc) - _OBS_TOP_KEYS)
+    if extra:
+        raise ObsError(f"{source}: unknown top-level key(s) {', '.join(extra)}")
+    if doc.get("schema") != OBS_SCHEMA:
+        raise ObsError(f"{source}: `schema = \"{OBS_SCHEMA}\"` is required")
+
+    decls = {d.name: d for d in spec.decls}
+    hidden_raw = doc.get("hidden", [])
+    if not isinstance(hidden_raw, list) or any(not isinstance(h, str) for h in hidden_raw):
+        raise ObsError(f"{source}: `hidden` must be a list of abstract variable names")
+    if len(set(hidden_raw)) != len(hidden_raw):
+        raise ObsError(f"{source}: duplicate name in `hidden`")
+    for h in hidden_raw:
+        if h not in decls:
+            raise ObsError(f"{source}: `hidden` names undeclared abstract variable {h!r}")
+
+    unm = doc.get("unmapped_fields", "reject")
+    if unm not in ("reject", "allow"):
+        raise ObsError(f"{source}: `unmapped_fields` must be \"reject\" or \"allow\"")
+
+    ghost_tbl = doc.get("ghost", {})
+    if not isinstance(ghost_tbl, dict):
+        raise ObsError(f"{source}: `ghost` must be a table of `[ghost.NAME]` tables")
+    ghost_names = frozenset(ghost_tbl)
+    ghosts: list[_Ghost] = []
+    for gname in sorted(ghost_tbl):
+        tbl = ghost_tbl[gname]
+        where = f"{source} [ghost.{gname}]"
+        if not _IDENT_RE.fullmatch(gname):
+            raise ObsError(f"{where}: ghost name must be an identifier")
+        if not isinstance(tbl, dict):
+            raise ObsError(f"{where}: must be a table")
+        g_extra = sorted(set(tbl) - _GHOST_KEYS)
+        if g_extra:
+            raise ObsError(f"{where}: unknown key(s) {', '.join(g_extra)}")
+        target = _ghost_target(gname, tbl)
+        for k in ("init", "next"):
+            if not isinstance(tbl.get(k), str):
+                raise ObsError(f"{where}: `{k}` expression (string) is required")
+        init_ast = _Parser(tbl["init"], f"{where} init", ghosts=ghost_names, allow_ghost=False, allow_prev=False).parse_full()
+        next_ast = _Parser(tbl["next"], f"{where} next", ghosts=ghost_names, allow_ghost=True, allow_prev=True).parse_full()
+        _check_syms(init_ast, target, f"{where} init")
+        _check_syms(next_ast, target, f"{where} next")
+        ghosts.append(_Ghost(gname, target, init_ast, next_ast))
+
+    map_tbl = doc.get("map")
+    if not isinstance(map_tbl, dict):
+        raise ObsError(f"{source}: `[map]` table is required")
+    maps: dict[str, tuple] = {}
+    targets: dict[str, _Target] = {}
+    for vname, expr in map_tbl.items():
+        where = f"{source} [map] {vname}"
+        if vname not in decls:
+            raise ObsError(f"{where}: undeclared abstract variable {vname!r}")
+        if vname in hidden_raw:
+            raise ObsError(f"{where}: variable is both mapped and listed in `hidden`")
+        if not isinstance(expr, str):
+            raise ObsError(f"{where}: mapping must be an expression string")
+        target = _decl_target(decls[vname])
+        ast = _Parser(expr, where, ghosts=ghost_names, allow_ghost=True, allow_prev=False).parse_full()
+        _check_syms(ast, target, where)
+        maps[vname] = ast
+        targets[vname] = target
+    missing = sorted(set(decls) - set(maps) - set(hidden_raw))
+    if missing:
+        raise ObsError(f"{source}: abstract variable(s) neither mapped nor `hidden`: {', '.join(missing)}")
+
+    n_hidden = 1
+    for h in hidden_raw:
+        d = decls[h]
+        n_hidden *= 2 if d.kind == "bool" else len(d.values)
+        if n_hidden > MAX_HIDDEN_ASSIGNMENTS:
+            raise ObsError(
+                f"{source}: hidden variables span more than {MAX_HIDDEN_ASSIGNMENTS} abstract valuations"
+            )
+
+    rank_ast = None
+    if "rank" in doc and "@rank" in doc:
+        raise ObsError(f"{source}: give either `rank` or `\"@rank\"`, not both")
+    rank_key = "rank" if "rank" in doc else ("@rank" if "@rank" in doc else None)
+    if rank_key is not None:
+        if not isinstance(doc[rank_key], str):
+            raise ObsError(f"{source}: `rank` must be an integer expression string")
+        rank_ast = _Parser(doc[rank_key], f"{source} rank", ghosts=ghost_names, allow_ghost=True, allow_prev=False).parse_full()
+        _check_syms(rank_ast, _Target("int", (0,)), f"{source} rank")
+
+    patterns: list[tuple[Any, ...]] = []
+    for ast in [*maps.values(), *(g.init for g in ghosts), *(g.next for g in ghosts)] + ([rank_ast] if rank_ast else []):
+        patterns.extend(_collect_patterns(ast))
+    ign = doc.get("ignore", [])
+    if not isinstance(ign, list) or any(not isinstance(p, str) for p in ign):
+        raise ObsError(f"{source}: `ignore` must be a list of JSON path strings")
+    for p in ign:
+        ast = _Parser(p, f"{source} ignore {p!r}", ghosts=frozenset(), allow_ghost=False, allow_prev=False, allow_wild=True).parse_full()
+        if ast[0] != "path" or ast[1] != "$":
+            raise ObsError(f"{source}: ignore entry {p!r} must be a `$...` path")
+        patterns.append(ast[2])
+
+    return ObsConfig(
+        maps=maps,
+        hidden=tuple(h for h in (d.name for d in spec.decls) if h in hidden_raw),
+        ghosts=tuple(ghosts),
+        rank=rank_ast,
+        reject_unmapped=(unm == "reject"),
+        patterns=tuple(patterns),
+        targets=targets,
+    )
+
+
+# ------------------------------------------------------------------ Trace input
+@dataclass(frozen=True)
+class _RawTrace:
+    name: str
+    steps: tuple[tuple[Any, str | None], ...]
+
+
+def _bounded_decimal(text: str) -> Decimal:
+    d = Decimal(text)
+    if d and abs(d.adjusted()) > MAX_DECIMAL_EXPONENT:
+        raise ValueError(f"number {text[:40]} exceeds the supported exponent range (|exponent| <= {MAX_DECIMAL_EXPONENT})")
+    return d
+
+
+def _loads_raw(text: str, ctx: str) -> Any:
+    try:
+        return json.loads(
+            text,
+            object_pairs_hook=trace_check._strict_object_pairs_hook,
+            parse_constant=trace_check._reject_bad_json_constant,
+            parse_float=_bounded_decimal,
+        )
+    except RecursionError as e:
+        raise runner.XiryuError(f"{ctx}: JSON nesting depth exceeded") from e
+    except (ValueError, decimal.DecimalException) as e:
+        raise runner.XiryuError(f"{ctx}: invalid JSON ({e})") from e
+
+
+def _step_record(obj: Any, idx: int, ctx: str) -> tuple[Any, str | None]:
+    if not isinstance(obj, dict):
+        raise runner.XiryuError(f"{ctx}: step {idx} must be an object")
+    extra = sorted(set(obj) - {"state", "action"})
+    if extra:
+        raise runner.XiryuError(f"{ctx}: step {idx} unknown key(s) {', '.join(extra)}")
+    if "state" not in obj:
+        raise runner.XiryuError(f"{ctx}: step {idx} must include `state` (the raw JSON snapshot)")
+    act = obj.get("action")
+    if act is not None:
+        if not isinstance(act, str):
+            raise runner.XiryuError(f"{ctx}: step {idx} `action` must be a string or null")
+        if idx == 0:
+            raise runner.XiryuError(f"{ctx}: step 0 must not specify an `action`")
+    return obj["state"], act
+
+
+def parse_raw_trace(text: str, name: str, *, jsonl: bool) -> _RawTrace:
+    steps: list[tuple[Any, str | None]] = []
+    if jsonl:
+        for ln_no, raw in enumerate(text.split("\n"), start=1):
+            raw = raw.removesuffix("\r")
+            if not raw.strip():
+                continue
+            ctx = f"{name} line {ln_no}"
+            steps.append(_step_record(_loads_raw(raw, ctx), len(steps), ctx))
+    else:
+        doc = _loads_raw(text, name)
+        if not isinstance(doc, dict):
+            raise runner.XiryuError(f"{name}: top-level value must be an object")
+        extra = sorted(set(doc) - {"steps"})
+        if extra:
+            raise runner.XiryuError(f"{name}: unknown top-level key(s) {', '.join(extra)}")
+        if not isinstance(doc.get("steps"), list):
+            raise runner.XiryuError(f"{name}: `steps` must be a list")
+        for idx, item in enumerate(doc["steps"]):
+            steps.append(_step_record(item, idx, name))
+    if not steps:
+        raise runner.XiryuError(f"{name}: trace must contain at least 1 step")
+    return _RawTrace(name, tuple(steps))
+
+
+# ------------------------------------------------------------------ Projection
+def _unmapped_paths(raw: Any, patterns: tuple[tuple[Any, ...], ...]) -> list[str]:
+    def covered(path: tuple[Any, ...]) -> bool:
+        for p in patterns:
+            if len(p) <= len(path) and all(ps is WILD or (type(ps) is type(s) and ps == s) for ps, s in zip(p, path)):
+                return True
+        return False
+
+    out: list[str] = []
+    stack: list[tuple[tuple[Any, ...], Any]] = [((), raw)]
+    while stack:
+        path, node = stack.pop()
+        if covered(path):
+            continue
+        if isinstance(node, dict) and node:
+            for k in reversed(list(node)):
+                stack.append((path + (k,), node[k]))
+        elif isinstance(node, list) and node:
+            for i in range(len(node) - 1, -1, -1):
+                stack.append((path + (i,), node[i]))
+        else:
+            out.append(_path_text("$", path))
+    return out
+
+
+class _StepFailure(Exception):
+    def __init__(self, reason: str, detail: str, item: str | None):
+        super().__init__(detail)
+        self.reason = reason
+        self.detail = detail
+        self.item = item
+
+
+def _to_target(v: Any, target: _Target, what: str) -> Any:
+    if target.kind == "bool":
+        if not isinstance(v, bool):
+            raise _EvalTypeError(f"{what}: expected bool, got {_kind(v)}")
+        return v
+    if target.kind == "enum":
+        if not isinstance(v, str):
+            raise _EvalTypeError(f"{what}: expected an enum value (string), got {_kind(v)}")
+        if v not in target.values:
+            raise _NotTotal(f"{what}: value {v!r} is outside {target.describe()}")
+        return v
+    if not _is_num(v):
+        raise _EvalTypeError(f"{what}: expected an integer, got {_kind(v)}")
+    if isinstance(v, Decimal):
+        if v != v.to_integral_value():
+            raise _NotTotal(f"{what}: non-integral number {v} is outside {target.describe()}")
+        v = int(v)
+    if v not in target.values:
+        raise _NotTotal(f"{what}: value {v} is outside {target.describe()} (use clamp() only if saturation is intended)")
+    return v
+
+
+def _guarded(fn, item: str, where: str):
+    try:
+        return fn()
+    except _Undefined as e:
+        raise runner.XiryuError(
+            f"{where}: {item}: JSON path {e.path_text} is undefined (guard it with exists()/coalesce())"
+        ) from None
+    except _EvalTypeError as e:
+        raise runner.XiryuError(f"{where}: {item}: type error: {e}") from None
+    except _NotTotal as e:
+        raise _StepFailure(REASON_MAP_NOT_TOTAL, f"{item}: {e}", item) from None
+    except _WorkBudgetExceeded as e:
+        raise runner.XiryuError(f"{where}: {item}: {e}") from None
+
+
+def _project(
+    obs: ObsConfig, raw: Any, prev_raw: Any, prev_ghost: dict[str, Any] | None, where: str
+) -> tuple[dict[str, Any], dict[str, Any], int | None]:
+    if obs.reject_unmapped:
+        unmapped = _unmapped_paths(raw, obs.patterns)
+        if unmapped:
+            shown = ", ".join(unmapped[:MAX_REPORTED_UNMAPPED])
+            more = f" (+{len(unmapped) - MAX_REPORTED_UNMAPPED} more)" if len(unmapped) > MAX_REPORTED_UNMAPPED else ""
+            raise _StepFailure(
+                REASON_UNMAPPED_FIELD,
+                f"JSON value(s) read by no mapping and not in `ignore`: {shown}{more}",
+                unmapped[0],
+            )
+    work = [MAX_AGGREGATE_STEPS]
+    ghost: dict[str, Any] = {}
+    for g in obs.ghosts:
+        if prev_ghost is None:
+            env = _Env(raw, None, {}, work)
+            ghost[g.name] = _guarded(lambda: _to_target(_eval(g.init, env), g.target, f"ghost.{g.name}"), f"ghost.{g.name} init", where)
+        else:
+            env = _Env(raw, prev_raw, prev_ghost, work)
+            ghost[g.name] = _guarded(lambda: _to_target(_eval(g.next, env), g.target, f"ghost.{g.name}"), f"ghost.{g.name} next", where)
+    image: dict[str, Any] = {}
+    for vname, ast in obs.maps.items():
+        env = _Env(raw, None, ghost, work)
+        tgt = obs.targets[vname]
+        image[vname] = _guarded(lambda: _to_target(_eval(ast, env), tgt, vname), f"map {vname}", where)
+    rank_val: int | None = None
+    if obs.rank is not None:
+        env = _Env(raw, None, ghost, work)
+
+        def _rank() -> int:
+            v = _eval(obs.rank, env)
+            if not _is_num(v):
+                raise _EvalTypeError(f"rank: expected an integer, got {_kind(v)}")
+            if isinstance(v, Decimal):
+                if v != v.to_integral_value():
+                    raise _EvalTypeError(f"rank: non-integral number {v}")
+                v = int(v)
+            return int(v)
+
+        rank_val = _guarded(_rank, "rank", where)
+    return image, ghost, rank_val
+
+
+# ------------------------------------------------------------------ Belief-state refinement
+def _state_key(s: dict[str, Any], names: tuple[str, ...]) -> tuple:
+    return tuple(s[n] for n in names)
+
+
+def _candidates(spec: bc.Spec, obs: ObsConfig, image: dict[str, Any]) -> list[dict[str, Any]]:
+    if not obs.hidden:
+        return [dict(image)]
+    decls = {d.name: d for d in spec.decls}
+    doms = [([False, True] if decls[h].kind == "bool" else list(decls[h].values)) for h in obs.hidden]
+    out = []
+    for combo in itertools.product(*doms):
+        st = dict(image)
+        st.update(zip(obs.hidden, combo))
+        out.append(st)
+    return out
+
+
+def _sample(states: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [dict(s) for s in states[:MAX_REPORTED_BELIEF]]
+
+
+def _check_one_trace(
+    spec: bc.Spec,
+    obs: ObsConfig,
+    trace: _RawTrace,
+    *,
+    check_init: bool,
+) -> dict[str, Any]:
+    names = tuple(d.name for d in spec.decls)
+    user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
+    actions = {a.name: a for a in spec.actions}
+    n = len(trace.steps)
+
+    for t, (_, act) in enumerate(trace.steps):
+        if act is not None:
+            if not spec.actions:
+                raise runner.XiryuError(f"{trace.name}: step {t}: trace names action {act!r}, but the spec has no actions")
+            if act not in actions:
+                raise runner.XiryuError(f"{trace.name}: step {t}: undeclared action {act!r}")
+
+    beliefs: list[list[dict[str, Any]]] = []
+    edges: list[list[tuple[int, int, tuple[str, ...]]]] = [[]]
+    step_info: list[dict[str, Any]] = []
+    pair_budget = [MAX_PAIR_CHECKS]
+
+    def fail(reason: str, t: int, detail: str, *, item: str | None = None, observed=None, prev=None, status="REFINEMENT_VIOLATED"):
+        return {
+            "trace": trace.name,
+            "status": status,
+            "reason_code": reason,
+            "failed_step": t,
+            "failing_prefix_length": t + 1,
+            "diagnostic": {
+                "detail": detail,
+                "item": item,
+                "action": trace.steps[t][1],
+                "observed": observed,
+                "prev_belief_size": len(prev) if prev is not None else None,
+                "prev_belief_sample": _sample(prev) if prev is not None else None,
+            },
+            "steps": step_info,
+        }
+
+    prev_raw: Any = None
+    prev_ghost: dict[str, Any] | None = None
+    prev_rank: int | None = None
+    for t, (raw, act) in enumerate(trace.steps):
+        where = f"{trace.name} step {t}"
+        try:
+            image, ghost, rank_val = _project(obs, raw, prev_raw, prev_ghost, where)
+        except _StepFailure as e:
+            return fail(e.reason, t, e.detail, item=e.item, status="INVALID_TRACE")
+        if rank_val is not None and rank_val < 0:
+            return fail(REASON_RANK_NEGATIVE, t, f"rank = {rank_val} < 0 (RankNonNeg)", observed=image)
+
+        cands = [c for c in _candidates(spec, obs, image) if all(domain_tv._eval_a(r, c, None) for r in user_rules)]
+        if not cands:
+            return fail(REASON_ASSUME_VIOLATED, t, "no abstract state consistent with the observation satisfies `assume`/`rule`",
+                        observed=image, prev=beliefs[-1] if beliefs else None)
+
+        if t == 0:
+            b0 = cands if not check_init else [c for c in cands if all(domain_tv._eval_a(e, c, None) for e in spec.inits)]
+            if not b0:
+                return fail(REASON_INIT_VIOLATED, 0, "no abstract state consistent with the observation satisfies `init`", observed=image)
+            beliefs.append(b0)
+        else:
+            prev_b = beliefs[-1]
+            stutter_ok = obs.rank is None or (rank_val is not None and prev_rank is not None and rank_val < prev_rank)
+            step_edges: list[tuple[int, int, tuple[str, ...]]] = []
+            guard_seen = False
+            rank_blocked = False
+            for i, s in enumerate(prev_b):
+                if act is not None:
+                    a_obj = actions[act]
+                    if not domain_tv._eval_a(a_obj.guard, s, None):
+                        continue
+                    guard_seen = True
+                enabled = None
+                for j, c in enumerate(cands):
+                    pair_budget[0] -= 1
+                    if pair_budget[0] < 0:
+                        raise runner.XiryuError(
+                            f"{trace.name}: belief tracking exceeded {MAX_PAIR_CHECKS} state-pair checks (no verdict)"
+                        )
+                    same = s == c
+                    labels: list[str] = []
+                    if act is not None:
+                        a_obj = actions[act]
+                        if domain_tv._eval_a(a_obj.effect, s, c) and all(
+                            domain_tv._eval_a(tr, s, c, action=act) for tr in spec.transitions
+                        ):
+                            labels.append(act)
+                    else:
+                        if same:
+                            labels.append(STUTTER)
+                        if spec.actions:
+                            if enabled is None:
+                                enabled = [a for a in spec.actions if domain_tv._eval_a(a.guard, s, None)]
+                            for a in enabled:
+                                if domain_tv._eval_a(a.effect, s, c) and all(
+                                    domain_tv._eval_a(tr, s, c, action=a.name) for tr in spec.transitions
+                                ):
+                                    labels.append(a.name)
+                        elif not same and all(domain_tv._eval_a(tr, s, c) for tr in spec.transitions):
+                            labels.append(TRANS)
+                    if labels and same and not stutter_ok:
+                        # StutterDecreases: an abstract-image-preserving step must decrease `rank`.
+                        rank_blocked = True
+                        continue
+                    if labels:
+                        step_edges.append((i, j, tuple(labels)))
+            if not step_edges:
+                if act is not None and not guard_seen:
+                    reason, detail = REASON_GUARD_FALSE, f"action `{act}` guard is false in every abstract state of step {t - 1}"
+                elif rank_blocked:
+                    reason = REASON_STUTTER_NOT_DECREASING
+                    detail = (f"step {t - 1} -> {t} leaves the abstract state unchanged but rank does not decrease "
+                              f"({prev_rank} -> {rank_val})")
+                elif act is not None:
+                    reason, detail = REASON_EFFECT_MISMATCH, f"step {t - 1} -> {t} does not match `{act}` effect, auto-frame, or `trans`"
+                else:
+                    reason, detail = REASON_NO_MATCHING_TRANSITION, f"step {t - 1} -> {t} is neither an abstract stutter nor any action/`trans` step"
+                return fail(reason, t, detail, observed=image, prev=prev_b)
+            live = sorted({j for _, j, _ in step_edges})
+            remap = {j: k for k, j in enumerate(live)}
+            beliefs.append([cands[j] for j in live])
+            edges.append([(i, remap[j], labels) for i, j, labels in step_edges])
+
+        step_info.append({
+            "index": t,
+            "action": act,
+            "observed": image,
+            "ghost": ghost,
+            "rank": rank_val,
+            "belief_size": len(beliefs[-1]),
+        })
+        prev_raw, prev_ghost, prev_rank = raw, ghost, rank_val
+
+    # Backward pruning: keep only belief states / edges lying on a complete explanation of the trace.
+    alive: list[set[int]] = [set() for _ in range(n)]
+    alive[n - 1] = set(range(len(beliefs[n - 1])))
+    alive_edges: list[list[tuple[int, int, tuple[str, ...]]]] = [[] for _ in range(n)]
+    for t in range(n - 1, 0, -1):
+        alive_edges[t] = [e for e in edges[t] if e[1] in alive[t]]
+        alive[t - 1] = {e[0] for e in alive_edges[t]}
+
+    for t in range(n):
+        info = step_info[t]
+        info["abstract"] = dict(beliefs[t][next(iter(alive[t]))]) if len(alive[t]) == 1 else None
+        info["explained_belief_size"] = len(alive[t])
+        if t == 0:
+            info["explanations"] = []
+            info["certain_label"] = None
+        else:
+            label_sets = {e[2] for e in alive_edges[t]}
+            all_labels = sorted({lab for ls in label_sets for lab in ls})
+            info["explanations"] = all_labels
+            info["certain_label"] = next(iter(label_sets))[0] if len(label_sets) == 1 and len(next(iter(label_sets))) == 1 else None
+
+    return {
+        "trace": trace.name,
+        "status": "CONFORMS",
+        "reason_code": None,
+        "failed_step": None,
+        "failing_prefix_length": None,
+        "diagnostic": None,
+        "steps": step_info,
+    }
+
+
+# ------------------------------------------------------------------ Driver / report
+def _load_spec(spec_text: str, base_dir: Path | None, source_name: str | None) -> bc.Spec:
+    try:
+        resolved = bc.resolve_includes(spec_text, base_dir=base_dir, source_name=source_name)
+        return bc.parse_resolved(resolved)
+    except bc.XrySpecError:
+        raise
+    except (ValueError, IndexError, KeyError) as e:
+        raise bc.XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
+
+
+def check_traces(
+    spec_text: str,
+    obs_text: str,
+    traces: list[tuple[str, str]],
+    *,
+    base_dir: Path | None = None,
+    source_name: str | None = None,
+    obs_name: str = "obs",
+    jsonl: bool = False,
+    check_init: bool = True,
+    require_action_coverage: bool = False,
+) -> dict[str, Any]:
+    """Check raw-JSON traces `[(name, text), ...]` against `.xry` `spec_text` through `obs_text`."""
+    if not traces:
+        raise runner.XiryuError("trace refine needs at least one trace")
+    spec = _load_spec(spec_text, base_dir, source_name)
+    # Same fail-closed `#:` annotation validation as `trace check` (malformed annotations exit 2).
+    annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
+    obs = load_obs(obs_text, spec, obs_name)
+    parsed = [parse_raw_trace(text, name, jsonl=jsonl) for name, text in traces]
+    results = [_check_one_trace(spec, obs, tr, check_init=check_init) for tr in parsed]
+
+    action_names = [a.name for a in spec.actions]
+    certain: set[str] = set()
+    possible: set[str] = set()
+    stutter_steps = 0
+    abs_states: set[tuple] = set()
+    abs_trans: set[tuple] = set()
+    names = tuple(d.name for d in spec.decls)
+    for res in results:
+        if res["status"] != "CONFORMS":
+            continue
+        prev_abs = None
+        for info in res["steps"]:
+            lab = info["certain_label"]
+            if lab is not None and lab not in (STUTTER, TRANS):
+                certain.add(lab)
+            if lab == STUTTER:
+                stutter_steps += 1
+            possible.update(x for x in info["explanations"] if x not in (STUTTER, TRANS))
+            cur_abs = info["abstract"]
+            if cur_abs is not None:
+                abs_states.add(_state_key(cur_abs, names))
+                if prev_abs is not None and lab is not None and lab != STUTTER:
+                    abs_trans.add((_state_key(prev_abs, names), _state_key(cur_abs, names)))
+            prev_abs = cur_abs
+    uncovered = [a for a in action_names if a not in certain]
+    coverage = {
+        "actions_total": len(action_names),
+        "actions_covered": [a for a in action_names if a in certain],
+        "actions_possibly_covered": [a for a in action_names if a in possible and a not in certain],
+        "actions_uncovered": uncovered,
+        "stutter_steps": stutter_steps,
+        "distinct_abstract_states": len(abs_states),
+        "distinct_abstract_transitions": len(abs_trans),
+        "counted_over": "CONFORMS traces only; an action counts as covered only where it is the unique explanation of a step",
+    }
+
+    statuses = [r["status"] for r in results]
+    if "INVALID_TRACE" in statuses:
+        status, code = "INVALID_TRACE", 5
+    elif "REFINEMENT_VIOLATED" in statuses:
+        status, code = "REFINEMENT_VIOLATED", 1
+    elif require_action_coverage and uncovered:
+        status, code = "COVERAGE_INSUFFICIENT", 3
+    else:
+        status, code = "CONFORMS", 0
+
+    return {
+        "schema": SCHEMA_VERSION,
+        "status": status,
+        "exit_code": code,
+        "assurance": "dynamic conformance of the observed traces only; not a proof",
+        "check_init": bool(check_init),
+        "hidden": list(obs.hidden),
+        "ghosts": [g.name for g in obs.ghosts],
+        "rank": obs.rank is not None,
+        "require_action_coverage": bool(require_action_coverage),
+        "coverage": coverage,
+        "traces": results,
+    }
+
+
+def format_text_report(report: dict[str, Any]) -> str:
+    status = report["status"]
+    traces = report["traces"]
+    lines = [
+        f"[trace] Result: {status}",
+        "[trace] Detail: trace refinement "
+        f"({len(traces)} trace{'s' if len(traces) != 1 else ''}; dynamic conformance, not a proof), "
+        f"check_init={'true' if report['check_init'] else 'false'}, "
+        f"hidden={','.join(report['hidden']) or '-'}, ghosts={','.join(report['ghosts']) or '-'}, "
+        f"rank={'true' if report['rank'] else 'false'}",
+    ]
+    cov = report["coverage"]
+    cov_line = f"[trace] Action coverage: {len(cov['actions_covered'])}/{cov['actions_total']}"
+    if cov["actions_uncovered"]:
+        cov_line += f" (uncovered: {', '.join(cov['actions_uncovered'])})"
+    cov_line += f", stutter_steps={cov['stutter_steps']}, abstract_transitions={cov['distinct_abstract_transitions']}"
+    lines.append(cov_line)
+    for r in traces:
+        nm = domain_tv.printable(r["trace"])
+        if r["status"] == "CONFORMS":
+            lines.append(f"[trace] {nm}: CONFORMS ({len(r['steps'])} steps)")
+        else:
+            lines.append(
+                f"[trace] {nm}: {r['status']} ({r['reason_code']}) at step {r['failed_step']}: "
+                f"{domain_tv.printable(r['diagnostic']['detail'])}"
+            )
+            obs_img = r["diagnostic"].get("observed")
+            if obs_img is not None:
+                lines.append(f"[trace]   observed abstract: {json.dumps(obs_img, sort_keys=True, default=str)}")
+    return "\n".join(lines) + "\n"
+
+
+def _json_default(o: Any) -> Any:
+    if isinstance(o, Decimal):
+        return str(o)
+    raise TypeError(f"not JSON serializable: {type(o).__name__}")
+
+
+def run_trace_refine_cli(
+    spec_arg: str,
+    obs_arg: str,
+    trace_args: list[str],
+    *,
+    jsonl: bool = False,
+    json_out: str | None = None,
+    check_init: bool = True,
+    require_action_coverage: bool = False,
+) -> int:
+    """CLI handler for `xiryu.py trace refine`; returns exit code (0 | 1 | 2 | 3 | 5)."""
+    stdin_users = [a for a in [spec_arg, obs_arg, *trace_args] if trace_check._is_stdin_target(a)]
+    if len(stdin_users) > 1:
+        raise runner.XiryuError("at most one of SPEC, OBS and TRACE may read stdin")
+    if trace_check._is_stdin_target(spec_arg) or trace_check._is_stdin_target(obs_arg):
+        raise runner.XiryuError("SPEC and OBS must be files (only TRACE may be '-')")
+
+    spec_path = Path(spec_arg)
+    spec_text = runner._read_input(spec_path)
+    base_dir, source_name = runner.include_base(spec_path)
+    obs_text = runner._read_input(Path(obs_arg))
+    traces: list[tuple[str, str]] = []
+    for ta in trace_args:
+        if ta == "-":
+            traces.append(("<stdin>", trace_check._read_stdin_utf8("trace")))
+        else:
+            traces.append((ta, runner._read_input(Path(ta))))
+
+    report = check_traces(
+        spec_text,
+        obs_text,
+        traces,
+        base_dir=base_dir,
+        source_name=source_name,
+        obs_name=obs_arg,
+        jsonl=jsonl,
+        check_init=check_init,
+        require_action_coverage=require_action_coverage,
+    )
+    payload = json.dumps(report, indent=2, ensure_ascii=False, default=_json_default) + "\n"
+    if json_out == "-":
+        sys.stdout.write(payload)
+    else:
+        if json_out is not None:
+            out_path = Path(json_out)
+            try:
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(payload, encoding="utf-8")
+            except OSError as e:
+                raise runner.XiryuError(f"cannot write {json_out}: {e.strerror or e}") from e
+        sys.stdout.write(format_text_report(report))
+    return int(report["exit_code"])

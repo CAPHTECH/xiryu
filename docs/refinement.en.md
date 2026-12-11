@@ -43,6 +43,10 @@ A legal state satisfies its declarations (finite domains) and `rule` / `assume` 
 | `Init` | Every legal initial design state maps to a state satisfying the requirement `init` lines. |
 | `Rule` | Every legal design state maps to a state satisfying the requirement `rule` / `assume` lines. |
 | `Step(action)` | Every pair of legal design states related by the design `trans` lines and this action maps to either an identical pair of requirement states (stutter) or a pair related by the requirement `trans` lines and some requirement action. |
+| `RankNonNeg` | Only with a ranking function: every legal design state has `rank(s) >= 0`. |
+| `StutterDecreases(action)` | Only with a ranking function: every step as in `Step(action)` whose two states map to the same requirement state (a stutter) strictly decreases the rank, `rank(s') < rank(s)`. |
+
+A ranking function is optional. Declare it in `map.txt` as `@rank = <int expression over design variables>`, or as `rank = ...` when the requirement has no variable named `rank` (a duplicate is an error and `case` is not allowed; when the product of the domains of the variables in `rank(s)` and `rank(s')` exceeds the compiler's integer-comparison limit, the expression's value span must be at most 512). With it, `RankNonNeg` and `StutterDecreases` together rule out an infinite run of design steps that all stutter in requirement terms. They do not otherwise establish liveness or progress.
 
 An action is its guard and effect, including automatic frame conditions (and `havoc`). Where there are no actions, the step relation is just the conjunction of the `trans` lines (an actionless design gets `DRuleStep(trans)` and `Step(trans)`). Action names need not correspond. After `DRuleInit` passes, the command checks that the design has at least one legal initial state; if not, it reports a vacuous design (exit 2). It then proves the design rules 1-inductive before relying on them for refinement. The local step obligations may report unreachable counterexamples, and enabledness is not checked.
 
