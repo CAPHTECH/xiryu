@@ -461,7 +461,7 @@ class NativeDomainParityTest(unittest.TestCase):
                     self.assertEqual(nat.returncode, 2)
                     self.assertEqual(nat.stdout, "")
                     self.assertIn("is not implemented in the native binary and runs through xiryu.py", nat.stderr)
-                    self.assertIn("needs Python 3.10+", nat.stderr)
+                    self.assertIn("needs Python 3.11+", nat.stderr)
 
 
 if __name__ == "__main__":
