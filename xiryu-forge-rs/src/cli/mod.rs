@@ -447,6 +447,12 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
                 Ok(v) => reference_memory = Some(v),
                 Err(e) => return e.print_and_exit(),
             },
+            "--" => {
+                // End of options (argparse-compatible): everything after is a spec path, even
+                // `-x.xry` / `--help=x.xry` (the pre-commit hook passes filenames after `--`).
+                specs.extend(args[i + 1..].iter().map(PathBuf::from));
+                break;
+            }
             other if other.starts_with('-') => {
                 return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
             }

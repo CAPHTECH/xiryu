@@ -321,6 +321,28 @@ class PreCommitHooksTest(unittest.TestCase):
         self.assertEqual(by_id["xiryu-check"]["language"], "system")
         self.assertTrue(re.search(by_id["xiryu-check"]["files"], "specs/policy.xry"))
         self.assertFalse(re.search(by_id["xiryu-check"]["files"], "README.md"))
+        # Filenames are appended after the entry; it must end option parsing so a staged file
+        # named like a flag (`--help=x.xry`) is checked instead of short-circuiting with exit 0.
+        self.assertTrue(by_id["xiryu-check"]["entry"].split()[-1] == "--", by_id["xiryu-check"]["entry"])
+
+    @requires_cadical
+    def test_flag_shaped_filename_cannot_bypass_the_hook(self) -> None:
+        entry = ["xiryu", "check", "--"]
+        if not HOOKS_YAML.read_text(encoding="utf-8").count("entry: " + " ".join(entry) + "\n"):
+            self.fail("hook entry is not `xiryu check --`")
+        violating = "mode bmc\nsteps 2\nvar a\ninit not a\naction go: true => next.a\nforbid a\n"
+        verified = "mode bmc\nsteps 2\nvar a\ninit not a\naction stay: true => next.a == a\nforbid a\n"
+        xiryu = _native("xiryu")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "--help=bad.xry").write_text(violating, encoding="utf-8")
+            (root / "-v.xry").write_text(violating, encoding="utf-8")
+            (root / "ok.xry").write_text(verified, encoding="utf-8")
+            for files, want in ((["--help=bad.xry"], 1), (["ok.xry", "-v.xry"], 1), (["ok.xry"], 0)):
+                with self.subTest(files=files):
+                    p = subprocess.run([str(xiryu), *entry[1:], *files], cwd=root, capture_output=True, text=True, timeout=120)
+                    self.assertEqual(p.returncode, want, p.stdout + p.stderr)
+                    self.assertNotIn("usage:", p.stdout)
 
 
 if __name__ == "__main__":

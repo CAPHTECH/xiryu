@@ -16,7 +16,8 @@
 - id: xiryu-check
   name: xiryu check (.xry specs)
   description: Verify changed .xry specs with xiryu (CaDiCaL + DRAT-certified kernel).
-  entry: xiryu check
+  # `--` ends option parsing, so a staged file named like `--help=x.xry` is checked, not parsed as a flag.
+  entry: xiryu check --
   language: system
   files: \.xry$
   types: [file]
