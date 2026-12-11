@@ -77,9 +77,11 @@ from runner import XiryuError, _read_input, print_check_result, run_pipeline, ru
 #                agreement; explicit reference skipped)", `[xiryu] Assurance: translator+semantics`),
 #                INCONCLUSIVE 3 under --require-reference or outside the gate's size envelope,
 #                otherwise no verdict (ERROR 2). Every domain result has an `[xiryu] Assurance:` line.
-#   meta:        0 every mutant caught (or with --domain in default advisory mode, base VERIFIED and >=1 mutant),
-#                1 otherwise (base VIOLATION, WARN/UNDECIDED in .xry mode, or under --domain --strict any
-#                DEAD STATE/ACTION, SURVIVED without # meta:allow-redundant, VACUOUS, or INCONCLUSIVE),
+#   meta:        0 every mutant caught (with --domain: base VERIFIED, at least one check executed and no
+#                SURVIVED without # meta:allow-redundant),
+#                1 otherwise (base VIOLATION, WARN/UNDECIDED in .xry mode, any SURVIVED without
+#                # meta:allow-redundant under --domain even without --strict, or under --domain --strict
+#                any DEAD STATE/ACTION, VACUOUS, or INCONCLUSIVE),
 #                2 errors (SPEC ERROR, ERROR, DOMAIN MISMATCH, Python domain given to meta --domain),
 #                3 base VACUOUS/INCONCLUSIVE under meta --domain, 4 base REJECTED under meta --domain
 #   prove:       VERIFIED 0, REJECTED 1 (the proof term does not type-check), ERROR 2

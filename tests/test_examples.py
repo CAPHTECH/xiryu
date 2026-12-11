@@ -99,6 +99,8 @@ DECLARATIVE_EXAMPLES = {
     "infra/k8s_unsafe_extracted.dsl",
     "infra/k8s_policy_safe.dsl",
     "infra/k8s_policy_unsafe.dsl",
+    "infra/tf_split_sg_extracted.dsl",
+    "infra/tf_split_sg_policy.dsl",
     "db/expand_contract_safe.dsl",
     "db/expand_contract_unsafe.dsl",
     "db/write_skew_isolation_safe.dsl",
@@ -134,6 +136,7 @@ DOCS = {
     "infra/fixtures/k8s_deploy_unsafe.yml",
     "infra/fixtures/tf_plan_safe.json",
     "infra/fixtures/tf_plan_unsafe.json",
+    "infra/fixtures/tf_plan_split_sg.json",
     "db/sql_pr_safe/001_init.sql",
     "db/sql_pr_safe/002_expand.sql",
     "db/sql_pr_safe/003_backfill_validate.sql",
@@ -168,6 +171,7 @@ INFRA_CHECK_EXPECTED = {
     "infra/outbox_network_unsafe.dsl": ("cluster", "VIOLATION", 1),
     "infra/k8s_policy_safe.dsl": ("config_policy", "VERIFIED", 0),
     "infra/k8s_policy_unsafe.dsl": ("config_policy", "VIOLATION", 1),
+    "infra/tf_split_sg_policy.dsl": ("config_policy", "VIOLATION", 1),
 }
 
 

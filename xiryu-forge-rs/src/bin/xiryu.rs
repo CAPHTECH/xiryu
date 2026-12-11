@@ -1,4 +1,4 @@
-//! Unified native `xiryu` CLI executable (`xiryu check | meta | forge | prove | refine | structure | domain ...`).
+//! Unified native `xiryu` CLI executable (`xiryu check | meta | forge | prove | refine | structure | domain | trace ...`).
 
 use std::process::ExitCode;
 

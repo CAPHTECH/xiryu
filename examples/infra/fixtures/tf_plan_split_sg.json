@@ -1,0 +1,47 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.7.5",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_db_instance.orders",
+          "mode": "managed",
+          "type": "aws_db_instance",
+          "name": "orders",
+          "values": {
+            "engine": "postgres",
+            "instance_class": "db.t4g.medium",
+            "publicly_accessible": false,
+            "storage_encrypted": true,
+            "vpc_security_group_ids": ["sg-office-vpn", "sg-partner-api"]
+          }
+        },
+        {
+          "address": "aws_security_group.office_vpn",
+          "mode": "managed",
+          "type": "aws_security_group",
+          "name": "office_vpn",
+          "values": {
+            "id": "sg-office-vpn",
+            "ingress": [
+              {"from_port": 5432, "to_port": 5432, "protocol": "tcp", "cidr_blocks": ["0.0.0.0/1"]}
+            ]
+          }
+        },
+        {
+          "address": "aws_security_group.partner_api",
+          "mode": "managed",
+          "type": "aws_security_group",
+          "name": "partner_api",
+          "values": {
+            "id": "sg-partner-api",
+            "ingress": [
+              {"from_port": 5432, "to_port": 5432, "protocol": "tcp", "cidr_blocks": ["128.0.0.0/1"]}
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

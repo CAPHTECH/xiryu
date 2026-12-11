@@ -36,7 +36,7 @@ python3 "$XIRYU/xiryu.py" check "$XIRYU/examples/poc_approval/approval.xry"   # 
 This block is checked against the implementation in CI (`tests/test_skill_contract.py`).
 
 <!-- skill-contract:begin -->
-Pick the command by input (`python3 "$XIRYU/xiryu.py"`; the native `xiryu` binary runs `check` too, delegating `--json` / `--json-out` to `xiryu.py`, but has no `trace` yet):
+Pick the command by input (`python3 "$XIRYU/xiryu.py"`; the native `xiryu` binary runs `check` too and hands `--json` / `--json-out` and `trace` to `xiryu.py`, which needs a checkout via `XIRYU_HOME`):
 
 | Input | Command |
 | :--- | :--- |
