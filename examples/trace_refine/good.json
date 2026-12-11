@@ -1,0 +1,192 @@
+{
+ "steps": [
+  {
+   "state": {
+    "id": "REQ-1001",
+    "status": "DRAFT",
+    "requester_id": "6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a",
+    "approved_by": null,
+    "lines": [],
+    "jobs": [],
+    "updated_at": "2026-12-01T09:00:00Z"
+   }
+  },
+  {
+   "action": "add_line",
+   "state": {
+    "id": "REQ-1001",
+    "status": "DRAFT",
+    "requester_id": "6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a",
+    "approved_by": null,
+    "lines": [
+     {
+      "sku": "A-100",
+      "qty": 2,
+      "unit_price": 12.5
+     }
+    ],
+    "jobs": [],
+    "updated_at": "2026-12-01T09:01:00Z"
+   }
+  },
+  {
+   "state": {
+    "id": "REQ-1001",
+    "status": "PENDING",
+    "requester_id": "6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a",
+    "approved_by": null,
+    "lines": [
+     {
+      "sku": "A-100",
+      "qty": 2,
+      "unit_price": 12.5
+     }
+    ],
+    "jobs": [],
+    "updated_at": "2026-12-01T09:02:00Z"
+   }
+  },
+  {
+   "action": "reject",
+   "state": {
+    "id": "REQ-1001",
+    "status": "DRAFT",
+    "requester_id": "6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a",
+    "approved_by": null,
+    "lines": [
+     {
+      "sku": "A-100",
+      "qty": 2,
+      "unit_price": 12.5
+     }
+    ],
+    "jobs": [],
+    "updated_at": "2026-12-01T09:03:00Z"
+   }
+  },
+  {
+   "action": "submit",
+   "state": {
+    "id": "REQ-1001",
+    "status": "PENDING",
+    "requester_id": "6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a",
+    "approved_by": null,
+    "lines": [
+     {
+      "sku": "A-100",
+      "qty": 2,
+      "unit_price": 12.5
+     }
+    ],
+    "jobs": [],
+    "updated_at": "2026-12-01T09:04:00Z"
+   }
+  },
+  {
+   "action": "approve",
+   "state": {
+    "id": "REQ-1001",
+    "status": "APPROVED",
+    "requester_id": "6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a",
+    "approved_by": "b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b",
+    "lines": [
+     {
+      "sku": "A-100",
+      "qty": 2,
+      "unit_price": 12.5
+     }
+    ],
+    "jobs": [
+     {
+      "kind": "audit",
+      "done": false
+     },
+     {
+      "kind": "notify",
+      "done": false
+     }
+    ],
+    "updated_at": "2026-12-01T09:05:00Z"
+   }
+  },
+  {
+   "state": {
+    "id": "REQ-1001",
+    "status": "APPROVED",
+    "requester_id": "6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a",
+    "approved_by": "b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b",
+    "lines": [
+     {
+      "sku": "A-100",
+      "qty": 2,
+      "unit_price": 12.5
+     }
+    ],
+    "jobs": [
+     {
+      "kind": "audit",
+      "done": true
+     },
+     {
+      "kind": "notify",
+      "done": false
+     }
+    ],
+    "updated_at": "2026-12-01T09:06:00Z"
+   }
+  },
+  {
+   "state": {
+    "id": "REQ-1001",
+    "status": "APPROVED",
+    "requester_id": "6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a",
+    "approved_by": "b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b",
+    "lines": [
+     {
+      "sku": "A-100",
+      "qty": 2,
+      "unit_price": 12.5
+     }
+    ],
+    "jobs": [
+     {
+      "kind": "audit",
+      "done": true
+     },
+     {
+      "kind": "notify",
+      "done": true
+     }
+    ],
+    "updated_at": "2026-12-01T09:07:00Z"
+   }
+  },
+  {
+   "action": "pay",
+   "state": {
+    "id": "REQ-1001",
+    "status": "PAID",
+    "requester_id": "6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a",
+    "approved_by": "b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b",
+    "lines": [
+     {
+      "sku": "A-100",
+      "qty": 2,
+      "unit_price": 12.5
+     }
+    ],
+    "jobs": [
+     {
+      "kind": "audit",
+      "done": true
+     },
+     {
+      "kind": "notify",
+      "done": true
+     }
+    ],
+    "updated_at": "2026-12-01T09:08:00Z"
+   }
+  }
+ ]
+}

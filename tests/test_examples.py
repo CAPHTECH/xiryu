@@ -71,6 +71,14 @@ PROVE_EXPECTED = {
 }
 # Inputs exercised together by tests/test_refine.py.
 REFINE_EXAMPLE = {"refine/design.xry", "refine/requirements.xry", "refine/map.txt"}
+# Trace refinement example exercised by tests/test_trace_refine.py (`xiryu.py trace refine`).
+TRACE_REFINE_EXAMPLE = {
+    "trace_refine/approval.xry",
+    "trace_refine/obs.toml",
+    "trace_refine/good.json",
+    "trace_refine/self_approval.json",
+    "trace_refine/unknown_status.jsonl",
+}
 # Declarative DSFL examples exercised by tests/test_declarative_dsfl.py and tests/test_infra_e2e.py.
 DECLARATIVE_EXAMPLES = {
     "declarative/order_flow.toml",
@@ -170,6 +178,7 @@ class ExampleInventoryTest(unittest.TestCase):
             set(CHECK_EXPECTED)
             | set(PROVE_EXPECTED)
             | REFINE_EXAMPLE
+            | TRACE_REFINE_EXAMPLE
             | DECLARATIVE_EXAMPLES
             | PYTHON_DSFL_EXAMPLES
             | DOCS

@@ -87,6 +87,9 @@ from runner import XiryuError, _read_input, print_check_result, run_pipeline, ru
 #   trace check: CONFORMS 0 (1 with --expect-violation), PROPERTY_VIOLATED 1 (0 with --expect-violation),
 #                SPEC ERROR / ANNOTATION ERROR / ERROR 2 (CLI/input/JSON/CEX/budget errors),
 #                INVALID_TRACE 5 (trace violates init/assume/transition/lasso/fairness, always 5 even with --expect-violation)
+#   trace refine: CONFORMS 0, REFINEMENT_VIOLATED 1 (step not explained by an abstract action/stutter, rank),
+#                ERROR 2 (obs.toml/JSON/undefined path/type errors/budget), COVERAGE_INSUFFICIENT 3
+#                (--require-action-coverage), INVALID_TRACE 5 (MAP_NOT_TOTAL / UNMAPPED_FIELD projection failure)
 
 
 def main() -> None:
@@ -591,7 +594,7 @@ def main() -> None:
 
     p_trace = sub.add_parser(
         "trace",
-        help="Check runtime trace conformance against a `.xry` spec (exit 0/1/2/5)",
+        help="Check runtime traces against a `.xry` spec (check: exit 0/1/2/5; refine: exit 0/1/2/3/5)",
     )
     trace_sub = p_trace.add_subparsers(dest="trace_cmd", required=True)
     p_trace_check = trace_sub.add_parser(
@@ -624,6 +627,39 @@ def main() -> None:
         "--no-check-init",
         action="store_true",
         help="Skip `init` validation at step 0 (`assume` constraints are still checked)",
+    )
+
+    p_trace_refine = trace_sub.add_parser(
+        "refine",
+        help=(
+            "Check raw-JSON implementation traces refine a `.xry` spec through an obs.toml projection "
+            "(pure Python; dynamic conformance, not a proof; exits 0 CONFORMS, 1 REFINEMENT_VIOLATED, "
+            "2 ERROR, 3 COVERAGE_INSUFFICIENT, 5 INVALID_TRACE)"
+        ),
+    )
+    p_trace_refine.add_argument("spec", type=str, metavar="SPEC", help="Path to the abstract `.xry` spec")
+    p_trace_refine.add_argument("obs", type=str, metavar="OBS", help="Path to the observation projection (obs.toml)")
+    p_trace_refine.add_argument(
+        "traces", type=str, nargs="+", metavar="TRACE", help="Raw JSON trace file(s); '-' reads one trace from stdin"
+    )
+    p_trace_refine.add_argument("--jsonl", action="store_true", help="Parse TRACE files as JSON-lines step records")
+    p_trace_refine.add_argument(
+        "--json-out",
+        dest="json_out",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help="Write JSON report (`xiryu-trace-refine/v1`) to PATH, or '-' for stdout-only JSON",
+    )
+    p_trace_refine.add_argument(
+        "--no-check-init",
+        action="store_true",
+        help="Do not require the first state to satisfy `init` (`assume` is still checked)",
+    )
+    p_trace_refine.add_argument(
+        "--require-action-coverage",
+        action="store_true",
+        help="Exit 3 (COVERAGE_INSUFFICIENT) unless every spec action is the unique explanation of some step",
     )
 
     args = parser.parse_args()
@@ -901,6 +937,20 @@ def _dispatch(args: argparse.Namespace) -> None:
                     json_out=args.json_out,
                     expect_violation=bool(args.expect_violation),
                     check_init=not bool(args.no_check_init),
+                )
+            )
+        elif args.trace_cmd == "refine":
+            import trace_refine
+
+            sys.exit(
+                trace_refine.run_trace_refine_cli(
+                    args.spec,
+                    args.obs,
+                    list(args.traces),
+                    jsonl=bool(args.jsonl),
+                    json_out=args.json_out,
+                    check_init=not bool(args.no_check_init),
+                    require_action_coverage=bool(args.require_action_coverage),
                 )
             )
 
