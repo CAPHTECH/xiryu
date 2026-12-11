@@ -683,10 +683,6 @@ class CliTest(unittest.TestCase):
             self.assertIn(flag, proc.stdout)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # ---------------------------------------------------------------------------- #35 follow-ups
 from helpers import KERNEL_BIN, requires_cadical, requires_kernel  # noqa: E402
 
@@ -1038,3 +1034,37 @@ class NonConformanceCertificateTest(unittest.TestCase):
         self.assertIn("disagrees", tr._replay_explanation(spec, obs, proj, [None, None], wrong, check_init=True))
         proj2 = [({"ph": "a", "k": 0}, None), ({"ph": "c", "k": 0}, None)]
         self.assertIn("not admissible", tr._replay_explanation(spec, obs, proj2, [None, None], wrong, check_init=True))
+
+
+class ReviewRegression45Test(unittest.TestCase):
+    """Independent review of PR #45."""
+
+    @requires_cadical
+    @requires_kernel
+    def test_steps_0_dsl_is_refused_not_conforms(self):
+        # `steps 0`: the 1-step TV skips the step relation; this translation disagrees with the
+        # domain on steps (`steps 1` gives DOMAIN MISMATCH), so a CONFORMS here would be unsound.
+        with tempfile.TemporaryDirectory() as d:
+            dp = Path(d)
+            dsl = dp / "p.dsl"
+            dsl.write_text("mode bmc\nsteps 0\nvar x\ninit not x\ntrans next.x\nnever false\n", encoding="utf-8")
+            (dp / "obs.toml").write_text('schema = "xiryu-obs/v1"\n\n[map]\nx = "$.x"\n', encoding="utf-8")
+            (dp / "t.jsonl").write_text('{"state": {"x": false}}\n{"state": {"x": true}}\n', encoding="utf-8")
+            proc = _cli("--domain", "protocol", "--jsonl", str(dsl), str(dp / "obs.toml"), str(dp / "t.jsonl"))
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertIn("steps 0", proc.stderr)
+            self.assertNotIn("CONFORMS", proc.stdout)
+
+    def test_json_out_cannot_overwrite_a_certificate(self):
+        with tempfile.TemporaryDirectory() as d:
+            certs = Path(d) / "certs"
+            for clash in ("trace0.cnf", "trace0.drat"):
+                proc = _cli("--emit-certificate", str(certs), "--json-out", str(certs / clash),
+                            str(EX / "approval.xry"), str(EX / "obs.toml"), str(EX / "self_approval.json"))
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertIn("would overwrite a certificate", proc.stderr)
+                self.assertFalse((certs / clash).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

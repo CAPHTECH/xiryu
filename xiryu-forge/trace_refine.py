@@ -1786,7 +1786,16 @@ def load_declarative_spec(spec_path: Path, domain: str) -> tuple[bc.Spec, Any]:
     import refine
 
     dd.resolve_declarative_schema(domain, "trace refine --domain")  # names this command in its errors
-    return refine._load_spec_input(spec_path, domain, "--domain")
+    spec, decl_spec = refine._load_spec_input(spec_path, domain, "--domain")
+    if spec.mode == "bmc" and spec.steps == 0:
+        # With `steps 0` the 1-step TV skips the step relation (no step is ever taken in that BMC
+        # run), but a trace has steps: checking it against an unvalidated step relation could
+        # report CONFORMS for a translation that disagrees with the domain.  Fail closed.
+        raise runner.XiryuError(
+            f"trace refine --domain: {spec_path} has `steps 0`, so its translation validation does not "
+            "cover the step relation a trace needs; use `steps >= 1` (no verdict)"
+        )
+    return spec, decl_spec
 
 
 def _assert_no_action_refs(spec: bc.Spec) -> None:
@@ -2047,6 +2056,16 @@ def run_trace_refine_cli(
         raise runner.XiryuError("at most one of SPEC, OBS and TRACE may read stdin")
     if trace_check._is_stdin_target(spec_arg) or trace_check._is_stdin_target(obs_arg):
         raise runner.XiryuError("SPEC and OBS must be files (only TRACE may be '-')")
+
+    if certificate_dir is not None and json_out not in (None, "-"):
+        # The JSON report is written after the certificates: it must not overwrite one of them.
+        reserved = {
+            (Path(certificate_dir) / f"trace{i}{ext}").resolve()
+            for i in range(len(trace_args))
+            for ext in (".cnf", ".drat")
+        }
+        if Path(json_out).resolve() in reserved:
+            raise runner.XiryuError(f"--json-out {json_out} would overwrite a certificate file in --emit-certificate {certificate_dir}")
 
     spec_path = Path(spec_arg)
     if domain is None:
