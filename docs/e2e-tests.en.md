@@ -23,9 +23,18 @@ inside any checkout, and runs only the unpacked binaries.
 | B | `--home`: a stub `xiryu.py` that records its argv, plus Python | The probes of `tests/test_cli_coverage.py`, run against the archive binary. Every row is native or delegated as the table says. A delegated run's argv, stdout, stderr and exit code pass through unchanged. |
 | C | `--home`: a clean copy of `xiryu.py`, `xiryu-forge/` and `domains/` with no built binaries (the state right after `git clone`), plus Python | The delegated rows run for real on the archive's kernels and solver. Exit codes 0 / 1 / 3 / 5 pass through. Runs with deterministic output print the same stdout as `python3 xiryu.py` (after elapsed times are normalized) with the same exit code. |
 
-A native row in the README with no case in `native_cases()` makes the check fail. So does a delegated row
-with no entry in `FAIL_CLOSED` / `REAL_DELEGATED` (an entry is a case or the reason it is not run). Add
-one when you add a row. `--phases` takes a non-empty subset of `ABC`; anything else is a usage error
+Rows without an explicit entry (`native_cases()`, `FAIL_CLOSED`, `REAL_DELEGATED`; an entry is a case or
+the reason it is not run), for example rows that later changes add, get a generic check derived from the
+row's command words, and the run lists them in `note:` lines:
+
+- native, phase A: `xiryu <words> --help` exits 0 natively and prints `usage: xiryu <words> ...`;
+- delegated, phase A: the bare `xiryu <words>` exits 2 with empty stdout and the "runs through xiryu.py,
+  which needs a xiryu repository checkout" message;
+- delegated, phase C: `xiryu <words> --help` is delegated and prints exactly what
+  `python3 xiryu.py <words> --help` prints, both with exit 0 and a `usage:` line.
+
+A row naming a command that neither binary nor `xiryu.py` has fails these checks; it does not pass
+vacuously. An explicit case is still the stronger check, so add one when you add a row. `--phases` takes a non-empty subset of `ABC`; anything else is a usage error
 (exit 2).
 
 `domain new` (Python DSFL) does not run in phases A and C. It needs two different LLM answers, which a
@@ -82,9 +91,10 @@ The loop runs through both `python3 xiryu.py` and the native binary (which hands
 | :--- | :--- | :--- |
 | `test_archive_e2e` | archive without `xiryu-tt` | `archive: ... missing: ['xiryu-tt']` |
 | `test_archive_e2e` | `xiryu-tt` replaced by a script that passes the protocol handshake and refuses every proof | only the native `prove` row fails (exit 1, want 0) |
-| `test_archive_e2e` | README: a native row with no case / `domain init` flipped to delegated / a wrong demo exit code | `phase A native: README native rows ...` / `phase A fail-closed: ...` / `phase A demo: ...` |
+| `test_archive_e2e` | README: a native row `domain gc` (no such command) / `domain init` flipped to delegated / a wrong demo exit code | `phase A native ... (generic)` (`domain gc --help` exits 2) / `phase A fail-closed ... (generic)` (`domain init` is not delegated) / `phase A demo: ...` |
 | `test_archive_e2e` | native binary without the kernel hand-off | `DelegationHandsArchiveKernelsTest` fails; phase C reports `check --json-out`, `refine` and `structure` exiting 2 |
 | `test_archive_e2e` | hand-off that ignores the checkout's own kernel build | `DelegationHandsArchiveKernelsTest` fails (the archive's `xiryu-tt` ran although the checkout has a debug build) |
+| `test_archive_e2e` | README rows a later change might add: `frobnicate` (no such command) / `trace frob` (delegated, but not a `xiryu.py` command) / `trace refine` (again) (real) | `frobnicate` fails the generic checks of phases A and C; `trace frob` fails phase C; the real row passes and is listed in the notes. With the phase C comparison disabled, or the phase A message requirement dropped, this test fails |
 | `test_archive_e2e` | `domain extract -o` that prints success and exits 0 but writes nothing | a `phase A demo:` problem saying `domain extract` did not write the file, and the next demo step fails |
 | `test_agent_loop_e2e` | `check --json` result without `violated` | `LoopError: VIOLATION without a 'violated' property` |
 | `test_agent_loop_e2e` | counterexample trace missing its last step | `LoopError: counterexample not reproduced` (`trace check` says `CONFORMS`) |

@@ -106,8 +106,12 @@ class ArchiveE2ETest(unittest.TestCase):
         d = self.tmp / "broken"
         d.mkdir()
         probs = e2e.run_e2e(repack(self.archive, d, {"xiryu-tt": fake}), REPO, phases="A")
-        self.assertTrue(probs)
-        self.assertTrue(all("native `prove`" in p for p in probs), probs)
+        baseline = e2e.run_e2e(self.archive, REPO, phases="A")
+        want = "phase A native `prove` `xiryu prove --equiv a and b b and a`: exit 1, want 0"
+        self.assertFalse([p for p in baseline if p.startswith(want)], baseline)
+        self.assertTrue([p for p in probs if p.startswith(want)], probs)
+        # Only the injected fault is new: every other native row still passes.
+        self.assertEqual([p for p in probs if p not in baseline and "native `prove`" not in p], [], probs)
 
     def test_fault_extract_that_writes_nothing_is_caught(self):
         # `domain extract -o` prints the README's success line and exits 0 but writes no file; the
@@ -130,6 +134,30 @@ class ArchiveE2ETest(unittest.TestCase):
             with self.subTest(bad), self.assertRaises(ValueError):
                 e2e.run_e2e(self.archive, REPO, phases=bad)
 
+    def test_delegated_rows_added_later_get_a_generic_check(self):
+        # Rows other changes may add: a real xiryu.py command passes through the generic checks (and is
+        # listed in the notes); a command xiryu.py does not have fails them instead of passing vacuously.
+        anchor = "| `trace refine` | delegated |"
+        extra = ("| `trace refine` (again) | delegated | |\n| `frobnicate` | delegated | |\n"
+                 "| `trace frob` | delegated | |\n")
+        self.assertEqual(self.readme.count(anchor), 1)
+        text = self.readme.replace(anchor, extra + anchor, 1)
+        notes: list[str] = []
+        probs = e2e.run_e2e(self.archive, REPO, phases="AC", readme=text, quick=True, notes=notes)
+        # Other rows of the README may be generic too (rows added after this test); only ours are judged.
+        for prefix in ("phase A fail-closed: generic check", "phase C: generic check"):
+            note = [n for n in notes if n.startswith(prefix)]
+            self.assertEqual(len(note), 1, notes)
+            for cell in ("`trace refine` (again)", "`frobnicate`", "`trace frob`"):
+                self.assertIn(repr(cell), note[0])
+        heads = sorted(p.split(":")[0] for p in probs)
+        self.assertEqual(heads, [
+            "phase A fail-closed `frobnicate` (generic) `xiryu frobnicate`",  # native: unknown subcommand
+            "phase A fail-closed `frobnicate` (generic) `xiryu frobnicate`",
+            "phase C `frobnicate` `xiryu frobnicate --help` (generic)",
+            "phase C `trace frob` `xiryu trace frob --help` (generic)",  # delegated, but xiryu.py has no such command
+        ], probs)
+
     def test_fault_readme_drift_is_caught(self):
         # A new native row without an archive case, a row flipped to delegated, and a wrong demo exit code.
         added = self.readme.replace(
@@ -139,8 +167,8 @@ class ArchiveE2ETest(unittest.TestCase):
         demo = self.readme.replace("[domain-extract] Wrote examples/infra/tf_split_sg_extracted.dsl\n$ echo $?\n0",
                                    "[domain-extract] Wrote examples/infra/tf_split_sg_extracted.dsl\n$ echo $?\n3", 1)
         for label, text, want in (
-            ("added", added, "phase A native: README native rows"),
-            ("flipped", flipped, "phase A fail-closed: README delegated rows"),
+            ("added", added, "phase A native `domain gc` `xiryu domain gc --help` (generic): exit 2"),
+            ("flipped", flipped, "phase A fail-closed `domain init` (generic)"),
             ("demo", demo, "phase A demo:"),
         ):
             with self.subTest(label):

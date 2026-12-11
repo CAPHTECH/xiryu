@@ -13,17 +13,19 @@ A. Archive only: no checkout, no Python on PATH, no XIRYU_* variable, no cadical
      normalized) and exit codes (declarative DSFL templates `cluster` / `config_policy` and `domain
      extract terraform`); `-o` targets are deleted from the demo copy first, so they must be written.
    * Every **native** row of the README cli-coverage table runs natively with a pinned exit code and
-     output. A native row with no case in native_cases() is reported, so a new row needs a case here.
+     output (rows without a case in native_cases(): `<words> --help` must print native usage).
    * The **delegated** rows fail closed: exit 2, empty stdout, stderr naming the missing checkout
      (`domain list` with Python DSFLs falls back to the native listing, as the table says, and
-     `domain new` (Python DSFL) is not run: see FAIL_CLOSED).
+     `domain new` (Python DSFL) is not run: see FAIL_CLOSED). Rows without an entry, e.g. ones a
+     later change adds, are checked generically from their command words and listed as notes.
 B. --home: a stub checkout whose xiryu.py records its argv, plus Python. tests/test_cli_coverage.py's
    probes run against the archive binary: every row is native or delegated exactly as documented, and
    a delegated run's argv, stdout, stderr and exit code pass through unchanged.
 C. --home: a clean copy of the checkout's Python sources (xiryu.py, xiryu-forge/, domains/; no built
    binaries, as after `git clone`), plus Python. The delegated rows run for real on the archive's
    kernels and solver; exit codes 0 / 1 / 3 / 5 pass through, and deterministic runs print the
-   same stdout (elapsed times normalized) and exit code as `python3 xiryu.py`.
+   same stdout (elapsed times normalized) and exit code as `python3 xiryu.py`. A delegated row without
+   a real case: `<words> --help` must be delegated and print what `python3 xiryu.py <words> --help` does.
 
 `--phases` is a non-empty subset of ABC (default ABC).
 
@@ -253,11 +255,41 @@ def case_problems(label: str, case: Case, proc, work: Path) -> list[str]:
     return probs
 
 
-def rows_problems(rows: dict[str, str], cases: dict, mode: str, what: str) -> list[str]:
-    want = {c for c, m in rows.items() if m == mode}
-    if set(cases) != want:
-        return [f"{what}: README {mode} rows {sorted(want)} != cases {sorted(cases)}"]
+def plan_rows(rows: dict[str, str], explicit: dict, mode: str, what: str, notes: list[str]) -> tuple[list[str], list[str]]:
+    """README rows of `mode` with an explicit entry, and those without one (checked generically).
+    Rows added by later changes need no edit here: they get the generic check, listed in `notes`.
+    Explicit entries for rows the README no longer has in `mode` are listed in `notes` too."""
+    want = [c for c, m in rows.items() if m == mode]
+    generic = [c for c in want if c not in explicit]
+    if generic:
+        notes.append(f"{what}: generic check for {mode} rows without an explicit case: {generic}")
+    unused = sorted(set(explicit) - set(want))
+    if unused:
+        notes.append(f"{what}: explicit entries for rows not {mode} in the README (unused): {unused}")
+    return [c for c in want if c in explicit], generic
+
+
+def row_words(cell: str) -> list[str]:
+    """Command words of a coverage row (`trace attest` -> ["trace", "attest"]); [] if none."""
+    words = cov.base_command(cell).split()
+    return words if all(w.replace("-", "").isalnum() for w in words) else []
+
+
+def generic_native(label: str, words: list[str], proc) -> list[str]:
+    """A native row without a case: `<words> --help` runs natively (no Python here) and prints usage."""
+    where = f"{label} `xiryu {' '.join(words)} --help` (generic)"
+    usage = f"usage: xiryu {' '.join(words)}"
+    if not words:
+        return [f"{label}: no command words in the row"]
+    if proc.returncode != 0 or not proc.stdout.startswith(usage) or NOT_NATIVE in proc.stderr:
+        return [f"{where}: exit {proc.returncode}, want 0 and stdout starting {usage!r}\n"
+                f"--- stdout\n{proc.stdout}--- stderr\n{proc.stderr}"]
     return []
+
+
+def generic_fail_closed(words: list[str]) -> Case:
+    """A delegated row without a case: the bare command fails closed naming the missing checkout."""
+    return Case(words, 2, err=(NOT_NATIVE, NO_CHECKOUT), empty_stdout=True)
 
 
 def _write_work(work: Path) -> None:
@@ -272,7 +304,7 @@ def _write_work(work: Path) -> None:
 # --- phases -----------------------------------------------------------------------------------------
 
 
-def phase_a(dist: Path, exe: str, root: Path, readme: str) -> list[str]:
+def phase_a(dist: Path, exe: str, root: Path, readme: str, notes: list[str]) -> list[str]:
     xiryu = dist / f"xiryu{exe}"
     env = _env(python=False)
     probs = []
@@ -302,18 +334,31 @@ def phase_a(dist: Path, exe: str, root: Path, readme: str) -> list[str]:
     _write_work(work)
     rows = cov.coverage(readme)
     cases = native_cases(lambda f: _cat_cmd(work / f))
-    probs += rows_problems(rows, cases, "native", "phase A native")
-    probs += rows_problems(rows, FAIL_CLOSED, "delegated", "phase A fail-closed")
-    for label, lst in cases.items():
-        for case in lst:
+    bad = [c for c, m in rows.items() if m not in ("native", "delegated")]
+    probs += [f"phase A: README row {c}: mode is neither native nor delegated" for c in bad]
+    explicit, generic = plan_rows(rows, cases, "native", "phase A native", notes)
+    for label in explicit:
+        for case in cases[label]:
             _clear(work, case)
             p = _run(xiryu, case.argv, env, work, case.stdin)
             probs += case_problems(f"phase A native {label}", case, p, work)
             if NOT_NATIVE in p.stderr or cov.STUB_MARK in p.stdout:
                 probs.append(f"phase A native {label}: was delegated")
-    for label, case in FAIL_CLOSED.items():
+    for label in generic:
+        words = row_words(label)
+        probs += generic_native(f"phase A native {label}", words, _run(xiryu, [*words, "--help"], env, work))
+    explicit, generic = plan_rows(rows, FAIL_CLOSED, "delegated", "phase A fail-closed", notes)
+    for label in explicit:
+        case = FAIL_CLOSED[label]
         if isinstance(case, Case):
             probs += case_problems(f"phase A fail-closed {label}", case, _run(xiryu, case.argv, env, work), work)
+    for label in generic:
+        words = row_words(label)
+        if not words:
+            probs.append(f"phase A fail-closed {label}: no command words in the row")
+            continue
+        case = generic_fail_closed(words)
+        probs += case_problems(f"phase A fail-closed {label} (generic)", case, _run(xiryu, case.argv, env, work), work)
     return probs
 
 
@@ -340,7 +385,8 @@ def phase_b(dist: Path, exe: str, root: Path, readme: str) -> list[str]:
     return [f"phase B: {p}" for p in cov.probe_problems(cov.coverage(readme), observed, probe_map)]
 
 
-def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, quick: bool = False) -> list[str]:
+def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: list[str],
+            quick: bool = False) -> list[str]:
     clean = root / "checkout"
     clean.mkdir()
     shutil.copy2(home / "xiryu.py", clean / "xiryu.py")
@@ -351,11 +397,13 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, quick: bo
     _write_work(work)
     for src, dst in PHASE_C_DATA.items():
         shutil.copyfile(home / src, work / dst)
-    probs = rows_problems(cov.coverage(readme), REAL_DELEGATED, "delegated", "phase C")
+    probs: list[str] = []
+    explicit, generic = plan_rows(cov.coverage(readme), REAL_DELEGATED, "delegated", "phase C", notes)
     env = _env(python=True, extra={"XIRYU_HOME": str(clean), "XIRYU_PYTHON": sys.executable})
     ref_env = dict(env, XIRYU_KERNEL=str(dist / f"xiryu-kernel{exe}"), XIRYU_TT=str(dist / f"xiryu-tt{exe}"),
                    XIRYU_CADICAL=str(dist / f"cadical{exe}"))
-    for label, lst in REAL_DELEGATED.items():
+    for label in explicit:
+        lst = REAL_DELEGATED[label]
         if isinstance(lst, str):
             continue
         for case in lst:
@@ -369,6 +417,20 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, quick: bo
                 if (p.returncode, cov._norm(p.stdout)) != (r.returncode, cov._norm(r.stdout)):
                     probs.append(f"phase C {label} `{' '.join(case.argv)}`: archive gave exit {p.returncode}, "
                                  f"xiryu.py exit {r.returncode}\n--- archive\n{p.stdout}--- xiryu.py\n{r.stdout}")
+    # A delegated row without a real case: `<words> --help` is delegated and prints exactly what
+    # xiryu.py prints for it (exit 0, an argparse usage line), so the command exists in xiryu.py.
+    for label in generic:
+        words = row_words(label)
+        if not words:
+            probs.append(f"phase C {label}: no command words in the row")
+            continue
+        argv = [*words, "--help"]
+        p = _run(dist / f"xiryu{exe}", argv, env, work)
+        r = _run([sys.executable, str(clean / "xiryu.py")], argv, ref_env, work)
+        if (p.returncode, r.returncode) != (0, 0) or p.stdout != r.stdout or "usage:" not in p.stdout:
+            probs.append(f"phase C {label} `xiryu {' '.join(argv)}` (generic): archive exit {p.returncode}, "
+                         f"xiryu.py exit {r.returncode}, want both 0 with the same usage text\n--- archive\n"
+                         f"{p.stdout}{p.stderr}--- xiryu.py\n{r.stdout}{r.stderr}")
     return probs
 
 
@@ -380,7 +442,7 @@ def _inside_checkout(path: Path) -> Path | None:
 
 
 def run_e2e(archive: Path, home: Path | None = None, phases: str = "ABC", readme: str | None = None,
-            log=None, quick: bool = False) -> list[str]:
+            log=None, quick: bool = False, notes: list[str] | None = None) -> list[str]:
     """All problems found (empty = the archive passed). `phases`: a non-empty subset of "ABC".
     `readme` overrides README.md (fault injection); `quick` leaves out the phase C cases that run a
     live Python DSFL gate (the --fast suite does)."""
@@ -403,18 +465,22 @@ def run_e2e(archive: Path, home: Path | None = None, phases: str = "ABC", readme
         found = _inside_checkout(dist)
         if found:
             return [f"archive extracted below a checkout ({found}); set TMPDIR outside any xiryu checkout"]
-        todo = [("A", lambda: phase_a(dist, exe, root, text))]
+        notes = [] if notes is None else notes
+        todo = [("A", lambda: phase_a(dist, exe, root, text, notes))]
         if home is not None:
             todo += [("B", lambda: phase_b(dist, exe, root, text)),
-                     ("C", lambda: phase_c(dist, exe, root, text, home.resolve(), quick))]
+                     ("C", lambda: phase_c(dist, exe, root, text, home.resolve(), notes, quick))]
         elif set(phases) - {"A"}:
             probs.append("phases B and C need --home (a xiryu checkout)")
         for name, fn in todo:
             if name not in phases:
                 continue
             t0 = time.monotonic()
+            seen = len(notes)
             got = fn()
             if log:
+                for n in notes[seen:]:
+                    log(f"[archive-e2e] note: {n}")
                 log(f"[archive-e2e] phase {name}: {'ok' if not got else f'{len(got)} problem(s)'} "
                     f"({time.monotonic() - t0:.1f}s)")
             probs += got
