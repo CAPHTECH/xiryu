@@ -1,0 +1,25 @@
+# Observation projection for an interleaved multi-request E2E log (e2e_partitioned.jsonl) against approval.xry.
+# Each record is a snapshot of one request read in one database transaction; `partition_by` splits the log per request.
+schema = "xiryu-obs/v1"
+partition_by = "$.id"
+
+# `audited` is not visible in the snapshot; trace refine tracks every value consistent with the trace.
+hidden = ["audited"]
+
+# Internal (stuttering) steps must strictly decrease this ranking (StutterDecreases); it must stay >= 0.
+rank = "count($.jobs, not @.done)"
+
+# Fields deliberately not projected (every other JSON value must be read by some expression).
+ignore = ["$.updated_at"]
+
+[map]
+st = 'case { $.status == "DRAFT" -> draft; $.status == "PENDING" -> submitted; $.status == "APPROVED" -> approved; $.status == "PAID" -> paid }'
+sod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'
+ever_rejected = "ghost.was_rejected"
+lines = "len($.lines)"
+
+# History variable: the implementation overwrites `status`, so remember a PENDING -> DRAFT return here.
+[ghost.was_rejected]
+type = "bool"
+init = "false"
+next = 'ghost.was_rejected or ($prev.status == "PENDING" and $.status == "DRAFT")'

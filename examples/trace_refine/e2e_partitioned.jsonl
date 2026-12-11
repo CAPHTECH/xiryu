@@ -1,0 +1,10 @@
+{"state": {"id": "REQ-1", "status": "DRAFT", "requester_id": "u-1", "approved_by": null, "lines": [], "jobs": [], "updated_at": "t"}}
+{"state": {"id": "REQ-2", "status": "DRAFT", "requester_id": "u-1", "approved_by": null, "lines": [], "jobs": [], "updated_at": "t"}}
+{"action": "add_line", "state": {"id": "REQ-1", "status": "DRAFT", "requester_id": "u-1", "approved_by": null, "lines": [{"sku": "A"}], "jobs": [], "updated_at": "t"}}
+{"action": "submit", "outcome": "rejected", "state": {"id": "REQ-2", "status": "DRAFT", "requester_id": "u-1", "approved_by": null, "lines": [], "jobs": [], "updated_at": "t"}}
+{"action": "submit", "state": {"id": "REQ-1", "status": "PENDING", "requester_id": "u-1", "approved_by": null, "lines": [{"sku": "A"}], "jobs": [], "updated_at": "t"}}
+{"action": "approve", "state": {"id": "REQ-1", "status": "APPROVED", "requester_id": "u-1", "approved_by": "u-2", "lines": [{"sku": "A"}], "jobs": [], "updated_at": "t"}}
+{"action": "pay", "outcome": "rejected", "state": {"id": "REQ-1", "status": "APPROVED", "requester_id": "u-1", "approved_by": "u-2", "lines": [{"sku": "A"}], "jobs": [], "updated_at": "t"}}
+{"action": "add_line", "state": {"id": "REQ-2", "status": "DRAFT", "requester_id": "u-1", "approved_by": null, "lines": [{"sku": "A"}], "jobs": [], "updated_at": "t"}}
+{"action": "audit", "state": {"id": "REQ-1", "status": "APPROVED", "requester_id": "u-1", "approved_by": "u-2", "lines": [{"sku": "A"}], "jobs": [], "updated_at": "t"}}
+{"action": "pay", "state": {"id": "REQ-1", "status": "PAID", "requester_id": "u-1", "approved_by": "u-2", "lines": [{"sku": "A"}], "jobs": [], "updated_at": "t"}}

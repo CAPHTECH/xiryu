@@ -81,6 +81,8 @@ TRACE_REFINE_EXAMPLE = {
     "trace_refine/approval.dsl",
     "trace_refine/obs_dsl.toml",
     "trace_refine/good_dsl.jsonl",
+    "trace_refine/obs_e2e.toml",
+    "trace_refine/e2e_partitioned.jsonl",
 }
 # Declarative DSFL examples exercised by tests/test_declarative_dsfl.py and tests/test_infra_e2e.py.
 DECLARATIVE_EXAMPLES = {

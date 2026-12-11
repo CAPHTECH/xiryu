@@ -442,12 +442,17 @@ class CliCoverageContractTest(unittest.TestCase):
                 observed["trace check"][status] = proc.returncode
             tdir = EXAMPLES / "trace_refine"
             sp, obs = str(tdir / "approval.xry"), str(tdir / "obs.toml")
+            pspec, pobs, ptr = t / "p.xry", t / "p.toml", t / "p.json"
+            pspec.write_text("mode bmc\nsteps 2\nvar x\ninit not x\naction go: not x => next.x\nforbid x\n", encoding="utf-8")
+            pobs.write_text('schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n', encoding="utf-8")
+            ptr.write_text(json.dumps({"steps": [{"state": {"x": False}}, {"state": {"x": True}, "action": "go"}]}), encoding="utf-8")
             for status, args in (
                 ("CONFORMS", [sp, obs, str(tdir / "good.json")]),
                 ("REFINEMENT_VIOLATED", [sp, obs, str(tdir / "self_approval.json")]),
                 ("INVALID_TRACE", ["--jsonl", sp, obs, str(tdir / "unknown_status.jsonl")]),
                 ("COVERAGE_INSUFFICIENT", ["--require-action-coverage", sp, obs, str(tdir / "good.json")]),
                 ("ERROR", [sp, str(t / "missing.toml"), str(tdir / "good.json")]),
+                ("PROPERTY_VIOLATED", ["--check-properties", str(pspec), str(pobs), str(ptr)]),
             ):
                 proc = run_cli("trace", "refine", *args)
                 if status != "ERROR":
