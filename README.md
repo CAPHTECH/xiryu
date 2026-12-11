@@ -123,7 +123,7 @@ xiryu check path/to/spec.xry
 Every GitHub Release (from the first release after v0.3.2) publishes **one archive per platform**,
 `xiryu-<platform>.tar.gz` (`xiryu-windows-x86_64.zip` on Windows), plus `SHA256SUMS.txt` (mise verifies it).
 Each archive is flat and contains `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, a pinned `cadical`
-(`.exe` on Windows), `THIRD_PARTY_LICENSES` (CaDiCaL's MIT license) and `LICENSE`. Linux binaries are fully static
+(`.exe` on Windows), `THIRD_PARTY_LICENSES` (licenses of CaDiCaL and of the third-party code linked into the binaries) and `LICENSE`. Linux binaries are fully static
 (musl), so they also run on Alpine and old glibc distributions; the macOS `cadical` is a universal binary linked only
 against system libraries. `xiryu` finds `cadical`, `xiryu-kernel` and `xiryu-tt` next to itself, so extracting the
 archive anywhere and putting the directory on `PATH` is equivalent to the mise install. The release workflow
@@ -553,6 +553,7 @@ python3 tests/differential/calibrate.py --count 2000 --seed 3
   ```
 
   Any verdict other than `VERIFIED` (exit 0) fails the commit.
+* **Release checklist**: [docs/release-checklist.md](docs/release-checklist.md)
 
 ## Using xiryu from AI Agents
 

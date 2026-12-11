@@ -5,7 +5,7 @@ One archive per platform carries everything needed to verify specs without Pytho
 or a separately installed solver (flat layout, no sub-directories):
 
     xiryu, xiryu-forge, xiryu-kernel, xiryu-tt, cadical   (`.exe` on Windows)
-    THIRD_PARTY_LICENSES                                  (CaDiCaL MIT license, verbatim)
+    THIRD_PARTY_LICENSES                                  (CaDiCaL, Rust std, musl, ... licenses)
     LICENSE                                               (xiryu, Apache-2.0)
 
 Archive names: ``xiryu-<platform>.tar.gz`` (Linux / macOS) and ``xiryu-<platform>.zip``
@@ -28,6 +28,7 @@ import gzip
 import hashlib
 import io
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -51,6 +52,30 @@ BINARIES = ("xiryu", "xiryu-forge", "xiryu-kernel", "xiryu-tt", "cadical")
 TEXT_FILES = ("THIRD_PARTY_LICENSES", "LICENSE")
 THIRD_PARTY_LICENSES = HERE / "THIRD_PARTY_LICENSES"
 CADICAL_SHA = "f13d74439a5b5c963ac5b02d05ce93a8098018b8"
+# Third-party components the release binaries bundle or statically link (Issue #34). Each must
+# have a section in THIRD_PARTY_LICENSES whose heading line starts with the name and whose body
+# carries a license text. See docs/release-checklist.md.
+LICENSE_COMPONENTS = (
+    "CaDiCaL SAT solver",
+    "Rust standard library",
+    "Rust compiler-builtins",
+    "Rust standard library dependencies",
+    "musl libc",
+    "LLVM libunwind",
+    "GCC runtime libraries",
+    "MinGW-w64 runtime",
+)
+# A license text that could not be obtained is marked with this string; packaging fails while
+# any such marker remains (fail closed instead of shipping an incomplete notice file).
+LICENSE_TEXT_MISSING = "[LICENSE-TEXT-MISSING]"
+# Phrases of the license grants the sections quote; every section and `=== ` entry needs one.
+_LICENSE_GRANTS = (
+    "Permission is hereby granted",
+    "Apache License",
+    "Redistribution and use in source and binary forms",
+    "GCC RUNTIME LIBRARY EXCEPTION",
+)
+_MIN_SECTION_LINES = 15
 
 # Fixed timestamp so the same inputs give byte-identical archives (SOURCE_DATE_EPOCH wins).
 DEFAULT_EPOCH = 315532800  # 1980-01-01, the earliest time a zip entry can carry
@@ -97,9 +122,117 @@ def _epoch() -> int:
     return int(raw) if raw else DEFAULT_EPOCH
 
 
+def license_sections(text: str) -> dict[str, list[str]]:
+    """Split THIRD_PARTY_LICENSES into {component: body lines}. A section starts at a line whose
+    text before two spaces + "(" is a LICENSE_COMPONENTS name and runs to the next such line
+    (license texts contain their own ---- / ==== rulers, so rulers are not used as delimiters)."""
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in text.replace("\r\n", "\n").split("\n"):
+        name = line.split("  (")[0].strip()
+        if name in LICENSE_COMPONENTS:
+            if name in sections:
+                raise PackagingError(f"{THIRD_PARTY_LICENSES}: duplicate section {name!r}")
+            current = name
+            sections[name] = []
+        elif current is not None:
+            sections[current].append(line)
+    return sections
+
+
+def check_license_file(text: str) -> None:
+    """Fail closed unless every component has a section with a license text in it."""
+    if LICENSE_TEXT_MISSING in text:
+        raise PackagingError(
+            f"{THIRD_PARTY_LICENSES} still contains {LICENSE_TEXT_MISSING}: a required license text is missing"
+        )
+    sections = license_sections(text)
+    missing = [c for c in LICENSE_COMPONENTS if c not in sections]
+    if missing:
+        raise PackagingError(f"{THIRD_PARTY_LICENSES} has no section for: {', '.join(missing)}")
+    for name, body in sections.items():
+        joined = "\n".join(body)
+        if len([l for l in body if l.strip()]) < _MIN_SECTION_LINES or not any(g in joined for g in _LICENSE_GRANTS):
+            raise PackagingError(f"{THIRD_PARTY_LICENSES}: section {name!r} has no license text")
+        entries = re.split(r"(?m)^(=== .*)$", joined)
+        for head, entry in zip(entries[1::2], entries[2::2]):
+            if not any(g in entry for g in _LICENSE_GRANTS):
+                raise PackagingError(f"{THIRD_PARTY_LICENSES}: entry {head!r} has no license text")
+
+
+_CRATE_DIR_RE = re.compile(
+    rb"(?:[/\\]rust[/\\]deps|[/\\]\.?cargo[/\\]registry[/\\](?:src[/\\])?[^/\\\x00-\x20\"'*<>|]+)"
+    rb"[/\\]([^/\\\x00-\x20\"'*<>|]*)"
+)
+_LIBRARY_DIR_RE = re.compile(
+    rb"[/\\]rustc[/\\][0-9a-f]{40}[/\\]library[/\\]([^/\\\x00-\x20\"'*<>|]*)"
+    rb"(?:[/\\][^/\\\x00-\x20\"'*<>|]+[/\\]\.\.[/\\]\.\.[/\\]([^/\\\x00-\x20\"'*<>|]*))?"
+)
+_CRATE_RE = re.compile(r"([A-Za-z0-9_][A-Za-z0-9_-]*?)-(\d+\.\d+\.\d+)(?:[-+][0-9A-Za-z.+-]*)?")
+_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
+
+
+def embedded_rust_sources(data: bytes) -> tuple[set[str], set[str], set[str]]:
+    """Source paths the Rust toolchain embedded in a binary (panic locations, symbols).
+
+    Returns (crates.io crate names, rustc library/ component names, unparseable segments).
+    Recognizes remapped `/rust/deps/<crate>-<ver>`, `/cargo/registry/<hash>/<crate>-<ver>`,
+    unremapped `.../.cargo/registry/src/<index>/<crate>-<ver>`, `/rustc/<sha>/library/<dir>`
+    (including `library/std/src/../../backtrace`), with `/` or `\\` separators."""
+    crates: set[str] = set()
+    library: set[str] = set()
+    bad: set[str] = set()
+    for m in _CRATE_DIR_RE.finditer(data):
+        seg = m.group(1).decode("latin-1")
+        c = _CRATE_RE.match(seg)
+        if c:
+            crates.add(c.group(1))
+        else:
+            bad.add(m.group(0).decode("latin-1"))
+    for m in _LIBRARY_DIR_RE.finditer(data):
+        for g in m.groups():
+            if g is None:
+                continue
+            seg = g.decode("latin-1")
+            n = _NAME_RE.match(seg)
+            if n and n.group(0) == seg:
+                library.add(seg)
+            else:
+                bad.add(m.group(0).decode("latin-1"))
+    return crates, library, bad
+
+
+def licensed_rust_sources(text: str) -> tuple[set[str], set[str]]:
+    """(crate names with a `=== <name> ` entry, library/ dirs named on `Covers library/:` lines)."""
+    crates = set(re.findall(r"(?m)^=== ([A-Za-z0-9_-]+) ", text))
+    library: set[str] = set()
+    for line in re.findall(r"(?m)^Covers library/:(.*)$", text):
+        library.update(x.strip() for x in line.split(",") if x.strip())
+    return crates, library
+
+
+def audit_rust_binaries(binaries: list[Path], text: str) -> None:
+    """Fail closed if a binary embeds a crate / library component without a license entry, or a
+    crate path this parser cannot read."""
+    lic_crates, lic_library = licensed_rust_sources(text)
+    problems: list[str] = []
+    for b in binaries:
+        crates, library, bad = embedded_rust_sources(b.read_bytes())
+        for c in sorted(crates - lic_crates):
+            problems.append(f"{b.name}: crate {c!r} is not in THIRD_PARTY_LICENSES")
+        for d in sorted(library - lic_library):
+            problems.append(f"{b.name}: library/{d} is not covered by THIRD_PARTY_LICENSES")
+        for x in sorted(bad):
+            problems.append(f"{b.name}: unparseable embedded source path {x!r}")
+    if problems:
+        raise PackagingError("license audit failed:\n  " + "\n  ".join(problems))
+
+
 def _check_license_text(cadical: Path) -> None:
-    """THIRD_PARTY_LICENSES must quote the built CaDiCaL revision's LICENSE verbatim."""
+    """THIRD_PARTY_LICENSES must quote the built CaDiCaL revision's LICENSE verbatim and have a
+    license text for every component."""
     text = THIRD_PARTY_LICENSES.read_text(encoding="utf-8")
+    check_license_file(text)
     if CADICAL_SHA not in text:
         raise PackagingError(f"{THIRD_PARTY_LICENSES} does not name pinned CaDiCaL revision {CADICAL_SHA}")
     lic = cadical.with_name(cadical.name + ".LICENSE")
@@ -126,6 +259,8 @@ def package(platform: str, kernel_dir: Path, forge_dir: Path, cadical: Path, out
         if not src.is_file():
             raise PackagingError(f"missing input for {name}: {src}")
     _check_license_text(cadical)
+    rust_bins = [sources[n] for n in sorted(sources) if n in set(binary_names(platform)) and not n.startswith("cadical")]
+    audit_rust_binaries(rust_bins, THIRD_PARTY_LICENSES.read_text(encoding="utf-8"))
 
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / archive_name(platform)
@@ -199,7 +334,26 @@ def verify(archive: Path, platform: str | None = None) -> list[str]:
         raise PackagingError(
             f"{archive.name}: member set mismatch (unexpected: {extra or 'none'}, missing: {missing or 'none'})"
         )
+    _verify_license_members(archive, plat)
     return sorted(seen)
+
+
+def _read_member(archive: Path, plat: str, name: str) -> bytes:
+    if is_windows(plat):
+        with zipfile.ZipFile(archive) as zf:
+            return zf.read(name)
+    with tarfile.open(archive, "r:gz") as tf:
+        f = tf.extractfile(name)
+        assert f is not None
+        return f.read()
+
+
+def _verify_license_members(archive: Path, plat: str) -> None:
+    """The archived notice files must be byte-identical to this checkout's and complete."""
+    for name, src in (("THIRD_PARTY_LICENSES", THIRD_PARTY_LICENSES), ("LICENSE", REPO / "LICENSE")):
+        if _read_member(archive, plat, name) != src.read_bytes():
+            raise PackagingError(f"{archive.name}: {name} differs from {src}")
+    check_license_file(_read_member(archive, plat, "THIRD_PARTY_LICENSES").decode("utf-8"))
 
 
 def _extract(archive: Path, dest: Path) -> None:
