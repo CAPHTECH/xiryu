@@ -1059,13 +1059,13 @@ def read_dsl_annotations(
                     line=entry["line"],
                     doc_label=entry["doc_label"],
                     id=entry["id"],
-                    values=entry["values"],
+                    values=dict(entry["values"]) if entry["values"] is not None else None,
                     ref=entry["ref"],
                     src=entry["src"],
                     role=None,
                     api=None,
                     params=(),
-                    ext=entry["ext"],
+                    ext=dict(entry["ext"]),
                 )
         elif entry["target_kind"] == "action" and tname is not None:
             by_action[tname] = ann

@@ -549,6 +549,22 @@ forbid false
         self.assertEqual(rep_ox["reason_code"], "EFFECT_MISMATCH")
         self.assertTrue(rep_ox["diagnostic"]["fireable"])
 
+        # Enum negated literal pruning (`next.e != a` shrinks `{a,b,c}` -> `{b,c}`; inverting would yield `{a}` & UNSAT!)
+        spec_enum_neg = """\
+mode bmc
+steps 1
+enum e = a | b | c
+init e == a
+action ok_neg_enum: true => next.e != a and next.e == b
+forbid false
+"""
+        rep_en = trace_check.check_trace(
+            spec_enum_neg,
+            json.dumps({"steps": [{"state": {"e": "a"}}, {"action": "ok_neg_enum", "state": {"e": "a"}}]}),
+        )
+        self.assertEqual(rep_en["reason_code"], "EFFECT_MISMATCH")
+        self.assertTrue(rep_en["diagnostic"]["fireable"])
+
 
 class ReasonCodesAndModesTest(unittest.TestCase):
     def test_all_10_reason_codes_and_edge_before_later_assume(self):
@@ -897,6 +913,163 @@ class PrivateApiAndFaultInjectionTest(unittest.TestCase):
         with mock.patch("trace_check._assign_fair_actions", return_value=("fair", {})):
             with self.assertRaises(AssertionError):
                 check_unfair()
+
+
+class AnnotationIntegrationTest(unittest.TestCase):
+    """Acceptance tests for Issue #13: integrating `annotation_reader` into `xiryu.py trace check`."""
+
+    def test_included_property_annotations_appear_in_json_and_text_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            (root / "sub").mkdir()
+            (root / "sub" / "props.xry").write_text(
+                "\n".join([
+                    "#: 支払には上長承認が必須",
+                    "#: id: pay_needs_ok",
+                    "#: ref: REQ-15",
+                    "#: src: ../docs/requirements.md#L42",
+                    "invariant st == paid -> mgr_ok",
+                    "",
+                    "forbid st == draft and mgr_ok",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            spec_path = root / "main.xry"
+            spec_path.write_text(
+                "\n".join([
+                    "mode bmc",
+                    "steps 2",
+                    "enum st = draft | submitted | paid",
+                    "var mgr_ok",
+                    "init st == draft and not mgr_ok",
+                    "action submit: st == draft => next.st == submitted and not next.mgr_ok",
+                    "action bad_pay: st == submitted => next.st == paid and not next.mgr_ok",
+                    "include sub/props.xry",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            trace_path = root / "trace.json"
+            trace_path.write_text(
+                json.dumps({
+                    "steps": [
+                        {"state": {"st": "draft", "mgr_ok": False}},
+                        {"action": "submit", "state": {"st": "submitted", "mgr_ok": False}},
+                        {"action": "bad_pay", "state": {"st": "paid", "mgr_ok": False}},
+                    ]
+                }),
+                encoding="utf-8",
+            )
+            jout = root / "report.json"
+            proc = _run_trace_cli(spec_path, trace_path, "--json-out", str(jout))
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            stdout = proc.stdout.decode("utf-8")
+            self.assertIn("[trace] Result: PROPERTY_VIOLATED", stdout)
+            self.assertIn("[trace] Violated at step 2:", stdout)
+            self.assertIn(
+                "  F1 [pay_needs_ok] 支払には上長承認が必須 (ref: REQ-15; src: docs/requirements.md#L42) -- invariant st == paid -> mgr_ok",
+                stdout,
+            )
+
+            rep = json.loads(jout.read_text(encoding="utf-8"))
+            vp = rep["violated_properties"]
+            self.assertEqual(len(vp), 1)
+            self.assertEqual(vp[0]["positional_id"], "F1")
+            self.assertEqual(vp[0]["id"], "pay_needs_ok")
+            self.assertEqual(vp[0]["doc_label"], "支払には上長承認が必須")
+            self.assertEqual(vp[0]["ref"], ["REQ-15"])
+            self.assertEqual(vp[0]["src"], ["docs/requirements.md#L42"])
+            self.assertEqual(vp[0]["kind"], "invariant")
+            self.assertEqual(vp[0]["index"], 0)
+            self.assertEqual(vp[0]["file"], "sub/props.xry")
+            self.assertEqual(vp[0]["line"], 5)
+
+        # Also verify LTL annotated liveness violation (`eventually`)
+        ltl_spec = """\
+mode ltl_complete
+steps 1
+var ok
+init not ok
+action idle: true => true
+#: System must eventually reach ok
+#: id: liveness_ok
+#: ref: LIV-1
+#: src: liveness.md#sec1
+eventually ok
+"""
+        proc_ltl = _run_trace_cli(
+            ltl_spec,
+            json.dumps({"steps": [{"state": {"ok": False}}, {"action": "idle", "state": {"ok": False}}], "loop_start": 0}),
+            "--json-out",
+            "-",
+        )
+        self.assertEqual(proc_ltl.returncode, 1, proc_ltl.stderr)
+        rep_l = json.loads(proc_ltl.stdout.decode("utf-8"))
+        self.assertEqual(rep_l["violated_properties"][0]["positional_id"], "E1")
+        self.assertEqual(rep_l["violated_properties"][0]["id"], "liveness_ok")
+        self.assertEqual(rep_l["violated_properties"][0]["ref"], ["LIV-1"])
+
+    def test_unannotated_conformance_and_violation_unchanged(self):
+        unann = """\
+mode bmc
+steps 1
+enum st = draft | paid
+var mgr_ok
+init st == draft and not mgr_ok
+action go: st == draft => next.st == paid and next.mgr_ok
+forbid st == draft and mgr_ok
+"""
+        proc_ok = _run_trace_cli(
+            unann,
+            json.dumps({"steps": [{"state": {"st": "draft", "mgr_ok": False}}, {"action": "go", "state": {"st": "paid", "mgr_ok": True}}]}),
+        )
+        self.assertEqual(proc_ok.returncode, 0, proc_ok.stderr)
+        self.assertIn("[trace] Result: CONFORMS", proc_ok.stdout.decode("utf-8"))
+
+        proc_viol = _run_trace_cli(
+            "mode bmc\nsteps 1\nvar bad\ninit bad\naction keep: true => true\nforbid bad\n",
+            json.dumps({"steps": [{"state": {"bad": True}}]}),
+        )
+        self.assertEqual(proc_viol.returncode, 1)
+        self.assertIn("  F1 -- forbid bad", proc_viol.stdout.decode("utf-8"))
+
+    def test_invalid_annotations_fail_before_trace_check_with_exit_2_and_spec_error_wins(self):
+        bad_ann_spec = """\
+mode bmc
+steps 1
+#: id: reserved_collision
+#: unknown_key: nope
+var x
+init x
+action step: true => true
+forbid not x
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            jout = Path(tmp) / "should_not_exist.json"
+            for tr in (
+                '{"steps": [{"state": {"x": true}}]}',        # conforming trace
+                '{"steps": [{"state": {"x": false}}]}',       # invalid init trace
+                '{broken json trace',                          # syntactically broken trace
+            ):
+                p = _run_trace_cli(bad_ann_spec, tr, "--json-out", str(jout))
+                self.assertEqual(p.returncode, 2, (tr, p.stdout, p.stderr))
+                self.assertIn(b"[xiryu] ANNOTATION ERROR:", p.stderr)
+                self.assertNotIn(b"[xiryu] SPEC ERROR:", p.stderr)
+                self.assertFalse(jout.exists())
+
+        # Both SPEC ERROR and invalid `#:` annotation -> `SPEC ERROR` must win (Contract 5 order)
+        both_bad = """\
+mode bogus_mode
+steps 0
+#: unknown_key: nope
+var x
+init x
+forbid not x
+"""
+        p_both = _run_trace_cli(both_bad, '{"steps": [{"state": {"x": true}}]}')
+        self.assertEqual(p_both.returncode, 2)
+        self.assertIn(b"[xiryu] SPEC ERROR:", p_both.stderr)
+        self.assertNotIn(b"[xiryu] ANNOTATION ERROR:", p_both.stderr)
 
 
 if __name__ == "__main__":

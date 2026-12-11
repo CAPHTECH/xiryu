@@ -43,6 +43,7 @@ VERSION = "0.3.2"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "xiryu-forge"))
 
+from annotation_reader import AnnotationError
 from bmc_compiler import XrySpecError
 import config_extract
 import declarative_domain
@@ -84,7 +85,7 @@ from runner import XiryuError, _read_input, print_check_result, run_pipeline, ru
 #   prove:       VERIFIED 0, REJECTED 1 (the proof term does not type-check), ERROR 2
 #                (including xiryu-tt killed by a signal or exiting with another code)
 #   trace check: CONFORMS 0 (1 with --expect-violation), PROPERTY_VIOLATED 1 (0 with --expect-violation),
-#                SPEC ERROR / ERROR 2 (CLI/input/JSON/CEX/budget errors),
+#                SPEC ERROR / ANNOTATION ERROR / ERROR 2 (CLI/input/JSON/CEX/budget errors),
 #                INVALID_TRACE 5 (trace violates init/assume/transition/lasso/fairness, always 5 even with --expect-violation)
 
 
@@ -637,6 +638,9 @@ def main() -> None:
         sys.exit(128 + e.signum)
     except XrySpecError as e:
         print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stderr)
+        sys.exit(2)
+    except AnnotationError as e:
+        print(f"[xiryu] ANNOTATION ERROR: {_one_line(e)}", file=sys.stderr)
         sys.exit(2)
     except XiryuError as e:
         print(f"[xiryu] ERROR: {_one_line(e)}", file=sys.stderr)

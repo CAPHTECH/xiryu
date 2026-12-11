@@ -32,7 +32,7 @@ import rust_bridge
 
 
 def _shipped_schemas_and_specs() -> list[tuple[str, Path, str, Path | None]]:
-    """Return `(label, schema_path, spec_text, base_dir)` for all 9 shipped declarative schemas."""
+    """Return `(label, schema_path, spec_text, base_dir)` for ALL non-SPEC-ERROR examples across all 9 schemas."""
     items: list[tuple[str, Path, str, Path | None]] = []
     # 6 built-in templates + 3 shipped example schemas in examples/declarative/
     schema_paths: list[tuple[str, Path]] = sorted(declarative_schema.list_declarative_templates())
@@ -41,16 +41,11 @@ def _shipped_schemas_and_specs() -> list[tuple[str, Path, str, Path | None]]:
 
     for label, spath in schema_paths:
         raw = tomllib.loads(spath.read_text(encoding="utf-8"))
-        ex_list = raw.get("examples", [])
-        chosen_spec: str | None = None
-        for ex in ex_list:
-            if ex.get("expect") in ("VERIFIED", "VIOLATION"):
-                chosen_spec = str(ex["spec"])
-                break
-        if chosen_spec is None:
-            raise AssertionError(f"no VERIFIED/VIOLATION [[examples]] found in {spath}")
         bdir = EXAMPLES / "declarative" if spath.parent == (EXAMPLES / "declarative") else None
-        items.append((label, spath, chosen_spec, bdir))
+        for idx, ex in enumerate(raw.get("examples", [])):
+            if ex.get("expect") != "SPEC ERROR":
+                ex_name = str(ex.get("name", f"ex_{idx}"))
+                items.append((f"{label}:{ex_name}", spath, str(ex["spec"]), bdir))
     return items
 
 
@@ -113,6 +108,7 @@ def _annotate_spec_lines(
 
         if can_ann:
             ann_seq += 1
+            out.append("# meta:allow-redundant")
             out.append("# Note: #: is doc syntax inside normal comment")
             out.append(f'#: label: "Annotated # {ann_seq}: \\"meta:allow-stronger\\" check"')
             out.append(f"#: ref: REQ-{ann_seq:03d}  x.ci.tag: \"val # meta:allow-redundant:all\"")
@@ -635,7 +631,18 @@ class AnnotationErrorMatrixTest(unittest.TestCase):
         self._assert_err("mode bmc\nsteps 0\nvar x\ninit x\n#: id: \"P_Q\"\nforbid not x\n", "cannot be quoted", line=5)
         self._assert_err("mode bmc\nsteps 0\nvar x\ninit x\n#: id: F0\nforbid not x\n", "reserved positional property ID", line=5)
         self._assert_err("mode bmc\nsteps 0\nvar x\ninit x\n#: id: x\nforbid not x\n", "collides with", line=5)
+        self._assert_err(
+            "mode bmc\nsteps 1\nvar x\ninit x\naction step_act: x => next.x\n#: id: step_act\nforbid not x\n",
+            "collides with",
+            line=6,
+        )
         self._assert_err("mode bmc\nsteps 0\nvar x\ninit x\n#: id: same\nforbid not x\n#: id: same\nforbid x\n", "duplicate annotation `id`", line=7)
+
+        # Mid-block `#` comment keeps the annotation block intact (`doc_label` and `id` both preserved)
+        mid_comment_ann = ar.read_xry_annotations(
+            "mode bmc\nsteps 0\nvar x\ninit x\n#: Preserved free-text label\n# regular comment inside block\n#: id: keep_both\nforbid not x\n"
+        )
+        self.assertEqual(mid_comment_ann.by_id["keep_both"].doc_label, "Preserved free-text label")
         # Values mismatch / malformed
         self._assert_err("mode bmc\nsteps 0\n#: values: a=1\nenum s = a | b\ninit s==a\nforbid s==b\n", "missing: b", line=3)
         self._assert_err("mode bmc\nsteps 0\n#: values: a=1, b=2, c=3\nenum s = a | b\ninit s==a\nforbid s==b\n", "unexpected: c", line=3)
@@ -727,11 +734,11 @@ class ZeroImpactAndShippedSchemasTest(unittest.TestCase):
 
     def test_all_9_shipped_schemas_zero_impact_python_and_rust(self):
         items = _shipped_schemas_and_specs()
-        self.assertEqual(len(items), 9)
+        self.assertEqual(len(items), 57)
         use_rust = rust_bridge.active_forge_bin() is not None
 
         for label, spath, clean_text, bdir in items:
-            with self.subTest(schema=label):
+            with self.subTest(example=label):
                 schema = declarative_schema.load_declarative_schema(spath)
                 annotated = _annotate_spec_lines(clean_text, schema)
                 ann = ar.read_dsl_annotations(annotated, schema, base_dir=bdir, source_name=f"{label}.dsl")
