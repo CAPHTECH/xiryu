@@ -92,6 +92,10 @@ from runner import XiryuError, _read_input, print_check_result, run_pipeline, ru
 #   trace refine: CONFORMS 0, REFINEMENT_VIOLATED 1 (step not explained by an abstract action/stutter, rank),
 #                ERROR 2 (obs.toml/JSON/undefined path/type errors/budget), COVERAGE_INSUFFICIENT 3
 #                (--require-action-coverage), INVALID_TRACE 5 (MAP_NOT_TOTAL / UNMAPPED_FIELD projection failure)
+#   conformance: CONFORMS 0, CONFORMANCE_VIOLATED 1 (driven step/parallel firing not explained, outcome error,
+#                NEVER_APPLIED), ERROR 2 (spec/obs/protocol errors, implementation crash/timeout/unclean exit),
+#                COVERAGE_INSUFFICIENT 3 (--require-action-coverage), INVALID_TRACE 5 (projection failure);
+#                --export-contracts: 0 written, 2 error
 
 
 def main() -> None:
@@ -688,6 +692,51 @@ def main() -> None:
         help="Exit 3 (COVERAGE_INSUFFICIENT) unless every spec action is the unique explanation of some step",
     )
 
+    p_conf = sub.add_parser(
+        "conformance",
+        help=(
+            "Drive an implementation command over the xiryu-stdio/v1 JSON-lines protocol against a `.xry` spec "
+            "through an obs.toml projection, or export the spec's action contracts as JSON "
+            "(pure Python; dynamic conformance, not a proof; exits 0 CONFORMS, 1 CONFORMANCE_VIOLATED, 2 ERROR, "
+            "3 COVERAGE_INSUFFICIENT, 5 INVALID_TRACE)"
+        ),
+    )
+    p_conf.add_argument("spec", type=str, metavar="SPEC", help="Path to the abstract `.xry` spec")
+    p_conf.add_argument("obs", type=str, nargs="?", default=None, metavar="OBS",
+                        help="Path to the observation projection (obs.toml); required with --cmd")
+    conf_mode = p_conf.add_mutually_exclusive_group(required=True)
+    conf_mode.add_argument(
+        "--cmd",
+        dest="impl_cmd",  # not `cmd`: that is the subcommand dest
+        type=str,
+        default=None,
+        metavar="CMD",
+        help="Implementation command line, split like --llm-cmd (POSIX shlex; no shell) and run as an argv list",
+    )
+    conf_mode.add_argument(
+        "--export-contracts",
+        dest="export_contracts",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help="Write every action's pre/post-condition (`xiryu-contracts/v1`) to PATH ('-' = stdout) without running anything",
+    )
+    p_conf.add_argument("--episodes", type=int, default=20, help="Number of reset-to-depth episodes (default 20)")
+    p_conf.add_argument("--depth", type=int, default=8, help="Maximum requests per episode (default 8)")
+    p_conf.add_argument("--seed", type=int, default=0, help="Seed of the deterministic action choice (default 0)")
+    p_conf.add_argument("--timeout", type=float, default=10.0,
+                        help="Seconds to wait for each answer and for the exit after stdin closes (default 10)")
+    p_conf.add_argument("--parallel-rate", dest="parallel_rate", type=float, default=0.25,
+                        help="Probability of a barrier-synchronised parallel pair per request when supported (default 0.25)")
+    p_conf.add_argument("--no-check-init", action="store_true",
+                        help="Do not require the reset state to satisfy `init` (`assume` is still checked)")
+    p_conf.add_argument("--require-action-coverage", action="store_true",
+                        help="Exit 3 (COVERAGE_INSUFFICIENT) unless every drivable action was applied at least once")
+    p_conf.add_argument("--json-out", dest="json_out", type=str, default=None, metavar="PATH",
+                        help="Write the JSON report (`xiryu-conformance/v1`) to PATH, or '-' for stdout-only JSON")
+    p_conf.add_argument("--json", dest="json_compact", action="store_true",
+                        help="Print the `xiryu-conformance/v1` report as one compact single-line JSON on stdout")
+
     args = parser.parse_args()
     try:
         _dispatch(args)
@@ -997,6 +1046,27 @@ def _dispatch(args: argparse.Namespace) -> None:
                     require_action_coverage=bool(args.require_action_coverage),
                 )
             )
+
+    elif args.cmd == "conformance":
+        import conformance
+
+        sys.exit(
+            conformance.run_conformance_cli(
+                args.spec,
+                args.obs,
+                cmd=args.impl_cmd,
+                export_contracts_to=args.export_contracts,
+                episodes=args.episodes,
+                depth=args.depth,
+                seed=args.seed,
+                timeout=args.timeout,
+                parallel_rate=args.parallel_rate,
+                check_init=not bool(args.no_check_init),
+                require_action_coverage=bool(args.require_action_coverage),
+                json_out=args.json_out,
+                json_compact=bool(args.json_compact),
+            )
+        )
 
     elif args.cmd == "prove":
         bridge_kind = "equiv" if args.equiv is not None else ("implies" if args.implies is not None else None)

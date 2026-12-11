@@ -1,7 +1,7 @@
 //! Native unified `xiryu` CLI entrypoint (Phase 6C).
 //! Executes core `.xry`, declarative `.toml` DSFL, `prove`, `meta`, `forge`, `domain init/list/extract/sql-extract`
 //! natively without a Python runtime, while transparently delegating custom Python DSFLs, `refine`,
-//! `structure`, `trace` and `check --json`/`--json-out` to `xiryu.py` when present (coverage contract:
+//! `structure`, `trace`, `conformance` and `check --json`/`--json-out` to `xiryu.py` when present (coverage contract:
 //! README.md "Native `xiryu` vs `python3 xiryu.py`", enforced by tests/test_cli_coverage.py).
 
 pub mod agent;
@@ -1707,13 +1707,13 @@ fn cmd_domain_new(args: &[String]) -> ExitCode {
 }
 
 fn print_top_help() {
-    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,structure,domain,trace}} ...");
+    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,structure,domain,trace,conformance}} ...");
     println!();
     println!("xiryu (犀龍): AI-forged DSFL + Minimal Trusted Proof Kernels (DRAT & Dependent Types)");
 }
 
 fn print_top_help_err() {
-    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,structure,domain,trace}} ...");
+    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,structure,domain,trace,conformance}} ...");
 }
 
 fn print_domain_help() {
@@ -1763,9 +1763,12 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         "meta" => cmd_meta(&raw_args[1..]),
         "forge" => cmd_forge(&raw_args[1..]),
         "prove" => cmd_prove(&raw_args[1..]),
-        // Implemented only in xiryu.py (Issue #1 Phase 3 / Issue #13 Slice 2 track their Rust ports);
+        // Implemented only in xiryu.py (Issue #1 Phase 3 / Issue #13 Slice 2 track their Rust ports;
+        // `conformance` is the Issue #29 Phase 4 stdio driver);
         // the native binary re-runs them through `python3 xiryu.py` with the same argv and exit code.
-        "refine" | "structure" | "trace" => delegate_to_python(raw_args, &format!("`xiryu {first}`")),
+        "refine" | "structure" | "trace" | "conformance" => {
+            delegate_to_python(raw_args, &format!("`xiryu {first}`"))
+        }
         "domain" => {
             let Some(sub) = raw_args.get(1).map(String::as_str) else {
                 print_domain_help_err();

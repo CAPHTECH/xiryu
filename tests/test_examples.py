@@ -23,6 +23,7 @@ CHECK_EXPECTED = {
     "poc_peterson/peterson_safety.xry": ("VERIFIED", "INFINITE-STEP VERIFIED (k-Induction)", 0),
     "poc_peterson/peterson_liveness.xry": ("VERIFIED", "INFINITE-STEP VERIFIED (complete LTL, steps=13)", 0),
     "self_verify/xiryu_arch.xry": ("VERIFIED", "VERIFIED UP TO 2 STEPS (BMC)", 0),
+    "conformance/booking.xry": ("VERIFIED", "VERIFIED UP TO 6 STEPS (BMC)", 0),
 }
 PROVE_EXPECTED = {
     "poc_theorem/add_zero.xrytt": ["QED [add]", "QED [add_zero_left]", "QED [add_zero_right]"],
@@ -78,6 +79,12 @@ TRACE_REFINE_EXAMPLE = {
     "trace_refine/good.json",
     "trace_refine/self_approval.json",
     "trace_refine/unknown_status.jsonl",
+}
+# Stdio conformance driver example exercised by tests/test_conformance.py (`xiryu.py conformance`).
+CONFORMANCE_EXAMPLE = {
+    "conformance/booking.xry",
+    "conformance/obs.toml",
+    "conformance/booking_impl.py",
 }
 # Declarative DSFL examples exercised by tests/test_declarative_dsfl.py and tests/test_infra_e2e.py.
 DECLARATIVE_EXAMPLES = {
@@ -183,6 +190,7 @@ class ExampleInventoryTest(unittest.TestCase):
             | set(PROVE_EXPECTED)
             | REFINE_EXAMPLE
             | TRACE_REFINE_EXAMPLE
+            | CONFORMANCE_EXAMPLE
             | DECLARATIVE_EXAMPLES
             | PYTHON_DSFL_EXAMPLES
             | DOCS

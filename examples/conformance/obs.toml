@@ -1,0 +1,7 @@
+# Observation projection: raw JSON state reported by booking_impl.py -> abstract state of booking.xry.
+schema = "xiryu-obs/v1"
+ignore = ["$.log"]
+
+[map]
+seats = "$.capacity - len($.bookings)"
+open = '$.phase == "OPEN"'
