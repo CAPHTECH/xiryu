@@ -171,7 +171,7 @@ each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was 
 | `NatRec` proof synthesis (`tt_bridge.py`) in Rust | done | `src/tt_bridge.rs`; `tests/test_rust_tt_bridge_parity.py` (8 tests). Native `xiryu prove --equiv ... --domain workflow` gives QED without Python (here and in the extended release smoke). |
 | `domain_engine.py` gate runner, HMAC cache, determinism probes in Rust; drop `os.fork` / `RLIMIT_AS` / `killpg` / `ldd` | partial / superseded in part | Not ported: `xiryu-forge/domain_engine.py` (5,877 lines) still runs the gate, cache and probes, and still uses `os.fork` (guarded by `hasattr(os, "fork")`), `resource.RLIMIT_AS` (in `try`), `select.select`, `ldd` / `otool`. PR #18 made it run on Windows instead. The "native `sql_migration`" sub-item is superseded: #27 / PR #38 keep `sql_migration` a Python DSFL, and the native binary delegates Python DSFLs to `xiryu.py`. Follow-up C. |
 | Native Windows (`x86_64-pc-windows-msvc`) in CI and Release | done | `ci.yml` jobs `verify-windows` (every PR) and `full-suite-windows` (schedule / dispatch; run 48613370594 on 2026-12-10: rust and python modes success); `release.yml` `windows-x86_64`. |
-| Acceptance: core + declarative DSFL + proof bridge native on Linux / macOS / Windows | partial | Linux: CI. Windows: `verify-windows` runs `tests/test_rust_xiryu_cli_parity.py` (native `check --domain workflow` and `prove` with empty PATH), `test_prove.py`, `test_tt_bridge.py`. macOS: before this audit only `xiryu check` on a `.xry` in the darwin-aarch64 release smoke; this audit adds `check --domain`, `domain check` and `prove` to that smoke [U] until the PR's Release run reports. darwin-x86_64 is never executed (`native_exec: false`). No macOS test job (follow-up E). |
+| Acceptance: core + declarative DSFL + proof bridge native on Linux / macOS / Windows | met at smoke level on macOS [R] | Linux: CI. Windows: `verify-windows` runs `tests/test_rust_xiryu_cli_parity.py` (native `check --domain workflow` and `prove` with empty PATH), `test_prove.py`, `test_tt_bridge.py`. macOS: before this audit only `xiryu check` on a `.xry` in the darwin-aarch64 release smoke; with the smoke extended here, Release run 48802280480 (commit `465caa3`) passed it on darwin-aarch64, windows-x86_64, linux-aarch64 and linux-x86_64 (1 run each). [R] On macOS this is a smoke (a few commands), not a test suite; darwin-x86_64 is never executed (`native_exec: false`); no macOS test job (follow-up E). |
 
 ### Phase 6: extractors, CLI, installers
 
@@ -218,5 +218,5 @@ each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was 
 - [U] The full (non-`--fast`) test suite was not run here. The scheduled CI run 48613370594 on `main`
   (2026-12-10) passed Full Test Suite (Linux) and Full Windows Test Suite (rust and python modes).
 - [U] darwin-x86_64 binaries are cross-built and never executed in CI (`native_exec: false`).
-- [U] The extended release smoke on darwin-aarch64 / linux-aarch64 / windows-x86_64 runs only when
-  the pull request's Release workflow runs; this document was written before that result.
+- The extended release smoke passed once on darwin-aarch64, linux-aarch64, linux-x86_64 and
+  windows-x86_64 (Release run 48802280480, commit `465caa3`).
