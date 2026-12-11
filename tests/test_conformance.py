@@ -153,7 +153,7 @@ class ReferenceExampleTest(unittest.TestCase):
         code, rep = self._json("racy")
         self.assertEqual((code, rep["status"]), (1, "CONFORMANCE_VIOLATED"))
         v = rep["violation"]
-        self.assertEqual(v["reason_code"], "NOT_LINEARIZABLE")
+        self.assertEqual(v["reason_code"], "NON_LINEARIZABLE")
         last = v["log"][-1]
         self.assertEqual(last["op"], "parallel")
         self.assertEqual(last["outcomes"], ["applied", "applied"])
@@ -168,7 +168,7 @@ class ReferenceExampleTest(unittest.TestCase):
 
     def test_all_modes_at_parallel_rate_one(self):
         want = {"correct": (0, None), "guard_bug": (1, "GUARD_FALSE"), "deadlock": (1, "NEVER_APPLIED"),
-                "racy": (1, "NOT_LINEARIZABLE")}
+                "racy": (1, "NON_LINEARIZABLE")}
         for mode, (code, reason) in want.items():
             with self.subTest(mode=mode):
                 got, rep = self._json(mode, "--parallel-rate", "1")
@@ -224,7 +224,7 @@ class CoreCheckSensitivityTest(unittest.TestCase):
 
         with mock.patch.object(cf._Model, "successors", every_state):
             rep = _drive(_mode("racy"))
-        self.assertNotEqual(rep["violation"] and rep["violation"]["reason_code"], "NOT_LINEARIZABLE")
+        self.assertNotEqual(rep["violation"] and rep["violation"]["reason_code"], "NON_LINEARIZABLE")
 
 
 class ProtocolChecksTest(unittest.TestCase):

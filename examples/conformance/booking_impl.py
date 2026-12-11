@@ -10,7 +10,7 @@ process exits 0 when stdin closes. The mode argument selects the behaviour:
   correct    conforms (books under a lock, declares the `close` env action and `parallel`)
   guard_bug  also books after sales closed (spec guard `open` is false: GUARD_FALSE)
   deadlock   rejects every request (existential enabledness: NEVER_APPLIED)
-  racy       read-modify-write without a lock: two parallel bookings lose an update (NOT_LINEARIZABLE)
+  racy       read-modify-write without a lock: two parallel bookings lose an update (NON_LINEARIZABLE)
 """
 import json
 import sys

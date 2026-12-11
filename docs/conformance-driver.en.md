@@ -60,7 +60,7 @@ The answers are projected through `obs.toml` exactly as in `trace refine`: the s
 | `applied` | the spec guard holds in some belief state, and the effect (auto-frame included) plus `trans` explain the new abstract state. An abstract self-loop also needs `rank` to decrease | `GUARD_FALSE`, `EFFECT_MISMATCH`, `STUTTER_NOT_DECREASING` |
 | `rejected` | the abstract state is unchanged. A legitimate refusal (403 / 409 / business rule) is allowed even when the spec guard holds, because the implementation may strengthen a guard. It needs no `rank` decrease | `REJECTED_STATE_CHANGED` |
 | `error` | always a violation | `IMPLEMENTATION_ERROR` |
-| `parallel` | some serial order of the fired actions explains every outcome and the final state: an applied action as a spec step, a rejected one as "unchanged". Intermediate states are enumerated from the spec, and no `rank` check is made inside a firing | `NOT_LINEARIZABLE` |
+| `parallel` | some serial order of the fired actions explains every outcome and the final state: an applied action as a spec step, a rejected one as "unchanged". Intermediate states are enumerated from the spec, and no `rank` check is made inside a firing | `NON_LINEARIZABLE` |
 | whole run | **Existential enabledness.** An action that was tried while the spec could fire it in *every* belief state (guard true and some successor satisfying effect, `trans` and `assume`) must be applied at least once in the run. Tries count both from a serial `step` and, per action, from a `parallel` firing. In a firing an action counts only if it can still fire after each other fired action, so losing a `CONFLICT` race legitimately (for example `book` after `close`) does not count. The successor search has no size cap: it is bounded only by the state-check budget, and running out of that budget ends the run with exit 2 (no verdict); it is never read as enabled or disabled. So an implementation that refuses everything (a "deadlock implementation") cannot pass on trace inclusion alone, whether its requests come serially or in parallel | `NEVER_APPLIED` |
 
 `RANK_NEGATIVE`, `ASSUME_VIOLATED` and `INIT_VIOLATED` behave as in `trace refine`. A projection gap (`MAP_NOT_TOTAL`, `UNMAPPED_FIELD`) is `INVALID_TRACE` (exit 5). The run stops at the first violation, and the report includes the request/answer log of that episode up to and including the offending answer.
@@ -120,7 +120,7 @@ External static verifiers (Kani, CBMC, ...) or skills can generate code-level co
 | `correct` | `CONFORMS` (exit 0) |
 | `guard_bug` | books after sales closed: `GUARD_FALSE` (exit 1) |
 | `deadlock` | rejects every request: `NEVER_APPLIED` (exit 1) |
-| `racy` | unlocked read-modify-write: two parallel `book` requests lose an update, `NOT_LINEARIZABLE` (exit 1). With `--parallel-rate 0` it conforms, because the race only shows under parallel firing |
+| `racy` | unlocked read-modify-write: two parallel `book` requests lose an update, `NON_LINEARIZABLE` (exit 1). With `--parallel-rate 0` it conforms, because the race only shows under parallel firing |
 
 ## Not implemented in this phase
 

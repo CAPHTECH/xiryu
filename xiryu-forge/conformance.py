@@ -71,7 +71,7 @@ MAX_PAIR_CHECKS = 2_000_000  # separate budget of the static parallel-pair analy
 
 REASON_IMPLEMENTATION_ERROR = "IMPLEMENTATION_ERROR"
 REASON_REJECTED_STATE_CHANGED = "REJECTED_STATE_CHANGED"
-REASON_NOT_LINEARIZABLE = "NOT_LINEARIZABLE"
+REASON_NON_LINEARIZABLE = "NON_LINEARIZABLE"
 REASON_NEVER_APPLIED = "NEVER_APPLIED"
 REASON_UNDRIVEN_ENV = "UNDRIVEN_ENV"
 
@@ -662,7 +662,7 @@ class _Driver:
         for a, o in zip(acts, outcomes):
             self.stats[a]["applied" if o == "applied" else "rejected"] += 1
         if not reach:
-            raise _Violation("CONFORMANCE_VIOLATED", REASON_NOT_LINEARIZABLE,
+            raise _Violation("CONFORMANCE_VIOLATED", REASON_NON_LINEARIZABLE,
                              f"{where}: no serial order of the fired actions explains the outcomes and the final state",
                              observed=image, belief=ep.belief)
         self._advance(ep, resp["state"], ghost, rank, list(reach.values()))
