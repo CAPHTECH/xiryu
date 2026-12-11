@@ -1,6 +1,7 @@
 //! End-to-end tests for the `xiryu-tt` dependent type checker binary.
 //! Contract under test: exit 0 + "QED [name]" per def + "VERIFIED (ALL THEOREMS QED)";
-//! exit 1 + "REJECTED [name]: ..." / "Parse error" / "Expected ..." on stderr; exit 2 usage/IO.
+//! exit 1 + "REJECTED [name]: ..." / "Parse error" / "Expected ..." on stderr; exit 2 usage/IO or
+//! internal error (fresh-name counter overflow, unit-tested in src/bin/xiryu-tt.rs), no verdict.
 //! Every negative case has a near-miss positive twin so a red test means "rejected for the
 //! intended reason", not "the prelude is broken".
 

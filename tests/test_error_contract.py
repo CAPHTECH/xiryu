@@ -155,6 +155,13 @@ class KernelAbnormalExitTest(ErrorAssertions):
         self.assert_error(self.run_main(["prove", proof], "#!/bin/sh\necho 'io' >&2\nexit 2\n", "TT_BIN"),
                           "xiryu-tt")
 
+    def test_tt_internal_error_exit_2_is_error_not_rejected(self):
+        # xiryu-tt's fresh-name counter overflow (an internal limit, not a wrong proof) exits 2
+        proof = str(EXAMPLES / "poc_theorem/add_zero.xrytt")
+        msg = "ERROR: internal error: fresh-name counter overflow (no verdict)"
+        self.assert_error(self.run_main(["prove", proof], f"#!/bin/sh\necho '{msg}' >&2\nexit 2\n", "TT_BIN"),
+                          f"xiryu-tt stopped without a verdict (exit 2): {msg}")
+
     def test_tt_undecodable_output(self):
         proof = str(EXAMPLES / "poc_theorem/add_zero.xrytt")
         self.assert_error(self.run_main(["prove", proof], b"#!/bin/sh\nprintf 'QED \\377\\n'\nexit 0\n", "TT_BIN"),

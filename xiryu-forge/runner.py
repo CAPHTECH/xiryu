@@ -531,6 +531,9 @@ def run_tt_proof(xrytt_path: Path) -> VerifyResult:
     if code == 1:  # parse error, ill-typed or duplicate definition
         parts = [p for p in (out.strip(), err.strip()) if p]
         return VerifyResult(status="REJECTED", mode="tt", detail="\n".join(parts))
+    if code == 2:  # usage / IO / internal error (e.g. fresh-name counter overflow): no verdict
+        last = _last_line(err)
+        raise ToolError("xiryu-tt stopped without a verdict (exit 2)" + (f": {last}" if last else ""))
     raise ToolError(_abnormal("xiryu-tt", code, err))
 
 
