@@ -18,6 +18,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
@@ -108,6 +109,27 @@ class ArchiveE2ETest(unittest.TestCase):
         self.assertTrue(probs)
         self.assertTrue(all("native `prove`" in p for p in probs), probs)
 
+    def test_fault_extract_that_writes_nothing_is_caught(self):
+        # `domain extract -o` prints the README's success line and exits 0 but writes no file; the
+        # committed output in the demo copy must not hide that.
+        real = e2e._run
+
+        def no_write(exe, argv, *a, **k):
+            if argv[:2] == ["domain", "extract"] and "-o" in argv:
+                out = f"[domain-extract] Wrote {argv[argv.index('-o') + 1]}\n"
+                return subprocess.CompletedProcess([str(exe), *argv], 0, out, "")
+            return real(exe, argv, *a, **k)
+
+        with mock.patch.object(e2e, "_run", no_write):
+            probs = e2e.run_e2e(self.archive, None, phases="A")
+        self.assertIn("phase A demo: `domain extract` did not write examples/infra/tf_split_sg_extracted.dsl", probs)
+        self.assertTrue(any(p.startswith("phase A demo: ['check', '--domain', 'config_policy'") for p in probs), probs)
+
+    def test_phases_must_be_a_subset_of_abc(self):
+        for bad in ("", "D", "AD"):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                e2e.run_e2e(self.archive, REPO, phases=bad)
+
     def test_fault_readme_drift_is_caught(self):
         # A new native row without an archive case, a row flipped to delegated, and a wrong demo exit code.
         added = self.readme.replace(
@@ -128,48 +150,73 @@ class ArchiveE2ETest(unittest.TestCase):
 
 
 
-_ENV_STUB = """import os
-print(os.environ.get("XIRYU_KERNEL", "<unset>"))
-print(os.environ.get("XIRYU_TT", "<unset>"))
+# Stand-in xiryu.py: resolves the kernels with the checkout's real runner.py (copied into the home, so
+# `_REPO_ROOT` is the home) and runs each with --protocol; the stand-in kernels print who they are.
+_RESOLVE_STUB = """import os, subprocess, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "xiryu-forge"))
+import runner
+for b in (runner.KERNEL_BIN, runner.TT_BIN):
+    try:
+        print(subprocess.run([str(b), "--protocol"], capture_output=True, text=True).stdout.strip())
+    except OSError:
+        print("<missing>")
 """
+
+
+def _who(path: Path, name: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/sh\necho {name}\n", encoding="utf-8")
+    os.chmod(path, 0o755)
 
 
 @unittest.skipIf(os.name == "nt", "copies the native binary next to POSIX stand-in kernels")
 class DelegationHandsArchiveKernelsTest(unittest.TestCase):
-    """The fix phase C found: a delegated run from an unpacked archive gets the archive's kernels
-    (XIRYU_KERNEL / XIRYU_TT), as it already got its cadical, unless the user set them; a checkout
-    build (`xiryu-forge-rs/target/<profile>/xiryu`) hands nothing, so the checkout's newest build wins."""
+    """The fix phase C found: a delegated run from an unpacked archive uses the archive's kernels
+    (XIRYU_KERNEL / XIRYU_TT, as for cadical) only when the checkout in XIRYU_HOME has no kernel build
+    of its own (release or debug, as runner._resolve_default_kernel looks); a checkout build keeps
+    being used, a user-set value is never replaced, and a checkout build of `xiryu` hands nothing.
+    Which kernel really runs is observed through the checkout's real runner.py."""
 
-    def test_sibling_kernels_reach_the_python_fallback(self):
+    def test_which_kernel_the_python_fallback_runs(self):
         _, forge_dir = build_dirs()
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             home = root / "home"
-            home.mkdir()
-            (home / "xiryu.py").write_text(_ENV_STUB, encoding="utf-8")
+            shutil.copytree(REPO / "xiryu-forge", home / "xiryu-forge",
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            (home / "xiryu.py").write_text(_RESOLVE_STUB, encoding="utf-8")
             bindir = root / "bin"
             bindir.mkdir()
             shutil.copy2(forge_dir / "xiryu", bindir / "xiryu")
-            for n in ("xiryu-kernel", "xiryu-tt"):
-                (bindir / n).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-                os.chmod(bindir / n, 0o755)
+            _who(bindir / "xiryu-kernel", "archive-kernel")
+            _who(bindir / "xiryu-tt", "archive-tt")
             env = {k: v for k, v in os.environ.items() if not k.startswith("XIRYU_")}
             env.update({"XIRYU_HOME": str(home), "XIRYU_PYTHON": sys.executable})
 
-            def seen(exe, **extra):
+            def ran(exe=bindir / "xiryu", **extra):
                 p = subprocess.run([str(exe), "refine", "a", "b", "c"], env={**env, **extra}, cwd=root,
                                    capture_output=True, text=True, timeout=60)
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                 return p.stdout.splitlines()
 
-            got = seen(bindir / "xiryu")
-            self.assertEqual([Path(x).resolve() for x in got],
-                             [(bindir / "xiryu-kernel").resolve(), (bindir / "xiryu-tt").resolve()])
-            self.assertEqual(seen(bindir / "xiryu", XIRYU_KERNEL="/explicit/k", XIRYU_TT="/explicit/t"),
-                             ["/explicit/k", "/explicit/t"])
-            self.assertEqual(seen(forge_dir / "xiryu"), ["<unset>", "<unset>"])
-            (bindir / "xiryu-tt").unlink()
-            self.assertEqual(seen(bindir / "xiryu")[1], "<unset>")
+            # Plain clone (no xiryu-kernel/target): the archive's kernels.
+            self.assertEqual(ran(), ["archive-kernel", "archive-tt"])
+            # A checkout build of xiryu hands nothing: runner looks in the (unbuilt) checkout.
+            self.assertEqual(ran(forge_dir / "xiryu"), ["<missing>", "<missing>"])
+            # User-set values are kept.
+            _who(root / "explicit" / "k", "explicit-kernel")
+            _who(root / "explicit" / "t", "explicit-tt")
+            self.assertEqual(ran(XIRYU_KERNEL=str(root / "explicit" / "k"), XIRYU_TT=str(root / "explicit" / "t")),
+                             ["explicit-kernel", "explicit-tt"])
+            # The checkout has its own builds: a debug xiryu-tt only, then a release xiryu-kernel too.
+            target = home / "xiryu-kernel" / "target"
+            _who(target / "debug" / "xiryu-tt", "checkout-debug-tt")
+            self.assertEqual(ran(), ["archive-kernel", "checkout-debug-tt"])
+            _who(target / "release" / "xiryu-kernel", "checkout-release-kernel")
+            self.assertEqual(ran(), ["checkout-release-kernel", "checkout-debug-tt"])
+            # A non-executable file is no build (runner needs X_OK), so the archive's kernel is used.
+            os.chmod(target / "release" / "xiryu-kernel", 0o644)
+            self.assertEqual(ran(), ["archive-kernel", "checkout-debug-tt"])
 
 
 class WorkflowWiringTest(unittest.TestCase):

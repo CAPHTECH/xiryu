@@ -9,19 +9,23 @@ The archive is verified (exact member set, `packaging/package_release.py verify`
 empty temporary directory outside any checkout. Then only the extracted binaries are run:
 
 A. Archive only: no checkout, no Python on PATH, no XIRYU_* variable, no cadical on PATH.
-   * The README 60-second demo (`<!-- readme-demo -->`) prints the README's stdout and exit codes
-     (declarative DSFL templates `cluster` / `config_policy` and `domain extract terraform`).
+   * The README 60-second demo (`<!-- readme-demo -->`) prints the README's stdout (elapsed times
+     normalized) and exit codes (declarative DSFL templates `cluster` / `config_policy` and `domain
+     extract terraform`); `-o` targets are deleted from the demo copy first, so they must be written.
    * Every **native** row of the README cli-coverage table runs natively with a pinned exit code and
-     output. A native row with no case in NATIVE_CASES is reported, so a new row needs a case here.
-   * Every **delegated** row fails closed: exit 2, empty stdout, stderr naming the missing checkout
-     (`domain list` with Python DSFLs falls back to the native listing, as the table says).
+     output. A native row with no case in native_cases() is reported, so a new row needs a case here.
+   * The **delegated** rows fail closed: exit 2, empty stdout, stderr naming the missing checkout
+     (`domain list` with Python DSFLs falls back to the native listing, as the table says, and
+     `domain new` (Python DSFL) is not run: see FAIL_CLOSED).
 B. --home: a stub checkout whose xiryu.py records its argv, plus Python. tests/test_cli_coverage.py's
    probes run against the archive binary: every row is native or delegated exactly as documented, and
    a delegated run's argv, stdout, stderr and exit code pass through unchanged.
 C. --home: a clean copy of the checkout's Python sources (xiryu.py, xiryu-forge/, domains/; no built
    binaries, as after `git clone`), plus Python. The delegated rows run for real on the archive's
-   kernels and solver; exit codes 0 / 1 / 3 / 5 pass through, and deterministic runs print exactly
-   what `python3 xiryu.py` prints.
+   kernels and solver; exit codes 0 / 1 / 3 / 5 pass through, and deterministic runs print the
+   same stdout (elapsed times normalized) and exit code as `python3 xiryu.py`.
+
+`--phases` is a non-empty subset of ABC (default ABC).
 
 Exit 0 when every check holds, otherwise 1 with one line per problem. Standard library only.
 See docs/e2e-tests.en.md.
@@ -203,11 +207,21 @@ def _env(*, python: bool, extra: dict[str, str] | None = None) -> dict[str, str]
     return env
 
 
+def _win_quote(word: str) -> str:
+    """One word for the native `--llm-cmd` splitter on Windows (`split_windows_cmd`): `"` and `'` open
+    a quoted run (inside `"..."` a `'` is literal), and a backslash is literal unless it precedes `"`,
+    so a word without `"` and not ending in a backslash survives inside double quotes."""
+    if '"' in word or word.endswith("\\"):
+        raise ValueError(f"cannot quote {word!r} for --llm-cmd")
+    return f'"{word}"' if any(c.isspace() or c == "'" for c in word) else word
+
+
 def _cat_cmd(path: Path) -> str:
-    """An LLM command that prints `path`, ignoring the prompt on stdin, without Python."""
+    """An LLM command that prints `path`, ignoring the prompt on stdin, without Python. Quoted for the
+    platform's `--llm-cmd` splitter (POSIX: shlex rules; Windows: `split_windows_cmd`)."""
     if os.name == "nt":
         comspec = os.environ.get("COMSPEC") or r"C:\Windows\System32\cmd.exe"
-        return f"{comspec} /c type {path}"
+        return f"{_win_quote(comspec)} /c type {_win_quote(str(path))}"
     return f"{shlex.quote(shutil.which('cat') or '/bin/cat')} {shlex.quote(str(path))}"
 
 
@@ -215,6 +229,12 @@ def _run(exe: Path | list[str], argv: list[str], env: dict[str, str], cwd: Path,
     cmd = [str(exe)] if isinstance(exe, Path) else list(exe)
     return subprocess.run(cmd + argv, cwd=str(cwd), env=env, input=stdin, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=600)
+
+
+def _clear(work: Path, case: Case) -> None:
+    """No leftover of the file a case must write, so `creates` proves this run wrote it."""
+    if case.creates:
+        (work / case.creates).unlink(missing_ok=True)
 
 
 def case_problems(label: str, case: Case, proc, work: Path) -> list[str]:
@@ -263,14 +283,22 @@ def phase_a(dist: Path, exe: str, root: Path, readme: str) -> list[str]:
     demo = root / "demo"
     shutil.copytree(REPO / "examples" / "infra", demo / "examples" / "infra")
     steps = cov.demo_steps(readme)
+    # The copy holds the committed outputs; remove every `-o` target so a step that only claims to
+    # write one is caught (by the later steps that read it and by the comparison below).
+    for st in steps:
+        for i, a in enumerate(st.argv[:-1]):
+            if a == "-o":
+                (demo / st.argv[i + 1]).unlink(missing_ok=True)
     if len(steps) < 4:
         probs.append(f"phase A: README demo has {len(steps)} steps, want >= 4")
     probs += [f"phase A demo: {p}" for p in cov.demo_problems(steps, lambda argv: _run(xiryu, argv, env, demo))]
     rel = "examples/infra/tf_split_sg_extracted.dsl"
-    if (demo / rel).read_text(encoding="utf-8") != (REPO / rel).read_text(encoding="utf-8"):
+    if not (demo / rel).is_file():
+        probs.append(f"phase A demo: `domain extract` did not write {rel}")
+    elif (demo / rel).read_text(encoding="utf-8") != (REPO / rel).read_text(encoding="utf-8"):
         probs.append(f"phase A demo: `domain extract` wrote a {rel} that differs from the committed one")
 
-    work = root / "work_a"
+    work = root / "work a"  # a space in the path exercises the quoting of the `--llm-cmd` lines
     _write_work(work)
     rows = cov.coverage(readme)
     cases = native_cases(lambda f: _cat_cmd(work / f))
@@ -278,6 +306,7 @@ def phase_a(dist: Path, exe: str, root: Path, readme: str) -> list[str]:
     probs += rows_problems(rows, FAIL_CLOSED, "delegated", "phase A fail-closed")
     for label, lst in cases.items():
         for case in lst:
+            _clear(work, case)
             p = _run(xiryu, case.argv, env, work, case.stdin)
             probs += case_problems(f"phase A native {label}", case, p, work)
             if NOT_NATIVE in p.stderr or cov.STUB_MARK in p.stdout:
@@ -332,6 +361,7 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, quick: bo
         for case in lst:
             if quick and case.heavy:
                 continue
+            _clear(work, case)
             p = _run(dist / f"xiryu{exe}", case.argv, env, work, case.stdin)
             probs += case_problems(f"phase C {label}", case, p, work)
             if case.compare:
@@ -351,8 +381,11 @@ def _inside_checkout(path: Path) -> Path | None:
 
 def run_e2e(archive: Path, home: Path | None = None, phases: str = "ABC", readme: str | None = None,
             log=None, quick: bool = False) -> list[str]:
-    """All problems found (empty = the archive passed). `readme` overrides README.md (fault injection);
-    `quick` leaves out the phase C cases that run a live Python DSFL gate (the --fast suite does)."""
+    """All problems found (empty = the archive passed). `phases`: a non-empty subset of "ABC".
+    `readme` overrides README.md (fault injection); `quick` leaves out the phase C cases that run a
+    live Python DSFL gate (the --fast suite does)."""
+    if not phases or set(phases) - set("ABC"):
+        raise ValueError(f"phases must be a non-empty subset of ABC, got {phases!r}")
     archive = archive.resolve()
     try:
         plat = pkg.platform_of_archive(archive.name)
@@ -395,6 +428,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--phases", default="ABC")
     ap.add_argument("--quick", action="store_true", help="leave out the live Python DSFL gate runs of phase C")
     args = ap.parse_args(argv)
+    if not args.phases or set(args.phases) - set("ABC"):
+        ap.error(f"--phases must be a non-empty subset of ABC, got {args.phases!r}")
     probs = run_e2e(args.archive, args.home, args.phases, log=lambda m: print(m, flush=True), quick=args.quick)
     for p in probs:
         print(f"[archive-e2e] PROBLEM: {p}", file=sys.stderr)

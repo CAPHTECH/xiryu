@@ -19,12 +19,14 @@ inside any checkout, and runs only the unpacked binaries.
 
 | Phase | Environment | What must hold |
 | :--- | :--- | :--- |
-| A | no checkout, no Python on `PATH`, no `XIRYU_*`, no `cadical` on `PATH` | The README 60-second demo (`<!-- readme-demo -->`) prints exactly the README's stdout and exit codes. This covers the built-in declarative templates `cluster` / `config_policy` and `domain extract terraform`. Every **native** row of the README `cli-coverage` table runs with a pinned exit code and output (`forge` / `domain new --declarative` use `cat` / `cmd /c type` as the LLM). Every **delegated** row fails closed with exit 2, empty stdout and a message that names the missing checkout. |
+| A | no checkout, no Python on `PATH`, no `XIRYU_*`, no `cadical` on `PATH` | The README 60-second demo (`<!-- readme-demo -->`) prints the README's stdout (after elapsed times such as `in 0.10s` are normalized) and exit codes, and `domain extract -o` must write its file: the committed output is deleted from the demo copy first. This covers the built-in declarative templates `cluster` / `config_policy` and `domain extract terraform`. Every **native** row of the README `cli-coverage` table runs with a pinned exit code and output (`forge` / `domain new --declarative` use `cat` / `cmd /c type` as the LLM, run from a work directory whose path contains a space). The **delegated** rows fail closed with exit 2, empty stdout and a message that names the missing checkout, with two exceptions: `domain list` (checkout has Python DSFLs) falls back to the native listing and exits 0, as the table says, and `domain new` (Python DSFL) is not run (see below). |
 | B | `--home`: a stub `xiryu.py` that records its argv, plus Python | The probes of `tests/test_cli_coverage.py`, run against the archive binary. Every row is native or delegated as the table says. A delegated run's argv, stdout, stderr and exit code pass through unchanged. |
-| C | `--home`: a clean copy of `xiryu.py`, `xiryu-forge/` and `domains/` with no built binaries (the state right after `git clone`), plus Python | The delegated rows run for real on the archive's kernels and solver. Exit codes 0 / 1 / 3 / 5 pass through. Runs with deterministic output print exactly what `python3 xiryu.py` prints. |
+| C | `--home`: a clean copy of `xiryu.py`, `xiryu-forge/` and `domains/` with no built binaries (the state right after `git clone`), plus Python | The delegated rows run for real on the archive's kernels and solver. Exit codes 0 / 1 / 3 / 5 pass through. Runs with deterministic output print the same stdout as `python3 xiryu.py` (after elapsed times are normalized) with the same exit code. |
 
-A native row in the README with no case in `NATIVE_CASES` makes the check fail. So does a delegated row
-with no case in `FAIL_CLOSED` / `REAL_DELEGATED`. Add a case when you add a row.
+A native row in the README with no case in `native_cases()` makes the check fail. So does a delegated row
+with no entry in `FAIL_CLOSED` / `REAL_DELEGATED` (an entry is a case or the reason it is not run). Add
+one when you add a row. `--phases` takes a non-empty subset of `ABC`; anything else is a usage error
+(exit 2).
 
 `domain new` (Python DSFL) does not run in phases A and C. It needs two different LLM answers, which a
 canned non-Python LLM cannot give, and in phase C it would also write into the checkout. Phase B checks
@@ -34,7 +36,10 @@ Phase C found a bug, which this change fixes. When a delegated command ran from 
 `XIRYU_HOME` set to a plain checkout, the Python fallback could not find `xiryu-kernel` / `xiryu-tt`, and
 `check --json-out`, `refine` and `structure` exited 2 with `kernel binary not built`. The native binary now
 passes the kernels next to it to the fallback as `XIRYU_KERNEL` / `XIRYU_TT`, as it already did with
-`cadical`. It does this only when the variables are unset and the binary is not a checkout build.
+`cadical`. It does this only when the variable is unset, the binary is not a checkout build, and the
+checkout in `XIRYU_HOME` has no build of that kernel of its own (an executable
+`xiryu-kernel/target/release/<bin>` or `target/debug/<bin>`, where `runner._resolve_default_kernel`
+looks). A checkout with a build keeps using its own kernels, since the variables would take precedence.
 
 **Where it runs.** In `release.yml`, the smoke step runs it after `package_release.py smoke` on
 `linux-x86_64`, `linux-aarch64`, `darwin-aarch64` and `windows-x86_64`. The `--fast` suite runs it through
@@ -79,6 +84,8 @@ The loop runs through both `python3 xiryu.py` and the native binary (which hands
 | `test_archive_e2e` | `xiryu-tt` replaced by a script that passes the protocol handshake and refuses every proof | only the native `prove` row fails (exit 1, want 0) |
 | `test_archive_e2e` | README: a native row with no case / `domain init` flipped to delegated / a wrong demo exit code | `phase A native: README native rows ...` / `phase A fail-closed: ...` / `phase A demo: ...` |
 | `test_archive_e2e` | native binary without the kernel hand-off | `DelegationHandsArchiveKernelsTest` fails; phase C reports `check --json-out`, `refine` and `structure` exiting 2 |
+| `test_archive_e2e` | hand-off that ignores the checkout's own kernel build | `DelegationHandsArchiveKernelsTest` fails (the archive's `xiryu-tt` ran although the checkout has a debug build) |
+| `test_archive_e2e` | `domain extract -o` that prints success and exits 0 but writes nothing | a `phase A demo:` problem saying `domain extract` did not write the file, and the next demo step fails |
 | `test_agent_loop_e2e` | `check --json` result without `violated` | `LoopError: VIOLATION without a 'violated' property` |
 | `test_agent_loop_e2e` | counterexample trace missing its last step | `LoopError: counterexample not reproduced` (`trace check` says `CONFORMS`) |
 | `test_agent_loop_e2e` | fix applied to the spec only | `LoopError: the fixed implementation still takes the counterexample run` |
