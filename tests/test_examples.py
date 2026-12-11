@@ -83,6 +83,11 @@ TRACE_REFINE_EXAMPLE = {
     "trace_refine/good_dsl.jsonl",
     "trace_refine/obs_e2e.toml",
     "trace_refine/e2e_partitioned.jsonl",
+    # `trace refine --concurrent` (tests/test_trace_concurrent.py)
+    "trace_refine/counter.xry",
+    "trace_refine/obs_counter.toml",
+    "trace_refine/counter_linearizable.jsonl",
+    "trace_refine/counter_lost_update.jsonl",
 }
 # Declarative DSFL examples exercised by tests/test_declarative_dsfl.py and tests/test_infra_e2e.py.
 DECLARATIVE_EXAMPLES = {

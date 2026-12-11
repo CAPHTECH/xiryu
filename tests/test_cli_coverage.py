@@ -453,6 +453,8 @@ class CliCoverageContractTest(unittest.TestCase):
                 ("COVERAGE_INSUFFICIENT", ["--require-action-coverage", sp, obs, str(tdir / "good.json")]),
                 ("ERROR", [sp, str(t / "missing.toml"), str(tdir / "good.json")]),
                 ("PROPERTY_VIOLATED", ["--check-properties", str(pspec), str(pobs), str(ptr)]),
+                ("NON_LINEARIZABLE", ["--concurrent", "--jsonl", str(tdir / "counter.xry"), str(tdir / "obs_counter.toml"),
+                                      str(tdir / "counter_lost_update.jsonl")]),
             ):
                 proc = run_cli("trace", "refine", *args)
                 if status != "ERROR":

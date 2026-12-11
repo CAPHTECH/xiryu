@@ -783,6 +783,7 @@ class ObsConfig:
     ignore_patterns: tuple[tuple[Any, ...], ...] = ()
     partition_by: tuple | None = None  # `$...` path node
     audit: list[dict[str, str]] = field(default_factory=list)  # static soundness findings
+    extra: dict[str, Any] = field(default_factory=dict)  # raw tables named by load_obs(extra_keys=...)
 
 
 _OBS_TOP_KEYS = frozenset({"schema", "hidden", "rank", "@rank", "unmapped_fields", "ignore", "map", "ghost", "partition_by"})
@@ -944,12 +945,15 @@ class _Naming:
         return self.action_display.get(name, name)
 
 
-def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | None = None) -> ObsConfig:
+def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | None = None,
+             extra_keys: frozenset[str] = frozenset()) -> ObsConfig:
+    """`extra_keys`: further top-level tables a caller parses itself (`--concurrent`: `op`); their raw
+    values are returned in `ObsConfig.extra`.  Without it every other key is an error, as before."""
     try:
         doc = tomllib.loads(text.removeprefix("﻿"))
     except tomllib.TOMLDecodeError as e:
         raise ObsError(f"{source}: invalid TOML ({e})") from e
-    extra = sorted(set(doc) - _OBS_TOP_KEYS)
+    extra = sorted(set(doc) - _OBS_TOP_KEYS - extra_keys)
     if extra:
         raise ObsError(f"{source}: unknown top-level key(s) {', '.join(extra)}")
     if doc.get("schema") != OBS_SCHEMA:
@@ -1087,6 +1091,7 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
         ignore_patterns=tuple(ignored),
         partition_by=partition_ast,
         audit=audit,
+        extra={k: doc[k] for k in extra_keys if k in doc},
     )
 
 
@@ -2536,8 +2541,13 @@ def run_trace_refine_cli(
     strict_obs: bool = False,
     check_properties: bool = False,
     json_compact: bool = False,
+    concurrent: bool = False,
 ) -> int:
     """CLI handler for `xiryu.py trace refine`; returns exit code (0 | 1 | 2 | 3 | 5)."""
+    if concurrent:
+        for flag, given in (("--domain", domain is not None), ("--check-properties", check_properties)):
+            if given:
+                raise runner.XiryuError(f"trace refine --concurrent does not support {flag}")
     stdin_users = [a for a in [spec_arg, obs_arg, *trace_args] if trace_check._is_stdin_target(a)]
     if len(stdin_users) > 1:
         raise runner.XiryuError("at most one of SPEC, OBS and TRACE may read stdin")
@@ -2565,22 +2575,54 @@ def run_trace_refine_cli(
         else:
             traces.append((ta, runner._read_input(Path(ta))))
 
-    report = check_traces(
-        spec_text,
-        obs_text,
-        traces,
-        base_dir=base_dir,
-        source_name=source_name,
-        obs_name=obs_arg,
-        jsonl=jsonl,
-        check_init=check_init,
-        require_action_coverage=require_action_coverage,
-        domain=domain,
-        spec_path=spec_path,
-        certificate_dir=Path(certificate_dir) if certificate_dir is not None else None,
-        strict_obs=strict_obs,
-        check_properties=check_properties,
-    )
+    if concurrent:
+        import trace_concurrent
+
+        try:
+            report = trace_concurrent.check_concurrent_traces(
+                spec_text,
+                obs_text,
+                traces,
+                base_dir=base_dir,
+                source_name=source_name,
+                obs_name=obs_arg,
+                jsonl=jsonl,
+                check_init=check_init,
+                require_action_coverage=require_action_coverage,
+                certificate_dir=Path(certificate_dir) if certificate_dir is not None else None,
+                strict_obs=strict_obs,
+            )
+            # Render once inside the guard, so a rendering failure is also exit 2, not a traceback (exit 1).
+            json.dumps(report, ensure_ascii=False, default=_json_default)
+            trace_concurrent.format_text_report(report)
+        except (runner.XiryuError, bc.XrySpecError, annotation_reader.AnnotationError):
+            raise
+        except (RecursionError, MemoryError) as e:
+            raise runner.XiryuError(f"trace refine --concurrent: resource limit ({type(e).__name__}); no verdict") from e
+        except Exception as e:
+            # An unexpected exception must not exit 1 (the NON_LINEARIZABLE code) through a traceback.
+            raise runner.XiryuError(
+                f"trace refine --concurrent: internal error ({type(e).__name__}): {e}; no verdict"
+            ) from e
+        formatter = trace_concurrent.format_text_report
+    else:
+        report = check_traces(
+            spec_text,
+            obs_text,
+            traces,
+            base_dir=base_dir,
+            source_name=source_name,
+            obs_name=obs_arg,
+            jsonl=jsonl,
+            check_init=check_init,
+            require_action_coverage=require_action_coverage,
+            domain=domain,
+            spec_path=spec_path,
+            certificate_dir=Path(certificate_dir) if certificate_dir is not None else None,
+            strict_obs=strict_obs,
+            check_properties=check_properties,
+        )
+        formatter = format_text_report
     payload = json.dumps(report, indent=2, ensure_ascii=False, default=_json_default) + "\n"
     if json_compact:
         # `--json` (#26 style): one compact JSON line on stdout; `--json-out PATH` still writes indented JSON.
@@ -2592,7 +2634,7 @@ def run_trace_refine_cli(
     else:
         if json_out is not None:
             _write_report(json_out, payload)
-        sys.stdout.write(format_text_report(report))
+        sys.stdout.write(formatter(report))
     return int(report["exit_code"])
 
 

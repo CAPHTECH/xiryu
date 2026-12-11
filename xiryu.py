@@ -93,6 +93,8 @@ from runner import XiryuError, _read_input, print_check_result, run_pipeline, ru
 #                outcome error/rejection), PROPERTY_VIOLATED 1 (--check-properties: a forbid holds on the trace),
 #                ERROR 2 (obs.toml/JSON/undefined path/type errors/budget), COVERAGE_INSUFFICIENT 3
 #                (--require-action-coverage), INVALID_TRACE 5 (MAP_NOT_TOTAL / UNMAPPED_FIELD projection failure)
+#                --concurrent: CONFORMS 0 (linearized), NON_LINEARIZABLE 1 (no real-time-respecting order of the
+#                operations is admissible), ERROR 2 also for malformed histories and search budget overruns
 
 
 def main() -> None:
@@ -725,6 +727,14 @@ def main() -> None:
         help="Also evaluate the spec's forbid/invariant lines on every explained abstract state (exit 1 PROPERTY_VIOLATED)",
     )
     p_trace_refine.add_argument(
+        "--concurrent",
+        action="store_true",
+        help=(
+            "TRACE files are concurrent histories (operations with [start_seq, end_seq] intervals and quiescent "
+            "snapshots): check linearizability against the spec (exit 1 NON_LINEARIZABLE); see docs/trace-concurrent.en.md"
+        ),
+    )
+    p_trace_refine.add_argument(
         "--json",
         dest="json_compact",
         action="store_true",
@@ -1043,6 +1053,7 @@ def _dispatch(args: argparse.Namespace) -> None:
                     strict_obs=bool(args.strict_obs),
                     check_properties=bool(args.check_properties),
                     json_compact=bool(args.json_compact),
+                    concurrent=bool(args.concurrent),
                 )
             )
 
