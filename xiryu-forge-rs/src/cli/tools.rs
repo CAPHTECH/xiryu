@@ -158,6 +158,36 @@ pub fn find_cadical() -> Result<PathBuf, CliErr> {
     )))
 }
 
+/// True when this executable runs from `xiryu-forge-rs/target/<profile>/` of a checkout.
+fn exe_in_repo_target() -> bool {
+    env::current_exe().ok().is_some_and(|exe| {
+        exe.parent()
+            .and_then(|d| d.parent())
+            .and_then(|t| t.parent())
+            .is_some_and(|cr| cr.join("Cargo.toml").is_file() && cr.file_name().is_some_and(|n| n == "xiryu-forge-rs"))
+    })
+}
+
+/// `bin_name` (`xiryu-kernel` / `xiryu-tt`) next to this executable when it is not a checkout build:
+/// the flat release-archive layout (Issue #24), where `find_kernel` uses it first.
+fn standalone_sibling_kernel(bin_name: &str) -> Option<PathBuf> {
+    if exe_in_repo_target() {
+        return None;
+    }
+    let exe = env::current_exe().ok()?;
+    let sib = exe.parent()?.join(format!("{bin_name}{}", env::consts::EXE_SUFFIX));
+    is_executable_file(&sib).then_some(sib)
+}
+
+/// Whether `runner._resolve_default_kernel` of the checkout at `root` finds a build of `bin_name`
+/// (an executable `xiryu-kernel/target/release/<bin>` or `xiryu-kernel/target/debug/<bin>`).
+fn checkout_has_kernel_build(root: &Path, bin_name: &str) -> bool {
+    let exe_name = format!("{bin_name}{}", env::consts::EXE_SUFFIX);
+    ["release", "debug"]
+        .iter()
+        .any(|prof| is_executable_file(&root.join("xiryu-kernel/target").join(prof).join(&exe_name)))
+}
+
 pub fn find_kernel(env_var: &str, bin_name: &str) -> Result<PathBuf, CliErr> {
     if let Some(env_val) = env::var_os(env_var).filter(|s| !s.is_empty()) {
         let pb = PathBuf::from(&env_val);
@@ -175,22 +205,8 @@ pub fn find_kernel(env_var: &str, bin_name: &str) -> Result<PathBuf, CliErr> {
     // 1. Sibling binary in standalone install directory (e.g. ~/.local/share/xiryu/bin or <prefix>/bin).
     // If inside repo target/<profile>, resolve release/debug recency below first so rebuilding
     // xiryu-kernel overrides an older sibling.
-    let in_repo_target = env::current_exe().ok().is_some_and(|exe| {
-        exe.parent()
-            .and_then(|d| d.parent())
-            .and_then(|t| t.parent())
-            .is_some_and(|cr| cr.join("Cargo.toml").is_file() && cr.file_name().is_some_and(|n| n == "xiryu-forge-rs"))
-    });
-
-    if !in_repo_target {
-        if let Ok(exe) = env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                let sib = dir.join(&exe_name);
-                if is_executable_file(&sib) {
-                    return Ok(sib);
-                }
-            }
-        }
+    if let Some(sib) = standalone_sibling_kernel(bin_name) {
+        return Ok(sib);
     }
 
     // 2. Repo checkout lookup matching `runner._resolve_default_kernel`.
@@ -1005,6 +1021,17 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
             cmd.env("XIRYU_CADICAL", sib);
         }
     }
+    // Same for the kernels of a release archive (Issue #43), but only for a checkout without its own
+    // kernel build: a plain clone in XIRYU_HOME has no `xiryu-kernel/target/`, so the delegated run
+    // could not find any kernel. A checkout that has a build keeps using it (the env vars would take
+    // precedence over `runner._resolve_default_kernel`), and a user-set value is never replaced.
+    for (var, bin_name) in [("XIRYU_KERNEL", "xiryu-kernel"), ("XIRYU_TT", "xiryu-tt")] {
+        if env::var_os(var).filter(|s| !s.is_empty()).is_none() && !checkout_has_kernel_build(&repo_root, bin_name) {
+            if let Some(sib) = standalone_sibling_kernel(bin_name) {
+                cmd.env(var, sib);
+            }
+        }
+    }
     let first_pos = raw_args.iter().find(|a| !a.starts_with('-')).map(String::as_str);
     let needs_hashseed = first_pos == Some("domain")
         || raw_args.iter().any(|a| {
@@ -1064,5 +1091,11 @@ mod tests {
             vec![r"C:\tools\llm.exe", "arg with spaces", "single"]
         );
         assert!(split_windows_cmd(r#"llm "unclosed"#).is_err());
+        // The quoting tests/archive_e2e.py `_win_quote` relies on (Issue #43): paths with spaces or `'`.
+        assert_eq!(
+            split_windows_cmd(r#"C:\Windows\system32\cmd.exe /c type "C:\Users\RUNNER~1\a b\O'Brien\llm.txt""#)
+                .unwrap(),
+            vec![r"C:\Windows\system32\cmd.exe", "/c", "type", r"C:\Users\RUNNER~1\a b\O'Brien\llm.txt"]
+        );
     }
 }
