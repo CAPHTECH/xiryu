@@ -669,10 +669,10 @@ export XIRYU_HOME='${ESCAPED_INSTALL_DIR}'
 exec '${ESCAPED_NATIVE_XIRYU}' "\$@"
 EOF
 else
-  command -v python3 >/dev/null 2>&1 || die "python3 (>= 3.10) is required when native xiryu binary is absent, but was not found on PATH"
-  if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; then
+  command -v python3 >/dev/null 2>&1 || die "python3 (>= 3.11) is required when native xiryu binary is absent, but was not found on PATH"
+  if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'; then
     PY_VER="$(python3 -c 'import sys; print(".".join(map(str, sys.version_info[:3])))' 2>/dev/null || echo "unknown")"
-    die "Python 3.10+ is required (found Python $PY_VER)"
+    die "Python 3.11+ is required (found Python $PY_VER)"
   fi
   cat >"$WRAPPER_TMP" <<EOF
 #!/bin/sh

@@ -95,15 +95,15 @@ exit codes.
 | Channel | Installs | Python |
 | :--- | :--- | :--- |
 | `mise use -g github:CAPHTECH/xiryu` | the single release archive: native `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, bundled `cadical` | not needed for **native** commands; **delegated** commands also need a checkout (`XIRYU_HOME`) |
-| `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh` (Linux / macOS) | the same archive plus a checkout in `~/.local/share/xiryu`; the `~/.local/bin/xiryu` wrapper sets `XIRYU_HOME` to it | Python 3.10+ for **delegated** commands |
+| `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh` (Linux / macOS) | the same archive plus a checkout in `~/.local/share/xiryu`; the `~/.local/bin/xiryu` wrapper sets `XIRYU_HOME` to it | Python 3.11+ for **delegated** commands |
 | `install.ps1 -Prebuilt` (native Windows) | the same archive (`xiryu-windows-x86_64.zip`) in `%LOCALAPPDATA%\xiryu\bin` | as for mise |
-| `git clone` + `./install.sh` or `cargo build --release` | `install.sh` in a checkout builds with `cargo` when it is installed and otherwise downloads the prebuilt binaries (`--build-from-source` forces a source build) | Python 3.10+ for `xiryu.py` |
+| `git clone` + `./install.sh` or `cargo build --release` | `install.sh` in a checkout builds with `cargo` when it is installed and otherwise downloads the prebuilt binaries (`--build-from-source` forces a source build) | Python 3.11+ for `xiryu.py` |
 
 **Native** and **delegated** are defined in [Native `xiryu` vs `python3 xiryu.py`](#native-xiryu-vs-python3-xiryupy).
 
 ### Requirements
 * OS: Linux (`x86_64` / `aarch64`), macOS (`arm64` / `x86_64`), or native Windows (`x86_64-pc-windows-msvc` — core `.xry`, declarative `.toml` DSFLs, `tt_bridge`, and bounded live Python DSFLs supported; on Windows, **WSL2 (Ubuntu/Debian)** remains recommended if you need `apt install cadical`, `install.sh`, `fork`-parallel Python DSFL gates, or HMAC gate caching)
-* Python 3.10+ (standard library only; no `pip` dependencies): only for `python3 xiryu.py`, for the commands the native binary delegates to it, and for the test suite. The native binary from the release archive needs no Python.
+* Python 3.11+ (standard library only; no `pip` dependencies): only for `python3 xiryu.py`, for the commands the native binary delegates to it, and for the test suite. The native binary from the release archive needs no Python.
 * CaDiCaL SAT solver — **bundled** in the single release archive (`mise`, `install.sh --prebuilt`, `install.ps1`): a static `cadical` (pinned revision, MIT, see `THIRD_PARTY_LICENSES`) ships next to `xiryu`, so nothing else to install. Otherwise: `brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu, or `cadical.exe` on Windows
   * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` (`cadical.exe`) in the same directory as the running native `xiryu` / `xiryu-forge` binary (the Python runner: next to the resolved `xiryu-kernel`), then for `cadical` on `PATH`
     (e.g. `export XIRYU_CADICAL=/opt/cadical/bin/cadical`). If it is not found, xiryu prints a one-line error and exits with code 2.
@@ -126,7 +126,7 @@ against system libraries. `xiryu` finds `cadical`, `xiryu-kernel` and `xiryu-tt`
 archive anywhere and putting the directory on `PATH` is equivalent to the mise install. The release workflow
 smoke-tests `xiryu check` on `.xry` specs from the extracted archive alone (no `PATH` / `XIRYU_*` solver); commands
 that the native CLI delegates to `xiryu.py` (see [Native `xiryu` vs `python3 xiryu.py`](#native-xiryu-vs-python3-xiryupy))
-still need a repository checkout (`XIRYU_HOME`) and Python 3.10+.
+still need a repository checkout (`XIRYU_HOME`) and Python 3.11+.
 Releases up to v0.3.2 only have the older split `xiryu-kernels-*` / `xiryu-forge-*` archives and do not work with mise;
 use `install.sh` for those. `mise use xiryu` (short name) needs the registry entry described in
 [Distribution channels](#distribution-channels-mise-registry--aqua--pre-commit).
@@ -180,11 +180,11 @@ usage), and xiryu stops with `[xiryu] ERROR: kernel binary is stale or incompati
 
 ## Native `xiryu` vs `python3 xiryu.py`
 
-`python3 xiryu.py` (Python 3.10+, standard library only) implements every command. The native `xiryu` binary (Rust)
+`python3 xiryu.py` (Python 3.11+, standard library only) implements every command. The native `xiryu` binary (Rust)
 runs the **native** rows itself and re-runs the **delegated** rows as `python3 xiryu.py <same arguments>`, passing
 stdout, stderr and the exit code through unchanged (on Unix, a child killed by signal N gives `128 + N`). It finds the checkout
 through `XIRYU_HOME` (set by the `install.sh` wrapper) or a directory above the binary that contains `xiryu.py`, and
-Python through `XIRYU_PYTHON` or `python3` / `python` (3.10+) on `PATH`. Without them a delegated command prints one
+Python through `XIRYU_PYTHON` or `python3` / `python` (3.11+) on `PATH`. Without them a delegated command prints one
 line `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu.py, which needs ...` and
 exits 2, and a Python DSFL name such as `sql_migration` gives `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu
 checkout found: ...)` (exit 2). So the release archive alone (mise, `install.ps1`) runs only the native rows.
@@ -224,6 +224,11 @@ the subcommands of `xiryu.py --help` and of the native `--help`, and, for every 
 runs it itself or hands it to `xiryu.py` (with a stub `xiryu.py` that records its arguments and exit code), plus the
 exit-2 messages without a checkout.
 
+In both CLIs, `--auto-steps` takes the next argument as `MAX` only if it is an integer
+(`check --auto-steps spec.dsl` means `--auto-steps 32 spec.dsl`); `--help` of a native row prints the usage and exits 0
+with or without a checkout; and a bare `--domain NAME` means `domains/NAME/` or the built-in template `NAME` even when
+the current directory has a file or directory called `NAME` (write `./NAME` or a `.toml` path for a local schema).
+
 ## Exit codes
 
 Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Results and exit codes](#results-and-exit-codes).
@@ -243,7 +248,9 @@ Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Resul
 <!-- exit-codes:end -->
 
 `trace check --expect-violation` swaps 0 and 1 (`INVALID_TRACE` stays 5). Command-line usage errors exit 2 in every
-command. On Unix, the native binary reports a delegated `xiryu.py` that was killed by signal N as exit `128 + N`.
+command. On Unix, the native binary reports a delegated `xiryu.py` that was killed by signal N as exit `128 + N`;
+SIGTERM / SIGINT / SIGHUP sent to the native process are forwarded to that child, and the native process then ends
+by the same signal, so `kill -TERM <native PID>` shows 143 in a shell and leaves no `xiryu.py` behind. On Windows the child runs in a Job Object and ends with the native process.
 
 ---
 

@@ -259,6 +259,22 @@ pub fn run_domain_init(
 }
 
 pub fn run_domain_list(raw_args: &[String]) -> ExitCode {
+    // `domain list` takes no arguments. Parse them before anything else, so `--help` prints the usage
+    // (exit 0) and a stray argument is a usage error (exit 2), as in xiryu.py, whether or not a checkout
+    // is found (Issue #39: without one, the native binary used to ignore `--help` and list).
+    let mut after_dashdash = false;
+    for a in raw_args.iter().skip(2) {
+        match a.as_str() {
+            "--" if !after_dashdash => after_dashdash = true,
+            "-h" | "--help" if !after_dashdash => {
+                println!("usage: xiryu domain list [-h]");
+                return ExitCode::SUCCESS;
+            }
+            other => {
+                return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
+            }
+        }
+    }
     if let Some(dom_dir) = domains_dir_if_present() {
         let mut has_custom_py = false;
         if let Ok(rd) = fs::read_dir(&dom_dir) {
