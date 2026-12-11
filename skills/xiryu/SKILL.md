@@ -209,7 +209,7 @@ With several specs in one `check` (plain or `--domain`), each spec's result or e
   a file written by the solver and is untrusted (a bad one is REJECTED). Not defended: a same-user
   process tampering with the kernel binary or the Python runner itself.
   Neither kernel is formally verified as a whole: `xiryu-tt` has tests, small local Kani harnesses and a Lean proof
-  that a model of its algorithm accepts only well-typed programs (consistency only modulo normalization;
+  that a model of its algorithm accepts only well-typed programs and that the model is consistent (no closed proof of `0 = 1`;
   model-to-code link informal, checked by a differential test); the
   DRAT kernel has unit/CLI tests, small-bound Kani harnesses for its RUP check, and a Lean proof about
   a model of its algorithm (parsers not modelled; model-to-code link informal).

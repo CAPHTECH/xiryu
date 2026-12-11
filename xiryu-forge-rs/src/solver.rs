@@ -284,6 +284,15 @@ pub fn run_tt_proof_text(
             }
             Ok(("REJECTED".to_string(), parts.join("\n")))
         }
+        // usage / IO / internal error (e.g. fresh-name counter overflow): no verdict
+        Some(2) => {
+            let last = last_line(&stderr, "");
+            Err(TtRunErr::Tool(if last.is_empty() {
+                "xiryu-tt stopped without a verdict (exit 2)".to_string()
+            } else {
+                format!("xiryu-tt stopped without a verdict (exit 2): {last}")
+            }))
+        }
         _ => Err(TtRunErr::Tool(abnormal_msg("xiryu-tt", status, &stderr))),
     }
 }
@@ -649,5 +658,51 @@ mod tests {
         assert!(validated_model("s SATISFIABLE\nv 1 -2 0\n", &cnf).is_err());
         assert!(validated_model("s SATISFIABLE\nv 1 0\n", &cnf).is_err());
         assert!(validated_model("s SATISFIABLE\nv 1 2 3 0\n", &cnf).is_err());
+    }
+
+    /// xiryu-tt exit codes: 0 VERIFIED, 1 REJECTED, 2 no verdict (usage / IO / internal error
+    /// such as the fresh-name counter overflow) -> ERROR with the kernel's message, never a
+    /// REJECTED proof; any other code -> ERROR as well.
+    #[cfg(unix)]
+    #[test]
+    fn tt_exit_codes_map_to_verdict_or_error() {
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("xiryu-solver-tt-exit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let fake = |name: &str, body: &str| {
+            let p = dir.join(name);
+            let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o755).open(&p).unwrap();
+            f.write_all(body.as_bytes()).unwrap();
+            p
+        };
+        let run = |p: &Path| run_tt_proof_text(p, "(def a Nat Zero)", true, None);
+
+        let ok = fake("ok.sh", "#!/bin/sh\necho 'QED [a]'\nexit 0\n");
+        assert_eq!(run(&ok).unwrap().0, "VERIFIED");
+        let rej = fake("rej.sh", "#!/bin/sh\necho 'REJECTED [a]: no' >&2\nexit 1\n");
+        assert_eq!(run(&rej).unwrap().0, "REJECTED");
+        let ovf = fake(
+            "ovf.sh",
+            "#!/bin/sh\necho 'ERROR: internal error: fresh-name counter overflow (no verdict)' >&2\nexit 2\n",
+        );
+        match run(&ovf) {
+            Err(TtRunErr::Tool(m)) => assert_eq!(
+                m,
+                "xiryu-tt stopped without a verdict (exit 2): ERROR: internal error: fresh-name counter overflow (no verdict)"
+            ),
+            other => panic!("exit 2 must be an ERROR without a verdict, got {other:?}"),
+        }
+        let quiet2 = fake("quiet2.sh", "#!/bin/sh\nexit 2\n");
+        match run(&quiet2) {
+            Err(TtRunErr::Tool(m)) => assert_eq!(m, "xiryu-tt stopped without a verdict (exit 2)"),
+            other => panic!("{other:?}"),
+        }
+        let e3 = fake("e3.sh", "#!/bin/sh\necho boom >&2\nexit 3\n");
+        match run(&e3) {
+            Err(TtRunErr::Tool(m)) => assert!(m.contains("unexpected code 3"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }

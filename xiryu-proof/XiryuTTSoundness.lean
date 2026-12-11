@@ -19,8 +19,16 @@
     Part 2 (algorithmic): fuel-bounded models of `whnf`, `def_eq`, `infer`, `check`,
       `expect_type` and `main`'s loop; `checkProgramImpl fuel prog = true -> WfEnv prog`
       for every fuel (partial correctness, independent of termination).
-    NOT proved: normalization, hence not unconditional consistency; no set-theoretic
-      model at a fixed universe bound.
+    Part 3 (consistency): a logical relation (reducibility, `RedTy`) indexed by universe
+      level, for every level (no fixed bound needed: the universe case quantifies over
+      `Tm -> Prop` impredicatively); fundamental lemma for every typing derivation. Hence,
+      in every well-formed program: no closed term of `Eq Nat 0 1` or of
+      `Pi (A : Type 0), A`, no closed `Type u : Type u`, and every closed `Nat` term
+      reduces to a numeral; and no definition of a program the checker model accepts
+      states `Eq Nat 0 1` or `Pi (A : Type 0), A`. The proof uses `Type u : Type (u+1)`:
+      with `Type u : Type u` it no longer checks.
+    NOT proved: normalization of all well-typed terms (open terms, terms under binders);
+      anything about the Rust binary beyond what TT_MODEL_GAP.md argues and tests.
 
   Representation: de Bruijn indices (`var 0` is the innermost binder), global
   definitions are `const c`, the c-th definition of the program (0-based). The Rust
@@ -2156,9 +2164,10 @@ open Tm
 /-- If the checker model accepts a program (any fuel), and its definition `c` states
 `0 = 1` (its stated type `T` is convertible to `Eq Nat 0 1`, e.g. written with defined
 constants), then that definition's body has no normal form: no reduction sequence from it
-ends in a term that cannot reduce further. Consistency *modulo normalization*:
-normalization itself is not proved here (see TT_MODEL_GAP.md). This theorem does not
-constrain the universe rules: it still holds with `Type u : Type u` (see TT_MODEL_GAP.md §1). -/
+ends in a term that cannot reduce further. Consistency *modulo normalization*; this theorem
+by itself does not constrain the universe rules (it still holds with `Type u : Type u`). The
+unconditional statement, which does depend on them, is `accepted_program_no_proof_of_zero_eq_one`
+(Part 3). -/
 theorem accepted_proof_of_zero_eq_one_has_no_normal_form {fuel : Nat} {prog : List (Tm × Tm)}
     {c : Nat} {T d t' : Tm} (h : checkProgramImpl fuel prog = true)
     (hc : prog[c]? = some (T, d)) (hT : Conv prog T (eq nat zero (succ zero)))
@@ -2202,6 +2211,660 @@ example : checkProgramImpl 50
 
 end TT
 
+namespace TT
+open Tm
+
+/-! # Part 3: consistency, by a logical relation (reducibility) over closed instances
+
+`RedTy E ℓ A P`: the term `A` reduces to a canonical type former whose meaning, as a
+predicate `P` on terms, is built from smaller types; `ℓ` bounds the universes it may
+mention (`type j` only for `j < ℓ`). Every universe level is handled (impredicative `Prop`
+quantification in the universe case), so no fixed bound `K` is needed. -/
+
+/-- Terms that reduce to a numeral. -/
+inductive NatV (E : Env) : Tm → Prop where
+  | zero {t} : Red E t zero → NatV E t
+  | succ {t n} : Red E t (succ n) → NatV E n → NatV E t
+
+/-- Reducible types of level `ℓ`, given the relation `lower j` for the levels `j < ℓ`. -/
+inductive RT (E : Env) (lower : Nat → Tm → (Tm → Prop) → Prop) (ℓ : Nat) :
+    Tm → (Tm → Prop) → Prop where
+  | nat {A P} : Red E A nat → (∀ t, P t ↔ NatV E t) → RT E lower ℓ A P
+  | eq {A P B x y} : Red E A (eq B x y) →
+      (∀ t, P t ↔ (∃ B' x', Red E t (refl B' x')) ∧ Conv E x y) → RT E lower ℓ A P
+  | pi {A P A1 B1 PA} (PB : Tm → Tm → Prop) : Red E A (pi A1 B1) → RT E lower ℓ A1 PA →
+      (∀ a, PA a → RT E lower ℓ (inst B1 a) (PB a)) →
+      (∀ f, P f ↔ ∀ a, PA a → PB a (app f a)) → RT E lower ℓ A P
+  | univ {A P j} : j < ℓ → Red E A (type j) → (∀ T, P T ↔ ∃ Q, lower j T Q) → RT E lower ℓ A P
+
+/-- `LowerRel E ℓ j` is `RedTy E j` for `j < ℓ` and empty otherwise. -/
+def LowerRel (E : Env) : Nat → Nat → Tm → (Tm → Prop) → Prop
+  | 0 => fun _ _ _ => False
+  | n + 1 => fun j T P => (j < n ∧ LowerRel E n j T P) ∨ (j = n ∧ RT E (LowerRel E n) n T P)
+
+def RedTy (E : Env) (ℓ : Nat) : Tm → (Tm → Prop) → Prop := RT E (LowerRel E ℓ) ℓ
+
+theorem lowerRel_iff {E : Env} : ∀ (ℓ j : Nat) (T : Tm) (P : Tm → Prop),
+    LowerRel E ℓ j T P ↔ j < ℓ ∧ RedTy E j T P
+  | 0, j, T, P => by simp [LowerRel]
+  | n + 1, j, T, P => by
+    simp only [LowerRel]
+    rw [lowerRel_iff n j T P]
+    constructor
+    · rintro (⟨h1, _, h2⟩ | ⟨rfl, h2⟩)
+      · exact ⟨by omega, h2⟩
+      · exact ⟨by omega, h2⟩
+    · rintro ⟨h1, h2⟩
+      by_cases hj : j < n
+      · exact Or.inl ⟨hj, hj, h2⟩
+      · have : j = n := by omega
+        subst this; exact Or.inr ⟨rfl, h2⟩
+
+/-! ## Reduction lemmas -/
+
+theorem red_subst {env : Env} (hE : EnvClosed env) {t u : Tm} (h : Red env t u) (σ : Nat → Tm) :
+    Red env (t.subst σ) (u.subst σ) := by
+  induction h with
+  | refl => exact Red.refl
+  | tail _ s ih => exact red_trans ih (par_red (par_subst hE (step_par s) σ σ (fun _ => par_rfl _)))
+
+theorem red_inst {env : Env} (hE : EnvClosed env) {B B' : Tm} (h : Red env B B') (a : Tm) :
+    Red env (inst B a) (inst B' a) := red_subst hE h _
+
+theorem red_nat_inv {env : Env} {X : Tm} (h : Red env nat X) : X = nat :=
+  red_of_normal (fun _ s => by cases s) h
+
+theorem red_zero_inv {env : Env} {X : Tm} (h : Red env zero X) : X = zero :=
+  red_of_normal (fun _ s => by cases s) h
+
+/-- Two reducts of one term that are rigid have the same head. -/
+theorem red_red_hd {env : Env} (hE : EnvClosed env) {A C1 C2 : Tm} (h1 : Red env A C1)
+    (h2 : Red env A C2) (r1 : Rigid C1) (r2 : Rigid C2) : hd C1 = hd C2 :=
+  conv_rigid_hd hE r1 r2 (Conv.trans (Conv.symm (red_conv h1)) (red_conv h2))
+
+/-! ## `NatV` is closed under reduction -/
+
+theorem natV_back {E : Env} {t t' : Tm} (r : Red E t t') (h : NatV E t') : NatV E t := by
+  cases h with
+  | zero h => exact NatV.zero (red_trans r h)
+  | succ h hn => exact NatV.succ (red_trans r h) hn
+
+theorem natV_fwd {E : Env} (hE : EnvClosed E) {t : Tm} (h : NatV E t) :
+    ∀ {t'}, Red E t t' → NatV E t' := by
+  induction h with
+  | zero h =>
+    intro t' r
+    obtain ⟨w, h1, h2⟩ := red_confluent hE h r
+    rw [red_zero_inv h1] at h2
+    exact NatV.zero h2
+  | succ h _ ih =>
+    intro t' r
+    obtain ⟨w, h1, h2⟩ := red_confluent hE h r
+    obtain ⟨n', rfl, hn⟩ := red_succ_inv h1
+    exact NatV.succ h2 (ih hn)
+
+/-! ## Reducible types: closure under reduction, inversion -/
+
+section RTLemmas
+variable {E : Env} {L : Nat → Tm → (Tm → Prop) → Prop} {ℓ : Nat}
+
+theorem rt_back {A A' : Tm} {P : Tm → Prop} (r : Red E A' A) (h : RT E L ℓ A P) : RT E L ℓ A' P := by
+  cases h with
+  | nat h1 h2 => exact RT.nat (red_trans r h1) h2
+  | eq h1 h2 => exact RT.eq (red_trans r h1) h2
+  | pi PB h1 h2 h3 h4 => exact RT.pi PB (red_trans r h1) h2 h3 h4
+  | univ hj h1 h2 => exact RT.univ hj (red_trans r h1) h2
+
+theorem rt_ext {A : Tm} {P P' : Tm → Prop} (h : RT E L ℓ A P) (e : ∀ t, P t ↔ P' t) :
+    RT E L ℓ A P' := by
+  cases h with
+  | nat h1 h2 => exact RT.nat h1 (fun t => (e t).symm.trans (h2 t))
+  | eq h1 h2 => exact RT.eq h1 (fun t => (e t).symm.trans (h2 t))
+  | pi PB h1 h2 h3 h4 => exact RT.pi PB h1 h2 h3 (fun t => (e t).symm.trans (h4 t))
+  | univ hj h1 h2 => exact RT.univ hj h1 (fun t => (e t).symm.trans (h2 t))
+
+theorem rt_fwd (hE : EnvClosed E) {A : Tm} {P : Tm → Prop} (h : RT E L ℓ A P) :
+    ∀ {A'}, Red E A A' → RT E L ℓ A' P := by
+  induction h with
+  | nat h1 h2 =>
+    intro A' r
+    obtain ⟨w, w1, w2⟩ := red_confluent hE h1 r
+    rw [red_nat_inv w1] at w2
+    exact RT.nat w2 h2
+  | eq h1 h2 =>
+    intro A' r
+    obtain ⟨w, w1, w2⟩ := red_confluent hE h1 r
+    obtain ⟨B', x', y', rfl, _, hx, hy⟩ := red_eq_inv w1
+    refine RT.eq w2 (fun t => (h2 t).trans ?_)
+    have cx := red_conv hx
+    have cy := red_conv hy
+    exact and_congr Iff.rfl ⟨fun c => Conv.trans (Conv.trans (Conv.symm cx) c) cy,
+      fun c => Conv.trans (Conv.trans cx c) (Conv.symm cy)⟩
+  | pi PB h1 _ _ h4 ihA ihB =>
+    intro A' r
+    obtain ⟨w, w1, w2⟩ := red_confluent hE h1 r
+    obtain ⟨A2, B2, rfl, ha, hb⟩ := red_pi_inv w1
+    exact RT.pi PB w2 (ihA ha) (fun a pa => ihB a pa (red_inst hE hb a)) h4
+  | univ hj h1 h2 =>
+    intro A' r
+    obtain ⟨w, w1, w2⟩ := red_confluent hE h1 r
+    rw [red_type_inv w1] at w2
+    exact RT.univ hj w2 h2
+
+theorem rt_nat_inv {P : Tm → Prop} (h : RT E L ℓ nat P) : ∀ t, P t ↔ NatV E t := by
+  cases h with
+  | nat _ h2 => exact h2
+  | eq h1 => cases red_nat_inv h1
+  | pi _ h1 => cases red_nat_inv h1
+  | univ _ h1 => cases red_nat_inv h1
+
+theorem rt_type_inv {j : Nat} {P : Tm → Prop} (h : RT E L ℓ (type j) P) :
+    j < ℓ ∧ ∀ T, P T ↔ ∃ Q, L j T Q := by
+  cases h with
+  | nat h1 => cases red_type_inv h1
+  | eq h1 => cases red_type_inv h1
+  | pi _ h1 => cases red_type_inv h1
+  | univ hj h1 h2 => cases red_type_inv h1; exact ⟨hj, h2⟩
+
+theorem rt_eq_inv {B x y : Tm} {P : Tm → Prop} (h : RT E L ℓ (eq B x y) P) :
+    ∀ t, P t ↔ (∃ B' x', Red E t (refl B' x')) ∧ Conv E x y := by
+  cases h with
+  | nat h1 => obtain ⟨_, _, _, h, _⟩ := red_eq_inv h1; cases h
+  | eq h1 h2 =>
+    obtain ⟨_, _, _, h, _, hx, hy⟩ := red_eq_inv h1
+    cases h
+    intro t
+    refine (h2 t).trans (and_congr Iff.rfl ?_)
+    have cx := red_conv hx
+    have cy := red_conv hy
+    exact ⟨fun c => Conv.trans (Conv.trans cx c) (Conv.symm cy),
+      fun c => Conv.trans (Conv.trans (Conv.symm cx) c) cy⟩
+  | pi _ h1 => obtain ⟨_, _, _, h, _⟩ := red_eq_inv h1; cases h
+  | univ _ h1 => obtain ⟨_, _, _, h, _⟩ := red_eq_inv h1; cases h
+
+theorem rt_pi_inv {A B : Tm} {P : Tm → Prop} (h : RT E L ℓ (pi A B) P) :
+    ∃ (A1 B1 : Tm) (PA : Tm → Prop) (PB : Tm → Tm → Prop), Red E A A1 ∧ Red E B B1 ∧ RT E L ℓ A1 PA ∧
+      (∀ a, PA a → RT E L ℓ (inst B1 a) (PB a)) ∧ ∀ f, P f ↔ ∀ a, PA a → PB a (app f a) := by
+  cases h with
+  | nat h1 => obtain ⟨_, _, h, _⟩ := red_pi_inv h1; cases h
+  | eq h1 => obtain ⟨_, _, h, _⟩ := red_pi_inv h1; cases h
+  | pi PB h1 h2 h3 h4 =>
+    obtain ⟨_, _, h, ha, hb⟩ := red_pi_inv h1
+    cases h
+    exact ⟨_, _, _, PB, ha, hb, h2, h3, h4⟩
+  | univ _ h1 => obtain ⟨_, _, h, _⟩ := red_pi_inv h1; cases h
+
+end RTLemmas
+
+/-! ## Levels -/
+
+theorem rt_cumul {E : Env} {ℓ ℓ' : Nat} (hl : ℓ ≤ ℓ') {A : Tm} {P : Tm → Prop}
+    (h : RedTy E ℓ A P) : RedTy E ℓ' A P := by
+  unfold RedTy at *
+  induction h with
+  | nat h1 h2 => exact RT.nat h1 h2
+  | eq h1 h2 => exact RT.eq h1 h2
+  | pi PB h1 _ _ h4 ihA ihB => exact RT.pi PB h1 ihA ihB h4
+  | univ hj h1 h2 =>
+    refine RT.univ (by omega) h1 (fun T => (h2 T).trans ?_)
+    constructor
+    · rintro ⟨Q, hQ⟩; exact ⟨Q, (lowerRel_iff _ _ _ _).2 ⟨by omega, ((lowerRel_iff _ _ _ _).1 hQ).2⟩⟩
+    · rintro ⟨Q, hQ⟩; exact ⟨Q, (lowerRel_iff _ _ _ _).2 ⟨hj, ((lowerRel_iff _ _ _ _).1 hQ).2⟩⟩
+
+/-! ## Irrelevance: convertible reducible types have the same extension -/
+
+theorem rt_irrel {E : Env} (hE : EnvClosed E) {ℓ : Nat} {A : Tm} {P : Tm → Prop}
+    (h : RedTy E ℓ A P) : ∀ {ℓ' A' Q}, RedTy E ℓ' A' Q → Conv E A A' → ∀ t, P t ↔ Q t := by
+  unfold RedTy at h
+  induction h with
+  | nat h1 h2 =>
+    intro ℓ' A' Q h' c
+    have c1 : Conv E nat A' := Conv.trans (Conv.symm (red_conv h1)) c
+    cases h' with
+    | nat g1 g2 => intro t; exact (h2 t).trans (g2 t).symm
+    | eq g1 => exact absurd (Conv.trans c1 (red_conv g1)) (conv_rigid_ne hE trivial trivial (by simp [hd]))
+    | pi _ g1 => exact absurd (Conv.trans c1 (red_conv g1)) (conv_rigid_ne hE trivial trivial (by simp [hd]))
+    | univ _ g1 => exact absurd (Conv.trans c1 (red_conv g1)) (conv_rigid_ne hE trivial trivial (by simp [hd]))
+  | eq h1 h2 =>
+    intro ℓ' A' Q h' c
+    have c1 := Conv.trans (Conv.symm (red_conv h1)) c
+    cases h' with
+    | nat g1 => exact absurd (Conv.trans c1 (red_conv g1)) (conv_rigid_ne hE trivial trivial (by simp [hd]))
+    | eq g1 g2 =>
+      obtain ⟨_, cx, cy⟩ := eq_inj hE (Conv.trans c1 (red_conv g1))
+      intro t
+      refine (h2 t).trans ((and_congr Iff.rfl ?_).trans (g2 t).symm)
+      exact ⟨fun k => Conv.trans (Conv.trans (Conv.symm cx) k) cy,
+        fun k => Conv.trans (Conv.trans cx k) (Conv.symm cy)⟩
+    | pi _ g1 => exact absurd (Conv.trans c1 (red_conv g1)) (conv_rigid_ne hE trivial trivial (by simp [hd]))
+    | univ _ g1 => exact absurd (Conv.trans c1 (red_conv g1)) (conv_rigid_ne hE trivial trivial (by simp [hd]))
+  | pi PB h1 _ _ h4 ihA ihB =>
+    intro ℓ' A' Q h' c
+    have c1 := Conv.trans (Conv.symm (red_conv h1)) c
+    cases h' with
+    | nat g1 => exact absurd (Conv.trans c1 (red_conv g1)) (conv_rigid_ne hE trivial trivial (by simp [hd]))
+    | eq g1 => exact absurd (Conv.trans c1 (red_conv g1)) (conv_rigid_ne hE trivial trivial (by simp [hd]))
+    | pi PB' g1 g2 g3 g4 =>
+      obtain ⟨cA, cB⟩ := pi_inj hE (Conv.trans c1 (red_conv g1))
+      have eA := ihA g2 cA
+      intro f
+      refine (h4 f).trans (Iff.trans ?_ (g4 f).symm)
+      constructor
+      · intro hf a pa
+        have pa' := (eA a).2 pa
+        exact (ihB a pa' (g3 a pa) (conv_subst hE cB _) _).1 (hf a pa')
+      · intro hf a pa
+        exact (ihB a pa (g3 a ((eA a).1 pa)) (conv_subst hE cB _) _).2 (hf a ((eA a).1 pa))
+    | univ _ g1 => exact absurd (Conv.trans c1 (red_conv g1)) (conv_rigid_ne hE trivial trivial (by simp [hd]))
+  | @univ A0 P0 j hj h1 h2 =>
+    intro ℓ' A' Q h' c
+    have c1 := Conv.trans (Conv.symm (red_conv h1)) c
+    cases h' with
+    | nat g1 => exact absurd (Conv.trans c1 (red_conv g1)) (conv_rigid_ne hE trivial trivial (by simp [hd]))
+    | eq g1 => exact absurd (Conv.trans c1 (red_conv g1)) (conv_rigid_ne hE trivial trivial (by simp [hd]))
+    | pi _ g1 => exact absurd (Conv.trans c1 (red_conv g1)) (conv_rigid_ne hE trivial trivial (by simp [hd]))
+    | univ gj g1 g2 =>
+      have e := type_inj hE (Conv.trans c1 (red_conv g1))
+      subst e
+      intro T
+      refine (h2 T).trans (Iff.trans ?_ (g2 T).symm)
+      constructor
+      · rintro ⟨R, hR⟩; exact ⟨R, (lowerRel_iff _ _ _ _).2 ⟨gj, ((lowerRel_iff _ _ _ _).1 hR).2⟩⟩
+      · rintro ⟨R, hR⟩; exact ⟨R, (lowerRel_iff _ _ _ _).2 ⟨hj, ((lowerRel_iff _ _ _ _).1 hR).2⟩⟩
+
+/-- Extensions are closed under reduction of the member (both directions). -/
+theorem rt_mem_red {E : Env} (hE : EnvClosed E) {ℓ : Nat} {A : Tm} {P : Tm → Prop}
+    (h : RedTy E ℓ A P) : ∀ {t t'}, Red E t t' → (P t ↔ P t') := by
+  unfold RedTy at h
+  induction h with
+  | nat _ h2 =>
+    intro t t' r
+    rw [h2, h2]; exact ⟨fun k => natV_fwd hE k r, natV_back r⟩
+  | eq _ h2 =>
+    intro t t' r
+    rw [h2, h2]
+    refine and_congr ⟨?_, ?_⟩ Iff.rfl
+    · rintro ⟨B', x', k⟩
+      obtain ⟨w, w1, w2⟩ := red_confluent hE k r
+      obtain ⟨B'', x'', rfl, _, _⟩ := red_refl_inv w1
+      exact ⟨_, _, w2⟩
+    · rintro ⟨B', x', k⟩; exact ⟨B', x', red_trans r k⟩
+  | pi PB _ _ _ h4 _ ihB =>
+    intro t t' r
+    rw [h4, h4]
+    constructor
+    · intro k a pa; exact (ihB a pa (red_app r Red.refl)).1 (k a pa)
+    · intro k a pa; exact (ihB a pa (red_app r Red.refl)).2 (k a pa)
+  | @univ A0 P0 j hj _ h2 =>
+    intro t t' r
+    rw [h2, h2]
+    constructor
+    · rintro ⟨Q, hQ⟩
+      obtain ⟨hj', hR⟩ := (lowerRel_iff _ _ _ _).1 hQ
+      exact ⟨Q, (lowerRel_iff _ _ _ _).2 ⟨hj', rt_fwd hE hR r⟩⟩
+    · rintro ⟨Q, hQ⟩
+      obtain ⟨hj', hR⟩ := (lowerRel_iff _ _ _ _).1 hQ
+      exact ⟨Q, (lowerRel_iff _ _ _ _).2 ⟨hj', rt_back r hR⟩⟩
+
+/-! ## Semantic types and membership -/
+
+/-- `A` is a reducible type of level `ℓ`. -/
+def IsTy (E : Env) (ℓ : Nat) (A : Tm) : Prop := ∃ P, RedTy E ℓ A P
+
+/-- `t` belongs to (every reducible reading of) the type `A`. -/
+def Mem (E : Env) (A t : Tm) : Prop := ∀ ℓ P, RedTy E ℓ A P → P t
+
+section Sem
+variable {E : Env}
+
+theorem mem_of (hE : EnvClosed E) {ℓ : Nat} {A t : Tm} {P : Tm → Prop} (h : RedTy E ℓ A P) (ht : P t) : Mem E A t :=
+  fun _ _ h' => (rt_irrel hE h h' Conv.refl t).1 ht
+
+theorem isTy_conv (hE : EnvClosed E) {ℓ : Nat} {A A' : Tm} (h : IsTy E ℓ A) (c : Conv E A A') : IsTy E ℓ A' := by
+  obtain ⟨P, hP⟩ := h
+  obtain ⟨w, w1, w2⟩ := conv_joinable hE c
+  exact ⟨P, rt_back w2 (rt_fwd hE hP w1)⟩
+
+theorem mem_conv (hE : EnvClosed E) {A A' t : Tm} (h : Mem E A t) (c : Conv E A A') : Mem E A' t := by
+  intro ℓ P hP
+  obtain ⟨Q, hQ⟩ := isTy_conv hE ⟨P, hP⟩ (Conv.symm c)
+  exact (rt_irrel hE hQ hP c t).1 (h _ _ hQ)
+
+theorem mem_back (hE : EnvClosed E) {A t t' : Tm} (h : Mem E A t') (r : Red E t t') : Mem E A t :=
+  fun _ _ hP => (rt_mem_red hE hP r).2 (h _ _ hP)
+
+theorem isTy_cumul {ℓ ℓ' : Nat} {A : Tm} (hl : ℓ ≤ ℓ') (h : IsTy E ℓ A) : IsTy E ℓ' A := by
+  obtain ⟨P, hP⟩ := h; exact ⟨P, rt_cumul hl hP⟩
+
+theorem isTy_nat {ℓ : Nat} : IsTy E ℓ nat := ⟨NatV E, RT.nat Red.refl (fun _ => Iff.rfl)⟩
+
+theorem mem_nat_iff {t : Tm} : Mem E nat t ↔ NatV E t := by
+  constructor
+  · intro h; exact h 0 _ (RT.nat Red.refl (fun _ => Iff.rfl))
+  · intro h ℓ P hP; exact (rt_nat_inv hP t).2 h
+
+theorem isTy_eq {ℓ : Nat} {B x y : Tm} : IsTy E ℓ (eq B x y) :=
+  ⟨_, RT.eq Red.refl (fun _ => Iff.rfl)⟩
+
+theorem mem_eq_iff {B x y e : Tm} :
+    Mem E (eq B x y) e ↔ (∃ B' x', Red E e (refl B' x')) ∧ Conv E x y := by
+  constructor
+  · intro h; exact h 0 _ (RT.eq Red.refl (fun _ => Iff.rfl))
+  · intro h ℓ P hP; exact (rt_eq_inv hP e).2 h
+
+theorem isTy_type {ℓ j : Nat} (hj : j < ℓ) : IsTy E ℓ (type j) :=
+  ⟨_, RT.univ hj Red.refl (fun _ => Iff.rfl)⟩
+
+theorem mem_type_iff {j : Nat} {T : Tm} : Mem E (type j) T ↔ IsTy E j T := by
+  constructor
+  · intro h
+    obtain ⟨Q, hQ⟩ := h (j + 1) _ (RT.univ (Nat.lt_succ_self j) Red.refl (fun _ => Iff.rfl))
+    exact ⟨Q, ((lowerRel_iff _ _ _ _).1 hQ).2⟩
+  · rintro ⟨Q, hQ⟩ ℓ P hP
+    obtain ⟨hj, e⟩ := rt_type_inv hP
+    exact (e T).2 ⟨Q, (lowerRel_iff _ _ _ _).2 ⟨hj, hQ⟩⟩
+
+/-- Introduction for `Pi`. -/
+theorem isTy_pi (hE : EnvClosed E) {ℓ : Nat} {A B : Tm} (hA : IsTy E ℓ A) (hB : ∀ a, Mem E A a → IsTy E ℓ (inst B a)) :
+    IsTy E ℓ (pi A B) := by
+  obtain ⟨PA, hPA⟩ := hA
+  refine ⟨fun f => ∀ a, PA a → Mem E (inst B a) (app f a),
+    RT.pi (fun a t => Mem E (inst B a) t) Red.refl hPA ?_ (fun _ => Iff.rfl)⟩
+  intro a pa
+  obtain ⟨Q, hQ⟩ := hB a (mem_of hE hPA pa)
+  exact rt_ext hQ (fun t => ⟨fun k => mem_of hE hQ k, fun k => k _ _ hQ⟩)
+
+theorem mem_pi (hE : EnvClosed E) {A B f : Tm} (h : ∀ a, Mem E A a → Mem E (inst B a) (app f a)) : Mem E (pi A B) f := by
+  intro ℓ P hP
+  obtain ⟨A1, B1, PA, PB, rA, rB, hA1, hB1, e⟩ := rt_pi_inv hP
+  refine (e f).2 (fun a pa => ?_)
+  have ma : Mem E A a := mem_conv hE (mem_of hE hA1 pa) (Conv.symm (red_conv rA))
+  exact mem_conv hE (h a ma) (red_conv (red_inst hE rB a)) _ _ (hB1 a pa)
+
+/-- Elimination for `Pi`, for any type `T` convertible to `pi A B`. -/
+theorem pi_elim (hE : EnvClosed E) {ℓ : Nat} {T A B f a : Tm} (hT : IsTy E ℓ T) (c : Conv E T (pi A B))
+    (hf : Mem E T f) (ha : Mem E A a) : IsTy E ℓ (inst B a) ∧ Mem E (inst B a) (app f a) := by
+  obtain ⟨P, hP⟩ := isTy_conv hE hT c
+  have hf' := mem_conv hE hf c _ _ hP
+  obtain ⟨A1, B1, PA, PB, rA, rB, hA1, hB1, e⟩ := rt_pi_inv hP
+  have pa : PA a := mem_conv hE ha (red_conv rA) _ _ hA1
+  have hb := hB1 a pa
+  have back : Red E (inst B a) (inst B1 a) := red_inst hE rB a
+  exact ⟨⟨_, rt_back back hb⟩, mem_conv hE (mem_of hE hb ((e f).1 hf' a pa)) (Conv.symm (red_conv back))⟩
+
+end Sem
+
+/-! ## Semantic contexts -/
+
+/-- `σ` instantiates `Γ` (levels `Ls`) by members of its types (closed instances). -/
+def SemCtx (E : Env) : Ctx → List Nat → (Nat → Tm) → Prop
+  | [], [], _ => True
+  | A :: Γ, l :: Ls, σ => SemCtx E Γ Ls (fun i => σ (i + 1)) ∧
+      IsTy E l (A.subst (fun i => σ (i + 1))) ∧ Mem E (A.subst (fun i => σ (i + 1))) (σ 0)
+  | _, _, _ => False
+
+theorem lift_subst_eq (A : Tm) (k : Nat) (σ : Nat → Tm) :
+    (A.lift k).subst σ = A.subst (fun i => σ (i + k)) := by
+  simp only [Tm.lift, ren_subst]
+
+theorem semCtx_var {E : Env} : ∀ {Γ : Ctx} {Ls : List Nat} {σ : Nat → Tm} {i : Nat} {A : Tm},
+    SemCtx E Γ Ls σ → Γ[i]? = some A →
+    IsTy E (Ls.getD i 0) ((A.lift (i + 1)).subst σ) ∧
+      Mem E ((A.lift (i + 1)).subst σ) (σ i)
+  | [], _, _, _, _, _, h => by simp at h
+  | _ :: _, [], _, _, _, hs, _ => by simp [SemCtx] at hs
+  | B :: Γ, l :: Ls, σ, 0, A, hs, h => by
+    simp at h; subst h
+    obtain ⟨_, h2, h3⟩ := hs
+    rw [lift_subst_eq]
+    exact ⟨h2, h3⟩
+  | B :: Γ, l :: Ls, σ, i + 1, A, hs, h => by
+    simp at h
+    obtain ⟨h1, _, _⟩ := hs
+    obtain ⟨k2, k3⟩ := semCtx_var h1 h
+    rw [lift_subst_eq] at k2 k3 ⊢
+    have e : (fun j => (fun k => σ (k + 1)) (j + (i + 1))) = (fun j => σ (j + (i + 1 + 1))) := by
+      funext j; congr 1
+    rw [e] at k2 k3
+    exact ⟨k2, k3⟩
+
+/-- `(B.subst (upSub σ))` instantiated with `a` is `B.subst (scons a σ)`. -/
+theorem inst_upSub (B a : Tm) (σ : Nat → Tm) : inst (B.subst (upSub σ)) a = B.subst (scons a σ) := by
+  simp only [inst, subst_subst]
+  apply subst_ext; intro i
+  cases i with
+  | zero => rfl
+  | succ i => simp only [upSub, scons, ren_subst]; exact subst_var _
+
+theorem semCtx_cons {E : Env} {Γ : Ctx} {Ls : List Nat} {σ : Nat → Tm} {A a : Tm} {l : Nat}
+    (hs : SemCtx E Γ Ls σ) (hA : IsTy E l (A.subst σ)) (ha : Mem E (A.subst σ) a) :
+    SemCtx E (A :: Γ) (l :: Ls) (scons a σ) := ⟨hs, hA, ha⟩
+
+/-! ## Fundamental lemma -/
+
+/-- Semantic validity (in the full environment `E`) of the definitions of `env0`. -/
+def EnvValid (E env0 : Env) : Prop :=
+  ∀ (c : Nat) (T d : Tm), env0[c]? = some (T, d) →
+    ∃ ℓ, ∀ σ : Nat → Tm, IsTy E ℓ (T.subst σ) ∧ Mem E (T.subst σ) d
+
+/-- Every typing derivation (over a prefix `env0` of `E`) is sound for the logical relation,
+for every closed-instance substitution, at one level `ℓ` uniform in `σ`. -/
+theorem fundamental {E : Env} (hE : EnvClosed E) {env0 : Env} (hpre : ∃ r, E = env0 ++ r)
+    (hV : EnvValid E env0) {Γ : Ctx} {t A : Tm} (h : HasType env0 Γ t A) :
+    ∀ Ls, ∃ ℓ, ∀ σ, SemCtx E Γ Ls σ → IsTy E ℓ (A.subst σ) ∧ Mem E (A.subst σ) (t.subst σ) := by
+  obtain ⟨r, hr⟩ := hpre
+  induction h with
+  | @type Γ u =>
+    intro Ls
+    refine ⟨u + 2, fun σ _ => ?_⟩
+    simp only [Tm.subst]
+    exact ⟨isTy_type (by omega), mem_type_iff.2 (isTy_type (by omega))⟩
+  | @var Γ i A hi =>
+    intro Ls
+    exact ⟨Ls.getD i 0, fun σ hs => semCtx_var hs hi⟩
+  | @const Γ c T d hc =>
+    intro Ls
+    obtain ⟨ℓ, hl⟩ := hV c T d hc
+    refine ⟨ℓ, fun σ _ => ⟨(hl σ).1, ?_⟩⟩
+    exact mem_back hE (hl σ).2 (red_single (Step.delta (by rw [hr]; exact lookup_append r hc)))
+  | nat =>
+    intro Ls
+    refine ⟨1, fun σ _ => ?_⟩
+    simp only [Tm.subst]
+    exact ⟨isTy_type (by omega), mem_type_iff.2 isTy_nat⟩
+  | zero =>
+    intro Ls
+    refine ⟨0, fun σ _ => ?_⟩
+    simp only [Tm.subst]
+    exact ⟨isTy_nat, mem_nat_iff.2 (NatV.zero Red.refl)⟩
+  | @succ Γ n hn ih =>
+    intro Ls
+    obtain ⟨_, k⟩ := ih Ls
+    refine ⟨0, fun σ hs => ?_⟩
+    have k' := (k σ hs).2
+    simp only [Tm.subst] at k' ⊢
+    exact ⟨isTy_nat, mem_nat_iff.2 (NatV.succ Red.refl (mem_nat_iff.1 k'))⟩
+  | @pi Γ A B u v hA hB ihA ihB =>
+    intro Ls
+    obtain ⟨_, kA⟩ := ihA Ls
+    obtain ⟨_, kB⟩ := ihB (u :: Ls)
+    refine ⟨max u v + 1, fun σ hs => ?_⟩
+    have kA' := (kA σ hs).2
+    simp only [Tm.subst] at kA' ⊢
+    have hAσ : IsTy E u (A.subst σ) := mem_type_iff.1 kA'
+    refine ⟨isTy_type (by omega), mem_type_iff.2 (isTy_pi hE (isTy_cumul (by omega) hAσ) ?_)⟩
+    intro a ha
+    have kB' := (kB (scons a σ) (semCtx_cons hs hAσ ha)).2
+    simp only [Tm.subst] at kB'
+    rw [inst_upSub]
+    exact isTy_cumul (by omega) (mem_type_iff.1 kB')
+  | @lam Γ A b B u hA hb ihA ihb =>
+    intro Ls
+    obtain ⟨_, kA⟩ := ihA Ls
+    obtain ⟨ℓb, kb⟩ := ihb (u :: Ls)
+    refine ⟨max u ℓb, fun σ hs => ?_⟩
+    have kA' := (kA σ hs).2
+    simp only [Tm.subst] at kA' ⊢
+    have hAσ : IsTy E u (A.subst σ) := mem_type_iff.1 kA'
+    refine ⟨isTy_pi hE (isTy_cumul (by omega) hAσ) (fun a ha => ?_), mem_pi hE (fun a ha => ?_)⟩
+    · rw [inst_upSub]; exact isTy_cumul (by omega) (kb _ (semCtx_cons hs hAσ ha)).1
+    · have st := red_single (env := E)
+        (Step.beta (A := A.subst σ) (b := b.subst (upSub σ)) (a := a))
+      rw [inst_upSub] at st ⊢
+      exact mem_back hE (kb _ (semCtx_cons hs hAσ ha)).2 st
+  | @app Γ f a A B hf ha ihf iha =>
+    intro Ls
+    obtain ⟨ℓf, kf⟩ := ihf Ls
+    obtain ⟨_, ka⟩ := iha Ls
+    refine ⟨ℓf, fun σ hs => ?_⟩
+    have kf' := kf σ hs
+    simp only [Tm.subst] at kf'
+    rw [inst_subst]
+    exact pi_elim hE kf'.1 Conv.refl kf'.2 (ka σ hs).2
+  | @natrec Γ p b s n u hp hb hs hn ihp ihb ihs ihn =>
+    intro Ls
+    obtain ⟨ℓp, kp⟩ := ihp Ls
+    obtain ⟨_, kb⟩ := ihb Ls
+    obtain ⟨ℓs, ks⟩ := ihs Ls
+    obtain ⟨_, kn⟩ := ihn Ls
+    refine ⟨u, fun σ hσ => ?_⟩
+    have kp' := kp σ hσ
+    have kb' := kb σ hσ
+    have ks' := ks σ hσ
+    have kn' := kn σ hσ
+    simp only [Tm.subst, lift_subst_upSub, lift2_subst_upSub2, upSub, Tm.ren] at kp' kb' ks' kn' ⊢
+    have key : ∀ m, NatV E m →
+        Mem E (app (p.subst σ) m) (natrec (p.subst σ) (b.subst σ) (s.subst σ) m) := by
+      intro m hm
+      induction hm with
+      | zero rz =>
+        have c : Conv E (app (p.subst σ) zero) (app (p.subst σ) _) :=
+          Conv.symm (red_conv (red_app Red.refl rz))
+        exact mem_back hE (mem_conv hE kb'.2 c)
+          (Red.tail (red_natrec Red.refl Red.refl Red.refl rz) Step.natrecZero)
+      | @succ m k rs hk ih =>
+        have e1 := pi_elim hE ks'.1 Conv.refl ks'.2 (mem_nat_iff.2 hk)
+        rw [natrec_s_inst] at e1
+        have e2 := pi_elim hE e1.1 Conv.refl e1.2 ih
+        rw [natrec_res_inst] at e2
+        have c : Conv E (app (p.subst σ) (succ k)) (app (p.subst σ) m) :=
+          Conv.symm (red_conv (red_app Red.refl rs))
+        exact mem_back hE (mem_conv hE e2.2 c)
+          (Red.tail (red_natrec Red.refl Red.refl Red.refl rs) Step.natrecSucc)
+    exact ⟨mem_type_iff.1 (pi_elim hE kp'.1 Conv.refl kp'.2 kn'.2).2, key _ (mem_nat_iff.1 kn'.2)⟩
+  | @eq Γ A x y u hA hx hy ihA ihx ihy =>
+    intro Ls
+    refine ⟨u + 1, fun σ _ => ?_⟩
+    simp only [Tm.subst]
+    exact ⟨isTy_type (by omega), mem_type_iff.2 isTy_eq⟩
+  | @refl Γ A x u hA hx ihA ihx =>
+    intro Ls
+    refine ⟨0, fun σ _ => ?_⟩
+    simp only [Tm.subst]
+    exact ⟨isTy_eq, mem_eq_iff.2 ⟨⟨_, _, Red.refl⟩, Conv.refl⟩⟩
+  | @eqrec Γ A x p px y e u v hA hx hy hp hpx he ihA ihx ihy ihp ihpx ihe =>
+    intro Ls
+    obtain ⟨_, ky⟩ := ihy Ls
+    obtain ⟨ℓp, kp⟩ := ihp Ls
+    obtain ⟨_, kpx⟩ := ihpx Ls
+    obtain ⟨_, ke⟩ := ihe Ls
+    refine ⟨v, fun σ hσ => ?_⟩
+    have ky' := ky σ hσ
+    have kp' := kp σ hσ
+    have kpx' := kpx σ hσ
+    have ke' := ke σ hσ
+    simp only [Tm.subst] at ky' kp' kpx' ke' ⊢
+    obtain ⟨⟨B', x', re⟩, cxy⟩ := mem_eq_iff.1 ke'.2
+    refine ⟨mem_type_iff.1 (pi_elim hE kp'.1 Conv.refl kp'.2 ky'.2).2, ?_⟩
+    have c : Conv E (app (p.subst σ) (x.subst σ)) (app (p.subst σ) (y.subst σ)) :=
+      Conv.cong_app Conv.refl cxy
+    exact mem_back hE (mem_conv hE kpx'.2 c)
+      (Red.tail (red_eqrec Red.refl Red.refl Red.refl Red.refl Red.refl re) Step.eqrecRefl)
+  | @conv Γ t A B ht c ih =>
+    intro Ls
+    obtain ⟨ℓ, k⟩ := ih Ls
+    refine ⟨ℓ, fun σ hσ => ?_⟩
+    have c0 : Conv E A B := by rw [hr]; exact conv_env_weaken r c
+    have c' : Conv E (A.subst σ) (B.subst σ) := conv_subst hE c0 σ
+    exact ⟨isTy_conv hE (k σ hσ).1 c', mem_conv hE (k σ hσ).2 c'⟩
+
+theorem envValid_of_wf {E : Env} (hE : EnvClosed E) {env0 : Env} (hW : WfEnv env0) :
+    (∃ r, E = env0 ++ r) → EnvValid E env0 := by
+  induction hW with
+  | nil => intro _ c T d h; simp at h
+  | @snoc env T0 d0 u _ _ hd ih =>
+    rintro ⟨r, hr⟩
+    have hpre : ∃ r', E = env ++ r' := ⟨(T0, d0) :: r, by rw [hr]; simp⟩
+    have hV := ih hpre
+    intro c T d h
+    rw [List.getElem?_append] at h
+    by_cases hc : c < env.length
+    · simp only [hc, ↓reduceIte] at h
+      exact hV c T d h
+    · simp only [hc, ↓reduceIte, List.getElem?_singleton] at h
+      split at h
+      · cases h
+        obtain ⟨ℓ, k⟩ := fundamental hE hpre hV hd []
+        refine ⟨ℓ, fun σ => ?_⟩
+        have k' := k σ trivial
+        rwa [cl_subst (ty_cl hd)] at k'
+      · cases h
+
+/-! ## Consistency -/
+
+theorem closed_sound {E : Env} (hW : WfEnv E) {t A : Tm} (h : HasType E [] t A) :
+    ∃ ℓ, IsTy E ℓ A ∧ Mem E A t := by
+  have hE := wf_envClosed hW
+  have hpre : ∃ r, E = E ++ r := ⟨[], by simp⟩
+  obtain ⟨ℓ, k⟩ := fundamental hE hpre (envValid_of_wf hE hW hpre) h []
+  have k' := k var trivial
+  rw [subst_var, subst_var] at k'
+  exact ⟨ℓ, k'⟩
+
+/-- **Consistency.** In a well-formed program, no closed term proves `0 = 1`. -/
+theorem consistency {E : Env} (hW : WfEnv E) {t : Tm} :
+    ¬ HasType E [] t (eq nat zero (succ zero)) := by
+  intro h
+  obtain ⟨_, _, k⟩ := closed_sound hW h
+  exact zero_ne_succ (wf_envClosed hW) (mem_eq_iff.1 k).2
+
+/-- No closed term inhabits `Pi (A : Type 0), A` (it would prove `0 = 1`). -/
+theorem consistency_pi_type_var {E : Env} (hW : WfEnv E) {t : Tm} :
+    ¬ HasType E [] t (pi (type 0) (var 0)) := fun h =>
+  consistency hW (HasType.app h (HasType.eq (u := 0) HasType.nat HasType.zero (HasType.succ HasType.zero)))
+
+/-- No universe contains itself: `Type u : Type u` is not derivable (closed). This is where the
+predicative universe rule `Type u : Type (u+1)` is used: the semantic universe `type u` only
+contains types of level `< u + 1`. -/
+theorem no_type_in_type {E : Env} (hW : WfEnv E) {u : Nat} : ¬ HasType E [] (type u) (type u) := by
+  intro h
+  obtain ⟨_, _, k⟩ := closed_sound hW h
+  obtain ⟨P, hP⟩ := mem_type_iff.1 k
+  exact absurd (rt_type_inv hP).1 (Nat.lt_irrefl u)
+
+/-- Every closed `Nat` term of a well-formed program reduces to a numeral. -/
+theorem closed_nat_numeral {E : Env} (hW : WfEnv E) {t : Tm} (h : HasType E [] t nat) :
+    NatV E t := by
+  obtain ⟨_, _, k⟩ := closed_sound hW h
+  exact mem_nat_iff.1 k
+
+/-- End to end: if the checker model accepts a program, none of its definitions states `0 = 1`
+(or anything convertible to it). -/
+theorem accepted_program_no_proof_of_zero_eq_one {fuel : Nat} {prog : List (Tm × Tm)}
+    (h : checkProgramImpl fuel prog = true) {c : Nat} {T d : Tm} (hc : prog[c]? = some (T, d)) :
+    ¬ Conv prog T (eq nat zero (succ zero)) := fun hT =>
+  have hW := checkProgramImpl_sound h
+  consistency hW (HasType.conv (wf_lookup hW hc).1 hT)
+
+/-- ... nor `Pi (A : Type 0), A`. -/
+theorem accepted_program_no_proof_of_pi_type_var {fuel : Nat} {prog : List (Tm × Tm)}
+    (h : checkProgramImpl fuel prog = true) {c : Nat} {T d : Tm} (hc : prog[c]? = some (T, d)) :
+    ¬ Conv prog T (pi (type 0) (var 0)) := fun hT =>
+  have hW := checkProgramImpl_sound h
+  consistency_pi_type_var hW (HasType.conv (wf_lookup hW hc).1 hT)
+
+end TT
+
 /-! ## Axiom audit -/
 
 open Lean Elab Command in
@@ -2229,3 +2892,10 @@ elab "#assert_std_axioms " id:ident : command => do
 #assert_std_axioms TT.checkProgramImpl_sound
 #assert_std_axioms TT.accepted_proof_of_zero_eq_one_has_no_normal_form
 #assert_std_axioms TT.accepted_proof_of_pi_type_var_has_no_normal_form
+#assert_std_axioms TT.fundamental
+#assert_std_axioms TT.consistency
+#assert_std_axioms TT.consistency_pi_type_var
+#assert_std_axioms TT.no_type_in_type
+#assert_std_axioms TT.closed_nat_numeral
+#assert_std_axioms TT.accepted_program_no_proof_of_zero_eq_one
+#assert_std_axioms TT.accepted_program_no_proof_of_pi_type_var

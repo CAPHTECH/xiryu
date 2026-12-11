@@ -20,7 +20,9 @@ Pipeline per case:
          is NOT sent to Lean, its expected verdict is "reject", counted separately.
        * an unbound name (incl. forward and self references) becomes an out-of-scope
          `var (depth + 1000)`, which `inferImpl` rejects; these cases ARE sent to Lean.
-  4. Lean: the model files (`--model`) are concatenated and `#eval` lines are appended, one
+  4. Lean: the model files (`--model`) are concatenated (the `import` lines of every file's header
+     are hoisted to the top and deduplicated, since Lean only accepts `import` at the start of a
+     file) and `#eval` lines are appended, one
      parseable line `R <id> <verdict@fuel> <verdict@low-fuel>` per case.
   5. Compare verdicts. Known intended divergence: a `(Type 18446744073709551615)` term makes
      Rust reject (`u + 1` overflows usize) while Lean's `Nat` does not; such cases are
@@ -477,6 +479,67 @@ MUTANTS = {
 }
 
 
+# `import A B` (one or more module names); a trailing `--` / `/- -/` comment is left to the
+# header loop, so `import Lean /- why -/` is recognised too.
+_IMPORT_RE = re.compile(r"import[ \t]+([\w.«»'!?]+(?:[ \t]+(?!--|/-)[\w.«»'!?]+)*)")
+
+
+def split_lean_header(text):
+    """Split a Lean file into (header imports, rest). The header is the leading run of
+    whitespace, `--` / nested `/- -/` comments and `import M` commands; the import commands are
+    removed from the returned text (the comments stay). Raises ValueError on `prelude`, which
+    cannot be combined with other files."""
+    i, n = 0, len(text)
+    imports = []
+    out = []
+    while i < n:
+        if text[i].isspace():
+            out.append(text[i])
+            i += 1
+        elif text.startswith("--", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(text[i:j])
+            i = j
+        elif text.startswith("/-", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if text.startswith("/-", j):
+                    depth, j = depth + 1, j + 2
+                elif text.startswith("-/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            if depth:
+                raise ValueError("unterminated block comment in Lean header")
+            out.append(text[i:j])
+            i = j
+        else:
+            m = _IMPORT_RE.match(text, i)
+            if m:
+                imports.extend(m.group(1).split())
+                i = m.end()
+                continue
+            if re.match(r"prelude\b", text[i:i + 8]):
+                raise ValueError("a `prelude` file cannot be combined with other model files")
+            break
+    return imports, "".join(out) + text[i:]
+
+
+def merge_model_sources(texts):
+    """Concatenate Lean model files into one. Lean only accepts `import` at the very start of a
+    file, so the header imports of every file are hoisted to the top (first occurrence order,
+    duplicates dropped) and removed from each file's text."""
+    imports, bodies = [], []
+    for t in texts:
+        imps, body = split_lean_header(t)
+        for m in imps:
+            if m not in imports:
+                imports.append(m)
+        bodies.append(body.rstrip("\n") + "\n")
+    return "".join("import %s\n" % m for m in imports) + "".join(bodies)
+
+
 def mutant_source(kind):
     tcase, vcase = MUTANTS[kind]
     return MUTANT_TEMPLATE.replace("@@TYPECASE@@", tcase).replace("@@VARCASE@@", vcase)
@@ -503,9 +566,15 @@ def run_lean_batch(prefix, harness, cases, path, workdir, timeout):
         r = subprocess.run(["lean", str(path)], cwd=workdir, capture_output=True, text=True,
                            timeout=timeout)
         out = r.stdout + r.stderr
+        if r.returncode != 0:
+            # An elaboration error anywhere in the file makes its `R` lines untrustworthy (Lean
+            # still prints the #eval output before failing): the batch's cases become errors
+            # (retried one per file, then reported as lean-error), never rejections.
+            return {}, "LEAN EXIT %d\n%s" % (r.returncode, out)
     except subprocess.TimeoutExpired as e:
         out = "TIMEOUT\n" + ((e.stdout or b"").decode("utf-8", "replace")
                              if isinstance(e.stdout, bytes) else (e.stdout or ""))
+        return {}, out
     res = {}
     for line in out.splitlines():
         m = re.match(r"^R (\d+) (true|false) (true|false)$", line.strip())
@@ -557,6 +626,18 @@ def lean_eval(prefix, harness, cases, workdir, tag, batch, jobs, timeout):
 
 
 FRONTEND_MSGS = ("Expected (def name type term)", "Parse error:", "Expected ')' after def")
+
+
+def rust_no_verdict_kind(rust, lean_acc):
+    """None if Rust gave a verdict (accept / reject); otherwise the mismatch kind. A run without a
+    verdict (exit 2 = internal error / usage, another exit code, a signal, a timeout) must not
+    count as agreeing with a Lean rejection. A stack-overflow abort (SIGABRT) on a term Lean also
+    rejects is the documented row-12 behaviour (TT_MODEL_GAP.md §1), reported as known."""
+    if rust in ("accept", "accept-no-banner", "reject"):
+        return None
+    if rust in ("crash(-6)", "crash(134)") and lean_acc is False:
+        return "rust-abort (known: stack overflow)"
+    return "RUST-NO-VERDICT"
 
 
 def run_rust(tt, path, timeout):
@@ -1196,6 +1277,53 @@ class Gen:
             return "Nat", Ty(1), Ty(0)
         return self.dname("kz"), ("P", "Zero", NAT, NAT), ("L", "Zero", NAT, ZERO)
 
+    def t_eqrec_misuse(self):
+        """`EqRec` whose every premise holds except (usually) the equality premise: `e` is
+        well-typed but is not a proof of `Eq A x y` (wrong endpoints, reversed or unrelated
+        hypothesis, a non-equality, an equality at another type). A checker that skips
+        `check(eq, Eq A x y)` accepts these, the model rejects them. About 1 in 7 is the
+        correct use (accepted by both), so the template is not reject-only."""
+        r = self.rng
+        x, y, h, z, A = self.bnames(5)
+        c = r.randrange(7)
+        if c in (0, 1, 2):
+            # closed: transport `Refl Nat e1 : Eq Nat e1 e1` along a bogus proof of e1 = e2
+            e1, v1 = self.small_nat(2)
+            e2, v2 = self.small_nat(2)
+            if v2 == v1:
+                e2, v2 = S(e2), v2 + 1
+            mot = Lam(z, NAT, Eq(NAT, e1, V(z)))
+            if c == 0:
+                bad = Refl(NAT, r.choice([e1, e2]))  # Eq Nat e1 e1 or Eq Nat e2 e2
+            elif c == 1:
+                bad = r.choice([e1, ZERO, Refl(Ty(0), NAT), Refl(NAT, S(e2))])  # not Eq Nat e1 e2
+            else:
+                good = [(pf, a, b) for pf, a, b in self.eqs]
+                bad = V(r.choice(good)[0]) if good else Refl(NAT, e2)  # proves some other equation
+            return self.dname("erm"), Eq(NAT, e1, e2), ER(NAT, e1, mot, Refl(NAT, e1), e2, bad)
+        if c in (3, 4):
+            # open: from a hypothesis about the wrong pair (x = x, y = x, x = y at Type 0 ...)
+            hyp = r.choice([Eq(NAT, V(x), V(x)), Eq(NAT, V(y), V(y)), Eq(NAT, V(y), V(x)),
+                            Eq(NAT, V(x), S(V(y)))])
+            mot = Lam(z, NAT, Eq(NAT, V(x), V(z)))
+            ty = Pi(x, NAT, Pi(y, NAT, Arr(hyp, Eq(NAT, V(x), V(y)))))
+            return (self.dname("erh"), ty,
+                    Lam(x, NAT, Lam(y, NAT, Lam(h, hyp, ER(NAT, V(x), mot, Refl(NAT, V(x)), V(y), V(h))))))
+        if c == 5:
+            # polymorphic: `h : Eq A y x` (reversed) used where `Eq A x y` is required
+            u = r.choice([0, 0, 1])
+            ty = Pi(A, Ty(u), Pi(x, V(A), Pi(y, V(A), Arr(Eq(V(A), V(y), V(x)), Eq(V(A), V(x), V(y))))))
+            mot = Lam(z, V(A), Eq(V(A), V(x), V(z)))
+            return (self.dname("erp"), ty,
+                    Lam(A, Ty(u), Lam(x, V(A), Lam(y, V(A), Lam(h, Eq(V(A), V(y), V(x)),
+                                                                ER(V(A), V(x), mot, Refl(V(A), V(x)), V(y), V(h)))))))
+        # control: the correct use (accepted)
+        mot = Lam(z, NAT, Eq(NAT, V(x), V(z)))
+        ty = Pi(x, NAT, Pi(y, NAT, Arr(Eq(NAT, V(x), V(y)), Eq(NAT, V(x), V(y)))))
+        return (self.dname("erok"), ty,
+                Lam(x, NAT, Lam(y, NAT, Lam(h, Eq(NAT, V(x), V(y)),
+                                            ER(NAT, V(x), mot, Refl(NAT, V(x)), V(y), V(h))))))
+
     def t_pred_succ(self):
         if "pred" not in self.lib:
             return None
@@ -1331,7 +1459,7 @@ class Gen:
         ("t_cong_succ", 2), ("t_eq_symm", 2), ("t_eq_trans", 1), ("t_cong", 1),
         ("t_add_zero", 3), ("t_use_thm", 3), ("t_id", 2), ("t_id_use", 2), ("t_univ", 3),
         ("t_family", 2), ("t_rep", 2), ("t_rep_use", 2), ("t_transport", 1), ("t_eq_type", 2),
-        ("t_shadow", 2), ("t_keyword_names", 1), ("t_pred_succ", 1),
+        ("t_shadow", 2), ("t_keyword_names", 1), ("t_pred_succ", 1), ("t_eqrec_misuse", 2),
     ]
 
     def build(self, ndefs):
@@ -1712,7 +1840,7 @@ def main():
     ap.add_argument("--tt", default=str(here.parent / "target" / "release" / "xiryu-tt"),
                     help="path to the xiryu-tt binary")
     ap.add_argument("--model", nargs="+", default=[str(here / "XiryuTTSoundness.lean")],
-                    help="Lean files concatenated as the model prefix (must define TT.checkProgramImpl)")
+                    help="Lean files concatenated as the model prefix (header imports hoisted; must define TT.checkProgramImpl)")
     ap.add_argument("--toolchain", default=str(here / "lean-toolchain"))
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--count", type=int, default=0, help="number of random programs")
@@ -1748,7 +1876,10 @@ def main():
     for m in args.model:
         if not Path(m).is_file():
             sys.exit("model file not found: %s (pass --model Core.lean AlgoDefs.lean ...)" % m)
-    prefix = "".join(Path(m).read_text(encoding="utf-8").rstrip("\n") + "\n" for m in args.model)
+    try:
+        prefix = merge_model_sources([Path(m).read_text(encoding="utf-8") for m in args.model])
+    except ValueError as e:
+        sys.exit("cannot combine --model files: %s" % e)
     if args.mutant_model:
         prefix += mutant_source(args.mutant_model)
         check_fn = "TTMut.checkProgramImpl"
@@ -1869,6 +2000,10 @@ def main():
         if lean_acc is None:
             mismatches.append((c, "lean-error"))
             continue
+        nv = rust_no_verdict_kind(c["rust"], lean_acc)
+        if nv is not None:
+            mismatches.append((c, nv))
+            continue
         if rust_acc != lean_acc:
             # Known divergence is one-directional: Rust rejects (u + 1 overflows), Lean accepts.
             known = c["frontend"] is None and c["overflow"] and not rust_acc and lean_acc
@@ -1881,7 +2016,7 @@ def main():
 
     for c in structural:
         mismatches.append((c, "FRONTEND-STRUCTURE"))
-    unexplained = [m for m in mismatches if m[1] != "usize-overflow (known)"]
+    unexplained = [m for m in mismatches if not m[1].endswith("(known)") and "(known:" not in m[1]]
     for j, (c, kind) in enumerate(mismatches[:args.save_mismatches]):
         d = out / "mismatch" / ("m%02d_c%05d" % (j, c["id"]))
         d.mkdir(exist_ok=True)
@@ -1913,7 +2048,7 @@ def main():
     print("lean                 accept=%d reject=%d error=%d" % (
         cnt.get("lean:accept", 0), cnt.get("lean:reject", 0), cnt.get("lean:error", 0)))
     print("agree                accept=%d reject=%d" % (cnt.get("agree:accept", 0), cnt.get("agree:reject", 0)))
-    print("mismatches           %d (unexplained=%d, known usize-overflow=%d)" % (
+    print("mismatches           %d (unexplained=%d, known: usize-overflow / stack-overflow abort=%d)" % (
         len(mismatches), len(unexplained), len(mismatches) - len(unexplained)))
     for c, kind in mismatches[:10]:
         print("  - case %d [%s] %s rust=%s lean=%s labels=%s" % (

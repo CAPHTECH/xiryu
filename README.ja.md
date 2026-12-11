@@ -206,7 +206,7 @@ SARIF 2.1.0 を書き出し、[`action.yml`](action.yml) で GitHub Actions か�
 ## 名前の由来
 
 安曇野の泉小太郎伝説に登場する **犀龍** に由来します。犀龍は小太郎の母の龍で、小太郎とともに山を破って湖の水を落とし、安曇野の平地を開いたと伝えられます。犀川の名はこの犀龍に由来するとよく言われますが、ほかの説もあります。たとえば、山を拆（さ）いて流れた「拆川（さきがわ）」が「さいがわ」に転じたという説です。伝説の犀龍は1匹の龍ですが、xiryu では名前の2文字を、2つの層に見立てています。
-* **犀（`xiryu-kernel` & `xiryu-tt`）:** 外部依存ゼロ・各数百行のRust製の極小検証カーネル（TCB）。全行を人が監査できる大きさです。行数（`wc -l`、コメントと空行を含む）は、`xiryu-kernel/src/main.rs` が626行で、そのうちチェッカ本体は約314行（1〜314行目）、残りは Kani のハーネスと単体テストです。`xiryu-kernel/src/bin/xiryu-tt.rs` は1340行で、そのうちチェッカ本体は1〜921行目、残りは Kani のハーネスです（テストは `xiryu-kernel/tests/` にあり、この数に含みません）。形式的に検査しているのはどちらのカーネルも一部だけです。`xiryu-tt` については、アルゴリズムの Lean モデルの健全性を証明していますが、無矛盾性は「正規化を仮定すれば」という条件付きでしか証明していません（[xiryu 自身の検証](#xiryu-自身の検証chain-of-trust) を参照）。
+* **犀（`xiryu-kernel` & `xiryu-tt`）:** 外部依存ゼロ・各数百行のRust製の極小検証カーネル（TCB）。全行を人が監査できる大きさです。行数（`wc -l`、コメントと空行を含む）は、`xiryu-kernel/src/main.rs` が626行で、そのうちチェッカ本体は約314行（1〜314行目）、残りは Kani のハーネスと単体テストです。`xiryu-kernel/src/bin/xiryu-tt.rs` は1382行で、そのうちチェッカ本体は1〜922行目、残りは Kani のハーネスと単体テスト1つです（ほかのテストは `xiryu-kernel/tests/` にあり、この数に含みません）。形式的に検査しているのはどちらのカーネルも一部だけです。`xiryu-tt` については、アルゴリズムの Lean モデルの健全性と、そのモデルの無矛盾性を証明しています。モデルと Rust のコードの対応は形式化されていません（[xiryu 自身の検証](#xiryu-自身の検証chain-of-trust) を参照）。
 * **龍（`xiryu-forge`）:** 要件定義やドメイン仕様を**5つの言語サーフェス**で扱い、CNF/DRAT 検証義務や依存型の証明項へ変換する信頼しないフロントエンド層です。
   1. **Core `.xry`:** 状態遷移系の狭い腰（Narrow-Waist IR）であり、直接記述できる仕様言語（`bmc` / `induction` / `ltl` / `ltl_complete`）。
   2. **宣言的 DSFL（`.toml` + `.dsl`）:** **標準推奨**の高水準ドメイン層（`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`、および単一 `.toml` による独自定義）。非循環の層状モジュール群（`declarative_schema` → `declarative_expr` → `declarative_parser` → `declarative_semantics` や `domain_tv` に一切依存しない **Path A** `declarative_xry` と、`build_semantics`・明示 BFS 探索および `declarative_xry.emit_xry` を遅延呼び出しして `domain_tv` で交差検証する統合オーケストレータ `verify_declarative_specs` を担う **Path B** `declarative_semantics` → `declarative_gate`、69 行のファサード `declarative_domain.py` から再エクスポート）で二重変換し、1 ステップ DRAT 翻訳検証（`domain_tv.py`）と明示探索で照合します。
@@ -402,13 +402,14 @@ GitHub Actions CI（`.github/workflows/ci.yml`）は `main` への `push`、`pul
      パニックや範囲外アクセスが起きず、範囲外のリテラルを含む目標節は受理されない。
 
    さらに9つのハーネス（`xiryu-kernel/src/bin/xiryu-tt.rs` の `kani_proofs`）が、`xiryu-tt` の小さな、主に局所的な性質を
-   検査します。新しい名前を作るカウンタは桁あふれしない（あふれそうになったら終了コード1、つまり拒否で止まる）。記号的な `u`
+   検査します。新しい名前を作るカウンタは桁あふれしない（あふれそうになったら終了コード2、つまり判定なしのエラーで止まる）。記号的な `u`
    について、`Type u` の型は `Type (u+1)` かオーバーフローのエラーで、`Type (u+1)` と `Type u` は定義的に等しくない。
    ただし `check` 全体で `Type w : Type w` の拒否を確かめたのは w ∈ {0, 1, MAX−1, MAX} の4通りだけ。`as_nat_literal`、
    `size_le`、ヒントの予算計算でパニックやオーバーフローが起きない。名前 {x, y} 上の束縛子1つの項で、`rename_binders` が
    シャドーイングを正しく解決し、自由な名前を捕獲しない。未束縛の変数は拒否される（2通り）。Kani の下では文脈は `HashMap`
    ではなく連想リストで、エラーメッセージを作るコードはスタブに置き換えています。記号的な項全体についてのハーネス
-   （例:「`check` は `Eq Nat 0 1` の証明を受理しない」）は25 GB以内で終わらず、**含めていません**。
+   （例:「`check` は `Eq Nat 0 1` の証明を受理しない」）は25 GB以内で終わらず、**含めていません**。深さ2〜3の具体的な項での
+   検査全体のハーネス（例: `Refl Nat 0` を `Eq Nat 0 1` に対して検査）も終わりませんでした（`xiryu-proof/TT_MODEL_GAP.md` の4節）。
 
    Kani は、これらのハーネスが通るコードでのパニックと算術オーバーフローも検査します。`verify()`（追加・削除のループ）、
    CNF/DRAT のパーサ、`main`、上記以外の `xiryu-tt` の `infer`/`check`/`def_eq` は**対象外**で、これらはテスト
@@ -426,12 +427,12 @@ GitHub Actions CI（`.github/workflows/ci.yml`）は `main` への `push`、`pul
    検査を通ったプログラムは常にそう）、`Pi`/`Eq` などの単射性、β・`NatRec`・`EqRec`・定義展開での Subject Reduction、
    そして Rust のアルゴリズム（`whnf`、`def_eq`、`infer`、`check`、定義のループ）のモデルが、再帰の燃料をいくつにしても、
    型の付くプログラムしか受理しないこと。
-   **無矛盾性は「正規化を仮定すれば」という条件付きでしか証明していません:** 受理された `Eq Nat 0 1` や `Pi (A : Type 0), A`
-   の証明は正規形を持たない、というところまでです。そのような証明がそもそも存在しないことを言うには正規化の証明
-   （または宇宙の上限を固定したモデル）が必要で、それは**行っていません**。また、これらの定理は宇宙の規則を検査しません。
-   宣言的な型付け規則とアルゴリズムの両方で `Type u : Type (u+1)` を（矛盾する体系である）`Type u : Type u` に置き換え、
-   `Type 0 : Type 0` の拒否を期待する例を1つ反転しても、すべての定理は通ります。`Type : Type` を排除しているのは、
-   その例と Kani の `prove_type_not_in_itself`、そして規則と Rust のコードの突き合わせだけです。パーサはモデル化しておらず、Lean のモデルと
+   **モデルの無矛盾性を証明しています**（第3部。すべての宇宙レベルにわたる論理関係）。整合なプログラムでも、
+   アルゴリズムのモデルが受理するプログラムでも、型が `Eq Nat 0 1` や `Pi (A : Type 0), A` の定義はなく、
+   `Type u : Type u` も導けません。この証明は宇宙の規則に依存します。規則とアルゴリズムの `Type u : Type (u+1)` を
+   （矛盾する体系である）`Type u : Type u` に置き換えると `lean` が失敗します。型の付く項すべての正規化は**証明していません**
+   （閉じた `Nat` の項が数字に簡約されることだけ）。これは Lean のモデルについての結果で、Rust の実行ファイルがモデルと
+   一致することは議論しているだけで証明していません。パーサはモデル化しておらず、Lean のモデルと
    Rust のコードの対応も形式化されていません。対応は項目ごとの議論と差分テスト（`xiryu-proof/tt_difftest.py`。ランダム生成と
    変異で作った4000個のプログラムに、同梱の例と `tt_cli.rs` のプログラムを加えたもので、説明のつかない不一致はなし）で
    確かめています。[`xiryu-proof/TT_MODEL_GAP.md`](xiryu-proof/TT_MODEL_GAP.md) を参照。

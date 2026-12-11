@@ -49,6 +49,9 @@ other built-in types (no Bool, Sigma, Empty, inductive definitions).
   omitted when a term would exceed 1000 nodes. Passing a 2-argument
   path-indexed motive to `EqRec` produces a `1-argument motive` hint reminding you to use `(Lam z A <body_type>)`.
 - Unreadable file or `xiryu-tt` not built: one line `[xiryu] ERROR: ...` on stderr, exit 2 (not a REJECTED proof).
+  `xiryu-tt` itself exits 2 (no verdict) on usage / IO errors and on an internal limit (fresh-name counter
+  overflow, `ERROR: internal error: ...`); `prove` reports that as
+  `[xiryu] ERROR: xiryu-tt stopped without a verdict (exit 2): ...`, exit 2.
 
 ## Templates (each block was run through `prove`; result shown in the first comment)
 

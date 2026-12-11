@@ -233,7 +233,8 @@ fn rename_binders(t: &Term, scope: &Map<String>, c: &mut usize) -> Term {
 /// Next value of the shared fresh-name counter (used by `rename_binders`, `subst`, `def_eq`
 /// and the `NatRec` step type). Fail-closed: the counter never wraps. If it would overflow,
 /// two binders could receive the same generated name (capture), so the checker stops with
-/// an internal error and exit code 1 (a rejection) instead of continuing.
+/// an internal error and exit code 2 (no verdict: an internal limit, not a rejected proof)
+/// instead of continuing.
 fn fresh(c: &mut usize) -> usize {
     match next_fresh(*c) {
         Some(n) => {
@@ -241,8 +242,8 @@ fn fresh(c: &mut usize) -> usize {
             n
         }
         None => {
-            eprintln!("REJECTED: internal error: fresh-name counter overflow");
-            process::exit(1);
+            eprintln!("ERROR: internal error: fresh-name counter overflow (no verdict)");
+            process::exit(2);
         }
     }
 }
@@ -1040,11 +1041,11 @@ mod kani_proofs {
     }
 
     /// Stand-in for `std::process::exit` (Kani otherwise reports any call to `exit` as a
-    /// failure): checks the exit code is 1 (rejection), records that it was reached, and ends
-    /// the path, exactly like the real `exit` never returns.
+    /// failure): checks the exit code is 2 (internal error, no verdict), records that it was
+    /// reached, and ends the path, exactly like the real `exit` never returns.
     fn stub_exit(code: i32) -> ! {
-        assert!(code == 1, "fail-closed exit must use code 1");
-        kani::cover!(true, "exit(1) reached");
+        assert!(code == 2, "fail-closed internal-error exit must use code 2");
+        kani::cover!(true, "exit(2) reached");
         kani::assume(false);
         unreachable!()
     }
@@ -1120,8 +1121,8 @@ mod kani_proofs {
 
     /// `fresh` / `next_fresh` for every symbolic starting counter `c: usize` (incl. `usize::MAX`):
     /// below `usize::MAX` the counter advances by exactly 1 and the new value is returned; at
-    /// `usize::MAX` `next_fresh` is `None` and `fresh` never returns but calls `exit(1)` (cover
-    /// "exit(1) reached" must be SATISFIED), i.e. the counter never wraps and no name is reused.
+    /// `usize::MAX` `next_fresh` is `None` and `fresh` never returns but calls `exit(2)` (cover
+    /// "exit(2) reached" must be SATISFIED), i.e. the counter never wraps and no name is reused.
     #[kani::proof]
     #[kani::stub(std::process::exit, stub_exit)]
     fn prove_fresh_never_wraps() {
@@ -1336,5 +1337,46 @@ mod kani_proofs {
         let r = infer(&Term::Var(any_name()), &Map::new(), &Map::new(), &mut c);
         assert!(r.is_err(), "unbound variable accepted");
         std::mem::forget(r);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The fresh-name counter overflow cannot be reached through the CLI (2^64 renamings), so
+    //! it is tested here: the test binary re-runs itself to call `fresh` at `usize::MAX` in a
+    //! child process (no hook in the checker itself).
+    use super::*;
+    use std::process::Command;
+
+    const CHILD_ENV: &str = "XIRYU_TT_TEST_FRESH_OVERFLOW_CHILD";
+
+    /// Does something only in the child process started by `fresh_overflow_exits_2`.
+    #[test]
+    fn fresh_overflow_child() {
+        if env::var_os(CHILD_ENV).is_none() {
+            return;
+        }
+        let mut c = usize::MAX;
+        let n = fresh(&mut c);
+        panic!("fresh returned {n} at usize::MAX instead of exiting");
+    }
+
+    /// Below `usize::MAX` the counter advances by one; at `usize::MAX` the process stops with
+    /// exit 2 (internal error, no verdict) and an `ERROR:` line, never exit 0/1 or a verdict.
+    #[test]
+    fn fresh_overflow_exits_2() {
+        let mut c = usize::MAX - 1;
+        assert_eq!(fresh(&mut c), usize::MAX);
+        assert_eq!(c, usize::MAX);
+        let out = Command::new(env::current_exe().unwrap())
+            .args(["--exact", "tests::fresh_overflow_child", "--nocapture", "--test-threads=1"])
+            .env(CHILD_ENV, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "stdout: {stdout}\nstderr: {stderr}");
+        assert!(stderr.contains("ERROR: internal error: fresh-name counter overflow (no verdict)"), "{stderr}");
+        assert!(!stderr.contains("REJECTED") && !stdout.contains("VERIFIED") && !stdout.contains("QED"));
     }
 }
