@@ -40,8 +40,8 @@ mirror `whnf`, `def_eq`, `infer`, `check`, `expect_type`, `main`. Each takes `fu
 | Theorem | Statement |
 |---|---|
 | `checkProgramImpl_sound` | `checkProgramImpl fuel prog = true → WfEnv prog`, for every `fuel` (partial correctness; termination is not claimed) |
-| `accepted_proof_of_zero_eq_one_has_no_normal_form` | if the model accepts `prog` and its definition `c` has type `Eq Nat 0 1`, no reduct of its body is normal |
-| `accepted_proof_of_pi_type_var_has_no_normal_form` | the same for `Pi (A : Type 0), A` |
+| `accepted_proof_of_zero_eq_one_has_no_normal_form` | if the model accepts `prog` and its definition `c` has a stated type convertible to `Eq Nat 0 1`, no reduct of its body is normal |
+| `accepted_proof_of_pi_type_var_has_no_normal_form` | the same for a stated type convertible to `Pi (A : Type 0), A` |
 
 Non-vacuity: six `decide` examples. The model accepts `add` + `0 + n = n` and `Pi A:Type 0. A → A`, and rejects
 `n + 0 = n` by `Refl`, `Type 0 : Type 0`, `Refl` as a proof of `0 = 1`, and `λA. A` as a proof of `Pi A:Type 0. A`.
@@ -55,6 +55,16 @@ Flipping one expected verdict makes `lean` fail (exit 1).
   logical-relations / model construction. Gödel's second incompleteness theorem rules out proving it in Lean for the
   whole universe hierarchy `∀ u, Type u`. Even for a fixed bound `u ≤ K`, which the issue allows, it was not attempted.
   No set-theoretic model at a fixed universe bound is constructed either.
+* **The universe rules are not checked by any theorem.** A copy of the file with `HasType.type` changed to
+  `type u : type u`, `inferImpl (type u)` changed to return `type u`, and the `decide` example for `Type 0 : Type 0`
+  flipped to `= true`, passes `lean` with exit 0 and the same axioms for all 14 audited theorems (run once by an
+  independent review, then once more by us). `Type : Type` is inconsistent (Girard/Hurkens), so closed proofs of
+  `Pi A:Type 0. A` exist there; they just have no normal form. The "modulo normalization" theorems therefore say
+  nothing about the universe check. What guards it: that one `decide` example, the requirement that the algorithm match
+  `HasType` (mutant M1 below only shows that the algorithm and `HasType` disagree when one side alone is changed), and
+  Kani's `prove_type_not_in_itself`. A consistency proof at a fixed universe bound, which would close this gap, is not
+  done. The elimination rules, by contrast, are constrained: dropping the `Eq` premise of `EqRec` would make a normal
+  closed proof of `0 = 1` typable [R, by reading; not run].
 * **Untyped conversion.** The conversion rule has no premise that the target type is well-typed (the convention of
   reduction-based kernels). The equivalence with the typed-conversion presentation is not proved [U]. For a target
   that is itself well-typed, e.g. `Eq Nat 0 1`, this does not matter for the statements above.
@@ -66,7 +76,7 @@ Each mutant is the full file with one textual change; expected result exit 1.
 
 | Mutant | Result |
 |---|---|
-| `inferImpl (type u)` returns `type u` (type in type) | exit 1 (Part 2 proof fails) |
+| `inferImpl (type u)` returns `type u` (type in type) | exit 1 (Part 2 proof fails, because the algorithm no longer matches `HasType`). Changing `HasType.type` the same way and flipping one example gives exit 0: see "The universe rules are not checked" above |
 | `defEqImpl` treats any two universes as equal | exit 1 |
 | `motiveOk` drops the motive-domain check (`EqRec`/`NatRec` motive) | exit 1 |
 | `upSub` forgets to lift under a binder (capture) | exit 1 (fails in the substitution algebra of Part 1). **Part 2 alone does not detect it** (exit 0 on Part 2 only), because the declarative rules and the algorithm share `inst`; only Part 1 (subject reduction and its lemmas) makes the substitution meaningful |

@@ -269,7 +269,11 @@ GitHub Actions CI (`.github/workflows/ci.yml`) runs exact-hash Cargo-cached `XIR
    definition loop) only accepts well-typed programs, for every recursion fuel.
    **Consistency is proved only modulo normalization:** an accepted proof of `Eq Nat 0 1` or of `Pi (A : Type 0), A`
    has no normal form. That no such proof exists at all would need a normalization proof (or a model at a fixed universe
-   bound), which is **not** done. The parser is not modeled, and the link between the Lean model and the Rust code is
+   bound), which is **not** done. These theorems also do not check the universe rules: replacing `Type u : Type (u+1)`
+   by `Type u : Type u` (an inconsistent system) in both the declarative rules and the algorithm, and flipping the one
+   example that expects `Type 0 : Type 0` to be rejected, still lets every theorem go through. What rules out
+   `Type : Type` is that example, the Kani harness `prove_type_not_in_itself`, and review of the rules against the
+   Rust code. The parser is not modeled, and the link between the Lean model and the Rust code is
    informal: it is argued item by item and checked by a differential test (`xiryu-proof/tt_difftest.py`; 4000 random and
    mutated programs plus the shipped examples and the `tt_cli.rs` programs, with no unexplained mismatch). See
    [`xiryu-proof/TT_MODEL_GAP.md`](xiryu-proof/TT_MODEL_GAP.md).

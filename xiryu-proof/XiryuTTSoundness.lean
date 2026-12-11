@@ -2154,23 +2154,25 @@ namespace TT
 open Tm
 
 /-- If the checker model accepts a program (any fuel), and its definition `c` states
-`0 = 1`, then that definition's body has no normal form: no reduction sequence from it
+`0 = 1` (its stated type `T` is convertible to `Eq Nat 0 1`, e.g. written with defined
+constants), then that definition's body has no normal form: no reduction sequence from it
 ends in a term that cannot reduce further. Consistency *modulo normalization*:
-normalization itself is not proved here (see TT_MODEL_GAP.md). -/
+normalization itself is not proved here (see TT_MODEL_GAP.md). This theorem does not
+constrain the universe rules: it still holds with `Type u : Type u` (see TT_MODEL_GAP.md §1). -/
 theorem accepted_proof_of_zero_eq_one_has_no_normal_form {fuel : Nat} {prog : List (Tm × Tm)}
-    {c : Nat} {d t' : Tm} (h : checkProgramImpl fuel prog = true)
-    (hc : prog[c]? = some (eq nat zero (succ zero), d)) (hr : Red prog d t') :
-    ¬ Normal prog t' :=
+    {c : Nat} {T d t' : Tm} (h : checkProgramImpl fuel prog = true)
+    (hc : prog[c]? = some (T, d)) (hT : Conv prog T (eq nat zero (succ zero)))
+    (hr : Red prog d t') : ¬ Normal prog t' :=
   have hW := checkProgramImpl_sound h
-  no_normal_form_of_proof_of_zero_eq_one hW (wf_lookup hW hc).1 hr
+  no_normal_form_of_proof_of_zero_eq_one hW (HasType.conv (wf_lookup hW hc).1 hT) hr
 
-/-- Same for `Pi (A : Type 0), A`. -/
+/-- Same for a stated type convertible to `Pi (A : Type 0), A`. -/
 theorem accepted_proof_of_pi_type_var_has_no_normal_form {fuel : Nat} {prog : List (Tm × Tm)}
-    {c : Nat} {d t' : Tm} (h : checkProgramImpl fuel prog = true)
-    (hc : prog[c]? = some (pi (type 0) (var 0), d)) (hr : Red prog d t') :
-    ¬ Normal prog t' :=
+    {c : Nat} {T d t' : Tm} (h : checkProgramImpl fuel prog = true)
+    (hc : prog[c]? = some (T, d)) (hT : Conv prog T (pi (type 0) (var 0)))
+    (hr : Red prog d t') : ¬ Normal prog t' :=
   have hW := checkProgramImpl_sound h
-  no_normal_form_of_proof_of_pi_type_var hW (wf_lookup hW hc).1 hr
+  no_normal_form_of_proof_of_pi_type_var hW (HasType.conv (wf_lookup hW hc).1 hT) hr
 
 /-! ### Non-vacuity checks
 A checker that always says `false` would satisfy every soundness theorem above. These
