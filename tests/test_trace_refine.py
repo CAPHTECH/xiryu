@@ -685,3 +685,356 @@ class CliTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------- #35 follow-ups
+from helpers import KERNEL_BIN, requires_cadical, requires_kernel  # noqa: E402
+
+import bmc_compiler as bc  # noqa: E402
+import domain_tv  # noqa: E402
+
+DSL_SPEC = EX / "approval.dsl"
+DSL_OBS = (EX / "obs_dsl.toml").read_text(encoding="utf-8")
+DSL_GOOD = (EX / "good_dsl.jsonl").read_text(encoding="utf-8")
+
+
+def _dsl_run(obs: str, *traces: str, **kw) -> dict:
+    return tr.check_traces(
+        "", obs, [(f"t{i}", t) for i, t in enumerate(traces)], jsonl=True,
+        domain="state_machine", spec_path=DSL_SPEC, **kw,
+    )
+
+
+def _jsonl(*records: dict) -> str:
+    return "".join(json.dumps(r) + "\n" for r in records)
+
+
+def _oracle_reachable(spec: bc.Spec) -> tuple[set, set]:
+    """Independent brute force: every (s, s') pair over the full state product, to a fixpoint."""
+    import itertools
+
+    names = [d.name for d in spec.decls]
+    doms = [(False, True) if d.kind == "bool" else tuple(d.values) for d in spec.decls]
+    user_rules = spec.rules[tr.structure_audit._domain_expr_count(spec):]
+    every = [dict(zip(names, c)) for c in itertools.product(*doms)]
+    legal = [s for s in every if all(domain_tv._eval_a(r, s, None) for r in user_rules)]
+
+    def step(s, c) -> bool:
+        if spec.actions:
+            return any(
+                domain_tv._eval_a(a.guard, s, None) and domain_tv._eval_a(a.effect, s, c)
+                and all(domain_tv._eval_a(t, s, c) for t in spec.transitions)
+                for a in spec.actions
+            )
+        return s != c and all(domain_tv._eval_a(t, s, c) for t in spec.transitions)
+
+    key = lambda s: tuple(s[n] for n in names)  # noqa: E731
+    reach = {key(s) for s in legal if all(domain_tv._eval_a(e, s, None) for e in spec.inits)}
+    trans: set = set()
+    changed = True
+    while changed:
+        changed = False
+        for s in legal:
+            if key(s) not in reach:
+                continue
+            for c in legal:
+                if step(s, c) and (key(s), key(c)) not in trans:
+                    trans.add((key(s), key(c)))
+                    reach.add(key(c))
+                    changed = True
+    return reach, trans
+
+
+class DslUpperSpecTest(unittest.TestCase):
+    """`--domain`: a declarative `.dsl` upper spec through the declarative engine's `.xry` + 1-step TV."""
+
+    @requires_cadical
+    @requires_kernel
+    def test_example_conforms_with_domain_names(self):
+        proc = _cli("--domain", "state_machine", "--jsonl", "--json-out", "-",
+                    str(DSL_SPEC), str(EX / "obs_dsl.toml"), str(EX / "good_dsl.jsonl"))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        rep = json.loads(proc.stdout)
+        self.assertEqual(rep["spec_domain"], "state_machine")
+        self.assertEqual(rep["hidden"], ["audited"])
+        steps = _one(rep)["steps"]
+        self.assertEqual(steps[0]["observed"], {"state": "draft", "sod_ok": False})
+        self.assertEqual([s["certain_label"] for s in steps], [None, "submit", "reject", "submit", "approve", "audit", "pay"])
+        self.assertTrue(steps[5]["abstract"]["audited"])
+        cov = rep["coverage"]
+        self.assertEqual(cov["actions_covered"], ["submit", "reject", "approve", "audit", "pay"])
+        self.assertEqual((cov["transitions_covered"], cov["reachable_transitions"]), (5, 5))
+
+    @requires_cadical
+    @requires_kernel
+    def test_emitted_names_are_accepted_and_errors_fail_closed(self):
+        xry_obs = DSL_OBS.replace("state = 'case", "wf_state = 'case").replace("-> draft;", "-> st_draft;")
+        self.assertEqual(_dsl_run(xry_obs, DSL_GOOD)["status"], "CONFORMS")
+        cases = [
+            (DSL_OBS.replace("state = 'case", "phase = 'case"), "undeclared abstract variable 'phase'"),
+            (DSL_OBS.replace("-> paid }", "-> settled }"), "'settled' is not a value of enum"),
+            (DSL_OBS.replace('hidden = ["audited"]', 'hidden = ["audited", "flg_audited"]'), "duplicate name in `hidden`"),
+            (DSL_OBS.replace("[map]", "[map]\nwf_state = '\"draft\"'"), "mapped twice"),
+            (DSL_OBS.replace('hidden = ["audited"]', ""), "neither mapped nor `hidden`: audited"),
+        ]
+        for obs, msg in cases:
+            with self.subTest(msg=msg), self.assertRaisesRegex(tr.ObsError, msg):
+                _dsl_run(obs, DSL_GOOD)
+        with self.assertRaisesRegex(runner.XiryuError, "undeclared action 'approve_all'"):
+            _dsl_run(DSL_OBS, DSL_GOOD.replace('"pay"', '"approve_all"'))
+        # A runtime string that names no `.dsl` value is a projection gap.
+        obs = DSL_OBS.replace("[map]\nstate = 'case {", "[map]\nstate = 'case { $.status == \"X\" -> \"nope\";")
+        bad = _jsonl({"state": {"id": "R", "status": "X", "requester_id": "u", "approved_by": None}})
+        res = _one(_dsl_run(obs, bad))
+        self.assertEqual((res["status"], res["reason_code"]), ("INVALID_TRACE", "MAP_NOT_TOTAL"))
+        self.assertIn("enum {draft, submitted, approved, paid}", res["diagnostic"]["detail"])
+        # Violations report domain labels.
+        skip = DSL_GOOD.splitlines()
+        res = _one(_dsl_run(DSL_OBS, "\n".join(skip[:4] + skip[6:]) + "\n"))
+        self.assertEqual((res["reason_code"], res["failed_step"]), ("GUARD_FALSE", 4))
+        self.assertIn("action `pay`", res["diagnostic"]["detail"])
+        self.assertEqual(res["diagnostic"]["prev_belief_sample"][0]["state"], "submitted")
+
+    @requires_cadical
+    @requires_kernel
+    def test_python_dsfl_and_translation_validation_failure_exit_2(self):
+        proc = _cli("--domain", "approval_flow", "--jsonl", str(DSL_SPEC), str(EX / "obs_dsl.toml"), str(EX / "good_dsl.jsonl"))
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("`trace refine --domain` received Python DSFL 'approval_flow'", proc.stderr)
+        self.assertNotIn("[trace] Result", proc.stdout)
+        proc = _cli("--domain", "workflow", "--jsonl", str(DSL_SPEC), str(EX / "obs_dsl.toml"), str(EX / "good_dsl.jsonl"))
+        self.assertEqual(proc.returncode, 2)
+        # Fail closed when the 1-step TV does not pass (fault injected): no verdict.
+        failed = domain_tv.TVResult(domain_tv.TV_FAIL, "injected", [])
+        with mock.patch.object(domain_tv, "validate_translation", return_value=failed):
+            with self.assertRaisesRegex(runner.XiryuError, "DOMAIN MISMATCH: 1-step translation validation failed"):
+                _dsl_run(DSL_OBS, DSL_GOOD)
+        undecided = domain_tv.TVResult("ERROR", "injected", [])
+        with mock.patch.object(domain_tv, "validate_translation", return_value=undecided):
+            with self.assertRaisesRegex(runner.XiryuError, "translation validation did not complete"):
+                _dsl_run(DSL_OBS, DSL_GOOD)
+
+
+class TransitionCoverageTest(unittest.TestCase):
+    """The ratio's denominator is the set of reachable abstract transitions, computed soundly or not at all."""
+
+    SPECS = {
+        "approval": APPROVAL_SPEC,
+        "seq": SEQ_SPEC,
+        # `trans` forbids the a -> c step that `jump` alone would allow.
+        "seq_trans_restricts": SEQ_SPEC + "action jump: ph == a => next.ph == c\n",
+        "kind": KIND_SPEC,
+        "trans_only": "mode bmc\nsteps 2\nint c 0..3\nassume c != 2 or true\ninit c == 0\ntrans next.c == c + 1 or next.c == 0\nforbid false\n",
+        "havoc": "mode bmc\nsteps 2\nint c 0..2\nvar f\ninit c == 0 and not f\nassume not (f and c == 2)\n"
+                 "action roll: not f => havoc(c) and next.f\naction reset: f => next.c == 0 and not next.f\nforbid false\n",
+    }
+
+    def test_denominator_matches_brute_force_oracle(self):
+        for name, text in self.SPECS.items():
+            with self.subTest(spec=name):
+                spec = tr._load_spec(text, None, None)
+                got = tr.reachable_transitions(spec)
+                self.assertIsNotNone(got)
+                self.assertEqual(got, _oracle_reachable(spec))
+
+    def test_example_ratio_and_text(self):
+        rep = _run(APPROVAL_SPEC, APPROVAL_OBS, GOOD)
+        cov = rep["coverage"]
+        _states, trans = _oracle_reachable(tr._load_spec(APPROVAL_SPEC, None, None))
+        self.assertEqual(cov["reachable_transitions"], len(trans))
+        self.assertEqual(cov["transitions_covered"], cov["distinct_abstract_transitions"])
+        self.assertEqual(cov["transition_coverage_ratio"], round(cov["transitions_covered"] / len(trans), 4))
+        self.assertEqual(cov["transitions_outside_reachable"], 0)
+        text = tr.format_text_report(rep)
+        self.assertIn(f"Transition coverage: {cov['transitions_covered']}/{len(trans)} reachable abstract transitions", text)
+
+    def test_budget_exceeded_reports_count_but_no_ratio(self):
+        rep = _run(APPROVAL_SPEC, APPROVAL_OBS, GOOD, reach_budget=50)
+        cov = rep["coverage"]
+        self.assertEqual(rep["status"], "CONFORMS")
+        for k in ("reachable_transitions", "transitions_covered", "transition_coverage_ratio", "reachable_abstract_states"):
+            self.assertIsNone(cov[k], k)
+        self.assertIn("ratio is unavailable", cov["reachable_transitions_note"])
+        self.assertEqual(cov["distinct_abstract_transitions"], 6)
+        text = tr.format_text_report(rep)
+        self.assertIn("Transition coverage: 6 observed; ratio unavailable", text)
+        self.assertNotRegex(text, r"Transition coverage: \d+/")
+
+    def test_understated_denominator_is_caught(self):
+        real = tr.reachable_transitions
+
+        def drop_one(spec, budget=tr.MAX_REACH_WORK):
+            states, trans = real(spec, budget)
+            return states, {t for t in trans if t[0] != ("a", 0)}  # forget the steps out of the initial state
+
+        with mock.patch.object(tr, "reachable_transitions", drop_one):
+            with self.assertRaisesRegex(runner.XiryuError, "outside the computed reachable transitions"):
+                _run(SEQ_SPEC, SEQ_OBS, _seq(("a", 0), ("b", 0), ("b", 1), ("c", 1), actions=["ab", "inc", "bc"]))
+
+    def test_no_check_init_counts_outside_transitions_separately(self):
+        rep = _run(SEQ_SPEC, SEQ_OBS, _seq(("b", 2), ("c", 1)), check_init=False)
+        self.assertEqual(rep["status"], "REFINEMENT_VIOLATED")
+        spec = "mode bmc\nsteps 2\nint c 0..3\ninit c == 0\naction up: c < 1 => next.c == c + 1\naction up2: c >= 2 and c < 3 => next.c == c + 1\nforbid false\n"
+        obs = 'schema = "xiryu-obs/v1"\n[map]\nc = "$.c"\n'
+        rep = _run(spec, obs, _steps({"c": 2}, {"c": 3}), check_init=False)
+        cov = rep["coverage"]
+        self.assertEqual(rep["status"], "CONFORMS")
+        self.assertEqual((cov["reachable_transitions"], cov["transitions_covered"], cov["transitions_outside_reachable"]), (1, 0, 1))
+        self.assertIn("1 observed outside the reachable set", tr.format_text_report(rep))
+
+
+class TransActionDecisionTest(unittest.TestCase):
+    """`trans` and `action=<name>`: the `.xry` grammar cannot reference an action in `trans`, so
+    `refine`, `trace check` and `trace refine` agree; trace refine refuses if that ever changes."""
+
+    def test_trans_cannot_reference_an_action(self):
+        for line in ("trans go -> next.x", "trans action == go -> next.x"):
+            src = "mode bmc\nsteps 2\nvar x\ninit not x\naction go: not x => next.x\nforbid x and not x\n" + line + "\n"
+            with self.subTest(line=line), self.assertRaisesRegex(bc.XrySpecError, "Undeclared variable"):
+                bc.parse_spec(src)
+
+    def test_action_reference_in_trans_is_refused(self):
+        spec = tr._load_spec(SEQ_SPEC, None, None)
+        spec.transitions = list(spec.transitions) + [bc.ActionTaken(True, "ab")]
+        with mock.patch.object(tr, "_load_spec", return_value=spec):
+            with self.assertRaisesRegex(runner.XiryuError, "references an action"):
+                _run(SEQ_SPEC, SEQ_OBS, _seq(("a", 0)))
+
+
+@requires_cadical
+@requires_kernel
+class NonConformanceCertificateTest(unittest.TestCase):
+    """`--emit-certificate`: CNF + DRAT (kernel-accepted) that the failing prefix has no explanation."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _kernel(self, cnf: Path, drat: Path) -> int:
+        return subprocess.run([str(KERNEL_BIN), str(cnf), str(drat)], capture_output=True, timeout=60).returncode
+
+    def test_cli_certificate_is_kernel_checkable_and_tampering_is_caught(self):
+        out = self.dir / "certs"
+        proc = _cli("--emit-certificate", str(out), "--json-out", "-",
+                    str(EX / "approval.xry"), str(EX / "obs.toml"), str(EX / "self_approval.json"))
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        cert = _one(json.loads(proc.stdout))["certificate"]
+        self.assertEqual(cert["status"], "KERNEL_ACCEPTED")
+        self.assertEqual(cert["prefix_length"], 6)
+        cnf, drat = Path(cert["cnf"]), Path(cert["drat"])
+        self.assertEqual(self._kernel(cnf, drat), 0)
+        # Tampered proof: drop every line that derives the empty clause / truncate the proof.
+        bad = self.dir / "bad.drat"
+        bad.write_bytes(b"")
+        self.assertNotEqual(self._kernel(cnf, bad), 0)
+        lines = drat.read_bytes().splitlines(keepends=True)
+        bad.write_bytes(b"".join(lines[: len(lines) // 2]))
+        self.assertNotEqual(self._kernel(cnf, bad), 0)
+        # Tampered CNF: the satisfiable one-step-shorter prefix with the same proof.
+        spec = tr._load_spec(APPROVAL_SPEC, None, None)
+        obs = tr.load_obs(APPROVAL_OBS, spec)
+        raw = tr.parse_raw_trace((EX / "self_approval.json").read_text(encoding="utf-8"), "s", jsonl=False)
+        res = tr._check_one_trace(spec, obs, raw, check_init=True)
+        shorter = tr.prefix_cnf(spec, obs, res["_proj"], res["_xacts"], 5, check_init=True)
+        sat_cnf = self.dir / "sat.cnf"
+        sat_cnf.write_bytes(runner._dimacs(shorter))
+        self.assertNotEqual(self._kernel(sat_cnf, drat), 0)
+        # The text report names the files.
+        text = _cli("--emit-certificate", str(out), str(EX / "approval.xry"), str(EX / "obs.toml"), str(EX / "self_approval.json"))
+        self.assertIn("certificate: KERNEL_ACCEPTED", text.stdout)
+
+    def test_every_belief_reason_is_certified_and_others_are_not(self):
+        rank_obs = SEQ_OBS.replace("[map]", 'rank = "$.work"\nignore = ["$.work"]\n[map]')
+        hid_spec = "mode bmc\nsteps 3\nvar armed\nvar fired\ninit not armed and not fired\n" \
+                   "action arm: not armed => next.armed\naction fire: armed and not fired => next.fired\nforbid false\n"
+        hid_obs = 'schema = "xiryu-obs/v1"\nhidden = ["armed"]\n[map]\nfired = "$.fired"\n'
+        trans_spec = "mode bmc\nsteps 2\nint c 0..3\ninit c == 0\ntrans next.c == c + 1\nforbid false\n"
+        trans_obs = 'schema = "xiryu-obs/v1"\n[map]\nc = "$.c"\n'
+        cases = [
+            (SEQ_SPEC, SEQ_OBS, _seq(("b", 0)), "INIT_VIOLATED"),
+            (SEQ_SPEC, SEQ_OBS, _seq(("a", 0), ("b", 0), ("c", 2)), "ASSUME_VIOLATED"),
+            (SEQ_SPEC, SEQ_OBS, _seq(("a", 0), ("b", 0), actions=["bc"]), "GUARD_FALSE"),
+            (SEQ_SPEC, SEQ_OBS, _seq(("a", 0), ("a", 1), actions=["ab"]), "EFFECT_MISMATCH"),
+            (SEQ_SPEC, SEQ_OBS, _seq(("a", 0), ("c", 0)), "NO_MATCHING_TRANSITION"),
+            (SEQ_SPEC, rank_obs, _steps({"ph": "a", "k": 0, "work": 3}, {"ph": "a", "k": 0, "work": 3}), "STUTTER_NOT_DECREASING"),
+            (hid_spec, hid_obs, _steps({"fired": False}, {"fired": True}), "NO_MATCHING_TRANSITION"),
+            (trans_spec, trans_obs, _steps({"c": 0}, {"c": 2}), "NO_MATCHING_TRANSITION"),
+        ]
+        for i, (spec, obs, trace, reason) in enumerate(cases):
+            with self.subTest(reason=reason, i=i):
+                res = _one(_run(spec, obs, trace, certificate_dir=self.dir / str(i)))
+                self.assertEqual(res["reason_code"], reason)
+                cert = res["certificate"]
+                self.assertEqual(cert["status"], "KERNEL_ACCEPTED")
+                self.assertEqual(self._kernel(Path(cert["cnf"]), Path(cert["drat"])), 0)
+        res = _one(_run(SEQ_SPEC, rank_obs, _steps({"ph": "a", "k": 0, "work": 0}, {"ph": "b", "k": 0, "work": -1}),
+                        certificate_dir=self.dir / "neg"))
+        self.assertEqual((res["reason_code"], res["certificate"]["status"]), ("RANK_NEGATIVE", "NOT_APPLICABLE"))
+        self.assertFalse((self.dir / "neg").exists())
+        res = _one(_run(KIND_SPEC, _kind_obs(), _steps(_kind_state(s="other")), certificate_dir=self.dir / "inv"))
+        self.assertEqual(res["status"], "INVALID_TRACE")
+        self.assertNotIn("certificate", res)
+
+    def test_prefix_encoding_agrees_with_the_checker(self):
+        """Differential: a prefix encodes as SAT iff the belief tracker explains it."""
+        base = GOOD["steps"]
+        variants = []
+        for cut in range(1, len(base) + 1):
+            variants.append(base[:cut])
+        for i in range(1, len(base)):
+            mutated = copy.deepcopy(base)
+            mutated[i]["state"]["status"] = {"DRAFT": "PENDING", "PENDING": "APPROVED", "APPROVED": "PAID", "PAID": "DRAFT"}[
+                mutated[i]["state"]["status"]]
+            variants.append(mutated)
+            dropped = copy.deepcopy(base)
+            dropped[i].pop("action", None)
+            dropped[i]["action"] = "pay"
+            variants.append(dropped)
+        spec = tr._load_spec(APPROVAL_SPEC, None, None)
+        obs = tr.load_obs(APPROVAL_OBS, spec)
+        seen = set()
+        for k, steps in enumerate(variants):
+            raw = tr.parse_raw_trace(json.dumps({"steps": steps}), f"v{k}", jsonl=False)
+            res = tr._check_one_trace(spec, obs, raw, check_init=True)
+            if res["status"] == "INVALID_TRACE" or res["reason_code"] == "RANK_NEGATIVE":
+                continue
+            n = len(res["_proj"])
+            status, *_ = runner._solve_and_certify(tr.prefix_cnf(spec, obs, res["_proj"], res["_xacts"], n, check_init=True))
+            want = "SAT" if res["status"] == "CONFORMS" else "UNSAT"
+            seen.add(want)
+            self.assertEqual(status, want, f"variant {k}: {res['status']} {res['reason_code']}")
+        self.assertEqual(seen, {"SAT", "UNSAT"})
+
+    def test_encoder_disagreement_fails_closed(self):
+        real = tr.prefix_cnf
+
+        def over(spec, obs, proj, xacts, length, *, check_init):
+            c = real(spec, obs, proj, xacts, length, check_init=check_init)
+            c.clauses.append([1])
+            c.clauses.append([-1])
+            return c
+
+        def under(spec, obs, proj, xacts, length, *, check_init):
+            # Drop every step constraint: any observation-consistent state sequence satisfies it.
+            loose = copy.copy(spec)
+            loose.actions, loose.transitions = (), []
+            return real(loose, obs, proj, [None] * len(xacts), length, check_init=check_init)
+
+        bad_trace = _seq(("a", 0), ("b", 0), ("a", 0))
+        for fn, msg in ((over, "encodes as UNSAT"), (under, "satisfiable although the belief set is empty")):
+            with self.subTest(msg=msg), mock.patch.object(tr, "prefix_cnf", fn):
+                with self.assertRaisesRegex(runner.XiryuError, msg):
+                    _run(SEQ_SPEC, SEQ_OBS, bad_trace, certificate_dir=self.dir / "x")
+        self.assertFalse((self.dir / "x").exists())
+        # The replay of the shorter prefix rejects a model that is not an explanation.
+        spec = tr._load_spec(SEQ_SPEC, None, None)
+        obs = tr.load_obs(SEQ_OBS, spec)
+        proj = [({"ph": "a", "k": 0}, None), ({"ph": "b", "k": 0}, None)]
+        self.assertIsNone(tr._replay_explanation(spec, obs, proj, [None, None], [p[0] for p in proj], check_init=True))
+        wrong = [{"ph": "a", "k": 0}, {"ph": "c", "k": 0}]
+        self.assertIn("disagrees", tr._replay_explanation(spec, obs, proj, [None, None], wrong, check_init=True))
+        proj2 = [({"ph": "a", "k": 0}, None), ({"ph": "c", "k": 0}, None)]
+        self.assertIn("not admissible", tr._replay_explanation(spec, obs, proj2, [None, None], wrong, check_init=True))
