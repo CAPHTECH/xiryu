@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -587,6 +588,39 @@ class ReviewRegressionTest(unittest.TestCase):
     def test_huge_exponent_is_rejected_quickly(self):
         with self.assertRaisesRegex(runner.XiryuError, "exponent range"):
             _run(self.SPEC, self._obs("'$.x'", "rank = '$.r'"), '{"steps": [{"state": {"x": false, "r": 1e100000000}}]}')
+
+    def _cli_exit(self, expr: str, trace_text: str) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as td:
+            sp, op, tp = (Path(td) / n for n in ("s.xry", "obs.toml", "t.json"))
+            sp.write_text("mode bmc\nsteps 1\nvar x\nforbid false\n", encoding="utf-8")
+            op.write_text(f'schema = "xiryu-obs/v1"\n[map]\nx = {json.dumps(expr)}\n', encoding="utf-8")
+            tp.write_text(trace_text, encoding="utf-8")
+            return _cli(str(sp), str(op), str(tp))
+
+    def test_second_review_crashes_and_hangs_exit_2(self):
+        # Codex review of f975a84: each of these used to hang or exit 1 with a traceback.
+        nested = "count($.xs, true) == 100"
+        for _ in range(4):
+            nested = f"count($.xs, {nested}) == 100"
+        cases = {
+            "nested aggregates": (nested, json.dumps({"steps": [{"state": {"xs": [0] * 100}}]}), "aggregate element visits"),
+            "decimal negation": ("-$.v < 0", '{"steps":[{"state":{"v":0.' + "1" * 201 + "}}]}", "decimal negation"),
+            "huge int literal": ("$.v == " + "1" * 4301, '{"steps":[{"state":{"v":1}}]}', "integer literal too large"),
+        }
+        for name, (expr, trace_text, msg) in cases.items():
+            with self.subTest(name):
+                t0 = time.monotonic()
+                proc = self._cli_exit(expr, trace_text)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertIn(msg, proc.stderr)
+                self.assertLess(time.monotonic() - t0, 30)
+
+    def test_aggregate_budget_is_shared_but_not_hit_by_normal_use(self):
+        spec = "mode bmc\nsteps 1\nint n 0..3\nforbid false\n"
+        obs = 'schema = "xiryu-obs/v1"\n[map]\nn = "clamp(count($.xs, any($.xs, @ == 1)), 0, 3)"\n'
+        res = _one(_run(spec, obs, {"steps": [{"state": {"xs": list(range(500))}}]}))
+        self.assertEqual(res["status"], "CONFORMS")
 
     def test_coalesce_only_skips_direct_undefined_paths(self):
         spec = "mode bmc\nsteps 1\nint n 0..3\nforbid false\n"

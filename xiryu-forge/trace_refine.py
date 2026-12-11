@@ -38,6 +38,7 @@ MAX_PAIR_CHECKS = 500_000  # per trace: (belief state, candidate successor) pair
 MAX_REPORTED_UNMAPPED = 10
 MAX_REPORTED_BELIEF = 8
 MAX_EXPR_DEPTH = 64
+MAX_AGGREGATE_STEPS = 1_000_000  # per snapshot: element visits by count/any/all/contains (nested aggregates multiply)
 MAX_DECIMAL_EXPONENT = 1000  # |adjusted exponent| of JSON numbers with a fraction/exponent
 
 STUTTER = "<stutter>"
@@ -75,6 +76,10 @@ class _EvalTypeError(Exception):
 
 
 class _NotTotal(Exception):
+    pass
+
+
+class _WorkBudgetExceeded(Exception):
     pass
 
 
@@ -350,7 +355,12 @@ class _Parser:
             raise self.err("unexpected end of expression")
         if t.kind == "num":
             self.pos += 1
-            return ("lit", Decimal(t.text) if "." in t.text else int(t.text))
+            if "." in t.text:
+                return ("lit", Decimal(t.text))
+            try:
+                return ("lit", int(t.text))
+            except ValueError:
+                raise self.err(f"integer literal too large ({len(t.text)} digits)") from None
         if t.kind == "str":
             self.pos += 1
             return ("lit", self.str_lit(t))
@@ -530,13 +540,22 @@ def _require_bool(v: Any, what: str) -> bool:
 
 
 class _Env:
-    __slots__ = ("cur", "prev", "ghost", "elems")
+    __slots__ = ("cur", "prev", "ghost", "elems", "work")
 
-    def __init__(self, cur: Any, prev: Any, ghost: dict[str, Any]):
+    def __init__(self, cur: Any, prev: Any, ghost: dict[str, Any], work: list[int] | None = None):
         self.cur = cur
         self.prev = prev
         self.ghost = ghost
         self.elems: list[Any] = []
+        # Remaining aggregate element visits, shared by every expression of one snapshot.
+        self.work = work if work is not None else [MAX_AGGREGATE_STEPS]
+
+    def spend(self, n: int) -> None:
+        self.work[0] -= n
+        if self.work[0] < 0:
+            raise _WorkBudgetExceeded(
+                f"projection exceeded {MAX_AGGREGATE_STEPS} aggregate element visits for one snapshot (no verdict)"
+            )
 
 
 def _resolve_path(node: tuple, env: _Env) -> Any:
@@ -606,7 +625,10 @@ def _eval(node: tuple, env: _Env) -> Any:
             raise _EvalTypeError(f"unary `-` needs a number, got {_kind(v)}")
         if isinstance(v, int):
             return -v
-        return _DEC_CTX.minus(v)
+        try:
+            return _DEC_CTX.minus(v)
+        except decimal.DecimalException as e:
+            raise _EvalTypeError(f"inexact or overflowing decimal negation ({type(e).__name__})") from e
     if op == "case":
         return _eval_case(node, env)
     if op == "call":
@@ -664,6 +686,7 @@ def _eval_call(node: tuple, env: _Env) -> Any:
         if not isinstance(arr, list):
             raise _EvalTypeError(f"contains() needs an array, got {_kind(arr)}")
         needle = _eval(args[1], env)
+        env.spend(len(arr))
         return any(_scalar_eq(x, needle) for x in arr)
     if name == "clamp":
         v, lo, hi = (_eval(a, env) for a in args)
@@ -678,6 +701,7 @@ def _eval_call(node: tuple, env: _Env) -> Any:
         raise _EvalTypeError(f"{name}() needs an array, got {_kind(arr)}")
     n_true = 0
     for item in arr:
+        env.spend(1)
         env.elems.append(item)
         try:
             r = _require_bool(_eval(args[1], env), f"{name}() predicate")
@@ -1066,6 +1090,8 @@ def _guarded(fn, item: str, where: str):
         raise runner.XiryuError(f"{where}: {item}: type error: {e}") from None
     except _NotTotal as e:
         raise _StepFailure(REASON_MAP_NOT_TOTAL, f"{item}: {e}", item) from None
+    except _WorkBudgetExceeded as e:
+        raise runner.XiryuError(f"{where}: {item}: {e}") from None
 
 
 def _project(
@@ -1081,22 +1107,23 @@ def _project(
                 f"JSON value(s) read by no mapping and not in `ignore`: {shown}{more}",
                 unmapped[0],
             )
+    work = [MAX_AGGREGATE_STEPS]
     ghost: dict[str, Any] = {}
     for g in obs.ghosts:
         if prev_ghost is None:
-            env = _Env(raw, None, {})
+            env = _Env(raw, None, {}, work)
             ghost[g.name] = _guarded(lambda: _to_target(_eval(g.init, env), g.target, f"ghost.{g.name}"), f"ghost.{g.name} init", where)
         else:
-            env = _Env(raw, prev_raw, prev_ghost)
+            env = _Env(raw, prev_raw, prev_ghost, work)
             ghost[g.name] = _guarded(lambda: _to_target(_eval(g.next, env), g.target, f"ghost.{g.name}"), f"ghost.{g.name} next", where)
     image: dict[str, Any] = {}
     for vname, ast in obs.maps.items():
-        env = _Env(raw, None, ghost)
+        env = _Env(raw, None, ghost, work)
         tgt = obs.targets[vname]
         image[vname] = _guarded(lambda: _to_target(_eval(ast, env), tgt, vname), f"map {vname}", where)
     rank_val: int | None = None
     if obs.rank is not None:
-        env = _Env(raw, None, ghost)
+        env = _Env(raw, None, ghost, work)
 
         def _rank() -> int:
             v = _eval(obs.rank, env)
