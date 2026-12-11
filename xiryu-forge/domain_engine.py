@@ -39,7 +39,7 @@ import sys
 import sysconfig
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace as _dc_replace
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -3970,6 +3970,7 @@ def _cross_check(
         translator_trace=pipe_res.trace,
         translator_loop_start=pipe_res.loop_start,
         reference_witness=oracle.get("witness") if pipe_status == "VIOLATION" else None,
+        steps=pipe_res.steps,
     )
 
 
@@ -4057,13 +4058,37 @@ TV_ONLY_RESULT_SUFFIX = " (2-implementation agreement; explicit reference skippe
 DECLARATIVE_TV_ONLY_SUFFIX = " (TV-only; explicit search skipped)"
 
 
-def print_domain_check_result(res: VerifyResult, verbose: bool = False) -> int:
+def print_domain_check_result(res: VerifyResult, verbose: bool = False, full_trace: bool = False) -> int:
     """Print a cross-checked domain result; return its exit code.
 
     By default prints only the Result, Assurance, confirmed reference witness (domain terms),
-    and Detail lines. The unconfirmed translator `.xry` trace is shown only when `verbose=True`.
+    Detail and Scope lines. The unconfirmed translator `.xry` trace is shown only when `verbose=True`.
+    Witnesses and traces are diff-compressed (Issue #36) unless `full_trace`; the last line is
+    the one-line scope contract `[xiryu] Scope: ...; unmodeled: ...`.
     """
+    import agent_output
+
     is_domain = isinstance(res, DomainVerifyResult)
+    # Render every trace before printing anything, so a renderer failure never leaves a partial result.
+    blocks: list[str] = []
+    try:
+        if is_domain:
+            if res.reference_witness:
+                blocks.append(
+                    agent_output.format_domain_witness(
+                        res.reference_witness, res.witness_title or REFERENCE_WITNESS_TITLE, full=full_trace
+                    )
+                )
+            if verbose and res.translator_trace:
+                blocks.append(
+                    agent_output.format_trace(
+                        res.translator_trace, res.translator_loop_start, TRANSLATOR_TRACE_TITLE, full=full_trace
+                    )
+                )
+        elif verbose and res.trace:  # not produced by the cross-check (e.g. REJECTED passthrough has no trace)
+            blocks.append(agent_output.format_trace(res.trace, res.loop_start, TRANSLATOR_TRACE_TITLE, full=full_trace))
+    except agent_output.DiffError as e:
+        raise XiryuError(str(e)) from e
     suffix = ""
     if is_domain:
         if res.assurance == "tv":
@@ -4073,15 +4098,11 @@ def print_domain_check_result(res: VerifyResult, verbose: bool = False) -> int:
     print(f"[xiryu] Result: {res.status}{suffix}")
     if is_domain:
         print(f"[xiryu] Assurance: {ASSURANCE_LINES.get(res.assurance, res.assurance)}")
-    if isinstance(res, DomainVerifyResult):
-        if res.reference_witness:
-            print(format_reference_witness(res.reference_witness, res.witness_title or REFERENCE_WITNESS_TITLE))
-        if verbose and res.translator_trace:
-            print(runner.format_trace(res.translator_trace, res.translator_loop_start, TRANSLATOR_TRACE_TITLE))
-    elif verbose and res.trace:  # not produced by the cross-check (e.g. REJECTED passthrough has no trace)
-        print(runner.format_trace(res.trace, res.loop_start, TRANSLATOR_TRACE_TITLE))
+    for block in blocks:
+        print(block)
     if res.detail:
         print(f"[xiryu] Detail: {res.detail}")
+    print(agent_output.scope_line(*agent_output.domain_result_scope(res)))
     return runner.CHECK_EXIT_CODES[res.status]
 
 
@@ -4332,6 +4353,7 @@ def _tv_only_result(
             ),
             assurance="none",
             tv_status=tv.status,
+            steps=pipe_res.steps,
         )
 
     if require_reference:
@@ -4375,6 +4397,7 @@ def _tv_only_result(
         witness_title=TV_REPLAY_TITLE if witness is not None else None,
         assurance="tv",
         tv_status=tv.status,
+        steps=pipe_res.steps,
     )
 
 
@@ -4539,7 +4562,7 @@ def _verify_bmc_phases_collect(
     sanity_status, _, _, sanity_detail = _take_task_result(sanity_task, (entry_idx, "sanity"), precollected)
     if sanity_status == "REJECTED":
         kill_remaining(0)
-        return VerifyResult(status="REJECTED", mode="bmc", phase="sanity", detail=sanity_detail)
+        return VerifyResult(status="REJECTED", mode="bmc", phase="sanity", detail=sanity_detail, steps=spec.steps)
     if sanity_status == "UNSAT":
         kill_remaining(0)
         return VerifyResult(
@@ -4550,6 +4573,7 @@ def _verify_bmc_phases_collect(
                 "init + rule constraints are contradictory (no initial state exists; "
                 f"kernel-certified: {sanity_detail}), so VERIFIED would be meaningless"
             ),
+            steps=spec.steps,
         )
     for idx, (phase_name, task) in enumerate(phase_tasks):
         phase_tasks[idx] = (phase_name, None)
@@ -4559,9 +4583,11 @@ def _verify_bmc_phases_collect(
             continue
         kill_remaining(idx + 1)
         if status == "REJECTED":
-            return VerifyResult(status="REJECTED", mode="bmc", phase=phase_name, detail=detail)
-        return VerifyResult(status="VIOLATION", mode="bmc", phase=phase_name, trace=trace, loop_start=loop_start)
-    return VerifyResult(status="VERIFIED", mode="bmc", detail=f"VERIFIED UP TO {spec.steps} STEPS (BMC)")
+            return VerifyResult(status="REJECTED", mode="bmc", phase=phase_name, detail=detail, steps=spec.steps)
+        return VerifyResult(
+            status="VIOLATION", mode="bmc", phase=phase_name, trace=trace, loop_start=loop_start, steps=spec.steps
+        )
+    return VerifyResult(status="VERIFIED", mode="bmc", detail=f"VERIFIED UP TO {spec.steps} STEPS (BMC)", steps=spec.steps)
 
 
 def _verify_specs_batch_parallel(
@@ -4808,7 +4834,11 @@ def _verify_specs_batch_parallel(
                     pipe_task = entry["pipe_task"]
                     entry["pipe_task"] = None
                     in_flight[:] = [(k, t) for k, t in in_flight if k != pipe_skey]
-                    entry["pipe_res"] = _take_task_result(pipe_task, pipe_skey, precollected)
+                    pipe_res_raw = _take_task_result(pipe_task, pipe_skey, precollected)
+                    # runner.verify_spec does not record the bound; the Scope line needs it.
+                    if isinstance(pipe_res_raw, VerifyResult) and pipe_res_raw.steps is None:
+                        pipe_res_raw = _dc_replace(pipe_res_raw, steps=entry["spec"].steps)
+                    entry["pipe_res"] = pipe_res_raw
                 else:
                     in_flight[:] = [(k, t) for k, t in in_flight if k[0] != idx]
                     entry["pipe_res"] = _verify_bmc_phases_collect(idx, entry, precollected)

@@ -447,6 +447,7 @@ def _verify_one_declarative(
                     mode=data["mode"],
                     phase=data["phase"],
                     detail=data["detail"],
+                    steps=data.get("steps"),
                 )
             if emit_xry_path is not None and data["status"] in ("VERIFIED", "VIOLATION"):
                 try:
@@ -467,6 +468,7 @@ def _verify_one_declarative(
                 witness_title=data["witness_title"],
                 assurance=data["assurance"],
                 tv_status=data["tv_status"],
+                steps=data.get("steps"),
             )
 
     decl_spec = parse_declarative_spec(
@@ -577,6 +579,7 @@ def _verify_one_declarative(
                 translator_loop_start=pipe_res.loop_start,
                 assurance="none",
                 tv_status=tv.status,
+                steps=final_steps,
                 detail=(
                     f"explicit search exceeded budget (max_states={max_states}, timeout={reference_timeout:g}s) "
                     f"under --require-reference; pipeline said {pipe_res.status}; 1-step TV passed ({tv.summary()})"
@@ -599,6 +602,7 @@ def _verify_one_declarative(
             translator_loop_start=pipe_res.loop_start,
             assurance="none",
             tv_status=tv.status,
+            steps=final_steps,
             detail=(
                 f"NO LASSO WITHIN {final_steps} STEPS (bounded LTL), but explicit search found an infinite fair "
                 f"counterexample beyond this bound ({exp.states} states); increase `{schema.keywords['steps']}` "
@@ -645,6 +649,7 @@ def _verify_one_declarative(
         witness_title=witness_title,
         assurance=assurance,
         tv_status=tv.status,
+        steps=final_steps,
     )
 
 

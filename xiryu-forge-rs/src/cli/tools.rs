@@ -296,50 +296,7 @@ pub fn format_trace_xry(
     lines.join("\n")
 }
 
-pub fn format_trace_json(
-    trace: &[Json],
-    loop_start: Option<usize>,
-    title: &str,
-) -> String {
-    let mut lines = vec![title.to_string()];
-    for (t, step) in trace.iter().enumerate() {
-        let mut shown = Vec::new();
-        if let Json::Object(entries) = step {
-            for (name, val) in entries {
-                match val {
-                    Json::Bool(true) => shown.push(name.clone()),
-                    Json::Bool(false) => {}
-                    Json::Int(n) => shown.push(format!("{name}=={n}")),
-                    Json::Str(s) => shown.push(format!("{name}=={s}")),
-                    other => shown.push(format!("{name}=={}", json_scalar_py_str(other))),
-                }
-            }
-        }
-        let body = if shown.is_empty() {
-            "(none)".to_string()
-        } else {
-            shown.join(", ")
-        };
-        let prefix = if loop_start == Some(t) {
-            "  [LOOP START] "
-        } else {
-            "               "
-        };
-        lines.push(format!("{prefix}Step {t}: {body}"));
-    }
-    if let Some(ls) = loop_start {
-        if !trace.is_empty() {
-            let last = trace.len() - 1;
-            let end_loop = last.saturating_sub(1);
-            lines.push(format!(
-                "  ---> Step {last} equals Step {ls}: Steps {ls}..{end_loop} repeat forever (Liveness violated)"
-            ));
-        }
-    }
-    lines.join("\n")
-}
-
-fn json_scalar_py_str(v: &Json) -> String {
+pub(crate) fn json_scalar_py_str(v: &Json) -> String {
     match v {
         Json::Null => "None".to_string(),
         Json::Bool(true) => "True".to_string(),
@@ -359,67 +316,6 @@ fn json_scalar_py_str(v: &Json) -> String {
             format!("{{{}}}", items.join(", "))
         }
     }
-}
-
-pub fn format_reference_witness(witness: &[Json], title: &str) -> String {
-    let mut lines = vec![title.to_string()];
-    let mut loop_start: Option<usize> = None;
-    for (i, step) in witness.iter().enumerate() {
-        let Json::Object(entries) = step else {
-            continue;
-        };
-        let step_num = step
-            .get("step")
-            .and_then(Json::as_i64)
-            .map(|n| n.to_string())
-            .unwrap_or_else(|| i.to_string());
-        if step.get("loop_start").and_then(Json::as_bool) == Some(true) {
-            loop_start = Some(i);
-        }
-        let mut parts = Vec::new();
-        if let Some(tr) = step.get("transition").filter(|v| !matches!(v, Json::Null)) {
-            let mut via = format!("--{}", json_scalar_py_str(tr));
-            let user = step.get("user").filter(|v| !matches!(v, Json::Null));
-            let role = step.get("role").filter(|v| !matches!(v, Json::Null));
-            match (user, role) {
-                (Some(u), Some(r)) => via.push_str(&format!(
-                    " by {} ({})",
-                    json_scalar_py_str(u),
-                    json_scalar_py_str(r)
-                )),
-                (Some(u), None) => via.push_str(&format!(" by {}", json_scalar_py_str(u))),
-                (None, Some(r)) => via.push_str(&format!(" by {}", json_scalar_py_str(r))),
-                (None, None) => {}
-            }
-            via.push_str("-->");
-            parts.push(via);
-        }
-        for (k, v) in entries {
-            if matches!(
-                k.as_str(),
-                "step" | "transition" | "role" | "user" | "loop_start"
-            ) {
-                continue;
-            }
-            parts.push(format!("{k}={}", json_scalar_py_str(v)));
-        }
-        let prefix = if step.get("loop_start").and_then(Json::as_bool) == Some(true) {
-            "  [LOOP START] "
-        } else {
-            "  "
-        };
-        lines.push(format!("{prefix}Step {step_num}: {}", parts.join(" ")));
-    }
-    if let Some(ls) = loop_start {
-        if witness.len() > 1 {
-            let last = witness.len() - 1;
-            let end_loop = last.saturating_sub(1);
-            lines.push(format!(
-                "  ---> Step {last} equals Step {ls}: Steps {ls}..{end_loop} repeat forever (Liveness violated)"
-            ));
-        }
-    }
-    lines.join("\n")
 }
 
 pub fn print_check_result(spec: &Spec, out: &VerifyOutput) -> i32 {
@@ -458,10 +354,59 @@ pub fn print_check_result_opts(spec: &Spec, out: &VerifyOutput, full_trace: bool
     check_exit_code(out.status)
 }
 
-pub fn print_domain_check_response(resp: &Json, verbose: bool) -> i32 {
+/// Domain `check` result printer (Issue #36; mirrors `domain_engine.print_domain_check_result`):
+/// Result, Assurance, the domain-terms witness (diff-compressed unless `full_trace`), the
+/// unconfirmed translator trace with `verbose`, Detail, then the one-line scope contract.
+/// Every block is rendered before anything is printed; a renderer failure is an exit-2 error.
+pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool) -> i32 {
     let status = resp.get("status").and_then(Json::as_str).unwrap_or("ERROR");
     let assurance = resp.get("assurance").and_then(Json::as_str).unwrap_or("none");
     let detail = resp.get("detail").and_then(Json::as_str).unwrap_or("");
+    let mode = resp.get("mode").and_then(Json::as_str).unwrap_or("");
+    let phase = resp.get("phase").and_then(Json::as_str).unwrap_or("");
+    let steps = resp.get("steps").and_then(Json::as_i64).map(|n| n.max(0) as usize);
+    let mut blocks: Vec<String> = Vec::new();
+    let witness = resp
+        .get("reference_witness")
+        .and_then(Json::as_array)
+        .filter(|w| !w.is_empty());
+    if let Some(witness) = witness {
+        let title = resp
+            .get("witness_title")
+            .and_then(Json::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(REFERENCE_WITNESS_TITLE);
+        match super::agent::format_domain_witness(witness, title, full_trace) {
+            Ok(b) => blocks.push(b),
+            Err(m) => {
+                eprintln!("[xiryu] ERROR: {m}");
+                return 2;
+            }
+        }
+    }
+    let ttrace = resp
+        .get("translator_trace")
+        .and_then(Json::as_array)
+        .filter(|t| !t.is_empty());
+    if verbose {
+        if let Some(ttrace) = ttrace {
+            let tloop = resp
+                .get("translator_loop_start")
+                .and_then(Json::as_i64)
+                .map(|n| n as usize);
+            match super::agent::format_trace_json_states(ttrace, tloop, TRANSLATOR_TRACE_TITLE, full_trace) {
+                Ok(b) => blocks.push(b),
+                Err(m) => {
+                    eprintln!("[xiryu] ERROR: {m}");
+                    return 2;
+                }
+            }
+        }
+    }
+    let Some(steps) = steps else {
+        eprintln!("[xiryu] ERROR: internal error: declarative check result has no `steps` bound");
+        return 2;
+    };
     let suffix = if assurance == "declarative_tv" {
         " (TV-only; explicit search skipped)"
     } else if assurance == "tv" {
@@ -481,33 +426,16 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool) -> i32 {
         other => other,
     };
     println!("[xiryu] Assurance: {assurance_line}");
-    if let Some(witness) = resp.get("reference_witness").and_then(Json::as_array) {
-        if !witness.is_empty() {
-            let title = resp
-                .get("witness_title")
-                .and_then(Json::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(REFERENCE_WITNESS_TITLE);
-            println!("{}", format_reference_witness(witness, title));
-        }
-    }
-    if verbose {
-        if let Some(ttrace) = resp.get("translator_trace").and_then(Json::as_array) {
-            if !ttrace.is_empty() {
-                let tloop = resp
-                    .get("translator_loop_start")
-                    .and_then(Json::as_i64)
-                    .map(|n| n as usize);
-                println!(
-                    "{}",
-                    format_trace_json(ttrace, tloop, TRANSLATOR_TRACE_TITLE)
-                );
-            }
-        }
+    for b in &blocks {
+        println!("{b}");
     }
     if !detail.is_empty() {
         println!("[xiryu] Detail: {detail}");
     }
+    let trace_len = ttrace.map(<[Json]>::len).or(witness.map(<[Json]>::len));
+    let (scope, unmodeled) =
+        super::agent::domain_scope_contract(status, mode, steps, phase, assurance, trace_len);
+    println!("{}", super::agent::scope_line(&scope, &unmodeled));
     check_exit_code(status)
 }
 

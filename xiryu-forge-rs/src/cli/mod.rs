@@ -215,6 +215,7 @@ fn check_decl_specs(
     reference_timeout: Option<f64>,
     reference_memory: Option<i64>,
     require_reference: bool,
+    full_trace: bool,
     raw_args: &[String],
 ) -> ExitCode {
     if is_python_domain_dir(domain) {
@@ -372,7 +373,7 @@ fn check_decl_specs(
             }
         }
         let status = resp.get("status").and_then(Json::as_str).unwrap_or("ERROR");
-        let code = print_domain_check_response(&resp, verbose);
+        let code = print_domain_check_response(&resp, verbose, full_trace);
         worst = worst.max(code);
         summary.push((safe_path, status.to_string(), code));
     }
@@ -424,8 +425,11 @@ fn help_requested(args: &[String], value_flags: &[&str]) -> bool {
 }
 
 fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
-    // `--json` / `--json-out` (compact xiryu-check/v1, Issue #26) attribute violations with `#:`
-    // annotations through the Python trace checker, so they run in xiryu.py.
+    // `--json` / `--json-out` (compact xiryu-check/v1, Issue #26; with --domain
+    // xiryu-domain-check/v1, Issue #36) have one producer, xiryu.py: core results attribute
+    // violations with `#:` annotations through the Python trace checker, which the native binary
+    // does not have. Delegating keeps both CLIs' JSON byte-identical; without Python this is the
+    // documented exit 2 (`delegate_to_python`), never a partial native JSON.
     if args.iter().any(|a| {
         let head = split_flag(a).0;
         head == "--json" || head == "--json-out"
@@ -538,10 +542,6 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         .print_and_exit();
     }
 
-    if domain.is_some() && full_trace {
-        return CliErr::msg("--full-trace / --json / --json-out are not supported with --domain")
-            .print_and_exit();
-    }
     if let Some(ref dom) = domain {
         return check_decl_specs(
             dom,
@@ -553,6 +553,7 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
             reference_timeout,
             reference_memory,
             require_reference,
+            full_trace,
             raw_args,
         );
     }
@@ -1249,6 +1250,7 @@ fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
     let mut reference_timeout: Option<f64> = None;
     let mut reference_memory: Option<i64> = None;
     let mut require_reference = false;
+    let mut full_trace = false;
 
     let mut i = 0usize;
     while i < args.len() {
@@ -1256,7 +1258,7 @@ fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
         match flag {
             "-h" | "--help" => {
                 println!(
-                    "usage: xiryu domain verify [-h] [--emit-xry PATH] [--auto-steps [MAX]] [-v] [--no-cache] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] name spec [spec ...]"
+                    "usage: xiryu domain verify [-h] [--emit-xry PATH] [--auto-steps [MAX]] [-v] [--no-cache] [--full-trace] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] name spec [spec ...]"
                 );
                 return ExitCode::SUCCESS;
             }
@@ -1288,6 +1290,7 @@ fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
             }
             "-v" | "--verbose" => verbose = true,
             "--no-cache" => no_cache = true,
+            "--full-trace" => full_trace = true,
             "--require-reference" => require_reference = true,
             "--reference-timeout" => match take_opt_f64(args, &mut i, inline, "--reference-timeout")
             {
@@ -1331,6 +1334,7 @@ fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
         reference_timeout,
         reference_memory,
         require_reference,
+        full_trace,
         raw_args,
     )
 }
