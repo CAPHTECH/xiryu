@@ -153,6 +153,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `structure` | 委譲 | Rust 移植は Issue #1 Phase 3 で計画 |
 | `trace check` | 委譲 | 純 Python のトレース照合（Issue #13。ネイティブ化は Slice 2） |
 | `trace refine` | 委譲 | 純 Python のトレース詳細化 |
+| `guard` | 委譲 | データ駆動の抽出 + ポリシー + 検査（[docs/guard.en.md](docs/guard.en.md)）。`postgres` / `mysql` パックは Python DSFL `sql_migration` を使う |
 | `domain list` | ネイティブ | 組み込みテンプレートと宣言的 `domains/*/domain.toml` |
 | `domain list` (checkout has Python DSFLs) | 委譲 | Python DSFL のゲート状態を表示するため。Python が見つからなければネイティブで一覧 |
 | `domain check` | ネイティブ | 宣言的 DSFL |
@@ -184,11 +185,21 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `refine` | `REFINES` | `REFINEMENT VIOLATION` | `SPEC ERROR` / `ERROR` | | | |
 | `trace check` | `CONFORMS` | `PROPERTY_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | | | `INVALID_TRACE` |
 | `trace refine` | `CONFORMS` | `REFINEMENT_VIOLATED` | `SPEC ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |
+| `guard` | `PASS`（全検査が `VERIFIED`、または有効な waiver が付いた `VIOLATION`） | `FAIL`（`VIOLATION`、`WAIVER EXPIRED`） | `ERROR` / `SPEC ERROR` / `DOMAIN MISMATCH`（抽出・パック・waiver ファイルのエラーを含む） | `INCONCLUSIVE` / `VACUOUS` | `REJECTED` | |
 | `domain check`, `domain new` | ゲート合格 | ゲート不合格 | エラー | | | |
 | `domain list`, `domain init`, `domain extract`, `domain sql-extract` | 完了 | | エラー | | | |
 <!-- exit-codes:end -->
 
 `trace check --expect-violation` は 0 と 1 を入れ替えます（`INVALID_TRACE` は 5 のまま）。コマンドライン引数の誤りはどのコマンドでも終了コード 2 です。Unix では、ネイティブバイナリは、委譲した `xiryu.py` がシグナル N で終了した場合に終了コード `128 + N` を返します。ネイティブプロセスに送られた SIGTERM・SIGINT・SIGHUP はその子プロセスに転送され、ネイティブプロセスも同じシグナルで終了するので、`kill -TERM <ネイティブの PID>` はシェル上で 143 になり、`xiryu.py` は残りません。Windows ではネイティブバイナリが子プロセスを Job Object（閉じると終了させる設定）に入れ、ネイティブプロセスの終了とともに子プロセスも終了させます。ただしこれはベストエフォートです。Job Object を作れない場合や子プロセスを割り当てられない場合（例: ネイティブプロセスがそれを許さない Job の中で動いている）は、子プロセスは Job Object なしで動き、ネイティブプロセスが `taskkill /F` などで強制終了されると残ることがあります。
+
+## CI ガード: `xiryu guard` と GitHub Action
+
+`xiryu guard <pack> [target ...]` は、抽出 → 既定ポリシー → 検査を 1 回で実行します。パックはデータだけの `.toml`
+（同梱: `k8s`、`compose`、`terraform`、`postgres`、`mysql`）で、同梱の 2 つの抽出器のどちらかと検査の一覧を選びます。
+コマンドは実行できません。ほかの抽出器はパイプ経由だけです（`terraform show -json plan.out | xiryu guard --from-stdin terraform`）。
+waiver には対象・検査・理由が必要で（期限切れは失敗、`--strict` ですべての waiver を表示し監査ログに残す）、`--sarif` は
+SARIF 2.1.0 を書き出し、[`action.yml`](action.yml) で GitHub Actions から使えます（action はコミット SHA で固定してください）。
+詳細・制限・終了コード: [docs/guard.en.md](docs/guard.en.md)、実在リポジトリでの結果: [docs/guard-corpus.md](docs/guard-corpus.md)。
 
 ---
 

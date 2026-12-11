@@ -11,6 +11,7 @@ All runnable user-facing showcase specifications, real-world config/SQL extracti
 | `examples/mobile/` | `protocol` | Offline sync ETag conflict detection (`offline_sync_{safe,unsafe}.dsl`) and single-flight Refresh Token rotation (`token_refresh_{safe,unsafe}.dsl`) |
 | `examples/web/` | `protocol` | Browser checkout retry + out-of-order delayed payment Webhook race (`checkout_race_{safe,unsafe}.dsl`) |
 | `examples/infra/` | `config_policy`, `cluster`, `domain extract` | Compose / Kubernetes / Terraform extraction (`fixtures/*`) + `include` security & availability policies (incl. `tf_split_sg_policy.dsl`: two security groups whose CIDR union is all of IPv4, the README 60-second demo), rolling deploys, and transactional outbox |
+| `examples/guard/` | `xiryu guard` (`compose` pack, waivers, custom pack) | `compose_safe` (PASS) / `compose_unsafe` (FAIL), `waivers.toml` (waives both findings), `custom_pack.toml` (a data-only pack); see [docs/guard.en.md](../docs/guard.en.md) |
 | `examples/approval_flow/` | `approval_flow` (`.aflow`) | Representative Python DSFL approval workflow specs (`safe_workflow.aflow`, `unsafe_pay_without_approval.aflow`, `sod_self_approval_unsafe.aflow`) |
 | `examples/declarative/` | Custom `.toml` DSFLs | Custom single-file pure-TOML DSFL schemas (`order_flow.toml`, `peterson_dsl.toml`, `approval_declarative.toml`) and `.dsl` specs |
 | `examples/refine/` | `refine` (`.xry`) | Core `.xry` stuttering safety refinement (`design.xry`, `requirements.xry`, `map.txt`) |

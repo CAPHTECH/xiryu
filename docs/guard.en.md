@@ -1,0 +1,260 @@
+# `xiryu guard`: one-command policy checks for CI (Issue #25)
+
+`xiryu guard <pack> [target ...]` runs **extract -> default policy -> check** in one command. It finds the
+input files under the targets (default `.`), lowers each unit with one of the two bundled extractors, adds
+the pack's policy checks, and verifies every check with the same pipeline as `check --domain config_policy`
+or `check --domain sql_migration`. It prints one line per finding with the cause and a one-line next action,
+a summary, a `[xiryu] Scope:` line and `[guard] Result: PASS|FAIL|ERROR|INCONCLUSIVE|REJECTED`.
+
+```console
+$ xiryu guard compose examples/guard/compose_unsafe
+[guard] Pack: compose (builtin:compose; extractor config_policy, format compose, unit file; 2 check(s): compose.no-public-port, compose.healthcheck)
+[guard] FAIL examples/guard/compose_unsafe/compose.yml: compose.no-public-port: A port is published on all host interfaces (or a service uses network_mode: host)
+[guard]   hint: bind it to loopback ("127.0.0.1:8080:8080"), or use expose: for traffic between services
+[guard] FAIL examples/guard/compose_unsafe/compose.yml: compose.healthcheck [svc_api_healthcheck]: A service has no healthcheck
+[guard]   hint: add healthcheck: (test, interval, retries) to the service so depends_on/restart can see failures
+[guard] Summary: 1 unit(s) selected, 1 checked; 0 file(s) excluded, 0 skipped; results: 1 VERIFIED, 2 VIOLATION
+[xiryu] Scope: guard pack compose: ...; not a proof that the files match what runs
+[guard] Result: FAIL
+```
+
+`guard` is implemented in `xiryu.py`; the native `xiryu` delegates it (README coverage table), so it needs a
+checkout and Python 3.11+ (`tomllib`). The `postgres` / `mysql` packs use the `sql_migration` Python DSFL
+and its acceptance gate (cached like `check --domain sql_migration`).
+
+## Built-in packs
+
+| Pack | Extractor / format | Unit | Checks |
+| :--- | :--- | :--- | :--- |
+| `k8s` | `config_policy` / Kubernetes YAML | directory (all manifests of one directory, like `kubectl apply -f DIR`) | `k8s.no-nodeport`, `k8s.default-deny-ingress` (only if the unit has workloads), `k8s.pdb` (per Deployment/StatefulSet) |
+| `compose` | `config_policy` / Docker Compose | file | `compose.no-public-port`, `compose.healthcheck` (per service) |
+| `terraform` | `config_policy` / `terraform show -json` plan | file | `tf.no-public-db`, `tf.no-broad-public-db`, `tf.db-not-publicly-accessible`, `tf.encrypted-storage` |
+| `postgres`, `mysql` | `sql_migration` | directory of `*.sql` (sorted) + optional `releases.toml` | `sql.zero-downtime-lock`, `sql.read-write-safety`, `sql.backfill-safety`, `sql.fk-integrity`, `sql.soft-delete-integrity` |
+
+The packs are the files in `xiryu-forge/guard_packs/`. Their defaults are a starting point, not a
+standard: `--checks ID1,ID2` runs a subset, and a custom pack (below) can define other checks.
+Fact names and what each extractor reads: [declarative-dsfl.en.md](declarative-dsfl.en.md) (`domain extract`)
+and `domains/sql_migration/spec.md` (`domain sql-extract`).
+
+- `k8s` ignores the 20 passive kinds the extractor allows to ignore (ConfigMap, Secret, RBAC, storage,
+  monitoring, ...). Any other kind it does not model (DaemonSet, Job, CronJob, Pod, HPA, CRDs such as Argo
+  `Application` or Istio `Gateway`) makes the unit an `ERROR`. Files under a directory that contains
+  `Chart.yaml` are not read (Helm templates are not manifests); each such selected file is an `ERROR`
+  (exit 2) until you exclude the chart explicitly (`--exclude 'charts/**'`) or render it and pipe it in.
+  `kustomization.yaml`, `skaffold.yaml`, `.github/`, `.vscode/` are excluded; JSON manifests need
+  `--include '**/*.json'`.
+- `terraform` reads **plan JSON only, not HCL** (`.tf`). Produce the plan in CI and pipe it:
+  `terraform plan -out plan.out && terraform show -json plan.out | xiryu guard --from-stdin terraform`.
+  A plan file written as UTF-16 with a byte order mark (PowerShell `>`) is read. A plan with only data
+  sources / outputs has nothing to check (not applicable).
+- `postgres` / `mysql` include `**/migrations/**/*.sql`, `**/migration/**/*.sql`, `**/migrate/**/*.sql` and
+  exclude `**/*.down.sql`; use `--include` for other layouts.
+
+## SQL migrations: known limits
+
+The `sql_migration` model is a bounded model of one rollout, not a reader of whole migration histories:
+
+- at most 4 tables (`MAX_TABLES`), 6 columns per table, 12 migration statements per unit
+  (`MAX_RAW_MIG_STMTS`), 4 releases;
+- a table must be declared in the unit (a `CREATE TABLE` earlier in the unit, which is read as the
+  *existing* baseline schema, or `tables` in `releases.toml`); a migration that alters a table created in an
+  earlier file of another unit fails with `reference to undeclared table`;
+- statements outside the supported subset (`INSERT`, `DROP TABLE`, `CREATE TYPE` / `ALTER TYPE`, views,
+  `DO $$` blocks, `IF NOT EXISTS` re-adds, ...) are refused.
+
+Each of these makes the unit an `ERROR` (exit 2) with a one-line cause and next action (for example
+`hint: declare the table in the releases manifest (tables) ...` or `hint: the sql_migration model is
+bounded: limit the unit to the migrations of this change with --include ...`). `--changed-files` does not
+help here: it selects whole directory units, it does not shrink them; `--include` (or a directory of its
+own) does, because a directory unit holds only the selected files of that directory. On real repositories most
+migration directories end up here (see [guard-corpus.md](guard-corpus.md)); the practical use today is a
+per-change unit: the migrations of one pull request plus a `releases.toml` that declares the touched tables
+and the releases that run during the rollout (as in `examples/db/sql_pr_safe/`).
+
+Known false positive: a `CREATE INDEX` without `CONCURRENTLY` on a table created by a `CREATE TABLE` in the
+same unit is reported by `sql.zero-downtime-lock`, because `CREATE TABLE` in the input is read as the
+existing baseline schema (a live table), not as a new empty table.
+
+## Security: a pack is data
+
+A pack (built-in name or `.toml` file, schema `xiryu-guard-pack/v1`) cannot make xiryu run anything:
+
+- `extractor` is one of two literal names, `config_policy` or `sql_migration`; there is no key for a
+  command, script, module, domain directory or policy file, and **unknown keys anywhere fail the run**
+  (exit 2) before any input is read;
+- every string is validated against a closed grammar; a check expression is one line of identifiers,
+  numbers and operators (no newline, `#`, quotes, backslash), so it cannot add statements to the generated
+  spec, and the `when` clause of the policy macros is refused (it would make a check vacuous); the only path-like value is `releases`, a bare `*.toml` / `*.json` file name looked up next to the
+  migrations and parsed as data;
+- a bare pack name is resolved among the built-in packs only, never in the working directory (a path must
+  contain `/` or end with `.toml`);
+- `ignore_kinds` accepts only the passive Kubernetes kinds the extractor allows;
+- guard starts no process itself; the verification pipeline starts only the solver, the kernels and the
+  bundled extractor binary, with arguments that never contain pack text (`tests/test_guard.py` checks this
+  with an audit hook);
+- symbolic links are not followed; a selected file that is a symbolic link (or lies under a Helm chart) is
+  reported as `ERROR ... skipped: not checked` (exit 2), never silently left out.
+
+**External extractors** (Helm, Kustomize, `terraform show`, your own) run only on your side of a pipe:
+`helm template . | xiryu guard --from-stdin k8s --stdin-name charts/app` . The responsibility for running
+them stays with the caller.
+
+### Custom pack
+
+```toml
+schema = "xiryu-guard-pack/v1"
+
+[pack]
+name = "compose-db-exposure"        # [a-z0-9_-]
+description = "..."
+extractor = "config_policy"         # or "sql_migration"
+format = "compose"                  # config_policy: auto | compose | k8s | terraform
+unit = "file"                       # file | directory
+# config_policy only: ignore_kinds = [...], max_replicas = 4
+# sql_migration only: dialect = "postgres" | "mysql", releases = "releases.toml", allow_rollback, horizon
+
+[target]
+include = ["**/compose.yml"]        # `**/` any directories, `*` / `?` within one path segment
+exclude = []
+
+[[check]]
+id = "db.not-public"
+property = "forbid_flag"            # a config_policy property, or an sql_migration policy name
+each = "svc_*_public"               # optional: one check per extracted fact matching the pattern ({var})
+expr = "{var}"                      # config_policy only
+requires_any = "cfg_*_replicas"     # optional: not applicable unless some fact matches
+message = "A service is published on all host interfaces"
+hint = "bind the port to 127.0.0.1 or use expose:"
+locate = "ports:"                   # optional: first line containing this text is the SARIF location
+```
+
+config_policy properties: `forbid_flag`, `forbid_public_db`, `forbid_broad_public_db`, `forbid_external_db`
+(forbid the expression), `require_auth`, `require_encryption`, `require_healthy` (require it),
+`no_single_point_of_failure` (replicas `<= 1` is a violation). Each check becomes the spec
+`mode bmc / steps 0 / <extracted facts> / <property> <expr>`. A check whose expression names a fact the
+extractor did not emit is a `SPEC ERROR` (exit 2), not a pass. Example: `examples/guard/custom_pack.toml`.
+
+## Narrowing the input
+
+- `targets`: files or directories; directories are walked (sorted, `.git` skipped) and filtered by the pack's
+  `include` / `exclude`. A file named explicitly is always *selected* (the globs do not filter it), but it is
+  only *checked* if the extractor reads it: a file whose format cannot be detected, or whose format is not the
+  pack's `format`, is not applicable (`-v` lists it), and a run in which nothing is checked is an `ERROR`.
+  A directory (or entry) that cannot be read is an `ERROR ... skipped: not checked` (exit 2) until it is made
+  readable or excluded explicitly; it is never silently left out.
+- `--include GLOB` (repeatable) replaces the pack's include globs; `--exclude GLOB` adds exclusions. Globs
+  match paths relative to the working directory: a `**` path segment matches any number of directories,
+  `*` and `?` stay within one segment (`**` inside a segment is refused). Matching takes time linear in the
+  pattern times the path (no backtracking regular expression).
+- `--changed-files FILE`: only units touched by a path listed in FILE (one per line, relative to the
+  working directory). A file unit is selected when it is listed; a directory unit when any listed path is in
+  its directory, including a deleted manifest and a changed `releases.toml` (both change the verdict of the
+  files that remain); it is then checked whole. A listed waivers file (`--waivers`) or pack file (a custom
+  `.toml`, or a built-in pack file) changes the check conditions of every unit, so every selected unit is
+  re-checked (`[guard] Changed: ...`). Other conditions (the guard arguments in your workflow, the xiryu
+  version) are not seen: run without `--changed-files` when you change them. Write the list with
+  `git diff -z --name-only BASE HEAD | tr '\0' '\n' > changed.txt` (all change kinds, no quoting): a line
+  starting with `"` (a name quoted by git) is refused. guard itself never runs `git`.
+- `--from-stdin` (with `--stdin-name NAME` for reports, `--releases PATH` for SQL): one unit from stdin.
+
+A run in which nothing is selected, or every selected unit is not applicable, is an `ERROR` (exit 2): it
+verified nothing. With `--changed-files` it is a pass (`[guard] Nothing to check` when no unit changed).
+
+## Waivers
+
+```toml
+schema = "xiryu-guard-waivers/v1"
+
+[[waiver]]
+target = "deploy/legacy/*"          # glob over the reported unit path (file, or directory for directory units)
+check = "k8s.no-nodeport"           # a check id, or "*"
+reason = "Edge proxy until OPS-142"  # required
+expires = 2027-03-31                # optional (UTC date); from the next day the waiver has expired
+pack = "k8s"                        # optional: only for this pack
+```
+
+`--waivers FILE` applies them. Rules:
+
+- only a `VIOLATION` can be waived. `ERROR`, `SPEC ERROR`, `DOMAIN MISMATCH`, `INCONCLUSIVE`, `VACUOUS`,
+  `REJECTED` cannot (exclude the input explicitly instead);
+- a waiver without `target`, `check` or `reason`, with an unknown key or a malformed date, fails the run
+  (exit 2);
+- an **expired waiver fails the run** (`WAIVER EXPIRED`, exit 1), whether or not it still matches anything;
+  the finding it covered is reported unwaived;
+- the summary always counts applied, expired and unused waivers. `--strict` prints every waived finding with
+  its reason and expiry and every unused waiver, and writes the audit log: JSON Lines
+  (`xiryu-guard-audit/v1`, events `applied`, `expired`, `expired_not_applied`, `unused`) to
+  `--audit-log PATH` (appended), or to stderr as `[guard] AUDIT {...}` lines without it.
+
+## Exit codes
+
+The maximum over every (unit, check) result, as for `check` with several specs:
+
+| Exit | Result | When |
+| :--- | :--- | :--- |
+| 0 | `PASS` | every applicable check `VERIFIED`, or `VIOLATION` covered by a valid waiver |
+| 1 | `FAIL` | a `VIOLATION` without a valid waiver, or an expired waiver (`WAIVER EXPIRED`) |
+| 2 | `ERROR` | extraction error, `SPEC ERROR`, `ERROR`, `DOMAIN MISMATCH`, a selected file that was not read (Helm chart, symbolic link, unreadable directory), invalid pack / waiver file / arguments, nothing checked |
+| 3 | `INCONCLUSIVE` | some check `INCONCLUSIVE` / `VACUOUS` |
+| 4 | `REJECTED` | some check `REJECTED` |
+
+## SARIF 2.1.0
+
+`--sarif PATH` writes one run (`tool.driver.name = xiryu-guard`) with one rule per pack check, plus
+`xiryu-guard/no-verdict` (errors) and `xiryu-guard/waiver-expired`. Every result other than `VERIFIED` and
+`NOT_APPLICABLE` is a SARIF result with `level: error` (a check that does not apply is not a problem to
+annotate; `-v` lists those, and a run in which nothing applied still exits 2 with
+`executionSuccessful: false`), a location relative to `%SRCROOT%` (the working directory) and the line of the check's
+`locate` text (line 1 otherwise; directory units point at a file of the directory); waived findings carry
+`suppressions: [{kind: external, status: accepted, justification: <reason>}]`. `invocations[0]` records the
+exit code and `executionSuccessful` (false for exit 2+). A SARIF file is also written when the pack or the
+waivers file is invalid. Locations are approximate: the extractors do not keep source positions.
+
+## GitHub Action
+
+```yaml
+permissions:
+  contents: read
+  security-events: write          # for the SARIF upload
+steps:
+  - uses: actions/checkout@v4
+    with:
+      fetch-depth: 0              # for changed-only
+  - uses: actions/setup-python@v5
+    with:
+      python-version: "3.12"
+  - uses: CAPHTECH/xiryu@<full commit SHA>   # v1.x.y
+    with:
+      version: v0.4.0             # pinned xiryu release (required)
+      pack: k8s
+      targets: deploy
+      waivers: .xiryu/waivers.toml
+      strict: "true"
+      changed-only: "true"
+```
+
+Always pin the action to a full commit SHA (`uses: CAPHTECH/xiryu@<sha> # v1.x.y`), not a moving tag: the action
+installs and runs code in your workflow. `@v1` is meant to stay compatible within major version 1 (inputs,
+outputs, exit codes), but a SHA pin is what makes the run reproducible. `version` must be an exact release
+tag (`vMAJOR.MINOR.PATCH`); the action copies `install.sh` out of its own checkout and runs
+`install.sh --prebuilt --ref <version>`, which clones that tag and installs the SHA-256-verified single
+release archive of the same tag, then checks `xiryu --version`. Inputs: `pack`, `targets` (one per line),
+`waivers`, `strict`, `audit-log`, `changed-only` (+ `base-ref`, default the pull request base SHA),
+`sarif-file`, `upload-sarif` (default `true`; skipped for pull requests from forks, which cannot write
+security events), `xiryu-path` (use an existing binary instead of installing). Outputs: `exit-code`,
+`sarif-file`. The upload step uses `github/codeql-action/upload-sarif` pinned to a commit SHA; the last step
+fails the job with guard's exit code, after the SARIF upload. Inputs reach the shell only through
+environment variables. Linux and macOS runners; Python 3.11+ must be on `PATH`.
+
+What is tested: `tests/test_guard_action.py` runs the action's steps with a local binary (outputs, SARIF,
+changed-only against a real git history, input validation, no shell evaluation of inputs) and checks
+`action.yml` statically; `.github/workflows/guard-action.yml` runs the action with `uses: ./` and a local
+build. Installing a published release through `version:` is not tested until a release with `guard` exists.
+
+## What a PASS means
+
+`PASS` means: for every selected unit, the facts the bundled extractor read from the files satisfy every
+applicable check of the pack (each verified with kernel-checked certificates, as for `check --domain`), or
+the violation was explicitly waived. It does not mean that the files match the deployed system, that fields
+the extractor does not read are safe (container `securityContext`, images, RBAC, ...), or that skipped,
+excluded or not-applicable files were checked.

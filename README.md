@@ -207,6 +207,7 @@ against it in `tests/test_rust_*_parity.py` (on the cases those tests cover); de
 | `structure` | delegated | Rust port planned in Issue #1 Phase 3 |
 | `trace check` | delegated | pure-Python trace conformance (Issue #13; native port is Slice 2) |
 | `trace refine` | delegated | pure-Python trace refinement |
+| `guard` | delegated | data-driven extract + policy + check ([docs/guard.en.md](docs/guard.en.md)); its `postgres` / `mysql` packs need the `sql_migration` Python DSFL |
 | `domain list` | native | built-in templates and declarative `domains/*/domain.toml` |
 | `domain list` (checkout has Python DSFLs) | delegated | so their gate status is shown; native listing if Python is not found |
 | `domain check` | native | declarative DSFLs |
@@ -246,6 +247,7 @@ Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Resul
 | `refine` | `REFINES` | `REFINEMENT VIOLATION` | `SPEC ERROR` / `ERROR` | | | |
 | `trace check` | `CONFORMS` | `PROPERTY_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | | | `INVALID_TRACE` |
 | `trace refine` | `CONFORMS` | `REFINEMENT_VIOLATED` | `SPEC ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |
+| `guard` | `PASS` (every check `VERIFIED`, or `VIOLATION` covered by a valid waiver) | `FAIL` (`VIOLATION`, `WAIVER EXPIRED`) | `ERROR` / `SPEC ERROR` / `DOMAIN MISMATCH` (incl. extraction, pack, waiver file errors) | `INCONCLUSIVE` / `VACUOUS` | `REJECTED` | |
 | `domain check`, `domain new` | gate passed | gate failed | error | | | |
 | `domain list`, `domain init`, `domain extract`, `domain sql-extract` | done | | error | | | |
 <!-- exit-codes:end -->
@@ -254,6 +256,16 @@ Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Resul
 command. On Unix, the native binary reports a delegated `xiryu.py` that was killed by signal N as exit `128 + N`;
 SIGTERM / SIGINT / SIGHUP sent to the native process are forwarded to that child, and the native process then ends
 by the same signal, so `kill -TERM <native PID>` shows 143 in a shell and leaves no `xiryu.py` behind. On Windows the native binary puts the child in a Job Object (kill on close), so the child ends with the native process; this is best effort: if the job cannot be created or the child cannot be assigned to it (for example, the native process already runs in a job that does not allow it), the child still runs without it and can outlive a native process that is killed, e.g. by `taskkill /F`.
+
+## CI guard: `xiryu guard` and the GitHub Action
+
+`xiryu guard <pack> [target ...]` runs extract -> default policy -> check in one command. A pack is a data-only
+`.toml` file (built-in: `k8s`, `compose`, `terraform`, `postgres`, `mysql`) that selects one of the two bundled
+extractors and lists the checks; it cannot run commands. Other extractors only through a pipe
+(`terraform show -json plan.out | xiryu guard --from-stdin terraform`). Waivers need a target, a check and a reason
+(expired ones fail; `--strict` lists and audit-logs every waiver), `--sarif` writes SARIF 2.1.0, and
+[`action.yml`](action.yml) runs it in GitHub Actions (pin the action to a commit SHA). Details, limits and exit codes:
+[docs/guard.en.md](docs/guard.en.md); real-repository results: [docs/guard-corpus.md](docs/guard-corpus.md).
 
 ---
 

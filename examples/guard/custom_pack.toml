@@ -1,0 +1,31 @@
+# A custom guard pack (schema xiryu-guard-pack/v1): data only. It picks one of the two bundled extractors
+# and lists the checks; unknown keys anywhere are rejected and nothing in it can run a command.
+#   xiryu guard examples/guard/custom_pack.toml examples/guard
+schema = "xiryu-guard-pack/v1"
+
+[pack]
+name = "compose-db-exposure"
+description = "Compose: no service published on all interfaces, at least 2 replicas of the api"
+extractor = "config_policy"
+format = "compose"
+unit = "file"
+
+[target]
+include = ["**/compose.yml"]
+
+[[check]]
+id = "db.not-public"
+property = "forbid_flag"
+each = "svc_*_public"
+expr = "{var}"
+message = "A service is published on all host interfaces"
+hint = "bind the port to 127.0.0.1 or use expose:"
+locate = "ports:"
+
+[[check]]
+id = "api.replicas"
+property = "no_single_point_of_failure"
+requires_any = "cfg_api_replicas"
+expr = "cfg_api_replicas"
+message = "The api service runs a single replica"
+hint = "set deploy.replicas: 2 or more"

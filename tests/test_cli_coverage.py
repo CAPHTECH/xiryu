@@ -247,6 +247,7 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         "`structure`": Probe(["structure", spec]),
         "`trace check`": Probe(["trace", "check", spec, str(work / "t.json")]),
         "`trace refine`": Probe(["trace", "refine", spec, str(work / "obs.toml"), str(work / "t.json")]),
+        "`guard`": Probe(["guard", "compose", str(work)]),
         "`domain list`": Probe(["domain", "list"]),
         "`domain list` (checkout has Python DSFLs)": Probe(["domain", "list"], home="py"),
         "`domain check`": Probe(["domain", "check", "workflow"]),
@@ -384,6 +385,7 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["structure", "a"], "`xiryu structure`"),
                 (["trace", "check", "a", "b"], "`xiryu trace`"),
                 (["trace", "refine", "a", "b", "c"], "`xiryu trace`"),
+                (["guard", "k8s", "."], "`xiryu guard`"),
                 (["check", "--json", "a.xry"], "`xiryu check --json` / `--json-out`"),
             ):
                 with self.subTest(argv=argv):
@@ -429,7 +431,7 @@ class CliCoverageContractTest(unittest.TestCase):
             spec.write_text(_SPEC, encoding="utf-8")
             bad = t / "bad.xry"
             bad.write_text("mode bmc\nsteps 1\nvar x\ninit nope(\n", encoding="utf-8")
-            observed: dict[str, dict[str, int]] = {"check": {}, "trace check": {}, "trace refine": {}}
+            observed: dict[str, dict[str, int]] = {"check": {}, "trace check": {}, "trace refine": {}, "guard": {}}
             observed["check"]["VERIFIED"] = run_cli("check", str(spec)).returncode
             observed["check"]["VIOLATION"] = run_cli("check", str(EXAMPLES / "poc_ltl" / "liveness_approval.xry")).returncode
             observed["check"]["SPEC ERROR"] = run_cli("check", str(bad)).returncode
@@ -455,6 +457,17 @@ class CliCoverageContractTest(unittest.TestCase):
                 if status != "ERROR":
                     self.assertIn(status, proc.stdout)
                 observed["trace refine"][status] = proc.returncode
+            gdir = t / "g"
+            gdir.mkdir()
+            for status, body in (
+                ("PASS", "services:\n  web:\n    image: nginx\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n"),
+                ("FAIL", "services:\n  web:\n    image: nginx\n    ports:\n      - \"80:80\"\n"),
+                ("ERROR", "services: [\n"),
+            ):
+                (gdir / "compose.yml").write_text(body, encoding="utf-8")
+                proc = run_cli("guard", "compose", str(gdir / "compose.yml"))
+                self.assertIn(f"[guard] Result: {status}", proc.stdout)
+                observed["guard"][status] = proc.returncode
             self.assertEqual(exit_problems(self.en, observed), [])
             self.assertEqual(exit_problems(self.ja, observed), [])
 
