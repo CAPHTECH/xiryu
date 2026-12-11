@@ -64,7 +64,9 @@ The `sql_migration` model is a bounded model of one rollout, not a reader of who
 
 Each of these makes the unit an `ERROR` (exit 2) with a one-line cause and next action (for example
 `hint: declare the table in the releases manifest (tables) ...` or `hint: the sql_migration model is
-bounded: narrow the unit to the migrations of this change (--changed-files) ...`). On real repositories most
+bounded: limit the unit to the migrations of this change with --include ...`). `--changed-files` does not
+help here: it selects whole directory units, it does not shrink them; `--include` (or a directory of its
+own) does, because a directory unit holds only the selected files of that directory. On real repositories most
 migration directories end up here (see [guard-corpus.md](guard-corpus.md)); the practical use today is a
 per-change unit: the migrations of one pull request plus a `releases.toml` that declares the touched tables
 and the releases that run during the rollout (as in `examples/db/sql_pr_safe/`).
@@ -135,7 +137,11 @@ extractor did not emit is a `SPEC ERROR` (exit 2), not a pass. Example: `example
 ## Narrowing the input
 
 - `targets`: files or directories; directories are walked (sorted, `.git` skipped) and filtered by the pack's
-  `include` / `exclude`, files named explicitly are always checked.
+  `include` / `exclude`. A file named explicitly is always *selected* (the globs do not filter it), but it is
+  only *checked* if the extractor reads it: a file whose format cannot be detected, or whose format is not the
+  pack's `format`, is not applicable (`-v` lists it), and a run in which nothing is checked is an `ERROR`.
+  A directory (or entry) that cannot be read is an `ERROR ... skipped: not checked` (exit 2) until it is made
+  readable or excluded explicitly; it is never silently left out.
 - `--include GLOB` (repeatable) replaces the pack's include globs; `--exclude GLOB` adds exclusions. Globs
   match paths relative to the working directory: a `**` path segment matches any number of directories,
   `*` and `?` stay within one segment (`**` inside a segment is refused). Matching takes time linear in the
@@ -143,7 +149,10 @@ extractor did not emit is a `SPEC ERROR` (exit 2), not a pass. Example: `example
 - `--changed-files FILE`: only units touched by a path listed in FILE (one per line, relative to the
   working directory). A file unit is selected when it is listed; a directory unit when any listed path is in
   its directory, including a deleted manifest and a changed `releases.toml` (both change the verdict of the
-  files that remain); it is then checked whole. Write the list with
+  files that remain); it is then checked whole. A listed waivers file (`--waivers`) or pack file (a custom
+  `.toml`, or a built-in pack file) changes the check conditions of every unit, so every selected unit is
+  re-checked (`[guard] Changed: ...`). Other conditions (the guard arguments in your workflow, the xiryu
+  version) are not seen: run without `--changed-files` when you change them. Write the list with
   `git diff -z --name-only BASE HEAD | tr '\0' '\n' > changed.txt` (all change kinds, no quoting): a line
   starting with `"` (a name quoted by git) is refused. guard itself never runs `git`.
 - `--from-stdin` (with `--stdin-name NAME` for reports, `--releases PATH` for SQL): one unit from stdin.
@@ -185,15 +194,17 @@ The maximum over every (unit, check) result, as for `check` with several specs:
 | :--- | :--- | :--- |
 | 0 | `PASS` | every applicable check `VERIFIED`, or `VIOLATION` covered by a valid waiver |
 | 1 | `FAIL` | a `VIOLATION` without a valid waiver, or an expired waiver (`WAIVER EXPIRED`) |
-| 2 | `ERROR` | extraction error, `SPEC ERROR`, `ERROR`, `DOMAIN MISMATCH`, a selected file that was not read (Helm chart, symbolic link), invalid pack / waiver file / arguments, nothing checked |
+| 2 | `ERROR` | extraction error, `SPEC ERROR`, `ERROR`, `DOMAIN MISMATCH`, a selected file that was not read (Helm chart, symbolic link, unreadable directory), invalid pack / waiver file / arguments, nothing checked |
 | 3 | `INCONCLUSIVE` | some check `INCONCLUSIVE` / `VACUOUS` |
 | 4 | `REJECTED` | some check `REJECTED` |
 
 ## SARIF 2.1.0
 
 `--sarif PATH` writes one run (`tool.driver.name = xiryu-guard`) with one rule per pack check, plus
-`xiryu-guard/no-verdict` (errors) and `xiryu-guard/waiver-expired`. Every non-`VERIFIED` result is a result
-with `level: error`, a location relative to `%SRCROOT%` (the working directory) and the line of the check's
+`xiryu-guard/no-verdict` (errors) and `xiryu-guard/waiver-expired`. Every result other than `VERIFIED` and
+`NOT_APPLICABLE` is a SARIF result with `level: error` (a check that does not apply is not a problem to
+annotate; `-v` lists those, and a run in which nothing applied still exits 2 with
+`executionSuccessful: false`), a location relative to `%SRCROOT%` (the working directory) and the line of the check's
 `locate` text (line 1 otherwise; directory units point at a file of the directory); waived findings carry
 `suppressions: [{kind: external, status: accepted, justification: <reason>}]`. `invocations[0]` records the
 exit code and `executionSuccessful` (false for exit 2+). A SARIF file is also written when the pack or the

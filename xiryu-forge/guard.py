@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 import tomllib
@@ -563,7 +564,12 @@ def _rel(p: Path, cwd: Path) -> str:
 
 
 def _norm_listed(path: str) -> str:
-    s = path.strip().replace("\\", "/")
+    s = path.strip()
+    # Only the platform's own separators become `/`: on POSIX a backslash is an ordinary file-name
+    # character (`app\\prod/compose.yml` is a legal name), and rewriting it would never match the file.
+    for sep in (os.sep, os.altsep):
+        if sep and sep != "/":
+            s = s.replace(sep, "/")
     while s.startswith("./"):
         s = s[2:]
     return Path(s).as_posix() if s else s
@@ -575,6 +581,7 @@ class Discovery:
     explicit: set[str] = field(default_factory=set)
     excluded: int = 0
     skipped: list[tuple[str, str]] = field(default_factory=list)  # (rel, reason)
+    unreadable: set[str] = field(default_factory=set)  # rel of directories/files that could not be listed/stat'ed
 
 
 _SKIP_DIRS = {".git", ".hg", ".svn"}
@@ -594,6 +601,17 @@ def discover(targets: list[str], include: tuple[str, ...], exclude: tuple[str, .
         if explicit:
             d.explicit.add(rel)
 
+    def unreadable(e: OSError) -> None:
+        # Fail closed: a directory (or entry) that cannot be read may hold selected files, so it is reported
+        # as not checked (ERROR) unless it is excluded explicitly; it never silently drops out of the run.
+        where = Path(e.filename) if e.filename else None
+        rel = _rel(where, cwd) if where is not None else "?"
+        if any(r.match(rel) for r in exc):
+            return
+        if rel not in d.unreadable:
+            d.unreadable.add(rel)
+            d.skipped.append((rel, f"cannot read it ({e.strerror or e})"))
+
     for t in targets:
         tp = Path(t)
         if tp.is_symlink():
@@ -604,7 +622,7 @@ def discover(targets: list[str], include: tuple[str, ...], exclude: tuple[str, .
             continue
         if not tp.is_dir():
             raise GuardError(f"target not found: {t}")
-        for root, dirs, files in os.walk(tp, followlinks=False):
+        for root, dirs, files in os.walk(tp, onerror=unreadable, followlinks=False):
             rp = Path(root)
             keep = []
             for dn in sorted(dirs):
@@ -618,7 +636,7 @@ def discover(targets: list[str], include: tuple[str, ...], exclude: tuple[str, .
             dirs[:] = keep
             if helm_skip and (rp / "Chart.yaml").is_file():
                 # A Helm chart: its templates are not manifests until rendered.
-                for sub_root, sub_dirs, sub_files in os.walk(rp, followlinks=False):
+                for sub_root, sub_dirs, sub_files in os.walk(rp, onerror=unreadable, followlinks=False):
                     sub_dirs[:] = sorted(x for x in sub_dirs if x not in _SKIP_DIRS)
                     for fn in sorted(sub_files):
                         rel = _rel(Path(sub_root) / fn, cwd)
@@ -634,10 +652,15 @@ def discover(targets: list[str], include: tuple[str, ...], exclude: tuple[str, .
                 if any(r.match(rel) for r in exc):
                     d.excluded += 1
                     continue
-                if full.is_symlink():
+                try:
+                    st = full.lstat()
+                except OSError as e:
+                    unreadable(e)
+                    continue
+                if stat.S_ISLNK(st.st_mode):
                     d.skipped.append((rel, "symbolic link (not followed)"))
                     continue
-                if not full.is_file():
+                if not stat.S_ISREG(st.st_mode):
                     continue
                 add(rel, full, False)
     return d
@@ -690,7 +713,9 @@ def _hint_for_error(msg: str, pack: Pack) -> str:
     if "undeclared table" in m:
         return "declare the table in the releases manifest (`tables`) next to the migrations, or include the migration that creates it"
     if "limit" in m and ("sql_migration" in m or "exceed" in m):
-        return "the sql_migration model is bounded: narrow the unit to the migrations of this change (--changed-files) and declare the touched tables in the releases manifest"
+        return ("the sql_migration model is bounded: limit the unit to the migrations of this change with --include "
+                "(e.g. --include 'db/migrations/0042_*.sql') or move them into a directory of their own, and declare the "
+                "tables they touch in the releases manifest")
     if "after_unknown" in m:
         return ("a value is only known after apply, so the plan cannot be decided: make it known in the plan "
                 "(literal or resolved reference) or check the applied state's plan; errors cannot be waived")
@@ -1127,6 +1152,25 @@ def _out(line: str) -> None:
     print(line, flush=True)
 
 
+def _condition_files(args, pack: Pack, cwd: Path) -> list[tuple[str, Path]]:
+    """Files whose change alters the check conditions of every unit (for --changed-files)."""
+    out: list[tuple[str, Path]] = []
+    if args.waivers:
+        out.append(("waivers file", cwd / args.waivers))
+    if pack.source.startswith("builtin:"):
+        out.append(("pack file", BUILTIN_PACK_DIR / f"{pack.source.split(':', 1)[1]}.toml"))
+    else:
+        out.append(("pack file", cwd / pack.source))
+    return out
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    try:
+        return os.path.normcase(a.resolve()) == os.path.normcase(b.resolve())
+    except (OSError, RuntimeError):
+        return False
+
+
 def run_guard_cli(args, *, version: str) -> int:
     """Run `xiryu guard`; return the exit code. GuardError / XiryuError propagate (exit 2)."""
     notifications: list[str] = []
@@ -1172,6 +1216,7 @@ def _run_guard(args, *, version: str, notifications: list[str]) -> int:
     cwd = Path.cwd()
 
     disc = Discovery()
+    notes: list[str] = []
     units: list[Unit]
     if args.from_stdin:
         try:
@@ -1199,21 +1244,42 @@ def _run_guard(args, *, version: str, notifications: list[str]) -> int:
                     "`git diff -z --name-only` and convert NUL to newline, or the names cannot be matched"
                 )
             changed = {_norm_listed(x) for x in listed if x.strip()}
-            # A directory unit is selected by any change in its directory, including a deleted manifest and a
-            # changed releases manifest: both change the verdict of the files that remain.
-            changed_dirs = {Path(c).parent.as_posix() for c in changed}
+            # Inputs that change the check conditions of every unit: the waivers file and the pack file. A change
+            # to one of them alone (e.g. a removed waiver) must re-check every unit, not select none (fail closed).
+            conditions = _condition_files(args, pack, cwd)
+            cond_changed = sorted({f"{c} ({what})" for c in changed for what, path in conditions if _same_path(cwd / c, path)})
+            if cond_changed:
+                notes.append(f"[guard] Changed: {', '.join(cond_changed)} changes the check conditions; every selected unit is re-checked")
+            else:
+                # A directory unit is selected by any change in its directory, including a deleted manifest and a
+                # changed releases manifest: both change the verdict of the files that remain. A changed releases
+                # manifest (sql_migration) also re-selects file units of its directory, which read it.
+                changed_dirs = {Path(c).parent.as_posix() for c in changed}
+                releases_dirs = (
+                    {Path(c).parent.as_posix() for c in changed if Path(c).name == pack.releases} if pack.releases else set()
+                )
 
-            def touched(rel: str) -> bool:
-                return rel in changed or (pack.unit == "directory" and Path(rel).parent.as_posix() in changed_dirs)
+                def touched(rel: str) -> bool:
+                    parent = Path(rel).parent.as_posix()
+                    return rel in changed or (pack.unit == "directory" and parent in changed_dirs) or parent in releases_dirs
 
-            units = [u for u in units if any(lab in changed for lab in u.labels) or (pack.unit == "directory" and u.name in changed_dirs)]
-            disc.skipped = [(r, why) for r, why in disc.skipped if touched(r)]
+                def under_unreadable(rel: str) -> bool:
+                    # Units below an unreadable directory are unknown: keep its error if a change lies below it.
+                    return rel in disc.unreadable and any(c == rel or c.startswith(rel.rstrip("/") + "/") for c in changed)
+
+                units = [
+                    u for u in units
+                    if any(touched(lab) for lab in u.labels) or (pack.unit == "directory" and u.name in changed_dirs)
+                ]
+                disc.skipped = [(r, why) for r, why in disc.skipped if touched(r) or under_unreadable(r)]
     unit_word = "file" if pack.unit == "file" else "directory"
     _out(
         f"[guard] Pack: {pack.name} ({pack.source}; extractor {pack.extractor}"
         + (f", format {pack.format}" if pack.extractor == "config_policy" else f", dialect {pack.dialect or 'manifest/postgres'}")
         + f", unit {unit_word}; {len(checks)} check(s): {', '.join(c.id for c in checks)})"
     )
+    for n in notes:
+        _out(n)
     if not units and not args.changed_files:
         msg = "no input matched the pack's include globs" + (f" ({len(disc.skipped)} skipped, {disc.excluded} excluded)" if disc.skipped or disc.excluded else "")
         raise GuardError(f"{msg}; check the targets, --include/--exclude, or pick another pack")
@@ -1223,9 +1289,13 @@ def _run_guard(args, *, version: str, notifications: list[str]) -> int:
     findings.extend(evaluate_units(pack, units, checks, opts))
     for rel, why in disc.skipped:
         # A selected file that was not read is not a pass: exclude it explicitly to accept that.
-        findings.append(Finding(rel, "skipped", None, "ERROR", f"not checked: {why}",
-                                "exclude it explicitly (--exclude or the pack's exclude) to accept that it is not checked, "
-                                "or render it and pipe it with --from-stdin", (rel, 1)))
+        hint = (
+            "make it readable to the user running guard, or exclude it explicitly (--exclude) to accept that it is not checked"
+            if rel in disc.unreadable
+            else "exclude it explicitly (--exclude or the pack's exclude) to accept that it is not checked, "
+            "or render it and pipe it with --from-stdin"
+        )
+        findings.append(Finding(rel, "skipped", None, "ERROR", f"not checked: {why}", hint, (rel, 1)))
     apply_waivers(pack, findings, waivers)
     for w in waivers:
         if w.expired:

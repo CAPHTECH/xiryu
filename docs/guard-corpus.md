@@ -81,6 +81,17 @@ Found by an independent code review of guard (not by the corpus), fixed with syn
 | pack / waiver globs and fact patterns compiled to backtracking regexes (`**/` x 12 > 60 s) | linear wildcard matcher; `**` only as a whole segment | `GlobTest` |
 | `expr = "x when false"` made a check vacuous (`VERIFIED`) | `when` refused in pack expressions | `expr when clause` in `test_malicious_packs_are_rejected_and_run_nothing` |
 
+A second independent review (after the PR was opened) found more silent-`PASS` paths, fixed the same way:
+
+| Problem | Fix | Test |
+| :--- | :--- | :--- |
+| `--changed-files` listing only the waivers file (e.g. a removed waiver) or the pack file selected no unit -> `PASS`, also with `--strict` | a change to the waivers file or the pack file re-checks every selected unit (`[guard] Changed: ...`); a changed releases manifest also re-selects file units of its directory | `test_changed_waivers_or_pack_file_rechecks_every_unit` |
+| on POSIX, `--changed-files` turned `\` into `/`, so `app\prod/compose.yml` never matched -> `PASS` | only the platform's own separators are rewritten | `test_changed_files_keeps_backslash_on_posix` |
+| a directory `os.walk` could not read was dropped -> its files were neither checked nor reported | `ERROR ... skipped: not checked: cannot read it` until excluded explicitly | `test_unreadable_directory_is_an_error_not_a_pass` |
+| action: `targets: --help` printed help, exit 0 -> the action passed | targets are passed after `--`; an exit 0 without a `[guard] Result: PASS` line is turned into exit 2 | `test_option_like_inputs_are_targets_and_a_non_check_exit_fails` |
+| the SQL limit hint suggested `--changed-files`, which cannot shrink a directory unit | the hint suggests `--include` (or a directory of its own) | `test_sql_model_limits_give_a_cause_and_next_action` |
+| docs: "files named explicitly are always checked" (an undetected / other format is not applicable) and "every non-`VERIFIED` result" in SARIF (`NOT_APPLICABLE` is not emitted) | docs distinguish *selected* from *checked* and name the SARIF exclusion | `test_explicit_file_is_selected_but_not_necessarily_checked`, `test_docs_state_selection_changed_files_and_sarif_scope` |
+
 ## Known limits (not fixed here; follow-up)
 
 1. **SQL migration histories are mostly `ERROR`.** The `sql_migration` model is bounded (`MAX_TABLES = 4`,
@@ -90,7 +101,7 @@ Found by an independent code review of guard (not by the corpus), fixed with syn
    columns, exceeding sql_migration limit`), or use statements outside the subset (`ALTER TYPE ... ADD VALUE`,
    `CREATE TYPE ... AS ENUM`, `INSERT`, `DROP INDEX`, views, `DO $$` blocks, mattermost's
    `ADD COLUMN IF NOT EXISTS`, goose's `-- +goose Down` sections and `AUTOINCREMENT`). guard prints the cause
-   and a next action (declare the table in `releases.toml` `tables`, narrow the unit with `--changed-files`),
+   and a next action (declare the table in `releases.toml` `tables`, limit the unit to the migrations of the change with `--include`),
    and never reports these as a pass. The usable form today is a per-change unit (the migrations of one pull
    request plus a `releases.toml`).
 2. **Same-file `CREATE TABLE` + `CREATE INDEX` false positive.** `sql.zero-downtime-lock` reports a

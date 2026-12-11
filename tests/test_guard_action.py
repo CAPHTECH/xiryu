@@ -64,6 +64,14 @@ class ActionYamlStaticTest(unittest.TestCase):
                     self.assertNotIn("${{", b, f"expression inside run: line {i + 1}")
             i += 1
 
+    def test_smoke_workflow_pins_third_party_actions(self):
+        # Review finding: the smoke workflow used actions/checkout@v4, setup-python@v5, rust-toolchain@stable.
+        wf = (REPO / ".github" / "workflows" / "guard-action.yml").read_text(encoding="utf-8")
+        uses = [u for u in re.findall(r"(?m)^\s*uses:\s*(\S+)", wf) if not u.startswith("./")]
+        self.assertTrue(uses)
+        for u in uses:
+            self.assertRegex(u, r"@[0-9a-f]{40}$", f"{u} must be pinned to a commit SHA")
+
     def test_readme_recommends_sha_pinning(self):
         doc = (REPO / "docs" / "guard.en.md").read_text(encoding="utf-8")
         self.assertIn("pin the action to a full commit SHA", doc)
@@ -145,6 +153,32 @@ class ActionScriptTest(unittest.TestCase):
                 p = self.script("run", {"INPUT_XIRYU_PATH": str(native), "INPUT_PACK": "compose", key: val}, cwd=self.t)
                 self.assertEqual(p.returncode, 2)
                 self.assertIn("must be true or false", p.stderr)
+
+    @requires_cadical
+    @requires_kernel
+    def test_option_like_inputs_are_targets_and_a_non_check_exit_fails(self):
+        # Review finding: `targets: --help` printed the help text and exited 0, which the action took as a pass.
+        native = find_native_xiryu()
+        base = {"INPUT_XIRYU_PATH": str(native), "INPUT_PACK": "compose", "XIRYU_HOME": str(REPO), "INPUT_SARIF_FILE": ""}
+        for env, want in (({"INPUT_TARGETS": "--help"}, "target not found: --help"),
+                          ({"INPUT_TARGETS": "-v\n--version"}, "target not found: -v"),
+                          ({"INPUT_PACK": "--help", "INPUT_TARGETS": "."}, "unknown pack '--help'")):
+            with self.subTest(env=env):
+                self.gh_out.write_text("")
+                p = self.script("run", {**base, **env}, cwd=self.t)
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.assertEqual(self.outputs()["exit-code"], "2", p.stdout + p.stderr)
+                self.assertIn(want, p.stderr)
+                self.assertNotIn("usage:", p.stdout)
+        # Any exit 0 that is not a guard verdict (no `[guard] Result: PASS` line) is an error, not a pass.
+        fake = self.t / "fake-xiryu"
+        fake.write_text("#!/bin/sh\necho 'usage: xiryu guard ...'\nexit 0\n")
+        fake.chmod(0o755)
+        self.gh_out.write_text("")
+        p = self.script("run", {**base, "INPUT_XIRYU_PATH": str(fake), "INPUT_TARGETS": "."}, cwd=self.t)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.outputs()["exit-code"], "2")
+        self.assertIn('without a "[guard] Result: PASS" line', p.stderr)
 
     @requires_cadical
     @requires_kernel

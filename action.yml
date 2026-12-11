@@ -31,7 +31,7 @@ inputs:
     required: false
     default: ""
   changed-only:
-    description: "true: only check units touched by a change since base-ref (added, modified or deleted files; a directory unit when anything in its directory changed). Pull requests: the base commit; needs fetch-depth: 0"
+    description: "true: only check units touched by a change since base-ref (added, modified or deleted files; a directory unit when anything in its directory changed; every unit when the waivers or pack file changed). Pull requests: the base commit; needs fetch-depth: 0"
     required: false
     default: "false"
   base-ref:

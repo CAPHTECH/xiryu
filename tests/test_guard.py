@@ -482,6 +482,13 @@ class GuardVerdictTest(_Tmp):
         self.assertIn("[guard]   hint: declare the table in the releases manifest (`tables`)", p.stdout)
         self.assertIn("[guard] ERROR m2: extract:", p.stdout)
         self.assertIn("[guard]   hint: the sql_migration model is bounded", p.stdout)
+        # Review finding: the hint suggested --changed-files, which selects whole directory units and cannot shrink
+        # them; --include does (a directory unit holds only the selected files).
+        hint = next(ln for ln in p.stdout.splitlines() if "hint: the sql_migration model is bounded" in ln)
+        self.assertIn("--include", hint)
+        self.assertNotIn("--changed-files", hint)
+        p = run_guard("postgres", ".", "--include", "m2/*.sql", "--checks", "sql.zero-downtime-lock", cwd=self.t, timeout=900)
+        self.assertIn("exceeding sql_migration limit", p.stdout)
 
 
 @requires_cadical
@@ -709,6 +716,121 @@ class NarrowingAndStdinTest(_Tmp):
                 self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
                 self.assertIn("give a relative name", p.stderr)
 
+    def test_changed_waivers_or_pack_file_rechecks_every_unit(self):
+        # Review finding: removing the waiver that approved a violation, with only the waivers file in the change
+        # list, selected no unit -> "0 selected, 0 checked, PASS" (exit 0), also with --strict.
+        self.write("app/compose.yml", UNSAFE_COMPOSE)
+        self.write("ok/compose.yml", SAFE_COMPOSE)
+        wf = self.write(".xiryu/waivers.toml", 'schema = "xiryu-guard-waivers/v1"\n')  # the waiver was removed
+        ch = self.write("changed.txt", ".xiryu/waivers.toml\n")
+        for extra in ((), ("--strict",)):
+            with self.subTest(extra=extra):
+                p = run_guard("compose", ".", "--waivers", str(wf), "--changed-files", str(ch), *extra, cwd=self.t)
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("[guard] Changed: .xiryu/waivers.toml (waivers file) changes the check conditions", p.stdout)
+                self.assertIn("2 unit(s) selected, 2 checked", p.stdout)
+                self.assertIn("[guard] FAIL app/compose.yml: compose.no-public-port:", p.stdout)
+        # The same waivers file given relatively (./) and listed with ./: still recognized.
+        ch.write_text("./.xiryu/waivers.toml\n")
+        p = run_guard("compose", ".", "--waivers", "./.xiryu/waivers.toml", "--changed-files", str(ch), cwd=self.t)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        # A custom pack file changed alone: every unit of the pack is re-checked.
+        pack = self.write("packs/mini.toml", VALID_PACK)
+        ch.write_text("packs/mini.toml\n")
+        p = run_guard(str(pack), ".", "--exclude", "packs/**", "--exclude", ".xiryu/**", "--changed-files", str(ch), cwd=self.t)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("(pack file) changes the check conditions", p.stdout)
+        self.assertIn("[guard] FAIL app/compose.yml: c.public:", p.stdout)
+        # A changed releases manifest also re-selects sql_migration *file* units of its directory (they read it).
+        self.write("db/001_a.sql", "CREATE TABLE a (id INT PRIMARY KEY);\n")
+        self.write("db/002_b.sql", "CREATE TABLE b (id INT PRIMARY KEY);\n")
+        self.write("db/releases.toml", "")
+        sql_pack = self.write("packs/sqlfile.toml", textwrap.dedent("""\
+            schema = "xiryu-guard-pack/v1"
+            [pack]
+            name = "sqlfile"
+            extractor = "sql_migration"
+            dialect = "postgres"
+            unit = "file"
+            releases = "releases.toml"
+            [target]
+            include = ["db/*.sql"]
+            [[check]]
+            id = "sql.zero-downtime-lock"
+            property = "zero_downtime_lock"
+            message = "lock"
+            hint = "use CONCURRENTLY"
+            """))
+        ch.write_text("db/releases.toml\n")
+        p = run_guard(str(sql_pack), ".", "--changed-files", str(ch), cwd=self.t, timeout=900)
+        self.assertIn("2 unit(s) selected", p.stdout, p.stdout + p.stderr)
+        # Unchanged conditions: still only the changed units (no behaviour change for other lists).
+        ch.write_text("docs/x.md\n")
+        p = run_guard("compose", ".", "--waivers", str(wf), "--changed-files", str(ch), cwd=self.t)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("[guard] Nothing to check", p.stdout)
+        self.assertNotIn("[guard] Changed:", p.stdout)
+
+    def test_changed_files_keeps_backslash_on_posix(self):
+        # Review finding: on POSIX `app\\prod/compose.yml` is a legal name; rewriting `\\` to `/` never matched it.
+        if os.sep == "/":
+            self.assertEqual(guard._norm_listed("./app\\prod/compose.yml"), "app\\prod/compose.yml")
+            self.write("app\\prod/compose.yml", UNSAFE_COMPOSE)
+            ch = self.write("changed.txt", "app\\prod/compose.yml\n")
+            p = run_guard("compose", ".", "--changed-files", str(ch), cwd=self.t)
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertIn("1 unit(s) selected", p.stdout)
+            self.assertIn("[guard] FAIL app\\prod/compose.yml: compose.no-public-port:", p.stdout)
+        else:  # Windows: `\\` is the separator, listed paths are normalized to `/`
+            self.assertEqual(guard._norm_listed(".\\app\\prod\\compose.yml"), "app/prod/compose.yml")
+
+    def test_unreadable_directory_is_an_error_not_a_pass(self):
+        # Review finding: os.walk() without onerror dropped unreadable directories -> PASS without their files.
+        self.write("ok/compose.yml", SAFE_COMPOSE)
+        locked = self.t / "locked"
+        self.write("locked/compose.yml", UNSAFE_COMPOSE)
+        if os.name != "posix" or os.geteuid() == 0:
+            return  # chmod cannot hide a directory here; DiscoveryFailClosedTest covers discover() itself
+        locked.chmod(0)
+        try:
+            if os.access(locked, os.R_OK):
+                return
+            p = run_guard("compose", ".", cwd=self.t)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertIn("[guard] ERROR locked: skipped: not checked: cannot read it (Permission denied)", p.stdout)
+            self.assertIn("[guard]   hint: make it readable", p.stdout)
+            # Explicitly excluded: accepted, not reported.
+            p = run_guard("compose", ".", "--exclude", "locked/**", cwd=self.t)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            # --changed-files: kept when a change lies below it, dropped when the change is elsewhere.
+            ch = self.write("changed.txt", "locked/compose.yml\n")
+            p = run_guard("compose", ".", "--changed-files", str(ch), cwd=self.t)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertIn("[guard] ERROR locked: skipped", p.stdout)
+            ch.write_text("ok/compose.yml\n")
+            p = run_guard("compose", ".", "--changed-files", str(ch), cwd=self.t)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        finally:
+            locked.chmod(0o755)
+
+    def test_explicit_file_is_selected_but_not_necessarily_checked(self):
+        # docs/guard.en.md: a file named explicitly bypasses the include globs (selected) ...
+        self.write("deploy/stack.yml", UNSAFE_COMPOSE)  # not matched by the compose pack's include globs
+        p = run_guard("compose", "deploy/stack.yml", cwd=self.t)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("[guard] FAIL deploy/stack.yml: compose.no-public-port:", p.stdout)
+        # ... but it is checked only if the extractor reads it: an undetectable format is not applicable, and a run
+        # that checked nothing is an ERROR; NOT_APPLICABLE is not a SARIF result.
+        self.write("notes.yml", "hello: world\n")
+        out = self.t / "na.sarif"
+        p = run_guard("compose", "notes.yml", "-v", "--sarif", str(out), cwd=self.t)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("[guard] n/a notes.yml:", p.stdout)
+        self.assertIn("[guard] ERROR nothing was checked", p.stdout)
+        doc = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(doc["runs"][0]["results"], [])
+        self.assertFalse(doc["runs"][0]["invocations"][0]["executionSuccessful"])
+
     def test_from_stdin_and_its_argument_rules(self):
         p = run_guard("compose", "--from-stdin", "--stdin-name", "deploy/compose.yml", stdin=UNSAFE_COMPOSE, cwd=self.t)
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
@@ -784,6 +906,65 @@ class SarifTest(_Tmp):
         doc = json.loads(out2.read_text())
         self.assertEqual(sarif_problems(doc), [])
         self.assertIn("schema must be", doc["runs"][0]["invocations"][0]["toolExecutionNotifications"][0]["message"]["text"])
+
+
+class DiscoveryFailClosedTest(_Tmp):
+    """discover() itself (no solver): unreadable entries are reported, never dropped (review finding)."""
+
+    def test_walk_error_and_stat_error_become_skipped_entries(self):
+        from unittest import mock
+
+        self.write("ok/compose.yml", SAFE_COMPOSE)
+        self.write("locked/compose.yml", UNSAFE_COMPOSE)
+        self.write("gone/compose.yml", UNSAFE_COMPOSE)
+        real_walk = os.walk
+
+        def walk(top, topdown=True, onerror=None, followlinks=False):
+            for root, dirs, files in real_walk(top, topdown=topdown, followlinks=followlinks):
+                if Path(root).name == "locked":
+                    err = PermissionError(13, "Permission denied", root)
+                    if onerror is not None:
+                        onerror(err)
+                    dirs[:] = []
+                    continue
+                yield root, dirs, files
+
+        real_lstat = Path.lstat
+
+        def lstat(self_path, *a, **kw):
+            if self_path.parent.name == "gone":
+                raise PermissionError(13, "Permission denied", str(self_path))
+            return real_lstat(self_path, *a, **kw)
+
+        inc = ("**/compose.yml",)
+        old = Path.cwd()
+        os.chdir(self.t)  # discover() reports paths relative to the working directory
+        try:
+            with mock.patch.object(guard.os, "walk", walk), mock.patch.object(Path, "lstat", lstat):
+                d = guard.discover(["."], inc, (), self.t, helm_skip=False)
+                excl = guard.discover(["."], inc, ("locked/**", "gone/**"), self.t, helm_skip=False)
+        finally:
+            os.chdir(old)
+        self.assertEqual([r for r, _ in d.files], ["ok/compose.yml"])
+        self.assertEqual(sorted(d.skipped), [("gone/compose.yml", "cannot read it (Permission denied)"),
+                                             ("locked", "cannot read it (Permission denied)")])
+        self.assertEqual(d.unreadable, {"locked", "gone/compose.yml"})
+        self.assertEqual(excl.skipped, [])  # explicitly excluded: accepted
+
+
+class DocsMatchBehaviourTest(unittest.TestCase):
+    """docs/guard.en.md statements the review found stronger than the code (selection, SQL hint, SARIF scope)."""
+
+    def test_docs_state_selection_changed_files_and_sarif_scope(self):
+        doc = (REPO / "docs" / "guard.en.md").read_text(encoding="utf-8")
+        flat = " ".join(doc.split())
+        self.assertNotIn("named explicitly are always checked", flat)
+        self.assertIn("A file named explicitly is always *selected*", flat)
+        self.assertIn("only *checked* if the extractor reads it", flat)
+        self.assertNotIn("(--changed-files) ...", flat)
+        self.assertIn("`--changed-files` does not help here", flat)
+        self.assertIn("Every result other than `VERIFIED` and `NOT_APPLICABLE` is a SARIF result", flat)
+        self.assertIn("A listed waivers file (`--waivers`) or pack file", flat)
 
 
 @requires_cadical

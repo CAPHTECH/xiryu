@@ -52,11 +52,13 @@ cmd_run() {
   [ -n "${INPUT_PACK:-}" ] || die "input 'pack' is required"
   check_python
 
-  local -a args=(guard "$INPUT_PACK")
+  # Options first; the pack and the targets follow `--`, so an input that looks like an option
+  # (`--help`, `--version`, `-v`) is a pack name / target, never an option of xiryu guard.
+  local -a args=(guard) positional=("$INPUT_PACK")
   local line
   while IFS= read -r line || [ -n "$line" ]; do
     line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
-    [ -n "$line" ] && args+=("$line")
+    [ -n "$line" ] && positional+=("$line")
   done <<<"${INPUT_TARGETS:-.}"
   local sarif="${INPUT_SARIF_FILE:-xiryu-guard.sarif}"
   [ -n "$sarif" ] && args+=(--sarif "$sarif")
@@ -92,12 +94,22 @@ cmd_run() {
     *) die "input 'changed-only' must be true or false" ;;
   esac
 
+  args+=(-- "${positional[@]}")
+
   # Never report a SARIF file left over from an earlier run.
   if [ -n "$sarif" ]; then rm -f -- "$sarif"; fi
+  local log="$tmp/xiryu-guard-stdout-$$.txt"
   set +e
-  "$bin" "${args[@]}"
-  local code=$?
+  "$bin" "${args[@]}" | tee "$log"
+  local code=${PIPESTATUS[0]}
   set -e
+  # Exit 0 counts as a pass only if guard ran its checks and said so; anything else that exits 0
+  # (help text, a wrapper that printed nothing) fails the action as an error.
+  if [ "$code" -eq 0 ] && ! grep -qx '\[guard\] Result: PASS' "$log"; then
+    printf '::error title=xiryu guard::xiryu exited 0 without a "[guard] Result: PASS" line; treating it as an error\n' >&2
+    code=2
+  fi
+  rm -f -- "$log"
   out exit-code "$code"
   if [ -n "$sarif" ] && [ -f "$sarif" ]; then out sarif-file "$sarif"; fi
   printf '[xiryu-guard-action] xiryu guard exited %s\n' "$code"
