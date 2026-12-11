@@ -146,8 +146,8 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `meta` | ネイティブ | `--domain` は宣言的 DSFL のみ。Python DSFL はどちらの CLI でも終了コード 2 で拒否 |
 | `forge` | ネイティブ | |
 | `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ（どちらの CLI も） |
-| `refine` | 委譲 | Rust 移植は Issue #1 Phase 3 で計画 |
-| `structure` | 委譲 | Rust 移植は Issue #1 Phase 3 で計画 |
+| `refine` | 委譲 | `xiryu.py` で実行。SAT 一括求解と明示探索は既に `xiryu-forge` を使う（Issue #1 Phase 3）が、コマンド自体は未移植 |
+| `structure` | 委譲 | `xiryu.py` で実行。SAT 一括求解と明示探索は既に `xiryu-forge` を使う（Issue #1 Phase 3）が、コマンド自体は未移植 |
 | `trace check` | 委譲 | 純 Python のトレース照合（Issue #13。ネイティブ化は Slice 2） |
 | `trace refine` | 委譲 | 純 Python のトレース詳細化 |
 | `domain list` | ネイティブ | 組み込みテンプレートと宣言的 `domains/*/domain.toml` |
