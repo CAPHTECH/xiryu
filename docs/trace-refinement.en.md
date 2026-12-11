@@ -12,7 +12,7 @@ python3 xiryu.py trace refine --json SPEC.xry obs.toml run.json     # one compac
 
 `trace refine` checks that traces recorded from an implementation (raw JSON snapshots, one per step) refine an abstract `.xry` spec. It is the dynamic counterpart of [`xiryu refine`](refinement.en.md): instead of a design spec, the lower level is a finite set of observed runs, and instead of `map.txt`, a projection `obs.toml` maps each raw JSON snapshot to the abstract variables. This is Phase 1 of issue #29 (serial traces only; concurrent/linearizability checking, LCOV source attestation and the stdio driver are later phases).
 
-**Assurance.** A pass is `CONFORMS`: every given trace is explained by the spec. It is not a proof (`refine` proves `REFINES` for all design states with DRAT certificates; `trace refine` only covers the observed runs), and it does not check the spec's properties: prove them on the spec with `check`, and use refinement transitivity (implementation trace ⊑ `.xry` ⊑ requirements) to carry them over. The checker is pure Python; it runs CaDiCaL and `xiryu-kernel` only for a `.dsl` spec's translation validation (`--domain`) and for `--emit-certificate`.
+**Assurance.** A pass is `CONFORMS`: every given trace is explained by the spec. It is not a proof (`refine` proves `REFINES` for all design states with DRAT certificates; `trace refine` only covers the observed runs), and by default it does not check the spec's properties (`--check-properties` checks `forbid` along every explanation, see below): prove them on the spec with `check`, and use refinement transitivity (implementation trace ⊑ `.xry` ⊑ requirements) to carry them over. The checker is pure Python; it runs CaDiCaL and `xiryu-kernel` only for a `.dsl` spec's translation validation (`--domain`) and for `--emit-certificate`.
 
 ## Declarative `.dsl` upper spec (`--domain`)
 
@@ -106,7 +106,7 @@ A projection can make `CONFORMS` meaningless (for example a mapping that ignores
 | `BROAD_IGNORE` | warning | an `ignore` pattern made only of `[*]` (or `$` itself): everything at that depth is unchecked |
 | `EXCESSIVE_IGNORE` | warning | over all projected snapshots, more JSON leaf values were covered only by `ignore` than were read by a mapping (`obs_audit.leaf_values` gives the counts) |
 
-With `--strict-obs` any warning is an error (exit 2, no report): the static ones before any trace is read, `EXCESSIVE_IGNORE` after projection. The checks are syntactic or counting heuristics: a mapping such as `$.x == $.x` is constant but is not detected, and a small `ignore` can still hide the one field that matters. They flag weakened projections for review; they do not prove a projection adequate. Keep `obs.toml` (like the requirements spec) under review and let agents change only the implementation and the tests.
+With `--strict-obs` any warning is an error (exit 2, no report): the static ones before any trace is checked (the CLI has already read the trace files), `EXCESSIVE_IGNORE` after projection. The checks are syntactic or counting heuristics: a mapping such as `$.x == $.x` is constant but is not detected, and a small `ignore` can still hide the one field that matters. They flag weakened projections for review; they do not prove a projection adequate. Keep `obs.toml` (like the requirements spec) under review and let agents change only the implementation and the tests.
 
 ## Step semantics
 

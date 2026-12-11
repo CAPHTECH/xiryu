@@ -1156,11 +1156,12 @@ def _leaf_counts(raw: Any, read: tuple, ignored: tuple, acc: dict[str, int]) -> 
     stack: list[tuple[tuple, Any, str | None]] = [((), raw, None)]
     while stack:
         path, node, cls = stack.pop()
-        if cls is None:
-            if covered(path, read):
-                cls = "read"
-            elif covered(path, ignored):
-                cls = "ignored"
+        # `read` is inherited by the whole subtree; `ignored` is not final: a mapping may still read
+        # a value below an ignored prefix (`ignore = ["$.obj"]`, `x = "$.obj.x"`), and then it is read.
+        if cls != "read" and covered(path, read):
+            cls = "read"
+        elif cls is None and covered(path, ignored):
+            cls = "ignored"
         if isinstance(node, dict) and node:
             stack.extend((path + (k,), v, cls) for k, v in node.items())
         elif isinstance(node, list) and node:
@@ -1184,14 +1185,34 @@ def _bounded_decimal(text: str) -> Decimal:
     return d
 
 
+def _reject_lone_surrogates(doc: Any, ctx: str) -> None:
+    """`\\ud800`-style escapes decode to lone surrogates, which are not Unicode text: they would pass
+    the check and then crash the UTF-8 report writer. Reject them as invalid input (exit 2)."""
+    stack = [doc]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            stack.extend(node.keys())
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, str):
+            try:
+                node.encode("utf-8")
+            except UnicodeEncodeError as e:
+                raise runner.XiryuError(f"{ctx}: invalid JSON (lone surrogate \\u{ord(node[e.start]):04x} is not Unicode text)") from None
+
+
 def _loads_raw(text: str, ctx: str) -> Any:
     try:
-        return json.loads(
+        doc = json.loads(
             text,
             object_pairs_hook=trace_check._strict_object_pairs_hook,
             parse_constant=trace_check._reject_bad_json_constant,
             parse_float=_bounded_decimal,
         )
+        _reject_lone_surrogates(doc, ctx)
+        return doc
     except RecursionError as e:
         raise runner.XiryuError(f"{ctx}: JSON nesting depth exceeded") from e
     except (ValueError, decimal.DecimalException) as e:
@@ -2409,8 +2430,9 @@ def _display_result(res: dict[str, Any], naming: _Naming) -> None:
     diag = res.get("diagnostic")
     if diag is not None:
         diag["observed"] = naming.state(diag.get("observed"))
-        if diag.get("prev_belief_sample") is not None:
-            diag["prev_belief_sample"] = [naming.state(x) for x in diag["prev_belief_sample"]]
+        for key in ("prev_belief_sample", "explanation_sample"):
+            if diag.get(key) is not None:
+                diag[key] = [naming.state(x) for x in diag[key]]
         if diag.get("diff"):
             diag["diff"] = {naming.var_display[k]: [naming.state({k: a})[naming.var_display[k]],
                                                    naming.state({k: b})[naming.var_display[k]]]

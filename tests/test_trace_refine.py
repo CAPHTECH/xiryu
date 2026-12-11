@@ -1428,5 +1428,46 @@ class ReviewRegressionPhase15Test(unittest.TestCase):
             self.assertIn("would overwrite a certificate", proc.stderr)
 
 
+class ReviewRegression46Test(unittest.TestCase):
+    """Independent review of PR #46."""
+
+    def test_value_read_below_an_ignored_prefix_counts_as_read(self):
+        obs = 'schema = "xiryu-obs/v1"\nignore = ["$.obj"]\n[map]\nph = "$.obj.ph"\nk = "$.k"\n'
+        trace = _steps(*({"obj": {"ph": p, "meta": 0}, "k": 0} for p in ("a", "b")))
+        rep = _run(SEQ_SPEC, obs, trace)
+        self.assertEqual(rep["status"], "CONFORMS")
+        self.assertNotIn("EXCESSIVE_IGNORE", [f["code"] for f in rep["obs_audit"]["findings"]])
+        self.assertEqual(_run(SEQ_SPEC, obs, trace, strict_obs=True)["status"], "CONFORMS")
+
+    def test_lone_surrogate_in_trace_is_invalid_input_not_a_crash(self):
+        obs = SEQ_OBS.replace("[map]", 'partition_by = "$.id"\n[map]')
+        rows = [{"state": {"id": "\ud800", "ph": "a", "k": 0}}, {"state": {"id": "\ud800", "ph": "b", "k": 0}}]
+        text = "".join(json.dumps(r) + "\n" for r in rows)
+        self.assertIn("\\ud800", text)
+        with tempfile.TemporaryDirectory() as d:
+            dp = Path(d)
+            (dp / "s.xry").write_text(SEQ_SPEC, encoding="utf-8")
+            (dp / "o.toml").write_text(obs, encoding="utf-8")
+            (dp / "t.jsonl").write_text(text, encoding="utf-8")
+            proc = _cli("--json", "--jsonl", str(dp / "s.xry"), str(dp / "o.toml"), str(dp / "t.jsonl"))
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("lone surrogate", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    @requires_cadical
+    @requires_kernel
+    def test_dsl_explanation_sample_uses_dsl_names(self):
+        spec, decl = tr.load_declarative_spec(DSL_SPEC, "state_machine")
+        naming = tr._Naming(decl, spec)
+        raw = {}
+        for xry_name, disp in naming.var_display.items():
+            vals = naming.enum_display.get(xry_name)
+            raw[xry_name] = next(iter(vals)) if vals else False
+        res = {"steps": [], "diagnostic": {"observed": dict(raw), "explanation_sample": [dict(raw)]}}
+        tr._display_result(res, naming)
+        self.assertEqual(res["diagnostic"]["explanation_sample"], [res["diagnostic"]["observed"]])
+        self.assertTrue(set(res["diagnostic"]["explanation_sample"][0]) <= set(naming.var_display.values()))
+
+
 if __name__ == "__main__":
     unittest.main()
