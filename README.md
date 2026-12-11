@@ -182,7 +182,7 @@ usage), and xiryu stops with `[xiryu] ERROR: kernel binary is stale or incompati
 
 `python3 xiryu.py` (Python 3.10+, standard library only) implements every command. The native `xiryu` binary (Rust)
 runs the **native** rows itself and re-runs the **delegated** rows as `python3 xiryu.py <same arguments>`, passing
-stdout, stderr and the exit code through unchanged (a child killed by signal N gives `128 + N`). It finds the checkout
+stdout, stderr and the exit code through unchanged (on Unix, a child killed by signal N gives `128 + N`). It finds the checkout
 through `XIRYU_HOME` (set by the `install.sh` wrapper) or a directory above the binary that contains `xiryu.py`, and
 Python through `XIRYU_PYTHON` or `python3` / `python` (3.10+) on `PATH`. Without them a delegated command prints one
 line `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu.py, which needs ...` and
@@ -243,7 +243,7 @@ Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Resul
 <!-- exit-codes:end -->
 
 `trace check --expect-violation` swaps 0 and 1 (`INVALID_TRACE` stays 5). Command-line usage errors exit 2 in every
-command. The native binary reports a delegated `xiryu.py` that was killed by signal N as exit `128 + N`.
+command. On Unix, the native binary reports a delegated `xiryu.py` that was killed by signal N as exit `128 + N`.
 
 ---
 

@@ -135,7 +135,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 
 ## ネイティブ `xiryu` と `python3 xiryu.py`
 
-`python3 xiryu.py`（Python 3.10+、標準ライブラリのみ）はすべてのコマンドを実装しています。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（子プロセスがシグナル N で終了した場合は `128 + N`）。チェックアウトは `XIRYU_HOME`（`install.sh` のラッパが設定）か、バイナリの上位ディレクトリにある `xiryu.py` から、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.10+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがってリリースアーカイブだけ（mise、`install.ps1`）で動くのはネイティブの行だけです。ネイティブの行は `xiryu.py` と同じ判定・終了コード・出力を返すことを目標にしており、`tests/test_rust_*_parity.py` で `xiryu.py` との差分テストをしています（それらのテストが扱うケースについて）。委譲の行は `xiryu.py` そのものです。
+`python3 xiryu.py`（Python 3.10+、標準ライブラリのみ）はすべてのコマンドを実装しています。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（Unix では、子プロセスがシグナル N で終了した場合は `128 + N`）。チェックアウトは `XIRYU_HOME`（`install.sh` のラッパが設定）か、バイナリの上位ディレクトリにある `xiryu.py` から、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.10+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがってリリースアーカイブだけ（mise、`install.ps1`）で動くのはネイティブの行だけです。ネイティブの行は `xiryu.py` と同じ判定・終了コード・出力を返すことを目標にしており、`tests/test_rust_*_parity.py` で `xiryu.py` との差分テストをしています（それらのテストが扱うケースについて）。委譲の行は `xiryu.py` そのものです。
 
 <!-- cli-coverage:begin -->
 | コマンド | ネイティブ `xiryu` | 補足 |
@@ -183,7 +183,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `domain list`, `domain init`, `domain extract`, `domain sql-extract` | 完了 | | エラー | | | |
 <!-- exit-codes:end -->
 
-`trace check --expect-violation` は 0 と 1 を入れ替えます（`INVALID_TRACE` は 5 のまま）。コマンドライン引数の誤りはどのコマンドでも終了コード 2 です。ネイティブバイナリは、委譲した `xiryu.py` がシグナル N で終了した場合に終了コード `128 + N` を返します。
+`trace check --expect-violation` は 0 と 1 を入れ替えます（`INVALID_TRACE` は 5 のまま）。コマンドライン引数の誤りはどのコマンドでも終了コード 2 です。Unix では、ネイティブバイナリは、委譲した `xiryu.py` がシグナル N で終了した場合に終了コード `128 + N` を返します。
 
 ---
 
