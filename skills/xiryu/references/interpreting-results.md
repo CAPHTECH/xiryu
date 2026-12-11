@@ -32,8 +32,12 @@ Facts that follow from the encoding:
 
 ## VIOLATION (exit 1)
 
-Trace format: one line per step with the variables that are **true** (`s==v` for enums/ints; false booleans
-are not shown; `(none)` = all false). Title line `Counterexample Trace:`. DSFLs (`check --domain`) print instead
+Trace format (`--full-trace`): one line per step with the variables that are **true** (`s==v` for enums/ints; false booleans
+are not shown; `(none)` = all false). Title line `Counterexample Trace:`. Default (diff-compressed): the title line is
+`Counterexample Trace: [diff: ...]`, Step 0 is shown in full as above and every later step lists only the variables that
+changed (`v` = became true, `!v` = became false, `v==x` = set to x, `(no change)` = stutter step); CTI and completeness
+witnesses use the same form. Every core `check` result ends with one `[xiryu] Scope: <scope>; unmodeled: <...>` line
+that states what the verdict covers (or `not a proof ...`); quote it. DSFLs (`check --domain`) print instead
 the independent reference's path in domain terms (`Counterexample from the independent reference (domain terms):`) and
 the translator's `.xry` trace under `Translator-level .xry trace (NOT independently confirmed):` — report the former. If the
 reference was over budget (verdict backed by translation validation), the path appears under `Counterexample (translator .xry

@@ -3,6 +3,7 @@
 //! natively without a Python runtime, while transparently delegating custom Python DSFLs, `refine`,
 //! and `structure` to `xiryu.py` when present.
 
+pub mod agent;
 pub mod domain_init;
 pub mod forge;
 pub mod tools;
@@ -31,7 +32,7 @@ use self::domain_init::{run_domain_init, run_domain_list};
 use self::forge::{run_domain_new_declarative, run_forge, synthesize_python_domain_bundle};
 use self::tools::{
     delegate_to_python, domains_dir_if_present, find_cadical, find_kernel,
-    is_declarative_domain_arg, is_python_domain_dir, print_check_result,
+    is_declarative_domain_arg, is_python_domain_dir, print_check_result_opts,
     print_domain_check_response, resolve_schema_source_arg, templates_dir_if_present, CliErr,
     DEFAULT_FRESH_COUNT, DEFAULT_GATE_COUNT, DEFAULT_GATE_SEED, DEFAULT_REFERENCE_MEMORY_MB,
     DEFAULT_REFERENCE_TIMEOUT_S, VERSION,
@@ -384,7 +385,16 @@ fn check_decl_specs(
 }
 
 fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
+    // `--json` / `--json-out` (compact xiryu-check/v1, Issue #26) attribute violations with `#:`
+    // annotations through the Python trace checker, so they run in xiryu.py.
+    if args.iter().any(|a| {
+        let head = split_flag(a).0;
+        head == "--json" || head == "--json-out"
+    }) {
+        return delegate_to_python(raw_args);
+    }
     let mut specs: Vec<PathBuf> = Vec::new();
+    let mut full_trace = false;
     let mut auto_steps: Option<i64> = None;
     let mut domain: Option<String> = None;
     let mut emit_xry: Option<PathBuf> = None;
@@ -400,7 +410,7 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         match flag {
             "-h" | "--help" => {
                 println!(
-                    "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] [-v] [--no-cache] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] spec [spec ...]"
+                    "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] spec [spec ...]"
                 );
                 return ExitCode::SUCCESS;
             }
@@ -436,6 +446,7 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
             },
             "-v" | "--verbose" => verbose = true,
             "--no-cache" => no_cache = true,
+            "--full-trace" => full_trace = true,
             "--require-reference" => require_reference = true,
             "--reference-timeout" => match take_opt_f64(args, &mut i, inline, "--reference-timeout")
             {
@@ -485,6 +496,10 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         .print_and_exit();
     }
 
+    if domain.is_some() && full_trace {
+        return CliErr::msg("--full-trace / --json / --json-out are not supported with --domain")
+            .print_and_exit();
+    }
     if let Some(ref dom) = domain {
         return check_decl_specs(
             dom,
@@ -502,7 +517,7 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
 
     if specs.len() == 1 {
         return match run_single_xry_check(&specs[0], auto_steps) {
-            Ok((spec, out)) => ExitCode::from(print_check_result(&spec, &out) as u8),
+            Ok((spec, out)) => ExitCode::from(print_check_result_opts(&spec, &out, full_trace) as u8),
             Err(e) => e.print_and_exit(),
         };
     }
@@ -514,7 +529,7 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         println!("=== {safe_path} ===");
         match run_single_xry_check(sp, auto_steps) {
             Ok((spec, out)) => {
-                let code = print_check_result(&spec, &out);
+                let code = print_check_result_opts(&spec, &out, full_trace);
                 worst = worst.max(code);
                 summary.push((safe_path, out.status.to_string(), code));
             }
