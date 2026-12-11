@@ -1,5 +1,11 @@
 name: CI
 
+# Two tiers (docs/ci.en.md):
+#   * pull_request: light, fast checks only (pr-light, verify-lean, and verify-tcb when the PR touches
+#     xiryu-kernel/, xiryu-proof/ or .github/workflows/; fail-safe: if the path filter fails, it runs).
+#   * push to main / workflow_dispatch: the complete verification set (every job below except the PR-only
+#     ones). Integration-only failures surface on main.
+# No scheduled (cron) trigger, by policy.
 on:
   push:
     branches:
@@ -10,13 +16,182 @@ on:
 permissions:
   contents: read
 
+# A newer push to main cancels the older main run, so main is verified in batches: a green run covers the
+# state of its commit, not each intermediate commit (docs/ci.en.md, "Red main").
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: PR path filter (TCB)
+    # PR only. Output tcb=true when the PR touches the TCB (xiryu-kernel/ incl. xiryu-tt, xiryu-proof/)
+    # or the workflows; any failure of the diff leaves tcb=true (fail-safe).
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tcb: ${{ steps.filter.outputs.tcb }}
+    steps:
+      - name: Checkout repository (full history for the merge base)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed paths
+        id: filter
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -uo pipefail
+          tcb=true
+          if files="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"; then
+            printf '%s\n' "$files"
+            if printf '%s\n' "$files" | grep -Eq '^(xiryu-kernel/|xiryu-proof/|\.github/workflows/)'; then
+              tcb=true
+            else
+              tcb=false
+            fi
+          else
+            echo "::warning::git diff $BASE_SHA...$HEAD_SHA failed; running the TCB checks (fail-safe)"
+          fi
+          echo "tcb=$tcb" | tee -a "$GITHUB_OUTPUT"
+
+  pr-light:
+    name: PR Light (Rust tests, Linux build, Python smoke)
+    # PR only. The full Python suites, DSFL gates, Windows and the 5-platform release build run on main.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            xiryu-kernel/target
+            xiryu-forge-rs/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+
+      - name: Install CaDiCaL
+        run: sudo apt-get update && sudo apt-get install -y cadical
+
+      - name: Build and test Rust kernels and xiryu-forge (Linux release build)
+        run: |
+          set -euo pipefail
+          cargo metadata --manifest-path xiryu-kernel/Cargo.toml --format-version 1 | python3 -c 'import json,sys; m=json.load(sys.stdin); k=next(p for p in m["packages"] if p["name"]=="xiryu-kernel"); assert k["dependencies"]==[], k["dependencies"]'
+          cargo metadata --manifest-path xiryu-forge-rs/Cargo.toml --format-version 1 | python3 -c 'import json,sys; m=json.load(sys.stdin); ws=set(m["workspace_members"]); pkgs={p["name"]: p for p in m["packages"] if p["id"] in ws}; ext=[p["name"] for p in m["packages"] if p["id"] not in ws]; assert not ext, f"unexpected external crates: {ext}"; assert {d["name"] for d in pkgs["xiryu-decl-xry"]["dependencies"]} == {"xiryu-decl-ir"}; assert {d["name"] for d in pkgs["xiryu-decl-semantics"]["dependencies"]} == {"xiryu-decl-ir"}'
+          cd xiryu-kernel
+          XIRYU_REQUIRE_CADICAL=1 cargo test
+          cargo build --release
+          cd ../xiryu-forge-rs
+          cargo test --workspace
+          cargo build --release
+
+      - name: Verify solver and native binaries
+        run: |
+          set -euo pipefail
+          command -v cadical
+          test "$(xiryu-kernel/target/release/xiryu-kernel --protocol)" = "xiryu-kernel protocol 2"
+          test "$(xiryu-kernel/target/release/xiryu-tt --protocol)" = "xiryu-tt protocol 2"
+          test "$(xiryu-forge-rs/target/release/xiryu-forge --protocol)" = "xiryu-forge protocol 8"
+          xiryu-forge-rs/target/release/xiryu --version
+
+      - name: Python smoke subset (XIRYU_REQUIRE_RUST_FORGE=1)
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_REQUIRE_RUST_FORGE: "1"
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python3 tests/run_tests.py --smoke | tee "$out"
+          grep -Fq "skipped=0" "$out"
+
+      - name: Python smoke subset (XIRYU_NO_RUST_FORGE=1)
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_NO_RUST_FORGE: "1"
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python3 tests/run_tests.py --smoke | tee "$out"
+          grep -Fq "skipped=0" "$out"
+
+  verify-tcb:
+    name: TCB extras (xiryu-tt vs Lean differential test)
+    # PRs that touch the TCB or the workflows (or whose path filter failed), and every main push / dispatch.
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.tcb != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            xiryu-kernel/target
+            xiryu-forge-rs/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+
+      - name: Cache elan toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: ${{ runner.os }}-elan-${{ hashFiles('xiryu-proof/lean-toolchain') }}
+
+      - name: Install elan (toolchain from xiryu-proof/lean-toolchain)
+        run: |
+          set -euo pipefail
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
+            sh elan-init.sh -y --default-toolchain none
+            rm elan-init.sh
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # `XIRYU_REQUIRE_CADICAL=1 cargo test` for the kernels runs in pr-light on every PR and in
+      # verify-suite / full-suite on main, so this job only builds the release xiryu-tt it compares.
+      - name: Build release xiryu-tt
+        working-directory: xiryu-kernel
+        run: cargo build --release --bin xiryu-tt
+
+      - name: xiryu-tt vs Lean model differential test (xiryu-proof/TT_MODEL_GAP.md section 3)
+        run: |
+          set -euo pipefail
+          (cd xiryu-proof && lean --version)
+          python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000
+
   verify-suite:
     name: Fast Unittest Suite & TV
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -116,6 +291,7 @@ jobs:
 
   verify-gates:
     name: All 11 DSFL Domain Gates
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -219,8 +395,8 @@ jobs:
 
   full-suite:
     name: Full Test Suite
-    # Manual only (no scheduled runs): Actions → CI → Run workflow.
-    if: github.event_name == 'workflow_dispatch'
+    # Main tier: every push to main and Actions → CI → Run workflow (no scheduled runs).
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -388,6 +564,7 @@ jobs:
 
   verify-windows:
     name: Native Windows Smoke (x86_64-pc-windows-msvc)
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -582,8 +759,8 @@ jobs:
 
   full-suite-windows:
     name: Full Windows Test Suite (${{ matrix.mode }})
-    # Manual only (no scheduled runs): Actions → CI → Run workflow.
-    if: github.event_name == 'workflow_dispatch'
+    # Main tier: every push to main and Actions → CI → Run workflow (no scheduled runs).
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
