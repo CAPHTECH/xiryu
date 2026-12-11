@@ -531,6 +531,7 @@ python3 tests/differential/calibrate.py --count 2000 --seed 3
   ```
 
   Any verdict other than `VERIFIED` (exit 0) fails the commit.
+* **Release checklist**: [docs/release-checklist.md](docs/release-checklist.md)
 
 ## Using xiryu from AI Agents
 

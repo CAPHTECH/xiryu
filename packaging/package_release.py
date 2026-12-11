@@ -5,7 +5,7 @@ One archive per platform carries everything needed to verify specs without Pytho
 or a separately installed solver (flat layout, no sub-directories):
 
     xiryu, xiryu-forge, xiryu-kernel, xiryu-tt, cadical   (`.exe` on Windows)
-    THIRD_PARTY_LICENSES                                  (CaDiCaL MIT license, verbatim)
+    THIRD_PARTY_LICENSES                                  (CaDiCaL, Rust std, musl, ... licenses)
     LICENSE                                               (xiryu, Apache-2.0)
 
 Archive names: ``xiryu-<platform>.tar.gz`` (Linux / macOS) and ``xiryu-<platform>.zip``
@@ -51,6 +51,16 @@ BINARIES = ("xiryu", "xiryu-forge", "xiryu-kernel", "xiryu-tt", "cadical")
 TEXT_FILES = ("THIRD_PARTY_LICENSES", "LICENSE")
 THIRD_PARTY_LICENSES = HERE / "THIRD_PARTY_LICENSES"
 CADICAL_SHA = "f13d74439a5b5c963ac5b02d05ce93a8098018b8"
+# Third-party components the release binaries bundle or statically link (Issue #34); each must
+# have a section heading in THIRD_PARTY_LICENSES. See docs/release-checklist.md.
+LICENSE_COMPONENTS = (
+    "CaDiCaL SAT solver",
+    "Rust standard library",
+    "Rust standard library dependencies",
+    "musl libc",
+    "LLVM libunwind",
+    "GCC runtime libraries",
+)
 
 # Fixed timestamp so the same inputs give byte-identical archives (SOURCE_DATE_EPOCH wins).
 DEFAULT_EPOCH = 315532800  # 1980-01-01, the earliest time a zip entry can carry
@@ -102,6 +112,10 @@ def _check_license_text(cadical: Path) -> None:
     text = THIRD_PARTY_LICENSES.read_text(encoding="utf-8")
     if CADICAL_SHA not in text:
         raise PackagingError(f"{THIRD_PARTY_LICENSES} does not name pinned CaDiCaL revision {CADICAL_SHA}")
+    headings = {line.split("  (")[0].strip() for line in text.replace("\r\n", "\n").split("\n")}
+    missing = [c for c in LICENSE_COMPONENTS if c not in headings]
+    if missing:
+        raise PackagingError(f"{THIRD_PARTY_LICENSES} has no section for: {', '.join(missing)}")
     lic = cadical.with_name(cadical.name + ".LICENSE")
     if lic.is_file():
         upstream = lic.read_text(encoding="utf-8").replace("\r\n", "\n").strip()

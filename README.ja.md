@@ -458,6 +458,7 @@ python3 tests/differential/calibrate.py --count 2000 --seed 3
   ```
 
   `VERIFIED`（終了コード 0）以外の判定はコミットを失敗させます。
+* **リリースチェックリスト**: [docs/release-checklist.md](docs/release-checklist.md)
 
 ## AIエージェントからの利用
 

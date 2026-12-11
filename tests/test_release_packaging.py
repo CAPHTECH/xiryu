@@ -115,6 +115,67 @@ class ArchiveLayoutTest(unittest.TestCase):
             lic.write_text(text[start:], encoding="utf-8")
             pr.package("linux-x86_64", kdir, fdir, cad, root / "o")
 
+    def test_archives_carry_license_files_verbatim(self) -> None:
+        """Issue #34: every archive ships THIRD_PARTY_LICENSES and LICENSE byte-for-byte."""
+        want = {
+            "THIRD_PARTY_LICENSES": pr.THIRD_PARTY_LICENSES.read_bytes(),
+            "LICENSE": (REPO / "LICENSE").read_bytes(),
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for plat, exe in (("linux-x86_64", ""), ("windows-x86_64", ".exe")):
+                with self.subTest(platform=plat):
+                    kdir, fdir, cad = _fake_inputs(root / plat, exe)
+                    a = pr.package(plat, kdir, fdir, cad, root / plat / "o")
+                    pr.verify(a)
+                    if a.suffix == ".zip":
+                        with zipfile.ZipFile(a) as zf:
+                            got = {n: zf.read(n) for n in want}
+                    else:
+                        with tarfile.open(a, "r:gz") as tf:
+                            got = {n: tf.extractfile(n).read() for n in want}  # type: ignore[union-attr]
+                    self.assertEqual(got, want)
+
+    def test_verify_rejects_archive_without_license_files(self) -> None:
+        """Fault injection: an archive that drops THIRD_PARTY_LICENSES (or LICENSE) is refused."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for dropped in pr.TEXT_FILES:
+                with self.subTest(dropped=dropped, kind="tar"):
+                    entries = [
+                        (n, b"x", 0o755 if n in pr.binary_names("linux-x86_64") else 0o644, tarfile.REGTYPE)
+                        for n in pr.expected_members("linux-x86_64") if n != dropped
+                    ]
+                    a = self._tar(root / "xiryu-linux-x86_64.tar.gz", entries)
+                    with self.assertRaisesRegex(pr.PackagingError, rf"missing: \['{dropped}'\]"):
+                        pr.verify(a)
+                with self.subTest(dropped=dropped, kind="zip"):
+                    z = root / "xiryu-windows-x86_64.zip"
+                    with zipfile.ZipFile(z, "w") as zf:
+                        for n in pr.expected_members("windows-x86_64"):
+                            if n != dropped:
+                                zf.writestr(n, "x")
+                    with self.assertRaisesRegex(pr.PackagingError, rf"missing: \['{dropped}'\]"):
+                        pr.verify(z)
+
+    def test_package_refuses_licenses_without_a_linked_component(self) -> None:
+        """Fault injection: THIRD_PARTY_LICENSES must keep a section for every bundled or
+        statically linked component (pr.LICENSE_COMPONENTS)."""
+        text = pr.THIRD_PARTY_LICENSES.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kdir, fdir, cad = _fake_inputs(root)
+            for component in pr.LICENSE_COMPONENTS:
+                with self.subTest(component=component):
+                    lines = text.split("\n")
+                    kept = [l for l in lines if l.split("  (")[0].strip() != component]
+                    self.assertEqual(len(kept), len(lines) - 1, f"exactly one heading for {component!r}")
+                    broken = root / "THIRD_PARTY_LICENSES"
+                    broken.write_text("\n".join(kept), encoding="utf-8")
+                    with mock.patch.object(pr, "THIRD_PARTY_LICENSES", broken):
+                        with self.assertRaisesRegex(pr.PackagingError, f"no section for: {re.escape(component)}$"):
+                            pr.package("linux-x86_64", kdir, fdir, cad, root / "o")
+
     def _tar(self, path: Path, entries: list[tuple[str, bytes, int, bytes]]) -> Path:
         with tarfile.open(path, "w:gz") as tf:
             for name, data, mode, kind in entries:
@@ -300,6 +361,24 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         self.assertIn("MIT License", text)
         self.assertIn("Armin Biere", text)
         self.assertIn("THE SOFTWARE IS PROVIDED \"AS IS\"", text)
+
+    def test_third_party_licenses_cover_std_crates_in_built_binaries(self) -> None:
+        """Every crates.io crate whose source path the Rust toolchain embedded in the built
+        binaries (std's dependencies: gimli, addr2line, hashbrown, ...) has an entry. A new
+        toolchain that links another crate fails here until THIRD_PARTY_LICENSES lists it."""
+        text = pr.THIRD_PARTY_LICENSES.read_text(encoding="utf-8")
+        pat = re.compile(rb"(?:/rust/deps|/cargo/registry/[0-9a-f]+)/([A-Za-z0-9_-]+?)-\d+\.\d+\.\d+")
+        found: dict[str, set[str]] = {}
+        for name in ("xiryu", "xiryu-forge", "xiryu-kernel", "xiryu-tt"):
+            for crate in pat.findall(_native(name).read_bytes()):
+                found.setdefault(crate.decode(), set()).add(name)
+        if not found:
+            if sys.platform.startswith("linux"):
+                self.fail("no embedded crate source paths found in the native binaries")
+            self.skipTest("this toolchain embeds no crate source paths")
+        for crate, bins in sorted(found.items()):
+            with self.subTest(crate=crate, binaries=sorted(bins)):
+                self.assertRegex(text, rf"(?m)^=== {re.escape(crate)} ")
 
 
 class PreCommitHooksTest(unittest.TestCase):
