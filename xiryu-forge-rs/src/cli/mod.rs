@@ -386,6 +386,44 @@ fn check_decl_specs(
     ExitCode::from(worst.clamp(0, 255) as u8)
 }
 
+/// `check` options that take a separate value (`--auto-steps` takes one only if it is an integer).
+const CHECK_VALUE_FLAGS: &[&str] = &[
+    "--domain",
+    "--emit-xry",
+    "--json-out",
+    "--reference-timeout",
+    "--reference-memory",
+];
+
+fn print_check_usage() {
+    println!(
+        "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] spec [spec ...]"
+    );
+}
+
+/// `-h` / `--help` given as an option: an exact token before the first `--` that is not the value of
+/// one of `value_flags`. As in argparse, a token after `--` is a positional (`check --json -- --help`
+/// checks a file named `--help`) and `--help=x` is not a help request (argparse rejects it, exit 2), so
+/// both go to xiryu.py like any other `--json` command line.
+fn help_requested(args: &[String], value_flags: &[&str]) -> bool {
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            return false;
+        }
+        if arg == "-h" || arg == "--help" {
+            return true;
+        }
+        let (flag, inline) = split_flag(arg);
+        if inline.is_none() && value_flags.contains(&flag) {
+            i += 1;
+        }
+        i += 1;
+    }
+    false
+}
+
 fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
     // `--json` / `--json-out` (compact xiryu-check/v1, Issue #26; with --domain
     // xiryu-domain-check/v1, Issue #36) have one producer, xiryu.py: core results attribute
@@ -396,6 +434,11 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         let head = split_flag(a).0;
         head == "--json" || head == "--json-out"
     }) {
+        // `--help` is answered here, not by the delegated xiryu.py, so it works without a checkout too.
+        if help_requested(args, CHECK_VALUE_FLAGS) {
+            print_check_usage();
+            return ExitCode::SUCCESS;
+        }
         return delegate_to_python(raw_args, "`xiryu check --json` / `--json-out`");
     }
     let mut specs: Vec<PathBuf> = Vec::new();
@@ -414,9 +457,7 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
             "-h" | "--help" => {
-                println!(
-                    "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] spec [spec ...]"
-                );
+                print_check_usage();
                 return ExitCode::SUCCESS;
             }
             "--auto-steps" => {

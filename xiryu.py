@@ -3,6 +3,14 @@ import os
 import signal
 import sys
 
+# xiryu-forge reads TOML with the standard-library `tomllib` (Python 3.11+). Fail with a clear message
+# (exit 2) instead of a ModuleNotFoundError traceback on an older interpreter.
+if sys.version_info < (3, 11):
+    sys.stderr.write(
+        f"[xiryu] ERROR: xiryu.py needs Python 3.11+ (found Python {sys.version.split()[0]})\n"
+    )
+    raise SystemExit(2)
+
 
 def _needs_fixed_hashseed(argv: list[str]) -> bool:
     # -E / -I ignore PYTHONHASHSEED, so a re-exec could not fix it (the cache is then skipped).
@@ -94,6 +102,45 @@ from runner import XiryuError, _read_input, print_check_result, run_pipeline, ru
 #                (--require-action-coverage), INVALID_TRACE 5 (MAP_NOT_TOTAL / UNMAPPED_FIELD projection failure)
 
 
+AUTO_STEPS_DEFAULT_MAX = 32
+_AUTO_STEPS_COMMANDS = (("check",), ("meta",), ("domain", "verify"))
+
+
+def _is_int(tok: str) -> bool:
+    """True if argparse's `type=int` accepts `tok`. This is wider than the native binary's Rust `i64` parse
+    (it also takes `1_000`, surrounding spaces, non-ASCII digits, values beyond i64); such tokens keep
+    working as MAX here, as before."""
+    try:
+        int(tok)
+    except ValueError:
+        return False
+    return True
+
+
+def _normalize_auto_steps(argv: list[str]) -> list[str]:
+    """`--auto-steps [MAX]` (check / meta / domain verify) reads the next token as MAX only if it is an
+    integer, as the native binary does: `check --auto-steps spec.dsl` means `--auto-steps 32 spec.dsl`.
+    argparse alone (`nargs="?"`, `type=int`) would take `spec.dsl` as MAX and exit 2 (Issue #39)."""
+    for cmd in _AUTO_STEPS_COMMANDS:
+        if tuple(argv[: len(cmd)]) == cmd:
+            break
+    else:
+        return argv
+    out = list(argv[: len(cmd)])
+    rest = argv[len(cmd) :]
+    for i, tok in enumerate(rest):
+        if tok == "--":
+            out.extend(rest[i:])
+            break
+        out.append(tok)
+        # argparse also accepts an unambiguous prefix (`--auto`); no other option of these commands starts with `--a`.
+        if len(tok) >= 3 and "--auto-steps".startswith(tok) and i + 1 < len(rest):
+            nxt = rest[i + 1]
+            if not nxt.startswith("-") and not _is_int(nxt):
+                out.append(str(AUTO_STEPS_DEFAULT_MAX))
+    return out
+
+
 def main() -> None:
     # Messages may echo non-ASCII spec text; on a console whose encoding cannot represent it
     # print an escape instead of failing with UnicodeEncodeError (a traceback, not exit 2).
@@ -115,7 +162,7 @@ def main() -> None:
     p_check.add_argument(
         "--auto-steps",
         nargs="?",
-        const=32,
+        const=AUTO_STEPS_DEFAULT_MAX,
         type=int,
         default=None,
         metavar="MAX",
@@ -191,7 +238,7 @@ def main() -> None:
     p_meta.add_argument(
         "--auto-steps",
         nargs="?",
-        const=32,
+        const=AUTO_STEPS_DEFAULT_MAX,
         type=int,
         default=None,
         metavar="MAX",
@@ -466,7 +513,7 @@ def main() -> None:
     p_dom_verify.add_argument("name", type=str)
     p_dom_verify.add_argument("specs", nargs="+", type=Path, metavar="spec")
     p_dom_verify.add_argument("--emit-xry", type=Path, default=None, metavar="PATH")
-    p_dom_verify.add_argument("--auto-steps", nargs="?", const=32, type=int, default=None, metavar="MAX")
+    p_dom_verify.add_argument("--auto-steps", nargs="?", const=AUTO_STEPS_DEFAULT_MAX, type=int, default=None, metavar="MAX")
     p_dom_verify.add_argument(
         "-v",
         "--verbose",
@@ -696,7 +743,7 @@ def main() -> None:
         help="Exit 3 (COVERAGE_INSUFFICIENT) unless every spec action is the unique explanation of some step",
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(_normalize_auto_steps(sys.argv[1:]))
     try:
         _dispatch(args)
     except domain_engine._TerminationSignal as e:
