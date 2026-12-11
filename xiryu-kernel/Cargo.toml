@@ -19,3 +19,7 @@ path = "src/bin/xiryu-tt.rs"
 [lints.rust]
 # `cfg(kani)` gates the Kani proof harnesses; normal builds stay zero-dependency.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+
+# Kani only (not a dependency): the xiryu-tt harnesses use `#[kani::stub]`.
+[package.metadata.kani]
+unstable = { stubbing = true }
