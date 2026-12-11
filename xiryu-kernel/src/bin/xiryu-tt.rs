@@ -1,7 +1,22 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+#[cfg(not(kani))]
+use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::process;
+
+/// Name-keyed map for contexts, definitions and binder scopes. Normal builds use `HashMap`;
+/// under Kani it is an association list (`kani_map`), because CBMC cannot finish SipHash /
+/// B-tree code (the Kani harnesses therefore verify the checker logic over that map model,
+/// not `HashMap` itself).
+#[cfg(not(kani))]
+type Map<V> = HashMap<String, V>;
+#[cfg(not(kani))]
+type NameSet = HashSet<String>;
+#[cfg(kani)]
+type Map<V> = kani_map::VecMap<V>;
+#[cfg(kani)]
+type NameSet = kani_map::VecSet;
 
 #[derive(Clone, Debug)]
 enum Term {
@@ -191,7 +206,7 @@ fn parse_term(tokens: &[String], pos: &mut usize) -> Result<Term, String> {
 /// variable) can ever equal a generated name. This rules out (a) capture through the
 /// name-keyed context when a binder shadows another one, and (b) delta-unfolding a
 /// lambda-bound variable that happens to share its name with a global definition.
-fn rename_binders(t: &Term, scope: &HashMap<String, String>, c: &mut usize) -> Term {
+fn rename_binders(t: &Term, scope: &Map<String>, c: &mut usize) -> Term {
     let r = |t: &Term, c: &mut usize| Box::new(rename_binders(t, scope, c));
     match t {
         Term::Type(u) => Term::Type(*u),
@@ -200,8 +215,7 @@ fn rename_binders(t: &Term, scope: &HashMap<String, String>, c: &mut usize) -> T
         Term::Var(x) => Term::Var(scope.get(x).cloned().unwrap_or_else(|| x.clone())),
         Term::Pi(x, a, b) | Term::Lam(x, a, b) => {
             let a2 = r(a, c);
-            *c += 1;
-            let nx = format!("{};{}", x, *c);
+            let nx = fresh_name(x, fresh(c));
             let mut inner = scope.clone();
             inner.insert(x.clone(), nx.clone());
             let b2 = Box::new(rename_binders(b, &inner, c));
@@ -216,13 +230,41 @@ fn rename_binders(t: &Term, scope: &HashMap<String, String>, c: &mut usize) -> T
     }
 }
 
-fn free_vars(t: &Term, out: &mut HashSet<String>) {
+/// Next value of the shared fresh-name counter (used by `rename_binders`, `subst`, `def_eq`
+/// and the `NatRec` step type). Fail-closed: the counter never wraps. If it would overflow,
+/// two binders could receive the same generated name (capture), so the checker stops with
+/// an internal error and exit code 1 (a rejection) instead of continuing.
+fn fresh(c: &mut usize) -> usize {
+    match next_fresh(*c) {
+        Some(n) => {
+            *c = n;
+            n
+        }
+        None => {
+            eprintln!("REJECTED: internal error: fresh-name counter overflow");
+            process::exit(1);
+        }
+    }
+}
+
+/// The generated name `base;n`. `;` starts a comment in the surface syntax, so no user token
+/// can equal a generated name.
+fn fresh_name(base: &str, n: usize) -> String {
+    format!("{};{}", base, n)
+}
+
+/// The successor of the counter value, or `None` on overflow.
+fn next_fresh(c: usize) -> Option<usize> {
+    c.checked_add(1)
+}
+
+fn free_vars(t: &Term, out: &mut NameSet) {
     match t {
         Term::Type(_) | Term::Nat | Term::Zero => {}
         Term::Var(x) => { out.insert(x.clone()); }
         Term::Pi(x, a, b) | Term::Lam(x, a, b) => {
             free_vars(a, out);
-            let mut inner = HashSet::new();
+            let mut inner = NameSet::new();
             free_vars(b, &mut inner);
             inner.remove(x);
             out.extend(inner);
@@ -250,11 +292,10 @@ fn subst(t: &Term, var: &str, val: &Term, counter: &mut usize) -> Term {
         Term::Pi(x, a, b) => {
             let a2 = Box::new(subst(a, var, val, counter));
             if x == var { return Term::Pi(x.clone(), a2, b.clone()); }
-            let mut fv = HashSet::new();
+            let mut fv = NameSet::new();
             free_vars(val, &mut fv);
             if fv.contains(x) {
-                *counter += 1;
-                let nx = format!("{};{}", x, *counter);
+                let nx = fresh_name(x, fresh(counter));
                 let b_ren = subst(b, x, &Term::Var(nx.clone()), counter);
                 Term::Pi(nx, a2, Box::new(subst(&b_ren, var, val, counter)))
             } else {
@@ -264,11 +305,10 @@ fn subst(t: &Term, var: &str, val: &Term, counter: &mut usize) -> Term {
         Term::Lam(x, a, b) => {
             let a2 = Box::new(subst(a, var, val, counter));
             if x == var { return Term::Lam(x.clone(), a2, b.clone()); }
-            let mut fv = HashSet::new();
+            let mut fv = NameSet::new();
             free_vars(val, &mut fv);
             if fv.contains(x) {
-                *counter += 1;
-                let nx = format!("{};{}", x, *counter);
+                let nx = fresh_name(x, fresh(counter));
                 let b_ren = subst(b, x, &Term::Var(nx.clone()), counter);
                 Term::Lam(nx, a2, Box::new(subst(&b_ren, var, val, counter)))
             } else {
@@ -293,7 +333,7 @@ fn subst(t: &Term, var: &str, val: &Term, counter: &mut usize) -> Term {
     }
 }
 
-fn whnf(t: &Term, defs: &HashMap<String, Term>, c: &mut usize) -> Term {
+fn whnf(t: &Term, defs: &Map<Term>, c: &mut usize) -> Term {
     match t {
         Term::Var(x) => if let Some(d) = defs.get(x) { whnf(d, defs, c) } else { t.clone() },
         Term::App(f, a) => match whnf(f, defs, c) {
@@ -317,7 +357,7 @@ fn whnf(t: &Term, defs: &HashMap<String, Term>, c: &mut usize) -> Term {
     }
 }
 
-fn def_eq(t1: &Term, t2: &Term, defs: &HashMap<String, Term>, c: &mut usize) -> bool {
+fn def_eq(t1: &Term, t2: &Term, defs: &Map<Term>, c: &mut usize) -> bool {
     let w1 = whnf(t1, defs, c);
     let w2 = whnf(t2, defs, c);
     match (&w1, &w2) {
@@ -335,10 +375,9 @@ fn def_eq(t1: &Term, t2: &Term, defs: &HashMap<String, Term>, c: &mut usize) -> 
         (Term::App(f1, a1), Term::App(f2, a2)) => def_eq(f1, f2, defs, c) && def_eq(a1, a2, defs, c),
         (Term::Pi(x1, a1, b1), Term::Pi(x2, a2, b2)) | (Term::Lam(x1, a1, b1), Term::Lam(x2, a2, b2)) => {
             if !def_eq(a1, a2, defs, c) { return false; }
-            *c += 1;
-            let fresh = Term::Var(format!("_eq;{}", *c));
-            let nb1 = subst(b1, x1, &fresh, c);
-            let nb2 = subst(b2, x2, &fresh, c);
+            let fv = Term::Var(fresh_name("_eq", fresh(c)));
+            let nb1 = subst(b1, x1, &fv, c);
+            let nb2 = subst(b2, x2, &fv, c);
             def_eq(&nb1, &nb2, defs, c)
         }
         (Term::NatRec(p1, b1, s1, n1), Term::NatRec(p2, b2, s2, n2)) => {
@@ -441,7 +480,7 @@ fn is_non_dep_arrow(x: &str, b: &Term) -> bool {
     if split_internal_name(x).0 != "_" {
         return false;
     }
-    let mut fv = HashSet::new();
+    let mut fv = NameSet::new();
     free_vars(b, &mut fv);
     !fv.contains(x)
 }
@@ -583,7 +622,7 @@ fn hint_step(next: Term, b: &mut Budget) -> Option<Term> {
     Some(next)
 }
 
-fn whnf_hint(t: &Term, defs: &HashMap<String, Term>, c: &mut usize, b: &mut Budget) -> Term {
+fn whnf_hint(t: &Term, defs: &Map<Term>, c: &mut usize, b: &mut Budget) -> Term {
     if b.fuel == 0 || b.aborted {
         return t.clone();
     }
@@ -628,7 +667,7 @@ fn whnf_hint(t: &Term, defs: &HashMap<String, Term>, c: &mut usize, b: &mut Budg
     }
 }
 
-fn normalize_hint(t: &Term, defs: &HashMap<String, Term>, c: &mut usize, b: &mut Budget) -> Term {
+fn normalize_hint(t: &Term, defs: &Map<Term>, c: &mut usize, b: &mut Budget) -> Term {
     if b.aborted {
         return t.clone();
     }
@@ -663,7 +702,7 @@ fn normalize_hint(t: &Term, defs: &HashMap<String, Term>, c: &mut usize, b: &mut
 
 /// The "(normalizes to: ...)" / "(partially normalized: ...)" line for `t`, or "" when the
 /// term does not reduce, or the hint would exceed its budget.
-fn reduction_hint(t: &Term, shown: &str, defs: &HashMap<String, Term>, c: &mut usize) -> String {
+fn reduction_hint(t: &Term, shown: &str, defs: &Map<Term>, c: &mut usize) -> String {
     if !size_le(t, HINT_MAX_NODES) {
         return String::new();
     }
@@ -687,7 +726,7 @@ fn pretty_single(t: &Term) -> String {
     format_term(t, &map)
 }
 
-fn infer(t: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<String, Term>, c: &mut usize) -> Result<Term, String> {
+fn infer(t: &Term, ctx: &Map<Term>, defs: &Map<Term>, c: &mut usize) -> Result<Term, String> {
     match t {
         Term::Type(u) => u.checked_add(1).map(Term::Type).ok_or_else(|| "Universe level overflow".to_string()),
         Term::Nat => Ok(Term::Type(0)),
@@ -733,9 +772,9 @@ fn infer(t: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<String, Term>, c:
             };
             check(base, &Term::App(p.clone(), Box::new(Term::Zero)), ctx, defs, c)?;
             // Binder names must not capture free variables of the motive `p`.
-            *c += 1;
-            let k = format!("_k;{}", *c);
-            let ih = format!("_ih;{}", *c);
+            let n_fresh = fresh(c);
+            let k = fresh_name("_k", n_fresh);
+            let ih = fresh_name("_ih", n_fresh);
             let step_ty = Term::Pi(
                 k.clone(), Box::new(Term::Nat),
                 Box::new(Term::Pi(
@@ -795,14 +834,14 @@ fn infer(t: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<String, Term>, c:
     }
 }
 
-fn expect_type(t: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<String, Term>, c: &mut usize) -> Result<usize, String> {
+fn expect_type(t: &Term, ctx: &Map<Term>, defs: &Map<Term>, c: &mut usize) -> Result<usize, String> {
     match whnf(&infer(t, ctx, defs, c)?, defs, c) {
         Term::Type(u) => Ok(u),
         other => Err(format!("Expected Type, got {}", pretty_single(&other))),
     }
 }
 
-fn check(t: &Term, expected: &Term, ctx: &HashMap<String, Term>, defs: &HashMap<String, Term>, c: &mut usize) -> Result<(), String> {
+fn check(t: &Term, expected: &Term, ctx: &Map<Term>, defs: &Map<Term>, c: &mut usize) -> Result<(), String> {
     let actual = infer(t, ctx, defs, c)?;
     if def_eq(&actual, expected, defs, c) {
         Ok(())
@@ -837,8 +876,8 @@ fn main() {
     let src = fs::read_to_string(&args[1]).unwrap_or_else(|e| { eprintln!("{}", e); process::exit(2); });
     let tokens = tokenize(&src);
     let mut pos = 0;
-    let mut ctx = HashMap::new();
-    let mut defs = HashMap::new();
+    let mut ctx = Map::new();
+    let mut defs = Map::new();
     let mut counter = 0;
 
     while pos < tokens.len() {
@@ -857,8 +896,8 @@ fn main() {
         pos += 1;
         let ty = parse_term(&tokens, &mut pos).unwrap_or_else(|e| { eprintln!("Parse error: {}", e); process::exit(1); });
         let body = parse_term(&tokens, &mut pos).unwrap_or_else(|e| { eprintln!("Parse error: {}", e); process::exit(1); });
-        let ty = rename_binders(&ty, &HashMap::new(), &mut counter);
-        let body = rename_binders(&body, &HashMap::new(), &mut counter);
+        let ty = rename_binders(&ty, &Map::new(), &mut counter);
+        let body = rename_binders(&body, &Map::new(), &mut counter);
         if tokens.get(pos).map(|s| s.as_str()) != Some(")") {
             eprintln!("Expected ')' after def");
             process::exit(1);
@@ -879,4 +918,423 @@ fn main() {
         defs.insert(name, body);
     }
     println!("VERIFIED (ALL THEOREMS QED)");
+}
+
+/// Association-list stand-ins for `HashMap<String, V>` / `HashSet<String>`, used only under
+/// Kani (same observable map/set semantics for the operations the checker uses: keys unique,
+/// `insert` overwrites, lookup by name).
+#[cfg(kani)]
+mod kani_map {
+    #[derive(Clone, Debug)]
+    pub struct VecMap<V>(Vec<(String, V)>);
+
+    impl<V> VecMap<V> {
+        pub fn new() -> Self {
+            VecMap(Vec::new())
+        }
+        pub fn get(&self, k: &str) -> Option<&V> {
+            self.0.iter().find(|(x, _)| x == k).map(|(_, v)| v)
+        }
+        pub fn contains_key(&self, k: &str) -> bool {
+            self.get(k).is_some()
+        }
+        pub fn insert(&mut self, k: String, v: V) {
+            match self.0.iter_mut().find(|(x, _)| *x == k) {
+                Some(slot) => slot.1 = v,
+                None => self.0.push((k, v)),
+            }
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct VecSet(Vec<String>);
+
+    impl VecSet {
+        pub fn new() -> Self {
+            VecSet(Vec::new())
+        }
+        pub fn contains(&self, k: &str) -> bool {
+            self.0.iter().any(|x| x == k)
+        }
+        pub fn insert(&mut self, k: String) {
+            if !self.contains(&k) {
+                self.0.push(k);
+            }
+        }
+        pub fn remove(&mut self, k: &str) {
+            self.0.retain(|x| x != k);
+        }
+        pub fn extend(&mut self, other: VecSet) {
+            for k in other.0 {
+                self.insert(k);
+            }
+        }
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    //! Bounded (Kani/CBMC) proofs for the dependent-type checker; bounds are stated per harness.
+    //!
+    //! Cost model (measured): CBMC cannot constant-fold the discriminant of a `Term` read
+    //! back from a `Box` (even a concrete one), so every recursive function, derived `Clone`
+    //! and drop glue over `Term` explores all match arms (~22 recursive calls per level) down to
+    //! the unwind bound. Hence: symbolic terms of depth <= 1, unwind bounds as tight as the
+    //! unwinding checks allow, and `mem::forget` on harness-owned terms (drop glue is not the
+    //! subject of any claim). Because of this, end-to-end `infer`/`check` harnesses over terms
+    //! with boxed children (or a context holding a `Term`) did not finish; see the "bounded
+    //! soundness" section for what was tried and what remains.
+    //!
+    //! Running: plain `cd xiryu-kernel && cargo kani` runs every harness of both binaries, one
+    //! at a time (`Cargo.toml` enables the `stubbing` feature for `kani::stub` via
+    //! `[package.metadata.kani]`). One harness:
+    //!   cargo kani --bin xiryu-tt --exact --harness kani_proofs::<name>
+    //! The two `rename_binders` harnesses use unwind 6 (string comparison and the 2-entry
+    //! scope map need more than 2 iterations).
+    //!
+    //! Stubs (they are NOT covered by the harnesses; std / display code only):
+    //! - `pretty_single` / `reduction_hint` -> "" : they only build the text of an `Err`; every
+    //!   `Err` propagates unchanged to a rejection (`?` / `main`); their real code uses `HashMap`.
+    //! - `std::fmt::format` -> "" : `core::fmt`'s dynamic dispatch makes CBMC explore every
+    //!   `Display`/`Debug` impl (a concrete 2-binder rename did not finish in 180 s). After the
+    //!   `fresh_name` refactor every remaining `format!` in infer/check/def_eq/subst only builds
+    //!   `Err` text, so this does not change any accept/reject decision.
+    //! - `fresh_name` -> `stub_fresh_name`, which builds the same `base;n` string (decimal `n`)
+    //!   without `core::fmt`.
+    use super::*;
+
+    // ---------------------------------------------------------------- helpers
+
+    fn stub_pretty_single(_t: &Term) -> String {
+        String::new()
+    }
+
+    fn stub_reduction_hint(_t: &Term, _shown: &str, _defs: &Map<Term>, _c: &mut usize) -> String {
+        String::new()
+    }
+
+    fn stub_format(_args: std::fmt::Arguments<'_>) -> String {
+        String::new()
+    }
+
+    /// `base;n` with `n` in decimal, like `format!("{};{}", base, n)`, without `core::fmt`.
+    fn stub_fresh_name(base: &str, n: usize) -> String {
+        let mut s = String::from(base);
+        s.push(';');
+        let mut digits = [0u8; 20];
+        let mut len = 0;
+        let mut m = n;
+        loop {
+            digits[len] = b'0' + (m % 10) as u8;
+            len += 1;
+            m /= 10;
+            if m == 0 {
+                break;
+            }
+        }
+        while len > 0 {
+            len -= 1;
+            s.push(digits[len] as char);
+        }
+        s
+    }
+
+    /// Stand-in for `std::process::exit` (Kani otherwise reports any call to `exit` as a
+    /// failure): checks the exit code is 1 (rejection), records that it was reached, and ends
+    /// the path, exactly like the real `exit` never returns.
+    fn stub_exit(code: i32) -> ! {
+        assert!(code == 1, "fail-closed exit must use code 1");
+        kani::cover!(true, "exit(1) reached");
+        kani::assume(false);
+        unreachable!()
+    }
+
+    fn v(x: &str) -> Term {
+        Term::Var(x.to_string())
+    }
+
+    fn bx(t: Term) -> Box<Term> {
+        Box::new(t)
+    }
+
+    /// Fixed user names {"x", "y"}.
+    fn name(i: usize) -> String {
+        if i == 0 { "x".to_string() } else { "y".to_string() }
+    }
+
+    /// The 5 leaves: Type 0, Nat, Zero, Var x, Var y.
+    const LEAVES: usize = 5;
+    fn leaf(i: usize) -> Term {
+        match i {
+            0 => Term::Type(0),
+            1 => Term::Nat,
+            2 => Term::Zero,
+            3 => v("x"),
+            _ => v("y"),
+        }
+    }
+
+    /// Symbolic leaf: Type 0, Nat, Zero, Var x, Var y.
+    fn any_leaf() -> Term {
+        let k: usize = kani::any();
+        kani::assume(k < LEAVES);
+        leaf(k)
+    }
+
+    /// Symbolic user name in {x, y}.
+    fn any_name() -> String {
+        name(if kani::any() { 0 } else { 1 })
+    }
+
+    /// Symbolic term of depth <= 1 over ALL constructors: a leaf, or one of Pi / Lam (name in
+    /// {x,y}), App, Succ, Refl, Eq, NatRec, EqRec whose children are symbolic leaves.
+    fn any_term1() -> Term {
+        let k: u8 = kani::any();
+        let l = || bx(any_leaf());
+        match k {
+            0 => Term::Pi(any_name(), l(), l()),
+            1 => Term::Lam(any_name(), l(), l()),
+            2 => Term::App(l(), l()),
+            3 => Term::Succ(l()),
+            4 => Term::Refl(l(), l()),
+            5 => Term::Eq(l(), l(), l()),
+            6 => Term::NatRec(l(), l(), l(), l()),
+            7 => Term::EqRec(l(), l(), l(), l(), l(), l()),
+            _ => any_leaf(),
+        }
+    }
+
+    /// Node count of a term of depth <= 1 (non-recursive, so it adds no unwinding cost).
+    fn count_nodes1(t: &Term) -> usize {
+        1 + match t {
+            Term::Type(_) | Term::Nat | Term::Zero | Term::Var(_) => 0,
+            Term::Succ(_) => 1,
+            Term::Pi(..) | Term::Lam(..) | Term::App(..) | Term::Refl(..) => 2,
+            Term::Eq(..) => 3,
+            Term::NatRec(..) => 4,
+            Term::EqRec(..) => 6,
+        }
+    }
+
+    // ---------------------------------------------------------------- counters / arithmetic
+
+    /// `fresh` / `next_fresh` for every symbolic starting counter `c: usize` (incl. `usize::MAX`):
+    /// below `usize::MAX` the counter advances by exactly 1 and the new value is returned; at
+    /// `usize::MAX` `next_fresh` is `None` and `fresh` never returns but calls `exit(1)` (cover
+    /// "exit(1) reached" must be SATISFIED), i.e. the counter never wraps and no name is reused.
+    #[kani::proof]
+    #[kani::stub(std::process::exit, stub_exit)]
+    fn prove_fresh_never_wraps() {
+        let start: usize = kani::any();
+        assert_eq!(next_fresh(start), if start == usize::MAX { None } else { Some(start + 1) });
+        let mut c = start;
+        let r = fresh(&mut c);
+        assert!(start != usize::MAX, "fresh returned at usize::MAX (wrapped)");
+        assert!(r == start + 1 && c == r);
+        kani::cover!(start == usize::MAX - 1);
+    }
+
+    /// `as_nat_literal` on `Succ^n(tail)` for symbolic `n <= 3` and a symbolic leaf `tail`
+    /// (Type 0 / Nat / Zero / Var x|y): never panics/overflows; returns `Some(n)` iff `tail` is
+    /// `Zero`, else `None`. (Fully symbolic term: as_nat_literal is a loop, not a recursion.)
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn prove_as_nat_literal() {
+        let n: usize = kani::any();
+        kani::assume(n <= 3);
+        let tail = any_leaf();
+        let tail_is_zero = matches!(tail, Term::Zero);
+        let mut t = tail;
+        for i in 0..3 {
+            if i < n {
+                t = Term::Succ(Box::new(t));
+            }
+        }
+        assert_eq!(as_nat_literal(&t), if tail_is_zero { Some(n) } else { None });
+        std::mem::forget(t); // drop glue over a symbolic Term is not what is being checked
+    }
+
+    /// `size_le(t, limit)` for every symbolic term `t` of depth <= 1 (`any_term1`, all
+    /// constructors, <= 7 nodes) and a symbolic `limit: usize` (incl. 0 and `usize::MAX`):
+    /// never panics/underflows and returns exactly `count_nodes1(t) <= limit` (node count).
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn prove_size_le_exact() {
+        let t = any_term1();
+        let limit: usize = kani::any();
+        assert_eq!(size_le(&t, limit), count_nodes1(&t) <= limit);
+        std::mem::forget(t);
+    }
+
+    /// `hint_step` with a symbolic `Budget` (fuel, nodes: any usize incl. 0 and `usize::MAX`;
+    /// aborted: any bool) on each of the childless terms Nat, Zero, Var x (concrete roots):
+    /// never panics/underflows; returns `Some` iff `fuel > 0 && !aborted`, and then consumes
+    /// exactly one unit of fuel and leaves `nodes` / `aborted` unchanged; otherwise the budget
+    /// is unchanged. Not covered: the size-abort branch (a term > HINT_MAX_NODES = 1000 nodes
+    /// is far beyond CBMC here; the depth-1 version over all constructors ran out of memory at
+    /// 25 GB, 2.8M SSA steps).
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn prove_hint_step_budget() {
+        let fuel: usize = kani::any();
+        let nodes: usize = kani::any();
+        let aborted: bool = kani::any();
+        let run = |t: Term| {
+            let mut b = Budget { fuel, nodes, aborted };
+            let r = hint_step(t, &mut b);
+            if fuel > 0 && !aborted {
+                assert!(r.is_some() && b.fuel == fuel - 1 && b.nodes == nodes && !b.aborted);
+            } else {
+                assert!(r.is_none() && b.fuel == fuel && b.nodes == nodes && b.aborted == aborted);
+            }
+            std::mem::forget(r);
+        };
+        let k: u8 = kani::any();
+        match k {
+            0 => run(Term::Nat),
+            1 => run(Term::Zero),
+            _ => run(v("x")),
+        }
+    }
+
+    // ---------------------------------------------------------------- universes
+
+    /// `infer(Type u)` for every symbolic `u: usize` (incl. `usize::MAX`), empty ctx/defs:
+    /// returns exactly `Type(u + 1)` when `u < usize::MAX`, the "Universe level overflow" error
+    /// when `u == usize::MAX`, and never panics.
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn prove_infer_type_universe() {
+        let u: usize = kani::any();
+        let mut c = 0usize;
+        let r = infer(&Term::Type(u), &Map::new(), &Map::new(), &mut c);
+        match &r {
+            Ok(Term::Type(w)) => {
+                assert!(u < usize::MAX && *w == u + 1);
+            }
+            Ok(_) => panic!("infer(Type u) returned a non-universe"),
+            Err(_) => {
+                assert!(u == usize::MAX);
+            }
+        }
+        std::mem::forget(r); // merged Ok/Err: drop glue is not what is being checked
+    }
+
+    /// No `Type u : Type u`. (a) for every symbolic `u < usize::MAX`, `def_eq(Type(u+1), Type u)`
+    /// is false; with `prove_infer_type_universe` and the body of `check` (infer, then def_eq
+    /// against the expected type) this gives rejection for every `u`. (b) end-to-end
+    /// `check(Type u, Type u)` is rejected for the concrete u in {0, 1, usize::MAX - 1,
+    /// usize::MAX}. (A symbolic-u end-to-end `check` did not finish in 170 s: the merged
+    /// Ok/Err result makes CBMC explore `Term::clone` over every variant.)
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(crate::reduction_hint, stub_reduction_hint)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(crate::fresh_name, stub_fresh_name)]
+    fn prove_type_not_in_itself() {
+        let u: usize = kani::any();
+        kani::assume(u < usize::MAX);
+        let mut c = 0usize;
+        assert!(!def_eq(&Term::Type(u + 1), &Term::Type(u), &Map::new(), &mut c));
+        let rejected = |w: usize, c: &mut usize| check(&Term::Type(w), &Term::Type(w), &Map::new(), &Map::new(), c).is_err();
+        assert!(rejected(0, &mut c));
+        assert!(rejected(1, &mut c));
+        assert!(rejected(usize::MAX - 1, &mut c));
+        assert!(rejected(usize::MAX, &mut c));
+    }
+
+    // ---------------------------------------------------------------- binders
+
+    /// Shadowing, concrete: `(Lam x x x)` renamed under an enclosing scope `{x -> "x;0"}`
+    /// (i.e. inside an outer binder `x`), counter 0: the new binder name contains ';' and
+    /// differs from the outer "x;0"; the DOMAIN `x` (outside the new binder's scope) refers to
+    /// the OUTER binder "x;0"; the BODY `x` refers to the NEW (inner) binder.
+    /// (The depth-2 version `(Lam x y (Lam x x x))` with an empty scope ran out of memory at
+    /// the 25 GB limit with unwind 3.)
+    /// Unwind 6: string comparison of generated names needs more than 2 iterations.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(crate::fresh_name, stub_fresh_name)]
+    fn prove_rename_binders_shadowing() {
+        let t = Term::Lam("x".to_string(), bx(v("x")), bx(v("x")));
+        let mut scope = Map::new();
+        scope.insert("x".to_string(), "x;0".to_string());
+        let mut c = 0usize;
+        let r = rename_binders(&t, &scope, &mut c);
+        match &r {
+            Term::Lam(n, dom, body) => {
+                assert!(n.contains(';') && n != "x;0");
+                assert!(matches!(dom.as_ref(), Term::Var(s) if s == "x;0"));
+                assert!(matches!(body.as_ref(), Term::Var(s) if s == n));
+            }
+            _ => panic!("shape changed"),
+        }
+        std::mem::forget(r);
+        std::mem::forget(t);
+    }
+
+    /// `rename_binders` on `(Lam n (Var d) (Var b))` for every choice of names n, d, b in
+    /// {x, y} (8 terms; `Pi` takes the same match arm), under an enclosing scope
+    /// `{x -> "x;0"}` (an outer binder `x`; `y` is free), counter 0: the shape is preserved,
+    /// the new binder gets a generated name containing ';' distinct from "x;0", the domain
+    /// refers to the OUTER scope (x -> "x;0", y stays free), the body refers to the innermost
+    /// binder (the new one when b == n, shadowing the outer x; else as in the outer scope), and
+    /// free `y` is never captured. (Depth-1 terms over Nat/Var x/Var y with symbolic root
+    /// children ran out of memory at 25 GB, 4.5M SSA steps.)
+    #[kani::proof]
+    #[kani::unwind(6)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(crate::fresh_name, stub_fresh_name)]
+    fn prove_rename_binders_bounded() {
+        let (n, d, b) = (any_name(), any_name(), any_name());
+        let t = Term::Lam(n.clone(), bx(Term::Var(d.clone())), bx(Term::Var(b.clone())));
+        let mut scope = Map::new();
+        scope.insert("x".to_string(), "x;0".to_string());
+        let mut c = 0usize;
+        let r = rename_binders(&t, &scope, &mut c);
+        // Expected meaning: the outer scope maps x -> "x;0"; y is free.
+        let outer = |s: &str| if s == "x" { "x;0".to_string() } else { s.to_string() };
+        match &r {
+            Term::Lam(nn, dom, body) => {
+                assert!(nn.contains(';') && nn != "x;0", "binder name not fresh");
+                assert!(matches!(dom.as_ref(), Term::Var(s) if *s == outer(&d)), "domain not resolved in the outer scope");
+                let expect_body = if b == n { nn.clone() } else { outer(&b) };
+                assert!(matches!(body.as_ref(), Term::Var(s) if *s == expect_body), "body not bound to its innermost binder");
+            }
+            _ => panic!("rename_binders changed the term's shape"),
+        }
+        std::mem::forget(r);
+        std::mem::forget(t);
+    }
+
+    // ---------------------------------------------------------------- bounded soundness
+    //
+    // NOT achieved (measured, 25 GB address-space limit, one harness at a time):
+    // - "check never accepts Eq Nat 0 1" over every proof term of depth <= 1 (all
+    //   constructors, root constructor split per branch, unwind 2): still in symbolic execution
+    //   after 6.5 min / 6.7 GB; abandoned. A fixed candidate set (Refl Nat 0, Refl Nat 1,
+    //   hypotheses h : Eq Nat 0 0 / Eq Nat 1 1) at unwind 2 was still exploring `Term::clone`
+    //   (>2400 recursive unwindings) after 3 min; abandoned. Any `check` against the boxed goal
+    //   clones / compares boxed terms, which hits the cost model in the module doc.
+    // - "unbound variable never accepted" over depth-1 terms / over a candidate set with
+    //   boxed children: same `Term::clone` blow-up. Even `infer(Var n)` with a context
+    //   `{x : Nat}` did not finish in 3 min (cloning a `Term` stored in the context's heap
+    //   buffer hits the same blow-up). Below is the remainder that finishes.
+
+    /// An unbound variable is never accepted: for a symbolic `Var n` (n in {x, y}) in the
+    /// empty context with empty defs, `infer` returns `Err`. (Only this box-free, empty-context
+    /// case finishes, see above.)
+    #[kani::proof]
+    #[kani::unwind(2)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(crate::reduction_hint, stub_reduction_hint)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    fn prove_unbound_var_rejected() {
+        let mut c = 0usize;
+        let r = infer(&Term::Var(any_name()), &Map::new(), &Map::new(), &mut c);
+        assert!(r.is_err(), "unbound variable accepted");
+        std::mem::forget(r);
+    }
 }
