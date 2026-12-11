@@ -153,7 +153,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `structure` | 委譲 | Rust 移植は Issue #1 Phase 3 で計画 |
 | `trace check` | 委譲 | 純 Python のトレース照合（Issue #13。ネイティブ化は Slice 2） |
 | `trace refine` | 委譲 | 純 Python のトレース詳細化 |
-| `guard` | 委譲 | データ駆動の抽出 + ポリシー + 検査（[docs/guard.en.md](docs/guard.en.md)）。`postgres` / `mysql` パックは Python DSFL `sql_migration` を使う |
+| `guard` | 委譲 | データ駆動の抽出 + ポリシー + 検査（[docs/guard.en.md](docs/guard.en.md)）。`postgres` / `mysql` パックは Python DSFL `sql_migration` を使う。Scope 行と `--json` / `--json-out`（`xiryu-guard/v1`）: [docs/guard.en.md](docs/guard.en.md#agent-output-scope-line-and---json) |
 | `domain list` | ネイティブ | 組み込みテンプレートと宣言的 `domains/*/domain.toml` |
 | `domain list` (checkout has Python DSFLs) | 委譲 | Python DSFL のゲート状態を表示するため。Python が見つからなければネイティブで一覧 |
 | `domain check` | ネイティブ | 宣言的 DSFL |

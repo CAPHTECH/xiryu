@@ -207,7 +207,7 @@ against it in `tests/test_rust_*_parity.py` (on the cases those tests cover); de
 | `structure` | delegated | Rust port planned in Issue #1 Phase 3 |
 | `trace check` | delegated | pure-Python trace conformance (Issue #13; native port is Slice 2) |
 | `trace refine` | delegated | pure-Python trace refinement |
-| `guard` | delegated | data-driven extract + policy + check ([docs/guard.en.md](docs/guard.en.md)); its `postgres` / `mysql` packs need the `sql_migration` Python DSFL |
+| `guard` | delegated | data-driven extract + policy + check ([docs/guard.en.md](docs/guard.en.md)); its `postgres` / `mysql` packs need the `sql_migration` Python DSFL; Scope line and `--json` / `--json-out` (`xiryu-guard/v1`): [docs/guard.en.md](docs/guard.en.md#agent-output-scope-line-and---json) |
 | `domain list` | native | built-in templates and declarative `domains/*/domain.toml` |
 | `domain list` (checkout has Python DSFLs) | delegated | so their gate status is shown; native listing if Python is not found |
 | `domain check` | native | declarative DSFLs |

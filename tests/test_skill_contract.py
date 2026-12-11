@@ -2,8 +2,9 @@
 
 Checked between `<!-- skill-contract:begin -->` and `<!-- skill-contract:end -->`:
 * the exit-code table against `runner.CHECK_EXIT_CODES` and live `check` / `trace check` runs
-  (the `check --domain` column: the same plus `DOMAIN MISMATCH` at exit 2, Issue #36);
-* the documented JSON schema names and key lists against real `--json` output (core and `--domain`);
+  (the `check --domain` column: the same plus `DOMAIN MISMATCH` at exit 2, Issue #36; the `guard` column
+  against `guard.RESULT_LABELS`);
+* the documented JSON schema names and key lists against real `--json` output (core, `--domain`, `guard`);
 * every flag in the command table against the CLI parsers (`--help`);
 * every ```bash block with `# expect-exit:` / `# expect-stdout:` / `# expect-json:` markers is executed.
 Validators return problem lists, so a fault-injected SKILL.md is shown to be rejected.
@@ -31,6 +32,7 @@ if str(FORGE_DIR) not in sys.path:
     sys.path.insert(0, str(FORGE_DIR))
 
 import agent_output
+import guard
 import runner
 import trace_check
 
@@ -88,6 +90,10 @@ def exit_table_problems(block: str, trace_observed: dict[str, int]) -> list[str]
         problems.append(f"trace check: documented status {status} never observed")
     if got_trace.get(2) != {"SPEC ERROR", "ANNOTATION ERROR", "ERROR"}:
         problems.append(f"trace check exit 2 row {got_trace.get(2)}")
+    want_guard = {code: {label} for code, label in guard.RESULT_LABELS.items()}
+    got_guard = {k: v for k, v in table.get("guard", {}).items() if v}
+    if got_guard != want_guard:
+        problems.append(f"guard exit table {got_guard} != implementation {want_guard}")
     return problems
 
 
@@ -105,18 +111,24 @@ def documented_check_keys(block: str, schema: str = agent_output.CHECK_SCHEMA) -
     return split(top.group(1)), split(res.group(1))
 
 
-def schema_problems(block: str, check_doc: dict, trace_doc: dict, domain_doc: dict) -> list[str]:
+def schema_problems(block: str, check_doc: dict, trace_doc: dict, domain_doc: dict, guard_doc: dict) -> list[str]:
     problems = []
-    for name in (agent_output.CHECK_SCHEMA, agent_output.DOMAIN_CHECK_SCHEMA, trace_check.SCHEMA_VERSION):
+    for name in (agent_output.CHECK_SCHEMA, agent_output.DOMAIN_CHECK_SCHEMA, trace_check.SCHEMA_VERSION,
+                 guard.REPORT_SCHEMA):
         if f"`{name}`" not in block:
             problems.append(f"schema {name} not documented")
     if (
         check_doc.get("schema") != agent_output.CHECK_SCHEMA
         or trace_doc.get("schema") != trace_check.SCHEMA_VERSION
         or domain_doc.get("schema") != agent_output.DOMAIN_CHECK_SCHEMA
+        or guard_doc.get("schema") != guard.REPORT_SCHEMA
     ):
         problems.append("runtime schema names differ from the module constants")
-    for schema, doc in ((agent_output.CHECK_SCHEMA, check_doc), (agent_output.DOMAIN_CHECK_SCHEMA, domain_doc)):
+    for schema, doc in (
+        (agent_output.CHECK_SCHEMA, check_doc),
+        (agent_output.DOMAIN_CHECK_SCHEMA, domain_doc),
+        (guard.REPORT_SCHEMA, guard_doc),
+    ):
         try:
             top, res = documented_check_keys(block, schema)
         except AssertionError as e:
@@ -127,6 +139,16 @@ def schema_problems(block: str, check_doc: dict, trace_doc: dict, domain_doc: di
         for r in doc.get("results", []):
             if list(r) != res:
                 problems.append(f"{schema} result keys {list(r)} != documented {res}")
+    unit_keys = re.search(r"every unit has exactly the keys `([^`]+)`", block[block.find(f"(schema `{guard.REPORT_SCHEMA}`)"):])
+    if not unit_keys:
+        problems.append(f"{guard.REPORT_SCHEMA} unit keys not documented")
+    else:
+        documented = [k.strip() for k in unit_keys.group(1).split(",")]
+        if not guard_doc.get("units"):
+            problems.append(f"{guard.REPORT_SCHEMA}: the reference run reported no unit")
+        for u in guard_doc.get("units", []):
+            if list(u) != documented:
+                problems.append(f"{guard.REPORT_SCHEMA} unit keys {list(u)} != documented {documented}")
     tail = re.search(r"both end with the keys `([^`]+)`", block)
     if not tail or list(trace_doc)[-2:] != [k.strip() for k in tail.group(1).split(",")]:
         problems.append(f"trace check JSON tail {list(trace_doc)[-2:]} != documented")
@@ -136,7 +158,7 @@ def schema_problems(block: str, check_doc: dict, trace_doc: dict, domain_doc: di
 def flag_problems(block: str, help_texts: dict[str, str]) -> list[str]:
     problems = []
     for ln in block.splitlines():
-        m = re.match(r"^\| .*? \| `python3 \"\$XIRYU/xiryu.py\" (trace check|check)([^`]*)`", ln)
+        m = re.match(r"^\| .*? \| `python3 \"\$XIRYU/xiryu.py\" (trace check|check|guard)([^`]*)`", ln)
         if not m:
             continue
         cmd, rest = m.groups()
@@ -224,12 +246,16 @@ class SkillContractTest(unittest.TestCase):
         dsl = cls.tmp_path / "mini.dsl"
         dsl.write_text(_MINI_DSL, encoding="utf-8")
         cls.domain_doc = json.loads(run_cli("check", "--json", "--domain", "workflow", str(dsl)).stdout)
+        cls.guard_doc = json.loads(
+            run_cli("guard", "--json", "compose", "examples/guard/compose_unsafe", "examples/guard/compose_safe").stdout
+        )
         cls.trace_doc = json.loads(
             run_cli("trace", "check", "--json", str(spec), str(cls.tmp_path / "PROPERTY_VIOLATED.json")).stdout
         )
         cls.help = {
             "check": run_cli("check", "--help").stdout,
             "trace check": run_cli("trace", "check", "--help").stdout,
+            "guard": run_cli("guard", "--help").stdout,
         }
 
     @classmethod
@@ -242,7 +268,7 @@ class SkillContractTest(unittest.TestCase):
 
     def test_json_schemas_match(self):
         self.assertEqual(self.domain_doc["results"][0]["status"], "VIOLATION")
-        self.assertEqual(schema_problems(self.block, self.check_doc, self.trace_doc, self.domain_doc), [])
+        self.assertEqual(schema_problems(self.block, self.check_doc, self.trace_doc, self.domain_doc, self.guard_doc), [])
 
     def test_command_flags_exist(self):
         self.assertEqual(flag_problems(self.block, self.help), [])
@@ -271,15 +297,15 @@ class SkillContractTest(unittest.TestCase):
             ),
             "renamed JSON key": (
                 self.block.replace("unmodeled, trace, violated", "unmodelled, trace, violated"),
-                lambda b: schema_problems(b, self.check_doc, self.trace_doc, self.domain_doc),
+                lambda b: schema_problems(b, self.check_doc, self.trace_doc, self.domain_doc, self.guard_doc),
             ),
             "wrong schema version": (
                 self.block.replace("`xiryu-check/v1`", "`xiryu-check/v2`"),
-                lambda b: schema_problems(b, self.check_doc, self.trace_doc, self.domain_doc),
+                lambda b: schema_problems(b, self.check_doc, self.trace_doc, self.domain_doc, self.guard_doc),
             ),
             "dropped domain JSON key": (
                 self.block.replace("assurance, scope, unmodeled, witness", "scope, unmodeled, witness"),
-                lambda b: schema_problems(b, self.check_doc, self.trace_doc, self.domain_doc),
+                lambda b: schema_problems(b, self.check_doc, self.trace_doc, self.domain_doc, self.guard_doc),
             ),
             "DOMAIN MISMATCH documented as exit 3": (
                 self.block.replace(
@@ -289,6 +315,24 @@ class SkillContractTest(unittest.TestCase):
                     "| 3 | `INCONCLUSIVE` / `VACUOUS` | `INCONCLUSIVE` / `VACUOUS` / `DOMAIN MISMATCH` |",
                 ),
                 lambda b: exit_table_problems(b, self.trace_codes),
+            ),
+            "guard REJECTED documented as exit 3": (
+                self.block.replace("| - | `INCONCLUSIVE` |", "| - | `INCONCLUSIVE` / `REJECTED` |").replace(
+                    "| - | `REJECTED` |", "| - | - |"
+                ),
+                lambda b: exit_table_problems(b, self.trace_codes),
+            ),
+            "dropped guard JSON result key": (
+                self.block.replace("hint, location, waiver, expired_waiver", "hint, location, waiver"),
+                lambda b: schema_problems(b, self.check_doc, self.trace_doc, self.domain_doc, self.guard_doc),
+            ),
+            "dropped guard JSON unit key": (
+                self.block.replace("`unit, files, files_not_applicable, files_skipped, outcome, exit_code`", "`unit, files, outcome, exit_code`"),
+                lambda b: schema_problems(b, self.check_doc, self.trace_doc, self.domain_doc, self.guard_doc),
+            ),
+            "nonexistent guard flag": (
+                self.block.replace("guard [--json] [--json-out PATH]", "guard [--json] [--full-trace]"),
+                lambda b: flag_problems(b, self.help),
             ),
             "nonexistent flag": (
                 self.block.replace("check [--json] [--json-out PATH] [--full-trace]", "check [--json] [--compact] [--full-trace]"),

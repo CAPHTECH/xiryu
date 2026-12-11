@@ -755,7 +755,25 @@ def main() -> None:
     )
     guard.add_arguments(p_guard)
 
-    args = parser.parse_args()
+    # `guard --json-out PATH` with a command line argparse refuses: replace PATH with an error document, so that a
+    # report of an earlier run is not left there (docs/guard.en.md). Other commands are not affected.
+    parse_errors: list[str] = []
+
+    def _recording(orig):
+        def error(message):
+            parse_errors.append(message)
+            orig(message)
+
+        return error
+
+    parser.error = _recording(parser.error)
+    p_guard.error = _recording(p_guard.error)
+    try:
+        args = parser.parse_args(_normalize_auto_steps(sys.argv[1:]))
+    except SystemExit as e:
+        if e.code == 2 and parse_errors:
+            guard.write_argv_error_document(sys.argv[1:], parse_errors[-1])
+        raise
     try:
         _dispatch(args)
     except domain_engine._TerminationSignal as e:

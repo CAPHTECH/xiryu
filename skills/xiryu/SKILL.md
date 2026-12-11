@@ -36,30 +36,34 @@ python3 "$XIRYU/xiryu.py" check "$XIRYU/examples/poc_approval/approval.xry"   # 
 This block is checked against the implementation in CI (`tests/test_skill_contract.py`).
 
 <!-- skill-contract:begin -->
-Pick the command by input (`python3 "$XIRYU/xiryu.py"`; the native `xiryu` binary runs `check` too and hands `--json` / `--json-out` (also with `--domain`) and `trace` to `xiryu.py`, which needs a checkout via `XIRYU_HOME`; without it they exit 2 and print no JSON):
+Pick the command by input (`python3 "$XIRYU/xiryu.py"`; the native `xiryu` binary runs `check` too and hands `--json` / `--json-out` (also with `--domain`), `trace` and `guard` to `xiryu.py`, which needs a checkout via `XIRYU_HOME`; without it they exit 2 and print no JSON):
 
 | Input | Command |
 | :--- | :--- |
 | core `.xry` spec | `python3 "$XIRYU/xiryu.py" check [--json] [--json-out PATH] [--full-trace] SPEC.xry` |
 | `.dsl` / `.sqlm` / `.aflow` + DSFL | `python3 "$XIRYU/xiryu.py" check --domain NAME_OR_TOML [--json] [--json-out PATH] [--full-trace] SPEC` |
 | runtime trace or a `check` counterexample | `python3 "$XIRYU/xiryu.py" trace check [--json] [--jsonl \| --from-cex] SPEC.xry TRACE` |
+| Compose / Kubernetes / Terraform plan JSON / SQL migrations in CI, with a data-only pack (`compose`, `k8s`, `terraform`, `postgres`, `mysql` or a `.toml`) | `python3 "$XIRYU/xiryu.py" guard [--json] [--json-out PATH] [--sarif PATH] [--waivers FILE] [--checks IDS] PACK [TARGET ...]` |
 
 Exit codes (quote the status, not just the code):
 
-| Exit | `check` | `check --domain` | `trace check` |
-| :---: | :--- | :--- | :--- |
-| 0 | `VERIFIED` | `VERIFIED` | `CONFORMS` |
-| 1 | `VIOLATION` | `VIOLATION` | `PROPERTY_VIOLATED` |
-| 2 | `SPEC ERROR` / `ERROR` | `SPEC ERROR` / `ERROR` / `DOMAIN MISMATCH` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` |
-| 3 | `INCONCLUSIVE` / `VACUOUS` | `INCONCLUSIVE` / `VACUOUS` | - |
-| 4 | `REJECTED` | `REJECTED` | - |
-| 5 | - | - | `INVALID_TRACE` |
+| Exit | `check` | `check --domain` | `trace check` | `guard` |
+| :---: | :--- | :--- | :--- | :--- |
+| 0 | `VERIFIED` | `VERIFIED` | `CONFORMS` | `PASS` |
+| 1 | `VIOLATION` | `VIOLATION` | `PROPERTY_VIOLATED` | `FAIL` |
+| 2 | `SPEC ERROR` / `ERROR` | `SPEC ERROR` / `ERROR` / `DOMAIN MISMATCH` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `ERROR` |
+| 3 | `INCONCLUSIVE` / `VACUOUS` | `INCONCLUSIVE` / `VACUOUS` | - | `INCONCLUSIVE` |
+| 4 | `REJECTED` | `REJECTED` | - | `REJECTED` |
+| 5 | - | - | `INVALID_TRACE` | - |
+
+`guard` exits with the maximum over its (unit, check) results; its column is the `[guard] Result:` line (a waived `VIOLATION` is 0, an expired waiver 1, `VACUOUS` 3, a selected file that was not read or a run that checked nothing 2).
 
 Output contract:
 - Every `check` verdict (core and `--domain`) ends with exactly one `[xiryu] Scope: <scope>; unmodeled: <unmodeled>` line. Quote it: the scope states the bound actually checked (`bounded: runs of <= N steps ...`, `unbounded: ...`, `one N-step run ...`) or starts with `not a proof` (INCONCLUSIVE / VACUOUS / REJECTED / no-verdict results / errors). With `--domain` a verdict's scope adds `evidence: ...` (translation-validated and/or cross-checked, matching the `[xiryu] Assurance:` line, which is unchanged) and `unmodeled` names the mistake that evidence cannot catch. `trace check` says `not a proof` in its Detail line and JSON `scope`.
 - Counterexamples are diff-compressed by default: the trace title ends with `[diff: ...]`, Step 0 is the full state, later steps list only changed variables (`v` = became true, `!v` = became false, `v==x` = set, `(no change)` = stutter step). `--full-trace` prints every step in full. `trace check --from-cex` accepts both forms. `--domain` witnesses (domain terms) do the same with `field=value`: later steps show the transition and only the changed fields.
 - `--json` prints one compact JSON line and nothing else on stdout. `check` (schema `xiryu-check/v1`): top-level keys `schema, exit_code, results`; every result has exactly the keys `spec, status, exit_code, mode, steps, phase, detail, scope, unmodeled, trace, violated, hint, error`. `trace` is null, `{kind, format, loop_start, initial, changes}` (`format` `diff`: apply each `changes` entry to the previous state) or `{kind, format, loop_start, states}` (`--full-trace`); `violated` lists the violated properties with their `#:` annotations (`id`, `doc_label` from `#: label:`, `ref`, `src`) or is null when not attributed; `hint` is a one-line next step. `trace check --json` (schema `xiryu-trace-check/v1`) is the same report as `--json-out` on one line; both end with the keys `scope, unmodeled`. `check --domain --json` (schema `xiryu-domain-check/v1`): top-level keys `schema, exit_code, domain, results`; every result has exactly the keys `spec, status, exit_code, mode, steps, phase, detail, assurance, scope, unmodeled, witness, translator_trace, hint, error`. `assurance` is the level of the `[xiryu] Assurance:` line; `witness` is null, `{title, format, loop_start, initial, changes}` (`diff`: each `changes` entry has the step fields and `set`, the changed state fields) or `{title, format, loop_start, steps}`; `translator_trace` (unconfirmed `.xry` trace, `trace` form) is null unless `-v`. `check --json-out PATH` writes the JSON and keeps the human output. Within `/v1` keys are only added, never removed or renamed.
-- Exit 2 with empty stdout is a CLI or input error: read the one `[xiryu] ... ERROR: ...` line on stderr. With `--json`, stdout still carries the JSON document (the failed spec's result has `status` `SPEC ERROR`/`ERROR` and a non-null `error`) and the stderr line is kept.
+- `guard` prints one cause line and one `hint:` line per finding (no witness, so no `--full-trace`), then one `[xiryu] Scope:` line. Its verdict is per unit and per check, bounded, on the facts the pack's extractor read, under the pack's checks; the scope counts the selected units with a verdict on every applicable check and states every unit or file that has none (`no verdict: N unit(s) (...)`, `not applicable` units and files, `skipped`, `excluded`) and every waived violation; it starts with `not a proof` when no unit has a verdict. `guard --json` (schema `xiryu-guard/v1`): top-level keys `schema, exit_code, result, pack, scope, unmodeled, summary, waivers, notes, units, skipped, results, error`; every result has exactly the keys `unit, check, entity, status, exit_code, message, hint, location, waiver, expired_waiver`; every unit has exactly the keys `unit, files, files_not_applicable, files_skipped, outcome, exit_code` (`outcome`: `verdict`, `no_verdict` or `not_applicable`; `files_not_applicable`: files of the unit the extractor did not read; `files_skipped`: selected files in a directory unit's directory that were not read, which makes the unit `no_verdict`). `results` holds every (unit, check) result, `VERIFIED` and `NOT_APPLICABLE` included; `skipped` lists the selected files that were not read. `guard --json-out PATH` writes the JSON and keeps the human output.
+- Exit 2 with empty stdout is a CLI or input error: read the one `[xiryu] ... ERROR: ...` line on stderr. With `--json`, stdout still carries the JSON document (the failed spec's result has `status` `SPEC ERROR`/`ERROR` and a non-null `error`) and the stderr line is kept. `guard --json` differs: a unit that cannot be read or checked is a result in its JSON, but an invalid pack, waivers file or argument, a missing target or no selected input exits 2 with empty stdout (`--json-out PATH` then holds an error document with `result` `ERROR` and a non-null `error`).
 
 Self-correction loop:
 1. Run `check --json`; read `status`, `scope`, `hint`.
@@ -69,6 +73,7 @@ Self-correction loop:
 5. `VERIFIED`: report `scope` and `unmodeled` verbatim (a `bounded:` scope is "up to N steps", not a proof).
 6. `DOMAIN MISMATCH` (exit 2, `--domain`): the DSFL's two implementations disagree; report it, there is no verdict either way.
 7. After 3 failed fixes of the same property, stop and report the remaining counterexample instead of weakening the spec.
+8. `guard`: read `result` and `scope`, then each `results` entry whose `status` is not `VERIFIED` / `NOT_APPLICABLE` (`message`, `hint`, `location`). Fix the input or narrow the targets; never waive an `ERROR` (only a `VIOLATION` can be waived, with a reason). Report `scope` verbatim: `PASS` covers only the units it counts as having a verdict.
 
 ```bash
 # expect-exit: 1
@@ -98,6 +103,18 @@ python3 "$XIRYU/xiryu.py" check --domain "$XIRYU/examples/declarative/order_flow
 # expect-exit: 1
 # expect-json: xiryu-domain-check/v1
 python3 "$XIRYU/xiryu.py" check --json --domain "$XIRYU/examples/declarative/order_flow.toml" "$XIRYU/examples/declarative/order_unsafe.dsl"
+```
+
+```bash
+# expect-exit: 1
+# expect-stdout: [xiryu] Scope: guard pack compose (2 check(s)), per unit, each check bounded at steps 0 (bmc)
+python3 "$XIRYU/xiryu.py" guard compose "$XIRYU/examples/guard/compose_unsafe" "$XIRYU/examples/guard/compose_safe"
+```
+
+```bash
+# expect-exit: 1
+# expect-json: xiryu-guard/v1
+python3 "$XIRYU/xiryu.py" guard --json compose "$XIRYU/examples/guard/compose_unsafe"
 ```
 
 ```bash

@@ -1,4 +1,4 @@
-# Agent output contract: `check --domain` and native `--json`
+# Agent output contract: `check --domain`, `guard` and native `--json`
 
 Issue #26 (PR #31) introduced an output contract for core `.xry` `check` / `forge` and `trace check`:
 diff-compressed counterexamples (`--full-trace` restores full states), one `[xiryu] Scope: ...; unmodeled: ...`
@@ -104,3 +104,27 @@ Decision: keep delegation. The native binary hands `check --json` / `--json-out`
 - Tests: `tests/test_domain_agent_output.py` compares native and `xiryu.py` human output (timings normalized),
   native `--json` with `xiryu.py --json`, and the exit-2 path with no Python on `PATH`;
   `tests/test_agent_output.py` does the same for core `.xry`.
+
+## `xiryu guard`
+
+`xiryu guard` (Issue #25) follows the same contract: one `[xiryu] Scope: ...; unmodeled: ...` line per report and
+compact versioned `--json` / `--json-out` (schema `xiryu-guard/v1`, separate from the check schemas because a
+guard run aggregates many (unit, check) results under a pack). Details: [guard.en.md](guard.en.md#agent-output-scope-line-and---json).
+
+- The scope says what a guard verdict covers (per unit, per check, bounded, on the facts the pack's extractor
+  read, under the pack's checks) and counts every unit and file that is not covered: units without a verdict
+  (with their ERROR / INCONCLUSIVE / ... result counts and the units with a skipped file), not-applicable units
+  and files, skipped and excluded files, and waived violations. A directory unit with a skipped file has no
+  verdict: its checks combine its files. It starts with `not a proof` when no unit has a verdict.
+- The JSON lists every selected unit (`outcome` `verdict` / `no_verdict` / `not_applicable`, and the files the
+  extractor did not read), every skipped
+  file and every (unit, check) result, including `VERIFIED` and `NOT_APPLICABLE`, which the human report
+  shows only with `-v`.
+- guard prints no witness, so the diff form and `--full-trace` do not apply.
+- The native binary delegates `guard` (with `--json`) to `xiryu.py`, so both CLIs print the same JSON.
+- Unchanged: the `[guard]` lines, `[guard] Result:` (the GitHub Action looks for `[guard] Result: PASS`),
+  verdicts, exit codes and SARIF. Only the text of the Scope line changed: it was a fixed sentence and now
+  carries the counts above.
+- Tests: `tests/test_guard_agent_output.py` (JSON against the human report of the same run, the Scope counts,
+  documents with a dropped unit or result or an overclaiming scope are rejected, native delegation);
+  `tests/test_skill_contract.py` checks the `guard` rows of SKILL.md (exit codes, JSON keys, flags, examples).
