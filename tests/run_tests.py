@@ -10,6 +10,7 @@ Usage:
     python3 tests/run_tests.py                 # full suite in parallel (default -j)
     python3 tests/run_tests.py -j 8 -v         # 8 workers, stream each result
     python3 tests/run_tests.py --fast          # skip heavy live-gate / TV integration modules
+    python3 tests/run_tests.py --smoke         # PR-tier subset only (SMOKE_TESTS; docs/ci.en.md)
     python3 tests/run_tests.py -k declarative  # filter test IDs by substring
 """
 from __future__ import annotations
@@ -34,6 +35,42 @@ TESTS_DIR = Path(__file__).resolve().parent
 REPO = TESTS_DIR.parent
 
 HEAVY_MODULES = frozenset({"test_domain_dsl", "test_domain_tv"})
+# PR-tier smoke subset (`--smoke`, docs/ci.en.md): CLI / skill / output-contract tests and unit tests that are
+# cheap on a CI runner. Entries are test-ID prefixes (`module` or `module.Class`). Everything else runs only in the
+# main-tier jobs (`--fast`, the full suite) after merge. Keep out: live DSFL gates and modules that trigger the
+# sql_migration gate pre-warm (SQL_MIGRATION_PREWARM_MODULES), showcase end-to-end, differential / randomized
+# tests and any single test that takes more than a few seconds. Every entry must match at least one test.
+SMOKE_TESTS = (
+    # CLI, skill and output contracts
+    "test_skill_contract",
+    "test_cli_coverage",
+    "test_agent_output",
+    "test_status_contract",
+    "test_error_contract",
+    "test_solver_output",
+    "test_kernel_protocol",
+    "test_missing_tools",
+    "test_cross_platform",
+    "test_install",
+    "test_release_packaging",
+    # Unit tests
+    "test_kernel",
+    "test_spec_text",
+    "test_snapshot",
+    "test_lazy_phases",
+    "test_trace",
+    "test_prove",
+    "test_annotations",
+    "test_forge",
+    "test_xry_unification",
+    "test_declarative_macros",
+    "test_declarative_ergonomics",
+    "test_declarative_pools_containers",
+    # Native forge parity (fast cases)
+    "test_rust_forge_parity",
+    "test_rust_sql_extract_parity",
+    "test_rust_config_extract_parity",
+)
 CPU0_PINNED_TESTS = frozenset({
     "test_domain_dsl.DomainSpeedAndMultiOutputTest.test_addr_b1_and_m2_regressions",
 })
@@ -350,6 +387,11 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="skip heavy integration modules (test_domain_dsl, test_domain_tv)",
     )
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="run only the PR-tier smoke subset (SMOKE_TESTS prefixes; see docs/ci.en.md)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="print each test outcome immediately")
     parser.add_argument("--failfast", action="store_true", help="stop scheduling new tests on first failure/error")
     parser.add_argument("--top-slow", type=int, default=10, help="show N slowest tests at the end (default: 10)")
@@ -373,11 +415,22 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[run_tests] discovery failed: {exc}", file=sys.stderr)
         return 1
 
+    def _in_smoke(tid: str, prefix: str) -> bool:
+        return tid == prefix or tid.startswith(prefix + ".")
+
+    if args.smoke and args.pattern == "test_*.py":
+        unmatched = [p for p in SMOKE_TESTS if not any(_in_smoke(t, p) for t in all_ids)]
+        if unmatched:
+            print(f"[run_tests] error: SMOKE_TESTS entries match no test: {', '.join(unmatched)}", file=sys.stderr)
+            return 1
+
     selected: list[str] = []
     filters = [f.lower() for f in args.filters]
     for tid in all_ids:
         mod = tid.split(".", 1)[0]
         if args.fast and mod in HEAVY_MODULES:
+            continue
+        if args.smoke and not any(_in_smoke(tid, p) for p in SMOKE_TESTS):
             continue
         if filters and not any(f in tid.lower() for f in filters):
             continue

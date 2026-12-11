@@ -356,6 +356,8 @@ cargo test
 
 GitHub Actions CI（`.github/workflows/ci.yml`）は `main` への `push`、`pull_request`、および `workflow_dispatch` ごとに完全一致ハッシュキー（`target/` への曖昧な `restore-keys` フォールバックなし）の Cargo キャッシュ付き `XIRYU_REQUIRE_CADICAL=1 cargo test` + `cargo build --release` を並列ジョブで実行し、`python3 tests/run_tests.py --fast`（`skipped=0`）、DSFL ゲート単体スモークテスト（`test_domain_dsl.py -k GateUnitTest`）、1 ステップ DRAT 翻訳検証の対象テスト（`test_domain_tv.py`）、および全 11 個の DSFL ドメインゲート（宣言的 `.toml` ゲート 9 個: `workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`, `order_flow.toml`, `peterson_dsl.toml`, `approval_declarative.toml` ＋ 有界 `approval_flow` および `sql_migration`）を実行し、手動の `workflow_dispatch` でのみ（定期実行はありません）全テストスイート（`python3 tests/run_tests.py`、フル `domain check approval_flow`・`domain check sql_migration`、`tests/differential`）の `full-suite` ジョブも実行します。
 
+**CI の段階:** プルリクエストでは軽いサブセットだけを実行し、上記のジョブと 5 プラットフォームのリリースビルドは `main` への push ごとに実行します。段階の内容・手元で実行するコマンド・`main` が赤のときの手順は [docs/ci.en.md](docs/ci.en.md) にあり、この節のイベントの記述より優先します。
+
 ---
 
 ## 実践ショーケース例（`examples/`、一覧は [`examples/README.md`](examples/README.md)）
