@@ -42,7 +42,7 @@
 ## クイックスタート
 
 ### 前提環境
-* 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（`arm64` / `x86_64`）。Windows では **WSL2（Ubuntu / Debian）** を推奨します（`apt install cadical`・カスタム Python DSFL・Linux 向け静的ビルド済みカーネルを含め全機能がそのまま動作します）
+* 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（`arm64` / `x86_64`）・ネイティブ Windows（`x86_64-pc-windows-msvc` — コアの `.xry`・宣言的 `.toml` DSFL・`tt_bridge`・上限付きのライブ Python DSFL に対応）。Windows で `apt install cadical`・`install.sh`・`fork` 並列の Python DSFL ゲート・HMAC ゲートキャッシュが必要な場合は、引き続き **WSL2（Ubuntu / Debian）** を推奨します
 * Python 3.10+（標準ライブラリのみ・`pip` 依存なし）
 * CaDiCaL SATソルバ — 単一リリースアーカイブ（`mise`・`install.sh --prebuilt`・`install.ps1`）には、固定リビジョンから静的ビルドした `cadical`（MIT、`THIRD_PARTY_LICENSES` 参照）が `xiryu` と同じディレクトリに**同梱**されるため、別途の導入は不要です。それ以外の場合は macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`
   * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に実行中のネイティブ `xiryu` / `xiryu-forge` と同じディレクトリの `cadical`（`cadical.exe`。Python ランナーは解決済み `xiryu-kernel` と同じディレクトリ）から、最後に `PATH` 上の `cadical` から探します
