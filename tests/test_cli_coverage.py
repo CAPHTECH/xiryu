@@ -250,6 +250,7 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         "`trace attest`": Probe(
             ["trace", "attest", spec, str(work / "obs.toml"), str(work / "t.json"), "--lcov", str(work / "c.lcov")]
         ),
+        "`conformance`": Probe(["conformance", spec, str(work / "obs.toml"), "--cmd", "impl"]),
         "`guard`": Probe(["guard", "compose", str(work)]),
         "`domain list`": Probe(["domain", "list"]),
         "`domain list` (checkout has Python DSFLs)": Probe(["domain", "list"], home="py"),
@@ -389,6 +390,7 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["trace", "check", "a", "b"], "`xiryu trace`"),
                 (["trace", "refine", "a", "b", "c"], "`xiryu trace`"),
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
+                (["conformance", "a", "b", "--cmd", "c"], "`xiryu conformance`"),
                 (["guard", "k8s", "."], "`xiryu guard`"),
                 (["check", "--json", "a.xry"], "`xiryu check --json` / `--json-out`"),
             ):

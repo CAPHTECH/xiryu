@@ -1,0 +1,24 @@
+# Abstract seat booking that an implementation is driven against (`xiryu.py conformance`).
+# booking_impl.py is the reference implementation (and its deliberately broken variants);
+# obs.toml projects its raw JSON state onto these variables.
+mode bmc
+steps 6
+int seats 0..3      # free seats
+var open            # sales are open
+
+init seats == 3 and open
+
+#: Customer books one seat.
+#: x.conformance.role: input
+action book: open and seats > 0 => next.seats == seats - 1
+#: Customer cancels a booking.
+#: x.conformance.role: input
+action cancel: open and seats < 3 => next.seats == seats + 1
+# Sales close at a deadline: an environment event the driver triggers only if the
+# implementation declares it in the handshake (`env`); otherwise it is reported as UNDRIVEN_ENV.
+#: Sales close.
+#: x.conformance.role: env
+action close: open => not next.open
+
+# Sanity property for `check`; the driver's job is the action contracts above.
+invariant seats <= 3

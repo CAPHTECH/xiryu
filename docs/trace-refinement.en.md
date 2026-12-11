@@ -164,4 +164,4 @@ Trust: the kernel checks the proof; the projection and the CNF encoding are untr
 
 ## Not implemented
 
-Liveness/fairness on lassos and the stdio driver are not implemented (#29 Phase 4). Concurrent (interval) histories are checked with `--concurrent` ([trace-concurrent.en.md](trace-concurrent.en.md)); without it, an interval record is an unknown key (exit 2). LCOV source attestation (Phase 2) is a separate command, [`trace attest`](source-attestation.en.md); `trace refine` itself does not read LCOV.
+Liveness/fairness on lassos is not implemented. Concurrent (interval) histories are checked with `--concurrent` ([trace-concurrent.en.md](trace-concurrent.en.md)); without it, an interval record is an unknown key (exit 2). LCOV source attestation (Phase 2) is a separate command, [`trace attest`](source-attestation.en.md); `trace refine` itself does not read LCOV. The stdio driver is a separate command, [`xiryu conformance`](conformance-driver.en.md) (#29 Phase 4).
