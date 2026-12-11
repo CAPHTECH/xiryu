@@ -44,12 +44,34 @@ By separating synthesis from verification (the **de Bruijn criterion** applied t
 ### Prerequisites
 * OS: Linux (`x86_64` / `aarch64`), macOS (`arm64` / `x86_64`), or native Windows (`x86_64-pc-windows-msvc` — core `.xry`, declarative `.toml` DSFLs, `tt_bridge`, and bounded live Python DSFLs supported; on Windows, **WSL2 (Ubuntu/Debian)** remains recommended if you need `apt install cadical`, `install.sh`, `fork`-parallel Python DSFL gates, or HMAC gate caching)
 * Python 3.10+ (standard library only; no `pip` dependencies)
-* CaDiCaL SAT solver (`brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu, or `cadical.exe` on Windows)
-  * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` on `PATH`
+* CaDiCaL SAT solver — **bundled** in the single release archive (`mise`, `install.sh --prebuilt`, `install.ps1`): a static `cadical` (pinned revision, MIT, see `THIRD_PARTY_LICENSES`) ships next to `xiryu`, so nothing else to install. Otherwise: `brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu, or `cadical.exe` on Windows
+  * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` (`cadical.exe`) in the same directory as the running native `xiryu` / `xiryu-forge` binary (the Python runner: next to the resolved `xiryu-kernel`), then for `cadical` on `PATH`
     (e.g. `export XIRYU_CADICAL=/opt/cadical/bin/cadical`). If it is not found, xiryu prints a one-line error and exits with code 2.
 * Rust (`cargo`): **optional** — `install.sh` automatically downloads SHA-256-verified prebuilt kernels from GitHub Releases on Linux (`x86_64` / `aarch64`) and macOS (`arm64` / `x86_64`), GitHub Releases also publish `windows-x86_64` `.zip` archives, and `cargo` is only needed if you pass `--build-from-source` / `--debug` or build from source on another target.
 
 ### 1. Install or Build the Trusted Kernels
+
+#### Option 0: `mise` (single release archive, no Python / Rust / CaDiCaL setup)
+
+```bash
+mise use -g github:CAPHTECH/xiryu     # Linux (x86_64 / aarch64), macOS (arm64 / x86_64), Windows (x86_64)
+xiryu --version
+xiryu check path/to/spec.xry
+```
+
+Every GitHub Release (from the first release after v0.3.2) publishes **one archive per platform**,
+`xiryu-<platform>.tar.gz` (`xiryu-windows-x86_64.zip` on Windows), plus `SHA256SUMS.txt` (mise verifies it).
+Each archive is flat and contains `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, a pinned `cadical`
+(`.exe` on Windows), `THIRD_PARTY_LICENSES` (CaDiCaL's MIT license) and `LICENSE`. Linux binaries are fully static
+(musl), so they also run on Alpine and old glibc distributions; the macOS `cadical` is a universal binary linked only
+against system libraries. `xiryu` finds `cadical`, `xiryu-kernel` and `xiryu-tt` next to itself, so extracting the
+archive anywhere and putting the directory on `PATH` is equivalent to the mise install. The release workflow
+smoke-tests `xiryu check` on `.xry` specs from the extracted archive alone (no `PATH` / `XIRYU_*` solver); commands
+that the native CLI delegates to Python (`refine`, `structure`, custom Python DSFLs) still need a repository checkout
+(`XIRYU_HOME`) and Python 3.10+, and `trace` is currently only in the Python CLI (`python3 xiryu.py trace`).
+Releases up to v0.3.2 only have the older split `xiryu-kernels-*` / `xiryu-forge-*` archives and do not work with mise;
+use `install.sh` for those. `mise use xiryu` (short name) needs the registry entry described in
+[Distribution channels](#distribution-channels-mise-registry--aqua--pre-commit).
 
 #### Option A: One-command install (Recommended)
 
@@ -57,11 +79,27 @@ By separating synthesis from verification (the **de Bruijn criterion** applied t
 curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh
 ```
 
-This clones `CAPHTECH/xiryu` under `~/.local/share/xiryu`, downloads and SHA-256-verifies prebuilt release binaries for `xiryu-kernel` and `xiryu-tt` from GitHub Releases (falling back to local `cargo build --release` when needed), and installs the `xiryu` CLI wrapper into `~/.local/bin/xiryu` (add `~/.local/bin` to `PATH` if needed; verify with `xiryu --version`). Options:
+This clones `CAPHTECH/xiryu` under `~/.local/share/xiryu`, downloads and SHA-256-verifies the single release archive `xiryu-<platform>.tar.gz` (`xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt` and the bundled `cadical`; for releases up to v0.3.2 the older split `xiryu-kernels-*` / `xiryu-forge-*` archives without CaDiCaL) from GitHub Releases (falling back to local `cargo build --release` when needed), and installs the `xiryu` CLI wrapper into `~/.local/bin/xiryu` (add `~/.local/bin` to `PATH` if needed; verify with `xiryu --version`). Any unexpected, missing, linked or nested archive member, or a SHA-256 mismatch, aborts the install. On native Windows, `install.ps1 -Prebuilt` does the same with `xiryu-windows-x86_64.zip` into `%LOCALAPPDATA%\xiryu\bin`. Options:
 * `--install-skill` also installs the AI agent skill to `~/.agents/skills/xiryu` (or use `gh skill install CAPHTECH/xiryu xiryu`)
 * `--build-from-source` forces local compilation with `cargo build --release` instead of downloading prebuilt binaries
 * `--prefix /custom/prefix` chooses another install prefix
 * `--uninstall` removes the CLI wrapper (and the managed clone if created by `install.sh`)
+
+#### macOS Gatekeeper (unsigned binaries)
+
+The release binaries are **not yet code-signed or notarized** by Apple (arm64 slices carry only the linker's ad-hoc
+signature). Gatekeeper only blocks files that carry the `com.apple.quarantine` attribute, which browsers and some
+archive tools add. Downloads by `mise`, `install.sh` (`curl`) and `aqua` are normally not quarantined, so the binaries
+run directly. If macOS reports that `xiryu` (or `cadical`, `xiryu-kernel`, ...) "cannot be opened because the developer
+cannot be verified", either remove the attribute from the extracted directory, e.g.
+
+```bash
+xattr -dr com.apple.quarantine ~/Downloads/xiryu-darwin-aarch64
+```
+
+or allow it once via *System Settings → Privacy & Security → Open Anyway*. Signing with a Developer ID certificate and
+notarizing the macOS archives in `release.yml` is the planned follow-up (it needs Apple Developer credentials as
+repository secrets); until then, verify downloads against `SHA256SUMS.txt`.
 
 #### Option B: Local checkout
 
@@ -271,6 +309,34 @@ python3 tests/differential/calibrate.py --count 2000 --seed 3
 ```
 
 ---
+
+## Distribution channels (mise registry / aqua / pre-commit)
+
+* **Release archives**: `.github/workflows/release.yml` builds one archive per platform with
+  `packaging/package_release.py`, a pinned static CaDiCaL with `packaging/build_cadical.sh`, verifies the exact member
+  set, smoke-tests the extracted archive with only the bundled solver (plus a fault-injection run without it), runs
+  the Linux archives in Alpine and Ubuntu 16.04 containers, and publishes them with `SHA256SUMS.txt`. Pull requests
+  that touch the workflow or `packaging/` run the same build and checks without publishing.
+* **`mise use github:CAPHTECH/xiryu`** works directly with these archives (mise picks the asset by OS/arch name).
+* **`mise use xiryu` / aqua**: `packaging/aqua/registry.yaml` is the package definition to submit to
+  [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry) (as `pkgs/CAPHTECH/xiryu/registry.yaml`, with a
+  `pkg.yaml` listing a release version). Once merged there, a PR to [jdx/mise](https://github.com/jdx/mise) adding
+  `xiryu` to its `registry.toml` (`backends = ["aqua:CAPHTECH/xiryu", "github:CAPHTECH/xiryu"]`) enables the short
+  name `mise use xiryu`. Both submissions need a published single-archive release first.
+* **pre-commit**: the repository ships `.pre-commit-hooks.yaml` with the `xiryu-check` hook (`xiryu check` on staged
+  `.xry` files, `language: system`, so `xiryu` must be on `PATH`, e.g. via mise):
+
+  ```yaml
+  # .pre-commit-config.yaml
+  repos:
+    - repo: https://github.com/CAPHTECH/xiryu
+      rev: vX.Y.Z          # a release tag
+      hooks:
+        - id: xiryu-check
+          # exclude: ^specs/fragments/   # .xry files that are only `include`d by other specs
+  ```
+
+  Any verdict other than `VERIFIED` (exit 0) fails the commit.
 
 ## Using xiryu from AI Agents
 

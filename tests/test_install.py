@@ -472,10 +472,142 @@ class InstallScriptTest(unittest.TestCase):
             self.assertIn("unexpected archive member", bad_sym.stderr)
             self.assertFalse((checkout / "xiryu-forge-rs/target/release/xiryu").exists())
 
+    def test_prebuilt_single_archive_with_bundled_cadical(self) -> None:
+        """Issue #24: one `xiryu-<platform>.tar.gz` (5 binaries + licenses) is preferred over
+        legacy split archives, SHA-256 verified, extracted fail-closed, and the bundled
+        `cadical` is placed next to both the CLI and the kernels."""
+        plat = _host_platform()
+        if plat is None or shutil.which("curl") is None:
+            self.skipTest("host platform mapping or curl unavailable")
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            checkout = td_path / "checkout"
+            self._prepare_prebuilt_checkout(checkout)
+            rel_dir = td_path / "release_assets"
+            rel_dir.mkdir()
+            stage = td_path / "stage"
+            stage.mkdir()
+            bodies = {
+                "xiryu-kernel": "echo 'xiryu-kernel protocol 2'\n",
+                "xiryu-tt": "echo 'xiryu-tt protocol 2'\n",
+                "xiryu-forge": "echo 'xiryu-forge protocol 8'\n",
+                "xiryu": "if [ \"${1:-}\" = \"--version\" ]; then echo 'xiryu 0.3.2'; fi\n",
+                "cadical": "echo 'fake cadical'\n",
+            }
+            for name, body in bodies.items():
+                b = stage / name
+                b.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+                os.chmod(b, 0o755)
+            for name in ("THIRD_PARTY_LICENSES", "LICENSE"):
+                (stage / name).write_text(name + "\n", encoding="utf-8")
+            members = sorted(bodies) + ["THIRD_PARTY_LICENSES", "LICENSE"]
+
+            single = f"xiryu-{plat}.tar.gz"
+            s_path = rel_dir / single
+
+            def build(names: list[str], extra: dict[str, Path] | None = None) -> str:
+                with tarfile.open(s_path, "w:gz") as tf:
+                    for n in names:
+                        tf.add(stage / n, arcname=n)
+                    for arc, src in (extra or {}).items():
+                        tf.add(src, arcname=arc)
+                return hashlib.sha256(s_path.read_bytes()).hexdigest()
+
+            # A legacy kernel archive is also listed: the single archive must win.
+            legacy = f"xiryu-kernels-{plat}.tar.gz"
+            with tarfile.open(rel_dir / legacy, "w:gz") as tf:
+                tf.add(stage / "xiryu-kernel", arcname="xiryu-kernel")
+                tf.add(stage / "xiryu-tt", arcname="xiryu-tt")
+            legacy_digest = hashlib.sha256((rel_dir / legacy).read_bytes()).hexdigest()
+
+            def write_sums(digest: str) -> None:
+                (rel_dir / "SHA256SUMS.txt").write_text(
+                    f"{legacy_digest}  {legacy}\n{digest}  {single}\n", encoding="utf-8"
+                )
+
+            # A poisoned `cadical` first on PATH: the bundled one must be preferred over PATH
+            # (dropping PATH entries instead would also drop /usr/bin, where apt puts cadical).
+            poison = td_path / "poison"
+            poison.mkdir()
+            (poison / "cadical").write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
+            os.chmod(poison / "cadical", 0o755)
+            path_no_cargo = os.pathsep.join(
+                d for d in os.environ.get("PATH", "").split(os.pathsep)
+                if d and not (Path(d) / "cargo").exists()
+            )
+            prefix = td_path / "prefix"
+            env = {**os.environ, "PATH": f"{poison}{os.pathsep}{path_no_cargo}",
+                   "XIRYU_RELEASE_BASE_URL": rel_dir.as_uri()}
+            env.pop("XIRYU_CADICAL", None)
+
+            def install() -> subprocess.CompletedProcess:
+                return subprocess.run(
+                    ["sh", str(checkout / "install.sh"), "--prefix", str(prefix), "--prebuilt"],
+                    cwd=checkout, env=env, capture_output=True, text=True,
+                )
+
+            def wipe() -> None:
+                for d in ("xiryu-kernel/target", "xiryu-forge-rs/target"):
+                    shutil.rmtree(checkout / d, ignore_errors=True)
+
+            write_sums(build(members))
+            ok = install()
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertIn("bundled CaDiCaL", ok.stdout)
+            self.assertNotIn("legacy split archives", ok.stdout)
+            self.assertNotIn("CaDiCaL SAT solver was not found", ok.stderr)
+            k_out = checkout / "xiryu-kernel/target/release"
+            f_out = checkout / "xiryu-forge-rs/target/release"
+            for f in ("xiryu-kernel", "xiryu-tt", "cadical"):
+                self.assertTrue(os.access(k_out / f, os.X_OK), f)
+            for f in ("xiryu", "xiryu-forge", "cadical"):
+                self.assertTrue(os.access(f_out / f, os.X_OK), f)
+            self.assertEqual((f_out / "THIRD_PARTY_LICENSES").read_text(encoding="utf-8"), "THIRD_PARTY_LICENSES\n")
+            self.assertFalse(os.access(f_out / "THIRD_PARTY_LICENSES", os.X_OK))
+            ver = subprocess.run([str(prefix / "bin" / "xiryu"), "--version"], env=env, cwd=td_path,
+                                 capture_output=True, text=True)
+            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.2", ver.stdout + ver.stderr)
+
+            # Tampered archive -> fail closed, nothing installed.
+            wipe()
+            digest = build(members)
+            write_sums(digest)
+            raw = bytearray(s_path.read_bytes())
+            raw[-1] ^= 0xFF
+            s_path.write_bytes(bytes(raw))
+            bad = install()
+            self.assertNotEqual(bad.returncode, 0, bad.stdout + bad.stderr)
+            self.assertIn("SHA-256", bad.stderr)
+            self.assertFalse((f_out / "xiryu").exists())
+            self.assertFalse((k_out / "cadical").exists())
+
+            # Unexpected member (valid SHA-256) -> fail closed.
+            wipe()
+            evil = stage / "evil"
+            evil.write_text("#!/bin/sh\necho evil\n", encoding="utf-8")
+            write_sums(build(members, {"evil": evil}))
+            bad = install()
+            self.assertNotEqual(bad.returncode, 0, bad.stdout + bad.stderr)
+            self.assertIn("unexpected archive member", bad.stderr)
+            self.assertFalse((f_out / "xiryu").exists())
+
+            # Missing bundled cadical -> incomplete archive, fail closed (no silent legacy fallback).
+            wipe()
+            write_sums(build([m for m in members if m != "cadical"]))
+            bad = install()
+            self.assertNotEqual(bad.returncode, 0, bad.stdout + bad.stderr)
+            self.assertIn("incomplete binary archive", bad.stderr)
+            self.assertFalse((k_out / "xiryu-kernel").exists())
+
     def test_install_ps1_exists_and_declares_prebuilt_contract(self) -> None:
         ps1 = REPO / "install.ps1"
         self.assertTrue(ps1.is_file())
         text = ps1.read_text(encoding="utf-8")
+        self.assertIn("xiryu-windows-x86_64.zip", text)
+        self.assertIn("cadical.exe", text)
+        self.assertIn("THIRD_PARTY_LICENSES", text)
+        # Legacy (<= v0.3.2) split archives remain accepted.
         self.assertIn("xiryu-kernels-windows-x86_64.zip", text)
         self.assertIn("xiryu-forge-windows-x86_64.zip", text)
         self.assertIn("Get-FileHash", text)
