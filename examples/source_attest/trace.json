@@ -1,0 +1,39 @@
+{
+ "steps": [
+  {
+   "state": {
+    "id": "ORD-1",
+    "status": "DRAFT",
+    "requester": "alice",
+    "approver": null
+   }
+  },
+  {
+   "action": "submit",
+   "state": {
+    "id": "ORD-1",
+    "status": "PENDING",
+    "requester": "alice",
+    "approver": null
+   }
+  },
+  {
+   "action": "approve",
+   "state": {
+    "id": "ORD-1",
+    "status": "APPROVED",
+    "requester": "alice",
+    "approver": "bob"
+   }
+  },
+  {
+   "action": "pay",
+   "state": {
+    "id": "ORD-1",
+    "status": "PAID",
+    "requester": "alice",
+    "approver": "bob"
+   }
+  }
+ ]
+}

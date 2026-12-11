@@ -80,4 +80,4 @@ Over the traces that conform, an action counts as covered when it is the unique 
 
 ## Not in Phase 1
 
-`.dsl` specs (`--domain`), DRAT certificates for non-conformance, liveness/fairness on lassos, LCOV source attestation, concurrent (interval) traces and the stdio driver are not implemented.
+`.dsl` specs (`--domain`), DRAT certificates for non-conformance, liveness/fairness on lassos, LCOV source attestation (Phase 2: [`trace attest`](source-attestation.en.md)), concurrent (interval) traces and the stdio driver are not implemented.

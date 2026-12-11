@@ -8,7 +8,7 @@ Checked blocks (each exactly once per README):
   with a stub `xiryu.py` in `XIRYU_HOME` that records its argv and exit code. Without a checkout,
   delegated commands and Python DSFL names fail with exit 2 and a message naming the cause.
 * `<!-- exit-codes:begin -->` table: every command of the coverage table has a row; the `check` row
-  matches `runner.CHECK_EXIT_CODES`; live `check` / `trace check` / `trace refine` runs land in the
+  matches `runner.CHECK_EXIT_CODES`; live `check` / `trace check` / `trace refine` / `trace attest` runs land in the
   documented column.
 * `<!-- readme-demo:begin -->` block: every `$ xiryu ...` command is run (native binary and
   `python3 xiryu.py`) in a copy of `examples/infra/`, and stdout and the exit code must equal the
@@ -245,6 +245,9 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         "`structure`": Probe(["structure", spec]),
         "`trace check`": Probe(["trace", "check", spec, str(work / "t.json")]),
         "`trace refine`": Probe(["trace", "refine", spec, str(work / "obs.toml"), str(work / "t.json")]),
+        "`trace attest`": Probe(
+            ["trace", "attest", spec, str(work / "obs.toml"), str(work / "t.json"), "--lcov", str(work / "c.lcov")]
+        ),
         "`domain list`": Probe(["domain", "list"]),
         "`domain list` (checkout has Python DSFLs)": Probe(["domain", "list"], home="py"),
         "`domain check`": Probe(["domain", "check", "workflow"]),
@@ -382,6 +385,7 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["structure", "a"], "`xiryu structure`"),
                 (["trace", "check", "a", "b"], "`xiryu trace`"),
                 (["trace", "refine", "a", "b", "c"], "`xiryu trace`"),
+                (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
                 (["check", "--json", "a.xry"], "`xiryu check --json` / `--json-out`"),
             ):
                 with self.subTest(argv=argv):
@@ -427,7 +431,7 @@ class CliCoverageContractTest(unittest.TestCase):
             spec.write_text(_SPEC, encoding="utf-8")
             bad = t / "bad.xry"
             bad.write_text("mode bmc\nsteps 1\nvar x\ninit nope(\n", encoding="utf-8")
-            observed: dict[str, dict[str, int]] = {"check": {}, "trace check": {}, "trace refine": {}}
+            observed: dict[str, dict[str, int]] = {"check": {}, "trace check": {}, "trace refine": {}, "trace attest": {}}
             observed["check"]["VERIFIED"] = run_cli("check", str(spec)).returncode
             observed["check"]["VIOLATION"] = run_cli("check", str(EXAMPLES / "poc_ltl" / "liveness_approval.xry")).returncode
             observed["check"]["SPEC ERROR"] = run_cli("check", str(bad)).returncode
@@ -453,6 +457,19 @@ class CliCoverageContractTest(unittest.TestCase):
                 if status != "ERROR":
                     self.assertIn(status, proc.stdout)
                 observed["trace refine"][status] = proc.returncode
+            adir = EXAMPLES / "source_attest"
+            asp, aobs, atr = str(adir / "order.xry"), str(adir / "obs.toml"), str(adir / "trace.json")
+            for status, args in (
+                ("ATTESTED", [asp, aobs, atr, "--lcov", str(adir / "real.lcov")]),
+                ("UNATTESTED_SOURCE_EXECUTION", [asp, aobs, atr, "--lcov", str(adir / "mock.lcov")]),
+                ("REFINEMENT_VIOLATED", [sp, obs, str(tdir / "self_approval.json"), "--lcov", str(adir / "real.lcov")]),
+                ("INVALID_TRACE", ["--jsonl", sp, obs, str(tdir / "unknown_status.jsonl"), "--lcov", str(adir / "real.lcov")]),
+                ("ERROR", [asp, aobs, atr, "--lcov", str(t / "missing.lcov")]),
+            ):
+                proc = run_cli("trace", "attest", "--src-root", str(adir), *args)
+                if status != "ERROR":
+                    self.assertIn(f"[trace] Result: {status}", proc.stdout)
+                observed["trace attest"][status] = proc.returncode
             self.assertEqual(exit_problems(self.en, observed), [])
             self.assertEqual(exit_problems(self.ja, observed), [])
 

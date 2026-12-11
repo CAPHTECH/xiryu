@@ -1,0 +1,7 @@
+# Observation projection: OrderService.snapshot() JSON -> abstract state of order.xry.
+schema = "xiryu-obs/v1"
+ignore = ["$.id"]
+
+[map]
+st = 'case { $.status == "DRAFT" -> draft; $.status == "PENDING" -> submitted; $.status == "APPROVED" -> approved; $.status == "PAID" -> paid }'
+sod_ok = 'not is_null($.approver) and $.approver != $.requester'

@@ -92,6 +92,9 @@ from runner import XiryuError, _read_input, print_check_result, run_pipeline, ru
 #   trace refine: CONFORMS 0, REFINEMENT_VIOLATED 1 (step not explained by an abstract action/stutter, rank),
 #                ERROR 2 (obs.toml/JSON/undefined path/type errors/budget), COVERAGE_INSUFFICIENT 3
 #                (--require-action-coverage), INVALID_TRACE 5 (MAP_NOT_TOTAL / UNMAPPED_FIELD projection failure)
+#   trace attest: ATTESTED 0, REFINEMENT_VIOLATED 1, ERROR 2 (malformed LCOV, unresolvable `#: src:`, stale
+#                coverage, ...), UNATTESTED_SOURCE_EXECUTION 4 (a fired action's `#: src:` location was not
+#                executed per LCOV), INVALID_TRACE 5 (as `trace refine`)
 
 
 def main() -> None:
@@ -614,7 +617,7 @@ def main() -> None:
 
     p_trace = sub.add_parser(
         "trace",
-        help="Check runtime traces against a `.xry` spec (check: exit 0/1/2/5; refine: exit 0/1/2/3/5)",
+        help="Check runtime traces against a `.xry` spec (check: exit 0/1/2/5; refine: exit 0/1/2/3/5; attest: exit 0/1/2/4/5)",
     )
     trace_sub = p_trace.add_subparsers(dest="trace_cmd", required=True)
     p_trace_check = trace_sub.add_parser(
@@ -686,6 +689,64 @@ def main() -> None:
         "--require-action-coverage",
         action="store_true",
         help="Exit 3 (COVERAGE_INSUFFICIENT) unless every spec action is the unique explanation of some step",
+    )
+
+    p_trace_attest = trace_sub.add_parser(
+        "attest",
+        help=(
+            "Refine raw-JSON implementation traces like `trace refine`, then require every fired action's "
+            "`#: src:` location to be executed in LCOV coverage (pure Python; dynamic evidence, not a proof; "
+            "exits 0 ATTESTED, 1 REFINEMENT_VIOLATED, 2 ERROR, 4 UNATTESTED_SOURCE_EXECUTION, 5 INVALID_TRACE)"
+        ),
+    )
+    p_trace_attest.add_argument("spec", type=str, metavar="SPEC", help="Path to the abstract `.xry` spec with `#: src:` annotations")
+    p_trace_attest.add_argument("obs", type=str, metavar="OBS", help="Path to the observation projection (obs.toml)")
+    p_trace_attest.add_argument(
+        "traces", type=str, nargs="+", metavar="TRACE", help="Raw JSON trace file(s); '-' reads one trace from stdin"
+    )
+    p_trace_attest.add_argument(
+        "--lcov",
+        dest="lcov",
+        action="append",
+        required=True,
+        metavar="PATH",
+        help="LCOV tracefile of the run (repeatable; hits of all files are summed, e.g. test runner + server process)",
+    )
+    p_trace_attest.add_argument(
+        "--src-root",
+        dest="src_root",
+        type=str,
+        default=None,
+        metavar="DIR",
+        help="Directory that relative LCOV `SF:` paths are relative to (required if any is relative)",
+    )
+    p_trace_attest.add_argument(
+        "--path-map",
+        dest="path_map",
+        action="append",
+        default=None,
+        metavar="FROM=TO",
+        help="Rewrite the LCOV `SF:` path prefix FROM to TO (repeatable, first match wins; e.g. /app=. for a container)",
+    )
+    p_trace_attest.add_argument("--jsonl", action="store_true", help="Parse TRACE files as JSON-lines step records")
+    p_trace_attest.add_argument(
+        "--no-check-init",
+        action="store_true",
+        help="Do not require the first state to satisfy `init` (`assume` is still checked)",
+    )
+    p_trace_attest.add_argument(
+        "--json-out",
+        dest="json_out",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help="Write JSON report (`xiryu-trace-attest/v1`) to PATH, or '-' for stdout-only JSON",
+    )
+    p_trace_attest.add_argument(
+        "--json",
+        dest="json_compact",
+        action="store_true",
+        help="Print the `xiryu-trace-attest/v1` report as one compact single-line JSON on stdout (no text report)",
     )
 
     args = parser.parse_args()
@@ -995,6 +1056,23 @@ def _dispatch(args: argparse.Namespace) -> None:
                     json_out=args.json_out,
                     check_init=not bool(args.no_check_init),
                     require_action_coverage=bool(args.require_action_coverage),
+                )
+            )
+        elif args.trace_cmd == "attest":
+            import source_attest
+
+            sys.exit(
+                source_attest.run_trace_attest_cli(
+                    args.spec,
+                    args.obs,
+                    list(args.traces),
+                    list(args.lcov),
+                    src_root=args.src_root,
+                    path_maps=list(args.path_map or []),
+                    jsonl=bool(args.jsonl),
+                    check_init=not bool(args.no_check_init),
+                    json_out=args.json_out,
+                    json_compact=bool(args.json_compact),
                 )
             )
 

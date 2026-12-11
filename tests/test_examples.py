@@ -79,6 +79,17 @@ TRACE_REFINE_EXAMPLE = {
     "trace_refine/self_approval.json",
     "trace_refine/unknown_status.jsonl",
 }
+# Source-execution attestation example exercised by tests/test_source_attest.py (`xiryu.py trace attest`).
+SOURCE_ATTEST_EXAMPLE = {
+    "source_attest/order.xry",
+    "source_attest/obs.toml",
+    "source_attest/trace.json",
+    "source_attest/real.lcov",
+    "source_attest/mock.lcov",
+    "source_attest/harness_real.py",
+    "source_attest/harness_mock.py",
+    "source_attest/app/orders.py",
+}
 # Declarative DSFL examples exercised by tests/test_declarative_dsfl.py and tests/test_infra_e2e.py.
 DECLARATIVE_EXAMPLES = {
     "declarative/order_flow.toml",
@@ -183,6 +194,7 @@ class ExampleInventoryTest(unittest.TestCase):
             | set(PROVE_EXPECTED)
             | REFINE_EXAMPLE
             | TRACE_REFINE_EXAMPLE
+            | SOURCE_ATTEST_EXAMPLE
             | DECLARATIVE_EXAMPLES
             | PYTHON_DSFL_EXAMPLES
             | DOCS
