@@ -185,6 +185,15 @@ INFRA_CHECK_EXPECTED = {
 }
 
 
+# `xiryu guard` inputs (Issue #25); their verdicts are checked in tests/test_guard.py (GuardExamplesTest).
+GUARD_EXAMPLES = {
+    "guard/compose_safe/compose.yml",
+    "guard/compose_unsafe/compose.yml",
+    "guard/waivers.toml",
+    "guard/custom_pack.toml",
+}
+
+
 class ExampleInventoryTest(unittest.TestCase):
     def test_every_example_file_has_an_expectation(self):
         found = {p.relative_to(EXAMPLES).as_posix() for p in EXAMPLES.rglob("*") if p.is_file()}
@@ -196,6 +205,7 @@ class ExampleInventoryTest(unittest.TestCase):
             | DECLARATIVE_EXAMPLES
             | PYTHON_DSFL_EXAMPLES
             | DOCS
+            | GUARD_EXAMPLES
         )
         for cnf, drat in KERNEL_EXPECTED:
             known |= {cnf, drat}

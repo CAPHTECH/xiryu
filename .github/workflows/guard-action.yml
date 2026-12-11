@@ -1,0 +1,124 @@
+name: guard action smoke
+
+# Smoke test of the `xiryu guard` composite action (action.yml) with `uses: ./` and a locally built
+# binary (`xiryu-path`). Installing a published release (`version:`) is not covered until a release
+# containing `guard` exists. No scheduled trigger.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-action-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guard-action-smoke:
+    name: guard action (uses ./, local build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (toolchain input defaults to stable)
+
+      - name: Install CaDiCaL
+        run: sudo apt-get update && sudo apt-get install -y cadical
+
+      - name: Build kernels and native xiryu
+        run: |
+          set -euo pipefail
+          (cd xiryu-kernel && cargo build --release)
+          (cd xiryu-forge-rs && cargo build --release)
+
+      - name: Action on a safe input (expect exit 0)
+        id: safe
+        uses: ./
+        with:
+          version: v0.0.0
+          xiryu-path: xiryu-forge-rs/target/release/xiryu
+          pack: compose
+          targets: examples/guard/compose_safe
+          sarif-file: guard-safe.sarif
+          upload-sarif: "false"
+
+      - name: Action on an unsafe input (expect exit 1)
+        id: unsafe
+        continue-on-error: true
+        uses: ./
+        with:
+          version: v0.0.0
+          xiryu-path: xiryu-forge-rs/target/release/xiryu
+          pack: compose
+          targets: |
+            examples/guard/compose_safe
+            examples/guard/compose_unsafe
+          sarif-file: guard-unsafe.sarif
+          upload-sarif: "false"
+
+      - name: Action with waivers and --strict (expect exit 0)
+        id: waived
+        uses: ./
+        with:
+          version: v0.0.0
+          xiryu-path: xiryu-forge-rs/target/release/xiryu
+          pack: compose
+          targets: examples/guard
+          waivers: examples/guard/waivers.toml
+          strict: "true"
+          audit-log: guard-audit.jsonl
+          sarif-file: guard-waived.sarif
+          upload-sarif: "false"
+
+      - name: Check outputs and SARIF
+        env:
+          SAFE_CODE: ${{ steps.safe.outputs.exit-code }}
+          UNSAFE_CODE: ${{ steps.unsafe.outputs.exit-code }}
+          UNSAFE_OUTCOME: ${{ steps.unsafe.outcome }}
+          WAIVED_CODE: ${{ steps.waived.outputs.exit-code }}
+        run: |
+          set -euo pipefail
+          test "$SAFE_CODE" = 0
+          test "$UNSAFE_CODE" = 1
+          test "$UNSAFE_OUTCOME" = failure
+          test "$WAIVED_CODE" = 0
+          test -s guard-audit.jsonl
+          python3 - <<'PY'
+          import json, sys
+          sys.path.insert(0, "tests")
+          from test_guard import sarif_problems
+          for name in ("guard-safe.sarif", "guard-unsafe.sarif", "guard-waived.sarif"):
+              doc = json.load(open(name, encoding="utf-8"))
+              problems = sarif_problems(doc)
+              assert not problems, (name, problems)
+          unsafe = json.load(open("guard-unsafe.sarif", encoding="utf-8"))["runs"][0]["results"]
+          assert any(r["ruleId"] == "compose.no-public-port" for r in unsafe), unsafe
+          waived = json.load(open("guard-waived.sarif", encoding="utf-8"))["runs"][0]["results"]
+          assert waived and all(r.get("suppressions") for r in waived), waived
+          print("SARIF ok")
+          PY
+
+      - name: Version input is validated before installing
+        run: |
+          set +e
+          INPUT_VERSION=latest bash action/guard-action.sh install
+          code=$?
+          set -e
+          test "$code" = 2
+
+      - name: Action test module
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 tests/run_tests.py -p "test_guard_action.py"

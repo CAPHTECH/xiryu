@@ -296,50 +296,7 @@ pub fn format_trace_xry(
     lines.join("\n")
 }
 
-pub fn format_trace_json(
-    trace: &[Json],
-    loop_start: Option<usize>,
-    title: &str,
-) -> String {
-    let mut lines = vec![title.to_string()];
-    for (t, step) in trace.iter().enumerate() {
-        let mut shown = Vec::new();
-        if let Json::Object(entries) = step {
-            for (name, val) in entries {
-                match val {
-                    Json::Bool(true) => shown.push(name.clone()),
-                    Json::Bool(false) => {}
-                    Json::Int(n) => shown.push(format!("{name}=={n}")),
-                    Json::Str(s) => shown.push(format!("{name}=={s}")),
-                    other => shown.push(format!("{name}=={}", json_scalar_py_str(other))),
-                }
-            }
-        }
-        let body = if shown.is_empty() {
-            "(none)".to_string()
-        } else {
-            shown.join(", ")
-        };
-        let prefix = if loop_start == Some(t) {
-            "  [LOOP START] "
-        } else {
-            "               "
-        };
-        lines.push(format!("{prefix}Step {t}: {body}"));
-    }
-    if let Some(ls) = loop_start {
-        if !trace.is_empty() {
-            let last = trace.len() - 1;
-            let end_loop = last.saturating_sub(1);
-            lines.push(format!(
-                "  ---> Step {last} equals Step {ls}: Steps {ls}..{end_loop} repeat forever (Liveness violated)"
-            ));
-        }
-    }
-    lines.join("\n")
-}
-
-fn json_scalar_py_str(v: &Json) -> String {
+pub(crate) fn json_scalar_py_str(v: &Json) -> String {
     match v {
         Json::Null => "None".to_string(),
         Json::Bool(true) => "True".to_string(),
@@ -359,67 +316,6 @@ fn json_scalar_py_str(v: &Json) -> String {
             format!("{{{}}}", items.join(", "))
         }
     }
-}
-
-pub fn format_reference_witness(witness: &[Json], title: &str) -> String {
-    let mut lines = vec![title.to_string()];
-    let mut loop_start: Option<usize> = None;
-    for (i, step) in witness.iter().enumerate() {
-        let Json::Object(entries) = step else {
-            continue;
-        };
-        let step_num = step
-            .get("step")
-            .and_then(Json::as_i64)
-            .map(|n| n.to_string())
-            .unwrap_or_else(|| i.to_string());
-        if step.get("loop_start").and_then(Json::as_bool) == Some(true) {
-            loop_start = Some(i);
-        }
-        let mut parts = Vec::new();
-        if let Some(tr) = step.get("transition").filter(|v| !matches!(v, Json::Null)) {
-            let mut via = format!("--{}", json_scalar_py_str(tr));
-            let user = step.get("user").filter(|v| !matches!(v, Json::Null));
-            let role = step.get("role").filter(|v| !matches!(v, Json::Null));
-            match (user, role) {
-                (Some(u), Some(r)) => via.push_str(&format!(
-                    " by {} ({})",
-                    json_scalar_py_str(u),
-                    json_scalar_py_str(r)
-                )),
-                (Some(u), None) => via.push_str(&format!(" by {}", json_scalar_py_str(u))),
-                (None, Some(r)) => via.push_str(&format!(" by {}", json_scalar_py_str(r))),
-                (None, None) => {}
-            }
-            via.push_str("-->");
-            parts.push(via);
-        }
-        for (k, v) in entries {
-            if matches!(
-                k.as_str(),
-                "step" | "transition" | "role" | "user" | "loop_start"
-            ) {
-                continue;
-            }
-            parts.push(format!("{k}={}", json_scalar_py_str(v)));
-        }
-        let prefix = if step.get("loop_start").and_then(Json::as_bool) == Some(true) {
-            "  [LOOP START] "
-        } else {
-            "  "
-        };
-        lines.push(format!("{prefix}Step {step_num}: {}", parts.join(" ")));
-    }
-    if let Some(ls) = loop_start {
-        if witness.len() > 1 {
-            let last = witness.len() - 1;
-            let end_loop = last.saturating_sub(1);
-            lines.push(format!(
-                "  ---> Step {last} equals Step {ls}: Steps {ls}..{end_loop} repeat forever (Liveness violated)"
-            ));
-        }
-    }
-    lines.join("\n")
 }
 
 pub fn print_check_result(spec: &Spec, out: &VerifyOutput) -> i32 {
@@ -458,10 +354,59 @@ pub fn print_check_result_opts(spec: &Spec, out: &VerifyOutput, full_trace: bool
     check_exit_code(out.status)
 }
 
-pub fn print_domain_check_response(resp: &Json, verbose: bool) -> i32 {
+/// Domain `check` result printer (Issue #36; mirrors `domain_engine.print_domain_check_result`):
+/// Result, Assurance, the domain-terms witness (diff-compressed unless `full_trace`), the
+/// unconfirmed translator trace with `verbose`, Detail, then the one-line scope contract.
+/// Every block is rendered before anything is printed; a renderer failure is an exit-2 error.
+pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool) -> i32 {
     let status = resp.get("status").and_then(Json::as_str).unwrap_or("ERROR");
     let assurance = resp.get("assurance").and_then(Json::as_str).unwrap_or("none");
     let detail = resp.get("detail").and_then(Json::as_str).unwrap_or("");
+    let mode = resp.get("mode").and_then(Json::as_str).unwrap_or("");
+    let phase = resp.get("phase").and_then(Json::as_str).unwrap_or("");
+    let steps = resp.get("steps").and_then(Json::as_i64).map(|n| n.max(0) as usize);
+    let mut blocks: Vec<String> = Vec::new();
+    let witness = resp
+        .get("reference_witness")
+        .and_then(Json::as_array)
+        .filter(|w| !w.is_empty());
+    if let Some(witness) = witness {
+        let title = resp
+            .get("witness_title")
+            .and_then(Json::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(REFERENCE_WITNESS_TITLE);
+        match super::agent::format_domain_witness(witness, title, full_trace) {
+            Ok(b) => blocks.push(b),
+            Err(m) => {
+                eprintln!("[xiryu] ERROR: {m}");
+                return 2;
+            }
+        }
+    }
+    let ttrace = resp
+        .get("translator_trace")
+        .and_then(Json::as_array)
+        .filter(|t| !t.is_empty());
+    if verbose {
+        if let Some(ttrace) = ttrace {
+            let tloop = resp
+                .get("translator_loop_start")
+                .and_then(Json::as_i64)
+                .map(|n| n as usize);
+            match super::agent::format_trace_json_states(ttrace, tloop, TRANSLATOR_TRACE_TITLE, full_trace) {
+                Ok(b) => blocks.push(b),
+                Err(m) => {
+                    eprintln!("[xiryu] ERROR: {m}");
+                    return 2;
+                }
+            }
+        }
+    }
+    let Some(steps) = steps else {
+        eprintln!("[xiryu] ERROR: internal error: declarative check result has no `steps` bound");
+        return 2;
+    };
     let suffix = if assurance == "declarative_tv" {
         " (TV-only; explicit search skipped)"
     } else if assurance == "tv" {
@@ -481,33 +426,16 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool) -> i32 {
         other => other,
     };
     println!("[xiryu] Assurance: {assurance_line}");
-    if let Some(witness) = resp.get("reference_witness").and_then(Json::as_array) {
-        if !witness.is_empty() {
-            let title = resp
-                .get("witness_title")
-                .and_then(Json::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(REFERENCE_WITNESS_TITLE);
-            println!("{}", format_reference_witness(witness, title));
-        }
-    }
-    if verbose {
-        if let Some(ttrace) = resp.get("translator_trace").and_then(Json::as_array) {
-            if !ttrace.is_empty() {
-                let tloop = resp
-                    .get("translator_loop_start")
-                    .and_then(Json::as_i64)
-                    .map(|n| n as usize);
-                println!(
-                    "{}",
-                    format_trace_json(ttrace, tloop, TRANSLATOR_TRACE_TITLE)
-                );
-            }
-        }
+    for b in &blocks {
+        println!("{b}");
     }
     if !detail.is_empty() {
         println!("[xiryu] Detail: {detail}");
     }
+    let trace_len = ttrace.map(<[Json]>::len).or(witness.map(<[Json]>::len));
+    let (scope, unmodeled) =
+        super::agent::domain_scope_contract(status, mode, steps, phase, assurance, trace_len);
+    println!("{}", super::agent::scope_line(&scope, &unmodeled));
     check_exit_code(status)
 }
 
@@ -778,11 +706,11 @@ pub fn declarative_schema_mode(toml_path: &Path) -> Result<String, String> {
         .map_err(|e| format!("{e:?}"))
 }
 
-fn python_is_ge_310(py: &Path) -> bool {
+fn python_is_ge_311(py: &Path) -> bool {
     Command::new(py)
         .args([
             "-c",
-            "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)",
+            "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -794,7 +722,7 @@ fn python_is_ge_310(py: &Path) -> bool {
 pub fn find_python_exe() -> Option<PathBuf> {
     if let Some(v) = env::var_os("XIRYU_PYTHON").filter(|s| !s.is_empty()) {
         let pb = PathBuf::from(v);
-        if (pb.is_file() || pb.components().count() == 1) && python_is_ge_310(&pb) {
+        if (pb.is_file() || pb.components().count() == 1) && python_is_ge_311(&pb) {
             return Some(pb);
         }
     }
@@ -810,12 +738,242 @@ pub fn find_python_exe() -> Option<PathBuf> {
         }
         for name in names {
             let cand = dir.join(name);
-            if is_executable_file(&cand) && python_is_ge_310(&cand) {
+            if is_executable_file(&cand) && python_is_ge_311(&cand) {
                 return Some(cand);
             }
         }
     }
     None
+}
+
+/// Spawn `cmd` and wait for it, keeping the child tied to this process (Issue #40): a `kill -TERM`
+/// aimed at the native PID alone must not leave a delegated `python3 xiryu.py` running.
+/// * Unix: SIGTERM / SIGINT / SIGHUP received while the child runs are forwarded to it (signals this
+///   process ignores, e.g. SIGHUP under `nohup`, stay ignored and are inherited by the child as before).
+///   If the child dies by that signal, this process then dies by it too (the shell shows 128+N).
+/// * Windows: the child is put in a Job Object with KILL_ON_JOB_CLOSE, so it is terminated when this
+///   process exits for any reason (best effort: if the job cannot be set up the child still runs);
+///   Ctrl-C / Ctrl-Break are left to the child while it runs.
+fn run_forwarding_signals(cmd: &mut Command) -> std::io::Result<std::process::ExitStatus> {
+    #[cfg(unix)]
+    {
+        sigfwd::run(cmd)
+    }
+    #[cfg(windows)]
+    {
+        let mut child = cmd.spawn()?;
+        win_job::kill_child_with_parent(&child);
+        win_job::ignore_console_interrupts();
+        child.wait()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        cmd.status()
+    }
+}
+
+#[cfg(unix)]
+mod sigfwd {
+    //! Plain `extern "C"` declarations of POSIX `signal(2)` / `kill(2)` from the C library that `std`
+    //! already links, so no crate (e.g. `libc`) is added. SIGHUP=1, SIGINT=2, SIGTERM=15 on Linux,
+    //! macOS and the BSDs; `pid_t` is `i32` there.
+    use std::process::{Command, ExitStatus};
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    const SIGHUP: i32 = 1;
+    const SIGINT: i32 = 2;
+    const SIGTERM: i32 = 15;
+    const FORWARDED: [i32; 3] = [SIGTERM, SIGINT, SIGHUP];
+    const SIG_DFL: usize = 0;
+    const SIG_IGN: usize = 1;
+    const SIG_ERR: usize = usize::MAX;
+
+    extern "C" {
+        fn signal(signum: i32, handler: usize) -> usize;
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+
+    /// PID of the running child (0: none yet / reaped).
+    static CHILD: AtomicI32 = AtomicI32::new(0);
+    /// A forwarded signal that arrived before the child's PID was known.
+    static PENDING: AtomicI32 = AtomicI32::new(0);
+    /// The last of the forwarded signals this process received.
+    static RECEIVED: AtomicI32 = AtomicI32::new(0);
+
+    // Async-signal-safe: atomics and kill(2) only.
+    extern "C" fn forward(sig: i32) {
+        RECEIVED.store(sig, Ordering::SeqCst);
+        let pid = CHILD.load(Ordering::SeqCst);
+        if pid > 0 {
+            unsafe {
+                kill(pid, sig);
+            }
+        } else {
+            PENDING.store(sig, Ordering::SeqCst);
+        }
+    }
+
+    pub fn run(cmd: &mut Command) -> std::io::Result<ExitStatus> {
+        // Install before spawning so no signal falls between spawn and install. A caught signal is reset
+        // to the default action in the child on exec; an ignored one would stay ignored, so signals that
+        // were ignored here are put back to SIG_IGN before spawning (the child inherits that, as before).
+        let mut installed: Vec<i32> = Vec::new();
+        for sig in FORWARDED {
+            let old = unsafe { signal(sig, forward as extern "C" fn(i32) as usize) };
+            if old == SIG_IGN {
+                unsafe {
+                    signal(sig, SIG_IGN);
+                }
+            } else if old != SIG_ERR {
+                installed.push(sig);
+            }
+        }
+        let result = cmd.spawn().and_then(|mut child| {
+            CHILD.store(child.id() as i32, Ordering::SeqCst);
+            let early = PENDING.swap(0, Ordering::SeqCst);
+            if early != 0 {
+                unsafe {
+                    kill(child.id() as i32, early);
+                }
+            }
+            let st = child.wait();
+            CHILD.store(0, Ordering::SeqCst);
+            st
+        });
+        for sig in installed {
+            unsafe {
+                signal(sig, SIG_DFL);
+            }
+        }
+        // A signal that arrived while no child was running (spawn failed) still ends this process.
+        let late = PENDING.swap(0, Ordering::SeqCst);
+        if late != 0 && result.is_err() {
+            unsafe {
+                kill(std::process::id() as i32, late);
+            }
+        }
+        // If the child died by a signal that this process received and forwarded, die by the same
+        // signal (its handler is back to the default now), as this process did before forwarding
+        // existed: a shell then sees a signal death and stops, e.g., a `for` loop on Ctrl-C (an
+        // ordinary exit 130 would look like the command handled the interrupt). The shell still
+        // shows 128+N. A child killed by a signal this process did not receive gives exit 128+N.
+        if let Ok(st) = &result {
+            use std::os::unix::process::ExitStatusExt;
+            let got = RECEIVED.swap(0, Ordering::SeqCst);
+            if got != 0 && st.signal() == Some(got) && FORWARDED.contains(&got) {
+                use std::io::Write;
+                let _ = std::io::stdout().flush();
+                let _ = std::io::stderr().flush();
+                unsafe {
+                    signal(got, SIG_DFL);
+                    kill(std::process::id() as i32, got);
+                }
+            }
+        }
+        result
+    }
+}
+
+#[cfg(windows)]
+mod win_job {
+    //! Kernel32 Job Object calls declared directly (kernel32 is linked by `std`), so no crate (e.g.
+    //! `windows-sys`) is added. Layouts follow the Win32 SDK definitions of
+    //! JOBOBJECT_EXTENDED_LIMIT_INFORMATION for 64-bit and 32-bit targets.
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+
+    type Handle = *mut core::ffi::c_void;
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: i32 = 9;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ExtendedLimitInformation {
+        basic_limit_information: BasicLimitInformation,
+        io_info: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(attrs: *mut core::ffi::c_void, name: *const u16) -> Handle;
+        fn SetInformationJobObject(job: Handle, class: i32, info: *mut core::ffi::c_void, len: u32) -> i32;
+        fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+        fn CloseHandle(h: Handle) -> i32;
+        fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
+    }
+
+    const CTRL_C_EVENT: u32 = 0;
+    const CTRL_BREAK_EVENT: u32 = 1;
+
+    /// Ctrl-C / Ctrl-Break reach every process on the console, the child included. This process
+    /// ignores them while it waits, so the child can finish its own cleanup before it exits and
+    /// the job is closed. (A handler routine, unlike `SetConsoleCtrlHandler(NULL, TRUE)`, is not
+    /// inherited by the child.)
+    unsafe extern "system" fn ignore_ctrl_c(event: u32) -> i32 {
+        i32::from(event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT)
+    }
+
+    pub fn ignore_console_interrupts() {
+        unsafe {
+            SetConsoleCtrlHandler(Some(ignore_ctrl_c), 1);
+        }
+    }
+
+    /// The job handle is deliberately never closed: it is closed by the OS when this process exits,
+    /// which kills the child (and any process it started) if it is still running.
+    /// Best effort, not a guarantee: if the job cannot be created or configured, or the child cannot be
+    /// assigned (e.g. this process runs in a job that does not allow it), the child runs untied (a job
+    /// that was created is closed again), so a forced kill of this process (`taskkill /F`) can leave
+    /// it running. There is no fallback: a forced termination cannot be intercepted to kill the child.
+    /// Processes that the child starts before the assignment (right after spawn) are not in the job.
+    pub fn kill_child_with_parent(child: &Child) {
+        unsafe {
+            let job = CreateJobObjectW(core::ptr::null_mut(), core::ptr::null());
+            if job.is_null() {
+                return;
+            }
+            let mut info = ExtendedLimitInformation::default();
+            info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                &mut info as *mut ExtendedLimitInformation as *mut core::ffi::c_void,
+                core::mem::size_of::<ExtendedLimitInformation>() as u32,
+            );
+            if ok == 0 || AssignProcessToJobObject(job, child.as_raw_handle() as Handle) == 0 {
+                CloseHandle(job);
+            }
+        }
+    }
 }
 
 /// Re-run the invocation as `python3 xiryu.py <raw_args>` (stdout/stderr inherited, exit code passed
@@ -833,7 +991,7 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
     let xiryu_py = repo_root.join("xiryu.py");
     let Some(py) = find_python_exe() else {
         eprintln!(
-            "[xiryu] ERROR: {what} is not implemented in the native binary and runs through xiryu.py, which needs Python 3.10+ (python3 on PATH or XIRYU_PYTHON), but none was found"
+            "[xiryu] ERROR: {what} is not implemented in the native binary and runs through xiryu.py, which needs Python 3.11+ (python3 on PATH or XIRYU_PYTHON), but none was found"
         );
         return ExitCode::from(2);
     };
@@ -857,7 +1015,7 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
         cmd.env("PYTHONHASHSEED", "0");
     }
 
-    match cmd.status() {
+    match run_forwarding_signals(&mut cmd) {
         Ok(st) => {
             if let Some(code) = st.code() {
                 // Unix codes are always 0..=255. A Windows code outside that range (e.g. a negative

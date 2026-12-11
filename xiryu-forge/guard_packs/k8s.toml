@@ -1,0 +1,50 @@
+# Built-in `xiryu guard` pack: Kubernetes manifests (data only; schema xiryu-guard-pack/v1).
+# One unit = one directory of manifests (like `kubectl apply -f DIR`), because a workload, its
+# PodDisruptionBudget and its NetworkPolicies usually live in different files.
+schema = "xiryu-guard-pack/v1"
+
+[pack]
+name = "k8s"
+description = "Kubernetes manifests: NodePort exposure, default-deny ingress NetworkPolicy, PodDisruptionBudget per workload"
+extractor = "config_policy"
+format = "k8s"
+unit = "directory"
+# Passive kinds the extractor may skip (it refuses to ignore workloads, Services, Ingresses, ...).
+ignore_kinds = [
+  "ConfigMap", "Secret", "Namespace", "ServiceAccount", "ResourceQuota", "LimitRange",
+  "PersistentVolume", "PersistentVolumeClaim", "Role", "ClusterRole", "RoleBinding",
+  "ClusterRoleBinding", "PriorityClass", "RuntimeClass", "Lease", "StorageClass",
+  "VolumeAttachment", "ServiceMonitor", "PodMonitor", "PrometheusRule",
+]
+
+[target]
+# JSON manifests: add `--include '**/*.json'` (most *.json files in a repository are not manifests).
+include = ["**/*.yaml", "**/*.yml"]
+# Tool configuration with apiVersion/kind that is not a cluster object (kustomize, skaffold), CI and editor files.
+exclude = ["**/kustomization.yaml", "**/kustomization.yml", "**/skaffold.yaml", "**/skaffold.yml", "**/.github/**", "**/.vscode/**", "**/node_modules/**"]
+
+[[check]]
+id = "k8s.no-nodeport"
+property = "forbid_flag"
+expr = "has_nodeport"
+message = "A Service of type NodePort opens its port on every node"
+hint = "use type ClusterIP behind an Ingress, or a LoadBalancer with loadBalancerSourceRanges"
+locate = "NodePort"
+
+[[check]]
+id = "k8s.default-deny-ingress"
+property = "require_auth"
+expr = "default_deny_ingress and has_network_policy"
+requires_any = "cfg_*_replicas"
+message = "No default-deny ingress NetworkPolicy covers the namespaces of the workloads"
+hint = "add a NetworkPolicy with podSelector: {} and policyTypes: [Ingress] (no ingress rules) in each workload namespace"
+locate = "kind: Deployment"
+
+[[check]]
+id = "k8s.pdb"
+property = "require_healthy"
+each = "cfg_*_has_pdb"
+expr = "{var}"
+message = "A Deployment/StatefulSet has no effective PodDisruptionBudget"
+hint = "add a PodDisruptionBudget selecting the workload with minAvailable >= 1 (or maxUnavailable below its replicas)"
+locate = "kind: Deployment"

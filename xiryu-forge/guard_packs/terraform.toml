@@ -1,0 +1,46 @@
+# Built-in `xiryu guard` pack: Terraform plan JSON (`terraform show -json PLAN`), data only.
+# HCL (.tf) is not read: pipe the plan, e.g. `terraform show -json plan.out | xiryu guard --from-stdin terraform`.
+schema = "xiryu-guard-pack/v1"
+
+[pack]
+name = "terraform"
+description = "Terraform plan JSON: databases reachable from the internet, publicly accessible or unencrypted storage"
+extractor = "config_policy"
+format = "terraform"
+unit = "file"
+
+[target]
+include = ["**/*.json"]
+exclude = ["**/node_modules/**", "**/.terraform/**"]
+
+[[check]]
+id = "tf.no-public-db"
+property = "forbid_public_db"
+expr = "public_db_exposed"
+message = "A database is reachable from the whole internet (0.0.0.0/0 or ::/0, possibly as a union of rules)"
+hint = "restrict the ingress CIDRs of the security groups / firewalls attached to the database to internal ranges"
+locate = "cidr"
+
+[[check]]
+id = "tf.no-broad-public-db"
+property = "forbid_broad_public_db"
+expr = "broad_public_db_exposed"
+message = "A database is reachable from a broad public range (at least 2^24 external IPv4 or 2^96 IPv6 addresses)"
+hint = "narrow the ingress CIDRs to the client networks that need the database"
+locate = "cidr"
+
+[[check]]
+id = "tf.db-not-publicly-accessible"
+property = "forbid_flag"
+expr = "publicly_accessible"
+message = "A database or instance is publicly accessible (publicly_accessible / public IP / Cloud SQL ipv4_enabled)"
+hint = "set publicly_accessible = false (or disable the public IP) and reach it through private networking"
+locate = "publicly_accessible"
+
+[[check]]
+id = "tf.encrypted-storage"
+property = "require_encryption"
+expr = "not has_unencrypted_storage"
+message = "A storage resource is not encrypted at rest"
+hint = "enable encryption (e.g. storage_encrypted = true / encrypted = true with a KMS key)"
+locate = "encrypt"
