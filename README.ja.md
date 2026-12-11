@@ -185,7 +185,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `domain list`, `domain init`, `domain extract`, `domain sql-extract` | 完了 | | エラー | | | |
 <!-- exit-codes:end -->
 
-`trace check --expect-violation` は 0 と 1 を入れ替えます（`INVALID_TRACE` は 5 のまま）。コマンドライン引数の誤りはどのコマンドでも終了コード 2 です。Unix では、ネイティブバイナリは、委譲した `xiryu.py` がシグナル N で終了した場合に終了コード `128 + N` を返します。ネイティブプロセスに送られた SIGTERM・SIGINT・SIGHUP はその子プロセスに転送され、ネイティブプロセスも同じシグナルで終了するので、`kill -TERM <ネイティブの PID>` はシェル上で 143 になり、`xiryu.py` は残りません。Windows では子プロセスを Job Object に入れ、ネイティブプロセスの終了とともに終了させます。
+`trace check --expect-violation` は 0 と 1 を入れ替えます（`INVALID_TRACE` は 5 のまま）。コマンドライン引数の誤りはどのコマンドでも終了コード 2 です。Unix では、ネイティブバイナリは、委譲した `xiryu.py` がシグナル N で終了した場合に終了コード `128 + N` を返します。ネイティブプロセスに送られた SIGTERM・SIGINT・SIGHUP はその子プロセスに転送され、ネイティブプロセスも同じシグナルで終了するので、`kill -TERM <ネイティブの PID>` はシェル上で 143 になり、`xiryu.py` は残りません。Windows ではネイティブバイナリが子プロセスを Job Object（閉じると終了させる設定）に入れ、ネイティブプロセスの終了とともに子プロセスも終了させます。ただしこれはベストエフォートです。Job Object を作れない場合や子プロセスを割り当てられない場合（例: ネイティブプロセスがそれを許さない Job の中で動いている）は、子プロセスは Job Object なしで動き、ネイティブプロセスが `taskkill /F` などで強制終了されると残ることがあります。
 
 ---
 

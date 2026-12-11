@@ -250,7 +250,7 @@ Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Resul
 `trace check --expect-violation` swaps 0 and 1 (`INVALID_TRACE` stays 5). Command-line usage errors exit 2 in every
 command. On Unix, the native binary reports a delegated `xiryu.py` that was killed by signal N as exit `128 + N`;
 SIGTERM / SIGINT / SIGHUP sent to the native process are forwarded to that child, and the native process then ends
-by the same signal, so `kill -TERM <native PID>` shows 143 in a shell and leaves no `xiryu.py` behind. On Windows the child runs in a Job Object and ends with the native process.
+by the same signal, so `kill -TERM <native PID>` shows 143 in a shell and leaves no `xiryu.py` behind. On Windows the native binary puts the child in a Job Object (kill on close), so the child ends with the native process; this is best effort: if the job cannot be created or the child cannot be assigned to it (for example, the native process already runs in a job that does not allow it), the child still runs without it and can outlive a native process that is killed, e.g. by `taskkill /F`.
 
 ---
 

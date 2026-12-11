@@ -11,11 +11,15 @@ $XIRYU/tests/                            # parallel test runner: python3 tests/r
 ```
 
 `xiryu.py` finds the kernels relative to its own location, so you can run it from any cwd; spec and
-proof paths are resolved against your cwd. `XIRYU_HOME` is only a convention used by this skill.
+proof paths are resolved against your cwd. `xiryu.py` does not read `XIRYU_HOME` (this skill uses it as a
+convention for the checkout location). The native `xiryu` binary does: it takes `$XIRYU_HOME` as the checkout
+if it contains `xiryu.py`, otherwise the nearest ancestor directory of its own executable that does, and uses
+that checkout for `domains/`, the declarative templates and the commands it runs through `xiryu.py`.
 
 Requirements: Python 3.11+, Rust `cargo` (to build kernels), CaDiCaL for `check`/`meta`/`structure`/`refine`/`forge`/`domain`
 (`prove` — standalone `.xrytt` and `--equiv`/`--implies` incl. `--nat-var` — does not need CaDiCaL). The solver is taken from `XIRYU_CADICAL` if set (it must be an executable file),
-otherwise `cadical` on PATH.
+otherwise `cadical` in the same directory as the resolved `xiryu-kernel` (for the native `xiryu` binary: as the
+`xiryu` executable, as in the release archive), otherwise `cadical` on PATH.
 
 ## Symptoms
 

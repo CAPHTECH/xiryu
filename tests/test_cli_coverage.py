@@ -594,6 +594,81 @@ class CliArgumentAlignmentTest(unittest.TestCase):
             self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
             self.assertIn("`xiryu refine` is not implemented in the native binary", p.stderr)
 
+    def test_help_and_dashdash_follow_argparse(self):
+        """`-h` / `--help` counts only as an exact token before the first `--`, and in `domain list` it wins over
+        stray arguments (argparse acts on it before reporting leftovers); `--` itself is not accepted by
+        `domain list`. Independent review of PR #50: `check --json -- --help` / `--json --help=x.xry` printed the
+        usage (exit 0) instead of checking / rejecting; `domain list extra --help` exited 2 and `domain list --`
+        listed (exit 0) without a checkout."""
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            solo = t / "bin" / f"xiryu{_EXE}"
+            solo.parent.mkdir()
+            shutil.copy2(self.native, solo)
+            env = {k: v for k, v in os.environ.items() if k not in ("XIRYU_HOME", "XIRYU_PYTHON")}
+            # (argv, exit code in xiryu.py, whether stdout is the usage)
+            check_cases = (
+                (["check", "--json", "--", "--help"], 2, False),
+                (["check", "--json", "--help=x.xry"], 2, False),
+                (["check", "--json", "x.xry", "--help"], 0, True),
+                (["check", "--json-out=o.json", "-h"], 0, True),
+            )
+            for argv, code, usage in check_cases:
+                py = self._run("py", argv, cwd=t)
+                with self.subTest(exe="py", argv=argv):
+                    self.assertEqual(py.returncode, code, py.stdout + py.stderr)
+                    self.assertEqual(py.stdout.startswith("usage: xiryu check"), usage, py.stdout)
+                # With a checkout the native binary hands the line to xiryu.py unless it is a help request.
+                nat = self._run(self.native, argv, cwd=t)
+                with self.subTest(exe=str(self.native), argv=argv):
+                    self.assertEqual(nat.returncode, code, nat.stdout + nat.stderr)
+                    self.assertEqual(nat.stdout.startswith("usage: xiryu check"), usage, nat.stdout)
+                    if not usage:
+                        self.assertEqual((nat.stdout, nat.stderr), (py.stdout, py.stderr))
+                # Without one, only a help request succeeds; anything else fails closed (exit 2).
+                sol = self._run(solo, argv, cwd=t, env=env)
+                with self.subTest(exe=str(solo), argv=argv):
+                    self.assertEqual(sol.returncode, 0 if usage else 2, sol.stdout + sol.stderr)
+                    self.assertEqual(sol.stdout.startswith("usage: xiryu check"), usage, sol.stdout)
+            self.assertFalse((t / "o.json").exists())
+            list_cases = (
+                (["extra", "--help"], 0),
+                (["extra", "-h"], 0),
+                (["--help", "extra"], 0),
+                (["--help", "--"], 0),
+                (["--"], 2),
+                (["--", "--help"], 2),
+                (["--help=x"], 2),
+                (["extra", "other"], 2),
+            )
+            for rest, code in list_cases:
+                for exe in (solo, "py"):
+                    with self.subTest(exe=str(exe), argv=["domain", "list", *rest]):
+                        p = self._run(exe, ["domain", "list", *rest], cwd=t, env=env)
+                        self.assertEqual(p.returncode, code, p.stdout + p.stderr)
+                        if code == 0:
+                            self.assertTrue(p.stdout.startswith("usage: xiryu domain list [-h]"), p.stdout)
+                        else:
+                            self.assertEqual(p.stdout, "")
+                            self.assertIn("error", p.stderr.lower())
+
+    def test_docs_state_the_windows_job_object_is_best_effort(self):
+        """`win_job::kill_child_with_parent` lets the child run untied when the Job Object cannot be set up, so the
+        READMEs must not promise that the child always ends with the native process (independent review of PR #50);
+        the troubleshooting page states the native `XIRYU_HOME` use and the solver next to the kernel / binary."""
+        src = (REPO / "xiryu-forge-rs" / "src" / "cli" / "tools.rs").read_text(encoding="utf-8")
+        self.assertIn("CloseHandle(job)", src)  # the untied fallback this caveat describes
+        for name, caveat in (("README.md", "best effort"), ("README.ja.md", "ベストエフォート")):
+            text = (REPO / name).read_text(encoding="utf-8")
+            para = next(p for p in text.split("\n\n") if "Job Object" in p)
+            with self.subTest(doc=name):
+                self.assertIn(caveat, para)
+                self.assertIn("taskkill /F", para)
+        ts = (REPO / "skills" / "xiryu" / "references" / "troubleshooting.md").read_text(encoding="utf-8")
+        self.assertNotIn("`XIRYU_HOME` is only a convention", ts)
+        self.assertIn("native `xiryu` binary does: it takes `$XIRYU_HOME`", ts)
+        self.assertIn("`cadical` in the same directory as the resolved `xiryu-kernel`", ts)
+
     def test_bare_domain_name_is_not_shadowed_by_the_current_directory(self):
         """A file or directory in the CWD named like a bundled DSFL does not replace it; an explicit path still works."""
         spec = str(EXAMPLES / "infra" / "k8s_policy_safe.dsl")

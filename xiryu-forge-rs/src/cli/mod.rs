@@ -400,14 +400,21 @@ fn print_check_usage() {
     );
 }
 
-/// `-h` / `--help` given as an option (not as the value of one of `value_flags`).
+/// `-h` / `--help` given as an option: an exact token before the first `--` that is not the value of
+/// one of `value_flags`. As in argparse, a token after `--` is a positional (`check --json -- --help`
+/// checks a file named `--help`) and `--help=x` is not a help request (argparse rejects it, exit 2), so
+/// both go to xiryu.py like any other `--json` command line.
 fn help_requested(args: &[String], value_flags: &[&str]) -> bool {
     let mut i = 0usize;
     while i < args.len() {
-        let (flag, inline) = split_flag(&args[i]);
-        if flag == "-h" || flag == "--help" {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            return false;
+        }
+        if arg == "-h" || arg == "--help" {
             return true;
         }
+        let (flag, inline) = split_flag(arg);
         if inline.is_none() && value_flags.contains(&flag) {
             i += 1;
         }

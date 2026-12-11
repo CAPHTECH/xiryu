@@ -1022,6 +1022,11 @@ mod win_job {
 
     /// The job handle is deliberately never closed: it is closed by the OS when this process exits,
     /// which kills the child (and any process it started) if it is still running.
+    /// Best effort, not a guarantee: if the job cannot be created or configured, or the child cannot be
+    /// assigned (e.g. this process runs in a job that does not allow it), the child runs untied (a job
+    /// that was created is closed again), so a forced kill of this process (`taskkill /F`) can leave
+    /// it running. There is no fallback: a forced termination cannot be intercepted to kill the child.
+    /// Processes that the child starts before the assignment (right after spawn) are not in the job.
     pub fn kill_child_with_parent(child: &Child) {
         unsafe {
             let job = CreateJobObjectW(core::ptr::null_mut(), core::ptr::null());
