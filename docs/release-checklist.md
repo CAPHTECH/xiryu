@@ -34,12 +34,25 @@ Mentions of "v0.3.2" as the last split-archive release (README, `install.sh`, `i
 
 ### 1.2 THIRD_PARTY_LICENSES
 
-`packaging/THIRD_PARTY_LICENSES` now has a section for every component that the archives bundle
-or link statically (CaDiCaL, the Rust standard library and its crates.io dependencies, musl
-libc, LLVM libunwind, the GCC runtime in `cadical`). `package_release.py package` refuses a file
-that lacks one of these sections (`LICENSE_COMPONENTS`). `tests/test_release_packaging.py`
-checks that every crate whose source path the toolchain embedded in the locally built binaries
-has an entry.
+`packaging/THIRD_PARTY_LICENSES` has a section for every component that the archives bundle
+or link statically: CaDiCaL, the Rust standard library, Rust compiler-builtins (with its libm
+module), the standard library's crates.io dependencies, musl libc, LLVM libunwind, the GCC
+runtime in `cadical`, and the MinGW-w64 runtime (CRT, winpthreads) in `cadical.exe`.
+`packaging/package_release.py` fails closed:
+
+- `package` refuses the file if a component in `LICENSE_COMPONENTS` has no section, if a section
+  or a `=== <crate>` entry has no license text, or if the marker `[LICENSE-TEXT-MISSING]`
+  appears anywhere. Mark a text you cannot obtain with that marker: the release then cannot be
+  packaged until the text is added. There is no "ship without it" path.
+- `package` scans the four Rust binaries it is given for the source paths the toolchain embeds
+  (`/rust/deps/<crate>-<ver>`, `/cargo/registry/<hash>/<crate>-<ver>`,
+  `.cargo/registry/src/<index>/<crate>-<ver>`, `/rustc/<sha>/library/<dir>`, with `/` or `\`).
+  It refuses a crate without a `=== <crate> ` entry, a `library/<dir>` not named on a
+  `Covers library/:` line, and any crate path it cannot parse. Because `release.yml` runs
+  `package` on each of the five platforms, a new Rust toolchain that links another crate stops
+  the release until THIRD_PARTY_LICENSES lists it.
+- `verify` (also run by `smoke`) refuses an archive whose `THIRD_PARTY_LICENSES` or `LICENSE`
+  is not byte-identical to the checkout's, so run it from a checkout of the released tag.
 
 How the list was made:
 
@@ -47,42 +60,33 @@ How the list was made:
   `xiryu-decl-*`, all Apache-2.0) have **no crates.io dependencies**.
 - The v0.3.2 `linux-x86_64` release binaries (built by Rust 1.100.1, downloaded with
   `gh release download v0.3.2`) and a local Rust 1.99.1 build were inspected with `nm` /
-  `strings`. They contain: std/core/alloc, addr2line 0.27.1, gimli 0.34.0, hashbrown 0.17.1,
-  miniz_oxide 0.9.1, rustc-demangle 0.1.28, memchr, libc, object, adler2 (by symbol name), musl
-  internals (`__libc_start_main`, `__stdio_write`) and LLVM libunwind (`libunwind::CFI_Parser`).
-  The v0.3.2 `darwin-aarch64` `xiryu-forge` embeds addr2line, gimli, hashbrown and
-  rustc-demangle and links only `/usr/lib/libSystem.B.dylib`.
-- License texts are copied from local sources only: the Rust toolchain's
-  `share/doc/rust/{LICENSE-MIT,COPYRIGHT.html,COPYRIGHT-library.html,licenses/*}` and
-  `~/.cargo/registry/src/*/<crate>/LICENSE-MIT`. The file names the source of each text.
+  `strings`. They contain std/core/alloc/backtrace, addr2line, gimli, hashbrown, miniz_oxide,
+  rustc-demangle, memchr, libc, object and adler2 (by symbol name), musl internals
+  (`__libc_start_main`, `__stdio_write`) and LLVM libunwind (`libunwind::CFI_Parser`). The
+  v0.3.2 `darwin-aarch64` `xiryu-forge` embeds addr2line, gimli, hashbrown and rustc-demangle
+  and links only `/usr/lib/libSystem.B.dylib`.
+- Versions and texts (each section names its source URL and revision):
+  - Rust std deps: `library/Cargo.lock` of rust-lang/rust 1.100.1; crate files from
+    static.crates.io, their SHA-256 checked against that lock file.
+  - compiler-builtins 0.1.160: `library/compiler-builtins/LICENSE.txt` and `libm/LICENSE.txt`
+    at rust-lang/rust 1.100.1 (identical in 1.99.1).
+  - musl 1.2.5: Rust's `src/ci/docker/scripts/musl.sh` (`MUSL=musl-1.2.5`) and Alpine 3.20's
+    `main/musl/APKBUILD` (`pkgver=1.2.5`); `COPYRIGHT` at musl tag v1.2.5.
+  - libunwind: `libunwind/LICENSE.TXT` at the rust-lang/llvm-project commit of Rust 1.100.1's
+    `src/llvm-project` submodule.
+  - MinGW-w64: the `_commit` of MSYS2's `mingw-w64-crt` / `mingw-w64-winpthreads` PKGBUILDs
+    (as of 2026-12-12). MSYS2 updates these packages over time, so re-check the commit at
+    release time.
 
-Open items (also marked `[U]` inside the file). Resolve them before the first release, or
-decide explicitly to ship without them:
+Re-check at release time:
 
-- [ ] **musl COPYRIGHT** [U]: the file has the copyright line and the MIT terms, but not musl's
-      own `COPYRIGHT` file verbatim (it was not available locally). Copy it from the musl
-      version that is linked: Rust's self-contained musl for the `*-unknown-linux-musl`
-      targets, and Alpine 3.20's musl for `cadical`. Which musl versions these are is [U].
-- [ ] **LLVM libunwind `LICENSE.TXT`** [U]: only the LLVM exception text is included.
-      Under that exception, object-form redistribution does not need sections 4(a), 4(b), 4(d).
-- [ ] **compiler_builtins** [U]: its own license statement was not available locally (it
-      contains code ported from LLVM compiler-rt).
-- [ ] **mingw-w64 runtime / winpthreads** in `cadical.exe` [U]: not listed. Check what
-      `g++ -static` under MSYS2 UCRT64 actually links in, and add those licenses.
-- [ ] **Exact crate versions** [U]: addr2line 0.27.1 and miniz_oxide 0.9.1 quote the notice of
-      an older version (0.25.1 / 0.8.9). The adler2 and object versions are not known. The
-      release uses `dtolnay/rust-toolchain@stable`, so the set can change with each Rust
-      release. Re-check it on the release binaries:
-
-      ```bash
-      for f in xiryu xiryu-forge xiryu-kernel xiryu-tt; do
-        strings "$f" | grep -oE '(/rust/deps|/cargo/registry/[0-9a-f]+)/[A-Za-z0-9_-]+-[0-9.]+'
-      done | sed 's|.*/||' | sort -u
-      ```
-- [ ] **Windows composition** [U]: there is no published Windows build yet (v0.3.2 has no
-      Windows asset). [R] std on `x86_64-pc-windows-msvc` symbolizes backtraces with dbghelp,
-      so addr2line, gimli, miniz_oxide, adler2 and object may not be linked there. Listing
-      them anyway is harmless.
+- [ ] `release.yml` uses `dtolnay/rust-toolchain@stable`. If the stable Rust at release time
+      differs from 1.100.1, the audit in `package` catches crates that are new or no longer
+      listed, but not a changed license text of a crate that is already listed. Compare the
+      new toolchain's `library/Cargo.lock` versions with the `=== <crate> <version>` lines and
+      update the texts that changed.
+- [ ] [U] Whether `cadical.exe` actually links winpthreads is not checked. It is listed anyway,
+      because MSYS2's libstdc++ uses the posix thread model.
 - [ ] Choosing MIT for components that are offered as "MIT OR Apache-2.0" (or with more
       choices) is a decision. Have it reviewed if the project has a legal reviewer.
 
@@ -109,23 +113,27 @@ What CI already checks for each platform (from `release.yml`):
 | `darwin-x86_64` | macos-latest (arm64 host) / `x86_64-apple-darwin` | `verify` only (`native_exec: false`): **no protocol check, no smoke** | run everything on an Intel Mac, or under Rosetta (`arch -x86_64 ./xiryu --version`) |
 | `windows-x86_64` | windows-latest / `x86_64-pc-windows-msvc` | `--protocol` / `--version`; `verify` + `smoke` | that `xiryu.exe` and `cadical.exe` start on a clean Windows without MSYS2 or the VC++ redistributable [U] (see below) |
 
-Checks after the release is published (replace `v0.3.3` and run from a checkout of the tag):
+Checks after the release is published. Run them from the root of a checkout of the released
+tag, because `verify` compares the archived notice files with the checkout's:
 
 ```bash
 TAG=v0.3.3
-mkdir -p /tmp/xiryu-rel && cd /tmp/xiryu-rel
-gh release download "$TAG" -R CAPHTECH/xiryu
-ls                                         # 5 archives + SHA256SUMS.txt, nothing else
-sha256sum -c SHA256SUMS.txt                # macOS: shasum -a 256 -c SHA256SUMS.txt
-for a in xiryu-*.tar.gz xiryu-*.zip; do
-  python3 "$OLDPWD/packaging/package_release.py" verify "$a"   # exact flat member list
+REPO_DIR="$PWD"                            # checkout of $TAG
+REL=/tmp/xiryu-rel
+mkdir -p "$REL"
+gh release download "$TAG" -R CAPHTECH/xiryu -D "$REL"
+ls "$REL"                                  # 5 archives + SHA256SUMS.txt, nothing else
+(cd "$REL" && sha256sum -c SHA256SUMS.txt) # macOS: shasum -a 256 -c SHA256SUMS.txt
+for a in "$REL"/xiryu-*.tar.gz "$REL"/xiryu-*.zip; do
+  python3 "$REPO_DIR/packaging/package_release.py" verify "$a"   # exact flat member list + notice files
 done
 ```
 
-Then on each platform (host matching the archive):
+Then on each platform (host matching the archive), still from the checkout root. Use
+`xiryu-<platform>.tar.gz` on Linux / macOS and `xiryu-windows-x86_64.zip` on Windows:
 
 ```bash
-python3 packaging/package_release.py smoke /tmp/xiryu-rel/xiryu-<platform>.tar.gz \
+python3 packaging/package_release.py smoke "$REL/xiryu-<platform>.tar.gz" \
   --examples examples --version 0.3.3
 ```
 
@@ -154,7 +162,8 @@ Per-platform extras:
 - **install.sh** (Linux, macOS): `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh -s -- --prebuilt`.
   Without `--ref`, it downloads from `releases/latest/download`. Expect the log line for the
   single archive, not "using legacy split archives".
-- **install.ps1** (Windows): `.\install.ps1 -Prebuilt` (or `-Ref v0.3.3`); expect
+- **install.ps1** (Windows): `.\install.ps1 -Prebuilt -Ref v0.3.3` (without `-Prebuilt`, a checkout
+  with `cargo` builds from source instead, `install.ps1` line 144); expect
   `Verified native Windows CLI: xiryu 0.3.3`.
 
 ## 3. mise on real machines (Linux / macOS / Windows)
@@ -263,8 +272,9 @@ trusted proof kernels (DRAT and dependent types).
 - From v0.3.3, each release has one flat archive per platform:
   `xiryu-{linux,darwin}-{x86_64,aarch64}.tar.gz` and `xiryu-windows-x86_64.zip`, plus
   `SHA256SUMS.txt` (used as the checksum file).
-- The archive contains `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt` and a bundled static
-  `cadical` (SAT solver). `xiryu` finds `cadical` next to itself, so `cadical` is not exposed
+- The archive contains `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt` and a bundled
+  `cadical` (SAT solver; static on Linux and Windows, linked only against system libraries on
+  macOS). `xiryu` finds `cadical` next to itself, so `cadical` is not exposed
   through `files`.
 - Releases up to v0.3.2 only have split archives and are marked `no_asset`.
 - Supported: linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64.
@@ -338,11 +348,13 @@ so that `package_release.py package` puts signed files into the archive and the 
 2. Sign the five Mach-O files with hardened runtime and a secure timestamp:
 
    ```bash
-   ID="Developer ID Application: <Name> ($APPLE_TEAM_ID)"
-   for f in xiryu-kernel/target/$TARGET/release/xiryu-kernel \
-            xiryu-kernel/target/$TARGET/release/xiryu-tt \
-            xiryu-forge-rs/target/$TARGET/release/xiryu-forge \
-            xiryu-forge-rs/target/$TARGET/release/xiryu \
+   set -euo pipefail
+   TARGET="${{ matrix.target }}"               # as in the existing build steps
+   ID="Developer ID Application: <Name> (${{ secrets.APPLE_TEAM_ID }})"
+   for f in "xiryu-kernel/target/$TARGET/release/xiryu-kernel" \
+            "xiryu-kernel/target/$TARGET/release/xiryu-tt" \
+            "xiryu-forge-rs/target/$TARGET/release/xiryu-forge" \
+            "xiryu-forge-rs/target/$TARGET/release/xiryu" \
             dist/cadical/cadical; do
      codesign --force --timestamp --options runtime --sign "$ID" "$f"
      codesign --verify --strict --verbose=2 "$f"
@@ -378,8 +390,8 @@ Then update the README's "macOS Gatekeeper" section (owner).
 
 ## 6. Summary of owner-only steps
 
-- [ ] Resolve or accept the `[U]` items in §1.2 (musl COPYRIGHT, libunwind, compiler_builtins,
-      mingw-w64, versions).
+- [ ] Re-check the items in §1.2 (Rust toolchain version vs. the listed crate texts, the
+      MSYS2 mingw-w64 commit, winpthreads).
 - [ ] Version bump (§1.1), tag `v0.3.3` (or the chosen version), watch `release.yml`.
 - [ ] Per-platform checks (§2), including darwin-x86_64 and a clean Windows.
 - [ ] mise on real Linux / macOS / Windows (§3); tick Issue #34's second box with the recorded output.

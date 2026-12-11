@@ -50,6 +50,15 @@ def _fake_inputs(root: Path, exe: str = "") -> tuple[Path, Path, Path]:
     return kdir, fdir, cad
 
 
+def _member_bytes(name: str) -> bytes:
+    """Archive member content that `verify` accepts: the real notice files, dummy binaries."""
+    if name == "THIRD_PARTY_LICENSES":
+        return pr.THIRD_PARTY_LICENSES.read_bytes()
+    if name == "LICENSE":
+        return (REPO / "LICENSE").read_bytes()
+    return b"x"
+
+
 def _native(name: str) -> Path:
     crate = "xiryu-kernel" if name in ("xiryu-kernel", "xiryu-tt") else "xiryu-forge-rs"
     for prof in ("release", "debug"):
@@ -176,6 +185,75 @@ class ArchiveLayoutTest(unittest.TestCase):
                         with self.assertRaisesRegex(pr.PackagingError, f"no section for: {re.escape(component)}$"):
                             pr.package("linux-x86_64", kdir, fdir, cad, root / "o")
 
+    def _package_with_licenses(self, root: Path, text: str) -> None:
+        kdir, fdir, cad = _fake_inputs(root)
+        broken = root / "THIRD_PARTY_LICENSES"
+        broken.write_text(text, encoding="utf-8")
+        with mock.patch.object(pr, "THIRD_PARTY_LICENSES", broken):
+            pr.package("linux-x86_64", kdir, fdir, cad, root / "o")
+
+    def test_package_refuses_a_section_without_its_license_text(self) -> None:
+        """Fault injection: keep every heading but drop a section's body (license text)."""
+        text = pr.THIRD_PARTY_LICENSES.read_text(encoding="utf-8")
+        lines = text.split("\n")
+        heads = [i for i, l in enumerate(lines) if l.split("  (")[0].strip() in pr.LICENSE_COMPONENTS]
+        self.assertEqual(len(heads), len(pr.LICENSE_COMPONENTS))
+        for k, i in enumerate(heads):
+            name = lines[i].split("  (")[0].strip()
+            end = heads[k + 1] if k + 1 < len(heads) else len(lines)
+            with self.subTest(component=name), tempfile.TemporaryDirectory() as td:
+                stub = lines[:i + 1] + ["", "License:  (text removed)", ""] + lines[end:]
+                with self.assertRaisesRegex(pr.PackagingError, f"section {re.escape(repr(name))} has no license text"):
+                    self._package_with_licenses(Path(td), "\n".join(stub))
+
+    def test_package_refuses_a_crate_entry_without_its_license_text(self) -> None:
+        text = pr.THIRD_PARTY_LICENSES.read_text(encoding="utf-8")
+        m = re.search(r"(?ms)^(=== gimli .*?\n)(.*?)(?=^=== )", text)
+        assert m is not None
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(pr.PackagingError, "entry '=== gimli .* has no license text"):
+                self._package_with_licenses(Path(td), text.replace(m.group(0), m.group(1) + "\n(removed)\n\n"))
+
+    def test_package_refuses_a_missing_license_text_marker(self) -> None:
+        """Fail closed: a [LICENSE-TEXT-MISSING] marker anywhere blocks packaging."""
+        text = pr.THIRD_PARTY_LICENSES.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(pr.PackagingError, re.escape(pr.LICENSE_TEXT_MISSING)):
+                self._package_with_licenses(Path(td), text + f"\n{pr.LICENSE_TEXT_MISSING} musl COPYRIGHT\n")
+
+    def test_verify_rejects_archived_license_files_that_differ(self) -> None:
+        """Fault injection: an archive whose notice files are empty or edited is refused."""
+        plat = "linux-x86_64"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for name in pr.TEXT_FILES:
+                for content in (b"", _member_bytes(name)[: len(_member_bytes(name)) // 2]):
+                    with self.subTest(member=name, size=len(content)):
+                        entries = [
+                            (n, content if n == name else _member_bytes(n),
+                             0o755 if n in pr.binary_names(plat) else 0o644, tarfile.REGTYPE)
+                            for n in pr.expected_members(plat)
+                        ]
+                        a = self._tar(root / "xiryu-linux-x86_64.tar.gz", entries)
+                        with self.assertRaisesRegex(pr.PackagingError, f"{name} differs from"):
+                            pr.verify(a)
+            z = root / "xiryu-windows-x86_64.zip"
+            with zipfile.ZipFile(z, "w") as zf:
+                for n in pr.expected_members("windows-x86_64"):
+                    zf.writestr(n, b"" if n == "THIRD_PARTY_LICENSES" else _member_bytes(n))
+            with self.assertRaisesRegex(pr.PackagingError, "THIRD_PARTY_LICENSES differs from"):
+                pr.verify(z)
+
+    def test_package_refuses_rust_binary_with_unlisted_crate(self) -> None:
+        """Fault injection: a Rust binary that embeds an unlisted crate path is not packaged."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kdir, fdir, cad = _fake_inputs(root)
+            with open(kdir / "xiryu-tt", "ab") as fh:
+                fh.write(b"# /rust/deps/gimli-0.34.0/src/lib.rs /rust/deps/evil-1.0.0/src/lib.rs\n")
+            with self.assertRaisesRegex(pr.PackagingError, "xiryu-tt: crate 'evil' is not in THIRD_PARTY_LICENSES"):
+                pr.package("linux-x86_64", kdir, fdir, cad, root / "o")
+
     def _tar(self, path: Path, entries: list[tuple[str, bytes, int, bytes]]) -> Path:
         with tarfile.open(path, "w:gz") as tf:
             for name, data, mode, kind in entries:
@@ -193,7 +271,7 @@ class ArchiveLayoutTest(unittest.TestCase):
         return path
 
     def test_verify_rejects_extra_missing_symlink_dir_and_nonexec(self) -> None:
-        good = [(n, b"x", 0o755 if n in pr.binary_names("linux-x86_64") else 0o644, tarfile.REGTYPE)
+        good = [(n, _member_bytes(n), 0o755 if n in pr.binary_names("linux-x86_64") else 0o644, tarfile.REGTYPE)
                 for n in pr.expected_members("linux-x86_64")]
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -362,23 +440,73 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         self.assertIn("Armin Biere", text)
         self.assertIn("THE SOFTWARE IS PROVIDED \"AS IS\"", text)
 
-    def test_third_party_licenses_cover_std_crates_in_built_binaries(self) -> None:
-        """Every crates.io crate whose source path the Rust toolchain embedded in the built
-        binaries (std's dependencies: gimli, addr2line, hashbrown, ...) has an entry. A new
-        toolchain that links another crate fails here until THIRD_PARTY_LICENSES lists it."""
+    def test_built_binaries_pass_the_license_audit(self) -> None:
+        """The locally built Rust binaries embed std / crates.io source paths, and every one of
+        them is covered by THIRD_PARTY_LICENSES (what `package` enforces on release builds)."""
+        bins = [_native(n) for n in ("xiryu", "xiryu-forge", "xiryu-kernel", "xiryu-tt")]
+        for b in bins:
+            crates, library, bad = pr.embedded_rust_sources(b.read_bytes())
+            with self.subTest(binary=b.name):
+                self.assertIn("std", library, "no /rustc/<sha>/library/std path found; parser out of date?")
+                self.assertTrue(crates, "no crates.io source path found; parser out of date?")
+                self.assertEqual(bad, set())
+        pr.audit_rust_binaries(bins, pr.THIRD_PARTY_LICENSES.read_text(encoding="utf-8"))
+
+
+class EmbeddedRustSourceParserTest(unittest.TestCase):
+    SHA = "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf"
+
+    def _scan(self, *paths: str) -> tuple[set[str], set[str], set[str]]:
+        # Rust string data is not NUL-terminated: paths sit next to unrelated bytes.
+        return pr.embedded_rust_sources(b"\x00junk".join(p.encode() for p in paths) + b"tail")
+
+    def test_path_forms(self) -> None:
+        cases = {
+            "remapped deps": ("/rust/deps/gimli-0.34.0/src/read/mod.rs", "gimli"),
+            "remapped registry": ("/cargo/registry/25cdd57fae9f0462/addr2line-0.27.1/src/lib.rs", "addr2line"),
+            "plain registry (linux)": (
+                "/home/u/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/miniz_oxide-0.9.1/src/inflate/core.rs",
+                "miniz_oxide"),
+            "plain registry (windows)": (
+                "C:\\Users\\u\\.cargo\\registry\\src\\index.crates.io-1949cf8c6b5b557f\\memchr-2.8.3\\src\\lib.rs",
+                "memchr"),
+            "remapped deps, windows tail": ("/rust/deps\\rustc-demangle-0.1.28\\src\\v0.rs", "rustc-demangle"),
+            "pre-release version": ("/rust/deps/wasip2-1.0.4+wasi-0.2.12/src/lib.rs", "wasip2"),
+            "dir name glued to the next string": ("/rust/deps/cfg-if-1.0.4clang", "cfg-if"),
+        }
+        for why, (path, crate) in cases.items():
+            with self.subTest(why=why):
+                self.assertEqual(self._scan(path), ({crate}, set(), set()))
+
+    def test_library_paths(self) -> None:
+        crates, library, bad = self._scan(
+            f"/rustc/{self.SHA}/library/core/src/fmt/mod.rs",
+            f"/rustc/{self.SHA}/library/std/src/../../backtrace/src/symbolize/gimli.rs",
+            f"/rustc/{self.SHA}\\library\\alloc\\src\\vec\\mod.rs",
+        )
+        self.assertEqual((crates, library, bad), (set(), {"core", "std", "backtrace", "alloc"}, set()))
+
+    def test_unparseable_paths_are_reported(self) -> None:
+        for path in ("/rust/deps/notacrate/src/lib.rs", "/rust/deps/", "/cargo/registry/abc/x-1/src/a.rs"):
+            with self.subTest(path=path):
+                self.assertNotEqual(self._scan(path)[2], set())
+
+    def test_audit_fails_on_unknown_mixed_with_known(self) -> None:
         text = pr.THIRD_PARTY_LICENSES.read_text(encoding="utf-8")
-        pat = re.compile(rb"(?:/rust/deps|/cargo/registry/[0-9a-f]+)/([A-Za-z0-9_-]+?)-\d+\.\d+\.\d+")
-        found: dict[str, set[str]] = {}
-        for name in ("xiryu", "xiryu-forge", "xiryu-kernel", "xiryu-tt"):
-            for crate in pat.findall(_native(name).read_bytes()):
-                found.setdefault(crate.decode(), set()).add(name)
-        if not found:
-            if sys.platform.startswith("linux"):
-                self.fail("no embedded crate source paths found in the native binaries")
-            self.skipTest("this toolchain embeds no crate source paths")
-        for crate, bins in sorted(found.items()):
-            with self.subTest(crate=crate, binaries=sorted(bins)):
-                self.assertRegex(text, rf"(?m)^=== {re.escape(crate)} ")
+        with tempfile.TemporaryDirectory() as td:
+            b = Path(td) / "xiryu"
+            ok = [f"/rustc/{self.SHA}/library/std/src/lib.rs", "/rust/deps/gimli-0.34.0/src/lib.rs"]
+            b.write_bytes(b"\x00".join(p.encode() for p in ok))
+            pr.audit_rust_binaries([b], text)
+            for extra, why in (
+                ("C:\\x\\.cargo\\registry\\src\\index.crates.io-1\\evil-1.0.0\\src\\lib.rs", "crate 'evil'"),
+                (f"/rustc/{self.SHA}/library/windows-sys/src/lib.rs", "library/windows-sys is not covered"),
+                ("/rust/deps/???/src/lib.rs", "unparseable"),
+            ):
+                with self.subTest(extra=extra):
+                    b.write_bytes(b"\x00".join(p.encode() for p in ok + [extra]))
+                    with self.assertRaisesRegex(pr.PackagingError, why):
+                        pr.audit_rust_binaries([b], text)
 
 
 class PreCommitHooksTest(unittest.TestCase):
