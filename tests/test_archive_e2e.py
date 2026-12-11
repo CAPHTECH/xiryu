@@ -1,0 +1,206 @@
+"""Issue #43: the archive-only E2E (tests/archive_e2e.py) against an archive packed from the local build.
+
+The archive is packed with `packaging/package_release.py package` from the built `xiryu-kernel` /
+`xiryu-forge-rs` binaries and the CaDiCaL the suite uses, then checked in all three phases (`--quick`:
+the Python DSFL gate runs of phase C are left out; release.yml runs them). Fault injection: an
+archive missing a file, a broken bundled tool behind a native row, and a README whose coverage
+table or demo drifted are all reported.
+"""
+from __future__ import annotations
+
+import io
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+if _TESTS_DIR not in sys.path:
+    sys.path.insert(0, _TESTS_DIR)
+
+from helpers import REPO, cadical_path, requires_cadical, requires_kernel
+
+import archive_e2e as e2e
+import package_release as pkg
+
+_EXE = ".exe" if sys.platform == "win32" else ""
+
+
+def host_platform() -> str:
+    system, machine = platform.system(), platform.machine().lower()
+    arch = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}.get(machine, machine)
+    name = {"Linux": "linux", "Darwin": "darwin", "Windows": "windows"}.get(system, system.lower())
+    return f"{name}-{arch}"
+
+
+def build_dirs() -> tuple[Path, Path]:
+    """(kernel dir, forge dir) of one cargo profile that has all four binaries (release first)."""
+    for prof in ("release", "debug"):
+        k = REPO / "xiryu-kernel" / "target" / prof
+        f = REPO / "xiryu-forge-rs" / "target" / prof
+        if all((k / f"{b}{_EXE}").is_file() for b in ("xiryu-kernel", "xiryu-tt")) and all(
+            (f / f"{b}{_EXE}").is_file() for b in ("xiryu", "xiryu-forge")
+        ):
+            return k, f
+    raise AssertionError("xiryu binaries not built (cargo build --release in xiryu-kernel and xiryu-forge-rs)")
+
+
+def repack(src: Path, dst_dir: Path, replace: dict[str, bytes | None]) -> Path:
+    """Copy a .tar.gz archive, dropping (None) or replacing members; same name, so `verify` judges it."""
+    dst = dst_dir / src.name
+    with tarfile.open(src, "r:gz") as tin, tarfile.open(dst, "w:gz") as tout:
+        for m in tin.getmembers():
+            if m.name in replace:
+                if replace[m.name] is None:
+                    continue
+                data = replace[m.name]
+                m.size = len(data)
+                tout.addfile(m, io.BytesIO(data))
+            else:
+                tout.addfile(m, tin.extractfile(m))
+    return dst
+
+
+@requires_cadical
+@requires_kernel
+class ArchiveE2ETest(unittest.TestCase):
+    maxDiff = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls._td = tempfile.TemporaryDirectory(prefix="xiryu-archive-test-")
+        cls.tmp = Path(cls._td.name)
+        cls.platform = host_platform()
+        if cls.platform not in pkg.PLATFORMS:
+            raise AssertionError(f"host platform {cls.platform} has no release archive")
+        kernel_dir, forge_dir = build_dirs()
+        cls.archive = pkg.package(cls.platform, kernel_dir, forge_dir, Path(cadical_path()), cls.tmp / "dist")
+        cls.readme = (REPO / "README.md").read_text(encoding="utf-8")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._td.cleanup()
+
+    def test_archive_passes_all_phases(self):
+        self.assertEqual(e2e.run_e2e(self.archive, REPO, quick=True), [])
+
+    def test_fault_archive_missing_member_is_rejected(self):
+        if pkg.is_windows(self.platform):
+            self.skipTest("repacks a .tar.gz")
+        d = self.tmp / "missing"
+        d.mkdir()
+        probs = e2e.run_e2e(repack(self.archive, d, {"xiryu-tt": None}), REPO, phases="A")
+        self.assertEqual(len(probs), 1, probs)
+        self.assertIn("missing: ['xiryu-tt']", probs[0])
+
+    @unittest.skipIf(os.name == "nt", "the stand-in tool is a POSIX shell script")
+    def test_fault_broken_tool_behind_native_row_is_caught(self):
+        # xiryu-tt still answers the protocol handshake but refuses every proof: only `prove` breaks.
+        fake = b'#!/bin/sh\nif [ "$1" = --protocol ]; then echo "xiryu-tt protocol 2"; exit 0; fi\nexit 1\n'
+        d = self.tmp / "broken"
+        d.mkdir()
+        probs = e2e.run_e2e(repack(self.archive, d, {"xiryu-tt": fake}), REPO, phases="A")
+        self.assertTrue(probs)
+        self.assertTrue(all("native `prove`" in p for p in probs), probs)
+
+    def test_fault_readme_drift_is_caught(self):
+        # A new native row without an archive case, a row flipped to delegated, and a wrong demo exit code.
+        added = self.readme.replace(
+            "| `domain init` | native |", "| `domain gc` | native | |\n| `domain init` | native |", 1
+        )
+        flipped = self.readme.replace("| `domain init` | native |", "| `domain init` | delegated |", 1)
+        demo = self.readme.replace("[domain-extract] Wrote examples/infra/tf_split_sg_extracted.dsl\n$ echo $?\n0",
+                                   "[domain-extract] Wrote examples/infra/tf_split_sg_extracted.dsl\n$ echo $?\n3", 1)
+        for label, text, want in (
+            ("added", added, "phase A native: README native rows"),
+            ("flipped", flipped, "phase A fail-closed: README delegated rows"),
+            ("demo", demo, "phase A demo:"),
+        ):
+            with self.subTest(label):
+                self.assertNotEqual(text, self.readme)
+                probs = e2e.run_e2e(self.archive, None, phases="A", readme=text)
+                self.assertTrue(any(p.startswith(want) for p in probs), probs)
+
+
+
+_ENV_STUB = """import os
+print(os.environ.get("XIRYU_KERNEL", "<unset>"))
+print(os.environ.get("XIRYU_TT", "<unset>"))
+"""
+
+
+@unittest.skipIf(os.name == "nt", "copies the native binary next to POSIX stand-in kernels")
+class DelegationHandsArchiveKernelsTest(unittest.TestCase):
+    """The fix phase C found: a delegated run from an unpacked archive gets the archive's kernels
+    (XIRYU_KERNEL / XIRYU_TT), as it already got its cadical, unless the user set them; a checkout
+    build (`xiryu-forge-rs/target/<profile>/xiryu`) hands nothing, so the checkout's newest build wins."""
+
+    def test_sibling_kernels_reach_the_python_fallback(self):
+        _, forge_dir = build_dirs()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            home = root / "home"
+            home.mkdir()
+            (home / "xiryu.py").write_text(_ENV_STUB, encoding="utf-8")
+            bindir = root / "bin"
+            bindir.mkdir()
+            shutil.copy2(forge_dir / "xiryu", bindir / "xiryu")
+            for n in ("xiryu-kernel", "xiryu-tt"):
+                (bindir / n).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                os.chmod(bindir / n, 0o755)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("XIRYU_")}
+            env.update({"XIRYU_HOME": str(home), "XIRYU_PYTHON": sys.executable})
+
+            def seen(exe, **extra):
+                p = subprocess.run([str(exe), "refine", "a", "b", "c"], env={**env, **extra}, cwd=root,
+                                   capture_output=True, text=True, timeout=60)
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                return p.stdout.splitlines()
+
+            got = seen(bindir / "xiryu")
+            self.assertEqual([Path(x).resolve() for x in got],
+                             [(bindir / "xiryu-kernel").resolve(), (bindir / "xiryu-tt").resolve()])
+            self.assertEqual(seen(bindir / "xiryu", XIRYU_KERNEL="/explicit/k", XIRYU_TT="/explicit/t"),
+                             ["/explicit/k", "/explicit/t"])
+            self.assertEqual(seen(forge_dir / "xiryu"), ["<unset>", "<unset>"])
+            (bindir / "xiryu-tt").unlink()
+            self.assertEqual(seen(bindir / "xiryu")[1], "<unset>")
+
+
+class WorkflowWiringTest(unittest.TestCase):
+    """release.yml runs the archive E2E on every native platform and darwin-x86_64 under Rosetta 2;
+    ci.yml has a manual-only macOS arm64 full suite. No workflow is scheduled."""
+
+    def test_wiring(self):
+        wf = REPO / ".github" / "workflows"
+        rel = (wf / "release.yml").read_text(encoding="utf-8")
+        ci = (wf / "ci.yml").read_text(encoding="utf-8")
+        self.assertEqual(rel.count('python tests/archive_e2e.py "$a" --home .'), 2)
+        self.assertIn("if: matrix.platform == 'darwin-x86_64'", rel)
+        self.assertIn("arch -x86_64 /usr/bin/true", rel)
+        for text in (rel, ci):
+            self.assertNotIn("schedule:", text)
+        try:
+            import yaml  # type: ignore
+        except ImportError:
+            self.assertIn("full-suite-macos:", ci)
+            return
+        job = yaml.safe_load(ci)["jobs"]["full-suite-macos"]
+        self.assertEqual(job["runs-on"], "macos-latest")
+        self.assertEqual(job["if"], "github.event_name == 'workflow_dispatch'")
+        runs = "\n".join(s.get("run", "") for s in job["steps"])
+        self.assertIn("python3 tests/run_tests.py -v --top-slow 25", runs)
+        self.assertIn('grep -Fq "skipped=0"', runs)
+        steps = yaml.safe_load(rel)["jobs"]["build"]["steps"]
+        smoke = next(s for s in steps if s.get("name", "").startswith("Smoke-test archive"))
+        self.assertEqual(smoke["if"], "matrix.native_exec")
+        self.assertIn("tests/archive_e2e.py", smoke["run"])
+
+
+if __name__ == "__main__":
+    unittest.main()

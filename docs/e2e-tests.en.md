@@ -1,0 +1,84 @@
+# End-to-end tests (Issue #43)
+
+Three end-to-end checks sit on top of the unit and contract tests. They cover the release archive, macOS,
+and the loop an agent runs with the `--json` output.
+
+## 1. Release archive on its own (`tests/archive_e2e.py`)
+
+```bash
+# Build the archive from local binaries (any CaDiCaL binary works for a local run)
+python3 packaging/package_release.py package --platform linux-x86_64 \
+  --kernel-dir xiryu-kernel/target/release --forge-dir xiryu-forge-rs/target/release \
+  --cadical "$(command -v cadical)" --out-dir dist
+python3 tests/archive_e2e.py dist/xiryu-linux-x86_64.tar.gz --home .          # all phases
+python3 tests/archive_e2e.py dist/xiryu-linux-x86_64.tar.gz --phases A        # archive only
+```
+
+The script checks the archive's member set, unpacks it into an empty temporary directory that is not
+inside any checkout, and runs only the unpacked binaries.
+
+| Phase | Environment | What must hold |
+| :--- | :--- | :--- |
+| A | no checkout, no Python on `PATH`, no `XIRYU_*`, no `cadical` on `PATH` | The README 60-second demo (`<!-- readme-demo -->`) prints exactly the README's stdout and exit codes. This covers the built-in declarative templates `cluster` / `config_policy` and `domain extract terraform`. Every **native** row of the README `cli-coverage` table runs with a pinned exit code and output (`forge` / `domain new --declarative` use `cat` / `cmd /c type` as the LLM). Every **delegated** row fails closed with exit 2, empty stdout and a message that names the missing checkout. |
+| B | `--home`: a stub `xiryu.py` that records its argv, plus Python | The probes of `tests/test_cli_coverage.py`, run against the archive binary. Every row is native or delegated as the table says. A delegated run's argv, stdout, stderr and exit code pass through unchanged. |
+| C | `--home`: a clean copy of `xiryu.py`, `xiryu-forge/` and `domains/` with no built binaries (the state right after `git clone`), plus Python | The delegated rows run for real on the archive's kernels and solver. Exit codes 0 / 1 / 3 / 5 pass through. Runs with deterministic output print exactly what `python3 xiryu.py` prints. |
+
+A native row in the README with no case in `NATIVE_CASES` makes the check fail. So does a delegated row
+with no case in `FAIL_CLOSED` / `REAL_DELEGATED`. Add a case when you add a row.
+
+`domain new` (Python DSFL) does not run in phases A and C. It needs two different LLM answers, which a
+canned non-Python LLM cannot give, and in phase C it would also write into the checkout. Phase B checks
+its delegation.
+
+Phase C found a bug, which this change fixes. When a delegated command ran from an unpacked archive with
+`XIRYU_HOME` set to a plain checkout, the Python fallback could not find `xiryu-kernel` / `xiryu-tt`, and
+`check --json-out`, `refine` and `structure` exited 2 with `kernel binary not built`. The native binary now
+passes the kernels next to it to the fallback as `XIRYU_KERNEL` / `XIRYU_TT`, as it already did with
+`cadical`. It does this only when the variables are unset and the binary is not a checkout build.
+
+**Where it runs.** In `release.yml`, the smoke step runs it after `package_release.py smoke` on
+`linux-x86_64`, `linux-aarch64`, `darwin-aarch64` and `windows-x86_64`. The `--fast` suite runs it through
+`tests/test_archive_e2e.py` against an archive packed from the local build. That run uses `--quick`, which
+leaves out the three phase C runs that start a Python DSFL gate (10-20 s each with a cold gate cache).
+
+**darwin-x86_64.** `macos-latest` is an arm64 runner. A separate step checks that the built binaries are
+x86_64 only (`lipo -archs`). It then runs the smoke test and this E2E under Rosetta 2, which it installs
+with `softwareupdate --install-rosetta` if it is missing. If Rosetta is not available, the step fails; it is
+not skipped. The step does not run on real x86_64 hardware: Rosetta translation is what it checks.
+
+## 2. macOS full suite (`ci.yml` `full-suite-macos`)
+
+This job is manual only (Actions → CI → Run workflow, `workflow_dispatch`), with no schedule. It runs the
+same steps as the Linux `full-suite` on `macos-latest` (arm64) with Homebrew's `cadical`: the full
+`run_tests.py` with `skipped=0`, the Python DSFL gates and the differential suite. The step summary records
+the wall time, the 25 slowest tests and any failed or skipped test, so timing and flaky tests can be
+compared across runs.
+
+## 3. Agent self-correction loop (`tests/test_agent_loop_e2e.py`, in `--fast`)
+
+A deterministic stand-in for an agent (no LLM) follows the self-correction loop of `skills/xiryu/SKILL.md`
+and decides each step from JSON fields only:
+
+1. `check --json`, then read `status`, `violated[].id` / `expr` and `trace` (`initial` + `changes`).
+2. Replay the counterexample on a small implementation model to get the action of each step. Then
+   `trace check --json` must report `PROPERTY_VIOLATED` (exit 1) for the same property id.
+3. Fix: `forbid X and not Y` was violated after the action that set `X`, so that action's guard now
+   requires `Y`, in both the spec and the implementation. Each property gets at most 3 fixes.
+4. Repeat until `VERIFIED`, then report `scope` / `unmodeled` verbatim.
+5. Regression: each old counterexample is `INVALID_TRACE` / `GUARD_FALSE` (exit 5) against the fixed
+   spec, the fixed implementation refuses it, and its happy path `CONFORMS` (exit 0).
+
+The loop runs through both `python3 xiryu.py` and the native binary (which hands `--json` and `trace` to
+`xiryu.py`).
+
+## Fault injection
+
+| Test | Fault | Caught as |
+| :--- | :--- | :--- |
+| `test_archive_e2e` | archive without `xiryu-tt` | `archive: ... missing: ['xiryu-tt']` |
+| `test_archive_e2e` | `xiryu-tt` replaced by a script that passes the protocol handshake and refuses every proof | only the native `prove` row fails (exit 1, want 0) |
+| `test_archive_e2e` | README: a native row with no case / `domain init` flipped to delegated / a wrong demo exit code | `phase A native: README native rows ...` / `phase A fail-closed: ...` / `phase A demo: ...` |
+| `test_archive_e2e` | native binary without the kernel hand-off | `DelegationHandsArchiveKernelsTest` fails; phase C reports `check --json-out`, `refine` and `structure` exiting 2 |
+| `test_agent_loop_e2e` | `check --json` result without `violated` | `LoopError: VIOLATION without a 'violated' property` |
+| `test_agent_loop_e2e` | counterexample trace missing its last step | `LoopError: counterexample not reproduced` (`trace check` says `CONFORMS`) |
+| `test_agent_loop_e2e` | fix applied to the spec only | `LoopError: the fixed implementation still takes the counterexample run` |

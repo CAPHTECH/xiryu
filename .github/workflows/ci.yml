@@ -296,6 +296,96 @@ jobs:
           python3 -m unittest discover -s tests/differential -v 2>&1 | tee "$out"
           ! grep -Fq "skipped=" "$out"
 
+  full-suite-macos:
+    name: Full macOS Test Suite (arm64)
+    # Manual only (no scheduled runs): Actions → CI → Run workflow (Issue #43). The step summary
+    # records the wall time, the slowest tests and any failed / skipped test.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            xiryu-kernel/target
+            xiryu-forge-rs/target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+
+      - name: Install CaDiCaL
+        run: brew install cadical
+
+      - name: Build and test Rust kernels and xiryu-forge
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          cd xiryu-kernel
+          XIRYU_REQUIRE_CADICAL=1 cargo test
+          cargo build --release
+          cd ../xiryu-forge-rs
+          cargo test --workspace
+          cargo build --release
+
+      - name: Verify solver and kernel binaries
+        run: |
+          set -euo pipefail
+          command -v cadical
+          test -x xiryu-kernel/target/release/xiryu-kernel
+          test -x xiryu-kernel/target/release/xiryu-tt
+          test -x xiryu-forge-rs/target/release/xiryu-forge
+
+      - name: Run full unittest suite
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_REQUIRE_RUST_FORGE: "1"
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          status=0
+          python3 tests/run_tests.py -v --top-slow 25 2>&1 | tee "$out" || status=$?
+          {
+            echo "### Full macOS arm64 suite"
+            echo '```'
+            grep -E '^\[run_tests\] Ran |^ +[0-9]+\.[0-9]+s ' "$out" || true
+            grep -E '^\[[0-9]+/[0-9]+\] (FAIL|ERROR|SKIPPED)' "$out" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$status" -eq 0
+          grep -Fq "skipped=0" "$out"
+
+      - name: Run full Python DSFL domain gates
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_REQUIRE_RUST_FORGE: "1"
+        run: |
+          set -euo pipefail
+          python3 xiryu.py domain check approval_flow
+          python3 xiryu.py domain check sql_migration
+
+      - name: Run differential test suite
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_REQUIRE_RUST_FORGE: "1"
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python3 -m unittest discover -s tests/differential -v 2>&1 | tee "$out"
+          ! grep -Fq "skipped=" "$out"
+
   verify-windows:
     name: Native Windows Smoke (x86_64-pc-windows-msvc)
     runs-on: windows-latest
