@@ -2342,7 +2342,8 @@ _CACHE_PROBE_EXTRA_ROUNDS = 3
 # Per-child CPU budget in *reference-host* seconds. Each probe child measures how fast its own
 # interpreter runs right now (a fixed pure-Python calibration loop, re-sampled as it works) and
 # scales the budget by the median slowdown against `_CACHE_PROBE_CALIB_REF_S`, clamped to
-# [1, _CACHE_PROBE_MAX_SLOWDOWN]. A raw CPU-second budget made cacheability depend on host speed
+# [1, _CACHE_PROBE_MAX_SLOWDOWN]; all CPU time since the child started counts as used
+# (see `_CACHE_PROBE_BUDGET_CODE`). A raw CPU-second budget made cacheability depend on host speed
 # and load (SMT siblings, memory-bandwidth contention, slower CI cores): an ordinary domain such as
 # sql_migration overran 3.0 raw CPU s on slow or loaded hosts, was never cached, and every later
 # `check --domain` re-ran the full live gate (issue #57). Never affects gate pass/fail.
@@ -2352,6 +2353,77 @@ _CACHE_PROBE_MAX_SLOWDOWN = 8.0
 _CACHE_PROBE_CALIB_INTERVAL_S = 0.1
 _CACHE_PROBE_WALL_MIN_S = 60.0
 _CACHE_PROBE_COMPARE_BUDGET_S = 2.0
+# Spliced into `_CACHE_PROBE_CODE` (and exec'd on its own by tests with a fake clock / unit).
+_CACHE_PROBE_BUDGET_CODE = """
+import gc as _gc, time as _time
+
+def _cal_unit():
+    # Allocates no GC-tracked objects per iteration, so its cost does not grow with the domain's heap.
+    acc = {}
+    for i in range(4000):
+        k = str(i * 7919 % 4001)
+        acc[k] = acc.get(k, 0) + len(k)
+    sorted(acc)
+
+def _clock_step(clock):
+    # Smallest observed tick of `clock` (ns-us on Linux/macOS, ~15.6 ms on Windows); 0.0 if frozen.
+    t0 = clock()
+    t1 = t0
+    for _ in range(1000000):
+        t1 = clock()
+        if t1 != t0:
+            break
+    t2 = t1
+    for _ in range(1000000):
+        t2 = clock()
+        if t2 != t1:
+            break
+    return t2 - t1 if t2 > t1 else 0.0
+
+def _make_cpu_budget(budget_s, ref_s, max_slowdown, interval_s, clock=None, unit=None, initial_samples=5):
+    # Returns (over_budget, state). The budget is only *scaled*, never offset: every CPU second
+    # since `start` -- domain work, GC, and the calibration loop itself -- counts as used, so no
+    # domain work can be excluded from the budget. GC is paused inside the timed calibration
+    # window, so no collection (domain __del__ / gc callbacks) can inflate the measured slowdown.
+    clock = clock or _time.process_time
+    unit = unit or _cal_unit
+    state = {"start": clock(), "factor": 1.0, "next": 0.0, "samples": []}
+    # Time enough unit runs per sample to span several clock ticks (coarse Windows process clock).
+    min_span = 4.0 * _clock_step(clock)
+
+    def calibrate():
+        was_enabled = _gc.isenabled()
+        _gc.disable()
+        try:
+            n = 0
+            t0 = clock()
+            while True:
+                unit()
+                n += 1
+                dt = clock() - t0
+                if (dt > 0.0 and dt >= min_span) or n >= 256:
+                    break
+        finally:
+            if was_enabled:
+                _gc.enable()
+        if dt > 0.0:
+            samples = state["samples"]
+            samples.append(dt / n)
+            med = sorted(samples)[len(samples) // 2]
+            state["factor"] = min(max(med / ref_s, 1.0), max_slowdown)
+        state["next"] = clock() + max(interval_s, 10.0 * max(dt, 0.0))
+
+    def over_budget():
+        now = clock()
+        if now >= state["next"]:
+            calibrate()
+            now = clock()
+        return now - state["start"] >= budget_s * state["factor"]
+
+    for _ in range(initial_samples):
+        calibrate()
+    return over_budget, state
+"""
 _CACHE_PROBE_CODE = """
 import hashlib, importlib.util, json, os, pathlib, random, secrets, sys, time
 sys.dont_write_bytecode = True
@@ -2379,34 +2451,7 @@ def _canon_sem_expr(e, depth=0):
         return [op, *children]
     return e
 
-_cal_samples, _cal_state = [], {"cpu": 0.0, "factor": 1.0, "next": 0.0, "start": 0.0}
-
-def _cal_unit():
-    # Allocates no GC-tracked objects per iteration, so its cost does not grow with the domain's heap.
-    acc = {}
-    for i in range(4000):
-        k = str(i * 7919 % 4001)
-        acc[k] = acc.get(k, 0) + len(k)
-    sorted(acc)
-
-def _calibrate():
-    t = time.process_time()
-    _cal_unit()
-    dt = time.process_time() - t
-    _cal_state["cpu"] += dt
-    _cal_samples.append(dt)
-    med = sorted(_cal_samples)[len(_cal_samples) // 2]
-    _cal_state["factor"] = min(max(med / float(cfg["cpu_calib_ref_s"]), 1.0), float(cfg["cpu_max_slowdown"]))
-
-def over_budget():
-    now = time.process_time()
-    if now >= _cal_state["next"]:
-        _calibrate()
-        now = time.process_time()
-        _cal_state["next"] = now + float(cfg["cpu_calib_interval_s"])
-    used = now - _cal_state["start"] - _cal_state["cpu"]
-    return used >= float(cfg["cpu_budget_s"]) * _cal_state["factor"]
-
+""" + _CACHE_PROBE_BUDGET_CODE + """
 def _canonical_sem_json_hash(res):
     if not isinstance(res, dict):
         return None
@@ -2513,10 +2558,10 @@ def eval_one(tr, rr, txt):
     return tx_out, raw_tx, ev_out, sm_out, raw_sem
 
 try:
-    _cal_state["start"] = time.process_time()
-    for _ in range(5):
-        _calibrate()
-    _cal_state["next"] = time.process_time() + float(cfg["cpu_calib_interval_s"])
+    over_budget, _budget_state = _make_cpu_budget(
+        float(cfg["cpu_budget_s"]), float(cfg["cpu_calib_ref_s"]),
+        float(cfg["cpu_max_slowdown"]), float(cfg["cpu_calib_interval_s"]),
+    )
     rng = random.Random(secrets.randbits(64))
     if cfg["proc_idx"] > 0:
         scramble(rng)
