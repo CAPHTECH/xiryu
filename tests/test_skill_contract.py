@@ -327,7 +327,7 @@ class SkillContractTest(unittest.TestCase):
                 lambda b: schema_problems(b, self.check_doc, self.trace_doc, self.domain_doc, self.guard_doc),
             ),
             "dropped guard JSON unit key": (
-                self.block.replace("`unit, files, files_not_applicable, outcome, exit_code`", "`unit, files, outcome, exit_code`"),
+                self.block.replace("`unit, files, files_not_applicable, files_skipped, outcome, exit_code`", "`unit, files, outcome, exit_code`"),
                 lambda b: schema_problems(b, self.check_doc, self.trace_doc, self.domain_doc, self.guard_doc),
             ),
             "nonexistent guard flag": (

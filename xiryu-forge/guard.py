@@ -1153,18 +1153,29 @@ def _is_no_verdict(f: Finding) -> bool:
     return f.status not in VERDICT_STATUSES and f.status not in ("NOT_APPLICABLE", "WAIVER EXPIRED") and f.check != "skipped"
 
 
-def unit_records(units: list[Unit], findings: list[Finding], selected_files: dict[str, list[str]]) -> list[dict]:
-    """One record per selected unit. `outcome`: `verdict` (every applicable check VERIFIED / VIOLATION / WAIVED),
-    `no_verdict` (any other status, e.g. ERROR / SPEC ERROR / DOMAIN MISMATCH / INCONCLUSIVE / VACUOUS / REJECTED,
-    or no result at all) or `not_applicable` (no check applies). `files_not_applicable`: files of the unit that
-    the extractor did not read."""
+def unit_records(units: list[Unit], findings: list[Finding], selected_files: dict[str, list[str]],
+                 skipped: list[tuple[str, str]] = (), *, directory_units: bool = False) -> list[dict]:
+    """One record per selected unit. `outcome`: `verdict` (every applicable check VERIFIED / VIOLATION / WAIVED,
+    and no file of the unit skipped), `no_verdict` (any other status, e.g. ERROR / SPEC ERROR / DOMAIN MISMATCH /
+    INCONCLUSIVE / VACUOUS / REJECTED, no result at all, or a skipped file) or `not_applicable` (no check applies
+    and no file skipped). `files_not_applicable`: files of the unit that the extractor did not read.
+    `files_skipped`: selected entries in a directory unit's directory that were not read (symbolic link, Helm
+    chart, unreadable): the checks of a directory unit combine its files (e.g. a PodDisruptionBudget or a
+    NetworkPolicy in another file), so the unit has no verdict without them."""
     by_unit: dict[str, list[Finding]] = {}
     for f in findings:
         by_unit.setdefault(f.unit, []).append(f)
+    skipped_in: dict[str, list[str]] = {}
+    if directory_units:
+        for rel, _why in skipped:
+            skipped_in.setdefault(Path(rel).parent.as_posix(), []).append(rel)
     out: list[dict] = []
     for u in units:
         fs = by_unit.get(u.name, [])
-        if fs and all(f.status == "NOT_APPLICABLE" for f in fs):
+        sk = skipped_in.get(u.name, [])
+        if sk:
+            outcome = "no_verdict"
+        elif fs and all(f.status == "NOT_APPLICABLE" for f in fs):
             outcome = "not_applicable"
         elif fs and all(f.status in VERDICT_STATUSES or f.status == "NOT_APPLICABLE" for f in fs):
             outcome = "verdict"
@@ -1174,8 +1185,9 @@ def unit_records(units: list[Unit], findings: list[Finding], selected_files: dic
             "unit": u.name,
             "files": list(selected_files.get(u.name, u.labels)),
             "files_not_applicable": list(u.not_applicable),
+            "files_skipped": sk,
             "outcome": outcome,
-            "exit_code": max((f.code for f in fs), default=2),
+            "exit_code": max([*(f.code for f in fs), *([2] if sk else [])], default=2),
         })
     return out
 
@@ -1196,6 +1208,10 @@ def guard_scope(pack: Pack, checks: tuple[Check, ...], unit_recs: list[dict], fi
     for f in findings:
         if _is_no_verdict(f) and f.unit in outcome:
             nv[f.status] = nv.get(f.status, 0) + 1
+    with_skip = sum(1 for r in unit_recs if r["files_skipped"])
+    nv_parts = [f"{k} {s} result(s)" for s, k in sorted(nv.items(), key=lambda kv: _order_key(kv[0]))]
+    if with_skip:
+        nv_parts.append(f"{with_skip} unit(s) with a skipped file")
     na_elsewhere = sum(1 for f in findings if f.status == "NOT_APPLICABLE" and outcome.get(f.unit) != "not_applicable")
     na_files = sum(len(r["files_not_applicable"]) for r in unit_recs if r["outcome"] != "not_applicable")
     waived = sum(1 for f in findings if f.status == "WAIVED")
@@ -1207,8 +1223,7 @@ def guard_scope(pack: Pack, checks: tuple[Check, ...], unit_recs: list[dict], fi
     parts = [
         f"guard pack {pack.name} ({len(checks)} check(s){subset}), per unit, each check {bound}: "
         f"{with_verdict} of {n} selected unit(s) with a verdict on every applicable check",
-        f"no verdict: {no_verdict} unit(s)"
-        + (" (" + ", ".join(f"{n} {s}" for s, n in sorted(nv.items(), key=lambda kv: _order_key(kv[0]))) + ")" if nv else ""),
+        f"no verdict: {no_verdict} unit(s)" + (" (" + ", ".join(nv_parts) + ")" if nv_parts else ""),
         f"not applicable: {not_applicable} unit(s)"
         + (f", {na_files} file(s) not read in other units" if na_files else "")
         + (f", {na_elsewhere} check result(s) in other units" if na_elsewhere else ""),
@@ -1369,18 +1384,22 @@ def run_guard_cli(args, *, version: str) -> int:
 
     `--json` (or `--json-out -`): stdout carries only the compact `xiryu-guard/v1` line; the human report is
     not printed and anything the pipeline prints goes to stderr. `--json-out PATH` keeps the human report and
-    writes the same line to PATH. An error before a report exists (invalid pack, waivers, arguments, nothing
-    selected) leaves stdout empty, as for `check --json`, but still writes an error document to `--json-out PATH`
-    (as `--sarif` does), so that a file from an earlier run is never left in place."""
+    writes the same line to PATH. An error before a report exists (invalid pack, waivers, arguments, missing
+    target, nothing selected) leaves stdout empty, as `check --json` does for an unknown domain, but still writes an
+    error document to `--json-out PATH` (as `--sarif` does), so that a file from an earlier run is never left in
+    place. PATH is first written with an error document ("did not finish"), before anything is checked or printed:
+    an unwritable PATH fails the run before a `[guard] Result:` line can be printed."""
     import contextlib
-
-    import agent_output
 
     notifications: list[str] = []
     json_out = getattr(args, "json_out", None)
     to_stdout = bool(getattr(args, "json", False)) or json_out == "-"
     file_out = json_out if json_out not in (None, "-") else None
     try:
+        if file_out is not None:
+            agent_output.write_json_outputs(
+                error_document("guard did not finish: no report was written"), to_stdout=False, file_out=file_out
+            )
         if to_stdout:
             with contextlib.redirect_stdout(sys.stderr):
                 code, doc = _run_guard(args, version=version, notifications=notifications, out=lambda _line: None)
@@ -1405,6 +1424,46 @@ def run_guard_cli(args, *, version: str) -> int:
     if to_stdout or file_out is not None:
         agent_output.write_json_outputs(doc, to_stdout=to_stdout, file_out=file_out)
     return code
+
+
+def json_out_from_argv(argv: list[str]) -> str | None:
+    """`--json-out PATH` of a `guard` command line, read without argparse (for a command line argparse refused).
+
+    The subcommand is the first token that is not an option. Like argparse, the last `--json-out` wins and a
+    unique prefix (`--json-o`) counts; `-` (stdout) and a value that starts with `-` are not a file."""
+    pos = next((i for i, t in enumerate(argv) if not t.startswith("-")), None)
+    if pos is None or argv[pos] != "guard":
+        return None
+    found: str | None = None
+    toks = argv[pos + 1:]
+    i = 0
+    while i < len(toks):
+        t = toks[i]
+        if t == "--":
+            break
+        name, eq, val = t.partition("=")
+        if name.startswith("--json-") and "--json-out".startswith(name):
+            if not eq:
+                val = toks[i + 1] if i + 1 < len(toks) else ""
+                i += 1
+            found = val
+        i += 1
+    if not found or found == "-" or found.startswith("-"):
+        return None
+    return found
+
+
+def write_argv_error_document(argv: list[str], message: str) -> None:
+    """After argparse refused a `guard` command line: replace `--json-out PATH` with an error document, so that
+    a report of an earlier run is not left in place. Best effort; the argparse error is what is reported."""
+    path = json_out_from_argv(argv)
+    if path is None:
+        return
+    try:
+        agent_output.write_json_outputs(error_document(f"invalid arguments: {_first_line(message)}"),
+                                        to_stdout=False, file_out=path)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _run_guard(args, *, version: str, notifications: list[str], out=_out) -> tuple[int, dict]:
@@ -1595,7 +1654,7 @@ def _run_guard(args, *, version: str, notifications: list[str], out=_out) -> tup
                     out(f"[guard] UNUSED waiver #{w.index} ({w.target}, {w.check}): {w.reason}")
     if not units and not disc.skipped:
         out("[guard] Nothing to check: no selected unit contains a changed file")
-    unit_recs = unit_records(units, findings, selected_files)
+    unit_recs = unit_records(units, findings, selected_files, disc.skipped, directory_units=pack.unit == "directory")
     scope, unmodeled = guard_scope(
         pack, checks, unit_recs, findings, excluded=disc.excluded, skipped=len(disc.skipped),
         changed_files=None if not args.changed_files else ("all" if cond_changed else "touched"),

@@ -34,7 +34,7 @@ import guard  # noqa: E402
 
 TOP_KEYS = ["schema", "exit_code", "result", "pack", "scope", "unmodeled", "summary", "waivers", "notes", "units",
             "skipped", "results", "error"]
-UNIT_KEYS = ["unit", "files", "files_not_applicable", "outcome", "exit_code"]
+UNIT_KEYS = ["unit", "files", "files_not_applicable", "files_skipped", "outcome", "exit_code"]
 RESULT_KEYS = ["unit", "check", "entity", "status", "exit_code", "message", "hint", "location", "waiver",
                "expired_waiver"]
 TIMING = re.compile(r"in \d+\.\d+s")
@@ -43,7 +43,9 @@ VERDICT = {"VERIFIED", "VIOLATION", "WAIVED"}
 NO_VERDICT = ("ERROR", "SPEC ERROR", "DOMAIN MISMATCH", "INCONCLUSIVE", "VACUOUS", "REJECTED")
 
 
-def _outcome(statuses: list[str]) -> str:
+def _outcome(statuses: list[str], skipped_files: list[str]) -> str:
+    if skipped_files:
+        return "no_verdict"  # a directory unit's checks combine its files
     if statuses and all(s == "NOT_APPLICABLE" for s in statuses):
         return "not_applicable"
     if statuses and all(s in VERDICT or s == "NOT_APPLICABLE" for s in statuses):
@@ -84,14 +86,21 @@ def guard_report_problems(doc: dict, human: str | None = None) -> list[str]:
     if {r["unit"] for r in results if r["check"] == "skipped"} != skipped_paths:
         p.append("skipped files and their ERROR results differ")
     # every unit's outcome follows from its results; every unit has at least one result
+    directory = (doc.get("pack") or {}).get("unit") == "directory"
     for u in units:
         if not set(u["files_not_applicable"]) <= set(u["files"]):
             p.append(f"unit {u['unit']}: files_not_applicable not among its files")
+        # recomputed from the top-level `skipped` list, not taken from the unit record
+        sk = sorted(x for x in skipped_paths if directory and Path(x).parent.as_posix() == u["unit"])
+        if sorted(u["files_skipped"]) != sk:
+            p.append(f"unit {u['unit']}: files_skipped {u['files_skipped']} != skipped entries in its directory {sk}")
         st = [r["status"] for r in results if r["unit"] == u["unit"]]
         if not st:
             p.append(f"unit {u['unit']} has no result")
-        if u["outcome"] != _outcome(st):
-            p.append(f"unit {u['unit']} outcome {u['outcome']} but results {st}")
+        if u["outcome"] != _outcome(st, sk):
+            p.append(f"unit {u['unit']} outcome {u['outcome']} but results {st}, skipped {sk}")
+        if sk and u["exit_code"] < 2:
+            p.append(f"unit {u['unit']} has a skipped file but exit_code {u['exit_code']}")
     if doc["exit_code"] < max((r["exit_code"] for r in results), default=0):
         p.append("exit_code is below a result's exit code")
     # summary counts
@@ -126,8 +135,11 @@ def guard_report_problems(doc: dict, human: str | None = None) -> list[str]:
         p.append(f"scope `not a proof` prefix wrong for {by['verdict']} unit(s) with a verdict")
     for nv in NO_VERDICT:
         n = sum(1 for r in results if r["status"] == nv and r["check"] != "skipped")
-        if n and f"{n} {nv}" not in sc:
-            p.append(f"scope does not count {n} {nv}")
+        if n and f"{n} {nv} result(s)" not in sc:
+            p.append(f"scope does not count {n} {nv} result(s)")
+    n_skip_units = sum(1 for u in units if u["files_skipped"])
+    if n_skip_units and f"{n_skip_units} unit(s) with a skipped file" not in sc:
+        p.append(f"scope does not count {n_skip_units} unit(s) with a skipped file")
     na_files = sum(len(u["files_not_applicable"]) for u in units if u["outcome"] != "not_applicable")
     if na_files and f"{na_files} file(s) not read in other units" not in sc:
         p.append(f"scope does not count {na_files} not-applicable file(s) inside units")
@@ -151,6 +163,50 @@ def guard_report_problems(doc: dict, human: str | None = None) -> list[str]:
             if hc != counts:
                 p.append(f"human Summary results {hc} != JSON {counts}")
     return p
+
+
+SAFE_COMPOSE = 'services:\n  w:\n    image: x\n    healthcheck:\n      test: ["CMD", "true"]\n'
+K8S_APP_WITH_PDB_AND_POLICY = """\
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-api
+  labels:
+    app: web-api
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: web-api
+  template:
+    metadata:
+      labels:
+        app: web-api
+    spec:
+      containers:
+        - name: web-api
+          image: ghcr.io/example/web-api:1.4.2
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web-api-pdb
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: web-api
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress: []
+"""
 
 
 def _mixed_tree(root: Path) -> None:
@@ -206,7 +262,7 @@ class GuardJsonContractTest(unittest.TestCase):
         # VERIFIED and NOT_APPLICABLE results are in the JSON although the human output (without -v) hides them.
         self.assertIn("VERIFIED", {r["status"] for r in d["results"]})
         self.assertIn("NOT_APPLICABLE", {r["status"] for r in d["results"]})
-        for frag in ("2 of 4 selected unit(s) with a verdict", "no verdict: 1 unit(s) (1 ERROR)",
+        for frag in ("2 of 4 selected unit(s) with a verdict", "no verdict: 1 unit(s) (1 ERROR result(s))",
                      "not applicable: 1 unit(s)", "skipped: 1 selected file(s)", "excluded: 1 file(s)",
                      "waived: 1 violation(s)"):
             self.assertIn(frag, d["scope"])
@@ -235,7 +291,7 @@ class GuardJsonContractTest(unittest.TestCase):
             m["scope"] = m["scope"].replace("not applicable: 1 unit(s)", "not applicable: 0 unit(s)")
 
         def hide_error_count(m):
-            m["scope"] = m["scope"].replace(" (1 ERROR)", "")
+            m["scope"] = m["scope"].replace(" (1 ERROR result(s))", "")
 
         def drop_skipped(m):
             m["skipped"] = []
@@ -307,6 +363,62 @@ class GuardScopeAndErrorsTest(unittest.TestCase):
             self.assertEqual(u["files"], ["app/deploy.yaml", "app/values.yaml"])
             self.assertEqual(u["files_not_applicable"], ["app/values.yaml"], doc)
             self.assertIn("1 file(s) not read in other units", doc["scope"])
+
+    def test_skipped_file_in_a_directory_unit_means_no_verdict(self):
+        """Review of #65: a symlink in a k8s directory unit (to a manifest without PDB / NetworkPolicy) was skipped,
+        but the unit was reported `verdict` and the scope said 1 of 1 with a verdict."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "plain").mkdir()
+            (root / "plain" / "app.yml").write_text(K8S_APP_WITH_PDB_AND_POLICY, encoding="utf-8")
+            os.symlink(REPO / "examples" / "infra" / "fixtures" / "k8s_deploy_unsafe.yml", root / "plain" / "link.yml")
+            p = run_guard("--json-out", "o.json", "k8s", "plain", cwd=root)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            doc = json.loads((root / "o.json").read_text(encoding="utf-8"))
+            self.assertEqual(guard_report_problems(doc, p.stdout), [])
+            [u] = doc["units"]
+            self.assertEqual((u["outcome"], u["exit_code"], u["files_skipped"]), ("no_verdict", 2, ["plain/link.yml"]))
+            self.assertTrue(doc["scope"].startswith("not a proof (no unit has a verdict)"), doc["scope"])
+            self.assertIn("0 of 1 selected unit(s) with a verdict", doc["scope"])
+            self.assertIn("no verdict: 1 unit(s) (1 unit(s) with a skipped file)", doc["scope"])
+            # without the symlink the same unit has a verdict
+            (root / "plain" / "link.yml").unlink()
+            p = run_guard("--json", "k8s", "plain", cwd=root)
+            doc = json.loads(p.stdout)
+            self.assertEqual((p.returncode, doc["units"][0]["outcome"]), (0, "verdict"), p.stderr)
+
+    def test_argparse_error_replaces_a_stale_json_out(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for argv in (["--json-out", "st.json", "--bogus", "compose", "."], ["--json-o=st.json"],
+                         ["compose", ".", "--json-out", "st.json", "--checks"]):
+                with self.subTest(argv=argv):
+                    (root / "st.json").write_text('{"result":"PASS"}\n', encoding="utf-8")
+                    p = run_guard(*argv, cwd=root)
+                    self.assertEqual((p.returncode, p.stdout), (2, ""))
+                    doc = json.loads((root / "st.json").read_text(encoding="utf-8"))
+                    self.assertEqual((doc["result"], doc["exit_code"]), ("ERROR", 2))
+                    self.assertTrue(doc["error"].startswith("invalid arguments: "), doc["error"])
+                    self.assertEqual(guard_report_problems(doc), [])
+        self.assertIsNone(guard.json_out_from_argv(["check", "--json-out", "x.json"]))
+        self.assertIsNone(guard.json_out_from_argv(["guard", "--json-out", "-"]))
+        self.assertIsNone(guard.json_out_from_argv(["guard", "--", "--json-out", "x.json"]))
+        self.assertEqual(guard.json_out_from_argv(["guard", "--json-out", "a", "--json-out=b"]), "b")
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can write a read-only directory")
+    def test_unwritable_json_out_fails_before_any_result_line(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "compose.yml").write_text(SAFE_COMPOSE, encoding="utf-8")
+            (root / "ro").mkdir()
+            (root / "ro").chmod(0o555)
+            try:
+                p = run_guard("--json-out", "ro/o.json", "compose", "compose.yml", cwd=root)
+            finally:
+                (root / "ro").chmod(0o755)
+            self.assertEqual(p.returncode, 2)
+            self.assertNotIn("[guard] Result:", p.stdout)
+            self.assertIn("cannot write ro/o.json", p.stderr)
 
     def test_changed_condition_file_selection_is_stated(self):
         with tempfile.TemporaryDirectory() as td:
@@ -396,7 +508,7 @@ class GuardScopeUnitTest(unittest.TestCase):
         self.assertEqual([r["outcome"] for r in recs], ["verdict", "verdict", "no_verdict", "not_applicable"])
         scope, unmodeled = guard.guard_scope(pack, pack.checks, recs, findings, excluded=3, skipped=2,
                                              changed_files=None, from_stdin=False)
-        for frag in ("2 of 4 selected unit(s) with a verdict", "no verdict: 1 unit(s) (1 INCONCLUSIVE)",
+        for frag in ("2 of 4 selected unit(s) with a verdict", "no verdict: 1 unit(s) (1 INCONCLUSIVE result(s))",
                      "not applicable: 1 unit(s), 1 check result(s) in other units", "skipped: 2 selected file(s)",
                      "excluded: 3 file(s)", "waived: 1 violation(s)"):
             self.assertIn(frag, scope)
@@ -415,7 +527,7 @@ class GuardScopeUnitTest(unittest.TestCase):
                 scope, _ = guard.guard_scope(pack, pack.checks, recs, findings, excluded=0, skipped=0,
                                              changed_files=None, from_stdin=False)
                 self.assertTrue(scope.startswith("not a proof"), scope)
-                self.assertIn(f"no verdict: 1 unit(s) (1 {status})", scope)
+                self.assertIn(f"no verdict: 1 unit(s) (1 {status} result(s))", scope)
 
     def test_a_unit_without_any_result_has_no_verdict(self):
         recs = guard.unit_records([guard.Unit("u", [], ["u"])], [], {})

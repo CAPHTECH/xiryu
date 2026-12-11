@@ -113,8 +113,9 @@ guard run aggregates many (unit, check) results under a pack). Details: [guard.e
 
 - The scope says what a guard verdict covers (per unit, per check, bounded, on the facts the pack's extractor
   read, under the pack's checks) and counts every unit and file that is not covered: units without a verdict
-  (with their ERROR / INCONCLUSIVE / ... counts), not-applicable units and files, skipped and excluded files,
-  and waived violations. It starts with `not a proof` when no unit has a verdict.
+  (with their ERROR / INCONCLUSIVE / ... result counts and the units with a skipped file), not-applicable units
+  and files, skipped and excluded files, and waived violations. A directory unit with a skipped file has no
+  verdict: its checks combine its files. It starts with `not a proof` when no unit has a verdict.
 - The JSON lists every selected unit (`outcome` `verdict` / `no_verdict` / `not_applicable`, and the files the
   extractor did not read), every skipped
   file and every (unit, check) result, including `VERIFIED` and `NOT_APPLICABLE`, which the human report
