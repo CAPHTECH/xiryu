@@ -153,12 +153,15 @@ def main() -> None:
     p_check.add_argument(
         "--full-trace",
         action="store_true",
-        help="Print every trace step as a full state (default: Step 0 full, later steps only changed variables)",
+        help="Print every trace / witness step in full (default: Step 0 full, later steps only changed variables or fields)",
     )
     p_check.add_argument(
         "--json",
         action="store_true",
-        help="Print one compact single-line JSON document (schema xiryu-check/v1) instead of the human output",
+        help=(
+            "Print one compact single-line JSON document (schema xiryu-check/v1; with --domain "
+            "xiryu-domain-check/v1) instead of the human output"
+        ),
     )
     p_check.add_argument(
         "--json-out",
@@ -166,7 +169,7 @@ def main() -> None:
         type=str,
         default=None,
         metavar="PATH",
-        help="Also write the compact xiryu-check/v1 JSON to PATH ('-' = stdout, same as --json)",
+        help="Also write the compact JSON to PATH ('-' = stdout, same as --json)",
     )
     _add_reference_budget_args(p_check)
 
@@ -478,6 +481,11 @@ def main() -> None:
         "--no-cache",
         action="store_true",
         help="Bypass the cached acceptance gate and re-run it live",
+    )
+    p_dom_verify.add_argument(
+        "--full-trace",
+        action="store_true",
+        help="Print every witness / trace step in full (default: Step 0 full, later steps only changed fields)",
     )
     _add_reference_budget_args(p_dom_verify)
 
@@ -801,6 +809,26 @@ def _domain_guard(fn) -> int:
 def _check_domain_specs(args: argparse.Namespace, specs: list, multi: bool) -> int:
     verbose = bool(getattr(args, "verbose", False))
     use_cache = not bool(getattr(args, "no_cache", False))
+    full_trace = bool(getattr(args, "full_trace", False))
+    json_out = getattr(args, "json_out", None)
+    to_stdout = bool(getattr(args, "json", False)) or json_out == "-"
+    file_out = json_out if json_out not in (None, "-") else None
+    if to_stdout:
+        # `--json`: stdout carries only the JSON document; gate and progress lines go to stderr.
+        import contextlib
+
+        with contextlib.redirect_stdout(sys.stderr):
+            items = _verify_domain_items(args, specs, verbose=verbose, use_cache=use_cache)
+        return _domain_json_report(args, items, to_stdout=True, file_out=file_out)
+    items = _verify_domain_items(args, specs, verbose=verbose, use_cache=use_cache)
+    code = _print_domain_items(items, multi=multi, verbose=verbose, full_trace=full_trace)
+    if file_out is not None:
+        # `--json-out PATH`: the human output is kept; the JSON is written to PATH as well.
+        _domain_json_report(args, items, to_stdout=False, file_out=file_out)
+    return code
+
+
+def _verify_domain_items(args: argparse.Namespace, specs: list, *, verbose: bool, use_cache: bool) -> list:
     decl_schema = declarative_domain.is_declarative_domain(args.domain)
     if decl_schema is not None:
         if getattr(args, "reference_memory", None) is not None:
@@ -814,7 +842,7 @@ def _check_domain_specs(args: argparse.Namespace, specs: list, multi: bool) -> i
                 file=sys.stderr,
             )
         budget = _reference_budget(args)
-        items = declarative_domain.verify_declarative_specs(
+        return declarative_domain.verify_declarative_specs(
             decl_schema,
             specs,
             emit_xry=args.emit_xry,
@@ -823,16 +851,18 @@ def _check_domain_specs(args: argparse.Namespace, specs: list, multi: bool) -> i
             require_reference=budget["require_reference"],
             reference_timeout=budget["reference_timeout"],
         )
-    else:
-        items = verify_domain_specs(
-            args.domain,
-            specs,
-            emit_xry=args.emit_xry,
-            auto_steps=args.auto_steps,
-            verbose=verbose,
-            use_cache=use_cache,
-            **_reference_budget(args),
-        )
+    return verify_domain_specs(
+        args.domain,
+        specs,
+        emit_xry=args.emit_xry,
+        auto_steps=args.auto_steps,
+        verbose=verbose,
+        use_cache=use_cache,
+        **_reference_budget(args),
+    )
+
+
+def _print_domain_items(items: list, *, multi: bool, verbose: bool, full_trace: bool) -> int:
     err_stream = sys.stdout if multi else sys.stderr
     worst = 0
     summary: list[tuple[str, str, int]] = []
@@ -852,7 +882,7 @@ def _check_domain_specs(args: argparse.Namespace, specs: list, multi: bool) -> i
             print("[xiryu] ERROR: no result", file=err_stream)
             status_label, code = "ERROR", 2
         else:
-            code = print_domain_check_result(res, verbose=verbose)
+            code = print_domain_check_result(res, verbose=verbose, full_trace=full_trace)
             status_label = res.status
         # Multi-spec: numeric maximum, as for plain `check` (so 3/4 can mask a 2). Exit 0 only if
         # every spec is VERIFIED; 1 only if every spec is VERIFIED or VIOLATION.
@@ -862,6 +892,46 @@ def _check_domain_specs(args: argparse.Namespace, specs: list, multi: bool) -> i
         for safe_path, status_label, code in summary:
             print(f"[xiryu] Summary: exit {code} {status_label}: {safe_path}")
     return worst
+
+
+def _domain_json_report(args: argparse.Namespace, items: list, *, to_stdout: bool, file_out: str | None) -> int:
+    """Compact `xiryu-domain-check/v1` JSON for `check --domain --json` / `--json-out` (Issue #36).
+
+    Every spec becomes one record (errors included). With `--json` and a single spec that failed,
+    the one-line stderr error of the plain CLI is kept (exit 2)."""
+    import agent_output
+
+    full_trace = bool(getattr(args, "full_trace", False))
+    verbose = bool(getattr(args, "verbose", False))
+    records: list[dict] = []
+    errors: list[str] = []
+    for spec_path, res, err in items:
+        label = domain_tv.printable(str(spec_path))
+        line: str | None = None
+        if isinstance(err, XrySpecError):
+            rec = agent_output.domain_error_record(label, "SPEC ERROR", _one_line(err))
+            line = f"[xiryu] SPEC ERROR: {_one_line(err)}"
+        elif err is not None:
+            status = "DOMAIN MISMATCH" if isinstance(err, DomainMismatchError) else "ERROR"
+            rec = agent_output.domain_error_record(label, status, _one_line(err))
+            line = f"[xiryu] ERROR: {_one_line(err)}"
+        elif res is None:
+            rec = agent_output.domain_error_record(label, "ERROR", "no result")
+            line = "[xiryu] ERROR: no result"
+        else:
+            try:
+                rec = agent_output.domain_result_record(label, res, full=full_trace, verbose=verbose)
+            except agent_output.DiffError as e:
+                rec = agent_output.domain_error_record(label, "ERROR", _one_line(e))
+                line = f"[xiryu] ERROR: {_one_line(e)}"
+        if line is not None:
+            errors.append(line)
+        records.append(rec)
+    doc = agent_output.domain_check_document(domain_tv.printable(str(args.domain)), records)
+    agent_output.write_json_outputs(doc, to_stdout=to_stdout, file_out=file_out)
+    if to_stdout and len(items) == 1 and errors:
+        print(errors[0], file=sys.stderr)
+    return doc["exit_code"]
 
 
 def _one_line(e: BaseException) -> str:
@@ -885,8 +955,6 @@ def _dispatch(args: argparse.Namespace) -> None:
             raise XiryuError(
                 "--reference-timeout / --reference-memory / --require-reference / --no-cache / --verbose require --domain"
             )
-        if args.domain and (args.full_trace or args.json or args.json_out is not None):
-            raise XiryuError("--full-trace / --json / --json-out are not supported with --domain")
         if args.domain:
             sys.exit(_domain_guard(lambda: _check_domain_specs(args, args.specs, multi=len(args.specs) > 1)))
         if args.json or args.json_out is not None:

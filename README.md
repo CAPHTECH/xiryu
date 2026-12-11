@@ -29,11 +29,12 @@ property (at least 2 healthy nodes) fails after two interleaved steps:
 $ xiryu check --domain cluster examples/infra/rolling_deploy_unsafe.dsl
 [xiryu] Result: VIOLATION
 [xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)
-Counterexample (confirmed in domain terms):
+Counterexample (confirmed in domain terms): [diff: Step 0 is the full state, later steps list only changed fields; --full-trace for full states]
   Step 0: nodes__0__version=v1 nodes__1__version=v1 nodes__2__version=v1 true={nodes__0__healthy, nodes__1__healthy, nodes__2__healthy}
-  Step 1: --begin_upgrade__2--> nodes__0__version=v1 nodes__1__version=v1 nodes__2__version=v2 true={nodes__0__healthy, nodes__1__healthy}
-  Step 2: --begin_upgrade__1--> nodes__0__version=v1 nodes__1__version=v2 nodes__2__version=v2 true={nodes__0__healthy}
+  Step 1: --begin_upgrade__2--> nodes__2__version=v2 true={nodes__0__healthy, nodes__1__healthy}
+  Step 2: --begin_upgrade__1--> nodes__1__version=v2 true={nodes__0__healthy}
 [xiryu] Detail: cross-checked by explicit search (5 states); 1-step TV passed (9 obligations kernel-checked in 0.10s)
+[xiryu] Scope: one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)
 $ echo $?
 1
 ```
@@ -46,7 +47,8 @@ under weak fairness every node is eventually upgraded and healthy:
 $ xiryu check --domain cluster examples/infra/rolling_deploy_safe.dsl
 [xiryu] Result: VERIFIED
 [xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)
-[xiryu] Detail: INFINITE-STEP VERIFIED (complete LTL, steps=8); cross-checked by explicit search (20 states); 1-step TV passed (18 obligations kernel-checked in 0.19s)
+[xiryu] Detail: INFINITE-STEP VERIFIED (complete LTL, steps=8); cross-checked by explicit search (20 states); 1-step TV passed (18 obligations kernel-checked in 0.21s)
+[xiryu] Scope: unbounded: every fair run (complete LTL, completeness bound 8, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: finite (deadlocking) runs, anything not declared in the spec or not modeled by the DSFL, rule/assume/fairness are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)
 $ echo $?
 0
 ```
@@ -71,6 +73,7 @@ $ xiryu check --domain config_policy examples/infra/tf_split_sg_policy.dsl
 Counterexample (confirmed in domain terms):
   Step 0: cfg_orders_count=1 true={has_public_ingress, has_broad_public_ingress, public_db_exposed, broad_public_db_exposed, external_db_exposed}
 [xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in 0.03s)
+[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)
 $ echo $?
 1
 ```
@@ -196,7 +199,7 @@ against it in `tests/test_rust_*_parity.py` (on the cases those tests cover); de
 | :--- | :--- | :--- |
 | `check` | native | `.xry`, and declarative DSFLs (`--domain` built-in template or `.toml`) |
 | `check --domain <Python DSFL>` | delegated | `domains/<name>/` without `domain.toml`: the shipped `sql_migration` (`.sqlm`) and `approval_flow` (`.aflow`), and DSFLs from `domain new` |
-| `check --json` / `check --json-out` | delegated | agent JSON report `xiryu-check/v1` |
+| `check --json` / `check --json-out` | delegated | agent JSON reports `xiryu-check/v1` and, with `--domain`, `xiryu-domain-check/v1`; `xiryu.py` is their only producer, so both CLIs print the same JSON ([docs/agent-output.en.md](docs/agent-output.en.md)) |
 | `meta` | native | `--domain` accepts declarative DSFLs only; a Python DSFL is rejected with exit 2 by both CLIs |
 | `forge` | native | |
 | `prove` | native | `--domain` accepts declarative DSFLs only (both CLIs) |
@@ -374,13 +377,13 @@ Read the status line (`[xiryu] Result: ...`), not only the exit code.
 | Command | Status | Exit | Meaning |
 | :--- | :--- | :---: | :--- |
 | `check`, `forge` | `VERIFIED` | 0 | Every UNSAT certificate was accepted by `xiryu-kernel`. Every verdict (all statuses below) ends with one line `[xiryu] Scope: <scope>; unmodeled: <...>` stating the bound actually checked, or `not a proof ...` for INCONCLUSIVE / VACUOUS / REJECTED. The `Detail:` line states the scope: `VERIFIED UP TO N STEPS (BMC)` = no forbidden state (`forbid` / negated `invariant`) is reachable within N transitions; `INFINITE-STEP VERIFIED (k-Induction)` = safety at any depth; `NO LASSO WITHIN N STEPS (bounded LTL)` = no fair lasso within N transitions (bounded); `INFINITE-STEP VERIFIED (complete LTL, steps=N)` = no fair counterexample of any length (simple product-path completeness), under the `rule`/`assume` and fairness assumptions; deadlocking runs are never counterexamples. |
-| | `VIOLATION` | 1 | Counterexample trace starting from `init` (solver model; before it is used it must assign every CNF variable exactly once and satisfy every clause, but it is not kernel-checked). BMC / k-induction traces end at the shallowest violating step. LTL traces have exactly N transitions (the requested bound, not necessarily the shortest lasso); the last step equals the `[LOOP START]` step. Traces are diff-compressed by default (title `Counterexample Trace: [diff: ...]`; Step 0 in full, later steps only the changed variables, `!v` = became false, `(no change)` = stutter); `check --full-trace` prints full states. `check --json` prints one compact line (schema `xiryu-check/v1`, also with `--json-out PATH`; core `.xry` only, exit 2 with `--domain`). |
+| | `VIOLATION` | 1 | Counterexample trace starting from `init` (solver model; before it is used it must assign every CNF variable exactly once and satisfy every clause, but it is not kernel-checked). BMC / k-induction traces end at the shallowest violating step. LTL traces have exactly N transitions (the requested bound, not necessarily the shortest lasso); the last step equals the `[LOOP START]` step. Traces are diff-compressed by default (title `Counterexample Trace: [diff: ...]`; Step 0 in full, later steps only the changed variables, `!v` = became false, `(no change)` = stutter); `check --full-trace` prints full states. `check --json` prints one compact line (schema `xiryu-check/v1`, also with `--json-out PATH`; with `--domain` schema `xiryu-domain-check/v1`). |
 | | `SPEC ERROR` | 2 | Invalid `.xry`: one line `[xiryu] SPEC ERROR: <file>:<line>: <msg>` (or `line N: <msg>` from stdin, with 1-based line number when tied to a directive) on stderr, nothing verified. (`forge` prints `[forge] Generated .xry is invalid: ...` instead.) |
 | | `ERROR` | 2 | Missing CaDiCaL / kernel, unreadable input file, or a tool failure: CaDiCaL cannot be started, exits with a code other than 10/20, writes non-UTF-8 output, answers SAT with a missing, contradictory or clause-falsifying model, or answers UNSAT without a proof file; a kernel cannot be started, is killed by a signal or exits with an unexpected code. One line `[xiryu] ERROR: <msg>` on stderr, no `Result:` line. `forge` uses the same line for an unreadable requirements file, an unwritable `-o` file, an empty or unparsable `--llm-cmd`, and an LLM command that is not found, fails or writes non-UTF-8 output (on stdout or stderr). |
 | | `INCONCLUSIVE` | 3 | `induction`: no violation within `steps` from `init` (kernel-certified), but the inductive step failed (CTI trace whose Step 0 may be unreachable; add helper `invariant` / `forbid` lines or increase `steps`). `ltl_complete`: no fair lasso within `steps`, but a simple product path of length `steps` still exists (increase `steps`). |
 | | `VACUOUS` | 3 | The `init` + `rule`/`assume` constraints are contradictory (kernel-certified UNSAT at step 0), or, in `ltl` / `ltl_complete`, no fair infinite run with N transitions exists from `init` (fairness that cannot hold, every run deadlocks, or N too small; kernel-certified). Any VERIFIED would be meaningless. |
 | | `REJECTED` | 4 | `xiryu-kernel` refused the solver's UNSAT certificate (of a verification phase or of the vacuity check): the proof does not establish UNSAT, or the proof/CNF does not parse (kernel exit 1 or 2). No conclusion either way. |
-| `check --domain`, `domain verify` | as `check` (but without the `[xiryu] Scope:` line), plus: | | A verdict is printed only when the translator's `.xry` passes the 1-step translation validation against `reference.py`'s semantics (`Detail:` `1-step translation validated (DRAT-certified; ...)`) and/or the independent `reference.py` search agrees (`cross-checked by independent reference: <STATUS>`). Every result has a mandatory line `[xiryu] Assurance: <level> (...)`: `translator+semantics+evaluate` (normal), `translator+evaluate` (translation validation not applied), `translator+semantics` (reference over budget, see below), `none` (not a verdict). |
+| `check --domain`, `domain verify` | as `check` (including the `[xiryu] Scope:` line, which here also names the evidence behind the verdict; witnesses are diff-compressed, `--full-trace` prints full steps), plus: | | A verdict is printed only when the translator's `.xry` passes the 1-step translation validation against `reference.py`'s semantics (`Detail:` `1-step translation validated (DRAT-certified; ...)`) and/or the independent `reference.py` search agrees (`cross-checked by independent reference: <STATUS>`). Every result has a mandatory line `[xiryu] Assurance: <level> (...)`: `translator+semantics+evaluate` (normal), `translator+evaluate` (translation validation not applied), `translator+semantics` (reference over budget, see below), `none` (not a verdict). Scope line and `--json`: [docs/agent-output.en.md](docs/agent-output.en.md). |
 | | `VERIFIED (2-implementation agreement; explicit reference skipped)` / `VIOLATION (...)` | 0 / 1 | Weaker verdict: `reference.py`'s explicit search was over budget, so only the translator and `reference.py`'s `semantics()` agree (translation validation passed); a mistake both make the same way is not caught. `[xiryu] Assurance: translator+semantics (...)`. Given only for specs within the sizes the gate exercised (`domain.json` `coverage`), and never with `--require-reference`. |
 | | `INCONCLUSIVE` with `[xiryu] Assurance: none` | 3 | Reference over budget and translation validation passed, but the spec is larger than the gate's size envelope or `--require-reference` was given: not a verdict. |
 | | `ERROR: DOMAIN MISMATCH: ...` | 2 | `translator pipeline=A, reference=B` (verdicts differ) or `1-step translation validation failed ...` (the lowered transition system differs, with a domain-level witness `s`, `s'`): no verdict (a bug in `translator.py` and/or `reference.py`). Also exit 2 if the live gate fails or the reference crashes. |

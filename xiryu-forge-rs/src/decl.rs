@@ -980,6 +980,8 @@ pub(crate) fn verify_one_decl(
             ("status".to_string(), Json::Str(status.to_string())),
             ("mode".to_string(), Json::Str(mode_s.to_string())),
             ("phase".to_string(), Json::Str(phase.to_string())),
+            // Effective `steps` bound actually checked (after --auto-steps); drives the Scope line.
+            ("steps".to_string(), Json::Int(final_steps as i64)),
             ("detail".to_string(), Json::Str(detail.to_string())),
             ("translator_trace".to_string(), trace_j),
             ("translator_loop_start".to_string(), loop_j),
