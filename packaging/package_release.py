@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""Build, verify and smoke-test the single per-platform xiryu release archive (Issue #24).
+
+One archive per platform carries everything needed to verify specs without Python, Cargo
+or a separately installed solver (flat layout, no sub-directories):
+
+    xiryu, xiryu-forge, xiryu-kernel, xiryu-tt, cadical   (`.exe` on Windows)
+    THIRD_PARTY_LICENSES                                  (CaDiCaL MIT license, verbatim)
+    LICENSE                                               (xiryu, Apache-2.0)
+
+Archive names: ``xiryu-<platform>.tar.gz`` (Linux / macOS) and ``xiryu-<platform>.zip``
+(Windows). ``xiryu`` finds ``cadical``, ``xiryu-kernel`` and ``xiryu-tt`` next to itself,
+so extracting the archive anywhere (``mise use github:CAPHTECH/xiryu``, ``install.sh``,
+``install.ps1`` or by hand) is enough.
+
+Subcommands:
+    package  --platform P --kernel-dir D --forge-dir D --cadical F [--out-dir dist]
+    verify   ARCHIVE [--platform P]       exact member set, regular files, modes
+    smoke    ARCHIVE --examples DIR       extract, then run the CLI with no PATH/env solver
+    sums     DIR                          write DIR/SHA256SUMS.txt over the release archives
+
+Pure standard library; runs on the Linux, macOS and Windows release runners.
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import io
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+
+PLATFORMS = (
+    "linux-x86_64",
+    "linux-aarch64",
+    "darwin-aarch64",
+    "darwin-x86_64",
+    "windows-x86_64",
+)
+BINARIES = ("xiryu", "xiryu-forge", "xiryu-kernel", "xiryu-tt", "cadical")
+TEXT_FILES = ("THIRD_PARTY_LICENSES", "LICENSE")
+THIRD_PARTY_LICENSES = HERE / "THIRD_PARTY_LICENSES"
+CADICAL_SHA = "f13d74439a5b5c963ac5b02d05ce93a8098018b8"
+
+# Fixed timestamp so the same inputs give byte-identical archives (SOURCE_DATE_EPOCH wins).
+DEFAULT_EPOCH = 315532800  # 1980-01-01, the earliest time a zip entry can carry
+
+EXPECTED_PROTOCOLS = {
+    "xiryu-kernel": ("--protocol", "xiryu-kernel protocol 2"),
+    "xiryu-tt": ("--protocol", "xiryu-tt protocol 2"),
+    "xiryu-forge": ("--protocol", "xiryu-forge protocol 8"),
+}
+
+
+class PackagingError(RuntimeError):
+    pass
+
+
+def is_windows(platform: str) -> bool:
+    return platform.startswith("windows-")
+
+
+def archive_name(platform: str) -> str:
+    if platform not in PLATFORMS:
+        raise PackagingError(f"unknown platform {platform!r} (expected one of {', '.join(PLATFORMS)})")
+    return f"xiryu-{platform}.zip" if is_windows(platform) else f"xiryu-{platform}.tar.gz"
+
+
+def platform_of_archive(name: str) -> str:
+    for p in PLATFORMS:
+        if name == archive_name(p):
+            return p
+    raise PackagingError(f"not a xiryu release archive name: {name!r}")
+
+
+def binary_names(platform: str) -> list[str]:
+    exe = ".exe" if is_windows(platform) else ""
+    return [f"{b}{exe}" for b in BINARIES]
+
+
+def expected_members(platform: str) -> list[str]:
+    return sorted(binary_names(platform) + list(TEXT_FILES))
+
+
+def _epoch() -> int:
+    raw = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
+    return int(raw) if raw else DEFAULT_EPOCH
+
+
+def _check_license_text(cadical: Path) -> None:
+    """THIRD_PARTY_LICENSES must quote the built CaDiCaL revision's LICENSE verbatim."""
+    text = THIRD_PARTY_LICENSES.read_text(encoding="utf-8")
+    if CADICAL_SHA not in text:
+        raise PackagingError(f"{THIRD_PARTY_LICENSES} does not name pinned CaDiCaL revision {CADICAL_SHA}")
+    lic = cadical.with_name(cadical.name + ".LICENSE")
+    if lic.is_file():
+        upstream = lic.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+        if upstream not in text.replace("\r\n", "\n"):
+            raise PackagingError(
+                f"{THIRD_PARTY_LICENSES} does not contain the CaDiCaL LICENSE from {lic} verbatim"
+            )
+
+
+def package(platform: str, kernel_dir: Path, forge_dir: Path, cadical: Path, out_dir: Path) -> Path:
+    exe = ".exe" if is_windows(platform) else ""
+    sources = {
+        f"xiryu{exe}": forge_dir / f"xiryu{exe}",
+        f"xiryu-forge{exe}": forge_dir / f"xiryu-forge{exe}",
+        f"xiryu-kernel{exe}": kernel_dir / f"xiryu-kernel{exe}",
+        f"xiryu-tt{exe}": kernel_dir / f"xiryu-tt{exe}",
+        f"cadical{exe}": cadical,
+        "THIRD_PARTY_LICENSES": THIRD_PARTY_LICENSES,
+        "LICENSE": REPO / "LICENSE",
+    }
+    for name, src in sources.items():
+        if not src.is_file():
+            raise PackagingError(f"missing input for {name}: {src}")
+    _check_license_text(cadical)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / archive_name(platform)
+    epoch = _epoch()
+    binaries = set(binary_names(platform))
+    names = sorted(sources)
+    if is_windows(platform):
+        import time
+
+        date_time = time.gmtime(max(epoch, DEFAULT_EPOCH))[:6]
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+            for name in names:
+                info = zipfile.ZipInfo(name, date_time=date_time)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                mode = 0o755 if name in binaries else 0o644
+                info.external_attr = (stat.S_IFREG | mode) << 16
+                info.create_system = 3  # unix, so the mode bits above are honored by unzip
+                zf.writestr(info, sources[name].read_bytes())
+    else:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tf:
+            for name in names:
+                data = sources[name].read_bytes()
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                info.mtime = epoch
+                info.mode = 0o755 if name in binaries else 0o644
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                info.type = tarfile.REGTYPE
+                tf.addfile(info, io.BytesIO(data))
+        with open(out, "wb") as fh:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=fh, mtime=epoch, compresslevel=9) as gz:
+                gz.write(buf.getvalue())
+    return out
+
+
+def verify(archive: Path, platform: str | None = None) -> list[str]:
+    """Exact member set, regular files only, no paths, executable binaries. Returns members."""
+    plat = platform or platform_of_archive(archive.name)
+    if archive.name != archive_name(plat):
+        raise PackagingError(f"archive name {archive.name!r} does not match platform {plat!r}")
+    expected = expected_members(plat)
+    binaries = set(binary_names(plat))
+    seen: list[str] = []
+    if is_windows(plat):
+        with zipfile.ZipFile(archive) as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    raise PackagingError(f"unexpected directory member: {info.filename}")
+                mode = (info.external_attr >> 16) & 0o170000
+                if mode not in (0, stat.S_IFREG):
+                    raise PackagingError(f"non-regular member: {info.filename}")
+                seen.append(info.filename)
+    else:
+        with tarfile.open(archive, "r:gz") as tf:
+            for m in tf.getmembers():
+                if not m.isreg():
+                    raise PackagingError(f"non-regular member: {m.name}")
+                if m.name in binaries and (m.mode & 0o111) != 0o111:
+                    raise PackagingError(f"binary member is not executable: {m.name} ({oct(m.mode)})")
+                seen.append(m.name)
+    for name in seen:
+        if "/" in name or "\\" in name or name in ("", ".", ".."):
+            raise PackagingError(f"unexpected archive member: {name}")
+    if len(seen) != len(set(seen)):
+        raise PackagingError(f"duplicate archive member in {archive.name}: {sorted(seen)}")
+    if sorted(seen) != expected:
+        extra = sorted(set(seen) - set(expected))
+        missing = sorted(set(expected) - set(seen))
+        raise PackagingError(
+            f"{archive.name}: member set mismatch (unexpected: {extra or 'none'}, missing: {missing or 'none'})"
+        )
+    return sorted(seen)
+
+
+def _extract(archive: Path, dest: Path) -> None:
+    plat = platform_of_archive(archive.name)
+    verify(archive, plat)
+    if is_windows(plat):
+        with zipfile.ZipFile(archive) as zf:
+            zf.extractall(dest)
+    else:
+        with tarfile.open(archive, "r:gz") as tf:
+            for m in tf.getmembers():
+                f = tf.extractfile(m)
+                assert f is not None
+                target = dest / m.name
+                target.write_bytes(f.read())
+                os.chmod(target, m.mode & 0o777)
+
+
+def _solver_free_env(extract_dir: Path) -> dict[str, str]:
+    """Environment with no XIRYU_* overrides, no repo home, and no `cadical` on PATH."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("XIRYU_")}
+    cad_names = ("cadical", "cadical.exe")
+    keep = [
+        d
+        for d in env.get("PATH", "").split(os.pathsep)
+        if d and not any((Path(d) / n).exists() for n in cad_names)
+    ]
+    env["PATH"] = os.pathsep.join(keep)
+    return env
+
+
+def _run(cmd: list[str], env: dict[str, str], cwd: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True, timeout=300)
+
+
+def smoke(archive: Path, examples: Path, version: str | None = None) -> None:
+    """Extract into an empty directory outside any checkout and verify with the bundled solver.
+
+    Checks (each must hold, else PackagingError):
+      1. every bundled binary answers its protocol/version handshake;
+      2. `xiryu check` on a VERIFIED spec exits 0 with only the archive's files available
+         (no XIRYU_CADICAL, no cadical on PATH, no XIRYU_HOME);
+      3. `xiryu check` on a VIOLATION spec exits 1 (CaDiCaL produced a model);
+      4. fault injection: with the bundled cadical removed the same check exits 2 with the
+         solver-not-found error, proving step 2 used the adjacent binary.
+    """
+    plat = platform_of_archive(archive.name)
+    exe = ".exe" if is_windows(plat) else ""
+    policy = examples / "poc_rbac" / "policy.xry"
+    if not policy.is_file():
+        raise PackagingError(f"missing smoke spec {policy}")
+    with tempfile.TemporaryDirectory(prefix="xiryu-smoke-") as td:
+        root = Path(td)
+        dist = root / "dist"
+        dist.mkdir()
+        _extract(archive, dist)
+        work = root / "work"
+        work.mkdir()
+        shutil.copy2(policy, work / "policy.xry")
+        (work / "violation.xry").write_text("steps 0\nvar a\nforbid a\n", encoding="utf-8")
+        env = _solver_free_env(dist)
+        xiryu = str(dist / f"xiryu{exe}")
+
+        for tool, (flag, want) in EXPECTED_PROTOCOLS.items():
+            p = _run([str(dist / f"{tool}{exe}"), flag], env, work)
+            if p.returncode != 0 or p.stdout.strip() != want:
+                raise PackagingError(f"{tool} {flag}: exit {p.returncode}, got {p.stdout.strip()!r}, want {want!r}")
+        p = _run([xiryu, "--version"], env, work)
+        if p.returncode != 0 or not p.stdout.startswith("xiryu "):
+            raise PackagingError(f"xiryu --version: exit {p.returncode}: {p.stdout!r} {p.stderr!r}")
+        if version is not None and p.stdout.strip() != f"xiryu {version}":
+            raise PackagingError(f"xiryu --version gave {p.stdout.strip()!r}, want 'xiryu {version}'")
+        p = _run([str(dist / f"cadical{exe}"), "--version"], env, work)
+        if p.returncode != 0:
+            raise PackagingError(f"bundled cadical --version failed: exit {p.returncode} {p.stderr!r}")
+
+        p = _run([xiryu, "check", "policy.xry"], env, work)
+        if p.returncode != 0 or "VERIFIED" not in p.stdout:
+            raise PackagingError(
+                f"xiryu check policy.xry with bundled cadical: exit {p.returncode}\n{p.stdout}\n{p.stderr}"
+            )
+        p = _run([xiryu, "check", "violation.xry"], env, work)
+        if p.returncode != 1 or "VIOLATION" not in p.stdout:
+            raise PackagingError(
+                f"xiryu check violation.xry with bundled cadical: exit {p.returncode}\n{p.stdout}\n{p.stderr}"
+            )
+
+        (dist / f"cadical{exe}").unlink()
+        p = _run([xiryu, "check", "policy.xry"], env, work)
+        if p.returncode != 2 or "CaDiCaL SAT solver not found" not in p.stderr:
+            raise PackagingError(
+                "fault injection: without the bundled cadical `xiryu check` should exit 2 with "
+                f"'CaDiCaL SAT solver not found', got exit {p.returncode}\n{p.stdout}\n{p.stderr}"
+            )
+
+
+def write_sums(directory: Path) -> Path:
+    archives = sorted(
+        p.name for p in directory.iterdir() if p.is_file() and p.name in {archive_name(x) for x in PLATFORMS}
+    )
+    if not archives:
+        raise PackagingError(f"no release archives in {directory}")
+    lines = [f"{hashlib.sha256((directory / a).read_bytes()).hexdigest()}  {a}\n" for a in archives]
+    out = directory / "SHA256SUMS.txt"
+    out.write_text("".join(lines), encoding="utf-8", newline="\n")
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_pkg = sub.add_parser("package")
+    p_pkg.add_argument("--platform", required=True, choices=PLATFORMS)
+    p_pkg.add_argument("--kernel-dir", required=True, type=Path)
+    p_pkg.add_argument("--forge-dir", required=True, type=Path)
+    p_pkg.add_argument("--cadical", required=True, type=Path)
+    p_pkg.add_argument("--out-dir", default=Path("dist"), type=Path)
+
+    p_ver = sub.add_parser("verify")
+    p_ver.add_argument("archive", type=Path)
+    p_ver.add_argument("--platform", choices=PLATFORMS)
+
+    p_smoke = sub.add_parser("smoke")
+    p_smoke.add_argument("archive", type=Path)
+    p_smoke.add_argument("--examples", default=REPO / "examples", type=Path)
+    p_smoke.add_argument("--version")
+
+    p_sums = sub.add_parser("sums")
+    p_sums.add_argument("directory", type=Path)
+
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "package":
+            out = package(args.platform, args.kernel_dir, args.forge_dir, args.cadical, args.out_dir)
+            print(out)
+        elif args.cmd == "verify":
+            for m in verify(args.archive, args.platform):
+                print(m)
+        elif args.cmd == "smoke":
+            smoke(args.archive, args.examples, args.version)
+            print(f"smoke OK: {args.archive.name}")
+        elif args.cmd == "sums":
+            out = write_sums(args.directory)
+            sys.stdout.write(out.read_text(encoding="utf-8"))
+    except PackagingError as e:
+        print(f"[package_release] ERROR: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

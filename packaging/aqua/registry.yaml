@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/aquaproj/aqua/main/json-schema/registry.json
+#
+# aqua package definition for the single release archive (Issue #24). To publish it:
+#   1. Cut a release whose assets are xiryu-<platform>.tar.gz / xiryu-windows-x86_64.zip +
+#      SHA256SUMS.txt (release.yml), then adjust `version_constraint` below to that version.
+#   2. Submit this file as pkgs/CAPHTECH/xiryu/registry.yaml to aquaproj/aqua-registry, with
+#      pkgs/CAPHTECH/xiryu/pkg.yaml = `packages: [{name: CAPHTECH/xiryu@<tag>}]`, following
+#      that repository's CONTRIBUTING (it runs `cmdx t` / `cmdx s` against the real release).
+#   3. Then add `xiryu` to jdx/mise registry.toml, e.g.
+#        [tools.xiryu]
+#        backends = ["aqua:CAPHTECH/xiryu", "github:CAPHTECH/xiryu"]
+#      so that `mise use xiryu` works.
+# `cadical` is not listed under `files`: aqua runs the real binary from the package directory,
+# where `xiryu` finds the bundled `cadical` next to itself without putting it on PATH.
+packages:
+  - type: github_release
+    repo_owner: CAPHTECH
+    repo_name: xiryu
+    description: AI-forged DSFLs verified by minimal trusted proof kernels (DRAT and dependent types)
+    version_constraint: semver(">= 0.3.3")
+    asset: xiryu-{{.OS}}-{{.Arch}}.{{.Format}}
+    format: tar.gz
+    replacements:
+      amd64: x86_64
+      arm64: aarch64
+    overrides:
+      - goos: windows
+        format: zip
+    files:
+      - name: xiryu
+      - name: xiryu-forge
+      - name: xiryu-kernel
+      - name: xiryu-tt
+    checksum:
+      type: github_release
+      asset: SHA256SUMS.txt
+      algorithm: sha256
+    supported_envs:
+      - darwin
+      - linux
+      - windows/amd64
+    version_overrides:
+      # v0.3.0 - v0.3.2 only published split xiryu-kernels-* / xiryu-forge-* archives.
+      - version_constraint: "true"
+        no_asset: true

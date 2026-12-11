@@ -9,7 +9,7 @@
 ## Concept & Name Origin
 
 Named after **Sairyu (犀龍)**, the dragon of the Izumi Kotarō legend of Azumino, Nagano, Japan. She is Kotarō's mother, who broke through the mountains with him to drain a lake and open the Azumino plain. The Sai River (犀川) is often said to be named after her, though other etymologies exist; one, for example, derives it from *sakigawa* (拆川, "the river where the mountains were split"), later pronounced *saigawa*. In the legend, Sairyu is a single dragon. xiryu borrows the two characters of the name as a metaphor for its two layers:
-* **犀 (*sai*): `xiryu-kernel` & `xiryu-tt`.** Minimal (a few hundred lines each), zero-dependency Rust proof checkers forming the Trusted Computing Base (TCB), small enough to be audited line by line. Line counts (`wc -l`, including comments and blank lines): `xiryu-kernel/src/main.rs` has 626 lines, of which about 314 (lines 1–314) are the checker itself and the rest are Kani harnesses and unit tests; `xiryu-kernel/src/bin/xiryu-tt.rs` has 882 lines (its tests live in `xiryu-kernel/tests/`, not counted). Only parts of the DRAT kernel are formally checked, and `xiryu-tt` has no formal proof (see [Self-Verification](#self-verification--chain-of-trust)).
+* **犀 (*sai*): `xiryu-kernel` & `xiryu-tt`.** Minimal (a few hundred lines each), zero-dependency Rust proof checkers forming the Trusted Computing Base (TCB), small enough to be audited line by line. Line counts (`wc -l`, including comments and blank lines): `xiryu-kernel/src/main.rs` has 626 lines, of which about 314 (lines 1–314) are the checker itself and the rest are Kani harnesses and unit tests; `xiryu-kernel/src/bin/xiryu-tt.rs` has 1340 lines, of which lines 1–921 are the checker and the rest are Kani harnesses (its tests live in `xiryu-kernel/tests/`, not counted). Only parts of each kernel are formally checked: for `xiryu-tt`, a Lean model of its algorithm is proved sound and its consistency is proved only modulo normalization (see [Self-Verification](#self-verification--chain-of-trust)).
 * **龍 (*ryū*, dragon): `xiryu-forge`.** Untrusted AI-assisted frontend that translates natural language requirements or domain specs across xiryu's **five language surfaces** into CNF / DRAT obligations or dependent-type proof terms:
   1. **Core `.xry`**: narrow-waist state-transition IR and direct specification language (`bmc`, `induction`, `ltl`, `ltl_complete`).
   2. **Declarative DSFLs (`.toml` + `.dsl`)**: **standard recommended** zero-Python domain layer (`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`, or custom `.toml`), lowered through the modular acyclic engine (`declarative_schema` → `declarative_expr` → `declarative_parser` → **Path A** `declarative_xry` [zero dependency on `declarative_semantics` or `domain_tv`] and **Path B + orchestrator** `declarative_semantics` [`build_semantics`, explicit BFS explorer, and `verify_declarative_specs`, which lazily invokes `declarative_xry.emit_xry` to cross-check Path A against Path B via `domain_tv`] → `declarative_gate`, re-exported by the 69-line `declarative_domain.py` facade) and checked via 1-step DRAT translation validation (`domain_tv.py`) + explicit search.
@@ -44,12 +44,34 @@ By separating synthesis from verification (the **de Bruijn criterion** applied t
 ### Prerequisites
 * OS: Linux (`x86_64` / `aarch64`), macOS (`arm64` / `x86_64`), or native Windows (`x86_64-pc-windows-msvc` — core `.xry`, declarative `.toml` DSFLs, `tt_bridge`, and bounded live Python DSFLs supported; on Windows, **WSL2 (Ubuntu/Debian)** remains recommended if you need `apt install cadical`, `install.sh`, `fork`-parallel Python DSFL gates, or HMAC gate caching)
 * Python 3.10+ (standard library only; no `pip` dependencies)
-* CaDiCaL SAT solver (`brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu, or `cadical.exe` on Windows)
-  * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` on `PATH`
+* CaDiCaL SAT solver — **bundled** in the single release archive (`mise`, `install.sh --prebuilt`, `install.ps1`): a static `cadical` (pinned revision, MIT, see `THIRD_PARTY_LICENSES`) ships next to `xiryu`, so nothing else to install. Otherwise: `brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu, or `cadical.exe` on Windows
+  * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` (`cadical.exe`) in the same directory as the running native `xiryu` / `xiryu-forge` binary (the Python runner: next to the resolved `xiryu-kernel`), then for `cadical` on `PATH`
     (e.g. `export XIRYU_CADICAL=/opt/cadical/bin/cadical`). If it is not found, xiryu prints a one-line error and exits with code 2.
 * Rust (`cargo`): **optional** — `install.sh` automatically downloads SHA-256-verified prebuilt kernels from GitHub Releases on Linux (`x86_64` / `aarch64`) and macOS (`arm64` / `x86_64`), GitHub Releases also publish `windows-x86_64` `.zip` archives, and `cargo` is only needed if you pass `--build-from-source` / `--debug` or build from source on another target.
 
 ### 1. Install or Build the Trusted Kernels
+
+#### Option 0: `mise` (single release archive, no Python / Rust / CaDiCaL setup)
+
+```bash
+mise use -g github:CAPHTECH/xiryu     # Linux (x86_64 / aarch64), macOS (arm64 / x86_64), Windows (x86_64)
+xiryu --version
+xiryu check path/to/spec.xry
+```
+
+Every GitHub Release (from the first release after v0.3.2) publishes **one archive per platform**,
+`xiryu-<platform>.tar.gz` (`xiryu-windows-x86_64.zip` on Windows), plus `SHA256SUMS.txt` (mise verifies it).
+Each archive is flat and contains `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, a pinned `cadical`
+(`.exe` on Windows), `THIRD_PARTY_LICENSES` (CaDiCaL's MIT license) and `LICENSE`. Linux binaries are fully static
+(musl), so they also run on Alpine and old glibc distributions; the macOS `cadical` is a universal binary linked only
+against system libraries. `xiryu` finds `cadical`, `xiryu-kernel` and `xiryu-tt` next to itself, so extracting the
+archive anywhere and putting the directory on `PATH` is equivalent to the mise install. The release workflow
+smoke-tests `xiryu check` on `.xry` specs from the extracted archive alone (no `PATH` / `XIRYU_*` solver); commands
+that the native CLI delegates to Python (`refine`, `structure`, custom Python DSFLs) still need a repository checkout
+(`XIRYU_HOME`) and Python 3.10+, and `trace` is currently only in the Python CLI (`python3 xiryu.py trace`).
+Releases up to v0.3.2 only have the older split `xiryu-kernels-*` / `xiryu-forge-*` archives and do not work with mise;
+use `install.sh` for those. `mise use xiryu` (short name) needs the registry entry described in
+[Distribution channels](#distribution-channels-mise-registry--aqua--pre-commit).
 
 #### Option A: One-command install (Recommended)
 
@@ -57,11 +79,27 @@ By separating synthesis from verification (the **de Bruijn criterion** applied t
 curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh
 ```
 
-This clones `CAPHTECH/xiryu` under `~/.local/share/xiryu`, downloads and SHA-256-verifies prebuilt release binaries for `xiryu-kernel` and `xiryu-tt` from GitHub Releases (falling back to local `cargo build --release` when needed), and installs the `xiryu` CLI wrapper into `~/.local/bin/xiryu` (add `~/.local/bin` to `PATH` if needed; verify with `xiryu --version`). Options:
+This clones `CAPHTECH/xiryu` under `~/.local/share/xiryu`, downloads and SHA-256-verifies the single release archive `xiryu-<platform>.tar.gz` (`xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt` and the bundled `cadical`; for releases up to v0.3.2 the older split `xiryu-kernels-*` / `xiryu-forge-*` archives without CaDiCaL) from GitHub Releases (falling back to local `cargo build --release` when needed), and installs the `xiryu` CLI wrapper into `~/.local/bin/xiryu` (add `~/.local/bin` to `PATH` if needed; verify with `xiryu --version`). Any unexpected, missing, linked or nested archive member, or a SHA-256 mismatch, aborts the install. On native Windows, `install.ps1 -Prebuilt` does the same with `xiryu-windows-x86_64.zip` into `%LOCALAPPDATA%\xiryu\bin`. Options:
 * `--install-skill` also installs the AI agent skill to `~/.agents/skills/xiryu` (or use `gh skill install CAPHTECH/xiryu xiryu`)
 * `--build-from-source` forces local compilation with `cargo build --release` instead of downloading prebuilt binaries
 * `--prefix /custom/prefix` chooses another install prefix
 * `--uninstall` removes the CLI wrapper (and the managed clone if created by `install.sh`)
+
+#### macOS Gatekeeper (unsigned binaries)
+
+The release binaries are **not yet code-signed or notarized** by Apple (arm64 slices carry only the linker's ad-hoc
+signature). Gatekeeper only blocks files that carry the `com.apple.quarantine` attribute, which browsers and some
+archive tools add. Downloads by `mise`, `install.sh` (`curl`) and `aqua` are normally not quarantined, so the binaries
+run directly. If macOS reports that `xiryu` (or `cadical`, `xiryu-kernel`, ...) "cannot be opened because the developer
+cannot be verified", either remove the attribute from the extracted directory, e.g.
+
+```bash
+xattr -dr com.apple.quarantine ~/Downloads/xiryu-darwin-aarch64
+```
+
+or allow it once via *System Settings → Privacy & Security → Open Anyway*. Signing with a Developer ID certificate and
+notarizing the macOS archives in `release.yml` is the planned follow-up (it needs Apple Developer credentials as
+repository secrets); until then, verify downloads against `SHA256SUMS.txt`.
 
 #### Option B: Local checkout
 
@@ -157,8 +195,8 @@ Read the status line (`[xiryu] Result: ...`), not only the exit code.
 
 | Command | Status | Exit | Meaning |
 | :--- | :--- | :---: | :--- |
-| `check`, `forge` | `VERIFIED` | 0 | Every UNSAT certificate was accepted by `xiryu-kernel`. The `Detail:` line states the scope: `VERIFIED UP TO N STEPS (BMC)` = no forbidden state (`forbid` / negated `invariant`) is reachable within N transitions; `INFINITE-STEP VERIFIED (k-Induction)` = safety at any depth; `NO LASSO WITHIN N STEPS (bounded LTL)` = no fair lasso within N transitions (bounded); `INFINITE-STEP VERIFIED (complete LTL, steps=N)` = no fair counterexample of any length (simple product-path completeness), under the `rule`/`assume` and fairness assumptions; deadlocking runs are never counterexamples. |
-| | `VIOLATION` | 1 | Counterexample trace starting from `init` (solver model; before it is used it must assign every CNF variable exactly once and satisfy every clause, but it is not kernel-checked). BMC / k-induction traces end at the shallowest violating step. LTL traces have exactly N transitions (the requested bound, not necessarily the shortest lasso); the last step equals the `[LOOP START]` step. |
+| `check`, `forge` | `VERIFIED` | 0 | Every UNSAT certificate was accepted by `xiryu-kernel`. Every verdict (all statuses below) ends with one line `[xiryu] Scope: <scope>; unmodeled: <...>` stating the bound actually checked, or `not a proof ...` for INCONCLUSIVE / VACUOUS / REJECTED. The `Detail:` line states the scope: `VERIFIED UP TO N STEPS (BMC)` = no forbidden state (`forbid` / negated `invariant`) is reachable within N transitions; `INFINITE-STEP VERIFIED (k-Induction)` = safety at any depth; `NO LASSO WITHIN N STEPS (bounded LTL)` = no fair lasso within N transitions (bounded); `INFINITE-STEP VERIFIED (complete LTL, steps=N)` = no fair counterexample of any length (simple product-path completeness), under the `rule`/`assume` and fairness assumptions; deadlocking runs are never counterexamples. |
+| | `VIOLATION` | 1 | Counterexample trace starting from `init` (solver model; before it is used it must assign every CNF variable exactly once and satisfy every clause, but it is not kernel-checked). BMC / k-induction traces end at the shallowest violating step. LTL traces have exactly N transitions (the requested bound, not necessarily the shortest lasso); the last step equals the `[LOOP START]` step. Traces are diff-compressed by default (title `Counterexample Trace: [diff: ...]`; Step 0 in full, later steps only the changed variables, `!v` = became false, `(no change)` = stutter); `check --full-trace` prints full states. `check --json` prints one compact line (schema `xiryu-check/v1`, also with `--json-out PATH`; core `.xry` only, exit 2 with `--domain`). |
 | | `SPEC ERROR` | 2 | Invalid `.xry`: one line `[xiryu] SPEC ERROR: <file>:<line>: <msg>` (or `line N: <msg>` from stdin, with 1-based line number when tied to a directive) on stderr, nothing verified. (`forge` prints `[forge] Generated .xry is invalid: ...` instead.) |
 | | `ERROR` | 2 | Missing CaDiCaL / kernel, unreadable input file, or a tool failure: CaDiCaL cannot be started, exits with a code other than 10/20, writes non-UTF-8 output, answers SAT with a missing, contradictory or clause-falsifying model, or answers UNSAT without a proof file; a kernel cannot be started, is killed by a signal or exits with an unexpected code. One line `[xiryu] ERROR: <msg>` on stderr, no `Result:` line. `forge` uses the same line for an unreadable requirements file, an unwritable `-o` file, an empty or unparsable `--llm-cmd`, and an LLM command that is not found, fails or writes non-UTF-8 output (on stdout or stderr). |
 | | `INCONCLUSIVE` | 3 | `induction`: no violation within `steps` from `init` (kernel-certified), but the inductive step failed (CTI trace whose Step 0 may be unreachable; add helper `invariant` / `forbid` lines or increase `steps`). `ltl_complete`: no fair lasso within `steps`, but a simple product path of length `steps` still exists (increase `steps`). |
@@ -179,7 +217,7 @@ Read the status line (`[xiryu] Result: ...`), not only the exit code.
 | `prove` | `VERIFIED` | 0 | Standalone `<proof.xrytt>`: every `(def ...)` type-checked in `xiryu-tt` (e.g. unbounded $\forall n \in \mathbb{N}$ inductive theorems in `examples/tt_universal/universal_invariants.xrytt`). Proof bridge (`--equiv` / `--implies <lhs> <rhs> [--nat-var NAME=LO..HI ...] [--domain D] [--name N] [-o OUT.xrytt]`): synthesized nested-`NatRec` proof certified by `xiryu-tt` (`QED [<name>]`; with `--nat-var`, proves universal `Nat` theorems **under explicit `LO <= x <= HI` range premises** `(Pi ... (Eq Nat (App bimp B_all ...) (Succ Zero)))` — where `B_all` checks `le_nat x HI` and, when `LO > 0`, `le_nat LO x`, and prints `Assumed Nat bounds (theorem premise): ...` on stdout — without clamping `Nat`; `--domain` expands `[exprs.*]` and propositional `[properties.*]` macros — including `type = "int"` macro parameters when `--nat-var` is active — treating free boolean identifiers as independent propositional atoms). |
 | | `REJECTED` | 1 | Standalone: a def did not type-check or the file did not parse (earlier `QED [name]` lines are still printed). Proof bridge (`--equiv` / `--implies`): formulas are not equivalent / implication fails (`Counterexample: ...`). |
 | | `ERROR` | 2 | Missing `xiryu-tt`, unreadable/unwritable file, invalid bridge flags/expressions (`> 6` free boolean parameters without `--nat-var`, `--nat-var` bounds outside `0 <= LO <= HI <= 16` or total case-split domain $2^b \cdot \prod (hi_i - lo_i + 1) > 256$, `Nat` literal `> 64` or unary Peano value `> 1024`, subtraction `-` or negative literals on `Nat`, mixing `Bool` and `Nat` sorts, true nesting depth `> 64` — flat associative `and`/`or`/`<->` chains excluded — inline `#` comments or control/newline chars in CLI inputs, chained `==`/`!=` (`a == b == c`), untyped/non-boolean `==`/`!=` without `--nat-var` or unprefixed `state_or_flag` macro arguments unless prefixed with `flag:`, `state`/`enum` comparisons, or Python DSFL passed to `--domain`), or `xiryu-tt` killed by a signal / exiting with a code other than 0 or 1. |
-| `python3 xiryu.py trace check SPEC TRACE [--jsonl \| --from-cex] [--json-out PATH] [--expect-violation] [--no-check-init]` | `CONFORMS` / `PROPERTY_VIOLATED` / `INVALID_TRACE` / error | 0 / 1 / 2 / 5 | Pure-Python `.xry` runtime trace conformance (`xiryu.py` CLI only; not yet in the native `xiryu` binary; not a kernel proof): `0` (`CONFORMS`, or `PROPERTY_VIOLATED` with `--expect-violation`), `1` (`PROPERTY_VIOLATED`, or `CONFORMS` with `--expect-violation`), `2` (`SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` — bad flags, invalid `.xry` or `#:` annotations, JSON/JSONL/`--from-cex` syntax/type/bounds, double stdin, budget overrun; `--from-cex` accepts pure `.xry` `xiryu.py check` counterexamples and rejects `--domain` `[xiryu] Assurance:` lines; no `--json-out` written), `5` (`INVALID_TRACE` — violates `assume`/`init`/action guard/fireable/effect/`trans`/lasso closure/fairness; stays `5` even with `--expect-violation`). |
+| `python3 xiryu.py trace check SPEC TRACE [--jsonl \| --from-cex] [--json] [--json-out PATH] [--expect-violation] [--no-check-init]` | `CONFORMS` / `PROPERTY_VIOLATED` / `INVALID_TRACE` / error | 0 / 1 / 2 / 5 | Pure-Python `.xry` runtime trace conformance (`xiryu.py` CLI only; not yet in the native `xiryu` binary; not a kernel proof): `0` (`CONFORMS`, or `PROPERTY_VIOLATED` with `--expect-violation`), `1` (`PROPERTY_VIOLATED`, or `CONFORMS` with `--expect-violation`), `2` (`SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` — bad flags, invalid `.xry` or `#:` annotations, JSON/JSONL/`--from-cex` syntax/type/bounds, double stdin, budget overrun; `--from-cex` accepts pure `.xry` `xiryu.py check` counterexamples (diff-compressed or `--full-trace`) and rejects `--domain` `[xiryu] Assurance:` lines; no `--json-out` written), `5` (`INVALID_TRACE` — violates `assume`/`init`/action guard/fireable/effect/`trans`/lasso closure/fairness; stays `5` even with `--expect-violation`). `--json` prints the `xiryu-trace-check/v1` report as one compact line (`--json-out` stays indented); the report ends with `scope` / `unmodeled`. |
 | `python3 xiryu.py trace refine SPEC OBS TRACE... [--jsonl] [--json-out PATH] [--no-check-init] [--require-action-coverage]` | `CONFORMS` / `REFINEMENT_VIOLATED` / `COVERAGE_INSUFFICIENT` / `INVALID_TRACE` / error | 0 / 1 / 3 / 5 / 2 | Pure-Python [serial trace refinement](docs/trace-refinement.en.md) of raw-JSON implementation traces against a `.xry` spec through a fail-closed `obs.toml` projection (ghost history variables, `hidden` belief-state tracking, stuttering, `rank`, action coverage; `xiryu.py` CLI only; dynamic conformance, not a proof): `0` every trace is explained step by step by abstract actions or stutters, `1` some step is not (`INIT_VIOLATED`, `ASSUME_VIOLATED`, `GUARD_FALSE`, `EFFECT_MISMATCH`, `NO_MATCHING_TRANSITION`, `STUTTER_NOT_DECREASING`, `RANK_NEGATIVE`), `2` (`SPEC ERROR` / `ERROR` — invalid `obs.toml`, strict-JSON errors, undefined JSON paths, projection type errors, budget overrun; no `--json-out` written), `3` `--require-action-coverage` and some action is never the unique explanation of a step, `5` (`INVALID_TRACE` — `MAP_NOT_TOTAL` case/int/enum projection gap or `UNMAPPED_FIELD`). |
 
 Command-line usage errors (argparse) also exit 2.
@@ -242,15 +280,42 @@ GitHub Actions CI (`.github/workflows/ci.yml`) runs exact-hash Cargo-cached `XIR
    * `prove_is_rup_no_panic_arbitrary_literals`: arbitrary `i32` literals (including 0 and `i32::MIN`) with 3 variables;
      no panic or out-of-bounds access, and a target with an out-of-range literal is never accepted.
 
+   Nine further harnesses (`kani_proofs` in `xiryu-kernel/src/bin/xiryu-tt.rs`) check small, mostly local properties of
+   `xiryu-tt`: the fresh-name counter never wraps (on overflow the run stops with exit 1, a rejection); `Type u` infers
+   `Type (u+1)` or the overflow error, for symbolic `u`; `Type (u+1)` and `Type u` are not definitionally equal, for
+   symbolic `u`, and the whole `check` rejects `Type w : Type w` for w ∈ {0, 1, MAX−1, MAX} only; `as_nat_literal`, `size_le`
+   and the hint budget have no panic or overflow; `rename_binders` resolves shadowing correctly and never captures a free
+   name, on one-binder terms over the names {x, y}; an unbound variable is rejected (2 cases). Under Kani the contexts are
+   an association list instead of `HashMap`, and the error-message code is stubbed. End-to-end harnesses over symbolic
+   terms (e.g. "`check` never accepts a proof of `Eq Nat 0 1`") did not finish within 25 GB and are **not** included.
+
    Kani also checks for panics and arithmetic overflow in the code these harnesses reach. It does **not** cover `verify()`
-   (the add/delete loop), the CNF/DRAT parsers, `main`, or `xiryu-tt`; those are covered by tests only (`cargo test`).
+   (the add/delete loop), the CNF/DRAT parsers, `main`, or `infer`/`check`/`def_eq` of `xiryu-tt` beyond the cases
+   above; those are covered by tests only (`cargo test`).
    Memory: plain `cargo kani` runs the harnesses one at a time; keep it that way (do not pass `-j`). Running them in
-   parallel used up to about 82 GB of RAM; a sequential run took about 3 minutes under a 25 GB virtual-memory limit.
+   parallel used up to about 82 GB of RAM; a sequential run of all 12 harnesses took about 14 minutes under a 25 GB
+   virtual-memory limit.
 3. **Mathematical Soundness Proof (Lean 4, zero `sorry`):** `cd xiryu-proof && lean XiryuSoundness.lean`
    (the toolchain is pinned in `xiryu-proof/lean-toolchain` to `leanprover/lean4:v4.36.0`; with elan, run it from that directory so the pin applies).
    It proves soundness of the abstract DRAT/RUP checker (a valid proof implies the CNF is UNSAT) and of a Lean model of the
    implementation-level algorithm. It does not cover the CNF/DRAT parsers or the `.xry` compiler, and the link between the Lean
    model and the Rust code is informal (see [`xiryu-proof/MODEL_GAP.md`](xiryu-proof/MODEL_GAP.md)).
+4. **Dependent-type checker `xiryu-tt` (Lean 4, zero `sorry`):** `cd xiryu-proof && lean XiryuTTSoundness.lean`
+   (same toolchain pin). For a de Bruijn model of the type theory (`Type u`, `Pi`, `Lam`, `App`, `Nat`, `Zero`, `Succ`,
+   `NatRec`, `Eq`, `Refl`, `EqRec`, global definitions) with untyped conversion, it proves: Church–Rosser (for closed
+   definitions, which every checked program has), injectivity of `Pi`/`Eq`/…, subject reduction for beta, `NatRec`,
+   `EqRec` and definition unfolding, and that a model of the Rust algorithm (`whnf`, `def_eq`, `infer`, `check`, the
+   definition loop) only accepts well-typed programs, for every recursion fuel.
+   **Consistency is proved only modulo normalization:** an accepted proof of `Eq Nat 0 1` or of `Pi (A : Type 0), A`
+   has no normal form. That no such proof exists at all would need a normalization proof (or a model at a fixed universe
+   bound), which is **not** done. These theorems also do not check the universe rules: replacing `Type u : Type (u+1)`
+   by `Type u : Type u` (an inconsistent system) in both the declarative rules and the algorithm, and flipping the one
+   example that expects `Type 0 : Type 0` to be rejected, still lets every theorem go through. What rules out
+   `Type : Type` is that example, the Kani harness `prove_type_not_in_itself`, and review of the rules against the
+   Rust code. The parser is not modeled, and the link between the Lean model and the Rust code is
+   informal: it is argued item by item and checked by a differential test (`xiryu-proof/tt_difftest.py`; 4000 random and
+   mutated programs plus the shipped examples and the `tt_cli.rs` programs, with no unexplained mismatch). See
+   [`xiryu-proof/TT_MODEL_GAP.md`](xiryu-proof/TT_MODEL_GAP.md).
 
 `xiryu-kernel` checks DRAT proofs using RUP steps only; RAT steps are not supported. This affects completeness (a valid proof
 that needs RAT would be `REJECTED`), not soundness. CaDiCaL's proofs for xiryu's CNFs have been accepted in the test suite.
@@ -273,9 +338,37 @@ python3 tests/differential/calibrate.py --count 2000 --seed 3
 
 ---
 
+## Distribution channels (mise registry / aqua / pre-commit)
+
+* **Release archives**: `.github/workflows/release.yml` builds one archive per platform with
+  `packaging/package_release.py`, a pinned static CaDiCaL with `packaging/build_cadical.sh`, verifies the exact member
+  set, smoke-tests the extracted archive with only the bundled solver (plus a fault-injection run without it), runs
+  the Linux archives in Alpine and Ubuntu 16.04 containers, and publishes them with `SHA256SUMS.txt`. Pull requests
+  that touch the workflow or `packaging/` run the same build and checks without publishing.
+* **`mise use github:CAPHTECH/xiryu`** works directly with these archives (mise picks the asset by OS/arch name).
+* **`mise use xiryu` / aqua**: `packaging/aqua/registry.yaml` is the package definition to submit to
+  [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry) (as `pkgs/CAPHTECH/xiryu/registry.yaml`, with a
+  `pkg.yaml` listing a release version). Once merged there, a PR to [jdx/mise](https://github.com/jdx/mise) adding
+  `xiryu` to its `registry.toml` (`backends = ["aqua:CAPHTECH/xiryu", "github:CAPHTECH/xiryu"]`) enables the short
+  name `mise use xiryu`. Both submissions need a published single-archive release first.
+* **pre-commit**: the repository ships `.pre-commit-hooks.yaml` with the `xiryu-check` hook (`xiryu check` on staged
+  `.xry` files, `language: system`, so `xiryu` must be on `PATH`, e.g. via mise):
+
+  ```yaml
+  # .pre-commit-config.yaml
+  repos:
+    - repo: https://github.com/CAPHTECH/xiryu
+      rev: vX.Y.Z          # a release tag
+      hooks:
+        - id: xiryu-check
+          # exclude: ^specs/fragments/   # .xry files that are only `include`d by other specs
+  ```
+
+  Any verdict other than `VERIFIED` (exit 0) fails the commit.
+
 ## Using xiryu from AI Agents
 
-`skills/xiryu/` bundles a skill definition (`SKILL.md` plus references) for AI agents such as Claude Code. Place it at `.claude/skills/xiryu` and the agent can autonomously run formal verification of requirements and theorem proving.
+`skills/xiryu/` bundles a skill definition (`SKILL.md` plus references) for AI agents such as Claude Code. Place it at `.claude/skills/xiryu` and the agent can autonomously run formal verification of requirements and theorem proving. There is no MCP server: the skill is loaded only on demand, and its "Agent quick contract" (command choice, exit codes `0`-`5`, compact `--json` schemas, self-correction loop) is checked against the implementation in CI (`tests/test_skill_contract.py`).
 
 ---
 

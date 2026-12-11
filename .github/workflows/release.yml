@@ -4,6 +4,10 @@ on:
   push:
     tags:
       - "v*"
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "packaging/**"
   workflow_dispatch:
     inputs:
       tag:
@@ -51,7 +55,6 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
 
       - name: Set up Python 3.12
-        if: runner.os == 'Windows'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -101,43 +104,106 @@ jobs:
             test "$("$forge_dir/xiryu$exe" --version | tr -d '\r')" = "xiryu 0.3.2"
           fi
 
-      - name: Package release archives
+      - name: Build pinned static CaDiCaL (Linux, musl via Alpine)
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
-          bin_dir="xiryu-kernel/target/${{ matrix.target }}/release"
-          forge_dir="xiryu-forge-rs/target/${{ matrix.target }}/release"
-          mkdir -p dist/stage dist/stage-forge
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "$bin_dir/xiryu-kernel.exe" dist/stage/xiryu-kernel.exe
-            cp "$bin_dir/xiryu-tt.exe" dist/stage/xiryu-tt.exe
-            cp "$forge_dir/xiryu-forge.exe" dist/stage-forge/xiryu-forge.exe
-            cp "$forge_dir/xiryu.exe" dist/stage-forge/xiryu.exe
-            python -c "import zipfile; z=zipfile.ZipFile('dist/xiryu-kernels-${{ matrix.platform }}.zip','w',zipfile.ZIP_DEFLATED); z.write('dist/stage/xiryu-kernel.exe','xiryu-kernel.exe'); z.write('dist/stage/xiryu-tt.exe','xiryu-tt.exe'); z.close()"
-            python -c "import zipfile; z=zipfile.ZipFile('dist/xiryu-forge-${{ matrix.platform }}.zip','w',zipfile.ZIP_DEFLATED); z.write('dist/stage-forge/xiryu-forge.exe','xiryu-forge.exe'); z.write('dist/stage-forge/xiryu.exe','xiryu.exe'); z.close()"
-          else
-            cp "$bin_dir/xiryu-kernel" dist/stage/xiryu-kernel
-            cp "$bin_dir/xiryu-tt" dist/stage/xiryu-tt
-            chmod 755 dist/stage/xiryu-kernel dist/stage/xiryu-tt
-            tar -C dist/stage -czf "dist/xiryu-kernels-${{ matrix.platform }}.tar.gz" xiryu-kernel xiryu-tt
-            cp "$forge_dir/xiryu-forge" dist/stage-forge/xiryu-forge
-            cp "$forge_dir/xiryu" dist/stage-forge/xiryu
-            chmod 755 dist/stage-forge/xiryu-forge dist/stage-forge/xiryu
-            tar -C dist/stage-forge -czf "dist/xiryu-forge-${{ matrix.platform }}.tar.gz" xiryu-forge xiryu
-          fi
+          mkdir -p dist/cadical
+          docker run --rm -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            -v "$PWD/packaging:/pkg:ro" -v "$PWD/dist/cadical:/out" alpine:3.20 \
+            sh -c 'apk add --no-cache build-base git >/dev/null && sh /pkg/build_cadical.sh linux /out/cadical && chown "$HOST_UID:$HOST_GID" /out/cadical /out/cadical.LICENSE'
+          file dist/cadical/cadical
+          file dist/cadical/cadical | grep -Eq 'statically linked|static-pie linked'
+
+      - name: Build pinned CaDiCaL (macOS, universal arm64+x86_64)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh packaging/build_cadical.sh darwin dist/cadical/cadical
+          file dist/cadical/cadical
+          lipo -archs dist/cadical/cadical | tr ' ' '\n' | sort | tr '\n' ' ' | grep -q 'arm64 x86_64'
+          otool -L dist/cadical/cadical
+
+      - name: Set up MSYS2 for CaDiCaL build (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            make
+            git
+
+      - name: Build pinned static cadical.exe (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          sh packaging/build_cadical.sh windows dist/cadical/cadical.exe
+
+      - name: Package single release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=""
+          if [ "${{ runner.os }}" = "Windows" ]; then exe=".exe"; fi
+          python packaging/package_release.py package \
+            --platform "${{ matrix.platform }}" \
+            --kernel-dir "xiryu-kernel/target/${{ matrix.target }}/release" \
+            --forge-dir "xiryu-forge-rs/target/${{ matrix.target }}/release" \
+            --cadical "dist/cadical/cadical$exe" \
+            --out-dir dist/out
+          ls -l dist/out
+
+      - name: Verify archive layout (5 binaries + licenses, flat, regular files)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for a in dist/out/xiryu-${{ matrix.platform }}.*; do
+            python packaging/package_release.py verify "$a" --platform "${{ matrix.platform }}"
+          done
+
+      - name: Smoke-test archive with bundled CaDiCaL only (no PATH / env solver)
+        if: matrix.native_exec
+        shell: bash
+        run: |
+          set -euo pipefail
+          for a in dist/out/xiryu-${{ matrix.platform }}.*; do
+            python packaging/package_release.py smoke "$a" --examples examples
+          done
+
+      - name: Linux portability (Alpine musl + old glibc userland)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf dist/port && mkdir -p dist/port/bin dist/port/work
+          tar -xzf "dist/out/xiryu-${{ matrix.platform }}.tar.gz" -C dist/port/bin
+          cp examples/poc_rbac/policy.xry dist/port/work/policy.xry
+          for f in xiryu xiryu-forge xiryu-kernel xiryu-tt cadical; do
+            file "dist/port/bin/$f"
+            file "dist/port/bin/$f" | grep -Eq 'statically linked|static-pie linked'
+          done
+          for image in alpine:3.20 ubuntu:16.04; do
+            echo "=== $image ==="
+            docker run --rm -v "$PWD/dist/port:/x:ro" -w /x/work -e PATH=/usr/sbin:/usr/bin:/sbin:/bin "$image" \
+              sh -c '/x/bin/xiryu --version && /x/bin/xiryu check policy.xry'
+          done
 
       - name: Upload platform archive
         uses: actions/upload-artifact@v4
         with:
           name: xiryu-release-${{ matrix.platform }}
-          path: |
-            dist/xiryu-kernels-*
-            dist/xiryu-forge-*
+          path: dist/out/xiryu-${{ matrix.platform }}.*
           if-no-files-found: error
 
   release:
     name: Publish GitHub Release Assets
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -152,7 +218,9 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          LC_ALL=C sha256sum xiryu-kernels-* xiryu-forge-* > SHA256SUMS.txt
+          ls -l
+          test "$(ls xiryu-*.tar.gz xiryu-*.zip | wc -l)" -eq 5
+          LC_ALL=C sha256sum xiryu-*.tar.gz xiryu-*.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Attach assets to GitHub Release
@@ -169,9 +237,9 @@ jobs:
               ;;
           esac
           if gh release view "$RAW_TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$RAW_TAG" dist/xiryu-kernels-* dist/xiryu-forge-* dist/SHA256SUMS.txt \
+            gh release upload "$RAW_TAG" dist/xiryu-*.tar.gz dist/xiryu-*.zip dist/SHA256SUMS.txt \
               --clobber -R "${{ github.repository }}"
           else
-            gh release create "$RAW_TAG" dist/xiryu-kernels-* dist/xiryu-forge-* dist/SHA256SUMS.txt \
+            gh release create "$RAW_TAG" dist/xiryu-*.tar.gz dist/xiryu-*.zip dist/SHA256SUMS.txt \
               --title "xiryu $RAW_TAG" --generate-notes -R "${{ github.repository }}"
           fi

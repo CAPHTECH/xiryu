@@ -1,0 +1,349 @@
+"""Single release archive (Issue #24): packaging/package_release.py, adjacent-`cadical`
+discovery (native CLI, `xiryu-forge`, Python runner), and the release workflow contract."""
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+if _TESTS_DIR not in sys.path:
+    sys.path.insert(0, _TESTS_DIR)
+
+from helpers import REPO, cadical_path, requires_cadical  # noqa: E402
+import runner  # noqa: E402
+
+sys.path.insert(0, str(REPO / "packaging"))
+import package_release as pr  # noqa: E402
+
+_EXE = ".exe" if sys.platform == "win32" else ""
+RELEASE_YML = REPO / ".github" / "workflows" / "release.yml"
+CI_YML = REPO / ".github" / "workflows" / "ci.yml"
+BUILD_CADICAL = REPO / "packaging" / "build_cadical.sh"
+HOOKS_YAML = REPO / ".pre-commit-hooks.yaml"
+
+
+def _fake_bin(path: Path, body: str = "exit 0\n") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    os.chmod(path, 0o755)
+    return path
+
+
+def _fake_inputs(root: Path, exe: str = "") -> tuple[Path, Path, Path]:
+    kdir, fdir = root / "k", root / "f"
+    for name in ("xiryu-kernel", "xiryu-tt"):
+        _fake_bin(kdir / f"{name}{exe}")
+    for name in ("xiryu", "xiryu-forge"):
+        _fake_bin(fdir / f"{name}{exe}")
+    cad = _fake_bin(root / "cad" / f"cadical{exe}")
+    return kdir, fdir, cad
+
+
+def _native(name: str) -> Path:
+    crate = "xiryu-kernel" if name in ("xiryu-kernel", "xiryu-tt") else "xiryu-forge-rs"
+    for prof in ("release", "debug"):
+        p = REPO / crate / "target" / prof / f"{name}{_EXE}"
+        if p.is_file() and os.access(p, os.X_OK):
+            return p
+    raise AssertionError(f"native {name} not built (run `cd {crate} && cargo build --release`)")
+
+
+class ArchiveLayoutTest(unittest.TestCase):
+    def test_names_and_member_sets(self) -> None:
+        self.assertEqual(pr.archive_name("linux-x86_64"), "xiryu-linux-x86_64.tar.gz")
+        self.assertEqual(pr.archive_name("windows-x86_64"), "xiryu-windows-x86_64.zip")
+        self.assertEqual(
+            pr.expected_members("darwin-aarch64"),
+            sorted(["xiryu", "xiryu-forge", "xiryu-kernel", "xiryu-tt", "cadical", "THIRD_PARTY_LICENSES", "LICENSE"]),
+        )
+        self.assertIn("cadical.exe", pr.expected_members("windows-x86_64"))
+        with self.assertRaises(pr.PackagingError):
+            pr.archive_name("plan9-mips")
+
+    def test_package_tar_is_flat_exact_executable_and_deterministic(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kdir, fdir, cad = _fake_inputs(root)
+            a1 = pr.package("linux-x86_64", kdir, fdir, cad, root / "o1")
+            a2 = pr.package("linux-x86_64", kdir, fdir, cad, root / "o2")
+            self.assertEqual(a1.read_bytes(), a2.read_bytes(), "archive must be reproducible")
+            self.assertEqual(pr.verify(a1), pr.expected_members("linux-x86_64"))
+            with tarfile.open(a1, "r:gz") as tf:
+                modes = {m.name: m.mode for m in tf.getmembers()}
+            for b in pr.binary_names("linux-x86_64"):
+                self.assertEqual(modes[b], 0o755, b)
+            self.assertEqual(modes["THIRD_PARTY_LICENSES"], 0o644)
+
+    def test_package_zip_for_windows(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kdir, fdir, cad = _fake_inputs(root, ".exe")
+            a = pr.package("windows-x86_64", kdir, fdir, cad, root / "o")
+            self.assertEqual(a.name, "xiryu-windows-x86_64.zip")
+            self.assertEqual(pr.verify(a), pr.expected_members("windows-x86_64"))
+
+    def test_package_refuses_missing_input(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kdir, fdir, cad = _fake_inputs(root)
+            (kdir / "xiryu-tt").unlink()
+            with self.assertRaisesRegex(pr.PackagingError, "missing input for xiryu-tt"):
+                pr.package("linux-x86_64", kdir, fdir, cad, root / "o")
+
+    def test_license_must_match_built_cadical_revision(self) -> None:
+        """Fault injection: a CaDiCaL LICENSE that THIRD_PARTY_LICENSES does not quote fails."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kdir, fdir, cad = _fake_inputs(root)
+            lic = cad.with_name(cad.name + ".LICENSE")
+            lic.write_text("MIT License\n\nCopyright (c) 2099 Somebody Else\n", encoding="utf-8")
+            with self.assertRaisesRegex(pr.PackagingError, "verbatim"):
+                pr.package("linux-x86_64", kdir, fdir, cad, root / "o")
+            text = pr.THIRD_PARTY_LICENSES.read_text(encoding="utf-8")
+            start = text.index("MIT License")
+            lic.write_text(text[start:], encoding="utf-8")
+            pr.package("linux-x86_64", kdir, fdir, cad, root / "o")
+
+    def _tar(self, path: Path, entries: list[tuple[str, bytes, int, bytes]]) -> Path:
+        with tarfile.open(path, "w:gz") as tf:
+            for name, data, mode, kind in entries:
+                info = tarfile.TarInfo(name)
+                info.mode = mode
+                info.type = kind
+                if kind == tarfile.SYMTYPE:
+                    info.linkname = "/bin/sh"
+                    tf.addfile(info)
+                elif kind == tarfile.DIRTYPE:
+                    tf.addfile(info)
+                else:
+                    info.size = len(data)
+                    tf.addfile(info, io.BytesIO(data))
+        return path
+
+    def test_verify_rejects_extra_missing_symlink_dir_and_nonexec(self) -> None:
+        good = [(n, b"x", 0o755 if n in pr.binary_names("linux-x86_64") else 0o644, tarfile.REGTYPE)
+                for n in pr.expected_members("linux-x86_64")]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            name = root / "xiryu-linux-x86_64.tar.gz"
+            self.assertEqual(pr.verify(self._tar(name, good)), pr.expected_members("linux-x86_64"))
+            cases = {
+                "unexpected": good + [("evil", b"x", 0o755, tarfile.REGTYPE)],
+                "missing": [e for e in good if e[0] != "cadical"],
+                "non-regular": good[:-1] + [(good[-1][0], b"", 0o755, tarfile.SYMTYPE)],
+                "non-regular member: bin": good + [("bin", b"", 0o755, tarfile.DIRTYPE)],
+                "not executable": [(n, d, 0o644, k) for n, d, _m, k in good],
+                "unexpected archive member": good + [("../x", b"x", 0o755, tarfile.REGTYPE)],
+            }
+            for why, entries in cases.items():
+                with self.subTest(why=why):
+                    with self.assertRaisesRegex(pr.PackagingError, why):
+                        pr.verify(self._tar(name, entries))
+
+    def test_verify_rejects_zip_with_subdirectory(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            a = Path(td) / "xiryu-windows-x86_64.zip"
+            with zipfile.ZipFile(a, "w") as zf:
+                for n in pr.expected_members("windows-x86_64"):
+                    zf.writestr(n, "x")
+                zf.writestr("sub/cadical.exe", "x")
+            with self.assertRaises(pr.PackagingError):
+                pr.verify(a)
+
+    def test_sums_cover_only_release_archives(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "xiryu-linux-x86_64.tar.gz").write_bytes(b"a")
+            (d / "xiryu-windows-x86_64.zip").write_bytes(b"b")
+            (d / "notes.txt").write_bytes(b"c")
+            out = pr.write_sums(d)
+            want = (
+                f"{hashlib.sha256(b'a').hexdigest()}  xiryu-linux-x86_64.tar.gz\n"
+                f"{hashlib.sha256(b'b').hexdigest()}  xiryu-windows-x86_64.zip\n"
+            )
+            self.assertEqual(out.read_text(encoding="utf-8"), want)
+
+
+@unittest.skipIf(sys.platform == "win32", "POSIX shell fakes")
+class SiblingCadicalDiscoveryTest(unittest.TestCase):
+    def test_python_runner_prefers_env_then_sibling_then_path(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kernel = _fake_bin(root / "bin" / "xiryu-kernel")
+            sib = _fake_bin(root / "bin" / "cadical")
+            on_path = _fake_bin(root / "path" / "cadical")
+            env = {k: v for k, v in os.environ.items() if k != "XIRYU_CADICAL"}
+            env["PATH"] = str(root / "path")
+            with mock.patch.object(runner, "KERNEL_BIN", kernel), mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(runner.find_cadical(), str(sib))
+                with mock.patch.dict(os.environ, {"XIRYU_CADICAL": str(on_path)}):
+                    self.assertEqual(runner.find_cadical(), str(on_path))
+                os.chmod(sib, 0o644)  # not executable -> ignored, PATH wins
+                self.assertEqual(runner.find_cadical(), str(on_path))
+                sib.unlink()
+                self.assertEqual(runner.find_cadical(), str(on_path))
+                on_path.unlink()
+                with self.assertRaises(runner.ToolNotFoundError):
+                    runner.find_cadical()
+
+    def test_native_delegation_hands_sibling_cadical_to_python(self) -> None:
+        """`xiryu refine` delegates to Python; the bundled solver next to the native binary
+        must reach the Python runner via XIRYU_CADICAL unless the user set one."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bindir = root / "bin"
+            bindir.mkdir()
+            shutil.copy2(_native("xiryu"), bindir / "xiryu")
+            sib = _fake_bin(bindir / "cadical")
+            marker = root / "seen"
+            fake_py = _fake_bin(
+                root / "py" / "python3",
+                'if [ "$1" = "-c" ]; then exit 0; fi\n'
+                'printf "%s" "${XIRYU_CADICAL:-<unset>}" > "$MARKER"\nexit 0\n',
+            )
+            env = {k: v for k, v in os.environ.items() if not k.startswith("XIRYU_")}
+            env.update({"XIRYU_HOME": str(REPO), "XIRYU_PYTHON": str(fake_py), "MARKER": str(marker)})
+            p = subprocess.run([str(bindir / "xiryu"), "refine", "a", "b"], env=env, cwd=root,
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual(Path(marker.read_text()).resolve(), sib.resolve())
+
+            env["XIRYU_CADICAL"] = "/explicit/cadical"
+            subprocess.run([str(bindir / "xiryu"), "refine", "a", "b"], env=env, cwd=root,
+                           capture_output=True, text=True, timeout=60)
+            self.assertEqual(marker.read_text(), "/explicit/cadical")
+
+            sib.unlink()
+            env.pop("XIRYU_CADICAL")
+            subprocess.run([str(bindir / "xiryu"), "refine", "a", "b"], env=env, cwd=root,
+                           capture_output=True, text=True, timeout=60)
+            self.assertEqual(marker.read_text(), "<unset>")
+
+
+@requires_cadical
+class RealArchiveSmokeTest(unittest.TestCase):
+    """Package the locally built binaries with the host CaDiCaL and run the release smoke:
+    verified with only the archive's files, VIOLATION from a SAT model, and exit 2 once the
+    bundled solver is removed (proving the adjacent `cadical` is what was used)."""
+
+    def test_package_and_smoke_with_bundled_solver_only(self) -> None:
+        plat = {
+            ("linux", "x86_64"): "linux-x86_64",
+            ("linux", "aarch64"): "linux-aarch64",
+            ("darwin", "arm64"): "darwin-aarch64",
+            ("darwin", "x86_64"): "darwin-x86_64",
+            ("win32", "AMD64"): "windows-x86_64",
+        }.get((sys.platform, os.uname().machine if hasattr(os, "uname") else "AMD64"))
+        if plat is None:
+            self.skipTest("no release platform for this host")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kdir, fdir = root / "k", root / "f"
+            kdir.mkdir()
+            fdir.mkdir()
+            for n in ("xiryu-kernel", "xiryu-tt"):
+                shutil.copy2(_native(n), kdir / f"{n}{_EXE}")
+            for n in ("xiryu", "xiryu-forge"):
+                shutil.copy2(_native(n), fdir / f"{n}{_EXE}")
+            cad = root / "cad" / f"cadical{_EXE}"
+            cad.parent.mkdir()
+            shutil.copy2(cadical_path(), cad)
+            archive = pr.package(plat, kdir, fdir, cad, root / "out")
+            pr.verify(archive)
+            pr.smoke(archive, REPO / "examples")
+
+
+class ReleaseWorkflowContractTest(unittest.TestCase):
+    def test_release_yml_builds_verifies_and_publishes_single_archives(self) -> None:
+        text = RELEASE_YML.read_text(encoding="utf-8")
+        for plat in pr.PLATFORMS:
+            self.assertIn(f"platform: {plat}", text)
+        for step in ("package_release.py package", "package_release.py verify", "package_release.py smoke"):
+            self.assertIn(step, text)
+        self.assertIn("build_cadical.sh linux", text)
+        self.assertIn("build_cadical.sh darwin", text)
+        self.assertIn("build_cadical.sh windows", text)
+        self.assertIn("sha256sum xiryu-*.tar.gz xiryu-*.zip > SHA256SUMS.txt", text)
+        self.assertNotIn("xiryu-kernels-", text, "legacy split archives must no longer be produced")
+        # Pull requests only build and verify; publishing needs a tag / dispatch.
+        self.assertIn("if: github.event_name != 'pull_request'", text)
+        try:
+            import yaml  # type: ignore
+        except ImportError:
+            return
+        doc = yaml.safe_load(text)
+        self.assertEqual({j for j in doc["jobs"]}, {"build", "release"})
+        names = [s.get("name", "") for s in doc["jobs"]["build"]["steps"]]
+        self.assertLess(names.index("Package single release archive"),
+                        names.index("Upload platform archive"))
+
+    def test_cadical_pin_is_consistent(self) -> None:
+        pins = set(re.findall(r"\b[0-9a-f]{40}\b", BUILD_CADICAL.read_text(encoding="utf-8")))
+        self.assertEqual(pins, {pr.CADICAL_SHA})
+        self.assertIn(pr.CADICAL_SHA, pr.THIRD_PARTY_LICENSES.read_text(encoding="utf-8"))
+        ci_pins = set(re.findall(r"cadical\.git ([0-9a-f]{40})", CI_YML.read_text(encoding="utf-8")))
+        self.assertEqual(ci_pins, {pr.CADICAL_SHA})
+
+    def test_third_party_licenses_carry_mit_text(self) -> None:
+        text = pr.THIRD_PARTY_LICENSES.read_text(encoding="utf-8")
+        self.assertIn("MIT License", text)
+        self.assertIn("Armin Biere", text)
+        self.assertIn("THE SOFTWARE IS PROVIDED \"AS IS\"", text)
+
+
+class PreCommitHooksTest(unittest.TestCase):
+    def test_hooks_manifest(self) -> None:
+        self.assertTrue(HOOKS_YAML.is_file())
+        try:
+            import yaml  # type: ignore
+        except ImportError:
+            self.assertIn("id: xiryu-check", HOOKS_YAML.read_text(encoding="utf-8"))
+            return
+        hooks = yaml.safe_load(HOOKS_YAML.read_text(encoding="utf-8"))
+        by_id = {h["id"]: h for h in hooks}
+        self.assertIn("xiryu-check", by_id)
+        for h in hooks:
+            for key in ("id", "name", "entry", "language"):
+                self.assertIn(key, h, h)
+            self.assertTrue(h["entry"].startswith("xiryu "), h)
+            re.compile(h.get("files", ""))
+        self.assertEqual(by_id["xiryu-check"]["language"], "system")
+        self.assertTrue(re.search(by_id["xiryu-check"]["files"], "specs/policy.xry"))
+        self.assertFalse(re.search(by_id["xiryu-check"]["files"], "README.md"))
+        # Filenames are appended after the entry; it must end option parsing so a staged file
+        # named like a flag (`--help=x.xry`) is checked instead of short-circuiting with exit 0.
+        self.assertTrue(by_id["xiryu-check"]["entry"].split()[-1] == "--", by_id["xiryu-check"]["entry"])
+
+    @requires_cadical
+    def test_flag_shaped_filename_cannot_bypass_the_hook(self) -> None:
+        entry = ["xiryu", "check", "--"]
+        if not HOOKS_YAML.read_text(encoding="utf-8").count("entry: " + " ".join(entry) + "\n"):
+            self.fail("hook entry is not `xiryu check --`")
+        violating = "mode bmc\nsteps 2\nvar a\ninit not a\naction go: true => next.a\nforbid a\n"
+        verified = "mode bmc\nsteps 2\nvar a\ninit not a\naction stay: true => next.a == a\nforbid a\n"
+        xiryu = _native("xiryu")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "--help=bad.xry").write_text(violating, encoding="utf-8")
+            (root / "-v.xry").write_text(violating, encoding="utf-8")
+            (root / "ok.xry").write_text(verified, encoding="utf-8")
+            for files, want in ((["--help=bad.xry"], 1), (["ok.xry", "-v.xry"], 1), (["ok.xry"], 0)):
+                with self.subTest(files=files):
+                    p = subprocess.run([str(xiryu), *entry[1:], *files], cwd=root, capture_output=True, text=True, timeout=120)
+                    self.assertEqual(p.returncode, want, p.stdout + p.stderr)
+                    self.assertNotIn("usage:", p.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

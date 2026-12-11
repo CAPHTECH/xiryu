@@ -28,7 +28,8 @@ Options:
                        (default: <prefix>/share/xiryu)
   --ref GIT_REF        Branch or tag to clone/update in remote mode
                        (default: ${XIRYU_REF:-main})
-  --prebuilt           Download SHA-256-verified prebuilt binaries from GitHub Releases
+  --prebuilt           Download the SHA-256-verified single release archive (xiryu,
+                       kernels and a bundled static CaDiCaL) from GitHub Releases
   --build-from-source  Build release kernels locally with `cargo build --release`
   --debug              Build debug kernels (`cargo build`) instead of release
   --no-build           Skip installing or building the Rust binaries
@@ -314,6 +315,96 @@ safe_extract_binaries() {
   return 0
 }
 
+# Single release archive (Issue #24): xiryu-<platform>.tar.gz with xiryu, xiryu-forge,
+# xiryu-kernel, xiryu-tt, a static `cadical`, THIRD_PARTY_LICENSES and LICENSE (flat).
+# Kernels land in xiryu-kernel/target/release and the CLI in xiryu-forge-rs/target/release
+# (the layout the Python runner and the native CLI already resolve); `cadical` goes next to
+# both, so it is found without PATH or XIRYU_CADICAL.
+install_single_archive() {
+  tmp_dl="$1"
+  platform="$2"
+  base_url="$3"
+  archive_name="xiryu-${platform}.tar.gz"
+
+  say "Downloading prebuilt release archive ($archive_name)..."
+  if ! curl -fsSL "$base_url/$archive_name" -o "$tmp_dl/$archive_name"; then
+    die "Could not download $base_url/$archive_name"
+  fi
+  # SHA-256 mismatch is strictly fatal (never fall back silently).
+  if ! verify_archive_sha256 "$tmp_dl/SHA256SUMS.txt" "$tmp_dl/$archive_name" "$archive_name"; then
+    die "SHA-256 checksum verification failed for $archive_name"
+  fi
+
+  stage="$tmp_dl/single"
+  mkdir -p "$stage"
+  if ! safe_extract_binaries "$tmp_dl/$archive_name" "$stage" \
+      "xiryu,xiryu-forge,xiryu-kernel,xiryu-tt,cadical,THIRD_PARTY_LICENSES,LICENSE"; then
+    die "Failed to safely extract prebuilt binaries from $archive_name"
+  fi
+  chmod 644 "$stage/THIRD_PARTY_LICENSES" "$stage/LICENSE"
+
+  kernel_out="$INSTALL_DIR/xiryu-kernel/target/release"
+  forge_out="$INSTALL_DIR/xiryu-forge-rs/target/release"
+  mkdir -p "$kernel_out" "$forge_out"
+  for f in xiryu-kernel xiryu-tt cadical; do
+    cp -f "$stage/$f" "$kernel_out/$f"
+  done
+  for f in xiryu xiryu-forge cadical THIRD_PARTY_LICENSES LICENSE; do
+    cp -f "$stage/$f" "$forge_out/$f"
+  done
+  say "Verified SHA-256 and installed prebuilt xiryu + bundled CaDiCaL ($platform) to $forge_out and $kernel_out"
+}
+
+install_legacy_split_archives() {
+  tmp_dl="$1"
+  platform="$2"
+  base_url="$3"
+
+  archive_name="xiryu-kernels-${platform}.tar.gz"
+  say "Downloading prebuilt kernels ($archive_name)..."
+  if ! curl -fsSL "$base_url/$archive_name" -o "$tmp_dl/$archive_name"; then
+    warn "Could not download $base_url/$archive_name"
+    return 1
+  fi
+
+  # SHA-256 mismatch or missing entry is strictly fatal (never fall back silently).
+  if ! verify_archive_sha256 "$tmp_dl/SHA256SUMS.txt" "$tmp_dl/$archive_name" "$archive_name"; then
+    die "SHA-256 checksum verification failed for $archive_name"
+  fi
+
+  out_dir="$INSTALL_DIR/xiryu-kernel/target/release"
+  mkdir -p "$out_dir"
+  if ! safe_extract_binaries "$tmp_dl/$archive_name" "$out_dir" "xiryu-kernel,xiryu-tt"; then
+    die "Failed to safely extract prebuilt kernels from $archive_name"
+  fi
+  say "Verified SHA-256 and installed prebuilt kernels ($platform) to $out_dir"
+
+  forge_archive="xiryu-forge-${platform}.tar.gz"
+  forge_rc=0
+  lookup_sha256_entry "$tmp_dl/SHA256SUMS.txt" "$forge_archive" >/dev/null || forge_rc=$?
+  if [ "$forge_rc" -eq 10 ]; then
+    warn "No prebuilt xiryu-forge entry in SHA256SUMS.txt for $platform; xiryu will fall back to pure-Python xiryu-forge"
+  elif [ "$forge_rc" -ne 0 ]; then
+    die "SHA-256 manifest validation failed for $forge_archive"
+  else
+    say "Downloading prebuilt xiryu-forge ($forge_archive)..."
+    if ! curl -fsSL "$base_url/$forge_archive" -o "$tmp_dl/$forge_archive"; then
+      die "Could not download $base_url/$forge_archive"
+    fi
+    if ! verify_archive_sha256 "$tmp_dl/SHA256SUMS.txt" "$tmp_dl/$forge_archive" "$forge_archive"; then
+      die "SHA-256 checksum verification failed for $forge_archive"
+    fi
+    forge_out_dir="$INSTALL_DIR/xiryu-forge-rs/target/release"
+    mkdir -p "$forge_out_dir"
+    if ! safe_extract_binaries "$tmp_dl/$forge_archive" "$forge_out_dir" "xiryu,xiryu-forge" "xiryu-forge"; then
+      die "Failed to safely extract prebuilt xiryu binaries from $forge_archive"
+    fi
+    say "Verified SHA-256 and installed prebuilt xiryu binaries ($platform) to $forge_out_dir"
+  fi
+
+  return 0
+}
+
 install_prebuilt_kernels() {
   platform="$(detect_platform)"
   if [ -z "$platform" ]; then
@@ -338,68 +429,32 @@ install_prebuilt_kernels() {
     esac
   fi
 
-  archive_name="xiryu-kernels-${platform}.tar.gz"
   tmp_dl="$(mktemp -d "${TMPDIR:-/tmp}/xiryu-dl.XXXXXX")" || return 1
+  # Removed on every exit path, including `die` inside the helpers below.
+  trap 'rm -rf -- "$tmp_dl"' EXIT
 
-  cleanup_tmp_dl() {
-    rm -rf -- "$tmp_dl"
-  }
-
-  say "Downloading prebuilt kernels ($archive_name)..."
   if ! curl -fsSL "$base_url/SHA256SUMS.txt" -o "$tmp_dl/SHA256SUMS.txt"; then
     warn "Could not download $base_url/SHA256SUMS.txt"
-    cleanup_tmp_dl
-    return 1
-  fi
-  if ! curl -fsSL "$base_url/$archive_name" -o "$tmp_dl/$archive_name"; then
-    warn "Could not download $base_url/$archive_name"
-    cleanup_tmp_dl
+    rm -rf -- "$tmp_dl"
+    trap - EXIT
     return 1
   fi
 
-  # SHA-256 mismatch or missing entry is strictly fatal (never fall back silently).
-  if ! verify_archive_sha256 "$tmp_dl/SHA256SUMS.txt" "$tmp_dl/$archive_name" "$archive_name"; then
-    cleanup_tmp_dl
-    die "SHA-256 checksum verification failed for $archive_name"
-  fi
-
-  out_dir="$INSTALL_DIR/xiryu-kernel/target/release"
-  mkdir -p "$out_dir"
-  if ! safe_extract_binaries "$tmp_dl/$archive_name" "$out_dir" "xiryu-kernel,xiryu-tt"; then
-    cleanup_tmp_dl
-    die "Failed to safely extract prebuilt kernels from $archive_name"
-  fi
-  say "Verified SHA-256 and installed prebuilt kernels ($platform) to $out_dir"
-
-  forge_archive="xiryu-forge-${platform}.tar.gz"
-  forge_rc=0
-  lookup_sha256_entry "$tmp_dl/SHA256SUMS.txt" "$forge_archive" >/dev/null || forge_rc=$?
-  if [ "$forge_rc" -eq 10 ]; then
-    warn "No prebuilt xiryu-forge entry in SHA256SUMS.txt for $platform; xiryu will fall back to pure-Python xiryu-forge"
-  elif [ "$forge_rc" -ne 0 ]; then
-    cleanup_tmp_dl
-    die "SHA-256 manifest validation failed for $forge_archive"
+  single_rc=0
+  lookup_sha256_entry "$tmp_dl/SHA256SUMS.txt" "xiryu-${platform}.tar.gz" >/dev/null || single_rc=$?
+  inst_rc=0
+  if [ "$single_rc" -eq 0 ]; then
+    install_single_archive "$tmp_dl" "$platform" "$base_url" || inst_rc=$?
+  elif [ "$single_rc" -eq 10 ]; then
+    # Releases up to v0.3.2 ship split xiryu-kernels-* / xiryu-forge-* archives without CaDiCaL.
+    say "No single xiryu-${platform}.tar.gz in this release; using legacy split archives"
+    install_legacy_split_archives "$tmp_dl" "$platform" "$base_url" || inst_rc=$?
   else
-    say "Downloading prebuilt xiryu-forge ($forge_archive)..."
-    if ! curl -fsSL "$base_url/$forge_archive" -o "$tmp_dl/$forge_archive"; then
-      cleanup_tmp_dl
-      die "Could not download $base_url/$forge_archive"
-    fi
-    if ! verify_archive_sha256 "$tmp_dl/SHA256SUMS.txt" "$tmp_dl/$forge_archive" "$forge_archive"; then
-      cleanup_tmp_dl
-      die "SHA-256 checksum verification failed for $forge_archive"
-    fi
-    forge_out_dir="$INSTALL_DIR/xiryu-forge-rs/target/release"
-    mkdir -p "$forge_out_dir"
-    if ! safe_extract_binaries "$tmp_dl/$forge_archive" "$forge_out_dir" "xiryu,xiryu-forge" "xiryu-forge"; then
-      cleanup_tmp_dl
-      die "Failed to safely extract prebuilt xiryu binaries from $forge_archive"
-    fi
-    say "Verified SHA-256 and installed prebuilt xiryu binaries ($platform) to $forge_out_dir"
+    die "SHA-256 manifest validation failed for xiryu-${platform}.tar.gz"
   fi
-
-  cleanup_tmp_dl
-  return 0
+  rm -rf -- "$tmp_dl"
+  trap - EXIT
+  return "$inst_rc"
 }
 
 while [ "$#" -gt 0 ]; do
@@ -631,19 +686,25 @@ say "Installed CLI entrypoint: $WRAPPER_PATH"
 VER_OUT="$("$WRAPPER_PATH" --version)"
 say "Verified CLI: $VER_OUT"
 
+# Same lookup order as the CLI: XIRYU_CADICAL, then the bundled `cadical` next to the
+# installed binaries (single release archive), then PATH.
 HAS_CADICAL=0
+BUNDLED_CADICAL="$INSTALL_DIR/xiryu-forge-rs/target/$BIN_SUBDIR/cadical"
 if [ -n "${XIRYU_CADICAL:-}" ]; then
   if [ -f "$XIRYU_CADICAL" ] && [ -x "$XIRYU_CADICAL" ]; then
     HAS_CADICAL=1
   else
     warn "XIRYU_CADICAL=$XIRYU_CADICAL is not executable"
   fi
+elif [ -x "$NATIVE_XIRYU" ] && [ -f "$BUNDLED_CADICAL" ] && [ -x "$BUNDLED_CADICAL" ]; then
+  HAS_CADICAL=1
+  say "Using bundled CaDiCaL: $BUNDLED_CADICAL"
 elif command -v cadical >/dev/null 2>&1; then
   HAS_CADICAL=1
 fi
 
 if [ "$HAS_CADICAL" -eq 0 ]; then
-  warn "CaDiCaL SAT solver was not found on PATH or XIRYU_CADICAL."
+  warn "CaDiCaL SAT solver was not found (XIRYU_CADICAL, bundled next to xiryu, or PATH)."
   warn "Install CaDiCaL before running verification commands:"
   warn "  macOS:         brew install cadical"
   warn "  Debian/Ubuntu: sudo apt install cadical"

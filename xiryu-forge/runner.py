@@ -82,9 +82,19 @@ class ToolError(XiryuError):
 CHECK_EXIT_CODES = {"VERIFIED": 0, "VIOLATION": 1, "INCONCLUSIVE": 3, "VACUOUS": 3, "REJECTED": 4}
 
 
+def _sibling_cadical() -> str | None:
+    """`cadical` next to the resolved `xiryu-kernel`: the single release archive (Issue #24)
+    ships the solver in the same directory as the kernels and the native `xiryu`."""
+    sib = Path(KERNEL_BIN).parent / f"cadical{_EXE}"
+    if sib.is_file() and os.access(sib, os.X_OK):
+        return os.path.abspath(sib)
+    return None
+
+
 def find_cadical() -> str:
     """XIRYU_CADICAL if set (returned as an absolute path, so the file that was checked
-    is the file that runs, even for a bare relative name), else `cadical` on PATH."""
+    is the file that runs, even for a bare relative name), else `cadical` next to the
+    resolved `xiryu-kernel` binary, else `cadical` on PATH."""
     env_path = os.environ.get("XIRYU_CADICAL")
     if env_path:
         if os.path.isfile(env_path) and os.access(env_path, os.X_OK):
@@ -92,6 +102,9 @@ def find_cadical() -> str:
         raise ToolNotFoundError(
             f"XIRYU_CADICAL={env_path} is not an executable file; {CADICAL_INSTALL_HINT}"
         )
+    sibling = _sibling_cadical()
+    if sibling is not None:
+        return sibling
     found = shutil.which("cadical")
     if found is None:
         raise ToolNotFoundError(f"CaDiCaL SAT solver not found on PATH; {CADICAL_INSTALL_HINT}")
@@ -145,6 +158,8 @@ class VerifyResult:
     trace: list[dict] | None = None
     loop_start: int | None = None
     detail: str = ""
+    # effective `steps` bound of the checked spec (set by verify_text; drives the Scope line)
+    steps: int | None = None
 
 
 def _run_tool(
@@ -466,7 +481,7 @@ def verify_text(
     """Verify exactly this spec text (resolving `include`s relative to `base_dir` if given)."""
     spec = _parse(text, base_dir=base_dir, source_name=source_name)
     if auto_steps is None:
-        return verify_spec(spec)
+        return replace(verify_spec(spec), steps=spec.steps)
     if auto_steps < 0:
         raise XiryuError("--auto-steps must be a non-negative integer")
     if spec.mode not in ("ltl_complete", "induction"):
@@ -475,7 +490,7 @@ def verify_text(
     if auto_steps < start:
         raise XiryuError(f"--auto-steps ({auto_steps}) must be >= starting steps ({start})")
     for cur in range(start, auto_steps + 1):
-        res = verify_spec(replace(spec, steps=cur))
+        res = replace(verify_spec(replace(spec, steps=cur)), steps=cur)
         if res.status == "VERIFIED" and spec.mode == "induction":
             res = replace(res, detail=f"{res.detail} at steps={cur} (--auto-steps)")
         if (
@@ -623,17 +638,29 @@ def format_trace(
     return "\n".join(lines)
 
 
-def print_check_result(res: VerifyResult) -> int:
-    """Print a `check` result in the CLI format; return its exit code."""
+def print_check_result(res: VerifyResult, full_trace: bool = False) -> int:
+    """Print a `check` result in the CLI format; return its exit code.
+
+    Traces are diff-compressed (Step 0 full, then changed variables only) unless `full_trace`;
+    the last line is always the one-line scope contract (`[xiryu] Scope: ...; unmodeled: ...`)."""
+    import agent_output
+
     print(f"[xiryu] Result: {res.status}")
     if res.trace:
         if res.status == "INCONCLUSIVE":
             title = COMPLETENESS_TITLE if res.phase == "ltl_completeness" else CTI_TITLE
         else:
             title = "Counterexample Trace:"
-        print(format_trace(res.trace, res.loop_start, title))
+        try:
+            print(agent_output.format_trace(res.trace, res.loop_start, title, full=full_trace))
+        except agent_output.DiffError as e:
+            raise XiryuError(str(e)) from e
     if res.detail:
         print(f"[xiryu] Detail: {res.detail}")
+    scope, unmodeled = agent_output.scope_contract(
+        res.status, res.mode, res.steps, res.phase, len(res.trace) if res.trace else None
+    )
+    print(agent_output.scope_line(scope, unmodeled))
     return CHECK_EXIT_CODES[res.status]
 
 

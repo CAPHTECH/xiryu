@@ -144,6 +144,24 @@ def main() -> None:
         action="store_true",
         help="DSFL only: bypass the cached acceptance gate and re-run it live",
     )
+    p_check.add_argument(
+        "--full-trace",
+        action="store_true",
+        help="Print every trace step as a full state (default: Step 0 full, later steps only changed variables)",
+    )
+    p_check.add_argument(
+        "--json",
+        action="store_true",
+        help="Print one compact single-line JSON document (schema xiryu-check/v1) instead of the human output",
+    )
+    p_check.add_argument(
+        "--json-out",
+        dest="json_out",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help="Also write the compact xiryu-check/v1 JSON to PATH ('-' = stdout, same as --json)",
+    )
     _add_reference_budget_args(p_check)
 
     p_meta = sub.add_parser(
@@ -619,6 +637,12 @@ def main() -> None:
         help="Write JSON report (`xiryu-trace-check/v1`) to PATH, or '-' for stdout-only JSON",
     )
     p_trace_check.add_argument(
+        "--json",
+        dest="json_compact",
+        action="store_true",
+        help="Print the `xiryu-trace-check/v1` report as one compact single-line JSON on stdout (no text report)",
+    )
+    p_trace_check.add_argument(
         "--expect-violation",
         action="store_true",
         help="Flip property verdict exit codes (PROPERTY_VIOLATED -> 0, CONFORMS -> 1); INVALID_TRACE still exits 5",
@@ -847,10 +871,27 @@ def _dispatch(args: argparse.Namespace) -> None:
             raise XiryuError(
                 "--reference-timeout / --reference-memory / --require-reference / --no-cache / --verbose require --domain"
             )
+        if args.domain and (args.full_trace or args.json or args.json_out is not None):
+            raise XiryuError("--full-trace / --json / --json-out are not supported with --domain")
         if args.domain:
             sys.exit(_domain_guard(lambda: _check_domain_specs(args, args.specs, multi=len(args.specs) > 1)))
+        if args.json or args.json_out is not None:
+            import agent_output
+
+            sys.exit(
+                agent_output.run_check_cli(
+                    args.specs,
+                    auto_steps=args.auto_steps,
+                    full_trace=bool(args.full_trace),
+                    json_stdout=bool(args.json),
+                    json_out=args.json_out,
+                    one_line=_one_line,
+                )
+            )
         if len(args.specs) == 1:
-            sys.exit(print_check_result(run_pipeline(args.specs[0], auto_steps=args.auto_steps)))
+            sys.exit(
+                print_check_result(run_pipeline(args.specs[0], auto_steps=args.auto_steps), full_trace=args.full_trace)
+            )
         worst = 0
         summary: list[tuple[str, str, int]] = []
         for spec_path in args.specs:
@@ -858,7 +899,7 @@ def _dispatch(args: argparse.Namespace) -> None:
             print(f"=== {safe_path} ===")
             try:
                 res = run_pipeline(spec_path, auto_steps=args.auto_steps)
-                code = print_check_result(res)
+                code = print_check_result(res, full_trace=args.full_trace)
                 status_label = res.status
             except XrySpecError as e:
                 print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stdout)
@@ -937,6 +978,7 @@ def _dispatch(args: argparse.Namespace) -> None:
                     json_out=args.json_out,
                     expect_violation=bool(args.expect_violation),
                     check_init=not bool(args.no_check_init),
+                    json_compact=bool(args.json_compact),
                 )
             )
         elif args.trace_cmd == "refine":

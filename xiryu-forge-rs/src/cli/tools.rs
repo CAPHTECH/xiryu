@@ -125,6 +125,16 @@ pub fn domains_dir_if_present() -> Option<PathBuf> {
         .filter(|p| p.is_dir())
 }
 
+/// `cadical` (`cadical.exe`) in the same directory as the running executable, as shipped in
+/// the single release archive (`xiryu-<platform>.tar.gz` / `.zip`; Issue #24).
+pub fn sibling_cadical() -> Option<PathBuf> {
+    let exe_name = format!("cadical{}", env::consts::EXE_SUFFIX);
+    let exe = env::current_exe().ok()?;
+    let sib = exe.parent()?.join(exe_name);
+    is_executable_file(&sib).then_some(sib)
+}
+
+/// Solver lookup order: `XIRYU_CADICAL`, then `cadical` next to this executable, then `PATH`.
 pub fn find_cadical() -> Result<PathBuf, CliErr> {
     if let Some(env_val) = env::var_os("XIRYU_CADICAL").filter(|s| !s.is_empty()) {
         let pb = PathBuf::from(&env_val);
@@ -136,15 +146,10 @@ pub fn find_cadical() -> Result<PathBuf, CliErr> {
             pb.display()
         )));
     }
-    let exe_name = format!("cadical{}", env::consts::EXE_SUFFIX);
-    if let Ok(exe) = env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let sib = dir.join(&exe_name);
-            if is_executable_file(&sib) {
-                return Ok(sib);
-            }
-        }
+    if let Some(sib) = sibling_cadical() {
+        return Ok(sib);
     }
+    let exe_name = format!("cadical{}", env::consts::EXE_SUFFIX);
     if let Some(found) = find_on_path_names(&[&exe_name]) {
         return Ok(found.canonicalize().unwrap_or(found));
     }
@@ -418,6 +423,12 @@ pub fn format_reference_witness(witness: &[Json], title: &str) -> String {
 }
 
 pub fn print_check_result(spec: &Spec, out: &VerifyOutput) -> i32 {
+    print_check_result_opts(spec, out, false)
+}
+
+/// `check` result printer: diff-compressed trace unless `full_trace`, then the mandatory
+/// one-line scope contract (Issue #26; mirrors `runner.print_check_result`).
+pub fn print_check_result_opts(spec: &Spec, out: &VerifyOutput, full_trace: bool) -> i32 {
     println!("[xiryu] Result: {}", out.status);
     if let Some(ref trace) = out.trace {
         if !trace.is_empty() {
@@ -430,12 +441,19 @@ pub fn print_check_result(spec: &Spec, out: &VerifyOutput) -> i32 {
             } else {
                 "Counterexample Trace:"
             };
-            println!("{}", format_trace_xry(spec, trace, out.loop_start, title));
+            println!(
+                "{}",
+                super::agent::format_trace(spec, trace, out.loop_start, title, full_trace)
+            );
         }
     }
     if !out.detail.is_empty() {
         println!("[xiryu] Detail: {}", out.detail);
     }
+    let trace_len = out.trace.as_ref().filter(|t| !t.is_empty()).map(Vec::len);
+    let (scope, unmodeled) =
+        super::agent::scope_contract(out.status, out.mode, spec.steps, &out.phase, trace_len);
+    println!("{}", super::agent::scope_line(&scope, &unmodeled));
     let _ = format_val_py;
     check_exit_code(out.status)
 }
@@ -804,6 +822,13 @@ pub fn delegate_to_python(raw_args: &[String]) -> ExitCode {
 
     let mut cmd = Command::new(&py);
     cmd.arg(&xiryu_py).args(raw_args);
+    // Hand the bundled solver next to this binary to the Python runner, so delegated commands
+    // resolve CaDiCaL exactly as the native ones do (an explicit XIRYU_CADICAL still wins).
+    if env::var_os("XIRYU_CADICAL").filter(|s| !s.is_empty()).is_none() {
+        if let Some(sib) = sibling_cadical() {
+            cmd.env("XIRYU_CADICAL", sib);
+        }
+    }
     let first_pos = raw_args.iter().find(|a| !a.starts_with('-')).map(String::as_str);
     let needs_hashseed = first_pos == Some("domain")
         || raw_args.iter().any(|a| {

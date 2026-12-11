@@ -5,8 +5,9 @@ Run from the repository root:
 Or in parallel (stdlib-only):
     python3 tests/run_tests.py
 
-Tests that need CaDiCaL locate it via XIRYU_CADICAL or PATH (same rule as
-xiryu-forge/runner.py) and are skipped with a message if it is absent.
+Tests that need CaDiCaL locate it via XIRYU_CADICAL, a `cadical` next to the resolved
+xiryu-kernel, or PATH (same rule as xiryu-forge/runner.py) and are skipped with a message
+if it is absent.
 Tests that need the Rust kernels are skipped if `cargo build` has not been run.
 """
 import os
@@ -30,7 +31,8 @@ TT_BIN = _runner.TT_BIN
 
 
 def cadical_path() -> str | None:
-    """The solver the product would use (runner.find_cadical: XIRYU_CADICAL, then PATH),
+    """The solver the product would use (runner.find_cadical: XIRYU_CADICAL, then a
+    `cadical` next to the resolved xiryu-kernel, then PATH),
     as an absolute path; None if it would report the solver missing."""
     import runner
 

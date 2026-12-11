@@ -9,7 +9,7 @@
 ## 名前の由来
 
 安曇野の泉小太郎伝説に登場する **犀龍** に由来します。犀龍は小太郎の母の龍で、小太郎とともに山を破って湖の水を落とし、安曇野の平地を開いたと伝えられます。犀川の名はこの犀龍に由来するとよく言われますが、ほかの説もあります。たとえば、山を拆（さ）いて流れた「拆川（さきがわ）」が「さいがわ」に転じたという説です。伝説の犀龍は1匹の龍ですが、xiryu では名前の2文字を、2つの層に見立てています。
-* **犀（`xiryu-kernel` & `xiryu-tt`）:** 外部依存ゼロ・各数百行のRust製の極小検証カーネル（TCB）。全行を人が監査できる大きさです。行数（`wc -l`、コメントと空行を含む）は、`xiryu-kernel/src/main.rs` が626行で、そのうちチェッカ本体は約314行（1〜314行目）、残りは Kani のハーネスと単体テストです。`xiryu-kernel/src/bin/xiryu-tt.rs` は882行です（テストは `xiryu-kernel/tests/` にあり、この数に含みません）。形式的に検査しているのは DRAT カーネルの一部だけで、`xiryu-tt` には形式的な証明がありません（[xiryu 自身の検証](#xiryu-自身の検証chain-of-trust) を参照）。
+* **犀（`xiryu-kernel` & `xiryu-tt`）:** 外部依存ゼロ・各数百行のRust製の極小検証カーネル（TCB）。全行を人が監査できる大きさです。行数（`wc -l`、コメントと空行を含む）は、`xiryu-kernel/src/main.rs` が626行で、そのうちチェッカ本体は約314行（1〜314行目）、残りは Kani のハーネスと単体テストです。`xiryu-kernel/src/bin/xiryu-tt.rs` は1340行で、そのうちチェッカ本体は1〜921行目、残りは Kani のハーネスです（テストは `xiryu-kernel/tests/` にあり、この数に含みません）。形式的に検査しているのはどちらのカーネルも一部だけです。`xiryu-tt` については、アルゴリズムの Lean モデルの健全性を証明していますが、無矛盾性は「正規化を仮定すれば」という条件付きでしか証明していません（[xiryu 自身の検証](#xiryu-自身の検証chain-of-trust) を参照）。
 * **龍（`xiryu-forge`）:** 要件定義やドメイン仕様を**5つの言語サーフェス**で扱い、CNF/DRAT 検証義務や依存型の証明項へ変換する信頼しないフロントエンド層です。
   1. **Core `.xry`:** 状態遷移系の狭い腰（Narrow-Waist IR）であり、直接記述できる仕様言語（`bmc` / `induction` / `ltl` / `ltl_complete`）。
   2. **宣言的 DSFL（`.toml` + `.dsl`）:** **標準推奨**の高水準ドメイン層（`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`、および単一 `.toml` による独自定義）。非循環の層状モジュール群（`declarative_schema` → `declarative_expr` → `declarative_parser` → `declarative_semantics` や `domain_tv` に一切依存しない **Path A** `declarative_xry` と、`build_semantics`・明示 BFS 探索および `declarative_xry.emit_xry` を遅延呼び出しして `domain_tv` で交差検証する統合オーケストレータ `verify_declarative_specs` を担う **Path B** `declarative_semantics` → `declarative_gate`、69 行のファサード `declarative_domain.py` から再エクスポート）で二重変換し、1 ステップ DRAT 翻訳検証（`domain_tv.py`）と明示探索で照合します。
@@ -42,14 +42,28 @@
 ## クイックスタート
 
 ### 前提環境
-* 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（`arm64` / `x86_64`）。Windows では **WSL2（Ubuntu / Debian）** を推奨します（`apt install cadical`・カスタム Python DSFL・Linux 向け静的ビルド済みカーネルを含め全機能がそのまま動作します）
+* 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（`arm64` / `x86_64`）・ネイティブ Windows（`x86_64-pc-windows-msvc` — コアの `.xry`・宣言的 `.toml` DSFL・`tt_bridge`・上限付きのライブ Python DSFL に対応）。Windows で `apt install cadical`・`install.sh`・`fork` 並列の Python DSFL ゲート・HMAC ゲートキャッシュが必要な場合は、引き続き **WSL2（Ubuntu / Debian）** を推奨します
 * Python 3.10+（標準ライブラリのみ・`pip` 依存なし）
-* CaDiCaL SATソルバ（macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`）
-  * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に `PATH` 上の `cadical` から探します
+* CaDiCaL SATソルバ — 単一リリースアーカイブ（`mise`・`install.sh --prebuilt`・`install.ps1`）には、固定リビジョンから静的ビルドした `cadical`（MIT、`THIRD_PARTY_LICENSES` 参照）が `xiryu` と同じディレクトリに**同梱**されるため、別途の導入は不要です。それ以外の場合は macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`
+  * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に実行中のネイティブ `xiryu` / `xiryu-forge` と同じディレクトリの `cadical`（`cadical.exe`。Python ランナーは解決済み `xiryu-kernel` と同じディレクトリ）から、最後に `PATH` 上の `cadical` から探します
     （例: `export XIRYU_CADICAL=/opt/cadical/bin/cadical`）。見つからない場合は1行のエラーを出して終了コード2で終了します。
 * Rust (`cargo`): **任意** — Linux（`x86_64` / `aarch64`）および macOS（`arm64` / `x86_64`）では `install.sh` が GitHub Releases のビルド済みカーネルを SHA-256 検証付きで自動取得するため不要です（`--build-from-source` やローカル開発時のみ使用）。
 
 ### 1. インストールと極小カーネル（犀）の準備
+
+#### 方法 0: `mise`（単一リリースアーカイブ。Python / Rust / CaDiCaL の準備不要）
+
+```bash
+mise use -g github:CAPHTECH/xiryu     # Linux (x86_64 / aarch64)・macOS (arm64 / x86_64)・Windows (x86_64)
+xiryu --version
+xiryu check path/to/spec.xry
+```
+
+v0.3.2 の次のリリース以降、GitHub Releases はプラットフォームごとに**1 つのアーカイブ** `xiryu-<platform>.tar.gz`（Windows は `xiryu-windows-x86_64.zip`）と `SHA256SUMS.txt`（mise が検証）を配布します。アーカイブはサブディレクトリなしで `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・固定リビジョンの `cadical`（Windows は `.exe`）・`THIRD_PARTY_LICENSES`（CaDiCaL の MIT ライセンス）・`LICENSE` を含みます。Linux 版は musl の完全静的リンクなので Alpine や古い glibc のディストリビューションでも動き、macOS の `cadical` はシステムライブラリのみにリンクしたユニバーサルバイナリです。`xiryu` は同じディレクトリの `cadical`・`xiryu-kernel`・`xiryu-tt` を使うので、任意の場所に展開してそのディレクトリに `PATH` を通すだけでも同じです。リリースワークフローは、展開したアーカイブだけ（`PATH` や `XIRYU_*` のソルバなし）で `.xry` の `xiryu check` が通ることを確認しています。ネイティブ CLI が Python に委譲するコマンド（`refine`・`structure`・カスタム Python DSFL）は引き続きリポジトリのチェックアウト（`XIRYU_HOME`）と Python 3.10+ が必要で、`trace` は現在 Python CLI（`python3 xiryu.py trace`）にのみあります。v0.3.2 以前のリリースは分割アーカイブ（`xiryu-kernels-*` / `xiryu-forge-*`）しかないため mise では使えません（`install.sh` を使ってください）。短縮名 `mise use xiryu` には後述「配布チャネル」の登録が必要です。
+
+#### macOS Gatekeeper（未署名バイナリ）
+
+リリースバイナリは現在 Apple の **コード署名・公証（notarization）を受けていません**（arm64 にはリンカによるアドホック署名のみ）。Gatekeeper が止めるのは `com.apple.quarantine` 属性の付いたファイルだけで、この属性はブラウザや一部の展開ツールが付けます。`mise`・`install.sh`（`curl`）・`aqua` でのダウンロードには通常付かないため、そのまま実行できます。「開発元を検証できないため開けません」と表示された場合は、展開したディレクトリから属性を外すか（例: `xattr -dr com.apple.quarantine ~/Downloads/xiryu-darwin-aarch64`）、「システム設定 → プライバシーとセキュリティ → このまま開く」で一度だけ許可してください。Developer ID 証明書での署名と公証を `release.yml` に組み込むのは今後の対応予定です（Apple Developer の認証情報をリポジトリのシークレットとして用意する必要があります）。それまでは `SHA256SUMS.txt` でダウンロードを検証してください。
 
 #### 方法 A: 1 コマンドインストール（推奨）
 
@@ -57,7 +71,7 @@
 curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh
 ```
 
-`~/.local/share/xiryu` にリポジトリを取得し、GitHub Releases からプラットフォーム向けの `xiryu-kernel` / `xiryu-tt` をダウンロードして SHA-256 検証したうえで `~/.local/bin/xiryu` にラッパを配置します（配布対象外の環境では `cargo build --release` へ自動フォールバック）。`~/.local/bin` に `PATH` を通せばどこからでも `xiryu --version` 等で実行できます。主なオプション:
+`~/.local/share/xiryu` にリポジトリを取得し、GitHub Releases から単一アーカイブ `xiryu-<platform>.tar.gz`（`xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・同梱 `cadical`。v0.3.2 以前のリリースでは CaDiCaL を含まない分割アーカイブ `xiryu-kernels-*` / `xiryu-forge-*`）をダウンロードして SHA-256 検証したうえで `~/.local/bin/xiryu` にラッパを配置します（配布対象外の環境では `cargo build --release` へ自動フォールバック）。想定外・不足・リンク・入れ子のアーカイブ要素や SHA-256 不一致があればインストールを中止します。ネイティブ Windows では `install.ps1 -Prebuilt` が `xiryu-windows-x86_64.zip` を `%LOCALAPPDATA%\xiryu\bin` に同様に展開します。`~/.local/bin` に `PATH` を通せばどこからでも `xiryu --version` 等で実行できます。主なオプション:
 * `--install-skill`: AI エージェント用スキルも `~/.agents/skills/xiryu` に配置（`gh skill install CAPHTECH/xiryu xiryu` も利用可能）
 * `--build-from-source`: 配布バイナリを使わずローカルの `cargo build --release` でビルド
 * `--prefix DIR`: インストール先プレフィックスを変更
@@ -239,15 +253,40 @@ GitHub Actions CI（`.github/workflows/ci.yml`）は `main` への `push`、`pul
    * `prove_is_rup_no_panic_arbitrary_literals`: 変数3個で、リテラルは任意の `i32`（0 と `i32::MIN` を含む）。
      パニックや範囲外アクセスが起きず、範囲外のリテラルを含む目標節は受理されない。
 
+   さらに9つのハーネス（`xiryu-kernel/src/bin/xiryu-tt.rs` の `kani_proofs`）が、`xiryu-tt` の小さな、主に局所的な性質を
+   検査します。新しい名前を作るカウンタは桁あふれしない（あふれそうになったら終了コード1、つまり拒否で止まる）。記号的な `u`
+   について、`Type u` の型は `Type (u+1)` かオーバーフローのエラーで、`Type (u+1)` と `Type u` は定義的に等しくない。
+   ただし `check` 全体で `Type w : Type w` の拒否を確かめたのは w ∈ {0, 1, MAX−1, MAX} の4通りだけ。`as_nat_literal`、
+   `size_le`、ヒントの予算計算でパニックやオーバーフローが起きない。名前 {x, y} 上の束縛子1つの項で、`rename_binders` が
+   シャドーイングを正しく解決し、自由な名前を捕獲しない。未束縛の変数は拒否される（2通り）。Kani の下では文脈は `HashMap`
+   ではなく連想リストで、エラーメッセージを作るコードはスタブに置き換えています。記号的な項全体についてのハーネス
+   （例:「`check` は `Eq Nat 0 1` の証明を受理しない」）は25 GB以内で終わらず、**含めていません**。
+
    Kani は、これらのハーネスが通るコードでのパニックと算術オーバーフローも検査します。`verify()`（追加・削除のループ）、
-   CNF/DRAT のパーサ、`main`、`xiryu-tt` は**対象外**で、これらはテスト（`cargo test`）だけで確かめています。
+   CNF/DRAT のパーサ、`main`、上記以外の `xiryu-tt` の `infer`/`check`/`def_eq` は**対象外**で、これらはテスト
+   （`cargo test`）だけで確かめています。
    メモリ: 何も付けない `cargo kani` はハーネスを1つずつ実行します。そのまま使ってください（`-j` を付けない）。
-   並列に実行したときは最大で約82 GBのメモリを使いました。1つずつの実行は、仮想メモリ25 GBの制限の下で約3分でした。
+   並列に実行したときは最大で約82 GBのメモリを使いました。12個すべてを1つずつ実行すると、仮想メモリ25 GBの制限の下で約14分でした。
 3. **健全性の数学的証明（Lean 4 / sorry なし）:** `cd xiryu-proof && lean XiryuSoundness.lean`
    （ツールチェーンは `xiryu-proof/lean-toolchain` で `leanprover/lean4:v4.36.0` に固定。elan を使う場合は、固定が効くようにこのディレクトリで実行する）。
    証明しているのは、抽象的な DRAT/RUP チェッカの健全性（正しい証明があれば CNF は UNSAT）と、実装レベルのアルゴリズムを
    Lean で書いたモデルの健全性です。CNF/DRAT のパーサと `.xry` コンパイラは対象外で、Lean のモデルと Rust のコードの対応は
    形式化されていません（[`xiryu-proof/MODEL_GAP.md`](xiryu-proof/MODEL_GAP.md) を参照）。
+4. **依存型チェッカ `xiryu-tt`（Lean 4 / sorry なし）:** `cd xiryu-proof && lean XiryuTTSoundness.lean`
+   （ツールチェーンの固定は同じ）。型理論（`Type u`、`Pi`、`Lam`、`App`、`Nat`、`Zero`、`Succ`、`NatRec`、`Eq`、`Refl`、
+   `EqRec`、大域定義）を de Bruijn 表現と型なし変換でモデル化し、次を証明しています。Church–Rosser 性（定義が閉じている場合。
+   検査を通ったプログラムは常にそう）、`Pi`/`Eq` などの単射性、β・`NatRec`・`EqRec`・定義展開での Subject Reduction、
+   そして Rust のアルゴリズム（`whnf`、`def_eq`、`infer`、`check`、定義のループ）のモデルが、再帰の燃料をいくつにしても、
+   型の付くプログラムしか受理しないこと。
+   **無矛盾性は「正規化を仮定すれば」という条件付きでしか証明していません:** 受理された `Eq Nat 0 1` や `Pi (A : Type 0), A`
+   の証明は正規形を持たない、というところまでです。そのような証明がそもそも存在しないことを言うには正規化の証明
+   （または宇宙の上限を固定したモデル）が必要で、それは**行っていません**。また、これらの定理は宇宙の規則を検査しません。
+   宣言的な型付け規則とアルゴリズムの両方で `Type u : Type (u+1)` を（矛盾する体系である）`Type u : Type u` に置き換え、
+   `Type 0 : Type 0` の拒否を期待する例を1つ反転しても、すべての定理は通ります。`Type : Type` を排除しているのは、
+   その例と Kani の `prove_type_not_in_itself`、そして規則と Rust のコードの突き合わせだけです。パーサはモデル化しておらず、Lean のモデルと
+   Rust のコードの対応も形式化されていません。対応は項目ごとの議論と差分テスト（`xiryu-proof/tt_difftest.py`。ランダム生成と
+   変異で作った4000個のプログラムに、同梱の例と `tt_cli.rs` のプログラムを加えたもので、説明のつかない不一致はなし）で
+   確かめています。[`xiryu-proof/TT_MODEL_GAP.md`](xiryu-proof/TT_MODEL_GAP.md) を参照。
 
 `xiryu-kernel` は DRAT 証明を RUP ステップだけで検査し、RAT ステップには対応していません。これは完全性の制約（RAT が必要な正しい証明は
 `REJECTED` になる）であり、健全性には影響しません。テストスイートでは、xiryu の CNF に対する CaDiCaL の証明はすべて受理されています。
@@ -270,9 +309,28 @@ python3 tests/differential/calibrate.py --count 2000 --seed 3
 
 ---
 
+## 配布チャネル（mise レジストリ / aqua / pre-commit）
+
+* **リリースアーカイブ**: `.github/workflows/release.yml` が `packaging/package_release.py` でプラットフォームごとのアーカイブを作り、`packaging/build_cadical.sh` で固定リビジョンの CaDiCaL を静的ビルドし、要素の集合が厳密に一致することを検査し、展開したアーカイブを同梱ソルバだけで動かすスモークテスト（同梱ソルバを消した故障注入を含む）と Linux 版の Alpine / Ubuntu 16.04 コンテナでの実行を行ってから、`SHA256SUMS.txt` とともに公開します。ワークフローや `packaging/` を変更するプルリクエストでは、公開せずに同じビルドと検査を実行します。
+* **`mise use github:CAPHTECH/xiryu`** はこのアーカイブでそのまま動きます（mise は OS / アーキテクチャ名でアセットを選びます）。
+* **`mise use xiryu` / aqua**: `packaging/aqua/registry.yaml` が [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry) に提出するパッケージ定義です（`pkgs/CAPHTECH/xiryu/registry.yaml` として、リリース版を書いた `pkg.yaml` と一緒に提出）。取り込まれたあと [jdx/mise](https://github.com/jdx/mise) の `registry.toml` に `xiryu`（`backends = ["aqua:CAPHTECH/xiryu", "github:CAPHTECH/xiryu"]`）を追加する PR を出すと、短縮名 `mise use xiryu` が使えます。どちらも単一アーカイブのリリース公開後に行います。
+* **pre-commit**: リポジトリに `.pre-commit-hooks.yaml`（フック `xiryu-check`: ステージされた `.xry` に `xiryu check`。`language: system` のため mise などで `xiryu` を `PATH` に置く必要があります）を同梱しています。
+
+  ```yaml
+  # .pre-commit-config.yaml
+  repos:
+    - repo: https://github.com/CAPHTECH/xiryu
+      rev: vX.Y.Z          # リリースタグ
+      hooks:
+        - id: xiryu-check
+          # exclude: ^specs/fragments/   # 他の仕様から include されるだけの .xry
+  ```
+
+  `VERIFIED`（終了コード 0）以外の判定はコミットを失敗させます。
+
 ## AIエージェントからの利用
 
-`skills/xiryu/` に Claude Code 等の AI エージェント向けスキル定義（`SKILL.md` とリファレンス）を同梱しています。`.claude/skills/xiryu` へ配置するだけで、AIエージェントが自律的に要件定義の形式検証や定理証明を実行できます。
+`skills/xiryu/` に Claude Code 等の AI エージェント向けスキル定義（`SKILL.md` とリファレンス）を同梱しています。`.claude/skills/xiryu` へ配置するだけで、AIエージェントが自律的に要件定義の形式検証や定理証明を実行できます。MCP サーバは持たず、スキルは必要時のみ読み込まれます。その「Agent quick contract」（コマンド選択・終了コード `0`〜`5`・コンパクト `--json` スキーマ・反例からの自己修正ループ）は CI（`tests/test_skill_contract.py`）で実装と照合されます。`check` の反例は既定で差分圧縮（全変数は `--full-trace`）、各判定の末尾に `[xiryu] Scope: ...; unmodeled: ...` の 1 行が付きます。
 
 ---
 
