@@ -22,9 +22,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -408,7 +410,7 @@ class CliCoverageContractTest(unittest.TestCase):
             p = self._run_native(["trace", "check", "a", "b"], env=no_py, cwd=t, exe=solo)
             self.assertEqual(p.returncode, 2, p.stderr)
             self.assertIn("`xiryu trace` is not implemented in the native binary", p.stderr)
-            self.assertIn("needs Python 3.10+", p.stderr)
+            self.assertIn("needs Python 3.11+", p.stderr)
             self.assertNotIn(STUB_MARK, p.stdout)
 
     @unittest.skipIf(os.name == "nt", "non-UTF-8 argv bytes are a POSIX case")
@@ -476,6 +478,365 @@ class CliCoverageContractTest(unittest.TestCase):
                 # The extract step rewrote the include with the committed content.
                 rel = "examples/infra/tf_split_sg_extracted.dsl"
                 self.assertEqual((cwd / rel).read_text(encoding="utf-8"), (REPO / rel).read_text(encoding="utf-8"))
+
+
+_IND_XRY = "mode induction\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid x\n"
+_IND_DSL = "mode induction\nhorizon 2\nstates a, b, c\ninitial a\nroles u\ntransition go: a -> b by u\nforbid state == c\n"
+# Commands the native binary parses itself; `--help` must print their usage and exit 0 without a checkout.
+_NATIVE_HELP = (
+    ["check"], ["check", "--json"], ["meta"], ["forge"], ["prove"], ["domain"], ["domain", "list"],
+    ["domain", "check"], ["domain", "verify"], ["domain", "new"], ["domain", "init"], ["domain", "extract"],
+    ["domain", "sql-extract"],
+)
+# Blocks until stdin closes, after recording its PID (for the signal-forwarding test).
+_BLOCKING_STUB = """import os, sys
+with open(os.environ["XIRYU_STUB_PIDFILE"], "w") as f:
+    f.write(str(os.getpid()))
+sys.stdin.read()
+"""
+
+
+@requires_cadical
+@requires_kernel
+class CliArgumentAlignmentTest(unittest.TestCase):
+    """Issue #39 / #40 and related: both CLIs read the same command line the same way."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.native = find_native_xiryu()
+
+    def _run(self, exe, argv, *, cwd=REPO, env=None):
+        run_env = dict(os.environ) if env is None else env
+        run_env.setdefault("XIRYU_CADICAL", cadical_path() or "")
+        cmd = [str(exe), *argv] if exe != "py" else [sys.executable, str(REPO / "xiryu.py"), *argv]
+        return subprocess.run(cmd, cwd=str(cwd), env=run_env, capture_output=True, text=True, encoding="utf-8", timeout=300)
+
+    def test_auto_steps_without_value_before_a_positional(self):
+        """`--auto-steps SPEC` means `--auto-steps 32 SPEC` in both CLIs (xiryu.py used to read SPEC as MAX, exit 2)."""
+        with tempfile.TemporaryDirectory() as td:
+            xry, dsl = Path(td) / "ind.xry", Path(td) / "ind.dsl"
+            xry.write_text(_IND_XRY, encoding="utf-8")
+            dsl.write_text(_IND_DSL, encoding="utf-8")
+            cases = (
+                (["check", "--auto-steps", str(xry)], ["check", "--auto-steps", "32", str(xry)], 0),
+                (["check", "--auto-steps", str(dsl), "--domain", "workflow"],
+                 ["check", "--auto-steps", "32", str(dsl), "--domain", "workflow"], 0),
+                (["meta", "--domain", "workflow", "--auto-steps", str(dsl)],
+                 ["meta", "--domain", "workflow", "--auto-steps", "32", str(dsl)], 1),
+                (["domain", "verify", "--auto-steps", "workflow", str(dsl)],
+                 ["domain", "verify", "--auto-steps", "32", "workflow", str(dsl)], 0),
+                (["domain", "verify", "workflow", "--auto", str(dsl)],
+                 ["domain", "verify", "workflow", "--auto-steps", "32", str(dsl)], 0),
+            )
+            for exe in (self.native, "py"):
+                for argv, explicit, code in cases:
+                    with self.subTest(exe=str(exe), argv=argv):
+                        if exe != "py" and "--auto" in argv:
+                            continue  # argparse prefix abbreviation; the native binary takes exact names only
+                        p = self._run(exe, argv, cwd=td)
+                        q = self._run(exe, explicit, cwd=td)
+                        self.assertNotIn("invalid int value", p.stderr)
+                        self.assertEqual(p.returncode, code, p.stdout + p.stderr)
+                        self.assertEqual((p.returncode, _norm(p.stdout)), (q.returncode, _norm(q.stdout)))
+            # An inline non-integer value is still an error in both.
+            for exe in (self.native, "py"):
+                p = self._run(exe, ["check", "--auto-steps=x", str(xry)], cwd=td)
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn("invalid int value", p.stderr)
+
+    def test_normalize_auto_steps(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("xiryu_cli_for_test", REPO / "xiryu.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        n = mod._normalize_auto_steps
+        self.assertEqual(n(["check", "--auto-steps", "a.xry"]), ["check", "--auto-steps", "32", "a.xry"])
+        self.assertEqual(n(["check", "--auto-steps", "7", "a.xry"]), ["check", "--auto-steps", "7", "a.xry"])
+        self.assertEqual(n(["check", "--auto-steps", "-3", "a.xry"]), ["check", "--auto-steps", "-3", "a.xry"])
+        self.assertEqual(n(["check", "--auto-steps", "-v", "a.xry"]), ["check", "--auto-steps", "-v", "a.xry"])
+        self.assertEqual(n(["check", "a.xry", "--auto-steps"]), ["check", "a.xry", "--auto-steps"])
+        self.assertEqual(n(["check", "--auto-steps=x", "a.xry"]), ["check", "--auto-steps=x", "a.xry"])
+        self.assertEqual(n(["check", "--", "--auto-steps", "a"]), ["check", "--", "--auto-steps", "a"])
+        self.assertEqual(n(["meta", "--auto-steps", "a.dsl"]), ["meta", "--auto-steps", "32", "a.dsl"])
+        self.assertEqual(n(["domain", "verify", "--auto-steps", "wf", "a"]), ["domain", "verify", "--auto-steps", "32", "wf", "a"])
+        # Integers that argparse accepted before keep working as MAX (wider than the native i64 parse).
+        self.assertEqual(n(["check", "--auto-steps", "1_0", "a"]), ["check", "--auto-steps", "1_0", "a"])
+        self.assertEqual(n(["check", "--auto-steps", str(2**63), "a"]), ["check", "--auto-steps", str(2**63), "a"])
+        # Other subcommands are untouched.
+        self.assertEqual(n(["trace", "check", "--auto-steps", "a"]), ["trace", "check", "--auto-steps", "a"])
+        self.assertEqual(n(["domain", "check", "--auto-steps", "a"]), ["domain", "check", "--auto-steps", "a"])
+
+    def test_help_prints_usage_without_a_checkout(self):
+        """`--help` of every natively parsed command prints its usage and exits 0 even without a checkout
+        (the native `domain list` used to ignore `--help` and list; `check --json --help` needed a checkout)."""
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            solo = t / "bin" / f"xiryu{_EXE}"
+            solo.parent.mkdir()
+            shutil.copy2(self.native, solo)
+            env = {k: v for k, v in os.environ.items() if k not in ("XIRYU_HOME", "XIRYU_PYTHON")}
+            for argv in _NATIVE_HELP:
+                for exe in (solo, "py"):
+                    with self.subTest(exe=str(exe), argv=argv):
+                        p = self._run(exe, [*argv, "--help"], cwd=t, env=env)
+                        self.assertEqual(p.returncode, 0, p.stderr)
+                        want = "usage: xiryu " + " ".join(a for a in argv if not a.startswith("-")) + " [-h]"
+                        self.assertTrue(p.stdout.startswith(want), p.stdout)
+            for exe in (solo, "py"):
+                with self.subTest(exe=str(exe), argv="domain list extra"):
+                    p = self._run(exe, ["domain", "list", "extra"], cwd=t, env=env)
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                    self.assertIn("unrecognized arguments: extra", p.stderr)
+                    self.assertEqual(p.stdout, "")
+            # Delegated-only commands have no native usage text: without a checkout they still fail closed (exit 2).
+            p = self._run(solo, ["refine", "--help"], cwd=t, env=env)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertIn("`xiryu refine` is not implemented in the native binary", p.stderr)
+
+    def test_help_and_dashdash_follow_argparse(self):
+        """`-h` / `--help` counts only as an exact token before the first `--`, and in `domain list` it wins over
+        stray arguments (argparse acts on it before reporting leftovers); `--` itself is not accepted by
+        `domain list`. Independent review of PR #50: `check --json -- --help` / `--json --help=x.xry` printed the
+        usage (exit 0) instead of checking / rejecting; `domain list extra --help` exited 2 and `domain list --`
+        listed (exit 0) without a checkout."""
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            solo = t / "bin" / f"xiryu{_EXE}"
+            solo.parent.mkdir()
+            shutil.copy2(self.native, solo)
+            env = {k: v for k, v in os.environ.items() if k not in ("XIRYU_HOME", "XIRYU_PYTHON")}
+            # (argv, exit code in xiryu.py, whether stdout is the usage)
+            check_cases = (
+                (["check", "--json", "--", "--help"], 2, False),
+                (["check", "--json", "--help=x.xry"], 2, False),
+                (["check", "--json", "x.xry", "--help"], 0, True),
+                (["check", "--json-out=o.json", "-h"], 0, True),
+            )
+            for argv, code, usage in check_cases:
+                py = self._run("py", argv, cwd=t)
+                with self.subTest(exe="py", argv=argv):
+                    self.assertEqual(py.returncode, code, py.stdout + py.stderr)
+                    self.assertEqual(py.stdout.startswith("usage: xiryu check"), usage, py.stdout)
+                # With a checkout the native binary hands the line to xiryu.py unless it is a help request.
+                nat = self._run(self.native, argv, cwd=t)
+                with self.subTest(exe=str(self.native), argv=argv):
+                    self.assertEqual(nat.returncode, code, nat.stdout + nat.stderr)
+                    self.assertEqual(nat.stdout.startswith("usage: xiryu check"), usage, nat.stdout)
+                    if not usage:
+                        self.assertEqual((nat.stdout, nat.stderr), (py.stdout, py.stderr))
+                # Without one, only a help request succeeds; anything else fails closed (exit 2).
+                sol = self._run(solo, argv, cwd=t, env=env)
+                with self.subTest(exe=str(solo), argv=argv):
+                    self.assertEqual(sol.returncode, 0 if usage else 2, sol.stdout + sol.stderr)
+                    self.assertEqual(sol.stdout.startswith("usage: xiryu check"), usage, sol.stdout)
+            self.assertFalse((t / "o.json").exists())
+            list_cases = (
+                (["extra", "--help"], 0),
+                (["extra", "-h"], 0),
+                (["--help", "extra"], 0),
+                (["--help", "--"], 0),
+                (["--"], 2),
+                (["--", "--help"], 2),
+                (["--help=x"], 2),
+                (["extra", "other"], 2),
+            )
+            for rest, code in list_cases:
+                for exe in (solo, "py"):
+                    with self.subTest(exe=str(exe), argv=["domain", "list", *rest]):
+                        p = self._run(exe, ["domain", "list", *rest], cwd=t, env=env)
+                        self.assertEqual(p.returncode, code, p.stdout + p.stderr)
+                        if code == 0:
+                            self.assertTrue(p.stdout.startswith("usage: xiryu domain list [-h]"), p.stdout)
+                        else:
+                            self.assertEqual(p.stdout, "")
+                            self.assertIn("error", p.stderr.lower())
+
+    def test_docs_state_the_windows_job_object_is_best_effort(self):
+        """`win_job::kill_child_with_parent` lets the child run untied when the Job Object cannot be set up, so the
+        READMEs must not promise that the child always ends with the native process (independent review of PR #50);
+        the troubleshooting page states the native `XIRYU_HOME` use and the solver next to the kernel / binary."""
+        src = (REPO / "xiryu-forge-rs" / "src" / "cli" / "tools.rs").read_text(encoding="utf-8")
+        self.assertIn("CloseHandle(job)", src)  # the untied fallback this caveat describes
+        for name, caveat in (("README.md", "best effort"), ("README.ja.md", "ベストエフォート")):
+            text = (REPO / name).read_text(encoding="utf-8")
+            para = next(p for p in text.split("\n\n") if "Job Object" in p)
+            with self.subTest(doc=name):
+                self.assertIn(caveat, para)
+                self.assertIn("taskkill /F", para)
+        ts = (REPO / "skills" / "xiryu" / "references" / "troubleshooting.md").read_text(encoding="utf-8")
+        self.assertNotIn("`XIRYU_HOME` is only a convention", ts)
+        self.assertIn("native `xiryu` binary does: it takes `$XIRYU_HOME`", ts)
+        self.assertIn("`cadical` in the same directory as the resolved `xiryu-kernel`", ts)
+
+    def test_bare_domain_name_is_not_shadowed_by_the_current_directory(self):
+        """A file or directory in the CWD named like a bundled DSFL does not replace it; an explicit path still works."""
+        spec = str(EXAMPLES / "infra" / "k8s_policy_safe.dsl")
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            (t / "config_policy").mkdir()
+            (t / "config_policy" / "domain.toml").write_text("this is = = not toml\n", encoding="utf-8")
+            (t / "workflow").write_text("not a schema\n", encoding="utf-8")
+            (t / "ind.dsl").write_text(_IND_DSL, encoding="utf-8")
+            for exe in (self.native, "py"):
+                with self.subTest(exe=str(exe)):
+                    p = self._run(exe, ["check", "--domain", "config_policy", spec], cwd=t)
+                    self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                    self.assertIn("[xiryu] Result: VERIFIED", p.stdout)
+                    p = self._run(exe, ["check", "--domain", "./config_policy", spec], cwd=t)
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                    self.assertIn("invalid TOML", p.stderr)
+                    p = self._run(exe, ["check", "--domain", "workflow", str(t / "ind.dsl")], cwd=t)
+                    self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                    self.assertIn("[xiryu] Result: VERIFIED", p.stdout)
+            import declarative_schema as ds
+
+            old = os.getcwd()
+            try:
+                os.chdir(t)
+                (t / "sql_migration").mkdir()
+                (t / "sql_migration" / "domain.toml").write_text("x = = 1\n", encoding="utf-8")
+                (t / "mylocal").mkdir()
+                (t / "mylocal" / "domain.toml").write_text("x = 1\n", encoding="utf-8")
+                self.assertEqual(ds.is_declarative_domain("config_policy"), ds.TEMPLATES_DIR / "config_policy.toml")
+                self.assertEqual(ds.is_declarative_domain("workflow"), ds.TEMPLATES_DIR / "workflow.toml")
+                self.assertIsNone(ds.is_declarative_domain("sql_migration"))  # the Python DSFL in domains/
+                self.assertEqual(ds.is_declarative_domain("./config_policy"), Path("./config_policy") / "domain.toml")
+                self.assertEqual(ds.is_declarative_domain("mylocal"), Path("mylocal") / "domain.toml")  # unknown name: local
+            finally:
+                os.chdir(old)
+
+    @unittest.skipIf(os.name == "nt", "POSIX signals")
+    def test_signals_to_native_reach_the_delegated_child(self):
+        """Issue #40: SIGTERM / SIGINT / SIGHUP sent to the native PID only are forwarded to the delegated
+        `python3 xiryu.py`; the child does not survive and the native process ends by the same signal
+        (shell status 128+N)."""
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            home = t / "home"
+            home.mkdir()
+            (home / "xiryu.py").write_text(_BLOCKING_STUB, encoding="utf-8")
+            pidfile = t / "child.pid"
+            env = {**os.environ, "XIRYU_HOME": str(home), "XIRYU_PYTHON": sys.executable,
+                   "XIRYU_STUB_PIDFILE": str(pidfile)}
+
+            def default_dispositions():
+                # Do not inherit the test runner's ignored signals (background job, nohup, CI wrappers).
+                for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                    signal.signal(s, signal.SIG_DFL)
+
+            def start(preexec=default_dispositions):
+                pidfile.unlink(missing_ok=True)
+                proc = subprocess.Popen([str(self.native), "trace", "check", "m.xry", "-"], cwd=t, env=env,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                        preexec_fn=preexec)
+                deadline = time.monotonic() + 30
+                while not (pidfile.is_file() and pidfile.read_text()):
+                    self.assertIsNone(proc.poll(), "native exited before the stub started")
+                    self.assertLess(time.monotonic(), deadline, "stub did not start")
+                    time.sleep(0.02)
+                return proc, int(pidfile.read_text())
+
+            def alive(pid):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    return False
+                return True
+
+            def gone_within(pid, seconds=5.0):
+                deadline = time.monotonic() + seconds
+                while alive(pid):
+                    if time.monotonic() > deadline:
+                        return False
+                    time.sleep(0.02)
+                return True
+
+            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                with self.subTest(sig=sig.name):
+                    proc, child = start()
+                    try:
+                        os.kill(proc.pid, sig)
+                        code = proc.wait(timeout=30)
+                        self.assertTrue(gone_within(child), f"delegated child {child} survived {sig.name}")
+                        # The native process dies by the same signal (a shell shows 128+N), as it did
+                        # before forwarding existed, so e.g. a shell loop still stops on Ctrl-C.
+                        self.assertEqual(code, -sig, proc.stderr.read())
+                    finally:
+                        if alive(child):
+                            os.kill(child, signal.SIGKILL)
+                        proc.kill()
+                        proc.wait()
+                        for f in (proc.stdin, proc.stdout, proc.stderr):
+                            f.close()
+
+            # A child killed by a signal the native process did not receive: exit 128+N (README contract).
+            proc, child = start()
+            try:
+                os.kill(child, signal.SIGTERM)
+                self.assertEqual(proc.wait(timeout=30), 128 + signal.SIGTERM)
+            finally:
+                if alive(child):
+                    os.kill(child, signal.SIGKILL)
+                proc.kill()
+                proc.wait()
+                for f in (proc.stdin, proc.stdout, proc.stderr):
+                    f.close()
+
+            # Through a shell, `kill -TERM <native PID>` shows as 143.
+            pidfile.unlink(missing_ok=True)
+            sh = subprocess.Popen(
+                # `<&3`: an async command's stdin would otherwise be /dev/null and the stub would not block.
+                ["sh", "-c", f'exec 3<&0; "{self.native}" trace check m.xry - <&3 >/dev/null 2>&1 & n=$!; '
+                 f'while [ ! -s "{pidfile}" ]; do sleep 0.05; done; kill -TERM $n; wait $n; echo "status=$?"'],
+                cwd=t, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                preexec_fn=default_dispositions,
+            )
+            try:
+                sh.wait(timeout=60)  # not communicate(): it would close stdin and end the stub early
+                out = sh.stdout.read()
+                child_gone = gone_within(int(pidfile.read_text()))
+            finally:
+                if pidfile.is_file() and pidfile.read_text() and alive(int(pidfile.read_text())):
+                    os.kill(int(pidfile.read_text()), signal.SIGKILL)
+                sh.kill()
+                sh.wait()
+                for f in (sh.stdin, sh.stdout, sh.stderr):
+                    f.close()
+            self.assertIn("status=143", out)
+            self.assertTrue(child_gone)
+
+            # A signal the caller ignores (SIGHUP under `nohup`) stays ignored for both processes.
+            def ignore_hup():
+                default_dispositions()
+                signal.signal(signal.SIGHUP, signal.SIG_IGN)
+
+            proc, child = start(preexec=ignore_hup)
+            try:
+                os.kill(proc.pid, signal.SIGHUP)
+                time.sleep(0.3)
+                self.assertIsNone(proc.poll())
+                self.assertTrue(alive(child))
+                proc.stdin.close()  # EOF: the stub exits 0 and the native binary passes that through
+                self.assertEqual(proc.wait(timeout=30), 0)
+            finally:
+                if alive(child):
+                    os.kill(child, signal.SIGKILL)
+                proc.kill()
+                proc.wait()
+                proc.stdout.close()
+                proc.stderr.close()
+
+    def test_old_python_gets_a_clear_error(self):
+        """xiryu.py needs Python 3.11+ (`tomllib`); an older interpreter gets exit 2 and one message, not a traceback."""
+        code = (
+            "import runpy, sys; sys.version_info = (3, 10, 14, 'final', 0); sys.argv = ['xiryu.py', '--version'];"
+            f" runpy.run_path({str(REPO / 'xiryu.py')!r}, run_name='__main__')"
+        )
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("xiryu.py needs Python 3.11+", p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
 
 
 class CliCoverageValidatorTest(unittest.TestCase):
