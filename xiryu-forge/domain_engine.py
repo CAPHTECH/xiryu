@@ -2339,7 +2339,17 @@ def _check_hashseed_determinism(
 
 
 _CACHE_PROBE_EXTRA_ROUNDS = 3
+# Per-child CPU budget in *reference-host* seconds. Each probe child measures how fast its own
+# interpreter runs right now (a fixed pure-Python calibration loop, re-sampled as it works) and
+# scales the budget by the median slowdown against `_CACHE_PROBE_CALIB_REF_S`, clamped to
+# [1, _CACHE_PROBE_MAX_SLOWDOWN]. A raw CPU-second budget made cacheability depend on host speed
+# and load (SMT siblings, memory-bandwidth contention, slower CI cores): an ordinary domain such as
+# sql_migration overran 3.0 raw CPU s on slow or loaded hosts, was never cached, and every later
+# `check --domain` re-ran the full live gate (issue #57). Never affects gate pass/fail.
 _CACHE_PROBE_CPU_BUDGET_S = 3.0
+_CACHE_PROBE_CALIB_REF_S = 0.00065
+_CACHE_PROBE_MAX_SLOWDOWN = 8.0
+_CACHE_PROBE_CALIB_INTERVAL_S = 0.1
 _CACHE_PROBE_WALL_MIN_S = 60.0
 _CACHE_PROBE_COMPARE_BUDGET_S = 2.0
 _CACHE_PROBE_CODE = """
@@ -2368,6 +2378,34 @@ def _canon_sem_expr(e, depth=0):
         children = sorted((_canon_sem_expr(c, depth + 1) for c in e[1:]), key=_canon_sem_json_str)
         return [op, *children]
     return e
+
+_cal_samples, _cal_state = [], {"cpu": 0.0, "factor": 1.0, "next": 0.0, "start": 0.0}
+
+def _cal_unit():
+    # Allocates no GC-tracked objects per iteration, so its cost does not grow with the domain's heap.
+    acc = {}
+    for i in range(4000):
+        k = str(i * 7919 % 4001)
+        acc[k] = acc.get(k, 0) + len(k)
+    sorted(acc)
+
+def _calibrate():
+    t = time.process_time()
+    _cal_unit()
+    dt = time.process_time() - t
+    _cal_state["cpu"] += dt
+    _cal_samples.append(dt)
+    med = sorted(_cal_samples)[len(_cal_samples) // 2]
+    _cal_state["factor"] = min(max(med / float(cfg["cpu_calib_ref_s"]), 1.0), float(cfg["cpu_max_slowdown"]))
+
+def over_budget():
+    now = time.process_time()
+    if now >= _cal_state["next"]:
+        _calibrate()
+        now = time.process_time()
+        _cal_state["next"] = now + float(cfg["cpu_calib_interval_s"])
+    used = now - _cal_state["start"] - _cal_state["cpu"]
+    return used >= float(cfg["cpu_budget_s"]) * _cal_state["factor"]
 
 def _canonical_sem_json_hash(res):
     if not isinstance(res, dict):
@@ -2475,7 +2513,10 @@ def eval_one(tr, rr, txt):
     return tx_out, raw_tx, ev_out, sm_out, raw_sem
 
 try:
-    cpu_deadline = time.process_time() + float(cfg["cpu_budget_s"])
+    _cal_state["start"] = time.process_time()
+    for _ in range(5):
+        _calibrate()
+    _cal_state["next"] = time.process_time() + float(cfg["cpu_calib_interval_s"])
     rng = random.Random(secrets.randbits(64))
     if cfg["proc_idx"] > 0:
         scramble(rng)
@@ -2489,7 +2530,7 @@ try:
     budget_hit = False
     for s, cnt in cfg["batches"]:
         for i in range(cnt):
-            if time.process_time() >= cpu_deadline:
+            if over_budget():
                 budget_hit = True
                 break
             try:
@@ -2504,7 +2545,7 @@ try:
 
     rows, xry_map, sem_map, extra_diffs = {}, {}, {}, []
     for key, txt in texts:
-        if budget_hit or time.process_time() >= cpu_deadline:
+        if budget_hit or over_budget():
             budget_hit = True
             break
         k = hashlib.sha256(txt.encode("utf-8")).hexdigest()[:16]
@@ -2516,7 +2557,7 @@ try:
             sem_map[k] = raw_sem
 
     for rnd in range(1, int(cfg["extra_rounds"]) + 1):
-        if budget_hit or time.process_time() >= cpu_deadline:
+        if budget_hit or over_budget():
             budget_hit = True
             break
         tr_name, rr_name = f"_hs_r{rnd}_trans", f"_hs_r{rnd}_ref"
@@ -2525,7 +2566,7 @@ try:
         scramble(rng)
         rr = load_mod("reference_snapshot.py", rr_name)
         for key, txt in texts:
-            if time.process_time() >= cpu_deadline:
+            if over_budget():
                 budget_hit = True
                 break
             k = hashlib.sha256(txt.encode("utf-8")).hexdigest()[:16]
@@ -2600,6 +2641,8 @@ def _check_cache_determinism(
                 json.dumps({
                     "snap_dir": str(snap_dir), "examples": examples, "batches": batches,
                     "proc_idx": idx, "extra_rounds": int(extra_rounds), "cpu_budget_s": eff_cpu_budget,
+                    "cpu_calib_ref_s": _CACHE_PROBE_CALIB_REF_S, "cpu_max_slowdown": _CACHE_PROBE_MAX_SLOWDOWN,
+                    "cpu_calib_interval_s": _CACHE_PROBE_CALIB_INTERVAL_S,
                     "p2_out": str(p2_out), "xry_out": str(xry_out), "sem_out": str(sem_out),
                 }),
                 encoding="utf-8",

@@ -253,7 +253,11 @@ def _prewarm_sql_migration_cache(tmp_root: Path) -> Path | None:
         )
         return None
     if not (prewarm_dir / "hmac.key").is_file() or not any(prewarm_dir.glob("gate_*.json")):
-        detail = f" ({last_err})" if last_err else ""
+        # Name the reason the gate gave for not caching (issue #57); the last line is only its summary.
+        skip_line = next(
+            (l.strip() for l in (proc.stderr or "").splitlines() if l.startswith("[domain] Gate cache skipped:")), ""
+        )
+        detail = f" ({skip_line or last_err})" if (skip_line or last_err) else ""
         print(
             f"[run_tests] warning: sql_migration gate pre-warm produced no cache files{detail}; workers will run live gate directly",
             file=sys.stderr,

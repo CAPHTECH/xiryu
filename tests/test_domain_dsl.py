@@ -318,6 +318,46 @@ class DomainGateUnitTest(unittest.TestCase):
         self.assertEqual(proc4.returncode, 2)
         self.assertIn("SEED:INDEX", proc4.stderr)
 
+    def test_cache_probe_cpu_budget_is_normalized_to_interpreter_speed(self):
+        # Issue #57: the Phase 2 cache probe compared raw CPU seconds against a fixed budget, so on a
+        # slow or loaded host (SMT siblings, memory-bandwidth contention, slower CI cores) an ordinary
+        # domain overran it, was never cached, and every `check --domain` re-ran the full live gate.
+        # Slow every probe child's interpreter (a sys.setprofile hook loaded via sitecustomize) so the
+        # raw CPU cost exceeds the budget: the probe must still finish, because the budget is scaled
+        # by the child's own measured interpreter speed.
+        srcs = {fname: (APPROVAL_DIR / fname).read_text(encoding="utf-8") for fname in domain_engine._SNAPSHOT_FILES}
+        examples = sorted((p.name, p.read_text(encoding="utf-8")) for p in EX_DIR.glob("*.aflow"))
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            for fname, snap in (
+                ("translator.py", "translator_snapshot.py"),
+                ("reference.py", "reference_snapshot.py"),
+                ("generator.py", "generator_snapshot.py"),
+            ):
+                (d / snap).write_text(srcs[fname], encoding="utf-8")
+            site_dir = d / "slow_site"
+            site_dir.mkdir()
+            (site_dir / "sitecustomize.py").write_text(
+                "import sys\n"
+                "def _slow(frame, event, arg, _r=range(100)):\n"
+                "    for _ in _r:\n"
+                "        pass\n"
+                "sys.setprofile(_slow)\n",
+                encoding="utf-8",
+            )
+            budget = 0.6
+            reason = domain_engine._check_cache_determinism(d, examples, [(2026, 10)], cpu_budget_s=budget)
+            self.assertEqual(reason, "", "baseline probe must finish within the budget")
+
+            py_path = os.pathsep.join(p for p in (str(site_dir), os.environ.get("PYTHONPATH", "")) if p)
+            # Lift the slowdown clamp so this checks only the normalization, not the clamp.
+            with mock.patch.dict(os.environ, {"PYTHONPATH": py_path}), \
+                    mock.patch.object(domain_engine, "_CACHE_PROBE_MAX_SLOWDOWN", 64.0):
+                t0 = time.monotonic()
+                reason = domain_engine._check_cache_determinism(d, examples, [(2026, 10)], cpu_budget_s=budget)
+                dt = time.monotonic() - t0
+            self.assertEqual(reason, "", f"slowed interpreter must not skip the cache (took {dt:.1f}s)")
+
 
 @requires_cadical
 @requires_kernel
