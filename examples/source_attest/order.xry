@@ -1,0 +1,23 @@
+# Abstract order workflow whose actions are linked to production code with `#: src:`.
+# `xiryu trace attest` refines a harness trace against this spec (like `trace refine`) and then
+# requires each fired action's src location to be executed in the LCOV coverage of that run.
+mode bmc
+steps 4
+enum st = draft | submitted | approved | paid
+var sod_ok   # approver is not the requester
+
+init st == draft and not sod_ok
+
+#: Submit a draft for approval.
+#: src: app/orders.py#@submit
+action submit: st == draft => next.st == submitted
+
+#: Approve as someone other than the requester.
+#: src: app/orders.py#@approve
+action approve: st == submitted => next.st == approved and next.sod_ok
+
+#: Pay an approved order (anchored by the LCOV function record, no marker needed).
+#: src: app/orders.py#fn:OrderService.pay
+action pay: st == approved => next.st == paid
+
+forbid st == paid and not sod_ok
