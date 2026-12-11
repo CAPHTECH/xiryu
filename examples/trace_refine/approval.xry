@@ -1,0 +1,20 @@
+# Abstract approval workflow that implementation traces must refine (`xiryu.py trace refine`).
+# See obs.toml for how raw JSON snapshots of the implementation project onto these variables.
+mode bmc
+steps 8
+enum st = draft | submitted | approved | paid
+var sod_ok          # approver is not the requester (UUID comparison in the implementation)
+var ever_rejected   # history flag the implementation does not store (ghost variable in obs.toml)
+int lines 0..3      # number of line items
+var audited         # not observable in the implementation's JSON (`hidden` in obs.toml)
+
+init st == draft and not sod_ok and not ever_rejected and lines == 0 and not audited
+
+action add_line: st == draft and lines < 3 => next.lines == lines + 1
+action submit: st == draft and lines > 0 => next.st == submitted
+action reject: st == submitted => next.st == draft and next.ever_rejected
+action approve: st == submitted => next.st == approved and next.sod_ok
+action audit: st == approved and not audited => next.audited
+action pay: st == approved and audited => next.st == paid
+
+forbid st == paid and not sod_ok
