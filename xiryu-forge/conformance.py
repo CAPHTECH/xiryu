@@ -86,6 +86,14 @@ class _Violation(Exception):
         self.belief = belief
 
 
+class _BudgetExceeded(runner.XiryuError):
+    """The state-check budget ran out: no verdict (exit 2)."""
+
+
+class _EnumTooLarge(runner.XiryuError):
+    """An action writes too many variables to enumerate its successors: no verdict (exit 2)."""
+
+
 def _short(text: str) -> str:
     text = " ".join(str(text).split())
     return text if len(text) <= MAX_LOG_DETAIL else text[: MAX_LOG_DETAIL - 3] + "..."
@@ -283,6 +291,7 @@ class _Model:
         self.names = tuple(d.name for d in spec.decls)
         self.user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
         self.actions = {a.name: a for a in spec.actions}
+        self.budget_total = MAX_CHECKS
         self.budget = [MAX_CHECKS]
         self.writes: dict[str, tuple[str, ...]] = {}
         self.reads: dict[str, set[str]] = {}
@@ -295,7 +304,7 @@ class _Model:
     def _tick(self, n: int = 1) -> None:
         self.budget[0] -= n
         if self.budget[0] < 0:
-            raise runner.XiryuError(f"conformance checking exceeded {MAX_CHECKS} state checks (no verdict)")
+            raise _BudgetExceeded(f"conformance checking exceeded {self.budget_total} state checks (no verdict)")
 
     def _domain(self, name: str) -> list[Any]:
         d = self.decls[name]
@@ -323,7 +332,7 @@ class _Model:
         for d in doms:
             total *= len(d)
         if total > MAX_SUCCESSOR_ENUM:
-            raise runner.XiryuError(
+            raise _EnumTooLarge(
                 f"action `{act}` writes {len(written)} variables ({total} assignments > {MAX_SUCCESSOR_ENUM}); "
                 "parallel linearizability checking needs a smaller write set (no verdict)"
             )
@@ -336,12 +345,20 @@ class _Model:
         return out
 
     def can_fire(self, act: str, s: dict[str, Any]) -> bool:
+        """Guard true and some successor satisfying effect, `trans` and assume/rule.
+
+        Searched with early exit and no size cap; only the state-check budget bounds it, and running out
+        of it propagates (exit 2, no verdict) -- it is never read as "enabled" or "disabled".
+        """
         if not self.guard(act, s):
             return False
-        try:
-            return bool(self.successors(act, s))
-        except runner.XiryuError:
-            return True  # write set too large to enumerate: guard only (may over-report NEVER_APPLIED, never under)
+        written = self.writes[act]
+        for combo in itertools.product(*(self._domain(n) for n in written)):
+            c = dict(s)
+            c.update(zip(written, combo))
+            if self.step_ok(act, s, c) and self.rules_hold(c):
+                return True
+        return False
 
     def all_states(self, limit: int) -> list[dict[str, Any]] | None:
         total = 1
@@ -377,14 +394,16 @@ def _pair_analysis(model: _Model, drivable: list[str]) -> list[dict[str, Any]]:
             if wa & (wb | model.reads[b]) or wb & (wa | model.reads[a]):
                 pairs.append([a, b, "INTERFERING"])
     states = model.all_states(MAX_PAIR_STATES)
-    saved = model.budget[0]
-    model.budget[0] = MAX_PAIR_CHECKS
+    saved = model.budget[0], model.budget_total
+    model.budget[0] = model.budget_total = MAX_PAIR_CHECKS
     try:
         _classify_pairs(model, pairs, states)
-    except runner.XiryuError:
-        pass  # over its own budget: pairs not yet classified stay INTERFERING (only the firing order changes)
+    except (_BudgetExceeded, _EnumTooLarge):
+        # Only these two, and only here: the classification orders the parallel firings and never decides a
+        # verdict, so pairs it could not classify stay INTERFERING. Every other error propagates.
+        pass
     finally:
-        model.budget[0] = saved
+        model.budget[0], model.budget_total = saved
     rank = {"CONFLICT": 0, "NON-COMMUTATIVE": 1, "INTERFERING": 2}
     pairs.sort(key=lambda p: rank[p[2]])
     return [{"pair": [p[0], p[1]], "kind": p[2], "fired": 0} for p in pairs]
@@ -590,6 +609,16 @@ class _Driver:
 
     def parallel(self, ep: _Episode, e_idx: int, t: int, acts: list[str]) -> list[str] | None:
         what = f"parallel {' || '.join(acts)} (episode {e_idx}, step {t})"
+        # Existential enabledness counts parallel tries too, per action: an action counts as tried while
+        # enabled if the spec can fire it in every belief state and still after every other fired action
+        # (so a legitimate loss of a CONFLICT race, e.g. `book` after `close`, does not count).
+        for i, a in enumerate(acts):
+            st = self.stats[a]
+            st["attempted"] += 1
+            pre = list(ep.belief)
+            after_others = [c for j, b in enumerate(acts) if j != i for s in pre for c in self.m.successors(b, s)]
+            if all(self.m.can_fire(a, x) for x in pre + after_others):
+                st["attempted_enabled"] += 1
         resp = self.child.request({"op": "parallel", "actions": acts}, what)
         if not isinstance(resp.get("results"), list) or len(resp["results"]) != len(acts):
             raise runner.XiryuError(f"implementation answer to {what}: `results` must be a list of {len(acts)} objects")
@@ -1011,7 +1040,23 @@ def _emit(report: dict[str, Any], json_out: str | None, json_compact: bool, text
         sys.stdout.write(text)
 
 
-def run_conformance_cli(
+def run_conformance_cli(*args: Any, **kwargs: Any) -> int:
+    """CLI handler for `xiryu.py conformance`; returns the exit code (0 | 1 | 3 | 5; errors raise -> 2).
+
+    Fail-closed: an unexpected exception inside the driver or checker is never a verdict. It becomes an
+    ERROR (exit 2) instead of a traceback (whose exit 1 would read as CONFORMANCE_VIOLATED).
+    """
+    try:
+        return _run_conformance_cli(*args, **kwargs)
+    except (runner.XiryuError, bc.XrySpecError, annotation_reader.AnnotationError):
+        raise
+    except (RecursionError, MemoryError) as e:
+        raise runner.XiryuError(f"conformance: resource limit ({type(e).__name__}); no verdict") from e
+    except Exception as e:  # noqa: BLE001 - deliberately fail closed
+        raise runner.XiryuError(f"conformance: internal error ({type(e).__name__}: {_short(str(e))}); no verdict") from e
+
+
+def _run_conformance_cli(
     spec_arg: str,
     obs_arg: str | None,
     *,
@@ -1027,7 +1072,6 @@ def run_conformance_cli(
     json_out: str | None = None,
     json_compact: bool = False,
 ) -> int:
-    """CLI handler for `xiryu.py conformance`; returns the exit code (0 | 1 | 3 | 5; errors raise -> 2)."""
     spec_text, _spec, base_dir, source_name = _load(spec_arg)
     if export_contracts_to is not None:
         if obs_arg is not None:

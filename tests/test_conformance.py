@@ -158,6 +158,22 @@ class ReferenceExampleTest(unittest.TestCase):
         self.assertEqual(last["op"], "parallel")
         self.assertEqual(last["outcomes"], ["applied", "applied"])
 
+    def test_deadlock_is_caught_when_every_request_is_parallel(self):
+        # Regression: parallel tries must count toward existential enabledness too.
+        code, rep = self._json("deadlock", "--parallel-rate", "1")
+        self.assertEqual((code, rep["status"]), (1, "CONFORMANCE_VIOLATED"))
+        self.assertEqual(rep["violation"]["reason_code"], "NEVER_APPLIED")
+        self.assertEqual(rep["stats"]["steps"], 0)  # only parallel requests were made
+        self.assertGreater(rep["coverage"]["actions"]["book"]["attempted_enabled"], 0)
+
+    def test_all_modes_at_parallel_rate_one(self):
+        want = {"correct": (0, None), "guard_bug": (1, "GUARD_FALSE"), "deadlock": (1, "NEVER_APPLIED"),
+                "racy": (1, "NOT_LINEARIZABLE")}
+        for mode, (code, reason) in want.items():
+            with self.subTest(mode=mode):
+                got, rep = self._json(mode, "--parallel-rate", "1")
+                self.assertEqual((got, (rep["violation"] or {}).get("reason_code")), (code, reason))
+
     def test_racy_implementation_is_serially_correct(self):
         # Without parallel firings the lost update cannot show: the racy variant then conforms.
         code, rep = self._json("racy", "--parallel-rate", "0")
@@ -453,6 +469,60 @@ class CliArgumentTest(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             rep = json.loads(p.stdout)
             self.assertEqual(rep["coverage"]["actions"]["set"]["attempted_enabled"], 0)
+
+    def _wide(self, t: Path, n: int) -> tuple[Path, Path, Path]:
+        """`big` writes n bools but `assume not v0` leaves it no successor; `on` is an ordinary action."""
+        vs = [f"v{i}" for i in range(n)]
+        spec = t / "w.xry"
+        spec.write_text(
+            "mode bmc\nsteps 1\n" + "".join(f"var {v}\n" for v in vs) + "var w\n"
+            + "init not w and " + " and ".join(f"not {v}" for v in vs) + "\nassume not v0\n"
+            + "action big: true => " + " and ".join(f"next.{v}" for v in vs) + "\n"
+            + "action on: not w => next.w\nforbid v0\n", encoding="utf-8")
+        obs = t / "w.toml"
+        obs.write_text('schema = "xiryu-obs/v1"\n[map]\n' + "".join(f'{v} = "$.{v}"\n' for v in vs + ["w"]),
+                       encoding="utf-8")
+        impl = t / "w_impl.py"
+        impl.write_text(textwrap.dedent(f'''\
+            import json, sys
+            VS = {vs!r}
+            def fresh(): return {{**{{v: False for v in VS}}, "w": False}}
+            st = fresh()
+            for line in sys.stdin:
+                r = json.loads(line)
+                if r["op"] == "handshake": out = {{"protocol": "xiryu-stdio/v1"}}
+                elif r["op"] == "reset": st = fresh(); out = {{"state": st}}
+                elif r["action"] == "on" and not st["w"]: st = {{**st, "w": True}}; out = {{"outcome": "applied", "state": st}}
+                else: out = {{"outcome": "rejected", "state": st}}
+                print(json.dumps(out), flush=True)
+        '''), encoding="utf-8")
+        return spec, obs, impl
+
+    def _wide_drive(self, n: int, **kw) -> dict:
+        with tempfile.TemporaryDirectory() as td:
+            spec, obs, impl = self._wide(Path(td), n)
+            return cf.drive(spec.read_text(encoding="utf-8"), obs.read_text(encoding="utf-8"),
+                            [sys.executable, str(impl)], base_dir=spec.parent, source_name=spec.name,
+                            parallel_rate=0, timeout=60.0, **kw)
+
+    def test_no_legal_successor_is_not_enabled_even_for_wide_writes(self):
+        # 17 written bools exceed the successor-enumeration cap; enabledness is still decided exactly.
+        rep = self._wide_drive(17, episodes=1, depth=3)
+        self.assertEqual(rep["status"], "CONFORMS", rep["violation"])
+        self.assertEqual(rep["coverage"]["actions"]["big"]["attempted_enabled"], 0)
+
+    def test_budget_overrun_in_enabledness_is_no_verdict(self):
+        with mock.patch.object(cf, "MAX_CHECKS", 20_000):
+            with self.assertRaises(runner.XiryuError) as cm:
+                self._wide_drive(16, episodes=1, depth=3)
+        self.assertIn("exceeded 20000 state checks", str(cm.exception))
+
+    def test_unexpected_exception_is_an_error_not_a_verdict(self):
+        with mock.patch.object(cf._Driver, "step", side_effect=KeyError("boom")):
+            with self.assertRaises(runner.XiryuError) as cm:
+                cf.run_conformance_cli(str(SPEC_PATH), str(OBS_PATH), cmd=_cmd(sys.executable, IMPL, "correct"),
+                                       export_contracts_to=None, parallel_rate=0, episodes=1, depth=1)
+        self.assertIn("internal error (KeyError", str(cm.exception))
 
     def test_nothing_drivable_is_an_error(self):
         with tempfile.TemporaryDirectory() as td:
