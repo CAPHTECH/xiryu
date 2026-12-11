@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import gc
 import hashlib
 import importlib.util
 import io
@@ -317,6 +318,127 @@ class DomainGateUnitTest(unittest.TestCase):
         proc4 = run_cli("domain", "check", "approval_flow", "--case", "bad")
         self.assertEqual(proc4.returncode, 2)
         self.assertIn("SEED:INDEX", proc4.stderr)
+
+    @staticmethod
+    def _probe_budget_ns() -> dict:
+        ns: dict = {}
+        exec(domain_engine._CACHE_PROBE_BUDGET_CODE, ns)
+        return ns
+
+    class _FakeClock:
+        """Deterministic process clock: advances `per_call` per read, optionally quantized to `tick`."""
+
+        def __init__(self, tick: float = 0.0, per_call: float = 1e-9) -> None:
+            self.t, self.tick, self.per_call = 0.0, tick, per_call
+
+        def __call__(self) -> float:
+            self.t += self.per_call
+            return (self.t // self.tick) * self.tick if self.tick else self.t
+
+        def unit(self, cost: float):
+            def run() -> None:
+                self.t += cost
+            return run
+
+    def test_cache_probe_budget_scales_by_measured_slowdown_and_clamps(self):
+        # Deterministic (fake clock): budget = base * clamp(measured slowdown, 1, max_slowdown).
+        make = self._probe_budget_ns()["_make_cpu_budget"]
+        ref = domain_engine._CACHE_PROBE_CALIB_REF_S
+        for slowdown, expected in ((0.5, 1.0), (3.0, 3.0), (20.0, 8.0)):
+            with self.subTest(slowdown=slowdown):
+                clk = self._FakeClock()
+                over, st = make(3.0, ref, 8.0, 1e9, clock=clk, unit=clk.unit(ref * slowdown))
+                self.assertAlmostEqual(st["factor"], expected, places=3)
+                limit = st["start"] + 3.0 * expected
+                clk.t = limit - 1e-3
+                self.assertFalse(over())
+                clk.t = limit + 1e-3
+                self.assertTrue(over())
+
+    def test_cache_probe_budget_never_excludes_work_run_during_calibration(self):
+        # GC work triggered by the domain (e.g. a costly __del__, a gc callback) must neither be
+        # deducted from the used CPU nor inflate the measured slowdown. Force a collection inside
+        # every calibration sample (threshold 1) and make it burn 5 s of (fake) CPU.
+        make = self._probe_budget_ns()["_make_cpu_budget"]
+        ref = domain_engine._CACHE_PROBE_CALIB_REF_S
+        clk = self._FakeClock()
+        in_unit = [False]
+
+        def unit() -> None:
+            in_unit[0] = True
+            try:
+                clk.t += ref
+                keep = []
+                for _ in range(256):  # live GC-tracked allocations: collections become due here
+                    keep.append([])
+                    len(keep)
+            finally:
+                in_unit[0] = False
+
+        def burn(phase: str, info: dict) -> None:
+            if phase == "start" and in_unit[0]:
+                clk.t += 5.0
+
+        old_threshold = gc.get_threshold()
+        gc.callbacks.append(burn)
+        gc.set_threshold(1)
+        try:
+            over, st = make(3.0, ref, 8.0, 1e9, clock=clk, unit=unit)
+        finally:
+            gc.set_threshold(*old_threshold)
+            gc.callbacks.remove(burn)
+        self.assertAlmostEqual(st["factor"], 1.0, places=3)
+        clk.t = st["start"] + 3.0 + 1e-3
+        self.assertTrue(over(), "CPU spent since start (incl. calibration) must all count as used")
+
+    def test_cache_probe_budget_calibrates_on_coarse_process_clock(self):
+        # Windows process clocks tick every ~15.6 ms; a 0.65 ms sample would mostly read 0.
+        make = self._probe_budget_ns()["_make_cpu_budget"]
+        ref = domain_engine._CACHE_PROBE_CALIB_REF_S
+        clk = self._FakeClock(tick=0.0156, per_call=1e-6)
+        _over, st = make(3.0, ref, 8.0, 0.1, clock=clk, unit=clk.unit(ref * 3.0))
+        self.assertGreaterEqual(st["factor"], 2.0)
+        self.assertLessEqual(st["factor"], 4.0)
+
+    def test_cache_probe_cpu_budget_is_normalized_to_interpreter_speed(self):
+        # Issue #57: the Phase 2 cache probe compared raw CPU seconds against a fixed budget, so on a
+        # slow or loaded host (SMT siblings, memory-bandwidth contention, slower CI cores) an ordinary
+        # domain overran it, was never cached, and every `check --domain` re-ran the full live gate.
+        # Slow every probe child's interpreter (a sys.setprofile hook loaded via sitecustomize) so the
+        # raw CPU cost exceeds the budget: the probe must still finish, because the budget is scaled
+        # by the child's own measured interpreter speed.
+        srcs = {fname: (APPROVAL_DIR / fname).read_text(encoding="utf-8") for fname in domain_engine._SNAPSHOT_FILES}
+        examples = sorted((p.name, p.read_text(encoding="utf-8")) for p in EX_DIR.glob("*.aflow"))
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            for fname, snap in (
+                ("translator.py", "translator_snapshot.py"),
+                ("reference.py", "reference_snapshot.py"),
+                ("generator.py", "generator_snapshot.py"),
+            ):
+                (d / snap).write_text(srcs[fname], encoding="utf-8")
+            site_dir = d / "slow_site"
+            site_dir.mkdir()
+            (site_dir / "sitecustomize.py").write_text(
+                "import sys\n"
+                "def _slow(frame, event, arg, _r=range(100)):\n"
+                "    for _ in _r:\n"
+                "        pass\n"
+                "sys.setprofile(_slow)\n",
+                encoding="utf-8",
+            )
+            budget = 0.6
+            reason = domain_engine._check_cache_determinism(d, examples, [(2026, 10)], cpu_budget_s=budget)
+            self.assertEqual(reason, "", "baseline probe must finish within the budget")
+
+            py_path = os.pathsep.join(p for p in (str(site_dir), os.environ.get("PYTHONPATH", "")) if p)
+            # Lift the slowdown clamp so this checks only the normalization, not the clamp.
+            with mock.patch.dict(os.environ, {"PYTHONPATH": py_path}), \
+                    mock.patch.object(domain_engine, "_CACHE_PROBE_MAX_SLOWDOWN", 64.0):
+                t0 = time.monotonic()
+                reason = domain_engine._check_cache_determinism(d, examples, [(2026, 10)], cpu_budget_s=budget)
+                dt = time.monotonic() - t0
+            self.assertEqual(reason, "", f"slowed interpreter must not skip the cache (took {dt:.1f}s)")
 
 
 @requires_cadical
