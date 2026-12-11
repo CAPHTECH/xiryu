@@ -1,0 +1,104 @@
+name: "xiryu guard"
+description: "Check Kubernetes, Docker Compose, Terraform plan JSON and SQL migrations with xiryu guard (formal policy checks, waivers, SARIF)"
+author: "CAPH TECH"
+branding:
+  icon: "shield"
+  color: "blue"
+
+# Pin this action to a full commit SHA (uses: CAPHTECH/xiryu@<sha> # v1.x.y) and pin `version` to a release
+# tag. Inputs reach the shell only through environment variables (no ${{ }} inside `run:`).
+inputs:
+  version:
+    description: "xiryu release tag to install, e.g. v0.4.0 (required; exact vMAJOR.MINOR.PATCH, no ranges or latest)"
+    required: true
+  pack:
+    description: "Built-in pack (k8s, compose, terraform, postgres, mysql) or path to a data-only .toml pack in the repository"
+    required: true
+  targets:
+    description: "Files or directories to check, one per line (default: the repository root)"
+    required: false
+    default: "."
+  waivers:
+    description: "Path to a waivers file (xiryu-guard-waivers/v1)"
+    required: false
+    default: ""
+  strict:
+    description: "true: list every waiver decision and write the audit log (stderr unless audit-log is set)"
+    required: false
+    default: "false"
+  audit-log:
+    description: "Path of the waiver audit log (JSON Lines); needs waivers"
+    required: false
+    default: ""
+  changed-only:
+    description: "true: only check units touched by a change since base-ref (added, modified or deleted files; a directory unit when anything in its directory changed; every unit when the waivers or pack file changed). Pull requests: the base commit; needs fetch-depth: 0"
+    required: false
+    default: "false"
+  base-ref:
+    description: "Commit to diff against for changed-only (default: the pull request base SHA)"
+    required: false
+    default: ""
+  sarif-file:
+    description: "Where to write the SARIF 2.1.0 report"
+    required: false
+    default: "xiryu-guard.sarif"
+  upload-sarif:
+    description: "true: upload the SARIF report to code scanning (needs permissions: security-events: write; skipped for pull requests from forks)"
+    required: false
+    default: "true"
+  xiryu-path:
+    description: "Use this xiryu executable instead of installing `version` (self-tests, preinstalled runners)"
+    required: false
+    default: ""
+
+outputs:
+  exit-code:
+    description: "Exit code of xiryu guard (0 pass, 1 violation or expired waiver, 2 error, 3 inconclusive, 4 rejected)"
+    value: ${{ steps.guard.outputs.exit-code }}
+  sarif-file:
+    description: "Path of the SARIF report (empty if none was written)"
+    value: ${{ steps.guard.outputs.sarif-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install xiryu
+      if: ${{ inputs.xiryu-path == '' }}
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+      run: '"$GITHUB_ACTION_PATH/action/guard-action.sh" install'
+
+    - name: Run xiryu guard
+      id: guard
+      shell: bash
+      env:
+        INPUT_XIRYU_PATH: ${{ inputs.xiryu-path }}
+        INPUT_PACK: ${{ inputs.pack }}
+        INPUT_TARGETS: ${{ inputs.targets }}
+        INPUT_WAIVERS: ${{ inputs.waivers }}
+        INPUT_STRICT: ${{ inputs.strict }}
+        INPUT_AUDIT_LOG: ${{ inputs.audit-log }}
+        INPUT_CHANGED_ONLY: ${{ inputs.changed-only }}
+        INPUT_BASE_REF: ${{ inputs.base-ref }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: '"$GITHUB_ACTION_PATH/action/guard-action.sh" run'
+
+    - name: Upload SARIF to code scanning
+      if: ${{ always() && inputs.upload-sarif == 'true' && steps.guard.outputs.sarif-file != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+      uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      with:
+        sarif_file: ${{ steps.guard.outputs.sarif-file }}
+        category: xiryu-guard
+
+    - name: Fail if guard did not pass
+      shell: bash
+      env:
+        GUARD_EXIT: ${{ steps.guard.outputs.exit-code }}
+      run: |
+        case "$GUARD_EXIT" in
+          0) echo "[xiryu-guard-action] guard passed" ;;
+          ''|*[!0-9]*) echo "::error title=xiryu guard::no exit code from the guard step"; exit 2 ;;
+          *) echo "::error title=xiryu guard::xiryu guard exited $GUARD_EXIT (see the log and the SARIF report)"; exit "$GUARD_EXIT" ;;
+        esac

@@ -1,0 +1,49 @@
+# Built-in `xiryu guard` pack: postgres migrations (data only; schema xiryu-guard-pack/v1).
+# One unit = one directory of *.sql files (sorted by name) plus an optional releases.toml next to them
+# (releases, deploy_after, baseline `tables`; see `domain sql-extract`). The sql_migration model is
+# bounded (at most 4 tables, 12 migration statements per unit): see docs/guard.en.md.
+schema = "xiryu-guard-pack/v1"
+
+[pack]
+name = "postgres"
+description = "postgres schema migrations: zero-downtime locks, backfill/NOT NULL order, reads/writes of running releases, FK and soft-delete integrity"
+extractor = "sql_migration"
+dialect = "postgres"
+unit = "directory"
+releases = "releases.toml"
+
+[target]
+# Migration directories by common convention (golang-migrate, prisma, sqlx, flyway `migration/`, ...);
+# use --include for other layouts. Down migrations are not part of the forward rollout.
+include = ["**/migrations/**/*.sql", "**/migration/**/*.sql", "**/migrate/**/*.sql"]
+exclude = ["**/*.down.sql", "**/node_modules/**"]
+
+[[check]]
+id = "sql.zero-downtime-lock"
+property = "zero_downtime_lock"
+message = "A migration step takes a lock that blocks reads or writes"
+hint = "use CREATE INDEX CONCURRENTLY (outside a transaction) and NOT VALID + VALIDATE for constraints"
+
+[[check]]
+id = "sql.read-write-safety"
+property = "read_write_safety"
+message = "A running release reads or writes a column that a migration drops, renames or has not created yet"
+hint = "expand/contract: add the new column, deploy dual writes, backfill, switch reads, drop the old column last"
+
+[[check]]
+id = "sql.backfill-safety"
+property = "backfill_safety"
+message = "A NOT NULL constraint can be applied while NULLs can still exist (before the backfill or while old writers run)"
+hint = "backfill first, stop NULL writers, then add the constraint (PostgreSQL: CHECK ... NOT VALID, then VALIDATE)"
+
+[[check]]
+id = "sql.fk-integrity"
+property = "fk_integrity"
+message = "A foreign key can be violated or blocks during the rollout"
+hint = "add the foreign key as NOT VALID, clean up orphans, then VALIDATE CONSTRAINT in a later step"
+
+[[check]]
+id = "sql.soft-delete-integrity"
+property = "soft_delete_integrity"
+message = "A release reads child rows of a soft-deleted parent without its soft-delete column, or a soft delete meets ON DELETE CASCADE"
+hint = "add the parent's soft-delete column to the reads of that release, and do not soft-delete parents with ON DELETE CASCADE children"

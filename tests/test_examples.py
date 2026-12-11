@@ -78,6 +78,16 @@ TRACE_REFINE_EXAMPLE = {
     "trace_refine/good.json",
     "trace_refine/self_approval.json",
     "trace_refine/unknown_status.jsonl",
+    "trace_refine/approval.dsl",
+    "trace_refine/obs_dsl.toml",
+    "trace_refine/good_dsl.jsonl",
+    "trace_refine/obs_e2e.toml",
+    "trace_refine/e2e_partitioned.jsonl",
+    # `trace refine --concurrent` (tests/test_trace_concurrent.py)
+    "trace_refine/counter.xry",
+    "trace_refine/obs_counter.toml",
+    "trace_refine/counter_linearizable.jsonl",
+    "trace_refine/counter_lost_update.jsonl",
 }
 # Declarative DSFL examples exercised by tests/test_declarative_dsfl.py and tests/test_infra_e2e.py.
 DECLARATIVE_EXAMPLES = {
@@ -175,6 +185,15 @@ INFRA_CHECK_EXPECTED = {
 }
 
 
+# `xiryu guard` inputs (Issue #25); their verdicts are checked in tests/test_guard.py (GuardExamplesTest).
+GUARD_EXAMPLES = {
+    "guard/compose_safe/compose.yml",
+    "guard/compose_unsafe/compose.yml",
+    "guard/waivers.toml",
+    "guard/custom_pack.toml",
+}
+
+
 class ExampleInventoryTest(unittest.TestCase):
     def test_every_example_file_has_an_expectation(self):
         found = {p.relative_to(EXAMPLES).as_posix() for p in EXAMPLES.rglob("*") if p.is_file()}
@@ -186,6 +205,7 @@ class ExampleInventoryTest(unittest.TestCase):
             | DECLARATIVE_EXAMPLES
             | PYTHON_DSFL_EXAMPLES
             | DOCS
+            | GUARD_EXAMPLES
         )
         for cnf, drat in KERNEL_EXPECTED:
             known |= {cnf, drat}

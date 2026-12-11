@@ -1,0 +1,30 @@
+# Built-in `xiryu guard` pack: Docker Compose files (data only; schema xiryu-guard-pack/v1).
+schema = "xiryu-guard-pack/v1"
+
+[pack]
+name = "compose"
+description = "Docker Compose: ports published on every host interface, services without a healthcheck"
+extractor = "config_policy"
+format = "compose"
+unit = "file"
+
+[target]
+include = ["**/docker-compose*.yml", "**/docker-compose*.yaml", "**/compose*.yml", "**/compose*.yaml"]
+exclude = ["**/node_modules/**"]
+
+[[check]]
+id = "compose.no-public-port"
+property = "forbid_flag"
+expr = "has_public_port"
+message = "A port is published on all host interfaces (or a service uses network_mode: host)"
+hint = "bind it to loopback (\"127.0.0.1:8080:8080\"), or use expose: for traffic between services"
+locate = "ports:"
+
+[[check]]
+id = "compose.healthcheck"
+property = "require_healthy"
+each = "svc_*_healthcheck"
+expr = "{var}"
+message = "A service has no healthcheck"
+hint = "add healthcheck: (test, interval, retries) to the service so depends_on/restart can see failures"
+locate = "services:"

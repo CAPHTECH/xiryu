@@ -1,0 +1,7 @@
+{"state": {"id": "REQ-7", "status": "DRAFT", "requester_id": "u-1", "approved_by": null}}
+{"action": "submit", "state": {"id": "REQ-7", "status": "PENDING", "requester_id": "u-1", "approved_by": null}}
+{"action": "reject", "state": {"id": "REQ-7", "status": "DRAFT", "requester_id": "u-1", "approved_by": null}}
+{"state": {"id": "REQ-7", "status": "PENDING", "requester_id": "u-1", "approved_by": null}}
+{"action": "approve", "state": {"id": "REQ-7", "status": "APPROVED", "requester_id": "u-1", "approved_by": "u-2"}}
+{"state": {"id": "REQ-7", "status": "APPROVED", "requester_id": "u-1", "approved_by": "u-2"}}
+{"action": "pay", "state": {"id": "REQ-7", "status": "PAID", "requester_id": "u-1", "approved_by": "u-2"}}

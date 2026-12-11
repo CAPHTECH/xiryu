@@ -4,15 +4,52 @@
 python3 xiryu.py trace refine examples/trace_refine/approval.xry examples/trace_refine/obs.toml examples/trace_refine/good.json
 python3 xiryu.py trace refine --jsonl --json-out report.json SPEC.xry obs.toml run1.jsonl run2.jsonl
 python3 xiryu.py trace refine --require-action-coverage SPEC.xry obs.toml traces/*.json
+python3 xiryu.py trace refine --domain state_machine --jsonl examples/trace_refine/approval.dsl examples/trace_refine/obs_dsl.toml examples/trace_refine/good_dsl.jsonl
+python3 xiryu.py trace refine --emit-certificate certs/ SPEC.xry obs.toml failing.json
+python3 xiryu.py trace refine --jsonl --strict-obs --check-properties examples/trace_refine/approval.xry examples/trace_refine/obs_e2e.toml examples/trace_refine/e2e_partitioned.jsonl
+python3 xiryu.py trace refine --json SPEC.xry obs.toml run.json     # one compact JSON line for agents
 ```
 
-`trace refine` checks that traces recorded from an implementation (raw JSON snapshots, one per step) refine an abstract `.xry` spec. It is the dynamic counterpart of [`xiryu refine`](refinement.en.md): instead of a design spec, the lower level is a finite set of observed runs, and instead of `map.txt`, a projection `obs.toml` maps each raw JSON snapshot to the abstract variables. This is Phase 1 of issue #29 (serial traces only; concurrent/linearizability checking, LCOV source attestation and the stdio driver are later phases).
+`trace refine` checks that traces recorded from an implementation (raw JSON snapshots, one per step) refine an abstract `.xry` spec. It is the dynamic counterpart of [`xiryu refine`](refinement.en.md): instead of a design spec, the lower level is a finite set of observed runs, and instead of `map.txt`, a projection `obs.toml` maps each raw JSON snapshot to the abstract variables. This is Phase 1 of issue #29 (serial traces; concurrent histories are checked for linearizability with `--concurrent`, see [trace-concurrent.en.md](trace-concurrent.en.md); LCOV source attestation and the stdio driver are later phases).
 
-**Assurance.** A pass is `CONFORMS`: every given trace is explained by the spec. It is not a proof (`refine` proves `REFINES` for all design states with DRAT certificates; `trace refine` only covers the observed runs), and it does not check the spec's properties: prove them on the spec with `check`, and use refinement transitivity (implementation trace ⊑ `.xry` ⊑ requirements) to carry them over. The checker is pure Python and runs no SAT solver or kernel.
+**Assurance.** A pass is `CONFORMS`: every given trace is explained by the spec. It is not a proof (`refine` proves `REFINES` for all design states with DRAT certificates; `trace refine` only covers the observed runs), and by default it does not check the spec's properties (`--check-properties` checks `forbid` along every explanation, see below): prove them on the spec with `check`, and use refinement transitivity (implementation trace ⊑ `.xry` ⊑ requirements) to carry them over. The checker is pure Python; it runs CaDiCaL and `xiryu-kernel` only for a `.dsl` spec's translation validation (`--domain`) and for `--emit-certificate`.
+
+## Declarative `.dsl` upper spec (`--domain`)
+
+With `--domain DOMAIN`, SPEC is a declarative `.dsl` of that declarative domain (a built-in template such as `state_machine` or `workflow`, a `domains/<name>` directory with `domain.toml`, or a `.toml` schema path). The spec goes through the same pipeline as `refine --domain`: the declarative engine emits `.xry`, and its kernel-certified 1-step translation validation must pass; `DOMAIN MISMATCH` or an incomplete validation exits 2 with no verdict (this needs CaDiCaL and `xiryu-kernel`). A Python DSFL (such as `approval_flow`) is rejected with exit 2, and so is a `mode bmc` `.dsl` with `steps 0` (its translation validation skips the step relation, which a trace needs). There is no second translator: the trace is checked against the emitted `.xry`.
+
+`obs.toml`, the traces and the report use the `.dsl` names: `[map]` keys and `hidden` entries are the domain variable names (`state`, a flag name, `pool[0].field` for container slots; the emitted names such as `wf_state` are also accepted), enum results are the domain labels (`draft`; the emitted `st_draft` is also accepted), and a step's `action` is the transition label (`submit`; or the emitted `act_submit`). A name that would denote two different emitted names is an error, and so is mapping one variable twice under two names (exit 2). Reports print domain names and labels. `#:` annotations are read only for `.xry` specs.
 
 ## Trace input
 
-JSON (default) `{"steps": [{"state": <any JSON>, "action": "<abstract action>" | null}, ...]}` or, with `--jsonl`, one `{"state": ..., "action": ...}` object per line. `state` is the raw snapshot; `action` optionally names the abstract action the implementation claims it performed (step 0 has none). JSON is parsed strictly: duplicate keys, `NaN` / `Infinity`, unknown keys and an empty trace are errors (exit 2). Numbers with a fraction or exponent are exact decimals (no binary floating point): `0.1 + 0.2 == 0.3` is true; such numbers must have a decimal exponent within ±1000, and arithmetic that would round is an error. Several TRACE files are checked independently; at most one may be `-` (stdin).
+JSON (default) `{"steps": [{"state": <any JSON>, "action": "<abstract action>" | null, "outcome": "applied" | "rejected" | "error"}, ...]}` or, with `--jsonl`, one such object per line. `state` is the raw snapshot; `action` optionally names the abstract action the implementation claims it performed (step 0 has none); `outcome` (optional, default `"applied"`) is described below. JSON is parsed strictly: duplicate keys, `NaN` / `Infinity`, unknown keys and an empty trace are errors (exit 2). Numbers with a fraction or exponent are exact decimals (no binary floating point): `0.1 + 0.2 == 0.3` is true; such numbers must have a decimal exponent within ±1000, and arithmetic that would round is an error. Several TRACE files are checked independently; at most one may be `-` (stdin).
+
+### `outcome`: applied / rejected / error
+
+Passive E2E logs also record requests the implementation refused. Each step may carry `outcome`:
+
+| `outcome` | Meaning | Admissible step `s -> s'` |
+| :--- | :--- | :--- |
+| `applied` (default; also what a step without `outcome` means, so existing traces are unchanged) | the step happened | as in [Step semantics](#step-semantics) |
+| `rejected` (for example HTTP 403 / 409, a business-rule refusal) | the request named by `action` (required) was refused | the action's guard is **false** in `s` and `s' == s` (abstract state unchanged). A valid negative step: no `StutterDecreases` obligation (`rank` may stay the same but must not increase, else `REJECTED_RANK_INCREASED`, so relabelling internal steps as rejections cannot reset the ranking; `RankNonNeg` still applies) and no `trans` |
+| `error` (unexpected failure, e.g. HTTP 500) | the implementation failed | none: the trace fails at this step with `OUTCOME_ERROR` (exit 1); the snapshot is not projected |
+
+A rejected step narrows the belief set to the states where the guard is false. If the guard holds in every belief state the reason is `REJECTION_GUARD_TRUE` (the spec would have applied the request: an over-rejecting implementation); if the guard is false somewhere but the abstract state changed, `REJECTED_STATE_CHANGED`. Step 0 must not carry `action` or an `outcome` other than `applied`; `rejected` without `action`, or any other value, is an error (exit 2). Rejected steps are never counted as action or transition coverage; they are counted as negative coverage (`coverage.rejected_steps`, `coverage.actions_rejected`: actions seen rejected in a refining trace).
+
+This step schema (`state` + `action` + `outcome`) is the one #29 Phase 3 builds on: a concurrent operation record (`--concurrent`, [trace-concurrent.en.md](trace-concurrent.en.md)) adds an interval (`start_seq`, `end_seq`) and `args` / `response` to the same `action` / `outcome` fields, so `applied` / `rejected` keep the meaning above (applied = the spec action fired; rejected = guard false, state unchanged) and `error` stays an immediate violation.
+
+### `partition_by`: logs with several entities
+
+`partition_by = "$.request_id"` in `obs.toml` splits each TRACE file by the value of that path in every record's `state` (a `$.field...` path; it counts as read for `unmapped_fields`). Every record must have the key, as a string or an integer (not `null`, boolean or decimal), all of one kind; otherwise exit 2. The records of one key keep their order and are checked as one trace, reported as `FILE["key"]` with `"partition": key`. The first record of each partition is its step 0 (no `action` / `outcome`). Partitions are checked independently: interactions between entities (a cross-entity invariant, or one request changing two entities) are not checked; model such entities in one spec state instead.
+
+### Capturing snapshots without torn reads
+
+Each `state` must be one consistent snapshot of the entity. A snapshot assembled from several separate reads while other requests run can mix two versions (a torn read): it can make a correct implementation fail, or hide a real interleaving bug by producing a state no single version had. Capture patterns that avoid it:
+
+- **Snapshot-isolated read**: read everything the projection needs in one database transaction at `REPEATABLE READ` / `SERIALIZABLE` (PostgreSQL, MySQL InnoDB consistent snapshot), or one `SELECT` that joins the rows, right after the request commits. Do not compose a snapshot from several API calls.
+- **Database audit log / CDC at commit boundaries**: emit one record per committed transaction from an audit trigger or change-data-capture stream (the row images after the commit), keyed by the entity id for `partition_by`. The record order is the commit order of that entity.
+- **Request outcome next to the snapshot**: write `action` / `outcome` from the same middleware that wraps the transaction, after it commits or rolls back, so a `rejected` record carries the unchanged post-state.
+- Keep wall-clock timestamps and unrelated fields out of the projection (`ignore`), and do not reorder records by timestamps from different machines.
 
 ## `obs.toml`
 
@@ -35,7 +72,7 @@ init = "false"                   # evaluated on step 0 (`$` only)
 next = 'ghost.was_rejected or ($prev.status == "PENDING" and $.status == "DRAFT")'
 ```
 
-Every abstract variable must be either mapped or `hidden`; unknown keys, unknown variables or ghosts, malformed expressions (including invalid string escapes and nesting deeper than 64) and malformed `#:` annotations in the spec are errors (exit 2). A non-integral or non-numeric `rank` value is an error (exit 2).
+`partition_by = "$.path"` splits multi-entity logs (see above). Every abstract variable must be either mapped or `hidden`; unknown keys, unknown variables or ghosts, malformed expressions (including invalid string escapes and nesting deeper than 64) and malformed `#:` annotations in the spec are errors (exit 2). A non-integral or non-numeric `rank` value is an error (exit 2).
 
 ### Expressions
 
@@ -56,6 +93,21 @@ Every abstract variable must be either mapped or `hidden`; unknown keys, unknown
 
 Totality and exclusivity are checked on every observed snapshot, not statically for all possible JSON.
 
+### Soundness audit and `--strict-obs`
+
+A projection can make `CONFORMS` meaningless (for example a mapping that ignores the snapshot). Every run reports `obs_audit.findings` and repeats each warning in `assurance_warnings` (text: `[trace] Assurance warning: ...`):
+
+| Code | Severity | When |
+| :--- | :--- | :--- |
+| `CONSTANT_PROJECTION` | warning | a `[map]` expression (or `rank`) reads no `$` path, directly or through a ghost whose `init` / `next` reads `$` / `$prev` (transitively): its value never depends on the implementation |
+| `HIDDEN_VARIABLES` | info | lists the `hidden` variables |
+| `EXCESSIVE_HIDDEN` | warning | more than half of the abstract variables are `hidden` |
+| `UNMAPPED_ALLOW` | warning | `unmapped_fields = "allow"` |
+| `BROAD_IGNORE` | warning | an `ignore` pattern made only of `[*]` (or `$` itself): everything at that depth is unchecked |
+| `EXCESSIVE_IGNORE` | warning | over all projected snapshots, more JSON leaf values were covered only by `ignore` than were read by a mapping (`obs_audit.leaf_values` gives the counts) |
+
+With `--strict-obs` any warning is an error (exit 2, no report): the static ones before any trace is checked (the CLI has already read the trace files), `EXCESSIVE_IGNORE` after projection. The checks are syntactic or counting heuristics: a mapping such as `$.x == $.x` is constant but is not detected, and a small `ignore` can still hide the one field that matters. They flag weakened projections for review; they do not prove a projection adequate. Keep `obs.toml` (like the requirements spec) under review and let agents change only the implementation and the tests.
+
 ## Step semantics
 
 For each trace the checker keeps a belief set: all abstract states (values of the `hidden` variables enumerated, at most 4096 combinations) consistent with the projected observation, the spec's `assume` / `rule` constraints, and, at step 0, `init` (skipped with `--no-check-init`). A step `s -> s'` between belief states is admissible when
@@ -66,18 +118,50 @@ For each trace the checker keeps a belief set: all abstract states (values of th
 
 As in `refine`'s `Step` obligation, an abstract stutter need not satisfy `trans`. The next belief set is every `s'` reachable by an admissible step. When it becomes empty, the trace fails at that step: the reported prefix (`failing_prefix_length`) is the shortest prefix that cannot be explained. With no `hidden` variables the belief set has at most one state.
 
-Reason codes: `INIT_VIOLATED`, `ASSUME_VIOLATED`, `GUARD_FALSE` (labelled action's guard is false in every belief state), `EFFECT_MISMATCH`, `NO_MATCHING_TRANSITION`, `STUTTER_NOT_DECREASING`, `RANK_NEGATIVE` (exit 1); `MAP_NOT_TOTAL`, `UNMAPPED_FIELD` (exit 5). A labelled action not declared in the spec is an error (exit 2). Belief tracking stops with exit 2 after 500000 state-pair checks per trace.
+Reason codes: `INIT_VIOLATED`, `ASSUME_VIOLATED`, `GUARD_FALSE` (labelled action's guard is false in every belief state), `EFFECT_MISMATCH`, `NO_MATCHING_TRANSITION`, `STUTTER_NOT_DECREASING`, `RANK_NEGATIVE`, `OUTCOME_ERROR`, `REJECTION_GUARD_TRUE`, `REJECTED_STATE_CHANGED`, `REJECTED_RANK_INCREASED` (exit 1; `FORBID_REACHED` with `--check-properties`, see below); `MAP_NOT_TOTAL`, `UNMAPPED_FIELD` (exit 5). A labelled action not declared in the spec is an error (exit 2). Belief tracking stops with exit 2 after 500000 state-pair checks per trace.
 
-After a trace conforms, belief states and steps that lie on no complete explanation are pruned backwards; each step then reports its possible explanations (`<stutter>`, `<trans>` or action names), the unique abstract state if there is one, ghost values and `rank`.
+After a trace conforms, belief states and steps that lie on no complete explanation are pruned backwards; each step then reports its possible explanations (`<stutter>`, `<trans>`, `<rejected>` or action names), the unique abstract state if there is one, ghost values and `rank`.
+
+### Diagnostics for agents (near miss, `--json`)
+
+A failing trace's `diagnostic` includes `diff` (the mapped variables whose observed value changed from the previous step, `{var: [before, after]}`) and, for a failed applied step, `near_miss`: over the reported belief sample (at most 8 states), the candidate next states and the labelled action (or every action for an unlabelled step), the combination with the fewest mismatches, with `failing_guard` (guard conjuncts false in `s`), `failing_effect` (written effect conjuncts false on `(s, s')`), `frame_violations` (variables outside the effect that changed), `failing_trans`, `stutter_without_rank_decrease` and `mismatches` (their total). Conjuncts are printed in `.xry` syntax (emitted names for a `.dsl` spec; states and actions use `.dsl` names). The search stops after 20000 pairs (`"searched": "truncated"`). The near miss is a hint for the next edit; it never changes a verdict. `--json` prints the whole report as one compact JSON line on stdout instead of the text (as `trace check --json`, #26); `--json-out PATH` still writes the indented report. The report also carries `scope` / `unmodeled` like `trace check`.
+
+## Transitivity premises (`premises`, `--check-properties`)
+
+`CONFORMS` carries the spec's properties over to the implementation only by transitivity (implementation traces ⊑ spec, and the spec satisfies its `forbid` / `invariant`). `trace refine` does not run `check`; the report states the premises in `premises`:
+
+- `spec_properties`: the reminder that the spec must be `xiryu check`ed (`VERIFIED`) separately; `spec_mode` and `spec_steps`.
+- `max_abstract_depth_upper_bound`: over the refining traces, the number of steps that may be a non-stutter abstract step (steps explained only as a stutter or a rejection are not counted). In `mode bmc` with `steps K`, a value above K adds the warning `BMC_BOUND_EXCEEDED`: a bmc `VERIFIED` covers runs of at most K steps, so states the trace reached later are outside what was verified. `mode induction` has no such bound.
+- `--check-properties` evaluates the spec's `forbid` / negated `invariant` lines (their disjunction) on the explained abstract states of each refining trace. If every complete explanation (a path through the pruned belief graph; they differ only through `hidden` variables) passes through a forbidden state, the trace is `PROPERTY_VIOLATED` (`FORBID_REACHED`, exit 1, at the first step by which every explanation has done so; `diagnostic.explanation_sample` lists explained states of that step): the spec itself allows this run, so the spec is not verified or the run is beyond its bound. If only some explanations reach a forbidden state, a `FORBID_POSSIBLE` warning is added per step. `properties_checked_on_traces` records the option, and `spec_properties` then says the check covered only these traces.
+- With `--no-check-init` the traces are not established as runs from `init`: the warning `UNCHECKED_START` is added (and `premises.depth_note`), and no `BMC_BOUND_EXCEEDED` judgement is made.
 
 ## Coverage
 
 Over the traces that conform, an action counts as covered when it is the unique explanation of some step (`actions_covered`); actions that only appear in ambiguous steps are `actions_possibly_covered`. With `--require-action-coverage`, an otherwise conforming run exits 3 (`COVERAGE_INSUFFICIENT`) unless every action is covered. The report also counts certain stutter steps and distinct abstract states / transitions.
 
+### Transition coverage ratio
+
+`transitions_covered / reachable_transitions` (`transition_coverage_ratio`, rounded to 4 places) relates the observed abstract transitions to all reachable ones:
+
+- Denominator (`reachable_transitions`): the distinct pairs `(s, s')` such that `s` is reachable from `init` and an action's guard holds in `s` and its effect (with the automatic frame) and every `trans` line hold on `(s, s')` (for a spec without actions: `s' != s` and `trans`), where every state satisfies `assume` / `rule`. This is exactly the set of non-stutter steps a trace may be explained by. Reachability is unbounded (it is not cut at the spec's `steps`) and computed by explicit enumeration; `reachable_abstract_states` is also reported. An action self-loop (`s' == s`) is a transition.
+- Numerator (`transitions_covered`): the observed transitions (a step whose explanation is certain and is not a stutter, between two uniquely determined abstract states, in a conforming trace) that lie in the denominator. Unlabelled steps that could also be stutters, or whose states are ambiguous because of `hidden`, are not counted, so the ratio can only under-report.
+- If the enumeration needs more than 300000 candidate evaluations, nothing is invented: `reachable_transitions`, `transitions_covered` and the ratio are `null`, `reachable_transitions_note` says why, and the text report prints the observed count with `ratio unavailable`. The verdict and exit code do not depend on it.
+- Self-check: with `init` checked, every observed transition must lie in the computed set; otherwise the run stops with exit 2 (internal disagreement, no verdict). With `--no-check-init` a trace may start in an unreachable state; its transitions are counted in `transitions_outside_reachable` instead of the numerator.
+
+## Non-conformance certificate (`--emit-certificate DIR`)
+
+When a trace is `REFINEMENT_VIOLATED` because its belief set became empty (`INIT_VIOLATED`, `ASSUME_VIOLATED`, `GUARD_FALSE`, `EFFECT_MISMATCH`, `NO_MATCHING_TRANSITION`, `STUTTER_NOT_DECREASING`, `REJECTION_GUARD_TRUE`, `REJECTED_STATE_CHANGED`; a rejected step is encoded as "guard false and `s' == s`"), `--emit-certificate DIR` writes `DIR/traceN.cnf` and `DIR/traceN.drat` (N is the trace's position in the report's `traces` list, from 0; with `partition_by` each partition is one entry). The CNF says: there are abstract states `s_0 .. s_{L-1}` (L = `failing_prefix_length`) that agree with the projected observations on every mapped variable, satisfy the spec's rules (and `init` at step 0 unless `--no-check-init`), and are linked by admissible steps (the labelled action, or for an unlabelled step a stutter or some action / `trans` step; `s' != s` where the rank does not decrease). CaDiCaL refutes it, and the files are written only after `xiryu-kernel` accepted the DRAT proof for exactly these CNF bytes. Re-check with `xiryu-kernel DIR/trace0.cnf DIR/trace0.drat` (prints `VERIFIED (UNSAT)`, exit 0).
+
+Trust: the kernel checks the proof; the projection and the CNF encoding are untrusted Python. As a cross-check, the one-step-shorter prefix (which the belief tracker explained) is encoded the same way, must be satisfiable, and its model must replay as an explanation under the concrete evaluator; a disagreement in either direction, a solver error or a rejected proof exits 2 and writes no files for that trace (certificates already written for earlier traces of the same run stay on disk; the run still exits 2). `--json-out` may not name a `traceN.cnf` / `traceN.drat` file in the certificate directory (exit 2 before anything is written). `RANK_NEGATIVE`, `REJECTED_RANK_INCREASED` (concrete rank values, no belief set involved) and `OUTCOME_ERROR` get `"status": "NOT_APPLICABLE"`; `INVALID_TRACE` traces get no certificate. The report entry (`certificate`) gives the paths, the prefix length, the CNF size and the cross-check. Without `--emit-certificate` (and without `--domain`, whose translation validation uses CaDiCaL and `xiryu-kernel`), `trace refine` runs no solver.
+
+## `trans` lines and action names
+
+`trace refine` evaluates `trans` with the step's action name, `refine` and `trace check` without it. The `.xry` grammar (and therefore the `.xry` emitted for a `.dsl`) cannot reference an action inside `trans` (`trans go -> ...` is an undeclared-variable error), so the three commands give the same result on every spec; nothing was changed. If a spec's `trans` ever contained an action reference, `trace refine` stops with exit 2 instead of silently diverging.
+
 ## Exit codes and report
 
-`0` `CONFORMS`, `1` `REFINEMENT_VIOLATED`, `2` error (no report), `3` `COVERAGE_INSUFFICIENT`, `5` `INVALID_TRACE`. Across several traces `INVALID_TRACE` takes precedence over `REFINEMENT_VIOLATED`, which takes precedence over coverage. `--json-out PATH` writes the `xiryu-trace-refine/v1` report (`--json-out -` prints only the JSON).
+`0` `CONFORMS`, `1` `REFINEMENT_VIOLATED` or (`--check-properties`) `PROPERTY_VIOLATED`, `2` error (no report; includes `--strict-obs` rejections), `3` `COVERAGE_INSUFFICIENT`, `5` `INVALID_TRACE`. Across several traces `INVALID_TRACE` takes precedence over `REFINEMENT_VIOLATED`, then `PROPERTY_VIOLATED`, then coverage. Coverage is counted over the traces that refine the spec (`CONFORMS` and `PROPERTY_VIOLATED`). `--json-out PATH` writes the `xiryu-trace-refine/v1` report (`--json-out -` prints only the JSON).
 
-## Not in Phase 1
+## Not implemented
 
-`.dsl` specs (`--domain`), DRAT certificates for non-conformance, liveness/fairness on lassos, LCOV source attestation, concurrent (interval) traces and the stdio driver are not implemented.
+Liveness/fairness on lassos, LCOV source attestation and the stdio driver are not implemented (#29 Phases 2 and 4). Concurrent (interval) histories are checked with `--concurrent` ([trace-concurrent.en.md](trace-concurrent.en.md)); without it, an interval record is an unknown key (exit 2).

@@ -1,0 +1,13 @@
+# Abstract shared counter with a close switch: concurrent histories of an implementation must be
+# linearizable to it (`xiryu.py trace refine --concurrent`, see obs_counter.toml).
+mode bmc
+steps 6
+int ctr 0..3
+var closed
+
+init ctr == 0 and not closed
+
+action inc: not closed and ctr < 3 => next.ctr == ctr + 1
+action close: not closed => next.closed
+
+forbid closed and ctr > 3
