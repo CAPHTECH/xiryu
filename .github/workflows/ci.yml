@@ -420,6 +420,7 @@ jobs:
             tests/test_rust_xiryu_cli_parity.py \
             tests/test_lazy_phases.py \
             tests/test_trace.py \
+            tests/test_trace_check.py \
             test_annotations.XryAnnotationsTest \
             test_annotations.DslAnnotationsTest \
             test_annotations.SrcNormalizationTest \
@@ -532,6 +533,7 @@ jobs:
           export PYTHONPATH=tests
           PORTABLE_TESTS=(
             tests/test_cross_platform.py
+            tests/test_trace_check.py
             tests/test_annotations.py
             tests/test_declarative_ergonomics.py
             tests/test_declarative_macros.py

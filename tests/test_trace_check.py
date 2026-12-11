@@ -1,0 +1,903 @@
+"""Tests for pure-Python `.xry` trace conformance checker (`xiryu.py trace check`)."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+if _TESTS_DIR not in sys.path:
+    sys.path.insert(0, _TESTS_DIR)
+
+from helpers import CLI, REPO
+
+FORGE_DIR = REPO / "xiryu-forge"
+if str(FORGE_DIR) not in sys.path:
+    sys.path.insert(0, str(FORGE_DIR))
+
+import bmc_compiler as bc
+import domain_tv
+import runner
+import structure_audit
+import trace_check
+
+
+def _run_trace_cli(
+    spec_text: str | Path,
+    trace_input: str | bytes | Path,
+    *extra_args: str,
+    use_stdin_trace: bool = False,
+) -> subprocess.CompletedProcess[bytes]:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        if isinstance(spec_text, Path):
+            spec_arg = str(spec_text)
+        else:
+            sp = tmp_path / "spec.xry"
+            sp.write_text(spec_text, encoding="utf-8")
+            spec_arg = str(sp)
+
+        stdin_bytes: bytes | None = None
+        if use_stdin_trace:
+            trace_arg = "-"
+            stdin_bytes = trace_input if isinstance(trace_input, bytes) else trace_input.encode("utf-8")
+        elif isinstance(trace_input, Path):
+            trace_arg = str(trace_input)
+        else:
+            tp = tmp_path / "trace.dat"
+            if isinstance(trace_input, bytes):
+                tp.write_bytes(trace_input)
+            else:
+                tp.write_text(trace_input, encoding="utf-8")
+            trace_arg = str(tp)
+
+        return subprocess.run(
+            [sys.executable, str(CLI), "trace", "check", spec_arg, trace_arg, *extra_args],
+            cwd=str(REPO),
+            input=stdin_bytes,
+            capture_output=True,
+            timeout=30,
+        )
+
+
+WORKFLOW_SPEC = """\
+mode bmc
+steps 3
+enum st = draft | submitted | paid
+var mgr_ok
+init st == draft and not mgr_ok
+action submit: st == draft => next.st == submitted and not next.mgr_ok
+action approve: st == submitted => next.st == paid and next.mgr_ok
+action pay_unapproved: st == submitted => next.st == paid and not next.mgr_ok
+invariant st == paid -> mgr_ok
+"""
+
+
+class TraceCheckCoreTest(unittest.TestCase):
+    def test_conforming_expect_violation_and_no_check_init(self):
+        good = {
+            "steps": [
+                {"state": {"st": "draft", "mgr_ok": False}},
+                {"action": "submit", "state": {"st": "submitted", "mgr_ok": False}},
+                {"action": "approve", "state": {"st": "paid", "mgr_ok": True}},
+            ],
+            "loop_start": None,
+        }
+        rep = trace_check.check_trace(WORKFLOW_SPEC, json.dumps(good))
+        self.assertEqual(rep["schema"], "xiryu-trace-check/v1")
+        self.assertEqual(rep["status"], "CONFORMS")
+        self.assertEqual(rep["exit_code"], 0)
+        self.assertTrue(rep["check_init"])
+        self.assertFalse(rep["action_inference_used"])
+        self.assertEqual(rep["liveness"], "not_applicable")
+        self.assertEqual([s["inferred"] for s in rep["steps"]], [False, False, False])
+
+        # --expect-violation flips CONFORMS -> exit 1
+        rep_ev = trace_check.check_trace(WORKFLOW_SPEC, json.dumps(good), expect_violation=True)
+        self.assertEqual(rep_ev["status"], "CONFORMS")
+        self.assertEqual(rep_ev["exit_code"], 1)
+
+        # --no-check-init skips init, keeps assume
+        spec_assume = "mode bmc\nsteps 1\nvar x\nvar y\ninit x and y\nassume y\naction step: true => next.x == x\nforbid not x\n"
+        bad_init_ok_assume = {"steps": [{"state": {"x": False, "y": True}}]}
+        rep_init_fail = trace_check.check_trace(spec_assume, json.dumps(bad_init_ok_assume))
+        self.assertEqual(rep_init_fail["exit_code"], 5)
+        self.assertEqual(rep_init_fail["reason_code"], "INIT_VIOLATED")
+
+        rep_no_init = trace_check.check_trace(spec_assume, json.dumps({"steps": [{"state": {"x": True, "y": True}}]}), check_init=False)
+        self.assertEqual(rep_no_init["exit_code"], 0)
+        self.assertFalse(rep_no_init["check_init"])
+
+        # Mid-start allowed via `--no-check-init`, still fails if `assume` is violated
+        rep_no_init_assume = trace_check.check_trace(
+            spec_assume, json.dumps({"steps": [{"state": {"x": True, "y": False}}]}), check_init=False
+        )
+        self.assertEqual(rep_no_init_assume["exit_code"], 5)
+        self.assertEqual(rep_no_init_assume["reason_code"], "ASSUME_VIOLATED")
+
+        # CLI checks check_init=false in stdout text and JSON
+        proc = _run_trace_cli(
+            WORKFLOW_SPEC,
+            json.dumps({"steps": [{"state": {"st": "submitted", "mgr_ok": False}}]}),
+            "--no-check-init",
+            "--json-out",
+            "-",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = json.loads(proc.stdout.decode("utf-8"))
+        self.assertFalse(data["check_init"])
+        proc_txt = _run_trace_cli(
+            WORKFLOW_SPEC,
+            json.dumps({"steps": [{"state": {"st": "submitted", "mgr_ok": False}}]}),
+            "--no-check-init",
+        )
+        self.assertIn("check_init=false", proc_txt.stdout.decode("utf-8"))
+
+    def test_safety_violation_mid_trace_and_include_positions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "props.xry").write_text(
+                "\n".join([
+                    "invariant st == paid -> mgr_ok",
+                    "forbid st == paid and not mgr_ok",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            main_xry = "\n".join([
+                "mode bmc",
+                "steps 3",
+                "enum st = draft | submitted | paid",
+                "var mgr_ok",
+                "init st == draft and not mgr_ok",
+                "action submit: st == draft => next.st == submitted and not next.mgr_ok",
+                "action bad_pay: st == submitted => next.st == paid and not next.mgr_ok",
+                "action fix: st == paid => next.mgr_ok",
+                "include props.xry",
+            ]) + "\n"
+            trace_obj = {
+                "steps": [
+                    {"state": {"st": "draft", "mgr_ok": False}},
+                    {"action": "submit", "state": {"st": "submitted", "mgr_ok": False}},
+                    {"action": "bad_pay", "state": {"st": "paid", "mgr_ok": False}},
+                    {"action": "fix", "state": {"st": "paid", "mgr_ok": True}},
+                ]
+            }
+            rep = trace_check.check_trace(
+                main_xry, json.dumps(trace_obj), base_dir=root, source_name="main.xry"
+            )
+            self.assertEqual(rep["status"], "PROPERTY_VIOLATED")
+            self.assertEqual(rep["exit_code"], 1)
+            self.assertEqual(rep["first_bad_step"], 2)
+            vprops = rep["violated_properties"]
+            self.assertEqual(len(vprops), 2)
+            self.assertEqual(vprops[0]["positional_id"], "F1")
+            self.assertEqual(vprops[0]["kind"], "invariant")
+            self.assertEqual(vprops[0]["index"], 0)
+            self.assertEqual(vprops[0]["file"], "props.xry")
+            self.assertEqual(vprops[0]["line"], 1)
+            self.assertEqual(vprops[1]["positional_id"], "F2")
+            self.assertEqual(vprops[1]["kind"], "forbid")
+            self.assertEqual(vprops[1]["index"], 1)
+            self.assertEqual(vprops[1]["file"], "props.xry")
+            self.assertEqual(vprops[1]["line"], 2)
+
+            rep_ev = trace_check.check_trace(
+                main_xry, json.dumps(trace_obj), base_dir=root, source_name="main.xry", expect_violation=True
+            )
+            self.assertEqual(rep_ev["exit_code"], 0)
+
+    def test_ltl_prefix_lasso_and_always_eventually_witness_semantics(self):
+        ltl_spec = """\
+mode ltl_complete
+steps 2
+var req
+var ack
+init req and not ack
+action send: req and not ack => next.req and next.ack
+action keep: true => next.req == req and next.ack == ack
+weak_fair keep
+eventually ack
+always_eventually req -> ack
+"""
+        # Finite prefix without loop_start -> CONFORMS (exit 0) even when unreached
+        prefix = {"steps": [{"state": {"req": True, "ack": False}}, {"state": {"req": True, "ack": False}}]}
+        rep_p = trace_check.check_trace(ltl_spec, json.dumps(prefix))
+        self.assertEqual(rep_p["status"], "CONFORMS")
+        self.assertEqual(rep_p["exit_code"], 0)
+        self.assertEqual(rep_p["liveness"], "not_checked")
+
+        # LTL without loop_start + --expect-violation -> exit 2
+        proc_err = _run_trace_cli(ltl_spec, json.dumps(prefix), "--expect-violation")
+        self.assertEqual(proc_err.returncode, 2)
+
+        # Closed fair lasso that never reaches ack -> PROPERTY_VIOLATED (liveness="violated")
+        bad_lasso = {
+            "steps": [
+                {"state": {"req": True, "ack": False}},
+                {"state": {"req": True, "ack": False}},
+                {"state": {"req": True, "ack": False}},
+            ],
+            "loop_start": 1,
+        }
+        rep_v = trace_check.check_trace(ltl_spec, json.dumps(bad_lasso))
+        self.assertEqual(rep_v["status"], "PROPERTY_VIOLATED")
+        self.assertEqual(rep_v["exit_code"], 1)
+        self.assertIsNone(rep_v["first_bad_step"])
+        self.assertEqual(rep_v["liveness"], "violated")
+        self.assertEqual(rep_v["lasso_loop_start"], 1)
+        self.assertEqual(rep_v["lasso_closure_step"], 2)
+        self.assertEqual([p["positional_id"] for p in rep_v["violated_properties"]], ["E1", "AE1"])
+        self.assertIsNone(rep_v["violated_properties"][0]["witness_trigger_step"])
+        self.assertEqual(rep_v["violated_properties"][1]["witness_trigger_step"], 0)
+
+        # Closed fair lasso reaching ack inside cycle (req true at step 0, ack becomes true at step 2 before looping 1->2->3=1)
+        ae_spec = """\
+mode ltl_complete
+steps 2
+var req
+var ack
+init req and not ack
+action step1: not ack => next.req and next.ack
+action step2: ack => next.req and not next.ack
+weak_fair step1
+weak_fair step2
+always_eventually req -> ack
+"""
+        good_lasso = {
+            "steps": [
+                {"state": {"req": True, "ack": False}},
+                {"state": {"req": True, "ack": True}},
+                {"state": {"req": True, "ack": False}},
+            ],
+            "loop_start": 0,
+        }
+        rep_sat = trace_check.check_trace(ae_spec, json.dumps(good_lasso))
+        self.assertEqual(rep_sat["status"], "CONFORMS")
+        self.assertEqual(rep_sat["liveness"], "satisfied")
+        self.assertEqual(rep_sat["exit_code"], 0)
+        self.assertEqual(trace_check.check_trace(ae_spec, json.dumps(good_lasso), expect_violation=True)["exit_code"], 1)
+
+        # Violated when t0 >= loop_start AND goal never holds in [loop_start..N]:
+        # Cycle stays ack=False at steps 2..3 (loop_start=2) while req=True at step 2
+        ae_fail_spec = """\
+mode ltl_complete
+steps 2
+var req
+var ack
+init not req and ack
+action drop_ack: true => next.req and not next.ack
+action hold: true => next.req == req and next.ack == ack
+fair hold
+always_eventually req -> ack
+"""
+        fail_lasso = {
+            "steps": [
+                {"state": {"req": False, "ack": True}},
+                {"state": {"req": False, "ack": True}},
+                {"state": {"req": True, "ack": False}},
+                {"state": {"req": True, "ack": False}},
+            ],
+            "loop_start": 2,
+        }
+        rep_ae_fail = trace_check.check_trace(ae_fail_spec, json.dumps(fail_lasso))
+        self.assertEqual(rep_ae_fail["status"], "PROPERTY_VIOLATED")
+        self.assertEqual(rep_ae_fail["violated_properties"][0]["witness_trigger_step"], 2)
+
+        # `eventually` satisfied strictly BEFORE loop_start (prefix only) -> CONFORMS (satisfied)
+        ev_prefix_spec = """\
+mode ltl_complete
+steps 2
+var ok
+init ok
+action drop: ok => not next.ok
+action stay: not ok => not next.ok
+eventually ok
+"""
+        ev_prefix_trace = {
+            "steps": [{"state": {"ok": True}}, {"state": {"ok": False}}, {"state": {"ok": False}}],
+            "loop_start": 1,
+        }
+        rep_ev_pre = trace_check.check_trace(ev_prefix_spec, json.dumps(ev_prefix_trace))
+        self.assertEqual(rep_ev_pre["status"], "CONFORMS")
+        self.assertEqual(rep_ev_pre["liveness"], "satisfied")
+
+        # `always_eventually` satisfied by cycle wrap (`goal` holds at loop step 2 BEFORE `t0=3` within loop 1..4)
+        ae_wrap_spec = """\
+mode ltl_complete
+steps 4
+var trig
+var goal
+init not trig and not goal
+action to_goal: not trig and not goal => not next.trig and next.goal
+action to_trig: not trig and goal => next.trig and not next.goal
+action reset: trig and not goal => not next.trig and not next.goal
+action idle: not trig and not goal => not next.trig and not next.goal
+always_eventually trig -> goal
+"""
+        ae_wrap_trace = {
+            "steps": [
+                {"state": {"trig": False, "goal": False}},
+                {"action": "idle", "state": {"trig": False, "goal": False}},
+                {"action": "to_goal", "state": {"trig": False, "goal": True}},
+                {"action": "to_trig", "state": {"trig": True, "goal": False}},
+                {"action": "reset", "state": {"trig": False, "goal": False}},
+            ],
+            "loop_start": 1,
+        }
+        rep_wrap = trace_check.check_trace(ae_wrap_spec, json.dumps(ae_wrap_trace))
+        self.assertEqual(rep_wrap["status"], "CONFORMS")
+        self.assertEqual(rep_wrap["liveness"], "satisfied")
+
+
+class FairnessAndFireablePerformanceTest(unittest.TestCase):
+    def test_fairness_long_lasso_ambiguity_unfair_and_budget(self):
+        spec = """\
+mode ltl_complete
+steps 1
+var tick
+init not tick
+action a_fast: true => next.tick <-> not tick
+action b_fair: true => next.tick <-> not tick
+fair b_fair
+eventually tick and not tick
+"""
+        # 2,050 transitions (> 2000), explicit a_fast everywhere except last step (must pick b_fair at last step without hitting recursion limit)
+        steps = [{"state": {"tick": False}}]
+        for t in range(1, 2051):
+            st = {"tick": (t % 2 == 1)}
+            if t < 2050:
+                steps.append({"action": "a_fast", "state": st})
+            else:
+                steps.append({"state": st})
+        rep = trace_check.check_trace(spec, json.dumps({"steps": steps, "loop_start": 0}))
+        self.assertEqual(rep["status"], "PROPERTY_VIOLATED")
+        self.assertEqual(rep["fairness_outcome"], "fair")
+        self.assertEqual(rep["steps"][1]["action"], "a_fast")
+        self.assertFalse(rep["steps"][1]["inferred"])
+        self.assertEqual(rep["steps"][2050]["action"], "b_fair")
+        self.assertTrue(rep["steps"][2050]["inferred"])
+
+        # Explicit wrong action on loop is NOT overwritten -> UNFAIR_LASSO (exit 5)
+        unfair_trace = {
+            "steps": [
+                {"state": {"tick": False}},
+                {"action": "a_fast", "state": {"tick": True}},
+                {"action": "a_fast", "state": {"tick": False}},
+            ],
+            "loop_start": 0,
+        }
+        rep_unfair = trace_check.check_trace(spec, json.dumps(unfair_trace))
+        self.assertEqual(rep_unfair["status"], "INVALID_TRACE")
+        self.assertEqual(rep_unfair["exit_code"], 5)
+        self.assertEqual(rep_unfair["reason_code"], "UNFAIR_LASSO")
+        self.assertEqual(rep_unfair["fairness_outcome"], "no_assignment")
+
+        # Budget exhaustion -> exit 2 (XiryuError, no JSON written)
+        budget_spec = """\
+mode ltl_complete
+steps 1
+var tick
+init not tick
+action b1: true => next.tick <-> not tick
+action b2: true => next.tick <-> not tick
+fair b1
+fair b2
+eventually tick and not tick
+"""
+        budget_trace = json.dumps({
+            "steps": [{"state": {"tick": False}}, {"state": {"tick": True}}, {"state": {"tick": False}}],
+            "loop_start": 0,
+        })
+        with mock.patch("trace_check.FAIRNESS_MAX_NODES", 2):
+            with self.assertRaises(runner.XiryuError):
+                trace_check.check_trace(budget_spec, budget_trace)
+
+    def test_strong_fair_compassion_inference_unfair_and_vacuous(self):
+        sf_spec = """\
+mode ltl_complete
+steps 1
+var en
+init en
+action a: true => next.en == en
+action b: en => next.en == en
+strong_fair b
+eventually not en
+"""
+        # Enabled `b` everywhere on loop, explicit `a` -> UNFAIR_LASSO
+        tr_exp = {
+            "steps": [{"state": {"en": True}}, {"action": "a", "state": {"en": True}}],
+            "loop_start": 0,
+        }
+        rep_exp = trace_check.check_trace(sf_spec, json.dumps(tr_exp))
+        self.assertEqual(rep_exp["reason_code"], "UNFAIR_LASSO")
+
+        # Omitted action with `b` enabled -> infers `b` to satisfy `strong_fair b`
+        tr_inf = {
+            "steps": [{"state": {"en": True}}, {"state": {"en": True}}],
+            "loop_start": 0,
+        }
+        rep_inf = trace_check.check_trace(sf_spec, json.dumps(tr_inf))
+        self.assertEqual(rep_inf["fairness_outcome"], "fair")
+        self.assertEqual(rep_inf["steps"][1]["action"], "b")
+        self.assertTrue(rep_inf["steps"][1]["inferred"])
+
+        # Loop where `b` guard (`en`) is False everywhere -> `a` satisfies compassion vacuously
+        sf_vac_spec = """\
+mode ltl_complete
+steps 1
+var en
+init not en
+action a: true => next.en == en
+action b: en => next.en == en
+strong_fair b
+eventually en
+"""
+        tr_vac = {
+            "steps": [{"state": {"en": False}}, {"action": "a", "state": {"en": False}}],
+            "loop_start": 0,
+        }
+        rep_vac = trace_check.check_trace(sf_vac_spec, json.dumps(tr_vac))
+        self.assertEqual(rep_vac["fairness_outcome"], "fair")
+        self.assertEqual(rep_vac["status"], "PROPERTY_VIOLATED")
+
+    def test_havoc_fireable_and_20_var_iff_chain_performance(self):
+        # `int c 0..2`, `int p 0..9`, `havoc(p)`: c == 2 -> DEADLOCKED_ACTION without budget exhaustion
+        havoc_spec = """\
+mode bmc
+steps 1
+int c 0..2
+int p 0..9
+init c == 2 and p == 0
+action inc: true => next.c == c + 1 and havoc(p)
+forbid c == 0
+"""
+        bad_tr = {"steps": [{"state": {"c": 2, "p": 0}}, {"action": "inc", "state": {"c": 2, "p": 5}}]}
+        rep = trace_check.check_trace(havoc_spec, json.dumps(bad_tr))
+        self.assertEqual(rep["exit_code"], 5)
+        self.assertEqual(rep["reason_code"], "DEADLOCKED_ACTION")
+        self.assertEqual(rep["diagnostic"]["guard_holds"], True)
+        self.assertEqual(rep["diagnostic"]["fireable"], False)
+
+        # 20-variable `<->` / bool `==` chain -> `< 10 ms` per fireable check (both SAT and UNSAT)
+        n = 20
+        decls = "\n".join(f"var b{i}" for i in range(n))
+        chain_links = " and ".join(f"(next.b{i} <-> next.b{i + 1})" if i % 2 == 0 else f"(next.b{i} == next.b{i + 1})" for i in range(n - 1))
+        spec_chain = (
+            f"mode bmc\nsteps 1\n{decls}\ninit not b0\n"
+            f"action step_sat: not b0 => {chain_links} and next.b0\n"
+            f"action step_unsat: not b0 => {chain_links} and next.b0 and not next.b{n - 1}\n"
+            "forbid false\n"
+        )
+        parsed_spec = bc.parse_spec(spec_chain)
+        s0 = {f"b{i}": False for i in range(n)}
+        act_sat, act_unsat = parsed_spec.actions
+
+        t0 = time.perf_counter()
+        self.assertTrue(trace_check._is_fireable(parsed_spec, (), s0, act_sat))
+        self.assertFalse(trace_check._is_fireable(parsed_spec, (), s0, act_unsat))
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertLess(elapsed_ms / 2.0, 10.0, f"20-var chain fireable took {elapsed_ms / 2.0:.2f} ms")
+
+        # Trigger FIREABLE_MAX_TICKS budget exhaustion
+        spec_bt_real = """\
+mode bmc
+steps 1
+int a 0..2
+int b 0..2
+init a == 0 and b == 0
+action step: true => (next.a == 0 or next.a == 1) and (next.b == 0 or next.b == 1) and (next.a != next.b)
+forbid false
+"""
+        with mock.patch("trace_check.FIREABLE_MAX_TICKS", 1):
+            with self.assertRaises(runner.XiryuError):
+                trace_check.check_trace(
+                    spec_bt_real,
+                    json.dumps({"steps": [{"state": {"a": 0, "b": 0}}, {"action": "step", "state": {"a": 0, "b": 0}}]}),
+                )
+
+    def test_fireable_negated_unit_literal_pruning_and_negated_iff(self):
+        # Negated unit literals (`next.c != 0 and next.c != 1` over `0..1`) -> DEADLOCKED_ACTION (`fireable=False`)
+        spec_neg = """\
+mode bmc
+steps 1
+int c 0..1
+init c == 0
+action dead_neg: true => next.c != 0 and next.c != 1
+action ok_neg: true => next.c != 0
+forbid false
+"""
+        rep_dn = trace_check.check_trace(
+            spec_neg, json.dumps({"steps": [{"state": {"c": 0}}, {"action": "dead_neg", "state": {"c": 0}}]})
+        )
+        self.assertEqual(rep_dn["reason_code"], "DEADLOCKED_ACTION")
+        self.assertFalse(rep_dn["diagnostic"]["fireable"])
+
+        rep_on = trace_check.check_trace(
+            spec_neg, json.dumps({"steps": [{"state": {"c": 0}}, {"action": "ok_neg", "state": {"c": 0}}]})
+        )
+        self.assertEqual(rep_on["reason_code"], "EFFECT_MISMATCH")
+        self.assertTrue(rep_on["diagnostic"]["fireable"])
+
+        # Negated compound `<->` (`not (next.a <-> next.b)`) in `_eval3_folded`
+        spec_xor = """\
+mode bmc
+steps 1
+var a
+var b
+init not a and not b
+action dead_xor: true => (not (next.a <-> next.b)) and (next.a <-> next.b)
+action ok_xor: true => not (next.a <-> next.b)
+forbid false
+"""
+        rep_dx = trace_check.check_trace(
+            spec_xor,
+            json.dumps({"steps": [{"state": {"a": False, "b": False}}, {"action": "dead_xor", "state": {"a": False, "b": True}}]}),
+        )
+        self.assertEqual(rep_dx["reason_code"], "DEADLOCKED_ACTION")
+        self.assertFalse(rep_dx["diagnostic"]["fireable"])
+
+        rep_ox = trace_check.check_trace(
+            spec_xor,
+            json.dumps({"steps": [{"state": {"a": False, "b": False}}, {"action": "ok_xor", "state": {"a": True, "b": True}}]}),
+        )
+        self.assertEqual(rep_ox["reason_code"], "EFFECT_MISMATCH")
+        self.assertTrue(rep_ox["diagnostic"]["fireable"])
+
+
+class ReasonCodesAndModesTest(unittest.TestCase):
+    def test_all_10_reason_codes_and_edge_before_later_assume(self):
+        # 1. ASSUME_VIOLATED (step 0)
+        s_asm = "mode bmc\nsteps 1\nvar x\ninit x\nassume x\naction a: x => next.x\nforbid false\n"
+        self.assertEqual(trace_check.check_trace(s_asm, json.dumps({"steps": [{"state": {"x": False}}]}))["reason_code"], "ASSUME_VIOLATED")
+        # 2. INIT_VIOLATED
+        self.assertEqual(trace_check.check_trace("mode bmc\nsteps 1\nvar x\ninit x\naction a: true => true\nforbid false\n", json.dumps({"steps": [{"state": {"x": False}}]}))["reason_code"], "INIT_VIOLATED")
+        # 3. GUARD_FALSE
+        self.assertEqual(trace_check.check_trace("mode bmc\nsteps 1\nvar x\ninit x\naction a: not x => next.x\nforbid false\n", json.dumps({"steps": [{"state": {"x": True}}, {"action": "a", "state": {"x": True}}]}))["reason_code"], "GUARD_FALSE")
+        # 4. DEADLOCKED_ACTION
+        self.assertEqual(trace_check.check_trace("mode bmc\nsteps 1\nvar x\ninit x\naction a: x => next.x and not next.x\nforbid false\n", json.dumps({"steps": [{"state": {"x": True}}, {"action": "a", "state": {"x": True}}]}))["reason_code"], "DEADLOCKED_ACTION")
+        # 5. EFFECT_MISMATCH
+        self.assertEqual(trace_check.check_trace("mode bmc\nsteps 1\nvar x\ninit x\naction a: x => not next.x\nforbid false\n", json.dumps({"steps": [{"state": {"x": True}}, {"action": "a", "state": {"x": True}}]}))["reason_code"], "EFFECT_MISMATCH")
+        # 6. NO_ENABLED_ACTION
+        self.assertEqual(trace_check.check_trace("mode bmc\nsteps 1\nvar x\ninit x\naction a: not x => next.x\nforbid false\n", json.dumps({"steps": [{"state": {"x": True}}, {"state": {"x": True}}]}))["reason_code"], "NO_ENABLED_ACTION")
+        # 7. DEADLOCKED_STATE
+        self.assertEqual(trace_check.check_trace("mode bmc\nsteps 1\nvar x\ninit x\naction a: x => next.x and not next.x\nforbid false\n", json.dumps({"steps": [{"state": {"x": True}}, {"state": {"x": True}}]}))["reason_code"], "DEADLOCKED_STATE")
+        # 8. NO_MATCHING_TRANSITION
+        self.assertEqual(trace_check.check_trace("mode bmc\nsteps 1\nvar x\ninit x\naction a: x => not next.x\nforbid false\n", json.dumps({"steps": [{"state": {"x": True}}, {"state": {"x": True}}]}))["reason_code"], "NO_MATCHING_TRANSITION")
+        # 9. LASSO_NOT_CLOSED
+        s_ltl = "mode ltl\nsteps 1\nvar x\ninit x\naction a: true => not next.x\neventually x\n"
+        self.assertEqual(trace_check.check_trace(s_ltl, json.dumps({"steps": [{"state": {"x": True}}, {"state": {"x": False}}], "loop_start": 0}))["reason_code"], "LASSO_NOT_CLOSED")
+        # 10. UNFAIR_LASSO
+        s_ltl_u = "mode ltl\nsteps 1\nvar x\ninit x\naction a: true => next.x\naction b: true => next.x\nfair b\neventually not x\n"
+        self.assertEqual(trace_check.check_trace(s_ltl_u, json.dumps({"steps": [{"state": {"x": True}}, {"action": "a", "state": {"x": True}}], "loop_start": 0}))["reason_code"], "UNFAIR_LASSO")
+
+        # Chronological priority: edge 0->1 failure beats step 2 `ASSUME_VIOLATED`
+        s_chrono = "mode bmc\nsteps 2\nvar x\nvar ok\ninit x and ok\nassume ok\naction step: x => not next.x\nforbid false\n"
+        tr_chrono = {
+            "steps": [
+                {"state": {"x": True, "ok": True}},
+                {"action": "step", "state": {"x": True, "ok": True}},  # EFFECT_MISMATCH on step 1
+                {"action": "step", "state": {"x": False, "ok": False}},  # ASSUME_VIOLATED on step 2
+            ]
+        }
+        rep_c = trace_check.check_trace(s_chrono, json.dumps(tr_chrono))
+        self.assertEqual(rep_c["invalid_step"], 1)
+        self.assertEqual(rep_c["reason_code"], "EFFECT_MISMATCH")
+
+    def test_trans_only_spec_behavior(self):
+        trans_spec = """\
+mode bmc
+steps 2
+int c 0..2
+init c == 0
+trans (c < 2 -> next.c == c + 1) and (c == 2 -> false)
+forbid c == 2
+"""
+        ok_rep = trace_check.check_trace(trans_spec, json.dumps({"steps": [{"state": {"c": 0}}, {"state": {"c": 1}}]}))
+        self.assertEqual(ok_rep["status"], "CONFORMS")
+        self.assertFalse(ok_rep["action_inference_used"])
+        self.assertEqual(ok_rep["steps"][1], {"index": 1, "action": None, "inferred": False})
+
+        bad_match = trace_check.check_trace(trans_spec, json.dumps({"steps": [{"state": {"c": 0}}, {"state": {"c": 0}}]}))
+        self.assertEqual(bad_match["reason_code"], "NO_MATCHING_TRANSITION")
+
+        dead_spec = "mode bmc\nsteps 1\nvar x\ninit x\ntrans false\nforbid not x\n"
+        bad_dead = trace_check.check_trace(dead_spec, json.dumps({"steps": [{"state": {"x": True}}, {"state": {"x": True}}]}))
+        self.assertEqual(bad_dead["reason_code"], "DEADLOCKED_STATE")
+
+        # Explicit action in trans-only -> exit 2
+        with self.assertRaises(runner.XiryuError):
+            trace_check.check_trace(trans_spec, json.dumps({"steps": [{"state": {"c": 0}}, {"action": "foo", "state": {"c": 1}}]}))
+
+    def test_action_plus_trans_enforces_trans_on_explicit_and_inferred_edges(self):
+        combo_spec = """\
+mode bmc
+steps 1
+var x
+var y
+init not x and not y
+action step: true => next.x and havoc(y)
+trans next.y
+forbid false
+"""
+        tr_bad = lambda act: json.dumps(
+            {
+                "steps": [
+                    {"state": {"x": False, "y": False}},
+                    ({"action": act, "state": {"x": True, "y": False}} if act else {"state": {"x": True, "y": False}}),
+                ]
+            }
+        )
+        rep_exp = trace_check.check_trace(combo_spec, tr_bad("step"))
+        self.assertEqual(rep_exp["reason_code"], "EFFECT_MISMATCH")
+        rep_inf = trace_check.check_trace(combo_spec, tr_bad(None))
+        self.assertEqual(rep_inf["reason_code"], "NO_MATCHING_TRANSITION")
+
+
+class CexAndErrorMatrixTest(unittest.TestCase):
+    def test_from_cex_roundtrip_and_strict_grammar(self):
+        # 1. All-false bools `(none)`, negative int `-2`, digit-starting enum `0_s`
+        spec_all = """\
+mode bmc
+steps 2
+var a
+var b
+int temp -2..1
+enum dig = 0_s | 1_s
+init not a and not b and temp == -2 and dig == 0_s
+action step: temp == -2 => next.a and not next.b and next.temp == -1 and next.dig == 1_s
+forbid a and dig == 1_s
+"""
+        # bool-only spec with `(none)`
+        spec_bool = "mode bmc\nsteps 1\nvar a\nvar b\ninit not a and not b\naction flip: true => next.a\nforbid a\n"
+        cex_bool = "[xiryu] Result: VIOLATION\nCounterexample Trace:\n  Step 0: (none)\n  Step 1: a\n[xiryu] Detail: failed\n"
+        rep_b = trace_check.check_trace(spec_bool, cex_bool, fmt="cex")
+        self.assertEqual(rep_b["status"], "PROPERTY_VIOLATED")
+        self.assertTrue(rep_b["action_inference_used"])
+
+        cex_mixed = "\n".join([
+            "[xiryu] Result: VIOLATION",
+            "Counterexample Trace:",
+            "  Step 0: dig==0_s, temp==-2",
+            "  Step 1: a, dig==1_s, temp==-1",
+            "[xiryu] Detail: counterexample",
+        ]) + "\n"
+        rep_m = trace_check.check_trace(spec_all, cex_mixed, fmt="cex")
+        self.assertEqual(rep_m["status"], "PROPERTY_VIOLATED")
+        self.assertEqual(rep_m["first_bad_step"], 1)
+
+        # LTL lasso CEX roundtrip
+        spec_ltl = "mode ltl\nsteps 2\nvar ok\ninit not ok\naction loop: true => next.ok == ok\neventually ok\n"
+        cex_ltl = "\n".join([
+            "[xiryu] Result: VIOLATION",
+            "Counterexample Trace:",
+            "               Step 0: (none)",
+            "  [LOOP START] Step 1: (none)",
+            "               Step 2: (none)",
+            "  ---> Step 2 equals Step 1: Steps 1..1 repeat forever (Liveness violated)",
+        ]) + "\n"
+        rep_l = trace_check.check_trace(spec_ltl, cex_ltl, fmt="cex")
+        self.assertEqual(rep_l["status"], "PROPERTY_VIOLATED")
+        self.assertEqual(rep_l["lasso_loop_start"], 1)
+
+        # Malformed CEX matrix -> exit 2 regardless of --expect-violation
+        bad_cex_cases = [
+            "Counterexample Trace:\n  Step 0: (none)\n  Step 0: a\n",
+            "Counterexample Trace:\n  Step 0: (none)\n  Step 2: a\n",
+            "Counterexample Trace:\n  Step X: a\n",
+            "[xiryu] Result: VERIFIED\nCounterexample Trace:\n  Step 0: (none)\n",
+            "[xiryu] Assurance: tv\nCounterexample Trace:\n  Step 0: (none)\n",
+            "Counterexample Trace:\n  Step 0: (none)\n\nCounterexample Trace:\n  Step 0: (none)\n",
+            "=== a.xry ===\nCounterexample Trace:\n  Step 0: (none)\n",
+            "[xiryu] Counterexample to induction (CTI):\n  Step 0: (none)\n",
+            "Counterexample Trace:\n  [LOOP START] Step 0: (none)\n  Step 1: (none)\n",  # missing trailer
+            "Counterexample Trace:\n  Step 0: (none)\n  Step 1: (none)\n  ---> Step 1 equals Step 0: Steps 0..0 repeat forever (Liveness violated)\n",
+            "Counterexample Trace:\n  [LOOP START] Step 0: (none)\n  Step 1: (none)\n  ---> Step 1 equals Step 0: Steps 0..1 repeat forever (Liveness violated)\n",
+            # Safety violation followed by broken tail -> STILL exit 2!
+            "Counterexample Trace:\n  Step 0: a\nBROKEN TAIL\n",
+        ]
+        for bad_txt in bad_cex_cases:
+            for exp_v in ((), ("--expect-violation",)):
+                p = _run_trace_cli(spec_bool, bad_txt, "--from-cex", *exp_v)
+                self.assertEqual(p.returncode, 2, (bad_txt, exp_v, p.stderr))
+
+    def test_all_6_invalid_traces_stay_exit_5_even_with_expect_violation_and_prop_violation(self):
+        s_safe = """\
+mode bmc
+steps 2
+var x
+var bad
+init x and not bad
+assume not bad
+action step: x => not next.x and not next.bad
+forbid bad
+"""
+        # Safety violation happens at step 0 (`bad=True`) OR simultaneously at step 1, AND invalid trace: exit MUST stay 5!
+        cases = [
+            # init violated + property violated
+            (s_safe, {"steps": [{"state": {"x": False, "bad": False}}]}),
+            # assume violated + property violated (`bad=True` violates forbid AND assume)
+            (s_safe, {"steps": [{"state": {"x": True, "bad": True}}]}),
+            # guard false + property violated at step 0 if `init` allowed -> put bad in safety spec without assume
+            ("mode bmc\nsteps 1\nvar x\nvar bad\ninit x\naction step: not x => next.x and next.bad\nforbid x\n",
+             {"steps": [{"state": {"x": True, "bad": False}}, {"action": "step", "state": {"x": True, "bad": True}}]}),
+            # auto-frame violated (bad modified without next.) + forbid violated
+            ("mode bmc\nsteps 1\nvar x\nvar ok\ninit x and ok\naction step: x => not next.x\nforbid x\n",
+             {"steps": [{"state": {"x": True, "ok": True}}, {"action": "step", "state": {"x": False, "ok": False}}]}),
+            # unclosed lasso + eventually violated
+            ("mode ltl\nsteps 1\nvar x\ninit x\naction step: true => not next.x\neventually not x\n",
+             {"steps": [{"state": {"x": True}}, {"state": {"x": False}}], "loop_start": 0}),
+            # unfair lasso + eventually violated
+            ("mode ltl\nsteps 1\nvar x\ninit x\naction a: true => next.x\naction b: true => next.x\nfair b\neventually not x\n",
+             {"steps": [{"state": {"x": True}}, {"action": "a", "state": {"x": True}}], "loop_start": 0}),
+        ]
+        for sp, tr in cases:
+            p = _run_trace_cli(sp, json.dumps(tr), "--expect-violation")
+            self.assertEqual(p.returncode, 5, (tr, p.stdout, p.stderr))
+
+    def test_input_errors_cli_json_out_jsonl_and_stdin(self):
+        spec = "mode bmc\nsteps 1\nvar b\nint n 0..3\nenum e = u | v\ninit b and n == 0 and e == u\naction a: true => true\nforbid not b\n"
+        # Valid JSONL forms: meta.loop_start vs step loop_start: true (LTL)
+        spec_ltl = spec.replace("mode bmc", "mode ltl").replace("forbid not b", "eventually not b")
+        jsonl_meta = '{"meta": {"loop_start": 0}}\n\n{"state": {"b": true, "n": 0, "e": "u"}}\n{"action": "a", "state": {"b": true, "n": 0, "e": "u"}}\n'
+        self.assertEqual(trace_check.check_trace(spec_ltl, jsonl_meta, fmt="jsonl")["lasso_loop_start"], 0)
+        jsonl_step = '{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": true}\n{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": false}\n'
+        self.assertEqual(trace_check.check_trace(spec_ltl, jsonl_step, fmt="jsonl")["lasso_loop_start"], 0)
+
+        # Deep JSON nesting (10000 nested objects exceeds C `_json` limit across CPython 3.12/3.13) -> exit 2
+        deep = '{"a":' * 10000 + "0" + "}" * 10000
+        # Bad inputs list (all exit 2) with isolated reason verification via stderr substrings
+        bad_json_payloads = [
+            ("{bad json", (), b"invalid JSON"),
+            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}], "steps": [{"state": {"b": true, "n": 0, "e": "u"}}]}', (), b"duplicate JSON key"),
+            ('{"steps": [{"state": {"b": true, "n": NaN, "e": "u"}}]}', (), b"non-standard JSON constant"),
+            (deep, (), b"depth exceeded"),
+            ('{"steps": []}', (), b"at least 1 step"),
+            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}], "extra": 1}', (), b"unknown top-level"),
+            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}, "k": 1}]}', (), b"unknown key"),
+            ('{"steps": [{"action": "a", "state": {"b": true, "n": 0, "e": "u"}}]}', (), b"step 0 must not specify"),
+            ('{"steps": [{"state": {"b": true, "n": true, "e": "u"}}]}', (), b"expected int"),
+            ('{"steps": [{"state": {"b": true, "n": 99, "e": "u"}}]}', (), b"outside"),
+            ('{"steps": [{"state": {"b": "yes", "n": 0, "e": "u"}}]}', (), b"expected bool"),
+            ('{"steps": [{"state": {"b": true, "n": 0, "e": "bad"}}]}', (), b"invalid enum"),
+            ('{"steps": [{"state": {"b": true, "n": 0}}]}', (), b"missing:"),
+            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u", "z": false}}]}', (), b"undeclared:"),
+            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}, {"action": "nope", "state": {"b": true, "n": 0, "e": "u"}}]}', (), b"undeclared action"),
+            ('{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}, {"action": "a", "state": {"b": true, "n": 0, "e": "u"}}], "loop_start": 0}', (), b"mode bmc"),
+            ('{"state": {"b": true, "n": 0, "e": "u"}}\n{"meta": {"loop_start": 0}}\n', ("--jsonl",), b"sole key on the first record"),
+            ('{"meta": {"loop_start": 0}}\n{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": true}\n{"state": {"b": true, "n": 0, "e": "u"}}\n', ("--jsonl",), b"conflicting"),
+            ('{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": true}\n{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": true}\n', ("--jsonl",), b"duplicate"),
+            ('{"state": {"b": true, "n": 0, "e": "u"}, "loop_start": 0}\n', ("--jsonl",), b"must be a boolean"),
+        ]
+        for payload, flags, err_sub in bad_json_payloads:
+            target_sp = spec_ltl if flags == ("--jsonl",) and "loop_start" in payload and "bmc" not in payload else spec
+            p = _run_trace_cli(target_sp, payload, *flags)
+            self.assertEqual(p.returncode, 2, (payload, flags, p.stderr))
+            self.assertIn(err_sub, p.stderr, (payload, flags, p.stderr))
+            self.assertNotIn(b"Traceback", p.stderr)
+
+        # Explicitly verify `loop_start == N` and `loop_start < 0` in LTL -> out of range exit 2
+        for bad_ls in (1, -1):
+            p_ls = _run_trace_cli(
+                spec_ltl,
+                json.dumps({"steps": [{"state": {"b": True, "n": 0, "e": "u"}}, {"action": "a", "state": {"b": True, "n": 0, "e": "u"}}], "loop_start": bad_ls}),
+            )
+            self.assertEqual(p_ls.returncode, 2, p_ls.stderr)
+            self.assertIn(b"out of range", p_ls.stderr)
+
+        # Mutually exclusive --jsonl / --from-cex -> exit 2
+        p_mx = _run_trace_cli(spec, '{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}]}', "--jsonl", "--from-cex")
+        self.assertEqual(p_mx.returncode, 2)
+
+        # Invalid .xry & .dsl passed to trace check -> SPEC ERROR exit 2
+        p_bad_xry = _run_trace_cli("mode bogus\n", '{"steps": [{"state": {}}]}')
+        self.assertEqual(p_bad_xry.returncode, 2)
+        p_dsl = _run_trace_cli("mode bmc\nsteps 1\nstates s0, s1\ninitial s0\n", '{"steps": [{"state": {}}]}')
+        self.assertEqual(p_dsl.returncode, 2)
+
+        # Invalid UTF-8 bytes on stdin (`TRACE = -`) -> exit 2
+        p_utf8 = _run_trace_cli(spec, b"\xff\xfe", use_stdin_trace=True)
+        self.assertEqual(p_utf8.returncode, 2)
+
+        # SPEC and TRACE both stdin -> exit 2
+        if sys.platform != "win32" and Path("/dev/stdin").exists():
+            p_dbl = _run_trace_cli(Path("/dev/stdin"), '{"steps":[]}', use_stdin_trace=True)
+            self.assertEqual(p_dbl.returncode, 2)
+
+        # --json-out PATH writes JSON file + prints text to stdout; exit 2 writes NO JSON file
+        with tempfile.TemporaryDirectory() as tmp:
+            jpath = Path(tmp) / "out.json"
+            p_ok = _run_trace_cli(spec, '{"steps": [{"state": {"b": true, "n": 0, "e": "u"}}]}', "--json-out", str(jpath))
+            self.assertEqual(p_ok.returncode, 0)
+            self.assertIn("[trace] Result: CONFORMS", p_ok.stdout.decode("utf-8"))
+            self.assertTrue(jpath.is_file())
+            self.assertEqual(json.loads(jpath.read_text(encoding="utf-8"))["status"], "CONFORMS")
+
+            jbad = Path(tmp) / "should_not_exist.json"
+            p_err = _run_trace_cli(spec, "{broken", "--json-out", str(jbad))
+            self.assertEqual(p_err.returncode, 2)
+            self.assertFalse(jbad.exists())
+
+
+class PrivateApiAndFaultInjectionTest(unittest.TestCase):
+    def test_private_dependencies_compatibility(self):
+        # Verify exact contract of domain_tv._eval_a and structure_audit._domain_expr_count
+        spec = bc.parse_spec(
+            "mode ltl\nsteps 1\nenum s = a | b\nint n -1..1\nvar ok\n"
+            "init s == a and n == -1 and ok\nassume ok\n"
+            "action go: s == a => next.s == b and next.n == 0 and not next.ok\n"
+            "action idle: true => true\neventually not ok\n"
+        )
+        self.assertGreater(structure_audit._domain_expr_count(spec), 0)
+        self.assertEqual(len(spec.rules[structure_audit._domain_expr_count(spec) :]), 1)
+        s0 = {"s": "a", "n": -1, "ok": True}
+        s1 = {"s": "b", "n": 0, "ok": False}
+        self.assertTrue(domain_tv._eval_a(spec.actions[0].guard, s0, None))
+        self.assertTrue(domain_tv._eval_a(spec.actions[0].effect, s0, s1))
+        self.assertTrue(domain_tv._eval_a(bc.ActionTaken(True, "go"), s0, s1, action="go"))
+        self.assertFalse(domain_tv._eval_a(bc.ActionTaken(True, "go"), s0, s1, action="idle"))
+
+    def test_4_fault_injections_all_caught(self):
+        # 1. Disabling next-state `assume` check causes transition into assume-violating state to slip past
+        s_asm = "mode bmc\nsteps 1\nvar x\ninit x\nassume x\naction drop: x => not next.x\nforbid false\n"
+        tr_asm = json.dumps({"steps": [{"state": {"x": True}}, {"action": "drop", "state": {"x": False}}]})
+
+        def check_asm_case():
+            rep = trace_check.check_trace(s_asm, tr_asm)
+            self.assertEqual(rep["exit_code"], 5)
+            self.assertEqual(rep["reason_code"], "ASSUME_VIOLATED")
+
+        check_asm_case()
+        with mock.patch("trace_check._check_assume", lambda ur, st: True if st["x"] is False else True):
+            with self.assertRaises(AssertionError):
+                check_asm_case()
+
+        # 2. Making `_is_fireable` always return True conflates DEADLOCKED_ACTION into EFFECT_MISMATCH
+        s_dl = "mode bmc\nsteps 1\nint c 0..1\ninit c == 1\naction inc: true => next.c == c + 1\nforbid false\n"
+        tr_dl = json.dumps({"steps": [{"state": {"c": 1}}, {"action": "inc", "state": {"c": 1}}]})
+
+        def check_fireable_case():
+            rep = trace_check.check_trace(s_dl, tr_dl)
+            self.assertEqual(rep["reason_code"], "DEADLOCKED_ACTION")
+
+        check_fireable_case()
+        with mock.patch("trace_check._is_fireable", return_value=True):
+            with self.assertRaises(AssertionError):
+                check_fireable_case()
+
+        # 3. Disabling mid-trace safety property check misses safety violation at step 1
+        s_mid = "mode bmc\nsteps 2\nvar x\ninit not x\naction flip: true => (next.x <-> not x)\nforbid x\n"
+        tr_mid = json.dumps({"steps": [{"state": {"x": False}}, {"action": "flip", "state": {"x": True}}, {"action": "flip", "state": {"x": False}}]})
+
+        def check_mid_safety():
+            rep = trace_check.check_trace(s_mid, tr_mid)
+            self.assertEqual(rep["exit_code"], 1)
+            self.assertEqual(rep["first_bad_step"], 1)
+
+        check_mid_safety()
+        with mock.patch("trace_check._check_safety_properties", return_value=(None, [])):
+            with self.assertRaises(AssertionError):
+                check_mid_safety()
+
+        # 4. Disabling fairness assignment passes an unfair lasso
+        s_fair = "mode ltl\nsteps 1\nvar x\ninit x\naction a: true => next.x\naction b: true => next.x\nfair b\neventually not x\n"
+        tr_fair = json.dumps({"steps": [{"state": {"x": True}}, {"action": "a", "state": {"x": True}}], "loop_start": 0})
+
+        def check_unfair():
+            rep = trace_check.check_trace(s_fair, tr_fair)
+            self.assertEqual(rep["exit_code"], 5)
+            self.assertEqual(rep["reason_code"], "UNFAIR_LASSO")
+
+        check_unfair()
+        with mock.patch("trace_check._assign_fair_actions", return_value=("fair", {})):
+            with self.assertRaises(AssertionError):
+                check_unfair()
+
+
+if __name__ == "__main__":
+    unittest.main()
