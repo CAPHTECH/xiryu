@@ -97,7 +97,7 @@ exit codes.
 | `mise use -g github:CAPHTECH/xiryu` | the single release archive: native `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, bundled `cadical` | not needed for **native** commands; **delegated** commands also need a checkout (`XIRYU_HOME`) |
 | `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh` (Linux / macOS) | the same archive plus a checkout in `~/.local/share/xiryu`; the `~/.local/bin/xiryu` wrapper sets `XIRYU_HOME` to it | Python 3.10+ for **delegated** commands |
 | `install.ps1 -Prebuilt` (native Windows) | the same archive (`xiryu-windows-x86_64.zip`) in `%LOCALAPPDATA%\xiryu\bin` | as for mise |
-| `git clone` + `./install.sh` or `cargo build --release` | built from source | Python 3.10+ for `xiryu.py` |
+| `git clone` + `./install.sh` or `cargo build --release` | `install.sh` in a checkout builds with `cargo` when it is installed and otherwise downloads the prebuilt binaries (`--build-from-source` forces a source build) | Python 3.10+ for `xiryu.py` |
 
 **Native** and **delegated** are defined in [Native `xiryu` vs `python3 xiryu.py`](#native-xiryu-vs-python3-xiryupy).
 
@@ -232,7 +232,7 @@ Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Resul
 | Command | 0 | 1 | 2 | 3 | 4 | 5 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `check`, `forge`, `check --domain`, `domain verify` | `VERIFIED` | `VIOLATION` | `SPEC ERROR` / `ERROR` (incl. `DOMAIN MISMATCH`) | `INCONCLUSIVE` / `VACUOUS` | `REJECTED` | |
-| `meta` | base `VERIFIED` and no mutant survived | otherwise (base `VIOLATION`, a surviving mutant, no mutant, ...) | `SPEC ERROR` / `ERROR` (incl. a Python DSFL given to `--domain`) | base `INCONCLUSIVE` / `VACUOUS` (`--domain`) | base `REJECTED` (`--domain`) | |
+| `meta` | base `VERIFIED` and every mutant caught (`--domain`: no `SURVIVED` mutant without `# meta:allow-redundant`; with `--strict` also no reachability warning and no `VACUOUS` / `INCONCLUSIVE` mutant) | otherwise (base `VIOLATION`, a surviving or `UNDECIDED` mutant, no mutant, a `--strict` finding, ...) | `SPEC ERROR` / `ERROR` (incl. a Python DSFL given to `--domain`) | base `INCONCLUSIVE` / `VACUOUS` (`--domain`) | base `REJECTED` (`--domain`) | |
 | `prove` | `VERIFIED` | `REJECTED` | `ERROR` | | | |
 | `structure` | `PASS` | `FAIL` | `SPEC ERROR` / `ERROR` | `VACUOUS` | `REJECTED` | |
 | `refine` | `REFINES` | `REFINEMENT VIOLATION` | `SPEC ERROR` / `ERROR` | | | |

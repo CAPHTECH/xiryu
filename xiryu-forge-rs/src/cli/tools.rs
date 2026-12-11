@@ -860,7 +860,16 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
     match cmd.status() {
         Ok(st) => {
             if let Some(code) = st.code() {
-                ExitCode::from(code.clamp(0, 255) as u8)
+                // Unix codes are always 0..=255. A Windows code outside that range (e.g. a negative
+                // NTSTATUS from a crash) cannot be passed through as u8; clamping could turn it into 0,
+                // so report it as an error instead.
+                match u8::try_from(code) {
+                    Ok(c) => ExitCode::from(c),
+                    Err(_) => {
+                        eprintln!("[xiryu] ERROR: xiryu.py exited with code {code}, outside 0..=255");
+                        ExitCode::from(2)
+                    }
+                }
             } else {
                 #[cfg(unix)]
                 {

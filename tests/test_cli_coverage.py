@@ -212,8 +212,10 @@ def demo_problems(steps: list[DemoStep], run) -> list[str]:
 
 # --- native delegation probes -------------------------------------------------------------------
 
+STUB_ERR = "XIRYU_STUB_STDERR\n"
 _STUB = f"""import json, sys
 print({STUB_MARK!r} + json.dumps(sys.argv[1:]))
+sys.stderr.write({STUB_ERR!r})
 sys.exit({STUB_EXIT})
 """
 _SPEC = "mode bmc\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid x\n"
@@ -297,8 +299,13 @@ def probe_problems(rows: dict[str, str], observed: dict[str, tuple[int, str, str
                 problems.append(f"{cell}: native probe failed (exit {code}): {out}{err}")
         else:
             want = probe_map[cell].delegated_argv or probe_map[cell].argv
-            if code != STUB_EXIT or marks != [STUB_MARK + json.dumps(want)]:
-                problems.append(f"{cell}: documented delegated, got exit {code}, stub lines {marks}, want {want}: {err}")
+            # The delegated process's stdout/stderr must reach the caller unchanged (nothing added or dropped).
+            # A probe with `delegated_argv` runs a native step first (e.g. `domain new` writes the files and
+            # prints progress) and only then delegates, so only its stdout tail is the delegated output.
+            stub_out = STUB_MARK + json.dumps(want) + "\n"
+            out_ok = (out.endswith(stub_out) and len(marks) == 1) if probe_map[cell].delegated_argv else out == stub_out
+            if code != STUB_EXIT or not out_ok or err != STUB_ERR:
+                problems.append(f"{cell}: documented delegated, got exit {code}, stdout {out!r}, stderr {err!r}, want argv {want}")
     return problems
 
 
@@ -404,6 +411,15 @@ class CliCoverageContractTest(unittest.TestCase):
             self.assertIn("needs Python 3.10+", p.stderr)
             self.assertNotIn(STUB_MARK, p.stdout)
 
+    @unittest.skipIf(os.name == "nt", "non-UTF-8 argv bytes are a POSIX case")
+    def test_non_utf8_argument_is_a_usage_error_not_a_panic(self):
+        for argv in ([b"check", b"\xff.xry"], [b"trace", b"check", b"m.xry", b"\xff.json"]):
+            p = subprocess.run([bytes(self.native), *argv], capture_output=True, cwd=REPO, timeout=60)
+            err = p.stderr.decode("utf-8", "replace")
+            self.assertEqual(p.returncode, 2, (argv, err))
+            self.assertIn("not valid UTF-8", err)
+            self.assertNotIn("panicked", err)
+
     def test_exit_code_table_matches_observed_codes(self):
         with tempfile.TemporaryDirectory() as td:
             t = Path(td)
@@ -477,10 +493,14 @@ class CliCoverageValidatorTest(unittest.TestCase):
         native_obs = (0, "ok\n", "")
         observed = {c: native_obs for c, m in rows.items() if m == "native"}
         observed.update(
-            {c: (STUB_EXIT, STUB_MARK + json.dumps(probe_map[c].delegated_argv or probe_map[c].argv) + "\n", "")
+            {c: (STUB_EXIT, STUB_MARK + json.dumps(probe_map[c].delegated_argv or probe_map[c].argv) + "\n", STUB_ERR)
              for c, m in rows.items() if m == "delegated"}
         )
         self.assertEqual(probe_problems(rows, observed, probe_map), [])
+        # Extra or dropped output on a delegated command is caught.
+        code, out, err = observed["`trace check`"]
+        self.assertEqual(len(probe_problems(rows, dict(observed, **{"`trace check`": (code, out + "noise\n", err)}), probe_map)), 1)
+        self.assertEqual(len(probe_problems(rows, dict(observed, **{"`trace check`": (code, out, "")}), probe_map)), 1)
         flipped = dict(rows, **{"`trace check`": "native", "`domain init`": "delegated"})
         self.assertEqual(len(probe_problems(flipped, observed, probe_map)), 2)
 

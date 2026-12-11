@@ -1729,7 +1729,19 @@ fn print_domain_help_err() {
 }
 
 pub fn run_xiryu_cli() -> ExitCode {
-    let raw_args: Vec<String> = env::args().skip(1).collect();
+    // `env::args()` panics (exit 101) on a non-UTF-8 argument; fail closed with a usage error instead.
+    let mut raw_args: Vec<String> = Vec::new();
+    for a in env::args_os().skip(1) {
+        match a.into_string() {
+            Ok(s) => raw_args.push(s),
+            Err(bad) => {
+                eprintln!(
+                    "[xiryu] ERROR: argument {bad:?} is not valid UTF-8; the native binary accepts UTF-8 arguments only (python3 xiryu.py accepts it)"
+                );
+                return ExitCode::from(2);
+            }
+        }
+    }
     run_xiryu_args(&raw_args)
 }
 

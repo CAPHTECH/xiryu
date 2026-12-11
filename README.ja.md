@@ -77,7 +77,7 @@ $ echo $?
 | `mise use -g github:CAPHTECH/xiryu` | 単一リリースアーカイブ: ネイティブ `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・同梱 `cadical` | **ネイティブ** のコマンドには不要。**委譲** のコマンドはさらにチェックアウト（`XIRYU_HOME`）も必要 |
 | `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh`（Linux / macOS） | 同じアーカイブと `~/.local/share/xiryu` のチェックアウト。`~/.local/bin/xiryu` のラッパが `XIRYU_HOME` をそこに設定 | **委譲** のコマンドに Python 3.10+ |
 | `install.ps1 -Prebuilt`（ネイティブ Windows） | 同じアーカイブ（`xiryu-windows-x86_64.zip`）を `%LOCALAPPDATA%\xiryu\bin` に | mise と同じ |
-| `git clone` ＋ `./install.sh` または `cargo build --release` | ソースからビルド | `xiryu.py` に Python 3.10+ |
+| `git clone` ＋ `./install.sh` または `cargo build --release` | チェックアウト内の `install.sh` は `cargo` があればソースからビルドし、なければビルド済みバイナリを取得（`--build-from-source` でソースビルドを強制） | `xiryu.py` に Python 3.10+ |
 
 **ネイティブ** と **委譲** の意味は [ネイティブ `xiryu` と `python3 xiryu.py`](#ネイティブ-xiryu-と-python3-xiryupy) を参照してください。
 
@@ -173,7 +173,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 | コマンド | 0 | 1 | 2 | 3 | 4 | 5 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `check`, `forge`, `check --domain`, `domain verify` | `VERIFIED` | `VIOLATION` | `SPEC ERROR` / `ERROR`（`DOMAIN MISMATCH` を含む） | `INCONCLUSIVE` / `VACUOUS` | `REJECTED` | |
-| `meta` | ベースが `VERIFIED` で生き残ったミュータントがない | それ以外（ベースが `VIOLATION`、生き残ったミュータント、ミュータントなし、...） | `SPEC ERROR` / `ERROR`（`--domain` に Python DSFL を渡した場合を含む） | ベースが `INCONCLUSIVE` / `VACUOUS`（`--domain`） | ベースが `REJECTED`（`--domain`） | |
+| `meta` | ベースが `VERIFIED` で、すべてのミュータントを検出（`--domain`: `# meta:allow-redundant` のない `SURVIVED` がない。`--strict` ではさらに到達性の警告と `VACUOUS` / `INCONCLUSIVE` のミュータントがない） | それ以外（ベースが `VIOLATION`、生き残ったまたは `UNDECIDED` のミュータント、ミュータントなし、`--strict` での指摘、...） | `SPEC ERROR` / `ERROR`（`--domain` に Python DSFL を渡した場合を含む） | ベースが `INCONCLUSIVE` / `VACUOUS`（`--domain`） | ベースが `REJECTED`（`--domain`） | |
 | `prove` | `VERIFIED` | `REJECTED` | `ERROR` | | | |
 | `structure` | `PASS` | `FAIL` | `SPEC ERROR` / `ERROR` | `VACUOUS` | `REJECTED` | |
 | `refine` | `REFINES` | `REFINEMENT VIOLATION` | `SPEC ERROR` / `ERROR` | | | |
