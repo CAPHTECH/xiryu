@@ -1,7 +1,9 @@
 # Lean model vs `xiryu-tt` (Rust): gap analysis
 
-Scope: `xiryu-proof/XiryuTTSoundness.lean` (Lean) against `xiryu-kernel/src/bin/xiryu-tt.rs` (Rust) on branch
-`feat/issue2-tt-verification` (parent `8b23c29`). Labels: **[R]** = my inference (with the condition under which it
+Scope: `xiryu-proof/XiryuTTSoundness.lean` (Lean) against `xiryu-kernel/src/bin/xiryu-tt.rs` (Rust). Written on branch
+`feat/issue2-tt-verification` (parent `8b23c29`); Part 3 (consistency), the fresh-counter exit code, the `EqRec`
+templates of the differential test and the split Kani harnesses were added on `feat/issue41-37-tt` (parent `75c2a75`,
+issues #41 and #37). Labels: **[R]** = my inference (with the condition under which it
 would be wrong); **[U]** = not verified. Everything else was observed (command + result given).
 
 ## 0. What is checked, and how
@@ -9,9 +11,9 @@ would be wrong); **[U]** = not verified. Everything else was observed (command +
 | Item | Evidence |
 |---|---|
 | Toolchain | `leanprover/lean4:v4.36.0`, pinned in `xiryu-proof/lean-toolchain` |
-| Check | `cd xiryu-proof && lean XiryuTTSoundness.lean` → exit 0 (about 2.4 s) |
+| Check | `cd xiryu-proof && lean XiryuTTSoundness.lean` → exit 0 (5–9 s, 1.7 GB on this machine; was 2.4 s before Part 3) |
 | Axioms | every audited theorem: `[propext, Classical.choice, Quot.sound]` (`open_env_not_confluent`: `[propext]`). No `sorryAx`, no custom axiom |
-| Enforcement | `set_option warningAsError true` + `#assert_std_axioms` for the 14 main theorems (end of file) |
+| Enforcement | `set_option warningAsError true` + `#assert_std_axioms` for the 21 main theorems (end of file) |
 | Calibration | replacing the proof of `checkProgramImpl_sound` by `sorry` → exit 1 (`declaration uses 'sorry'`); proving it from `axiom cheat : False` → exit 1 (`depends on non-standard axiom TT.cheat`) |
 
 ## 1. What the Lean file proves
@@ -43,28 +45,49 @@ mirror `whnf`, `def_eq`, `infer`, `check`, `expect_type`, `main`. Each takes `fu
 | `accepted_proof_of_zero_eq_one_has_no_normal_form` | if the model accepts `prog` and its definition `c` has a stated type convertible to `Eq Nat 0 1`, no reduct of its body is normal |
 | `accepted_proof_of_pi_type_var_has_no_normal_form` | the same for a stated type convertible to `Pi (A : Type 0), A` |
 
+**Part 3 (consistency, logical relation).** `RedTy E ℓ A P` ("`A` is a reducible type of level `ℓ` whose
+extension is the predicate `P`") is an inductive predicate: `A` reduces (`Red`) to `nat` (extension: terms reducing to
+a numeral, `NatV`), to `eq B x y` (terms reducing to some `refl`, and only if `Conv x y`), to `pi A1 B1` (functions
+mapping members of `A1` to members of `inst B1 a`), or to `type j` with `j < ℓ` (extension: the reducible types of
+level `j`). Levels are handled by recursion on `ℓ` (`LowerRel`); the universe case quantifies over `Tm → Prop`
+(impredicative `Prop`), so **every** universe level is covered and no fixed bound `K` is needed. Lemmas: closure under
+reduction in both directions (uses confluence), irrelevance (convertible reducible types have the same extension),
+cumulativity in `ℓ`. `Mem E A t` = `t` is in every extension of `A`; `SemCtx` = closed-instance substitutions.
+
+| Theorem | Statement (abridged) |
+|---|---|
+| `fundamental` | every `HasType env0 Γ t A` (with `env0` a prefix of `E` whose definitions are semantically valid) gives one level `ℓ` such that for every semantic instance `σ` of `Γ`, `A[σ]` is a reducible type of level `ℓ` and `t[σ]` is a member |
+| `consistency` | `WfEnv E → ¬ HasType E [] t (Eq Nat 0 1)` |
+| `consistency_pi_type_var` | `WfEnv E → ¬ HasType E [] t (Pi (A : Type 0), A)` |
+| `no_type_in_type` | `WfEnv E → ¬ HasType E [] (Type u) (Type u)` |
+| `closed_nat_numeral` | `WfEnv E → HasType E [] t Nat → NatV E t` (reduces to a numeral) |
+| `accepted_program_no_proof_of_zero_eq_one`, `..._pi_type_var` | `checkProgramImpl fuel prog = true → prog[c]? = some (T, d) → ¬ Conv prog T (Eq Nat 0 1)` (resp. `Pi (A : Type 0), A`) |
+
 Non-vacuity: six `decide` examples. The model accepts `add` + `0 + n = n` and `Pi A:Type 0. A → A`, and rejects
 `n + 0 = n` by `Refl`, `Type 0 : Type 0`, `Refl` as a proof of `0 = 1`, and `λA. A` as a proof of `Pi A:Type 0. A`.
 Flipping one expected verdict makes `lean` fail (exit 1).
 
 ### What is NOT proved (theoretical boundary)
 
-* **Consistency is conditional on normalization.** The theorems above say that a closed proof of `0 = 1` (or of
-  `Pi A:Type 0. A`) has no normal form. They do not say that no such term exists. That needs (strong or weak)
-  normalization of well-typed terms, which is **not proved**. With `NatRec` into any `Type u`, normalization is a
-  logical-relations / model construction. Gödel's second incompleteness theorem rules out proving it in Lean for the
-  whole universe hierarchy `∀ u, Type u`. Even for a fixed bound `u ≤ K`, which the issue allows, it was not attempted.
-  No set-theoretic model at a fixed universe bound is constructed either.
-* **The universe rules are not checked by any theorem.** A copy of the file with `HasType.type` changed to
-  `type u : type u`, `inferImpl (type u)` changed to return `type u`, and the `decide` example for `Type 0 : Type 0`
-  flipped to `= true`, passes `lean` with exit 0 and the same axioms for all 14 audited theorems (run once by an
-  independent review, then once more by us). `Type : Type` is inconsistent (Girard/Hurkens), so closed proofs of
-  `Pi A:Type 0. A` exist there; they just have no normal form. The "modulo normalization" theorems therefore say
-  nothing about the universe check. What guards it: that one `decide` example, the requirement that the algorithm match
-  `HasType` (mutant M1 below only shows that the algorithm and `HasType` disagree when one side alone is changed), and
-  Kani's `prove_type_not_in_itself`. A consistency proof at a fixed universe bound, which would close this gap, is not
-  done. The elimination rules, by contrast, are constrained: dropping the `Eq` premise of `EqRec` would make a normal
-  closed proof of `0 = 1` typable [R, by reading; not run].
+* **Consistency is now proved (Part 3), for the model.** Earlier versions only had "modulo normalization" (an
+  accepted proof of `0 = 1` has no normal form). Part 3 proves that no such closed term exists, for every universe
+  level. It does **not** prove normalization of all well-typed terms: the relation is about closed instances (no
+  reduction under binders, no open terms); `closed_nat_numeral` is the only normalization-style corollary stated.
+  Issue #2 said Gödel's second incompleteness theorem rules out a Lean proof for the whole hierarchy `∀ u, Type u`; the
+  proof here does exactly that, so that statement was too strong [R: Lean's logic (impredicative `Prop` plus a
+  universe hierarchy) is stronger than this predicative type theory, so Gödel does not apply; the check itself is
+  the evidence — `lean` exit 0, standard axioms only].
+* **The universe rules are now checked.** The mutation from the review (`HasType.type` to `type u : type u`,
+  `inferImpl (type u)` returning `type u`, the `decide` example for `Type 0 : Type 0` flipped to `= true`) gives
+  `lean` exit **1** on this file: the `type` case of `fundamental` needs `type u` to be a level-`u` type, i.e.
+  `u < u` (`omega` fails), and `fundamental`, `consistency`, `consistency_pi_type_var`, `no_type_in_type`, ... then
+  depend on `sorryAx`. The same mutation applied to the `origin/main` file (before Part 3) gives exit 0 (run once
+  each, here). A second universe mutant, `Pi` living in the codomain's universe only (`type v` instead of
+  `type (max u v)`, declarative and algorithmic), gives exit 1 here (the `pi` case of `fundamental`) and exit 0 on
+  the `origin/main` file.
+* The elimination rules: dropping the `Eq` premise of `EqRec` (declarative + algorithm) makes the file fail too, but
+  for a structural reason (the `induction` alternatives of other proofs have the wrong number of names), so that run
+  says nothing semantic. By reading, the `eqrec` case of `fundamental` uses that premise (`ke`) [R].
 * **Untyped conversion.** The conversion rule has no premise that the target type is well-typed (the convention of
   reduction-based kernels). The equivalence with the typed-conversion presentation is not proved [U]. For a target
   that is itself well-typed, e.g. `Eq Nat 0 1`, this does not matter for the statements above.
@@ -82,6 +105,8 @@ Each mutant is the full file with one textual change; expected result exit 1.
 | `upSub` forgets to lift under a binder (capture) | exit 1 (fails in the substitution algebra of Part 1). **Part 2 alone does not detect it** (exit 0 on Part 2 only), because the declarative rules and the algorithm share `inst`; only Part 1 (subject reduction and its lemmas) makes the substitution meaningful |
 | `upRen` forgets to shift | exit 1 |
 | J rule reduces `EqRec … (Refl …)` to `y` instead of `px` | exit 1 (subject reduction fails) |
+| Type in type: `HasType.type` → `type u : type u`, `inferImpl (type u)` → `type u`, `decide` example flipped | exit 1 (Part 3, `fundamental`, `type` case); exit 0 on the `origin/main` file |
+| `Pi` at the codomain level only (`type v`), declarative and algorithmic | exit 1 (Part 3, `pi` case); exit 0 on the `origin/main` file |
 
 ## 2. Item-by-item correspondence
 
@@ -97,7 +122,7 @@ Each mutant is the full file with one textual change; expected result exit 1.
 | 8 | `expect_type`, `check` | `expectTypeImpl`, `checkImpl` | Same |
 | 9 | `check` error branch: `pretty_single`, `reduction_hint` (display only, budgeted by `NORMALIZE_FUEL`/`HINT_MAX_NODES`) | not modeled | [R] They cannot affect the verdict: they run only after `def_eq` has returned `false`, and the `Err` propagates with `?` up to `main`, which exits 1. No caller recovers from an `Err` (no `or_else`/`is_err` on this path). The hint does advance the counter, but only on a path that rejects |
 | 10 | duplicate `(def name …)` rejected; a name sees only earlier defs | definitions are indices, so no names | Handled by the converter in §3 (duplicates rejected in the front end; forward and self references become unbound variables) |
-| 11 | fresh-name counter `usize` | none | **Changed on this branch**: every increment goes through `fresh`, which uses `checked_add`, and overflow ends the run with exit 1 (`REJECTED: internal error: fresh-name counter overflow`). Before, `*c += 1` wrapped in release builds, so two binders could share a name. Not reachable in practice on 64-bit [R] |
+| 11 | fresh-name counter `usize` | none | Every increment goes through `fresh`, which uses `checked_add`. Overflow ends the run with **exit 2** and `ERROR: internal error: fresh-name counter overflow (no verdict)` (issue #41; it was exit 1, i.e. shown as `REJECTED`, although it is an internal limit, not a wrong proof). `xiryu.py prove` and the Rust `xiryu prove` report it as `[xiryu] ERROR: xiryu-tt stopped without a verdict (exit 2): ...`, exit 2. Unit test `tests::fresh_overflow_exits_2` (child process). Not reachable in practice on 64-bit [R] |
 | 12 | unbounded recursion in `whnf`/`def_eq`/`infer`/`subst` | fuel | Deep terms can overflow the Rust stack. The process then aborts (SIGABRT, exit 134). That is a rejection, never `VERIFIED`; `xiryu.py prove` treats any exit code other than 0/1 as `ERROR` (exit 2). Lean's out-of-fuel is a rejection |
 | 13 | `MAX_NAT_LITERAL = 1024` (parser) | not modeled | Literals above 1024 are parse errors (front end) |
 | 14 | `HashMap` contexts | `List` | Same lookup/insert semantics for the operations used [R] |
@@ -143,6 +168,38 @@ Final run, on this branch's release binary (fresh-counter change included) and t
   typed); terms are small (depth up to about 30); universe levels stay at 0–3; only about 6% of mutated programs are
   still accepted; error messages are not compared. This is evidence, not proof, that Part 2 matches the binary.
 
+### `EqRec` misuse templates and multi-file `--model` (issue #41)
+
+The table above is the original run. The generator now has a template `t_eqrec_misuse` (weight 2): an `EqRec` whose
+premises all hold except the equality premise (`Refl` of the wrong equation, a non-equality such as `Zero`, an
+equality at another type, a hypothesis about the wrong pair, a reversed hypothesis under a polymorphic `A`), plus
+about 1 in 7 correct uses. This changes the random stream, so the counts below are not comparable case by case with
+the table above.
+
+Fault injection: three mutated copies of `xiryu-tt.rs`, built with `rustc -O --edition 2021` (not committed):
+`f_eqrec` deletes `check(eq, &Term::Eq(a, x, y), …)` in `infer`'s `EqRec` case; `f_pidom` deletes the domain
+comparison `if !def_eq(a1, a2, …) { return false; }` of `def_eq`'s `Pi`/`Lam` case; `f_succ` makes `def_eq`'s
+`Succ`/`Succ` case return `true` after stripping. `--seed 7 --count 2000`, each run once:
+
+| Binary | before (generator of `origin/main`, model of `origin/main`) | after (this branch) |
+|---|---|---|
+| release `xiryu-tt` (unmutated) | 0 mismatches (Rust 977 acc / 1023 rej) | 0 mismatches (Rust 839 / 1161) |
+| `f_eqrec` | **1** mismatch | **140** mismatches |
+| `f_pidom` | 19 | 16 |
+| `f_succ` | 72 | 115 |
+
+Seed 11 on the unmutated binary (this branch, 2000 cases): Rust 828 / 1172, 0 mismatches. The "before" counts
+reproduce the numbers in issue #41 (1 / 19 / 72). Trade-off: unmutated generated programs are
+accepted less often (922 of 1051 before, 781 of 1033 after), because a misuse definition stops the program; with
+weight 4 instead of 2 the `EqRec` fault gave 242 mismatches but acceptance fell to 698 of 1034, so weight 2 was kept.
+
+`--model A.lean B.lean`: the `import` lines in each file's header are hoisted to the top of the combined file and
+deduplicated (`merge_model_sources`); a `prelude` file is refused with a message. Run once, with the model split into
+`ModelA.lean` (everything before Part 3) and `ModelB.lean` (`import Lean` + Part 3 + axiom audit), `--seed 3
+--count 100`: the `origin/main` script gives 88 lean-errors out of 88 cases sent to Lean (`invalid 'import' command, it
+must be used in the beginning of the file`), this branch gives 0 lean-errors and 0 mismatches. `tests/test_tt_difftest_model.py`
+(pure Python, in the fast suite) checks the merge; replacing it by plain concatenation makes 3 of its 5 tests fail.
+
 ## 4. Kani (bounded checks of the Rust code)
 
 Command: `cd xiryu-kernel && (ulimit -v 25000000; cargo kani)` → `12 successfully verified harnesses, 0 failures`,
@@ -151,7 +208,7 @@ Kani's `stubbing` feature under `[package.metadata.kani]` (metadata only; no dep
 
 | Harness (`kani_proofs::`) | Checks | Bounds | Time |
 |---|---|---|---|
-| `prove_fresh_never_wraps` | below `usize::MAX` the counter advances by exactly 1; at `MAX` it exits with code 1 and never returns | any `usize` | 0.07 s |
+| `prove_fresh_never_wraps` | below `usize::MAX` the counter advances by exactly 1; at `MAX` it exits with code 2 (no verdict; was 1 before issue #41) and never returns | any `usize` | 0.07 s |
 | `prove_as_nat_literal` | `Succ^n(leaf)` → `Some(n)` only for a `Zero` tail | n ≤ 3 | 0.6 s |
 | `prove_size_le_exact` | `size_le` = "node count ≤ limit" | any depth-1 term, any `limit` | 492 s |
 | `prove_hint_step_budget` | hint budget arithmetic has no underflow | leaf terms, any fuel/nodes | 0.9 s |
@@ -178,10 +235,35 @@ scope (`_bounded`, earlier unwind setting).
   Kani-checked. The Lean proof (§1) covers that property for the model only.
 * `hint_step`'s branch for hints over 1000 nodes is not reached.
 
+### Split bounded-soundness harnesses (issue #37): attempted, none finished, none committed
+
+Each was run alone (`cargo kani --bin xiryu-tt --exact --harness kani_proofs::<name>`, `ulimit -v 20000000`,
+`timeout`), with the same stubs as the harnesses above. Peak RSS is the process tree sampled once a second.
+
+| Attempted harness | Terms | Result |
+|---|---|---|
+| `check(Type u, Type u)` rejected, symbolic `u < usize::MAX` | depth 1 | no result in 900 s (timeout); CBMC at 6.8 GB after 9 min |
+| `check(Type u, Type v)` ok iff `v = u + 1`, symbolic `u`, `v` | depth 1 | not run (same shape as the previous row) |
+| ctx `{x : Nat}`: `infer(Var y)` fails, `infer(Var x)` = `Nat` | concrete | stopped by hand after 567 s at 13.5 GB, still growing |
+| `check(Refl Nat 0, Eq Nat 0 1)` rejected, `Eq Nat 0 0` accepted | concrete, depth 2 | stopped by hand after 189 s at 5.6 GB; with `-Z unstable-options --cbmc-args --paths lifo`: no result in 1500 s (4.1 GB, 1029 SAT calls) |
+| `(Lam x Nat (Lam x x x))` via `rename_binders`, empty scope, unwind 6 | concrete, depth 3 | no result in 300 s (5.6 GB) |
+| `check(Pi A (Type 0) A, Type 0)` rejected / `Type 1` accepted; `Lam x Nat (Var n)`, `n` ∈ {x, y}; `EqRec` along `Refl Nat 0` as a proof of `0 = 1` | concrete, depth 2–3 | not run (they take the slow paths of the previous rows) |
+
+What the logs show [R, from the "Unwinding recursion" lines, not from a profiler]: the time goes into `Term::clone`
+unrolled over every `Term` variant. A value read from a context (`Map<Term>`), or a `Result` merged from an `Ok` and
+an `Err` path, has a shape CBMC does not know, even when the input term is concrete. The 4 concrete `check` calls of
+`prove_type_not_in_itself` finish because `Type w` needs neither. Ways forward, not tried: a path-merging-free
+symbolic execution with a larger budget, a harness-specific `Term` with a fixed depth, or proving `infer`'s cases
+separately against a stubbed `def_eq`. Until then the "no proof of `Eq Nat 0 1`", "no unbound variable" and "no
+capture at depth 3" properties of the Rust code rest on the tests and on the Lean model (§1, Part 3), not on Kani.
+
+Fault injection (after the exit-code change): `fresh` changed back to `exit(1)` → `prove_fresh_never_wraps`
+`VERIFICATION:- FAILED` (`fail-closed internal-error exit must use code 2`); with `exit(2)` it passes (0.07 s).
+
 ## 5. What the Lean proof does NOT guarantee about the Rust binary
 
 * The Rust ↔ Lean correspondence (rows 2–6) is argued in §2 and tested in §3. It is not proved.
 * Parsing, the `(def …)` loop's name handling, and `main`'s I/O are outside the model.
-* Unconditional consistency is not proved (§1): an accepted proof of `0 = 1` would have no normal form, but the
-  absence of such a term rests on normalization, which is not proved.
+* Consistency is proved for the model (§1, Part 3), not for the binary: it transfers to `xiryu-tt` only as far as
+  the correspondence above holds.
 * Stack exhaustion and termination are outside the model. Only the fact that an abort is not `VERIFIED` is relied on.
