@@ -14,9 +14,11 @@ $ xiryu guard compose examples/guard/compose_unsafe
 [guard] FAIL examples/guard/compose_unsafe/compose.yml: compose.healthcheck [svc_api_healthcheck]: A service has no healthcheck
 [guard]   hint: add healthcheck: (test, interval, retries) to the service so depends_on/restart can see failures
 [guard] Summary: 1 unit(s) selected, 1 checked; 0 file(s) excluded, 0 skipped; results: 1 VERIFIED, 2 VIOLATION
-[xiryu] Scope: guard pack compose: ...; not a proof that the files match what runs
+[xiryu] Scope: guard pack compose (2 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold); unmodeled: properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs
 [guard] Result: FAIL
 ```
+
+The Scope line and `--json` are described in [Agent output](#agent-output-scope-line-and---json) below.
 
 `guard` is implemented in `xiryu.py`; the native `xiryu` delegates it (README coverage table), so it needs a
 checkout and Python 3.11+ (`tomllib`). The `postgres` / `mysql` packs use the `sql_migration` Python DSFL
@@ -251,10 +253,69 @@ changed-only against a real git history, input validation, no shell evaluation o
 `action.yml` statically; `.github/workflows/guard-action.yml` runs the action with `uses: ./` and a local
 build. Installing a published release through `version:` is not tested until a release with `guard` exists.
 
+## Agent output: Scope line and `--json`
+
+guard follows the agent output contract of `check` ([agent-output.en.md](agent-output.en.md), Issue #36). It
+prints no witness (each finding is one cause line and one `hint:` line), so there is no diff form and no
+`--full-trace`.
+
+**Scope line.** Every run that produced a report prints one `[xiryu] Scope: <scope>; unmodeled: <unmodeled>`
+line before `[guard] Result:`. Errors before a report (invalid pack, waivers file or arguments, nothing
+selected) print none. The scope states:
+
+- what a verdict covers: the pack and the number of checks (`--checks: N of M` for a subset), `per unit`, and the
+  bound: `bounded at steps 0 (bmc)` on the facts the `config_policy` extractor read, or the bounded
+  `sql_migration` model of the unit's migrations;
+- `V of N selected unit(s) with a verdict on every applicable check`: a unit has a verdict when each check
+  that applies to it is `VERIFIED`, `VIOLATION` or `WAIVED`; any other result (ERROR, SPEC ERROR, DOMAIN
+  MISMATCH, INCONCLUSIVE, VACUOUS, REJECTED) means no verdict for the unit;
+- every unit or file that is not covered: `no verdict: E unit(s) (counts of those results)`,
+  `not applicable: A unit(s)` plus, for the other units, `F file(s) not read in other units` (a file of a
+  directory unit whose format is not detected or is not the pack's) and not-applicable check results,
+  `skipped: S selected file(s) not read (ERROR)`, `excluded: X file(s)`. A skipped file of a directory unit is
+  counted here and listed in the JSON `skipped`, not in its unit's record;
+- `waived: W violation(s) (those checks do not hold)`;
+- `selection: only units touched by --changed-files`, `selection: every selected unit (--changed-files lists a
+  file that changes the check conditions)` or `selection: one unit read from stdin` when that applies.
+
+The scope starts with `not a proof (no unit has a verdict)` when `V` is 0, for example when nothing was selected
+under `--changed-files` (which still exits 0) or every unit was not applicable (exit 2). `unmodeled` names
+properties outside the pack's checks, fields the extractor does not read, interactions between units, files not
+selected, excluded or skipped, and the deployed system.
+
+**`--json` (schema `xiryu-guard/v1`).** `--json` prints one compact JSON line and nothing else on stdout (the
+human report is not printed; the `sql_migration` gate lines and `--strict` audit lines go to stderr).
+`--json-out PATH` writes the same line to PATH and keeps the human report (`--json-out -` is `--json`). Keys,
+in this order:
+
+- `schema`, `exit_code`, `result` (`PASS` / `FAIL` / `ERROR` / `INCONCLUSIVE` / `REJECTED`, as the
+  `[guard] Result:` line);
+- `pack`: `name`, `source`, `extractor`, `format` (config_policy) or `dialect` (sql_migration), `unit`, `checks`
+  (the ids that ran);
+- `scope`, `unmodeled`: the two halves of the Scope line;
+- `summary`: `units_selected`, `units_with_verdict`, `units_without_verdict`, `units_not_applicable`,
+  `files_skipped`, `files_excluded`, `nothing_checked`, `results` (count per status);
+- `waivers`: null without `--waivers`, otherwise `file`, `total`, `applied`, `expired`, `unused`;
+- `notes`: e.g. the `Changed: ...` note of `--changed-files`;
+- `units`: one entry per selected unit with exactly `unit, files, files_not_applicable, outcome, exit_code`
+  (`files`: the selected files of the unit; `files_not_applicable`: those the extractor did not read; `outcome`
+  `verdict`, `no_verdict` or `not_applicable`);
+- `skipped`: `{path, reason}` for every selected file that was not read;
+- `results`: every (unit, check) result, `VERIFIED` and `NOT_APPLICABLE` included, with exactly
+  `unit, check, entity, status, exit_code, message, hint, location, waiver, expired_waiver`;
+- `error`: null.
+
+Within `/v1` keys are only added. A run that fails before it has a report exits 2 with one stderr line and
+nothing on stdout, as `check --json` does; `--json-out PATH` then gets an error document (`result` `ERROR`,
+`scope` `not a proof (no verdict)`, `error` set, empty lists), also when the run is aborted by an unexpected
+exception, so a file from an earlier run is not left in place. `--sarif`, the verdicts and the exit codes are the same with or without `--json`.
+`message` of a non-violation result may contain timings (`kernel-checked in 0.02s`).
+
 ## What a PASS means
 
 `PASS` means: for every selected unit, the facts the bundled extractor read from the files satisfy every
 applicable check of the pack (each verified with kernel-checked certificates, as for `check --domain`), or
 the violation was explicitly waived. It does not mean that the files match the deployed system, that fields
 the extractor does not read are safe (container `securityContext`, images, RBAC, ...), or that skipped,
-excluded or not-applicable files were checked.
+excluded or not-applicable files were checked. The Scope line and the JSON `summary` / `units` state, for the
+run at hand, how many units this covers and which were not checked.

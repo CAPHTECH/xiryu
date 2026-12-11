@@ -36,12 +36,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import agent_output
 import runner
 from runner import XiryuError
 
 PACK_SCHEMA = "xiryu-guard-pack/v1"
 WAIVERS_SCHEMA = "xiryu-guard-waivers/v1"
 AUDIT_SCHEMA = "xiryu-guard-audit/v1"
+REPORT_SCHEMA = "xiryu-guard/v1"  # `--json` / `--json-out` (Issue #36)
 SARIF_SCHEMA_URI = "https://json.schemastore.org/sarif-2.1.0.json"
 SARIF_VERSION = "2.1.0"
 TOOL_NAME = "xiryu-guard"
@@ -180,6 +182,8 @@ class Unit:
     files: list[Path]  # files read for this unit (in order)
     labels: list[str]  # display path of each file
     stdin_text: str | None = None
+    # Files of the unit the extractor did not read (format not detected / not the pack's format): not applicable.
+    not_applicable: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -821,6 +825,7 @@ def _config_unit(pack: Pack, unit: Unit, checks: tuple[Check, ...], work: Path, 
         except XiryuError as e:
             msg = _first_line(e)
             if any(mk in msg for mk in _NOT_APPLICABLE_MARKERS) and unit.stdin_text is None:
+                unit.not_applicable.append(label)
                 continue
             shown = msg if label == unit.name else f"{label}: {msg}"
             return [Finding(unit.name, "extract", None, "ERROR", shown, _hint_for_error(msg, pack), (label, 1))]
@@ -828,6 +833,7 @@ def _config_unit(pack: Pack, unit: Unit, checks: tuple[Check, ...], work: Path, 
             if unit.stdin_text is not None:
                 return [Finding(unit.name, "extract", None, "ERROR",
                                 f"stdin is {fmt}, but pack {pack.name!r} reads {pack.format}", "pipe the input the pack expects", (label, 1))]
+            unit.not_applicable.append(label)
             continue
         if detected is not None and fmt != detected:
             return [Finding(unit.name, "extract", None, "ERROR",
@@ -1130,6 +1136,189 @@ def audit_records(pack: Pack, waivers: list[Waiver], findings: list[Finding], wa
     return out
 
 
+# --------------------------------------------------------------------------------- agent output (Issue #36)
+# Results that are a verdict for their (unit, check). Any other status of a unit result (ERROR, SPEC ERROR, DOMAIN
+# MISMATCH, INCONCLUSIVE, VACUOUS, REJECTED, or one added later) means no verdict (fail closed).
+VERDICT_STATUSES = ("VERIFIED", "VIOLATION", "WAIVED")
+STATUS_ORDER = ("VERIFIED", "VIOLATION", "WAIVED", "WAIVER EXPIRED", "INCONCLUSIVE", "VACUOUS", "REJECTED",
+                "SPEC ERROR", "DOMAIN MISMATCH", "ERROR", "NOT_APPLICABLE")
+GUARD_UNMODELED = (
+    "properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions "
+    "between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system "
+    "itself; not a proof that the files match what runs"
+)
+
+
+def _is_no_verdict(f: Finding) -> bool:
+    return f.status not in VERDICT_STATUSES and f.status not in ("NOT_APPLICABLE", "WAIVER EXPIRED") and f.check != "skipped"
+
+
+def unit_records(units: list[Unit], findings: list[Finding], selected_files: dict[str, list[str]]) -> list[dict]:
+    """One record per selected unit. `outcome`: `verdict` (every applicable check VERIFIED / VIOLATION / WAIVED),
+    `no_verdict` (any other status, e.g. ERROR / SPEC ERROR / DOMAIN MISMATCH / INCONCLUSIVE / VACUOUS / REJECTED,
+    or no result at all) or `not_applicable` (no check applies). `files_not_applicable`: files of the unit that
+    the extractor did not read."""
+    by_unit: dict[str, list[Finding]] = {}
+    for f in findings:
+        by_unit.setdefault(f.unit, []).append(f)
+    out: list[dict] = []
+    for u in units:
+        fs = by_unit.get(u.name, [])
+        if fs and all(f.status == "NOT_APPLICABLE" for f in fs):
+            outcome = "not_applicable"
+        elif fs and all(f.status in VERDICT_STATUSES or f.status == "NOT_APPLICABLE" for f in fs):
+            outcome = "verdict"
+        else:
+            outcome = "no_verdict"  # includes a unit without any result (fail closed)
+        out.append({
+            "unit": u.name,
+            "files": list(selected_files.get(u.name, u.labels)),
+            "files_not_applicable": list(u.not_applicable),
+            "outcome": outcome,
+            "exit_code": max((f.code for f in fs), default=2),
+        })
+    return out
+
+
+def guard_scope(pack: Pack, checks: tuple[Check, ...], unit_recs: list[dict], findings: list[Finding], *,
+                excluded: int, skipped: int, changed_files: str | None, from_stdin: bool) -> tuple[str, str]:
+    """The two halves of the `[xiryu] Scope:` line of a guard run.
+
+    A guard verdict is per unit, per check, bounded, on what the pack's extractor read, under the pack's checks.
+    Every unit and file that is not covered by a verdict is counted here (no verdict / not applicable / skipped /
+    excluded / waived), and a run in which no unit has a verdict starts with `not a proof`."""
+    n = len(unit_recs)
+    outcome = {r["unit"]: r["outcome"] for r in unit_recs}
+    with_verdict = sum(1 for r in unit_recs if r["outcome"] == "verdict")
+    no_verdict = sum(1 for r in unit_recs if r["outcome"] == "no_verdict")
+    not_applicable = sum(1 for r in unit_recs if r["outcome"] == "not_applicable")
+    nv: dict[str, int] = {}
+    for f in findings:
+        if _is_no_verdict(f) and f.unit in outcome:
+            nv[f.status] = nv.get(f.status, 0) + 1
+    na_elsewhere = sum(1 for f in findings if f.status == "NOT_APPLICABLE" and outcome.get(f.unit) != "not_applicable")
+    na_files = sum(len(r["files_not_applicable"]) for r in unit_recs if r["outcome"] != "not_applicable")
+    waived = sum(1 for f in findings if f.status == "WAIVED")
+    if pack.extractor == "config_policy":
+        bound = "bounded at steps 0 (bmc) on the facts the config_policy extractor read"
+    else:
+        bound = "on the bounded sql_migration model of the unit's migrations (bmc up to the model's horizon)"
+    subset = "" if len(checks) == len(pack.checks) else f", --checks: {len(checks)} of {len(pack.checks)}"
+    parts = [
+        f"guard pack {pack.name} ({len(checks)} check(s){subset}), per unit, each check {bound}: "
+        f"{with_verdict} of {n} selected unit(s) with a verdict on every applicable check",
+        f"no verdict: {no_verdict} unit(s)"
+        + (" (" + ", ".join(f"{n} {s}" for s, n in sorted(nv.items(), key=lambda kv: _order_key(kv[0]))) + ")" if nv else ""),
+        f"not applicable: {not_applicable} unit(s)"
+        + (f", {na_files} file(s) not read in other units" if na_files else "")
+        + (f", {na_elsewhere} check result(s) in other units" if na_elsewhere else ""),
+        f"skipped: {skipped} selected file(s) not read (ERROR)",
+        f"excluded: {excluded} file(s)",
+        f"waived: {waived} violation(s) (those checks do not hold)",
+    ]
+    if changed_files == "touched":
+        parts.append("selection: only units touched by --changed-files")
+    elif changed_files == "all":
+        parts.append("selection: every selected unit (--changed-files lists a file that changes the check conditions)")
+    if from_stdin:
+        parts.append("selection: one unit read from stdin")
+    scope = "; ".join(parts)
+    if with_verdict == 0:
+        scope = "not a proof (no unit has a verdict): " + scope
+    return scope, GUARD_UNMODELED
+
+
+def _order_key(status: str) -> tuple[int, str]:
+    return (STATUS_ORDER.index(status) if status in STATUS_ORDER else len(STATUS_ORDER), status)
+
+
+def _waiver_json(w: Waiver | None) -> dict | None:
+    if w is None:
+        return None
+    return {"waiver": w.index, "target": w.target, "check": w.check, "reason": w.reason,
+            "expires": w.expires.isoformat() if w.expires else None}
+
+
+def finding_record(f: Finding) -> dict:
+    return {
+        "unit": f.unit,
+        "check": f.check,
+        "entity": f.entity,
+        "status": f.status,
+        "exit_code": f.code,
+        "message": f.message,
+        "hint": f.hint or None,
+        "location": {"path": f.location[0], "line": f.location[1]} if f.location else None,
+        "waiver": _waiver_json(f.waiver),
+        "expired_waiver": _waiver_json(f.expired_waiver),
+    }
+
+
+def report_document(pack: Pack, checks: tuple[Check, ...], findings: list[Finding], unit_recs: list[dict], *,
+                    code: int, scope: str, unmodeled: str, counts: dict[str, int], excluded: int,
+                    skipped: list[tuple[str, str]], nothing_checked: bool, waivers: list[Waiver],
+                    waivers_path: str | None, notes: list[str]) -> dict:
+    """The `xiryu-guard/v1` document: every selected unit, every skipped file and every (unit, check) result
+    (VERIFIED and NOT_APPLICABLE included, unlike the human output without -v)."""
+    return {
+        "schema": REPORT_SCHEMA,
+        "exit_code": code,
+        "result": RESULT_LABELS.get(code, "ERROR"),
+        "pack": {
+            "name": pack.name,
+            "source": pack.source,
+            "extractor": pack.extractor,
+            "format": pack.format if pack.extractor == "config_policy" else None,
+            "dialect": pack.dialect if pack.extractor == "sql_migration" else None,
+            "unit": pack.unit,
+            "checks": [c.id for c in checks],
+        },
+        "scope": scope,
+        "unmodeled": unmodeled,
+        "summary": {
+            "units_selected": len(unit_recs),
+            "units_with_verdict": sum(1 for r in unit_recs if r["outcome"] == "verdict"),
+            "units_without_verdict": sum(1 for r in unit_recs if r["outcome"] == "no_verdict"),
+            "units_not_applicable": sum(1 for r in unit_recs if r["outcome"] == "not_applicable"),
+            "files_skipped": len(skipped),
+            "files_excluded": excluded,
+            "nothing_checked": nothing_checked,
+            "results": {**{s: counts[s] for s in STATUS_ORDER if counts.get(s)}, **{s: n for s, n in counts.items() if s not in STATUS_ORDER}},
+        },
+        "waivers": None if not waivers_path else {
+            "file": waivers_path,
+            "total": len(waivers),
+            "applied": sum(1 for f in findings if f.status == "WAIVED"),
+            "expired": sum(1 for w in waivers if w.expired),
+            "unused": sum(1 for w in waivers if not w.expired and w.used == 0),
+        },
+        "notes": notes,
+        "units": unit_recs,
+        "skipped": [{"path": rel, "reason": why} for rel, why in skipped],
+        "results": [finding_record(f) for f in findings],
+        "error": None,
+    }
+
+
+def error_document(message: str) -> dict:
+    """`xiryu-guard/v1` for a run that failed before it had a report (invalid pack / waivers / arguments)."""
+    return {
+        "schema": REPORT_SCHEMA,
+        "exit_code": 2,
+        "result": "ERROR",
+        "pack": None,
+        "scope": "not a proof (no verdict)",
+        "unmodeled": "everything",
+        "summary": None,
+        "waivers": None,
+        "notes": [],
+        "units": [],
+        "skipped": [],
+        "results": [],
+        "error": message,
+    }
+
+
 # --------------------------------------------------------------------------------- CLI
 def add_arguments(p) -> None:
     p.add_argument("pack", help="Built-in pack name (k8s, compose, terraform, postgres, mysql) or path to a .toml pack")
@@ -1146,6 +1335,10 @@ def add_arguments(p) -> None:
     p.add_argument("--sarif", default=None, metavar="PATH", help="Write a SARIF 2.1.0 report to PATH")
     p.add_argument("--releases", default=None, metavar="PATH", help="With --from-stdin and a sql_migration pack: releases manifest (TOML/JSON)")
     p.add_argument("-v", "--verbose", action="store_true", help="Also print units that passed and checks that did not apply")
+    p.add_argument("--json", action="store_true",
+                   help=f"Print one compact single-line JSON document (schema {REPORT_SCHEMA}) instead of the human output")
+    p.add_argument("--json-out", dest="json_out", default=None, metavar="PATH",
+                   help="Also write the compact JSON to PATH ('-' = stdout, same as --json)")
 
 
 def _out(line: str) -> None:
@@ -1172,20 +1365,49 @@ def _same_path(a: Path, b: Path) -> bool:
 
 
 def run_guard_cli(args, *, version: str) -> int:
-    """Run `xiryu guard`; return the exit code. GuardError / XiryuError propagate (exit 2)."""
+    """Run `xiryu guard`; return the exit code. GuardError / XiryuError propagate (exit 2).
+
+    `--json` (or `--json-out -`): stdout carries only the compact `xiryu-guard/v1` line; the human report is
+    not printed and anything the pipeline prints goes to stderr. `--json-out PATH` keeps the human report and
+    writes the same line to PATH. An error before a report exists (invalid pack, waivers, arguments, nothing
+    selected) leaves stdout empty, as for `check --json`, but still writes an error document to `--json-out PATH`
+    (as `--sarif` does), so that a file from an earlier run is never left in place."""
+    import contextlib
+
+    import agent_output
+
     notifications: list[str] = []
+    json_out = getattr(args, "json_out", None)
+    to_stdout = bool(getattr(args, "json", False)) or json_out == "-"
+    file_out = json_out if json_out not in (None, "-") else None
     try:
-        return _run_guard(args, version=version, notifications=notifications)
-    except XiryuError as e:
-        if args.sarif:
+        if to_stdout:
+            with contextlib.redirect_stdout(sys.stderr):
+                code, doc = _run_guard(args, version=version, notifications=notifications, out=lambda _line: None)
+        else:
+            code, doc = _run_guard(args, version=version, notifications=notifications)
+    except BaseException as e:
+        if isinstance(e, XiryuError) and args.sarif:
             try:
                 write_json(args.sarif, sarif_document(None, [], version=version, exit_code=2, notifications=[_first_line(e)], waivers_path=args.waivers))
             except GuardError:
                 pass
+        if file_out is not None:
+            # Any abort (not only XiryuError): never leave the report of an earlier run at PATH.
+            msg = _first_line(e) if isinstance(e, XiryuError) else f"guard aborted ({type(e).__name__}: {_first_line(e)}); no verdict"
+            try:
+                agent_output.write_json_outputs(error_document(msg), to_stdout=False, file_out=file_out)
+            except Exception:  # noqa: BLE001 - the original exception is what is reported
+                pass
         raise
+    # Outside the handler above: a JSON file that cannot be written is exit 2, but it does not replace the
+    # SARIF report of the run that already finished.
+    if to_stdout or file_out is not None:
+        agent_output.write_json_outputs(doc, to_stdout=to_stdout, file_out=file_out)
+    return code
 
 
-def _run_guard(args, *, version: str, notifications: list[str]) -> int:
+def _run_guard(args, *, version: str, notifications: list[str], out=_out) -> tuple[int, dict]:
     if args.from_stdin and args.targets:
         raise GuardError("--from-stdin reads one input from stdin; do not also give targets")
     if args.from_stdin and args.changed_files:
@@ -1217,6 +1439,7 @@ def _run_guard(args, *, version: str, notifications: list[str]) -> int:
 
     disc = Discovery()
     notes: list[str] = []
+    cond_changed: list[str] = []
     units: list[Unit]
     if args.from_stdin:
         try:
@@ -1273,18 +1496,19 @@ def _run_guard(args, *, version: str, notifications: list[str]) -> int:
                 ]
                 disc.skipped = [(r, why) for r, why in disc.skipped if touched(r) or under_unreadable(r)]
     unit_word = "file" if pack.unit == "file" else "directory"
-    _out(
+    out(
         f"[guard] Pack: {pack.name} ({pack.source}; extractor {pack.extractor}"
         + (f", format {pack.format}" if pack.extractor == "config_policy" else f", dialect {pack.dialect or 'manifest/postgres'}")
         + f", unit {unit_word}; {len(checks)} check(s): {', '.join(c.id for c in checks)})"
     )
     for n in notes:
-        _out(n)
+        out(n)
     if not units and not args.changed_files:
         msg = "no input matched the pack's include globs" + (f" ({len(disc.skipped)} skipped, {disc.excluded} excluded)" if disc.skipped or disc.excluded else "")
         raise GuardError(f"{msg}; check the targets, --include/--exclude, or pick another pack")
 
     findings: list[Finding] = []
+    selected_files = {u.name: list(u.labels) for u in units}  # before extraction narrows a unit's labels
     opts = {"stdin_name": args.stdin_name, "releases": Path(args.releases) if args.releases else None}
     findings.extend(evaluate_units(pack, units, checks, opts))
     for rel, why in disc.skipped:
@@ -1319,41 +1543,41 @@ def _run_guard(args, *, version: str, notifications: list[str]) -> int:
         for f in fs:
             ent = f" [{f.entity}]" if f.entity else ""
             if f.status == "VIOLATION":
-                _out(f"[guard] FAIL {uname}: {f.check}{ent}: {f.message}")
+                out(f"[guard] FAIL {uname}: {f.check}{ent}: {f.message}")
                 if f.expired_waiver is not None:
                     w = f.expired_waiver
-                    _out(f"[guard]   waiver #{w.index} for this finding expired on {w.expires.isoformat() if w.expires else '?'}")
+                    out(f"[guard]   waiver #{w.index} for this finding expired on {w.expires.isoformat() if w.expires else '?'}")
                 if f.hint:
-                    _out(f"[guard]   hint: {f.hint}")
+                    out(f"[guard]   hint: {f.hint}")
             elif f.status == "WAIVER EXPIRED":
-                _out(f"[guard] FAIL {f.message}")
-                _out(f"[guard]   hint: {f.hint}")
+                out(f"[guard] FAIL {f.message}")
+                out(f"[guard]   hint: {f.hint}")
             elif f.status == "WAIVED":
                 if args.strict and f.waiver is not None:
                     w = f.waiver
-                    _out(
+                    out(
                         f"[guard] WAIVED {uname}: {f.check}{ent}: waiver #{w.index}: {w.reason}"
                         + (f" (expires {w.expires.isoformat()})" if w.expires else " (no expiry)")
                     )
             elif f.status not in ("VERIFIED", "NOT_APPLICABLE"):
                 label = f.check if f.check != "extract" else "extract"
-                _out(f"[guard] {f.status} {uname}: {label}{ent}: {f.message}")
+                out(f"[guard] {f.status} {uname}: {label}{ent}: {f.message}")
                 if f.hint:
-                    _out(f"[guard]   hint: {f.hint}")
+                    out(f"[guard]   hint: {f.hint}")
         if args.verbose:
             ok = [f for f in fs if f.status == "VERIFIED"]
             na = [f for f in fs if f.status == "NOT_APPLICABLE"]
             if ok:
-                _out(f"[guard] ok {uname}: {len(ok)} check(s) VERIFIED")
+                out(f"[guard] ok {uname}: {len(ok)} check(s) VERIFIED")
             for f in na:
-                _out(f"[guard] n/a {uname}: {f.check}: {f.message}")
+                out(f"[guard] n/a {uname}: {f.check}: {f.message}")
     counts: dict[str, int] = {}
     for f in findings:
         counts[f.status] = counts.get(f.status, 0) + 1
     order = ["VERIFIED", "VIOLATION", "WAIVED", "WAIVER EXPIRED", "INCONCLUSIVE", "VACUOUS", "REJECTED", "SPEC ERROR", "DOMAIN MISMATCH", "ERROR", "NOT_APPLICABLE"]
     summary = ", ".join(f"{counts[s]} {s}" for s in order if counts.get(s))
     checked_units = {f.unit for f in findings if f.status != "NOT_APPLICABLE" and f.check not in ("waiver", "skipped")}
-    _out(
+    out(
         f"[guard] Summary: {len(units)} unit(s) selected, {len(checked_units)} checked; "
         f"{disc.excluded} file(s) excluded, {len(disc.skipped)} skipped; results: {summary or 'none'}"
     )
@@ -1361,29 +1585,31 @@ def _run_guard(args, *, version: str, notifications: list[str]) -> int:
         applied = sum(1 for f in findings if f.status == "WAIVED")
         expired = sum(1 for w in waivers if w.expired)
         unused = sum(1 for w in waivers if not w.expired and w.used == 0)
-        _out(
+        out(
             f"[guard] Waivers: {len(waivers)} in {args.waivers}; {applied} finding(s) waived, {expired} expired, {unused} unused"
             + ("" if args.strict else " (--strict lists every waiver decision)")
         )
         if args.strict:
             for w in waivers:
                 if not w.expired and w.used == 0:
-                    _out(f"[guard] UNUSED waiver #{w.index} ({w.target}, {w.check}): {w.reason}")
+                    out(f"[guard] UNUSED waiver #{w.index} ({w.target}, {w.check}): {w.reason}")
     if not units and not disc.skipped:
-        _out("[guard] Nothing to check: no selected unit contains a changed file")
-    _out(
-        "[xiryu] Scope: guard pack "
-        + pack.name
-        + (": facts extracted per unit, each check verified at steps 0 (bmc)" if pack.extractor == "config_policy" else ": bounded sql_migration model per unit (horizon steps)")
-        + "; unmodeled: fields the extractor does not read (docs/guard.en.md), files not selected or skipped, the deployed system itself; not a proof that the files match what runs"
+        out("[guard] Nothing to check: no selected unit contains a changed file")
+    unit_recs = unit_records(units, findings, selected_files)
+    scope, unmodeled = guard_scope(
+        pack, checks, unit_recs, findings, excluded=disc.excluded, skipped=len(disc.skipped),
+        changed_files=None if not args.changed_files else ("all" if cond_changed else "touched"),
+        from_stdin=bool(args.from_stdin),
     )
+    out(agent_output.scope_line(scope, unmodeled))
     code = max([f.code for f in findings], default=0)
-    if units and not checked_units and not args.changed_files:
+    nothing_checked = bool(units and not checked_units and not args.changed_files)
+    if nothing_checked:
         # Every selected unit was "not applicable": nothing was verified, so this is not a pass.
-        _out("[guard] ERROR nothing was checked: no selected input contains anything the pack's extractor models")
-        _out("[guard]   hint: point the targets at the configuration this pack reads, or pick another pack (-v lists the units)")
+        out("[guard] ERROR nothing was checked: no selected input contains anything the pack's extractor models")
+        out("[guard]   hint: point the targets at the configuration this pack reads, or pick another pack (-v lists the units)")
         code = max(code, 2)
-    _out(f"[guard] Result: {RESULT_LABELS.get(code, 'ERROR')}")
+    out(f"[guard] Result: {RESULT_LABELS.get(code, 'ERROR')}")
 
     if waivers and (args.strict or args.audit_log):
         recs = audit_records(pack, waivers, findings, args.waivers)
@@ -1399,4 +1625,9 @@ def _run_guard(args, *, version: str, notifications: list[str]) -> int:
                 print("[guard] AUDIT " + json.dumps(r, ensure_ascii=False, sort_keys=True), file=sys.stderr)
     if args.sarif:
         write_json(args.sarif, sarif_document(pack, findings, version=version, exit_code=code, notifications=notifications, waivers_path=args.waivers))
-    return code
+    doc = report_document(
+        pack, checks, findings, unit_recs, code=code, scope=scope, unmodeled=unmodeled, counts=counts,
+        excluded=disc.excluded, skipped=disc.skipped, nothing_checked=nothing_checked,
+        waivers=waivers, waivers_path=args.waivers, notes=[n.removeprefix("[guard] ") for n in notes],
+    )
+    return code, doc
