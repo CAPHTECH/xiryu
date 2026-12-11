@@ -232,6 +232,26 @@ class WitnessDiffTest(unittest.TestCase):
         with self.assertRaises(ao.DiffError):
             ao.reconstruct_witness(bad)
 
+    def test_change_with_equal_printed_value_is_printed_in_full(self):
+        # review of #51: ["a", "b"] and ["a, b"] both print `{a, b}`; the diff form would say
+        # `(no change)`. Such a witness must fall back to the full (pre-#36) rendering.
+        w = [{"step": 0, "xs": ["a", "b"]}, {"step": 1, "transition": "t", "xs": ["a, b"]}]
+        self.assertFalse(ao.witness_diffable(w))
+        text = ao.format_domain_witness(w, "T:")
+        self.assertEqual(text, domain_engine.format_reference_witness(w, "T:"))
+        self.assertNotIn(ao.NO_CHANGE, text)
+
+    def test_nested_type_change_is_kept_in_json(self):
+        # review of #51: [True] == [1] in Python, so the change used to vanish from `changes[].set`.
+        for before, after in (([True], [1]), ({"k": True}, {"k": 1}), ([1], [1.0])):
+            w = [{"step": 0, "v": before}, {"step": 1, "transition": "t", "v": after}]
+            with self.subTest(before=before, after=after):
+                doc = ao.witness_json(w, "T:", full=False)
+                self.assertEqual(doc["format"], "diff")
+                self.assertIn("v", doc["changes"][0]["set"])
+                rebuilt = ao.reconstruct_witness(json.loads(ao.dumps_compact(doc)))
+                self.assertEqual(json.dumps(rebuilt), json.dumps(w))
+
 
 DOMAIN_RESULT_KEYS = [
     "spec", "status", "exit_code", "mode", "steps", "phase", "detail", "assurance", "scope", "unmodeled",

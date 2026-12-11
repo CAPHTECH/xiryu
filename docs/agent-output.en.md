@@ -12,8 +12,9 @@ describes what was added and the decision for native `xiryu check --json`. The a
 
 - Verdicts and exit codes: `VERIFIED` 0, `VIOLATION` 1, `SPEC ERROR` / `ERROR` / `DOMAIN MISMATCH` 2,
   `INCONCLUSIVE` / `VACUOUS` 3, `REJECTED` 4.
-- The `[xiryu] Result:` line (including its suffixes), the mandatory `[xiryu] Assurance:` line and its levels,
-  and the `[xiryu] Detail:` line.
+- The `[xiryu] Result:` line (including its suffixes), the `[xiryu] Assurance:` line and its levels (mandatory on
+  every domain verdict; a Python DSFL `REJECTED` passthrough prints none, as before), and the `[xiryu] Detail:`
+  line.
 - The witness titles (`Counterexample (confirmed in domain terms):`, `Counterexample from the independent
   reference (domain terms):`, ...) and, with `--full-trace`, the witness lines byte for byte.
 
@@ -35,7 +36,9 @@ Detail line. It is built from the core `check` scope of the lowered `.xry` (`bou
   | `declarative+tv+explore` | 1-step translation validation against `BSemantics` and explicit-state `explore()` agrees | a mistake in the shared declarative frontend (both sides come from one parse) |
   | `declarative+tv` | 1-step translation validation only; `explore()` skipped or over budget | the same |
 
-- `unmodeled` always says `anything not declared in the spec or not modeled by the DSFL`.
+- On a verdict, `unmodeled` always says `anything not declared in the spec or not modeled by the DSFL`. A
+  non-verdict may name more: `VACUOUS` says `everything: the properties were never evaluated`, `REJECTED` says
+  `everything`.
 - Every non-verdict starts with `not a proof`: `INCONCLUSIVE`, `VACUOUS`, `REJECTED`, and the no-verdict results
   `reference_budget` (reference over budget), `explicit_budget` (`--require-reference`) and
   `bounded_ltl_beyond_bound` (bounded LTL verified, but explicit search found a longer fair counterexample).
@@ -50,8 +53,11 @@ Domain witnesses are printed as before, but by default Step 0 lists every field 
 transition (`--t by u (r)-->`) and only the fields whose printed value changed (`(no change)` if none). The title
 ends with `[diff: Step 0 is the full state, later steps list only changed fields; --full-trace for full states]`.
 `sql_migration`'s `action=...` describes the step, so it is always shown and never diffed. A witness whose steps
-list different fields, or that has a single step, is printed in full without the legend. The renderer re-expands
-what it printed and stops with exit 2 if that does not give every full step. With `-v`, the unconfirmed
+list different fields, that has a single step, or in which a value changes while its printed form stays the same
+(e.g. a set `["a", "b"]` becoming `["a, b"]`, both printed `{a, b}`), is printed in full without the legend.
+The renderer re-expands what it printed and stops with exit 2 if that does not give every full step, or if a
+printed `(no change)` / omitted field would hide a value change. Changes are detected type-strictly at every depth
+(`[true]` to `[1]` is a change), in the text and in the JSON `changes[].set`. With `-v`, the unconfirmed
 translator `.xry` trace uses the core diff form. `--full-trace` (on `check --domain` and `domain verify`) prints
 full steps, identical to the output before Issue #36.
 

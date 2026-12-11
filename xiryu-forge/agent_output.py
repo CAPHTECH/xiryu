@@ -595,12 +595,34 @@ def _witness_via(step: dict) -> str | None:
     return via + "-->"
 
 
+def _witness_same(a: Any, b: Any) -> bool:
+    """Value equality that also tells types apart at every depth (`True` vs `1`, `1` vs `1.0`,
+    list vs tuple) and compares dict keys in order; mirrors `Json`'s derived `PartialEq` in
+    xiryu-forge-rs. Python's `==` treats `[True] == [1]` as equal, which would drop a change."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and all(_witness_same(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return list(a.keys()) == list(b.keys()) and all(_witness_same(a[k], b[k]) for k in a)
+    return a == b
+
+
 def witness_diffable(witness: list[dict]) -> bool:
-    """Diff form needs >= 2 steps that all list the same state fields in the same order."""
+    """Diff form needs >= 2 steps that all list the same state fields in the same order, and no
+    field whose value changes while its printed form stays the same (e.g. `["a", "b"]` and
+    `["a, b"]` both print `{a, b}`): such a change would read as `(no change)`, so the witness is
+    printed in full instead."""
     if len(witness) < 2:
         return False
     keys0 = [k for k, _ in _witness_state_items(witness[0])]
-    return all([k for k, _ in _witness_state_items(s)] == keys0 for s in witness[1:])
+    if not all([k for k, _ in _witness_state_items(s)] == keys0 for s in witness[1:]):
+        return False
+    for prev, cur in zip(witness, witness[1:]):
+        for k, v in _witness_state_items(cur):
+            if not _witness_same(prev[k], v) and _witness_value_str(prev[k]) == _witness_value_str(v):
+                return False
+    return True
 
 
 def _witness_shown(prev: list[tuple[str, str]], cur: list[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -649,6 +671,11 @@ def format_domain_witness(witness: list[dict], title: str, *, full: bool = False
             rebuilt.append(list(cur.items()))
         if rebuilt != full_tokens:
             raise DiffError("internal error: witness diff compression is not lossless")
+        # Printed equality must mean value equality, or `(no change)` could hide a change.
+        for prev, cur in zip(witness, witness[1:]):
+            for k, v in _witness_state_items(cur):
+                if not _witness_same(prev[k], v) and _witness_value_str(prev[k]) == _witness_value_str(v):
+                    raise DiffError("internal error: witness diff hides a change with an equal printed value")
     if loop_start is not None and len(witness) > 1:
         last = len(witness) - 1
         lines.append(
@@ -669,7 +696,7 @@ def witness_json(witness: list[dict], title: str, *, full: bool) -> dict:
     for prev, cur in zip(witness, witness[1:]):
         entry = {k: cur[k] for k in _WITNESS_STEP_KEYS if k in cur}
         entry["set"] = {
-            k: v for k, v in _witness_state_items(cur) if prev[k] != v or type(prev[k]) is not type(v)
+            k: v for k, v in _witness_state_items(cur) if not _witness_same(prev[k], v)
         }
         changes.append(entry)
     return {"title": title, "format": "diff", "loop_start": loop_start, "initial": dict(witness[0]), "changes": changes}
@@ -685,7 +712,7 @@ def reconstruct_witness(doc: dict) -> list[dict]:
         for k, v in ch["set"].items():
             if k not in prev_state:
                 raise DiffError(f"witness change names unknown field {k!r}")
-            if prev_state[k] == v and type(prev_state[k]) is type(v):
+            if _witness_same(prev_state[k], v):
                 raise DiffError(f"witness change of {k!r} does not change it")
             prev_state[k] = v
         step = {k: v for k, v in ch.items() if k != "set"}

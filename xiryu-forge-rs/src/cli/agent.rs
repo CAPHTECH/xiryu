@@ -271,9 +271,25 @@ fn witness_diffable(witness: &[Json]) -> bool {
         return false;
     }
     let keys0: Vec<&str> = witness_state_items(&witness[0]).iter().map(|(k, _)| *k).collect();
-    witness[1..].iter().all(|s| {
+    let same_keys = witness[1..].iter().all(|s| {
         let ks: Vec<&str> = witness_state_items(s).iter().map(|(k, _)| *k).collect();
         ks == keys0
+    });
+    // A change whose printed form equals the previous one (e.g. ["a","b"] vs ["a, b"]) would read
+    // as `(no change)`: print the witness in full instead (mirrors `agent_output.witness_diffable`).
+    same_keys && !hides_change(witness)
+}
+
+/// True if some field changes value (derived `PartialEq`: type-strict at every depth) while its
+/// printed form stays the same.
+fn hides_change(witness: &[Json]) -> bool {
+    witness.windows(2).any(|w| {
+        let prev = witness_state_items(&w[0]);
+        witness_state_items(&w[1]).iter().any(|(k, v)| {
+            prev.iter()
+                .find(|(pk, _)| pk == k)
+                .is_some_and(|(_, pv)| pv != v && json_scalar_py_str(pv) == json_scalar_py_str(v))
+        })
     })
 }
 
@@ -378,6 +394,10 @@ pub fn format_domain_witness(witness: &[Json], title: &str, full: bool) -> Resul
         }
         if rebuilt != full_tokens {
             return Err("internal error: witness diff compression is not lossless".to_string());
+        }
+        // Printed equality must mean value equality, or `(no change)` could hide a change.
+        if hides_change(witness) {
+            return Err("internal error: witness diff hides a change with an equal printed value".to_string());
         }
     }
     if let Some(ls) = loop_start {
@@ -563,5 +583,18 @@ mod tests {
             format_domain_witness(&w2, "T:", false).unwrap(),
             format_domain_witness(&w2, "T:", true).unwrap()
         );
+    }
+
+    #[test]
+    fn domain_witness_change_with_equal_printed_value_is_printed_in_full() {
+        // ["a","b"] and ["a, b"] both print `{a, b}`: the diff form would say `(no change)`.
+        let s = |x: &str| Json::Str(x.into());
+        let w = vec![
+            obj(&[("step", Json::Int(0)), ("xs", Json::Array(vec![s("a"), s("b")]))]),
+            obj(&[("step", Json::Int(1)), ("transition", s("t")), ("xs", Json::Array(vec![s("a, b")]))]),
+        ];
+        let text = format_domain_witness(&w, "T:", false).unwrap();
+        assert_eq!(text, format_domain_witness(&w, "T:", true).unwrap());
+        assert!(!text.contains(NO_CHANGE), "{text}");
     }
 }
