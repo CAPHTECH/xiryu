@@ -1,0 +1,24 @@
+# pre-commit hooks for xiryu (https://pre-commit.com).
+#
+# `language: system` runs the `xiryu` already on PATH, e.g. from
+#   mise use -g github:CAPHTECH/xiryu      (single release archive, bundled CaDiCaL)
+# or install.sh / install.ps1. See README "pre-commit".
+#
+# Usage in a consumer repository's .pre-commit-config.yaml:
+#   - repo: https://github.com/CAPHTECH/xiryu
+#     rev: vX.Y.Z
+#     hooks:
+#       - id: xiryu-check
+#
+# Any verdict other than VERIFIED (exit 0) fails the hook: VIOLATION 1, SPEC ERROR / ERROR 2,
+# INCONCLUSIVE / VACUOUS 3, REJECTED 4. Exclude `.xry` fragments that are only `include`d
+# by other specs (they are not complete specs on their own) with `exclude:`.
+- id: xiryu-check
+  name: xiryu check (.xry specs)
+  description: Verify changed .xry specs with xiryu (CaDiCaL + DRAT-certified kernel).
+  entry: xiryu check
+  language: system
+  files: \.xry$
+  types: [file]
+  pass_filenames: true
+  require_serial: false

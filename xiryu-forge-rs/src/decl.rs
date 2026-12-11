@@ -1942,6 +1942,13 @@ fn auto_discover_cadical() -> Result<PathBuf, String> {
         return Err(format!("XIRYU_CADICAL not found: {}", pb.display()));
     }
     let cad_bin = format!("cadical{}", std::env::consts::EXE_SUFFIX);
+    // Single release archive layout (Issue #24): `cadical` ships next to `xiryu-forge`.
+    if let Some(dir) = env::current_exe().ok().as_deref().and_then(Path::parent) {
+        let sib = dir.join(&cad_bin);
+        if sib.is_file() {
+            return Ok(sib);
+        }
+    }
     find_on_path(&cad_bin).ok_or_else(|| {
         "cadical not found (set XIRYU_CADICAL or install cadical on PATH)".to_string()
     })

@@ -2,9 +2,12 @@
 .SYNOPSIS
     Native Windows installer for xiryu (犀龍) — zero Python runtime required.
 .DESCRIPTION
-    Downloads SHA-256-verified prebuilt binaries (`xiryu.exe`, `xiryu-forge.exe`,
-    `xiryu-kernel.exe`, `xiryu-tt.exe`) or builds from source via Cargo, installing
-    them into `<Prefix>\bin`.
+    Downloads the SHA-256-verified single release archive `xiryu-windows-x86_64.zip`
+    (`xiryu.exe`, `xiryu-forge.exe`, `xiryu-kernel.exe`, `xiryu-tt.exe`, a static
+    `cadical.exe`, THIRD_PARTY_LICENSES, LICENSE) or builds from source via Cargo,
+    installing them into `<Prefix>\bin`. `xiryu.exe` uses the `cadical.exe` next to it,
+    so no PATH or XIRYU_CADICAL setup is needed. Releases up to v0.3.2 (split
+    `xiryu-kernels-*` / `xiryu-forge-*` zips without CaDiCaL) are still accepted.
 #>
 [CmdletBinding()]
 param(
@@ -35,7 +38,7 @@ function Fail([string]$Msg) {
 
 if ($Uninstall) {
     $BinDir = Join-Path $Prefix "bin"
-    foreach ($exe in @("xiryu.exe", "xiryu-forge.exe", "xiryu-kernel.exe", "xiryu-tt.exe")) {
+    foreach ($exe in @("xiryu.exe", "xiryu-forge.exe", "xiryu-kernel.exe", "xiryu-tt.exe", "cadical.exe", "THIRD_PARTY_LICENSES", "LICENSE")) {
         $p = Join-Path $BinDir $exe
         if (Test-Path $p) {
             Remove-Item -Force $p
@@ -161,21 +164,33 @@ else {
     New-Item -ItemType Directory -Force -Path $Tmp | Out-Null
     try {
         $SumsPath = Join-Path $Tmp "SHA256SUMS.txt"
-        $KZip = Join-Path $Tmp "xiryu-kernels-windows-x86_64.zip"
-        $FZip = Join-Path $Tmp "xiryu-forge-windows-x86_64.zip"
         Say "Downloading prebuilt Windows binaries from $Base..."
         Fetch-Asset "$Base/SHA256SUMS.txt" $SumsPath
-        Fetch-Asset "$Base/xiryu-kernels-windows-x86_64.zip" $KZip
-        Verify-ZipSha256 $SumsPath $KZip "xiryu-kernels-windows-x86_64.zip"
-        Safe-ExtractZip $KZip $BinDir @("xiryu-kernel.exe", "xiryu-tt.exe")
-
-        $ForgeEntry = Get-Sha256Entry $SumsPath "xiryu-forge-windows-x86_64.zip"
-        if (-not $ForgeEntry) {
-            Fail "missing SHA-256 entry for xiryu-forge-windows-x86_64.zip in SHA256SUMS.txt"
+        $SingleName = "xiryu-windows-x86_64.zip"
+        if (Get-Sha256Entry $SumsPath $SingleName) {
+            # Single release archive (Issue #24): CLI, kernels and a bundled static cadical.exe.
+            $SZip = Join-Path $Tmp $SingleName
+            Fetch-Asset "$Base/$SingleName" $SZip
+            Verify-ZipSha256 $SumsPath $SZip $SingleName
+            Safe-ExtractZip $SZip $BinDir @("xiryu.exe", "xiryu-forge.exe", "xiryu-kernel.exe", "xiryu-tt.exe", "cadical.exe", "THIRD_PARTY_LICENSES", "LICENSE")
         }
-        Fetch-Asset "$Base/xiryu-forge-windows-x86_64.zip" $FZip
-        Verify-ZipSha256 $SumsPath $FZip "xiryu-forge-windows-x86_64.zip"
-        Safe-ExtractZip $FZip $BinDir @("xiryu.exe", "xiryu-forge.exe") @("xiryu-forge.exe")
+        else {
+            # Releases up to v0.3.2: split kernel / forge zips, CaDiCaL installed separately.
+            Say "No single $SingleName in this release; using legacy split archives"
+            $KZip = Join-Path $Tmp "xiryu-kernels-windows-x86_64.zip"
+            $FZip = Join-Path $Tmp "xiryu-forge-windows-x86_64.zip"
+            Fetch-Asset "$Base/xiryu-kernels-windows-x86_64.zip" $KZip
+            Verify-ZipSha256 $SumsPath $KZip "xiryu-kernels-windows-x86_64.zip"
+            Safe-ExtractZip $KZip $BinDir @("xiryu-kernel.exe", "xiryu-tt.exe")
+
+            $ForgeEntry = Get-Sha256Entry $SumsPath "xiryu-forge-windows-x86_64.zip"
+            if (-not $ForgeEntry) {
+                Fail "missing SHA-256 entry for xiryu-forge-windows-x86_64.zip in SHA256SUMS.txt"
+            }
+            Fetch-Asset "$Base/xiryu-forge-windows-x86_64.zip" $FZip
+            Verify-ZipSha256 $SumsPath $FZip "xiryu-forge-windows-x86_64.zip"
+            Safe-ExtractZip $FZip $BinDir @("xiryu.exe", "xiryu-forge.exe") @("xiryu-forge.exe")
+        }
     }
     finally {
         if (Test-Path $Tmp) { Remove-Item -Recurse -Force $Tmp }
@@ -196,6 +211,16 @@ if (-not (Test-Path $XiryuExe)) {
 $VerOut = & $XiryuExe --version
 if ($LASTEXITCODE -ne 0) { Fail "xiryu.exe --version failed" }
 Say "Verified native Windows CLI: $VerOut"
+$CadicalExe = Join-Path $BinDir "cadical.exe"
+if ($env:XIRYU_CADICAL) {
+    Say "Using CaDiCaL from XIRYU_CADICAL: $env:XIRYU_CADICAL"
+}
+elseif (Test-Path $CadicalExe) {
+    Say "Using bundled CaDiCaL: $CadicalExe"
+}
+elseif (-not (Get-Command cadical.exe -ErrorAction SilentlyContinue)) {
+    Warn "CaDiCaL SAT solver was not found (XIRYU_CADICAL, cadical.exe next to xiryu.exe, or PATH); set XIRYU_CADICAL before running verification commands"
+}
 
 if ($InstallSkill -and $IsLocalCheckout) {
     $SkillDest = if ($env:XIRYU_SKILL_DIR) { $env:XIRYU_SKILL_DIR } else { Join-Path $HOME ".agents\skills\xiryu" }
