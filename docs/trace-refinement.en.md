@@ -10,7 +10,7 @@ python3 xiryu.py trace refine --jsonl --strict-obs --check-properties examples/t
 python3 xiryu.py trace refine --json SPEC.xry obs.toml run.json     # one compact JSON line for agents
 ```
 
-`trace refine` checks that traces recorded from an implementation (raw JSON snapshots, one per step) refine an abstract `.xry` spec. It is the dynamic counterpart of [`xiryu refine`](refinement.en.md): instead of a design spec, the lower level is a finite set of observed runs, and instead of `map.txt`, a projection `obs.toml` maps each raw JSON snapshot to the abstract variables. This is Phase 1 of issue #29 (serial traces only; concurrent/linearizability checking, LCOV source attestation and the stdio driver are later phases).
+`trace refine` checks that traces recorded from an implementation (raw JSON snapshots, one per step) refine an abstract `.xry` spec. It is the dynamic counterpart of [`xiryu refine`](refinement.en.md): instead of a design spec, the lower level is a finite set of observed runs, and instead of `map.txt`, a projection `obs.toml` maps each raw JSON snapshot to the abstract variables. This is Phase 1 of issue #29 (serial traces; concurrent histories are checked for linearizability with `--concurrent`, see [trace-concurrent.en.md](trace-concurrent.en.md); LCOV source attestation and the stdio driver are later phases).
 
 **Assurance.** A pass is `CONFORMS`: every given trace is explained by the spec. It is not a proof (`refine` proves `REFINES` for all design states with DRAT certificates; `trace refine` only covers the observed runs), and by default it does not check the spec's properties (`--check-properties` checks `forbid` along every explanation, see below): prove them on the spec with `check`, and use refinement transitivity (implementation trace ⊑ `.xry` ⊑ requirements) to carry them over. The checker is pure Python; it runs CaDiCaL and `xiryu-kernel` only for a `.dsl` spec's translation validation (`--domain`) and for `--emit-certificate`.
 
@@ -36,7 +36,7 @@ Passive E2E logs also record requests the implementation refused. Each step may 
 
 A rejected step narrows the belief set to the states where the guard is false. If the guard holds in every belief state the reason is `REJECTION_GUARD_TRUE` (the spec would have applied the request: an over-rejecting implementation); if the guard is false somewhere but the abstract state changed, `REJECTED_STATE_CHANGED`. Step 0 must not carry `action` or an `outcome` other than `applied`; `rejected` without `action`, or any other value, is an error (exit 2). Rejected steps are never counted as action or transition coverage; they are counted as negative coverage (`coverage.rejected_steps`, `coverage.actions_rejected`: actions seen rejected in a refining trace).
 
-This step schema (`state` + `action` + `outcome`) is the one #29 Phase 3 builds on: a concurrent operation record will add an interval and arguments/response to the same `action` / `outcome` fields, so `applied` / `rejected` keep the meaning above (applied = the spec action fired; rejected = guard false, state unchanged) and `error` stays an immediate violation.
+This step schema (`state` + `action` + `outcome`) is the one #29 Phase 3 builds on: a concurrent operation record (`--concurrent`, [trace-concurrent.en.md](trace-concurrent.en.md)) adds an interval (`start_seq`, `end_seq`) and `args` / `response` to the same `action` / `outcome` fields, so `applied` / `rejected` keep the meaning above (applied = the spec action fired; rejected = guard false, state unchanged) and `error` stays an immediate violation.
 
 ### `partition_by`: logs with several entities
 
@@ -164,4 +164,4 @@ Trust: the kernel checks the proof; the projection and the CNF encoding are untr
 
 ## Not implemented
 
-Liveness/fairness on lassos, LCOV source attestation, concurrent (interval) traces and the stdio driver are not implemented (#29 Phases 2–4).
+Liveness/fairness on lassos, LCOV source attestation and the stdio driver are not implemented (#29 Phases 2 and 4). Concurrent (interval) histories are checked with `--concurrent` ([trace-concurrent.en.md](trace-concurrent.en.md)); without it, an interval record is an unknown key (exit 2).

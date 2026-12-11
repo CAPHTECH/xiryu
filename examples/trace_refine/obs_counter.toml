@@ -1,0 +1,17 @@
+# Projection for concurrent histories of the counter service (`trace refine --concurrent`).
+schema = "xiryu-obs/v1"
+
+# Quiescent snapshots of the service state.
+[map]
+ctr = "$.counter"
+closed = "$.closed"
+
+# An applied `inc` returns the counter value right after its own increment: it fixes `ctr` in the
+# abstract state right after the operation's linearization point.
+[op.inc]
+post = { ctr = "$.response.value" }
+# A rejected `inc` answers {"error": "closed"}: the counter was closed at its linearization point.
+rejected = { closed = '$.response.error == "closed"' }
+
+# `close` has no arguments and no response body.
+[op.close]

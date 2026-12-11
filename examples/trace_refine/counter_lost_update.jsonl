@@ -1,0 +1,4 @@
+{"seq": 0, "state": {"counter": 0, "closed": false}}
+{"id": "a", "action": "inc", "start_seq": 1, "end_seq": 4, "response": {"value": 1}}
+{"id": "b", "action": "inc", "start_seq": 2, "end_seq": 3, "response": {"value": 1}}
+{"seq": 5, "state": {"counter": 1, "closed": false}}
