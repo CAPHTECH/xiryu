@@ -9,6 +9,7 @@ import re
 import sys
 from typing import Any
 
+import annotation_reader
 import bmc_compiler as bc
 import domain_tv
 import mutator
@@ -985,17 +986,19 @@ def _prop_json_item(
     body_expr: str,
     is_inv: bool,
     witness_trigger_step: int | None = None,
+    annotations: annotation_reader.SpecAnnotations | None = None,
 ) -> dict[str, Any]:
     sl = resolved_lines[line_idx]
+    ann = annotations.by_property.get((entry.kind, entry.index)) if annotations is not None else None
     return {
         "positional_id": entry.id,
-        "id": None,
+        "id": ann.id if ann is not None else None,
         "kind": "invariant" if is_inv else entry.kind,
         "index": entry.index,
         "expr": body_expr,
-        "doc_label": None,
-        "ref": [],
-        "src": [],
+        "doc_label": ann.doc_label if ann is not None else None,
+        "ref": list(ann.ref) if ann is not None else [],
+        "src": list(ann.src) if ann is not None else [],
         "file": sl.file,
         "line": sl.line_no,
         "witness_trigger_step": witness_trigger_step,
@@ -1007,6 +1010,7 @@ def _check_safety_properties(
     states: list[dict[str, Any]],
     prop_meta: list[tuple[int, mutator.PropertyEntry, str, bool]],
     resolved_lines: list[bc.SourceLine],
+    annotations: annotation_reader.SpecAnnotations | None = None,
 ) -> tuple[int | None, list[dict[str, Any]]]:
     forbid_meta = [item for item in prop_meta if item[1].kind == "forbid"]
     for t, st in enumerate(states):
@@ -1014,7 +1018,17 @@ def _check_safety_properties(
         for idx, f_ast in enumerate(spec.forbids):
             if domain_tv._eval_a(f_ast, st, None):
                 line_idx, entry, body_expr, is_inv = forbid_meta[idx]
-                violated.append(_prop_json_item(resolved_lines, line_idx, entry, body_expr, is_inv, None))
+                violated.append(
+                    _prop_json_item(
+                        resolved_lines,
+                        line_idx,
+                        entry,
+                        body_expr,
+                        is_inv,
+                        None,
+                        annotations=annotations,
+                    )
+                )
         if violated:
             return t, violated
     return None, []
@@ -1026,6 +1040,7 @@ def _check_liveness_properties(
     loop_start: int,
     prop_meta: list[tuple[int, mutator.PropertyEntry, str, bool]],
     resolved_lines: list[bc.SourceLine],
+    annotations: annotation_reader.SpecAnnotations | None = None,
 ) -> list[dict[str, Any]]:
     ev_meta = [item for item in prop_meta if item[1].kind == "eventually"]
     ae_meta = [item for item in prop_meta if item[1].kind == "always_eventually"]
@@ -1035,7 +1050,17 @@ def _check_liveness_properties(
     for idx, ev_ast in enumerate(spec.eventuallies):
         if all(not domain_tv._eval_a(ev_ast, st, None) for st in states):
             line_idx, entry, body_expr, is_inv = ev_meta[idx]
-            violated.append(_prop_json_item(resolved_lines, line_idx, entry, body_expr, is_inv, None))
+            violated.append(
+                _prop_json_item(
+                    resolved_lines,
+                    line_idx,
+                    entry,
+                    body_expr,
+                    is_inv,
+                    None,
+                    annotations=annotations,
+                )
+            )
 
     for idx, (trig, goal) in enumerate(spec.always_eventuallies):
         witness_t0: int | None = None
@@ -1047,7 +1072,17 @@ def _check_liveness_properties(
                     break
         if witness_t0 is not None:
             line_idx, entry, body_expr, is_inv = ae_meta[idx]
-            violated.append(_prop_json_item(resolved_lines, line_idx, entry, body_expr, is_inv, witness_t0))
+            violated.append(
+                _prop_json_item(
+                    resolved_lines,
+                    line_idx,
+                    entry,
+                    body_expr,
+                    is_inv,
+                    witness_t0,
+                    annotations=annotations,
+                )
+            )
 
     return violated
 
@@ -1090,6 +1125,7 @@ def check_trace(
     except (ValueError, IndexError, KeyError) as e:
         raise bc.XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
     prop_meta = mutator._extract_xry_properties(resolved_lines)
+    annotations = annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
 
     if fmt == "json":
         parsed = _parse_json_trace(trace_text)
@@ -1284,7 +1320,9 @@ def check_trace(
     steps_rep = _build_steps_report(n_states, input_actions, chosen_actions, inferred_flags, invalid_step=None)
 
     if not is_ltl:
-        bad_step, violated = _check_safety_properties(spec, states, prop_meta, resolved_lines)
+        bad_step, violated = _check_safety_properties(
+            spec, states, prop_meta, resolved_lines, annotations=annotations
+        )
         if violated:
             return {
                 "schema": SCHEMA_VERSION,
@@ -1341,7 +1379,9 @@ def check_trace(
             "violated_properties": [],
         }
 
-    violated_l = _check_liveness_properties(spec, states, loop_start, prop_meta, resolved_lines)
+    violated_l = _check_liveness_properties(
+        spec, states, loop_start, prop_meta, resolved_lines, annotations=annotations
+    )
     if violated_l:
         return {
             "schema": SCHEMA_VERSION,
@@ -1420,7 +1460,19 @@ def format_text_report(report: dict[str, Any]) -> str:
                 f"(loop_start={report['lasso_loop_start']}, closure_step={report['lasso_closure_step']}):"
             )
         for p in report["violated_properties"]:
-            lines.append(f"  {p['positional_id']} -- {p['kind']} {domain_tv.printable(p['expr'])}")
+            parts = [p["positional_id"]]
+            if p.get("id"):
+                parts.append(f"[{domain_tv.printable(p['id'])}]")
+            if p.get("doc_label"):
+                parts.append(domain_tv.printable(p["doc_label"]))
+            meta: list[str] = []
+            if p.get("ref"):
+                meta.append("ref: " + ", ".join(domain_tv.printable(r) for r in p["ref"]))
+            if p.get("src"):
+                meta.append("src: " + ", ".join(domain_tv.printable(s) for s in p["src"]))
+            if meta:
+                parts.append(f"({'; '.join(meta)})")
+            lines.append(f"  {' '.join(parts)} -- {p['kind']} {domain_tv.printable(p['expr'])}")
     return "\n".join(lines) + "\n"
 
 
