@@ -1,0 +1,15 @@
+# Waivers for `xiryu guard compose examples/guard --waivers examples/guard/waivers.toml` (schema
+# xiryu-guard-waivers/v1). Every waiver names a target (glob over the reported unit path), a check id
+# (or "*"), a reason, and optionally an expiry date (UTC); an expired waiver fails the run.
+schema = "xiryu-guard-waivers/v1"
+
+[[waiver]]
+target = "examples/guard/compose_unsafe/compose.yml"
+check = "compose.no-public-port"
+reason = "Local development stack only; the database is never deployed from this file (example)"
+expires = 2099-12-31
+
+[[waiver]]
+target = "examples/guard/compose_unsafe/*"
+check = "compose.healthcheck"
+reason = "The API image has no shell for a probe yet (example)"

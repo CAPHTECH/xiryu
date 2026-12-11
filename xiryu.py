@@ -14,7 +14,8 @@ def _needs_fixed_hashseed(argv: list[str]) -> bool:
         return False
     first_pos = next((a for a in argv if not a.startswith("-")), "")
     # argparse accepts unambiguous prefixes (`--dom approval_flow`, `--doma=...`).
-    return first_pos == "domain" or any(
+    # `guard` with a sql_migration pack runs the Python DSFL acceptance gate as well.
+    return first_pos in ("domain", "guard") or any(
         len(a.split("=", 1)[0]) >= 3 and "--domain".startswith(a.split("=", 1)[0]) for a in argv
     )
 
@@ -92,6 +93,9 @@ from runner import XiryuError, _read_input, print_check_result, run_pipeline, ru
 #   trace refine: CONFORMS 0, REFINEMENT_VIOLATED 1 (step not explained by an abstract action/stutter, rank),
 #                ERROR 2 (obs.toml/JSON/undefined path/type errors/budget), COVERAGE_INSUFFICIENT 3
 #                (--require-action-coverage), INVALID_TRACE 5 (MAP_NOT_TOTAL / UNMAPPED_FIELD projection failure)
+#   guard:       maximum over every (unit, check) result: VERIFIED / WAIVED 0, VIOLATION / expired waiver 1,
+#                SPEC ERROR / ERROR / DOMAIN MISMATCH and pack/waiver/argument errors 2, INCONCLUSIVE / VACUOUS 3,
+#                REJECTED 4 (docs/guard.en.md)
 
 
 def main() -> None:
@@ -688,6 +692,14 @@ def main() -> None:
         help="Exit 3 (COVERAGE_INSUFFICIENT) unless every spec action is the unique explanation of some step",
     )
 
+    import guard
+
+    p_guard = sub.add_parser(
+        "guard",
+        help="Extract + default policy + check in one command from a data-only pack (exit 0/1/2/3/4)",
+    )
+    guard.add_arguments(p_guard)
+
     args = parser.parse_args()
     try:
         _dispatch(args)
@@ -966,6 +978,11 @@ def _dispatch(args: argparse.Namespace) -> None:
         except ValueError as e:
             raise XiryuError(f"--llm-cmd cannot be split into a command line ({e}): {args.llm_cmd!r}") from e
         sys.exit(forge_from_requirements(args.requirements, args.out, llm_cmd))
+
+    elif args.cmd == "guard":
+        import guard
+
+        sys.exit(_domain_guard(lambda: guard.run_guard_cli(args, version=VERSION)))
 
     elif args.cmd == "trace":
         if args.trace_cmd == "check":
