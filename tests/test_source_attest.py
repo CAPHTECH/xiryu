@@ -196,6 +196,32 @@ class ExampleEndToEndTest(_ExampleCopy):
         self.assertIn("app/orders.py:22 -> app/orders.py:22 hits=0 NOT_EXECUTED", p.stdout)
 
 
+class TracerTest(unittest.TestCase):
+    def test_lambda_in_default_argument_does_not_count_as_a_call(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "app").mkdir()
+            (root / "app" / "lib.py").write_text(
+                "def never(v=(lambda: 0)()):\n    return v  # xiryu-anchor: never\n", encoding="utf-8"
+            )
+            (root / "run.py").write_text(
+                "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nimport app.lib\n",
+                encoding="utf-8",
+            )
+            _trace_lcov(root, "run.py", "c.lcov")
+            cov = sa.parse_lcov((root / "c.lcov").read_text(encoding="utf-8"), "c.lcov")["app/lib.py"]
+            self.assertEqual(cov.function_hits, {"never": 0, "<lambda>": 1})
+            spec = (
+                "mode bmc\nsteps 2\nvar x\ninit not x\n#: src: app/lib.py#fn:never\n"
+                "action go: not x => next.x\nforbid false\n"
+            )
+            obs = 'schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n'
+            trace = json.dumps({"steps": [{"state": {"x": False}}, {"action": "go", "state": {"x": True}}]})
+            rep = sa.attest(spec, obs, [("t", trace)], [("c.lcov", (root / "c.lcov").read_text(encoding="utf-8"))],
+                            base_dir=root, source_name="s.xry", src_root=root)
+            self.assertEqual(rep["status"], "UNATTESTED_SOURCE_EXECUTION", rep)
+
+
 # ------------------------------------------------------------------ small in-process cases
 SPEC = """\
 mode bmc
@@ -256,8 +282,8 @@ class AttestSemanticsTest(unittest.TestCase):
     def run_attest(self, steps, *, submit="svc.py#@submit", fast="svc.py#@fast", finish="svc.py#fn:finish", lcov=LCOV, src=None):
         def ann(v):
             return "" if v is None else f"#: src: {v}\n"
-        if src is not None:
-            (self.dir / "svc.py").write_text(src, encoding="utf-8")
+        # Always (re)write the source: a case of an error table must not inherit an earlier case's file.
+        (self.dir / "svc.py").write_text(SRC if src is None else src, encoding="utf-8", newline="")
         spec = SPEC.format(ann_submit=ann(submit), ann_fast=ann(fast), ann_finish=ann(finish))
         trace = json.dumps({"steps": [dict({"state": {"s": s}}, **({"action": a} if a else {})) for s, a in steps]})
         return sa.attest(
@@ -270,6 +296,7 @@ class AttestSemanticsTest(unittest.TestCase):
         self.assertEqual(rep["status"], "ATTESTED", rep)
         self.assertEqual(rep["exit_code"], 0)
         self.assertEqual(rep["unfired_actions"], ["fast_submit"])
+        self.assertTrue(rep["assurance"].startswith("dynamic evidence"), rep["assurance"])
 
     def test_possible_explanation_must_be_attested_too(self):
         # Without a label the step is explained by submit OR fast_submit; fast_submit never ran.
@@ -280,6 +307,8 @@ class AttestSemanticsTest(unittest.TestCase):
         self.assertEqual(acts["fast_submit"]["reason_code"], "SRC_NOT_EXECUTED")
         self.assertEqual(acts["submit"]["status"], "ATTESTED")
         self.assertEqual(rep["unattested_actions"], ["fast_submit"])
+        # Never overclaim on failure: the assurance text must not read as evidence of execution.
+        self.assertTrue(rep["assurance"].startswith("no attestation"), rep["assurance"])
 
     def test_wrong_label_is_caught_by_coverage(self):
         rep = self.run_attest([("D", None), ("S", "fast_submit"), ("F", "finish")])
@@ -325,6 +354,15 @@ class AttestSemanticsTest(unittest.TestCase):
             "missing source file": dict(submit="gone.py#@submit"),
             "stale LCOV": dict(lcov=LCOV.replace("DA:10,1\n", "DA:10,1\nDA:40,1\n").replace("LF:6\nLH:5", "LF:7\nLH:6")),
             "no function records": dict(lcov="SF:svc.py\nDA:2,1\nDA:10,1\nend_of_record\n"),
+            # Malformed locations are errors, never silently unchecked bare paths (next to a hit entry).
+            "trailing colon after line": dict(submit="svc.py#@submit svc.py:6:"),
+            "empty line before anchor": dict(submit="svc.py#@submit svc.py:#@fast"),
+            "non-numeric line": dict(submit="svc.py#@submit svc.py:six"),
+            # A function end line past the end of the file is stale coverage.
+            "FN end past EOF": dict(lcov=LCOV.replace("FN:9,finish", "FN:9,999,finish")),
+            "FNL end past EOF": dict(lcov=LCOV.replace("FN:9,finish\n", "FN:9,finish\n").replace(
+                "end_of_record", "end_of_record\nSF:svc.py\nFNL:0,9,999\nFNA:0,1,finish\nend_of_record", 1)),
+            "BRDA past EOF": dict(lcov=LCOV.replace("DA:1,1\n", "BRDA:50,0,0,1\nDA:1,1\n")),
         }
         for label, kw in cases.items():
             with self.subTest(label), self.assertRaises(sa.AttestError):
@@ -371,6 +409,11 @@ class LcovParserTest(unittest.TestCase):
         self.assertEqual(cov["b.py"].functions, {"g": {4}})
         self.assertEqual(cov["b.py"].function_hits, {"g": 0})
 
+    def test_ver_inside_section_and_comment_records(self):
+        # geninfo(1): section := TN? SF (coverpoint | VER | comment | blank)* end_of_record; `#comment` anywhere.
+        text = "#written by a tool\nTN:t\nSF:a.py\nVER:abc123\n#inside\nDA:1,1\nLF:1\nLH:1\nend_of_record\n#tail\n"
+        self.assertEqual(sa.parse_lcov(text, "x")["a.py"].lines, {1: 1})
+
     def test_brda_branch_expression_with_commas(self):
         sa.parse_lcov("SF:a.py\nBRDA:3,0,(a, b) true,1\nBRF:1\nBRH:1\nend_of_record\n", "x")
 
@@ -406,6 +449,8 @@ class LcovParserTest(unittest.TestCase):
             "BRH > BRF": "SF:a.py\nBRF:1\nBRH:2\nend_of_record\n",
             "empty SF": "SF:\nend_of_record\n",
             "TN inside record": "SF:a.py\nTN:x\nend_of_record\n",
+            "FN end before start": "SF:a.py\nFN:33,1,f\nend_of_record\n",
+            "FNL end before start": "SF:a.py\nFNL:0,33,1\nend_of_record\n",
             "huge count": "SF:a.py\nDA:1," + "1" * 5000 + "\nend_of_record\n",
             "huge line": "SF:a.py\nDA:" + "1" * 5000 + ",1\nend_of_record\n",
         }
@@ -420,6 +465,10 @@ class LcovParserTest(unittest.TestCase):
         self.assertEqual(sa.parse_src_entry("C:/w/b.py:7", "x").path, "C:/w/b.py")
         self.assertFalse(sa.parse_src_entry("https://h/x#L1", "x").checked)
         self.assertFalse(sa.parse_src_entry("a/b.py", "x").checked)
+        self.assertEqual(sa.parse_src_entry("C:/w/b.py", "x").kind, "path_only")
+        for bad in ("a/b.py:21:", "a/b.py:", "a/b.py:1:2:3", "a/b:c.py", "C:/w/b.py:x"):
+            with self.subTest(bad), self.assertRaises(sa.AttestError):
+                sa.parse_src_entry(bad, "x")
 
     def test_path_map(self):
         self.assertEqual(sa._apply_path_map("/app/x/y.py", [("/app", "/w")]), "/w/x/y.py")

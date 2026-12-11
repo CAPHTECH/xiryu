@@ -8,7 +8,10 @@ from an actual Python run without third-party packages:
 
 Every `*.py` under `DIR/app` is reported (unimported files with zero hits). Executable lines come from
 the compiled code objects (`co_lines`), hits from `sys.settrace` line events, functions from code
-objects (`FN`/`FNDA`, qualified names). `SF:` paths are POSIX paths relative to `--root`.
+objects (`FN`/`FNDA`, qualified names). `FNDA` counts how often that function's own code object was
+entered (a `call` trace event of exactly that code object, matched by start line *and* qualified name,
+so a lambda in a default argument on the `def` line does not count for the enclosing function; each
+generator/coroutine resume is an entry too). `SF:` paths are POSIX paths relative to `--root`.
 """
 from __future__ import annotations
 
@@ -36,7 +39,7 @@ def _static_info(path: Path) -> tuple[set[int], list[tuple[int, str]]]:
         lines.update(ln for _, _, ln in c.co_lines() if ln is not None and ln > 0)
         if c.co_name != "<module>":
             funcs.append((c.co_firstlineno, getattr(c, "co_qualname", c.co_name)))
-    return lines, sorted(funcs)
+    return lines, sorted(set(funcs))
 
 
 def main() -> int:
@@ -52,7 +55,7 @@ def main() -> int:
     targets = {str(p) for p in files}
     canon: dict[str, str | None] = {}
     hits: dict[tuple[str, int], int] = defaultdict(int)
-    calls: dict[tuple[str, int], int] = defaultdict(int)
+    calls: dict[tuple[str, int, str], int] = defaultdict(int)
 
     def local(frame, event, arg):
         if event == "line":
@@ -68,7 +71,8 @@ def main() -> int:
         if path is None:
             return None
         if event == "call" and frame.f_code.co_name != "<module>":
-            calls[(path, frame.f_code.co_firstlineno)] += 1
+            code = frame.f_code
+            calls[(path, code.co_firstlineno, getattr(code, "co_qualname", code.co_name))] += 1
         return local
 
     sys.dont_write_bytecode = True
@@ -88,9 +92,9 @@ def main() -> int:
         for first, name in funcs:
             out.append(f"FN:{first},{name}")
         for first, name in funcs:
-            out.append(f"FNDA:{calls.get((sp, first), 0)},{name}")
+            out.append(f"FNDA:{calls.get((sp, first, name), 0)},{name}")
         out.append(f"FNF:{len(funcs)}")
-        out.append(f"FNH:{sum(1 for first, _ in funcs if calls.get((sp, first), 0) > 0)}")
+        out.append(f"FNH:{sum(1 for first, name in funcs if calls.get((sp, first, name), 0) > 0)}")
         for ln in sorted(lines):
             out.append(f"DA:{ln},{hits.get((sp, ln), 0)}")
         out.append(f"LF:{len(lines)}")

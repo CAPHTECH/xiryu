@@ -71,6 +71,7 @@ _ANCHOR_MARKER_RE = re.compile(rf"(?<![\w-])xiryu-anchor:[ \t]*({_ANCHOR_NAME})(
 _LINE_SUFFIX_RE = re.compile(r"^(.*?):(\d+)(?::\d+)?$")
 _UINT_RE = re.compile(r"^[0-9]{1,19}$")  # bounded: int() of a 4300+ digit string raises ValueError
 _MAX_LINE_DIGITS = 9
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:(?=[/\\])")
 # Line terminators other than `\n` / `\r\n` that some coverage tools count as line breaks (Python: a lone CR;
 # JavaScript: U+2028 / U+2029). Line numbers would disagree with the coverage tool's, so refuse such sources.
 _FOREIGN_LINE_BREAK_RE = re.compile("\r(?!\n)|[\u2028\u2029\x85]")
@@ -87,6 +88,7 @@ class FileCoverage:
     functions: dict[str, set[int]] = field(default_factory=dict)  # name -> start lines
     function_hits: dict[str, int] = field(default_factory=dict)
     has_function_records: bool = False
+    referenced_lines: set[int] = field(default_factory=set)  # FN/FNL start+end, BRDA, MCDC lines (stale check)
 
     def merge(self, other: "FileCoverage") -> None:
         for ln, h in other.lines.items():
@@ -96,6 +98,7 @@ class FileCoverage:
         for name, h in other.function_hits.items():
             self.function_hits[name] = self.function_hits.get(name, 0) + h
         self.has_function_records = self.has_function_records or other.has_function_records
+        self.referenced_lines |= other.referenced_lines
 
 
 _LCOV_KEYS = frozenset({
@@ -135,7 +138,7 @@ def parse_lcov(text: str, name: str) -> dict[str, FileCoverage]:
     for ln_no, raw in enumerate(text.split("\n"), start=1):
         line = raw.strip()
         where = f"{name}:{ln_no}"
-        if not line:
+        if not line or line.startswith("#"):  # blank and `#comment` records may appear anywhere
             continue
         if line == "end_of_record":
             if sf is None or rec is None:
@@ -171,7 +174,9 @@ def parse_lcov(text: str, name: str) -> dict[str, FileCoverage]:
         key, sep, val = line.partition(":")
         if not sep or key not in _LCOV_KEYS:
             raise AttestError(f"{where}: unknown LCOV record {domain_tv.printable(line[:60])!r}")
-        if key in ("TN", "VER"):
+        if key == "VER":  # version ID: belongs inside a section (lcov 2.x); also tolerated before one; ignored
+            continue
+        if key == "TN":
             if sf is not None:
                 raise AttestError(f"{where}: `{key}:` inside an `SF:` record")
             continue
@@ -196,7 +201,10 @@ def parse_lcov(text: str, name: str) -> dict[str, FileCoverage]:
         elif key == "FN":
             parts = val.split(",", 2)
             if len(parts) == 3 and _UINT_RE.match(parts[1].strip()):
-                start, _end, fname = _pos(parts[0], "FN line", where), _pos(parts[1], "FN end line", where), parts[2]
+                start, end, fname = _pos(parts[0], "FN line", where), _pos(parts[1], "FN end line", where), parts[2]
+                if end < start:
+                    raise AttestError(f"{where}: `FN:` end line {end} is before its start line {start}")
+                rec.referenced_lines.add(end)
             else:
                 p2 = val.split(",", 1)
                 if len(p2) != 2:
@@ -227,7 +235,10 @@ def parse_lcov(text: str, name: str) -> dict[str, FileCoverage]:
                 raise AttestError(f"{where}: duplicate `FNL:` index {idx}")
             fnl[idx] = _pos(parts[1], "FNL line", where)
             if len(parts) == 3:
-                _pos(parts[2], "FNL end line", where)
+                end = _pos(parts[2], "FNL end line", where)
+                if end < fnl[idx]:
+                    raise AttestError(f"{where}: `FNL:` end line {end} is before its start line {fnl[idx]}")
+                rec.referenced_lines.add(end)
             rec.has_function_records = True
         elif key == "FNA":
             parts = val.split(",", 2)
@@ -247,7 +258,7 @@ def parse_lcov(text: str, name: str) -> dict[str, FileCoverage]:
             parts = val.split(",")
             if len(parts) < 4:
                 raise AttestError(f"{where}: malformed `BRDA:` record {val!r} (expected line,block,branch,taken)")
-            _pos(parts[0], "BRDA line", where)
+            rec.referenced_lines.add(_pos(parts[0], "BRDA line", where))
             blk = parts[1].strip()
             _uint(blk[1:] if blk.startswith("e") else blk, "BRDA block", where)
             if not ",".join(parts[2:-1]).strip():  # lcov 2.x branch expressions may contain commas
@@ -259,7 +270,7 @@ def parse_lcov(text: str, name: str) -> dict[str, FileCoverage]:
             parts = val.split(",")
             if len(parts) < 2:
                 raise AttestError(f"{where}: malformed `MCDC:` record {val!r}")
-            _pos(parts[0], "MCDC line", where)
+            rec.referenced_lines.add(_pos(parts[0], "MCDC line", where))
         else:  # LF LH FNF FNH BRF BRH
             if key in counts:
                 raise AttestError(f"{where}: duplicate `{key}:` in one record")
@@ -344,6 +355,13 @@ def parse_src_entry(entry: str, action: str) -> SrcLocation:
     m = _LINE_SUFFIX_RE.match(before)
     line: int | None = None
     path = before
+    if ":" in _WIN_DRIVE_RE.sub("", m.group(1) if m else before, count=1):
+        # Only `:LINE` / `:LINE:COL` (and a leading Windows drive) may put a `:` in a location: anything else
+        # (`a.py:21:`, `a.py:`, `a.py:x`) is a malformed location, never a silently unchecked bare path.
+        raise AttestError(
+            f"action `{action}`: `src: {entry}`: malformed location (use `path`, `path:LINE[:COL]`, "
+            "`path#@NAME` or `path#fn:NAME`)"
+        )
     if m:
         digits = m.group(2)
         if not (digits.isascii() and len(digits) <= _MAX_LINE_DIGITS):
@@ -437,6 +455,7 @@ def _locate(
         # An LCOV taken from an older/longer version of the file cannot be matched by line.
         too_far = [ln for ln in cov.lines if ln > len(lines)]
         too_far += [ln for starts in cov.functions.values() for ln in starts if ln > len(lines)]
+        too_far += [ln for ln in cov.referenced_lines if ln > len(lines)]
         if too_far:
             raise AttestError(
                 f"{ctx}: LCOV refers to line {max(too_far)} but {loc.path!r} has {len(lines)} line(s); "
@@ -507,6 +526,15 @@ def _fired_actions(refine_report: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return fired
 
 
+def _assurance(status: str) -> str:
+    if status == STATUS_ATTESTED:
+        return ("dynamic evidence that every checked `#: src:` location of every fired action has hits > 0 in the "
+                "supplied coverage; not a proof that these executions produced the traces")
+    if status == STATUS_UNATTESTED:
+        return "no attestation: some fired action (or every step) lacks executed source evidence; not a proof of anything"
+    return "no attestation: source execution not judged because a trace does not refine the spec; not a proof"
+
+
 def attest(
     spec_text: str,
     obs_text: str,
@@ -548,7 +576,7 @@ def attest(
         "status": None,
         "exit_code": None,
         "reason_code": None,
-        "assurance": "dynamic evidence that the observed run executed the annotated source; not a proof",
+        "assurance": None,
         "check_init": bool(check_init),
         "refinement": refinement,
         "lcov": {
@@ -565,8 +593,8 @@ def attest(
     if refine_report["status"] in ("INVALID_TRACE", "REFINEMENT_VIOLATED"):
         st = refine_report["status"]
         # Not judged: fired actions are only established on conforming traces.
-        return {**base, "status": st, "exit_code": EXIT_CODES[st], "actions": None, "unattested_actions": None,
-                "unfired_actions": None}
+        return {**base, "status": st, "exit_code": EXIT_CODES[st], "assurance": _assurance(st),
+                "actions": None, "unattested_actions": None, "unfired_actions": None}
 
     fired = _fired_actions(refine_report)
     sources = _SourceFiles(base_dir.resolve() if base_dir is not None else None)
@@ -609,6 +637,7 @@ def attest(
         "status": status,
         "exit_code": EXIT_CODES[status],
         "reason_code": reason,
+        "assurance": _assurance(status),
         "actions": actions,
         "unattested_actions": unattested,
         "unfired_actions": [a for a in action_names if a not in fired],

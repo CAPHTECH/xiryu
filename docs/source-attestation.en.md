@@ -33,7 +33,8 @@ xiryu trace attest SPEC OBS TRACE... --lcov PATH [--lcov PATH ...]
 ```
 
 `SPEC`, `OBS`, `TRACE...`, `--jsonl` and `--no-check-init` mean exactly what they mean for
-`trace refine`; the refinement is run first and unchanged.
+`trace refine`. All `--lcov` inputs are read and parsed first, so a malformed LCOV is exit 2 whatever
+the traces say; then the refinement runs unchanged, and only then are `#: src:` locations resolved.
 
 1. If some trace is `INVALID_TRACE` (exit 5) or `REFINEMENT_VIOLATED` (exit 1), that is the result and
    source execution is not judged (`actions` is `null`).
@@ -63,8 +64,12 @@ fired actions:
 | `path#fn:NAME` | `FNDA` (or `FNA`) hits of the LCOV function `NAME` | follows edits; uses the coverage tool's own symbol names (e.g. `OrderService.pay` from Python, mangled names from some compilers) |
 | URL (`://`), bare `path` | not checked (listed as `UNCHECKED`) | |
 
-Any other `#anchor` (for example `#L42`), `path:LINE#anchor` and a line number that is not ASCII
-digits (at most 9) are errors for a fired action, so a location is never silently ignored.
+A bare `path` is an entry without `#` and without any `:` (apart from a leading Windows drive such
+as `C:/`). Everything else must be one of the checked forms: a `:` that is not exactly `:LINE` or
+`:LINE:COL` at the end (`a.py:21:`, `a.py:`, `a.py:x`, `a.py:1:2:3`, `a:b.py`), any other `#anchor`
+(for example `#L42`), `path:LINE#anchor` and a line number that is not ASCII digits (at most 9) are
+errors for a fired action, so a malformed location is never silently treated as an unchecked bare
+path.
 
 Source files are read as UTF-8 and split at LF (CRLF is fine). A file that contains another line
 break (a lone CR, U+2028, U+2029, U+0085) is an error: some coverage tools count those as line breaks,
@@ -76,7 +81,9 @@ instrumented: a marker on a comment-only line is `NOT_INSTRUMENTED`. Do not anch
 `function` header lines: many languages execute them at import time, so they are hit even when the
 action never ran (in `examples/source_attest/mock.lcov` the `def approve` line has a hit while the
 method body has none). `#fn:` uses the function hit count exactly as the coverage tool reports it;
-with `tests/lcov_tracer.py` that is the number of calls, but check what your tool counts (a tool that
+with `tests/lcov_tracer.py` it is the number of times that function's own body was entered (calls,
+plus resumes for generators; a lambda in a default argument on the `def` line counts for the lambda,
+not for the function), but check what your tool counts (a tool that
 marks a function hit when its definition runs would make `#fn:` as weak as a `def`-line anchor) and
 prefer `#@NAME` when in doubt. A function hit is in any case coarser than a line inside it.
 
@@ -84,11 +91,14 @@ prefer `#@NAME` when in doubt. A function hit is in any case coarser than a line
 
 `--lcov PATH` may be repeated (e.g. the test-runner process and an API server in a container); the
 hits of all inputs are summed per file and line. Records: `TN`, `VER`, `SF`, `DA`, `FN`, `FNDA`,
-`FNF`, `FNH`, `FNL`, `FNA` (lcov 2.x), `BRDA`, `BRF`, `BRH`, `MCDC`, `LF`, `LH`, `end_of_record`.
+`FNF`, `FNH`, `FNL`, `FNA` (lcov 2.x), `BRDA`, `BRF`, `BRH`, `MCDC`, `LF`, `LH`, `end_of_record`, plus
+blank lines and `#comment` lines anywhere. `VER:` (a per-file version ID, inside a section in lcov
+2.x; also tolerated before one) is accepted and ignored. `TN:` must come before its `SF:`.
 
 Parsing is fail-closed (exit 2, no report, no `--json-out`): unknown records, records outside
 `SF:` ... `end_of_record`, a missing `end_of_record` (truncated file), a file without any record,
-non-integer or negative counts and numbers longer than 19 digits, `FNDA`/`FNA` for an undeclared
+non-integer or negative counts and numbers longer than 19 digits, an `FN`/`FNL` end line before its
+start line, `FNDA`/`FNA` for an undeclared
 function, `LF` / `LH` that disagree with the `DA` records, and `FNF` that disagrees with the `FN`
 records (`FNH` is compared with the `FNDA` hits when every function name is unique; with lcov 2.x
 `FNL`/`FNA` records only `FNH <= FNF` is checked). `BRDA` is validated but not used:
@@ -111,7 +121,8 @@ error; bare paths and URLs are not opened.
 ### Stale coverage
 
 The LCOV must be produced from the same source revision as the annotations. `trace attest` rejects
-(exit 2) an LCOV that refers to a line or function start past the end of the current file and a
+(exit 2) an LCOV that refers past the end of the current file (a `DA`, `BRDA` or `MCDC` line, or a
+function start or end line) and a
 `src:` line past the end of the file, but it cannot detect every edit (an insertion that keeps the
 file long enough is invisible). Generate the coverage and run `trace attest` in the same CI job.
 
