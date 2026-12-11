@@ -78,15 +78,15 @@ $ echo $?
 | 方法 | 導入されるもの | Python |
 | :--- | :--- | :--- |
 | `mise use -g github:CAPHTECH/xiryu` | 単一リリースアーカイブ: ネイティブ `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・同梱 `cadical` | **ネイティブ** のコマンドには不要。**委譲** のコマンドはさらにチェックアウト（`XIRYU_HOME`）も必要 |
-| `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh`（Linux / macOS） | 同じアーカイブと `~/.local/share/xiryu` のチェックアウト。`~/.local/bin/xiryu` のラッパが `XIRYU_HOME` をそこに設定 | **委譲** のコマンドに Python 3.10+ |
+| `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh`（Linux / macOS） | 同じアーカイブと `~/.local/share/xiryu` のチェックアウト。`~/.local/bin/xiryu` のラッパが `XIRYU_HOME` をそこに設定 | **委譲** のコマンドに Python 3.11+ |
 | `install.ps1 -Prebuilt`（ネイティブ Windows） | 同じアーカイブ（`xiryu-windows-x86_64.zip`）を `%LOCALAPPDATA%\xiryu\bin` に | mise と同じ |
-| `git clone` ＋ `./install.sh` または `cargo build --release` | チェックアウト内の `install.sh` は `cargo` があればソースからビルドし、なければビルド済みバイナリを取得（`--build-from-source` でソースビルドを強制） | `xiryu.py` に Python 3.10+ |
+| `git clone` ＋ `./install.sh` または `cargo build --release` | チェックアウト内の `install.sh` は `cargo` があればソースからビルドし、なければビルド済みバイナリを取得（`--build-from-source` でソースビルドを強制） | `xiryu.py` に Python 3.11+ |
 
 **ネイティブ** と **委譲** の意味は [ネイティブ `xiryu` と `python3 xiryu.py`](#ネイティブ-xiryu-と-python3-xiryupy) を参照してください。
 
 ### 必要な環境
 * 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（`arm64` / `x86_64`）・ネイティブ Windows（`x86_64-pc-windows-msvc` — コアの `.xry`・宣言的 `.toml` DSFL・`tt_bridge`・上限付きのライブ Python DSFL に対応）。Windows で `apt install cadical`・`install.sh`・`fork` 並列の Python DSFL ゲート・HMAC ゲートキャッシュが必要な場合は、引き続き **WSL2（Ubuntu / Debian）** を推奨します
-* Python 3.10+（標準ライブラリのみ・`pip` 依存なし）: `python3 xiryu.py`、ネイティブバイナリがそこへ委譲するコマンド、テストスイートにだけ必要です。リリースアーカイブのネイティブバイナリは Python を必要としません。
+* Python 3.11+（標準ライブラリのみ・`pip` 依存なし）: `python3 xiryu.py`、ネイティブバイナリがそこへ委譲するコマンド、テストスイートにだけ必要です。リリースアーカイブのネイティブバイナリは Python を必要としません。
 * CaDiCaL SATソルバ — 単一リリースアーカイブ（`mise`・`install.sh --prebuilt`・`install.ps1`）には、固定リビジョンから静的ビルドした `cadical`（MIT、`THIRD_PARTY_LICENSES` 参照）が `xiryu` と同じディレクトリに**同梱**されるため、別途の導入は不要です。それ以外の場合は macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`
   * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に実行中のネイティブ `xiryu` / `xiryu-forge` と同じディレクトリの `cadical`（`cadical.exe`。Python ランナーは解決済み `xiryu-kernel` と同じディレクトリ）から、最後に `PATH` 上の `cadical` から探します
     （例: `export XIRYU_CADICAL=/opt/cadical/bin/cadical`）。見つからない場合は1行のエラーを出して終了コード2で終了します。
@@ -100,7 +100,7 @@ xiryu --version
 xiryu check path/to/spec.xry
 ```
 
-v0.3.2 の次のリリース以降、GitHub Releases はプラットフォームごとに**1 つのアーカイブ** `xiryu-<platform>.tar.gz`（Windows は `xiryu-windows-x86_64.zip`）と `SHA256SUMS.txt`（mise が検証）を配布します。アーカイブはサブディレクトリなしで `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・固定リビジョンの `cadical`（Windows は `.exe`）・`THIRD_PARTY_LICENSES`（CaDiCaL の MIT ライセンス）・`LICENSE` を含みます。Linux 版は musl の完全静的リンクなので Alpine や古い glibc のディストリビューションでも動き、macOS の `cadical` はシステムライブラリのみにリンクしたユニバーサルバイナリです。`xiryu` は同じディレクトリの `cadical`・`xiryu-kernel`・`xiryu-tt` を使うので、任意の場所に展開してそのディレクトリに `PATH` を通すだけでも同じです。リリースワークフローは、展開したアーカイブだけ（`PATH` や `XIRYU_*` のソルバなし）で `.xry` の `xiryu check` が通ることを確認しています。ネイティブ CLI が `xiryu.py` に委譲するコマンド（[ネイティブ `xiryu` と `python3 xiryu.py`](#ネイティブ-xiryu-と-python3-xiryupy) 参照）は引き続きリポジトリのチェックアウト（`XIRYU_HOME`）と Python 3.10+ が必要です。v0.3.2 以前のリリースは分割アーカイブ（`xiryu-kernels-*` / `xiryu-forge-*`）しかないため mise では使えません（`install.sh` を使ってください）。短縮名 `mise use xiryu` には後述「配布チャネル」の登録が必要です。
+v0.3.2 の次のリリース以降、GitHub Releases はプラットフォームごとに**1 つのアーカイブ** `xiryu-<platform>.tar.gz`（Windows は `xiryu-windows-x86_64.zip`）と `SHA256SUMS.txt`（mise が検証）を配布します。アーカイブはサブディレクトリなしで `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・固定リビジョンの `cadical`（Windows は `.exe`）・`THIRD_PARTY_LICENSES`（CaDiCaL の MIT ライセンス）・`LICENSE` を含みます。Linux 版は musl の完全静的リンクなので Alpine や古い glibc のディストリビューションでも動き、macOS の `cadical` はシステムライブラリのみにリンクしたユニバーサルバイナリです。`xiryu` は同じディレクトリの `cadical`・`xiryu-kernel`・`xiryu-tt` を使うので、任意の場所に展開してそのディレクトリに `PATH` を通すだけでも同じです。リリースワークフローは、展開したアーカイブだけ（`PATH` や `XIRYU_*` のソルバなし）で `.xry` の `xiryu check` が通ることを確認しています。ネイティブ CLI が `xiryu.py` に委譲するコマンド（[ネイティブ `xiryu` と `python3 xiryu.py`](#ネイティブ-xiryu-と-python3-xiryupy) 参照）は引き続きリポジトリのチェックアウト（`XIRYU_HOME`）と Python 3.11+ が必要です。v0.3.2 以前のリリースは分割アーカイブ（`xiryu-kernels-*` / `xiryu-forge-*`）しかないため mise では使えません（`install.sh` を使ってください）。短縮名 `mise use xiryu` には後述「配布チャネル」の登録が必要です。
 
 ### macOS Gatekeeper（未署名バイナリ）
 
@@ -138,7 +138,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 
 ## ネイティブ `xiryu` と `python3 xiryu.py`
 
-`python3 xiryu.py`（Python 3.10+、標準ライブラリのみ）はすべてのコマンドを実装しています。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（Unix では、子プロセスがシグナル N で終了した場合は `128 + N`）。チェックアウトは `XIRYU_HOME`（`install.sh` のラッパが設定）か、バイナリの上位ディレクトリにある `xiryu.py` から、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.10+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがってリリースアーカイブだけ（mise、`install.ps1`）で動くのはネイティブの行だけです。ネイティブの行は `xiryu.py` と同じ判定・終了コード・出力を返すことを目標にしており、`tests/test_rust_*_parity.py` で `xiryu.py` との差分テストをしています（それらのテストが扱うケースについて）。委譲の行は `xiryu.py` そのものです。
+`python3 xiryu.py`（Python 3.11+、標準ライブラリのみ）はすべてのコマンドを実装しています。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（Unix では、子プロセスがシグナル N で終了した場合は `128 + N`）。チェックアウトは `XIRYU_HOME`（`install.sh` のラッパが設定）か、バイナリの上位ディレクトリにある `xiryu.py` から、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.11+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがってリリースアーカイブだけ（mise、`install.ps1`）で動くのはネイティブの行だけです。ネイティブの行は `xiryu.py` と同じ判定・終了コード・出力を返すことを目標にしており、`tests/test_rust_*_parity.py` で `xiryu.py` との差分テストをしています（それらのテストが扱うケースについて）。委譲の行は `xiryu.py` そのものです。
 
 <!-- cli-coverage:begin -->
 | コマンド | ネイティブ `xiryu` | 補足 |
@@ -169,6 +169,8 @@ cd xiryu-kernel && cargo build --release && cd ..
 
 `sql_migration` Python DSFL（`.sqlm`）は Python DSFL（`domains/sql_migration/`: `translator.py`・`reference.py`・1-step DRAT 翻訳検証）のまま維持し、宣言的 `.toml` へは落としません。Python なしで動かすには、別途の完全なコンパイラ移植が必要です。`tests/test_cli_coverage.py` がこの表を両 CLI と照合します: `xiryu.py --help` とネイティブ `--help` のサブコマンド、各行についてネイティブバイナリが本当に自分で実行するか `xiryu.py` に渡すか（引数と終了コードを記録するスタブ `xiryu.py` を使用）、チェックアウトがないときの終了コード 2 のメッセージ。
 
+両 CLI で、`--auto-steps` は次の引数が整数のときだけそれを `MAX` とします（`check --auto-steps spec.dsl` は `--auto-steps 32 spec.dsl` の意味）。ネイティブの行の `--help` は、チェックアウトの有無にかかわらず使い方を表示して終了コード 0 で終わります。`--domain NAME`（パスでない名前）は、カレントディレクトリに `NAME` というファイルやディレクトリがあっても `domains/NAME/` か組み込みテンプレート `NAME` を指します（手元のスキーマを使うには `./NAME` か `.toml` のパスを書きます）。
+
 ## 終了コード
 
 状態行（`[xiryu] Result: ...`）も読んでください。状態ごとの詳細は [結果と終了コード](#結果と終了コード)。
@@ -188,7 +190,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `domain list`, `domain init`, `domain extract`, `domain sql-extract` | 完了 | | エラー | | | |
 <!-- exit-codes:end -->
 
-`trace check --expect-violation` は 0 と 1 を入れ替えます（`INVALID_TRACE` は 5 のまま）。コマンドライン引数の誤りはどのコマンドでも終了コード 2 です。Unix では、ネイティブバイナリは、委譲した `xiryu.py` がシグナル N で終了した場合に終了コード `128 + N` を返します。
+`trace check --expect-violation` は 0 と 1 を入れ替えます（`INVALID_TRACE` は 5 のまま）。コマンドライン引数の誤りはどのコマンドでも終了コード 2 です。Unix では、ネイティブバイナリは、委譲した `xiryu.py` がシグナル N で終了した場合に終了コード `128 + N` を返します。ネイティブプロセスに送られた SIGTERM・SIGINT・SIGHUP はその子プロセスに転送され、ネイティブプロセスも同じシグナルで終了するので、`kill -TERM <ネイティブの PID>` はシェル上で 143 になり、`xiryu.py` は残りません。Windows ではネイティブバイナリが子プロセスを Job Object（閉じると終了させる設定）に入れ、ネイティブプロセスの終了とともに子プロセスも終了させます。ただしこれはベストエフォートです。Job Object を作れない場合や子プロセスを割り当てられない場合（例: ネイティブプロセスがそれを許さない Job の中で動いている）は、子プロセスは Job Object なしで動き、ネイティブプロセスが `taskkill /F` などで強制終了されると残ることがあります。
 
 ## CI ガード: `xiryu guard` と GitHub Action
 

@@ -214,6 +214,20 @@ def is_declarative_domain(target: str, domains_dir: Path = DOMAINS_DIR) -> Path 
         return None
     p = Path(target)
     looks_like_path = target.endswith(".toml") or "/" in target or os.sep in target
+    # A bare name resolves against the checkout first (`domains/<name>/`, then the bundled templates), so a
+    # file or directory in the current directory that happens to be named `config_policy` / `sql_migration`
+    # cannot replace the bundled DSFL (the native binary also resolves names before the CWD; it tries the template
+    # before `domains/<name>/domain.toml`, which differs only if `domains/` has a template's name). Only a name that is
+    # neither falls back to `./<name>/domain.toml`; give an explicit path (`./x`, `x.toml`) to use a local one.
+    if not looks_like_path and _DOMAIN_NAME_RE.fullmatch(target):
+        dom_toml = domains_dir / target / "domain.toml"
+        if dom_toml.is_file():
+            return dom_toml
+        if (domains_dir / target).exists():
+            return None
+        tmpl = TEMPLATES_DIR / f"{target}.toml"
+        if tmpl.is_file():
+            return tmpl
     if looks_like_path or p.exists():
         if p.is_dir():
             dom_toml = p / "domain.toml"
@@ -224,15 +238,6 @@ def is_declarative_domain(target: str, domains_dir: Path = DOMAINS_DIR) -> Path 
         if p.suffix == ".toml":
             return p
         return None
-    if _DOMAIN_NAME_RE.fullmatch(target):
-        dom_toml = domains_dir / target / "domain.toml"
-        if dom_toml.is_file():
-            return dom_toml
-        if (domains_dir / target).exists():
-            return None
-        tmpl = TEMPLATES_DIR / f"{target}.toml"
-        if tmpl.is_file():
-            return tmpl
     return None
 
 
