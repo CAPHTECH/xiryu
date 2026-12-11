@@ -454,6 +454,22 @@ def trace_scope_contract(report: dict) -> tuple[str, str]:
     n = len(report.get("steps") or [])
     status = report.get("status")
     unmodeled = "runs other than this trace, anything not declared in the spec"
+    if not report.get("check_init", True) and status in ("CONFORMS", "PROPERTY_VIOLATED"):
+        # --no-check-init: the first state was not checked against `init`, so the trace is
+        # only a path of the transition relation, not an established (reachable) run.
+        unmodeled = "whether the first state satisfies init or is reachable, " + unmodeled
+        if status == "CONFORMS":
+            return (
+                f"this one trace ({n} states) follows the spec's transitions from an unchecked first state "
+                "(--no-check-init: init and reachability not established), not a proof about other runs",
+                unmodeled,
+            )
+        return (
+            f"this one trace ({n} states) follows the spec's transitions from an unchecked first state "
+            "(--no-check-init: init and reachability not established) and violates a property, "
+            "not a proof about other runs",
+            unmodeled,
+        )
     if status == "CONFORMS":
         return (f"this one trace ({n} states) conforms to the spec, not a proof about other runs", unmodeled)
     if status == "PROPERTY_VIOLATED":

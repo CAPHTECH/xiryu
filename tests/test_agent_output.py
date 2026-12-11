@@ -272,6 +272,31 @@ class ScopeContractUnitTest(unittest.TestCase):
                 if status in ("VERIFIED", "INCONCLUSIVE") and mode in ("bmc", "ltl", "induction", "ltl_complete"):
                     self.assertTrue("5" in scope or "k=6" in scope, scope)
 
+    def test_trace_scope_does_not_claim_a_run_without_init_check(self):
+        # `init not a` makes every reachable state have a=false, so [a=true, a=true] is not a run
+        # of the spec. With --no-check-init the scope must not say it is one.
+        spec = "mode bmc\nsteps 1\nvar a\ninit not a\naction step: true => next.a == a\nforbid a\n"
+        trace = json.dumps({"steps": [{"state": {"a": True}}, {"state": {"a": True}, "action": "step"}]})
+        with tempfile.TemporaryDirectory() as tmp:
+            sp, tp = _write(tmp, "s.xry", spec), _write(tmp, "t.json", trace)
+            proc = run_cli("trace", "check", "--no-check-init", "--json", sp, tp)
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            doc = json.loads(proc.stdout)
+            self.assertEqual((doc["status"], doc["check_init"]), ("PROPERTY_VIOLATED", False))
+            self.assertNotIn("is a run of the spec", doc["scope"])
+            self.assertIn("init and reachability not established", doc["scope"])
+            self.assertIn("not a proof", doc["scope"])
+            self.assertTrue(doc["unmodeled"].startswith("whether the first state satisfies init"), doc["unmodeled"])
+            # Same trace with init checked is rejected outright (not a run of the spec).
+            self.assertEqual(run_cli("trace", "check", "--json", sp, tp).returncode, 5)
+        for status in ("CONFORMS", "PROPERTY_VIOLATED"):
+            with self.subTest(status=status):
+                checked, _ = ao.trace_scope_contract({"status": status, "steps": [1], "check_init": True})
+                unchecked, unm = ao.trace_scope_contract({"status": status, "steps": [1], "check_init": False})
+                self.assertNotIn("not established", checked)
+                self.assertIn("init and reachability not established", unchecked)
+                self.assertIn("whether the first state satisfies init", unm)
+
     def test_fault_injection_overclaiming_contract_is_caught(self):
         def overclaim(status, mode, steps, phase="", trace_len=None):
             return ("unbounded: every reachable state", "nothing")
