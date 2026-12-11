@@ -1,0 +1,53 @@
+# Notes for coding agents
+
+Entry point for agents working in this repository. Details live in the linked docs; this file only lists what
+you need to run and what you must not break.
+
+## CI flow ([docs/ci.en.md](docs/ci.en.md))
+
+Pull requests run only a light tier. The complete verification set (full Python suites in both modes, the 11
+DSFL domain gates, Windows, the 5-platform release build) runs after merge, on every push to `main`. A PR that is
+green has therefore **not** been through the full set. Before opening or updating a PR, build the kernels and run
+what the PR tier runs:
+
+```sh
+(cd xiryu-kernel && cargo build --release && XIRYU_REQUIRE_CADICAL=1 cargo test)
+(cd xiryu-forge-rs && cargo build --release && cargo test --workspace)
+PYTHONDONTWRITEBYTECODE=1 XIRYU_REQUIRE_RUST_FORGE=1 python3 tests/run_tests.py --smoke
+PYTHONDONTWRITEBYTECODE=1 XIRYU_NO_RUST_FORGE=1 python3 tests/run_tests.py --smoke
+```
+
+If the change touches the TCB (`xiryu-kernel/`, which holds `xiryu-kernel` and `xiryu-tt`, or `xiryu-proof/`),
+also run what the PR's `verify-tcb` job and the Lean job run (needs `elan`; the toolchain is pinned in
+`xiryu-proof/lean-toolchain`):
+
+```sh
+(cd xiryu-proof && lean XiryuSoundness.lean && lean XiryuTTSoundness.lean)
+python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000
+```
+
+## Local verification ladder (non-trivial changes)
+
+1. The PR-tier commands above.
+2. The `main`-tier Python suite, in both modes:
+   `PYTHONDONTWRITEBYTECODE=1 XIRYU_REQUIRE_RUST_FORGE=1 python3 tests/run_tests.py --fast` and
+   `PYTHONDONTWRITEBYTECODE=1 XIRYU_NO_RUST_FORGE=1 python3 tests/run_tests.py --fast`.
+3. When DSFL / domain code changes (`domains/`, `xiryu-forge/domain*.py`):
+   `python3 xiryu.py domain check sql_migration` and `python3 xiryu.py domain check approval_flow`.
+
+Tests that need CaDiCaL find it on `PATH` or through `XIRYU_CADICAL` (path to a `cadical` executable); set it when
+`cadical` is not on `PATH`. CI requires `skipped=0` in every Python run, so a skip is a failure there.
+
+## Red `main`
+
+When CI on `main` fails, restore green first (fix forward or revert) before merging anything else. Releases (`v*`
+tags) are cut only from a green `main` commit. Procedure: [docs/ci.en.md](docs/ci.en.md#red-main).
+
+## Invariants not to break
+
+* Kernel verdicts, exit codes and output contracts (`[xiryu] Result:` lines, `--json` schemas, the skill's
+  "Agent quick contract" in `skills/xiryu/SKILL.md`). The exit codes are listed in README "Exit codes".
+* The README tables between `<!-- cli-coverage:begin -->` (native / delegated coverage) and
+  `<!-- exit-codes:begin -->`, and the 60-second demo block, in both `README.md` and `README.ja.md`, must match the
+  CLIs; `tests/test_cli_coverage.py` checks this.
+* No scheduled (cron) CI: do not add a `schedule:` trigger to any workflow.

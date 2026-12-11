@@ -415,8 +415,12 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         self.assertIn("build_cadical.sh windows", text)
         self.assertIn("sha256sum xiryu-*.tar.gz xiryu-*.zip > SHA256SUMS.txt", text)
         self.assertNotIn("xiryu-kernels-", text, "legacy split archives must no longer be produced")
-        # Pull requests only build and verify; publishing needs a tag / dispatch.
-        self.assertIn("if: github.event_name != 'pull_request'", text)
+        # Pushes to main only build and verify (docs/ci.en.md); publishing needs a tag push or a dispatch with a tag.
+        self.assertIn(
+            "if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))"
+            " || (github.event_name == 'workflow_dispatch' && (inputs.tag != '' || github.ref_type == 'tag'))",
+            text,
+        )
         try:
             import yaml  # type: ignore
         except ImportError:

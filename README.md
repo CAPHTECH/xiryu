@@ -447,6 +447,8 @@ The CaDiCaL round-trip test in `cargo test` is skipped (with a `SKIP:` message) 
 
 GitHub Actions CI (`.github/workflows/ci.yml`) runs exact-hash Cargo-cached `XIRYU_REQUIRE_CADICAL=1 cargo test` + `cargo build --release` (no broad `restore-keys` fallback on `target/`) across parallel verification jobs, `python3 tests/run_tests.py --fast` (`skipped=0`), DSFL gate unit smoke checks (`test_domain_dsl.py -k GateUnitTest`), targeted 1-step DRAT translation validation tests (`test_domain_tv.py`), and `domain check` across all 11 DSFL domain gates (9 declarative `.toml` gates — `workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`, `order_flow.toml`, `peterson_dsl.toml`, `approval_declarative.toml` — plus bounded `approval_flow` and `sql_migration`) on every `push` to `main`, `pull_request`, and `workflow_dispatch`, plus an exhaustive `full-suite` job (`python3 tests/run_tests.py`, full `domain check approval_flow` & `domain check sql_migration`, and `tests/differential`) running only on manual `workflow_dispatch` (there are no scheduled runs).
 
+**CI tiers:** pull requests run only a light subset; the jobs above and the 5-platform release build run on every push to `main`. [docs/ci.en.md](docs/ci.en.md) describes the tiers, the local commands and what to do when `main` is red, and takes precedence over the event lists in this section.
+
 ---
 
 ## Practical Showcase Examples (`examples/`, indexed in [`examples/README.md`](examples/README.md))
