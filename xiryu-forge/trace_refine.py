@@ -44,6 +44,9 @@ MAX_REACH_WORK = 300_000  # candidate evaluations for the reachable-transition d
 
 STUTTER = "<stutter>"
 TRANS = "<trans>"
+REJECTED = "<rejected>"  # a step with outcome "rejected": guard false, abstract state unchanged
+
+OUTCOMES = ("applied", "rejected", "error")
 
 REASON_ASSUME_VIOLATED = "ASSUME_VIOLATED"
 REASON_INIT_VIOLATED = "INIT_VIOLATED"
@@ -54,6 +57,11 @@ REASON_STUTTER_NOT_DECREASING = "STUTTER_NOT_DECREASING"
 REASON_RANK_NEGATIVE = "RANK_NEGATIVE"
 REASON_MAP_NOT_TOTAL = "MAP_NOT_TOTAL"
 REASON_UNMAPPED_FIELD = "UNMAPPED_FIELD"
+REASON_OUTCOME_ERROR = "OUTCOME_ERROR"
+REASON_REJECTION_GUARD_TRUE = "REJECTION_GUARD_TRUE"
+REASON_REJECTED_STATE_CHANGED = "REJECTED_STATE_CHANGED"
+REASON_FORBID_REACHED = "FORBID_REACHED"
+REASON_REJECTED_RANK_INCREASED = "REJECTED_RANK_INCREASED"
 
 _DEC_CTX = decimal.Context(
     prec=200,
@@ -771,9 +779,13 @@ class ObsConfig:
     reject_unmapped: bool
     patterns: tuple[tuple[Any, ...], ...]  # referenced `$` paths (each covers its subtree) + ignore patterns
     targets: dict[str, _Target] = field(default_factory=dict)
+    read_patterns: tuple[tuple[Any, ...], ...] = ()  # referenced `$` paths only
+    ignore_patterns: tuple[tuple[Any, ...], ...] = ()
+    partition_by: tuple | None = None  # `$...` path node
+    audit: list[dict[str, str]] = field(default_factory=list)  # static soundness findings
 
 
-_OBS_TOP_KEYS = frozenset({"schema", "hidden", "rank", "@rank", "unmapped_fields", "ignore", "map", "ghost"})
+_OBS_TOP_KEYS = frozenset({"schema", "hidden", "rank", "@rank", "unmapped_fields", "ignore", "map", "ghost", "partition_by"})
 _GHOST_KEYS = frozenset({"type", "range", "values", "init", "next"})
 
 
@@ -927,7 +939,7 @@ class _Naming:
         }
 
     def act(self, name: str | None) -> str | None:
-        if name is None or name in (STUTTER, TRANS):
+        if name is None or name in (STUTTER, TRANS, REJECTED):
             return name
         return self.action_display.get(name, name)
 
@@ -1036,9 +1048,21 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
         rank_ast = _Parser(doc[rank_key], f"{source} rank", ghosts=ghost_names, allow_ghost=True, allow_prev=False).parse_full()
         _check_syms(rank_ast, _Target("int", (0,)), f"{source} rank")
 
-    patterns: list[tuple[Any, ...]] = []
+    partition_ast = None
+    if "partition_by" in doc:
+        pb = doc["partition_by"]
+        if not isinstance(pb, str):
+            raise ObsError(f"{source}: `partition_by` must be a JSON path string")
+        partition_ast = _Parser(pb, f"{source} partition_by", ghosts=frozenset(), allow_ghost=False, allow_prev=False).parse_full()
+        if partition_ast[0] != "path" or partition_ast[1] != "$" or not partition_ast[2]:
+            raise ObsError(f"{source}: `partition_by` must be a `$.field...` path (not `$` itself)")
+
+    read: list[tuple[Any, ...]] = []
     for ast in [*maps.values(), *(g.init for g in ghosts), *(g.next for g in ghosts)] + ([rank_ast] if rank_ast else []):
-        patterns.extend(_collect_patterns(ast))
+        read.extend(_collect_patterns(ast))
+    if partition_ast is not None:
+        read.append(partition_ast[2])
+    ignored: list[tuple[Any, ...]] = []
     ign = doc.get("ignore", [])
     if not isinstance(ign, list) or any(not isinstance(p, str) for p in ign):
         raise ObsError(f"{source}: `ignore` must be a list of JSON path strings")
@@ -1046,24 +1070,112 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
         ast = _Parser(p, f"{source} ignore {p!r}", ghosts=frozenset(), allow_ghost=False, allow_prev=False, allow_wild=True).parse_full()
         if ast[0] != "path" or ast[1] != "$":
             raise ObsError(f"{source}: ignore entry {p!r} must be a `$...` path")
-        patterns.append(ast[2])
+        ignored.append(ast[2])
 
+    hidden_t = tuple(h for h in (d.name for d in spec.decls) if h in hidden_raw)
+    show = (lambda x: naming.var_display[x]) if naming is not None else (lambda x: x)
+    audit = _static_audit(spec, maps, ghosts, rank_ast, hidden_t, unm, ign, ignored, show)
     return ObsConfig(
         maps=maps,
-        hidden=tuple(h for h in (d.name for d in spec.decls) if h in hidden_raw),
+        hidden=hidden_t,
         ghosts=tuple(ghosts),
         rank=rank_ast,
         reject_unmapped=(unm == "reject"),
-        patterns=tuple(patterns),
+        patterns=tuple(read + ignored),
         targets=targets,
+        read_patterns=tuple(read),
+        ignore_patterns=tuple(ignored),
+        partition_by=partition_ast,
+        audit=audit,
     )
+
+
+# ------------------------------------------------------------------ obs.toml soundness audit
+def _refs(node: tuple) -> tuple[bool, set[str]]:
+    """(reads the snapshot through `$` / `$prev`, ghost names read)."""
+    reads = False
+    ghosts: set[str] = set()
+    for n in _walk_nodes(node):
+        if n[0] == "path" and n[1] in ("$", "$prev"):
+            reads = True
+        elif n[0] == "ghost":
+            ghosts.add(n[1])
+    return reads, ghosts
+
+
+def _static_audit(spec, maps, ghosts, rank_ast, hidden, unm, ign_text, ignored, show) -> list[dict[str, str]]:
+    """Findings that can weaken what CONFORMS means (syntactic, per obs.toml; see the docs)."""
+    out: list[dict[str, str]] = []
+    # A ghost observes the implementation if its init/next reads the snapshot, directly or via another such ghost.
+    observing: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for g in ghosts:
+            if g.name in observing:
+                continue
+            r1, g1 = _refs(g.init)
+            r2, g2 = _refs(g.next)
+            if r1 or r2 or ((g1 | g2) & observing):
+                observing.add(g.name)
+                changed = True
+    for vname, ast in maps.items():
+        reads, gs = _refs(ast)
+        if not reads and not (gs & observing):
+            out.append({"code": "CONSTANT_PROJECTION", "severity": "warning",
+                        "detail": f"[map] {show(vname)} reads no JSON value (directly or through a ghost): its value never depends on the implementation"})
+    if rank_ast is not None:
+        reads, gs = _refs(rank_ast)
+        if not reads and not (gs & observing):
+            out.append({"code": "CONSTANT_PROJECTION", "severity": "warning",
+                        "detail": "`rank` reads no JSON value: StutterDecreases is decided by a constant"})
+    if hidden:
+        out.append({"code": "HIDDEN_VARIABLES", "severity": "info",
+                    "detail": f"not observed (belief tracking): {', '.join(show(h) for h in hidden)}"})
+        if 2 * len(hidden) > len(spec.decls):
+            out.append({"code": "EXCESSIVE_HIDDEN", "severity": "warning",
+                        "detail": f"{len(hidden)} of {len(spec.decls)} abstract variables are `hidden` (more than half are not observed)"})
+    if unm == "allow":
+        out.append({"code": "UNMAPPED_ALLOW", "severity": "warning",
+                    "detail": "unmapped_fields = \"allow\": JSON values no mapping reads are not reported"})
+    for text, pat in zip(ign_text, ignored):
+        if all(seg is WILD for seg in pat):
+            out.append({"code": "BROAD_IGNORE", "severity": "warning",
+                        "detail": f"ignore {text!r} matches every value at its depth (the whole snapshot below it is unchecked)"})
+    return out
+
+
+def _leaf_counts(raw: Any, read: tuple, ignored: tuple, acc: dict[str, int]) -> None:
+    """Count leaf values read by a mapping, covered only by `ignore`, or neither."""
+    def covered(path: tuple, pats: tuple) -> bool:
+        return any(
+            len(p) <= len(path) and all(ps is WILD or (type(ps) is type(s) and ps == s) for ps, s in zip(p, path))
+            for p in pats
+        )
+
+    stack: list[tuple[tuple, Any, str | None]] = [((), raw, None)]
+    while stack:
+        path, node, cls = stack.pop()
+        # `read` is inherited by the whole subtree; `ignored` is not final: a mapping may still read
+        # a value below an ignored prefix (`ignore = ["$.obj"]`, `x = "$.obj.x"`), and then it is read.
+        if cls != "read" and covered(path, read):
+            cls = "read"
+        elif cls is None and covered(path, ignored):
+            cls = "ignored"
+        if isinstance(node, dict) and node:
+            stack.extend((path + (k,), v, cls) for k, v in node.items())
+        elif isinstance(node, list) and node:
+            stack.extend((path + (i,), v, cls) for i, v in enumerate(node))
+        else:
+            acc[cls or "unmapped"] += 1
 
 
 # ------------------------------------------------------------------ Trace input
 @dataclass(frozen=True)
 class _RawTrace:
     name: str
-    steps: tuple[tuple[Any, str | None], ...]
+    steps: tuple[tuple[Any, str | None, str], ...]  # (raw state, action label, outcome)
+    partition: Any = None  # the `partition_by` key value, if split
 
 
 def _bounded_decimal(text: str) -> Decimal:
@@ -1073,39 +1185,69 @@ def _bounded_decimal(text: str) -> Decimal:
     return d
 
 
+def _reject_lone_surrogates(doc: Any, ctx: str) -> None:
+    """`\\ud800`-style escapes decode to lone surrogates, which are not Unicode text: they would pass
+    the check and then crash the UTF-8 report writer. Reject them as invalid input (exit 2)."""
+    stack = [doc]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            stack.extend(node.keys())
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, str):
+            try:
+                node.encode("utf-8")
+            except UnicodeEncodeError as e:
+                raise runner.XiryuError(f"{ctx}: invalid JSON (lone surrogate \\u{ord(node[e.start]):04x} is not Unicode text)") from None
+
+
 def _loads_raw(text: str, ctx: str) -> Any:
     try:
-        return json.loads(
+        doc = json.loads(
             text,
             object_pairs_hook=trace_check._strict_object_pairs_hook,
             parse_constant=trace_check._reject_bad_json_constant,
             parse_float=_bounded_decimal,
         )
+        _reject_lone_surrogates(doc, ctx)
+        return doc
     except RecursionError as e:
         raise runner.XiryuError(f"{ctx}: JSON nesting depth exceeded") from e
     except (ValueError, decimal.DecimalException) as e:
         raise runner.XiryuError(f"{ctx}: invalid JSON ({e})") from e
 
 
-def _step_record(obj: Any, idx: int, ctx: str) -> tuple[Any, str | None]:
+def _step_record(obj: Any, idx: int, ctx: str) -> tuple[Any, str | None, str]:
     if not isinstance(obj, dict):
         raise runner.XiryuError(f"{ctx}: step {idx} must be an object")
-    extra = sorted(set(obj) - {"state", "action"})
+    extra = sorted(set(obj) - {"state", "action", "outcome"})
     if extra:
         raise runner.XiryuError(f"{ctx}: step {idx} unknown key(s) {', '.join(extra)}")
     if "state" not in obj:
         raise runner.XiryuError(f"{ctx}: step {idx} must include `state` (the raw JSON snapshot)")
     act = obj.get("action")
+    if act is not None and not isinstance(act, str):
+        raise runner.XiryuError(f"{ctx}: step {idx} `action` must be a string or null")
+    outcome = obj.get("outcome", "applied")
+    if outcome not in OUTCOMES:
+        raise runner.XiryuError(f"{ctx}: step {idx} `outcome` must be one of {', '.join(OUTCOMES)}")
+    if outcome == "rejected" and act is None:
+        raise runner.XiryuError(f"{ctx}: step {idx} has outcome \"rejected\" but names no `action` (the rejected request)")
+    return obj["state"], act, outcome
+
+
+def _check_first_step(trace: "_RawTrace", ctx: str) -> None:
+    _, act, outcome = trace.steps[0]
     if act is not None:
-        if not isinstance(act, str):
-            raise runner.XiryuError(f"{ctx}: step {idx} `action` must be a string or null")
-        if idx == 0:
-            raise runner.XiryuError(f"{ctx}: step 0 must not specify an `action`")
-    return obj["state"], act
+        raise runner.XiryuError(f"{ctx}: step 0 must not specify an `action`")
+    if outcome != "applied":
+        raise runner.XiryuError(f"{ctx}: step 0 must not specify an `outcome` (it is the initial snapshot)")
 
 
-def parse_raw_trace(text: str, name: str, *, jsonl: bool) -> _RawTrace:
-    steps: list[tuple[Any, str | None]] = []
+def parse_raw_trace(text: str, name: str, *, jsonl: bool, partitioned: bool = False) -> _RawTrace:
+    steps: list[tuple[Any, str | None, str]] = []
     if jsonl:
         for ln_no, raw in enumerate(text.split("\n"), start=1):
             raw = raw.removesuffix("\r")
@@ -1126,7 +1268,37 @@ def parse_raw_trace(text: str, name: str, *, jsonl: bool) -> _RawTrace:
             steps.append(_step_record(item, idx, name))
     if not steps:
         raise runner.XiryuError(f"{name}: trace must contain at least 1 step")
-    return _RawTrace(name, tuple(steps))
+    out = _RawTrace(name, tuple(steps))
+    if not partitioned:
+        _check_first_step(out, name)
+    return out
+
+
+def split_partitions(trace: _RawTrace, key_path: tuple) -> list[_RawTrace]:
+    """`partition_by`: split an interleaved multi-entity trace into one trace per key value, keeping
+    the order of the records.  The key must be a string or an integer in every record, of one kind."""
+    groups: dict[Any, list[tuple[Any, str | None, str]]] = {}
+    kinds: set[str] = set()
+    for idx, rec in enumerate(trace.steps):
+        env = _Env(rec[0], None, {})
+        try:
+            key = _resolve_path(key_path, env)
+        except _Undefined as e:
+            raise runner.XiryuError(f"{trace.name}: record {idx}: `partition_by` path {e.path_text} is undefined") from None
+        if isinstance(key, bool) or not (isinstance(key, str) or isinstance(key, int)):
+            raise runner.XiryuError(
+                f"{trace.name}: record {idx}: `partition_by` value must be a string or an integer, got {_kind(key)}"
+            )
+        kinds.add(type(key).__name__)
+        if len(kinds) > 1:
+            raise runner.XiryuError(f"{trace.name}: record {idx}: `partition_by` values mix strings and integers (ambiguous)")
+        groups.setdefault(key, []).append(rec)
+    out = []
+    for key, recs in groups.items():
+        part = _RawTrace(f"{trace.name}[{json.dumps(key, ensure_ascii=False)}]", tuple(recs), key)
+        _check_first_step(part, part.name)
+        out.append(part)
+    return out
 
 
 # ------------------------------------------------------------------ Projection
@@ -1274,14 +1446,18 @@ def _check_one_trace(
     *,
     check_init: bool,
     naming: _Naming | None = None,
+    check_properties: bool = False,
+    leaves: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
     actions = {a.name: a for a in spec.actions}
+    names = tuple(d.name for d in spec.decls)
     n = len(trace.steps)
+    outs = [o for _, _, o in trace.steps]
 
     # Emitted (`.xry`) action of each step; a `.dsl` trace may name the domain label.
     xacts: list[str | None] = []
-    for t, (_, act) in enumerate(trace.steps):
+    for t, (_, act, _o) in enumerate(trace.steps):
         if act is not None:
             if not spec.actions:
                 raise runner.XiryuError(f"{trace.name}: step {t}: trace names action {act!r}, but the spec has no actions")
@@ -1299,11 +1475,20 @@ def _check_one_trace(
     step_info: list[dict[str, Any]] = []
     pair_budget = [MAX_PAIR_CHECKS]
 
-    def fail(reason: str, t: int, detail: str, *, item: str | None = None, observed=None, prev=None, status="REFINEMENT_VIOLATED"):
+    def fail(reason: str, t: int, detail: str, *, item: str | None = None, observed=None, prev=None,
+             status="REFINEMENT_VIOLATED", cands=None, stutter_ok=True):
+        diag_extra: dict[str, Any] = {}
+        if t > 0 and observed is not None and len(proj) > t:
+            before = proj[t - 1][0]
+            diag_extra["diff"] = {k: [before[k], v] for k, v in observed.items() if before.get(k) != v}
+        if prev is not None and cands is not None and outs[t] == "applied":
+            diag_extra["near_miss"] = near_miss(spec, prev, cands, xacts[t], stutter_ok)
         return {
             "_proj": proj,
             "_xacts": xacts,
+            "_outs": outs,
             "trace": trace.name,
+            "partition": trace.partition,
             "status": status,
             "reason_code": reason,
             "failed_step": t,
@@ -1315,6 +1500,8 @@ def _check_one_trace(
                 "observed": observed,
                 "prev_belief_size": len(prev) if prev is not None else None,
                 "prev_belief_sample": _sample(prev) if prev is not None else None,
+                "outcome": outs[t],
+                **diag_extra,
             },
             "steps": step_info,
         }
@@ -1322,13 +1509,19 @@ def _check_one_trace(
     prev_raw: Any = None
     prev_ghost: dict[str, Any] | None = None
     prev_rank: int | None = None
-    for t, (raw, act_label) in enumerate(trace.steps):
+    for t, (raw, act_label, outcome) in enumerate(trace.steps):
         act = xacts[t]
         where = f"{trace.name} step {t}"
+        if outcome == "error":
+            # The implementation reported an unexpected failure: an immediate violation (snapshot not projected).
+            return fail(REASON_OUTCOME_ERROR, t, f"step {t} has outcome \"error\" (unexpected implementation failure)",
+                        prev=beliefs[-1] if beliefs else None)
         try:
             image, ghost, rank_val = _project(obs, raw, prev_raw, prev_ghost, where)
         except _StepFailure as e:
             return fail(e.reason, t, e.detail, item=e.item, status="INVALID_TRACE")
+        if leaves is not None:
+            _leaf_counts(raw, obs.read_patterns, obs.ignore_patterns, leaves)
         proj.append((image, rank_val))
         if rank_val is not None and rank_val < 0:
             return fail(REASON_RANK_NEGATIVE, t, f"rank = {rank_val} < 0 (RankNonNeg)", observed=image)
@@ -1343,6 +1536,45 @@ def _check_one_trace(
             if not b0:
                 return fail(REASON_INIT_VIOLATED, 0, "no abstract state consistent with the observation satisfies `init`", observed=image)
             beliefs.append(b0)
+        elif outcome == "rejected":
+            # A rejected request: the action's guard is false and the abstract state is unchanged
+            # (a valid negative step; no StutterDecreases obligation).
+            prev_b = beliefs[-1]
+            if obs.rank is not None and rank_val is not None and prev_rank is not None and rank_val > prev_rank:
+                # A rejection may keep `rank` but not raise it: otherwise relabelling internal steps as
+                # rejections could reset StutterDecreases indefinitely.
+                return fail(REASON_REJECTED_RANK_INCREASED, t,
+                            f"`{act_label}` was rejected at step {t}, but rank increased ({prev_rank} -> {rank_val})",
+                            observed=image)
+            a_obj = actions[act]
+            index = {_state_key(c, names): j for j, c in enumerate(cands)}
+            step_edges = []
+            guard_false_seen = False
+            for i, s_ in enumerate(prev_b):
+                pair_budget[0] -= 1
+                if pair_budget[0] < 0:
+                    raise runner.XiryuError(
+                        f"{trace.name}: belief tracking exceeded {MAX_PAIR_CHECKS} state-pair checks (no verdict)"
+                    )
+                if domain_tv._eval_a(a_obj.guard, s_, None):
+                    continue
+                guard_false_seen = True
+                j = index.get(_state_key(s_, names))
+                if j is not None:
+                    step_edges.append((i, j, (REJECTED,)))
+            if not step_edges:
+                if not guard_false_seen:
+                    reason = REASON_REJECTION_GUARD_TRUE
+                    detail = (f"`{act_label}` was rejected at step {t}, but its guard holds in every abstract state of "
+                              f"step {t - 1} (the spec would apply it)")
+                else:
+                    reason = REASON_REJECTED_STATE_CHANGED
+                    detail = f"`{act_label}` was rejected at step {t}, but the abstract state changed"
+                return fail(reason, t, detail, observed=image, prev=prev_b, cands=None)
+            live = sorted({j for _, j, _ in step_edges})
+            remap = {j: k for k, j in enumerate(live)}
+            beliefs.append([cands[j] for j in live])
+            edges.append([(i, remap[j], labels) for i, j, labels in step_edges])
         else:
             prev_b = beliefs[-1]
             stutter_ok = obs.rank is None or (rank_val is not None and prev_rank is not None and rank_val < prev_rank)
@@ -1400,7 +1632,7 @@ def _check_one_trace(
                     reason, detail = REASON_EFFECT_MISMATCH, f"step {t - 1} -> {t} does not match `{act_label}` effect, auto-frame, or `trans`"
                 else:
                     reason, detail = REASON_NO_MATCHING_TRANSITION, f"step {t - 1} -> {t} is neither an abstract stutter nor any action/`trans` step"
-                return fail(reason, t, detail, observed=image, prev=prev_b)
+                return fail(reason, t, detail, observed=image, prev=prev_b, cands=cands, stutter_ok=stutter_ok)
             live = sorted({j for _, j, _ in step_edges})
             remap = {j: k for k, j in enumerate(live)}
             beliefs.append([cands[j] for j in live])
@@ -1409,6 +1641,7 @@ def _check_one_trace(
         step_info.append({
             "index": t,
             "action": act_label,
+            "outcome": outcome,
             "observed": image,
             "ghost": ghost,
             "rank": rank_val,
@@ -1437,16 +1670,143 @@ def _check_one_trace(
             info["explanations"] = all_labels
             info["certain_label"] = next(iter(label_sets))[0] if len(label_sets) == 1 and len(next(iter(label_sets))) == 1 else None
 
+    result_status, reason, failed, diag = "CONFORMS", None, None, None
+    property_warnings: list[dict[str, Any]] = []
+    if check_properties and spec.forbids:
+        # Direct check of the spec's `forbid` / `invariant` lines (their disjunction) on the explanations:
+        # the trace violates a property when every complete explanation (a path through the pruned
+        # belief graph) passes through a forbidden state.
+        def bad_forbids(st: dict[str, Any]) -> list[str]:
+            return [render_ast(f) for f in spec.forbids if domain_tv._eval_a(f, st, None)]
+
+        bad_at = [{k: bad_forbids(beliefs[t][k]) for k in alive[t]} for t in range(n)]
+        clean = {k for k in alive[0] if not bad_at[0][k]}
+        first_dead = 0 if not clean else None
+        for t in range(1, n):
+            if first_dead is not None:
+                break
+            clean = {j for i, j, _ in alive_edges[t] if i in clean and not bad_at[t][j]}
+            if not clean:
+                first_dead = t
+        if first_dead is not None:
+            t = first_dead
+            hit = sorted({f for k in alive[t] for f in bad_at[t][k]})
+            result_status, reason, failed = "PROPERTY_VIOLATED", REASON_FORBID_REACHED, t
+            diag = {"detail": (f"every explanation of steps 0..{t} passes through a state satisfying a "
+                               f"`forbid` / negated `invariant` (at step {t}: {'; '.join(hit) or 'earlier step'})"),
+                    "item": hit[0] if hit else None, "action": trace.steps[t][1], "observed": proj[t][0],
+                    "prev_belief_size": None, "prev_belief_sample": None, "outcome": outs[t],
+                    "explanation_sample": _sample([beliefs[t][k] for k in sorted(alive[t])])}
+        else:
+            for t in range(n):
+                hits = [k for k in alive[t] if bad_at[t][k]]
+                if hits:
+                    texts = sorted({f for k in hits for f in bad_at[t][k]})
+                    property_warnings.append({"step": t, "forbid": " | ".join(texts),
+                                              "detail": f"{len(hits)} of {len(alive[t])} explanations satisfy a forbid"})
+
     return {
         "_proj": proj,
         "_xacts": xacts,
+        "_outs": outs,
         "trace": trace.name,
-        "status": "CONFORMS",
-        "reason_code": None,
-        "failed_step": None,
-        "failing_prefix_length": None,
-        "diagnostic": None,
+        "partition": trace.partition,
+        "status": result_status,
+        "reason_code": reason,
+        "failed_step": failed,
+        "failing_prefix_length": None if failed is None else failed + 1,
+        "diagnostic": diag,
+        "property_warnings": property_warnings,
         "steps": step_info,
+    }
+
+
+# ------------------------------------------------------------------ Near-miss diagnostics
+MAX_NEAR_MISS_PAIRS = 20_000
+
+
+def render_ast(node) -> str:
+    """Readable text of a `.xry` boolean AST (emitted names for a `.dsl` spec)."""
+    if isinstance(node, bc.BoolConst):
+        return "true" if node.value else "false"
+    if isinstance(node, bc.LitNode):
+        name, val = node.atom
+        ref = f"next.{name}" if node.is_next else name
+        if val is None:
+            return ref if node.positive else f"not {ref}"
+        return f"{ref} {'==' if node.positive else '!='} {val}"
+    if isinstance(node, bc.ActionTaken):
+        return f"{'' if node.positive else 'not '}taken({node.name})"
+    if isinstance(node, bc.NotNode):
+        return f"not ({render_ast(node.sub)})"
+    if isinstance(node, bc.AndNode):
+        return " and ".join(f"({render_ast(x)})" if isinstance(x, (bc.OrNode, bc.ImpNode, bc.IffNode)) else render_ast(x) for x in node.items)
+    if isinstance(node, bc.OrNode):
+        return " or ".join(f"({render_ast(x)})" if isinstance(x, (bc.AndNode, bc.ImpNode, bc.IffNode)) else render_ast(x) for x in node.items)
+    if isinstance(node, bc.ImpNode):
+        return f"({render_ast(node.lhs)}) -> ({render_ast(node.rhs)})"
+    if isinstance(node, bc.IffNode):
+        return f"({render_ast(node.lhs)}) {'!=' if node.negated else '=='} ({render_ast(node.rhs)})"
+    return repr(node)
+
+
+def _conjuncts(node) -> list:
+    if isinstance(node, bc.AndNode):
+        return [c for x in node.items for c in _conjuncts(x)]
+    return [node]
+
+
+def _effect_core(a: bc.Action):
+    """The written effect without the automatic frame (`effect` = AND(written, unchanged(frame)) when framed)."""
+    if a.frame_vars and isinstance(a.effect, bc.AndNode) and len(a.effect.items) == 2:
+        return a.effect.items[0]
+    return a.effect
+
+
+def near_miss(spec: bc.Spec, prev: list[dict[str, Any]], cands: list[dict[str, Any]], act: str | None,
+              stutter_ok: bool) -> dict[str, Any] | None:
+    """The closest admissible-looking step: over (belief state, candidate, action) the fewest failing
+    guard / effect / frame / `trans` conjuncts.  Diagnostic only; it never affects a verdict."""
+    acts = [a for a in spec.actions if act is None or a.name == act]
+    if not acts:
+        return None
+    best: tuple | None = None
+    budget = MAX_NEAR_MISS_PAIRS
+    truncated = False
+    for s_ in prev[:MAX_REPORTED_BELIEF]:
+        for a in acts:
+            g_fail = [render_ast(g) for g in _conjuncts(a.guard) if not domain_tv._eval_a(g, s_, None)]
+            core = _conjuncts(_effect_core(a))
+            for c in cands:
+                budget -= 1
+                if budget < 0:
+                    truncated = True
+                    break
+                e_fail = [render_ast(e) for e in core if not domain_tv._eval_a(e, s_, c)]
+                f_fail = [v for v in a.frame_vars if s_[v] != c[v]]
+                t_fail = [render_ast(t_) for t_ in spec.transitions if not domain_tv._eval_a(t_, s_, c, action=a.name)]
+                blocked = 1 if (s_ == c and not stutter_ok) else 0
+                score = len(g_fail) + len(e_fail) + len(f_fail) + len(t_fail) + blocked
+                if best is None or score < best[0]:
+                    best = (score, a.name, s_, c, g_fail, e_fail, f_fail, t_fail, blocked)
+            if truncated:
+                break
+        if truncated:
+            break
+    if best is None:
+        return None
+    score, name, s_, c, g_fail, e_fail, f_fail, t_fail, blocked = best
+    return {
+        "action": name,
+        "mismatches": score,
+        "from": dict(s_),
+        "to": dict(c),
+        "failing_guard": g_fail,
+        "failing_effect": e_fail,
+        "frame_violations": f_fail,
+        "failing_trans": t_fail,
+        "stutter_without_rank_decrease": bool(blocked),
+        "searched": "truncated" if truncated else "complete over the reported belief sample",
     }
 
 
@@ -1536,6 +1896,8 @@ CERT_REASONS = frozenset({
     REASON_EFFECT_MISMATCH,
     REASON_NO_MATCHING_TRANSITION,
     REASON_STUTTER_NOT_DECREASING,
+    REASON_REJECTION_GUARD_TRUE,
+    REASON_REJECTED_STATE_CHANGED,
 })
 
 
@@ -1555,6 +1917,7 @@ def prefix_cnf(
     length: int,
     *,
     check_init: bool,
+    outs: list[str] | None = None,
 ) -> bc.CompiledCNF:
     """CNF that is satisfiable iff abstract states s_0..s_{length-1} explain the first `length` steps.
 
@@ -1612,6 +1975,11 @@ def prefix_cnf(
     same = bc._make_unchanged(names, decls)
     for t in range(1, length):
         act = xacts[t]
+        if outs is not None and outs[t] == "rejected":
+            # Rejected request: guard false in s, abstract state unchanged, no rank obligation.
+            a = next(x for x in spec.actions if x.name == act)
+            assert_ast(bc._make_and((bc._neg_ast(a.guard), same)), t - 1)
+            continue
         if act is not None:
             a = next(x for x in spec.actions if x.name == act)
             step = bc._make_and((a.guard, a.effect, *spec.transitions))
@@ -1639,6 +2007,7 @@ def _replay_explanation(
     states: list[dict[str, Any]],
     *,
     check_init: bool,
+    outs: list[str] | None = None,
 ) -> str | None:
     """Re-check a decoded SAT model with the concrete evaluator; returns a problem or None."""
     user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
@@ -1653,6 +2022,10 @@ def _replay_explanation(
     for t in range(1, len(states)):
         s, c = states[t - 1], states[t]
         same = s == c
+        if outs is not None and outs[t] == "rejected":
+            if not same or domain_tv._eval_a(actions[xacts[t]].guard, s, None):
+                return f"rejected step {t} is not admissible"
+            continue
         if same and not _stutter_ok(obs, proj, t):
             return f"step {t} repeats the state without a rank decrease"
 
@@ -1723,7 +2096,7 @@ def certify_failure(
     reason = result["reason_code"]
     if result["status"] != "REFINEMENT_VIOLATED" or reason not in CERT_REASONS:
         return {"status": "NOT_APPLICABLE", "detail": f"no belief-set certificate for {reason or result['status']}"}
-    proj, xacts = result["_proj"], result["_xacts"]
+    proj, xacts, outs = result["_proj"], result["_xacts"], result["_outs"]
     length = result["failing_prefix_length"]
     if len(proj) != length:
         raise runner.XiryuError("trace refine: failing prefix and projections disagree (no certificate)")
@@ -1731,18 +2104,18 @@ def certify_failure(
     if length >= 2:
         # The one-step-shorter prefix has a non-empty belief set: its CNF must be satisfiable, and
         # the decoded states must replay as an explanation (guards the encoder against over-constraint).
-        shorter = prefix_cnf(spec, obs, proj, xacts, length - 1, check_init=check_init)
+        shorter = prefix_cnf(spec, obs, proj, xacts, length - 1, check_init=check_init, outs=outs)
         status, trace, _loop, _detail = runner._solve_and_certify(shorter)
         if status != "SAT" or trace is None:
             raise runner.XiryuError(
                 f"trace refine: the explainable prefix of length {length - 1} encodes as {status} "
                 "(encoder/checker disagreement; no certificate)"
             )
-        problem = _replay_explanation(spec, obs, proj, xacts, trace, check_init=check_init)
+        problem = _replay_explanation(spec, obs, proj, xacts, trace, check_init=check_init, outs=outs)
         if problem is not None:
             raise runner.XiryuError(f"trace refine: certificate cross-check replay failed ({problem}); no certificate")
         cross_check = f"prefix of length {length - 1} is satisfiable and its model replays as an explanation"
-    compiled = prefix_cnf(spec, obs, proj, xacts, length, check_init=check_init)
+    compiled = prefix_cnf(spec, obs, proj, xacts, length, check_init=check_init, outs=outs)
     data, proof = _certify_unsat(compiled)
     cnf_path = out_dir / f"{stem}.cnf"
     drat_path = out_dir / f"{stem}.drat"
@@ -1822,6 +2195,8 @@ def check_traces(
     spec_path: Path | None = None,
     certificate_dir: Path | None = None,
     reach_budget: int = MAX_REACH_WORK,
+    strict_obs: bool = False,
+    check_properties: bool = False,
 ) -> dict[str, Any]:
     """Check raw-JSON traces `[(name, text), ...]` against `.xry` `spec_text` through `obs_text`.
 
@@ -1840,8 +2215,33 @@ def check_traces(
         annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
     _assert_no_action_refs(spec)
     obs = load_obs(obs_text, spec, obs_name, naming)
-    parsed = [parse_raw_trace(text, name, jsonl=jsonl) for name, text in traces]
-    results = [_check_one_trace(spec, obs, tr, check_init=check_init, naming=naming) for tr in parsed]
+    findings = list(obs.audit)
+    if strict_obs:
+        bad = [f for f in findings if f["severity"] == "warning"]
+        if bad:
+            raise ObsError(
+                f"{obs_name}: rejected by --strict-obs: " + "; ".join(f"{f['code']}: {f['detail']}" for f in bad)
+            )
+    parsed: list[_RawTrace] = []
+    for name, text in traces:
+        raw_trace = parse_raw_trace(text, name, jsonl=jsonl, partitioned=obs.partition_by is not None)
+        parsed.extend(split_partitions(raw_trace, obs.partition_by) if obs.partition_by is not None else [raw_trace])
+    leaves = {"read": 0, "ignored": 0, "unmapped": 0}
+    results = [
+        _check_one_trace(spec, obs, tr, check_init=check_init, naming=naming,
+                         check_properties=check_properties, leaves=leaves)
+        for tr in parsed
+    ]
+    if leaves["ignored"] > leaves["read"]:
+        findings.append({"code": "EXCESSIVE_IGNORE", "severity": "warning",
+                         "detail": f"{leaves['ignored']} JSON leaf values were covered only by `ignore`, "
+                                   f"more than the {leaves['read']} read by a mapping"})
+    if strict_obs:
+        bad = [f for f in findings[len(obs.audit):] if f["severity"] == "warning"]
+        if bad:
+            raise runner.XiryuError(
+                f"{obs_name}: rejected by --strict-obs: " + "; ".join(f"{f['code']}: {f['detail']}" for f in bad)
+            )
 
     if certificate_dir is not None:
         for i, res in enumerate(results):
@@ -1853,27 +2253,37 @@ def check_traces(
     action_names = [a.name for a in spec.actions]
     certain: set[str] = set()
     possible: set[str] = set()
+    rejected_acts: set[str] = set()
     stutter_steps = 0
+    rejected_steps = 0
     abs_states: set[tuple] = set()
     abs_trans: set[tuple] = set()
     names = tuple(d.name for d in spec.decls)
+    max_depth = 0
     for res in results:
-        if res["status"] != "CONFORMS":
+        if res["status"] not in ("CONFORMS", "PROPERTY_VIOLATED"):
             continue
         prev_abs = None
+        depth = 0
         for info in res["steps"]:
             lab = info["certain_label"]
-            if lab is not None and lab not in (STUTTER, TRANS):
+            if lab is not None and lab not in (STUTTER, TRANS, REJECTED):
                 certain.add(lab)
             if lab == STUTTER:
                 stutter_steps += 1
-            possible.update(x for x in info["explanations"] if x not in (STUTTER, TRANS))
+            if lab == REJECTED:
+                rejected_steps += 1
+                rejected_acts.add(res["_xacts"][info["index"]])
+            if info["index"] > 0 and not set(info["explanations"]) <= {STUTTER, REJECTED}:
+                depth += 1  # may be a non-stutter abstract step
+            possible.update(x for x in info["explanations"] if x not in (STUTTER, TRANS, REJECTED))
             cur_abs = info["abstract"]
             if cur_abs is not None:
                 abs_states.add(_state_key(cur_abs, names))
-                if prev_abs is not None and lab is not None and lab != STUTTER:
+                if prev_abs is not None and lab is not None and lab not in (STUTTER, REJECTED):
                     abs_trans.add((_state_key(prev_abs, names), _state_key(cur_abs, names)))
             prev_abs = cur_abs
+        max_depth = max(max_depth, depth)
     uncovered = [a for a in action_names if a not in certain]
 
     reach = reachable_transitions(spec, reach_budget)
@@ -1921,15 +2331,47 @@ def check_traces(
         "actions_possibly_covered": [act_out(a) for a in action_names if a in possible and a not in certain],
         "actions_uncovered": [act_out(a) for a in uncovered],
         "stutter_steps": stutter_steps,
+        "rejected_steps": rejected_steps,
+        "actions_rejected": [act_out(a) for a in action_names if a in rejected_acts],
         "distinct_abstract_states": len(abs_states),
         "distinct_abstract_transitions": len(abs_trans),
         **trans_cov,
-        "counted_over": "CONFORMS traces only; an action counts as covered only where it is the unique explanation of a step",
+        "counted_over": (
+            "traces that refine the spec (CONFORMS, or PROPERTY_VIOLATED under --check-properties); an action counts "
+            "as covered only where it is the unique explanation of a step; rejected steps count only as negative coverage"
+        ),
     }
+
+    warnings = [f"{f['code']}: {f['detail']}" for f in findings if f["severity"] == "warning"]
+    premises: dict[str, Any] = {
+        "spec_mode": spec.mode,
+        "spec_steps": spec.steps,
+        "spec_properties": (
+            ("checked on the explained states of these traces only (--check-properties); for other runs "
+             if check_properties else "not checked by trace refine: ")
+            + "the spec's forbid/invariant carry over to the implementation only if `xiryu check` on this "
+            "spec returns VERIFIED (refinement transitivity)"
+        ),
+        "max_abstract_depth_upper_bound": max_depth,
+        "properties_checked_on_traces": bool(check_properties),
+    }
+    if not check_init:
+        premises["depth_note"] = "--no-check-init: traces may start in a non-initial state, so the depth says nothing about the bmc bound"
+        warnings.append("UNCHECKED_START: --no-check-init; the traces are not established as runs from `init`, "
+                        "so the spec's verified properties (and its bmc bound) do not transfer to them")
+    elif spec.mode == "bmc" and max_depth > spec.steps:
+        warnings.append(
+            f"BMC_BOUND_EXCEEDED: a trace may take up to {max_depth} abstract (non-stutter) steps, more than the "
+            f"spec's `steps {spec.steps}`; a bmc VERIFIED result does not cover the states after step {spec.steps}"
+        )
+    for res in results:
+        for w in res.get("property_warnings", []):
+            warnings.append(f"FORBID_POSSIBLE: {res['trace']} step {w['step']}: {w['detail']} `{w['forbid']}`")
 
     for res in results:
         res.pop("_proj", None)
         res.pop("_xacts", None)
+        res.pop("_outs", None)
         if naming is not None:
             _display_result(res, naming)
 
@@ -1938,6 +2380,8 @@ def check_traces(
         status, code = "INVALID_TRACE", 5
     elif "REFINEMENT_VIOLATED" in statuses:
         status, code = "REFINEMENT_VIOLATED", 1
+    elif "PROPERTY_VIOLATED" in statuses:
+        status, code = "PROPERTY_VIOLATED", 1
     elif require_action_coverage and uncovered:
         status, code = "COVERAGE_INSUFFICIENT", 3
     else:
@@ -1953,11 +2397,24 @@ def check_traces(
         "ghosts": [g.name for g in obs.ghosts],
         "rank": obs.rank is not None,
         "require_action_coverage": bool(require_action_coverage),
+        "assurance_warnings": warnings,
+        "premises": premises,
+        "obs_audit": {"findings": findings, "leaf_values": leaves, "strict": bool(strict_obs)},
+        "partition_by": obs.partition_by[3] if obs.partition_by is not None else None,
         "coverage": coverage,
         "traces": results,
     }
     if domain is not None:
         report["spec_domain"] = domain
+    n_steps = sum(len(r["steps"]) for r in results)
+    report["scope"] = (
+        f"{len(results)} observed trace(s) ({n_steps} explained steps) through the obs.toml projection, "
+        "not a proof about other runs"
+    )
+    report["unmodeled"] = (
+        "runs other than these traces, implementation state not read by obs.toml, interleavings between "
+        "partitions, the spec's own properties (see premises)"
+    )
     return report
 
 
@@ -1973,8 +2430,18 @@ def _display_result(res: dict[str, Any], naming: _Naming) -> None:
     diag = res.get("diagnostic")
     if diag is not None:
         diag["observed"] = naming.state(diag.get("observed"))
-        if diag.get("prev_belief_sample") is not None:
-            diag["prev_belief_sample"] = [naming.state(x) for x in diag["prev_belief_sample"]]
+        for key in ("prev_belief_sample", "explanation_sample"):
+            if diag.get(key) is not None:
+                diag[key] = [naming.state(x) for x in diag[key]]
+        if diag.get("diff"):
+            diag["diff"] = {naming.var_display[k]: [naming.state({k: a})[naming.var_display[k]],
+                                                   naming.state({k: b})[naming.var_display[k]]]
+                            for k, (a, b) in diag["diff"].items()}
+        nm = diag.get("near_miss")
+        if nm:
+            nm["action"] = naming.act(nm["action"])
+            nm["from"], nm["to"] = naming.state(nm["from"]), naming.state(nm["to"])
+            nm["frame_violations"] = [naming.var_display[v] for v in nm["frame_violations"]]
 
 
 def format_text_report(report: dict[str, Any]) -> str:
@@ -2008,6 +2475,15 @@ def format_text_report(report: dict[str, Any]) -> str:
             f"[trace] Transition coverage: {cov['transitions_covered']}/{cov['reachable_transitions']} "
             f"reachable abstract transitions{pct}{extra}"
         )
+    if cov.get("rejected_steps"):
+        lines.append(f"[trace] Negative coverage: {cov['rejected_steps']} rejected step(s); "
+                     f"actions rejected: {', '.join(cov['actions_rejected'])}")
+    prem = report.get("premises")
+    if prem is not None:
+        lines.append(f"[trace] Premise: {prem['spec_properties']} (mode {prem['spec_mode']}, steps {prem['spec_steps']}; "
+                     f"refining traces take <= {prem['max_abstract_depth_upper_bound']} abstract steps)")
+    for w in report.get("assurance_warnings", []):
+        lines.append(f"[trace] Assurance warning: {domain_tv.printable(w)}")
     for r in traces:
         nm = domain_tv.printable(r["trace"])
         if r["status"] == "CONFORMS":
@@ -2020,6 +2496,14 @@ def format_text_report(report: dict[str, Any]) -> str:
             obs_img = r["diagnostic"].get("observed")
             if obs_img is not None:
                 lines.append(f"[trace]   observed abstract: {json.dumps(obs_img, sort_keys=True, default=str)}")
+            nm = r["diagnostic"].get("near_miss")
+            if nm:
+                parts = [f"{k}: {', '.join(map(str, nm[k]))}" for k in
+                         ("failing_guard", "failing_effect", "frame_violations", "failing_trans") if nm[k]]
+                if nm["stutter_without_rank_decrease"]:
+                    parts.append("stutter without rank decrease")
+                lines.append(f"[trace]   near miss: `{domain_tv.printable(nm['action'])}` ({nm['mismatches']} mismatch(es)"
+                             + (f"; {domain_tv.printable('; '.join(parts))}" if parts else "") + ")")
             cert = r.get("certificate")
             if cert is not None:
                 if cert["status"] == "KERNEL_ACCEPTED":
@@ -2049,6 +2533,9 @@ def run_trace_refine_cli(
     require_action_coverage: bool = False,
     domain: str | None = None,
     certificate_dir: str | None = None,
+    strict_obs: bool = False,
+    check_properties: bool = False,
+    json_compact: bool = False,
 ) -> int:
     """CLI handler for `xiryu.py trace refine`; returns exit code (0 | 1 | 2 | 3 | 5)."""
     stdin_users = [a for a in [spec_arg, obs_arg, *trace_args] if trace_check._is_stdin_target(a)]
@@ -2059,12 +2546,9 @@ def run_trace_refine_cli(
 
     if certificate_dir is not None and json_out not in (None, "-"):
         # The JSON report is written after the certificates: it must not overwrite one of them.
-        reserved = {
-            (Path(certificate_dir) / f"trace{i}{ext}").resolve()
-            for i in range(len(trace_args))
-            for ext in (".cnf", ".drat")
-        }
-        if Path(json_out).resolve() in reserved:
+        # With `partition_by` there can be more certificates than TRACE arguments: reserve every traceN name.
+        target = Path(json_out).resolve()
+        if target.parent == Path(certificate_dir).resolve() and re.fullmatch(r"trace[0-9]+\.(cnf|drat)", target.name):
             raise runner.XiryuError(f"--json-out {json_out} would overwrite a certificate file in --emit-certificate {certificate_dir}")
 
     spec_path = Path(spec_arg)
@@ -2094,17 +2578,28 @@ def run_trace_refine_cli(
         domain=domain,
         spec_path=spec_path,
         certificate_dir=Path(certificate_dir) if certificate_dir is not None else None,
+        strict_obs=strict_obs,
+        check_properties=check_properties,
     )
     payload = json.dumps(report, indent=2, ensure_ascii=False, default=_json_default) + "\n"
-    if json_out == "-":
+    if json_compact:
+        # `--json` (#26 style): one compact JSON line on stdout; `--json-out PATH` still writes indented JSON.
+        if json_out not in (None, "-"):
+            _write_report(json_out, payload)
+        sys.stdout.write(json.dumps(report, ensure_ascii=False, separators=(",", ":"), default=_json_default) + "\n")
+    elif json_out == "-":
         sys.stdout.write(payload)
     else:
         if json_out is not None:
-            out_path = Path(json_out)
-            try:
-                out_path.parent.mkdir(parents=True, exist_ok=True)
-                out_path.write_text(payload, encoding="utf-8")
-            except OSError as e:
-                raise runner.XiryuError(f"cannot write {json_out}: {e.strerror or e}") from e
+            _write_report(json_out, payload)
         sys.stdout.write(format_text_report(report))
     return int(report["exit_code"])
+
+
+def _write_report(json_out: str, payload: str) -> None:
+    out_path = Path(json_out)
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(payload, encoding="utf-8")
+    except OSError as e:
+        raise runner.XiryuError(f"cannot write {json_out}: {e.strerror or e}") from e

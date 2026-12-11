@@ -1007,13 +1007,13 @@ class NonConformanceCertificateTest(unittest.TestCase):
     def test_encoder_disagreement_fails_closed(self):
         real = tr.prefix_cnf
 
-        def over(spec, obs, proj, xacts, length, *, check_init):
-            c = real(spec, obs, proj, xacts, length, check_init=check_init)
+        def over(spec, obs, proj, xacts, length, *, check_init, **kw):
+            c = real(spec, obs, proj, xacts, length, check_init=check_init, **kw)
             c.clauses.append([1])
             c.clauses.append([-1])
             return c
 
-        def under(spec, obs, proj, xacts, length, *, check_init):
+        def under(spec, obs, proj, xacts, length, *, check_init, **kw):
             # Drop every step constraint: any observation-consistent state sequence satisfies it.
             loose = copy.copy(spec)
             loose.actions, loose.transitions = (), []
@@ -1064,6 +1064,409 @@ class ReviewRegression45Test(unittest.TestCase):
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertIn("would overwrite a certificate", proc.stderr)
                 self.assertFalse((certs / clash).exists())
+
+
+# ---------------------------------------------------------------------------- #35 Phase 1.5
+E2E_OBS = (EX / "obs_e2e.toml").read_text(encoding="utf-8")
+E2E_LOG = (EX / "e2e_partitioned.jsonl").read_text(encoding="utf-8")
+
+# Each step of the rank tests: (ph, k, work); rank = work.
+RANK_OBS = SEQ_OBS.replace("[map]", 'rank = "$.work"\nignore = ["$.work"]\n[map]')
+
+
+def _rec(ph, k, work=None, action=None, outcome=None) -> dict:
+    st = {"ph": ph, "k": k}
+    if work is not None:
+        st["work"] = work
+    rec = {"state": st}
+    if action is not None:
+        rec["action"] = action
+    if outcome is not None:
+        rec["outcome"] = outcome
+    return rec
+
+
+def _recs(*records) -> str:
+    return json.dumps({"steps": list(records)})
+
+
+class OutcomeTest(unittest.TestCase):
+    """3-valued `outcome`: applied (default, unchanged behaviour) / rejected / error."""
+
+    def test_rejected_is_a_valid_negative_step_not_a_stutter_violation(self):
+        # Old behaviour (no outcome): an unchanged step whose rank does not decrease violates StutterDecreases.
+        old = _one(_run(SEQ_SPEC, RANK_OBS, _recs(_rec("a", 0, 1), _rec("b", 0, 1, "ab"), _rec("b", 0, 1))))
+        self.assertEqual(old["reason_code"], "STUTTER_NOT_DECREASING")
+        # Same snapshots, the request `ab` was rejected (guard ph == a is false in b): CONFORMS.
+        rep = _run(SEQ_SPEC, RANK_OBS, _recs(_rec("a", 0, 1), _rec("b", 0, 1, "ab"), _rec("b", 0, 1, "ab", "rejected")))
+        self.assertEqual(rep["status"], "CONFORMS", rep["traces"][0]["diagnostic"])
+        step = _one(rep)["steps"][2]
+        self.assertEqual((step["outcome"], step["certain_label"]), ("rejected", "<rejected>"))
+        cov = rep["coverage"]
+        self.assertEqual((cov["rejected_steps"], cov["actions_rejected"], cov["stutter_steps"]), (1, ["ab"], 0))
+        # A rejected step is not a transition: the self-check against the reachable set stays quiet.
+        self.assertEqual(cov["transitions_outside_reachable"], 0)
+        self.assertEqual(cov["actions_covered"], ["ab"])
+        # An explicit "applied" is the default.
+        same = _run(SEQ_SPEC, SEQ_OBS, _recs(_rec("a", 0), _rec("b", 0, action="ab", outcome="applied")))
+        self.assertEqual(same["status"], "CONFORMS")
+
+    def test_rejection_failures_and_error(self):
+        res = _one(_run(SEQ_SPEC, SEQ_OBS, _recs(_rec("a", 0), _rec("a", 0, action="ab", outcome="rejected"))))
+        self.assertEqual((res["reason_code"], res["failed_step"]), ("REJECTION_GUARD_TRUE", 1))
+        res = _one(_run(SEQ_SPEC, SEQ_OBS, _recs(_rec("a", 0), _rec("b", 0, action="bc", outcome="rejected"))))
+        self.assertEqual((res["reason_code"], res["failed_step"]), ("REJECTED_STATE_CHANGED", 1))
+        self.assertEqual(res["diagnostic"]["diff"], {"ph": ["a", "b"]})
+        # `error` is a violation even if the snapshot cannot be projected.
+        err = {"state": {"garbage": True}, "outcome": "error"}
+        rep = _run(SEQ_SPEC, SEQ_OBS, _recs(_rec("a", 0), err))
+        self.assertEqual((rep["status"], rep["exit_code"]), ("REFINEMENT_VIOLATED", 1))
+        self.assertEqual((_one(rep)["reason_code"], _one(rep)["failed_step"]), ("OUTCOME_ERROR", 1))
+
+    def test_rejection_narrows_the_belief_set(self):
+        spec = "mode bmc\nsteps 3\nvar armed\nvar fired\ninit not armed and not fired\n" \
+               "action arm: not armed => next.armed\naction fire: armed and not fired => next.fired\nforbid false\n"
+        obs = 'schema = "xiryu-obs/v1"\nhidden = ["armed"]\n[map]\nfired = "$.fired"\n'
+        f = {"fired": False}
+        rep = _run(spec, obs, json.dumps({"steps": [{"state": f}, {"state": f}, {"state": f, "action": "fire", "outcome": "rejected"}]}))
+        steps = _one(rep)["steps"]
+        self.assertEqual(rep["status"], "CONFORMS")
+        # Rejection of `fire` means `armed` is false, so step 1 was a stutter, not `arm`.
+        self.assertEqual(steps[1]["certain_label"], "<stutter>")
+        self.assertEqual(steps[2]["abstract"], {"armed": False, "fired": False})
+
+    def test_malformed_outcome_records_exit_2(self):
+        cases = [
+            (_recs(_rec("a", 0), _rec("b", 0, action="ab", outcome="denied")), "`outcome` must be one of"),
+            (_recs(_rec("a", 0), _rec("a", 0, outcome="rejected")), "names no `action`"),
+            (_recs(_rec("a", 0, outcome="error")), "step 0 must not specify an `outcome`"),
+            (_recs(_rec("a", 0), {"state": {"ph": "b", "k": 0}, "action": "ab", "outcome": 1}), "`outcome` must be one of"),
+        ]
+        for trace, msg in cases:
+            with self.subTest(msg=msg), self.assertRaisesRegex(runner.XiryuError, msg):
+                _run(SEQ_SPEC, SEQ_OBS, trace)
+
+    @requires_cadical
+    @requires_kernel
+    def test_rejection_failures_are_certified_and_error_is_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            cases = [
+                (_recs(_rec("a", 0), _rec("a", 0, action="ab", outcome="rejected")), "REJECTION_GUARD_TRUE", "KERNEL_ACCEPTED"),
+                (_recs(_rec("a", 0), _rec("b", 0, action="bc", outcome="rejected")), "REJECTED_STATE_CHANGED", "KERNEL_ACCEPTED"),
+                (_recs(_rec("a", 0), {"state": {}, "outcome": "error"}), "OUTCOME_ERROR", "NOT_APPLICABLE"),
+            ]
+            for i, (trace, reason, cert) in enumerate(cases):
+                with self.subTest(reason=reason):
+                    res = _one(_run(SEQ_SPEC, SEQ_OBS, trace, certificate_dir=Path(d) / str(i)))
+                    self.assertEqual((res["reason_code"], res["certificate"]["status"]), (reason, cert))
+            # Encoder vs checker on the conforming E2E partitions (which contain rejected steps): SAT.
+            spec = tr._load_spec(APPROVAL_SPEC, None, None)
+            obs = tr.load_obs(E2E_OBS, spec)
+            raw = tr.parse_raw_trace(E2E_LOG, "e2e", jsonl=True, partitioned=True)
+            for part in tr.split_partitions(raw, obs.partition_by):
+                res = tr._check_one_trace(spec, obs, part, check_init=True)
+                self.assertEqual(res["status"], "CONFORMS")
+                cnf = tr.prefix_cnf(spec, obs, res["_proj"], res["_xacts"], len(res["_proj"]), check_init=True, outs=res["_outs"])
+                self.assertEqual(runner._solve_and_certify(cnf)[0], "SAT", part.name)
+            # ... and a rejected `pay` whose guard holds (audited forced true by a labelled audit) is UNSAT-certified.
+            lines = E2E_LOG.splitlines()  # ..., audit (REQ-1), pay (REQ-1): replace the final pay by a rejected one
+            lines[-1] = json.dumps({"action": "pay", "outcome": "rejected", "state": json.loads(lines[-2])["state"]})
+            rep = _run(APPROVAL_SPEC, E2E_OBS, "\n".join(lines) + "\n", jsonl=True, certificate_dir=Path(d) / "e2e")
+            failing = [r for r in rep["traces"] if r["status"] != "CONFORMS"]
+            self.assertEqual([r["reason_code"] for r in failing], ["REJECTION_GUARD_TRUE"])
+            self.assertEqual(failing[0]["certificate"]["status"], "KERNEL_ACCEPTED")
+
+
+class PartitionTest(unittest.TestCase):
+    def test_example_is_split_per_request(self):
+        proc = _cli("--jsonl", "--json-out", "-", str(EX / "approval.xry"), str(EX / "obs_e2e.toml"), str(EX / "e2e_partitioned.jsonl"))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        rep = json.loads(proc.stdout)
+        self.assertEqual(rep["partition_by"], "$.id")
+        self.assertEqual([(r["partition"], len(r["steps"])) for r in rep["traces"]], [("REQ-1", 7), ("REQ-2", 3)])
+        self.assertTrue(rep["traces"][0]["trace"].endswith('["REQ-1"]'))
+        self.assertEqual(rep["coverage"]["actions_rejected"], ["submit", "pay"])
+        # Without partition_by the interleaved log is not one run.
+        unsplit = E2E_OBS.replace('partition_by = "$.id"\n', 'ignore = ["$.id"]\n', 1).replace(
+            'ignore = ["$.updated_at"]', 'ignore = ["$.updated_at", "$.id"]').replace('ignore = ["$.id"]\n', "", 1)
+        rep = _run(APPROVAL_SPEC, unsplit, E2E_LOG, jsonl=True)
+        self.assertEqual(rep["status"], "REFINEMENT_VIOLATED")
+
+    def test_ambiguous_partition_keys_exit_2(self):
+        obs = SEQ_OBS.replace("[map]", 'partition_by = "$.e"\n[map]')
+
+        def log(*rows):
+            return "".join(json.dumps(r) + "\n" for r in rows)
+
+        ok = _run(SEQ_SPEC, obs, log({"state": {"e": 1, "ph": "a", "k": 0}}, {"state": {"e": 2, "ph": "a", "k": 0}},
+                                     {"state": {"e": 1, "ph": "b", "k": 0}, "action": "ab"}), jsonl=True)
+        self.assertEqual(ok["status"], "CONFORMS")
+        cases = [
+            (log({"state": {"ph": "a", "k": 0}}), "path \\$\\.e is undefined"),
+            (log({"state": {"e": None, "ph": "a", "k": 0}}), "must be a string or an integer, got null"),
+            (log({"state": {"e": True, "ph": "a", "k": 0}}), "got bool"),
+            (log({"state": {"e": 1.5, "ph": "a", "k": 0}}), "got number"),
+            (log({"state": {"e": 1, "ph": "a", "k": 0}}, {"state": {"e": "1", "ph": "a", "k": 0}}), "mix strings and integers"),
+            (log({"state": {"e": 1, "ph": "a", "k": 0}}, {"state": {"e": 2, "ph": "b", "k": 0}, "action": "ab"}),
+             "partition .*step 0 must not specify an `action`|step 0 must not specify an `action`"),
+        ]
+        for trace, msg in cases:
+            with self.subTest(msg=msg), self.assertRaisesRegex(runner.XiryuError, msg):
+                _run(SEQ_SPEC, obs, trace, jsonl=True)
+        for bad in ('partition_by = "$"', 'partition_by = "$.a[*]"', 'partition_by = "len($.a)"', "partition_by = 3"):
+            with self.subTest(bad=bad), self.assertRaises(tr.ObsError):
+                _run(SEQ_SPEC, SEQ_OBS.replace("[map]", bad + "\n[map]"), _seq(("a", 0)))
+
+
+class ObsAuditTest(unittest.TestCase):
+    def _codes(self, rep: dict) -> list[str]:
+        return [f["code"] for f in rep["obs_audit"]["findings"]]
+
+    def test_shipped_examples_pass_strict(self):
+        for args in ([str(EX / "approval.xry"), str(EX / "obs.toml"), str(EX / "good.json")],
+                     ["--jsonl", str(EX / "approval.xry"), str(EX / "obs_e2e.toml"), str(EX / "e2e_partitioned.jsonl")]):
+            proc = _cli("--strict-obs", *args)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_findings_and_strict_rejection(self):
+        good = _seq(("a", 0), ("b", 0))
+        ghost_const = SEQ_OBS.replace('k = "$.k"', 'k = "ghost.g"') + '[ghost.g]\ntype = "int"\nrange = [0, 2]\ninit = "0"\nnext = "ghost.g"\n'
+        cases = [
+            (SEQ_OBS.replace('k = "$.k"', 'k = "0"').replace("[map]", 'ignore = ["$.k"]\n[map]'), "CONSTANT_PROJECTION"),
+            (ghost_const.replace("[map]", 'ignore = ["$.k"]\n[map]'), "CONSTANT_PROJECTION"),
+            (SEQ_OBS.replace("[map]", 'rank = "1"\n[map]'), "CONSTANT_PROJECTION"),
+            (SEQ_OBS.replace("[map]", 'hidden = ["k"]\nignore = ["$.k"]\n[map]').replace('k = "$.k"\n', ""), None),
+            (SEQ_OBS.replace("[map]", 'unmapped_fields = "allow"\n[map]'), "UNMAPPED_ALLOW"),
+            (SEQ_OBS.replace("[map]", 'ignore = ["$[*]"]\n[map]'), "BROAD_IGNORE"),
+            (SEQ_OBS.replace("[map]", 'ignore = ["$"]\n[map]'), "BROAD_IGNORE"),
+        ]
+        for obs, code in cases:
+            with self.subTest(code=code, obs=obs):
+                rep = _run(SEQ_SPEC, obs, good)
+                if code is None:
+                    self.assertEqual(rep["status"], "CONFORMS")
+                    self.assertIn("HIDDEN_VARIABLES", self._codes(rep))  # info only: 1 of 2 is not "more than half"
+                    self.assertNotIn("EXCESSIVE_HIDDEN", self._codes(rep))
+                    self.assertEqual(_run(SEQ_SPEC, obs, good, strict_obs=True)["status"], "CONFORMS")
+                    continue
+                self.assertIn(code, self._codes(rep))
+                self.assertTrue(any(w.startswith(code) for w in rep["assurance_warnings"]))
+                self.assertIn(f"Assurance warning: {code}", tr.format_text_report(rep))
+                with self.assertRaisesRegex(tr.ObsError, f"rejected by --strict-obs: {code}"):
+                    _run(SEQ_SPEC, obs, good, strict_obs=True)
+        # A ghost that reads the snapshot (directly or through another ghost) is not constant.
+        chained = SEQ_OBS.replace('k = "$.k"', 'k = "ghost.b"') + \
+            '[ghost.a]\ntype = "int"\nrange = [0, 2]\ninit = "$.k"\nnext = "$.k"\n' \
+            '[ghost.b]\ntype = "int"\nrange = [0, 2]\ninit = "0"\nnext = "ghost.a"\n'
+        self.assertNotIn("CONSTANT_PROJECTION", self._codes(_run(SEQ_SPEC, chained, good)))
+        # More than half of the variables hidden.
+        three = "mode bmc\nsteps 2\nvar x\nvar y\nvar z\ninit not x\nforbid false\n"
+        obs3 = 'schema = "xiryu-obs/v1"\nhidden = ["y", "z"]\n[map]\nx = "$.x"\n'
+        rep = _run(three, obs3, _steps({"x": False}))
+        self.assertIn("EXCESSIVE_HIDDEN", self._codes(rep))
+        with self.assertRaisesRegex(tr.ObsError, "EXCESSIVE_HIDDEN"):
+            _run(three, obs3, _steps({"x": False}), strict_obs=True)
+
+    def test_excessive_ignore_is_measured_on_the_snapshots(self):
+        obs = SEQ_OBS.replace("[map]", 'ignore = ["$.meta"]\n[map]')
+        light = _steps({"ph": "a", "k": 0, "meta": {"x": 1}})
+        rep = _run(SEQ_SPEC, obs, light)
+        self.assertEqual(rep["obs_audit"]["leaf_values"], {"read": 2, "ignored": 1, "unmapped": 0})
+        self.assertNotIn("EXCESSIVE_IGNORE", self._codes(rep))
+        heavy = _steps({"ph": "a", "k": 0, "meta": {"x": 1, "y": 2, "z": [3]}})
+        rep = _run(SEQ_SPEC, obs, heavy)
+        self.assertIn("EXCESSIVE_IGNORE", self._codes(rep))
+        with self.assertRaisesRegex(runner.XiryuError, "rejected by --strict-obs: EXCESSIVE_IGNORE"):
+            _run(SEQ_SPEC, obs, heavy, strict_obs=True)
+        proc = _cli("--strict-obs", str(EX / "approval.xry"), str(EX / "obs.toml").replace("obs.toml", "missing.toml"), str(EX / "good.json"))
+        self.assertEqual(proc.returncode, 2)
+
+
+class StrictObsCliTest(unittest.TestCase):
+    def test_strict_obs_rejection_is_exit_2_without_report(self):
+        with tempfile.TemporaryDirectory() as d:
+            obs = Path(d) / "obs.toml"
+            obs.write_text(APPROVAL_OBS.replace("[map]", 'unmapped_fields = "allow"\n[map]', 1), encoding="utf-8")
+            out = Path(d) / "r.json"
+            loose = _cli(str(EX / "approval.xry"), str(obs), str(EX / "good.json"))
+            self.assertEqual(loose.returncode, 0)
+            self.assertIn("Assurance warning: UNMAPPED_ALLOW", loose.stdout)
+            proc = _cli("--strict-obs", "--json-out", str(out), str(EX / "approval.xry"), str(obs), str(EX / "good.json"))
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertIn("rejected by --strict-obs: UNMAPPED_ALLOW", proc.stderr)
+            self.assertNotIn("[trace] Result", proc.stdout)
+            self.assertFalse(out.exists())
+
+
+class PremiseTest(unittest.TestCase):
+    def test_premises_and_bmc_bound(self):
+        rep = _run(APPROVAL_SPEC, APPROVAL_OBS, GOOD)
+        prem = rep["premises"]
+        self.assertEqual((prem["spec_mode"], prem["spec_steps"]), ("bmc", 8))
+        self.assertIn("xiryu check", prem["spec_properties"])
+        self.assertEqual(prem["max_abstract_depth_upper_bound"], 8)
+        self.assertEqual(rep["assurance_warnings"], [])
+        short = APPROVAL_SPEC.replace("steps 8", "steps 3")
+        rep = _run(short, APPROVAL_OBS, GOOD)
+        self.assertEqual(rep["status"], "CONFORMS")
+        self.assertTrue(any(w.startswith("BMC_BOUND_EXCEEDED") for w in rep["assurance_warnings"]))
+        self.assertIn("Premise: not checked by trace refine", tr.format_text_report(rep))
+        ind = APPROVAL_SPEC.replace("mode bmc\nsteps 8", "mode induction\nsteps 1")
+        rep = _run(ind, APPROVAL_OBS, GOOD)
+        self.assertFalse(any(w.startswith("BMC_BOUND_EXCEEDED") for w in rep["assurance_warnings"]))
+
+    def test_check_properties(self):
+        spec = SEQ_SPEC.replace("forbid false", "forbid ph == c and k == 1")
+        trace = _seq(("a", 0), ("b", 0), ("b", 1), ("c", 1))
+        self.assertEqual(_run(spec, SEQ_OBS, trace)["status"], "CONFORMS")
+        rep = _run(spec, SEQ_OBS, trace, check_properties=True)
+        res = _one(rep)
+        self.assertEqual((rep["status"], rep["exit_code"]), ("PROPERTY_VIOLATED", 1))
+        self.assertEqual((res["reason_code"], res["failed_step"]), ("FORBID_REACHED", 3))
+        self.assertTrue(rep["premises"]["properties_checked_on_traces"])
+        # Only some explanations reach the forbidden state: a warning, not a verdict.
+        hid = "mode bmc\nsteps 3\nvar armed\nvar fired\ninit not armed and not fired\n" \
+              "action arm: not armed => next.armed\naction fire: armed and not fired => next.fired\nforbid armed\n"
+        obs = 'schema = "xiryu-obs/v1"\nhidden = ["armed"]\n[map]\nfired = "$.fired"\n'
+        rep = _run(hid, obs, _steps({"fired": False}, {"fired": False}), check_properties=True)
+        self.assertEqual(rep["status"], "CONFORMS")
+        self.assertTrue(any(w.startswith("FORBID_POSSIBLE") for w in rep["assurance_warnings"]))
+        # Precedence: a refinement violation in another trace wins.
+        rep = _run(spec, SEQ_OBS, trace, _seq(("a", 0), ("c", 0)), check_properties=True)
+        self.assertEqual(rep["status"], "REFINEMENT_VIOLATED")
+
+
+class NearMissTest(unittest.TestCase):
+    def test_near_miss_names_failing_conjuncts(self):
+        res = _one(_run(SEQ_SPEC, SEQ_OBS, _seq(("a", 0), ("b", 0), actions=["bc"])))
+        nm = res["diagnostic"]["near_miss"]
+        self.assertEqual((res["reason_code"], nm["action"]), ("GUARD_FALSE", "bc"))
+        self.assertEqual(nm["failing_guard"], ["ph == b"])
+        res = _one(_run(SEQ_SPEC, SEQ_OBS, _seq(("a", 0), ("b", 1))))
+        nm = res["diagnostic"]["near_miss"]
+        self.assertEqual(res["reason_code"], "NO_MATCHING_TRANSITION")
+        self.assertEqual(nm["mismatches"], 1)
+        self.assertIn((nm["action"], nm["frame_violations"]), [("ab", ["k"]), ("inc", ["ph"])])
+        self.assertEqual(res["diagnostic"]["diff"], {"ph": ["a", "b"], "k": [0, 1]})
+        with mock.patch.object(tr, "MAX_NEAR_MISS_PAIRS", 1):
+            nm = _one(_run(SEQ_SPEC, SEQ_OBS, _seq(("a", 0), ("b", 1))))["diagnostic"]["near_miss"]
+            self.assertEqual(nm["searched"], "truncated")
+
+    def test_compact_json_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "r.json"
+            proc = _cli("--json", "--json-out", str(out), str(EX / "approval.xry"), str(EX / "obs.toml"), str(EX / "self_approval.json"))
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertEqual(proc.stdout.count("\n"), 1)
+            rep = json.loads(proc.stdout)
+            self.assertEqual(rep, json.loads(out.read_text(encoding="utf-8")))
+            self.assertIn("\n  ", out.read_text(encoding="utf-8"))
+        diag = _one(rep)["diagnostic"]
+        self.assertEqual(diag["diff"], {"st": ["submitted", "approved"]})
+        self.assertEqual((diag["near_miss"]["action"], diag["near_miss"]["failing_effect"]), ("approve", ["next.sod_ok"]))
+        for k in ("scope", "unmodeled", "premises", "obs_audit", "assurance_warnings"):
+            self.assertIn(k, rep)
+        self.assertIn("not a proof", rep["scope"])
+
+    @requires_cadical
+    @requires_kernel
+    def test_dsl_near_miss_uses_domain_names(self):
+        lines = DSL_GOOD.splitlines()
+        res = _one(_dsl_run(DSL_OBS, "\n".join(lines[:4] + lines[6:]) + "\n"))
+        nm = res["diagnostic"]["near_miss"]
+        self.assertEqual((res["reason_code"], nm["action"]), ("GUARD_FALSE", "pay"))
+        self.assertEqual(nm["from"]["state"], "submitted")
+        self.assertEqual(res["diagnostic"]["diff"], {"state": ["submitted", "paid"], "sod_ok": [False, True]})
+
+
+
+class ReviewRegressionPhase15Test(unittest.TestCase):
+    """Independent review of the Phase 1.5 changes."""
+
+    SPEC = "mode bmc\nsteps 3\nvar h\nint x 0..2\ninit x == 0\naction inc: x < 2 => next.x == x + 1\n"
+    OBS = 'schema = "xiryu-obs/v1"\nhidden = ["h"]\n[map]\nx = "$.x"\n'
+    TRACE = _steps({"x": 0}, {"x": 1}, {"x": 2}, actions=["inc", "inc"])
+
+    def test_forbids_are_judged_per_explanation_path(self):
+        # Two forbids that together cover every state of step 1 (h is hidden): a violation, not two warnings.
+        split = self.SPEC + "forbid x == 1 and h\nforbid x == 1 and not h\n"
+        rep = _run(split, self.OBS, self.TRACE, check_properties=True)
+        self.assertEqual((rep["status"], _one(rep)["reason_code"], _one(rep)["failed_step"]), ("PROPERTY_VIOLATED", "FORBID_REACHED", 1))
+        diag = _one(rep)["diagnostic"]
+        self.assertIsNone(diag["prev_belief_sample"])
+        self.assertEqual(len(diag["explanation_sample"]), 2)
+        # Each explanation is bad at a different step: still every path is bad.
+        staggered = self.SPEC + "forbid (x == 1 and h) or (x == 2 and not h)\n"
+        rep = _run(staggered, self.OBS, self.TRACE, check_properties=True)
+        self.assertEqual((rep["status"], _one(rep)["failed_step"]), ("PROPERTY_VIOLATED", 2))
+        # Only one of the two explanations is bad: a warning, CONFORMS.
+        one = self.SPEC + "forbid x == 1 and h\n"
+        rep = _run(one, self.OBS, self.TRACE, check_properties=True)
+        self.assertEqual(rep["status"], "CONFORMS")
+        self.assertTrue(any(w.startswith("FORBID_POSSIBLE") for w in rep["assurance_warnings"]))
+        self.assertIn("checked on the explained states", rep["premises"]["spec_properties"])
+        self.assertIn("not checked by trace refine", _run(one, self.OBS, self.TRACE)["premises"]["spec_properties"])
+
+    def test_rejection_cannot_raise_rank(self):
+        trace = _recs(_rec("b", 0, 1, None), _rec("b", 0, 5, "ab", "rejected"))
+        res = _one(_run(SEQ_SPEC, RANK_OBS, trace, check_init=False))
+        self.assertEqual((res["reason_code"], res["failed_step"]), ("REJECTED_RANK_INCREASED", 1))
+        ok = _recs(_rec("b", 0, 5, None), _rec("b", 0, 5, "ab", "rejected"), _rec("b", 0, 4, None))
+        self.assertEqual(_run(SEQ_SPEC, RANK_OBS, ok, check_init=False)["status"], "CONFORMS")
+
+    def test_no_check_init_warns_that_premises_do_not_transfer(self):
+        rep = _run(SEQ_SPEC, SEQ_OBS, _seq(("b", 0), ("c", 0)), check_init=False)
+        self.assertTrue(any(w.startswith("UNCHECKED_START") for w in rep["assurance_warnings"]))
+        self.assertIn("depth_note", rep["premises"])
+
+    def test_json_out_cannot_overwrite_a_partition_certificate(self):
+        with tempfile.TemporaryDirectory() as d:
+            certs = Path(d) / "certs"
+            proc = _cli("--emit-certificate", str(certs), "--json-out", str(certs / "trace7.drat"), "--jsonl",
+                        str(EX / "approval.xry"), str(EX / "obs_e2e.toml"), str(EX / "e2e_partitioned.jsonl"))
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertIn("would overwrite a certificate", proc.stderr)
+
+
+class ReviewRegression46Test(unittest.TestCase):
+    """Independent review of PR #46."""
+
+    def test_value_read_below_an_ignored_prefix_counts_as_read(self):
+        obs = 'schema = "xiryu-obs/v1"\nignore = ["$.obj"]\n[map]\nph = "$.obj.ph"\nk = "$.k"\n'
+        trace = _steps(*({"obj": {"ph": p, "meta": 0}, "k": 0} for p in ("a", "b")))
+        rep = _run(SEQ_SPEC, obs, trace)
+        self.assertEqual(rep["status"], "CONFORMS")
+        self.assertNotIn("EXCESSIVE_IGNORE", [f["code"] for f in rep["obs_audit"]["findings"]])
+        self.assertEqual(_run(SEQ_SPEC, obs, trace, strict_obs=True)["status"], "CONFORMS")
+
+    def test_lone_surrogate_in_trace_is_invalid_input_not_a_crash(self):
+        obs = SEQ_OBS.replace("[map]", 'partition_by = "$.id"\n[map]')
+        rows = [{"state": {"id": "\ud800", "ph": "a", "k": 0}}, {"state": {"id": "\ud800", "ph": "b", "k": 0}}]
+        text = "".join(json.dumps(r) + "\n" for r in rows)
+        self.assertIn("\\ud800", text)
+        with tempfile.TemporaryDirectory() as d:
+            dp = Path(d)
+            (dp / "s.xry").write_text(SEQ_SPEC, encoding="utf-8")
+            (dp / "o.toml").write_text(obs, encoding="utf-8")
+            (dp / "t.jsonl").write_text(text, encoding="utf-8")
+            proc = _cli("--json", "--jsonl", str(dp / "s.xry"), str(dp / "o.toml"), str(dp / "t.jsonl"))
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("lone surrogate", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    @requires_cadical
+    @requires_kernel
+    def test_dsl_explanation_sample_uses_dsl_names(self):
+        spec, decl = tr.load_declarative_spec(DSL_SPEC, "state_machine")
+        naming = tr._Naming(decl, spec)
+        raw = {}
+        for xry_name, disp in naming.var_display.items():
+            vals = naming.enum_display.get(xry_name)
+            raw[xry_name] = next(iter(vals)) if vals else False
+        res = {"steps": [], "diagnostic": {"observed": dict(raw), "explanation_sample": [dict(raw)]}}
+        tr._display_result(res, naming)
+        self.assertEqual(res["diagnostic"]["explanation_sample"], [res["diagnostic"]["observed"]])
+        self.assertTrue(set(res["diagnostic"]["explanation_sample"][0]) <= set(naming.var_display.values()))
 
 
 if __name__ == "__main__":

@@ -98,7 +98,8 @@ from runner import XiryuError, _read_input, print_check_result, run_pipeline, ru
 #   trace check: CONFORMS 0 (1 with --expect-violation), PROPERTY_VIOLATED 1 (0 with --expect-violation),
 #                SPEC ERROR / ANNOTATION ERROR / ERROR 2 (CLI/input/JSON/CEX/budget errors),
 #                INVALID_TRACE 5 (trace violates init/assume/transition/lasso/fairness, always 5 even with --expect-violation)
-#   trace refine: CONFORMS 0, REFINEMENT_VIOLATED 1 (step not explained by an abstract action/stutter, rank),
+#   trace refine: CONFORMS 0, REFINEMENT_VIOLATED 1 (step not explained by an abstract action/stutter, rank,
+#                outcome error/rejection), PROPERTY_VIOLATED 1 (--check-properties: a forbid holds on the trace),
 #                ERROR 2 (obs.toml/JSON/undefined path/type errors/budget), COVERAGE_INSUFFICIENT 3
 #                (--require-action-coverage), INVALID_TRACE 5 (MAP_NOT_TOTAL / UNMAPPED_FIELD projection failure)
 #   guard:       maximum over every (unit, check) result: VERIFIED / WAIVED 0, VIOLATION / expired waiver 1,
@@ -767,6 +768,27 @@ def main() -> None:
             "traceN.drat to DIR after xiryu-kernel accepted the DRAT proof (needs CaDiCaL; failure exits 2)"
         ),
     )
+    p_trace_refine.add_argument(
+        "--strict-obs",
+        dest="strict_obs",
+        action="store_true",
+        help=(
+            "Exit 2 if the obs.toml soundness audit has a warning (constant projection, more than half of the "
+            "variables hidden, all-wildcard ignore, unmapped_fields = \"allow\", more JSON values ignored than read)"
+        ),
+    )
+    p_trace_refine.add_argument(
+        "--check-properties",
+        dest="check_properties",
+        action="store_true",
+        help="Also evaluate the spec's forbid/invariant lines on every explained abstract state (exit 1 PROPERTY_VIOLATED)",
+    )
+    p_trace_refine.add_argument(
+        "--json",
+        dest="json_compact",
+        action="store_true",
+        help="Print the `xiryu-trace-refine/v1` report as one compact single-line JSON on stdout (no text report)",
+    )
 
     import guard
 
@@ -1168,6 +1190,9 @@ def _dispatch(args: argparse.Namespace) -> None:
                     require_action_coverage=bool(args.require_action_coverage),
                     domain=args.domain,
                     certificate_dir=args.emit_certificate,
+                    strict_obs=bool(args.strict_obs),
+                    check_properties=bool(args.check_properties),
+                    json_compact=bool(args.json_compact),
                 )
             )
 
