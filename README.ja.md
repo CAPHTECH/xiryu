@@ -9,7 +9,7 @@
 ## 名前の由来
 
 安曇野の泉小太郎伝説に登場する **犀龍** に由来します。犀龍は小太郎の母の龍で、小太郎とともに山を破って湖の水を落とし、安曇野の平地を開いたと伝えられます。犀川の名はこの犀龍に由来するとよく言われますが、ほかの説もあります。たとえば、山を拆（さ）いて流れた「拆川（さきがわ）」が「さいがわ」に転じたという説です。伝説の犀龍は1匹の龍ですが、xiryu では名前の2文字を、2つの層に見立てています。
-* **犀（`xiryu-kernel` & `xiryu-tt`）:** 外部依存ゼロ・各数百行のRust製の極小検証カーネル（TCB）。全行を人が監査できる大きさです。行数（`wc -l`、コメントと空行を含む）は、`xiryu-kernel/src/main.rs` が626行で、そのうちチェッカ本体は約314行（1〜314行目）、残りは Kani のハーネスと単体テストです。`xiryu-kernel/src/bin/xiryu-tt.rs` は882行です（テストは `xiryu-kernel/tests/` にあり、この数に含みません）。形式的に検査しているのは DRAT カーネルの一部だけで、`xiryu-tt` には形式的な証明がありません（[xiryu 自身の検証](#xiryu-自身の検証chain-of-trust) を参照）。
+* **犀（`xiryu-kernel` & `xiryu-tt`）:** 外部依存ゼロ・各数百行のRust製の極小検証カーネル（TCB）。全行を人が監査できる大きさです。行数（`wc -l`、コメントと空行を含む）は、`xiryu-kernel/src/main.rs` が626行で、そのうちチェッカ本体は約314行（1〜314行目）、残りは Kani のハーネスと単体テストです。`xiryu-kernel/src/bin/xiryu-tt.rs` は1344行で、そのうちチェッカ本体は1〜925行目、残りは Kani のハーネスです（テストは `xiryu-kernel/tests/` にあり、この数に含みません）。形式的に検査しているのはどちらのカーネルも一部だけです。`xiryu-tt` については、アルゴリズムの Lean モデルの健全性を証明していますが、無矛盾性は「正規化を仮定すれば」という条件付きでしか証明していません（[xiryu 自身の検証](#xiryu-自身の検証chain-of-trust) を参照）。
 * **龍（`xiryu-forge`）:** 要件定義やドメイン仕様を**5つの言語サーフェス**で扱い、CNF/DRAT 検証義務や依存型の証明項へ変換する信頼しないフロントエンド層です。
   1. **Core `.xry`:** 状態遷移系の狭い腰（Narrow-Waist IR）であり、直接記述できる仕様言語（`bmc` / `induction` / `ltl` / `ltl_complete`）。
   2. **宣言的 DSFL（`.toml` + `.dsl`）:** **標準推奨**の高水準ドメイン層（`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`、および単一 `.toml` による独自定義）。非循環の層状モジュール群（`declarative_schema` → `declarative_expr` → `declarative_parser` → `declarative_semantics` や `domain_tv` に一切依存しない **Path A** `declarative_xry` と、`build_semantics`・明示 BFS 探索および `declarative_xry.emit_xry` を遅延呼び出しして `domain_tv` で交差検証する統合オーケストレータ `verify_declarative_specs` を担う **Path B** `declarative_semantics` → `declarative_gate`、69 行のファサード `declarative_domain.py` から再エクスポート）で二重変換し、1 ステップ DRAT 翻訳検証（`domain_tv.py`）と明示探索で照合します。
@@ -239,15 +239,36 @@ GitHub Actions CI（`.github/workflows/ci.yml`）は `main` への `push`、`pul
    * `prove_is_rup_no_panic_arbitrary_literals`: 変数3個で、リテラルは任意の `i32`（0 と `i32::MIN` を含む）。
      パニックや範囲外アクセスが起きず、範囲外のリテラルを含む目標節は受理されない。
 
+   さらに9つのハーネス（`xiryu-kernel/src/bin/xiryu-tt.rs` の `kani_proofs`）が、`xiryu-tt` の小さな、主に局所的な性質を
+   検査します。新しい名前を作るカウンタは桁あふれしない（あふれそうになったら終了コード1、つまり拒否で止まる）。記号的な `u`
+   について、`Type u` の型は `Type (u+1)` かオーバーフローのエラーで、`Type u : Type u` は拒否される。`as_nat_literal`、
+   `size_le`、ヒントの予算計算でパニックやオーバーフローが起きない。名前 {x, y} 上の束縛子1つの項で、`rename_binders` が
+   シャドーイングを正しく解決し、自由な名前を捕獲しない。未束縛の変数は拒否される（2通り）。Kani の下では文脈は `HashMap`
+   ではなく連想リストで、エラーメッセージを作るコードはスタブに置き換えています。記号的な項全体についてのハーネス
+   （例:「`check` は `Eq Nat 0 1` の証明を受理しない」）は25 GB以内で終わらず、**含めていません**。
+
    Kani は、これらのハーネスが通るコードでのパニックと算術オーバーフローも検査します。`verify()`（追加・削除のループ）、
-   CNF/DRAT のパーサ、`main`、`xiryu-tt` は**対象外**で、これらはテスト（`cargo test`）だけで確かめています。
+   CNF/DRAT のパーサ、`main`、上記以外の `xiryu-tt` の `infer`/`check`/`def_eq` は**対象外**で、これらはテスト
+   （`cargo test`）だけで確かめています。
    メモリ: 何も付けない `cargo kani` はハーネスを1つずつ実行します。そのまま使ってください（`-j` を付けない）。
-   並列に実行したときは最大で約82 GBのメモリを使いました。1つずつの実行は、仮想メモリ25 GBの制限の下で約3分でした。
+   並列に実行したときは最大で約82 GBのメモリを使いました。12個すべてを1つずつ実行すると、仮想メモリ25 GBの制限の下で約14分でした。
 3. **健全性の数学的証明（Lean 4 / sorry なし）:** `cd xiryu-proof && lean XiryuSoundness.lean`
    （ツールチェーンは `xiryu-proof/lean-toolchain` で `leanprover/lean4:v4.36.0` に固定。elan を使う場合は、固定が効くようにこのディレクトリで実行する）。
    証明しているのは、抽象的な DRAT/RUP チェッカの健全性（正しい証明があれば CNF は UNSAT）と、実装レベルのアルゴリズムを
    Lean で書いたモデルの健全性です。CNF/DRAT のパーサと `.xry` コンパイラは対象外で、Lean のモデルと Rust のコードの対応は
    形式化されていません（[`xiryu-proof/MODEL_GAP.md`](xiryu-proof/MODEL_GAP.md) を参照）。
+4. **依存型チェッカ `xiryu-tt`（Lean 4 / sorry なし）:** `cd xiryu-proof && lean XiryuTTSoundness.lean`
+   （ツールチェーンの固定は同じ）。型理論（`Type u`、`Pi`、`Lam`、`App`、`Nat`、`Zero`、`Succ`、`NatRec`、`Eq`、`Refl`、
+   `EqRec`、大域定義）を de Bruijn 表現と型なし変換でモデル化し、次を証明しています。Church–Rosser 性（定義が閉じている場合。
+   検査を通ったプログラムは常にそう）、`Pi`/`Eq` などの単射性、β・`NatRec`・`EqRec`・定義展開での Subject Reduction、
+   そして Rust のアルゴリズム（`whnf`、`def_eq`、`infer`、`check`、定義のループ）のモデルが、再帰の燃料をいくつにしても、
+   型の付くプログラムしか受理しないこと。
+   **無矛盾性は「正規化を仮定すれば」という条件付きでしか証明していません:** 受理された `Eq Nat 0 1` や `Pi (A : Type 0), A`
+   の証明は正規形を持たない、というところまでです。そのような証明がそもそも存在しないことを言うには正規化の証明
+   （または宇宙の上限を固定したモデル）が必要で、それは**行っていません**。パーサはモデル化しておらず、Lean のモデルと
+   Rust のコードの対応も形式化されていません。対応は項目ごとの議論と差分テスト（`xiryu-proof/tt_difftest.py`。ランダム生成と
+   変異で作った4000個のプログラムに、同梱の例と `tt_cli.rs` のプログラムを加えたもので、説明のつかない不一致はなし）で
+   確かめています。[`xiryu-proof/TT_MODEL_GAP.md`](xiryu-proof/TT_MODEL_GAP.md) を参照。
 
 `xiryu-kernel` は DRAT 証明を RUP ステップだけで検査し、RAT ステップには対応していません。これは完全性の制約（RAT が必要な正しい証明は
 `REJECTED` になる）であり、健全性には影響しません。テストスイートでは、xiryu の CNF に対する CaDiCaL の証明はすべて受理されています。

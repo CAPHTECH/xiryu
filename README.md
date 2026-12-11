@@ -9,7 +9,7 @@
 ## Concept & Name Origin
 
 Named after **Sairyu (犀龍)**, the dragon of the Izumi Kotarō legend of Azumino, Nagano, Japan. She is Kotarō's mother, who broke through the mountains with him to drain a lake and open the Azumino plain. The Sai River (犀川) is often said to be named after her, though other etymologies exist; one, for example, derives it from *sakigawa* (拆川, "the river where the mountains were split"), later pronounced *saigawa*. In the legend, Sairyu is a single dragon. xiryu borrows the two characters of the name as a metaphor for its two layers:
-* **犀 (*sai*): `xiryu-kernel` & `xiryu-tt`.** Minimal (a few hundred lines each), zero-dependency Rust proof checkers forming the Trusted Computing Base (TCB), small enough to be audited line by line. Line counts (`wc -l`, including comments and blank lines): `xiryu-kernel/src/main.rs` has 626 lines, of which about 314 (lines 1–314) are the checker itself and the rest are Kani harnesses and unit tests; `xiryu-kernel/src/bin/xiryu-tt.rs` has 882 lines (its tests live in `xiryu-kernel/tests/`, not counted). Only parts of the DRAT kernel are formally checked, and `xiryu-tt` has no formal proof (see [Self-Verification](#self-verification--chain-of-trust)).
+* **犀 (*sai*): `xiryu-kernel` & `xiryu-tt`.** Minimal (a few hundred lines each), zero-dependency Rust proof checkers forming the Trusted Computing Base (TCB), small enough to be audited line by line. Line counts (`wc -l`, including comments and blank lines): `xiryu-kernel/src/main.rs` has 626 lines, of which about 314 (lines 1–314) are the checker itself and the rest are Kani harnesses and unit tests; `xiryu-kernel/src/bin/xiryu-tt.rs` has 1344 lines, of which lines 1–925 are the checker and the rest are Kani harnesses (its tests live in `xiryu-kernel/tests/`, not counted). Only parts of each kernel are formally checked: for `xiryu-tt`, a Lean model of its algorithm is proved sound and its consistency is proved only modulo normalization (see [Self-Verification](#self-verification--chain-of-trust)).
 * **龍 (*ryū*, dragon): `xiryu-forge`.** Untrusted AI-assisted frontend that translates natural language requirements or domain specs across xiryu's **five language surfaces** into CNF / DRAT obligations or dependent-type proof terms:
   1. **Core `.xry`**: narrow-waist state-transition IR and direct specification language (`bmc`, `induction`, `ltl`, `ltl_complete`).
   2. **Declarative DSFLs (`.toml` + `.dsl`)**: **standard recommended** zero-Python domain layer (`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`, or custom `.toml`), lowered through the modular acyclic engine (`declarative_schema` → `declarative_expr` → `declarative_parser` → **Path A** `declarative_xry` [zero dependency on `declarative_semantics` or `domain_tv`] and **Path B + orchestrator** `declarative_semantics` [`build_semantics`, explicit BFS explorer, and `verify_declarative_specs`, which lazily invokes `declarative_xry.emit_xry` to cross-check Path A against Path B via `domain_tv`] → `declarative_gate`, re-exported by the 69-line `declarative_domain.py` facade) and checked via 1-step DRAT translation validation (`domain_tv.py`) + explicit search.
@@ -241,15 +241,37 @@ GitHub Actions CI (`.github/workflows/ci.yml`) runs exact-hash Cargo-cached `XIR
    * `prove_is_rup_no_panic_arbitrary_literals`: arbitrary `i32` literals (including 0 and `i32::MIN`) with 3 variables;
      no panic or out-of-bounds access, and a target with an out-of-range literal is never accepted.
 
+   Nine further harnesses (`kani_proofs` in `xiryu-kernel/src/bin/xiryu-tt.rs`) check small, mostly local properties of
+   `xiryu-tt`: the fresh-name counter never wraps (on overflow the run stops with exit 1, a rejection); `Type u` infers
+   `Type (u+1)` or the overflow error, and `Type u : Type u` is rejected, for symbolic `u`; `as_nat_literal`, `size_le`
+   and the hint budget have no panic or overflow; `rename_binders` resolves shadowing correctly and never captures a free
+   name, on one-binder terms over the names {x, y}; an unbound variable is rejected (2 cases). Under Kani the contexts are
+   an association list instead of `HashMap`, and the error-message code is stubbed. End-to-end harnesses over symbolic
+   terms (e.g. "`check` never accepts a proof of `Eq Nat 0 1`") did not finish within 25 GB and are **not** included.
+
    Kani also checks for panics and arithmetic overflow in the code these harnesses reach. It does **not** cover `verify()`
-   (the add/delete loop), the CNF/DRAT parsers, `main`, or `xiryu-tt`; those are covered by tests only (`cargo test`).
+   (the add/delete loop), the CNF/DRAT parsers, `main`, or `infer`/`check`/`def_eq` of `xiryu-tt` beyond the cases
+   above; those are covered by tests only (`cargo test`).
    Memory: plain `cargo kani` runs the harnesses one at a time; keep it that way (do not pass `-j`). Running them in
-   parallel used up to about 82 GB of RAM; a sequential run took about 3 minutes under a 25 GB virtual-memory limit.
+   parallel used up to about 82 GB of RAM; a sequential run of all 12 harnesses took about 14 minutes under a 25 GB
+   virtual-memory limit.
 3. **Mathematical Soundness Proof (Lean 4, zero `sorry`):** `cd xiryu-proof && lean XiryuSoundness.lean`
    (the toolchain is pinned in `xiryu-proof/lean-toolchain` to `leanprover/lean4:v4.36.0`; with elan, run it from that directory so the pin applies).
    It proves soundness of the abstract DRAT/RUP checker (a valid proof implies the CNF is UNSAT) and of a Lean model of the
    implementation-level algorithm. It does not cover the CNF/DRAT parsers or the `.xry` compiler, and the link between the Lean
    model and the Rust code is informal (see [`xiryu-proof/MODEL_GAP.md`](xiryu-proof/MODEL_GAP.md)).
+4. **Dependent-type checker `xiryu-tt` (Lean 4, zero `sorry`):** `cd xiryu-proof && lean XiryuTTSoundness.lean`
+   (same toolchain pin). For a de Bruijn model of the type theory (`Type u`, `Pi`, `Lam`, `App`, `Nat`, `Zero`, `Succ`,
+   `NatRec`, `Eq`, `Refl`, `EqRec`, global definitions) with untyped conversion, it proves: Church–Rosser (for closed
+   definitions, which every checked program has), injectivity of `Pi`/`Eq`/…, subject reduction for beta, `NatRec`,
+   `EqRec` and definition unfolding, and that a model of the Rust algorithm (`whnf`, `def_eq`, `infer`, `check`, the
+   definition loop) only accepts well-typed programs, for every recursion fuel.
+   **Consistency is proved only modulo normalization:** an accepted proof of `Eq Nat 0 1` or of `Pi (A : Type 0), A`
+   has no normal form. That no such proof exists at all would need a normalization proof (or a model at a fixed universe
+   bound), which is **not** done. The parser is not modeled, and the link between the Lean model and the Rust code is
+   informal: it is argued item by item and checked by a differential test (`xiryu-proof/tt_difftest.py`; 4000 random and
+   mutated programs plus the shipped examples and the `tt_cli.rs` programs, with no unexplained mismatch). See
+   [`xiryu-proof/TT_MODEL_GAP.md`](xiryu-proof/TT_MODEL_GAP.md).
 
 `xiryu-kernel` checks DRAT proofs using RUP steps only; RAT steps are not supported. This affects completeness (a valid proof
 that needs RAT would be `REJECTED`), not soundness. CaDiCaL's proofs for xiryu's CNFs have been accepted in the test suite.
