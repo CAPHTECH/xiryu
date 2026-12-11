@@ -526,12 +526,19 @@ class InstallScriptTest(unittest.TestCase):
                     f"{legacy_digest}  {legacy}\n{digest}  {single}\n", encoding="utf-8"
                 )
 
-            path_wo_cad = os.pathsep.join(
+            # A poisoned `cadical` first on PATH: the bundled one must be preferred over PATH
+            # (dropping PATH entries instead would also drop /usr/bin, where apt puts cadical).
+            poison = td_path / "poison"
+            poison.mkdir()
+            (poison / "cadical").write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
+            os.chmod(poison / "cadical", 0o755)
+            path_no_cargo = os.pathsep.join(
                 d for d in os.environ.get("PATH", "").split(os.pathsep)
-                if d and not (Path(d) / "cargo").exists() and not (Path(d) / "cadical").exists()
+                if d and not (Path(d) / "cargo").exists()
             )
             prefix = td_path / "prefix"
-            env = {**os.environ, "PATH": path_wo_cad, "XIRYU_RELEASE_BASE_URL": rel_dir.as_uri()}
+            env = {**os.environ, "PATH": f"{poison}{os.pathsep}{path_no_cargo}",
+                   "XIRYU_RELEASE_BASE_URL": rel_dir.as_uri()}
             env.pop("XIRYU_CADICAL", None)
 
             def install() -> subprocess.CompletedProcess:
