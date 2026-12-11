@@ -40,6 +40,7 @@ MAX_REPORTED_BELIEF = 8
 MAX_EXPR_DEPTH = 64
 MAX_AGGREGATE_STEPS = 1_000_000  # per snapshot: element visits by count/any/all/contains (nested aggregates multiply)
 MAX_DECIMAL_EXPONENT = 1000  # |adjusted exponent| of JSON numbers with a fraction/exponent
+MAX_REACH_WORK = 300_000  # candidate evaluations for the reachable-transition denominator
 
 STUTTER = "<stutter>"
 TRANS = "<trans>"
@@ -727,11 +728,28 @@ class _Target:
 
     kind: str  # bool | int | enum
     values: Any = ()  # enum: tuple of names; int: tuple or range of all values (contiguous)
+    # `.dsl` specs: ((accepted name, emitted `.xry` value), ...) for an enum; the first names of
+    # each value are the domain labels shown to the user.
+    alias: tuple[tuple[str, str], ...] | None = None
+
+    def lookup(self, name: Any) -> str | None:
+        """The (emitted) enum value a name denotes, or None."""
+        if self.alias is None:
+            return name if name in self.values else None
+        for k, v in self.alias:
+            if k == name:
+                return v
+        return None
 
     def describe(self) -> str:
         if self.kind == "bool":
             return "bool"
         if self.kind == "enum":
+            if self.alias is not None:
+                shown = {}
+                for k, v in self.alias:
+                    shown.setdefault(v, k)
+                return "enum {" + ", ".join(shown[v] for v in self.values) + "}"
             return "enum {" + ", ".join(self.values) + "}"
         return f"int {self.values[0]}..{self.values[-1]}"
 
@@ -759,9 +777,11 @@ _OBS_TOP_KEYS = frozenset({"schema", "hidden", "rank", "@rank", "unmapped_fields
 _GHOST_KEYS = frozenset({"type", "range", "values", "init", "next"})
 
 
-def _decl_target(d: bc.Decl) -> _Target:
+def _decl_target(d: bc.Decl, naming: "_Naming | None" = None) -> _Target:
     if d.kind == "bool":
         return _Target("bool")
+    if d.kind == "enum" and naming is not None:
+        return _Target("enum", tuple(d.values), naming.enum_alias.get(d.name))
     return _Target(d.kind, tuple(d.values))
 
 
@@ -801,14 +821,16 @@ def _ghost_target(name: str, tbl: dict[str, Any]) -> _Target:
     raise ObsError(f"{where}: `type` must be \"bool\", \"int\" or \"enum\"")
 
 
-def _check_syms(node: tuple, target: _Target, where: str) -> None:
-    """Enum symbols are only legal as case results of enum targets, and must be declared values."""
+def _check_syms(node: tuple, target: _Target, where: str) -> tuple:
+    """Enum symbols are only legal as case results of enum targets, and must be declared values.
+
+    Returns the expression with every symbol replaced by the (emitted `.xry`) value it denotes."""
     def visit(n: tuple, value_pos: bool) -> None:
         op = n[0]
         if op == "sym":
             if not value_pos or target.kind != "enum":
                 raise ObsError(f"{where}: bare identifier {n[1]!r} is only allowed as a case result of an enum")
-            if n[1] not in target.values:
+            if target.lookup(n[1]) is None:
                 raise ObsError(f"{where}: {n[1]!r} is not a value of {target.describe()}")
             return
         if op == "case":
@@ -830,6 +852,17 @@ def _check_syms(node: tuple, target: _Target, where: str) -> None:
                 visit(ch, False)
 
     visit(node, True)
+    if target.alias is None:
+        return node
+
+    def rewrite(n: tuple) -> tuple:
+        if n[0] == "sym":
+            return ("sym", target.lookup(n[1]))
+        if n[0] == "case":
+            return ("case", tuple((cond, rewrite(val)) for cond, val in n[1]))
+        return n
+
+    return rewrite(node)
 
 
 def _collect_patterns(node: tuple) -> list[tuple[Any, ...]]:
@@ -840,7 +873,66 @@ def _collect_patterns(node: tuple) -> list[tuple[Any, ...]]:
     return out
 
 
-def load_obs(text: str, spec: bc.Spec, source: str = "obs") -> ObsConfig:
+class _Naming:
+    """Names of a declarative `.dsl` spec: what `obs.toml`, traces and reports use instead of the
+    emitted `.xry` names.  Every accepted name must denote exactly one emitted name (fail closed)."""
+
+    def __init__(self, decl_spec: Any, spec: bc.Spec):
+        import refine  # display names of pool/queue/bag slots, as in `refine`
+
+        self.decl_spec = decl_spec
+        self.var: dict[str, str] = {}
+        self.var_display: dict[str, str] = {}
+        self.enum_alias: dict[str, tuple[tuple[str, str], ...]] = {}
+        self.enum_display: dict[str, dict[str, str]] = {}
+        bdecls = {d.name: d for d in spec.decls}
+        if {vd.xry_name for vd in decl_spec.decls} != set(bdecls):
+            raise runner.XiryuError("trace refine: declarative variables do not match the emitted `.xry` (no verdict)")
+
+        def add(table: dict[str, str], key: str, val: str, what: str) -> None:
+            if table.get(key, val) != val:
+                raise ObsError(f"trace refine --domain: {what} name {key!r} is ambiguous ({table[key]!r} / {val!r})")
+            table[key] = val
+
+        for vd in decl_spec.decls:
+            disp = refine._decl_display_name(vd)
+            self.var_display[vd.xry_name] = disp
+            for key in (disp, vd.domain_name, vd.xry_name):
+                add(self.var, key, vd.xry_name, "variable")
+            if bdecls[vd.xry_name].kind == "enum":
+                pairs: dict[str, str] = {}
+                for dv, xv in zip(vd.values, vd.xry_values):
+                    add(pairs, str(dv), str(xv), f"value of {disp}")
+                for xv in vd.xry_values:
+                    add(pairs, str(xv), str(xv), f"value of {disp}")
+                if set(pairs.values()) != set(bdecls[vd.xry_name].values):
+                    raise runner.XiryuError(f"trace refine: values of {disp!r} do not match the emitted `.xry` (no verdict)")
+                self.enum_alias[vd.xry_name] = tuple(pairs.items())
+                self.enum_display[vd.xry_name] = {str(xv): str(dv) for dv, xv in zip(vd.values, vd.xry_values)}
+        self.action: dict[str, str] = {}
+        self.action_display: dict[str, str] = {}
+        for ad in decl_spec.actions:
+            self.action_display[ad.xry_name] = ad.label
+            add(self.action, ad.label, ad.xry_name, "action")
+            add(self.action, ad.xry_name, ad.xry_name, "action")
+        if set(self.action_display) != {a.name for a in spec.actions}:
+            raise runner.XiryuError("trace refine: declarative actions do not match the emitted `.xry` (no verdict)")
+
+    def state(self, st: dict[str, Any] | None) -> dict[str, Any] | None:
+        if st is None:
+            return None
+        return {
+            self.var_display[k]: (self.enum_display[k].get(str(v), v) if k in self.enum_display else v)
+            for k, v in st.items()
+        }
+
+    def act(self, name: str | None) -> str | None:
+        if name is None or name in (STUTTER, TRANS):
+            return name
+        return self.action_display.get(name, name)
+
+
+def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | None = None) -> ObsConfig:
     try:
         doc = tomllib.loads(text.removeprefix("﻿"))
     except tomllib.TOMLDecodeError as e:
@@ -852,14 +944,23 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs") -> ObsConfig:
         raise ObsError(f"{source}: `schema = \"{OBS_SCHEMA}\"` is required")
 
     decls = {d.name: d for d in spec.decls}
-    hidden_raw = doc.get("hidden", [])
-    if not isinstance(hidden_raw, list) or any(not isinstance(h, str) for h in hidden_raw):
+
+    def resolve(name: str) -> str | None:
+        if naming is None:
+            return name if name in decls else None
+        return naming.var.get(name)
+
+    hidden_given = doc.get("hidden", [])
+    if not isinstance(hidden_given, list) or any(not isinstance(h, str) for h in hidden_given):
         raise ObsError(f"{source}: `hidden` must be a list of abstract variable names")
+    hidden_raw: list[str] = []
+    for h in hidden_given:
+        xh = resolve(h)
+        if xh is None:
+            raise ObsError(f"{source}: `hidden` names undeclared abstract variable {h!r}")
+        hidden_raw.append(xh)
     if len(set(hidden_raw)) != len(hidden_raw):
         raise ObsError(f"{source}: duplicate name in `hidden`")
-    for h in hidden_raw:
-        if h not in decls:
-            raise ObsError(f"{source}: `hidden` names undeclared abstract variable {h!r}")
 
     unm = doc.get("unmapped_fields", "reject")
     if unm not in ("reject", "allow"):
@@ -895,22 +996,26 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs") -> ObsConfig:
         raise ObsError(f"{source}: `[map]` table is required")
     maps: dict[str, tuple] = {}
     targets: dict[str, _Target] = {}
-    for vname, expr in map_tbl.items():
-        where = f"{source} [map] {vname}"
-        if vname not in decls:
-            raise ObsError(f"{where}: undeclared abstract variable {vname!r}")
+    for given, expr in map_tbl.items():
+        where = f"{source} [map] {given}"
+        vname = resolve(given)
+        if vname is None:
+            raise ObsError(f"{where}: undeclared abstract variable {given!r}")
+        if vname in maps:
+            raise ObsError(f"{where}: variable is mapped twice")
         if vname in hidden_raw:
             raise ObsError(f"{where}: variable is both mapped and listed in `hidden`")
         if not isinstance(expr, str):
             raise ObsError(f"{where}: mapping must be an expression string")
-        target = _decl_target(decls[vname])
+        target = _decl_target(decls[vname], naming)
         ast = _Parser(expr, where, ghosts=ghost_names, allow_ghost=True, allow_prev=False).parse_full()
-        _check_syms(ast, target, where)
+        ast = _check_syms(ast, target, where)
         maps[vname] = ast
         targets[vname] = target
     missing = sorted(set(decls) - set(maps) - set(hidden_raw))
     if missing:
-        raise ObsError(f"{source}: abstract variable(s) neither mapped nor `hidden`: {', '.join(missing)}")
+        shown = [naming.var_display[m] for m in missing] if naming is not None else missing
+        raise ObsError(f"{source}: abstract variable(s) neither mapped nor `hidden`: {', '.join(shown)}")
 
     n_hidden = 1
     for h in hidden_raw:
@@ -1065,9 +1170,10 @@ def _to_target(v: Any, target: _Target, what: str) -> Any:
     if target.kind == "enum":
         if not isinstance(v, str):
             raise _EvalTypeError(f"{what}: expected an enum value (string), got {_kind(v)}")
-        if v not in target.values:
+        xv = target.lookup(v)
+        if xv is None:
             raise _NotTotal(f"{what}: value {v!r} is outside {target.describe()}")
-        return v
+        return xv
     if not _is_num(v):
         raise _EvalTypeError(f"{what}: expected an integer, got {_kind(v)}")
     if isinstance(v, Decimal):
@@ -1167,18 +1273,26 @@ def _check_one_trace(
     trace: _RawTrace,
     *,
     check_init: bool,
+    naming: _Naming | None = None,
 ) -> dict[str, Any]:
-    names = tuple(d.name for d in spec.decls)
     user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
     actions = {a.name: a for a in spec.actions}
     n = len(trace.steps)
 
+    # Emitted (`.xry`) action of each step; a `.dsl` trace may name the domain label.
+    xacts: list[str | None] = []
     for t, (_, act) in enumerate(trace.steps):
         if act is not None:
             if not spec.actions:
                 raise runner.XiryuError(f"{trace.name}: step {t}: trace names action {act!r}, but the spec has no actions")
-            if act not in actions:
+            xa = naming.action.get(act) if naming is not None else (act if act in actions else None)
+            if xa is None:
                 raise runner.XiryuError(f"{trace.name}: step {t}: undeclared action {act!r}")
+            xacts.append(xa)
+        else:
+            xacts.append(None)
+    # Per projected step: (image, rank); kept for the non-conformance certificate.
+    proj: list[tuple[dict[str, Any], int | None]] = []
 
     beliefs: list[list[dict[str, Any]]] = []
     edges: list[list[tuple[int, int, tuple[str, ...]]]] = [[]]
@@ -1187,6 +1301,8 @@ def _check_one_trace(
 
     def fail(reason: str, t: int, detail: str, *, item: str | None = None, observed=None, prev=None, status="REFINEMENT_VIOLATED"):
         return {
+            "_proj": proj,
+            "_xacts": xacts,
             "trace": trace.name,
             "status": status,
             "reason_code": reason,
@@ -1206,12 +1322,14 @@ def _check_one_trace(
     prev_raw: Any = None
     prev_ghost: dict[str, Any] | None = None
     prev_rank: int | None = None
-    for t, (raw, act) in enumerate(trace.steps):
+    for t, (raw, act_label) in enumerate(trace.steps):
+        act = xacts[t]
         where = f"{trace.name} step {t}"
         try:
             image, ghost, rank_val = _project(obs, raw, prev_raw, prev_ghost, where)
         except _StepFailure as e:
             return fail(e.reason, t, e.detail, item=e.item, status="INVALID_TRACE")
+        proj.append((image, rank_val))
         if rank_val is not None and rank_val < 0:
             return fail(REASON_RANK_NEGATIVE, t, f"rank = {rank_val} < 0 (RankNonNeg)", observed=image)
 
@@ -1273,13 +1391,13 @@ def _check_one_trace(
                         step_edges.append((i, j, tuple(labels)))
             if not step_edges:
                 if act is not None and not guard_seen:
-                    reason, detail = REASON_GUARD_FALSE, f"action `{act}` guard is false in every abstract state of step {t - 1}"
+                    reason, detail = REASON_GUARD_FALSE, f"action `{act_label}` guard is false in every abstract state of step {t - 1}"
                 elif rank_blocked:
                     reason = REASON_STUTTER_NOT_DECREASING
                     detail = (f"step {t - 1} -> {t} leaves the abstract state unchanged but rank does not decrease "
                               f"({prev_rank} -> {rank_val})")
                 elif act is not None:
-                    reason, detail = REASON_EFFECT_MISMATCH, f"step {t - 1} -> {t} does not match `{act}` effect, auto-frame, or `trans`"
+                    reason, detail = REASON_EFFECT_MISMATCH, f"step {t - 1} -> {t} does not match `{act_label}` effect, auto-frame, or `trans`"
                 else:
                     reason, detail = REASON_NO_MATCHING_TRANSITION, f"step {t - 1} -> {t} is neither an abstract stutter nor any action/`trans` step"
                 return fail(reason, t, detail, observed=image, prev=prev_b)
@@ -1290,7 +1408,7 @@ def _check_one_trace(
 
         step_info.append({
             "index": t,
-            "action": act,
+            "action": act_label,
             "observed": image,
             "ghost": ghost,
             "rank": rank_val,
@@ -1320,6 +1438,8 @@ def _check_one_trace(
             info["certain_label"] = next(iter(label_sets))[0] if len(label_sets) == 1 and len(next(iter(label_sets))) == 1 else None
 
     return {
+        "_proj": proj,
+        "_xacts": xacts,
         "trace": trace.name,
         "status": "CONFORMS",
         "reason_code": None,
@@ -1327,6 +1447,324 @@ def _check_one_trace(
         "failing_prefix_length": None,
         "diagnostic": None,
         "steps": step_info,
+    }
+
+
+# ------------------------------------------------------------------ Reachable abstract transitions
+class _ReachBudget(Exception):
+    pass
+
+
+def _domain_values(d: bc.Decl) -> tuple:
+    return (False, True) if d.kind == "bool" else tuple(d.values)
+
+
+def reachable_transitions(spec: bc.Spec, budget: int = MAX_REACH_WORK) -> tuple[set[tuple], set[tuple]] | None:
+    """All abstract states reachable from `init` and all abstract transitions `(s, s')` out of them.
+
+    A transition is what a trace step may be explained by apart from a stutter (see `_check_one_trace`):
+    an action whose guard holds in `s` and whose effect (with the automatic frame) and `trans` lines
+    hold on `(s, s')`, or, for a spec without actions, `s' != s` with `trans`.  Every state satisfies
+    the spec's `assume` / `rule` lines.  The search is unbounded (not limited to `steps`); it returns
+    None when it needs more than `budget` candidate evaluations (no denominator is invented)."""
+    names = tuple(d.name for d in spec.decls)
+    doms = {d.name: _domain_values(d) for d in spec.decls}
+    user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
+    work = [budget]
+
+    def spend() -> None:
+        work[0] -= 1
+        if work[0] < 0:
+            raise _ReachBudget
+
+    def legal(st: dict[str, Any]) -> bool:
+        return all(domain_tv._eval_a(r, st, None) for r in user_rules)
+
+    try:
+        frontier: list[dict[str, Any]] = []
+        seen: set[tuple] = set()
+        for combo in itertools.product(*(doms[n] for n in names)):
+            spend()
+            st = dict(zip(names, combo))
+            if legal(st) and all(domain_tv._eval_a(e, st, None) for e in spec.inits):
+                seen.add(combo)
+                frontier.append(st)
+        trans: set[tuple] = set()
+        while frontier:
+            s = frontier.pop()
+            sk = _state_key(s, names)
+            succ: list[tuple[dict[str, Any], str | None]] = []
+            if spec.actions:
+                for a in spec.actions:
+                    spend()
+                    if not domain_tv._eval_a(a.guard, s, None):
+                        continue
+                    frame = set(a.frame_vars)
+                    mod = [n for n in names if n not in frame]
+                    for combo in itertools.product(*(doms[m] for m in mod)):
+                        spend()
+                        c = dict(s)
+                        c.update(zip(mod, combo))
+                        if domain_tv._eval_a(a.effect, s, c) and all(
+                            domain_tv._eval_a(tr, s, c, action=a.name) for tr in spec.transitions
+                        ):
+                            succ.append((c, a.name))
+            else:
+                for combo in itertools.product(*(doms[n] for n in names)):
+                    spend()
+                    c = dict(zip(names, combo))
+                    if c != s and all(domain_tv._eval_a(tr, s, c) for tr in spec.transitions):
+                        succ.append((c, None))
+            for c, _ in succ:
+                if not legal(c):
+                    continue
+                ck = _state_key(c, names)
+                trans.add((sk, ck))
+                if ck not in seen:
+                    seen.add(ck)
+                    frontier.append(c)
+        return seen, trans
+    except _ReachBudget:
+        return None
+
+
+# ------------------------------------------------------------------ Non-conformance certificate
+CERT_REASONS = frozenset({
+    REASON_INIT_VIOLATED,
+    REASON_ASSUME_VIOLATED,
+    REASON_GUARD_FALSE,
+    REASON_EFFECT_MISMATCH,
+    REASON_NO_MATCHING_TRANSITION,
+    REASON_STUTTER_NOT_DECREASING,
+})
+
+
+def _stutter_ok(obs: ObsConfig, proj: list[tuple[dict[str, Any], int | None]], t: int) -> bool:
+    """Whether step t-1 -> t may leave the abstract state unchanged (StutterDecreases)."""
+    if obs.rank is None:
+        return True
+    prev_r, cur_r = proj[t - 1][1], proj[t][1]
+    return prev_r is not None and cur_r is not None and cur_r < prev_r
+
+
+def prefix_cnf(
+    spec: bc.Spec,
+    obs: ObsConfig,
+    proj: list[tuple[dict[str, Any], int | None]],
+    xacts: list[str | None],
+    length: int,
+    *,
+    check_init: bool,
+) -> bc.CompiledCNF:
+    """CNF that is satisfiable iff abstract states s_0..s_{length-1} explain the first `length` steps.
+
+    s_t agrees with the projected observation of step t on every mapped variable (hidden variables
+    are free), satisfies the spec's rules (and `init` at t = 0 unless `check_init` is false), and each
+    step s_{t-1} -> s_t is admissible exactly as in `_check_one_trace`: the labelled action (guard,
+    effect with frame, `trans`), or, unlabelled, an abstract stutter or some action (for a spec
+    without actions: `s' != s` and `trans`); with a rank that does not decrease, `s' == s` is excluded.
+    """
+    if length < 1 or length > len(proj):
+        raise runner.XiryuError(f"trace refine: certificate prefix length {length} out of range (no verdict)")
+    decls = {d.name: d for d in spec.decls}
+    names = [d.name for d in spec.decls]
+    atoms = spec.atoms
+    width = len(atoms)
+    slot = {a: i for i, a in enumerate(atoms)}
+    clauses: list[list[int]] = []
+
+    def var_id(t: int, atom) -> int:
+        return t * width + slot[atom] + 1
+
+    def lit_id(t: int, lit) -> int:
+        vid = var_id(t + 1 if lit.is_next else t, lit.atom)
+        return vid if lit.positive else -vid
+
+    def act_id(t: int, node) -> int:
+        raise runner.XiryuError("trace refine: action reference in a step formula (no verdict)")
+
+    emitter = bc._CNFEmitter(length * width + 1, lit_id, act_id, clauses)
+
+    def assert_ast(ast, t: int) -> None:
+        emitter.emit_implies([], bc._to_nnf(ast, False), t)
+
+    for t in range(length):
+        for d in spec.decls:
+            if d.kind == "bool":
+                continue
+            ids = [var_id(t, (d.name, v)) for v in d.values]
+            clauses.append(list(ids))
+            for i in range(len(ids)):
+                for j in range(i + 1, len(ids)):
+                    clauses.append([-ids[i], -ids[j]])
+        for r in spec.rules:
+            assert_ast(r, t)
+        image = proj[t][0]
+        for vname, val in image.items():
+            if decls[vname].kind == "bool":
+                vid = var_id(t, (vname, None))
+                clauses.append([vid if val else -vid])
+            else:
+                clauses.append([var_id(t, (vname, val))])
+    if check_init:
+        for e in spec.inits:
+            assert_ast(e, 0)
+    same = bc._make_unchanged(names, decls)
+    for t in range(1, length):
+        act = xacts[t]
+        if act is not None:
+            a = next(x for x in spec.actions if x.name == act)
+            step = bc._make_and((a.guard, a.effect, *spec.transitions))
+        elif spec.actions:
+            step = bc.OrNode((same, *(bc._make_and((a.guard, a.effect, *spec.transitions)) for a in spec.actions)))
+        else:
+            step = bc.OrNode((same, bc._make_and((bc._neg_ast(same), *spec.transitions))))
+        assert_ast(step, t - 1)
+        if not _stutter_ok(obs, proj, t):
+            assert_ast(bc._neg_ast(same), t - 1)
+    return bc.CompiledCNF(
+        steps=length - 1,
+        decls=spec.decls,
+        atoms=atoms,
+        num_vars=emitter.next_id - 1,
+        clauses=clauses,
+    )
+
+
+def _replay_explanation(
+    spec: bc.Spec,
+    obs: ObsConfig,
+    proj: list[tuple[dict[str, Any], int | None]],
+    xacts: list[str | None],
+    states: list[dict[str, Any]],
+    *,
+    check_init: bool,
+) -> str | None:
+    """Re-check a decoded SAT model with the concrete evaluator; returns a problem or None."""
+    user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
+    actions = {a.name: a for a in spec.actions}
+    for t, st in enumerate(states):
+        if any(st[k] != v for k, v in proj[t][0].items()):
+            return f"state {t} disagrees with the observation"
+        if not all(domain_tv._eval_a(r, st, None) for r in user_rules):
+            return f"state {t} violates a rule"
+    if check_init and not all(domain_tv._eval_a(e, states[0], None) for e in spec.inits):
+        return "state 0 violates init"
+    for t in range(1, len(states)):
+        s, c = states[t - 1], states[t]
+        same = s == c
+        if same and not _stutter_ok(obs, proj, t):
+            return f"step {t} repeats the state without a rank decrease"
+
+        def fires(a: bc.Action) -> bool:
+            return (
+                domain_tv._eval_a(a.guard, s, None)
+                and domain_tv._eval_a(a.effect, s, c)
+                and all(domain_tv._eval_a(tr, s, c, action=a.name) for tr in spec.transitions)
+            )
+
+        if xacts[t] is not None:
+            ok = fires(actions[xacts[t]])
+        elif spec.actions:
+            ok = same or any(fires(a) for a in spec.actions)
+        else:
+            ok = same or all(domain_tv._eval_a(tr, s, c) for tr in spec.transitions)
+        if not ok:
+            return f"step {t} is not admissible"
+    return None
+
+
+def _certify_unsat(compiled: bc.CompiledCNF) -> tuple[bytes, bytes]:
+    """(CNF bytes, DRAT proof bytes) after `xiryu-kernel` accepted the proof for exactly these CNF
+    bytes (read from stdin, as in `runner._solve_and_certify`).  Any other outcome raises (exit 2)."""
+    data = runner._dimacs(compiled)
+    with runner._private_dir() as tmp:
+        cnf_path = tmp / "problem.cnf"
+        drat_path = tmp / "proof.drat"
+        cnf_path.write_bytes(data)
+        code, out, err = runner._run_tool(
+            [runner.find_cadical(), "--no-binary", str(cnf_path), str(drat_path)], "CaDiCaL", runner.SolverError
+        )
+        if code == 10:
+            raise runner.XiryuError(
+                "trace refine: the certificate CNF is satisfiable although the belief set is empty "
+                "(encoder/checker disagreement; no certificate, no verdict)"
+            )
+        if code != 20:
+            msg = runner._last_line(err, out)
+            raise runner.SolverError(f"CaDiCaL exited with code {code}" + (f": {msg}" if msg else ""))
+        if not drat_path.is_file():
+            raise runner.SolverError("CaDiCaL answered UNSAT but wrote no proof file; no certificate")
+        proof = drat_path.read_bytes()
+    kernel = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+    with runner._private_dir() as tmp:
+        drat_path = tmp / "proof.drat"
+        drat_path.write_bytes(proof)
+        code, _out, err = runner._run_tool([kernel, "-", str(drat_path)], "xiryu-kernel", input_bytes=data)
+    if code != 0:
+        raise runner.XiryuError(
+            f"trace refine: xiryu-kernel did not accept the non-conformance proof (exit {code}): "
+            f"{runner._last_line(err)}; no certificate"
+        )
+    return data, proof
+
+
+def certify_failure(
+    spec: bc.Spec,
+    obs: ObsConfig,
+    result: dict[str, Any],
+    *,
+    check_init: bool,
+    out_dir: Path,
+    stem: str,
+) -> dict[str, Any]:
+    """Kernel-checked DRAT certificate that the failing prefix of a REFINEMENT_VIOLATED trace has no
+    explanation (the belief set is empty).  Files are written only after the kernel accepted them."""
+    reason = result["reason_code"]
+    if result["status"] != "REFINEMENT_VIOLATED" or reason not in CERT_REASONS:
+        return {"status": "NOT_APPLICABLE", "detail": f"no belief-set certificate for {reason or result['status']}"}
+    proj, xacts = result["_proj"], result["_xacts"]
+    length = result["failing_prefix_length"]
+    if len(proj) != length:
+        raise runner.XiryuError("trace refine: failing prefix and projections disagree (no certificate)")
+    cross_check = "none (prefix of length 1)"
+    if length >= 2:
+        # The one-step-shorter prefix has a non-empty belief set: its CNF must be satisfiable, and
+        # the decoded states must replay as an explanation (guards the encoder against over-constraint).
+        shorter = prefix_cnf(spec, obs, proj, xacts, length - 1, check_init=check_init)
+        status, trace, _loop, _detail = runner._solve_and_certify(shorter)
+        if status != "SAT" or trace is None:
+            raise runner.XiryuError(
+                f"trace refine: the explainable prefix of length {length - 1} encodes as {status} "
+                "(encoder/checker disagreement; no certificate)"
+            )
+        problem = _replay_explanation(spec, obs, proj, xacts, trace, check_init=check_init)
+        if problem is not None:
+            raise runner.XiryuError(f"trace refine: certificate cross-check replay failed ({problem}); no certificate")
+        cross_check = f"prefix of length {length - 1} is satisfiable and its model replays as an explanation"
+    compiled = prefix_cnf(spec, obs, proj, xacts, length, check_init=check_init)
+    data, proof = _certify_unsat(compiled)
+    cnf_path = out_dir / f"{stem}.cnf"
+    drat_path = out_dir / f"{stem}.drat"
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        cnf_path.write_bytes(data)
+        drat_path.write_bytes(proof)
+    except OSError as e:
+        raise runner.XiryuError(f"cannot write certificate to {out_dir}: {e.strerror or e}") from e
+    return {
+        "status": "KERNEL_ACCEPTED",
+        "claim": (
+            f"no sequence of abstract states explains steps 0..{length - 1} "
+            f"(UNSAT of the prefix encoding; DRAT proof accepted by xiryu-kernel)"
+        ),
+        "cnf": str(cnf_path),
+        "drat": str(drat_path),
+        "prefix_length": length,
+        "num_vars": compiled.num_vars,
+        "num_clauses": len(compiled.clauses),
+        "cross_check": cross_check,
+        "trusted": "xiryu-kernel (DRAT check); the CNF encoding and projection are untrusted Python",
     }
 
 
@@ -1341,6 +1779,34 @@ def _load_spec(spec_text: str, base_dir: Path | None, source_name: str | None) -
         raise bc.XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
 
 
+def load_declarative_spec(spec_path: Path, domain: str) -> tuple[bc.Spec, Any]:
+    """`.dsl` upper spec: the declarative engine's `.xry` emission, gated by its kernel-certified
+    1-step translation validation exactly as in `refine --domain` (TV failure or no TV result: exit 2)."""
+    import declarative_domain as dd
+    import refine
+
+    dd.resolve_declarative_schema(domain, "trace refine --domain")  # names this command in its errors
+    spec, decl_spec = refine._load_spec_input(spec_path, domain, "--domain")
+    if spec.mode == "bmc" and spec.steps == 0:
+        # With `steps 0` the 1-step TV skips the step relation (no step is ever taken in that BMC
+        # run), but a trace has steps: checking it against an unvalidated step relation could
+        # report CONFORMS for a translation that disagrees with the domain.  Fail closed.
+        raise runner.XiryuError(
+            f"trace refine --domain: {spec_path} has `steps 0`, so its translation validation does not "
+            "cover the step relation a trace needs; use `steps >= 1` (no verdict)"
+        )
+    return spec, decl_spec
+
+
+def _assert_no_action_refs(spec: bc.Spec) -> None:
+    # `trans` lines are evaluated with the step's action name in trace refine and without it in
+    # `refine` / `trace check`.  The `.xry` grammar cannot reference an action in `trans`, so the
+    # three agree; should that ever change, refuse instead of silently diverging.
+    for tr in spec.transitions:
+        if domain_tv._has_action_taken(tr):
+            raise runner.XiryuError("trace refine: `trans` line references an action; not supported (no verdict)")
+
+
 def check_traces(
     spec_text: str,
     obs_text: str,
@@ -1352,16 +1818,37 @@ def check_traces(
     jsonl: bool = False,
     check_init: bool = True,
     require_action_coverage: bool = False,
+    domain: str | None = None,
+    spec_path: Path | None = None,
+    certificate_dir: Path | None = None,
+    reach_budget: int = MAX_REACH_WORK,
 ) -> dict[str, Any]:
-    """Check raw-JSON traces `[(name, text), ...]` against `.xry` `spec_text` through `obs_text`."""
+    """Check raw-JSON traces `[(name, text), ...]` against `.xry` `spec_text` through `obs_text`.
+
+    With `domain`, the spec is the declarative `.dsl` at `spec_path` (`spec_text` is ignored)."""
     if not traces:
         raise runner.XiryuError("trace refine needs at least one trace")
-    spec = _load_spec(spec_text, base_dir, source_name)
-    # Same fail-closed `#:` annotation validation as `trace check` (malformed annotations exit 2).
-    annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
-    obs = load_obs(obs_text, spec, obs_name)
+    naming: _Naming | None = None
+    if domain is not None:
+        if spec_path is None:
+            raise runner.XiryuError("trace refine --domain needs the spec path")
+        spec, decl_spec = load_declarative_spec(spec_path, domain)
+        naming = _Naming(decl_spec, spec)
+    else:
+        spec = _load_spec(spec_text, base_dir, source_name)
+        # Same fail-closed `#:` annotation validation as `trace check` (malformed annotations exit 2).
+        annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
+    _assert_no_action_refs(spec)
+    obs = load_obs(obs_text, spec, obs_name, naming)
     parsed = [parse_raw_trace(text, name, jsonl=jsonl) for name, text in traces]
-    results = [_check_one_trace(spec, obs, tr, check_init=check_init) for tr in parsed]
+    results = [_check_one_trace(spec, obs, tr, check_init=check_init, naming=naming) for tr in parsed]
+
+    if certificate_dir is not None:
+        for i, res in enumerate(results):
+            if res["status"] == "REFINEMENT_VIOLATED":
+                res["certificate"] = certify_failure(
+                    spec, obs, res, check_init=check_init, out_dir=certificate_dir, stem=f"trace{i}"
+                )
 
     action_names = [a.name for a in spec.actions]
     certain: set[str] = set()
@@ -1388,16 +1875,63 @@ def check_traces(
                     abs_trans.add((_state_key(prev_abs, names), _state_key(cur_abs, names)))
             prev_abs = cur_abs
     uncovered = [a for a in action_names if a not in certain]
+
+    reach = reachable_transitions(spec, reach_budget)
+    if reach is None:
+        trans_cov: dict[str, Any] = {
+            "reachable_abstract_states": None,
+            "reachable_transitions": None,
+            "transitions_covered": None,
+            "transition_coverage_ratio": None,
+            "transitions_outside_reachable": None,
+            "reachable_transitions_note": (
+                f"not computed: the reachable state space needs more than {reach_budget} candidate "
+                "evaluations; the ratio is unavailable (only the observed count is reported)"
+            ),
+        }
+    else:
+        r_states, r_trans = reach
+        covered_t = abs_trans & r_trans
+        outside = len(abs_trans) - len(covered_t)
+        if check_init and outside:
+            # Every certain step of a conforming trace starting in `init` is a reachable transition.
+            raise runner.XiryuError(
+                f"trace refine: {outside} observed transition(s) lie outside the computed reachable "
+                "transitions (internal disagreement; no verdict)"
+            )
+        trans_cov = {
+            "reachable_abstract_states": len(r_states),
+            "reachable_transitions": len(r_trans),
+            "transitions_covered": len(covered_t),
+            "transition_coverage_ratio": (round(len(covered_t) / len(r_trans), 4) if r_trans else None),
+            "transitions_outside_reachable": outside,
+            "reachable_transitions_note": (
+                "denominator: distinct (s, s') action/`trans` steps from abstract states reachable from `init` "
+                "under `assume`/`rule` (unbounded, not limited to `steps`); numerator: those that are the "
+                "certain explanation of a step between uniquely determined states"
+            ),
+        }
+
+    def act_out(a: str) -> str:
+        return naming.act(a) if naming is not None else a
+
     coverage = {
         "actions_total": len(action_names),
-        "actions_covered": [a for a in action_names if a in certain],
-        "actions_possibly_covered": [a for a in action_names if a in possible and a not in certain],
-        "actions_uncovered": uncovered,
+        "actions_covered": [act_out(a) for a in action_names if a in certain],
+        "actions_possibly_covered": [act_out(a) for a in action_names if a in possible and a not in certain],
+        "actions_uncovered": [act_out(a) for a in uncovered],
         "stutter_steps": stutter_steps,
         "distinct_abstract_states": len(abs_states),
         "distinct_abstract_transitions": len(abs_trans),
+        **trans_cov,
         "counted_over": "CONFORMS traces only; an action counts as covered only where it is the unique explanation of a step",
     }
+
+    for res in results:
+        res.pop("_proj", None)
+        res.pop("_xacts", None)
+        if naming is not None:
+            _display_result(res, naming)
 
     statuses = [r["status"] for r in results]
     if "INVALID_TRACE" in statuses:
@@ -1409,19 +1943,38 @@ def check_traces(
     else:
         status, code = "CONFORMS", 0
 
-    return {
+    report = {
         "schema": SCHEMA_VERSION,
         "status": status,
         "exit_code": code,
         "assurance": "dynamic conformance of the observed traces only; not a proof",
         "check_init": bool(check_init),
-        "hidden": list(obs.hidden),
+        "hidden": [naming.var_display[h] for h in obs.hidden] if naming is not None else list(obs.hidden),
         "ghosts": [g.name for g in obs.ghosts],
         "rank": obs.rank is not None,
         "require_action_coverage": bool(require_action_coverage),
         "coverage": coverage,
         "traces": results,
     }
+    if domain is not None:
+        report["spec_domain"] = domain
+    return report
+
+
+def _display_result(res: dict[str, Any], naming: _Naming) -> None:
+    """Rewrite emitted `.xry` names in one trace result to the `.dsl` names."""
+    for info in res["steps"]:
+        info["observed"] = naming.state(info["observed"])
+        if "abstract" in info:
+            info["abstract"] = naming.state(info["abstract"])
+        if "explanations" in info:
+            info["explanations"] = [naming.act(x) for x in info["explanations"]]
+            info["certain_label"] = naming.act(info["certain_label"])
+    diag = res.get("diagnostic")
+    if diag is not None:
+        diag["observed"] = naming.state(diag.get("observed"))
+        if diag.get("prev_belief_sample") is not None:
+            diag["prev_belief_sample"] = [naming.state(x) for x in diag["prev_belief_sample"]]
 
 
 def format_text_report(report: dict[str, Any]) -> str:
@@ -1441,6 +1994,20 @@ def format_text_report(report: dict[str, Any]) -> str:
         cov_line += f" (uncovered: {', '.join(cov['actions_uncovered'])})"
     cov_line += f", stutter_steps={cov['stutter_steps']}, abstract_transitions={cov['distinct_abstract_transitions']}"
     lines.append(cov_line)
+    if cov["reachable_transitions"] is None:
+        lines.append(
+            f"[trace] Transition coverage: {cov['distinct_abstract_transitions']} observed; ratio unavailable "
+            f"({cov['reachable_transitions_note']})"
+        )
+    else:
+        ratio = cov["transition_coverage_ratio"]
+        pct = f" ({ratio * 100:.1f}%)" if ratio is not None else ""
+        extra = (f", {cov['transitions_outside_reachable']} observed outside the reachable set"
+                 if cov["transitions_outside_reachable"] else "")
+        lines.append(
+            f"[trace] Transition coverage: {cov['transitions_covered']}/{cov['reachable_transitions']} "
+            f"reachable abstract transitions{pct}{extra}"
+        )
     for r in traces:
         nm = domain_tv.printable(r["trace"])
         if r["status"] == "CONFORMS":
@@ -1453,6 +2020,15 @@ def format_text_report(report: dict[str, Any]) -> str:
             obs_img = r["diagnostic"].get("observed")
             if obs_img is not None:
                 lines.append(f"[trace]   observed abstract: {json.dumps(obs_img, sort_keys=True, default=str)}")
+            cert = r.get("certificate")
+            if cert is not None:
+                if cert["status"] == "KERNEL_ACCEPTED":
+                    lines.append(
+                        f"[trace]   certificate: KERNEL_ACCEPTED {domain_tv.printable(cert['cnf'])} "
+                        f"{domain_tv.printable(cert['drat'])} (prefix of {cert['prefix_length']} steps)"
+                    )
+                else:
+                    lines.append(f"[trace]   certificate: {cert['status']} ({cert['detail']})")
     return "\n".join(lines) + "\n"
 
 
@@ -1471,6 +2047,8 @@ def run_trace_refine_cli(
     json_out: str | None = None,
     check_init: bool = True,
     require_action_coverage: bool = False,
+    domain: str | None = None,
+    certificate_dir: str | None = None,
 ) -> int:
     """CLI handler for `xiryu.py trace refine`; returns exit code (0 | 1 | 2 | 3 | 5)."""
     stdin_users = [a for a in [spec_arg, obs_arg, *trace_args] if trace_check._is_stdin_target(a)]
@@ -1479,9 +2057,22 @@ def run_trace_refine_cli(
     if trace_check._is_stdin_target(spec_arg) or trace_check._is_stdin_target(obs_arg):
         raise runner.XiryuError("SPEC and OBS must be files (only TRACE may be '-')")
 
+    if certificate_dir is not None and json_out not in (None, "-"):
+        # The JSON report is written after the certificates: it must not overwrite one of them.
+        reserved = {
+            (Path(certificate_dir) / f"trace{i}{ext}").resolve()
+            for i in range(len(trace_args))
+            for ext in (".cnf", ".drat")
+        }
+        if Path(json_out).resolve() in reserved:
+            raise runner.XiryuError(f"--json-out {json_out} would overwrite a certificate file in --emit-certificate {certificate_dir}")
+
     spec_path = Path(spec_arg)
-    spec_text = runner._read_input(spec_path)
-    base_dir, source_name = runner.include_base(spec_path)
+    if domain is None:
+        spec_text = runner._read_input(spec_path)
+        base_dir, source_name = runner.include_base(spec_path)
+    else:
+        spec_text, base_dir, source_name = "", None, None
     obs_text = runner._read_input(Path(obs_arg))
     traces: list[tuple[str, str]] = []
     for ta in trace_args:
@@ -1500,6 +2091,9 @@ def run_trace_refine_cli(
         jsonl=jsonl,
         check_init=check_init,
         require_action_coverage=require_action_coverage,
+        domain=domain,
+        spec_path=spec_path,
+        certificate_dir=Path(certificate_dir) if certificate_dir is not None else None,
     )
     payload = json.dumps(report, indent=2, ensure_ascii=False, default=_json_default) + "\n"
     if json_out == "-":

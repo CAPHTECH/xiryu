@@ -4,11 +4,19 @@
 python3 xiryu.py trace refine examples/trace_refine/approval.xry examples/trace_refine/obs.toml examples/trace_refine/good.json
 python3 xiryu.py trace refine --jsonl --json-out report.json SPEC.xry obs.toml run1.jsonl run2.jsonl
 python3 xiryu.py trace refine --require-action-coverage SPEC.xry obs.toml traces/*.json
+python3 xiryu.py trace refine --domain state_machine --jsonl examples/trace_refine/approval.dsl examples/trace_refine/obs_dsl.toml examples/trace_refine/good_dsl.jsonl
+python3 xiryu.py trace refine --emit-certificate certs/ SPEC.xry obs.toml failing.json
 ```
 
 `trace refine` checks that traces recorded from an implementation (raw JSON snapshots, one per step) refine an abstract `.xry` spec. It is the dynamic counterpart of [`xiryu refine`](refinement.en.md): instead of a design spec, the lower level is a finite set of observed runs, and instead of `map.txt`, a projection `obs.toml` maps each raw JSON snapshot to the abstract variables. This is Phase 1 of issue #29 (serial traces only; concurrent/linearizability checking, LCOV source attestation and the stdio driver are later phases).
 
-**Assurance.** A pass is `CONFORMS`: every given trace is explained by the spec. It is not a proof (`refine` proves `REFINES` for all design states with DRAT certificates; `trace refine` only covers the observed runs), and it does not check the spec's properties: prove them on the spec with `check`, and use refinement transitivity (implementation trace ⊑ `.xry` ⊑ requirements) to carry them over. The checker is pure Python and runs no SAT solver or kernel.
+**Assurance.** A pass is `CONFORMS`: every given trace is explained by the spec. It is not a proof (`refine` proves `REFINES` for all design states with DRAT certificates; `trace refine` only covers the observed runs), and it does not check the spec's properties: prove them on the spec with `check`, and use refinement transitivity (implementation trace ⊑ `.xry` ⊑ requirements) to carry them over. The checker is pure Python; it runs CaDiCaL and `xiryu-kernel` only for a `.dsl` spec's translation validation (`--domain`) and for `--emit-certificate`.
+
+## Declarative `.dsl` upper spec (`--domain`)
+
+With `--domain DOMAIN`, SPEC is a declarative `.dsl` of that declarative domain (a built-in template such as `state_machine` or `workflow`, a `domains/<name>` directory with `domain.toml`, or a `.toml` schema path). The spec goes through the same pipeline as `refine --domain`: the declarative engine emits `.xry`, and its kernel-certified 1-step translation validation must pass; `DOMAIN MISMATCH` or an incomplete validation exits 2 with no verdict (this needs CaDiCaL and `xiryu-kernel`). A Python DSFL (such as `approval_flow`) is rejected with exit 2, and so is a `mode bmc` `.dsl` with `steps 0` (its translation validation skips the step relation, which a trace needs). There is no second translator: the trace is checked against the emitted `.xry`.
+
+`obs.toml`, the traces and the report use the `.dsl` names: `[map]` keys and `hidden` entries are the domain variable names (`state`, a flag name, `pool[0].field` for container slots; the emitted names such as `wf_state` are also accepted), enum results are the domain labels (`draft`; the emitted `st_draft` is also accepted), and a step's `action` is the transition label (`submit`; or the emitted `act_submit`). A name that would denote two different emitted names is an error, and so is mapping one variable twice under two names (exit 2). Reports print domain names and labels. `#:` annotations are read only for `.xry` specs.
 
 ## Trace input
 
@@ -74,10 +82,29 @@ After a trace conforms, belief states and steps that lie on no complete explanat
 
 Over the traces that conform, an action counts as covered when it is the unique explanation of some step (`actions_covered`); actions that only appear in ambiguous steps are `actions_possibly_covered`. With `--require-action-coverage`, an otherwise conforming run exits 3 (`COVERAGE_INSUFFICIENT`) unless every action is covered. The report also counts certain stutter steps and distinct abstract states / transitions.
 
+### Transition coverage ratio
+
+`transitions_covered / reachable_transitions` (`transition_coverage_ratio`, rounded to 4 places) relates the observed abstract transitions to all reachable ones:
+
+- Denominator (`reachable_transitions`): the distinct pairs `(s, s')` such that `s` is reachable from `init` and an action's guard holds in `s` and its effect (with the automatic frame) and every `trans` line hold on `(s, s')` (for a spec without actions: `s' != s` and `trans`), where every state satisfies `assume` / `rule`. This is exactly the set of non-stutter steps a trace may be explained by. Reachability is unbounded (it is not cut at the spec's `steps`) and computed by explicit enumeration; `reachable_abstract_states` is also reported. An action self-loop (`s' == s`) is a transition.
+- Numerator (`transitions_covered`): the observed transitions (a step whose explanation is certain and is not a stutter, between two uniquely determined abstract states, in a conforming trace) that lie in the denominator. Unlabelled steps that could also be stutters, or whose states are ambiguous because of `hidden`, are not counted, so the ratio can only under-report.
+- If the enumeration needs more than 300000 candidate evaluations, nothing is invented: `reachable_transitions`, `transitions_covered` and the ratio are `null`, `reachable_transitions_note` says why, and the text report prints the observed count with `ratio unavailable`. The verdict and exit code do not depend on it.
+- Self-check: with `init` checked, every observed transition must lie in the computed set; otherwise the run stops with exit 2 (internal disagreement, no verdict). With `--no-check-init` a trace may start in an unreachable state; its transitions are counted in `transitions_outside_reachable` instead of the numerator.
+
+## Non-conformance certificate (`--emit-certificate DIR`)
+
+When a trace is `REFINEMENT_VIOLATED` because its belief set became empty (`INIT_VIOLATED`, `ASSUME_VIOLATED`, `GUARD_FALSE`, `EFFECT_MISMATCH`, `NO_MATCHING_TRANSITION`, `STUTTER_NOT_DECREASING`), `--emit-certificate DIR` writes `DIR/traceN.cnf` and `DIR/traceN.drat` (N is the trace's position on the command line, from 0). The CNF says: there are abstract states `s_0 .. s_{L-1}` (L = `failing_prefix_length`) that agree with the projected observations on every mapped variable, satisfy the spec's rules (and `init` at step 0 unless `--no-check-init`), and are linked by admissible steps (the labelled action, or for an unlabelled step a stutter or some action / `trans` step; `s' != s` where the rank does not decrease). CaDiCaL refutes it, and the files are written only after `xiryu-kernel` accepted the DRAT proof for exactly these CNF bytes. Re-check with `xiryu-kernel DIR/trace0.cnf DIR/trace0.drat` (prints `VERIFIED (UNSAT)`, exit 0).
+
+Trust: the kernel checks the proof; the projection and the CNF encoding are untrusted Python. As a cross-check, the one-step-shorter prefix (which the belief tracker explained) is encoded the same way, must be satisfiable, and its model must replay as an explanation under the concrete evaluator; a disagreement in either direction, a solver error or a rejected proof exits 2 and writes no files for that trace (certificates already written for earlier traces of the same run stay on disk; the run still exits 2). `--json-out` may not name one of the certificate files (exit 2 before anything is written). `RANK_NEGATIVE` (a concrete rank value, no belief set involved) gets `"status": "NOT_APPLICABLE"`; `INVALID_TRACE` traces get no certificate. The report entry (`certificate`) gives the paths, the prefix length, the CNF size and the cross-check. Without `--emit-certificate` (and without `--domain`, whose translation validation uses CaDiCaL and `xiryu-kernel`), `trace refine` runs no solver.
+
+## `trans` lines and action names
+
+`trace refine` evaluates `trans` with the step's action name, `refine` and `trace check` without it. The `.xry` grammar (and therefore the `.xry` emitted for a `.dsl`) cannot reference an action inside `trans` (`trans go -> ...` is an undeclared-variable error), so the three commands give the same result on every spec; nothing was changed. If a spec's `trans` ever contained an action reference, `trace refine` stops with exit 2 instead of silently diverging.
+
 ## Exit codes and report
 
 `0` `CONFORMS`, `1` `REFINEMENT_VIOLATED`, `2` error (no report), `3` `COVERAGE_INSUFFICIENT`, `5` `INVALID_TRACE`. Across several traces `INVALID_TRACE` takes precedence over `REFINEMENT_VIOLATED`, which takes precedence over coverage. `--json-out PATH` writes the `xiryu-trace-refine/v1` report (`--json-out -` prints only the JSON).
 
-## Not in Phase 1
+## Not implemented
 
-`.dsl` specs (`--domain`), DRAT certificates for non-conformance, liveness/fairness on lassos, LCOV source attestation, concurrent (interval) traces and the stdio driver are not implemented.
+Liveness/fairness on lassos, LCOV source attestation, concurrent (interval) traces and the stdio driver are not implemented (#29 Phases 2–4).

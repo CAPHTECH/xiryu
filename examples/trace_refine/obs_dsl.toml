@@ -1,0 +1,9 @@
+# Observation projection onto the declarative spec approval.dsl (`--domain state_machine`).
+# Keys and enum results use the `.dsl` names (`state`, `draft`, ...), not the emitted `.xry` names.
+schema = "xiryu-obs/v1"
+hidden = ["audited"]
+ignore = ["$.id"]
+
+[map]
+state = 'case { $.status == "DRAFT" -> draft; $.status == "PENDING" -> submitted; $.status == "APPROVED" -> approved; $.status == "PAID" -> paid }'
+sod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'

@@ -78,6 +78,9 @@ TRACE_REFINE_EXAMPLE = {
     "trace_refine/good.json",
     "trace_refine/self_approval.json",
     "trace_refine/unknown_status.jsonl",
+    "trace_refine/approval.dsl",
+    "trace_refine/obs_dsl.toml",
+    "trace_refine/good_dsl.jsonl",
 }
 # Declarative DSFL examples exercised by tests/test_declarative_dsfl.py and tests/test_infra_e2e.py.
 DECLARATIVE_EXAMPLES = {

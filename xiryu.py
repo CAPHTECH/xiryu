@@ -746,6 +746,27 @@ def main() -> None:
         action="store_true",
         help="Exit 3 (COVERAGE_INSUFFICIENT) unless every spec action is the unique explanation of some step",
     )
+    p_trace_refine.add_argument(
+        "--domain",
+        type=str,
+        default=None,
+        metavar="DOMAIN",
+        help=(
+            "SPEC is a declarative `.dsl` of this declarative domain (as in `refine --domain`; "
+            "kernel-certified 1-step translation validation must pass, else exit 2)"
+        ),
+    )
+    p_trace_refine.add_argument(
+        "--emit-certificate",
+        dest="emit_certificate",
+        type=str,
+        default=None,
+        metavar="DIR",
+        help=(
+            "For each REFINEMENT_VIOLATED trace whose belief set became empty, write traceN.cnf and "
+            "traceN.drat to DIR after xiryu-kernel accepted the DRAT proof (needs CaDiCaL; failure exits 2)"
+        ),
+    )
 
     import guard
 
@@ -1145,6 +1166,8 @@ def _dispatch(args: argparse.Namespace) -> None:
                     json_out=args.json_out,
                     check_init=not bool(args.no_check_init),
                     require_action_coverage=bool(args.require_action_coverage),
+                    domain=args.domain,
+                    certificate_dir=args.emit_certificate,
                 )
             )
 
