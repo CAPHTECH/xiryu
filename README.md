@@ -203,8 +203,8 @@ against it in `tests/test_rust_*_parity.py` (on the cases those tests cover); de
 | `meta` | native | `--domain` accepts declarative DSFLs only; a Python DSFL is rejected with exit 2 by both CLIs |
 | `forge` | native | |
 | `prove` | native | `--domain` accepts declarative DSFLs only (both CLIs) |
-| `refine` | delegated | Rust port planned in Issue #1 Phase 3 |
-| `structure` | delegated | Rust port planned in Issue #1 Phase 3 |
+| `refine` | delegated | runs in `xiryu.py`; its SAT batches and explicit search already use `xiryu-forge` (Issue #1 Phase 3), the command itself is not ported |
+| `structure` | delegated | runs in `xiryu.py`; its SAT batches and explicit search already use `xiryu-forge` (Issue #1 Phase 3), the command itself is not ported |
 | `trace check` | delegated | pure-Python trace conformance (Issue #13; native port is Slice 2) |
 | `trace refine` | delegated | pure-Python trace refinement |
 | `guard` | delegated | data-driven extract + policy + check ([docs/guard.en.md](docs/guard.en.md)); its `postgres` / `mysql` packs need the `sql_migration` Python DSFL; Scope line and `--json` / `--json-out` (`xiryu-guard/v1`): [docs/guard.en.md](docs/guard.en.md#agent-output-scope-line-and---json) |

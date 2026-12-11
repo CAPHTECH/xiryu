@@ -231,6 +231,20 @@ def _solver_free_env(extract_dir: Path) -> dict[str, str]:
     return env
 
 
+def _python_free_env(env: dict[str, str]) -> dict[str, str]:
+    """`env` with every PATH directory that holds a Python interpreter removed, so the native
+    binary cannot reach Python (the smoke also runs outside any checkout without XIRYU_HOME, so
+    there is no xiryu.py to hand a command to either)."""
+    py_names = ("python", "python3", "python.exe", "python3.exe")
+    out = dict(env)
+    out["PATH"] = os.pathsep.join(
+        d for d in env.get("PATH", "").split(os.pathsep) if d and not any((Path(d) / n).exists() for n in py_names)
+    )
+    for k in [k for k in out if k.startswith("PYTHON")]:
+        del out[k]
+    return out
+
+
 def _run(cmd: list[str], env: dict[str, str], cwd: Path) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True, timeout=300)
 
@@ -243,14 +257,21 @@ def smoke(archive: Path, examples: Path, version: str | None = None) -> None:
       2. `xiryu check` on a VERIFIED spec exits 0 with only the archive's files available
          (no XIRYU_CADICAL, no cadical on PATH, no XIRYU_HOME);
       3. `xiryu check` on a VIOLATION spec exits 1 (CaDiCaL produced a model);
-      4. fault injection: with the bundled cadical removed the same check exits 2 with the
-         solver-not-found error, proving step 2 used the adjacent binary.
+      4. without Python on PATH (and outside any checkout, so nothing can be handed to
+         xiryu.py): a declarative DSFL (`check --domain cluster`, VERIFIED 0 / VIOLATION 1), its
+         acceptance gate (`domain check cluster`, exit 0) and the dependent-type proof bridge
+         (`prove --equiv ... --domain workflow`, exit 0 with QED from the bundled xiryu-tt);
+      5. fault injection: with the bundled cadical removed the same check exits 2 with the
+         solver-not-found error, proving step 2 used the adjacent binary; with the bundled
+         xiryu-tt removed, `prove` exits 2, proving step 4 used the adjacent proof kernel.
     """
     plat = platform_of_archive(archive.name)
     exe = ".exe" if is_windows(plat) else ""
     policy = examples / "poc_rbac" / "policy.xry"
-    if not policy.is_file():
-        raise PackagingError(f"missing smoke spec {policy}")
+    dsl_specs = [examples / "infra" / f"rolling_deploy_{k}.dsl" for k in ("safe", "unsafe")]
+    for spec in (policy, *dsl_specs):
+        if not spec.is_file():
+            raise PackagingError(f"missing smoke spec {spec}")
     with tempfile.TemporaryDirectory(prefix="xiryu-smoke-") as td:
         root = Path(td)
         dist = root / "dist"
@@ -259,6 +280,8 @@ def smoke(archive: Path, examples: Path, version: str | None = None) -> None:
         work = root / "work"
         work.mkdir()
         shutil.copy2(policy, work / "policy.xry")
+        for spec in dsl_specs:
+            shutil.copy2(spec, work / spec.name)
         (work / "violation.xry").write_text("steps 0\nvar a\nforbid a\n", encoding="utf-8")
         env = _solver_free_env(dist)
         xiryu = str(dist / f"xiryu{exe}")
@@ -287,12 +310,35 @@ def smoke(archive: Path, examples: Path, version: str | None = None) -> None:
                 f"xiryu check violation.xry with bundled cadical: exit {p.returncode}\n{p.stdout}\n{p.stderr}"
             )
 
+        no_py = _python_free_env(env)
+        prove = [xiryu, "prove", "--equiv", "require_before(paid, approved)", "not paid or approved",
+                 "--domain", "workflow", "--name", "req_before_law"]
+        for argv, want_rc, want_text in (
+            ([xiryu, "check", "--domain", "cluster", "rolling_deploy_safe.dsl"], 0, "[xiryu] Result: VERIFIED"),
+            ([xiryu, "check", "--domain", "cluster", "rolling_deploy_unsafe.dsl"], 1, "[xiryu] Result: VIOLATION"),
+            ([xiryu, "domain", "check", "cluster"], 0, "Declarative gate PASSED: cluster"),
+            (prove, 0, "QED [req_before_law]"),
+        ):
+            p = _run(argv, no_py, work)
+            if p.returncode != want_rc or want_text not in p.stdout + p.stderr:
+                raise PackagingError(
+                    f"without Python: {' '.join(argv[1:])}: exit {p.returncode} (want {want_rc}, "
+                    f"{want_text!r})\n{p.stdout}\n{p.stderr}"
+                )
+
         (dist / f"cadical{exe}").unlink()
         p = _run([xiryu, "check", "policy.xry"], env, work)
         if p.returncode != 2 or "CaDiCaL SAT solver not found" not in p.stderr:
             raise PackagingError(
                 "fault injection: without the bundled cadical `xiryu check` should exit 2 with "
                 f"'CaDiCaL SAT solver not found', got exit {p.returncode}\n{p.stdout}\n{p.stderr}"
+            )
+        (dist / f"xiryu-tt{exe}").unlink()
+        p = _run(prove, no_py, work)
+        if p.returncode != 2 or "xiryu-tt" not in p.stderr:
+            raise PackagingError(
+                "fault injection: without the bundled xiryu-tt `xiryu prove` should exit 2 naming "
+                f"xiryu-tt, got exit {p.returncode}\n{p.stdout}\n{p.stderr}"
             )
 
 

@@ -1,0 +1,222 @@
+# Rust port status: Issue #1 roadmap vs. code and benchmarks
+
+Audit of [Issue #1](https://github.com/CAPHTECH/xiryu/issues/1) (staged Rust port of the Python
+`xiryu-forge` layer) against this branch (`main` @ `75c2a75` merged into the open PR stack
+#30 → #31 → #32 → #38) and against benchmarks run on one Linux machine.
+
+Status values:
+
+- **done**: the item exists in code and a test covers it (both are named).
+- **partial**: some of the item exists; the missing part is named.
+- **not done / not met**: measured or checked, and it does not hold. **met** is used for a
+  quantitative acceptance criterion that the measurement satisfies.
+- **superseded**: a later decision replaced the item; the decision is cited.
+
+Marks: **[R]** = a judgement or a noisy number (the reason is given), **[U]** = not checked.
+
+## Summary
+
+- Every phase has merged code (PRs #5, #6, #10, #12, #16–#21) and parity tests that pass in both
+  modes. The functional parts that are missing: bit-packed states (Phase 2), the `structure` /
+  `refine` orchestration and native commands (Phase 3 / 6), the `domain_engine.py` gate runner in
+  Rust (Phase 5, partly superseded by #27 / PR #38), a kernel line-count check in CI, a macOS test job.
+- Quantitative acceptance criteria measured on one Linux host: CNF generation 11.6–14.9× (met);
+  1-step TV end to end 2.3–2.9× (not met, if "TV throughput" includes the solver); the Issue's
+  16-flag explicit search still hits the 60 s limit in Rust (not met; Rust finishes it in 354 s);
+  explorer memory is about the same as Python, not 1/5 (not met); `test_refine` is 1.17× **slower**
+  in the Rust mode, not 1/5 (not met). Whole test modules and the `sql_migration` gate are 12–57 %
+  slower in the Rust mode on this host.
+- Python-free: the native binary ran all 9 declarative gates, `check --domain` and `prove` with no
+  Python reachable. `refine`, `structure`, `trace`, `check --json` and Python DSFLs still need
+  `xiryu.py`.
+- So Issue #1 is not complete. The gaps are grouped as follow-ups (referenced in the tables below):
+  **A** bit-packed explicit search that finishes the 16-flag case; **B** native `refine` /
+  `structure`; **C** decide the Rust port of the Python-DSFL gate runner vs. the #27 decision;
+  **D** a kernel line-count budget in CI; **E** a macOS test job.
+
+## Benchmarks
+
+### Setup and how to read the numbers
+
+- Host: Linux x86_64, 32 cores, 78 GiB RAM, Python 3.13.5, CaDiCaL 1.7.3, release builds of
+  `xiryu-kernel` and `xiryu-forge-rs`.
+- **Other agents were using the machine at the same time.** The load average was 11–22 during the
+  CNF / TV / explore runs, 31–105 during a first test-module / gate run, and 4–17 during the rerun
+  that the table reports. Ratios are
+  more trustworthy than absolute seconds. Every number is the median of 3 sequential runs; min and max
+  are in the JSON (`--json`). A row is marked [R] when max/min > 1.2 or the result is near a threshold.
+- "Python" = `XIRYU_NO_RUST_FORGE=1`, "Rust" = `XIRYU_REQUIRE_RUST_FORGE=1`, both on this host. The
+  Issue's own figures (61.9 s, 52.7 s, ...) were taken on a 4-vCPU GitHub runner before the port, so
+  they are not the "before" side of any ratio here.
+- macOS and Windows were not measured [U].
+
+Commands (from the repository root; cadical on PATH or `XIRYU_CADICAL` set):
+
+```sh
+(cd xiryu-kernel && cargo build --release)
+(cd xiryu-forge-rs && cargo build --release && cargo build --release --example cnf_throughput)
+python3 benchmarks/bench_issue1_acceptance.py --only cnf,tv,explore --repeat 3 --json a.json
+python3 benchmarks/bench_issue1_acceptance.py --only explore --explore aflow_11f_2c --repeat 3
+XIRYU_REQUIRE_RUST_FORGE=1 python3 benchmarks/bench_issue1_acceptance.py --worker explore aflow_16f_2c 600
+python3 benchmarks/bench_issue1_acceptance.py --only tests,gate --repeat 3 --json c.json
+```
+
+### Results
+
+Phase 1: CNF generation only (no solver), seconds per iteration of "parse + every phase CNF + DIMACS
+bytes"; load average 11–22.
+
+| Workload | Phases / clauses | Python | Rust | Speedup | Same DIMACS bytes |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| `examples/db/expand_contract_safe.sqlm` → `.xry` (bmc, steps 13) | 15 / 145,681 | 0.292 s | 0.0253 s | 11.6× | yes (2.1 MB) |
+| 16-flag `approval_flow` (`_large_spec()`) → `.xry` (bmc, steps 12) | 14 / 1,507,402 | 2.364 s | 0.172 s | 13.8× | yes (21.3 MB) |
+| `examples/poc_ltl/liveness_approval.xry` (ltl) | 3 / 251 | 0.53 ms | 0.036 ms | 14.9× [R] (sub-ms) | yes |
+
+Phase 1: 1-step DRAT translation validation, end to end (every obligation is solved by cadical and,
+when UNSAT, checked by `xiryu-kernel`, in both modes); load average 11–22.
+
+| Workload | Obligations | Python | Rust | Speedup |
+| :--- | ---: | ---: | ---: | ---: |
+| `expand_contract_safe.sqlm` | 21 | 0.114 s | 0.049 s | 2.3× |
+| 16-flag `approval_flow` (152 transitions) | 152 | 0.791 s | 0.272 s | 2.9× |
+
+Phase 2: explicit search `domain_tv.explore` with a 60 s deadline. "Python peak RSS (growth)" is the
+worker process; "Rust worker peak RSS" is the whole `xiryu-forge serve` child (an idle worker is
+about 5–7 MiB). Load average 11–55.
+
+| Workload (all: 2 counters 0..10, horizon 12) | Python | Rust | Speedup | Python peak RSS (growth) | Rust worker peak RSS |
+| :--- | :--- | :--- | ---: | ---: | ---: |
+| 11 flags, 13 transitions | 29.6 s, VERIFIED, 68,068 states [R] (27.9–34.5 s) | 2.93 s, VERIFIED, 68,068 states [R] (2.7–4.1 s) | 10.1× | 51 MiB (+22) | 29 MiB |
+| 13 flags, 15 transitions (`_ENV15`) | 60 s budget hit (3/3) | 8.5 s, VERIFIED, 212,960 states | ≥ 7.0× | 101–105 MiB at the deadline | 59 MiB |
+| **16 flags, 152 transitions (`_large_spec()`, the Issue's case)** | 60 s budget hit (3/3) | **60 s budget hit (3/3)** | — | 111 MiB at the deadline | 208 MiB at the deadline |
+| same, Rust only, 600 s deadline, 1 run | — | 354 s, VERIFIED, 2,746,684 states [R] (1 run, load 31–55) | — | — | 860 MiB |
+
+Phase 1/3: test modules (`tests/run_tests.py -p <module>`, wall time) and the `sql_migration` gate
+(`xiryu.py domain check sql_migration`, default sizes); load average 4–17. All modules: every test
+ok, skipped=0, in both modes.
+
+| Command | Python | Rust | Rust / Python |
+| :--- | ---: | ---: | ---: |
+| `test_encoder_differential.py` (18 tests) | 20.5 s | 23.0 s | 1.12 |
+| `test_refine.py` (28 tests) | 24.2 s | 28.3 s | 1.17 |
+| `test_structure_audit.py` (19 tests) | 13.2 s | 15.6 s | 1.18 |
+| `test_domain_tv.py` (39 tests) | 51.1 s | 80.3 s | 1.57 |
+| `domain check sql_migration` (gate PASSED both) | 13.2 s | 15.7 s | 1.19 |
+
+The same five commands under load average 31–105 gave the same picture with up to 2× spread
+(`c.json`); only the low-load runs are in the table. In these whole-module and whole-gate timings
+the Rust mode is 12–57 % **slower** than the pure-Python mode on this host. This audit did not find
+out why [R]; the modules spend most of their time in CLI subprocesses and solver / kernel runs, where
+each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was not profiled.
+
+
+## Item-by-item status
+
+### Design principles
+
+| Item | Status | Evidence |
+| :--- | :--- | :--- |
+| 1. TCB (`xiryu-kernel` / `xiryu-tt`) isolated, zero external crates | done | `xiryu-forge-rs` is a separate Cargo workspace; nothing under `xiryu-kernel/src` changed in the port PRs #5–#21 (`git diff <merge>^1 <merge> -- xiryu-kernel/` per merge commit; only #18 added `xiryu-kernel/.cargo/config.toml`, a Windows linker stack-size flag). CI asserts `xiryu-kernel` has no dependencies and `xiryu-forge-rs` has no external crates (`ci.yml` "Build and test Rust kernels", Linux and Windows). |
+| 1. CI checks the kernel's line count | not done | No line-count check in `ci.yml`, `release.yml` or `tests/`. Today: `xiryu-kernel/src/main.rs` 626 lines, `xiryu-kernel/src/bin/xiryu-tt.rs` 1,340 lines (the Issue says 882 for `xiryu-tt`). Follow-up D. |
+| 1. CI checks the protocol boundary (`--protocol` + stdin CNF) | done | `tests/test_kernel_protocol.py`; `--protocol` asserted in `ci.yml` (Windows) and `release.yml`; `xiryu-forge-rs/src/solver.rs` `verify_kernel_protocol`. |
+| 2. Path A / Path B in separate crates, no mutual dependency | done | `xiryu-forge-rs/crates/xiryu-decl-xry` (Path A) and `crates/xiryu-decl-semantics` (Path B) each depend only on `crates/xiryu-decl-ir`; asserted by `cargo metadata` in `ci.yml` and `tests/test_rust_declarative_parity.py`. |
+| 3. Strangler-Fig with differential gate, `skipped=0` | done | Python stays as the fallback (`XIRYU_NO_RUST_FORGE=1`); CI runs `tests/run_tests.py --fast` in both modes and greps `skipped=0`. Here: 645/645 ok, skipped=0, in both modes (before and after this audit's changes). Parity suites: `tests/test_rust_{forge,declarative,meta,tt_bridge,sql_extract,config_extract,xiryu_cli}_parity.py`. |
+
+### Phase 1: `.xry` compiler, solver runner, 1-step DRAT TV
+
+| Item | Status | Evidence |
+| :--- | :--- | :--- |
+| Cargo workspace; kernel zero-dep enforced in CI; separate `crates/xiryu-ir`, `xiryu-bmc`, `xiryu-tv` | partial | The workspace and the CI check exist (see principle 1). The IR / BMC / TV code is in one crate as modules (`xiryu-forge-rs/src/{xry_parser,cnf,verify,tv}.rs`), not in the three named crates. Nothing in the Issue's goals needs the split (Path A/B, which does need it, is split). [R] whether to drop this sub-item is the owner's call. |
+| `.xry` parser, type check, `_lower_int_cmp`, Tseitin CNF, LTL completeness CNF | done | `src/xry_parser.rs`, `src/cnf.rs` (`build_safety`, `build_ltl_lasso_cnf`, `build_ltl_completeness_cnf`). Measured here: byte-identical DIMACS to `bmc_compiler.py` + `runner._dimacs` on all 3 benchmark specs (15, 14 and 3 phase CNFs, up to 1.5 M clauses). `tests/test_encoder_differential.py`, `tests/test_rust_forge_parity.py::VerifyAndTVParityTest`. |
+| Byte-buffer DIMACS writer, SAT model validator, parallel obligation pool | done | `CompiledCnf::to_dimacs_bytes` (`src/cnf.rs`), `validated_model` (`src/solver.rs`, unit test `validated_model_checks_all_conditions`), `run_phases_parallel` with `std::thread::scope` (`src/verify.rs`). |
+| 1-step TV: Side B encoder, correspondence check, per-action obligations | done | `src/tv.rs` (`check_correspondence`, `validate_translation`, threads). `tests/test_rust_forge_parity.py::test_tv_parity_pass_fail_and_ltl_fairness`, `test_m1_tv_verifies_obligations_and_init_kernel_rejection`. |
+| Acceptance: `test_encoder_differential`, `test_domain_tv`, error-contract tests agree with Python | done | `--fast` (includes `test_encoder_differential`, `test_error_contract`): 645/645 in both modes. `test_domain_tv` (heavy, not in `--fast`): 39/39 ok, skipped=0 in both modes (`tests/run_tests.py -p test_domain_tv.py`, 3 runs each). |
+| Acceptance: CNF generation throughput ≥ 5–10× | met | 11.6× / 13.8× / 14.9× (table above, CNF rows). |
+| Acceptance: 1-step TV throughput ≥ 5–10× | not met [R] | 2.3× (`sql_migration` example, 21 obligations) and 2.9× (16-flag `approval_flow`, 152 obligations), end to end including the cadical and `xiryu-kernel` runs of every obligation, which both modes pay. [R] The Issue does not say whether "TV throughput" includes the solver; CNF-only is met. |
+
+### Phase 2: explicit-state search
+
+| Item | Status | Evidence |
+| :--- | :--- | :--- |
+| Bit-packed state (`u64` / `[u64; N]`) for bool / enum / int / pool / queue / bag | not done | `src/explore.rs` stores a state as `Vec<usize>` (one machine word per variable plus a heap allocation per state; `HashSet<Vec<usize>>` for `seen`). Follow-up A. |
+| Flat / bytecode expression evaluator and component-split `_models` | partial | `models()` with component grouping exists (`src/explore.rs`); evaluation walks the `BExpr` tree and clones it in `subst` per state, so it is not a flat / bytecode evaluator. |
+| Bounded / unbounded BFS and non-recursive Tarjan Fair-SCC | done | `safety_bfs`, `tarjan_sccs`, `check_fair_scc`, `explore_ltl` in `src/explore.rs`; `tests/test_rust_forge_parity.py::ExplicitExploreParityTest`. |
+| Acceptance: `16 flags + 2×0..10 counters` finishes in seconds, not at the 60 s limit | not met | Spec = `tests/test_domain_tv.py::_large_spec()` (horizon 12, 152 transitions). With the 60 s deadline both Python and Rust stop at the budget (3/3 runs each). With a 600 s deadline Rust finished once: VERIFIED, 2,746,684 states, 354 s, 860 MiB peak (one run, load average 31–55 [R]). For the 13-flag variant (212,960 states) Rust takes 8.5 s and Python hits 60 s. |
+| Acceptance: memory ≤ 1/5 | not met [R] | On a size both modes finish (11 flags, 68,068 states): Python process grew by 22 MiB (29 → 51 MiB peak); the Rust `xiryu-forge serve` worker peaked at 29 MiB (whole process, idle worker ≈ 5–7 MiB). So the Rust explorer uses about as much memory as Python, not 1/5. [R] `ru_maxrss` granularity and the idle-worker baseline make small numbers imprecise, but no reading reaches 1/5. |
+
+### Phase 3: `structure` and `refine`
+
+| Item | Status | Evidence |
+| :--- | :--- | :--- |
+| 6-pillar structure audit in Rust, thread-parallel | partial | `src/structure.rs`: `solve_cnf_batch` (parallel CaDiCaL + kernel) and `structure_bfs` (BFS + iterative Tarjan, trap / deadlock summaries). The pillars' CNF generation and verdict assembly remain in `xiryu-forge/structure_audit.py` (2,791 lines), which calls those two RPCs. |
+| Stuttering refinement and counterexample replay in Rust | partial | `src/refine.rs` compiles and solves all 1-step obligations; `xiryu-forge/refine.py` still parses the mapping, replays every SAT witness and formats output. |
+| Acceptance: `test_structure_audit`, `test_refine` all pass | done | Both are in `--fast`: 645/645 in both modes. Also run alone: `test_structure_audit.py` 19/19 and `test_refine.py` 28/28 ok, skipped=0, in both modes (3 runs each). |
+| Acceptance: `test_refine` time ≤ 1/5 | not met | `tests/run_tests.py -p test_refine.py`, 28/28 ok, skipped=0 in both modes: Python 24.2 s, Rust 28.3 s (Rust/Python 1.17; load average 4–14, spread < 5 %). An earlier run under load average 50–105 gave 109.5 s vs 92.0 s with a 2× spread [R]; even its most Rust-favourable pairing (44.5 s vs 109.5 s, 0.41) is above 1/5. |
+| (CLI) native `xiryu refine` / `xiryu structure` | not done | The native binary delegates both to `xiryu.py` (README cli-coverage table, `tests/test_cli_coverage.py`). Follow-up B. |
+
+### Phase 4: declarative TOML DSFL engine and `meta`
+
+| Item | Status | Evidence |
+| :--- | :--- | :--- |
+| TOML schema validation, α-renaming macro expansion, `.dsl` parser | done | `crates/xiryu-decl-ir` (zero-dep TOML parser, schema, expr, parser). `tests/test_rust_declarative_parity.py`. |
+| Path A / Path B crates separated by the Cargo graph | done | See principle 2. |
+| Thread-parallel `.xry` / `.dsl` mutation audit | done | `src/xry_meta.rs`, `src/decl_meta.rs`, `src/meta_common.rs`; `tests/test_rust_meta_parity.py` (13 tests). |
+| Acceptance: 6 built-in templates + bundled TOML gates pass | done | CI job "All 11 DSFL Domain Gates" (`ci.yml`, via `xiryu.py` with `XIRYU_REQUIRE_RUST_FORGE=1`). Here, with the **native** binary, outside the checkout, `python`/`python3` on PATH replaced by stubs that exit 99: `xiryu domain check` gave exit 0 "Declarative gate PASSED" for `workflow` (7/7 examples), `state_machine` (5/5), `protocol` (5/5), `cluster` (10/10), `config_policy` (10/10), `db_migration` (6/6), `order_flow.toml` (5/5), `peterson_dsl.toml` (4/4), `approval_declarative.toml` (5/5); 0.2–2.5 s each. |
+| Acceptance: standard declarative DSFL runs without Python | done | Same run as above; plus `check --domain cluster` safe → 0 VERIFIED, unsafe → 1 VIOLATION without Python (here and in the extended release smoke). `tests/test_rust_xiryu_cli_parity.py::test_standalone_binary_runs_with_zero_python` (empty PATH). |
+
+### Phase 5: proof bridge, DSFL gate runner, native Windows
+
+| Item | Status | Evidence |
+| :--- | :--- | :--- |
+| `NatRec` proof synthesis (`tt_bridge.py`) in Rust | done | `src/tt_bridge.rs`; `tests/test_rust_tt_bridge_parity.py` (8 tests). Native `xiryu prove --equiv ... --domain workflow` gives QED without Python (here and in the extended release smoke). |
+| `domain_engine.py` gate runner, HMAC cache, determinism probes in Rust; drop `os.fork` / `RLIMIT_AS` / `killpg` / `ldd` | partial / superseded in part | Not ported: `xiryu-forge/domain_engine.py` (5,877 lines) still runs the gate, cache and probes, and still uses `os.fork` (guarded by `hasattr(os, "fork")`), `resource.RLIMIT_AS` (in `try`), `select.select`, `ldd` / `otool`. PR #18 made it run on Windows instead. The "native `sql_migration`" sub-item is superseded: #27 / PR #38 keep `sql_migration` a Python DSFL, and the native binary delegates Python DSFLs to `xiryu.py`. Follow-up C. |
+| Native Windows (`x86_64-pc-windows-msvc`) in CI and Release | done | `ci.yml` jobs `verify-windows` (every PR) and `full-suite-windows` (schedule / dispatch; run 48613370594 on 2026-12-10: rust and python modes success); `release.yml` `windows-x86_64`. |
+| Acceptance: core + declarative DSFL + proof bridge native on Linux / macOS / Windows | met at smoke level on macOS [R] | Linux: CI. Windows: `verify-windows` runs `tests/test_rust_xiryu_cli_parity.py` (native `check --domain workflow` and `prove` with empty PATH), `test_prove.py`, `test_tt_bridge.py`. macOS: before this audit only `xiryu check` on a `.xry` in the darwin-aarch64 release smoke; with the smoke extended here, Release run 48802280480 (commit `465caa3`) passed it on darwin-aarch64, windows-x86_64, linux-aarch64 and linux-x86_64 (1 run each). [R] On macOS this is a smoke (a few commands), not a test suite; darwin-x86_64 is never executed (`native_exec: false`); no macOS test job (follow-up E). |
+
+### Phase 6: extractors, CLI, installers
+
+| Item | Status | Evidence |
+| :--- | :--- | :--- |
+| PostgreSQL / MySQL fail-closed DDL extractor in Rust, 55 regression tests | done | `src/sql_extract/`; `tests/test_sql_extract.py` has 55 tests; 53 go through `extract_sql_migration` (directly or via `_assert_sql_fails`), which delegates to Rust under `XIRYU_REQUIRE_RUST_FORGE=1`, 1 runs the CLI, 1 does neither; `tests/test_rust_sql_extract_parity.py`. The 55 tests were not rewritten as Rust unit tests (10 Rust unit tests in `src/sql_extract/mod.rs`). |
+| Compose / Kubernetes / Terraform extractor in Rust | done | `src/config_extract/`; `tests/test_rust_config_extract_parity.py`. |
+| `forge`, `domain new`, every CLI argument and exit code in one `xiryu` binary | partial | Native: `check` (`.xry`, declarative), `meta`, `forge`, `prove`, `domain list/check/verify/init/extract/sql-extract/new --declarative`. Delegated to `xiryu.py`: `refine`, `structure`, `trace`, `check --json/--json-out`, every Python DSFL command. README cli-coverage table, enforced by `tests/test_cli_coverage.py`. Known argument differences: #39. |
+| `install.sh` / `install.ps1` without Python | done | `install.sh` (POSIX sh + awk + sha256 tool), `install.ps1`; `tests/test_install.py` runs with `python3` / `python` / `cargo` poisoned on PATH; `ci.yml` runs `install.ps1` on Windows. |
+
+### Kickoff steps
+
+| Item | Status | Evidence |
+| :--- | :--- | :--- |
+| 1. Baseline benchmark script (gate, 16-flag TV, `test_encoder_differential`, `test_refine`, `structure`; wall time and process-spawn counts) | partial → mostly done here | `benchmarks/bench_rust_forge.py` (PR #5/#6) + `benchmarks/bench_issue1_acceptance.py` (this audit). Process-spawn counts are not measured. |
+| 2. Workspace boundary, TCB gate, JSON/CLI bridge | done | `xiryu-forge/rust_bridge.py` (NDJSON `xiryu-forge serve`, protocol line check), CI checks of principle 1. |
+| 3. Port `bmc_compiler` + `domain_tv` CNF first with 100 % differential match | done | PR #5; byte-identical DIMACS measured here. |
+
+
+## What this audit added
+
+- `benchmarks/bench_issue1_acceptance.py`: the measurements above. Kickoff step 1 of the Issue asked
+  for a script that times the `sql_migration` gate, the 16-flag TV, `test_encoder_differential`,
+  `test_refine` and `structure`; `benchmarks/bench_rust_forge.py` (PR #5/#6) covered the gate and
+  `structure` but not the other three. Process-spawn counts are still not measured.
+- `xiryu-forge-rs/examples/cnf_throughput.rs`: times CNF generation alone in Rust (parse + every
+  phase CNF + DIMACS bytes, no solver), and dumps the DIMACS so the benchmark can check it is
+  byte-identical to Python's. It is a cargo example, not part of the `xiryu` / `xiryu-forge` binaries.
+- `packaging/package_release.py smoke` (run by `release.yml` on every release platform that can
+  execute, including darwin-aarch64, on pull requests too) now also runs, with no Python on PATH and
+  outside any checkout: `check --domain cluster` on a safe (exit 0, VERIFIED) and an unsafe
+  (exit 1, VIOLATION) rolling-deploy spec, `domain check cluster` (gate PASSED), and
+  `prove --equiv ... --domain workflow` (QED). With the bundled `xiryu-tt` removed, `prove` must exit 2.
+  Before, the macOS release smoke ran only `xiryu check` on a `.xry`, so there was no macOS evidence
+  for the declarative DSFL or the proof bridge (Phase 5 acceptance).
+- README.md / README.ja.md: the `refine` / `structure` rows said "Rust port planned in Issue #1
+  Phase 3". Phase 3 (PR #6) is merged and moved their SAT batches and explicit search into
+  `xiryu-forge`, but the commands themselves still run in `xiryu.py`. The rows now say that.
+
+## Not checked
+
+- [U] macOS and Windows numbers; any number on a 4-vCPU runner like the Issue's.
+- [U] Process-spawn counts per gate run (Kickoff step 1).
+- [U] The full (non-`--fast`) test suite was not run here. The scheduled CI run 48613370594 on `main`
+  (2026-12-10) passed Full Test Suite (Linux) and Full Windows Test Suite (rust and python modes).
+- [U] darwin-x86_64 binaries are cross-built and never executed in CI (`native_exec: false`).
+- The extended release smoke passed once on darwin-aarch64, linux-aarch64, linux-x86_64 and
+  windows-x86_64 (Release run 48802280480, commit `465caa3`).
