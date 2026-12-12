@@ -1095,8 +1095,35 @@ class DomainCrossCheckTest(unittest.TestCase):
             self.assertIn("independent reference could not confirm", str(err))
             self.assertIn("wall-clock limit 0.2s exceeded", str(err))
             self.assertIn("translator pipeline said VERIFIED", str(err))
-            [(_, res_m, err_m)] = domain_engine._verify_specs_with_snapshot(snap, [big], reference_memory_mb=64)
+            memory_snap = snap
+            if sys.platform == "darwin":
+                # Probe in a child so the test runner's own address-space limit is untouched.
+                probe = subprocess.run([sys.executable, "-c", (
+                    "import resource, sys\n"
+                    "_, hard = resource.getrlimit(resource.RLIMIT_AS)\n"
+                    "try: resource.setrlimit(resource.RLIMIT_AS, (64 << 20, hard))\n"
+                    "except (ValueError, OSError): sys.exit(3)\n"
+                )], timeout=10)
+                self.assertIn(probe.returncode, (0, 3))
+                if probe.returncode == 3:
+                    # An unavailable address-space limit cannot induce the failure. Inject it
+                    # in the real reference child and independently exercise the wall timeout.
+                    memory_snap = _snapshot(ref_src="def evaluate(text, mutant=None):\n    raise MemoryError\n")
+                    [(_, result, timeout_err)] = domain_engine._verify_specs_with_snapshot(
+                        snap, [big], reference_timeout=0.2, reference_memory_mb=None
+                    )
+                    self.assertIsNone(result)
+                    self.assertIn("wall-clock limit 0.2s exceeded", str(timeout_err))
+                    self.assertIn("no verdict", str(timeout_err))
+                    code, out, diag = _run_main_in_process(
+                        ["check", "--domain", "approval_flow", "--reference-memory", "64", str(big)], memory_snap
+                    )
+                    self.assertEqual(code, 2, out + diag)
+                    self.assertNotIn("[xiryu] Result:", out)
+                    self.assertIn("memory limit 64 MiB exceeded", diag)
+            [(_, res_m, err_m)] = domain_engine._verify_specs_with_snapshot(memory_snap, [big], reference_memory_mb=64)
             self.assertIsNone(res_m, res_m)
+            self.assertIn("no verdict", str(err_m))
             self.assertIn("memory limit 64 MiB exceeded", str(err_m))
             code, out, err_out = _run_main_in_process(
                 ["check", "--domain", "approval_flow", "--reference-timeout", "0.2", str(big)], snap
@@ -2420,6 +2447,12 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             def marked_pids(mark: str) -> list[int]:
                 # Children call setsid(), so process-group checks cannot see them: find every
                 # descendant by an environment marker instead (fork children keep the environ).
+                if sys.platform == "darwin":
+                    # macOS ps -E includes the launch environment. Keep it out of test logs.
+                    rows = subprocess.check_output(
+                        ["/bin/ps", "-Ewwx", "-U", str(os.getuid()), "-o", "pid=,command="]
+                    )
+                    return [int(row.split(None, 1)[0]) for row in rows.splitlines() if mark.encode() in row]
                 found = []
                 for d in os.listdir("/proc"):
                     if d.isdigit():
@@ -2429,6 +2462,16 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                         except OSError:
                             pass
                 return found
+
+            if sys.platform == "darwin":
+                # A quiet result must mean no survivors, so check visibility of a live session first.
+                token = f"{os.getpid()}_probe"
+                with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                                      env=dict(env, XIRYU_TEST_MARK=token), start_new_session=True) as probe:
+                    try:
+                        self.assertIn(probe.pid, marked_pids(f"XIRYU_TEST_MARK={token}"))
+                    finally:
+                        probe.kill()
 
             # delay 0: the signal lands as the first temp dir appears (cached translator loading
             # under the purity audit, where a raised exception used to be swallowed -> exit 0).
@@ -2862,12 +2905,21 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             safe_spec = str(EX_DIR / "safe_workflow.aflow")
             procs = []
             cdirs = []
+            if sys.platform == "darwin":
+                # macOS has no taskset. Exercise the one-CPU worker budget in both real
+                # CLI processes. Linux additionally enforces contention on one physical CPU.
+                cli = [sys.executable, "-c", (
+                    "import os, runpy; os.process_cpu_count = lambda: 1; "
+                    "runpy.run_path('xiryu.py', run_name='__main__')"
+                )]
+            else:
+                cli = ["taskset", "-c", "0", sys.executable, "xiryu.py"]
             for idx in range(2):
                 cdir = td_p / f"cache_{idx}"
                 cdirs.append(cdir)
                 env = dict(self._env(cdir), PYTHONHASHSEED="0")
                 p = subprocess.Popen(
-                    ["taskset", "-c", "0", sys.executable, "xiryu.py", "check", "--domain", "approval_flow", safe_spec],
+                    [*cli, "check", "--domain", "approval_flow", safe_spec],
                     cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 )
                 procs.append(p)
