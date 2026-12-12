@@ -452,7 +452,8 @@ GitHub Actions CI is tiered ([docs/ci.en.md](docs/ci.en.md) is the reference: jo
   for `xiryu-kernel`, `cargo test --workspace` for `xiryu-forge-rs`, one Linux `cargo build --release`, and the Python
   smoke subset `python3 tests/run_tests.py --smoke` in both modes with `skipped=0`), `verify-lean` (the Lean proofs),
   and `verify-tcb` (the `xiryu-tt` vs Lean differential test) only when the PR touches `xiryu-kernel/`,
-  `xiryu-proof/` or `.github/workflows/` (or when that path filter fails).
+  `xiryu-proof/` or `.github/workflows/` (or when that path filter fails). `.github/workflows/guard-action.yml` (a smoke
+  test of the `guard` composite action) also runs on every pull request.
 * **Every push to `main`** (and **Actions → CI → Run workflow** on any branch) runs the complete set: exact-hash
   Cargo-cached `XIRYU_REQUIRE_CADICAL=1 cargo test` + `cargo build --release` (no broad `restore-keys` fallback on `target/`),
   `python3 tests/run_tests.py --fast` in both modes (`skipped=0`), DSFL gate unit smoke checks

@@ -12,6 +12,9 @@ to `main` (and when a workflow is started by hand). Nothing runs on a schedule.
 | `changes` | Path filter: `git diff --name-only <base>...<head>`. |
 | `verify-tcb` | Only when the PR touches `xiryu-kernel/` (`xiryu-kernel` and `xiryu-tt`), `xiryu-proof/` or `.github/workflows/`, or when the path filter failed (fail-safe): the `xiryu-tt` vs Lean model differential test `python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000` ([`xiryu-proof/TT_MODEL_GAP.md`](../xiryu-proof/TT_MODEL_GAP.md) section 3). |
 
+Outside `ci.yml`, `.github/workflows/guard-action.yml` (`guard action (uses ./, local build)`, a smoke test of the
+`xiryu guard` composite action) runs on every pull request as well as on `main` pushes and dispatch.
+
 The smoke subset is the list `SMOKE_TESTS` in [`tests/run_tests.py`](../tests/run_tests.py): CLI, skill and
 output-contract tests and unit tests that are cheap on a CI runner. Entries are test-ID prefixes (`module` or
 `module.Class`); an entry that matches no test is an error, so a rename cannot drop a test from the subset
