@@ -77,11 +77,33 @@ phase C took 298 s under Rosetta 2 (release run 48907040655).
 
 ## 2. macOS full suite (`ci.yml` `full-suite-macos`)
 
-This job is manual only (Actions → CI → Run workflow, `workflow_dispatch`), with no schedule. It runs the
-same steps as the Linux `full-suite` on `macos-latest` (arm64) with Homebrew's `cadical`: the full
-`run_tests.py` with `skipped=0`, the Python DSFL gates and the differential suite. The step summary records
+This job is manual only (Actions → CI → Run workflow, `workflow_dispatch`), with no schedule. On `macos-latest`
+(arm64), it builds the same pinned universal CaDiCaL as the release archives with
+`packaging/build_cadical.sh darwin`. It runs the kernel tests and `cargo test --workspace` for Forge.
+With `XIRYU_REQUIRE_RUST_FORGE=1` it runs the full Python suite, the Python DSFL gates and the
+differential suite. It then runs `tests/run_tests.py --fast` with `XIRYU_NO_RUST_FORGE=1`.
+
+Both modes cover all fast tests and require `skipped=0` (#56). In
+[`tests/run_tests.py`](../tests/run_tests.py), `--fast` only excludes `HEAVY_MODULES`
+(`test_domain_dsl` and `test_domain_tv`) from the same discovery list. The unfiltered Rust-required
+run therefore includes every fast test. At `8b55f7f`, local discovery found 925 fast tests among
+1,022 total. Running Rust-required `--fast` separately would repeat those tests.
+
+The step summary records
 the wall time, the 25 slowest tests and any failed or skipped test, so timing and flaky tests can be
 compared across runs.
+
+### macOS resource checks
+
+The Linux tests pin two concurrent gates to one CPU with `taskset`. macOS runs both CLI processes
+with a one-CPU worker budget. The scheduler may place them on different CPUs.
+
+The reference test probes a 64 MiB address-space limit in a child. If macOS rejects that limit,
+the test injects `MemoryError` in the reference child and checks the diagnostic, missing verdict
+and exit 2. It also checks the wall timeout with no memory limit. For oversized integer ranges,
+if macOS rejects the 512 MiB limit, both parsers must reject the input before constructing the
+oversized range and stay within 512 MiB of peak Python allocations measured by `tracemalloc`.
+Neither fallback establishes an OS address-space bound. Linux retains the real limits.
 
 ## 3. Agent self-correction loop (`tests/test_agent_loop_e2e.py`, in `--fast`)
 

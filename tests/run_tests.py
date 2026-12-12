@@ -396,12 +396,24 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="run only the PR-tier smoke subset (SMOKE_TESTS prefixes; see docs/ci.en.md)",
     )
-    parser.add_argument("-v", "--verbose", action="store_true", help="print each test outcome immediately")
+    parser.add_argument("-v", "--verbose", action="store_true", help="print each test outcome and any failure details immediately")
     parser.add_argument("--failfast", action="store_true", help="stop scheduling new tests on first failure/error")
     parser.add_argument("--top-slow", type=int, default=10, help="show N slowest tests at the end (default: 10)")
     parser.add_argument("--_worker", nargs=2, metavar=("TEST_ID", "RESULT_JSON"), help=argparse.SUPPRESS)
     parser.add_argument("--_cpus", default="", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
+
+
+def _print_failure(bad: dict) -> None:
+    print("\n" + "=" * 72)
+    print(f"{bad['status'].upper()}: {bad['id']} (rc={bad['returncode']}, {bad['duration']:.2f}s)")
+    print("-" * 72)
+    if bad["runner_output"]:
+        print(bad["runner_output"].rstrip())
+    if bad["stdout"]:
+        print("--- captured stdout ---\n" + bad["stdout"].rstrip())
+    if bad["stderr"]:
+        print("--- captured stderr ---\n" + bad["stderr"].rstrip())
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -491,6 +503,10 @@ def main(argv: list[str] | None = None) -> int:
                     f"[{idx_done}/{total_to_run}] {tag:7s} {rec['duration']:6.2f}s  {rec['id']}{extra}",
                     flush=True,
                 )
+                # Keep details in the CI log even if a later test times out.
+                if args.verbose and rec["status"] in ("fail", "error"):
+                    _print_failure(rec)
+                    sys.stdout.flush()
 
     def _worker_loop(slot_idx: int, cpus: list[int], prewarm_cache: Path | None) -> None:
         while not stop_event.is_set():
@@ -556,16 +572,9 @@ def main(argv: list[str] | None = None) -> int:
     errors = [r for r in results if r["status"] == "error"]
     total_cases = sum(r["tests_run"] for r in results)
 
-    for bad in failures + errors:
-        print("\n" + "=" * 72)
-        print(f"{bad['status'].upper()}: {bad['id']} (rc={bad['returncode']}, {bad['duration']:.2f}s)")
-        print("-" * 72)
-        if bad["runner_output"]:
-            print(bad["runner_output"].rstrip())
-        if bad["stdout"]:
-            print("--- captured stdout ---\n" + bad["stdout"].rstrip())
-        if bad["stderr"]:
-            print("--- captured stderr ---\n" + bad["stderr"].rstrip())
+    if not args.verbose:
+        for bad in failures + errors:
+            _print_failure(bad)
 
     if args.top_slow > 0 and results:
         slowest = sorted(results, key=lambda r: r["duration"], reverse=True)[: args.top_slow]

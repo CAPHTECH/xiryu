@@ -483,7 +483,8 @@ jobs:
     # records the wall time, the slowest tests and any failed / skipped test.
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
-    timeout-minutes: 120
+    # The previous macOS job timed out at 120 minutes. Reuse one build for both modes.
+    timeout-minutes: 240
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -507,8 +508,11 @@ jobs:
             xiryu-forge-rs/target
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
 
-      - name: Install CaDiCaL
-        run: brew install cadical
+      - name: Build the release version of CaDiCaL
+        run: |
+          set -euo pipefail
+          sh packaging/build_cadical.sh darwin "$RUNNER_TEMP/xiryu-tools/cadical"
+          echo "$RUNNER_TEMP/xiryu-tools" >> "$GITHUB_PATH"
 
       - name: Build and test Rust kernels and xiryu-forge
         run: |
@@ -524,11 +528,14 @@ jobs:
       - name: Verify solver and kernel binaries
         run: |
           set -euo pipefail
-          command -v cadical
+          test "$(command -v cadical)" = "$RUNNER_TEMP/xiryu-tools/cadical"
+          test "$(cadical --version)" = 2.1.3
+          cadical --build
           test -x xiryu-kernel/target/release/xiryu-kernel
           test -x xiryu-kernel/target/release/xiryu-tt
           test -x xiryu-forge-rs/target/release/xiryu-forge
 
+      # The Rust-required full run already includes every --fast test (#56).
       - name: Run full unittest suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -566,6 +573,16 @@ jobs:
           out="$(mktemp)"
           python3 -m unittest discover -s tests/differential -v 2>&1 | tee "$out"
           ! grep -Fq "skipped=" "$out"
+
+      - name: Run pure-Python fallback suite (XIRYU_NO_RUST_FORGE=1)
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_NO_RUST_FORGE: "1"
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python3 tests/run_tests.py --fast | tee "$out"
+          grep -Fq "skipped=0" "$out"
 
   verify-windows:
     name: Native Windows Smoke (x86_64-pc-windows-msvc)

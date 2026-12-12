@@ -448,6 +448,9 @@ where
         let h_out = s.spawn(move || read_pipe_bytes(stdout_pipe));
         let h_err = s.spawn(move || read_pipe_bytes(stderr_pipe));
 
+        // Short SAT and proof checks can finish well within a 5 ms poll.
+        // Back off to the same cancellation interval for long-running children.
+        let mut delay = Duration::from_micros(200);
         let st = loop {
             if is_cancelled() {
                 let _ = child.kill();
@@ -461,7 +464,10 @@ where
             }
             match child.try_wait() {
                 Ok(Some(st)) => break Some(st),
-                Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+                Ok(None) => {
+                    std::thread::sleep(delay);
+                    delay = (delay * 2).min(Duration::from_millis(5));
+                }
                 Err(e) => {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -644,6 +650,23 @@ mod tests {
             clauses: vec![vec![1, 2], vec![-1, 2]],
             loop_vars: Vec::new(),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancellation_while_waiting_discards_output() {
+        let child = Command::new("sleep")
+            .arg("10")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let polls = std::cell::Cell::new(0);
+        let result = wait_child_cancellable_pred("fixture", child, None, || {
+            polls.set(polls.get() + 1);
+            polls.get() >= 8
+        });
+        assert!(matches!(result, Err(SolveError::Tool(m)) if m == "fixture cancelled"));
     }
 
     #[test]

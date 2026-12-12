@@ -5,8 +5,8 @@ then verifies them via the existing trusted pipeline (`bmc_compiler` -> CaDiCaL 
 
 Security & trust boundary:
 - There is NO trusted persisted receipt (`.gate.json` is not used or trusted for authorization).
-  `domain verify` and `check --domain` run the acceptance gate live in the same invocation and
-  execute only the exact in-memory `translator.py` bytes validated by that gate run.
+  `domain verify` and `check --domain` require a live gate pass or an authenticated user-local
+  cache hit for the same snapshot. They execute only the validated `translator.py` bytes.
 - `run_domain_gate` always tests BOTH a fixed deterministic seed and a fresh random seed per
   invocation, printing both seeds and reproducing instructions on any mismatch.
 - `check_independence` performs static AST import/call checks plus a heuristic check that
@@ -5041,10 +5041,10 @@ def _verify_specs_with_snapshot(
 ) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
     """Verify `spec_paths` with the translator AND the reference of `snapshot`, cross-checked.
 
-    INTERNAL: `snapshot` MUST come from a live gate run that PASSED in the same invocation
+    INTERNAL: `snapshot` MUST come from a live gate pass or a verified cache hit
     (`verify_domain_specs` is the only production caller). The unit tests call this directly
     with an injected faulty translator to exercise the cross-check in isolation (test-only
-    gate bypass); no CLI path reaches it without the live gate.
+    gate bypass).
 
     Every error is returned as an XiryuError or XrySpecError (never another exception type and
     never a BaseException such as SystemExit raised by untrusted code).
@@ -5283,28 +5283,60 @@ def _is_native_binary(data: bytes) -> bool:
     return False
 
 
-def _resolve_shared_libs(bin_paths: list[Path]) -> tuple[list[Path] | None, str]:
-    """Resolve dynamic shared library paths for native executables; refuse unresolvable binaries."""
-    libs: set[Path] = set()
+def _dyld_cache_uuid(path: str) -> bytes | None:
+    """Identify a system library present only in the active macOS shared cache."""
+    if not path.startswith(("/usr/lib/", "/System/Library/")):
+        return None
+    try:
+        import ctypes
+
+        dyld = ctypes.CDLL(None)
+        contains = dyld._dyld_shared_cache_contains_path
+        contains.argtypes = [ctypes.c_char_p]
+        contains.restype = ctypes.c_bool
+        if not contains(os.fsencode(path)):
+            return None
+        get_uuid = dyld._dyld_get_shared_cache_uuid
+        get_uuid.argtypes = [ctypes.POINTER(ctypes.c_ubyte)]
+        get_uuid.restype = ctypes.c_bool
+        uuid = (ctypes.c_ubyte * 16)()
+        if get_uuid(uuid) and any(uuid):
+            return bytes(uuid)
+    except (ImportError, AttributeError, OSError):
+        pass
+    return None
+
+
+def _resolve_shared_libs(bin_paths: list[Path]) -> tuple[dict[Path, bytes | None] | None, str]:
+    """Map dependencies to their dyld cache UUID, or None for files to hash in full."""
+    libs: dict[Path, bytes | None] = {}
     if not sys.platform.startswith("linux"):
         if sys.platform == "darwin":
             for bp in bin_paths:
                 try:
-                    res = subprocess.run(["otool", "-L", str(bp)], capture_output=True, text=True)
+                    res = subprocess.run(["otool", "-arch", os.uname().machine, "-L", str(bp)],
+                                         capture_output=True, text=True)
                 except OSError as e:
                     return None, f"cannot run otool on {bp.name}: {e.strerror or e}"
-                if res.returncode != 0:
-                    return None, f"otool failed on {bp.name}"
-                for line in res.stdout.splitlines()[1:]:
-                    tok = line.strip().split(" ", 1)[0]
-                    if tok.startswith("@"):
+                lines = res.stdout.splitlines()
+                if res.returncode != 0 or len(lines) < 2:
+                    return None, f"otool failed to list dependencies of {bp.name}"
+                for line in lines[1:]:
+                    tok = line.strip().split(" (compatibility version", 1)[0]
+                    if tok.startswith(("@executable_path/", "@loader_path/")):
+                        # Only direct dependencies of the executable are inspected here.
+                        tok = str(bp.parent / tok.split("/", 1)[1])
+                    if not tok.startswith("/"):
                         return None, f"unresolved rpath library {tok!r} for {bp.name}"
-                    if tok.startswith("/"):
-                        rp = Path(tok).resolve()
-                        if not rp.is_file():
+                    rp = Path(tok).resolve()
+                    if rp.is_file():
+                        libs[rp] = None
+                    else:
+                        uuid = _dyld_cache_uuid(tok)
+                        if uuid is None:
                             return None, f"missing shared library {tok!r} for {bp.name}"
-                        libs.add(rp)
-            return sorted(libs), ""
+                        libs[Path(tok)] = uuid
+            return libs, ""
         return None, f"shared library inspection not supported on platform {sys.platform!r}"
 
     for bp in bin_paths:
@@ -5338,8 +5370,8 @@ def _resolve_shared_libs(bin_paths: list[Path]) -> tuple[list[Path] | None, str]
                 rp = Path(lib_tok).resolve()
                 if not rp.is_file():
                     return None, f"shared library {lib_tok!r} for {bp.name} is not a regular file"
-                libs.add(rp)
-    return sorted(libs), ""
+                libs[rp] = None
+    return libs, ""
 
 
 def _hash_chunk(h: Any, tag: str, data: bytes) -> None:
@@ -5427,7 +5459,10 @@ def _compute_gate_fingerprint(
 
     for tag, bp, data in bin_bytes:
         _hash_chunk(h, f"bin:{tag}:{bp}", data)
-    for lp in shared_libs:
+    for lp, uuid in sorted(shared_libs.items()):
+        if uuid is not None:
+            _hash_chunk(h, f"dyld:{lp}", uuid)
+            continue
         try:
             _hash_chunk(h, f"shlib:{lp}", lp.read_bytes())
         except OSError as e:

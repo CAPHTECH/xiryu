@@ -227,21 +227,8 @@ class DomainWidthLimitTest(unittest.TestCase):
                     self.assertIn("at most", lines[0])
 
     def test_huge_range_is_rejected_without_allocating(self):
-        # Under a 512 MiB address-space limit: materializing 10^9 values (or even the
-        # pairwise one-hot clauses of a far smaller domain) would raise MemoryError.
-        code = (
-            "import resource, sys\n"
-            f"sys.path.insert(0, {str(Path(__file__).resolve().parent.parent / 'xiryu-forge')!r})\n"
-            "import bmc_compiler as bc\n"
-            "resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20))\n"
-            "for text in ('int n 0..1000000000\\nforbid n==0\\n',\n"
-            "             'int n 0..99999999999999999999\\nforbid n==0\\n'):\n"
-            "    try:\n"
-            "        bc.parse_spec(text)\n"
-            "    except bc.XrySpecError as e:\n"
-            "        print('SPEC ERROR', e)\n"
-        )
-        proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+        probe = Path(__file__).resolve().parent / "range_probe.py"
+        proc = subprocess.run([sys.executable, str(probe), "compiler"], capture_output=True, text=True, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.count("SPEC ERROR"), 2, proc.stdout + proc.stderr)
 

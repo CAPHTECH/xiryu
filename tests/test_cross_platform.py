@@ -105,6 +105,62 @@ class CrossPlatformUnitTest(unittest.TestCase):
             [r"C:\Windows\System32\taskkill.exe", "/F", "/T", "/PID", "889900"],
         )
 
+    def test_gate_fingerprint_for_dyld_cache_and_disk_libraries(self) -> None:
+        import ctypes
+
+        def give_uuid(buf):
+            buf[0] = version
+            return True
+
+        with tempfile.TemporaryDirectory() as td:
+            binary = Path(td) / "gate-tool"
+            binary.write_bytes(b"\xcf\xfa\xed\xfe")
+            system_path = "/usr/lib/libXiryuTest.dylib"
+            otool = mock.Mock(returncode=0, stdout=f"tool:\n  {system_path} (compatibility version 1.0.0)\n")
+            dyld = mock.Mock()
+            dyld._dyld_shared_cache_contains_path.return_value = True
+            dyld._dyld_get_shared_cache_uuid.side_effect = give_uuid
+
+            def fingerprint():
+                return domain_engine._compute_gate_fingerprint("sample", {}, 75, 25, 1, str(binary), str(binary))
+
+            with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(sys, "executable", str(binary)), \
+                 mock.patch.object(rust_bridge, "active_forge_bin", return_value=None), \
+                 mock.patch.object(os, "uname", return_value=mock.Mock(machine="arm64"), create=True), \
+                 mock.patch.object(domain_engine.subprocess, "run", return_value=otool) as inspect, \
+                 mock.patch.object(ctypes, "CDLL", return_value=dyld) as load:
+                version = 1
+                initial, why = fingerprint()
+                self.assertIsNotNone(initial, why)
+                self.assertEqual(inspect.call_args.args[0][:4], ["otool", "-arch", "arm64", "-L"])
+                self.assertEqual(fingerprint(), (initial, ""))
+                dyld._dyld_shared_cache_contains_path.assert_called_with(os.fsencode(system_path))
+                version = 2
+                changed, why = fingerprint()
+                self.assertIsNotNone(changed, why)
+                self.assertNotEqual(initial, changed)
+                version = 0
+                self.assertIsNone(fingerprint()[0])
+                version = 1
+                dyld._dyld_shared_cache_contains_path.return_value = False
+                self.assertIsNone(fingerprint()[0])
+                load.return_value = object()  # APIs unavailable
+                self.assertIsNone(fingerprint()[0])
+                otool.stdout = "tool:\n"
+                self.assertIsNone(fingerprint()[0])
+                otool.stdout = "tool:\n  @rpath/unresolved.dylib (compatibility version 1.0.0)\n"
+                self.assertIsNone(fingerprint()[0])
+                if os.name == "posix":
+                    lib = Path(td) / "on disk.dylib"
+                    otool.stdout = "tool:\n  @executable_path/on disk.dylib (compatibility version 1.0.0)\n"
+                    lib.write_bytes(b"before")
+                    before, why = fingerprint()
+                    self.assertIsNotNone(before, why)
+                    lib.write_bytes(b"after")
+                    after, why = fingerprint()
+                    self.assertIsNotNone(after, why)
+                    self.assertNotEqual(before, after)
+
     def test_windows_exe_resolution_and_fail_closed_shared_libs(self) -> None:
         with mock.patch.object(runner, "_EXE", ".exe"):
             with mock.patch.dict(os.environ, {}, clear=False):

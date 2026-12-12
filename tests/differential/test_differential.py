@@ -196,20 +196,8 @@ class DomainLimit(unittest.TestCase):
                 self.assertEqual(self.both(f"mode bmc\nsteps 0\n{decl}\nforbid {name}=={first}\n"), (ok, ok))
 
     def test_oversized_input_rejected_without_building_a_domain(self):
-        # Under a 512 MiB address space, building the 10^9-value range would fail with
-        # MemoryError instead of a SpecError; a 4000-digit bound cannot be a range at all.
-        code = (
-            "import resource, sys\n"
-            f"sys.path.insert(0, {str(HERE)!r})\n"
-            "import reference as ref\n"
-            "resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20))\n"
-            "for hi in ('1000000000', '9' * 4000):\n"
-            "    try:\n"
-            "        ref.parse_spec(f'int n 0..{hi}\\nforbid n==0\\n')\n"
-            "    except ref.SpecError as e:\n"
-            "        print('SPEC ERROR', e)\n"
-        )
-        proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+        probe = HERE.parent / "range_probe.py"
+        proc = subprocess.run([sys.executable, str(probe), "reference"], capture_output=True, text=True, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.count("SPEC ERROR"), 2, proc.stdout + proc.stderr)
 
