@@ -259,5 +259,119 @@ class ForgeErrorTest(ErrorAssertions):
         self.assertNotIn("Generated .xry is invalid", proc.stdout)
 
 
+def _load_cli():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("xiryu_cli_error_contract", CLI)
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    return cli
+
+
+def _run_main(cli, argv, *patches):
+    """`cli.main()` in this process with `argv`; returns (exit code, stdout, stderr). Fails if main() returns."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.ExitStack() as stack:
+        for p in patches:
+            stack.enter_context(p)
+        stack.enter_context(mock.patch.object(sys, "argv", ["xiryu", *argv]))
+        stack.enter_context(contextlib.redirect_stdout(out))
+        stack.enter_context(contextlib.redirect_stderr(err))
+        try:
+            cli.main()
+        except SystemExit as e:
+            return e.code, out.getvalue(), err.getvalue()
+    raise AssertionError(f"main() returned without exiting (exit 0) for {argv}: {out.getvalue()}{err.getvalue()}")
+
+
+class DispatchFailClosedTest(unittest.TestCase):
+    """Issue #64: a command that argparse accepts but `_dispatch` has no branch for is an ERROR (exit 2), not exit 0."""
+
+    def test_every_subcommand_has_a_dispatch_branch(self):
+        import ast
+        import re
+
+        tree = ast.parse(CLI.read_text(encoding="utf-8"))
+        [fn] = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_dispatch"]
+        handled: dict[str, set[str]] = {"cmd": set(), "trace_cmd": set(), "domain_cmd": set()}
+        for node in ast.walk(fn):
+            if (isinstance(node, ast.Compare) and isinstance(node.left, ast.Attribute)
+                    and isinstance(node.left.value, ast.Name) and node.left.value.id == "args"
+                    and node.left.attr in handled and len(node.ops) == 1 and isinstance(node.ops[0], ast.Eq)
+                    and isinstance(node.comparators[0], ast.Constant)):
+                handled[node.left.attr].add(node.comparators[0].value)
+
+        def choices(*argv):
+            p = run([*argv, "--help"])
+            self.assertEqual(p.returncode, 0, p.stderr)
+            m = re.search(r"\{([a-z,\-]+)\}", p.stdout)
+            self.assertIsNotNone(m, p.stdout)
+            return set(m.group(1).split(","))
+
+        self.assertEqual(handled["cmd"], choices())
+        self.assertEqual(handled["trace_cmd"], choices("trace"))
+        self.assertEqual(handled["domain_cmd"], choices("domain"))
+
+    def test_unhandled_command_is_an_error(self):
+        import argparse
+
+        cli = _load_cli()
+        for ns, shown in ((argparse.Namespace(cmd="bogus"), "'bogus'"),
+                          (argparse.Namespace(cmd="trace", trace_cmd="bogus"), "'trace bogus'"),
+                          (argparse.Namespace(cmd="domain", domain_cmd="bogus"), "'domain bogus'")):
+            with self.subTest(ns=ns):
+                code, out, err = _run_main(cli, ["check", "x.xry"],
+                                           mock.patch.object(argparse.ArgumentParser, "parse_args", return_value=ns))
+                self.assertEqual((code, out), (2, ""), err)
+                self.assertEqual(err, f"[xiryu] ERROR: internal error: no handler for command {shown}; no verdict\n")
+
+
+class TraceUnexpectedExceptionTest(unittest.TestCase):
+    """Issue #67: an unexpected exception in serial `trace refine`, `trace check` or `trace attest` is an ERROR
+    (exit 2, no verdict), not a traceback whose exit 1 reads as REFINEMENT_VIOLATED / PROPERTY_VIOLATED."""
+
+    TR = EXAMPLES / "trace_refine"
+    SA = EXAMPLES / "source_attest"
+
+    def cases(self):
+        import source_attest
+        import trace_check
+        import trace_refine
+
+        return (
+            ("trace refine", ["trace", "refine", str(self.TR / "approval.xry"), str(self.TR / "obs.toml"),
+                              str(self.TR / "good.json")], mock.patch.object(trace_refine, "check_traces")),
+            ("trace check", ["trace", "check", str(self.TR / "approval.xry"), str(self.TR / "good.json")],
+             mock.patch.object(trace_check, "check_trace")),
+            ("trace attest", ["trace", "attest", str(self.SA / "order.xry"), str(self.SA / "obs.toml"),
+                              str(self.SA / "trace.json"), "--lcov", str(self.SA / "mock.lcov")],
+             mock.patch.object(source_attest, "attest")),
+        )
+
+    def test_unexpected_exception_exits_2(self):
+        cli = _load_cli()
+        for name, argv, patch in self.cases():
+            for exc, label in ((KeyError("boom"), "internal error (KeyError)"),
+                               (RecursionError("deep"), "resource limit (RecursionError)")):
+                with self.subTest(command=name, exc=type(exc).__name__):
+                    patch.kwargs["side_effect"] = exc
+                    code, out, err = _run_main(cli, argv, patch)
+                    self.assertEqual((code, out), (2, ""), err)
+                    self.assertNotIn("Traceback", err)
+                    self.assertEqual(len(err.splitlines()), 1, err)
+                    self.assertTrue(err.startswith(f"[xiryu] ERROR: {name}: {label}"), err)
+                    self.assertIn("no verdict", err)
+
+    def test_reported_errors_pass_through(self):
+        import runner
+
+        cli = _load_cli()
+        for name, argv, patch in self.cases():
+            with self.subTest(command=name):
+                patch.kwargs["side_effect"] = runner.XiryuError("plain error")
+                code, out, err = _run_main(cli, argv, patch)
+                self.assertEqual((code, out, err), (2, "", "[xiryu] ERROR: plain error\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

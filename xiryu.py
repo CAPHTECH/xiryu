@@ -47,6 +47,7 @@ os.environ.pop("_XIRYU_HASHSEED_REEXEC", None)
 import argparse
 import math
 from pathlib import Path
+from typing import NoReturn
 
 VERSION = "0.3.2"
 
@@ -919,7 +920,9 @@ def main() -> None:
     guard.add_arguments(p_guard)
 
     # `guard --json-out PATH` with a command line argparse refuses: replace PATH with an error document, so that a
-    # report of an earlier run is not left there (docs/guard.en.md). Other commands are not affected.
+    # report of an earlier run is not left there (docs/guard.en.md). `check --json-out PATH`: remove a `check` report
+    # at PATH, as `xiryu-check/v1` / `xiryu-domain-check/v1` have no run-level error document (docs/agent-output.en.md).
+    # Other commands are not affected.
     parse_errors: list[str] = []
 
     def _recording(orig):
@@ -931,11 +934,13 @@ def main() -> None:
 
     parser.error = _recording(parser.error)
     p_guard.error = _recording(p_guard.error)
+    p_check.error = _recording(p_check.error)
     try:
         args = parser.parse_args(_normalize_auto_steps(sys.argv[1:]))
     except SystemExit as e:
         if e.code == 2 and parse_errors:
             guard.write_argv_error_document(sys.argv[1:], parse_errors[-1])
+            _remove_stale_check_json_out(sys.argv[1:])
         raise
     try:
         _dispatch(args)
@@ -955,6 +960,36 @@ def main() -> None:
     except XiryuError as e:
         print(f"[xiryu] ERROR: {_one_line(e)}", file=sys.stderr)
         sys.exit(2)
+
+
+def _remove_stale_check_json_out(argv: list[str]) -> None:
+    """After argparse refused a `check` command line: remove its `--json-out PATH` if PATH holds a `check` JSON
+    report (it starts like the compact `xiryu-check/v1` / `xiryu-domain-check/v1` document), so that a report of an
+    earlier run is not read as the result of this one. Any other file (e.g. a spec given as PATH by mistake, as in
+    `check --json-out spec.xry`) and a directory are left alone. Best effort; the argparse error (exit 2) is what
+    is reported."""
+    import json
+
+    import agent_output
+    import guard
+
+    path = guard.json_out_from_argv(argv, command="check")
+    if path is None:
+        return
+    prefixes = [
+        f'{{"schema":{json.dumps(schema)},'.encode()
+        for schema in (agent_output.CHECK_SCHEMA, agent_output.DOMAIN_CHECK_SCHEMA)
+    ]
+    try:
+        p = Path(path)
+        if not p.is_file():
+            return
+        with p.open("rb") as fh:
+            head = fh.read(max(map(len, prefixes)))
+        if any(head.startswith(pre) for pre in prefixes):
+            p.unlink()
+    except OSError:
+        pass
 
 
 def _add_reference_budget_args(p: argparse.ArgumentParser) -> None:
@@ -1333,6 +1368,8 @@ def _dispatch(args: argparse.Namespace) -> None:
                     json_compact=bool(args.json_compact),
                 )
             )
+        else:
+            _unhandled_command(f"trace {args.trace_cmd}")
 
     elif args.cmd == "conformance":
         import conformance
@@ -1583,6 +1620,17 @@ def _dispatch(args: argparse.Namespace) -> None:
                     )
                 )
             )
+        else:
+            _unhandled_command(f"domain {args.domain_cmd}")
+
+    else:
+        _unhandled_command(args.cmd)
+
+
+def _unhandled_command(cmd) -> NoReturn:
+    """A subcommand that argparse accepted but `_dispatch` has no branch for (e.g. a new subparser whose `dest`
+    overwrote `cmd`, Issue #64). Fail closed: exit 2 through `main()`'s `[xiryu] ERROR:` line, never a silent 0."""
+    raise XiryuError(f"internal error: no handler for command {domain_tv.printable(str(cmd))!r}; no verdict")
 
 
 if __name__ == "__main__":

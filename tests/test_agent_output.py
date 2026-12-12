@@ -517,6 +517,79 @@ class CompactJsonTest(unittest.TestCase):
             self.assertTrue(doc3["scope"].startswith("not a proof"), doc3["scope"])
 
 
+class CheckJsonOutArgparseErrorTest(unittest.TestCase):
+    """`check --json-out PATH` refused by argparse removes PATH, so a report of an earlier run is not left there
+    (docs/agent-output.en.md). No solver or kernel runs: every command line here is refused before dispatch."""
+
+    REFUSED = (
+        ["--json-out", "st.json", "--bogus", "a.xry"],             # top-level parser: unrecognized argument
+        ["a.xry", "--json-out", "st.json", "--auto-steps=x"],      # check subparser: invalid value
+        ["--json-o=st.json"],                                      # abbreviation; missing spec
+        ["--domain", "workflow", "--json-out", "st.json"],         # --domain; missing spec
+        ["--json-out", "old.json", "a.xry", "--json-out", "st.json", "--reference-memory"],  # last one wins
+    )
+
+    def _stale(self, root: Path, schema: str = ao.CHECK_SCHEMA) -> Path:
+        p = root / "st.json"
+        p.write_text(f'{{"schema":"{schema}","exit_code":0,"results":[]}}\n', encoding="utf-8")
+        return p
+
+    def _run(self, exe: list[str], argv: list[str], root: Path) -> subprocess.CompletedProcess:
+        return subprocess.run([*exe, "check", *argv], cwd=root, capture_output=True, text=True, encoding="utf-8",
+                              timeout=120)
+
+    def test_refused_command_line_removes_a_stale_json_out(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for argv in self.REFUSED:
+                with self.subTest(argv=argv):
+                    stale = self._stale(root, ao.DOMAIN_CHECK_SCHEMA if "--domain" in argv else ao.CHECK_SCHEMA)
+                    p = self._run([sys.executable, str(CLI)], argv, root)
+                    self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+                    self.assertIn("error:", p.stderr)
+                    self.assertFalse(stale.exists())
+            # `--json-out -` (stdout) and a refusal of another command do not touch the file.
+            stale = self._stale(root)
+            p = self._run([sys.executable, str(CLI)], ["--json-out", "-", "--bogus", "a.xry"], root)
+            self.assertEqual(p.returncode, 2, p.stderr)
+            self.assertTrue(stale.exists())
+            # A file that is not a `check` report (here the spec, given as PATH by mistake) is never removed.
+            spec = root / "a.xry"
+            spec.write_text(VERIFIED_BMC, encoding="utf-8")
+            p = self._run([sys.executable, str(CLI)], ["--json-out", "a.xry"], root)
+            self.assertEqual(p.returncode, 2, p.stderr)
+            self.assertEqual(spec.read_text(encoding="utf-8"), VERIFIED_BMC)
+            stale = self._stale(root)
+            p = subprocess.run([sys.executable, str(CLI), "trace", "check", "--json-out", "st.json", "--bogus"],
+                               cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=120)
+            self.assertEqual(p.returncode, 2, p.stderr)
+            self.assertTrue(stale.exists())
+            # A directory is never removed.
+            stale.unlink()
+            (root / "st.json").mkdir()
+            self.assertEqual(self._run([sys.executable, str(CLI)], self.REFUSED[0], root).returncode, 2)
+            self.assertTrue((root / "st.json").is_dir())
+
+    def test_refused_command_line_through_the_native_binary(self):
+        rs = _native_xiryu()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for argv in (self.REFUSED[0], self.REFUSED[1]):
+                with self.subTest(argv=argv):
+                    stale = self._stale(root)
+                    p = self._run([str(rs)], argv, root)
+                    self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+                    self.assertFalse(stale.exists())
+
+    def test_json_out_from_argv(self):
+        import guard
+
+        self.assertEqual(guard.json_out_from_argv(["check", "--json-out", "x.json", "a"], command="check"), "x.json")
+        self.assertEqual(guard.json_out_from_argv(["check", "--json-o=x.json"], command="check"), "x.json")
+        self.assertIsNone(guard.json_out_from_argv(["guard", "--json-out", "x.json"], command="check"))
+        self.assertIsNone(guard.json_out_from_argv(["check", "--", "--json-out", "x.json"], command="check"))
+
+
 @requires_cadical
 @requires_kernel
 class NativeHumanParityTest(unittest.TestCase):
