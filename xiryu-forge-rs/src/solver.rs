@@ -666,14 +666,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn tt_exit_codes_map_to_verdict_or_error() {
-        use std::os::unix::fs::OpenOptionsExt;
         let dir = std::env::temp_dir().join(format!("xiryu-solver-tt-exit-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let fake = |name: &str, body: &str| {
             let p = dir.join(name);
-            let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o755).open(&p).unwrap();
-            f.write_all(body.as_bytes()).unwrap();
+            crate::solver::write_test_script(&p, body);
             p
         };
         let run = |p: &Path| run_tt_proof_text(p, "(def a Nat Zero)", true, None);
@@ -705,4 +703,24 @@ mod tests {
         }
         let _ = fs::remove_dir_all(&dir);
     }
+}
+
+/// Test helper: write an executable script without ever holding a writable fd to it in this process.
+/// A writable fd held here can be inherited by a child that another test thread is forking at that
+/// moment (between fork and exec), and exec of the script then fails with ETXTBSY ("Text file busy").
+/// `sh` writes and closes the file in its own process instead.
+#[cfg(all(test, unix))]
+pub(crate) fn write_test_script(path: &std::path::Path, body: &str) {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg("cat > \"$1\" && chmod 755 \"$1\"")
+        .arg("sh")
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("spawn sh to write a test script");
+    child.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success(), "writing test script {}", path.display());
 }
