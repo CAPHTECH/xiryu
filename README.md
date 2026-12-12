@@ -510,6 +510,9 @@ GitHub Actions CI is tiered ([docs/ci.en.md](docs/ci.en.md) is the reference: jo
 
    An [optional Kani run](xiryu-proof/TT_MODEL_GAP.md#symbolic-universe-levels-37) checks every pair of
    `usize` levels in an empty context. `check(Type u, Type v)` accepts exactly when `u < MAX` and `v = u + 1`.
+   [Two optional Kani proofs](xiryu-proof/TT_MODEL_GAP.md#unbound-successor-terms-37) cover rejection
+   of `Succⁿ(Var v)` for n = 1…3 and v ∈ {x, y} in an empty context. The caller uses a stub for the
+   separately checked leaf judgment.
 
    Kani also checks for panics and arithmetic overflow in the code these harnesses reach. It does **not** cover `verify()`
    (the add/delete loop), the CNF/DRAT parsers, `main`, or `infer`/`check`/`def_eq` of `xiryu-tt` beyond the cases
