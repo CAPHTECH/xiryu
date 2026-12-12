@@ -4183,8 +4183,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn fake_tt_qed_and_exit_code_faults_are_rejected() {
-        use std::os::unix::fs::OpenOptionsExt;
-
         let seq = 9999u64;
         let base = std::env::temp_dir().join(format!(
             "xiryu-tt-fault-test-{}-{seq}",
@@ -4195,11 +4193,8 @@ mod tests {
 
         let make_script = |name: &str, body: &str| -> String {
             let p = base.join(name);
-            let mut opts = fs::OpenOptions::new();
-            opts.write(true).create(true).truncate(true).mode(0o755);
-            let mut f = opts.open(&p).unwrap();
-            use std::io::Write as _;
-            f.write_all(body.as_bytes()).unwrap();
+            let _ = fs::remove_file(&p);
+            crate::solver::write_test_script(&p, body);
             p.to_string_lossy().into_owned()
         };
 
