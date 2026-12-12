@@ -5,9 +5,9 @@ you need to run and what you must not break.
 
 ## CI flow ([docs/ci.en.md](docs/ci.en.md))
 
-Pull requests run only a light tier. The complete verification set (full Python suites in both modes, the 11
-DSFL domain gates, Windows, the 5-platform release build) runs after merge, on every push to `main`. A PR that is
-green has therefore **not** been through the full set. Before opening or updating a PR, build the kernels and run
+Pull requests and pushes to `main` run only a light tier. The complete verification set (full Python suites in
+both modes, the 11 DSFL domain gates, Windows, macOS) runs only at QA, when CI is started by hand (**Actions → CI →
+Run workflow**). A green PR or a green `main` push has therefore **not** been through the full set. Before opening or updating a PR, build the kernels and run
 what the PR tier runs:
 
 ```sh
@@ -29,7 +29,7 @@ python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --s
 ## Local verification ladder (non-trivial changes)
 
 1. The PR-tier commands above.
-2. The `main`-tier Python suite, in both modes:
+2. The QA-tier Python suite, in both modes:
    `PYTHONDONTWRITEBYTECODE=1 XIRYU_REQUIRE_RUST_FORGE=1 python3 tests/run_tests.py --fast` and
    `PYTHONDONTWRITEBYTECODE=1 XIRYU_NO_RUST_FORGE=1 python3 tests/run_tests.py --fast`.
 3. When DSFL / domain code changes (`domains/`, `xiryu-forge/domain*.py`):
@@ -40,8 +40,8 @@ Tests that need CaDiCaL find it on `PATH` or through `XIRYU_CADICAL` (path to a 
 
 ## Red `main`
 
-When CI on `main` fails, restore green first (fix forward or revert) before merging anything else. Releases (`v*`
-tags) are cut only from a green `main` commit. Procedure: [docs/ci.en.md](docs/ci.en.md#red-main).
+When CI on `main` fails (a push run or the QA run), restore green first (fix forward or revert) before merging
+anything else. Releases (`v*` tags) are cut only from a `main` commit whose QA run is green. Procedure: [docs/ci.en.md](docs/ci.en.md#red-main).
 
 ## Invariants not to break
 

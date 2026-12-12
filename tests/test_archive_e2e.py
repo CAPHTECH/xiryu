@@ -295,7 +295,7 @@ class DelegationHandsArchiveKernelsTest(unittest.TestCase):
 
 class WorkflowWiringTest(unittest.TestCase):
     """release.yml runs the archive E2E on every native platform and darwin-x86_64 under Rosetta 2;
-    ci.yml has a manual-only macOS arm64 full suite. No workflow is scheduled."""
+    ci.yml runs its full suites (macOS arm64 included) only when started by hand (QA). No workflow is scheduled."""
 
     def test_wiring(self):
         wf = REPO / ".github" / "workflows"
@@ -314,9 +314,15 @@ class WorkflowWiringTest(unittest.TestCase):
         except ImportError:
             self.assertIn("full-suite-macos:", ci)
             return
-        job = yaml.safe_load(ci)["jobs"]["full-suite-macos"]
+        jobs = yaml.safe_load(ci)["jobs"]
+        # QA tier (docs/ci.en.md): every full / heavy job runs only when CI is started by hand, never on a pull
+        # request or a push to main; the light tier (pr-light) runs on both of those and not at QA.
+        for name in ("verify-suite", "verify-gates", "full-suite", "full-suite-macos", "verify-windows",
+                     "full-suite-windows"):
+            self.assertEqual(jobs[name]["if"], "github.event_name == 'workflow_dispatch'", name)
+        self.assertEqual(jobs["pr-light"]["if"], "github.event_name != 'workflow_dispatch'")
+        job = jobs["full-suite-macos"]
         self.assertEqual(job["runs-on"], "macos-latest")
-        self.assertEqual(job["if"], "github.event_name == 'workflow_dispatch'")
         runs = "\n".join(s.get("run", "") for s in job["steps"])
         self.assertIn("python3 tests/run_tests.py -v --top-slow 25", runs)
         self.assertIn('grep -Fq "skipped=0"', runs)
