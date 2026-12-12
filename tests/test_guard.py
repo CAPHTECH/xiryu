@@ -959,9 +959,10 @@ class DiscoveryFailClosedTest(_Tmp):
         old = Path.cwd()
         os.chdir(self.t)  # discover() reports paths relative to the working directory
         try:
+            cwd = Path.cwd()  # Match the CLI even when TMPDIR goes through a symlink.
             with mock.patch.object(guard.os, "walk", walk), mock.patch.object(Path, "lstat", lstat):
-                d = guard.discover(["."], inc, (), self.t, helm_skip=False)
-                excl = guard.discover(["."], inc, ("locked/**", "gone/**"), self.t, helm_skip=False)
+                d = guard.discover(["."], inc, (), cwd, helm_skip=False)
+                excl = guard.discover(["."], inc, ("locked/**", "gone/**"), cwd, helm_skip=False)
         finally:
             os.chdir(old)
         self.assertEqual([r for r, _ in d.files], ["ok/compose.yml"])
