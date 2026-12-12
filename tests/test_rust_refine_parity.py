@@ -3,11 +3,17 @@
 Keep this outside test_refine.py: the Phase 3 benchmark times that file alone
 with the pure Python and accelerated backends of the Python entry point.
 """
+import os
 import subprocess
+import sys
+import tempfile
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 import test_refine as cases
+import runner
+from helpers import make_python_exe
 from test_cli_coverage import find_native_xiryu
 
 
@@ -23,6 +29,36 @@ class NativeRefinementTest(unittest.TestCase):
                                         encoding="utf-8", capture_output=True, timeout=180)
                 self.assertEqual(native.returncode, py.returncode, native.stderr)
                 self.assertEqual(native.stdout, py.stdout)
+
+    def test_liveness_rejected_proof_has_no_verdict(self):
+        req = "mode ltl_complete\nsteps 4\nvar done\ninit not done\neventually done\n"
+        design = req + "action finish: not done => next.done\naction idle: done => next.done\n"
+        # The identity map leaves the goal unchanged. Reject only the lasso CNF,
+        # letting the real kernel certify every preceding refinement obligation.
+        phase, cnf = next(cases.bc.iter_phases(cases.bc.parse_spec(design)))
+        self.assertEqual(phase, "ltl_lasso")
+        real = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = [root / name for name in ("design.xry", "requirements.xry", "map.txt")]
+            for path, text in zip(files, (design, req, "done := done\n")):
+                path.write_text(text, encoding="utf-8")
+            kernel = make_python_exe(root, "reject_lasso", (
+                "import subprocess\n"
+                "data = sys.stdin.buffer.read() if '--protocol' not in sys.argv else b''\n"
+                f"if data == {runner._dimacs(cnf)!r}:\n"
+                "    print('bad proof', file=sys.stderr)\n"
+                "    sys.exit(1)\n"
+                f"sys.exit(subprocess.run([{real!r}, *sys.argv[1:]], input=data).returncode)\n"
+            ))
+            for cli in ([sys.executable, cases.ROOT / "xiryu.py"], [find_native_xiryu()]):
+                with self.subTest(cli=cli):
+                    p = subprocess.run([*cli, "refine", "--check-liveness", *files], cwd=cases.ROOT,
+                                       env=dict(os.environ, XIRYU_KERNEL=str(kernel)), text=True,
+                                       encoding="utf-8", capture_output=True, timeout=180)
+                    self.assertEqual(p.returncode, 2, p)
+                    self.assertEqual(p.stdout, "")
+                    self.assertEqual(p.stderr, "[xiryu] ERROR: refine: Liveness: no certified verdict (REJECTED): bad proof\n")
 
     def test_exit_code_and_stdout(self):
         binary = find_native_xiryu()

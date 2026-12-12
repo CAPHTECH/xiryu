@@ -684,6 +684,12 @@ fn liveness(
                 )
                 .map(Some)
             }
+            "REJECTED" => {
+                return Err(format!(
+                    "refine: Liveness: no certified verdict (REJECTED): {}",
+                    res.detail
+                ))
+            }
             "INCONCLUSIVE" if k < end => continue,
             "VACUOUS" if res.phase == "fair_run" && k < end => continue,
             _ => {
