@@ -107,6 +107,18 @@ The step summary records
 the wall time, the 25 slowest tests and any failed or skipped test, so timing and flaky tests can be
 compared across runs.
 
+### macOS resource checks
+
+The Linux tests pin two concurrent gates to one CPU with `taskset`. macOS runs both CLI processes
+with a one-CPU worker budget. The scheduler may place them on different CPUs.
+
+The reference test probes a 64 MiB address-space limit in a child. If macOS rejects that limit,
+the test injects `MemoryError` in the reference child and checks the diagnostic, missing verdict
+and exit 2. It also checks the wall timeout with no memory limit. For oversized integer ranges,
+if macOS rejects the 512 MiB limit, both parsers must reject the input before constructing the
+oversized range and stay within 512 MiB of peak Python allocations measured by `tracemalloc`.
+Neither fallback establishes an OS address-space bound. Linux retains the real limits.
+
 ## 3. Agent self-correction loop (`tests/test_agent_loop_e2e.py`, in `--fast`)
 
 A deterministic stand-in for an agent (no LLM) follows the self-correction loop of `skills/xiryu/SKILL.md`

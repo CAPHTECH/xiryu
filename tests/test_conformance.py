@@ -414,8 +414,9 @@ class ProcessHygieneTest(unittest.TestCase):
             while alive and time.monotonic() < deadline:
                 try:
                     os.kill(gpid, 0)
-                    with open(f"/proc/{gpid}/stat") as f:  # a zombie awaiting its reaper counts as gone
-                        alive = f.read().split(") ", 1)[1][0] != "Z"
+                    if sys.platform != "darwin":  # macOS has no /proc, wait for kill(pid, 0) to fail
+                        with open(f"/proc/{gpid}/stat") as f:  # a zombie awaiting its reaper counts as gone
+                            alive = f.read().split(") ", 1)[1][0] != "Z"
                 except (ProcessLookupError, FileNotFoundError):
                     alive = False
                 if alive:
