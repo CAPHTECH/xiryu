@@ -586,7 +586,7 @@ class SideBEncoderDifferentialTest(unittest.TestCase):
 @requires_kernel
 class TVLargeSpecTest(unittest.TestCase):
     def test_spec_outside_the_size_envelope_gets_no_tv_only_verdict(self):
-        # 16 flags, 2 counters 0..10, horizon 12, 152 transitions: the explicit BFS cannot finish and
+        # 16 flags, 2 counters 0..10, horizon 12, 149 transitions: the Python reference exceeds 3 s and
         # the spec is larger than the gate exercised (domain.json coverage: transitions <= 15).
         with tempfile.TemporaryDirectory() as td:
             spec = _write(Path(td), "large.aflow", _large_spec())

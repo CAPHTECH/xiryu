@@ -53,8 +53,8 @@ CNF_HARNESS = FORGE_RS / "target" / "release" / "examples" / ("cnf_throughput" +
 def large_aflow(n_flags: int = 16, n_counters: int = 2, cmax: int = 10, horizon: int = 12) -> str:
     """The `16 flags + 2 x 0..10 counters` approval_flow spec of Issue #1 Phase 2.
 
-    Same text as `tests/test_domain_tv.py::_large_spec()` (horizon 12, 152 transitions), which the
-    test suite uses to show that the explicit reference cannot finish within its budget."""
+    Same text as `tests/test_domain_tv.py::_large_spec()` (horizon 12, 149 transitions), which the
+    test suite uses to show that the independent Python reference cannot finish within its 3 s test budget."""
     lines = [f"horizon {horizon}", "states s0, s1, s2, s3, sink", "initial s0", "roles r, auditor",
              "flags " + ", ".join(f"f{i}" for i in range(n_flags))] + [f"counter c{j} {cmax}" for j in range(n_counters)]
     for i in range(4):

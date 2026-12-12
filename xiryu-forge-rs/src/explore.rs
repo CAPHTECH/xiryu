@@ -426,6 +426,10 @@ trait Space {
     type Key: Clone + Eq + Hash;
     type Hasher: BuildHasher + Default;
 
+    fn seen(&self, initial: usize, _max_states: usize) -> Seen<Self::Key, Self::Hasher> {
+        Seen::sparse(initial)
+    }
+
     /// `models(fold(init & assume), cur)` as keys.
     fn init_states(
         &mut self,
@@ -618,6 +622,36 @@ struct Leaf {
     table: Vec<LeafRes>,
 }
 
+/// A conjunction of current-value tests, frame copies and fixed assignments.
+/// If any unfrozen variable lacks an assignment, enumeration is still needed.
+#[derive(Debug, Clone, Default)]
+struct FixedStep {
+    mask: u64,
+    expected: u64,
+    write: u64,
+}
+
+impl FixedStep {
+    fn compile(lay: &Layout, terms: &[&BExpr], enum_vars: &[usize]) -> Option<Self> {
+        let mut step = Self::default();
+        let mut assigned = vec![false; lay.size.len()];
+        for term in terms {
+            match **term {
+                BExpr::Cur(i, v) if v < lay.size[i] && step.mask & lay.field_mask(i) == 0 => {
+                    step.mask |= lay.field_mask(i);
+                    step.expected |= lay.place(i, v);
+                }
+                BExpr::Next(i, v) if v < lay.size[i] && !assigned[i] => {
+                    assigned[i] = true;
+                    step.write |= lay.place(i, v);
+                }
+                _ => return None,
+            }
+        }
+        enum_vars.iter().all(|&i| assigned[i]).then_some(step)
+    }
+}
+
 /// One transition relation compiled for `PackedSpace`.
 ///
 /// `subst` over an `And` is the flattened concatenation of `subst` over its conjuncts (or
@@ -627,6 +661,7 @@ struct Leaf {
 /// other leaf constrains, is not looked up at all: the next state copies `x`'s bits (`keep`).
 #[derive(Debug, Clone)]
 struct CompiledTrans {
+    fixed: Option<FixedStep>,
     /// Too large to tabulate: every state takes the `VecSpace` path for this transition.
     slow: bool,
     leaves: Vec<Leaf>,
@@ -692,6 +727,7 @@ fn compile_trans(
     check_deadline(deadline)?;
     let nvars = lay.size.len();
     let slow = CompiledTrans {
+        fixed: None,
         slow: true,
         leaves: Vec::new(),
         keep: 0,
@@ -703,7 +739,7 @@ fn compile_trans(
     let mut leaves: Vec<Leaf> = Vec::with_capacity(raw.len());
     let mut frame_of: Vec<Option<usize>> = Vec::with_capacity(raw.len());
     let mut asg = vec![0usize; nvars];
-    for leaf in raw {
+    for &leaf in &raw {
         let mut vs = Vec::new();
         cur_vars(leaf, &mut vs);
         vs.sort_unstable();
@@ -759,20 +795,26 @@ fn compile_trans(
     let mut keep = 0u64;
     let mut kept = vec![false; nvars];
     let mut active = Vec::with_capacity(leaves.len());
-    for (leaf, fr) in leaves.into_iter().zip(frame_of) {
+    let mut terms = Vec::new();
+    for ((leaf, fr), term) in leaves.into_iter().zip(frame_of).zip(raw) {
         match fr {
             Some(x) if !touched[x] => {
                 keep |= lay.field_mask(x);
                 kept[x] = true;
             }
-            _ => active.push(leaf),
+            _ => {
+                active.push(leaf);
+                terms.push(term);
+            }
         }
     }
+    let enum_vars: Vec<_> = (0..nvars).filter(|&vi| !kept[vi]).collect();
     Ok(CompiledTrans {
+        fixed: FixedStep::compile(lay, &terms, &enum_vars),
         slow: false,
         leaves: active,
         keep,
-        enum_vars: (0..nvars).filter(|&vi| !kept[vi]).collect(),
+        enum_vars,
     })
 }
 
@@ -836,6 +878,23 @@ impl Space for PackedSpace {
     type Key = u64;
     type Hasher = BuildHasherDefault<U64Hasher>;
 
+    fn seen(&self, initial: usize, max_states: usize) -> Seen<u64, Self::Hasher> {
+        // One bit per packed key, including unused encodings of non-power-of-two
+        // domains. Limit the bitmap to 16 MiB and one byte per budgeted state.
+        let width: u32 = self.lay.width.iter().sum();
+        if width <= 27 {
+            let bytes = 1usize << width.saturating_sub(3);
+            if bytes <= max_states {
+                return Seen::Bitmap {
+                    bits: vec![0; bytes],
+                    index: |key| *key as usize,
+                    count: 0,
+                };
+            }
+        }
+        Seen::sparse(initial)
+    }
+
     fn init_states(
         &mut self,
         sem: &BSemantics,
@@ -861,6 +920,15 @@ impl Space for PackedSpace {
         out.clear();
         let s = *s;
         let ct = &self.trans[ti];
+        // With cap zero keep the normal assignment-budget error, including its order.
+        if let Some(step) = &ct.fixed {
+            if cap != 0 {
+                if s & step.mask == step.expected {
+                    out.push((s & ct.keep) | step.write);
+                }
+                return Ok(());
+            }
+        }
         if ct.slow {
             return self.successors_generic(sem, ti, s, cap, deadline, out);
         }
@@ -921,6 +989,51 @@ impl Space for PackedSpace {
     }
 }
 
+// Safety BFS needs only membership and the number of distinct states.
+// The ordered frontiers still determine traversal and first violation.
+enum Seen<K, H> {
+    Sparse(HashSet<K, H>),
+    Bitmap { bits: Vec<u8>, index: fn(&K) -> usize, count: usize },
+}
+
+impl<K: Eq + Hash, H: BuildHasher + Default> Seen<K, H> {
+    fn sparse(initial: usize) -> Self {
+        Self::Sparse(HashSet::with_capacity_and_hasher(initial, H::default()))
+    }
+
+    fn contains(&self, key: &K) -> bool {
+        match self {
+            Self::Sparse(set) => set.contains(key),
+            Self::Bitmap { bits, index, .. } => {
+                let i = index(key);
+                bits[i / 8] & (1 << (i % 8)) != 0
+            }
+        }
+    }
+
+    fn insert(&mut self, key: K) -> bool {
+        match self {
+            Self::Sparse(set) => set.insert(key),
+            Self::Bitmap { bits, index, count } => {
+                let i = index(&key);
+                let byte = &mut bits[i / 8];
+                let mask = 1 << (i % 8);
+                let new = *byte & mask == 0;
+                *byte |= mask;
+                *count += usize::from(new);
+                new
+            }
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Sparse(set) => set.len(),
+            Self::Bitmap { count, .. } => *count,
+        }
+    }
+}
+
 fn safety_bfs<S: Space>(
     sp: &mut S,
     sem: &BSemantics,
@@ -942,8 +1055,7 @@ fn safety_bfs<S: Space>(
     let eval_err = |e: String| ExploreError::Tool(e);
     let mut buf: Vec<usize> = Vec::with_capacity(sem.vars.len());
 
-    let mut seen: HashSet<S::Key, S::Hasher> =
-        HashSet::with_capacity_and_hasher(init_states.len().min(max_states), S::Hasher::default());
+    let mut seen = sp.seen(init_states.len().min(max_states), max_states);
     let mut frontier: Vec<S::Key> = Vec::with_capacity(init_states.len());
     for st in init_states {
         if !seen.insert(st.clone()) {
@@ -1521,6 +1633,51 @@ mod tests {
             [1, 2, 3, 4, 5, 11, 64].map(index_bits),
             [0, 1, 2, 2, 3, 4, 6]
         );
+    }
+
+    #[test]
+    fn fixed_step_matches_frames_guards_and_assignment_limits() {
+        let sem = n_bools(64);
+        let mut sp = PackedSpace::new(&sem, Layout::new(&sem).unwrap(), None).unwrap();
+        assert!(sp.trans[0].fixed.is_some());
+        let mut out = vec![];
+        let low = 0x532;
+        let high = low | (1 << 63);
+        // Boolean domain order is true, false.
+        sp.successors(&sem, 0, &high, 1, None, &mut out).unwrap();
+        assert_eq!(out, [low]);
+        sp.successors(&sem, 0, &low, 1, None, &mut out).unwrap();
+        assert!(out.is_empty());
+        assert!(matches!(sp.successors(&sem, 0, &high, 0, None, &mut out), Err(ExploreError::Budget(_))));
+        let lay = Layout::new(&n_bools(2)).unwrap();
+        for rel in [
+            // Missing next value, conflicting assignments, and conflicting guards.
+            vec![BExpr::Cur(1, 0), BExpr::Next(0, 0)],
+            vec![BExpr::Next(0, 0), BExpr::Next(0, 1), BExpr::Next(1, 0)],
+            vec![BExpr::Cur(0, 0), BExpr::Cur(0, 1), BExpr::Next(0, 0), BExpr::Next(1, 0)],
+        ] {
+            assert!(compile_trans(&lay, &BExpr::And(rel), None).unwrap().fixed.is_none());
+        }
+    }
+
+    #[test]
+    fn bitmap_budget_and_key_boundaries() {
+        let sem = n_bools(27);
+        let sp = PackedSpace::new(&sem, Layout::new(&sem).unwrap(), None).unwrap();
+        let bytes = 1 << 24;
+        assert!(matches!(sp.seen(1, bytes - 1), Seen::Sparse(_)));
+        let mut seen = sp.seen(1, bytes);
+        assert!(matches!(seen, Seen::Bitmap { .. }));
+        for key in [0, 1, 7, 8, 63, 64, (1 << 27) - 1] {
+            assert!(!seen.contains(&key));
+            assert!(seen.insert(key));
+            assert!(seen.contains(&key));
+            assert!(!seen.insert(key));
+        }
+        assert_eq!(seen.len(), 7);
+        let sem = n_bools(28);
+        let sp = PackedSpace::new(&sem, Layout::new(&sem).unwrap(), None).unwrap();
+        assert!(matches!(sp.seen(1, usize::MAX), Seen::Sparse(_)));
     }
 
     #[test]
