@@ -483,7 +483,7 @@ jobs:
     # records the wall time, the slowest tests and any failed / skipped test.
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
-    # The previous macOS job exceeded 106 minutes. Reuse one build for both modes.
+    # The previous macOS job timed out at 120 minutes. Reuse one build for both modes.
     timeout-minutes: 240
     steps:
       - name: Checkout repository
