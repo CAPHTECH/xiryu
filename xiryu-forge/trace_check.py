@@ -1532,7 +1532,28 @@ def format_text_report(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run_trace_check_cli(
+def run_fail_closed(command: str, fn, /, *args: Any, **kwargs: Any) -> int:
+    """Run the CLI handler `fn` of `command`; an unexpected exception is an ERROR (exit 2, no verdict).
+
+    A traceback would exit 1, the code of PROPERTY_VIOLATED / REFINEMENT_VIOLATED, so an internal failure would read
+    as a verdict (Issue #67). As in `conformance` and `trace refine --concurrent`, it becomes a `runner.XiryuError`
+    (one `[xiryu] ERROR:` line, exit 2). The errors the CLI already reports (exit 2) pass through unchanged."""
+    try:
+        return fn(*args, **kwargs)
+    except (runner.XiryuError, bc.XrySpecError, annotation_reader.AnnotationError):
+        raise
+    except (RecursionError, MemoryError) as e:
+        raise runner.XiryuError(f"{command}: resource limit ({type(e).__name__}); no verdict") from e
+    except Exception as e:  # noqa: BLE001 - deliberately fail closed
+        raise runner.XiryuError(f"{command}: internal error ({type(e).__name__}): {e}; no verdict") from e
+
+
+def run_trace_check_cli(*args: Any, **kwargs: Any) -> int:
+    """CLI handler for `xiryu.py trace check`; returns the exit code of the report (errors raise -> 2)."""
+    return run_fail_closed("trace check", _run_trace_check_cli, *args, **kwargs)
+
+
+def _run_trace_check_cli(
     spec_arg: str,
     trace_arg: str,
     *,

@@ -47,6 +47,7 @@ os.environ.pop("_XIRYU_HASHSEED_REEXEC", None)
 import argparse
 import math
 from pathlib import Path
+from typing import NoReturn
 
 VERSION = "0.3.2"
 
@@ -1333,6 +1334,8 @@ def _dispatch(args: argparse.Namespace) -> None:
                     json_compact=bool(args.json_compact),
                 )
             )
+        else:
+            _unhandled_command(f"trace {args.trace_cmd}")
 
     elif args.cmd == "conformance":
         import conformance
@@ -1583,6 +1586,17 @@ def _dispatch(args: argparse.Namespace) -> None:
                     )
                 )
             )
+        else:
+            _unhandled_command(f"domain {args.domain_cmd}")
+
+    else:
+        _unhandled_command(args.cmd)
+
+
+def _unhandled_command(cmd) -> NoReturn:
+    """A subcommand that argparse accepted but `_dispatch` has no branch for (e.g. a new subparser whose `dest`
+    overwrote `cmd`, Issue #64). Fail closed: exit 2 through `main()`'s `[xiryu] ERROR:` line, never a silent 0."""
+    raise XiryuError(f"internal error: no handler for command {domain_tv.printable(str(cmd))!r}; no verdict")
 
 
 if __name__ == "__main__":

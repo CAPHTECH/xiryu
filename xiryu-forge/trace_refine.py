@@ -2527,7 +2527,15 @@ def _json_default(o: Any) -> Any:
     raise TypeError(f"not JSON serializable: {type(o).__name__}")
 
 
-def run_trace_refine_cli(
+def run_trace_refine_cli(*args: Any, **kwargs: Any) -> int:
+    """CLI handler for `xiryu.py trace refine`; returns the exit code of the report.
+
+    Fail-closed in both modes: an unexpected exception is an ERROR (exit 2), not a traceback (exit 1, the
+    REFINEMENT_VIOLATED code; Issue #67)."""
+    return trace_check.run_fail_closed("trace refine", _run_trace_refine_cli, *args, **kwargs)
+
+
+def _run_trace_refine_cli(
     spec_arg: str,
     obs_arg: str,
     trace_args: list[str],

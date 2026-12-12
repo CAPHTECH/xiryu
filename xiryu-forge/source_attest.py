@@ -729,7 +729,15 @@ def format_text_report(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run_trace_attest_cli(
+def run_trace_attest_cli(*args: Any, **kwargs: Any) -> int:
+    """CLI handler for `xiryu.py trace attest`; returns the exit code of the report.
+
+    Fail-closed: an unexpected exception is an ERROR (exit 2), not a traceback (exit 1, the REFINEMENT_VIOLATED
+    code; Issue #67)."""
+    return trace_check.run_fail_closed("trace attest", _run_trace_attest_cli, *args, **kwargs)
+
+
+def _run_trace_attest_cli(
     spec_arg: str,
     obs_arg: str,
     trace_args: list[str],
