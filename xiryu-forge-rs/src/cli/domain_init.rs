@@ -254,7 +254,7 @@ pub fn run_domain_init(
     fs::write(out_path, content.as_bytes())
         .map_err(|e| CliErr::msg(format!("cannot write {}: {e}", out_path.display())))?;
     println!("[domain-init] Wrote starter declarative DSFL to {}", out_path.display());
-    println!("[domain-init] Next: python3 xiryu.py domain check {}", out_path.display());
+    println!("[domain-init] Next: xiryu domain check {}", out_path.display());
     Ok(0)
 }
 

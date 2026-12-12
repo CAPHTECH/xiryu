@@ -6,6 +6,8 @@ One directive per line; `#` starts a comment (both full-line comments and traili
 parse is a spec error with a 1-based line number: `[xiryu] SPEC ERROR: <file>:<line>: <msg>` (or `line N: <msg>`
 when reading from stdin / in-memory text) on stderr, exit 2, nothing verified.
 
+On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or `python3 xiryu.py check /dev/stdin`. Neither CLI treats `check -` as a request to read stdin.
+
 ### Directives
 * `include <relative_path>` — Includes another `.xry` file resolved relative to the including file's directory
   (useful for sharing one model across separate safety and liveness property files). Cycles are rejected as spec

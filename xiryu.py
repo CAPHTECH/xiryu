@@ -201,7 +201,7 @@ def main() -> None:
         "-v",
         "--verbose",
         action="store_true",
-        help="DSFL only: print detailed live gate summary and unconfirmed .xry trace on VIOLATION",
+        help="DSFL only: print detailed gate summary and unconfirmed .xry trace on VIOLATION",
     )
     p_check.add_argument(
         "--no-cache",
@@ -524,7 +524,7 @@ def main() -> None:
         help="Reproduce a single generated case SEED:INDEX against reference and translator",
     )
 
-    p_dom_verify = dom_sub.add_parser("verify", help="Run live acceptance gate and verify domain spec(s)")
+    p_dom_verify = dom_sub.add_parser("verify", help="Verify domain spec(s) with a live or cached acceptance gate")
     p_dom_verify.add_argument("name", type=str)
     p_dom_verify.add_argument("specs", nargs="+", type=Path, metavar="spec")
     p_dom_verify.add_argument("--emit-xry", type=Path, default=None, metavar="PATH")
@@ -533,7 +533,7 @@ def main() -> None:
         "-v",
         "--verbose",
         action="store_true",
-        help="Print detailed live gate summary and unconfirmed .xry trace on VIOLATION",
+        help="Print detailed gate summary and unconfirmed .xry trace on VIOLATION",
     )
     p_dom_verify.add_argument(
         "--no-cache",

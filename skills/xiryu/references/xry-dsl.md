@@ -3,6 +3,8 @@
 Source of truth: `xiryu-forge/bmc_compiler.py`. Anything invalid is rejected with
 `[xiryu] SPEC ERROR: <file>:<line>: <msg>` (or `line N: <msg>` from stdin/in-memory text; exit 2, nothing verified; global mode/property errors omit the line prefix when no directive line applies).
 
+On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or `python3 xiryu.py check /dev/stdin`. Neither CLI treats `check -` as a request to read stdin.
+
 ## Lines
 
 One directive per line. Leading/trailing spaces are ignored. `#` starts a comment: both full-line `# ...` comments and trailing `# ...` comments are allowed on all `.xry` lines (including `include` and `action` lines, and respected by `meta`; on `include` lines, a trailing `#` comment must be preceded by whitespace such as `include path.xry # comment`, whereas an unseparated `#` inside a path like `include foo#bar.xry` raises `SPEC ERROR`; control characters and Unicode line separators inside `#` comments remain rejected with `SPEC ERROR`). Keywords are lowercase and must be

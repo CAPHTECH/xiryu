@@ -176,6 +176,15 @@ class RustXiryuCliParityTest(unittest.TestCase):
                 exact_stdout=False,
             )
 
+    def test_domain_help_explains_cache(self) -> None:
+        p = _run_py(["domain", "--help"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("cached", p.stdout)
+        p = _run_py(["domain", "verify", "--help"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("--no-cache", p.stdout)
+        self.assertNotIn("live gate summary", p.stdout)
+
     def test_prove_extract_sql_extract_and_init_parity(self) -> None:
         rs_bin = _find_native_xiryu()
         self._assert_cli_parity(["prove", "--equiv", "p -> q", "not p or q"])
@@ -206,6 +215,8 @@ class RustXiryuCliParityTest(unittest.TestCase):
                 p2 = _run_rs(rs_bin, ["domain", "init", str(rs_out), "--template", tmpl, "--name", f"dom_{tmpl}"])
                 self.assertEqual(p1.returncode, 0, p1.stderr)
                 self.assertEqual(p2.returncode, 0, p2.stderr)
+                self.assertIn(f"[domain-init] Next: python3 xiryu.py domain check {py_out}", p1.stdout.splitlines())
+                self.assertIn(f"[domain-init] Next: xiryu domain check {rs_out}", p2.stdout.splitlines())
                 self.assertEqual(rs_out.read_text(encoding="utf-8"), py_out.read_text(encoding="utf-8"))
             self._assert_cli_parity(["domain", "init", str(td_path / "rs_workflow.toml")], exact_stdout=False)
 
