@@ -151,7 +151,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ（どちらの CLI も） |
 | `refine` | 委譲 | `xiryu.py` で実行。SAT 一括求解と明示探索は既に `xiryu-forge` を使う（Issue #1 Phase 3）が、コマンド自体は未移植 |
 | `structure` | 委譲 | `xiryu.py` で実行。SAT 一括求解と明示探索は既に `xiryu-forge` を使う（Issue #1 Phase 3）が、コマンド自体は未移植 |
-| `trace check` | 委譲 | 純 Python のトレース照合（Issue #13。ネイティブ化は Slice 2） |
+| `trace check` | 委譲 | 純 Python のトレース照合（Issue #13） |
 | `trace refine` | 委譲 | 純 Python のトレース詳細化 |
 | `trace attest` | 委譲 | 純 Python の `#: src:` × LCOV によるソース実行証跡ゲート（Issue #29 Phase 2） |
 | `conformance` | 委譲 | 純 Python の stdio 適合ドライバとアクション契約の書き出し（Issue #29 Phase 4） |
@@ -168,6 +168,8 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `domain extract` | ネイティブ | Compose / Kubernetes / Terraform |
 | `domain sql-extract` | ネイティブ | `.sqlm` を出力。その検査（`check --domain sql_migration`）は委譲 |
 <!-- cli-coverage:end -->
+
+ネイティブ CLI は `trace check`、`trace refine`（`--concurrent` を含む）、`trace attest`、`conformance`、`guard` を引き続き `xiryu.py` に委譲します（#27・#35 を引き継いだ #79）。判定、終了コード、JSON、証明書の実装を一本化するためです。Python DSFL のゲート実行、キャッシュ検証、決定性プローブも Python で維持します（#54）。独立したコマンドの `refine` と `structure` のネイティブ化は #53 で扱います。
 
 `sql_migration` Python DSFL（`.sqlm`）は Python DSFL（`domains/sql_migration/`: `translator.py`・`reference.py`・1-step DRAT 翻訳検証）のまま維持し、宣言的 `.toml` へは落としません。Python なしで動かすには、別途の完全なコンパイラ移植が必要です。`tests/test_cli_coverage.py` がこの表を両 CLI と照合します: `xiryu.py --help` とネイティブ `--help` のサブコマンド、各行についてネイティブバイナリが本当に自分で実行するか `xiryu.py` に渡すか（引数と終了コードを記録するスタブ `xiryu.py` を使用）、チェックアウトがないときの終了コード 2 のメッセージ。
 

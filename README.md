@@ -205,7 +205,7 @@ against it in `tests/test_rust_*_parity.py` (on the cases those tests cover); de
 | `prove` | native | `--domain` accepts declarative DSFLs only (both CLIs) |
 | `refine` | delegated | runs in `xiryu.py`; its SAT batches and explicit search already use `xiryu-forge` (Issue #1 Phase 3), the command itself is not ported |
 | `structure` | delegated | runs in `xiryu.py`; its SAT batches and explicit search already use `xiryu-forge` (Issue #1 Phase 3), the command itself is not ported |
-| `trace check` | delegated | pure-Python trace conformance (Issue #13; native port is Slice 2) |
+| `trace check` | delegated | pure-Python trace conformance (Issue #13) |
 | `trace refine` | delegated | pure-Python trace refinement |
 | `trace attest` | delegated | pure-Python `#: src:` x LCOV source-execution attestation (Issue #29 Phase 2) |
 | `conformance` | delegated | pure-Python stdio conformance driver and action-contract export (Issue #29 Phase 4) |
@@ -222,6 +222,11 @@ against it in `tests/test_rust_*_parity.py` (on the cases those tests cover); de
 | `domain extract` | native | Compose / Kubernetes / Terraform |
 | `domain sql-extract` | native | writes `.sqlm`; checking it (`check --domain sql_migration`) is delegated |
 <!-- cli-coverage:end -->
+
+The native CLI continues to delegate `trace check`, `trace refine` (including `--concurrent`), `trace attest`,
+`conformance` and `guard` to `xiryu.py` (#79, following #27 and #35). A single implementation keeps the verdicts,
+exit codes, JSON and certificates consistent. Python DSFL gates, cache validation and determinism probes also
+stay in Python (#54). Native support for the separate `refine` and `structure` commands is tracked in #53.
 
 The `sql_migration` Python DSFL (`.sqlm`) stays a Python DSFL (`domains/sql_migration/`: `translator.py`,
 `reference.py`, 1-step DRAT translation validation) and is not reduced to a declarative `.toml`; making it run without
