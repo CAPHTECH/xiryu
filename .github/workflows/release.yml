@@ -202,7 +202,10 @@ jobs:
           test "$(lipo -archs "xiryu-kernel/target/${{ matrix.target }}/release/xiryu-kernel")" = "x86_64"
           a="dist/out/xiryu-darwin-x86_64.tar.gz"
           python packaging/package_release.py smoke "$a" --examples examples
-          python tests/archive_e2e.py "$a" --home .
+          # --emulated: the full approval_flow gate of phase C (~27,000 kernel / solver processes) exceeds its
+          # 600 s limit under Rosetta 2; two `domain check --case` runs take its place, printed as a
+          # "reduced coverage" note (docs/e2e-tests.en.md, darwin-x86_64).
+          python tests/archive_e2e.py "$a" --home . --emulated
 
       - name: Linux portability (Alpine musl + old glibc userland)
         if: runner.os == 'Linux'

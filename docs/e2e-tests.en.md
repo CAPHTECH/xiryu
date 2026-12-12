@@ -60,6 +60,20 @@ x86_64 only (`lipo -archs`). It then runs the smoke test and this E2E under Rose
 with `softwareupdate --install-rosetta` if it is missing. If Rosetta is not available, the step fails; it is
 not skipped. The step does not run on real x86_64 hardware: Rosetta translation is what it checks.
 
+**Reduced coverage under Rosetta 2 (`--emulated`).** This step runs the E2E with `--emulated`, which leaves
+out one phase C run: the full `domain check --count 60 --fresh-count 30 approval_flow` gate. That gate starts
+about 27,000 `xiryu-kernel` / `cadical` processes (counted on Linux). Under Rosetta 2 it alone ran past the
+600 s limit of a single E2E run in three release runs (December 2026); the run that passed before
+them needed 1015 s for all of phase C. On the native platforms all of phase C takes 60-340 s. In its place,
+`--emulated` runs `domain check --case 2026:0 approval_flow` (VERIFIED) and `domain check --case 2026:1
+approval_flow` (VIOLATION): the same delegated command, each running one generated program through the
+translator, the archive's `xiryu-kernel` and `cadical`, with stdout and exit code compared with
+`python3 xiryu.py`. The live gate still runs on the x86_64 archive through `check --domain sql_migration`
+and `domain verify sql_migration`. Not checked on the x86_64 archive: the full approval_flow gate (90
+generated programs and its fault injection); the other four platforms still run it. The run prints the
+swap as a `[archive-e2e] note: phase C: reduced coverage (--emulated): ...` line, and phase C prints the
+exit code and time of each of its runs. The other platforms do not pass `--emulated`.
+
 ## 2. macOS full suite (`ci.yml` `full-suite-macos`)
 
 This job is manual only (Actions → CI → Run workflow, `workflow_dispatch`), with no schedule. It runs the
@@ -95,6 +109,7 @@ The loop runs through both `python3 xiryu.py` and the native binary (which hands
 | `test_archive_e2e` | native binary without the kernel hand-off | `DelegationHandsArchiveKernelsTest` fails; phase C reports `check --json-out`, `refine` and `structure` exiting 2 |
 | `test_archive_e2e` | hand-off that ignores the checkout's own kernel build | `DelegationHandsArchiveKernelsTest` fails (the archive's `xiryu-tt` ran although the checkout has a debug build) |
 | `test_archive_e2e` | README rows a later change might add: `frobnicate` (no such command) / `trace frob` (delegated, but not a `xiryu.py` command) / `trace refine` (again) (real) | `frobnicate` fails the generic checks of phases A and C; `trace frob` fails phase C; the real row passes and is listed in the notes. With the phase C comparison disabled, or the phase A message requirement dropped, this test fails |
+| `test_archive_e2e` | `--emulated` that drops the approval_flow gate without running its `--case` stand-ins | `test_emulated_runs_the_stand_ins_and_says_so` fails (the stand-ins did not run) |
 | `test_archive_e2e` | `domain extract -o` that prints success and exits 0 but writes nothing | a `phase A demo:` problem saying `domain extract` did not write the file, and the next demo step fails |
 | `test_agent_loop_e2e` | `check --json` result without `violated` | `LoopError: VIOLATION without a 'violated' property` |
 | `test_agent_loop_e2e` | counterexample trace missing its last step | `LoopError: counterexample not reproduced` (`trace check` says `CONFORMS`) |
