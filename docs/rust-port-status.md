@@ -14,7 +14,15 @@ Status values:
 
 Marks: **[R]** = a judgement or a noisy number (the reason is given), **[U]** = not checked.
 
-## Summary
+## Issue #52 update
+
+On the 16-flag workload the Rust worker now finishes within 60 s (median 18.35 s,
+2,746,684 states). The 64-bit layout covers this workload. Wider states and
+domains with more than 64 values still use the vector implementation. The
+fivefold memory reduction against Python remains unconfirmed. See the Phase 2
+measurements below for the distinction between the CLI and worker timings.
+
+## Original audit summary (before Issue #52)
 
 - Every phase has merged code (PRs #5, #6, #10, #12, #16–#21) and parity tests that pass in both
   modes. The functional parts that are missing: bit-packed states (Phase 2), the `structure` /
@@ -22,8 +30,8 @@ Marks: **[R]** = a judgement or a noisy number (the reason is given), **[U]** = 
   Rust (Phase 5, partly superseded by #27 / PR #38), a kernel line-count check in CI, a macOS test job.
 - Quantitative acceptance criteria measured on one Linux host: CNF generation 11.6–14.9× (met);
   1-step TV end to end 2.3–2.9× (not met, if "TV throughput" includes the solver); the Issue's
-  16-flag explicit search still hits the 60 s limit in Rust (not met; Rust finishes it in 354 s);
-  explorer memory is about the same as Python, not 1/5 (not met); `test_refine` is 1.17× **slower**
+  16-flag explicit search hit the 60 s limit in Rust (not met at the time of the audit, Rust finished it in 354 s).
+  Explorer memory is about the same as Python, not 1/5 (not met); `test_refine` is 1.17× **slower**
   in the Rust mode, not 1/5 (not met). Whole test modules and the `sql_migration` gate are 12–57 %
   slower in the Rust mode on this host.
 - Python-free: the native binary ran all 9 declarative gates, `check --domain` and `prove` with no
@@ -91,6 +99,27 @@ about 5–7 MiB). Load average 11–55.
 | **16 flags, 152 transitions (`_large_spec()`, the Issue's case)** | 60 s budget hit (3/3) | **60 s budget hit (3/3)** | — | 111 MiB at the deadline | 208 MiB at the deadline |
 | same, Rust only, 600 s deadline, 1 run | — | 354 s, VERIFIED, 2,746,684 states [R] (1 run, load 31–55) | — | — | 860 MiB |
 
+Phase 2 after Issue #52 (bit-packed states and compiled transition tables).
+The baseline and final revision ran at different loads on a shared Linux host
+[R]. Each timed run used a 60 s deadline unless specified.
+
+| Measurement (16 flags, 152 transitions) | Before (`main` @ `4669772`) | After (Issue #52) |
+| :--- | :--- | :--- |
+| `xiryu-forge explore` CLI, 3 runs, wall / peak RSS | 60.2–60.3 s budget hit (3/3) / 275–375 MiB | 14.77–16.98 s, VERIFIED, 2,746,684 states / 79.7–84.8 MiB |
+| `bench_issue1_acceptance.py --only explore --explore aflow_16f_2c`, Rust, 3 runs | 60.8 s median, budget hit (3/3), worker 114 MiB | 18.35 s median (18.13–19.56 s), VERIFIED 2,746,684 states, worker 82.5 MiB |
+| CLI without a deadline, 1 run | 224 s, VERIFIED, 2,746,684 states, 863 MiB | — |
+
+The worker's peak RSS is measured with `ru_maxrss` on children, which can include
+the parent's memory at fork. The Python run timed out at 60 s in all three
+attempts on 16 flags. Its peak RSS of 72.2 MiB therefore covers a partial search.
+For the smaller `env_aflow` family, running the same benchmark worker with an
+1800 s deadline gave matching verdicts, depths and state counts (one run each [R]).
+
+| Flags | Both backends | Python wall / peak RSS | Rust wall / child peak RSS |
+| :--- | :--- | :--- | :--- |
+| 11 | VERIFIED, depth null, 68,068 states | 41.71 s / 51.7 MiB | 0.09 s / 28.6 MiB |
+| 13 | VERIFIED, depth null, 212,960 states | 156.54 s / 114.3 MiB | 0.49 s / 28.6 MiB |
+
 Phase 1/3: test modules (`tests/run_tests.py -p <module>`, wall time) and the `sql_migration` gate
 (`xiryu.py domain check sql_migration`, default sizes); load average 4–17. All modules: every test
 ok, skipped=0, in both modes.
@@ -138,10 +167,10 @@ each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was 
 
 | Item | Status | Evidence |
 | :--- | :--- | :--- |
-| Bit-packed state (`u64` / `[u64; N]`) for bool / enum / int / pool / queue / bag | not done | `src/explore.rs` stores a state as `Vec<usize>` (one machine word per variable plus a heap allocation per state; `HashSet<Vec<usize>>` for `seen`). Follow-up A. |
-| Flat / bytecode expression evaluator and component-split `_models` | partial | `models()` with component grouping exists (`src/explore.rs`); evaluation walks the `BExpr` tree and clones it in `subst` per state, so it is not a flat / bytecode evaluator. |
+| Bit-packed state (`u64` / `[u64; N]`) for bool / enum / int / pool / queue / bag | partial (Issue #52) | `src/explore.rs` `Layout` / `PackedSpace`: one `u64` per state (`ceil(log2 n)` bits per variable) when every domain has 1..=64 values and the fields fit in 64 bits; otherwise the `Vec<usize>` space runs (no `[u64; N]`). Unit tests `layout_boundary_falls_back_instead_of_truncating`, `packed_space_matches_vec_space_on_random_semantics`; `tests/test_rust_forge_parity.py::test_packed_states_match_python_on_aflow_and_past_64_bits`. |
+| Flat / bytecode expression evaluator and component-split `_models` | partial (Issue #52) | Each transition's top-level conjuncts are tabulated once over the cur variables they read (`compile_trans`); frame conjuncts become a bit copy. The packed path calls `subst` / `models` per state when a table exceeds 4,096 entries or a conjunct retains a non-atomic expression (then for that state and transition); `init` / `assume` / `bad` / fairness, still go through `subst` / `models` / `eval_b` on the `BExpr` tree (not a bytecode evaluator). |
 | Bounded / unbounded BFS and non-recursive Tarjan Fair-SCC | done | `safety_bfs`, `tarjan_sccs`, `check_fair_scc`, `explore_ltl` in `src/explore.rs`; `tests/test_rust_forge_parity.py::ExplicitExploreParityTest`. |
-| Acceptance: `16 flags + 2×0..10 counters` finishes in seconds, not at the 60 s limit | not met | Spec = `tests/test_domain_tv.py::_large_spec()` (horizon 12, 152 transitions). With the 60 s deadline both Python and Rust stop at the budget (3/3 runs each). With a 600 s deadline Rust finished once: VERIFIED, 2,746,684 states, 354 s, 860 MiB peak (one run, load average 31–55 [R]). For the 13-flag variant (212,960 states) Rust takes 8.5 s and Python hits 60 s. |
+| Acceptance: `16 flags + 2×0..10 counters` finishes in seconds, not at the 60 s limit | 60 s deadline met after Issue #52 [R], 18.35 s median. The few-second goal remains open. Original audit evidence at right | Spec = `tests/test_domain_tv.py::_large_spec()` (horizon 12, 152 transitions). With the 60 s deadline both Python and Rust stop at the budget (3/3 runs each). With a 600 s deadline Rust finished once: VERIFIED, 2,746,684 states, 354 s, 860 MiB peak (one run, load average 31–55 [R]). For the 13-flag variant (212,960 states) Rust takes 8.5 s and Python hits 60 s. |
 | Acceptance: memory ≤ 1/5 | not met [R] | On a size both modes finish (11 flags, 68,068 states): Python process grew by 22 MiB (29 → 51 MiB peak); the Rust `xiryu-forge serve` worker peaked at 29 MiB (whole process, idle worker ≈ 5–7 MiB). So the Rust explorer uses about as much memory as Python, not 1/5. [R] `ru_maxrss` granularity and the idle-worker baseline make small numbers imprecise, but no reading reaches 1/5. |
 
 ### Phase 3: `structure` and `refine`
