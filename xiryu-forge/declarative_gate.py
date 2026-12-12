@@ -567,5 +567,15 @@ def forge_declarative_domain(
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(toml_text, encoding="utf-8")
     print(f"[domain-forge] Wrote {dest} (pure TOML, no Python generated)")
-    passed, _ = run_declarative_gate(dest)
+    passed, report = run_declarative_gate(dest)
+    _warn_generated_name(name, report.get("domain"), dest)
     return 0 if passed else 1
+
+
+def _warn_generated_name(name: str, generated: Any, dest: Path) -> None:
+    """Issue #75: the gate reports the `[domain] name` the LLM wrote; say so when it is not the CLI NAME."""
+    if isinstance(generated, str) and generated != name:
+        print(
+            f"[domain-forge] WARNING: the generated TOML declares domain name {generated!r}, not the requested "
+            f"{name!r}; the gate above checked it under that name (fix `[domain] name` in {dest} or regenerate)"
+        )

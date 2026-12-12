@@ -431,17 +431,21 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
         ""
     };
     println!("[xiryu] Result: {status}{suffix}");
-    let assurance_line = match assurance {
-        "declarative_tv_explore" => {
-            "declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)"
-        }
-        "declarative_tv" => {
-            "declarative+tv (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed; explicit-state explore() skipped or over budget)"
-        }
-        "none" => "none (not a verdict)",
-        other => other,
-    };
-    println!("[xiryu] Assurance: {assurance_line}");
+    // A REJECTED passthrough (the kernel refused a certificate) has no Assurance line, as in
+    // `domain_engine.print_domain_check_result` (a plain VerifyResult) and docs/agent-output.en.md.
+    if status != "REJECTED" {
+        let assurance_line = match assurance {
+            "declarative_tv_explore" => {
+                "declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)"
+            }
+            "declarative_tv" => {
+                "declarative+tv (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed; explicit-state explore() skipped or over budget)"
+            }
+            "none" => "none (not a verdict)",
+            other => other,
+        };
+        println!("[xiryu] Assurance: {assurance_line}");
+    }
     for b in &blocks {
         println!("{b}");
     }

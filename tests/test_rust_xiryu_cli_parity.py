@@ -396,5 +396,44 @@ class RustXiryuCliParityTest(unittest.TestCase):
             self.assertNotIn("PWNED_FROM_CWD", esc.stdout + esc.stderr)
 
 
+
+class DomainNewNameWarningTest(unittest.TestCase):
+    """Issue #75: `domain new NAME --declarative` warns (identically in xiryu.py and the native binary) when the
+    generated TOML declares another `[domain] name` than NAME, since the gate reports that name; no warning when
+    they agree."""
+
+    def test_generated_name_mismatch_is_warned(self) -> None:
+        rs_bin = _find_native_xiryu()
+        template = REPO / "xiryu-forge" / "declarative_templates" / "workflow.toml"  # [domain] name = "workflow"
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            req = t / "req.md"
+            req.write_text("A workflow.\n", encoding="utf-8")
+            llm = t / "llm.py"
+            llm.write_text(f"import sys\nsys.stdin.read()\nprint(open({str(template)!r}, encoding='utf-8').read())\n",
+                           encoding="utf-8")
+            llm_cmd = f'"{sys.executable}" "{llm}"'
+            for name, warned in (("my_flow2", True), ("workflow", False)):
+                outs = {}
+                for impl, exe in (("python", [sys.executable, str(XIRYU_PY)]), ("native", [str(rs_bin)])):
+                    dest = t / f"{impl}-{name}.toml"
+                    p = subprocess.run(
+                        [*exe, "domain", "new", name, str(req), "--declarative", "-o", str(dest), "--llm-cmd", llm_cmd],
+                        cwd=str(REPO), capture_output=True, text=True, encoding="utf-8", timeout=600,
+                    )
+                    with self.subTest(impl=impl, name=name):
+                        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                        warn = [ln for ln in p.stdout.splitlines() if ln.startswith("[domain-forge] WARNING:")]
+                        if warned:
+                            self.assertEqual(warn, [
+                                "[domain-forge] WARNING: the generated TOML declares domain name 'workflow', not the "
+                                f"requested '{name}'; the gate above checked it under that name "
+                                f"(fix `[domain] name` in {dest} or regenerate)"
+                            ])
+                        else:
+                            self.assertEqual(warn, [])
+                    outs[impl] = [ln.replace(str(t / f"{impl}-"), "<dest>-") for ln in warn]
+                self.assertEqual(outs["python"], outs["native"])
+
 if __name__ == "__main__":
     unittest.main()

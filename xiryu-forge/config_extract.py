@@ -979,8 +979,16 @@ def _try_parse_json_or_yaml(text: str) -> list[Any]:
     if stripped.startswith("{") or stripped.startswith("["):
         try:
             return [json.loads(text, object_pairs_hook=_json_no_dups_pairs_hook)]
-        except json.JSONDecodeError:
-            pass
+        except json.JSONDecodeError as e:
+            json_err = e
+        # Not JSON: it may still be a YAML flow mapping/sequence. If YAML refuses it as well, report the
+        # JSON error first (the input looks like JSON, e.g. a Terraform plan), not only the YAML one.
+        try:
+            return parse_yaml_docs(text)
+        except ConfigExtractError as yaml_err:
+            raise ConfigExtractError(
+                f"JSON parse error at line {json_err.lineno}: {json_err.msg} (not YAML either: {yaml_err})"
+            ) from yaml_err
     return parse_yaml_docs(text)
 
 

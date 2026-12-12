@@ -517,6 +517,94 @@ class CompactJsonTest(unittest.TestCase):
             self.assertTrue(doc3["scope"].startswith("not a proof"), doc3["scope"])
 
 
+@requires_cadical
+@requires_kernel
+class Issue75CheckJsonTest(unittest.TestCase):
+    """Issue #75: `check --json` says why `violated` is null when the `#:` annotations do not parse (and does not
+    send the agent straight to a `trace check --from-cex` that stops with ANNOTATION ERROR); `check --json-out`
+    to a PATH that cannot be written fails before any `[xiryu] Result:` line, as `guard` does."""
+
+    BAD_ANNOTATION = MULTI_SPEC.replace("#: id: R_1\n", "#: id: REQ-1\n")
+
+    def test_annotation_error_is_reported_not_silent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = _write(tmp, "bad_ann.xry", self.BAD_ANNOTATION)
+            cex = _write(tmp, "cex.txt", run_cli("check", spec).stdout)
+            replay = run_cli("trace", "check", "--from-cex", spec, cex)
+            self.assertEqual(replay.returncode, 2, replay.stderr)
+            self.assertIn("ANNOTATION ERROR", replay.stderr)  # the premise: the fix loop stops here
+            proc = run_cli("check", "--json", spec)
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            (r,) = _assert_compact(self, proc.stdout)["results"]
+            self.assertEqual(list(r), CHECK_RESULT_KEYS)
+            self.assertEqual((r["status"], r["violated"]), ("VIOLATION", None))  # the verdict is unchanged
+            self.assertTrue(r["hint"].startswith("fix the `#:` annotation first (bad_ann.xry:"), r["hint"])
+            self.assertIn("ANNOTATION ERROR", r["hint"])
+            self.assertIn("REQ-1", r["hint"])
+            self.assertIn("[xiryu] WARNING: ", proc.stderr)
+            self.assertIn("`violated` is null", proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
+            # --json-out keeps the human output (byte-identical to plain `check`) and warns on stderr too.
+            out = Path(tmp) / "r.json"
+            withj = run_cli("check", "--json-out", str(out), spec)
+            self.assertEqual((withj.returncode, withj.stdout), (1, run_cli("check", spec).stdout))
+            self.assertIn("`violated` is null", withj.stderr)
+            self.assertIsNone(json.loads(out.read_text(encoding="utf-8"))["results"][0]["violated"])
+            # Control: valid annotations attribute the violation, with the plain hint and no warning.
+            good = run_cli("check", "--json", _write(tmp, "good.xry", MULTI_SPEC))
+            (g,) = _assert_compact(self, good.stdout)["results"]
+            self.assertEqual(g["violated"][0]["id"], "R_1")
+            self.assertEqual(g["hint"], ao.check_hint("VIOLATION", "bmc", None))
+            self.assertNotIn("WARNING", good.stderr)
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                     "POSIX permissions; root can write a read-only directory")
+    def test_unwritable_json_out_fails_before_any_result_line(self):
+        rs = _native_xiryu()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spec = _write(tmp, "ok.xry", VERIFIED_BMC)
+            ro = root / "ro"
+            ro.mkdir()
+            (ro / "old.json").write_text("previous report\n", encoding="utf-8")
+            ro.chmod(0o555)
+            missing_parent = root / "ro" / "sub" / "o.json"
+            try:
+                for exe in ([sys.executable, str(CLI)], [str(rs)]):
+                    for extra, path, why in (
+                        ([], ro / "o.json", "Permission denied"),
+                        ([], missing_parent, f"cannot create directory {missing_parent.parent}"),
+                        (["--domain", "cluster"], ro / "o.json", "Permission denied"),
+                    ):
+                        target = spec if not extra else str(REPO / "examples/infra/rolling_deploy_safe.dsl")
+                        with self.subTest(exe=exe[-1], extra=extra, path=path.name):
+                            p = subprocess.run([*exe, "check", *extra, "--json-out", str(path), target], cwd=REPO,
+                                               capture_output=True, text=True, encoding="utf-8", timeout=300)
+                            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                            self.assertNotIn("[xiryu] Result:", p.stdout)
+                            self.assertNotIn("[xiryu] Scope:", p.stdout)
+                            self.assertEqual(p.stderr.count("\n"), 1, p.stderr)
+                            self.assertIn(f"[xiryu] ERROR: cannot write {path}: ", p.stderr)
+                            self.assertIn(why, p.stderr)
+                self.assertEqual((ro / "old.json").read_text(encoding="utf-8"), "previous report\n")
+            finally:
+                ro.chmod(0o755)
+            # A run that stops before its report (unknown domain) leaves neither a file nor the directories the
+            # probe made; a writable PATH gets this run's report.
+            gone = root / "gone" / "deeper" / "r.json"
+            p = run_cli("check", "--domain", "no_such_domain_75", "--json-out", str(gone), spec)
+            self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+            self.assertFalse((root / "gone").exists())
+            fresh = root / "new" / "r.json"
+            bad = _write(tmp, "bad.xry", "mode bogus\n")
+            p = run_cli("check", "--json-out", str(fresh), bad)
+            self.assertEqual(p.returncode, 2)
+            self.assertEqual(_assert_compact(self, fresh.read_text(encoding="utf-8"))["results"][0]["status"], "SPEC ERROR")
+            p = run_cli("check", "--json-out", str(fresh), spec)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(_assert_compact(self, fresh.read_text(encoding="utf-8"))["results"][0]["status"], "VERIFIED")
+
+
 class CheckJsonOutArgparseErrorTest(unittest.TestCase):
     """`check --json-out PATH` refused by argparse removes PATH, so a report of an earlier run is not left there
     (docs/agent-output.en.md). No solver or kernel runs: every command line here is refused before dispatch."""

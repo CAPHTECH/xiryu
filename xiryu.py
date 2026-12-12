@@ -942,6 +942,7 @@ def main() -> None:
             guard.write_argv_error_document(sys.argv[1:], parse_errors[-1])
             _remove_stale_check_json_out(sys.argv[1:])
         raise
+    _install_sigint_handler()
     try:
         _dispatch(args)
     except domain_engine._TerminationSignal as e:
@@ -951,6 +952,16 @@ def main() -> None:
             signal.signal(e.signum, signal.SIG_DFL)
             os.kill(os.getpid(), e.signum)
         sys.exit(128 + e.signum)
+    except KeyboardInterrupt:
+        # SIGINT (Ctrl-C): the same one ERROR line as SIGTERM / SIGHUP instead of a traceback, then end by
+        # SIGINT so the caller still sees 130 (Issue #75). The commands' own cleanup already ran on the way up.
+        sigint = int(signal.SIGINT)
+        domain_engine._cleanup_active_children()
+        print(f"[xiryu] ERROR: terminated by signal {sigint}", file=sys.stderr, flush=True)
+        if sys.platform != "win32":
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+            os.kill(os.getpid(), signal.SIGINT)
+        sys.exit(128 + sigint)
     except XrySpecError as e:
         print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stderr)
         sys.exit(2)
@@ -960,6 +971,38 @@ def main() -> None:
     except XiryuError as e:
         print(f"[xiryu] ERROR: {_one_line(e)}", file=sys.stderr)
         sys.exit(2)
+
+
+# A second SIGINT this soon after the first is taken as the same interrupt delivered twice: Ctrl-C reaches the
+# whole foreground process group, so a delegated `xiryu.py` gets it from the terminal and again from the native
+# `xiryu` that forwards it. Raising KeyboardInterrupt again would break off the cleanup of the first one
+# (observed: a left-over implementation process of `conformance --cmd`, or an internal error, exit 2).
+_SIGINT_DUPLICATE_WINDOW_S = 1.0
+
+
+def _install_sigint_handler() -> None:
+    """SIGINT raises KeyboardInterrupt once per interrupt (duplicates within `_SIGINT_DUPLICATE_WINDOW_S` are
+    dropped); a later Ctrl-C interrupts again. An ignored SIGINT (background job) or another handler is kept."""
+    try:
+        if signal.getsignal(signal.SIGINT) is not signal.default_int_handler:
+            return
+    except (ValueError, AttributeError):
+        return
+    import time
+
+    last: list[float] = []
+
+    def _on_sigint(_signum, _frame) -> None:
+        now = time.monotonic()
+        if last and now - last[0] < _SIGINT_DUPLICATE_WINDOW_S:
+            return
+        last[:] = [now]
+        raise KeyboardInterrupt
+
+    try:
+        signal.signal(signal.SIGINT, _on_sigint)
+    except (ValueError, OSError):
+        pass
 
 
 def _remove_stale_check_json_out(argv: list[str]) -> None:
@@ -1076,6 +1119,11 @@ def _check_domain_specs(args: argparse.Namespace, specs: list, multi: bool) -> i
     json_out = getattr(args, "json_out", None)
     to_stdout = bool(getattr(args, "json", False)) or json_out == "-"
     file_out = json_out if json_out not in (None, "-") else None
+    if file_out is not None:
+        # An unwritable PATH fails before anything is checked or printed (Issue #75).
+        import agent_output
+
+        agent_output.check_json_out_writable(file_out)
     if to_stdout:
         # `--json`: stdout carries only the JSON document; gate and progress lines go to stderr.
         import contextlib

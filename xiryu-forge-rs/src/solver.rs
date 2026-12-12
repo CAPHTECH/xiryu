@@ -198,10 +198,10 @@ pub fn verify_tt_protocol(tt_bin: &Path) -> Result<(), TtRunErr> {
         let got = stdout.trim().lines().last().unwrap_or("no protocol line");
         return Err(TtRunErr::Tool(format!(
             "kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build \
-             ({}: `--protocol` gave exit {:?} and {:?}, expected \"xiryu-tt protocol 2\")",
+             ({}: `--protocol` gave exit {} and {}, expected 'xiryu-tt protocol 2')",
             tt_bin.display(),
-            out.status.code(),
-            got
+            format_exit_code(out.status),
+            crate::config_extract::py_repr(got)
         )));
     }
     Ok(())
@@ -312,8 +312,8 @@ pub fn verify_kernel_protocol(kernel: &Path) -> Result<(), SolveError> {
         .map_err(|e| SolveError::Tool(format!("cannot run xiryu-kernel ({}): {e}", kernel.display())))?;
     let stdout = String::from_utf8(out.stdout).map_err(|_| {
         SolveError::Tool(format!(
-            "xiryu-kernel wrote non-UTF-8 output (exit code {:?})",
-            out.status.code()
+            "xiryu-kernel wrote non-UTF-8 output (exit code {})",
+            format_exit_code(out.status)
         ))
     })?;
     let ker_proto_ok = stdout == "xiryu-kernel protocol 2\n"
@@ -322,10 +322,10 @@ pub fn verify_kernel_protocol(kernel: &Path) -> Result<(), SolveError> {
         let got = stdout.trim().lines().last().unwrap_or("no protocol line");
         return Err(SolveError::Tool(format!(
             "kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build \
-             ({}: `--protocol` gave exit {:?} and {:?}, expected \"xiryu-kernel protocol 2\\n\")",
+             ({}: `--protocol` gave exit {} and {}, expected 'xiryu-kernel protocol 2')",
             kernel.display(),
-            out.status.code(),
-            got
+            format_exit_code(out.status),
+            crate::config_extract::py_repr(got)
         )));
     }
     Ok(())
@@ -539,14 +539,14 @@ pub fn solve_and_certify(cfg: &SolverConfig, compiled: &CompiledCnf) -> Result<S
 
     let cad_stdout = String::from_utf8(cad_out_b).map_err(|_| {
         SolveError::Solver(format!(
-            "CaDiCaL wrote non-UTF-8 output (exit code {:?})",
-            cad_status.code()
+            "CaDiCaL wrote non-UTF-8 output (exit code {})",
+            format_exit_code(cad_status)
         ))
     })?;
     let cad_stderr = String::from_utf8(cad_err_b).map_err(|_| {
         SolveError::Solver(format!(
-            "CaDiCaL wrote non-UTF-8 output (exit code {:?})",
-            cad_status.code()
+            "CaDiCaL wrote non-UTF-8 output (exit code {})",
+            format_exit_code(cad_status)
         ))
     })?;
 
@@ -582,14 +582,14 @@ pub fn solve_and_certify(cfg: &SolverConfig, compiled: &CompiledCnf) -> Result<S
                 wait_child_cancellable("xiryu-kernel", child, Some(&data), cfg)?;
             let k_stdout = String::from_utf8(k_out_b).map_err(|_| {
                 SolveError::Tool(format!(
-                    "xiryu-kernel wrote non-UTF-8 output (exit code {:?})",
-                    k_status.code()
+                    "xiryu-kernel wrote non-UTF-8 output (exit code {})",
+                    format_exit_code(k_status)
                 ))
             })?;
             let k_stderr = String::from_utf8(k_err_b).map_err(|_| {
                 SolveError::Tool(format!(
-                    "xiryu-kernel wrote non-UTF-8 output (exit code {:?})",
-                    k_status.code()
+                    "xiryu-kernel wrote non-UTF-8 output (exit code {})",
+                    format_exit_code(k_status)
                 ))
             })?;
 

@@ -95,6 +95,13 @@ A new versioned schema rather than an extension of `xiryu-check/v1`: a domain re
   `xiryu-domain-check/v1` has a run-level error document (every record is one spec's result). Only argparse
   refusals are covered: a run that fails after parsing but before it has a report (e.g. an unknown `--domain`,
   `--emit-xry` without `--domain`) still leaves PATH as it was.
+- `check --json-out PATH` (with or without `--domain`) checks first that PATH can be written (it creates missing
+  parent directories, opens PATH for appending, and removes what it created): if not, the run exits 2 with one
+  `[xiryu] ERROR: cannot write PATH: ...` line before anything is checked or printed (no `Result:` line), as
+  `guard --json-out` does. An earlier report at PATH is left as it was.
+- `xiryu-check/v1`: when the spec's `#:` annotations do not parse, `violated` is null (the verdict is unchanged),
+  stderr gets one `[xiryu] WARNING: ...` line naming the annotation error, and `hint` starts with fixing it,
+  because `trace check --from-cex` stops with `ANNOTATION ERROR` until then.
 - `detail` contains timings (`kernel-checked in 0.02s`), so two runs are equal only after normalizing them.
 
 ## Native `xiryu check --json`
