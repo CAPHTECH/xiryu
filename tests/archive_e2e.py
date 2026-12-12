@@ -27,7 +27,9 @@ C. --home: a clean copy of the checkout's Python sources (xiryu.py, xiryu-forge/
    same stdout (elapsed times normalized) and exit code as `python3 xiryu.py`. A delegated row without
    a real case: `<words> --help` must be delegated and print what `python3 xiryu.py <words> --help` does.
 
-`--phases` is a non-empty subset of ABC (default ABC).
+`--phases` is a non-empty subset of ABC (default ABC). `--emulated` (release.yml's darwin-x86_64 run under
+Rosetta 2) runs the cheaper stand-ins of `EMULATED_SUBSTITUTES` in place of the full approval_flow gate of
+phase C and prints that reduced coverage as a note.
 
 Exit 0 when every check holds, otherwise 1 with one line per problem. Standard library only.
 See docs/e2e-tests.en.md.
@@ -79,6 +81,8 @@ class Case:
     empty_stdout: bool = False
     compare: bool = False  # phase C: stdout and exit code must equal `python3 xiryu.py <argv>`
     heavy: bool = False  # phase C: runs a Python DSFL gate (10-20 s on a cold gate cache); left out by --quick
+    # phase C with --emulated: run these cases in its place (EMULATED_SUBSTITUTES; listed in the notes)
+    emulated: tuple["Case", ...] | None = None
 
 
 def native_cases(llm) -> dict[str, list[Case]]:
@@ -170,7 +174,15 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
         Case(["domain", "list"], 0, ("sql_migration", "approval_flow"), compare=True),
     ],
     "`domain check <Python DSFL>`": [
-        Case(["domain", "check", "--count", "60", "--fresh-count", "30", "approval_flow"], 0, ("PASSED",), heavy=True),
+        Case(["domain", "check", "--count", "60", "--fresh-count", "30", "approval_flow"], 0, ("PASSED",), heavy=True,
+             emulated=(
+                 Case(["domain", "check", "--case", "2026:0", "approval_flow"], 0,
+                      ("[domain] Case MATCH: approval_flow seed=2026 index=0 oracle=VERIFIED pipeline=VERIFIED",),
+                      compare=True),
+                 Case(["domain", "check", "--case", "2026:1", "approval_flow"], 0,
+                      ("[domain] Case MATCH: approval_flow seed=2026 index=1 oracle=VIOLATION pipeline=VIOLATION",),
+                      compare=True),
+             )),
     ],
     "`domain verify <Python DSFL>`": [
         Case(["domain", "verify", "sql_migration", "soft_delete_fk_unsafe.sqlm"], 1, ("VIOLATION",), compare=True,
@@ -179,6 +191,18 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
     "`domain new` (Python DSFL)": "writes domains/<name>/ and needs two LLM answers; phase B checks that the "
     "acceptance gate is delegated with its exit code",
 }
+# Why --emulated replaces the approval_flow gate (docs/e2e-tests.en.md, darwin-x86_64). That gate starts
+# ~27,000 xiryu-kernel / cadical processes (counted on Linux); under Rosetta 2 on the arm64 macOS runner the
+# run alone exceeded `_run`'s 600 s limit, while all of phase C takes 60-360 s on the native platforms.
+# The stand-ins delegate the same command and run one generated program each (VERIFIED, VIOLATION) through
+# translator, archive xiryu-kernel and cadical, compared with `python3 xiryu.py`. Not covered under
+# emulation: the full approval_flow gate (90 generated programs, fault injection) on the x86_64 archive.
+EMULATED_SUBSTITUTES = (
+    "the full approval_flow gate (`domain check --count 60 --fresh-count 30 approval_flow`, ~27,000 kernel / "
+    "solver processes) ran past the 600 s limit under Rosetta 2 in release.yml; the single-case runs "
+    "`domain check --case 2026:0|2026:1 approval_flow` take its place, and the live gate still runs through "
+    "`check --domain sql_migration`"
+)
 PHASE_C_DATA = {
     "examples/db/soft_delete_fk_unsafe.sqlm": "soft_delete_fk_unsafe.sqlm",
     "examples/refine/design.xry": "design.xry",
@@ -386,7 +410,7 @@ def phase_b(dist: Path, exe: str, root: Path, readme: str) -> list[str]:
 
 
 def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: list[str],
-            quick: bool = False) -> list[str]:
+            quick: bool = False, emulated: bool = False, log=None) -> list[str]:
     clean = root / "checkout"
     clean.mkdir()
     shutil.copy2(home / "xiryu.py", clean / "xiryu.py")
@@ -406,11 +430,24 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: li
         lst = REAL_DELEGATED[label]
         if isinstance(lst, str):
             continue
+        todo: list[Case] = []
         for case in lst:
+            if emulated and case.emulated:
+                notes.append(f"phase C: reduced coverage (--emulated): `xiryu {' '.join(case.argv)}` not run; "
+                             f"ran {['xiryu ' + ' '.join(c.argv) for c in case.emulated]} instead: "
+                             f"{EMULATED_SUBSTITUTES}")
+                todo += case.emulated
+            else:
+                todo.append(case)
+        for case in todo:
             if quick and case.heavy:
                 continue
             _clear(work, case)
+            t0 = time.monotonic()
             p = _run(dist / f"xiryu{exe}", case.argv, env, work, case.stdin)
+            if log:
+                log(f"[archive-e2e] phase C run `xiryu {' '.join(case.argv)}`: exit {p.returncode} "
+                    f"({time.monotonic() - t0:.1f}s)")
             probs += case_problems(f"phase C {label}", case, p, work)
             if case.compare:
                 r = _run([sys.executable, str(clean / "xiryu.py")], case.argv, ref_env, work, case.stdin)
@@ -442,10 +479,11 @@ def _inside_checkout(path: Path) -> Path | None:
 
 
 def run_e2e(archive: Path, home: Path | None = None, phases: str = "ABC", readme: str | None = None,
-            log=None, quick: bool = False, notes: list[str] | None = None) -> list[str]:
+            log=None, quick: bool = False, notes: list[str] | None = None, emulated: bool = False) -> list[str]:
     """All problems found (empty = the archive passed). `phases`: a non-empty subset of "ABC".
     `readme` overrides README.md (fault injection); `quick` leaves out the phase C cases that run a
-    live Python DSFL gate (the --fast suite does)."""
+    live Python DSFL gate (the --fast suite does); `emulated` runs the `Case.emulated` stand-ins in
+    place of their case (release.yml's Rosetta 2 run) and lists that in `notes`."""
     if not phases or set(phases) - set("ABC"):
         raise ValueError(f"phases must be a non-empty subset of ABC, got {phases!r}")
     archive = archive.resolve()
@@ -469,7 +507,7 @@ def run_e2e(archive: Path, home: Path | None = None, phases: str = "ABC", readme
         todo = [("A", lambda: phase_a(dist, exe, root, text, notes))]
         if home is not None:
             todo += [("B", lambda: phase_b(dist, exe, root, text)),
-                     ("C", lambda: phase_c(dist, exe, root, text, home.resolve(), notes, quick))]
+                     ("C", lambda: phase_c(dist, exe, root, text, home.resolve(), notes, quick, emulated, log))]
         elif set(phases) - {"A"}:
             probs.append("phases B and C need --home (a xiryu checkout)")
         for name, fn in todo:
@@ -493,10 +531,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--home", type=Path, help="xiryu checkout for phases B and C (delegated commands)")
     ap.add_argument("--phases", default="ABC")
     ap.add_argument("--quick", action="store_true", help="leave out the live Python DSFL gate runs of phase C")
+    ap.add_argument("--emulated", action="store_true",
+                    help="the archive runs under emulation (Rosetta 2): phase C runs the cheaper stand-ins of "
+                    "the full approval_flow gate and prints that reduced coverage as a note")
     args = ap.parse_args(argv)
     if not args.phases or set(args.phases) - set("ABC"):
         ap.error(f"--phases must be a non-empty subset of ABC, got {args.phases!r}")
-    probs = run_e2e(args.archive, args.home, args.phases, log=lambda m: print(m, flush=True), quick=args.quick)
+    probs = run_e2e(args.archive, args.home, args.phases, log=lambda m: print(m, flush=True), quick=args.quick,
+                    emulated=args.emulated)
     for p in probs:
         print(f"[archive-e2e] PROBLEM: {p}", file=sys.stderr)
     if not probs:
