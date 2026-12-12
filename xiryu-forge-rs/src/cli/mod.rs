@@ -1,12 +1,16 @@
 //! Native unified `xiryu` CLI entrypoint (Phase 6C).
 //! Executes core `.xry`, declarative `.toml` DSFL, `prove`, `meta`, `forge`, `domain init/list/extract/sql-extract`
-//! natively without a Python runtime, while transparently delegating custom Python DSFLs, `refine`,
-//! `structure`, `trace`, `conformance`, `guard` and `check --json`/`--json-out` to `xiryu.py` when present (coverage contract:
+//! and `refine` / `structure` natively, while delegating custom Python DSFLs,
+//! `trace`, `conformance`, `guard` and `check --json`/`--json-out` to `xiryu.py` when present (coverage contract:
 //! README.md "Native `xiryu` vs `python3 xiryu.py`", enforced by tests/test_cli_coverage.py).
 
+mod decl_expr;
+mod refine_cmd;
+mod structure_audit;
 pub mod agent;
 pub mod domain_init;
 pub mod forge;
+mod help_scan;
 pub mod tools;
 
 use std::env;
@@ -72,6 +76,23 @@ fn take_opt_i64(
     let raw = take_opt_val(args, i, inline, flag)?;
     raw.parse::<i64>()
         .map_err(|_| CliErr::msg(format!("argument {flag}: invalid int value: {raw:?}")))
+}
+
+// refine and structure use argparse integer limits, including separators between digits.
+fn take_state_i64(
+    args: &[String],
+    i: &mut usize,
+    inline: Option<&str>,
+    flag: &str,
+) -> Result<i64, CliErr> {
+    let raw = take_opt_val(args, i, inline, flag)?;
+    let value = raw.trim();
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    let invalid = || CliErr::msg(format!("argument {flag}: invalid int value: {raw:?}"));
+    if digits.split('_').any(|part| part.is_empty() || !part.bytes().all(|c| c.is_ascii_digit())) {
+        return Err(invalid());
+    }
+    value.replace('_', "").parse().map_err(|_| invalid())
 }
 
 fn take_opt_f64(
@@ -386,59 +407,28 @@ fn check_decl_specs(
     ExitCode::from(worst.clamp(0, 255) as u8)
 }
 
-/// `check` options that take a separate value (`--auto-steps` takes one only if it is an integer).
-const CHECK_VALUE_FLAGS: &[&str] = &[
-    "--domain",
-    "--emit-xry",
-    "--json-out",
-    "--reference-timeout",
-    "--reference-memory",
-];
-
-fn print_check_usage() {
-    println!(
-        "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] spec [spec ...]"
-    );
-}
-
-/// `-h` / `--help` given as an option: an exact token before the first `--` that is not the value of
-/// one of `value_flags`. As in argparse, a token after `--` is a positional (`check --json -- --help`
-/// checks a file named `--help`) and `--help=x` is not a help request (argparse rejects it, exit 2), so
-/// both go to xiryu.py like any other `--json` command line.
-fn help_requested(args: &[String], value_flags: &[&str]) -> bool {
-    let mut i = 0usize;
-    while i < args.len() {
-        let arg = args[i].as_str();
-        if arg == "--" {
-            return false;
-        }
-        if arg == "-h" || arg == "--help" {
-            return true;
-        }
-        let (flag, inline) = split_flag(arg);
-        if inline.is_none() && value_flags.contains(&flag) {
-            i += 1;
-        }
-        i += 1;
-    }
-    false
-}
-
 fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
     // `--json` / `--json-out` (compact xiryu-check/v1, Issue #26; with --domain
     // xiryu-domain-check/v1, Issue #36) have one producer, xiryu.py: core results attribute
     // violations with `#:` annotations through the Python trace checker, which the native binary
     // does not have. Delegating keeps both CLIs' JSON byte-identical; without Python this is the
     // documented exit 2 (`delegate_to_python`), never a partial native JSON.
-    if args.iter().any(|a| {
+    let json = args.iter().any(|a| {
         let head = split_flag(a).0;
         head == "--json" || head == "--json-out"
-    }) {
-        // `--help` is answered here, not by the delegated xiryu.py, so it works without a checkout too.
-        if help_requested(args, CHECK_VALUE_FLAGS) {
-            print_check_usage();
+    });
+    // A help request is answered here, also for `--json` (not by the delegated xiryu.py), so it works without a
+    // checkout too. An argparse error in a `--json` line is left to xiryu.py, which also removes a stale
+    // `--json-out` report then.
+    match help_scan::scan(args, &help_scan::CHECK) {
+        help_scan::Scan::Help => {
+            println!("{}", help_scan::CHECK.usage);
             return ExitCode::SUCCESS;
         }
+        help_scan::Scan::Error(m) if !json => return CliErr::msg(m).print_and_exit(),
+        _ => {}
+    }
+    if json {
         return delegate_to_python(raw_args, "`xiryu check --json` / `--json-out`");
     }
     let mut specs: Vec<PathBuf> = Vec::new();
@@ -456,10 +446,6 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
-            "-h" | "--help" => {
-                print_check_usage();
-                return ExitCode::SUCCESS;
-            }
             "--auto-steps" => {
                 if let Some(v) = inline {
                     match v.parse::<i64>() {
@@ -595,6 +581,9 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
 }
 
 fn cmd_meta(args: &[String]) -> ExitCode {
+    if let Some(code) = help_scan::gate(args, &help_scan::META) {
+        return code;
+    }
     let mut spec: Option<PathBuf> = None;
     let mut domain: Option<String> = None;
     let mut depth: Option<i64> = None;
@@ -613,12 +602,6 @@ fn cmd_meta(args: &[String]) -> ExitCode {
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
-            "-h" | "--help" => {
-                println!(
-                    "usage: xiryu meta [-h] [--domain NAME] [--depth N] [--auto-steps [MAX]] [--jobs N] [--strict] [--verify-mutants-tv] [--no-reachability] [--check-properties] [--traceability] [--json-out PATH] [--check-liveness-support] [--check-reachability] spec"
-                );
-                return ExitCode::SUCCESS;
-            }
             "--domain" => match take_opt_val(args, &mut i, inline, "--domain") {
                 Ok(v) => domain = Some(v.to_string()),
                 Err(e) => return e.print_and_exit(),
@@ -666,6 +649,16 @@ fn cmd_meta(args: &[String]) -> ExitCode {
             }
             "--check-liveness-support" => check_liveness_support = true,
             "--check-reachability" => check_reachability = true,
+            "--" => {
+                // End of options (argparse): everything after it is a positional, even `--help` (Issue #59).
+                for other in &args[i + 1..] {
+                    if spec.is_some() {
+                        return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
+                    }
+                    spec = Some(PathBuf::from(other));
+                }
+                break;
+            }
             other if other.starts_with('-') => {
                 return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
             }
@@ -914,6 +907,9 @@ fn cmd_meta(args: &[String]) -> ExitCode {
 }
 
 fn cmd_forge(args: &[String]) -> ExitCode {
+    if let Some(code) = help_scan::gate(args, &help_scan::FORGE) {
+        return code;
+    }
     let mut req_path: Option<PathBuf> = None;
     let mut out_path = PathBuf::from("generated.xry");
     let mut llm_cmd = "claude -p".to_string();
@@ -922,12 +918,6 @@ fn cmd_forge(args: &[String]) -> ExitCode {
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
-            "-h" | "--help" => {
-                println!(
-                    "usage: xiryu forge [-h] [-o OUT] [--llm-cmd LLM_CMD] requirements"
-                );
-                return ExitCode::SUCCESS;
-            }
             "-o" | "--out" => match take_opt_val(args, &mut i, inline, "-o/--out") {
                 Ok(v) => out_path = PathBuf::from(v),
                 Err(e) => return e.print_and_exit(),
@@ -936,6 +926,16 @@ fn cmd_forge(args: &[String]) -> ExitCode {
                 Ok(v) => llm_cmd = v.to_string(),
                 Err(e) => return e.print_and_exit(),
             },
+            "--" => {
+                // End of options (argparse): everything after it is a positional, even `--help` (Issue #59).
+                for other in &args[i + 1..] {
+                    if req_path.is_some() {
+                        return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
+                    }
+                    req_path = Some(PathBuf::from(other));
+                }
+                break;
+            }
             other if other.starts_with('-') => {
                 return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
             }
@@ -958,6 +958,9 @@ fn cmd_forge(args: &[String]) -> ExitCode {
 }
 
 fn cmd_prove(args: &[String]) -> ExitCode {
+    if let Some(code) = help_scan::gate(args, &help_scan::PROVE) {
+        return code;
+    }
     let mut proof_path: Option<PathBuf> = None;
     let mut bridge_kind: Option<&'static str> = None;
     let mut pair: Option<(String, String)> = None;
@@ -970,12 +973,6 @@ fn cmd_prove(args: &[String]) -> ExitCode {
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
-            "-h" | "--help" => {
-                println!(
-                    "usage: xiryu prove [-h] [--equiv LHS_EXPR RHS_EXPR | --implies LHS_EXPR RHS_EXPR] [--domain DOMAIN_OR_TOML] [--name THEOREM_NAME] [--nat-var NAME=LO..HI] [-o OUT.xrytt] [proof]"
-                );
-                return ExitCode::SUCCESS;
-            }
             "--equiv" | "--implies" => {
                 if inline.is_some() {
                     return CliErr::msg(format!("{flag} expects two separate formula arguments"))
@@ -1009,6 +1006,16 @@ fn cmd_prove(args: &[String]) -> ExitCode {
                 Ok(v) => out_path = Some(PathBuf::from(v)),
                 Err(e) => return e.print_and_exit(),
             },
+            "--" => {
+                // End of options (argparse): everything after it is a positional, even `--help` (Issue #59).
+                for other in &args[i + 1..] {
+                    if proof_path.is_some() {
+                        return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
+                    }
+                    proof_path = Some(PathBuf::from(other));
+                }
+                break;
+            }
             other if other.starts_with('-') => {
                 return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
             }
@@ -1141,6 +1148,9 @@ fn cmd_prove(args: &[String]) -> ExitCode {
 }
 
 fn cmd_domain_check(args: &[String], raw_args: &[String]) -> ExitCode {
+    if let Some(code) = help_scan::gate(args, &help_scan::DOMAIN_CHECK) {
+        return code;
+    }
     let mut name: Option<String> = None;
     let mut has_case = false;
 
@@ -1148,12 +1158,6 @@ fn cmd_domain_check(args: &[String], raw_args: &[String]) -> ExitCode {
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
-            "-h" | "--help" => {
-                println!(
-                    "usage: xiryu domain check [-h] [--count COUNT] [--seed SEED] [--fresh-seed FRESH_SEED] [--fresh-count FRESH_COUNT] [--workers WORKERS] [--case SEED:INDEX] name"
-                );
-                return ExitCode::SUCCESS;
-            }
             "--count" | "--seed" | "--fresh-seed" | "--fresh-count" | "--workers" => {
                 if let Err(e) = take_opt_val(args, &mut i, inline, flag) {
                     return e.print_and_exit();
@@ -1164,6 +1168,16 @@ fn cmd_domain_check(args: &[String], raw_args: &[String]) -> ExitCode {
                     return e.print_and_exit();
                 }
                 has_case = true;
+            }
+            "--" => {
+                // End of options (argparse): everything after it is a positional, even `--help` (Issue #59).
+                for other in &args[i + 1..] {
+                    if name.is_some() {
+                        return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
+                    }
+                    name = Some(other.to_string());
+                }
+                break;
             }
             other if other.starts_with('-') => {
                 return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
@@ -1241,6 +1255,9 @@ fn cmd_domain_check(args: &[String], raw_args: &[String]) -> ExitCode {
 }
 
 fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
+    if let Some(code) = help_scan::gate(args, &help_scan::DOMAIN_VERIFY) {
+        return code;
+    }
     let mut name: Option<String> = None;
     let mut specs: Vec<PathBuf> = Vec::new();
     let mut emit_xry: Option<PathBuf> = None;
@@ -1256,12 +1273,6 @@ fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
-            "-h" | "--help" => {
-                println!(
-                    "usage: xiryu domain verify [-h] [--emit-xry PATH] [--auto-steps [MAX]] [-v] [--no-cache] [--full-trace] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] name spec [spec ...]"
-                );
-                return ExitCode::SUCCESS;
-            }
             "--emit-xry" => match take_opt_val(args, &mut i, inline, "--emit-xry") {
                 Ok(v) => emit_xry = Some(PathBuf::from(v)),
                 Err(e) => return e.print_and_exit(),
@@ -1302,6 +1313,17 @@ fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
                 Ok(v) => reference_memory = Some(v),
                 Err(e) => return e.print_and_exit(),
             },
+            "--" => {
+                // End of options (argparse): everything after it is a positional, even `--help` (Issue #59).
+                for other in &args[i + 1..] {
+                    if name.is_none() {
+                        name = Some(other.to_string());
+                    } else {
+                        specs.push(PathBuf::from(other));
+                    }
+                }
+                break;
+            }
             other if other.starts_with('-') => {
                 return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
             }
@@ -1340,6 +1362,9 @@ fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
 }
 
 fn cmd_domain_init(args: &[String]) -> ExitCode {
+    if let Some(code) = help_scan::gate(args, &help_scan::DOMAIN_INIT) {
+        return code;
+    }
     let mut out: Option<PathBuf> = None;
     let mut template = "workflow".to_string();
     let mut name: Option<String> = None;
@@ -1349,12 +1374,6 @@ fn cmd_domain_init(args: &[String]) -> ExitCode {
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
-            "-h" | "--help" => {
-                println!(
-                    "usage: xiryu domain init [-h] [--template {{workflow,state_machine,protocol,db_migration}}] [--name NAME] [--force] out"
-                );
-                return ExitCode::SUCCESS;
-            }
             "--template" => match take_opt_val(args, &mut i, inline, "--template") {
                 Ok(v) => template = v.to_string(),
                 Err(e) => return e.print_and_exit(),
@@ -1364,6 +1383,16 @@ fn cmd_domain_init(args: &[String]) -> ExitCode {
                 Err(e) => return e.print_and_exit(),
             },
             "--force" => force = true,
+            "--" => {
+                // End of options (argparse): everything after it is a positional, even `--help` (Issue #59).
+                for other in &args[i + 1..] {
+                    if out.is_some() {
+                        return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
+                    }
+                    out = Some(PathBuf::from(other));
+                }
+                break;
+            }
             other if other.starts_with('-') => {
                 return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
             }
@@ -1386,6 +1415,9 @@ fn cmd_domain_init(args: &[String]) -> ExitCode {
 }
 
 fn cmd_domain_extract(args: &[String]) -> ExitCode {
+    if let Some(code) = help_scan::gate(args, &help_scan::DOMAIN_EXTRACT) {
+        return code;
+    }
     let mut fmt_arg: Option<String> = None;
     let mut input_arg: Option<String> = None;
     let mut out_path: Option<PathBuf> = None;
@@ -1397,12 +1429,6 @@ fn cmd_domain_extract(args: &[String]) -> ExitCode {
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
-            "-h" | "--help" => {
-                println!(
-                    "usage: xiryu domain extract [-h] [-o PATH] [--max-replicas N] [--emit-pools] [--ignore-kind KIND] {{auto,compose,k8s,terraform}} input"
-                );
-                return ExitCode::SUCCESS;
-            }
             "-o" | "--output" => match take_opt_val(args, &mut i, inline, "-o/--output") {
                 Ok(v) => out_path = Some(PathBuf::from(v)),
                 Err(e) => return e.print_and_exit(),
@@ -1424,6 +1450,19 @@ fn cmd_domain_extract(args: &[String]) -> ExitCode {
                 } else {
                     return CliErr::msg("unrecognized arguments: -").print_and_exit();
                 }
+            }
+            "--" => {
+                // End of options (argparse): everything after it is a positional, even `--help` (Issue #59).
+                for other in &args[i + 1..] {
+                    if fmt_arg.is_none() {
+                        fmt_arg = Some(other.to_string());
+                    } else if input_arg.is_none() {
+                        input_arg = Some(other.to_string());
+                    } else {
+                        return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
+                    }
+                }
+                break;
             }
             other if other.starts_with('-') => {
                 return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
@@ -1511,6 +1550,9 @@ fn cmd_domain_extract(args: &[String]) -> ExitCode {
 }
 
 fn cmd_domain_sql_extract(args: &[String]) -> ExitCode {
+    if let Some(code) = help_scan::gate(args, &help_scan::DOMAIN_SQL_EXTRACT) {
+        return code;
+    }
     let mut inputs: Vec<String> = Vec::new();
     let mut dialect: Option<String> = None;
     let mut releases_path: Option<PathBuf> = None;
@@ -1524,12 +1566,6 @@ fn cmd_domain_sql_extract(args: &[String]) -> ExitCode {
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
-            "-h" | "--help" => {
-                println!(
-                    "usage: xiryu domain sql-extract [-h] [--dialect {{postgres,mysql}}] [--releases PATH] [--allow-rollback] [--horizon N] [--checks CHECK1,CHECK2] [-o PATH] input [input ...]"
-                );
-                return ExitCode::SUCCESS;
-            }
             "--dialect" => match take_opt_val(args, &mut i, inline, "--dialect") {
                 Ok(v) => {
                     if !SUPPORTED_DIALECTS.contains(&v) {
@@ -1563,6 +1599,11 @@ fn cmd_domain_sql_extract(args: &[String]) -> ExitCode {
                 Err(e) => return e.print_and_exit(),
             },
             "-" => inputs.push("-".to_string()),
+            "--" => {
+                // End of options (argparse): everything after it is a positional, even `--help` (Issue #59).
+                inputs.extend(args[i + 1..].iter().cloned());
+                break;
+            }
             other if other.starts_with('-') => {
                 return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
             }
@@ -1608,6 +1649,9 @@ fn cmd_domain_sql_extract(args: &[String]) -> ExitCode {
 }
 
 fn cmd_domain_new(args: &[String]) -> ExitCode {
+    if let Some(code) = help_scan::gate(args, &help_scan::DOMAIN_NEW) {
+        return code;
+    }
     let mut name: Option<String> = None;
     let mut req_path: Option<PathBuf> = None;
     let mut llm_cmd = "claude -p".to_string();
@@ -1623,12 +1667,6 @@ fn cmd_domain_new(args: &[String]) -> ExitCode {
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
-            "-h" | "--help" => {
-                println!(
-                    "usage: xiryu domain new [-h] [--llm-cmd LLM_CMD] [--count COUNT] [--seed SEED] [--fresh-seed FRESH_SEED] [--fresh-count FRESH_COUNT] [--force] [--declarative] [-o PATH] name requirements"
-                );
-                return ExitCode::SUCCESS;
-            }
             "--llm-cmd" => match take_opt_val(args, &mut i, inline, "--llm-cmd") {
                 Ok(v) => llm_cmd = v.to_string(),
                 Err(e) => return e.print_and_exit(),
@@ -1655,6 +1693,19 @@ fn cmd_domain_new(args: &[String]) -> ExitCode {
                 Ok(v) => out_path = Some(PathBuf::from(v)),
                 Err(e) => return e.print_and_exit(),
             },
+            "--" => {
+                // End of options (argparse): everything after it is a positional, even `--help` (Issue #59).
+                for other in &args[i + 1..] {
+                    if name.is_none() {
+                        name = Some(other.to_string());
+                    } else if req_path.is_none() {
+                        req_path = Some(PathBuf::from(other));
+                    } else {
+                        return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
+                    }
+                }
+                break;
+            }
             other if other.starts_with('-') => {
                 return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
             }
@@ -1795,25 +1846,32 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         print_top_help_err();
         return ExitCode::from(2);
     };
+    // Options before the subcommand, read as argparse does (`--he`, `-hx`, `--bogus --help`; Issue #59).
+    match help_scan::scan(raw_args, &help_scan::TOP) {
+        help_scan::Scan::Help => {
+            print_top_help();
+            return ExitCode::SUCCESS;
+        }
+        help_scan::Scan::Version => {
+            println!("xiryu {VERSION}");
+            return ExitCode::SUCCESS;
+        }
+        help_scan::Scan::Error(m) => return CliErr::msg(m).print_and_exit(),
+        help_scan::Scan::None => {}
+    }
     match first {
         "--version" => {
             println!("xiryu {VERSION}");
-            ExitCode::SUCCESS
-        }
-        "-h" | "--help" => {
-            print_top_help();
             ExitCode::SUCCESS
         }
         "check" => cmd_check(&raw_args[1..], raw_args),
         "meta" => cmd_meta(&raw_args[1..]),
         "forge" => cmd_forge(&raw_args[1..]),
         "prove" => cmd_prove(&raw_args[1..]),
-        // Implemented only in xiryu.py (Issue #1 Phase 3 / Issue #13 Slice 2 track their Rust ports;
-        // `conformance` is the Issue #29 Phase 4 stdio driver);
-        // the native binary re-runs them through `python3 xiryu.py` with the same argv and exit code.
-        // `guard` (Issue #25) is data-driven extract + policy + check in xiryu.py; it needs the checkout
-        // anyway for its sql_migration packs (Python DSFL).
-        "refine" | "structure" | "trace" | "conformance" | "guard" => {
+        "refine" => refine_cmd::cmd_refine(&raw_args[1..]),
+        "structure" => structure_audit::cmd_structure(&raw_args[1..]),
+        // These commands run through the Python checkout with the original argv.
+        "trace" | "conformance" | "guard" => {
             delegate_to_python(raw_args, &format!("`xiryu {first}`"))
         }
         "domain" => {
@@ -1821,11 +1879,15 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
                 print_domain_help_err();
                 return ExitCode::from(2);
             };
-            match sub {
-                "-h" | "--help" => {
+            match help_scan::scan(&raw_args[1..], &help_scan::DOMAIN) {
+                help_scan::Scan::Help => {
                     print_domain_help();
-                    ExitCode::SUCCESS
+                    return ExitCode::SUCCESS;
                 }
+                help_scan::Scan::Error(m) => return CliErr::msg(m).print_and_exit(),
+                help_scan::Scan::None | help_scan::Scan::Version => {}
+            }
+            match sub {
                 "list" => run_domain_list(raw_args),
                 "check" => cmd_domain_check(&raw_args[2..], raw_args),
                 "verify" => cmd_domain_verify(&raw_args[2..], raw_args),

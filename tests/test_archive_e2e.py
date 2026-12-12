@@ -268,7 +268,7 @@ class DelegationHandsArchiveKernelsTest(unittest.TestCase):
             env.update({"XIRYU_HOME": str(home), "XIRYU_PYTHON": sys.executable})
 
             def ran(exe=bindir / "xiryu", **extra):
-                p = subprocess.run([str(exe), "refine", "a", "b", "c"], env={**env, **extra}, cwd=root,
+                p = subprocess.run([str(exe), "trace", "check", "b", "c"], env={**env, **extra}, cwd=root,
                                    capture_output=True, text=True, timeout=60)
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                 return p.stdout.splitlines()
@@ -326,6 +326,12 @@ class WorkflowWiringTest(unittest.TestCase):
         runs = "\n".join(s.get("run", "") for s in job["steps"])
         self.assertIn("python3 tests/run_tests.py -v --top-slow 25", runs)
         self.assertIn('grep -Fq "skipped=0"', runs)
+        self.assertIn("cargo test --workspace", runs)
+        for command, mode in (("python3 tests/run_tests.py -v --top-slow 25", "XIRYU_REQUIRE_RUST_FORGE"),
+                              ("python3 tests/run_tests.py --fast", "XIRYU_NO_RUST_FORGE")):
+            step = next(s for s in job["steps"] if command in s.get("run", ""))
+            self.assertEqual(step["env"][mode], "1")
+            self.assertIn('grep -Fq "skipped=0"', step["run"])
         steps = yaml.safe_load(rel)["jobs"]["build"]["steps"]
         smoke = next(s for s in steps if s.get("name", "").startswith("Smoke-test archive"))
         self.assertEqual(smoke["if"], "matrix.native_exec")

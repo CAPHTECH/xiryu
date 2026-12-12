@@ -1252,6 +1252,27 @@ mod kani_proofs {
         assert!(rejected(usize::MAX, &mut c));
     }
 
+    /// Empty context and definitions. Use CBMC path splitting to avoid merging
+    /// the inferred universe with the overflow error (TT_MODEL_GAP.md §4).
+    #[cfg(feature = "kani-symbolic-universes")]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(crate::reduction_hint, stub_reduction_hint)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(crate::fresh_name, stub_fresh_name)]
+    fn prove_universe_pair() {
+        let u: usize = kani::any();
+        let v: usize = kani::any();
+        let mut c = 0usize;
+        let r = check(&Term::Type(u), &Term::Type(v), &Map::new(), &Map::new(), &mut c);
+        assert!(r.is_ok() == (u < usize::MAX && v == u + 1), "wrong universe judgment");
+        kani::cover!(r.is_ok());
+        kani::cover!(u == v && r.is_err());
+        kani::cover!(u == usize::MAX && r.is_err());
+        std::mem::forget(r);
+    }
+
     // ---------------------------------------------------------------- binders
 
     /// Shadowing, concrete: `(Lam x x x)` renamed under an enclosing scope `{x -> "x;0"}`

@@ -197,6 +197,36 @@ class RustConfigExtractParityTest(unittest.TestCase):
         )
         self._assert_extract_parity(compose_bom, fmt="auto", emit_pools=True)
 
+    def test_broken_json_reports_the_json_error_not_only_yaml(self) -> None:
+        """Issue #75: input that looks like JSON (a Terraform plan) and is neither JSON nor YAML is reported as a
+        JSON parse error (then the YAML one), not as a bare "YAML parse error". Valid YAML flow style still parses.
+        The JSON message text comes from each JSON parser (Python's differs between versions), so only the
+        line number and the YAML part are compared."""
+        forge_bin = _find_forge()
+        for text, line in (
+            ('{"resource": {"aws_s3_bucket": {"b": {"acl": "private",}}\n', 1),
+            ('{\n  "planned_values": {\n    "root_module": [1, 2,\n}\n', 4),
+            ("[1, 2\n", 2),
+        ):
+            with self.subTest(text=text):
+                errs = {}
+                with mock.patch.object(rust_bridge, "active_forge_bin", return_value=None):
+                    with self.assertRaises(config_extract.ConfigExtractError) as py_cm:
+                        config_extract.detect_format(text, filename="plan.json")
+                errs["python"] = str(py_cm.exception)
+                with self.assertRaises(config_extract.ConfigExtractError) as rs_cm:
+                    rust_bridge.config_detect_format_rust(text, "plan.json", forge_bin_path=forge_bin)
+                errs["rust"] = str(rs_cm.exception)
+                for impl, msg in errs.items():
+                    self.assertTrue(msg.startswith(f"JSON parse error at line {line}: "), (impl, msg))
+                    self.assertIn(" (not YAML either: YAML parse error at line ", msg)
+                self.assertEqual(errs["python"].split(" (not YAML either: ", 1)[1],
+                                 errs["rust"].split(" (not YAML either: ", 1)[1])
+        flow = '{"services": {"web": {"image": "nginx"}}}\n'.replace('"', "")  # YAML flow mapping, not JSON
+        with mock.patch.object(rust_bridge, "active_forge_bin", return_value=None):
+            self.assertEqual(config_extract.detect_format(flow), "compose")
+        self.assertEqual(rust_bridge.config_detect_format_rust(flow, "", forge_bin_path=forge_bin), "compose")
+
     def test_k8s_ignore_kind_netpol_and_pdb_parity(self) -> None:
         manifest = textwrap.dedent(
             """\

@@ -420,6 +420,18 @@ class GuardScopeAndErrorsTest(unittest.TestCase):
             self.assertNotIn("[guard] Result:", p.stdout)
             self.assertIn("cannot write ro/o.json", p.stderr)
 
+    def test_broken_terraform_json_is_a_json_error(self):
+        """Issue #75: a plan JSON that does not parse is reported as a JSON parse error, not a "YAML parse error"."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "plan.json").write_text('{"planned_values": {"root_module": {"a": [1,}}\n', encoding="utf-8")
+            p = run_guard("terraform", "plan.json", cwd=root)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            err = next(ln for ln in p.stdout.splitlines() if ln.startswith("[guard] ERROR "))
+            self.assertIn("JSON parse error at line 1: ", err)
+            self.assertNotIn("extract: YAML parse error", err)
+            self.assertIn("[guard]   hint: fix the syntax", p.stdout)
+
     def test_changed_condition_file_selection_is_stated(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

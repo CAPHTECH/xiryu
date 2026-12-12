@@ -23,6 +23,16 @@ output-contract tests and unit tests that are cheap on a CI runner. Entries are 
 silently. A new test module is not in the subset until it is added there; it still runs in `--fast` / the full
 suite at QA.
 
+The subset includes the TCB line-count budget in `tests/test_tcb_budget.py` (#55). The limits match the
+non-Kani counts at `4669772` under `xiryu-kernel/src/`, 493 for `main.rs` and 971 for `bin/xiryu-tt.rs`.
+Comments, blank lines, unit tests and a final unterminated line count toward the budget. The check reports
+Kani lines separately (133 and 418 at that revision). It recognizes the top-level `#[cfg(kani)]` line and the
+following `Map` or `NameSet` alias or `verification`, `kani_map` or `kani_proofs` module in their current layout.
+The closing brace of each module stands alone in column one. Preceding documentation counts toward the budget.
+
+CI fails on a file over budget, a file without an entry or a missing file. The failure shows the counts and
+limits. Run `python3 tests/test_tcb_budget.py` for a local report. Changes to `TCB_LINE_BUDGET` require owner approval.
+
 Neither pull requests nor pushes to `main` run: the full `--fast` suite, the DSFL gate and translation
 validation tests (`test_domain_dsl`, `test_domain_tv`), the 11 DSFL domain gates, any Windows job, or the full
 suites. Pull requests also do not run the 5-platform release build (`release.yml`); a push to `main` does (build
@@ -33,8 +43,13 @@ only, no publishing).
 Start **Actions → CI → Run workflow** on `main` (or on a branch) at QA time. Every job except `pr-light` and
 `changes` runs: `verify-suite` (Fast Unittest Suite & TV, both modes), `verify-gates` (all 11 DSFL domain gates),
 `verify-lean`, `verify-tcb`, `full-suite` (Linux: full `run_tests.py`, full Python DSFL gates, differential suite),
-`full-suite-macos` (macOS arm64 full suite, [docs/e2e-tests.en.md](e2e-tests.en.md)), `verify-windows` (native
-Windows smoke) and `full-suite-windows` (both modes). The longest job (`full-suite`) takes about 50 minutes.
+`full-suite-macos` (macOS arm64, Rust-required full suite and pure-Python `--fast`, [docs/e2e-tests.en.md](e2e-tests.en.md)), `verify-windows` (native
+Windows smoke) and `full-suite-windows` (both modes). The Linux `full-suite` takes about 50 minutes.
+In [QA run 48975404076](https://github.com/CAPHTECH/xiryu/actions/runs/48975404076), macOS hit
+the previous 120-minute job limit with 67 of 1,022 tests reported at `-j 1` (7 failures and 5 errors).
+The timeout cut off the final diagnostics. With `-v`, the runner now prints failure and error details
+as each test finishes. Both modes share one macOS runner and build. The new 240-minute limit
+has yet to be validated on macOS.
 
 `release.yml` (the 5-platform `Build` matrix with its archive checks) runs on every push to `main`; publishing
 still happens only for a `v*` tag push or a dispatch with a tag. To check a packaging change before merge, start

@@ -25,7 +25,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import REPO, requires_cadical, requires_kernel, run_cli
+from helpers import REPO, requires_cadical, requires_kernel, result_line, run_cli
 
 FORGE_DIR = REPO / "xiryu-forge"
 if str(FORGE_DIR) not in sys.path:
@@ -450,6 +450,40 @@ class NativeDomainParityTest(unittest.TestCase):
                 nat = _run_native(["check", *args])
                 self.assertEqual((nat.returncode, _norm(nat.stdout)), (py.returncode, _norm(py.stdout)), nat.stderr)
                 self.assertEqual(_compact(self, nat.stdout)["schema"], ao.DOMAIN_CHECK_SCHEMA)
+
+    @unittest.skipIf(os.name == "nt", "the certificate-refusing kernel stub is a POSIX script")
+    def test_rejected_passthrough_has_no_assurance_line(self):
+        """Issue #75: a certificate the kernel refuses is passed through as REJECTED (exit 4) without an
+        `[xiryu] Assurance:` line (docs/agent-output.en.md, SKILL.md) by both the native binary and xiryu.py."""
+        from helpers import KERNEL_BIN
+
+        dom, spec = "cluster", DECL["verified_ltlc"][1]
+        with tempfile.TemporaryDirectory() as td:
+            kern = Path(td) / "refusing-kernel"
+            # Refuses only large CNFs: the 1-step TV obligations of this spec are small (<= 50 variables), the
+            # main ltl_complete check is large (> 200), so TV passes and the verdict's certificate is refused.
+            kern.write_text(
+                f"#!{sys.executable}\n"
+                "import subprocess, sys\n"
+                "if sys.argv[1:2] != ['-']:\n"
+                f"    sys.exit(subprocess.run([{str(KERNEL_BIN)!r}, *sys.argv[1:]]).returncode)\n"
+                "data = sys.stdin.buffer.read()\n"
+                "header = next(l for l in data.splitlines() if l.startswith(b'p cnf')).split()\n"
+                "if int(header[2]) > 150:\n"
+                "    sys.stderr.write('c refused by the test kernel\\n')\n"
+                "    sys.exit(1)\n"
+                f"sys.exit(subprocess.run([{str(KERNEL_BIN)!r}, *sys.argv[1:]], input=data).returncode)\n",
+                encoding="utf-8",
+            )
+            kern.chmod(0o755)
+            env = {**os.environ, "XIRYU_KERNEL": str(kern)}
+            py = run_cli("check", "--domain", dom, spec, env=env)
+            nat = _run_native(["check", "--domain", dom, spec], env=env)
+            self.assertEqual((py.returncode, result_line(py.stdout)), (4, "REJECTED"), py.stdout + py.stderr)
+            self.assertNotIn("[xiryu] Assurance:", py.stdout)
+            self.assertEqual((nat.returncode, nat.stdout, nat.stderr), (py.returncode, py.stdout, py.stderr))
+            (r,) = _compact(self, run_cli("check", "--json", "--domain", dom, spec, env=env).stdout)["results"]
+            self.assertEqual((r["status"], r["assurance"]), ("REJECTED", None))
 
     def test_native_json_without_python_fails_closed(self):
         with tempfile.TemporaryDirectory() as empty:

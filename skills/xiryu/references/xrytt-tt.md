@@ -126,6 +126,7 @@ reports `REJECTED`, exit 1 (it is never accepted).
 While `.xry` and declarative `.dsl` specs check finite-domain state transitions via SAT + DRAT (`xiryu-kernel`), standalone `.xrytt` proofs in `xiryu-tt` discharge **unbounded** $\forall n \in \mathbb{N}$ algebraic and order invariants via `NatRec` and `EqRec` with zero upper bounds or finite-table clamping:
 
 ```bash
+XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
 python3 "$XIRYU/xiryu.py" prove "$XIRYU/examples/tt_universal/universal_invariants.xrytt"
 ```
 
@@ -139,6 +140,7 @@ python3 "$XIRYU/xiryu.py" prove "$XIRYU/examples/tt_universal/universal_invarian
 `xiryu-forge/tt_bridge.py` connects `.xry` propositional formulas, bounded-`Nat` arithmetic (`--nat-var`), and declarative `.toml` DSFL macros directly to `xiryu-tt`:
 
 ```bash
+XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
 # Propositional boolean equivalence / implication (exit 0: QED + VERIFIED)
 python3 "$XIRYU/xiryu.py" prove --equiv "not (a and b)" "not a or not b" --name de_morgan_and
 python3 "$XIRYU/xiryu.py" prove --implies "a and (a -> b)" "b" --name modus_ponens

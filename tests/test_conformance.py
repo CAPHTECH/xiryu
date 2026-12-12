@@ -423,6 +423,146 @@ class ProcessHygieneTest(unittest.TestCase):
             self.assertFalse(alive, "grandchild survived the process-group kill")
 
 
+@unittest.skipIf(os.name == "nt", "POSIX signals and process groups")
+class InterruptTest(unittest.TestCase):
+    """Issue #75: Ctrl-C (SIGINT) of a long `conformance --cmd` ends with one `[xiryu] ERROR:` line (as SIGTERM
+    does), not a Python traceback, still by SIGINT (shell status 130), with the implementation process gone. Both
+    xiryu.py and the native binary (which forwards SIGINT, so with the whole process group signalled the delegated
+    xiryu.py receives it twice)."""
+
+    def _native(self) -> Path | None:
+        for sub in ("release", "debug"):
+            p = REPO / "xiryu-forge-rs" / "target" / sub / "xiryu"
+            if p.is_file() and os.access(p, os.X_OK):
+                return p
+        return None
+
+    def _alive(self, pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+            with open(f"/proc/{pid}/stat") as f:  # a zombie awaiting its reaper counts as gone
+                return f.read().split(") ", 1)[1][0] != "Z"
+        except (ProcessLookupError, FileNotFoundError):
+            return False
+        except OSError:
+            return True
+
+    def test_duplicate_sigint_is_dropped_but_a_later_one_interrupts(self):
+        """The handler behind the test below, deterministically: Ctrl-C reaches a delegated xiryu.py twice (from
+        the terminal and forwarded by the native binary); the copy must not interrupt the cleanup of the first."""
+        import importlib.util
+        import signal
+
+        spec = importlib.util.spec_from_file_location("xiryu_cli_sigint", CLI)
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        prev = signal.signal(signal.SIGINT, signal.default_int_handler)
+        try:
+            cli._install_sigint_handler()
+
+            def interrupted() -> bool:
+                try:
+                    os.kill(os.getpid(), signal.SIGINT)
+                    for _ in range(100000):  # give the handler a bytecode boundary to run at
+                        pass
+                except KeyboardInterrupt:
+                    return True
+                return False
+
+            self.assertTrue(interrupted())
+            self.assertFalse(interrupted())  # the duplicate, well within the window
+            time.sleep(cli._SIGINT_DUPLICATE_WINDOW_S + 0.2)
+            self.assertTrue(interrupted())  # a new Ctrl-C still interrupts
+            # An ignored SIGINT (background job) stays ignored.
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            cli._install_sigint_handler()
+            self.assertIs(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
+        finally:
+            signal.signal(signal.SIGINT, prev)
+
+    def test_forwarded_termination_does_not_reenter_cleanup(self):
+        import signal
+        import domain_engine
+
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(sig=sig):
+                prev = signal.signal(sig, signal.SIG_DFL)
+                try:
+                    with domain_engine._install_termination_handlers():
+                        handler = signal.getsignal(sig)
+                        calls = []
+
+                        def terminate(signum):
+                            calls.append(signum)
+                            if len(calls) == 1:
+                                handler(signum, None)  # native forwards during cleanup
+
+                        with mock.patch.object(domain_engine, "_terminate_now", terminate):
+                            handler(sig, None)
+                        self.assertEqual(calls, [sig])
+                finally:
+                    signal.signal(sig, prev)
+
+    def test_sigint_prints_one_error_line_and_leaves_no_child(self):
+        import signal
+
+        exes = [("xiryu.py", [sys.executable, str(CLI)])]
+        native = self._native()
+        if native is not None:
+            exes.append(("native", [str(native)]))
+        elif os.environ.get("XIRYU_REQUIRE_RUST_FORGE") == "1":
+            self.fail("native xiryu binary not built")
+
+        def default_dispositions():
+            # Do not inherit the test runner's ignored SIGINT (background job, CI wrappers).
+            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                signal.signal(sig, signal.SIG_DFL)
+
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            pidf = t / "impl.pid"
+            impl = t / "impl.py"
+            impl.write_text(f"import os, time\nopen({str(pidf)!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)\n",
+                            encoding="utf-8")
+            for name, exe in exes:
+                for sig, group in ((signal.SIGINT, True), (signal.SIGINT, False), (signal.SIGTERM, True)):
+                    with self.subTest(exe=name, sig=sig.name, group=group):
+                        pidf.unlink(missing_ok=True)
+                        p = subprocess.Popen(
+                            [*exe, "conformance", str(SPEC_PATH), str(OBS_PATH), "--cmd", _cmd(sys.executable, impl),
+                             "--timeout", "100"],
+                            cwd=str(REPO), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            encoding="utf-8", start_new_session=True, preexec_fn=default_dispositions,
+                        )
+                        impl_pid = None
+                        try:
+                            deadline = time.monotonic() + 60
+                            while not (pidf.is_file() and pidf.read_text()):
+                                self.assertIsNone(p.poll(), "conformance ended before the implementation started")
+                                self.assertLess(time.monotonic(), deadline, "implementation did not start")
+                                time.sleep(0.05)
+                            impl_pid = int(pidf.read_text())
+                            time.sleep(0.3)  # let the handshake request reach the implementation
+                            if group:
+                                os.killpg(p.pid, sig)
+                            else:
+                                os.kill(p.pid, sig)
+                            out, err = p.communicate(timeout=60)
+                            self.assertEqual(p.returncode, -sig, err)
+                            self.assertEqual(out, "")
+                            self.assertEqual(err, f"[xiryu] ERROR: terminated by signal {int(sig)}\n")
+                            deadline = time.monotonic() + 10
+                            while self._alive(impl_pid) and time.monotonic() < deadline:
+                                time.sleep(0.05)
+                            self.assertFalse(self._alive(impl_pid), "the implementation process survived")
+                        finally:
+                            if p.poll() is None:
+                                os.killpg(p.pid, signal.SIGKILL)
+                                p.communicate()
+                            if impl_pid is not None and self._alive(impl_pid):
+                                os.kill(impl_pid, signal.SIGKILL)
+
+
 class CliArgumentTest(unittest.TestCase):
     def test_usage_errors_exit_2(self):
         cases = [

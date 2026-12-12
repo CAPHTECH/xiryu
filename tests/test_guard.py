@@ -546,12 +546,31 @@ class CorpusRegressionTest(_Tmp):
         self.assertIn("[guard] FAIL tf/win.json: tf.no-public-db:", p.stdout)
         self.assertIn("[guard] n/a tf/empty.json: *: Terraform plan contains no managed resources", p.stdout)
 
-    def test_checker_refusal_names_no_temporary_path(self):
-        # Seen in golang-migrate: a PostgreSQL migration under the mysql pack is refused by the checker
-        # (SPEC ERROR, exit 2); the message showed a deleted temporary spec path.
+    def test_mysql_concurrently_rejected_at_extraction(self):
         self.write("migrations/001_init.sql", "CREATE TABLE a (id INT PRIMARY KEY, x TEXT);\n")
         self.write("migrations/002_idx.sql", "CREATE INDEX CONCURRENTLY i_x ON a (x);\n")
         p = run_guard("mysql", ".", cwd=self.t, timeout=900)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("[guard] ERROR migrations: extract:", p.stdout)
+        self.assertIn("CONCURRENTLY is only supported in PostgreSQL", p.stdout)
+        self.assertNotIn("xiryu-guard-", p.stdout)
+
+    def test_checker_refusal_names_no_temporary_path(self):
+        # Supply a malformed generated spec so the checker still exercises path scrubbing
+        # now that the extractor itself rejects PostgreSQL CONCURRENTLY under MySQL.
+        self.write("migrations/001_init.sql", "CREATE TABLE a (id INT PRIMARY KEY, x TEXT);\n")
+        code = (
+            "import runpy, sys\n"
+            f"sys.path.insert(0, {str(REPO / 'xiryu-forge')!r})\n"
+            "import sql_extract\n"
+            "sql_extract.extract_sql_migration = lambda *a, **kw: 'invalid sqlm'\n"
+            f"runpy.run_path({str(CLI)!r}, run_name='__main__')\n"
+        )
+        p = subprocess.run(
+            [sys.executable, "-c", code, "guard", "mysql", "."], cwd=self.t, timeout=900,
+            env=dict(os.environ, PYTHONHASHSEED="0", XIRYU_CADICAL=cadical_path() or ""),
+            capture_output=True, text=True, encoding="utf-8",
+        )
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertIn("[guard] SPEC ERROR migrations: sql.zero-downtime-lock: <generated spec>:", p.stdout)
         self.assertNotIn("xiryu-guard-", p.stdout)

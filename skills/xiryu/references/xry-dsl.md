@@ -1,7 +1,9 @@
 # `.xry` language reference (what the compiler actually accepts)
 
 Source of truth: `xiryu-forge/bmc_compiler.py`. Anything invalid is rejected with
-`[xiryu] SPEC ERROR: <file>:<line>: <msg>` (or `line N: <msg>` from stdin/in-memory text; exit 2, nothing verified; global mode/property errors omit the line prefix when no directive line applies).
+`[xiryu] SPEC ERROR: <file>:<line>: <msg>` (or `line N: <msg>` from stdin/in-memory text; exit 2, nothing verified; global mode/property errors omit the whole `<file>:<line>: ` prefix, file name included, when no directive line applies: `[xiryu] SPEC ERROR: <msg>`).
+
+On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or `python3 xiryu.py check /dev/stdin`. Neither CLI treats `check -` as a request to read stdin.
 
 ## Lines
 

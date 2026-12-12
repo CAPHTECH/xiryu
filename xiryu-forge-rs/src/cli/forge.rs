@@ -257,6 +257,21 @@ pub fn run_domain_new_declarative(
             }
         }
     }
+    // Issue #75: the gate reports the `[domain] name` the LLM wrote; say so when it is not the CLI NAME
+    // (mirrors `declarative_gate._warn_generated_name`).
+    if let Some(generated) = resp
+        .get("report")
+        .and_then(|r| r.get("domain"))
+        .and_then(Json::as_str)
+        .filter(|g| *g != name)
+    {
+        println!(
+            "[domain-forge] WARNING: the generated TOML declares domain name {}, not the requested {}; the gate above checked it under that name (fix `[domain] name` in {} or regenerate)",
+            crate::config_extract::py_repr(generated),
+            crate::config_extract::py_repr(name),
+            dest.display()
+        );
+    }
     Ok(if resp.get("passed").and_then(Json::as_bool) == Some(true) {
         0
     } else {

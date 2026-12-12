@@ -483,7 +483,8 @@ jobs:
     # records the wall time, the slowest tests and any failed / skipped test.
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
-    timeout-minutes: 120
+    # The previous macOS job timed out at 120 minutes. Reuse one build for both modes.
+    timeout-minutes: 240
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -529,6 +530,7 @@ jobs:
           test -x xiryu-kernel/target/release/xiryu-tt
           test -x xiryu-forge-rs/target/release/xiryu-forge
 
+      # The Rust-required full run already includes every --fast test (#56).
       - name: Run full unittest suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -566,6 +568,16 @@ jobs:
           out="$(mktemp)"
           python3 -m unittest discover -s tests/differential -v 2>&1 | tee "$out"
           ! grep -Fq "skipped=" "$out"
+
+      - name: Run pure-Python fallback suite (XIRYU_NO_RUST_FORGE=1)
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_NO_RUST_FORGE: "1"
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python3 tests/run_tests.py --fast | tee "$out"
+          grep -Fq "skipped=0" "$out"
 
   verify-windows:
     name: Native Windows Smoke (x86_64-pc-windows-msvc)

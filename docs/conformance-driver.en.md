@@ -49,7 +49,7 @@ action close: open => not next.open
 | `internal` | yes: internal progress the implementation exposes as a request, such as a worker tick |
 | `env` | only if the handshake lists the action in `env` (timeouts, failures, clock). Every other `env` action is listed as `UNDRIVEN_ENV` in the report, and in `unmodeled` |
 
-Issue #29 writes the role as `#: role:`. In the existing `#:` annotation reader, `role:` is a reserved key that is rejected with `ANNOTATION ERROR` (exit 2). `trace check`, `trace refine` and the other commands depend on that, so this phase uses the extension-key form instead. A value other than `input` / `internal` / `env` is an error (exit 2).
+Issue #29 writes the role as `#: role:`. In the existing `#:` annotation reader, `role:` is a reserved key that is rejected with `ANNOTATION ERROR` (exit 2). `trace check`, `trace refine` and the other commands depend on that, so #80 retains `#: x.conformance.role:` as the supported spelling. A value other than `input` / `internal` / `env` is an error (exit 2).
 
 ## What is checked
 
@@ -125,8 +125,10 @@ External static verifiers (Kani, CBMC, ...) or skills can generate code-level co
 ## Not implemented in this phase
 
 - Concurrency beyond pairs. Each `parallel` firing has 2 actions and is checked in isolation; interval/linearizability checking of free-running concurrent logs is Phase 3.
-- `mutator` boundary-scenario injection.
-- Running `structure` itself (the pairs come from the explicit enumeration above).
+- #80 leaves `mutator` injection out until the boundary values and expected outcomes for each
+  scenario are specified. Without those rules a rejected input need not indicate a defect.
+- #80 keeps the explicit pair enumeration above. Running `structure` directly would repeat the
+  classification and add a solver dependency to the driver.
 - LCOV source attestation of driven runs (Phase 2).
 - `.dsl` specs.
 - Liveness, fairness and lassos.

@@ -41,7 +41,12 @@ vacuously. An explicit case is still the stronger check, so add one when you add
 canned non-Python LLM cannot give, and in phase C it would also write into the checkout. Phase B checks
 its delegation.
 
-Phase C found a bug, which this change fixes. When a delegated command ran from an unpacked archive with
+Since Issue #53, phase A runs `refine` and `structure` on `.xry` files without
+Python. Phase C retains the comparison with the Python CLI for both examples.
+The `structure --domain sql_migration` case uses a Python DSFL and still
+requires a checkout and the acceptance gate.
+
+Phase C originally found a bug in delegation. When a delegated command ran from an unpacked archive with
 `XIRYU_HOME` set to a plain checkout, the Python fallback could not find `xiryu-kernel` / `xiryu-tt`, and
 `check --json-out`, `refine` and `structure` exited 2 with `kernel binary not built`. The native binary now
 passes the kernels next to it to the fallback as `XIRYU_KERNEL` / `XIRYU_TT`, as it already did with
@@ -53,7 +58,10 @@ looks). A checkout with a build keeps using its own kernels, since the variables
 **Where it runs.** In `release.yml`, the smoke step runs it after `package_release.py smoke` on
 `linux-x86_64`, `linux-aarch64`, `darwin-aarch64` and `windows-x86_64`. The `--fast` suite runs it through
 `tests/test_archive_e2e.py` against an archive packed from the local build. That run uses `--quick`, which
-leaves out the three phase C runs that start a Python DSFL gate (10-20 s each with a cold gate cache).
+leaves out the three phase C runs that start a Python DSFL gate. With a cold gate cache, one such run takes
+from about 10 s to over a minute, depending on the gate and the host: `check --domain sql_migration` took 11 s
+on a 32-core Linux machine (one run, #76) and 21-35 s with 3 cores (#72); the 60/30 `approval_flow` gate took 63 s
+with 3 cores (#72); under Rosetta 2 a `sql_migration` gate run took 116-118 s (release run 48907040655).
 
 **darwin-x86_64.** `macos-latest` is an arm64 runner. A separate step checks that the built binaries are
 x86_64 only (`lipo -archs`). It then runs the smoke test and this E2E under Rosetta 2, which it installs
@@ -75,11 +83,27 @@ swap as a `[archive-e2e] note: phase C: reduced coverage (--emulated): ...` line
 exit code and time of each of its runs. The other platforms do not pass `--emulated`. With `--emulated`,
 phase C took 298 s under Rosetta 2 (release run 48907040655).
 
+In that run `domain verify sql_migration` took 115.9 s, later in the same phase C than `check --domain
+sql_migration` (118.4 s), so it apparently did not reuse the gate cache that the first run could have written. On Linux the second run
+reuses it (`Live gate PASSED: sql_migration (cached; ...)`, 0.66 s after an 11 s first run, measured once on
+32 cores). [U] Why it was not reused under Rosetta 2: phase C does not print the stderr of a passing run, so it
+is not known whether the first run skipped caching (`[domain] Gate cache skipped: ...`) or the second missed
+the cache.
+
 ## 2. macOS full suite (`ci.yml` `full-suite-macos`)
 
-This job is manual only (Actions → CI → Run workflow, `workflow_dispatch`), with no schedule. It runs the
-same steps as the Linux `full-suite` on `macos-latest` (arm64) with Homebrew's `cadical`: the full
-`run_tests.py` with `skipped=0`, the Python DSFL gates and the differential suite. The step summary records
+This job is manual only (Actions → CI → Run workflow, `workflow_dispatch`), with no schedule. On `macos-latest`
+(arm64) with Homebrew's `cadical`, it runs the kernel tests and `cargo test --workspace` for Forge.
+With `XIRYU_REQUIRE_RUST_FORGE=1` it runs the full Python suite, the Python DSFL gates and the
+differential suite. It then runs `tests/run_tests.py --fast` with `XIRYU_NO_RUST_FORGE=1`.
+
+Both modes cover all fast tests and require `skipped=0` (#56). In
+[`tests/run_tests.py`](../tests/run_tests.py), `--fast` only excludes `HEAVY_MODULES`
+(`test_domain_dsl` and `test_domain_tv`) from the same discovery list. The unfiltered Rust-required
+run therefore includes every fast test. At `8b55f7f`, local discovery found 925 fast tests among
+1,022 total. Running Rust-required `--fast` separately would repeat those tests.
+
+The step summary records
 the wall time, the 25 slowest tests and any failed or skipped test, so timing and flaky tests can be
 compared across runs.
 
@@ -107,7 +131,7 @@ The loop runs through both `python3 xiryu.py` and the native binary (which hands
 | `test_archive_e2e` | archive without `xiryu-tt` | `archive: ... missing: ['xiryu-tt']` |
 | `test_archive_e2e` | `xiryu-tt` replaced by a script that passes the protocol handshake and refuses every proof | only the native `prove` row fails (exit 1, want 0) |
 | `test_archive_e2e` | README: a native row `domain gc` (no such command) / `domain init` flipped to delegated / a wrong demo exit code | `phase A native ... (generic)` (`domain gc --help` exits 2) / `phase A fail-closed ... (generic)` (`domain init` is not delegated) / `phase A demo: ...` |
-| `test_archive_e2e` | native binary without the kernel hand-off | `DelegationHandsArchiveKernelsTest` fails; phase C reports `check --json-out`, `refine` and `structure` exiting 2 |
+| `test_archive_e2e` | native binary without the kernel hand-off | `DelegationHandsArchiveKernelsTest` fails; phase C reports `check --json-out` exiting 2 (before #53, this also affected `refine` and `structure` on `.xry` files) |
 | `test_archive_e2e` | hand-off that ignores the checkout's own kernel build | `DelegationHandsArchiveKernelsTest` fails (the archive's `xiryu-tt` ran although the checkout has a debug build) |
 | `test_archive_e2e` | README rows a later change might add: `frobnicate` (no such command) / `trace frob` (delegated, but not a `xiryu.py` command) / `trace refine` (again) (real) | `frobnicate` fails the generic checks of phases A and C; `trace frob` fails phase C; the real row passes and is listed in the notes. With the phase C comparison disabled, or the phase A message requirement dropped, this test fails |
 | `test_archive_e2e` | `--emulated` that drops the approval_flow gate without running its `--case` stand-ins | `test_emulated_runs_the_stand_ins_and_says_so` fails (the stand-ins did not run) |

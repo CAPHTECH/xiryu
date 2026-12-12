@@ -3427,7 +3427,13 @@ impl SqlMigrationExtractor {
         cur.expect_word("INDEX")?;
 
         let is_concurrently = cur.match_word("CONCURRENTLY").is_some();
-        if is_concurrently && self.dialect == "postgres" && tx.active {
+        if is_concurrently && self.dialect == "mysql" {
+            return Err(cur.err(
+                "CREATE INDEX CONCURRENTLY is only supported in PostgreSQL",
+                Some(line),
+            ));
+        }
+        if is_concurrently && tx.active {
             return Err(cur.err(
                 "CREATE INDEX CONCURRENTLY cannot run inside a transaction block",
                 Some(line),
