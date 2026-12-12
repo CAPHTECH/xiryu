@@ -1,7 +1,8 @@
 //! End-to-end tests for the `xiryu-tt` dependent type checker binary.
 //! Contract under test: exit 0 + "QED [name]" per def + "VERIFIED (ALL THEOREMS QED)";
-//! exit 1 + "REJECTED [name]: ..." / "Parse error" / "Expected ..." on stderr; exit 2 usage/IO or
-//! internal error (fresh-name counter overflow, unit-tested in src/bin/xiryu-tt.rs), no verdict.
+//! exit 1 + "REJECTED [name]: ..." / "Parse error" / "Expected ..." on stderr; exit 2 usage/IO,
+//! no definitions to check (#74), or internal error (fresh-name counter overflow, unit-tested in
+//! src/bin/xiryu-tt.rs), no verdict.
 //! Every negative case has a near-miss positive twin so a red test means "rejected for the
 //! intended reason", not "the prelude is broken".
 
@@ -240,6 +241,35 @@ fn usage_and_missing_file_exit_2() {
     assert_eq!(o.code, Some(2), "{:?}", o);
     let o = run_with_timeout(TT, &[std::path::Path::new("/nonexistent/x.xrytt")], T);
     assert_eq!(o.code, Some(2), "{:?}", o);
+}
+
+/// #74: a proof with no `(def ...)` checked nothing, so it must not read as VERIFIED: exit 2 (no
+/// verdict), one `ERROR:` line on stderr, and no QED/VERIFIED on stdout. Covers an empty file,
+/// whitespace-only, comment-only, and an empty stdin (`/dev/stdin`). The near-miss twin (one def
+/// after the same comment) is still VERIFIED.
+#[test]
+fn proof_without_definitions_has_no_verdict() {
+    const MSG: &str = "ERROR: no definitions to check (no verdict)\n";
+    let assert_no_verdict = |o: &Outcome, what: &str| {
+        assert_eq!(o.code, Some(2), "{what}: {:?}", o);
+        assert_eq!(o.stdout, "", "{what}: {:?}", o);
+        assert_eq!(o.stderr, MSG, "{what}: {:?}", o);
+    };
+    for (what, src) in [
+        ("empty", ""),
+        ("whitespace-only", "  \n\t\n\r\n"),
+        ("comment-only", "; nothing here\n;; (def a Nat Zero)\n"),
+    ] {
+        assert_no_verdict(&tt_src(src), what);
+    }
+    #[cfg(unix)]
+    {
+        let o = run_with_stdin(TT, &[std::path::Path::new("/dev/stdin")], b"", T);
+        assert_no_verdict(&o, "empty stdin");
+        let o = run_with_stdin(TT, &[std::path::Path::new("/dev/stdin")], b"(def a Nat Zero)\n", T);
+        assert_qed(&o, &["a"]);
+    }
+    assert_qed(&tt_src("; nothing here\n(def a Nat Zero)\n"), &["a"]);
 }
 
 // R3-1: `--protocol` answers one exact line; a proof file of that name is `./--protocol`.

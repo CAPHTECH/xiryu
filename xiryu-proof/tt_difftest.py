@@ -626,6 +626,8 @@ def lean_eval(prefix, harness, cases, workdir, tag, batch, jobs, timeout):
 
 
 FRONTEND_MSGS = ("Expected (def name type term)", "Parse error:", "Expected ')' after def")
+# A program with no `(def ...)` (empty, whitespace or comments only) has no verdict (issue #74).
+NO_DEFS_MSG = b"ERROR: no definitions to check (no verdict)\n"
 
 
 def rust_no_verdict_kind(rust, lean_acc):
@@ -656,6 +658,8 @@ def run_rust(tt, path, timeout):
         return ("accept" if b"VERIFIED" in out else "accept-no-banner"), nqed, fe
     if r.returncode == 1:
         return "reject", nqed, fe
+    if r.returncode == 2 and r.stderr == NO_DEFS_MSG and not out:
+        return "no-defs", nqed, fe
     return "crash(%d)" % r.returncode, nqed, fe
 
 
@@ -1933,7 +1937,9 @@ def main():
 
     # ---- Lean
     t0 = time.time()
-    to_lean = [(c["id"], c["lean"]) for c in cases if c["frontend"] is None]
+    # A program with no def is not sent to Lean: the binary must give no verdict (TT_MODEL_GAP.md
+    # row 15), which is compared below without the model.
+    to_lean = [(c["id"], c["lean"]) for c in cases if c["frontend"] is None and c["ndefs"] > 0]
     harness = lean_harness(check_fn, args.fuel, args.low_fuel)
     lres, lerr = lean_eval(prefix, harness, to_lean, lean_dir, "main", args.batch, args.jobs,
                            args.lean_timeout)
@@ -1982,6 +1988,13 @@ def main():
             structural.append(c)
         rust_acc = c["rust"] in ("accept", "accept-no-banner")
         inc("rust:" + c["rust"])
+        if c["frontend"] is None and c["ndefs"] == 0:
+            inc("no-defs")
+            if c["rust"] == "no-defs":
+                inc("agree:no-defs")
+            else:
+                mismatches.append((c, "NO-DEFS-NOT-NO-VERDICT"))
+            continue
         if c["frontend"] is not None:
             inc("frontend-rejected")
             lean_acc = False
@@ -2039,8 +2052,11 @@ def main():
     for c in cases:
         if c["rust"] not in ("accept", "reject"):
             print("  rust %s on case %d (%s); lean=%s" % (c["rust"], c["id"], c["origin"],
-                                                        lres.get(c["id"], "frontend-rejected")))
+                                                        lres.get(c["id"], "frontend-rejected" if c["frontend"]
+                                                                 is not None else "not sent (no defs)")))
     print("frontend-rejected    %d (not sent to Lean; expected verdict reject)" % cnt.get("frontend-rejected", 0))
+    print("no defs              %d (not sent to Lean; expected no verdict, exit 2): agree=%d"
+          % (cnt.get("no-defs", 0), cnt.get("agree:no-defs", 0)))
     print("sent to Lean         %d (of which with unbound names: %d)" % (
         len(to_lean), cnt.get("unbound-name cases (sent to Lean)", 0)))
     print("front-end structure  %d mismatches (Rust QED count / parse-error position vs converter)"

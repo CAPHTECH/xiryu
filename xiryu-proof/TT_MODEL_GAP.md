@@ -126,6 +126,7 @@ Each mutant is the full file with one textual change; expected result exit 1.
 | 12 | unbounded recursion in `whnf`/`def_eq`/`infer`/`subst` | fuel | Deep terms can overflow the Rust stack. The process then aborts (SIGABRT, exit 134). That is no verdict (never `VERIFIED`), not a `REJECTED`; `xiryu.py prove` treats any exit code other than 0/1 as `ERROR` (exit 2). Lean's out-of-fuel is a rejection |
 | 13 | `MAX_NAT_LITERAL = 1024` (parser) | not modeled | Literals above 1024 are parse errors (front end) |
 | 14 | `HashMap` contexts | `List` | Same lookup/insert semantics for the operations used [R] |
+| 15 | `main`'s verdict: `VERIFIED (ALL THEOREMS QED)` / exit 0 only if at least one def was checked; no `(def …)` (empty, whitespace or comment-only input) → `ERROR: no definitions to check (no verdict)`, exit 2 (issue #74) | `checkProgramImpl fuel [] = true` (`WfEnv []`) | The exit contract is not modeled. **Known divergence**: the model accepts the empty program (soundly: it states nothing), the binary gives no verdict. Rust is stricter, so not a soundness gap. Test `tt_cli::proof_without_definitions_has_no_verdict`. The differential test (§3) does not send a program with no def to Lean; it requires the binary to answer it with exactly this exit 2 / `ERROR:` line (`no defs` in its summary) |
 
 ## 3. Differential test (model ⇄ binary)
 

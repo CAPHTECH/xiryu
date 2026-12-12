@@ -918,6 +918,13 @@ fn main() {
         ctx.insert(name.clone(), ty);
         defs.insert(name, body);
     }
+    if tokens.is_empty() {
+        // No def was checked (empty, whitespace- or comment-only input; with any token the loop
+        // above either exited or checked at least one def): an empty proof is not evidence of
+        // anything, so stop without a verdict instead of claiming VERIFIED (issue #74).
+        eprintln!("ERROR: no definitions to check (no verdict)");
+        process::exit(2);
+    }
     println!("VERIFIED (ALL THEOREMS QED)");
 }
 

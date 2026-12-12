@@ -1,9 +1,11 @@
 """`prove` (xiryu-tt): positive case and ill-typed / malformed proofs that must be REJECTED."""
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import FIXTURES, requires_tt, result_line, run_cli
+from helpers import CLI, FIXTURES, REPO, requires_tt, result_line, run_cli
 
 # fixture -> substring the kernel's rejection reason must contain
 NEGATIVE = {
@@ -54,6 +56,34 @@ class ProveTest(unittest.TestCase):
         self.assertIn("QED [add]", proc.stdout)
         self.assertIn("REJECTED [two_plus_two]: Type mismatch:", proc.stdout)
         self.assertIn("(normalizes to: (Eq Nat 4 5))", proc.stdout)
+
+    def test_proof_without_definitions_is_error_not_verified(self):
+        """#74: an empty / whitespace-only / comment-only proof (or an empty stdin) checked no
+        theorem, so `prove` stops with ERROR (exit 2) and no verdict, never VERIFIED."""
+        msg = "[xiryu] ERROR: xiryu-tt stopped without a verdict (exit 2): ERROR: no definitions to check (no verdict)\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            for label, src in (("empty", ""), ("whitespace", "  \n\t\n"), ("comment", "; no theorem\n;; (def a Nat Zero)\n")):
+                with self.subTest(input=label):
+                    p = Path(tmp) / f"{label}.xrytt"
+                    p.write_text(src)
+                    proc = run_cli("prove", str(p))
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertEqual(proc.stdout, "")
+                    self.assertEqual(proc.stderr, msg)
+            # near-miss twin: the same comment followed by one def is VERIFIED
+            p = Path(tmp) / "one.xrytt"
+            p.write_text("; no theorem\n(def a Nat Zero)\n")
+            proc = run_cli("prove", str(p))
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+        if sys.platform != "win32":
+            proc = subprocess.run(
+                [sys.executable, str(CLI), "prove", "/dev/stdin"],
+                cwd=REPO, input="", capture_output=True, text=True, encoding="utf-8", timeout=120,
+            )
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertEqual(proc.stdout, "")
+            self.assertEqual(proc.stderr, msg)
 
 
 if __name__ == "__main__":
