@@ -529,6 +529,26 @@ jobs:
           test -x xiryu-kernel/target/release/xiryu-tt
           test -x xiryu-forge-rs/target/release/xiryu-forge
 
+      - name: Run fast unittest suite
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_REQUIRE_RUST_FORGE: "1"
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python3 tests/run_tests.py --fast | tee "$out"
+          grep -Fq "skipped=0" "$out"
+
+      - name: Run pure-Python fallback suite (XIRYU_NO_RUST_FORGE=1)
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_NO_RUST_FORGE: "1"
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python3 tests/run_tests.py --fast | tee "$out"
+          grep -Fq "skipped=0" "$out"
+
       - name: Run full unittest suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"
