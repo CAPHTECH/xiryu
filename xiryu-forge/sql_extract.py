@@ -3623,7 +3623,9 @@ class _SqlMigrationExtractor:
         cur.expect_word("INDEX")
 
         is_concurrently = cur.match_word("CONCURRENTLY") is not None
-        if is_concurrently and self.dialect == "postgres" and tx.active:
+        if is_concurrently and self.dialect == "mysql":
+            raise cur.err("CREATE INDEX CONCURRENTLY is only supported in PostgreSQL", line=line)
+        if is_concurrently and tx.active:
             raise cur.err("CREATE INDEX CONCURRENTLY cannot run inside a transaction block", line=line)
         if self.dialect == "postgres" and tx.active and (tx.has_not_valid or tx.has_access_exclusive_alter):
             raise cur.err(

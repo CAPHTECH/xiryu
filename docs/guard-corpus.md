@@ -92,7 +92,13 @@ A second independent review (after the PR was opened) found more silent-`PASS` p
 | the SQL limit hint suggested `--changed-files`, which cannot shrink a directory unit | the hint suggests `--include` (or a directory of its own) | `test_sql_model_limits_give_a_cause_and_next_action` |
 | docs: "files named explicitly are always checked" (an undetected / other format is not applicable) and "every non-`VERIFIED` result" in SARIF (`NOT_APPLICABLE` is not emitted) | docs distinguish *selected* from *checked* and name the SARIF exclusion | `test_explicit_file_is_selected_but_not_necessarily_checked`, `test_docs_state_selection_changed_files_and_sarif_scope` |
 
-## Known limits (not fixed here; follow-up)
+## Decisions on the corpus findings (#78)
+
+Keep limits 1–5. The SQL bounds keep the model finite and a per-change manifest supplies the baseline
+without reconstructing a database's history. A Terraform plan supplies resolved resources that HCL
+alone cannot provide. For Kubernetes, keep rejecting unmodeled kinds and unsupported quoted scalars
+to avoid silently dropping facts. Render overlays before checking them so the input includes every
+component that affects the verdict.
 
 1. **SQL migration histories are mostly `ERROR`.** The `sql_migration` model is bounded (`MAX_TABLES = 4`,
    `MAX_COLS_PER_TABLE = 6`, `MAX_RAW_MIG_STMTS = 12`) and needs every touched table declared in the unit.
@@ -109,7 +115,7 @@ A second independent review (after the PR was opened) found more silent-`PASS` p
    input is read as the existing baseline schema (reproduced with a 2-statement file; in this corpus it is the
    reading behind the 4 golang-migrate `VIOLATION`s, see the spot checks). Changing this changes the
    extractor's semantics in both the Python and the Rust implementation (`domain sql-extract` output and
-   verdicts), so it is left to a follow-up.
+   verdicts). Keep that baseline contract for both extractors.
 3. **Terraform: plan JSON only, no HCL.** Unknown-after-apply attributes are refused by the extractor
    (checkov 45, terraform-compliance 111 `ERROR`s: "unknown non-benign attribute ... in
    change.after_unknown"), which is fail-closed by design; test-fixture plans are heavy in such values.
@@ -122,6 +128,22 @@ A second independent review (after the PR was opened) found more silent-`PASS` p
    NetworkPolicies through a kustomize component in another directory, so `k8s.default-deny-ingress` fails
    for the workload directory although the composed deployment would have the policies. Remedy:
    `kustomize build overlay | xiryu guard --from-stdin k8s`.
-6. **MySQL extractor accepts `CONCURRENTLY`.** With `dialect = "mysql"` the extractor emits
-   `create_index ... concurrently`, which the DSFL then refuses (`SPEC ERROR`, exit 2). Fail-closed, but the
-   error should come from the extractor.
+6. **Fixed at extraction.** Both extractors reject `CREATE INDEX CONCURRENTLY` and
+   `CREATE UNIQUE INDEX CONCURRENTLY` for MySQL. The guard reports an extraction `ERROR` (exit 2)
+   before generating a spec. Previously the checker reported `SPEC ERROR` (also exit 2).
+   PostgreSQL still accepts the syntax outside a transaction and rejects it inside one.
+   See `test_concurrently_is_postgres_only_and_outside_transactions` and
+   `test_mysql_concurrently_rejected_at_extraction`.
+
+## Public release Action check (#78, pending #34)
+
+After a release containing `guard` is published, use the [Action example](guard.en.md) with the exact
+published `version:` and record the first complete run here. Local script tests do not establish that
+the release installed, SARIF uploaded or annotations appeared on the pull request.
+
+| Evidence | Result |
+|---|---|
+| Published version, Action commit, run URL and runner | [U] pending release |
+| Installed version, guard result and exit code | [U] |
+| SARIF upload and inline PR annotations | [U] |
+| Marketplace listing and `v1` tag | [U] |
