@@ -21,7 +21,7 @@ Marks: **[R]** = a judgement or a noisy number (the reason is given), **[U]** = 
   `refine` orchestration and native commands (Phase 3 / 6), the `domain_engine.py` gate runner in
   Rust (Phase 5, partly superseded by #27 / PR #38), a kernel line-count check in CI, a macOS test job.
 - Quantitative acceptance criteria measured on one Linux host: CNF generation 11.6–14.9× (met);
-  1-step TV end to end 2.3–2.9× (not met, if "TV throughput" includes the solver); the Issue's
+  1-step TV end to end 2.3–2.9× (not met, including the solver per #81); the Issue's
   16-flag explicit search still hits the 60 s limit in Rust (not met; Rust finishes it in 354 s);
   explorer memory is about the same as Python, not 1/5 (not met); `test_refine` is 1.17× **slower**
   in the Rust mode, not 1/5 (not met). Whole test modules and the `sql_migration` gate are 12–57 %
@@ -126,13 +126,59 @@ each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was 
 
 | Item | Status | Evidence |
 | :--- | :--- | :--- |
-| Cargo workspace; kernel zero-dep enforced in CI; separate `crates/xiryu-ir`, `xiryu-bmc`, `xiryu-tv` | partial | The workspace and the CI check exist (see principle 1). The IR / BMC / TV code is in one crate as modules (`xiryu-forge-rs/src/{xry_parser,cnf,verify,tv}.rs`), not in the three named crates. Nothing in the Issue's goals needs the split (Path A/B, which does need it, is split). [R] whether to drop this sub-item is the owner's call. |
+| Cargo workspace; kernel zero-dep enforced in CI; separate `crates/xiryu-ir`, `xiryu-bmc`, `xiryu-tv` | superseded in part | Keep `xry_parser`, `cnf`, `verify` and `tv` as modules in `xiryu-forge-rs` (#81). Their shared IR needs no independent build or trust boundary. Separate crates would add public interfaces and dependency maintenance without improving the independent Path A and B checks. Those paths retain their separate crates and CI dependency test. |
 | `.xry` parser, type check, `_lower_int_cmp`, Tseitin CNF, LTL completeness CNF | done | `src/xry_parser.rs`, `src/cnf.rs` (`build_safety`, `build_ltl_lasso_cnf`, `build_ltl_completeness_cnf`). Measured here: byte-identical DIMACS to `bmc_compiler.py` + `runner._dimacs` on all 3 benchmark specs (15, 14 and 3 phase CNFs, up to 1.5 M clauses). `tests/test_encoder_differential.py`, `tests/test_rust_forge_parity.py::VerifyAndTVParityTest`. |
 | Byte-buffer DIMACS writer, SAT model validator, parallel obligation pool | done | `CompiledCnf::to_dimacs_bytes` (`src/cnf.rs`), `validated_model` (`src/solver.rs`, unit test `validated_model_checks_all_conditions`), `run_phases_parallel` with `std::thread::scope` (`src/verify.rs`). |
 | 1-step TV: Side B encoder, correspondence check, per-action obligations | done | `src/tv.rs` (`check_correspondence`, `validate_translation`, threads). `tests/test_rust_forge_parity.py::test_tv_parity_pass_fail_and_ltl_fairness`, `test_m1_tv_verifies_obligations_and_init_kernel_rejection`. |
 | Acceptance: `test_encoder_differential`, `test_domain_tv`, error-contract tests agree with Python | done | `--fast` (includes `test_encoder_differential`, `test_error_contract`): 645/645 in both modes. `test_domain_tv` (heavy, not in `--fast`): 39/39 ok, skipped=0 in both modes (`tests/run_tests.py -p test_domain_tv.py`, 3 runs each). |
 | Acceptance: CNF generation throughput ≥ 5–10× | met | 11.6× / 13.8× / 14.9× (table above, CNF rows). |
-| Acceptance: 1-step TV throughput ≥ 5–10× | not met [R] | 2.3× (`sql_migration` example, 21 obligations) and 2.9× (16-flag `approval_flow`, 152 obligations), end to end including the cadical and `xiryu-kernel` runs of every obligation, which both modes pay. [R] The Issue does not say whether "TV throughput" includes the solver; CNF-only is met. |
+| Acceptance: 1-step TV throughput ≥ 5–10× | not met | The audit measured 2.3× for 21 obligations and 2.9× for 152. The end-to-end target remains 5–10× (#81). |
+
+#### TV measurement decision (#81)
+
+Measure Python wall time divided by Rust wall time for the same successful validation, including
+CaDiCaL and the proof checker for each obligation. This measures the wait for a certified result.
+The separate CNF generation benchmark cannot establish that the TV target has been met.
+
+On 2026-12-12, `python3 benchmarks/bench_issue1_acceptance.py --only tv --repeat 3` on Linux
+(32 CPUs, Python 3.13.5, code based on `4669772`) gave these medians. Other checks ran concurrently,
+so the timings are indicative [R]. Both backends reported PASS on both inputs.
+
+| Input | Obligations | Python | Rust | Speedup |
+|---|---:|---:|---:|---:|
+| `sqlm_expand_contract` | 21 | 0.596 s | 0.177 s | 3.4× |
+| `aflow_16f_2c` | 152 | 4.045 s | 0.905 s | 4.5× |
+
+Both remain below 5×.
+
+**Where the time goes [R].** A separate profile used the same TV benchmark inputs on that host
+with `XIRYU_FORGE_THREADS=1` to avoid overlapping obligations. Each of three rounds rotated the
+order of Python, Rust with its usual 5 ms child polling interval, and a temporary Rust build setting
+the interval to 1 ms. Each run used a fresh process. All 18 runs passed with CaDiCaL and kernel
+proof checks enabled. These single-worker measurements diagnose costs outside the parallel
+acceptance benchmark.
+
+| Input | Backend | Total ms | Encoding ms | CaDiCaL ms | Kernel ms | Both tools / total |
+|---|---|---:|---:|---:|---:|---:|
+| `sqlm_expand_contract` | Python | 676 | 20.8 | 159 | 450 | 92% |
+| | Rust, 5 ms | 771 | 1.9 | 199 | 510 | 91% |
+| | Rust, 1 ms | 665 | 2.0 | 140 | 452 | 90% |
+| `aflow_16f_2c` | Python | 4210 | 130.2 | 1133 | 2748 | 91% |
+| | Rust, 5 ms | 4874 | 12.4 | 1331 | 3229 | 95% |
+| | Rust, 1 ms | 4412 | 12.4 | 1073 | 3004 | 93% |
+
+Each column gives the median of three runs, including the per-run ratio in the last column.
+Encoding approximates Python time in `_solve_obligation_ex` outside `_solve_and_certify` and Rust
+time through CNF construction in `run_one_obligation`. Tool times sum wall time per invocation
+(Python `_run_tool` excluding protocol probes, Rust command creation through
+`wait_child_cancellable`). They include startup, I/O, scheduling and waiting. Totals also include
+DIMACS writing, setup and other overhead.
+
+The kernel call dominates both inputs. Reducing the poll interval coincided with 14% and 9%
+lower Rust median totals, respectively, but about four times as many sleeps. Sleep overlaps
+child work. Concurrent load and overlapping run times make the benefit uncertain. Next, separate
+process startup and exit detection from proof checking under normal parallelism before changing
+the wait loop. Preserve cancellation and proof checks in any comparison.
 
 ### Phase 2: explicit-state search
 
