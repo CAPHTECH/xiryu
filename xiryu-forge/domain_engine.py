@@ -568,10 +568,17 @@ def _terminate_now(signum: int) -> None:
 
 @contextlib.contextmanager
 def _install_termination_handlers():
-    """Convert SIGTERM/SIGHUP into `_TerminationSignal` cleanly so process groups and tempdirs clean up."""
+    """Clean up children and temp dirs on SIGTERM/SIGHUP, then exit by the same signal."""
     installed: list[tuple[int, Any]] = []
+    terminating_signal = None
 
     def _on_sig(signum: int, _frame: Any) -> None:
+        # The native CLI can forward a group signal we already received. Do not restart
+        # cleanup or print a second error. _terminate_now never returns.
+        nonlocal terminating_signal
+        if signum == terminating_signal:
+            return
+        terminating_signal = signum
         # Do NOT raise: untrusted-code wrappers catch BaseException, so an exception could be
         # swallowed and the run would continue to a verdict (exit 0). Clean up and die instead.
         _terminate_now(signum)

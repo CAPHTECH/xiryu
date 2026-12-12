@@ -480,6 +480,29 @@ class InterruptTest(unittest.TestCase):
         finally:
             signal.signal(signal.SIGINT, prev)
 
+    def test_forwarded_termination_does_not_reenter_cleanup(self):
+        import signal
+        import domain_engine
+
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(sig=sig):
+                prev = signal.signal(sig, signal.SIG_DFL)
+                try:
+                    with domain_engine._install_termination_handlers():
+                        handler = signal.getsignal(sig)
+                        calls = []
+
+                        def terminate(signum):
+                            calls.append(signum)
+                            if len(calls) == 1:
+                                handler(signum, None)  # native forwards during cleanup
+
+                        with mock.patch.object(domain_engine, "_terminate_now", terminate):
+                            handler(sig, None)
+                        self.assertEqual(calls, [sig])
+                finally:
+                    signal.signal(sig, prev)
+
     def test_sigint_prints_one_error_line_and_leaves_no_child(self):
         import signal
 
