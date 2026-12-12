@@ -327,6 +327,7 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertIn("python3 tests/run_tests.py -v --top-slow 25", runs)
         self.assertIn('grep -Fq "skipped=0"', runs)
         self.assertIn("cargo test --workspace", runs)
+        self.assertIn("sh packaging/build_cadical.sh darwin", runs)
         for command, mode in (("python3 tests/run_tests.py -v --top-slow 25", "XIRYU_REQUIRE_RUST_FORGE"),
                               ("python3 tests/run_tests.py --fast", "XIRYU_NO_RUST_FORGE")):
             step = next(s for s in job["steps"] if command in s.get("run", ""))
