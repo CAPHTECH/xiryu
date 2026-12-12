@@ -33,8 +33,11 @@ only, no publishing).
 Start **Actions → CI → Run workflow** on `main` (or on a branch) at QA time. Every job except `pr-light` and
 `changes` runs: `verify-suite` (Fast Unittest Suite & TV, both modes), `verify-gates` (all 11 DSFL domain gates),
 `verify-lean`, `verify-tcb`, `full-suite` (Linux: full `run_tests.py`, full Python DSFL gates, differential suite),
-`full-suite-macos` (macOS arm64, both `--fast` modes and the full suite, [docs/e2e-tests.en.md](e2e-tests.en.md)), `verify-windows` (native
-Windows smoke) and `full-suite-windows` (both modes). The longest job (`full-suite`) takes about 50 minutes.
+`full-suite-macos` (macOS arm64, Rust-required full suite and pure-Python `--fast`, [docs/e2e-tests.en.md](e2e-tests.en.md)), `verify-windows` (native
+Windows smoke) and `full-suite-windows` (both modes). The Linux `full-suite` takes about 50 minutes.
+The macOS job exceeded 106 minutes before adding the fallback suite (QA run
+[48975404076](https://github.com/CAPHTECH/xiryu/actions/runs/48975404076)). Both modes share one
+macOS runner and build. The 240-minute limit allows time for the additional tests.
 
 `release.yml` (the 5-platform `Build` matrix with its archive checks) runs on every push to `main`; publishing
 still happens only for a `v*` tag push or a dispatch with a tag. To check a packaging change before merge, start

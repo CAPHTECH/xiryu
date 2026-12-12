@@ -78,10 +78,17 @@ phase C took 298 s under Rosetta 2 (release run 48907040655).
 ## 2. macOS full suite (`ci.yml` `full-suite-macos`)
 
 This job is manual only (Actions → CI → Run workflow, `workflow_dispatch`), with no schedule. On `macos-latest`
-(arm64) with Homebrew's `cadical`, it runs the kernel tests, `cargo test --workspace` for Forge and
-`tests/run_tests.py --fast` with each of `XIRYU_REQUIRE_RUST_FORGE=1` and `XIRYU_NO_RUST_FORGE=1`.
-Both modes require `skipped=0` (#56). The Rust mode then runs the full
-`run_tests.py` with `skipped=0`, the Python DSFL gates and the differential suite. The step summary records
+(arm64) with Homebrew's `cadical`, it runs the kernel tests and `cargo test --workspace` for Forge.
+With `XIRYU_REQUIRE_RUST_FORGE=1` it runs the full Python suite, the Python DSFL gates and the
+differential suite. It then runs `tests/run_tests.py --fast` with `XIRYU_NO_RUST_FORGE=1`.
+
+Both modes cover all fast tests and require `skipped=0` (#56). In
+[`tests/run_tests.py`](../tests/run_tests.py), `--fast` only excludes `HEAVY_MODULES`
+(`test_domain_dsl` and `test_domain_tv`) from the same discovery list. The unfiltered Rust-required
+run therefore includes every fast test. At `8b55f7f`, local discovery found 925 fast tests among
+1,022 total. Running Rust-required `--fast` separately would repeat those tests.
+
+The step summary records
 the wall time, the 25 slowest tests and any failed or skipped test, so timing and flaky tests can be
 compared across runs.
 
