@@ -12,6 +12,9 @@ to `main` (and when a workflow is started by hand). Nothing runs on a schedule.
 | `changes` | Path filter: `git diff --name-only <base>...<head>`. |
 | `verify-tcb` | Only when the PR touches `xiryu-kernel/` (`xiryu-kernel` and `xiryu-tt`), `xiryu-proof/` or `.github/workflows/`, or when the path filter failed (fail-safe): the `xiryu-tt` vs Lean model differential test `python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000` ([`xiryu-proof/TT_MODEL_GAP.md`](../xiryu-proof/TT_MODEL_GAP.md) section 3). |
 
+Outside `ci.yml`, `.github/workflows/guard-action.yml` (`guard action (uses ./, local build)`, a smoke test of the
+`xiryu guard` composite action) runs on every pull request as well as on `main` pushes and dispatch.
+
 The smoke subset is the list `SMOKE_TESTS` in [`tests/run_tests.py`](../tests/run_tests.py): CLI, skill and
 output-contract tests and unit tests that are cheap on a CI runner. Entries are test-ID prefixes (`module` or
 `module.Class`); an entry that matches no test is an error, so a rename cannot drop a test from the subset
@@ -27,7 +30,8 @@ Pull requests do **not** run: the full `--fast` suite, the DSFL gate and transla
 Every other job runs: `verify-suite` (Fast Unittest Suite & TV, both modes), `verify-gates` (all 11 DSFL domain
 gates), `verify-lean`, `verify-tcb`, `full-suite` (Linux: full `run_tests.py`, full Python DSFL gates, differential
 suite), `verify-windows` (native Windows smoke), `full-suite-windows` (both modes) and, in `release.yml`, the
-5-platform `Build` matrix with its archive checks. A push to `main` only builds; publishing still happens only for a
+5-platform `Build` matrix with its archive checks. The exception is `full-suite-macos`, which runs only on
+`workflow_dispatch` ([docs/e2e-tests.en.md](e2e-tests.en.md)). A push to `main` only builds; publishing still happens only for a
 `v*` tag push or a dispatch with a tag.
 
 To check a packaging change before merge, start **Actions → Release → Run workflow** on the branch with the tag

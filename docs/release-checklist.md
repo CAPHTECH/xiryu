@@ -90,12 +90,13 @@ Re-check at release time:
 - [ ] Choosing MIT for components that are offered as "MIT OR Apache-2.0" (or with more
       choices) is a decision. Have it reviewed if the project has a legal reviewer.
 
-### 1.3 Dry run on a pull request
+### 1.3 Dry run before tagging
 
-`release.yml` also runs on pull requests that touch `.github/workflows/release.yml` or
-`packaging/**`. On a PR it runs all five builds and their checks, but the `release` job
-(`if: github.event_name != 'pull_request'`) does not publish anything. Before tagging, confirm
-that the latest such run on `main`'s head is green for all five platforms.
+`release.yml` does not run on pull requests ([docs/ci.en.md](ci.en.md)). It runs all five builds and their
+checks on every push to `main`, and by hand (**Actions → Release → Run workflow**, tag left empty) on any
+branch, e.g. a PR branch that touches `.github/workflows/release.yml` or `packaging/**`. In both cases the
+`release` job (it runs only for a `v*` tag push or a dispatch with a tag) does not publish anything. Before
+tagging, confirm that the Release run for `main`'s head is green for all five platforms.
 
 ## 2. First release: what to verify per platform
 
@@ -332,7 +333,7 @@ strip the macOS `cadical`, because stripping would invalidate that ad-hoc signat
 (Alternative to the API key: `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` with `notarytool
 --apple-id/--password/--team-id`.) A temporary keychain password can be generated in the job
 and does not need to be a secret. [R] Put the secrets in a protected GitHub environment
-used only by tag builds. PR builds (`pull_request` also runs `release.yml`) must not see them,
+used only by tag builds. Untagged builds (pushes to `main`, dispatches without a tag) must not see them,
 and they must keep working unsigned.
 
 ### 5.2 Steps (to add to `release.yml`, macOS matrix entries only; not implemented)

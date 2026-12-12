@@ -3,7 +3,7 @@
 
 Stdlib-only, deterministic for a given `--seed`.
 
-    python3 xiryu-proof/tt_difftest.py --tt target/release/xiryu-tt --seed 7 --count 2000
+    python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000
     python3 xiryu-proof/tt_difftest.py --tt ... --files examples/poc_theorem/add_zero.xrytt
     python3 xiryu-proof/tt_difftest.py --tt ... --extract-rust-tests xiryu-kernel/tests/tt_cli.rs
     python3 xiryu-proof/tt_difftest.py --tt ... --seed 7 --count 500 --mutant-model univ
@@ -1837,7 +1837,7 @@ def extract_rust_tests(path):
 def main():
     here = Path(__file__).resolve().parent
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--tt", default=str(here.parent / "target" / "release" / "xiryu-tt"),
+    ap.add_argument("--tt", default=str(here.parent / "xiryu-kernel" / "target" / "release" / "xiryu-tt"),
                     help="path to the xiryu-tt binary")
     ap.add_argument("--model", nargs="+", default=[str(here / "XiryuTTSoundness.lean")],
                     help="Lean files concatenated as the model prefix (header imports hoisted; must define TT.checkProgramImpl)")
