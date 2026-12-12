@@ -53,7 +53,10 @@ looks). A checkout with a build keeps using its own kernels, since the variables
 **Where it runs.** In `release.yml`, the smoke step runs it after `package_release.py smoke` on
 `linux-x86_64`, `linux-aarch64`, `darwin-aarch64` and `windows-x86_64`. The `--fast` suite runs it through
 `tests/test_archive_e2e.py` against an archive packed from the local build. That run uses `--quick`, which
-leaves out the three phase C runs that start a Python DSFL gate (10-20 s each with a cold gate cache).
+leaves out the three phase C runs that start a Python DSFL gate. With a cold gate cache, one such run takes
+from about 10 s to over a minute, depending on the gate and the host: `check --domain sql_migration` took 11 s
+on a 32-core Linux machine (one run, #76) and 21-35 s with 3 cores (#72); the 60/30 `approval_flow` gate took 63 s
+with 3 cores (#72); under Rosetta 2 a `sql_migration` gate run took 116-118 s (release run 48907040655).
 
 **darwin-x86_64.** `macos-latest` is an arm64 runner. A separate step checks that the built binaries are
 x86_64 only (`lipo -archs`). It then runs the smoke test and this E2E under Rosetta 2, which it installs
@@ -74,6 +77,13 @@ generated programs and its fault injection); the other four platforms still run 
 swap as a `[archive-e2e] note: phase C: reduced coverage (--emulated): ...` line, and phase C prints the
 exit code and time of each of its runs. The other platforms do not pass `--emulated`. With `--emulated`,
 phase C took 298 s under Rosetta 2 (release run 48907040655).
+
+In that run `domain verify sql_migration` took 115.9 s, later in the same phase C than `check --domain
+sql_migration` (118.4 s), so it apparently did not reuse the gate cache that the first run could have written. On Linux the second run
+reuses it (`Live gate PASSED: sql_migration (cached; ...)`, 0.66 s after an 11 s first run, measured once on
+32 cores). [U] Why it was not reused under Rosetta 2: phase C does not print the stderr of a passing run, so it
+is not known whether the first run skipped caching (`[domain] Gate cache skipped: ...`) or the second missed
+the cache.
 
 ## 2. macOS full suite (`ci.yml` `full-suite-macos`)
 

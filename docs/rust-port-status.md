@@ -117,7 +117,7 @@ each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was 
 | Item | Status | Evidence |
 | :--- | :--- | :--- |
 | 1. TCB (`xiryu-kernel` / `xiryu-tt`) isolated, zero external crates | done | `xiryu-forge-rs` is a separate Cargo workspace; nothing under `xiryu-kernel/src` changed in the port PRs #5–#21 (`git diff <merge>^1 <merge> -- xiryu-kernel/` per merge commit; only #18 added `xiryu-kernel/.cargo/config.toml`, a Windows linker stack-size flag). CI asserts `xiryu-kernel` has no dependencies and `xiryu-forge-rs` has no external crates (`ci.yml` "Build and test Rust kernels", Linux and Windows). |
-| 1. CI checks the kernel's line count | not done | No line-count check in `ci.yml`, `release.yml` or `tests/`. Today: `xiryu-kernel/src/main.rs` 626 lines, `xiryu-kernel/src/bin/xiryu-tt.rs` 1,340 lines (the Issue says 882 for `xiryu-tt`). Follow-up D. |
+| 1. CI checks the kernel's line count | not done | No line-count check in `ci.yml`, `release.yml` or `tests/`. Today: `xiryu-kernel/src/main.rs` 626 lines, `xiryu-kernel/src/bin/xiryu-tt.rs` 1,389 lines (`wc -l`, recounted for #76; the Issue says 882 for `xiryu-tt`). Follow-up D. |
 | 1. CI checks the protocol boundary (`--protocol` + stdin CNF) | done | `tests/test_kernel_protocol.py`; `--protocol` asserted in `ci.yml` (Windows) and `release.yml`; `xiryu-forge-rs/src/solver.rs` `verify_kernel_protocol`. |
 | 2. Path A / Path B in separate crates, no mutual dependency | done | `xiryu-forge-rs/crates/xiryu-decl-xry` (Path A) and `crates/xiryu-decl-semantics` (Path B) each depend only on `crates/xiryu-decl-ir`; asserted by `cargo metadata` in `ci.yml` and `tests/test_rust_declarative_parity.py`. |
 | 3. Strangler-Fig with differential gate, `skipped=0` | done | Python stays as the fallback (`XIRYU_NO_RUST_FORGE=1`); CI runs `tests/run_tests.py --fast` in both modes and greps `skipped=0`. Here: 645/645 ok, skipped=0, in both modes (before and after this audit's changes). Parity suites: `tests/test_rust_{forge,declarative,meta,tt_bridge,sql_extract,config_extract,xiryu_cli}_parity.py`. |
@@ -169,9 +169,9 @@ each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was 
 | Item | Status | Evidence |
 | :--- | :--- | :--- |
 | `NatRec` proof synthesis (`tt_bridge.py`) in Rust | done | `src/tt_bridge.rs`; `tests/test_rust_tt_bridge_parity.py` (8 tests). Native `xiryu prove --equiv ... --domain workflow` gives QED without Python (here and in the extended release smoke). |
-| `domain_engine.py` gate runner, HMAC cache, determinism probes in Rust; drop `os.fork` / `RLIMIT_AS` / `killpg` / `ldd` | partial / superseded in part | Not ported: `xiryu-forge/domain_engine.py` (5,877 lines) still runs the gate, cache and probes, and still uses `os.fork` (guarded by `hasattr(os, "fork")`), `resource.RLIMIT_AS` (in `try`), `select.select`, `ldd` / `otool`. PR #18 made it run on Windows instead. The "native `sql_migration`" sub-item is superseded: #27 / PR #38 keep `sql_migration` a Python DSFL, and the native binary delegates Python DSFLs to `xiryu.py`. Follow-up C. |
+| `domain_engine.py` gate runner, HMAC cache, determinism probes in Rust; drop `os.fork` / `RLIMIT_AS` / `killpg` / `ldd` | partial / superseded in part | Not ported: `xiryu-forge/domain_engine.py` (5,996 lines, recounted for #76) still runs the gate, cache and probes, and still uses `os.fork` (guarded by `hasattr(os, "fork")`), `resource.RLIMIT_AS` (in `try`), `select.select`, `ldd` / `otool`. PR #18 made it run on Windows instead. The "native `sql_migration`" sub-item is superseded: #27 / PR #38 keep `sql_migration` a Python DSFL, and the native binary delegates Python DSFLs to `xiryu.py`. Follow-up C. |
 | Native Windows (`x86_64-pc-windows-msvc`) in CI and Release | done | `ci.yml` jobs `verify-windows` and `full-suite-windows` (on push to `main` and dispatch from PR #68; dispatch (QA) only since the QA-tier change, not on PRs or `main` pushes; `full-suite-windows` run 48613370594 on 2026-12-10: rust and python modes success); `release.yml` `windows-x86_64`. |
-| Acceptance: core + declarative DSFL + proof bridge native on Linux / macOS / Windows | met at smoke level on macOS [R] | Linux: CI. Windows: `verify-windows` runs `tests/test_rust_xiryu_cli_parity.py` (native `check --domain workflow` and `prove` with empty PATH), `test_prove.py`, `test_tt_bridge.py`. macOS: before this audit only `xiryu check` on a `.xry` in the darwin-aarch64 release smoke; with the smoke extended here, Release run 48802280480 (commit `465caa3`) passed it on darwin-aarch64, windows-x86_64, linux-aarch64 and linux-x86_64 (1 run each). [R] On macOS this is a smoke (a few commands), not a test suite; darwin-x86_64 is never executed (`native_exec: false`); no macOS test job (follow-up E). |
+| Acceptance: core + declarative DSFL + proof bridge native on Linux / macOS / Windows | met at smoke level on macOS [R] | Linux: CI. Windows: `verify-windows` runs `tests/test_rust_xiryu_cli_parity.py` (native `check --domain workflow` and `prove` with empty PATH), `test_prove.py`, `test_tt_bridge.py`. macOS: before this audit only `xiryu check` on a `.xry` in the darwin-aarch64 release smoke; with the smoke extended here, Release run 48802280480 (commit `465caa3`) passed it on darwin-aarch64, windows-x86_64, linux-aarch64 and linux-x86_64 (1 run each). [R] On macOS this is a smoke (a few commands), not a test suite; darwin-x86_64 was not executed at the time of this audit (`native_exec: false`); since PR #63 its archive runs the release smoke and the archive E2E under Rosetta 2 (with `--emulated` since PR #72), not on Intel hardware; the macOS test job `full-suite-macos` runs at QA only (`workflow_dispatch`). |
 
 ### Phase 6: extractors, CLI, installers
 
@@ -201,7 +201,8 @@ each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was 
   phase CNF + DIMACS bytes, no solver), and dumps the DIMACS so the benchmark can check it is
   byte-identical to Python's. It is a cargo example, not part of the `xiryu` / `xiryu-forge` binaries.
 - `packaging/package_release.py smoke` (run by `release.yml` on every release platform that can
-  execute, including darwin-aarch64, on pull requests too) now also runs, with no Python on PATH and
+  execute, including darwin-aarch64; on pull requests too at the time, but `release.yml` no longer runs on pull
+  requests, see [ci.en.md](ci.en.md)) now also runs, with no Python on PATH and
   outside any checkout: `check --domain cluster` on a safe (exit 0, VERIFIED) and an unsafe
   (exit 1, VIOLATION) rolling-deploy spec, `domain check cluster` (gate PASSED), and
   `prove --equiv ... --domain workflow` (QED). With the bundled `xiryu-tt` removed, `prove` must exit 2.
@@ -217,6 +218,8 @@ each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was 
 - [U] Process-spawn counts per gate run (Kickoff step 1).
 - [U] The full (non-`--fast`) test suite was not run here. The scheduled CI run 48613370594 on `main`
   (2026-12-10) passed Full Test Suite (Linux) and Full Windows Test Suite (rust and python modes).
-- [U] darwin-x86_64 binaries are cross-built and never executed in CI (`native_exec: false`).
+- [U] darwin-x86_64 binaries are cross-built and were not executed in CI at the time of this audit (`native_exec:
+  false`). Since PR #63 they run under Rosetta 2 on the arm64 runner (smoke and archive E2E); they are still never
+  run on Intel hardware.
 - The extended release smoke passed once on darwin-aarch64, linux-aarch64, linux-x86_64 and
   windows-x86_64 (Release run 48802280480, commit `465caa3`).

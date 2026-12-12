@@ -22,11 +22,15 @@ xiryu can be installed onto `PATH` via `install.sh` (which installs `~/.local/bi
 ```bash
 # expect-exit: 0
 # expect-stdout: [xiryu] Result: VERIFIED
-XIRYU="${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}"   # the dir that contains xiryu.py
+XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"   # the dir that contains xiryu.py
 (cd "$XIRYU/xiryu-kernel" && cargo build --release -q)         # builds target/release/ (debug builds also work)
 [ -n "${XIRYU_CADICAL:-}" ] || command -v cadical              # CaDiCaL: $XIRYU_CADICAL, else `cadical` on PATH
 python3 "$XIRYU/xiryu.py" check "$XIRYU/examples/poc_approval/approval.xry"   # spec paths are relative to YOUR cwd
 ```
+
+Shell variables do not carry over between separate shells (for example separate Bash tool calls), so every
+example block below starts with the same `XIRYU=...` line and runs on its own with only `XIRYU_HOME` set; in a
+command from the tables, `$XIRYU` means this checkout too.
 
 `xiryu.py` checks `XIRYU_KERNEL` / `XIRYU_TT` first, then selects the newer executable between `xiryu-kernel/target/release/` and `target/debug/` (the native `xiryu` binary from a release archive first uses the kernels next to itself; full order: README "Install → From source"). Missing tools give one line
 `[xiryu] ERROR: ...` and exit 2 — see `references/troubleshooting.md`.
@@ -78,48 +82,56 @@ Self-correction loop:
 ```bash
 # expect-exit: 1
 # expect-stdout: [xiryu] Scope: one fair 4-step lasso in the model
+XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
 python3 "$XIRYU/xiryu.py" check "$XIRYU/examples/poc_ltl/liveness_approval.xry"
 ```
 
 ```bash
 # expect-exit: 0
 # expect-stdout: [xiryu] Scope: bounded: runs of <= 3 steps from init
+XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
 python3 "$XIRYU/xiryu.py" check "$XIRYU/examples/poc_approval/approval.xry"
 ```
 
 ```bash
 # expect-exit: 1
 # expect-json: xiryu-check/v1
+XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
 python3 "$XIRYU/xiryu.py" check --json "$XIRYU/examples/poc_ltl/liveness_approval.xry"
 ```
 
 ```bash
 # expect-exit: 1
 # expect-stdout: evidence: the lowered .xry passed 1-step translation validation
+XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
 python3 "$XIRYU/xiryu.py" check --domain "$XIRYU/examples/declarative/order_flow.toml" "$XIRYU/examples/declarative/order_unsafe.dsl"
 ```
 
 ```bash
 # expect-exit: 1
 # expect-json: xiryu-domain-check/v1
+XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
 python3 "$XIRYU/xiryu.py" check --json --domain "$XIRYU/examples/declarative/order_flow.toml" "$XIRYU/examples/declarative/order_unsafe.dsl"
 ```
 
 ```bash
 # expect-exit: 1
 # expect-stdout: [xiryu] Scope: guard pack compose (2 check(s)), per unit, each check bounded at steps 0 (bmc)
+XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
 python3 "$XIRYU/xiryu.py" guard compose "$XIRYU/examples/guard/compose_unsafe" "$XIRYU/examples/guard/compose_safe"
 ```
 
 ```bash
 # expect-exit: 1
 # expect-json: xiryu-guard/v1
+XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
 python3 "$XIRYU/xiryu.py" guard --json compose "$XIRYU/examples/guard/compose_unsafe"
 ```
 
 ```bash
 # expect-exit: 1
 # expect-json: xiryu-trace-check/v1
+XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
 python3 "$XIRYU/xiryu.py" check "$XIRYU/examples/poc_ltl/liveness_approval.xry" > cex.txt
 python3 "$XIRYU/xiryu.py" trace check --json --from-cex "$XIRYU/examples/poc_ltl/liveness_approval.xry" cex.txt
 ```
@@ -131,14 +143,14 @@ python3 "$XIRYU/xiryu.py" trace check --json --from-cex "$XIRYU/examples/poc_ltl
 | :--- | :--- |
 | `python3 "$XIRYU/xiryu.py" check [--auto-steps [MAX]] [--domain NAME_OR_TOML] [--emit-xry PATH] [-v\|--verbose] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--reference-timeout S] [--reference-memory MiB] [--require-reference] <spec> [more ...]` | Verify specs (`.xry` directly, or via a Python DSFL under `domains/<name>/`, a declarative `.toml` schema path, `domains/<name>/domain.toml`, or built-in template `workflow` / `state_machine` / `protocol` / `cluster` / `config_policy` / `db_migration`). Python DSFLs run the acceptance gate (live or HMAC-cached unless `--no-cache`), check each spec with both the translator pipeline and `reference.py`, and prove the `.xry` 1-step equivalent to `semantics()`; gate failure or `DOMAIN MISMATCH` exits 2; reference over budget gives only a labelled 2-implementation verdict (`translator+semantics`), and only if TV passed and the spec is within the gate's size envelope (else `INCONCLUSIVE` exit 3, or exit 2 without TV); `--require-reference` refuses TV-only verdicts. Declarative `.toml` DSFLs lower through Path A (`.xry`) + Path B (`BSemantics`), run 1-step DRAT TV + explicit search across `bmc`/`induction`/`ltl`/`ltl_complete`. `--auto-steps` applies only to `induction` / `ltl_complete` (exit 2 on `mode bmc` domains such as `approval_flow` and `sql_migration`). `--full-trace` / `--json` / `--json-out` (see the agent contract above) also work with `--domain` (schema `xiryu-domain-check/v1`) |
 | `python3 "$XIRYU/xiryu.py" domain list / init / check / verify / new / extract / sql-extract` | Manage DSFLs: list domains & declarative templates, scaffold declarative `.toml` schemas (`domain init --template workflow\|state_machine\|protocol\|db_migration`), run acceptance/example gates (`domain check`), verify specs (`domain verify`), LLM-synthesize (`domain new`, or `domain new --declarative` for pure TOML), extract Compose/K8s/Terraform configs into `.dsl` (`domain extract`), or extract PostgreSQL/MySQL `migrations/*.sql` + optional `releases.toml`/`.json` into `.sqlm` (`domain sql-extract`) — see `references/domain-dsl.md` |
-| `python3 "$XIRYU/xiryu.py" meta [--depth N] <spec.xry>` or `python3 "$XIRYU/xiryu.py" meta --domain NAME_OR_TOML [--depth N \| --auto-steps [MAX]] [--jobs N] [--strict] [--verify-mutants-tv] [--no-reachability] <spec.dsl>` | Mutation test: on `.xry`, delete each `rule`/`assume`/`trans`/fairness line and set each `action` guard to `true` (`--depth N`: BMC re-check on induction `INCONCLUSIVE`). With `--domain` (declarative `.toml` DSFLs only), runs Base Verification Gate (1-step DRAT TV + explicit cross-check; `--depth`/`--auto-steps` ignored in fixed-bound `bmc`/`ltl`), pre-mutation BFS reachability sanity pass (`DEAD STATE (within <steps> steps)` / `DEAD ACTION (within <steps> steps)` in `bmc`, `is unreachable` / `can never fire` otherwise; skip with `--no-reachability`), and parallel pre-expansion domain mutations respecting `[keywords]` and trailing `#` comments (`when`/`=>` guard drop & conjunct drops, `apply` effect invocations, `deny`/`assume`/`rule`/`fair*`/`kind="assume"` macro removal, extracted config flag flips & `cfg_*_replicas` decrement) |
+| `python3 "$XIRYU/xiryu.py" meta [--depth N] <spec.xry>` or `python3 "$XIRYU/xiryu.py" meta --domain NAME_OR_TOML [--depth N \| --auto-steps [MAX]] [--jobs N] [--strict] [--verify-mutants-tv] [--no-reachability] <spec.dsl>`; both forms also take `[--check-properties] [--traceability] [--json-out PATH] [--check-liveness-support] [--check-reachability]` | Optional checks (both forms): `--check-properties` (alias `--strengthen-properties`) checks that each property is not trivial by strengthening it and checking that its antecedent is reachable (`# meta:allow-stronger` exempts a property); `--traceability` prints Constraint <-> Requirement traceability tables; `--json-out PATH` (alias `--traceability-json`) writes the meta and traceability report as JSON; `--check-liveness-support` (`ltl` / `ltl_complete` only, otherwise `ERROR` exit 2) disables each action guard in turn to check that it supports liveness; `--check-reachability` runs a DRAT-certified bounded action reachability check on `.xry` (with `--domain` the reachability pass runs by default, and combining it with `--no-reachability` is an `ERROR`). Mutation test: on `.xry`, delete each `rule`/`assume`/`trans`/fairness line and set each `action` guard to `true` (`--depth N`: BMC re-check on induction `INCONCLUSIVE`). With `--domain` (declarative `.toml` DSFLs only), runs Base Verification Gate (1-step DRAT TV + explicit cross-check; `--depth`/`--auto-steps` ignored in fixed-bound `bmc`/`ltl`), pre-mutation BFS reachability sanity pass (`DEAD STATE (within <steps> steps)` / `DEAD ACTION (within <steps> steps)` in `bmc`, `is unreachable` / `can never fire` otherwise; skip with `--no-reachability`), and parallel pre-expansion domain mutations respecting `[keywords]` and trailing `#` comments (`when`/`=>` guard drop & conjunct drops, `apply` effect invocations, `deny`/`assume`/`rule`/`fair*`/`kind="assume"` macro removal, extracted config flag flips & `cfg_*_replicas` decrement) |
 | `python3 "$XIRYU/xiryu.py" structure [--domain D] [--checks LIST] [--terminal EXPR] [--conserve INT_EXPR] [--monotone EXPR] [--symmetry V1:W1,...] [--actions ACT1,ACT2,...] [--max-states N] [--strict] <spec>` | Mathematical structural content auditor (`xiryu-forge/structure_audit.py`; supports both declarative `.toml` DSFLs and accepted Python DSFLs such as `sql_migration` and `approval_flow` via `domain_engine.translate_domain_spec_gated`, enforcing live/HMAC-cached `domain check` gate + 1-step DRAT `domain_tv` + `reference` parse/semantics validation while skipping `reference.evaluate()` explicit BFS search since `structure` audits the certified `.xry` LTS directly, plus DRAT vacuity check): DRAT-certifies 6 pillars — `coverage` (1-state guard partition + reachable BFS deadlocks over expanded states excluding `--terminal`), `determinism` (3-state intra-action + pairwise `DISJOINT`/`CONFLUENT OVERLAP`/`CONFLICT`), `idempotence` (`stutter: {action}({action}(s)) == {action}(s)` vs `dedup-guarded` vs `mixed stutter/dedup-guarded` vs `NON-IDEMPOTENT`), `commutativity` (5-state DRAT diamond + enablement symmetry: `COMMUTES (diamond + universal enablement, DRAT-certified)`, `COMMUTES (diamond + universal enablement; vacuously empty 2-step composition, DRAT-certified)`, or `COMMUTES (DRAT diamond + reachable enablement)` vs `DIAMOND-SAFE (order-dependent enablement: ...)` — note symbolic `universal enablement` checks all states satisfying static `assume`/`rule` constraints including `[unreachable from init]` states (`invariant`/`forbid` do not constrain `structure`'s state space), so an unreachable order-dependent witness yields `DIAMOND-SAFE` and exits `1` under `--strict` unless excluded by `assume`/`rule` — vs `DIAMOND-SAFE (enablement unverified: BFS truncated at --max-states=N)` vs `NON-COMMUTATIVE`; `> 16` actions require `--actions`), `scc` (iterative Tarjan SCC & terminal / non-initial absorbing `TRAP SCC` such as irreversible `drop_column` `err_rw` traps, `--max-states` default `50000`), and repeatable 1-step inductive DRAT obligations `--conserve`, `--monotone`, `--symmetry` (incl. `pool[i]:pool[j]` slot pairs) |
-| `python3 "$XIRYU/xiryu.py" refine [--domain D] [--design-domain D1] [--req-domain D2] <design> <requirements> <map.txt>` | Check stuttering safety refinement between `.xry` or declarative `.dsl` specs (pure `.xry`, both declarative, or mixed `.dsl` <-> `.xry`; runs 1-step DRAT TV on declarative specs first and formats counterexamples with domain labels; Python DSFLs exit `2`; see `docs/refinement.en.md`) |
+| `python3 "$XIRYU/xiryu.py" refine [--domain D] [--design-domain D1] [--req-domain D2] [--check-deadlock-free [--terminal EXPR ...] [--max-states N]] [--check-liveness [--liveness-steps N]] <design> <requirements> <map.txt>` | Check stuttering safety refinement between `.xry` or declarative `.dsl` specs (pure `.xry`, both declarative, or mixed `.dsl` <-> `.xry`; runs 1-step DRAT TV on declarative specs first and formats counterexamples with domain labels; Python DSFLs exit `2`; see `docs/refinement.en.md`). `--check-deadlock-free` (alias `--check-enabledness`) also checks that every legal design state that is not terminal has a valid successor (DRAT-certified CEGAR; `--terminal EXPR`, repeatable and OR-ed, marks intended terminal states; `--max-states N`, default 50000, bounds the CEGAR iterations, and running past it is an `ERROR` without a verdict); a dead state is `REFINEMENT VIOLATION: DeadlockFree` (exit 1). `--check-liveness` (requirements in `mode ltl` / `ltl_complete` only, otherwise `SPEC ERROR`) checks the requirements' `eventually` / `always_eventually` goals, pulled back through the map, on the design with `ltl_complete`, raising `steps` up to `--liveness-steps N` (default: the larger of 16 and the specs' `steps`); a fair lasso is `REFINEMENT VIOLATION: Liveness` (exit 1), no conclusion within the bound is an `ERROR` (exit 2). `--terminal` without `--check-deadlock-free`, or `--liveness-steps` without `--check-liveness`, is an `ERROR` (exit 2) |
 | `python3 "$XIRYU/xiryu.py" prove <proof.xrytt>` or `python3 "$XIRYU/xiryu.py" prove (--equiv \| --implies) "<lhs>" "<rhs>" [--nat-var NAME=LO..HI ...] [--domain D] [--name NAME] [-o OUT.xrytt]` | Type-check every `(def ...)` in `<proof.xrytt>` with `xiryu-tt` (incl. unbounded $\forall n \in \mathbb{N}$ inductive proofs like `examples/tt_universal/universal_invariants.xrytt`), or synthesize and `xiryu-tt`-certify a nested-`NatRec` equivalence/implication proof: up to 6 free boolean params without `--nat-var`, or repeatable `--nat-var NAME=LO..HI` (`0 <= LO <= HI <= 16`, total case-split domain $2^b \cdot \prod (hi_i - lo_i + 1) \le 256$, literals `0..64`, `+`, `*`, `Nat` comparisons `==`/`!=`/`<`/`<=`/`>`/`>=`, `type = "int"` macro params, strict `Bool` vs `Nat` separation, rejecting `-` on `Nat` with `exit 2`, proving universal `Nat` theorems under explicit `LO <= x <= HI` range premises `(Pi ... (Eq Nat (App bimp B_all ...) (Succ Zero)))` where `B_all` checks `le_nat x HI` and, when `LO > 0`, `le_nat LO x`, printing `Assumed Nat bounds (theorem premise): ...` on stdout without clamping `Nat`); expands declarative `[exprs.*]` and propositional `[properties.*]` macros with `--domain` |
 | `python3 "$XIRYU/xiryu.py" forge <requirements.md> [-o out.xry] [--llm-cmd "CMD"]` | Pipe a prompt + requirements to an LLM CLI (default `claude -p`), write its output as `.xry`, then `check` it |
 | `python3 "$XIRYU/xiryu.py" trace check [--jsonl \| --from-cex] [--json] [--json-out PATH] [--expect-violation] [--no-check-init] <spec.xry> <trace\|->` | Check one runtime trace (JSON `{"steps":[{"state":{...},"action":...}],"loop_start":...}`, JSONL, or a `check` counterexample with `--from-cex`, diff-compressed or `--full-trace`) against a `.xry` spec in pure Python: `CONFORMS` 0, `PROPERTY_VIOLATED` 1 (flipped by `--expect-violation`), errors 2, `INVALID_TRACE` 5 (the trace is not a run of the spec). Not a proof; `xiryu.py` only (not in the native binary yet) |
 
-There are no other flags. `forge` calls a real LLM by default; only run it if the user wants that,
+Each row lists every flag of its command; there are no other flags (`tests/test_skill_contract.py` checks the rows against `--help` both ways). Not covered by this table: the flags of the `domain` subcommands (`references/domain-dsl.md`, or `domain <sub> --help`), every flag of `guard` (`docs/guard.en.md`; the agent contract above lists the common ones), and `trace refine`, `trace attest` and `conformance` (README "Results and exit codes"). `forge` calls a real LLM by default; only run it if the user wants that,
 and review the generated spec yourself — it is untrusted output.
 
 ## 2. Results and exit codes — quote the status line, not just the exit code
@@ -149,7 +161,7 @@ With several specs in one `check` (plain or `--domain`), each spec's result or e
 | :--- | :--- | :---: | :--- |
 | check / forge | `VERIFIED` | 0 | Kernel accepted every UNSAT proof. Scope is in `Detail:`: `VERIFIED UP TO N STEPS (BMC)`, `INFINITE-STEP VERIFIED (k-Induction)`, `NO LASSO WITHIN N STEPS (bounded LTL)`, `INFINITE-STEP VERIFIED (complete LTL, steps=N)` |
 | | `VIOLATION` | 1 | Counterexample trace from `init` (solver model checked against every CNF clause, not kernel-checked); ltl traces have exactly N transitions, not necessarily the shortest lasso |
-| | `SPEC ERROR` (stderr) | 2 | Invalid `.xry` (`SPEC ERROR: <file>:<line>: ...`); nothing verified (`forge`: `[forge] Generated .xry is invalid: ...`) |
+| | `SPEC ERROR` (stderr) | 2 | Invalid `.xry` (`SPEC ERROR: <file>:<line>: ...`; an error not tied to one line, such as a `mode bmc` spec with no `forbid` / `invariant`, prints only `SPEC ERROR: <msg>`, without the file name); nothing verified (`forge`: `[forge] Generated .xry is invalid: ...`) |
 | | `ERROR` (stderr) | 2 | Missing cadical/kernel, unreadable file, solver/kernel failure (bad exit, invalid SAT model, killed); forge: unreadable requirements, unwritable `-o`, empty `--llm-cmd`, LLM command not found/failed |
 | | `INCONCLUSIVE` | 3 | induction: nothing bad within `steps`, but the inductive step failed; trace = CTI (add helper `invariant` / `forbid` or raise `steps`). ltl_complete: no fair lasso within `steps`, but completeness not reached; raise `steps` |
 | | `VACUOUS` | 3 | `init` + `rule`/`assume`s contradictory, or (ltl modes) no fair infinite run within `steps` (kernel-certified): VERIFIED would be meaningless |

@@ -80,7 +80,9 @@ class Case:
     creates: str | None = None  # file (relative to the work dir) the run must write
     empty_stdout: bool = False
     compare: bool = False  # phase C: stdout and exit code must equal `python3 xiryu.py <argv>`
-    heavy: bool = False  # phase C: runs a Python DSFL gate (10-20 s on a cold gate cache); left out by --quick
+    # phase C: runs a Python DSFL gate; left out by --quick. Cold gate cache: about 10 s to over a minute natively
+    # (host and gate dependent), 116-118 s per sql_migration gate under Rosetta 2 (docs/e2e-tests.en.md).
+    heavy: bool = False
     # phase C with --emulated: run these cases in its place (EMULATED_SUBSTITUTES; listed in the notes)
     emulated: tuple["Case", ...] | None = None
 

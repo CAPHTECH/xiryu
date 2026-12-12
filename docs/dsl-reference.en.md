@@ -4,7 +4,9 @@
 
 One directive per line; `#` starts a comment (both full-line comments and trailing `# ...` comments are allowed on all `.xry` lines, including `include` and `action` lines — on `include` lines, a trailing `#` comment must be preceded by whitespace such as `include path.xry # comment`, whereas an unseparated `#` inside a path like `include foo#bar.xry` raises `SPEC ERROR` — though control characters and Unicode line separators remain forbidden everywhere). Anything that does not
 parse is a spec error with a 1-based line number: `[xiryu] SPEC ERROR: <file>:<line>: <msg>` (or `line N: <msg>`
-when reading from stdin / in-memory text) on stderr, exit 2, nothing verified.
+when reading from stdin / in-memory text) on stderr, exit 2, nothing verified. An error about the whole spec rather
+than one line (for example `mode bmc` with no `forbid` / `invariant`) is `[xiryu] SPEC ERROR: <msg>`, without the
+file name.
 
 ### Directives
 * `include <relative_path>` — Includes another `.xry` file resolved relative to the including file's directory

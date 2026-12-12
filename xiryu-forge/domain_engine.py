@@ -4118,8 +4118,9 @@ def format_reference_witness(witness: list[dict], title: str = REFERENCE_WITNESS
     return "\n".join(lines)
 
 
-# `[xiryu] Assurance: <level> (<explanation>)`, printed for every domain result right after the
-# Result line. <level> is machine-greppable; exit codes do not depend on it.
+# `[xiryu] Assurance: <level> (<explanation>)`, printed for every cross-checked domain result
+# (DomainVerifyResult) right after the Result line; a REJECTED passthrough (a plain runner result) has none.
+# <level> is machine-greppable; exit codes do not depend on it.
 ASSURANCE_LINES = {
     "tv+reference": "translator+semantics+evaluate (translator, semantics() and evaluate() agree on this spec)",
     "reference": (

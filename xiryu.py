@@ -86,7 +86,8 @@ from runner import XiryuError, _read_input, print_check_result, run_pipeline, ru
 #                verdict only if translation validation passed (Result line suffixed "(2-implementation
 #                agreement; explicit reference skipped)", `[xiryu] Assurance: translator+semantics`),
 #                INCONCLUSIVE 3 under --require-reference or outside the gate's size envelope,
-#                otherwise no verdict (ERROR 2). Every domain result has an `[xiryu] Assurance:` line.
+#                otherwise no verdict (ERROR 2). Every cross-checked domain result has an `[xiryu] Assurance:`
+#                line; a kernel REJECTED (4) is passed through without one (domain_engine.print_domain_check_result).
 #   meta:        0 every mutant caught (with --domain: base VERIFIED, at least one check executed and no
 #                SURVIVED without # meta:allow-redundant),
 #                1 otherwise (base VIOLATION, WARN/UNDECIDED in .xry mode, any SURVIVED without

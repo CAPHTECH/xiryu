@@ -168,6 +168,63 @@ def flag_problems(block: str, help_texts: dict[str, str]) -> list[str]:
     return problems
 
 
+# Section 1 ("## 1. Commands") says each row lists every flag of its command (Issue #76).
+SECTION1_COMMANDS = ("check", "meta", "structure", "refine", "prove", "forge", "trace check")
+_FLAG = re.compile(r"(?<![\w-])(--?[A-Za-z][\w-]*)")
+
+
+def help_option_groups(help_text: str) -> list[tuple[str, ...]]:
+    """Option strings of each argparse action in `--help` (one tuple per action, `-h/--help` left out).
+
+    argparse indents option lines by two spaces and their wrapped help text further, so only two-space
+    lines are read; run `--help` with a wide `COLUMNS` so that no option line wraps.
+    """
+    groups = []
+    for ln in help_text.splitlines():
+        if not re.match(r"^  -", ln):
+            continue
+        head = re.split(r"\s{2,}", ln.strip(), maxsplit=1)[0]
+        opts = tuple(part.split()[0] for part in head.split(", "))
+        if opts != ("-h", "--help"):
+            groups.append(opts)
+    return groups
+
+
+def section1_rows(text: str) -> dict[str, str]:
+    """{command: first-cell text of its rows} for the section 1 command table."""
+    sec = text.split("## 1. Commands", 1)[1].split("\n## 2.", 1)[0]
+    rows: dict[str, str] = {}
+    for ln in sec.splitlines():
+        if not ln.startswith("| `python3"):
+            continue
+        first = re.split(r"(?<!\\)\|", ln.strip().strip("|"))[0]
+        m = re.match(r'\s*`python3 "\$XIRYU/xiryu.py" (trace check|[a-z]+)', first)
+        if m and m.group(1) in SECTION1_COMMANDS:
+            rows[m.group(1)] = rows.get(m.group(1), "") + first
+    return rows
+
+
+def section1_flag_problems(text: str, help_texts: dict[str, str]) -> list[str]:
+    """Every documented flag exists, and every flag of the parser is documented (one of its spellings)."""
+    problems = []
+    rows = section1_rows(text)
+    for cmd in SECTION1_COMMANDS:
+        if cmd not in rows:
+            problems.append(f"section 1 has no row for `{cmd}`")
+            continue
+        documented = set(_FLAG.findall(rows[cmd]))
+        groups = help_option_groups(help_texts[cmd])
+        if not groups:
+            problems.append(f"`{cmd} --help` lists no option")
+        known = {o for g in groups for o in g}
+        for flag in sorted(documented - known):
+            problems.append(f"section 1: `{cmd}` has no flag {flag}")
+        for g in groups:
+            if not documented & set(g):
+                problems.append(f"section 1: `{cmd}` flag {' / '.join(g)} is not documented")
+    return problems
+
+
 def example_blocks(block: str) -> list[tuple[dict[str, str], str]]:
     out = []
     for body in re.findall(r"```bash\n(.*?)```", block, flags=re.S):
@@ -177,7 +234,9 @@ def example_blocks(block: str) -> list[tuple[dict[str, str], str]]:
 
 
 def run_example(body: str, cwd: Path) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "XIRYU": str(REPO)}
+    # A fresh shell (Issue #76): only XIRYU_HOME is set; each block must set XIRYU itself.
+    env = {k: v for k, v in os.environ.items() if k != "XIRYU"}
+    env["XIRYU_HOME"] = str(REPO)
     return subprocess.run(
         ["bash", "-c", body.replace("python3 ", f'"{sys.executable}" ')],
         cwd=str(cwd),
@@ -257,6 +316,8 @@ class SkillContractTest(unittest.TestCase):
             "trace check": run_cli("trace", "check", "--help").stdout,
             "guard": run_cli("guard", "--help").stdout,
         }
+        wide = {**os.environ, "COLUMNS": "1000"}
+        cls.help_section1 = {cmd: run_cli(*cmd.split(), "--help", env=wide).stdout for cmd in SECTION1_COMMANDS}
 
     @classmethod
     def tearDownClass(cls):
@@ -272,6 +333,9 @@ class SkillContractTest(unittest.TestCase):
 
     def test_command_flags_exist(self):
         self.assertEqual(flag_problems(self.block, self.help), [])
+
+    def test_section1_flags_match_parsers(self):
+        self.assertEqual(section1_flag_problems(self.text, self.help_section1), [])
 
     def test_examples_run_as_documented(self):
         blocks = example_blocks(self.block)
@@ -343,6 +407,26 @@ class SkillContractTest(unittest.TestCase):
             with self.subTest(mutation=label):
                 self.assertNotEqual(mutated, self.block, "mutation did not apply")
                 self.assertNotEqual(validate(mutated), [], label)
+        # Section 1 (Issue #76): an undocumented parser flag, a flag the parser does not have, a missing row.
+        section1_mutations = {
+            "undocumented meta flag": self.text.replace("[--traceability] [--json-out PATH]", "[--json-out PATH]", 1),
+            "undocumented refine flag": self.text.replace(
+                "[--check-deadlock-free [--terminal EXPR ...] [--max-states N]]", "[--terminal EXPR ...] [--max-states N]"
+            ),
+            "nonexistent refine flag": self.text.replace("[--check-liveness [--liveness-steps N]]",
+                                                         "[--check-liveness [--liveness-steps N]] [--bogus]"),
+            "dropped forge row": self.text.replace('| `python3 "$XIRYU/xiryu.py" forge ', "| `forge ", 1),
+        }
+        for label, mutated in section1_mutations.items():
+            with self.subTest(mutation=label):
+                self.assertNotEqual(mutated, self.text, "mutation did not apply")
+                self.assertNotEqual(section1_flag_problems(mutated, self.help_section1), [], label)
+        # A block that relies on XIRYU from an earlier block fails in a fresh shell (Issue #76).
+        marks0, body0 = example_blocks(self.block)[1]
+        stripped = "\n".join(ln for ln in body0.splitlines() if not ln.startswith('XIRYU="')) + "\n"
+        self.assertNotEqual(stripped, body0, "prelude line not found")
+        with tempfile.TemporaryDirectory() as td:
+            self.assertNotEqual(example_problems(marks0, run_example(stripped, Path(td))), [])
         # A drifted example expectation is caught when the example runs.
         marks, body = example_blocks(self.block)[1]
         with tempfile.TemporaryDirectory() as td:
