@@ -1,10 +1,12 @@
 name: CI
 
 # Two tiers (docs/ci.en.md):
-#   * pull_request: light, fast checks only (pr-light, verify-lean, and verify-tcb when the PR touches
-#     xiryu-kernel/, xiryu-proof/ or .github/workflows/; fail-safe: if the path filter fails, it runs).
-#   * push to main / workflow_dispatch: the complete verification set (every job below except the PR-only
-#     ones). Integration-only failures surface on main.
+#   * pull_request and push to main: light, fast checks only (pr-light, verify-lean, and verify-tcb; on a PR
+#     verify-tcb runs only when the PR touches xiryu-kernel/, xiryu-proof/ or .github/workflows/; fail-safe: if
+#     the path filter fails, it runs).
+#   * workflow_dispatch (Actions → CI → Run workflow), started at QA time: the complete verification set
+#     (every job below except pr-light and the PR path filter), including the macOS full suite.
+#     Integration-only failures surface at QA, not on each merge.
 # No scheduled (cron) trigger, by policy.
 on:
   push:
@@ -16,8 +18,8 @@ on:
 permissions:
   contents: read
 
-# A newer push to main cancels the older main run, so main is verified in batches: a green run covers the
-# state of its commit, not each intermediate commit (docs/ci.en.md, "Red main").
+# A newer run of the same event and ref cancels the older one: a green run covers the state of its commit, not
+# each intermediate commit (docs/ci.en.md, "Red main").
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
@@ -60,8 +62,9 @@ jobs:
 
   pr-light:
     name: PR Light (Rust tests, Linux build, Python smoke)
-    # PR only. The full Python suites, DSFL gates, Windows and the 5-platform release build run on main.
-    if: github.event_name == 'pull_request'
+    # PRs and pushes to main. The full Python suites, DSFL gates and Windows run only at QA (workflow_dispatch),
+    # which runs the complete set instead of this job.
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -133,7 +136,7 @@ jobs:
 
   verify-tcb:
     name: TCB extras (xiryu-tt vs Lean differential test)
-    # PRs that touch the TCB or the workflows (or whose path filter failed), and every main push / dispatch.
+    # PRs that touch the TCB or the workflows (or whose path filter failed), every main push and QA dispatch.
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.tcb != 'false') }}
     runs-on: ubuntu-latest
@@ -177,8 +180,8 @@ jobs:
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      # `XIRYU_REQUIRE_CADICAL=1 cargo test` for the kernels runs in pr-light on every PR and in
-      # verify-suite / full-suite on main, so this job only builds the release xiryu-tt it compares.
+      # `XIRYU_REQUIRE_CADICAL=1 cargo test` for the kernels runs in pr-light on every PR and main push, and in
+      # verify-suite / full-suite at QA, so this job only builds the release xiryu-tt it compares.
       - name: Build release xiryu-tt
         working-directory: xiryu-kernel
         run: cargo build --release --bin xiryu-tt
@@ -191,7 +194,8 @@ jobs:
 
   verify-suite:
     name: Fast Unittest Suite & TV
-    if: github.event_name != 'pull_request'
+    # QA tier: Actions → CI → Run workflow only.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -291,7 +295,8 @@ jobs:
 
   verify-gates:
     name: All 11 DSFL Domain Gates
-    if: github.event_name != 'pull_request'
+    # QA tier: Actions → CI → Run workflow only.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -395,8 +400,8 @@ jobs:
 
   full-suite:
     name: Full Test Suite
-    # Main tier: every push to main and Actions → CI → Run workflow (no scheduled runs).
-    if: github.event_name != 'pull_request'
+    # QA tier: Actions → CI → Run workflow only (not on PRs or pushes to main; no scheduled runs).
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -564,7 +569,8 @@ jobs:
 
   verify-windows:
     name: Native Windows Smoke (x86_64-pc-windows-msvc)
-    if: github.event_name != 'pull_request'
+    # QA tier: Actions → CI → Run workflow only.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -759,8 +765,8 @@ jobs:
 
   full-suite-windows:
     name: Full Windows Test Suite (${{ matrix.mode }})
-    # Main tier: every push to main and Actions → CI → Run workflow (no scheduled runs).
-    if: github.event_name != 'pull_request'
+    # QA tier: Actions → CI → Run workflow only (not on PRs or pushes to main; no scheduled runs).
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:

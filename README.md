@@ -448,13 +448,13 @@ The CaDiCaL round-trip test in `cargo test` is skipped (with a `SKIP:` message) 
 GitHub Actions CI is tiered ([docs/ci.en.md](docs/ci.en.md) is the reference: jobs, local commands, what to do when
 `main` is red). There are no scheduled runs.
 
-* **Pull requests** (`.github/workflows/ci.yml`) run only a light tier: `pr-light` (`XIRYU_REQUIRE_CADICAL=1 cargo test`
+* **Pull requests and pushes to `main`** (`.github/workflows/ci.yml`) run only a light tier: `pr-light` (`XIRYU_REQUIRE_CADICAL=1 cargo test`
   for `xiryu-kernel`, `cargo test --workspace` for `xiryu-forge-rs`, one Linux `cargo build --release`, and the Python
   smoke subset `python3 tests/run_tests.py --smoke` in both modes with `skipped=0`), `verify-lean` (the Lean proofs),
-  and `verify-tcb` (the `xiryu-tt` vs Lean differential test) only when the PR touches `xiryu-kernel/`,
-  `xiryu-proof/` or `.github/workflows/` (or when that path filter fails). `.github/workflows/guard-action.yml` (a smoke
+  and `verify-tcb` (the `xiryu-tt` vs Lean differential test; on a PR only when it touches `xiryu-kernel/`,
+  `xiryu-proof/` or `.github/workflows/`, or when that path filter fails). `.github/workflows/guard-action.yml` (a smoke
   test of the `guard` composite action) also runs on every pull request.
-* **Every push to `main`** (and **Actions → CI → Run workflow** on any branch) runs the complete set: exact-hash
+* **QA: Actions → CI → Run workflow** (on `main` or any branch, started by hand) runs the complete set: exact-hash
   Cargo-cached `XIRYU_REQUIRE_CADICAL=1 cargo test` + `cargo build --release` (no broad `restore-keys` fallback on `target/`),
   `python3 tests/run_tests.py --fast` in both modes (`skipped=0`), DSFL gate unit smoke checks
   (`test_domain_dsl.py -k GateUnitTest`), targeted 1-step DRAT translation validation tests (`test_domain_tv.py`),
@@ -462,9 +462,10 @@ GitHub Actions CI is tiered ([docs/ci.en.md](docs/ci.en.md) is the reference: jo
   `protocol`, `cluster`, `config_policy`, `db_migration`, `order_flow.toml`, `peterson_dsl.toml`,
   `approval_declarative.toml` — plus bounded `approval_flow` and `sql_migration`), the Lean proofs, the `xiryu-tt`
   differential test, the exhaustive `full-suite` job (`python3 tests/run_tests.py`, full `domain check approval_flow`
-  & `domain check sql_migration`, and `tests/differential`), the native Windows jobs (`verify-windows`,
-  `full-suite-windows`) and, in `.github/workflows/release.yml`, the 5-platform release build with its archive checks
-  (build only; publishing needs a `v*` tag). `full-suite-macos` runs only when CI is started by hand.
+  & `domain check sql_migration`, and `tests/differential`), `full-suite-macos`, and the native Windows jobs
+  (`verify-windows`, `full-suite-windows`). No full suite runs on a pull request or a push to `main`.
+* **Every push to `main`** also runs `.github/workflows/release.yml`: the 5-platform release build with its archive
+  checks (build only; publishing needs a `v*` tag).
 * A release build on a pull request branch runs only when started by hand (**Actions → Release → Run workflow** with
   the tag left empty: the five builds run and nothing is published).
 

@@ -1,6 +1,6 @@
 name: Release
 
-# Main tier (docs/ci.en.md): the 5-platform build + archive smoke tests run on every push to main (build only, no
+# docs/ci.en.md: the 5-platform build + archive smoke tests run on every push to main (build only, no
 # publishing), on `v*` tags (build + publish) and on workflow_dispatch (publish only with a tag). Pull requests do
 # not run this workflow; to check a packaging change before merge, run it by hand on the branch (Actions → Release
 # → Run workflow, tag empty): the builds run and nothing is published. No scheduled trigger.

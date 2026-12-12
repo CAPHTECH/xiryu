@@ -37,7 +37,7 @@ REPO = TESTS_DIR.parent
 HEAVY_MODULES = frozenset({"test_domain_dsl", "test_domain_tv"})
 # PR-tier smoke subset (`--smoke`, docs/ci.en.md): CLI / skill / output-contract tests and unit tests that are
 # cheap on a CI runner. Entries are test-ID prefixes (`module` or `module.Class`). Everything else runs only in the
-# main-tier jobs (`--fast`, the full suite) after merge. Keep out: live DSFL gates and modules that trigger the
+# QA-tier jobs (`--fast`, the full suite; CI started by hand). Keep out: live DSFL gates and modules that trigger the
 # sql_migration gate pre-warm (SQL_MIGRATION_PREWARM_MODULES), showcase end-to-end, differential / randomized
 # tests and any single test that takes more than a few seconds. Every entry must match at least one test.
 SMOKE_TESTS = (
