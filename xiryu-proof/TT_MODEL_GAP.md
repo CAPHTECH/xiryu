@@ -260,7 +260,7 @@ or letting the successor wrap at overflow each failed the new assertion (`wrong 
 exit 1). This covers universe terms only. The remaining depth-three properties are open.
 
 Three more experiments with `--paths lifo` and the same memory limit each timed out after 120 s
-amid other test runs. No Kani result is claimed for these cases.
+amid other test runs. No result is claimed for these direct runs.
 
 | Experiment | Unwind |
 |---|---:|
@@ -274,6 +274,40 @@ against the matching equality and against `Eq Nat 0 1`. Eight used the triple la
 `shadowed_binder_cannot_coerce_types` at universe 0 or 1 with the names x and y in either order,
 checking both the genuine type and the attempted coercion. These sample checks do not establish
 soundness for every AST through depth three.
+
+### Unbound successor terms (#37)
+
+The direct depth-three run above timed out. Splitting at the call to `check` gives two
+small proofs. Run both, with the usual CBMC exploration mode.
+
+```sh
+cd xiryu-kernel
+(ulimit -v 14000000
+ for h in prove_unbound_leaf prove_unbound_succ; do
+   cargo kani --features kani-unbound-succ --bin xiryu-tt --exact \
+     --harness "kani_proofs::$h" --output-format terse || exit 1
+ done)
+```
+
+* `prove_unbound_leaf` (unwind 2) runs the real `check(Var v, Nat)` and `infer` for
+  v ∈ {x, y}, empty context and definitions, and fresh counter 0. It proves the result
+  is `Err` with the empty message produced by the existing formatting stub, and the
+  counter stays at 0. Both names reached the rejection (2/2 covers).
+* `prove_unbound_succ` (unwind 3) runs `infer(Succⁿ(Var v))` for n ∈ {1, 2, 3} and
+  the same two names and initial state. It replaces `check` with a stub that asserts
+  every leaf precondition and returns that same error without changing the counter.
+  Inference rejects all six inputs and leaves the counter at 0. Each name reached
+  the stub and each depth reached rejection (5/5 covers).
+
+Kani 0.68.0 with CBMC 6.11.0 reported 7.64 s for the leaf and 11.83 s for the caller.
+Kani verifies each harness independently. The correspondence between the stub and
+the leaf proof was checked by hand. The cover checks show reachability only. They
+give no guarantee about call counts. The map and display limitations above still
+apply. This establishes no general result for other terms of depth three.
+
+Calibration in separate copies failed as expected (exit 1) when the caller ignored
+the check result or passed `Zero` in place of `Nat`, and when the leaf checker accepted
+a variable or inferred `Nat` for an unbound variable.
 
 ### Earlier split bounded-soundness experiments (#37)
 

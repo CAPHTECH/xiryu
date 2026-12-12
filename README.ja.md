@@ -431,6 +431,9 @@ CI で [tests/test_tcb_budget.py](tests/test_tcb_budget.py) を実行し、カ�
 
    [追加の Kani 検証](xiryu-proof/TT_MODEL_GAP.md#symbolic-universe-levels-37)では、空の文脈で `usize` のすべての組を調べます。
    `check(Type u, Type v)` が受理するのは `u < MAX` かつ `v = u + 1` の場合に限ります。
+   [別の2件の Kani 検証](xiryu-proof/TT_MODEL_GAP.md#unbound-successor-terms-37)では、空の文脈で
+   `Succⁿ(Var v)`（n = 1〜3、v ∈ {x, y}）を拒否することを調べます。呼び出し側の検証では、
+   変数の型検査を別途検証した結果に基づいてスタブに置き換えます。
 
    Kani は、これらのハーネスが通るコードでのパニックと算術オーバーフローも検査します。`verify()`（追加・削除のループ）、
    CNF/DRAT のパーサ、`main`、上記以外の `xiryu-tt` の `infer`/`check`/`def_eq` は**対象外**で、これらはテスト
