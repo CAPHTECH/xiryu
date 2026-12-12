@@ -271,9 +271,14 @@ def _decode_model(assignment: dict[int, bool], compiled: CompiledCNF) -> tuple[l
     return trace, (starts[0] if starts else None)
 
 
+def _kernel_confirms_unsat(stdout: str) -> bool:
+    """Match Rust solver.rs: require a complete confirmation line after a successful exit."""
+    return any(line.strip() in ("VERIFIED", "VERIFIED (UNSAT)") for line in stdout.split("\n"))
+
+
 def _solve_and_certify(compiled: CompiledCNF) -> tuple[str, list[dict] | None, int | None, str]:
     """("SAT", trace, loop_start, "") | ("UNSAT", None, None, kernel stdout) |
-    ("REJECTED", None, None, kernel stderr).
+    ("REJECTED", None, None, rejection reason).
 
     "SAT" is returned only for a model that satisfies every clause of `compiled`.
     "UNSAT" is returned only after the kernel accepted CaDiCaL's DRAT proof for the
@@ -302,7 +307,9 @@ def _solve_and_certify(compiled: CompiledCNF) -> tuple[str, list[dict] | None, i
         kernel = _require_kernel(KERNEL_BIN, "xiryu-kernel")
         code, out, err = _run_tool([kernel, "-", str(drat_path)], "xiryu-kernel", input_bytes=data)
         if code == 0:
-            return "UNSAT", None, None, out.strip()
+            if _kernel_confirms_unsat(out):
+                return "UNSAT", None, None, out.strip()
+            return "REJECTED", None, None, "xiryu-kernel exited 0 without VERIFIED confirmation"
         # 1: the proof does not establish UNSAT. 2: the DRAT file cannot be read or does not
         # parse (the CNF is our own compiled bytes). Both are a refused certificate.
         if code in (1, 2):

@@ -18,7 +18,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import EXAMPLES, REPO, requires_cadical, requires_kernel  # noqa: E402
+from helpers import EXAMPLES, REPO, make_python_exe, requires_cadical, requires_kernel, run_cli  # noqa: E402
 
 import bmc_compiler as bc  # noqa: E402
 import declarative_domain as dd  # noqa: E402
@@ -99,6 +99,47 @@ class RustForgeContractTest(unittest.TestCase):
 @requires_kernel
 @requires_rust_forge
 class VerifyAndTVParityTest(unittest.TestCase):
+    def test_kernel_confirmation_for_core_structure_and_translation_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            kernel = make_python_exe(
+                Path(td), "kernel",
+                "import os, sys\n"
+                "if sys.argv[1:] == ['--protocol']:\n"
+                "    print('xiryu-kernel protocol 2')\n"
+                "    sys.exit(0)\n"
+                "sys.stdin.buffer.read()\n"
+                "sys.stdout.write(os.environ['KERNEL_OUTPUT'])\n"
+                "sys.exit(int(os.environ['KERNEL_EXIT']))\n",
+            )
+            spec = Path(td) / "safe.xry"
+            spec.write_text("mode bmc\nsteps 1\nvar a\ninit not a\naction stay: true => (next.a <-> a)\nforbid a\n", encoding="utf-8")
+            for mode in ("python", "rust"):
+                with _backend(mode):
+                    for output, code, accepted in (
+                        ("VERIFIED\n", 0, True),
+                        ("log\n  VERIFIED (UNSAT)  \r\nend\n", 0, True),
+                        ("", 0, False),
+                        ("NOT VERIFIED\n", 0, False),
+                        ("VERIFIED\n", 1, False),
+                    ):
+                        env = dict(os.environ, XIRYU_KERNEL=str(kernel), KERNEL_OUTPUT=output, KERNEL_EXIT=str(code))
+                        with self.subTest(mode=mode, output=output, code=code, command="structure"):
+                            p = run_cli("structure", str(spec), "--checks", "determinism", env=env)
+                            self.assertEqual(p.returncode, 0 if accepted else 4, p.stdout + p.stderr)
+                            self.assertIn("Result: PASS" if accepted else "Result: REJECTED", p.stdout)
+                        for args, rejected in (
+                            ([str(spec)], 4),
+                            (["--domain", "cluster", "examples/infra/rolling_deploy_safe.dsl"], 2),
+                        ):
+                            with self.subTest(mode=mode, output=output, code=code, args=args):
+                                p = run_cli("check", *args, env=env)
+                                self.assertEqual(p.returncode, 0 if accepted else rejected, p.stdout + p.stderr)
+                                self.assertEqual("Result: VERIFIED" in p.stdout, accepted, p.stdout + p.stderr)
+                                if not accepted and rejected == 4:
+                                    self.assertIn("Result: REJECTED", p.stdout)
+                                if not accepted and rejected == 2:
+                                    self.assertIn("Init", p.stdout + p.stderr)
+
     def test_verify_spec_parity_across_all_modes_and_outcomes(self) -> None:
         cases = [
             (

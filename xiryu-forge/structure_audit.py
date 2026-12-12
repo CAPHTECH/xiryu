@@ -142,7 +142,7 @@ def _solve_cnf_drat(
 
     - SAT: parses `v ...` literals and validates every clause in `clauses` (raises `SolverError` exit 2 on bad model).
     - UNSAT: verifies DRAT proof via `[str(runner.KERNEL_BIN), str(cnf_path), str(drat_path)]` exiting 0 with
-      `"VERIFIED"` in stdout (raises `_ProofRejectedError` -> exit 4 otherwise).
+      a `VERIFIED` or `VERIFIED (UNSAT)` line in stdout (raises `_ProofRejectedError` -> exit 4 otherwise).
     """
     if (forge_bin := _active_rust_forge()) is not None:
         cadical_bin = runner.find_cadical()
@@ -206,7 +206,7 @@ def _solve_cnf_drat(
             raise runner.ToolError(f"xiryu-kernel wrote non-UTF-8 output (exit code {kres.returncode})") from e
 
         if kres.returncode == 0:
-            if "VERIFIED" not in kout:
+            if not runner._kernel_confirms_unsat(kout):
                 raise _ProofRejectedError("xiryu-kernel exited 0 without VERIFIED confirmation")
             return "UNSAT", None, kout.strip()
         if kres.returncode in (1, 2):
