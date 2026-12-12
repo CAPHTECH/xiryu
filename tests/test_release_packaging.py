@@ -381,7 +381,6 @@ class RealArchiveSmokeTest(unittest.TestCase):
             ("linux", "x86_64"): "linux-x86_64",
             ("linux", "aarch64"): "linux-aarch64",
             ("darwin", "arm64"): "darwin-aarch64",
-            ("darwin", "x86_64"): "darwin-x86_64",
             ("win32", "AMD64"): "windows-x86_64",
         }.get((sys.platform, os.uname().machine if hasattr(os, "uname") else "AMD64"))
         if plat is None:
@@ -406,8 +405,11 @@ class RealArchiveSmokeTest(unittest.TestCase):
 class ReleaseWorkflowContractTest(unittest.TestCase):
     def test_release_yml_builds_verifies_and_publishes_single_archives(self) -> None:
         text = RELEASE_YML.read_text(encoding="utf-8")
-        for plat in pr.PLATFORMS:
-            self.assertIn(f"platform: {plat}", text)
+        self.assertEqual(set(pr.PLATFORMS), {"linux-x86_64", "linux-aarch64", "darwin-aarch64", "windows-x86_64"})
+        self.assertCountEqual(re.findall(r"- platform: (\S+)", text), pr.PLATFORMS)
+        self.assertIn('wc -l)" -eq 4', text)
+        self.assertIn('test "$(lipo -archs dist/cadical/cadical)" = arm64', text)
+        self.assertNotIn("-arch x86_64", BUILD_CADICAL.read_text(encoding="utf-8"))
         for step in ("package_release.py package", "package_release.py verify", "package_release.py smoke"):
             self.assertIn(step, text)
         self.assertIn("build_cadical.sh linux", text)

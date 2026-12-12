@@ -17,6 +17,7 @@ Use xiryu to find counterexamples and back claims with a mechanical checker resu
 ## 0. Locate and prepare the install (do this first)
 
 xiryu can be installed onto `PATH` via `install.sh` (which installs `~/.local/bin/xiryu` and optionally `--install-skill`), or used directly from a checkout containing `xiryu.py`, `xiryu-forge/` and `xiryu-kernel/`.
+On macOS, xiryu supports only Apple Silicon. Run `install.sh` in a native arm64 shell to select the `darwin-aarch64` archive.
 `XIRYU_HOME` is the checkout location. `xiryu.py` does not read it (this skill uses it to find `xiryu.py`); the native `xiryu` binary does: it uses `$XIRYU_HOME` as the checkout when it contains `xiryu.py` (otherwise the nearest directory above the binary that does) for `domains/`, the declarative templates and the commands it delegates to `xiryu.py`. Ask the user for the path if it is not set and `xiryu` is not on `PATH`.
 
 ```bash

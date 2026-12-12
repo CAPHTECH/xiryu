@@ -1,6 +1,6 @@
 name: Release
 
-# docs/ci.en.md: the 5-platform build + archive smoke tests run on every push to main (build only, no
+# docs/ci.en.md: the 4-platform build + archive smoke tests run on every push to main (build only, no
 # publishing), on `v*` tags (build + publish) and on workflow_dispatch (publish only with a tag). Pull requests do
 # not run this workflow; to check a packaging change before merge, run it by hand on the branch (Actions → Release
 # → Run workflow, tag empty): the builds run and nothing is published. No scheduled trigger.
@@ -38,23 +38,15 @@ jobs:
           - platform: linux-x86_64
             os: ubuntu-latest
             target: x86_64-unknown-linux-musl
-            native_exec: true
           - platform: linux-aarch64
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
-            native_exec: true
           - platform: darwin-aarch64
             os: macos-latest
             target: aarch64-apple-darwin
-            native_exec: true
-          - platform: darwin-x86_64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            native_exec: false
           - platform: windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
-            native_exec: true
 
     steps:
       - name: Checkout tag (or the pushed / dispatched commit)
@@ -107,12 +99,10 @@ jobs:
             file "$forge_dir/xiryu-forge$exe"
             file "$forge_dir/xiryu$exe"
           fi
-          if [ "${{ matrix.native_exec }}" = "true" ]; then
-            test "$("$bin_dir/xiryu-kernel$exe" --protocol | tr -d '\r')" = "xiryu-kernel protocol 2"
-            test "$("$bin_dir/xiryu-tt$exe" --protocol | tr -d '\r')" = "xiryu-tt protocol 2"
-            test "$("$forge_dir/xiryu-forge$exe" --protocol | tr -d '\r')" = "xiryu-forge protocol 8"
-            test "$("$forge_dir/xiryu$exe" --version | tr -d '\r')" = "xiryu 0.3.2"
-          fi
+          test "$("$bin_dir/xiryu-kernel$exe" --protocol | tr -d '\r')" = "xiryu-kernel protocol 2"
+          test "$("$bin_dir/xiryu-tt$exe" --protocol | tr -d '\r')" = "xiryu-tt protocol 2"
+          test "$("$forge_dir/xiryu-forge$exe" --protocol | tr -d '\r')" = "xiryu-forge protocol 8"
+          test "$("$forge_dir/xiryu$exe" --version | tr -d '\r')" = "xiryu 0.3.2"
 
       - name: Build pinned static CaDiCaL (Linux, musl via Alpine)
         if: runner.os == 'Linux'
@@ -126,14 +116,14 @@ jobs:
           file dist/cadical/cadical
           file dist/cadical/cadical | grep -Eq 'statically linked|static-pie linked'
 
-      - name: Build pinned CaDiCaL (macOS, universal arm64+x86_64)
+      - name: Build pinned CaDiCaL (macOS arm64)
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
           sh packaging/build_cadical.sh darwin dist/cadical/cadical
           file dist/cadical/cadical
-          lipo -archs dist/cadical/cadical | tr ' ' '\n' | sort | tr '\n' ' ' | grep -q 'arm64 x86_64'
+          test "$(lipo -archs dist/cadical/cadical)" = arm64
           otool -L dist/cadical/cadical
 
       - name: Set up MSYS2 for CaDiCaL build (Windows)
@@ -177,7 +167,6 @@ jobs:
           done
 
       - name: Smoke-test archive with bundled CaDiCaL only (no PATH / env solver)
-        if: matrix.native_exec
         shell: bash
         run: |
           set -euo pipefail
@@ -187,25 +176,6 @@ jobs:
             # delegated rows with this checkout as XIRYU_HOME (docs/e2e-tests.en.md).
             python tests/archive_e2e.py "$a" --home .
           done
-
-      - name: Archive E2E under Rosetta 2 (darwin-x86_64 on the arm64 runner)
-        if: matrix.platform == 'darwin-x86_64'
-        shell: bash
-        run: |
-          set -euo pipefail
-          # macos-latest is arm64, so the x86_64 archive runs under Rosetta 2 (installed here if missing).
-          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
-            sudo softwareupdate --install-rosetta --agree-to-license
-          fi
-          arch -x86_64 /usr/bin/true
-          test "$(lipo -archs "xiryu-forge-rs/target/${{ matrix.target }}/release/xiryu")" = "x86_64"
-          test "$(lipo -archs "xiryu-kernel/target/${{ matrix.target }}/release/xiryu-kernel")" = "x86_64"
-          a="dist/out/xiryu-darwin-x86_64.tar.gz"
-          python packaging/package_release.py smoke "$a" --examples examples
-          # --emulated: the full approval_flow gate of phase C (~27,000 kernel / solver processes) exceeds its
-          # 600 s limit under Rosetta 2; two `domain check --case` runs take its place, printed as a
-          # "reduced coverage" note (docs/e2e-tests.en.md, darwin-x86_64).
-          python tests/archive_e2e.py "$a" --home . --emulated
 
       - name: Linux portability (Alpine musl + old glibc userland)
         if: runner.os == 'Linux'
@@ -253,7 +223,7 @@ jobs:
           set -euo pipefail
           cd dist
           ls -l
-          test "$(ls xiryu-*.tar.gz xiryu-*.zip | wc -l)" -eq 5
+          test "$(ls xiryu-*.tar.gz xiryu-*.zip | wc -l)" -eq 4
           LC_ALL=C sha256sum xiryu-*.tar.gz xiryu-*.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
 

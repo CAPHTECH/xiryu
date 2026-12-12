@@ -33,8 +33,6 @@ def _host_platform() -> str | None:
         ("Linux", "arm64"): "linux-aarch64",
         ("Darwin", "arm64"): "darwin-aarch64",
         ("Darwin", "aarch64"): "darwin-aarch64",
-        ("Darwin", "x86_64"): "darwin-x86_64",
-        ("Darwin", "amd64"): "darwin-x86_64",
     }
     return mapping.get((sys_name, mach))
 
@@ -159,6 +157,36 @@ class InstallScriptTest(unittest.TestCase):
         shutil.copy2(REPO / "xiryu-kernel" / "Cargo.toml", checkout / "xiryu-kernel" / "Cargo.toml")
         (checkout / "xiryu-forge-rs").mkdir()
         shutil.copy2(REPO / "xiryu-forge-rs" / "Cargo.toml", checkout / "xiryu-forge-rs" / "Cargo.toml")
+
+    def test_macos_prebuilt_only_targets_apple_silicon(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            checkout = root / "checkout"
+            self._prepare_prebuilt_checkout(checkout)
+            uname = _make_exec(root / "uname")
+            uname.write_text('#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo "$ARCH";; esac\n')
+            curl = _make_exec(root / "curl")
+            # Serve a manifest only. Stop after recording which asset the installer requests.
+            curl.write_text(
+                '#!/bin/sh\necho "$2" >> "$REQUESTS"\n'
+                'case "$2" in */SHA256SUMS.txt) echo "' + "0" * 64 + '  xiryu-darwin-aarch64.tar.gz" > "$4";;\n'
+                '*) exit 1;; esac\n'
+            )
+            requests = root / "requests"
+            for arch in ("x86_64", "amd64", "arm64", "aarch64"):
+                with self.subTest(arch=arch):
+                    requests.unlink(missing_ok=True)
+                    env = dict(os.environ, ARCH=arch, REQUESTS=str(requests), XIRYU_RELEASE_BASE_URL=root.as_uri(),
+                               PATH=f"{root}:{os.environ['PATH']}")
+                    proc = subprocess.run(["sh", "install.sh", "--prefix", str(root / "prefix"), "--prebuilt"],
+                                          cwd=checkout, env=env, text=True, capture_output=True)
+                    self.assertNotEqual(proc.returncode, 0)
+                    if arch in ("arm64", "aarch64"):
+                        self.assertEqual([url.split("/")[-1] for url in requests.read_text().splitlines()],
+                                         ["SHA256SUMS.txt", "xiryu-darwin-aarch64.tar.gz"])
+                    else:
+                        self.assertIn(f"No prebuilt kernels available for Darwin/{arch}", proc.stderr)
+                        self.assertFalse(requests.exists())
 
     def test_prebuilt_download_sha256_verify_and_tamper_rejection(self) -> None:
         plat = _host_platform()

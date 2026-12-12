@@ -45,7 +45,6 @@ PLATFORMS = (
     "linux-x86_64",
     "linux-aarch64",
     "darwin-aarch64",
-    "darwin-x86_64",
     "windows-x86_64",
 )
 BINARIES = ("xiryu", "xiryu-forge", "xiryu-kernel", "xiryu-tt", "cadical")

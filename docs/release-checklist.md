@@ -49,7 +49,7 @@ runtime in `cadical`, and the MinGW-w64 runtime (CRT, winpthreads) in `cadical.e
   `.cargo/registry/src/<index>/<crate>-<ver>`, `/rustc/<sha>/library/<dir>`, with `/` or `\`).
   It refuses a crate without a `=== <crate> ` entry, a `library/<dir>` not named on a
   `Covers library/:` line, and any crate path it cannot parse. Because `release.yml` runs
-  `package` on each of the five platforms, a new Rust toolchain that links another crate stops
+  `package` on each of the four platforms, a new Rust toolchain that links another crate stops
   the release until THIRD_PARTY_LICENSES lists it.
 - `verify` (also run by `smoke`) refuses an archive whose `THIRD_PARTY_LICENSES` or `LICENSE`
   is not byte-identical to the checkout's, so run it from a checkout of the released tag.
@@ -92,16 +92,16 @@ Re-check at release time:
 
 ### 1.3 Dry run before tagging
 
-`release.yml` does not run on pull requests ([docs/ci.en.md](ci.en.md)). It runs all five builds and their
+`release.yml` does not run on pull requests ([docs/ci.en.md](ci.en.md)). It runs all four builds and their
 checks on every push to `main`, and by hand (**Actions → Release → Run workflow**, tag left empty) on any
 branch, e.g. a PR branch that touches `.github/workflows/release.yml` or `packaging/**`. In both cases the
 `release` job (it runs only for a `v*` tag push or a dispatch with a tag) does not publish anything. Before
-tagging, confirm that the Release run for `main`'s head is green for all five platforms.
+tagging, confirm that the Release run for `main`'s head is green for all four platforms.
 
 ## 2. First release: what to verify per platform
 
-Tag push `v*` → `build` (5-way matrix) → `release` (downloads the five archives, checks that
-there are exactly 5, writes `SHA256SUMS.txt` with `sha256sum`, then `gh release create
+Tag push `v*` → `build` (4-way matrix) → `release` (downloads the four archives, checks that
+there are exactly 4, writes `SHA256SUMS.txt` with `sha256sum`, then `gh release create
 --generate-notes` or `gh release upload --clobber`).
 
 What CI already checks for each platform (from `release.yml`):
@@ -110,8 +110,7 @@ What CI already checks for each platform (from `release.yml`):
 | :--- | :--- | :--- | :--- |
 | `linux-x86_64` | ubuntu-latest / `x86_64-unknown-linux-musl` | `--protocol` / `--version`; static `cadical` (`file … static`); `package_release.py verify` + `smoke`; archive E2E `tests/archive_e2e.py --home .` ([e2e-tests.en.md](e2e-tests.en.md)); all 5 binaries static; `xiryu check` in `alpine:3.20` and `ubuntu:16.04` | mise install on a real machine |
 | `linux-aarch64` | ubuntu-24.04-arm / `aarch64-unknown-linux-musl` | same as linux-x86_64 | mise install on a real aarch64 machine |
-| `darwin-aarch64` | macos-latest / `aarch64-apple-darwin` | `--protocol` / `--version`; `cadical` is universal (`lipo -archs`); `verify` + `smoke`; archive E2E (`--home .`) | Gatekeeper behaviour of a downloaded archive; mise |
-| `darwin-x86_64` | macos-latest (arm64 host) / `x86_64-apple-darwin` | `native_exec: false` skips the `--protocol` / `--version` checks of "Verify built binaries" and the native smoke step. Instead: `cadical` is universal (`lipo -archs`); `verify`; step "Archive E2E under Rosetta 2": `xiryu` and `xiryu-kernel` are x86_64 only (`lipo -archs`), then `smoke` (includes the `--protocol` handshakes and a `xiryu --version` starting with `xiryu `) and `tests/archive_e2e.py --home . --emulated`: the archive's x86_64 binaries run under Rosetta 2, while the harness and the commands handed to `xiryu.py` run on the runner's own Python [R: `release.yml` uses setup-python's `python` on the arm64 runner]; whether `smoke` runs the x86_64 slice of the universal `cadical` is not known [U] | real Intel hardware (CI runs only under Rosetta 2 translation); the exact `xiryu --version` string; the full `approval_flow` gate on this archive (`--emulated` runs two `domain check --case` runs instead, [e2e-tests.en.md](e2e-tests.en.md)) |
+| `darwin-aarch64` | macos-latest / `aarch64-apple-darwin` | `--protocol` / `--version`; `cadical` is arm64 only (`lipo -archs`); `verify` + `smoke`; archive E2E (`--home .`) | Gatekeeper behaviour of a downloaded archive; mise |
 | `windows-x86_64` | windows-latest / `x86_64-pc-windows-msvc` | `--protocol` / `--version`; `verify` + `smoke`; archive E2E (`--home .`) | that `xiryu.exe` and `cadical.exe` start on a clean Windows without MSYS2 or the VC++ redistributable [U] (see below) |
 
 Checks after the release is published. Run them from the root of a checkout of the released
@@ -123,7 +122,7 @@ REPO_DIR="$PWD"                            # checkout of $TAG
 REL=/tmp/xiryu-rel
 mkdir -p "$REL"
 gh release download "$TAG" -R CAPHTECH/xiryu -D "$REL"
-ls "$REL"                                  # 5 archives + SHA256SUMS.txt, nothing else
+ls "$REL"                                  # 4 archives + SHA256SUMS.txt, nothing else
 (cd "$REL" && sha256sum -c SHA256SUMS.txt) # macOS: shasum -a 256 -c SHA256SUMS.txt
 for a in "$REL"/xiryu-*.tar.gz "$REL"/xiryu-*.zip; do
   python3 "$REPO_DIR/packaging/package_release.py" verify "$a"   # exact flat member list + notice files
@@ -150,7 +149,7 @@ Per-platform extras:
   `static-pie linked` for all five.
 - **macOS**: `otool -L xiryu xiryu-forge xiryu-kernel xiryu-tt` → only
   `/usr/lib/libSystem.B.dylib`; `otool -L cadical` → system `libc++` + `libSystem`;
-  `lipo -archs cadical` → `x86_64 arm64`; `codesign -dv xiryu` (ad-hoc until §5 is done).
+  `lipo -archs cadical` → `arm64`; `codesign -dv xiryu` (ad-hoc until §5 is done).
   Download the archive once **with a browser** and confirm that the README's
   `xattr -dr com.apple.quarantine …` workaround is enough.
 - **Windows** (PowerShell, in the extracted directory): `.\xiryu.exe --version`,
@@ -170,8 +169,8 @@ Per-platform extras:
 ## 3. mise on real machines (Linux / macOS / Windows)
 
 PR #30 checked `mise use github:CAPHTECH/xiryu` only once, on Linux x86_64, against a fake
-GitHub API. Do this once per OS (ideally Linux x86_64, Linux aarch64, macOS arm64, macOS
-x86_64, Windows x86_64) after the release is public. Use a scratch project directory so that
+GitHub API. Do this once per OS (ideally Linux x86_64, Linux aarch64, macOS on Apple Silicon,
+Windows x86_64) after the release is public. Use a scratch project directory so that
 `mise use` writes `./mise.toml` and leaves the global config alone.
 
 Linux / macOS:
@@ -271,14 +270,15 @@ Body:
 trusted proof kernels (DRAT and dependent types).
 
 - From v0.3.3, each release has one flat archive per platform:
-  `xiryu-{linux,darwin}-{x86_64,aarch64}.tar.gz` and `xiryu-windows-x86_64.zip`, plus
+  `xiryu-linux-{x86_64,aarch64}.tar.gz`, `xiryu-darwin-aarch64.tar.gz` and
+  `xiryu-windows-x86_64.zip`, plus
   `SHA256SUMS.txt` (used as the checksum file).
 - The archive contains `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt` and a bundled
   `cadical` (SAT solver; static on Linux and Windows, linked only against system libraries on
   macOS). `xiryu` finds `cadical` next to itself, so `cadical` is not exposed
   through `files`.
 - Releases up to v0.3.2 only have split archives and are marked `no_asset`.
-- Supported: linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64.
+- Supported: linux/amd64, linux/arm64, darwin/arm64, windows/amd64.
 
 Tested with `cmdx t CAPHTECH/xiryu` (output below).
 ```
@@ -315,8 +315,8 @@ the registry entry".
 
 ## 5. Apple code signing and notarization (macOS archives)
 
-Current state (README "macOS Gatekeeper"): the binaries are not signed or notarized. arm64
-slices carry only the linker's ad-hoc signature. `build_cadical.sh` deliberately does not
+Current state (README "macOS Gatekeeper"): the binaries are not signed or notarized. The arm64
+binaries carry only the linker's ad-hoc signature. `build_cadical.sh` deliberately does not
 strip the macOS `cadical`, because stripping would invalidate that ad-hoc signature.
 
 ### 5.1 Required repository secrets (names only; proposal)
@@ -336,7 +336,7 @@ and does not need to be a secret. [R] Put the secrets in a protected GitHub envi
 used only by tag builds. Untagged builds (pushes to `main`, dispatches without a tag) must not see them,
 and they must keep working unsigned.
 
-### 5.2 Steps (to add to `release.yml`, macOS matrix entries only; not implemented)
+### 5.2 Steps (to add to `release.yml`, macOS matrix entry only; not implemented)
 
 Place them after "Build pinned CaDiCaL (macOS…)" and before "Package single release archive",
 so that `package_release.py package` puts signed files into the archive and the `verify` /
@@ -361,9 +361,6 @@ so that `package_release.py package` puts signed files into the archive and the 
      codesign --verify --strict --verbose=2 "$f"
    done
    ```
-
-   `dist/cadical/cadical` is the universal binary built for both darwin jobs. Each job signs
-   its own copy, and `codesign` signs both slices.
 3. Notarize: put the five signed files in a zip (`ditto -c -k` or `zip -j`). [R] notarytool
    takes zip / dmg / pkg, not `.tar.gz`. Then run
    `xcrun notarytool submit notarize.zip --key AuthKey.p8 --key-id "$APPLE_NOTARY_KEY_ID"
@@ -386,7 +383,7 @@ codesign -dv --verbose=4 xiryu 2>&1 | grep -E 'Authority|TeamIdentifier|flags'  
 spctl --assess --type execute -vv ./xiryu      # [U] expected: accepted, source=Notarized Developer ID
 ```
 
-Do this for an archive downloaded with a browser (quarantined) on both arm64 and x86_64 Macs.
+Do this for an archive downloaded with a browser (quarantined) on a Mac with Apple Silicon.
 Then update the README's "macOS Gatekeeper" section (owner).
 
 ## 6. Summary of owner-only steps
@@ -394,7 +391,7 @@ Then update the README's "macOS Gatekeeper" section (owner).
 - [ ] Re-check the items in §1.2 (Rust toolchain version vs. the listed crate texts, the
       MSYS2 mingw-w64 commit, winpthreads).
 - [ ] Version bump (§1.1), tag `v0.3.3` (or the chosen version), watch `release.yml`.
-- [ ] Per-platform checks (§2), including darwin-x86_64 and a clean Windows.
+- [ ] Per-platform checks (§2), including darwin-aarch64 and a clean Windows.
 - [ ] mise on real Linux / macOS / Windows (§3); tick Issue #34's second box with the recorded output.
 - [ ] Local aqua check, then the aqua-registry PR, then the mise registry PR (§4).
 - [ ] Apple Developer ID certificate + API key, secrets (§5.1), the `release.yml` steps (§5.2),

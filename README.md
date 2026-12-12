@@ -98,24 +98,24 @@ exit codes.
 | Channel | Installs | Python |
 | :--- | :--- | :--- |
 | `mise use -g github:CAPHTECH/xiryu` | the single release archive: native `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, bundled `cadical` | not needed for **native** commands; **delegated** commands also need a checkout (`XIRYU_HOME`) |
-| `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh` (Linux / macOS) | the same archive plus a checkout in `~/.local/share/xiryu`; the `~/.local/bin/xiryu` wrapper sets `XIRYU_HOME` to it | Python 3.11+ for **delegated** commands |
+| `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh` (Linux / macOS on Apple Silicon) | the same archive plus a checkout in `~/.local/share/xiryu`; the `~/.local/bin/xiryu` wrapper sets `XIRYU_HOME` to it | Python 3.11+ for **delegated** commands |
 | `install.ps1 -Prebuilt` (native Windows) | the same archive (`xiryu-windows-x86_64.zip`, published from the first release after v0.3.2) in `%LOCALAPPDATA%\xiryu\bin` | as for mise |
 | `git clone` + `./install.sh` or `cargo build --release` | `install.sh` in a checkout builds with `cargo` when it is installed and otherwise downloads the prebuilt binaries (`--build-from-source` forces a source build) | Python 3.11+ for `xiryu.py` |
 
 **Native** and **delegated** are defined in [Native `xiryu` vs `python3 xiryu.py`](#native-xiryu-vs-python3-xiryupy).
 
 ### Requirements
-* OS: Linux (`x86_64` / `aarch64`), macOS (`arm64` / `x86_64`), or native Windows (`x86_64-pc-windows-msvc` — core `.xry`, declarative `.toml` DSFLs, `tt_bridge`, and bounded live Python DSFLs supported; on Windows, **WSL2 (Ubuntu/Debian)** remains recommended if you need `apt install cadical`, `install.sh`, `fork`-parallel Python DSFL gates, or HMAC gate caching)
+* OS: Linux (`x86_64` / `aarch64`), macOS on Apple Silicon (`arm64`), or native Windows (`x86_64-pc-windows-msvc` — core `.xry`, declarative `.toml` DSFLs, `tt_bridge`, and bounded live Python DSFLs supported; on Windows, **WSL2 (Ubuntu/Debian)** remains recommended if you need `apt install cadical`, `install.sh`, `fork`-parallel Python DSFL gates, or HMAC gate caching)
 * Python 3.11+ (standard library only; no `pip` dependencies): only for `python3 xiryu.py`, for the commands the native binary delegates to it, and for the test suite. The native binary from the release archive needs no Python.
-* CaDiCaL SAT solver — **bundled** in the single release archive (`mise`, `install.sh --prebuilt`, `install.ps1`): a static `cadical` (pinned revision, MIT, see `THIRD_PARTY_LICENSES`) ships next to `xiryu`, so nothing else to install. Otherwise: `brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu, or `cadical.exe` on Windows
+* CaDiCaL SAT solver — **bundled** in the single release archive (`mise`, `install.sh --prebuilt`, `install.ps1`): `cadical` (pinned revision, MIT, see `THIRD_PARTY_LICENSES`) ships next to `xiryu`, so nothing else to install. Otherwise: `brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu, or `cadical.exe` on Windows
   * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` (`cadical.exe`) in the same directory as the running native `xiryu` / `xiryu-forge` binary (the Python runner: next to the resolved `xiryu-kernel`), then for `cadical` on `PATH`
     (e.g. `export XIRYU_CADICAL=/opt/cadical/bin/cadical`). If it is not found, xiryu prints a one-line error and exits with code 2.
-* Rust (`cargo`): **optional** — `install.sh` automatically downloads SHA-256-verified prebuilt kernels from GitHub Releases on Linux (`x86_64` / `aarch64`) and macOS (`arm64` / `x86_64`), from the first release after v0.3.2 GitHub Releases also publish a `windows-x86_64` `.zip` archive (v0.3.2 and earlier have none), and `cargo` is only needed if you pass `--build-from-source` / `--debug` or build from source on another target.
+* Rust (`cargo`): **optional** — `install.sh` automatically downloads SHA-256-verified prebuilt kernels from GitHub Releases on Linux (`x86_64` / `aarch64`) and macOS on Apple Silicon (`arm64`), from the first release after v0.3.2 GitHub Releases also publish a `windows-x86_64` `.zip` archive (v0.3.2 and earlier have none), and `cargo` is only needed if you pass `--build-from-source` / `--debug` or build from source on another target.
 
 ### mise (single release archive, no Python / Rust / CaDiCaL setup)
 
 ```bash
-mise use -g github:CAPHTECH/xiryu     # Linux (x86_64 / aarch64), macOS (arm64 / x86_64), Windows (x86_64)
+mise use -g github:CAPHTECH/xiryu     # Linux (x86_64 / aarch64), macOS (Apple Silicon only), Windows (x86_64)
 xiryu --version
 xiryu check path/to/spec.xry
 ```
@@ -124,8 +124,8 @@ Every GitHub Release (from the first release after v0.3.2) publishes **one archi
 `xiryu-<platform>.tar.gz` (`xiryu-windows-x86_64.zip` on Windows), plus `SHA256SUMS.txt` (mise verifies it).
 Each archive is flat and contains `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, a pinned `cadical`
 (`.exe` on Windows), `THIRD_PARTY_LICENSES` (licenses of CaDiCaL and of the third-party code linked into the binaries) and `LICENSE`. Linux binaries are fully static
-(musl), so they also run on Alpine and old glibc distributions; the macOS `cadical` is a universal binary linked only
-against system libraries. `xiryu` finds `cadical`, `xiryu-kernel` and `xiryu-tt` next to itself, so extracting the
+(musl), so they also run on Alpine and old glibc distributions. The macOS archive
+`xiryu-darwin-aarch64.tar.gz` includes an arm64 build of `cadical` linked only against system libraries. `xiryu` finds `cadical`, `xiryu-kernel` and `xiryu-tt` next to itself, so extracting the
 archive anywhere and putting the directory on `PATH` is equivalent to the mise install. The release workflow
 smoke-tests `xiryu check` on `.xry` specs from the extracted archive alone (no `PATH` / `XIRYU_*` solver); commands
 that the native CLI delegates to `xiryu.py` (see [Native `xiryu` vs `python3 xiryu.py`](#native-xiryu-vs-python3-xiryupy))
@@ -135,6 +135,8 @@ use `install.sh` for those. `mise use xiryu` (short name) needs the registry ent
 [Distribution channels](#distribution-channels-mise-registry--aqua--pre-commit).
 
 ### install.sh / install.ps1
+
+macOS releases support Apple Silicon only. Run `install.sh` in a native shell where `uname -m` prints `arm64` to select the prebuilt archive.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh
@@ -148,7 +150,7 @@ This clones `CAPHTECH/xiryu` under `~/.local/share/xiryu`, downloads and SHA-256
 
 ### macOS Gatekeeper (unsigned binaries)
 
-The release binaries are **not yet code-signed or notarized** by Apple (arm64 slices carry only the linker's ad-hoc
+The release binaries are **not yet code-signed or notarized** by Apple (arm64 binaries carry only the linker's ad-hoc
 signature). Gatekeeper only blocks files that carry the `com.apple.quarantine` attribute, which browsers and some
 archive tools add. Downloads by `mise`, `install.sh` (`curl`) and `aqua` are normally not quarantined, so the binaries
 run directly. If macOS reports that `xiryu` (or `cadical`, `xiryu-kernel`, ...) "cannot be opened because the developer
@@ -476,10 +478,10 @@ GitHub Actions CI is tiered ([docs/ci.en.md](docs/ci.en.md) is the reference: jo
   differential test, the exhaustive `full-suite` job (`python3 tests/run_tests.py`, full `domain check approval_flow`
   & `domain check sql_migration`, and `tests/differential`), `full-suite-macos`, and the native Windows jobs
   (`verify-windows`, `full-suite-windows`). No full suite runs on a pull request or a push to `main`.
-* **Every push to `main`** also runs `.github/workflows/release.yml`: the 5-platform release build with its archive
+* **Every push to `main`** also runs `.github/workflows/release.yml`: the 4-platform release build with its archive
   checks (build only; publishing needs a `v*` tag).
 * A release build on a pull request branch runs only when started by hand (**Actions → Release → Run workflow** with
-  the tag left empty: the five builds run and nothing is published).
+  the tag left empty: the four builds run and nothing is published).
 
 ---
 

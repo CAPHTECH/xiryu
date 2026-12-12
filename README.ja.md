@@ -78,35 +78,37 @@ $ echo $?
 | 方法 | 導入されるもの | Python |
 | :--- | :--- | :--- |
 | `mise use -g github:CAPHTECH/xiryu` | 単一リリースアーカイブ: ネイティブ `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・同梱 `cadical` | **ネイティブ** のコマンドには不要。**委譲** のコマンドはさらにチェックアウト（`XIRYU_HOME`）も必要 |
-| `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh`（Linux / macOS） | 同じアーカイブと `~/.local/share/xiryu` のチェックアウト。`~/.local/bin/xiryu` のラッパが `XIRYU_HOME` をそこに設定 | **委譲** のコマンドに Python 3.11+ |
+| `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh`（Linux または Apple Silicon 搭載 Mac） | 同じアーカイブと `~/.local/share/xiryu` のチェックアウト。`~/.local/bin/xiryu` のラッパが `XIRYU_HOME` をそこに設定 | **委譲** のコマンドに Python 3.11+ |
 | `install.ps1 -Prebuilt`（ネイティブ Windows） | 同じアーカイブ（`xiryu-windows-x86_64.zip`。v0.3.2 の次のリリースから公開）を `%LOCALAPPDATA%\xiryu\bin` に | mise と同じ |
 | `git clone` ＋ `./install.sh` または `cargo build --release` | チェックアウト内の `install.sh` は `cargo` があればソースからビルドし、なければビルド済みバイナリを取得（`--build-from-source` でソースビルドを強制） | `xiryu.py` に Python 3.11+ |
 
 **ネイティブ** と **委譲** の意味は [ネイティブ `xiryu` と `python3 xiryu.py`](#ネイティブ-xiryu-と-python3-xiryupy) を参照してください。
 
 ### 必要な環境
-* 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（`arm64` / `x86_64`）・ネイティブ Windows（`x86_64-pc-windows-msvc` — コアの `.xry`・宣言的 `.toml` DSFL・`tt_bridge`・上限付きのライブ Python DSFL に対応）。Windows で `apt install cadical`・`install.sh`・`fork` 並列の Python DSFL ゲート・HMAC ゲートキャッシュが必要な場合は、引き続き **WSL2（Ubuntu / Debian）** を推奨します
+* 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（Apple Silicon、`arm64`）・ネイティブ Windows（`x86_64-pc-windows-msvc` — コアの `.xry`・宣言的 `.toml` DSFL・`tt_bridge`・上限付きのライブ Python DSFL に対応）。Windows で `apt install cadical`・`install.sh`・`fork` 並列の Python DSFL ゲート・HMAC ゲートキャッシュが必要な場合は、引き続き **WSL2（Ubuntu / Debian）** を推奨します
 * Python 3.11+（標準ライブラリのみ・`pip` 依存なし）: `python3 xiryu.py`、ネイティブバイナリがそこへ委譲するコマンド、テストスイートにだけ必要です。リリースアーカイブのネイティブバイナリは Python を必要としません。
-* CaDiCaL SATソルバ — 単一リリースアーカイブ（`mise`・`install.sh --prebuilt`・`install.ps1`）には、固定リビジョンから静的ビルドした `cadical`（MIT、`THIRD_PARTY_LICENSES` 参照）が `xiryu` と同じディレクトリに**同梱**されるため、別途の導入は不要です。それ以外の場合は macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`
+* CaDiCaL SATソルバ — 単一リリースアーカイブ（`mise`・`install.sh --prebuilt`・`install.ps1`）には、固定リビジョンからビルドした `cadical`（MIT、`THIRD_PARTY_LICENSES` 参照）が `xiryu` と同じディレクトリに**同梱**されるため、別途の導入は不要です。それ以外の場合は macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`
   * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に実行中のネイティブ `xiryu` / `xiryu-forge` と同じディレクトリの `cadical`（`cadical.exe`。Python ランナーは解決済み `xiryu-kernel` と同じディレクトリ）から、最後に `PATH` 上の `cadical` から探します
     （例: `export XIRYU_CADICAL=/opt/cadical/bin/cadical`）。見つからない場合は1行のエラーを出して終了コード2で終了します。
-* Rust (`cargo`): **任意** — Linux（`x86_64` / `aarch64`）および macOS（`arm64` / `x86_64`）では `install.sh` が GitHub Releases のビルド済みカーネルを SHA-256 検証付きで自動取得するため不要です（`--build-from-source` やローカル開発時のみ使用）。
+* Rust (`cargo`): **任意** — Linux（`x86_64` / `aarch64`）および macOS（Apple Silicon、`arm64`）では `install.sh` が GitHub Releases のビルド済みカーネルを SHA-256 検証付きで自動取得するため不要です（`--build-from-source` やローカル開発時のみ使用）。
 
 ### mise（単一リリースアーカイブ。Python / Rust / CaDiCaL の準備不要）
 
 ```bash
-mise use -g github:CAPHTECH/xiryu     # Linux (x86_64 / aarch64)・macOS (arm64 / x86_64)・Windows (x86_64)
+mise use -g github:CAPHTECH/xiryu     # Linux (x86_64 / aarch64)・macOS (Apple Silicon のみ)・Windows (x86_64)
 xiryu --version
 xiryu check path/to/spec.xry
 ```
 
-v0.3.2 の次のリリース以降、GitHub Releases はプラットフォームごとに**1 つのアーカイブ** `xiryu-<platform>.tar.gz`（Windows は `xiryu-windows-x86_64.zip`）と `SHA256SUMS.txt`（mise が検証）を配布します。アーカイブはサブディレクトリなしで `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・固定リビジョンの `cadical`（Windows は `.exe`）・`THIRD_PARTY_LICENSES`（CaDiCaL とバイナリにリンクされた第三者コードのライセンス）・`LICENSE` を含みます。Linux 版は musl の完全静的リンクなので Alpine や古い glibc のディストリビューションでも動き、macOS の `cadical` はシステムライブラリのみにリンクしたユニバーサルバイナリです。`xiryu` は同じディレクトリの `cadical`・`xiryu-kernel`・`xiryu-tt` を使うので、任意の場所に展開してそのディレクトリに `PATH` を通すだけでも同じです。リリースワークフローは、展開したアーカイブだけ（`PATH` や `XIRYU_*` のソルバなし）で `.xry` の `xiryu check` が通ることを確認しています。ネイティブ CLI が `xiryu.py` に委譲するコマンド（[ネイティブ `xiryu` と `python3 xiryu.py`](#ネイティブ-xiryu-と-python3-xiryupy) 参照）は引き続きリポジトリのチェックアウト（`XIRYU_HOME`）と Python 3.11+ が必要です。v0.3.2 以前のリリースは分割アーカイブ（`xiryu-kernels-*` / `xiryu-forge-*`）しかないため mise では使えません（`install.sh` を使ってください）。短縮名 `mise use xiryu` には後述「配布チャネル」の登録が必要です。
+v0.3.2 の次のリリース以降、GitHub Releases はプラットフォームごとに**1 つのアーカイブ** `xiryu-<platform>.tar.gz`（Windows は `xiryu-windows-x86_64.zip`）と `SHA256SUMS.txt`（mise が検証）を配布します。アーカイブはサブディレクトリなしで `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・固定リビジョンの `cadical`（Windows は `.exe`）・`THIRD_PARTY_LICENSES`（CaDiCaL とバイナリにリンクされた第三者コードのライセンス）・`LICENSE` を含みます。Linux 版は musl の完全静的リンクなので Alpine や古い glibc のディストリビューションでも動きます。macOS 版の `xiryu-darwin-aarch64.tar.gz` には、システムライブラリのみにリンクした arm64 版の `cadical` が含まれます。`xiryu` は同じディレクトリの `cadical`・`xiryu-kernel`・`xiryu-tt` を使うので、任意の場所に展開してそのディレクトリに `PATH` を通すだけでも同じです。リリースワークフローは、展開したアーカイブだけ（`PATH` や `XIRYU_*` のソルバなし）で `.xry` の `xiryu check` が通ることを確認しています。ネイティブ CLI が `xiryu.py` に委譲するコマンド（[ネイティブ `xiryu` と `python3 xiryu.py`](#ネイティブ-xiryu-と-python3-xiryupy) 参照）は引き続きリポジトリのチェックアウト（`XIRYU_HOME`）と Python 3.11+ が必要です。v0.3.2 以前のリリースは分割アーカイブ（`xiryu-kernels-*` / `xiryu-forge-*`）しかないため mise では使えません（`install.sh` を使ってください）。短縮名 `mise use xiryu` には後述「配布チャネル」の登録が必要です。
 
 ### macOS Gatekeeper（未署名バイナリ）
 
 リリースバイナリは現在 Apple の **コード署名・公証（notarization）を受けていません**（arm64 にはリンカによるアドホック署名のみ）。Gatekeeper が止めるのは `com.apple.quarantine` 属性の付いたファイルだけで、この属性はブラウザや一部の展開ツールが付けます。`mise`・`install.sh`（`curl`）・`aqua` でのダウンロードには通常付かないため、そのまま実行できます。「開発元を検証できないため開けません」と表示された場合は、展開したディレクトリから属性を外すか（例: `xattr -dr com.apple.quarantine ~/Downloads/xiryu-darwin-aarch64`）、「システム設定 → プライバシーとセキュリティ → このまま開く」で一度だけ許可してください。Developer ID 証明書での署名と公証を `release.yml` に組み込むのは今後の対応予定です（Apple Developer の認証情報をリポジトリのシークレットとして用意する必要があります）。それまでは `SHA256SUMS.txt` でダウンロードを検証してください。
 
 ### install.sh / install.ps1
+
+macOS 版は Apple Silicon 専用です。ビルド済みのアーカイブを使うには、`uname -m` が `arm64` を返すシェルで `install.sh` を実行してください。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh
@@ -386,8 +388,8 @@ GitHub Actions CI は段階に分かれています（ジョブ・手元で実�
 
 * **プルリクエストと `main` への push**（`.github/workflows/ci.yml`）では軽い段階だけを実行します: `pr-light`（`xiryu-kernel` の `XIRYU_REQUIRE_CADICAL=1 cargo test`、`xiryu-forge-rs` の `cargo test --workspace`、Linux での `cargo build --release` 1 回、両モードでの Python スモークサブセット `python3 tests/run_tests.py --smoke`（`skipped=0`））、`verify-lean`（Lean の証明）、`verify-tcb`（`xiryu-tt` と Lean モデルの差分テスト。PR では `xiryu-kernel/`・`xiryu-proof/`・`.github/workflows/` を変更したとき、またはそのパス判定が失敗したときだけ）。`.github/workflows/guard-action.yml`（`guard` の composite action のスモークテスト）もプルリクエストごとに実行します。
 * **QA: Actions → CI → Run workflow**（`main` または任意のブランチで手動起動）で全体を実行します: 完全一致ハッシュキー（`target/` への曖昧な `restore-keys` フォールバックなし）の Cargo キャッシュ付き `XIRYU_REQUIRE_CADICAL=1 cargo test` + `cargo build --release`、両モードでの `python3 tests/run_tests.py --fast`（`skipped=0`）、DSFL ゲート単体スモークテスト（`test_domain_dsl.py -k GateUnitTest`）、1 ステップ DRAT 翻訳検証の対象テスト（`test_domain_tv.py`）、全 11 個の DSFL ドメインゲートの `domain check`（宣言的 `.toml` ゲート 9 個: `workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`, `order_flow.toml`, `peterson_dsl.toml`, `approval_declarative.toml` ＋ 有界 `approval_flow` および `sql_migration`）、Lean の証明、`xiryu-tt` の差分テスト、全テストスイートの `full-suite` ジョブ（`python3 tests/run_tests.py`、フル `domain check approval_flow`・`domain check sql_migration`、`tests/differential`）、`full-suite-macos`、ネイティブ Windows のジョブ（`verify-windows`・`full-suite-windows`）。プルリクエストと `main` への push では全件テストを実行しません。
-* **`main` への push ごと**に `.github/workflows/release.yml` の 5 プラットフォームのリリースビルドとアーカイブ検査も実行します（ビルドのみ。公開には `v*` タグが必要）。
-* プルリクエストのブランチでのリリースビルドは、手動で起動したとき（**Actions → Release → Run workflow**、タグは空のまま。5 つのビルドを実行し、何も公開しません）だけ実行します。
+* **`main` への push ごと**に `.github/workflows/release.yml` の 4 プラットフォームのリリースビルドとアーカイブ検査も実行します（ビルドのみ。公開には `v*` タグが必要）。
+* プルリクエストのブランチでのリリースビルドは、手動で起動したとき（**Actions → Release → Run workflow**、タグは空のまま。4 つのビルドを実行し、何も公開しません）だけ実行します。
 
 ---
 

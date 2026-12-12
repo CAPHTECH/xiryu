@@ -325,7 +325,7 @@ Original Phase 3 audit before #53:
 | `NatRec` proof synthesis (`tt_bridge.py`) in Rust | done | `src/tt_bridge.rs`; `tests/test_rust_tt_bridge_parity.py` (8 tests). Native `xiryu prove --equiv ... --domain workflow` gives QED without Python (here and in the extended release smoke). |
 | `domain_engine.py` gate runner, HMAC cache, determinism probes in Rust; drop `os.fork` / `RLIMIT_AS` / `killpg` / `ldd` | superseded | #54 adopts option (a) following #27 / PR #38. Python DSFLs such as `sql_migration` still need Python workers. Keeping the gate, HMAC cache validation and determinism probes in `xiryu-forge/domain_engine.py` (5,996 lines when recounted for #76) preserves one implementation of the worker and cache rules across platforms. The native CLI delegates to `xiryu.py` as tested by `tests/test_cli_coverage.py`. PR #18 supplies Windows support. |
 | Native Windows (`x86_64-pc-windows-msvc`) in CI and Release | done | `ci.yml` jobs `verify-windows` and `full-suite-windows` (on push to `main` and dispatch from PR #68; dispatch (QA) only since the QA-tier change, not on PRs or `main` pushes; `full-suite-windows` run 48613370594 on 2026-12-10: rust and python modes success); `release.yml` `windows-x86_64`. |
-| Acceptance: core + declarative DSFL + proof bridge native on Linux / macOS / Windows | met at smoke level on macOS [R] | Linux: CI. Windows: `verify-windows` runs `tests/test_rust_xiryu_cli_parity.py` (native `check --domain workflow` and `prove` with empty PATH), `test_prove.py`, `test_tt_bridge.py`. macOS: before this audit only `xiryu check` on a `.xry` in the darwin-aarch64 release smoke; with the smoke extended here, Release run 48802280480 (commit `465caa3`) passed it on darwin-aarch64, windows-x86_64, linux-aarch64 and linux-x86_64 (1 run each). [R] On macOS this is a smoke (a few commands), not a test suite; darwin-x86_64 was not executed at the time of this audit (`native_exec: false`); since PR #63 its archive runs the release smoke and the archive E2E under Rosetta 2 (with `--emulated` since PR #72), not on Intel hardware; the macOS test job `full-suite-macos` runs at QA only (`workflow_dispatch`). |
+| Acceptance: core + declarative DSFL + proof bridge native on Linux / macOS / Windows | met at smoke level on macOS [R] | Linux: CI. Windows: `verify-windows` runs `tests/test_rust_xiryu_cli_parity.py` (native `check --domain workflow` and `prove` with empty PATH), `test_prove.py`, `test_tt_bridge.py`. macOS: before this audit only `xiryu check` on a `.xry` in the darwin-aarch64 release smoke; with the smoke extended here, Release run 48802280480 (commit `465caa3`) passed it on darwin-aarch64, windows-x86_64, linux-aarch64 and linux-x86_64 (1 run each). [R] On macOS this is a smoke (a few commands), not a test suite. The former Intel Mac archive was not run during the audit. PR #63 later added Rosetta 2 coverage and PR #72 reduced its phase C checks. The current Apple Silicon test job `full-suite-macos` runs at QA only (`workflow_dispatch`). |
 
 ### Phase 6: extractors, CLI, installers
 
@@ -372,8 +372,8 @@ Original Phase 3 audit before #53:
 - [U] Process-spawn counts per gate run (Kickoff step 1).
 - [U] The full (non-`--fast`) test suite was not run here. The scheduled CI run 48613370594 on `main`
   (2026-12-10) passed Full Test Suite (Linux) and Full Windows Test Suite (rust and python modes).
-- [U] darwin-x86_64 binaries are cross-built and were not executed in CI at the time of this audit (`native_exec:
-  false`). Since PR #63 they run under Rosetta 2 on the arm64 runner (smoke and archive E2E); they are still never
-  run on Intel hardware.
+- [U] At the time of this audit, CI cross-built the Intel Mac binaries without running them.
+  PR #63 added smoke and archive E2E runs under Rosetta 2 on Apple Silicon. Those runs did
+  not test Intel hardware. Current macOS releases target Apple Silicon only.
 - The extended release smoke passed once on darwin-aarch64, linux-aarch64, linux-x86_64 and
   windows-x86_64 (Release run 48802280480, commit `465caa3`).

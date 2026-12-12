@@ -71,9 +71,6 @@ detect_platform() {
     Darwin:arm64|Darwin:aarch64)
       printf 'darwin-aarch64'
       ;;
-    Darwin:x86_64|Darwin:amd64)
-      printf 'darwin-x86_64'
-      ;;
     *)
       printf ''
       ;;

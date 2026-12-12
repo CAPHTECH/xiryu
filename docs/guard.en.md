@@ -248,7 +248,7 @@ release archive of the same tag, then checks `xiryu --version`. Inputs: `pack`, 
 security events), `xiryu-path` (use an existing binary instead of installing). Outputs: `exit-code`,
 `sarif-file`. The upload step uses `github/codeql-action/upload-sarif` pinned to a commit SHA; the last step
 fails the job with guard's exit code, after the SARIF upload. Inputs reach the shell only through
-environment variables. Linux and macOS runners; Python 3.11+ must be on `PATH`.
+environment variables. Use a Linux runner or a macOS runner with Apple Silicon. Python 3.11+ must be on `PATH`.
 
 What is tested: `tests/test_guard_action.py` runs the action's steps with a local binary (outputs, SARIF,
 changed-only against a real git history, input validation, no shell evaluation of inputs) and checks
