@@ -236,7 +236,46 @@ scope (`_bounded`, earlier unwind setting).
   Kani-checked. The Lean proof (§1) covers that property for the model only.
 * `hint_step`'s branch for hints over 1000 nodes is not reached.
 
-### Split bounded-soundness harnesses (issue #37): attempted, none finished, none committed
+### Symbolic universe levels (#37)
+
+Run the extra harness separately from the 12 default harnesses. The empty Cargo feature enables
+only the extra proof under `cfg(kani)`. It adds no dependency and changes no checker code.
+
+```sh
+cd xiryu-kernel
+(ulimit -v 25000000; cargo kani --features kani-symbolic-universes --bin xiryu-tt \
+  --exact --harness kani_proofs::prove_universe_pair --output-format terse \
+  -Z unstable-options --cbmc-args --paths lifo)
+```
+
+With empty context and definitions, `check(Type u, Type v)` accepts exactly when `u < usize::MAX`
+and `v = u + 1`, for independent symbolic `usize` levels. This includes rejection at overflow and
+rejection of every `Type u : Type u`. The stubs described above still apply. Kani 0.68.0 with
+CBMC 6.11.0 reported success in 36.4 s of verification time. All three reachability checks succeeded
+(acceptance, rejection at equal levels and rejection at overflow).
+
+Without `-Z unstable-options --cbmc-args --paths lifo`, this same harness timed out after 180 s. The separate run uses CBMC's last-in-first-out path exploration so the default command
+keeps its existing behavior. In separate copies, making universe equality always false, always true
+or letting the successor wrap at overflow each failed the new assertion (`wrong universe judgment`,
+exit 1). This covers universe terms only. The remaining depth-three properties are open.
+
+Three more experiments with `--paths lifo` and the same memory limit each timed out after 120 s
+amid other test runs. No Kani result is claimed for these cases.
+
+| Experiment | Unwind |
+|---|---:|
+| Reject `infer(Succ³(Var n))` with n ∈ {x, y} and empty context | 4 |
+| Rename `Lam x Nat (Lam x x (Succ x))` so the inner domain refers to the outer x and the body to the inner x | 6 |
+| Reject `Refl Nat 0` as a proof of `Eq Nat 0 1` | 3 |
+
+The release binary passed 22 direct CLI examples in this follow-up. Eight checked unbound
+`Succⁿ(Var x)` and `Succⁿ(Var y)` for n = 0…3. Six checked `Refl Nat (Succⁿ Zero)` for n = 0…2
+against the matching equality and against `Eq Nat 0 1`. Eight used the triple lambda in
+`shadowed_binder_cannot_coerce_types` at universe 0 or 1 with the names x and y in either order,
+checking both the genuine type and the attempted coercion. These sample checks do not establish
+soundness for every AST through depth three.
+
+### Earlier split bounded-soundness experiments (#37)
 
 Each was run alone (`cargo kani --bin xiryu-tt --exact --harness kani_proofs::<name>`, `ulimit -v 20000000`,
 `timeout`), with the same stubs as the harnesses above. Peak RSS is the process tree sampled once a second.

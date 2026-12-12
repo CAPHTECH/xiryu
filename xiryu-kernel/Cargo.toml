@@ -13,6 +13,10 @@ path = "src/main.rs"
 name = "xiryu-tt"
 path = "src/bin/xiryu-tt.rs"
 
+[features]
+# Opt in only for the path-split Kani run documented in xiryu-proof/TT_MODEL_GAP.md.
+kani-symbolic-universes = []
+
 [dependencies]
 # Trusted Computing Base: zero external dependencies
 

@@ -276,7 +276,7 @@ extractors and lists the checks; it cannot run commands. Other extractors only t
 ## Concept & Name Origin
 
 Named after **Sairyu (犀龍)**, the dragon of the Izumi Kotarō legend of Azumino, Nagano, Japan. She is Kotarō's mother, who broke through the mountains with him to drain a lake and open the Azumino plain. The Sai River (犀川) is often said to be named after her, though other etymologies exist; one, for example, derives it from *sakigawa* (拆川, "the river where the mountains were split"), later pronounced *saigawa*. In the legend, Sairyu is a single dragon. xiryu borrows the two characters of the name as a metaphor for its two layers:
-* **犀 (*sai*): `xiryu-kernel` & `xiryu-tt`.** Minimal (a few hundred lines each), zero-dependency Rust proof checkers forming the Trusted Computing Base (TCB), small enough to be audited line by line. Line counts (`wc -l`, including comments and blank lines): `xiryu-kernel/src/main.rs` has 626 lines, of which about 314 (lines 1–314) are the checker itself and the rest are Kani harnesses and unit tests; `xiryu-kernel/src/bin/xiryu-tt.rs` has 1389 lines, of which lines 1–929 are the checker and the rest are Kani harnesses and one unit test (its other tests live in `xiryu-kernel/tests/`, not counted). Only parts of each kernel are formally checked: for `xiryu-tt`, a Lean model of its algorithm is proved sound and the model is proved consistent; the link from the model to the Rust code is informal (see [Self-Verification](#self-verification--chain-of-trust)).
+* **犀 (*sai*): `xiryu-kernel` & `xiryu-tt`.** These zero-dependency Rust proof checkers form the Trusted Computing Base (TCB). The line budgets are 493 for `xiryu-kernel/src/main.rs` and 971 for `xiryu-kernel/src/bin/xiryu-tt.rs`, including comments, blank lines and unit tests. Kani-only code is counted separately. Only parts of each kernel are formally checked: for `xiryu-tt`, a Lean model of its algorithm is proved sound and the model is proved consistent; the link from the model to the Rust code is informal (see [Self-Verification](#self-verification--chain-of-trust)).
 * **龍 (*ryū*, dragon): `xiryu-forge`.** Untrusted AI-assisted frontend that translates natural language requirements or domain specs across xiryu's **five language surfaces** into CNF / DRAT obligations or dependent-type proof terms:
   1. **Core `.xry`**: narrow-waist state-transition IR and direct specification language (`bmc`, `induction`, `ltl`, `ltl_complete`).
   2. **Declarative DSFLs (`.toml` + `.dsl`)**: **standard recommended** zero-Python domain layer (`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`, or custom `.toml`), lowered through the modular acyclic engine (`declarative_schema` → `declarative_expr` → `declarative_parser` → **Path A** `declarative_xry` [zero dependency on `declarative_semantics` or `domain_tv`] and **Path B + orchestrator** `declarative_semantics` [`build_semantics`, explicit BFS explorer, and `verify_declarative_specs`, which lazily invokes `declarative_xry.emit_xry` to cross-check Path A against Path B via `domain_tv`] → `declarative_gate`, re-exported by the 69-line `declarative_domain.py` facade) and checked via 1-step DRAT translation validation (`domain_tv.py`) + explicit search.
@@ -500,13 +500,16 @@ GitHub Actions CI is tiered ([docs/ci.en.md](docs/ci.en.md) is the reference: jo
    Nine further harnesses (`kani_proofs` in `xiryu-kernel/src/bin/xiryu-tt.rs`) check small, mostly local properties of
    `xiryu-tt`: the fresh-name counter never wraps (on overflow the run stops with exit 2, an error with no verdict); `Type u` infers
    `Type (u+1)` or the overflow error, for symbolic `u`; `Type (u+1)` and `Type u` are not definitionally equal, for
-   symbolic `u`, and the whole `check` rejects `Type w : Type w` for w ∈ {0, 1, MAX−1, MAX} only; `as_nat_literal`, `size_le`
+   symbolic `u`, and the default harness checks rejection of `Type w : Type w` for w ∈ {0, 1, MAX−1, MAX}; `as_nat_literal`, `size_le`
    and the hint budget have no panic or overflow; `rename_binders` resolves shadowing correctly and never captures a free
    name, on one-binder terms over the names {x, y}; an unbound variable is rejected (2 cases). Under Kani the contexts are
    an association list instead of `HashMap`, and the error-message code is stubbed. End-to-end harnesses over symbolic
    terms (e.g. "`check` never accepts a proof of `Eq Nat 0 1`") did not finish within 25 GB and are **not** included;
    neither did end-to-end harnesses on concrete terms of depth 2–3 (e.g. `Refl Nat 0` against `Eq Nat 0 1`), see
    `xiryu-proof/TT_MODEL_GAP.md` §4.
+
+   An [optional Kani run](xiryu-proof/TT_MODEL_GAP.md#symbolic-universe-levels-37) checks every pair of
+   `usize` levels in an empty context. `check(Type u, Type v)` accepts exactly when `u < MAX` and `v = u + 1`.
 
    Kani also checks for panics and arithmetic overflow in the code these harnesses reach. It does **not** cover `verify()`
    (the add/delete loop), the CNF/DRAT parsers, `main`, or `infer`/`check`/`def_eq` of `xiryu-tt` beyond the cases
