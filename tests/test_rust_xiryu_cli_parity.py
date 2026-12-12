@@ -182,6 +182,19 @@ class RustXiryuCliParityTest(unittest.TestCase):
         self._assert_cli_parity(["prove", "--implies", "p", "q"])
         self._assert_cli_parity(["prove", str(REPO / "tests/fixtures/tt_true_equation.xrytt")])
         self._assert_cli_parity(["prove", str(REPO / "tests/fixtures/tt_false_equation.xrytt")])
+        # #74: a proof with no definition is ERROR (exit 2, no verdict) in both CLIs
+        with tempfile.TemporaryDirectory() as td:
+            empty = Path(td) / "empty.xrytt"
+            empty.write_text("; no theorem\n", encoding="utf-8")
+            py, rs = self._assert_cli_parity(["prove", str(empty)])
+            self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
+            self.assertEqual(rs.stdout, "")
+            self.assertEqual(rs.stderr, py.stderr)
+            self.assertIn("no definitions to check (no verdict)", rs.stderr)
+        if sys.platform != "win32":
+            py, rs = self._assert_cli_parity(["prove", "/dev/stdin"], stdin_text="")
+            self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
+            self.assertEqual(rs.stderr, py.stderr)
 
         # domain init across all 4 starter templates + overwrite failure
         with tempfile.TemporaryDirectory() as td:

@@ -49,7 +49,7 @@ other built-in types (no Bool, Sigma, Empty, inductive definitions).
   omitted when a term would exceed 1000 nodes. Passing a 2-argument
   path-indexed motive to `EqRec` produces a `1-argument motive` hint reminding you to use `(Lam z A <body_type>)`.
 - Unreadable file or `xiryu-tt` not built: one line `[xiryu] ERROR: ...` on stderr, exit 2 (not a REJECTED proof).
-  `xiryu-tt` itself exits 2 (no verdict) on usage / IO errors and on an internal limit (fresh-name counter
+  `xiryu-tt` itself exits 2 (no verdict) on usage / IO errors, on a proof with no `(def ...)`, and on an internal limit (fresh-name counter
   overflow, `ERROR: internal error: ...`); `prove` reports that as
   `[xiryu] ERROR: xiryu-tt stopped without a verdict (exit 2): ...`, exit 2.
 
@@ -109,10 +109,12 @@ A second def with the same name is rejected (redefinition would change earlier s
 (def a Nat (Succ Zero))
 ```
 
-A file with no defs (empty, or only comments) is VERIFIED vacuously; it proves nothing. Check that
-the `QED [name]` lines you expect are present:
+A file with no defs (empty, whitespace or comments only, or an empty stdin) checks nothing, so it gets no
+verdict: `xiryu-tt` prints `ERROR: no definitions to check (no verdict)` and exits 2, and `prove` reports
+`[xiryu] ERROR: xiryu-tt stopped without a verdict (exit 2): ERROR: no definitions to check (no verdict)`, exit 2.
+On VERIFIED, still check that the `QED [name]` lines you expect are present:
 ```lisp
-; expect: VERIFIED (exit 0)
+; expect: ERROR (exit 2): no definitions to check (no verdict)
 ```
 
 Other limits: a universe level that would overflow is rejected (`Universe level overflow`). Very deeply
