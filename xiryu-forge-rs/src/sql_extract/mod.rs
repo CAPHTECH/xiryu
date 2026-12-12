@@ -1201,7 +1201,15 @@ writes = ["users.email_v2"]
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("001_init.sql"), b"CREATE TABLE u (id INT PRIMARY KEY);\n").unwrap();
         let bad_name = OsStr::from_bytes(b"002_\xff.sql");
-        std::fs::write(dir.join(bad_name), b"DROP TABLE u;\n").unwrap();
+        if let Err(e) = std::fs::write(dir.join(bad_name), b"DROP TABLE u;\n") {
+            let _ = std::fs::remove_dir_all(&dir);
+            // APFS / HFS+ refuse non-UTF-8 file names with EILSEQ (92 on macOS), so such an input cannot
+            // exist there. Any other failure, or this one on another OS, is still a test failure.
+            if cfg!(target_os = "macos") && e.raw_os_error() == Some(92) {
+                return;
+            }
+            panic!("cannot create the non-UTF-8 file name: {e}");
+        }
         let res = extract_sql_migration(
             &[dir.to_string_lossy().into_owned()],
             StdinSource::Forbidden,
