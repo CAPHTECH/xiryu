@@ -23,12 +23,15 @@ output-contract tests and unit tests that are cheap on a CI runner. Entries are 
 silently. A new test module is not in the subset until it is added there; it still runs in `--fast` / the full
 suite at QA.
 
-The subset includes the TCB line-count budget, `tests/test_tcb_budget.py` (Issue #1 design principle 1, #55). It
-fails when a file under `xiryu-kernel/src/` (`main.rs` for `xiryu-kernel`, `bin/xiryu-tt.rs` for `xiryu-tt`) has
-more physical lines (`wc -l`, comments, blank lines and test / Kani code included) than its entry in
-`TCB_LINE_BUDGET`, when a file there has no entry, or when an entry names a missing file. The failure lists each
-file's current count and budget. A PR that grows the TCB must raise the budget in the same PR, which makes the
-growth visible in review; the numbers are the owner's decision.
+The subset includes the TCB line-count budget in `tests/test_tcb_budget.py` (#55). The limits match the
+non-Kani counts at `4669772` under `xiryu-kernel/src/`, 493 for `main.rs` and 971 for `bin/xiryu-tt.rs`.
+Comments, blank lines, unit tests and a final unterminated line count toward the budget. The check reports
+Kani lines separately (133 and 418 at that revision). It recognizes the top-level `#[cfg(kani)]` line and the
+following `Map` or `NameSet` alias or `verification`, `kani_map` or `kani_proofs` module in their current layout.
+The closing brace of each module stands alone in column one. Preceding documentation counts toward the budget.
+
+CI fails on a file over budget, a file without an entry or a missing file. The failure shows the counts and
+limits. Run `python3 tests/test_tcb_budget.py` for a local report. Changes to `TCB_LINE_BUDGET` require owner approval.
 
 Neither pull requests nor pushes to `main` run: the full `--fast` suite, the DSFL gate and translation
 validation tests (`test_domain_dsl`, `test_domain_tv`), the 11 DSFL domain gates, any Windows job, or the full

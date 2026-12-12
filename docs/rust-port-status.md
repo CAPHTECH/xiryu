@@ -19,8 +19,7 @@ Marks: **[R]** = a judgement or a noisy number (the reason is given), **[U]** = 
 - Every phase has merged code (PRs #5, #6, #10, #12, #16–#21) and parity tests that pass in both
   modes. The functional parts that are missing: bit-packed states (Phase 2), the `structure` /
   `refine` orchestration and native commands (Phase 3 / 6), the `domain_engine.py` gate runner in
-  Rust (Phase 5, partly superseded by #27 / PR #38), the owner's numbers for the kernel line-count budget
-  (the CI check exists, with provisional budgets; #55), a macOS test job.
+  Rust (Phase 5, partly superseded by #27 / PR #38), and, at the time of the audit, a macOS test job.
 - Quantitative acceptance criteria measured on one Linux host: CNF generation 11.6–14.9× (met);
   1-step TV end to end 2.3–2.9× (not met, if "TV throughput" includes the solver); the Issue's
   16-flag explicit search still hits the 60 s limit in Rust (not met; Rust finishes it in 354 s);
@@ -33,7 +32,7 @@ Marks: **[R]** = a judgement or a noisy number (the reason is given), **[U]** = 
 - So Issue #1 is not complete. The gaps are grouped as follow-ups (referenced in the tables below):
   **A** bit-packed explicit search that finishes the 16-flag case; **B** native `refine` /
   `structure`; **C** decide the Rust port of the Python-DSFL gate runner vs. the #27 decision;
-  **D** a kernel line-count budget in CI (check added in #55; the budget numbers are provisional); **E** a macOS test job.
+  **D** a kernel line-count budget in CI (done in #55); **E** a macOS test job (now in manual QA).
 
 ## Benchmarks
 
@@ -118,7 +117,7 @@ each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was 
 | Item | Status | Evidence |
 | :--- | :--- | :--- |
 | 1. TCB (`xiryu-kernel` / `xiryu-tt`) isolated, zero external crates | done | `xiryu-forge-rs` is a separate Cargo workspace; nothing under `xiryu-kernel/src` changed in the port PRs #5–#21 (`git diff <merge>^1 <merge> -- xiryu-kernel/` per merge commit; only #18 added `xiryu-kernel/.cargo/config.toml`, a Windows linker stack-size flag). CI asserts `xiryu-kernel` has no dependencies and `xiryu-forge-rs` has no external crates (`ci.yml` "Build and test Rust kernels", Linux and Windows). |
-| 1. CI checks the kernel's line count | check done, budget provisional | `tests/test_tcb_budget.py` (in `SMOKE_TESTS`, so `pr-light` runs it on every PR and `main` push) fails when a file under `xiryu-kernel/src/` exceeds its line budget (`wc -l` lines), has no budget, or is budgeted but missing; the message lists each file's count and budget. The budgets are the counts when the check was added (`main.rs` 626, `bin/xiryu-tt.rs` 1,389; the Issue says 882 for `xiryu-tt`); the owner decides the final numbers (#55). Follow-up D. |
+| 1. CI checks the kernel's line count | done | `tests/test_tcb_budget.py` runs in `pr-light`. It caps `main.rs` at 493 lines and `bin/xiryu-tt.rs` at 971, reports Kani lines separately, and detects missing or unbudgeted files (#55). |
 | 1. CI checks the protocol boundary (`--protocol` + stdin CNF) | done | `tests/test_kernel_protocol.py`; `--protocol` asserted in `ci.yml` (Windows) and `release.yml`; `xiryu-forge-rs/src/solver.rs` `verify_kernel_protocol`. |
 | 2. Path A / Path B in separate crates, no mutual dependency | done | `xiryu-forge-rs/crates/xiryu-decl-xry` (Path A) and `crates/xiryu-decl-semantics` (Path B) each depend only on `crates/xiryu-decl-ir`; asserted by `cargo metadata` in `ci.yml` and `tests/test_rust_declarative_parity.py`. |
 | 3. Strangler-Fig with differential gate, `skipped=0` | done | Python stays as the fallback (`XIRYU_NO_RUST_FORGE=1`); CI runs `tests/run_tests.py --fast` in both modes and greps `skipped=0`. Here: 645/645 ok, skipped=0, in both modes (before and after this audit's changes). Parity suites: `tests/test_rust_{forge,declarative,meta,tt_bridge,sql_extract,config_extract,xiryu_cli}_parity.py`. |
