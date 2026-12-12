@@ -23,6 +23,13 @@ output-contract tests and unit tests that are cheap on a CI runner. Entries are 
 silently. A new test module is not in the subset until it is added there; it still runs in `--fast` / the full
 suite at QA.
 
+The subset includes the TCB line-count budget, `tests/test_tcb_budget.py` (Issue #1 design principle 1, #55). It
+fails when a file under `xiryu-kernel/src/` (`main.rs` for `xiryu-kernel`, `bin/xiryu-tt.rs` for `xiryu-tt`) has
+more physical lines (`wc -l`, comments, blank lines and test / Kani code included) than its entry in
+`TCB_LINE_BUDGET`, when a file there has no entry, or when an entry names a missing file. The failure lists each
+file's current count and budget. A PR that grows the TCB must raise the budget in the same PR, which makes the
+growth visible in review; the numbers are the owner's decision.
+
 Neither pull requests nor pushes to `main` run: the full `--fast` suite, the DSFL gate and translation
 validation tests (`test_domain_dsl`, `test_domain_tv`), the 11 DSFL domain gates, any Windows job, or the full
 suites. Pull requests also do not run the 5-platform release build (`release.yml`); a push to `main` does (build
