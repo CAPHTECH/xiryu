@@ -85,6 +85,16 @@ A new versioned schema rather than an extension of `xiryu-check/v1`: a domain re
 - `--json` prints one compact line and nothing else on stdout; gate and progress lines go to stderr. A single
   spec that fails keeps its one-line stderr error. `--json-out PATH` writes the same line to PATH and keeps the
   human output. Within `/v1` keys are only added.
+- When argparse refuses a `check` command line that names `--json-out PATH` (an unknown or misspelt option, a
+  missing spec, a bad option value; with or without `--domain`), the run exits 2 with the usage error on stderr and
+  PATH is removed if it holds a `check` report (a file that starts like the compact `xiryu-check/v1` or
+  `xiryu-domain-check/v1` document), so a report of an earlier run is not read as the result of this one. Any
+  other file at PATH (e.g. the spec itself in `check --json-out spec.xry`, which argparse refuses for the missing
+  spec) and a directory are left alone. `guard` writes an error document there instead
+  ([guard.en.md](guard.en.md)); `check` removes the report because neither `xiryu-check/v1` nor
+  `xiryu-domain-check/v1` has a run-level error document (every record is one spec's result). Only argparse
+  refusals are covered: a run that fails after parsing but before it has a report (e.g. an unknown `--domain`,
+  `--emit-xry` without `--domain`) still leaves PATH as it was.
 - `detail` contains timings (`kernel-checked in 0.02s`), so two runs are equal only after normalizing them.
 
 ## Native `xiryu check --json`
@@ -96,6 +106,9 @@ Decision: keep delegation. The native binary hands `check --json` / `--json-out`
   (`violated`) by replaying the trace through the pure-Python trace checker and annotation reader. The native
   binary has neither. A native JSON would have to drop or mark that field, so the two CLIs would print different
   JSON for the same spec. With one producer the output is the same by construction.
+- Because the whole command line goes to `xiryu.py`, an argparse refusal of `check --json-out PATH ...` removes
+  a stale report at PATH also through the native binary. The native binary does not accept argparse's abbreviations, so
+  `check --json-o PATH ...` is refused by the native parser (exit 2) and PATH is not touched.
 - Without Python or a checkout the native binary exits 2 with one line
   `[xiryu] ERROR: `xiryu check --json` / `--json-out` is not implemented in the native binary and runs through
   xiryu.py, which needs ...` and prints nothing on stdout (never a partial JSON).

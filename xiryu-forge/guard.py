@@ -1426,13 +1426,14 @@ def run_guard_cli(args, *, version: str) -> int:
     return code
 
 
-def json_out_from_argv(argv: list[str]) -> str | None:
-    """`--json-out PATH` of a `guard` command line, read without argparse (for a command line argparse refused).
+def json_out_from_argv(argv: list[str], command: str = "guard") -> str | None:
+    """`--json-out PATH` of a `command` (default `guard`) command line, read without argparse (for a command line
+    argparse refused).
 
     The subcommand is the first token that is not an option. Like argparse, the last `--json-out` wins and a
     unique prefix (`--json-o`) counts; `-` (stdout) and a value that starts with `-` are not a file."""
     pos = next((i for i, t in enumerate(argv) if not t.startswith("-")), None)
-    if pos is None or argv[pos] != "guard":
+    if pos is None or argv[pos] != command:
         return None
     found: str | None = None
     toks = argv[pos + 1:]
