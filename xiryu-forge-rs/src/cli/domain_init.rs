@@ -261,17 +261,12 @@ pub fn run_domain_init(
 pub fn run_domain_list(raw_args: &[String]) -> ExitCode {
     // `domain list` takes no arguments. Parse them before anything else, as argparse does in xiryu.py,
     // whether or not a checkout is found (Issue #39: without one, the native binary used to ignore
-    // `--help` and list): an exact `-h` / `--help` before the first `--` prints the usage (exit 0) even
-    // after a stray argument, since argparse acts on it before it reports the leftovers; otherwise any
-    // argument, `--` included (no positional consumes it), is `unrecognized arguments` (exit 2).
+    // `--help` and list): a help request before the first `--` (as argparse reads it, Issue #59) prints the
+    // usage (exit 0) even after a stray argument, since argparse acts on it before it reports the leftovers;
+    // otherwise any argument, `--` included (no positional consumes it), is `unrecognized arguments` (exit 2).
     let rest = raw_args.get(2..).unwrap_or(&[]);
-    if rest
-        .iter()
-        .take_while(|a| a.as_str() != "--")
-        .any(|a| a == "-h" || a == "--help")
-    {
-        println!("usage: xiryu domain list [-h]");
-        return ExitCode::SUCCESS;
+    if let Some(code) = super::help_scan::gate(rest, &super::help_scan::DOMAIN_LIST) {
+        return code;
     }
     if !rest.is_empty() {
         return CliErr::msg(format!("unrecognized arguments: {}", rest.join(" "))).print_and_exit();

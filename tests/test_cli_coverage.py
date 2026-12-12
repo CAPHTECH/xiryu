@@ -527,6 +527,108 @@ _NATIVE_HELP = (
     ["domain", "check"], ["domain", "verify"], ["domain", "new"], ["domain", "init"], ["domain", "extract"],
     ["domain", "sql-extract"],
 )
+# Issue #59: help requests as argparse reads them, checked against both CLIs by `test_help_detection_matches_argparse`.
+# Every command the native binary parses itself gets these tails (top level and `domain` included).
+_HELP_TAILS = (
+    ["-h"], ["--help"], ["--help=x"], ["--he"], ["--h"], ["-hx"], ["-h=x"], ["--", "--help"], ["--", "-h"],
+    ["--bogus", "--help"], ["x", "y", "z", "--help"], ["--help", "--bogus"],
+)
+# Command-specific lines: token spellings, clusters with the command's short flags, option values before the help
+# request (a bad int / float / choice, a missing value, an ambiguous or unique prefix), mutually exclusive options.
+_HELP_CASES = (
+    ["--hel"], ["--help="], ["--he=x"], ["-help"], ["--HELP"], ["-xh"], ["--version", "--help"],
+    ["--help", "--version"], ["--vers", "--help"], ["--version=x"], ["--help", "check"], ["--bogus", "check"],
+    ["domain", "--bogus", "-h"], ["domain", "list", "--hel"], ["domain", "list", "-xh"], ["domain", "list", "-help"],
+    ["check", "--hel"], ["check", "--help="], ["check", "--he=x"], ["check", "-help"], ["check", "--HELP"],
+    ["check", "-xh"], ["check", "-vh"], ["check", "-hv"], ["check", "-hv=x"], ["check", "-vh=x"], ["check", "-vhx"],
+    ["check", "--domain", "--help"], ["check", "--domain=--help"], ["check", "--auto-steps", "--help"],
+    ["check", "--auto-steps", "x.xry", "--help"], ["check", "--auto-steps=x", "--help"],
+    ["check", "--auto-steps", "-", "--help"], ["check", "--reference-timeout", "abc", "--help"],
+    ["check", "--reference-timeout", "1e3", "--help"], ["check", "--reference-memory", "1_0", "--help"],
+    ["check", "--ref", "--help"], ["check", "--json-o", "x", "--help"], ["check", "--js", "--help"],
+    ["check", "--json", "--he"], ["check", "--json", "-vh"], ["check", "--json", "--help=x"],
+    ["check", "--json", "--", "--help"],
+    ["meta", "--depth", "abc", "--help"], ["meta", "--depth", "3", "--help"], ["meta", "--d", "--help"],
+    ["meta", "--dep", "x", "--help"], ["meta", "--strict=1", "--help"],
+    ["forge", "-ho"], ["forge", "-ho", "x"], ["forge", "-hox"], ["forge", "-oh"], ["forge", "-o", "--help"],
+    ["prove", "--equiv", "a", "b", "--implies", "c", "d", "--help"], ["prove", "--equiv", "a", "b", "--help"],
+    ["prove", "--equiv", "a", "--help"], ["prove", "--equiv=a", "--help"],
+    ["prove", "--equiv", "a", "b", "--equiv", "c", "d", "--help"], ["prove", "-o", "x", "-h"],
+    ["domain", "check", "--count", "abc", "--help"], ["domain", "check", "--count", "5", "--help"],
+    ["domain", "check", "--co", "--help"], ["domain", "check", "--c", "x", "--help"],
+    ["domain", "verify", "-vh"], ["domain", "verify", "-hv"], ["domain", "verify", "--auto", "x", "--help"],
+    ["domain", "new", "--count", "x", "--help"], ["domain", "new", "--force=1", "--help"],
+    ["domain", "init", "--template", "bad", "--help"], ["domain", "init", "--template", "workflow", "--help"],
+    ["domain", "init", "--t", "bad", "--help"],
+    ["domain", "extract", "bad", "--help"], ["domain", "extract", "compose", "--help"],
+    ["domain", "extract", "compose", "in", "extra", "--help"], ["domain", "extract", "--max-replicas", "x", "--help"],
+    ["domain", "extract", "-ho"], ["domain", "extract", "--emit-pools", "-h"],
+    ["domain", "sql-extract", "--dialect", "oracle", "--help"], ["domain", "sql-extract", "--dialect", "mysql", "--help"],
+    ["domain", "sql-extract", "--ho", "x", "--help"], ["domain", "sql-extract", "--hel"],
+)
+
+
+def _xiryu_py_parsers() -> dict[tuple[str, ...], object]:
+    """The argparse parsers xiryu.py's `main()` builds for the natively parsed commands (nothing is run)."""
+    import argparse
+    import importlib.util
+    from unittest import mock
+
+    class Built(Exception):
+        pass
+
+    def stop(self, *args, **kwargs):
+        raise Built(self)
+
+    spec = importlib.util.spec_from_file_location("xiryu_cli_parsers", REPO / "xiryu.py")
+    mod = importlib.util.module_from_spec(spec)
+    top = None
+    with (
+        mock.patch.dict(os.environ),
+        mock.patch.object(sys, "path", sys.path.copy()),
+        mock.patch.object(sys, "stdout"),
+        mock.patch.object(sys, "stderr"),
+        mock.patch.object(sys, "argv", ["xiryu.py", "check"]),
+        mock.patch.object(argparse.ArgumentParser, "parse_args", stop),
+    ):
+        spec.loader.exec_module(mod)
+        try:
+            mod.main()
+        except Built as b:
+            top = b.args[0]
+    assert top is not None, "xiryu.py main() did not reach parse_args"
+
+    def subs(p):
+        return next(a.choices for a in p._actions if isinstance(a, argparse._SubParsersAction))
+
+    out = {(name,): subs(top)[name] for name in ("check", "meta", "forge", "prove")}
+    for name, p in subs(subs(top)["domain"]).items():
+        out[("domain", name)] = p
+    return out
+
+
+def _option_cases(parsers) -> list[list[str]]:
+    """Per option of xiryu.py (so an option the native table lacks or types differently shows up): the option with a
+    help request as its missing value, with a bad value written into the token (flags, int / float / choice options,
+    `nargs=2`), and its shortest unique prefix, each before a help request."""
+    cases = []
+    for words, p in parsers.items():
+        longs = [s for a in p._actions for s in a.option_strings if s.startswith("--")]
+        for a in p._actions:
+            if not a.option_strings or a.option_strings == ["-h", "--help"]:
+                continue
+            typed = a.nargs in (0, 2) or a.type in (int, float) or a.choices is not None
+            for s in a.option_strings:
+                if typed:  # `--x=zz` is an argparse error only for these; a plain value would just be read
+                    cases.append([*words, s + "=zz", "--help"])
+                if a.nargs != 0:
+                    cases.append([*words, s, "--help"])
+                if s.startswith("--"):
+                    for k in range(3, len(s)):
+                        if [o for o in longs if o.startswith(s[:k])] == [s]:
+                            cases.append([*words, s[:k], "--help"])
+                            break
+    return cases
 # Blocks until stdin closes, after recording its PID (for the signal-forwarding test).
 _BLOCKING_STUB = """import os, sys
 with open(os.environ["XIRYU_STUB_PIDFILE"], "w") as f:
@@ -634,7 +736,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
             self.assertIn("`xiryu refine` is not implemented in the native binary", p.stderr)
 
     def test_help_and_dashdash_follow_argparse(self):
-        """`-h` / `--help` counts only as an exact token before the first `--`, and in `domain list` it wins over
+        """A help request counts only before the first `--`, and in `domain list` it wins over
         stray arguments (argparse acts on it before reporting leftovers); `--` itself is not accepted by
         `domain list`. Independent review of PR #50: `check --json -- --help` / `--json --help=x.xry` printed the
         usage (exit 0) instead of checking / rejecting; `domain list extra --help` exited 2 and `domain list --`
@@ -690,6 +792,42 @@ class CliArgumentAlignmentTest(unittest.TestCase):
                         else:
                             self.assertEqual(p.stdout, "")
                             self.assertIn("error", p.stderr.lower())
+
+    def test_version_prefix_without_help_is_not_a_native_option(self):
+        p = self._run(self.native, ["--vers"])
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertEqual(p.stdout, "")
+
+    def test_help_detection_matches_argparse(self):
+        """Issue #59: for every command the native binary parses itself, a line with a help request ends as in
+        xiryu.py (argparse): the same exit code, and the usage printed or not. `--help=x` is an error (exit 2),
+        `--he` / `-hx` / `-vh` are help requests, a `--help` after `--` is a positional, and help wins over an unknown
+        option or a surplus positional but not over an earlier bad value (table above, plus generated cases for every
+        option of xiryu.py). Each run gets an empty working directory (`domain init -- --help` writes `./--help`)."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        parsers = _xiryu_py_parsers()
+        prefixes = [[], ["domain"], ["domain", "list"], *[list(w) for w in parsers]]
+        cases = [[*w, *t] for w in prefixes for t in _HELP_TAILS] + [list(c) for c in _HELP_CASES]
+        cases += _option_cases(parsers)
+        env = dict(os.environ)
+        env.setdefault("XIRYU_CADICAL", cadical_path() or "")
+        env["PYTHONHASHSEED"] = "0"  # spares xiryu.py's re-exec for domain commands; argument parsing is the same
+
+        def outcome(exe, argv):
+            with tempfile.TemporaryDirectory() as td:
+                cmd = [str(exe), *argv] if exe != "py" else [sys.executable, str(REPO / "xiryu.py"), *argv]
+                p = subprocess.run(cmd, cwd=td, env=env, capture_output=True, text=True, encoding="utf-8",
+                                   timeout=120, stdin=subprocess.DEVNULL)
+                return p.returncode, p.stdout.startswith("usage:")
+
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
+            got = list(pool.map(lambda c: (outcome(self.native, c), outcome("py", c)), cases))
+        mismatches = [f"{' '.join(c)}: native={n} xiryu.py={p}" for c, (n, p) in zip(cases, got) if n != p]
+        self.assertEqual(mismatches, [])
+        # The table exercises both outcomes (guards against a harness that sees only exit 2, e.g. a missing binary).
+        self.assertIn((0, True), [p for _, p in got])
+        self.assertIn((2, False), [p for _, p in got])
 
     def test_docs_state_the_windows_job_object_is_best_effort(self):
         """`win_job::kill_child_with_parent` lets the child run untied when the Job Object cannot be set up, so the

@@ -107,7 +107,7 @@ Decision: keep delegation. The native binary hands `check --json` / `--json-out`
   binary has neither. A native JSON would have to drop or mark that field, so the two CLIs would print different
   JSON for the same spec. With one producer the output is the same by construction.
 - Because the whole command line goes to `xiryu.py`, an argparse refusal of `check --json-out PATH ...` removes
-  a stale report at PATH also through the native binary. The native binary does not accept argparse's abbreviations, so
+  a stale report at PATH also through the native binary. The native binary does not accept argparse's abbreviations (except those of `--help`), so
   `check --json-o PATH ...` is refused by the native parser (exit 2) and PATH is not touched.
 - Without Python or a checkout the native binary exits 2 with one line
   `[xiryu] ERROR: `xiryu check --json` / `--json-out` is not implemented in the native binary and runs through

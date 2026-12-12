@@ -1,0 +1,723 @@
+//! argparse-compatible `-h` / `--help` detection for the commands the native binary parses itself (Issue #59).
+//!
+//! `xiryu.py` parses with argparse. For a command line that asks for help, this module decides from a table
+//! of each command's options what argparse (Python 3.12+) does with it: print the usage (exit 0) or reject
+//! the line first (exit 2). As in argparse:
+//! * `-h` / `--help`, an unambiguous prefix of `--help` (`--h`, `--he`, `--hel`) and `-h` inside a cluster
+//!   of short flags (`-hx`, `-vh`) are help requests; `--help=x`, `--he=x`, `-h=x` are errors (exit 2);
+//! * tokens after the first `--` are positionals, so a `--help` there is a file name;
+//! * option values are skipped, but an option-like token is never a value (`--domain --help` is an error);
+//! * help wins over an unknown option or a surplus positional anywhere in the line (argparse reports
+//!   those only at the end), while an error argparse raises earlier in the line (a bad int / float /
+//!   choice value, a missing value, an ambiguous prefix, two options of a mutually exclusive group) wins
+//!   over a later help request.
+//!
+//! A line without a help request is left to the command's own parser, unchanged. Abbreviations of the
+//! other long options are only used here to read such a line the way argparse does; the native parsers
+//! themselves accept their full names only.
+
+use std::process::ExitCode;
+
+use super::tools::CliErr;
+use crate::config_extract::SUPPORTED_FORMATS;
+use crate::sql_extract::SUPPORTED_DIALECTS;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Nargs {
+    /// `store_true` / help.
+    Zero,
+    /// One value (`store` / `append`).
+    One,
+    /// `nargs=2` (`prove --equiv / --implies`).
+    Two,
+    /// `--auto-steps [MAX]`: takes the next token only if it is an integer (`_normalize_auto_steps` in xiryu.py).
+    AutoSteps,
+    /// `--version` (top level): prints the version and exits 0.
+    Version,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Ty {
+    Str,
+    Int,
+    Float,
+    Choice(&'static [&'static str]),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Opt {
+    names: &'static [&'static str],
+    nargs: Nargs,
+    ty: Ty,
+    /// Mutually exclusive group (0: none).
+    group: u8,
+}
+
+const fn opt(names: &'static [&'static str], nargs: Nargs, ty: Ty) -> Opt {
+    Opt {
+        names,
+        nargs,
+        ty,
+        group: 0,
+    }
+}
+const fn flag(names: &'static [&'static str]) -> Opt {
+    opt(names, Nargs::Zero, Ty::Str)
+}
+const fn val(names: &'static [&'static str]) -> Opt {
+    opt(names, Nargs::One, Ty::Str)
+}
+const fn int(names: &'static [&'static str]) -> Opt {
+    opt(names, Nargs::One, Ty::Int)
+}
+
+const HELP: Opt = flag(&["-h", "--help"]);
+
+fn is_help(o: &Opt) -> bool {
+    o.names[0] == "-h"
+}
+
+/// One argparse (sub)parser of xiryu.py, mirrored for help detection.
+pub(crate) struct Cmd {
+    pub usage: &'static str,
+    /// Options other than `-h` / `--help`, in xiryu.py's order (argparse lists ambiguous matches in it).
+    opts: &'static [Opt],
+    /// (name, choices) of the leading positionals that have choices (`domain extract` format).
+    positional_choices: &'static [(&'static str, &'static [&'static str])],
+    /// The first positional is a subcommand: the rest of the line belongs to its parser.
+    subcommands: bool,
+}
+
+const fn cmd(usage: &'static str, opts: &'static [Opt]) -> Cmd {
+    Cmd {
+        usage,
+        opts,
+        positional_choices: &[],
+        subcommands: false,
+    }
+}
+
+const REFERENCE_BUDGET: [Opt; 3] = [
+    opt(&["--reference-timeout"], Nargs::One, Ty::Float),
+    int(&["--reference-memory"]),
+    flag(&["--require-reference"]),
+];
+
+pub(crate) const TOP: Cmd = Cmd {
+    usage: "",
+    opts: &[opt(&["--version"], Nargs::Version, Ty::Str)],
+    positional_choices: &[],
+    subcommands: true,
+};
+
+pub(crate) const DOMAIN: Cmd = Cmd {
+    usage: "",
+    opts: &[],
+    positional_choices: &[],
+    subcommands: true,
+};
+
+pub(crate) const CHECK: Cmd = cmd(
+    "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] spec [spec ...]",
+    &[
+        opt(&["--auto-steps"], Nargs::AutoSteps, Ty::Int),
+        val(&["--domain"]),
+        val(&["--emit-xry"]),
+        flag(&["-v", "--verbose"]),
+        flag(&["--no-cache"]),
+        flag(&["--full-trace"]),
+        flag(&["--json"]),
+        val(&["--json-out"]),
+        REFERENCE_BUDGET[0],
+        REFERENCE_BUDGET[1],
+        REFERENCE_BUDGET[2],
+    ],
+);
+
+pub(crate) const META: Cmd = cmd(
+    "usage: xiryu meta [-h] [--domain NAME] [--depth N] [--auto-steps [MAX]] [--jobs N] [--strict] [--verify-mutants-tv] [--no-reachability] [--check-properties] [--traceability] [--json-out PATH] [--check-liveness-support] [--check-reachability] spec",
+    &[
+        val(&["--domain"]),
+        int(&["--depth"]),
+        opt(&["--auto-steps"], Nargs::AutoSteps, Ty::Int),
+        int(&["--jobs"]),
+        flag(&["--strict"]),
+        flag(&["--verify-mutants-tv"]),
+        flag(&["--no-reachability"]),
+        flag(&["--check-properties", "--strengthen-properties"]),
+        flag(&["--traceability"]),
+        val(&["--json-out", "--traceability-json"]),
+        flag(&["--check-liveness-support"]),
+        flag(&["--check-reachability"]),
+    ],
+);
+
+pub(crate) const FORGE: Cmd = cmd(
+    "usage: xiryu forge [-h] [-o OUT] [--llm-cmd LLM_CMD] requirements",
+    &[val(&["-o", "--out"]), val(&["--llm-cmd"])],
+);
+
+pub(crate) const PROVE: Cmd = cmd(
+    "usage: xiryu prove [-h] [--equiv LHS_EXPR RHS_EXPR | --implies LHS_EXPR RHS_EXPR] [--domain DOMAIN_OR_TOML] [--name THEOREM_NAME] [--nat-var NAME=LO..HI] [-o OUT.xrytt] [proof]",
+    &[
+        Opt { names: &["--equiv"], nargs: Nargs::Two, ty: Ty::Str, group: 1 },
+        Opt { names: &["--implies"], nargs: Nargs::Two, ty: Ty::Str, group: 1 },
+        val(&["--domain"]),
+        val(&["--name"]),
+        val(&["--nat-var"]),
+        val(&["-o", "--out"]),
+    ],
+);
+
+pub(crate) const DOMAIN_LIST: Cmd = cmd("usage: xiryu domain list [-h]", &[]);
+
+pub(crate) const DOMAIN_CHECK: Cmd = cmd(
+    "usage: xiryu domain check [-h] [--count COUNT] [--seed SEED] [--fresh-seed FRESH_SEED] [--fresh-count FRESH_COUNT] [--workers WORKERS] [--case SEED:INDEX] name",
+    &[
+        int(&["--count"]),
+        int(&["--seed"]),
+        int(&["--fresh-seed"]),
+        int(&["--fresh-count"]),
+        int(&["--workers"]),
+        val(&["--case"]),
+    ],
+);
+
+pub(crate) const DOMAIN_VERIFY: Cmd = cmd(
+    "usage: xiryu domain verify [-h] [--emit-xry PATH] [--auto-steps [MAX]] [-v] [--no-cache] [--full-trace] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] name spec [spec ...]",
+    &[
+        val(&["--emit-xry"]),
+        opt(&["--auto-steps"], Nargs::AutoSteps, Ty::Int),
+        flag(&["-v", "--verbose"]),
+        flag(&["--no-cache"]),
+        flag(&["--full-trace"]),
+        REFERENCE_BUDGET[0],
+        REFERENCE_BUDGET[1],
+        REFERENCE_BUDGET[2],
+    ],
+);
+
+pub(crate) const DOMAIN_NEW: Cmd = cmd(
+    "usage: xiryu domain new [-h] [--llm-cmd LLM_CMD] [--count COUNT] [--seed SEED] [--fresh-seed FRESH_SEED] [--fresh-count FRESH_COUNT] [--force] [--declarative] [-o PATH] name requirements",
+    &[
+        val(&["--llm-cmd"]),
+        int(&["--count"]),
+        int(&["--seed"]),
+        int(&["--fresh-seed"]),
+        int(&["--fresh-count"]),
+        flag(&["--force"]),
+        flag(&["--declarative"]),
+        val(&["-o", "--out"]),
+    ],
+);
+
+pub(crate) const DOMAIN_INIT: Cmd = cmd(
+    "usage: xiryu domain init [-h] [--template {workflow,state_machine,protocol,db_migration}] [--name NAME] [--force] out",
+    &[
+        opt(
+            &["--template"],
+            Nargs::One,
+            Ty::Choice(&["workflow", "state_machine", "protocol", "db_migration"]),
+        ),
+        val(&["--name"]),
+        flag(&["--force"]),
+    ],
+);
+
+pub(crate) const DOMAIN_EXTRACT: Cmd = Cmd {
+    usage: "usage: xiryu domain extract [-h] [-o PATH] [--max-replicas N] [--emit-pools] [--ignore-kind KIND] {auto,compose,k8s,terraform} input",
+    opts: &[
+        val(&["-o", "--output"]),
+        int(&["--max-replicas"]),
+        flag(&["--emit-pools"]),
+        val(&["--ignore-kind"]),
+    ],
+    positional_choices: &[("format", &SUPPORTED_FORMATS)],
+    subcommands: false,
+};
+
+pub(crate) const DOMAIN_SQL_EXTRACT: Cmd = cmd(
+    "usage: xiryu domain sql-extract [-h] [--dialect {postgres,mysql}] [--releases PATH] [--allow-rollback] [--horizon N] [--checks CHECK1,CHECK2] [-o PATH] input [input ...]",
+    &[
+        opt(&["--dialect"], Nargs::One, Ty::Choice(&SUPPORTED_DIALECTS)),
+        val(&["--releases"]),
+        flag(&["--allow-rollback"]),
+        int(&["--horizon"]),
+        val(&["--checks"]),
+        val(&["-o", "--output"]),
+    ],
+);
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Scan {
+    /// No help request (or none that argparse reaches): the command's own parser handles the line.
+    None,
+    /// argparse prints the help and exits 0.
+    Help,
+    /// argparse prints the version and exits 0 (top level only).
+    Version,
+    /// argparse rejects the line (exit 2) before it reaches the help request.
+    Error(String),
+}
+
+/// What argparse's `_parse_optional` makes of one token (before the first `--`).
+enum Tok<'a> {
+    Positional,
+    /// An option string no option of the parser matches: kept for the end-of-line `unrecognized arguments`.
+    Unknown,
+    /// A long-option prefix shared by several options; `bool`: one of them is `--help`.
+    Ambiguous(String, bool),
+    Opt {
+        opt: &'static Opt,
+        name: &'static str,
+        /// The value written into the token: (`=` separator, text) for `--x=v`, `-x=v` and `-xv`.
+        explicit: Option<(bool, &'a str)>,
+    },
+}
+
+fn all_opts(cmd: &Cmd) -> impl Iterator<Item = &'static Opt> {
+    std::iter::once(&HELP).chain(cmd.opts.iter())
+}
+
+fn find_exact(cmd: &Cmd, s: &str) -> Option<(&'static Opt, &'static str)> {
+    all_opts(cmd).find_map(|o| o.names.iter().find(|n| **n == s).map(|n| (o, *n)))
+}
+
+fn is_negative_number(s: &str) -> bool {
+    // argparse `_negative_number_matcher`: `^-\d+$|^-\d*\.\d+$` (none of these parsers has a number-like option).
+    let Some(rest) = s.strip_prefix('-') else {
+        return false;
+    };
+    let digits = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit());
+    digits(rest)
+        || rest
+            .split_once('.')
+            .is_some_and(|(a, b)| (a.is_empty() || digits(a)) && digits(b))
+}
+
+fn classify<'a>(cmd: &Cmd, a: &'a str) -> Tok<'a> {
+    if !a.starts_with('-') {
+        return Tok::Positional;
+    }
+    if let Some((opt, name)) = find_exact(cmd, a) {
+        return Tok::Opt {
+            opt,
+            name,
+            explicit: None,
+        };
+    }
+    if a.len() == 1 {
+        return Tok::Positional;
+    }
+    if let Some((head, v)) = a.split_once('=') {
+        if let Some((opt, name)) = find_exact(cmd, head) {
+            return Tok::Opt {
+                opt,
+                name,
+                explicit: Some((true, v)),
+            };
+        }
+    }
+    let mut found: Vec<(&'static Opt, &'static str, Option<(bool, &'a str)>)> = Vec::new();
+    if a.starts_with("--") {
+        let (prefix, explicit) = match a.split_once('=') {
+            Some((p, v)) => (p, Some((true, v))),
+            None => (a, None),
+        };
+        for o in all_opts(cmd) {
+            for n in o.names {
+                if n.starts_with(prefix) {
+                    found.push((o, n, explicit));
+                }
+            }
+        }
+    } else {
+        // `-xREST`: the short option `-x` with REST written into the token. (argparse also matches option
+        // strings that start with the whole token; with one-letter short options only, none can.)
+        let first_len = a[1..].chars().next().map_or(0, char::len_utf8);
+        let (short, rest) = a.split_at(1 + first_len);
+        if let Some((o, n)) = find_exact(cmd, short) {
+            found.push((o, n, Some((false, rest))));
+        }
+    }
+    match found.len() {
+        0 if is_negative_number(a) || a.contains(' ') => Tok::Positional,
+        0 => Tok::Unknown,
+        1 => {
+            let (opt, name, explicit) = found[0];
+            Tok::Opt {
+                opt,
+                name,
+                explicit,
+            }
+        }
+        _ => {
+            let names: Vec<&str> = found.iter().map(|f| f.1).collect();
+            let has_help = found.iter().any(|f| is_help(f.0));
+            Tok::Ambiguous(
+                format!("ambiguous option: {a} could match {}", names.join(", ")),
+                has_help,
+            )
+        }
+    }
+}
+
+fn arg_name(opt: &Opt) -> String {
+    opt.names.join("/")
+}
+
+/// Python `int(s)` (ASCII digits; argparse `type=int`).
+fn py_int(s: &str) -> bool {
+    let t = s.trim();
+    let t = t.strip_prefix(['+', '-']).unwrap_or(t);
+    !t.is_empty()
+        && !t.starts_with('_')
+        && !t.ends_with('_')
+        && !t.contains("__")
+        && t.chars().all(|c| c.is_ascii_digit() || c == '_')
+}
+
+/// Python `float(s)` (argparse `type=float`), approximated: Rust's grammar plus surrounding whitespace and
+/// `_` between digits.
+fn py_float(s: &str) -> bool {
+    let t = s.trim();
+    if t.contains('_') {
+        let b = t.as_bytes();
+        let ok = b.iter().enumerate().all(|(k, c)| {
+            *c != b'_'
+                || (k > 0
+                    && k + 1 < b.len()
+                    && b[k - 1].is_ascii_digit()
+                    && b[k + 1].is_ascii_digit())
+        });
+        if !ok {
+            return false;
+        }
+    }
+    t.replace('_', "").parse::<f64>().is_ok()
+}
+
+fn check_value(opt: &Opt, v: &str) -> Result<(), String> {
+    let name = arg_name(opt);
+    match opt.ty {
+        Ty::Str => Ok(()),
+        Ty::Int if py_int(v) => Ok(()),
+        Ty::Int => Err(format!("argument {name}: invalid int value: {v:?}")),
+        Ty::Float if py_float(v) => Ok(()),
+        Ty::Float => Err(format!("argument {name}: invalid float value: {v:?}")),
+        Ty::Choice(ch) if ch.contains(&v) => Ok(()),
+        Ty::Choice(ch) => Err(format!(
+            "argument {name}: invalid choice: {v:?} (choose from {})",
+            ch.iter()
+                .map(|c| format!("'{c}'"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+/// Whether the token, read on its own, is or contains a help request, so the
+/// line needs argparse's reading.
+fn mentions_help(cmd: &Cmd, tok: &Tok) -> bool {
+    match tok {
+        Tok::Ambiguous(_, has_help) => *has_help,
+        Tok::Opt {
+            opt,
+            name,
+            explicit,
+        } => {
+            let (mut opt, mut name, mut explicit) = (*opt, *name, *explicit);
+            loop {
+                if is_help(opt) {
+                    return true;
+                }
+                match explicit {
+                    Some((false, ex))
+                        if opt.nargs == Nargs::Zero
+                            && !name.starts_with("--")
+                            && !ex.is_empty() =>
+                    {
+                        let n = ex.chars().next().map_or(0, char::len_utf8);
+                        let Some((o, nm)) = find_exact(cmd, &format!("-{}", &ex[..n])) else {
+                            return false;
+                        };
+                        opt = o;
+                        name = nm;
+                        let rest = &ex[n..];
+                        explicit = match rest.strip_prefix('=') {
+                            _ if rest.is_empty() => None,
+                            Some(r) => Some((true, r)),
+                            None => Some((false, rest)),
+                        };
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Reads `args` (the tokens after the command words) as argparse does, up to its first help request.
+pub(crate) fn scan(args: &[String], cmd: &Cmd) -> Scan {
+    let toks: Vec<Tok> = args
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .map(|a| classify(cmd, a))
+        .collect();
+    if !toks.iter().any(|t| mentions_help(cmd, t)) {
+        return Scan::None;
+    }
+    let n = toks.len();
+    // Pattern 'A' (a value or a positional); the `--` token itself and option strings are not.
+    let is_a = |j: usize| j < n && matches!(toks[j], Tok::Positional);
+    let mut positional = 0usize;
+    let mut seen_group: Vec<(u8, &'static Opt)> = Vec::new();
+    let mut i = 0usize;
+    while i < n {
+        let (opt0, name0, explicit0) = match &toks[i] {
+            Tok::Positional => {
+                if cmd.subcommands {
+                    return Scan::None;
+                }
+                if let Some((pname, ch)) = cmd.positional_choices.get(positional) {
+                    if !ch.contains(&args[i].as_str()) {
+                        return Scan::Error(format!(
+                            "argument {pname}: invalid choice: {:?} (choose from {})",
+                            args[i],
+                            ch.iter()
+                                .map(|c| format!("'{c}'"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ));
+                    }
+                }
+                positional += 1;
+                i += 1;
+                continue;
+            }
+            Tok::Unknown => {
+                i += 1;
+                continue;
+            }
+            Tok::Ambiguous(msg, _) => return Scan::Error(msg.clone()),
+            Tok::Opt {
+                opt,
+                name,
+                explicit,
+            } => (*opt, *name, *explicit),
+        };
+        // argparse `consume_optional`: collect the actions of the token (a cluster `-vh` has several), then
+        // run them in order; an error while collecting wins over a help among them.
+        let (mut opt, mut name, mut explicit) = (opt0, name0, explicit0);
+        let mut actions: Vec<(&'static Opt, Vec<&str>)> = Vec::new();
+        let mut consumed = 0usize;
+        loop {
+            if let Some((sep, ex)) = explicit {
+                let takes_one = matches!(opt.nargs, Nargs::One | Nargs::AutoSteps);
+                if opt.nargs == Nargs::Two {
+                    return Scan::Error(format!(
+                        "argument {}: expected 2 arguments",
+                        arg_name(opt)
+                    ));
+                }
+                if !takes_one && !name.starts_with("--") && !ex.is_empty() {
+                    if sep || ex.starts_with('-') {
+                        return Scan::Error(format!(
+                            "argument {}: ignored explicit argument {ex:?}",
+                            arg_name(opt)
+                        ));
+                    }
+                    actions.push((opt, Vec::new()));
+                    let k = ex.chars().next().map_or(0, char::len_utf8);
+                    match find_exact(cmd, &format!("-{}", &ex[..k])) {
+                        Some((o, nm)) => {
+                            opt = o;
+                            name = nm;
+                            let rest = &ex[k..];
+                            explicit = if rest.is_empty() {
+                                None
+                            } else if let Some(r) = rest.strip_prefix('=') {
+                                Some((true, r))
+                            } else {
+                                Some((false, rest))
+                            };
+                            continue;
+                        }
+                        // The rest of the cluster goes to the leftovers; the actions so far still run.
+                        None => break,
+                    }
+                } else if takes_one {
+                    actions.push((opt, vec![ex]));
+                    break;
+                } else {
+                    return Scan::Error(format!(
+                        "argument {}: ignored explicit argument {ex:?}",
+                        arg_name(opt)
+                    ));
+                }
+            }
+            match opt.nargs {
+                Nargs::Zero | Nargs::Version => actions.push((opt, Vec::new())),
+                Nargs::One => {
+                    if !is_a(i + 1) {
+                        return Scan::Error(format!(
+                            "argument {}: expected one argument",
+                            arg_name(opt)
+                        ));
+                    }
+                    actions.push((opt, vec![args[i + 1].as_str()]));
+                    consumed = 1;
+                }
+                Nargs::Two => {
+                    if !(is_a(i + 1) && is_a(i + 2)) {
+                        return Scan::Error(format!(
+                            "argument {}: expected 2 arguments",
+                            arg_name(opt)
+                        ));
+                    }
+                    actions.push((opt, Vec::new()));
+                    consumed = 2;
+                }
+                Nargs::AutoSteps => {
+                    // xiryu.py inserts the default MAX before a next token that is neither an int nor starts
+                    // with `-`; argparse (`nargs="?"`) then takes an int, or a token like `-` that is not an
+                    // option string, as MAX.
+                    match args.get(i + 1).map(String::as_str) {
+                        Some(next) if is_a(i + 1) && (py_int(next) || next.starts_with('-')) => {
+                            actions.push((opt, vec![next]));
+                            consumed = 1;
+                        }
+                        _ => actions.push((opt, Vec::new())),
+                    }
+                }
+            }
+            break;
+        }
+        for (o, values) in actions {
+            if is_help(o) {
+                return Scan::Help;
+            }
+            if o.nargs == Nargs::Version {
+                return Scan::Version;
+            }
+            for v in values {
+                if let Err(e) = check_value(o, v) {
+                    return Scan::Error(e);
+                }
+            }
+            if o.group != 0 {
+                if let Some((_, other)) = seen_group
+                    .iter()
+                    .find(|(g, p)| *g == o.group && p.names[0] != o.names[0])
+                {
+                    return Scan::Error(format!(
+                        "argument {}: not allowed with argument {}",
+                        arg_name(o),
+                        arg_name(other)
+                    ));
+                }
+                seen_group.push((o.group, o));
+            }
+        }
+        i += 1 + consumed;
+    }
+    Scan::None
+}
+
+/// For a leaf command: print the usage (exit 0) or the argparse error (exit 2) when the line asks for help.
+pub(crate) fn gate(args: &[String], cmd: &Cmd) -> Option<ExitCode> {
+    match scan(args, cmd) {
+        Scan::Help => {
+            println!("{}", cmd.usage);
+            Some(ExitCode::SUCCESS)
+        }
+        Scan::Error(m) => Some(CliErr::msg(m).print_and_exit()),
+        Scan::None | Scan::Version => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(cmd: &Cmd, line: &[&str]) -> Scan {
+        let args: Vec<String> = line.iter().map(|a| a.to_string()).collect();
+        scan(&args, cmd)
+    }
+
+    #[test]
+    fn help_spellings_follow_argparse() {
+        for line in [
+            &["-h"][..],
+            &["--help"],
+            &["--he"],
+            &["--h"],
+            &["-hx"],
+            &["-vh"],
+            &["-help"],
+            &["--bogus", "--help"],
+            &["a", "b", "--help"],
+        ] {
+            assert_eq!(s(&CHECK, line), Scan::Help, "{line:?}");
+        }
+        for line in [
+            &["--help=x"][..],
+            &["--he=x"],
+            &["-h=x"],
+            &["-hv=x"],
+            &["--domain", "--help"],
+            &["--auto-steps=x", "--help"],
+        ] {
+            assert!(matches!(s(&CHECK, line), Scan::Error(_)), "{line:?}");
+        }
+        // After `--`, or without any help request, the command's own parser decides.
+        assert_eq!(s(&CHECK, &["--", "--help"]), Scan::None);
+        assert_eq!(s(&CHECK, &["--HELP", "x.xry"]), Scan::None);
+        assert_eq!(s(&CHECK, &["--auto-steps", "x.xry", "--help"]), Scan::Help);
+    }
+
+    #[test]
+    fn earlier_errors_win_over_help() {
+        assert!(matches!(
+            s(&META, &["--depth", "abc", "--help"]),
+            Scan::Error(_)
+        ));
+        assert!(
+            matches!(s(&META, &["--d", "x", "--help"]), Scan::Error(m) if m.contains("ambiguous"))
+        );
+        assert!(
+            matches!(s(&DOMAIN_SQL_EXTRACT, &["--h"]), Scan::Error(m) if m.contains("--horizon"))
+        );
+        assert!(matches!(
+            s(&DOMAIN_INIT, &["--template", "bad", "-h"]),
+            Scan::Error(_)
+        ));
+        assert!(
+            matches!(s(&DOMAIN_EXTRACT, &["bad", "-h"]), Scan::Error(m) if m.contains("argument format"))
+        );
+        assert_eq!(
+            s(&DOMAIN_EXTRACT, &["compose", "in", "extra", "-h"]),
+            Scan::Help
+        );
+        assert!(matches!(
+            s(&PROVE, &["--equiv", "a", "b", "--implies", "c", "d", "-h"]),
+            Scan::Error(m) if m.contains("not allowed with")
+        ));
+        assert_eq!(
+            s(&PROVE, &["--equiv", "a", "b", "--equiv", "c", "d", "-h"]),
+            Scan::Help
+        );
+        assert_eq!(s(&FORGE, &["-ho", "x"]), Scan::Help);
+        assert!(matches!(s(&FORGE, &["-ho"]), Scan::Error(_)));
+    }
+
+    #[test]
+    fn top_level_stops_at_the_subcommand() {
+        assert_eq!(s(&TOP, &["--bogus", "--help"]), Scan::Help);
+        assert_eq!(s(&TOP, &["--vers"]), Scan::None);
+        assert_eq!(s(&TOP, &["--vers", "--help"]), Scan::Version);
+        assert_eq!(s(&TOP, &["check", "--help"]), Scan::None);
+        assert_eq!(s(&DOMAIN, &["list", "-h"]), Scan::None);
+    }
+}

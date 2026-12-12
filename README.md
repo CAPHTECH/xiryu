@@ -232,7 +232,11 @@ exit-2 messages without a checkout.
 
 In both CLIs, `--auto-steps` takes the next argument as `MAX` only if it is an integer
 (`check --auto-steps spec.dsl` means `--auto-steps 32 spec.dsl`); `--help` of a native row prints the usage and exits 0
-with or without a checkout; and a bare `--domain NAME` means `domains/NAME/` or the built-in template `NAME` even when
+with or without a checkout; the native binary follows these argparse rules (Python 3.12+) for help: `-h`, `--help`,
+an unambiguous prefix of `--help` (`--he`) and `-h` in a cluster of short flags (`-hx`, `-vh`) print the usage,
+`--help=x` is an error (exit 2), a `--help` after `--` is a positional, and an earlier argparse error in the line (a bad
+option value, a missing value, an ambiguous prefix) wins over it. Apart from that, the native binary accepts the full
+option names only, not argparse's prefixes of the other options (`--dom`); and a bare `--domain NAME` means `domains/NAME/` or the built-in template `NAME` even when
 the current directory has a file or directory called `NAME` (write `./NAME` or a `.toml` path for a local schema).
 
 ## Exit codes
