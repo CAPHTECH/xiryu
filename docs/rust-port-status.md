@@ -27,7 +27,7 @@ Marks: **[R]** = a judgement or a noisy number (the reason is given), **[U]** = 
   in the Rust mode, not 1/5 (not met). Whole test modules and the `sql_migration` gate are 12–57 %
   slower in the Rust mode on this host.
 - Python-free: the native binary ran all 9 declarative gates, `check --domain` and `prove` with no
-  Python reachable. `refine`, `structure`, `trace`, `check --json` and Python DSFLs still need
+  Python reachable. At audit time, `refine`, `structure`, `trace`, `check --json` and Python DSFLs needed
   `xiryu.py`.
 - So Issue #1 is not complete. The gaps are grouped as follow-ups (referenced in the tables below):
   **A** bit-packed explicit search that finishes the 16-flag case; **B** native `refine` /
@@ -146,6 +146,29 @@ each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was 
 
 ### Phase 3: `structure` and `refine`
 
+**Issue #53 update.** The native CLI now handles `.xry` and declarative DSFL
+inputs for both commands. `src/cli/structure_audit.rs` builds the audit queries
+and assembles the verdicts. `src/cli/refine_cmd.rs` parses the mapping and replays
+witnesses for safety, ranking, enabledness and liveness. Both paths use one-step
+translation validation on declarative inputs. A Python DSFL still takes the
+Python gate in `structure --domain`, and is not an accepted input for `refine`.
+See `tests/test_rust_refine_parity.py`, `tests/test_structure_audit.py` and
+`tests/archive_e2e.py`.
+
+On a heavily loaded Linux host, five interleaved invocations on
+`examples/refine/{design.xry,requirements.xry,map.txt}` all printed `REFINES`
+and exited 0. Median wall times were 0.116 s for the native command, 1.865 s
+for the Python CLI with the pure Python backend and 1.899 s for the Python CLI
+with Rust acceleration [R]. The original acceptance benchmark runs
+`test_refine.py` through the Python API and Python CLI with each backend.
+Three runs of `bench_issue1_acceptance.py --only tests --tests test_refine.py`
+gave medians of 98.119 s for Python and 133.046 s for the Rust backend
+(28 tests, no skips). The ratio of 1.36 misses the 0.20 goal. Other builds
+and suites ran concurrently [R]. This benchmark remains separate from the
+native CLI comparison.
+
+Original Phase 3 audit before #53:
+
 | Item | Status | Evidence |
 | :--- | :--- | :--- |
 | 6-pillar structure audit in Rust, thread-parallel | partial | `src/structure.rs`: `solve_cnf_batch` (parallel CaDiCaL + kernel) and `structure_bfs` (BFS + iterative Tarjan, trap / deadlock summaries). The pillars' CNF generation and verdict assembly remain in `xiryu-forge/structure_audit.py` (2,791 lines), which calls those two RPCs. |
@@ -179,7 +202,7 @@ each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was 
 | :--- | :--- | :--- |
 | PostgreSQL / MySQL fail-closed DDL extractor in Rust, 55 regression tests | done | `src/sql_extract/`; `tests/test_sql_extract.py` has 55 tests; 53 go through `extract_sql_migration` (directly or via `_assert_sql_fails`), which delegates to Rust under `XIRYU_REQUIRE_RUST_FORGE=1`, 1 runs the CLI, 1 does neither; `tests/test_rust_sql_extract_parity.py`. The 55 tests were not rewritten as Rust unit tests (10 Rust unit tests in `src/sql_extract/mod.rs`). |
 | Compose / Kubernetes / Terraform extractor in Rust | done | `src/config_extract/`; `tests/test_rust_config_extract_parity.py`. |
-| `forge`, `domain new`, every CLI argument and exit code in one `xiryu` binary | partial | Native: `check` (`.xry`, declarative), `meta`, `forge`, `prove`, `domain list/check/verify/init/extract/sql-extract/new --declarative`. Delegated to `xiryu.py`: `refine`, `structure`, `trace`, `check --json/--json-out`, every Python DSFL command. README cli-coverage table, enforced by `tests/test_cli_coverage.py`. Known argument differences: #39. |
+| `forge`, `domain new`, every CLI argument and exit code in one `xiryu` binary | partial | Native: `check` (`.xry`, declarative), `meta`, `forge`, `prove`, `domain list/check/verify/init/extract/sql-extract/new --declarative`. After #53, `refine` and `structure` are native on `.xry` and declarative inputs. Delegated to `xiryu.py`: `trace`, `check --json/--json-out`, every Python DSFL command. README cli-coverage table, enforced by `tests/test_cli_coverage.py`. Known argument differences: #39. |
 | `install.sh` / `install.ps1` without Python | done | `install.sh` (POSIX sh + awk + sha256 tool), `install.ps1`; `tests/test_install.py` runs with `python3` / `python` / `cargo` poisoned on PATH; `ci.yml` runs `install.ps1` on Windows. |
 
 ### Kickoff steps

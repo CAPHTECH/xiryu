@@ -245,6 +245,7 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         "`prove`": Probe(["prove", "--equiv", "a and b", "b and a"]),
         "`refine`": Probe(["refine", spec, spec, str(work / "map.txt")]),
         "`structure`": Probe(["structure", spec]),
+        "`structure --domain <Python DSFL>`": Probe(["structure", "--domain", "pyfake", spec], home="py"),
         "`trace check`": Probe(["trace", "check", spec, str(work / "t.json")]),
         "`trace refine`": Probe(["trace", "refine", spec, str(work / "obs.toml"), str(work / "t.json")]),
         "`trace attest`": Probe(
@@ -355,6 +356,7 @@ class CliCoverageContractTest(unittest.TestCase):
             work = t / "work"
             work.mkdir()
             (work / "s.xry").write_text(_SPEC, encoding="utf-8")
+            (work / "map.txt").write_text("x := x\n", encoding="utf-8")
             (work / "w.dsl").write_text(_DSL, encoding="utf-8")
             (work / "req.md").write_text("# Requirements\nA door opens and closes.\n", encoding="utf-8")
             (work / "llm.py").write_text(_FAKE_LLM, encoding="utf-8")
@@ -385,8 +387,6 @@ class CliCoverageContractTest(unittest.TestCase):
             shutil.copy2(self.native, solo)
             env = {k: v for k, v in os.environ.items() if k not in ("XIRYU_HOME", "XIRYU_PYTHON")}
             for argv, what in (
-                (["refine", "a", "b", "c"], "`xiryu refine`"),
-                (["structure", "a"], "`xiryu structure`"),
                 (["trace", "check", "a", "b"], "`xiryu trace`"),
                 (["trace", "refine", "a", "b", "c"], "`xiryu trace`"),
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
@@ -404,7 +404,8 @@ class CliCoverageContractTest(unittest.TestCase):
                         "which needs a xiryu repository checkout containing xiryu.py "
                         "(set XIRYU_HOME if running from an installed location)",
                     )
-            for argv in (["domain", "check", "sql_migration"], ["check", "--domain", "approval_flow", "x.aflow"]):
+            for argv in (["domain", "check", "sql_migration"], ["check", "--domain", "approval_flow", "x.aflow"],
+                         ["structure", "--domain", "approval_flow", "x.aflow"]):
                 with self.subTest(argv=argv):
                     p = self._run_native(argv, env=env, cwd=t, exe=solo)
                     self.assertEqual(p.returncode, 2, p.stderr)
@@ -523,7 +524,7 @@ _IND_XRY = "mode induction\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid
 _IND_DSL = "mode induction\nhorizon 2\nstates a, b, c\ninitial a\nroles u\ntransition go: a -> b by u\nforbid state == c\n"
 # Commands the native binary parses itself; `--help` must print their usage and exit 0 without a checkout.
 _NATIVE_HELP = (
-    ["check"], ["check", "--json"], ["meta"], ["forge"], ["prove"], ["domain"], ["domain", "list"],
+    ["check"], ["check", "--json"], ["meta"], ["forge"], ["prove"], ["refine"], ["structure"], ["domain"], ["domain", "list"],
     ["domain", "check"], ["domain", "verify"], ["domain", "new"], ["domain", "init"], ["domain", "extract"],
     ["domain", "sql-extract"],
 )
@@ -629,9 +630,9 @@ class CliArgumentAlignmentTest(unittest.TestCase):
                     self.assertIn("unrecognized arguments: extra", p.stderr)
                     self.assertEqual(p.stdout, "")
             # Delegated-only commands have no native usage text: without a checkout they still fail closed (exit 2).
-            p = self._run(solo, ["refine", "--help"], cwd=t, env=env)
+            p = self._run(solo, ["trace", "--help"], cwd=t, env=env)
             self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-            self.assertIn("`xiryu refine` is not implemented in the native binary", p.stderr)
+            self.assertIn("`xiryu trace` is not implemented in the native binary", p.stderr)
 
     def test_help_and_dashdash_follow_argparse(self):
         """`-h` / `--help` counts only as an exact token before the first `--`, and in `domain list` it wins over

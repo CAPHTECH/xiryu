@@ -105,6 +105,8 @@ def native_cases(llm) -> dict[str, list[Case]]:
             Case(["prove", "--equiv", "a and b", "b and a"], 0, ("VERIFIED (ALL THEOREMS QED)",)),
             Case(["prove", "--equiv", "a or b", "b and a"], 1, ("[xiryu-tt] Result: REJECTED", "Counterexample:")),
         ],
+        "`refine`": [Case(["refine", "s.xry", "s.xry", "map.txt"], 0, ("REFINES",))],
+        "`structure`": [Case(["structure", "s.xry"], 0, ("[structure] Result: PASS",))],
         "`domain list`": [Case(["domain", "list"], 0, ("workflow: READY (built-in declarative template",))],
         "`domain check`": [Case(["domain", "check", "workflow"], 0, (f"{gate}: workflow",))],
         "`domain verify`": [Case(["domain", "verify", "workflow", "w.dsl"], 1, ("[xiryu] Result: VIOLATION",))],
@@ -136,8 +138,7 @@ def _unknown_domain(*argv: str) -> Case:
 FAIL_CLOSED: dict[str, Case | str] = {
     "`check --domain <Python DSFL>`": _unknown_domain("check", "--domain", "sql_migration", "x.sqlm"),
     "`check --json` / `check --json-out`": _no_checkout("check", "--json", "s.xry"),
-    "`refine`": _no_checkout("refine", "s.xry", "s.xry", "map.txt"),
-    "`structure`": _no_checkout("structure", "s.xry"),
+    "`structure --domain <Python DSFL>`": _unknown_domain("structure", "--domain", "approval_flow", "x.aflow"),
     "`trace check`": _no_checkout("trace", "check", "s.xry", "t_ok.json"),
     "`trace refine`": _no_checkout("trace", "refine", "s.xry", "obs.toml", "t_ok.json"),
     "`domain list` (checkout has Python DSFLs)": Case(["domain", "list"], 0, ("workflow: READY",)),
@@ -158,8 +159,10 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
         Case(["check", "--json-out", "o.json", "s.xry"], 0, ("[xiryu] Result: VERIFIED",), creates="o.json",
              compare=True),
     ],
-    "`refine`": [Case(["refine", "design.xry", "requirements.xry", "map.txt"], 0, ("REFINES",), compare=True)],
-    "`structure`": [Case(["structure", "approval.xry"], 0, ("[structure] Result: PASS",), compare=True)],
+    "`structure --domain <Python DSFL>`": [
+        Case(["structure", "--domain", "sql_migration", "--checks", "none", "soft_delete_fk_unsafe.sqlm"],
+             0, ("(domain: sql_migration, 1-step DRAT TV: PASS)", "[structure] Result: PASS"), compare=True, heavy=True),
+    ],
     "`trace check`": [
         Case(["trace", "check", "s.xry", "t_ok.json"], 0, ("CONFORMS",), compare=True),
         Case(["trace", "check", "--json", "s.xry", "t_bad.json"], 5, ('"status":"INVALID_TRACE"',), compare=True),
@@ -318,7 +321,7 @@ def generic_fail_closed(words: list[str]) -> Case:
 
 def _write_work(work: Path) -> None:
     work.mkdir(parents=True, exist_ok=True)
-    for name, text in (("s.xry", SPEC_OK), ("v.xry", SPEC_BAD), ("w.dsl", cov._DSL), ("t_ok.json", TRACE_OK),
+    for name, text in (("s.xry", SPEC_OK), ("map.txt", "x := x\n"), ("v.xry", SPEC_BAD), ("w.dsl", cov._DSL), ("t_ok.json", TRACE_OK),
                        ("t_bad.json", TRACE_BAD), ("req.md", "# Requirements\nA door opens and closes.\n"),
                        ("llm_xry.txt", LLM_XRY)):
         (work / name).write_text(text, encoding="utf-8")
@@ -391,6 +394,7 @@ def phase_b(dist: Path, exe: str, root: Path, readme: str) -> list[str]:
     work = root / "work_b"
     work.mkdir()
     (work / "s.xry").write_text(cov._SPEC, encoding="utf-8")
+    (work / "map.txt").write_text("x := x\n", encoding="utf-8")
     (work / "w.dsl").write_text(cov._DSL, encoding="utf-8")
     (work / "req.md").write_text("# Requirements\nA door opens and closes.\n", encoding="utf-8")
     (work / "llm.py").write_text(cov._FAKE_LLM, encoding="utf-8")
@@ -426,8 +430,13 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: li
     env = _env(python=True, extra={"XIRYU_HOME": str(clean), "XIRYU_PYTHON": sys.executable})
     ref_env = dict(env, XIRYU_KERNEL=str(dist / f"xiryu-kernel{exe}"), XIRYU_TT=str(dist / f"xiryu-tt{exe}"),
                    XIRYU_CADICAL=str(dist / f"cadical{exe}"))
-    for label in explicit:
-        lst = REAL_DELEGATED[label]
+    # Retain the real archive-vs-Python comparison after these commands moved to phase A.
+    parity = {
+        "`refine`": [Case(["refine", "design.xry", "requirements.xry", "map.txt"], 0, ("REFINES",), compare=True)],
+        "`structure`": [Case(["structure", "approval.xry"], 0, ("[structure] Result: PASS",), compare=True)],
+    }
+    for label in [*explicit, *parity]:
+        lst = parity[label] if label in parity else REAL_DELEGATED[label]
         if isinstance(lst, str):
             continue
         todo: list[Case] = []

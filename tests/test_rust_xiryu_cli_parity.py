@@ -294,6 +294,7 @@ class RustXiryuCliParityTest(unittest.TestCase):
             dsl_file = work / "w.dsl"
             dsl_file.write_text("mode bmc\nhorizon 2\nstates a, b\ninitial a\nroles u\ntransition go: a -> b by u\nforbid state == b\n", encoding="utf-8")
 
+            (work / "map.txt").write_text("x := x\n", encoding="utf-8")
             # Empty PATH and no XIRYU_HOME / XIRYU_KERNEL / XIRYU_TT -> proves sibling discovery & zero Python!
             env_zero_py = {
                 "PATH": "",
@@ -307,6 +308,8 @@ class RustXiryuCliParityTest(unittest.TestCase):
             for args, exp_rc in (
                 (["--version"], 0),
                 (["check", str(xry_file)], 0),
+                (["refine", "s.xry", "s.xry", "map.txt"], 0),
+                (["structure", "s.xry"], 0),
                 (["check", "--domain", "workflow", str(dsl_file)], 1),
                 (["prove", "--equiv", "a and b", "b and a"], 0),
                 (["domain", "list"], 0),
@@ -323,7 +326,7 @@ class RustXiryuCliParityTest(unittest.TestCase):
                 self.assertEqual(p.returncode, exp_rc, f"standalone zero-py failed on {args!r}: out={p.stdout}\nerr={p.stderr}")
 
             # Escape hatch when Python/checkout missing must fail closed with clear exit 2
-            esc = _run_rs(solo_xiryu, ["structure", str(xry_file)], cwd=work, env=env_zero_py)
+            esc = _run_rs(solo_xiryu, ["trace", "check", str(xry_file)], cwd=work, env=env_zero_py)
             self.assertEqual(esc.returncode, 2)
             self.assertIn("[xiryu] ERROR:", esc.stderr)
 
@@ -388,7 +391,7 @@ class RustXiryuCliParityTest(unittest.TestCase):
             # Escape hatch must NOT execute cwd/xiryu.py
             esc = _run_rs(
                 solo_xiryu,
-                ["refine", "a", "b", "c"],
+                ["trace", "check", "b", "c"],
                 cwd=evil_cwd,
                 env=env_clean,
             )

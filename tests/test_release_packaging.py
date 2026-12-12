@@ -337,7 +337,7 @@ class SiblingCadicalDiscoveryTest(unittest.TestCase):
                     runner.find_cadical()
 
     def test_native_delegation_hands_sibling_cadical_to_python(self) -> None:
-        """`xiryu refine` delegates to Python; the bundled solver next to the native binary
+        """`xiryu trace` delegates to Python; the bundled solver next to the native binary
         must reach the Python runner via XIRYU_CADICAL unless the user set one."""
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -353,19 +353,19 @@ class SiblingCadicalDiscoveryTest(unittest.TestCase):
             )
             env = {k: v for k, v in os.environ.items() if not k.startswith("XIRYU_")}
             env.update({"XIRYU_HOME": str(REPO), "XIRYU_PYTHON": str(fake_py), "MARKER": str(marker)})
-            p = subprocess.run([str(bindir / "xiryu"), "refine", "a", "b"], env=env, cwd=root,
+            p = subprocess.run([str(bindir / "xiryu"), "trace", "check", "a", "b"], env=env, cwd=root,
                                capture_output=True, text=True, timeout=60)
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertEqual(Path(marker.read_text()).resolve(), sib.resolve())
 
             env["XIRYU_CADICAL"] = "/explicit/cadical"
-            subprocess.run([str(bindir / "xiryu"), "refine", "a", "b"], env=env, cwd=root,
+            subprocess.run([str(bindir / "xiryu"), "trace", "check", "a", "b"], env=env, cwd=root,
                            capture_output=True, text=True, timeout=60)
             self.assertEqual(marker.read_text(), "/explicit/cadical")
 
             sib.unlink()
             env.pop("XIRYU_CADICAL")
-            subprocess.run([str(bindir / "xiryu"), "refine", "a", "b"], env=env, cwd=root,
+            subprocess.run([str(bindir / "xiryu"), "trace", "check", "a", "b"], env=env, cwd=root,
                            capture_output=True, text=True, timeout=60)
             self.assertEqual(marker.read_text(), "<unset>")
 

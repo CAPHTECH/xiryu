@@ -1,9 +1,12 @@
 //! Native unified `xiryu` CLI entrypoint (Phase 6C).
 //! Executes core `.xry`, declarative `.toml` DSFL, `prove`, `meta`, `forge`, `domain init/list/extract/sql-extract`
-//! natively without a Python runtime, while transparently delegating custom Python DSFLs, `refine`,
-//! `structure`, `trace`, `conformance`, `guard` and `check --json`/`--json-out` to `xiryu.py` when present (coverage contract:
+//! and `refine` / `structure` natively, while delegating custom Python DSFLs,
+//! `trace`, `conformance`, `guard` and `check --json`/`--json-out` to `xiryu.py` when present (coverage contract:
 //! README.md "Native `xiryu` vs `python3 xiryu.py`", enforced by tests/test_cli_coverage.py).
 
+mod decl_expr;
+mod refine_cmd;
+mod structure_audit;
 pub mod agent;
 pub mod domain_init;
 pub mod forge;
@@ -72,6 +75,23 @@ fn take_opt_i64(
     let raw = take_opt_val(args, i, inline, flag)?;
     raw.parse::<i64>()
         .map_err(|_| CliErr::msg(format!("argument {flag}: invalid int value: {raw:?}")))
+}
+
+// refine and structure use argparse integer limits, including separators between digits.
+fn take_state_i64(
+    args: &[String],
+    i: &mut usize,
+    inline: Option<&str>,
+    flag: &str,
+) -> Result<i64, CliErr> {
+    let raw = take_opt_val(args, i, inline, flag)?;
+    let value = raw.trim();
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    let invalid = || CliErr::msg(format!("argument {flag}: invalid int value: {raw:?}"));
+    if digits.split('_').any(|part| part.is_empty() || !part.bytes().all(|c| c.is_ascii_digit())) {
+        return Err(invalid());
+    }
+    value.replace('_', "").parse().map_err(|_| invalid())
 }
 
 fn take_opt_f64(
@@ -1808,12 +1828,10 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         "meta" => cmd_meta(&raw_args[1..]),
         "forge" => cmd_forge(&raw_args[1..]),
         "prove" => cmd_prove(&raw_args[1..]),
-        // Implemented only in xiryu.py (Issue #1 Phase 3 / Issue #13 Slice 2 track their Rust ports;
-        // `conformance` is the Issue #29 Phase 4 stdio driver);
-        // the native binary re-runs them through `python3 xiryu.py` with the same argv and exit code.
-        // `guard` (Issue #25) is data-driven extract + policy + check in xiryu.py; it needs the checkout
-        // anyway for its sql_migration packs (Python DSFL).
-        "refine" | "structure" | "trace" | "conformance" | "guard" => {
+        "refine" => refine_cmd::cmd_refine(&raw_args[1..]),
+        "structure" => structure_audit::cmd_structure(&raw_args[1..]),
+        // These commands run through the Python checkout with the original argv.
+        "trace" | "conformance" | "guard" => {
             delegate_to_python(raw_args, &format!("`xiryu {first}`"))
         }
         "domain" => {

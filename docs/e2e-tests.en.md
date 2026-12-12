@@ -41,7 +41,12 @@ vacuously. An explicit case is still the stronger check, so add one when you add
 canned non-Python LLM cannot give, and in phase C it would also write into the checkout. Phase B checks
 its delegation.
 
-Phase C found a bug, which this change fixes. When a delegated command ran from an unpacked archive with
+Since Issue #53, phase A runs `refine` and `structure` on `.xry` files without
+Python. Phase C retains the comparison with the Python CLI for both examples.
+The `structure --domain sql_migration` case uses a Python DSFL and still
+requires a checkout and the acceptance gate.
+
+Phase C originally found a bug in delegation. When a delegated command ran from an unpacked archive with
 `XIRYU_HOME` set to a plain checkout, the Python fallback could not find `xiryu-kernel` / `xiryu-tt`, and
 `check --json-out`, `refine` and `structure` exited 2 with `kernel binary not built`. The native binary now
 passes the kernels next to it to the fallback as `XIRYU_KERNEL` / `XIRYU_TT`, as it already did with
@@ -107,7 +112,7 @@ The loop runs through both `python3 xiryu.py` and the native binary (which hands
 | `test_archive_e2e` | archive without `xiryu-tt` | `archive: ... missing: ['xiryu-tt']` |
 | `test_archive_e2e` | `xiryu-tt` replaced by a script that passes the protocol handshake and refuses every proof | only the native `prove` row fails (exit 1, want 0) |
 | `test_archive_e2e` | README: a native row `domain gc` (no such command) / `domain init` flipped to delegated / a wrong demo exit code | `phase A native ... (generic)` (`domain gc --help` exits 2) / `phase A fail-closed ... (generic)` (`domain init` is not delegated) / `phase A demo: ...` |
-| `test_archive_e2e` | native binary without the kernel hand-off | `DelegationHandsArchiveKernelsTest` fails; phase C reports `check --json-out`, `refine` and `structure` exiting 2 |
+| `test_archive_e2e` | native binary without the kernel hand-off | `DelegationHandsArchiveKernelsTest` fails; phase C reports `check --json-out` exiting 2 (before #53, this also affected `refine` and `structure` on `.xry` files) |
 | `test_archive_e2e` | hand-off that ignores the checkout's own kernel build | `DelegationHandsArchiveKernelsTest` fails (the archive's `xiryu-tt` ran although the checkout has a debug build) |
 | `test_archive_e2e` | README rows a later change might add: `frobnicate` (no such command) / `trace frob` (delegated, but not a `xiryu.py` command) / `trace refine` (again) (real) | `frobnicate` fails the generic checks of phases A and C; `trace frob` fails phase C; the real row passes and is listed in the notes. With the phase C comparison disabled, or the phase A message requirement dropped, this test fails |
 | `test_archive_e2e` | `--emulated` that drops the approval_flow gate without running its `--case` stand-ins | `test_emulated_runs_the_stand_ins_and_says_so` fails (the stand-ins did not run) |

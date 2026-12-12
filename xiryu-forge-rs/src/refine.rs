@@ -2,7 +2,7 @@
 //!
 //! Architectural invariant: Every UNSAT obligation is certified by `xiryu-kernel` DRAT
 //! proofs (`solver::solve_and_certify`), and every SAT witness is independently
-//! replayed and checked by Python (`refine._replay`).
+//! replayed by the caller (Python `refine._replay` or native `cli::refine_cmd`).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -217,6 +217,49 @@ fn require_list<E: EmitterEnv>(
         emitter.emit_implies(&[], &nnf, layer)?;
     }
     Ok(())
+}
+
+/// Deadlock CEGAR. Without a fixed state, search the legal pre-states;
+/// given one, search for a legal successor under any enabled action.
+pub(crate) fn deadlock_cnf(
+    design: &Spec,
+    extras: &[BoolAst],
+    fixed: Option<&[bool]>,
+) -> Result<CompiledCnf, String> {
+    let steps = usize::from(fixed.is_some());
+    let width = design.num_atoms;
+    let env = DesignOnlyEnv {
+        layers: steps + 1,
+        width,
+    };
+    let mut emitter = CnfEmitter::new(checked_vid((steps + 1) * width + 1)?, &env);
+    if let Some(state) = fixed {
+        for (idx, &b) in state.iter().enumerate() {
+            emitter.clauses.push(vec![env.lit_id(0, b, false, idx)?]);
+        }
+    }
+    require_list(&mut emitter, &design.rules, steps)?;
+    require_list(&mut emitter, extras, 0)?;
+    if fixed.is_some() {
+        require_list(&mut emitter, &design.transitions, 0)?;
+        if !design.actions.is_empty() {
+            let act = make_or(
+                design
+                    .actions
+                    .iter()
+                    .map(|a| BoolAst::And(vec![a.guard.clone(), a.effect.clone()]))
+                    .collect(),
+            );
+            require_list(&mut emitter, &[act], 0)?;
+        }
+    }
+    Ok(CompiledCnf {
+        steps,
+        num_atoms: width,
+        num_vars: (emitter.next_id - 1) as usize,
+        clauses: emitter.clauses,
+        loop_vars: vec![],
+    })
 }
 
 fn build_same_ast(num_atoms: usize) -> BoolAst {
