@@ -109,6 +109,28 @@ Trust: the kernel checks the proof; the history parsing, the projection and the 
 - Take snapshots only when no request is in flight (start, end, and any barrier in between), with the torn-read-free patterns of [serial traces](trace-refinement.en.md#capturing-snapshots-without-torn-reads).
 - Put what the response says about the state into `[op.ACTION]` (`post` for the value after the operation, `pre` for a compare-and-set expectation): without responses or snapshots, few histories can be refuted.
 
-## Not implemented
+### Outboxes and queues
 
-Pending (incomplete) operations, `partition_by` / per-entity independence, ghosts and `rank`, `.dsl` specs (`--domain`), `--check-properties`, a concurrent-coverage ratio against the `CONFLICT` / `NON-COMMUTATIVE` pairs found by `structure`, and the CNF solver as the search engine (the solver runs only for certificates).
+Model each observable transition as its own action. For example, an enqueue can commit an outbox row
+before any consumer sees the message. Give enqueue its own interval, ending at the acknowledgement.
+Record the worker's processing attempt separately. Give each retry a new operation ID and model
+duplicate suppression explicitly, so a repeated delivery can leave the business state unchanged.
+Carry the message key in the projected data if the model needs to correlate attempts.
+
+Use one counter for the producer and workers. A possible history has an initial snapshot at 0,
+enqueue at [1, 2], processing at [3, 4], a retry at [5, 6], duplicate suppression at [7, 8]
+and a snapshot at 9. Capture the last snapshot only after all workers have stopped changing the
+projected state. If the producer and workers run concurrently, keep the observed overlaps.
+
+## Scope decisions (#80)
+
+- Keep rejecting incomplete intervals. A missing response leaves the outcome unknown, so dropping
+  the operation or assuming success could change which histories conform.
+- Keep one history per check. Partitioning needs a rule that establishes independence between entities.
+  Ghost updates and `rank` need consecutive states in a specified order. Concurrent `.dsl` support
+  would also need agreed projection and certificate rules.
+- Keep reporting the observed `overlapping_action_pairs`. A `structure` conflict describes what can happen
+  in a model state. An observed interval overlap does not establish that the actions ran in that state.
+  Dividing the two sets' sizes would give a misleading coverage percentage.
+
+`--check-properties` remains unsupported. The CNF solver runs only for certificates.
