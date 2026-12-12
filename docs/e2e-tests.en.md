@@ -64,7 +64,7 @@ not skipped. The step does not run on real x86_64 hardware: Rosetta translation 
 out one phase C run: the full `domain check --count 60 --fresh-count 30 approval_flow` gate. That gate starts
 about 27,000 `xiryu-kernel` / `cadical` processes (counted on Linux). Under Rosetta 2 it alone ran past the
 600 s limit of a single E2E run in three release runs (December 2026); the run that passed before
-them needed 1015 s for all of phase C. On the native platforms all of phase C takes 60-340 s. In its place,
+them needed 1015 s for all of phase C. On the native platforms all of phase C takes 60-360 s. In its place,
 `--emulated` runs `domain check --case 2026:0 approval_flow` (VERIFIED) and `domain check --case 2026:1
 approval_flow` (VIOLATION): the same delegated command, each running one generated program through the
 translator, the archive's `xiryu-kernel` and `cadical`, with stdout and exit code compared with
@@ -72,7 +72,8 @@ translator, the archive's `xiryu-kernel` and `cadical`, with stdout and exit cod
 and `domain verify sql_migration`. Not checked on the x86_64 archive: the full approval_flow gate (90
 generated programs and its fault injection); the other four platforms still run it. The run prints the
 swap as a `[archive-e2e] note: phase C: reduced coverage (--emulated): ...` line, and phase C prints the
-exit code and time of each of its runs. The other platforms do not pass `--emulated`.
+exit code and time of each of its runs. The other platforms do not pass `--emulated`. With `--emulated`,
+phase C took 298 s under Rosetta 2 (release run 48907040655).
 
 ## 2. macOS full suite (`ci.yml` `full-suite-macos`)
 

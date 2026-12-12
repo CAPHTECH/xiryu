@@ -193,7 +193,7 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
 }
 # Why --emulated replaces the approval_flow gate (docs/e2e-tests.en.md, darwin-x86_64). That gate starts
 # ~27,000 xiryu-kernel / cadical processes (counted on Linux); under Rosetta 2 on the arm64 macOS runner the
-# run alone exceeded `_run`'s 600 s limit, while all of phase C takes 60-340 s on the native platforms.
+# run alone exceeded `_run`'s 600 s limit, while all of phase C takes 60-360 s on the native platforms.
 # The stand-ins delegate the same command and run one generated program each (VERIFIED, VIOLATION) through
 # translator, archive xiryu-kernel and cadical, compared with `python3 xiryu.py`. Not covered under
 # emulation: the full approval_flow gate (90 generated programs, fault injection) on the x86_64 archive.
