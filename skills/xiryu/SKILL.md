@@ -17,7 +17,7 @@ Use xiryu to find counterexamples and back claims with a mechanical checker resu
 ## 0. Locate and prepare the install (do this first)
 
 xiryu can be installed onto `PATH` via `install.sh` (which installs `~/.local/bin/xiryu` and optionally `--install-skill`), or used directly from a checkout containing `xiryu.py`, `xiryu-forge/` and `xiryu-kernel/`.
-`XIRYU_HOME` is this skill's convention (xiryu itself does not read it); ask the user for the path if it is not set and `xiryu` is not on `PATH`.
+`XIRYU_HOME` is the checkout location. `xiryu.py` does not read it (this skill uses it to find `xiryu.py`); the native `xiryu` binary does: it uses `$XIRYU_HOME` as the checkout when it contains `xiryu.py` (otherwise the nearest directory above the binary that does) for `domains/`, the declarative templates and the commands it delegates to `xiryu.py`. Ask the user for the path if it is not set and `xiryu` is not on `PATH`.
 
 ```bash
 # expect-exit: 0
@@ -28,7 +28,7 @@ XIRYU="${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}"   # the dir that con
 python3 "$XIRYU/xiryu.py" check "$XIRYU/examples/poc_approval/approval.xry"   # spec paths are relative to YOUR cwd
 ```
 
-`xiryu` checks `XIRYU_KERNEL` / `XIRYU_TT` first, then selects the newer executable between `xiryu-kernel/target/release/` and `target/debug/`. Missing tools give one line
+`xiryu.py` checks `XIRYU_KERNEL` / `XIRYU_TT` first, then selects the newer executable between `xiryu-kernel/target/release/` and `target/debug/` (the native `xiryu` binary from a release archive first uses the kernels next to itself; full order: README "Install → From source"). Missing tools give one line
 `[xiryu] ERROR: ...` and exit 2 — see `references/troubleshooting.md`.
 
 ## Agent quick contract (compact output, exit codes, self-correction loop)
@@ -157,6 +157,7 @@ With several specs in one `check` (plain or `--domain`), each spec's result or e
 | check --domain / domain verify | `ERROR: DOMAIN MISMATCH: translator pipeline=A, reference=B` or `ERROR: DOMAIN MISMATCH: 1-step translation validation failed ...` (stderr) | 2 | The translator pipeline and the independent `reference.py` disagree on this spec (verdict, or the lowered transition system itself, with a domain-level witness): no verdict (DSFL bug) |
 | | `VERIFIED` / `VIOLATION` + `[xiryu] Assurance: <level> (...)` | 0 / 1 | Quote the Assurance line: Python DSFLs = `translator+semantics+evaluate` (normal), `translator+evaluate` (no TV), `translator+semantics` (**weaker**: reference over budget, Result reads `VERIFIED (2-implementation agreement; explicit reference skipped)`); Declarative DSFLs = `declarative+tv+explore` (1-step DRAT TV + explicit search agreed) or `declarative+tv` (**TV-only**: explicit search skipped/over budget, Result reads `... (TV-only; explicit search skipped)`) |
 | | `INCONCLUSIVE` + `[xiryu] Assurance: none` | 3 | Python DSFL over budget outside the gate's size envelope or `--require-reference`; or Declarative DSFL over budget under `--require-reference`, k-induction CTI / incomplete LTL, or bounded `mode ltl` when an infinite counterexample exists beyond `steps` (not a verdict) |
+| | `REJECTED` (no Assurance line) | 4 | Kernel refused the solver's proof; passed through without an Assurance line: no conclusion |
 | | `ERROR: ... no verdict ... could not confirm within its budget` | 2 | Reference exceeded `--reference-timeout` (60 s) / `--reference-memory` (2048 MiB) and translation validation did not pass: not verified |
 | meta | `[meta] PASS` / `WARN` / `UNDECIDED` / `FAIL` | 0 / 1 / 2 | `.xry`: 0 only if base VERIFIED, at least one mutant, and every mutant VIOLATION; 2 on SPEC ERROR / ERROR |
 | meta --domain | `PASS (caught)` / `ASSUME-REQUIRED` / `WARN` / `REDUNDANT (allowed)` / `VACUOUS` / `INCONCLUSIVE` / `Reachability warnings` | 0 / 1 / 2 / 3 / 4 | Base not VERIFIED exits 1 (`VIOLATION`), 3 (`VACUOUS`/`INCONCLUSIVE`), 4 (`REJECTED`), or 2 (`SPEC ERROR`/`ERROR`/`DOMAIN MISMATCH`, incl. Python domains). Removing `assume`/`rule`/`kind="assume"` macro lines that exposes `VIOLATION` is reported as `ASSUME-REQUIRED` (tracked separately as `assume_required=`, never `CAUGHT`). Matching `.xry` `meta` parity, exits `1` by default whenever any unallowed `SURVIVED` mutant exists (`survived > 0`) or 0 mutants ran; `0` when base `VERIFIED`, `>=1` mutant, and `survived == 0` (explicitly: `ASSUME-REQUIRED` is an informational audit flag rather than an error exit, so it exits `0` even under `--strict`). `--strict` also exits `1` on any `DEAD STATE`/`DEAD ACTION`, reachability budget exceeded (`reachability_over_budget`), `VACUOUS`, or `INCONCLUSIVE`. Preceding or trailing `# meta:allow-redundant` exempts conjunct/constraint/config/effect mutations; `# meta:allow-redundant:all` is required to exempt full `when`/`=>` guard drops |

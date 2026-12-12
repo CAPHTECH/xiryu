@@ -27,7 +27,8 @@ Pull requests do **not** run: the full `--fast` suite, the DSFL gate and transla
 Every other job runs: `verify-suite` (Fast Unittest Suite & TV, both modes), `verify-gates` (all 11 DSFL domain
 gates), `verify-lean`, `verify-tcb`, `full-suite` (Linux: full `run_tests.py`, full Python DSFL gates, differential
 suite), `verify-windows` (native Windows smoke), `full-suite-windows` (both modes) and, in `release.yml`, the
-5-platform `Build` matrix with its archive checks. A push to `main` only builds; publishing still happens only for a
+5-platform `Build` matrix with its archive checks. The exception is `full-suite-macos`, which runs only on
+`workflow_dispatch` ([docs/e2e-tests.en.md](e2e-tests.en.md)). A push to `main` only builds; publishing still happens only for a
 `v*` tag push or a dispatch with a tag.
 
 To check a packaging change before merge, start **Actions → Release → Run workflow** on the branch with the tag

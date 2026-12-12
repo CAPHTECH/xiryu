@@ -141,7 +141,9 @@ extractor did not emit is a `SPEC ERROR` (exit 2), not a pass. Example: `example
 - `targets`: files or directories; directories are walked (sorted, `.git` skipped) and filtered by the pack's
   `include` / `exclude`. A file named explicitly is always *selected* (the globs do not filter it), but it is
   only *checked* if the extractor reads it: a file whose format cannot be detected, or whose format is not the
-  pack's `format`, is not applicable (`-v` lists it), and a run in which nothing is checked is an `ERROR`.
+  pack's `format`, is not applicable (with a `unit = "file"` pack `-v` lists it as an `n/a` unit; with a
+  `unit = "directory"` pack `-v` lists only the unit's checks that did not apply, and the file appears in the unit's
+  `files_not_applicable` in `--json`), and a run in which nothing is checked is an `ERROR`.
   A directory (or entry) that cannot be read is an `ERROR ... skipped: not checked` (exit 2) until it is made
   readable or excluded explicitly; it is never silently left out.
 - `--include GLOB` (repeatable) replaces the pack's include globs; `--exclude GLOB` adds exclusions. Globs

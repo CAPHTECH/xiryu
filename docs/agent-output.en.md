@@ -13,7 +13,7 @@ describes what was added and the decision for native `xiryu check --json`. The a
 - Verdicts and exit codes: `VERIFIED` 0, `VIOLATION` 1, `SPEC ERROR` / `ERROR` / `DOMAIN MISMATCH` 2,
   `INCONCLUSIVE` / `VACUOUS` 3, `REJECTED` 4.
 - The `[xiryu] Result:` line (including its suffixes), the `[xiryu] Assurance:` line and its levels (mandatory on
-  every domain verdict; a Python DSFL `REJECTED` passthrough prints none, as before), and the `[xiryu] Detail:`
+  every domain verdict; a `REJECTED` passthrough, Python or declarative DSFL, prints none, as before), and the `[xiryu] Detail:`
   line.
 - The witness titles (`Counterexample (confirmed in domain terms):`, `Counterexample from the independent
   reference (domain terms):`, ...) and, with `--full-trace`, the witness lines byte for byte.
