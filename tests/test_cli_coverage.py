@@ -539,6 +539,12 @@ _HELP_TAILS = (
 _HELP_CASES = (
     ["--hel"], ["--help="], ["--he=x"], ["-help"], ["--HELP"], ["-xh"], ["--version", "--help"],
     ["--help", "--version"], ["--vers", "--help"], ["--version=x"], ["--help", "check"], ["--bogus", "check"],
+    ["--bogus", "check", "-vh"], ["--bogus", "check", "--help=x"], ["--bogus", "check", "--", "--help"],
+    ["--bogus", "meta", "--depth", "bad", "-h"], ["--bogus", "unknown", "check", "-h"],
+    ["--bogus", "domain", "--bad", "verify", "--help"], ["domain", "--bogus", "init", "-h"],
+    ["--bogus", "--", "domain", "list", "-h"], ["--bogus", "domain", "sql-extract", "--h"],
+    ["--", "check", "-h"], ["domain", "--", "init", "-h"], ["--", "--bogus", "check", "-h"],
+    ["--bogus", "--", "--", "check", "-h"], ["--bogus", "--", "domain", "--", "--help"],
     ["domain", "--bogus", "-h"], ["domain", "list", "--hel"], ["domain", "list", "-xh"], ["domain", "list", "-help"],
     ["check", "--hel"], ["check", "--help="], ["check", "--he=x"], ["check", "-help"], ["check", "--HELP"],
     ["check", "-xh"], ["check", "-vh"], ["check", "-hv"], ["check", "-hv=x"], ["check", "-vh=x"], ["check", "-vhx"],
@@ -550,6 +556,9 @@ _HELP_CASES = (
     ["meta", "--depth", "２", "-h"], ["meta", "--depth", "-２", "-h"],
     ["check", "--reference-timeout", "-１.５", "-h"], ["check", "--reference-timeout=１_2.３e４", "-h"],
     ["check", "--reference-timeout", "１．５", "-h"], ["meta", "--depth", "²", "-h"],
+    ["meta", "--depth", "٢", "-h"], ["meta", "--depth", "-٢", "-h"],
+    ["check", "--reference-timeout", "-١.٥", "-h"], ["check", "--reference-timeout=१_2.३e٤", "-h"],
+    ["check", "--reference-memory", "𝟠", "-h"], ["meta", "--depth", "Ⅳ", "-h"],
     ["check", "--ref", "--help"], ["check", "--json-o", "x", "--help"], ["check", "--js", "--help"],
     ["check", "--json", "--he"], ["check", "--json", "-vh"], ["check", "--json", "--help=x"],
     ["check", "--json", "--", "--help"],
@@ -803,6 +812,17 @@ class CliArgumentAlignmentTest(unittest.TestCase):
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertEqual(p.stdout, "")
 
+    def test_unknown_options_only_allow_subcommand_help(self):
+        for exe in (self.native, "py"):
+            with self.subTest(exe=str(exe)), tempfile.TemporaryDirectory() as td:
+                for argv in (["--bogus", "domain", "init"], ["domain", "--bogus", "init"]):
+                    for tail, code in ((["out.toml", "-h"], 0), (["out.toml"], 2), (["out.toml", "--help=x"], 2)):
+                        p = self._run(exe, [*argv, *tail], cwd=td)
+                        self.assertEqual(p.returncode, code, p.stdout + p.stderr)
+                        if code == 0:
+                            self.assertTrue(p.stdout.startswith("usage: xiryu domain init "), p.stdout)
+                        self.assertEqual(list(Path(td).iterdir()), [])
+
     def test_help_detection_matches_argparse(self):
         """Issue #59: for every command the native binary parses itself, a line with a help request ends as in
         xiryu.py (argparse): the same exit code, and the usage printed or not. `--help=x` is an error (exit 2),
@@ -814,6 +834,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
         parsers = _xiryu_py_parsers()
         prefixes = [[], ["domain"], ["domain", "list"], *[list(w) for w in parsers]]
         cases = [[*w, *t] for w in prefixes for t in _HELP_TAILS] + [list(c) for c in _HELP_CASES]
+        cases += [["--bogus", *w, "-h"] for w in prefixes if w]
         cases += _option_cases(parsers)
         env = dict(os.environ)
         env.setdefault("XIRYU_CADICAL", cadical_path() or "")

@@ -1812,18 +1812,6 @@ fn print_top_help_err() {
     eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,structure,domain,trace,conformance,guard}} ...");
 }
 
-fn print_domain_help() {
-    println!(
-        "usage: xiryu domain [-h] {{list,check,verify,new,init,extract,sql-extract}} ..."
-    );
-}
-
-fn print_domain_help_err() {
-    eprintln!(
-        "usage: xiryu domain [-h] {{list,check,verify,new,init,extract,sql-extract}} ..."
-    );
-}
-
 pub fn run_xiryu_cli() -> ExitCode {
     // `env::args()` panics (exit 101) on a non-UTF-8 argument; fail closed with a usage error instead.
     let mut raw_args: Vec<String> = Vec::new();
@@ -1876,12 +1864,12 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         }
         "domain" => {
             let Some(sub) = raw_args.get(1).map(String::as_str) else {
-                print_domain_help_err();
+                eprintln!("{}", help_scan::DOMAIN.usage);
                 return ExitCode::from(2);
             };
             match help_scan::scan(&raw_args[1..], &help_scan::DOMAIN) {
                 help_scan::Scan::Help => {
-                    print_domain_help();
+                    println!("{}", help_scan::DOMAIN.usage);
                     return ExitCode::SUCCESS;
                 }
                 help_scan::Scan::Error(m) => return CliErr::msg(m).print_and_exit(),
@@ -1895,10 +1883,18 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
                 "extract" => cmd_domain_extract(&raw_args[2..]),
                 "sql-extract" => cmd_domain_sql_extract(&raw_args[2..]),
                 "new" => cmd_domain_new(&raw_args[2..]),
-                other => CliErr::msg(format!("unknown domain subcommand {other:?}")).print_and_exit(),
+                other => help_scan::unknown_command(
+                    &raw_args[1..],
+                    &help_scan::DOMAIN,
+                    format!("unknown domain subcommand {other:?}"),
+                ),
             }
         }
-        other => CliErr::msg(format!("unknown subcommand {other:?}")).print_and_exit(),
+        other => help_scan::unknown_command(
+            raw_args,
+            &help_scan::TOP,
+            format!("unknown subcommand {other:?}"),
+        ),
     }
 }
 

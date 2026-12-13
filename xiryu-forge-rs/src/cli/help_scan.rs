@@ -85,7 +85,7 @@ pub(crate) struct Cmd {
     /// (name, choices) of the leading positionals that have choices (`domain extract` format).
     positional_choices: &'static [(&'static str, &'static [&'static str])],
     /// The first positional is a subcommand: the rest of the line belongs to its parser.
-    subcommands: bool,
+    subcommands: &'static [(&'static str, &'static Cmd)],
 }
 
 const fn cmd(usage: &'static str, opts: &'static [Opt]) -> Cmd {
@@ -93,7 +93,7 @@ const fn cmd(usage: &'static str, opts: &'static [Opt]) -> Cmd {
         usage,
         opts,
         positional_choices: &[],
-        subcommands: false,
+        subcommands: &[],
     }
 }
 
@@ -107,14 +107,30 @@ pub(crate) const TOP: Cmd = Cmd {
     usage: "",
     opts: &[opt(&["--version"], Nargs::Version, Ty::Str)],
     positional_choices: &[],
-    subcommands: true,
+    subcommands: &[
+        ("check", &CHECK),
+        ("meta", &META),
+        ("forge", &FORGE),
+        ("prove", &PROVE),
+        ("refine", &REFINE),
+        ("structure", &STRUCTURE),
+        ("domain", &DOMAIN),
+    ],
 };
 
 pub(crate) const DOMAIN: Cmd = Cmd {
-    usage: "",
+    usage: "usage: xiryu domain [-h] {list,check,verify,new,init,extract,sql-extract} ...",
     opts: &[],
     positional_choices: &[],
-    subcommands: true,
+    subcommands: &[
+        ("list", &DOMAIN_LIST),
+        ("check", &DOMAIN_CHECK),
+        ("verify", &DOMAIN_VERIFY),
+        ("new", &DOMAIN_NEW),
+        ("init", &DOMAIN_INIT),
+        ("extract", &DOMAIN_EXTRACT),
+        ("sql-extract", &DOMAIN_SQL_EXTRACT),
+    ],
 };
 
 pub(crate) const CHECK: Cmd = cmd(
@@ -328,7 +344,7 @@ pub(crate) const DOMAIN_EXTRACT: Cmd = Cmd {
         val(&["--ignore-kind"]),
     ],
     positional_choices: &[("format", &SUPPORTED_FORMATS)],
-    subcommands: false,
+    subcommands: &[],
 };
 
 pub(crate) const DOMAIN_SQL_EXTRACT: Cmd = cmd(
@@ -378,11 +394,28 @@ fn find_exact(cmd: &Cmd, s: &str) -> Option<(&'static Opt, &'static str)> {
     all_opts(cmd).find_map(|o| o.names.iter().find(|n| **n == s).map(|n| (o, *n)))
 }
 
-/// Accept ASCII and fullwidth digits for help detection. Keep signs and punctuation unchanged.
+/// Fold only decimal digits, leaving signs, punctuation and other numeric characters unchanged.
 fn fold_digit(c: char) -> char {
-    match c {
-        '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
-        _ => c,
+    if c.is_ascii() {
+        return c;
+    }
+    // Python 3.12 (Unicode 15.0): each non-ASCII code point with
+    // unicodedata.decimal(chr(i), -1) == 0 starts a contiguous run of ten digits.
+    const ZEROS: &[u32] = &[
+        0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xde6,
+        0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90,
+        0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0,
+        0xff10, 0x104a0, 0x10d30, 0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0,
+        0x11650, 0x116c0, 0x11730, 0x118e0, 0x11950, 0x11c50, 0x11d50, 0x11da0, 0x11f50, 0x16a60,
+        0x16ac0, 0x16b50, 0x1d7ce, 0x1d7d8, 0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0,
+        0x1e950, 0x1fbf0,
+    ];
+    let n = c as u32;
+    let end = ZEROS.partition_point(|&zero| zero <= n);
+    if end > 0 && n - ZEROS[end - 1] < 10 {
+        char::from(b'0' + (n - ZEROS[end - 1]) as u8)
+    } else {
+        c
     }
 }
 
@@ -469,7 +502,7 @@ fn arg_name(opt: &Opt) -> String {
     opt.names.join("/")
 }
 
-/// Python `int(s)` (argparse `type=int`) for ASCII and fullwidth digits.
+/// Python `int(s)` (argparse `type=int`) for Unicode decimal digits.
 fn py_int(s: &str) -> bool {
     let t = s.trim();
     let t = t.strip_prefix(['+', '-']).unwrap_or(t);
@@ -581,7 +614,7 @@ pub(crate) fn scan(args: &[String], cmd: &Cmd) -> Scan {
     while i < n {
         let (opt0, name0, explicit0) = match &toks[i] {
             Tok::Positional => {
-                if cmd.subcommands {
+                if !cmd.subcommands.is_empty() {
                     return Scan::None;
                 }
                 if let Some((pname, ch)) = cmd.positional_choices.get(positional) {
@@ -727,6 +760,33 @@ pub(crate) fn scan(args: &[String], cmd: &Cmd) -> Scan {
         i += 1 + consumed;
     }
     Scan::None
+}
+
+/// argparse defers unknown options until after the subcommand has had a chance to show help.
+/// Inspect the child parser only. Never dispatch a command with the unknown options removed.
+fn subcommand_help(args: &[String], cmd: &Cmd) -> Option<&'static str> {
+    let i = args
+        .iter()
+        .position(|a| a == "--" || !matches!(classify(cmd, a), Tok::Unknown))?;
+    // A parent parser's `--` makes the next token the command name. Its child parses options afresh.
+    let i = i + usize::from(args[i] == "--");
+    let name = args.get(i)?;
+    let (_, child) = cmd.subcommands.iter().find(|(key, _)| key == name)?;
+    let rest = &args[i + 1..];
+    match scan(rest, child) {
+        Scan::Help => Some(child.usage),
+        Scan::None if !child.subcommands.is_empty() => subcommand_help(rest, child),
+        _ => None,
+    }
+}
+
+pub(crate) fn unknown_command(args: &[String], cmd: &Cmd, error: String) -> ExitCode {
+    if let Some(usage) = subcommand_help(args, cmd) {
+        println!("{usage}");
+        ExitCode::SUCCESS
+    } else {
+        CliErr::msg(error).print_and_exit()
+    }
 }
 
 /// For a leaf command: print the usage (exit 0) or the argparse error (exit 2) when the line asks for help.
