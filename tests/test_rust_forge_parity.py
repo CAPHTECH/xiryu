@@ -711,21 +711,25 @@ class ExplicitExploreParityTest(unittest.TestCase):
     @staticmethod
     def _stop_cli_group(p: subprocess.Popen[str]) -> tuple[str, str]:
         """SIGKILL the CLI's process group (the CLI and its solver children) and the group of its persistent
-        `xiryu-forge serve` worker, then reap the CLI and return its output. The worker leads its own session, so
-        its solver children are not in the CLI's group; it is found through /proc where there is one (elsewhere
-        the worker still exits once its parent is gone, but its children may outlive it)."""
-        groups = [p.pid]
+        `xiryu-forge serve` worker, then reap the CLI and return its output.
+
+        The CLI's group is signalled only while the CLI is unreaped: once `p.returncode` is set its PID (and so the
+        group number) may already belong to someone else. The worker leads its own session, so its solver children
+        are not in the CLI's group; it is found through /proc where there is one, by the exact command line
+        `rust_bridge` starts it with (elsewhere the worker still exits once its parent is gone, but its children
+        may outlive it)."""
+        groups = [] if p.poll() is not None else [p.pid]
         proc_root = Path("/proc")
         if proc_root.is_dir():
-            want = ["serve", "--parent-pid", str(p.pid)]
+            want = [str(rust_bridge.resolve_forge_bin()), "serve", "--parent-pid", str(p.pid)]
             for d in proc_root.iterdir():
                 if not d.name.isdigit():
                     continue
                 try:
-                    argv = (d / "cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+                    argv = (d / "cmdline").read_bytes().decode("utf-8", "replace").rstrip("\0").split("\0")
                 except OSError:
                     continue
-                if any(argv[i : i + 3] == want for i in range(len(argv))):
+                if argv == want:
                     groups.append(int(d.name))
         for pgid in groups:
             try:
