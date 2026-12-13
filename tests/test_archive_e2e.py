@@ -291,6 +291,28 @@ class WorkflowWiringTest(unittest.TestCase):
                      "full-suite-windows"):
             self.assertEqual(jobs[name]["if"], "github.event_name == 'workflow_dispatch'", name)
         self.assertEqual(jobs["pr-light"]["if"], "github.event_name != 'workflow_dispatch'")
+        job = jobs["verify-suite"]
+        self.assertEqual(job["timeout-minutes"], 45)
+        self.assertFalse(job["strategy"]["fail-fast"])
+        self.assertEqual(job["strategy"]["matrix"], {"mode": ["rust", "python"]})
+        required = "XIRYU_REQUIRE_RUST_FORGE"
+        fallback = "XIRYU_NO_RUST_FORGE"
+        suites = []
+        for step in job["steps"]:
+            run = step.get("run", "")
+            if "python3 tests/run_tests.py" not in run:
+                continue
+            self.assertIn('grep -Fq "skipped=0"', run)
+            self.assertIn("set -euo pipefail", run)
+            mode, flag, other = ("python", fallback, required) if fallback in step["env"] else ("rust", required, fallback)
+            self.assertEqual(step["if"], f"matrix.mode == '{mode}'")
+            self.assertEqual(step["env"][flag], "1")
+            self.assertNotIn(other, step["env"])
+            suites.extend((mode, key) for key in ("--fast", "GateUnitTest", "test_domain_tv.py") if key in run)
+        self.assertCountEqual(suites, [
+            ("rust", "--fast"), ("python", "--fast"),
+            ("rust", "GateUnitTest"), ("rust", "test_domain_tv.py"),
+        ])
         job = jobs["full-suite-macos"]
         self.assertEqual(job["runs-on"], "macos-latest")
         runs = "\n".join(s.get("run", "") for s in job["steps"])

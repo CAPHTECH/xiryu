@@ -193,11 +193,15 @@ jobs:
           python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000
 
   verify-suite:
-    name: Fast Unittest Suite & TV
+    name: Fast Unittest Suite (${{ matrix.mode }})
     # QA tier: Actions → CI → Run workflow only.
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [rust, python]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -224,17 +228,28 @@ jobs:
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
 
-      - name: Build and test Rust kernels and xiryu-forge
+      - name: Check workspace dependencies and test Rust kernels
+        if: matrix.mode == 'rust'
         run: |
           set -euo pipefail
           cargo metadata --manifest-path xiryu-kernel/Cargo.toml --format-version 1 | python3 -c 'import json,sys; m=json.load(sys.stdin); k=next(p for p in m["packages"] if p["name"]=="xiryu-kernel"); assert k["dependencies"]==[], k["dependencies"]'
           cargo metadata --manifest-path xiryu-forge-rs/Cargo.toml --format-version 1 | python3 -c 'import json,sys; m=json.load(sys.stdin); ws=set(m["workspace_members"]); pkgs={p["name"]: p for p in m["packages"] if p["id"] in ws}; ext=[p["name"] for p in m["packages"] if p["id"] not in ws]; assert not ext, f"unexpected external crates: {ext}"; assert {d["name"] for d in pkgs["xiryu-decl-xry"]["dependencies"]} == {"xiryu-decl-ir"}; assert {d["name"] for d in pkgs["xiryu-decl-semantics"]["dependencies"]} == {"xiryu-decl-ir"}'
           cd xiryu-kernel
           XIRYU_REQUIRE_CADICAL=1 cargo test
-          cargo build --release
-          cd ../xiryu-forge-rs
-          cargo test --workspace
-          cargo build --release
+
+      # Both modes exercise the release binaries, including native CLI comparisons.
+      - name: Build Rust kernels
+        working-directory: xiryu-kernel
+        run: cargo build --release
+
+      - name: Test xiryu-forge
+        if: matrix.mode == 'rust'
+        working-directory: xiryu-forge-rs
+        run: cargo test --workspace
+
+      - name: Build xiryu-forge
+        working-directory: xiryu-forge-rs
+        run: cargo build --release
 
       - name: Verify solver and kernel binaries
         run: |
@@ -245,6 +260,7 @@ jobs:
           test -x xiryu-forge-rs/target/release/xiryu-forge
 
       - name: Run fast unittest suite
+        if: matrix.mode == 'rust'
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           XIRYU_REQUIRE_RUST_FORGE: "1"
@@ -255,6 +271,7 @@ jobs:
           grep -Fq "skipped=0" "$out"
 
       - name: Run pure-Python fallback suite (XIRYU_NO_RUST_FORGE=1)
+        if: matrix.mode == 'python'
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           XIRYU_NO_RUST_FORGE: "1"
@@ -265,6 +282,7 @@ jobs:
           grep -Fq "skipped=0" "$out"
 
       - name: Run DSFL gate unit smoke tests
+        if: matrix.mode == 'rust'
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           XIRYU_REQUIRE_RUST_FORGE: "1"
@@ -275,6 +293,7 @@ jobs:
           grep -Fq "skipped=0" "$out"
 
       - name: Run targeted 1-step translation validation tests
+        if: matrix.mode == 'rust'
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           XIRYU_REQUIRE_RUST_FORGE: "1"
