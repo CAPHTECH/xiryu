@@ -993,11 +993,10 @@ mod kani_proofs {
     //! and drop glue over `Term` explores all match arms (~22 recursive calls per level) down to
     //! the unwind bound. Hence: symbolic terms of depth <= 1, unwind bounds as tight as the
     //! unwinding checks allow, and `mem::forget` on harness-owned terms (drop glue is not the
-    //! subject of any claim). Because of this, end-to-end `infer`/`check` harnesses over terms
-    //! with boxed children (or a context holding a `Term`) did not finish; see the "bounded
-    //! soundness" section for what was tried and what remains.
+    //! subject of any claim). See the "bounded soundness" section for earlier attempts.
+    //! `prove_unbound_nonempty` guards against any `Term` clone with an unconditional panic.
     //!
-    //! Running: plain `cd xiryu-kernel && cargo kani` runs every harness of both binaries, one
+    //! Running: `cd xiryu-kernel && cargo kani` runs the default harnesses of both binaries, one
     //! at a time (`Cargo.toml` enables the `stubbing` feature for `kani::stub` via
     //! `[package.metadata.kani]`). One harness:
     //!   cargo kani --bin xiryu-tt --exact --harness kani_proofs::<name>
@@ -1490,6 +1489,43 @@ mod kani_proofs {
         std::mem::forget(r);
     }
 
+    /// A failed lookup never clones a context entry. Reject *any* Term clone on this path.
+    #[cfg(feature = "kani-bounded-terms")]
+    fn no_lookup_hit(_: &Term) -> Term {
+        panic!("unexpected Term clone on a lookup miss")
+    }
+
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(2)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(crate::reduction_hint, stub_reduction_hint)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(<crate::Term as std::clone::Clone>::clone, no_lookup_hit)]
+    fn prove_unbound_nonempty() {
+        let x: bool = kani::any();
+        let (bound, free) = if x { ("x", "y") } else { ("y", "x") };
+        let mut ctx = Map::new();
+        ctx.insert(bound.to_string(), Term::Nat);
+        let mut defs = Map::new();
+        defs.insert(bound.to_string(), Term::Zero);
+        assert!(matches!(ctx.get(bound), Some(Term::Nat)));
+        assert!(matches!(defs.get(bound), Some(Term::Zero)));
+        let t = v(free);
+        let mut c = 0;
+        let ty = infer(&t, &ctx, &defs, &mut c);
+        assert!(ty.is_err(), "free variable inferred");
+        assert!(c == 0, "fresh counter changed");
+        let r = check(&t, &Term::Nat, &ctx, &defs, &mut c);
+        assert!(r.is_err(), "free variable accepted");
+        assert!(c == 0, "fresh counter changed");
+        kani::cover!(x && r.is_err());
+        kani::cover!(!x && r.is_err());
+        std::mem::forget(ty);
+        std::mem::forget(ctx);
+        std::mem::forget(defs);
+    }
+
     // ---------------------------------------------------------------- bounded soundness
     //
     // NOT achieved (measured, 25 GB address-space limit, one harness at a time):
@@ -1502,11 +1538,10 @@ mod kani_proofs {
     // - "unbound variable never accepted" over depth-1 terms / over a candidate set with
     //   boxed children: same `Term::clone` blow-up. Even `infer(Var n)` with a context
     //   `{x : Nat}` did not finish in 3 min (cloning a `Term` stored in the context's heap
-    //   buffer hits the same blow-up). Below is the remainder that finishes.
+    //   buffer hits the same blow-up). The optional proof above handles guaranteed misses.
 
     /// An unbound variable is never accepted: for a symbolic `Var n` (n in {x, y}) in the
-    /// empty context with empty defs, `infer` returns `Err`. (Only this box-free, empty-context
-    /// case finishes, see above.)
+    /// empty context with empty defs, `infer` returns `Err`.
     #[kani::proof]
     #[kani::unwind(2)]
     #[kani::stub(crate::pretty_single, stub_pretty_single)]

@@ -319,15 +319,15 @@ Calibration in separate copies failed as expected (exit 1) when the caller ignor
 the check result or passed `Zero` in place of `Nat`, and when the leaf checker accepted
 a variable or inferred `Nat` for an unbound variable.
 
-### Reflexivity and shadowing (#37)
+### Reflexivity, shadowing and a nonempty context (#37)
 
-The `kani-bounded-terms` feature enables four independent checks. Run them one at a time
+The `kani-bounded-terms` feature enables five independent checks. Run them one at a time
 with the default CBMC exploration mode.
 
 ```sh
 cd xiryu-kernel
 (ulimit -v 14000000
- for h in prove_infer_refl_zero prove_refl_components prove_whnf_zero_one prove_pi_shadowing; do
+ for h in prove_infer_refl_zero prove_refl_components prove_whnf_zero_one prove_pi_shadowing prove_unbound_nonempty; do
    cargo kani --features kani-bounded-terms --bin xiryu-tt --exact \
      --harness "kani_proofs::$h" --output-format terse || exit 1
  done)
@@ -339,11 +339,25 @@ cd xiryu-kernel
 | `prove_refl_components` | `def_eq` accepts Nat vs Nat and 0 vs 0, rejects 0 vs 1 | 2 |
 | `prove_whnf_zero_one` | `whnf(Eq Nat 0 1)` preserves the entire goal, including the successor | 3 |
 | `prove_pi_shadowing` | For v ∈ {x, y}, `rename_binders(Pi v v v)` under v → `v;1` returns `Pi v;2 v;1 v;2` | 4 |
+| `prove_unbound_nonempty` | With `x : Nat = 0` in scope, both `infer(y)` and `check(y, Nat)` reject, and likewise with x and y exchanged | 2 |
 
 The first three checks use empty contexts and definitions and leave the fresh counter at 0.
-The last starts with the scope of an enclosing binder and advances the counter from 1 to 2.
+The fourth starts with the scope of an enclosing binder and advances the counter from 1 to 2.
 The existing Kani map, formatting and fresh-name models apply. The checker operations above
-run directly. Kani 0.68.0 and CBMC 6.11.0 satisfied all five cover checks, including both names.
+run directly. Kani 0.68.0 and CBMC 6.11.0 satisfied all five cover checks in these four harnesses.
+
+The fifth harness checks that the context contains the bound name at type `Nat` and the
+definitions map contains its value 0. It then calls `infer` and `check` on the other name
+and asserts rejection and an unchanged fresh counter (0) after each call. Both choices of
+name reached their cover checks. To avoid expanding recursive clones, this harness replaces
+`Term::clone` with an unconditional panic. Any reachable clone fails verification. A failed
+lookup has no type to clone. This proves neither successful lookup nor rejection under
+arbitrary contexts. A direct attempt with up to three surrounding `Succ` constructors in
+the nonempty context reached a 50 s limit.
+
+Four separate mutations each failed verification. Looking up the other name triggered the
+clone guard. Returning `Nat` on a miss, accepting a variable in `check`, and incrementing the
+counter in `check` each failed the corresponding assertion.
 
 The three operations on reflexivity do not prove that the `Eq` branch of `def_eq` checks
 both endpoints. The direct comparison of `Eq Nat 0 0` and `Eq Nat 0 1` timed out after
