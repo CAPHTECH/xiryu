@@ -245,10 +245,12 @@ an unambiguous prefix of `--help` (`--he`) and `-h` in a cluster of short flags 
 `--help=x` is an error (exit 2), a `--help` after `--` is a positional, and an earlier argparse error in the line (a bad
 option value, a missing value, an ambiguous prefix) wins over it.
 
-When deciding whether to show help, the native binary recognizes ASCII and fullwidth digits in integer and
-floating-point options (e.g. `meta --depth ２ -h`). Other decimal digits or an unknown option before a subcommand
-can produce a different result from `xiryu.py`. For example, `meta --depth ٢ -h` and `--bogus check -h` both
-exit 2 in the native binary, while `xiryu.py` prints help and exits 0.
+When deciding whether to show help, the native binary accepts Unicode 15.0 decimal digits in integer and
+floating-point options, as Python 3.12 does (e.g. `meta --depth ٢ -h`). An unknown option before a natively
+parsed subcommand still allows help. For example, `--bogus domain init out.toml -h` prints the help for
+`domain init` and exits 0. Without `-h`, the same command exits 2. Neither invocation writes `out.toml`.
+A `--` before a subcommand ends option parsing for the parent only. For instance, `-- check -h` shows help
+for `check`, while `check -- -h` treats `-h` as a file name.
 
 For ordinary commands, use ASCII digits and spell out long option names. The native binary rejects abbreviations
 such as `--dom`. A bare `--domain NAME` means `domains/NAME/` or the built-in template `NAME` even when
