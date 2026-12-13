@@ -1,9 +1,23 @@
 # Release checklist (first single-archive release and distribution follow-ups)
 
-Issue #34. This page lists what to check when the first release with the single per-platform
-archive (Issue #24 / PR #30) is cut, and what is still needed for mise, aqua and Apple
-signing. Nothing here has been run against a published release yet: the release, the
-registry submissions and the signing setup are owner steps.
+[v0.3.3](https://github.com/CAPHTECH/xiryu/releases/tag/v0.3.3) was the first release with
+one archive per supported platform (#24, #34). This page records the results and the remaining
+registry, signing and clean-machine checks.
+
+## Published v0.3.3 results
+
+The [QA run](https://github.com/CAPHTECH/xiryu/actions/runs/49098894668) passed for
+[`3df9fed`](https://github.com/CAPHTECH/xiryu/commit/3df9fed2f95c07475b4ee281f1f51572d017cb43).
+The [release run](https://github.com/CAPHTECH/xiryu/actions/runs/49102995715) built and published
+all four archives in §2 and `SHA256SUMS.txt`. The four downloaded archives passed
+`sha256sum -c SHA256SUMS.txt` and `packaging/package_release.py verify` against that tag.
+The Linux x86_64 download also passed phases A, B and C of `tests/archive_e2e.py`.
+
+On Linux x86_64, the mise-installed CLI ran all four commands from the 60-second demo in both
+READMEs with an empty `PATH` and no `XIRYU_*` variables (#27). The exit codes were 1, 0, 0 and 1
+in order. Output matched after timing normalization, and the extracted Terraform DSL matched
+the checked-in file byte for byte. See [the Guard Action results](guard-corpus.md#public-release-action-check-78)
+for the installation via `version: v0.3.3`.
 
 Markers: **[U]** not confirmed, **[R]** inferred (the reason is given next to it).
 
@@ -27,7 +41,7 @@ workflow must agree. For release 0.3.3, check the following locations.
 | `.github/workflows/release.yml` | step "Verify built binaries": `= "xiryu 0.3.3"` |
 | `.github/workflows/ci.yml` | two Windows checks `-ne "xiryu 0.3.3"` |
 | `tests/test_install.py` | several `xiryu 0.3.3` expectations |
-| `packaging/aqua/registry.yaml` | `version_constraint: semver(">= 0.3.3")` assumes the first single-archive release is v0.3.3; change it if the tag differs |
+| `packaging/aqua/registry.yaml` | `version_constraint: semver(">= 0.3.3")` marks the first single-archive release and stays at v0.3.3 |
 
 Mentions of "v0.3.2" as the last split-archive release (README, `install.sh`, `install.ps1`,
 `registry.yaml` comment) stay as they are.
@@ -111,7 +125,7 @@ What CI already checks for each platform (from `release.yml`):
 | `linux-x86_64` | ubuntu-latest / `x86_64-unknown-linux-musl` | `--protocol` / `--version`; static `cadical` (`file … static`); `package_release.py verify` + `smoke`; archive E2E `tests/archive_e2e.py --home .` ([e2e-tests.en.md](e2e-tests.en.md)); all 5 binaries static; `xiryu check` in `alpine:3.20` and `ubuntu:16.04` | mise install on a real machine |
 | `linux-aarch64` | ubuntu-24.04-arm / `aarch64-unknown-linux-musl` | same as linux-x86_64 | mise install on a real aarch64 machine |
 | `darwin-aarch64` | macos-latest / `aarch64-apple-darwin` | `--protocol` / `--version`; `cadical` is arm64 only (`lipo -archs`); `verify` + `smoke`; archive E2E (`--home .`) | Gatekeeper behaviour of a downloaded archive; mise |
-| `windows-x86_64` | windows-latest / `x86_64-pc-windows-msvc` | `--protocol` / `--version`; `verify` + `smoke`; archive E2E (`--home .`) | that `xiryu.exe` and `cadical.exe` start on a clean Windows without MSYS2 or the VC++ redistributable [U] (see below) |
+| `windows-x86_64` | windows-latest / `x86_64-pc-windows-msvc` | `--protocol` / `--version`; `verify` + `smoke`; archive E2E (`--home .`) | startup on clean Windows with `VCRUNTIME140.dll` available and no MSYS2 [U] (see below) |
 
 Checks after the release is published. Run them from the root of a checkout of the released
 tag, because `verify` compares the archived notice files with the checkout's:
@@ -155,10 +169,11 @@ Per-platform extras:
 - **Windows** (PowerShell, in the extracted directory): `.\xiryu.exe --version`,
   `.\xiryu.exe check policy.xry; $LASTEXITCODE`. Check the DLL imports:
   `dumpbin /dependents xiryu.exe cadical.exe` (VS developer prompt) or
-  `objdump -p cadical.exe | grep 'DLL Name'` (MSYS2). [U] The MSVC build may import
-  `VCRUNTIME140.dll`, which a clean Windows does not always have. `cadical.exe` should import
-  only system DLLs: the CI smoke runs with MSYS2 possibly on `PATH`, so a dynamically linked
-  `libstdc++-6.dll` would not be noticed there [R]. Run once in Windows Sandbox or a fresh VM.
+  `objdump -p *.exe | grep 'DLL Name'` (MSYS2). In the published v0.3.3 ZIP, `objdump -p`
+  showed that `xiryu.exe`, `xiryu-forge.exe`, `xiryu-kernel.exe` and `xiryu-tt.exe` all
+  directly import `VCRUNTIME140.dll`. The direct imports of `cadical.exe` were limited to
+  `KERNEL32.dll` and `api-ms-win-crt-*.dll`. Static linkage of MinGW runtime components
+  remains unverified [U]. Startup in Windows Sandbox or a fresh VM also remains unverified [U].
 - **install.sh** (Linux, macOS): `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh -s -- --prebuilt`.
   Without `--ref`, it downloads from `releases/latest/download`. Expect the log line for the
   single archive, not "using legacy split archives".
@@ -168,10 +183,34 @@ Per-platform extras:
 
 ## 3. mise on real machines (Linux / macOS / Windows)
 
-PR #30 checked `mise use github:CAPHTECH/xiryu` only once, on Linux x86_64, against a fake
-GitHub API. Do this once per OS (ideally Linux x86_64, Linux aarch64, macOS on Apple Silicon,
-Windows x86_64) after the release is public. Use a scratch project directory so that
-`mise use` writes `./mise.toml` and leaves the global config alone.
+[Run 49104325867](https://github.com/CAPHTECH/xiryu/actions/runs/49104325867) passed all five jobs.
+The [test workflow](https://github.com/CAPHTECH/xiryu/blob/84d6746c7b32dc5bb44b40ed22bc186ea1fde72a/.github/workflows/guard-action.yml)
+checked out `v0.3.3` and ran `mise use -v github:CAPHTECH/xiryu@0.3.3` with mise 2026.10.13.
+On each hosted runner, `mise which xiryu` located the CLI next to the other six files.
+The CLI printed `xiryu 0.3.3`.
+
+| Runner | Selected platform | Files matching the archive | `policy.xry` | `violation.xry` |
+|---|---|---:|---|---|
+| `ubuntu-latest` | `linux-x86_64` | 7/7 | VERIFIED (0) | VIOLATION (1) |
+| `ubuntu-24.04-arm` | `linux-aarch64` | 7/7 | VERIFIED (0) | VIOLATION (1) |
+| `macos-latest` | `darwin-aarch64` | 7/7 | VERIFIED (0) | VIOLATION (1) |
+| `windows-latest` | `windows-x86_64` | 7/7 | VERIFIED (0) | VIOLATION (1) |
+
+mise logged `using GitHub API digest for checksum verification`. The workflow independently downloaded
+each platform archive, checked its SHA-256 against `SHA256SUMS.txt`, then compared all seven installed
+files byte for byte with the archive contents.
+
+The [first Windows attempt](https://github.com/CAPHTECH/xiryu/actions/runs/49104200638)
+stopped during mise setup because `unzip` was missing. The successful run made `unzip` available on
+Windows before `jdx/mise-action`. This hosted-runner check leaves the clean Windows and macOS
+browser-download checks in §2 open.
+
+For comparison, on Linux x86_64 `mise use github:CAPHTECH/xiryu@v0.3.2` installed only
+`xiryu-forge`. The installation command succeeded, but `mise which xiryu` failed.
+
+### Repeat the checks
+
+Use a scratch project directory so that `mise use` writes `./mise.toml` and leaves the global config alone.
 
 Linux / macOS:
 
@@ -204,22 +243,15 @@ Copy-Item C:\path\to\xiryu\examples\poc_rbac\policy.xry .
 mise exec -- xiryu check policy.xry; $LASTEXITCODE     # 0
 ```
 
-Record for each run: OS / arch, `mise --version`, the commands' output and exit codes. Also check
-these [U] points:
-
-- [ ] whether mise picked the right asset by itself (the README says it selects by OS/arch name);
-- [ ] whether mise verified the download against `SHA256SUMS.txt` (the README says so; look for
-      a checksum line in the `-v` output);
-- [ ] whether `mise which xiryu` resolves into the flat install directory (no `bin/` in the
-      archive) on every OS;
-- [ ] that `mise use github:CAPHTECH/xiryu@v0.3.2` (split archives) fails clearly, as the README
-      says it does.
+Record the OS, architecture, mise version, selected asset, checksum source, installed paths,
+command output and exit codes for each run. Use the workflow above to repeat the independent
+archive and file comparisons.
 
 Cleanup: `mise uninstall github:CAPHTECH/xiryu@0.3.3` and remove the scratch directory.
 
 ## 4. aqua-registry and mise registry (drafts, not submitted)
 
-Both need the published single-archive release first.
+The published v0.3.3 archives are available for both submissions.
 
 ### 4.1 Local check of the aqua definition (before submitting)
 
@@ -274,8 +306,8 @@ trusted proof kernels (DRAT and dependent types).
   `xiryu-windows-x86_64.zip`, plus
   `SHA256SUMS.txt` (used as the checksum file).
 - The archive contains `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt` and a bundled
-  `cadical` (SAT solver; static on Linux and Windows, linked only against system libraries on
-  macOS). `xiryu` finds `cadical` next to itself, so `cadical` is not exposed
+  `cadical` SAT solver. The Windows Rust binaries require `VCRUNTIME140.dll`.
+  `xiryu` finds `cadical` next to itself, so `cadical` is not exposed
   through `files`.
 - Releases up to v0.3.2 only have split archives and are marked `no_asset`.
 - Supported: linux/amd64, linux/arm64, darwin/arm64, windows/amd64.
@@ -386,13 +418,13 @@ spctl --assess --type execute -vv ./xiryu      # [U] expected: accepted, source=
 Do this for an archive downloaded with a browser (quarantined) on a Mac with Apple Silicon.
 Then update the README's "macOS Gatekeeper" section (owner).
 
-## 6. Summary of owner-only steps
+## 6. Release status and remaining owner steps
 
 - [ ] Re-check the items in §1.2 (Rust toolchain version vs. the listed crate texts, the
       MSYS2 mingw-w64 commit, winpthreads).
-- [ ] Version bump (§1.1), tag `v0.3.3` (or the chosen version), watch `release.yml`.
-- [ ] Per-platform checks (§2), including darwin-aarch64 and a clean Windows.
-- [ ] mise on real Linux / macOS / Windows (§3); tick Issue #34's second box with the recorded output.
+- [x] Publish `v0.3.3` and verify the four archives and checksums (§2).
+- [x] Check the GitHub backend of mise on all four hosted platforms (§3).
+- [ ] Complete the remaining manual checks in §2, including a browser download on macOS and a clean Windows installation.
 - [ ] Local aqua check, then the aqua-registry PR, then the mise registry PR (§4).
 - [ ] Apple Developer ID certificate + API key, secrets (§5.1), the `release.yml` steps (§5.2),
       verification (§5.3).

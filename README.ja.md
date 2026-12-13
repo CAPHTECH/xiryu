@@ -79,13 +79,14 @@ $ echo $?
 | :--- | :--- | :--- |
 | `mise use -g github:CAPHTECH/xiryu` | 単一リリースアーカイブ: ネイティブ `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・同梱 `cadical` | **ネイティブ** のコマンドには不要。**委譲** のコマンドはさらにチェックアウト（`XIRYU_HOME`）も必要 |
 | `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh`（Linux または Apple Silicon 搭載 Mac） | 同じアーカイブと `~/.local/share/xiryu` のチェックアウト。`~/.local/bin/xiryu` のラッパが `XIRYU_HOME` をそこに設定 | **委譲** のコマンドに Python 3.11+ |
-| `install.ps1 -Prebuilt`（ネイティブ Windows） | 同じアーカイブ（`xiryu-windows-x86_64.zip`。v0.3.2 の次のリリースから公開）を `%LOCALAPPDATA%\xiryu\bin` に | mise と同じ |
+| `install.ps1 -Prebuilt`（ネイティブ Windows） | 同じアーカイブ（`xiryu-windows-x86_64.zip`。v0.3.3 から公開）を `%LOCALAPPDATA%\xiryu\bin` に | mise と同じ |
 | `git clone` ＋ `./install.sh` または `cargo build --release` | チェックアウト内の `install.sh` は `cargo` があればソースからビルドし、なければビルド済みバイナリを取得（`--build-from-source` でソースビルドを強制） | `xiryu.py` に Python 3.11+ |
 
 **ネイティブ** と **委譲** の意味は [ネイティブ `xiryu` と `python3 xiryu.py`](#ネイティブ-xiryu-と-python3-xiryupy) を参照してください。
 
 ### 必要な環境
 * 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（Apple Silicon、`arm64`）・ネイティブ Windows（`x86_64-pc-windows-msvc` — コアの `.xry`・宣言的 `.toml` DSFL・`tt_bridge`・上限付きのライブ Python DSFL に対応）。Windows で `apt install cadical`・`install.sh`・`fork` 並列の Python DSFL ゲート・HMAC ゲートキャッシュが必要な場合は、引き続き **WSL2（Ubuntu / Debian）** を推奨します
+* Windows x86_64 向け v0.3.3 アーカイブの Rust 製実行ファイル 4 本には、Microsoft Visual C++ ランタイムの `VCRUNTIME140.dll` が必要です。
 * Python 3.11+（標準ライブラリのみ・`pip` 依存なし）: `python3 xiryu.py`、ネイティブバイナリがそこへ委譲するコマンド、テストスイートにだけ必要です。リリースアーカイブのネイティブバイナリは Python を必要としません。
 * CaDiCaL SATソルバ — 単一リリースアーカイブ（`mise`・`install.sh --prebuilt`・`install.ps1`）には、固定リビジョンからビルドした `cadical`（MIT、`THIRD_PARTY_LICENSES` 参照）が `xiryu` と同じディレクトリに**同梱**されるため、別途の導入は不要です。それ以外の場合は macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`
   * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に実行中のネイティブ `xiryu` / `xiryu-forge` と同じディレクトリの `cadical`（`cadical.exe`。Python ランナーは解決済み `xiryu-kernel` と同じディレクトリ）から、最後に `PATH` 上の `cadical` から探します
@@ -100,7 +101,11 @@ xiryu --version
 xiryu check path/to/spec.xry
 ```
 
-v0.3.2 の次のリリース以降、GitHub Releases はプラットフォームごとに**1 つのアーカイブ** `xiryu-<platform>.tar.gz`（Windows は `xiryu-windows-x86_64.zip`）と `SHA256SUMS.txt`（mise が検証）を配布します。アーカイブはサブディレクトリなしで `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・固定リビジョンの `cadical`（Windows は `.exe`）・`THIRD_PARTY_LICENSES`（CaDiCaL とバイナリにリンクされた第三者コードのライセンス）・`LICENSE` を含みます。Linux 版は musl の完全静的リンクなので Alpine や古い glibc のディストリビューションでも動きます。macOS 版の `xiryu-darwin-aarch64.tar.gz` には、システムライブラリのみにリンクした arm64 版の `cadical` が含まれます。`xiryu` は同じディレクトリの `cadical`・`xiryu-kernel`・`xiryu-tt` を使うので、任意の場所に展開してそのディレクトリに `PATH` を通すだけでも同じです。リリースワークフローは、展開したアーカイブだけ（`PATH` や `XIRYU_*` のソルバなし）で `.xry` の `xiryu check` が通ることを確認しています。ネイティブ CLI が `xiryu.py` に委譲するコマンド（[ネイティブ `xiryu` と `python3 xiryu.py`](#ネイティブ-xiryu-と-python3-xiryupy) 参照）は引き続きリポジトリのチェックアウト（`XIRYU_HOME`）と Python 3.11+ が必要です。v0.3.2 以前のリリースは分割アーカイブ（`xiryu-kernels-*` / `xiryu-forge-*`）しかないため mise では使えません（`install.sh` を使ってください）。短縮名 `mise use xiryu` には後述「配布チャネル」の登録が必要です。
+[v0.3.3](https://github.com/CAPHTECH/xiryu/releases/tag/v0.3.3) 以降、GitHub Releases はプラットフォームごとに**1 つのアーカイブ** `xiryu-<platform>.tar.gz`（Windows は `xiryu-windows-x86_64.zip`）と、個別に検証するための `SHA256SUMS.txt` を配布します。[v0.3.3 のインストール検証](docs/release-checklist.md)で、mise 2026.10.13 は GitHub API が返したアセットのダイジェストを使ってダウンロードを検証しました。
+
+アーカイブはサブディレクトリなしで `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・固定リビジョンの `cadical`（Windows は `.exe`）・`THIRD_PARTY_LICENSES`（CaDiCaL とバイナリにリンクされた第三者コードのライセンス）・`LICENSE` を含みます。Linux 版は musl の完全静的リンクなので Alpine や古い glibc のディストリビューションでも動きます。macOS 版の `xiryu-darwin-aarch64.tar.gz` には、システムライブラリのみにリンクした arm64 版の `cadical` が含まれます。`xiryu` は同じディレクトリの `cadical`・`xiryu-kernel`・`xiryu-tt` を使うので、任意の場所に展開してそのディレクトリに `PATH` を通すだけでも同じです。リリースワークフローは、展開したアーカイブだけ（`PATH` や `XIRYU_*` のソルバなし）で `.xry` の `xiryu check` が通ることを確認しています。ネイティブ CLI が `xiryu.py` に委譲するコマンド（[ネイティブ `xiryu` と `python3 xiryu.py`](#ネイティブ-xiryu-と-python3-xiryupy) 参照）は引き続きリポジトリのチェックアウト（`XIRYU_HOME`）と Python 3.11+ が必要です。
+
+v0.3.2 以前の分割アーカイブには `install.sh` を使ってください。Linux x86_64 で v0.3.2 に `mise use` を実行すると `xiryu-forge` だけが入り、`mise which xiryu` は失敗しました。短縮名 `mise use xiryu` には後述「配布チャネル」の登録が必要です。
 
 ### macOS Gatekeeper（未署名バイナリ）
 
@@ -505,7 +510,7 @@ python3 tests/differential/calibrate.py --count 2000 --seed 3
 
 * **リリースアーカイブ**: `.github/workflows/release.yml` が `packaging/package_release.py` でプラットフォームごとのアーカイブを作り、`packaging/build_cadical.sh` で固定リビジョンの CaDiCaL を静的ビルドし、要素の集合が厳密に一致することを検査し、展開したアーカイブを同梱ソルバだけで動かすスモークテスト（同梱ソルバを消した故障注入を含む）と Linux 版の Alpine / Ubuntu 16.04 コンテナでの実行を行ってから、`SHA256SUMS.txt` とともに公開します。`main` への push ごとに、公開せずに同じビルドと検査を実行します。プルリクエストでは実行しないため、マージ前にパッケージングの変更を確かめるには、そのブランチで **Actions → Release → Run workflow** をタグを空のまま起動します（[docs/ci.en.md](docs/ci.en.md)）。
 * **`mise use github:CAPHTECH/xiryu`** はこのアーカイブでそのまま動きます（mise は OS / アーキテクチャ名でアセットを選びます）。
-* **`mise use xiryu` / aqua**: `packaging/aqua/registry.yaml` が [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry) に提出するパッケージ定義です（`pkgs/CAPHTECH/xiryu/registry.yaml` として、リリース版を書いた `pkg.yaml` と一緒に提出）。取り込まれたあと [jdx/mise](https://github.com/jdx/mise) の `registry.toml` に `xiryu`（`backends = ["aqua:CAPHTECH/xiryu", "github:CAPHTECH/xiryu"]`）を追加する PR を出すと、短縮名 `mise use xiryu` が使えます。どちらも単一アーカイブのリリース公開後に行います。
+* **`mise use xiryu` / aqua**: `packaging/aqua/registry.yaml` が [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry) に提出するパッケージ定義です（`pkgs/CAPHTECH/xiryu/registry.yaml` として、リリース版を書いた `pkg.yaml` と一緒に提出）。取り込まれたあと [jdx/mise](https://github.com/jdx/mise) の `registry.toml` に `xiryu`（`backends = ["aqua:CAPHTECH/xiryu", "github:CAPHTECH/xiryu"]`）を追加する PR を出すと、短縮名 `mise use xiryu` が使えます。両方の申請状況は[リリースチェックリスト](docs/release-checklist.md)に記載しています。
 * **pre-commit**: リポジトリに `.pre-commit-hooks.yaml`（フック `xiryu-check`: ステージされた `.xry` に `xiryu check`。`language: system` のため mise などで `xiryu` を `PATH` に置く必要があります）を同梱しています。
 
   ```yaml

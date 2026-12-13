@@ -1,8 +1,8 @@
 name: guard action smoke
 
 # Smoke test of the `xiryu guard` composite action (action.yml) with `uses: ./` and a locally built
-# binary (`xiryu-path`). Installing a published release (`version:`) is not covered until a release
-# containing `guard` exists. No scheduled trigger.
+# binary (`xiryu-path`). See docs/guard-corpus.md for the separate published-release check
+# using `version:`. No scheduled trigger.
 on:
   push:
     branches:

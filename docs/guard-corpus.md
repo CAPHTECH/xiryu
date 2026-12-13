@@ -135,15 +135,21 @@ component that affects the verdict.
    See `test_concurrently_is_postgres_only_and_outside_transactions` and
    `test_mysql_concurrently_rejected_at_extraction`.
 
-## Public release Action check (#78, pending #34)
+## Public release Action check (#78)
 
-After a release containing `guard` is published, use the [Action example](guard.en.md) with the exact
-published `version:` and record the first complete run here. Local script tests do not establish that
-the release installed, SARIF uploaded or annotations appeared on the pull request.
+The Guard job passed in [run 49104200638](https://github.com/CAPHTECH/xiryu/actions/runs/49104200638)
+and again in [run 49104325867](https://github.com/CAPHTECH/xiryu/actions/runs/49104325867)
+on `ubuntu-latest` with Python 3.12. Both runs checked out
+[v0.3.3 at `3df9fed`](https://github.com/CAPHTECH/xiryu/commit/3df9fed2f95c07475b4ee281f1f51572d017cb43)
+and ran `uses: ./` with `version: v0.3.3` and no `xiryu-path` override. The Action installed the
+[published release](https://github.com/CAPHTECH/xiryu/releases/tag/v0.3.3) and checked `xiryu --version`.
 
-| Evidence | Result |
-|---|---|
-| Published version, Action commit, run URL and runner | [U] pending release |
-| Installed version, guard result and exit code | [U] |
-| SARIF upload and inline PR annotations | [U] |
-| Marketplace listing and `v1` tag | [U] |
+| Compose inputs under `examples/guard/` | Exit | Evidence |
+|---|---:|---|
+| `compose_safe` | 0 | The safe step passed. |
+| `compose_safe` and `compose_unsafe` | 1 | The step failed as expected. SARIF included `compose.no-public-port`. |
+| All inputs with `waivers.toml` and `strict: "true"` | 0 | Every reported finding had a suppression. The audit log was nonempty. |
+
+The runner validated all three local SARIF files with `tests/test_guard.py`'s `sarif_problems`.
+The workflow set `upload-sarif: "false"`. SARIF upload, inline pull request annotations, a Marketplace
+listing and a `v1` tag remain unverified [U].

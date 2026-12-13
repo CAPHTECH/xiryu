@@ -99,18 +99,19 @@ exit codes.
 | :--- | :--- | :--- |
 | `mise use -g github:CAPHTECH/xiryu` | the single release archive: native `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, bundled `cadical` | not needed for **native** commands; **delegated** commands also need a checkout (`XIRYU_HOME`) |
 | `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh` (Linux / macOS on Apple Silicon) | the same archive plus a checkout in `~/.local/share/xiryu`; the `~/.local/bin/xiryu` wrapper sets `XIRYU_HOME` to it | Python 3.11+ for **delegated** commands |
-| `install.ps1 -Prebuilt` (native Windows) | the same archive (`xiryu-windows-x86_64.zip`, published from the first release after v0.3.2) in `%LOCALAPPDATA%\xiryu\bin` | as for mise |
+| `install.ps1 -Prebuilt` (native Windows) | the same archive (`xiryu-windows-x86_64.zip`, available since v0.3.3) in `%LOCALAPPDATA%\xiryu\bin` | as for mise |
 | `git clone` + `./install.sh` or `cargo build --release` | `install.sh` in a checkout builds with `cargo` when it is installed and otherwise downloads the prebuilt binaries (`--build-from-source` forces a source build) | Python 3.11+ for `xiryu.py` |
 
 **Native** and **delegated** are defined in [Native `xiryu` vs `python3 xiryu.py`](#native-xiryu-vs-python3-xiryupy).
 
 ### Requirements
 * OS: Linux (`x86_64` / `aarch64`), macOS on Apple Silicon (`arm64`), or native Windows (`x86_64-pc-windows-msvc` — core `.xry`, declarative `.toml` DSFLs, `tt_bridge`, and bounded live Python DSFLs supported; on Windows, **WSL2 (Ubuntu/Debian)** remains recommended if you need `apt install cadical`, `install.sh`, `fork`-parallel Python DSFL gates, or HMAC gate caching)
+* On Windows, the four Rust executables in the v0.3.3 x86_64 archive require `VCRUNTIME140.dll` (Microsoft Visual C++ runtime).
 * Python 3.11+ (standard library only; no `pip` dependencies): only for `python3 xiryu.py`, for the commands the native binary delegates to it, and for the test suite. The native binary from the release archive needs no Python.
 * CaDiCaL SAT solver — **bundled** in the single release archive (`mise`, `install.sh --prebuilt`, `install.ps1`): `cadical` (pinned revision, MIT, see `THIRD_PARTY_LICENSES`) ships next to `xiryu`, so nothing else to install. Otherwise: `brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu, or `cadical.exe` on Windows
   * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` (`cadical.exe`) in the same directory as the running native `xiryu` / `xiryu-forge` binary (the Python runner: next to the resolved `xiryu-kernel`), then for `cadical` on `PATH`
     (e.g. `export XIRYU_CADICAL=/opt/cadical/bin/cadical`). If it is not found, xiryu prints a one-line error and exits with code 2.
-* Rust (`cargo`): **optional** — `install.sh` automatically downloads SHA-256-verified prebuilt kernels from GitHub Releases on Linux (`x86_64` / `aarch64`) and macOS on Apple Silicon (`arm64`), from the first release after v0.3.2 GitHub Releases also publish a `windows-x86_64` `.zip` archive (v0.3.2 and earlier have none), and `cargo` is only needed if you pass `--build-from-source` / `--debug` or build from source on another target.
+* Rust (`cargo`): **optional** — `install.sh` automatically downloads SHA-256-verified prebuilt kernels from GitHub Releases on Linux (`x86_64` / `aarch64`) and macOS on Apple Silicon (`arm64`), since v0.3.3 GitHub Releases also publish a `windows-x86_64` `.zip` archive (v0.3.2 and earlier have none), and `cargo` is only needed if you pass `--build-from-source` / `--debug` or build from source on another target.
 
 ### mise (single release archive, no Python / Rust / CaDiCaL setup)
 
@@ -120,8 +121,10 @@ xiryu --version
 xiryu check path/to/spec.xry
 ```
 
-Every GitHub Release (from the first release after v0.3.2) publishes **one archive per platform**,
-`xiryu-<platform>.tar.gz` (`xiryu-windows-x86_64.zip` on Windows), plus `SHA256SUMS.txt` (mise verifies it).
+Since [v0.3.3](https://github.com/CAPHTECH/xiryu/releases/tag/v0.3.3), each release includes **one archive per platform**,
+`xiryu-<platform>.tar.gz` (`xiryu-windows-x86_64.zip` on Windows), plus `SHA256SUMS.txt` for independent verification.
+In the [v0.3.3 installation checks](docs/release-checklist.md), mise 2026.10.13 used the asset digest
+from the GitHub API to verify the download.
 Each archive is flat and contains `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, a pinned `cadical`
 (`.exe` on Windows), `THIRD_PARTY_LICENSES` (licenses of CaDiCaL and of the third-party code linked into the binaries) and `LICENSE`. Linux binaries are fully static
 (musl), so they also run on Alpine and old glibc distributions. The macOS archive
@@ -130,8 +133,8 @@ archive anywhere and putting the directory on `PATH` is equivalent to the mise i
 smoke-tests `xiryu check` on `.xry` specs from the extracted archive alone (no `PATH` / `XIRYU_*` solver); commands
 that the native CLI delegates to `xiryu.py` (see [Native `xiryu` vs `python3 xiryu.py`](#native-xiryu-vs-python3-xiryupy))
 still need a repository checkout (`XIRYU_HOME`) and Python 3.11+.
-Releases up to v0.3.2 only have the older split `xiryu-kernels-*` / `xiryu-forge-*` archives and do not work with mise;
-use `install.sh` for those. `mise use xiryu` (short name) needs the registry entry described in
+Use `install.sh` for the split archives in v0.3.2 and earlier. On Linux x86_64, `mise use` for v0.3.2
+installed only `xiryu-forge`, so `mise which xiryu` failed. `mise use xiryu` (short name) needs the registry entry described in
 [Distribution channels](#distribution-channels-mise-registry--aqua--pre-commit).
 
 ### install.sh / install.ps1
@@ -603,7 +606,7 @@ python3 tests/differential/calibrate.py --count 2000 --seed 3
   [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry) (as `pkgs/CAPHTECH/xiryu/registry.yaml`, with a
   `pkg.yaml` listing a release version). Once merged there, a PR to [jdx/mise](https://github.com/jdx/mise) adding
   `xiryu` to its `registry.toml` (`backends = ["aqua:CAPHTECH/xiryu", "github:CAPHTECH/xiryu"]`) enables the short
-  name `mise use xiryu`. Both submissions need a published single-archive release first.
+  name `mise use xiryu`. The [release checklist](docs/release-checklist.md) tracks both submissions.
 * **pre-commit**: the repository ships `.pre-commit-hooks.yaml` with the `xiryu-check` hook (`xiryu check` on staged
   `.xry` files, `language: system`, so `xiryu` must be on `PATH`, e.g. via mise):
 
