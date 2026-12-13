@@ -173,6 +173,16 @@ fn format_exit_code(status: ExitStatus) -> String {
         .unwrap_or_else(|| "signal".to_string())
 }
 
+// Match Python's resolved path in stale-protocol diagnostics without changing the command.
+// Windows canonicalization would introduce a verbatim path prefix.
+fn stale_kernel_path(path: &Path) -> PathBuf {
+    #[cfg(unix)]
+    if let Ok(resolved) = path.canonicalize() {
+        return resolved;
+    }
+    path.to_path_buf()
+}
+
 /// Checks `xiryu-tt --protocol` before any proof certificate is handed to it.
 pub fn verify_tt_protocol(tt_bin: &Path) -> Result<(), TtRunErr> {
     if !is_executable_file(tt_bin) {
@@ -199,7 +209,7 @@ pub fn verify_tt_protocol(tt_bin: &Path) -> Result<(), TtRunErr> {
         return Err(TtRunErr::Tool(format!(
             "kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build \
              ({}: `--protocol` gave exit {} and {}, expected 'xiryu-tt protocol 2')",
-            tt_bin.display(),
+            stale_kernel_path(tt_bin).display(),
             format_exit_code(out.status),
             crate::config_extract::py_repr(got)
         )));
@@ -323,7 +333,7 @@ pub fn verify_kernel_protocol(kernel: &Path) -> Result<(), SolveError> {
         return Err(SolveError::Tool(format!(
             "kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build \
              ({}: `--protocol` gave exit {} and {}, expected 'xiryu-kernel protocol 2')",
-            kernel.display(),
+            stale_kernel_path(kernel).display(),
             format_exit_code(out.status),
             crate::config_extract::py_repr(got)
         )));
