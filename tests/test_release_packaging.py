@@ -130,6 +130,8 @@ class ArchiveLayoutTest(unittest.TestCase):
             "THIRD_PARTY_LICENSES": pr.THIRD_PARTY_LICENSES.read_bytes(),
             "LICENSE": (REPO / "LICENSE").read_bytes(),
         }
+        for name, data in want.items():
+            self.assertFalse(b"\r" in data, f"{name} must use LF on every platform")
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             for plat, exe in (("linux-x86_64", ""), ("windows-x86_64", ".exe")):

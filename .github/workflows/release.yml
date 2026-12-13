@@ -162,6 +162,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          git show HEAD:LICENSE | cmp - LICENSE
+          git show HEAD:packaging/THIRD_PARTY_LICENSES | cmp - packaging/THIRD_PARTY_LICENSES
           for a in dist/out/xiryu-${{ matrix.platform }}.*; do
             python packaging/package_release.py verify "$a" --platform "${{ matrix.platform }}"
           done
