@@ -7,11 +7,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::cnf::CompiledCnf;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Child wait: poll every `FAST_POLL_INTERVAL` during the first `FAST_POLL_WINDOW`, then back off
+/// from 0.2 ms to the 5 ms cancellation interval.
+const FAST_POLL_INTERVAL: Duration = Duration::from_micros(50);
+const FAST_POLL_WINDOW: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Clone)]
 pub struct SolverConfig {
@@ -458,8 +463,11 @@ where
         let h_out = s.spawn(move || read_pipe_bytes(stdout_pipe));
         let h_err = s.spawn(move || read_pipe_bytes(stderr_pipe));
 
-        // Short SAT and proof checks can finish well within a 5 ms poll.
-        // Back off to the same cancellation interval for long-running children.
+        // Most SAT and proof checks of 1-step obligations finish within a few
+        // milliseconds. Poll at a short fixed interval for the first
+        // `FAST_POLL_WINDOW` so a finished child is noticed promptly, then back
+        // off to the same 5 ms cancellation interval for long-running children.
+        let started = Instant::now();
         let mut delay = Duration::from_micros(200);
         let st = loop {
             if is_cancelled() {
@@ -475,8 +483,12 @@ where
             match child.try_wait() {
                 Ok(Some(st)) => break Some(st),
                 Ok(None) => {
-                    std::thread::sleep(delay);
-                    delay = (delay * 2).min(Duration::from_millis(5));
+                    if started.elapsed() < FAST_POLL_WINDOW {
+                        std::thread::sleep(FAST_POLL_INTERVAL);
+                    } else {
+                        std::thread::sleep(delay);
+                        delay = (delay * 2).min(Duration::from_millis(5));
+                    }
                 }
                 Err(e) => {
                     let _ = child.kill();
