@@ -110,6 +110,16 @@ fn proof_of_type_mismatched_statement_is_rejected() {
     assert_qed(&tt_src("(def ok (Eq Nat Zero Zero) (Refl Nat Zero))"), &["ok"]);
 }
 
+/// Check the complete verdict on Refl terms through depth three, including both endpoints.
+#[test]
+fn reflexivity_cannot_prove_zero_equals_one() {
+    for n in 0..=2 {
+        let proof = format!("(Refl Nat {n})");
+        assert_qed(&tt_src(&format!("(def good (Eq Nat {n} {n}) {proof})")), &["good"]);
+        assert_rejected(&tt_src(&format!("(def bad (Eq Nat 0 1) {proof})")), "Type mismatch");
+    }
+}
+
 #[test]
 fn app_argument_type_mismatch_is_rejected() {
     assert_rejected(&tt_src(&with_add("(def bad Nat (App (App add Zero) (Refl Nat Zero)))")), "Type mismatch");
@@ -303,6 +313,19 @@ fn shadowed_binder_cannot_coerce_types() {
     assert_qed(&o, &["k"]);
     let o = tt_src("(def sh (Pi x Nat (Pi x Nat Nat)) (Lam x Nat (Lam x Nat x)))");
     assert_qed(&o, &["sh"]);
+}
+
+/// The inner domain uses the outer binder, but the inner body uses the new one.
+#[test]
+fn nested_shadowing_preserves_domain_and_body() {
+    for n in ["x", "y"] {
+        let id = format!("(Lam {n} (Type 0) (Lam {n} {n} {n}))");
+        assert_qed(&tt_src(&format!("(def id (Pi A (Type 0) (Pi a A A)) {id})")), &["id"]);
+        // Both arguments have type Nat. Distinguish them by the value of the result.
+        let app = format!("(App (App (Lam {n} Nat (Lam {n} Nat (Succ {n}))) 0) 1)");
+        assert_qed(&tt_src(&format!("(def good (Eq Nat {app} 2) (Refl Nat 2))")), &["good"]);
+        assert_rejected(&tt_src(&format!("(def bad (Eq Nat {app} 1) (Refl Nat 1))")), "Type mismatch");
+    }
 }
 
 /// A lambda-bound variable that has the same name as a global def must not be delta-unfolded.

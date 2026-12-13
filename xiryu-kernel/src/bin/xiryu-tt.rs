@@ -1401,6 +1401,95 @@ mod kani_proofs {
         std::mem::forget(t);
     }
 
+    // #37: independent checks of the actual operations on bounded inputs.
+    // They do not establish the enclosing def_eq(Eq, Eq) or a complete check.
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(crate::reduction_hint, stub_reduction_hint)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(crate::fresh_name, stub_fresh_name)]
+    fn prove_infer_refl_zero() {
+        let p = Term::Refl(bx(Term::Nat), bx(Term::Zero));
+        let mut c = 0;
+        let r = infer(&p, &Map::new(), &Map::new(), &mut c);
+        assert!(matches!(&r, Ok(Term::Eq(a, x, y)) if matches!(**a, Term::Nat)
+            && matches!(**x, Term::Zero) && matches!(**y, Term::Zero)), "wrong reflexivity type");
+        assert!(c == 0);
+        kani::cover!(r.is_ok());
+        std::mem::forget(p);
+        std::mem::forget(r);
+    }
+
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(2)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(crate::reduction_hint, stub_reduction_hint)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(crate::fresh_name, stub_fresh_name)]
+    fn prove_refl_components() {
+        let defs = &Map::new();
+        let mut c = 0;
+        assert!(def_eq(&Term::Nat, &Term::Nat, defs, &mut c));
+        assert!(c == 0);
+        assert!(def_eq(&Term::Zero, &Term::Zero, defs, &mut c));
+        assert!(c == 0);
+        let one = Term::Succ(bx(Term::Zero));
+        assert!(!def_eq(&Term::Zero, &one, defs, &mut c), "zero equals one");
+        assert!(c == 0);
+        kani::cover!(c == 0);
+        std::mem::forget(one);
+    }
+
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(crate::fresh_name, stub_fresh_name)]
+    fn prove_whnf_zero_one() {
+        let goal = Term::Eq(bx(Term::Nat), bx(Term::Zero), bx(Term::Succ(bx(Term::Zero))));
+        let mut c = 0;
+        let r = whnf(&goal, &Map::new(), &mut c);
+        assert!(matches!(&r, Term::Eq(a, x, y) if matches!(**a, Term::Nat)
+            && matches!(**x, Term::Zero)
+            && matches!(&**y, Term::Succ(n) if matches!(**n, Term::Zero))), "wrong normal form");
+        assert!(c == 0);
+        kani::cover!(matches!(r, Term::Eq(..)));
+        std::mem::forget(r);
+        std::mem::forget(goal);
+    }
+
+    /// The scope and counter are those left by an enclosing binder of the same name.
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(4)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(crate::fresh_name, stub_fresh_name)]
+    fn prove_pi_shadowing() {
+        let x: bool = kani::any();
+        let (n, outer, inner) = if x { ("x", "x;1", "x;2") } else { ("y", "y;1", "y;2") };
+        let mut scope = Map::new();
+        scope.insert(n.to_string(), outer.to_string());
+        let t = Term::Pi(n.to_string(), bx(v(n)), bx(v(n)));
+        let mut c = 1;
+        let r = rename_binders(&t, &scope, &mut c);
+        assert!(c == 2, "unexpected fresh counter");
+        match &r {
+            Term::Pi(m, dom, body) => {
+                assert!(m == inner, "wrong fresh name");
+                assert!(matches!(&**dom, Term::Var(d) if d == outer), "domain captured");
+                assert!(matches!(&**body, Term::Var(b) if b == m), "body escaped");
+                kani::cover!(x);
+                kani::cover!(!x);
+            }
+            _ => panic!("binder lost"),
+        }
+        std::mem::forget(t);
+        std::mem::forget(r);
+    }
+
     // ---------------------------------------------------------------- bounded soundness
     //
     // NOT achieved (measured, 25 GB address-space limit, one harness at a time):
