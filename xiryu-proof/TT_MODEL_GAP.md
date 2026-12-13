@@ -309,6 +309,48 @@ Calibration in separate copies failed as expected (exit 1) when the caller ignor
 the check result or passed `Zero` in place of `Nat`, and when the leaf checker accepted
 a variable or inferred `Nat` for an unbound variable.
 
+### Reflexivity and shadowing (#37)
+
+The `kani-bounded-terms` feature enables four independent checks. Run them one at a time
+with the default CBMC exploration mode.
+
+```sh
+cd xiryu-kernel
+(ulimit -v 14000000
+ for h in prove_infer_refl_zero prove_refl_components prove_whnf_zero_one prove_pi_shadowing; do
+   cargo kani --features kani-bounded-terms --bin xiryu-tt --exact \
+     --harness "kani_proofs::$h" --output-format terse || exit 1
+ done)
+```
+
+| Harness | Property | Unwind |
+|---|---|---|
+| `prove_infer_refl_zero` | `infer(Refl Nat 0)` returns `Eq Nat 0 0` | 3 |
+| `prove_refl_components` | `def_eq` accepts Nat vs Nat and 0 vs 0, rejects 0 vs 1 | 2 |
+| `prove_whnf_zero_one` | `whnf(Eq Nat 0 1)` preserves the entire goal, including the successor | 3 |
+| `prove_pi_shadowing` | For v ∈ {x, y}, `rename_binders(Pi v v v)` under v → `v;1` returns `Pi v;2 v;1 v;2` | 4 |
+
+The first three checks use empty contexts and definitions and leave the fresh counter at 0.
+The last starts with the scope of an enclosing binder and advances the counter from 1 to 2.
+The existing Kani map, formatting and fresh-name models apply. The checker operations above
+run directly. Kani 0.68.0 and CBMC 6.11.0 satisfied all five cover checks, including both names.
+
+The three operations on reflexivity do not prove that the `Eq` branch of `def_eq` checks
+both endpoints. The direct comparison of `Eq Nat 0 0` and `Eq Nat 0 1` timed out after
+145 s at unwind 3. The scope supplied to the `Pi` check also leaves the outer binder
+outside that proof. General soundness for terms through depth three remains open.
+
+The CLI regressions in `xiryu-kernel/tests/tt_cli.rs` run the complete checker. For n = 0, 1, 2,
+`Refl Nat n` proves the matching equality and fails against `Eq Nat 0 1`. For both names,
+the inner lambda's domain must refer to the outer type, and applying a shadowing pair
+of lambdas to 0 and 1 must yield the successor of the inner argument (2).
+
+Calibration used separate mutations. Each harness failed its assertion (exit 1) when
+`infer` returned 1 as the right endpoint of reflexivity at 0, `def_eq` equated 0 with a
+successor, `whnf` copied the left endpoint over the right, or `rename_binders` used the
+outer scope for the body, respectively. The CLI tests caught a skipped right-endpoint
+comparison in the `Eq` branch and capture of the variable inside `Succ`.
+
 ### Earlier split bounded-soundness experiments (#37)
 
 Each was run alone (`cargo kani --bin xiryu-tt --exact --harness kani_proofs::<name>`, `ulimit -v 20000000`,

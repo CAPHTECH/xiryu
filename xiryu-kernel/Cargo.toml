@@ -18,6 +18,8 @@ path = "src/bin/xiryu-tt.rs"
 kani-symbolic-universes = []
 # Separate caller and leaf proofs for unbound successor terms.
 kani-unbound-succ = []
+# Optional bounded proofs for reflexivity and shadowing (TT_MODEL_GAP.md §4).
+kani-bounded-terms = []
 
 [dependencies]
 # Trusted Computing Base: zero external dependencies

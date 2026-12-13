@@ -531,6 +531,9 @@ CI enforces the kernel line budgets in [tests/test_tcb_budget.py](tests/test_tcb
    [Two optional Kani proofs](xiryu-proof/TT_MODEL_GAP.md#unbound-successor-terms-37) cover rejection
    of `Succⁿ(Var v)` for n = 1…3 and v ∈ {x, y} in an empty context. The caller uses a stub for the
    separately checked leaf judgment.
+   [Four more Kani checks](xiryu-proof/TT_MODEL_GAP.md#reflexivity-and-shadowing-37) cover the inferred
+   type of `Refl Nat 0`, the components of the equality comparison, the weak head normal form of
+   `Eq Nat 0 1` and shadowing in `Pi`. CLI tests exercise the complete verdicts on selected terms.
 
    Kani also checks for panics and arithmetic overflow in the code these harnesses reach. It does **not** cover `verify()`
    (the add/delete loop), the CNF/DRAT parsers, `main`, or `infer`/`check`/`def_eq` of `xiryu-tt` beyond the cases
