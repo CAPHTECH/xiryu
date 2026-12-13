@@ -717,7 +717,10 @@ class ExplicitExploreParityTest(unittest.TestCase):
             spec_p = td_p / "s.xry"
             spec_p.write_text("mode bmc\nsteps 1\nvar a\ninit not a\ntrans next.a -> a\nforbid a\n", encoding="utf-8")
             slow_cad = td_p / "slow_cad.sh"
-            slow_cad.write_text(f"#!/bin/sh\nsleep 2.0\nexec '{real_cadical}' \"$@\"\n", encoding="utf-8")
+            started = td_p / "cad_started"
+            slow_cad.write_text(
+                f"#!/bin/sh\n: > '{started}'\nsleep 2.0\nexec '{real_cadical}' \"$@\"\n", encoding="utf-8"
+            )
             slow_cad.chmod(0o755)
             env = {
                 **os.environ,
@@ -733,9 +736,14 @@ class ExplicitExploreParityTest(unittest.TestCase):
                 stderr=subprocess.PIPE,
                 text=True,
             )
-            deadline = time.monotonic() + 5.0
-            while time.monotonic() < deadline and not any(iso_tmp.iterdir()):
+            # Interrupt while the solver runs, not at the first entry in TMPDIR: that entry can be one being
+            # created right then (the stdlib's gettempdir() probe file, or the run's `xiryu-*` directory before
+            # its cleanup is armed). A SIGINT in that creation window can leave the entry behind; that is a known
+            # limitation (#113), and this sync keeps the test from firing into it by chance.
+            deadline = time.monotonic() + 15.0
+            while time.monotonic() < deadline and not started.exists() and p.poll() is None:
                 time.sleep(0.02)
+            self.assertTrue(started.exists(), "the solver never started")
             p.send_signal(signal.SIGINT)
             p.communicate(timeout=15)
             time.sleep(0.2)
