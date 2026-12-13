@@ -3,7 +3,7 @@
 
 Stdlib-only, deterministic for a given `--seed`.
 
-    python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000
+    python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000 --extract-rust-tests xiryu-kernel/tests/tt_cli/bounded.rs
     python3 xiryu-proof/tt_difftest.py --tt ... --files examples/poc_theorem/add_zero.xrytt
     python3 xiryu-proof/tt_difftest.py --tt ... --extract-rust-tests xiryu-kernel/tests/tt_cli.rs
     python3 xiryu-proof/tt_difftest.py --tt ... --seed 7 --count 500 --mutant-model univ

@@ -11,7 +11,7 @@ workflow**). Nothing runs on a schedule.
 | `pr-light` | `xiryu-kernel`: `XIRYU_REQUIRE_CADICAL=1 cargo test`; `xiryu-forge-rs`: `cargo test --workspace`; one Linux `cargo build --release` of both, with the protocol / version of the binaries checked; then the Python smoke subset `python3 tests/run_tests.py --smoke` in both modes (`XIRYU_REQUIRE_RUST_FORGE=1` and `XIRYU_NO_RUST_FORGE=1`), each with `skipped=0`. |
 | `verify-lean` | `lean XiryuSoundness.lean` and `lean XiryuTTSoundness.lean` in `xiryu-proof/`. |
 | `changes` | Path filter: `git diff --name-only <base>...<head>`. |
-| `verify-tcb` | Only when the PR touches `xiryu-kernel/` (`xiryu-kernel` and `xiryu-tt`), `xiryu-proof/` or `.github/workflows/`, or when the path filter failed (fail-safe): the `xiryu-tt` vs Lean model differential test `python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000` ([`xiryu-proof/TT_MODEL_GAP.md`](../xiryu-proof/TT_MODEL_GAP.md) section 3). |
+| `verify-tcb` | Only when the PR touches `xiryu-kernel/` (`xiryu-kernel` and `xiryu-tt`), `xiryu-proof/` or `.github/workflows/`, or when the path filter failed (fail-safe): the `xiryu-tt` vs Lean model differential test `python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000 --extract-rust-tests xiryu-kernel/tests/tt_cli/bounded.rs` ([`xiryu-proof/TT_MODEL_GAP.md`](../xiryu-proof/TT_MODEL_GAP.md) section 3). |
 
 On a push to `main`, `changes` does not run, so `verify-tcb` always runs there (fail-safe). Outside `ci.yml`,
 `.github/workflows/guard-action.yml` (`guard action (uses ./, local build)`, a smoke test of the `xiryu guard`

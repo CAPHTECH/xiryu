@@ -190,7 +190,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd xiryu-proof && lean --version)
-          python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000
+          python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000 --extract-rust-tests xiryu-kernel/tests/tt_cli/bounded.rs
 
   verify-suite:
     name: Fast Unittest Suite (${{ matrix.mode }})
