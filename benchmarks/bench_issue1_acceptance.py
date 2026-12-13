@@ -17,8 +17,9 @@ Measures the quantitative acceptance criteria of Issue #1 that `bench_rust_forge
   gate      Phase 1  `xiryu.py domain check sql_migration` (full live gate, default sizes).
 
 Every measurement runs in a fresh subprocess with either `XIRYU_REQUIRE_RUST_FORGE=1` (rust) or
-`XIRYU_NO_RUST_FORGE=1` (python), is repeated `--repeat` times (default 3) sequentially, and the
-median / min / max are printed. Peak RSS is `getrusage` `ru_maxrss` of the worker process (and, in
+`XIRYU_NO_RUST_FORGE=1` (python), is repeated `--repeat` times (default 3), and the median / min /
+max are printed. The two modes alternate one run at a time (python, rust, python, rust, ...), so a
+change in host load during a benchmark affects both sides instead of only the mode measured last. Peak RSS is `getrusage` `ru_maxrss` of the worker process (and, in
 rust mode, of its `xiryu-forge serve` child, read after the worker is closed and reaped).
 
 Usage:
@@ -200,6 +201,18 @@ def _wall(cmd: list[str], mode: str, ok_codes: tuple[int, ...] = (0,)) -> tuple[
     return dt, (tail[-1] if tail else "")
 
 
+MODES = ("python", "rust")
+
+
+def _interleaved(repeat: int, run) -> dict[str, list]:
+    """`run(mode)` `repeat` times per mode, alternating python and rust one run at a time."""
+    out: dict[str, list] = {mode: [] for mode in MODES}
+    for _ in range(repeat):
+        for mode in MODES:
+            out[mode].append(run(mode))
+    return out
+
+
 def _stats(xs: list[float]) -> dict:
     return {"median": statistics.median(xs), "min": min(xs), "max": max(xs), "runs": xs}
 
@@ -248,8 +261,8 @@ def bench_cnf(repeat: int, results: dict) -> None:
 def bench_worker_kind(kind: str, names: list[str], repeat: int, results: dict, extra: str | None = None) -> None:
     for name in names:
         per = {}
-        for mode in ("python", "rust"):
-            runs = [_run_worker(mode, kind, name, extra) for _ in range(repeat)]
+        all_runs = _interleaved(repeat, lambda mode: _run_worker(mode, kind, name, extra))
+        for mode, runs in all_runs.items():
             per[mode] = {"time": _stats([r["seconds"] for r in runs]), "last": runs[-1],
                          "rss_self_peak_mib": statistics.median(r["rss_self_peak_mib"] for r in runs),
                          "rss_children_peak_mib": statistics.median(r["rss_children_peak_mib"] for r in runs),
@@ -265,12 +278,9 @@ def bench_worker_kind(kind: str, names: list[str], repeat: int, results: dict, e
 def bench_tests(modules: list[str], repeat: int, results: dict) -> None:
     for mod in modules:
         per = {}
-        for mode in ("python", "rust"):
-            xs, tail = [], ""
-            for _ in range(repeat):
-                dt, tail = _wall([sys.executable, "tests/run_tests.py", "-p", mod], mode)
-                xs.append(dt)
-            per[mode] = {"time": _stats(xs), "summary": tail}
+        all_runs = _interleaved(repeat, lambda mode: _wall([sys.executable, "tests/run_tests.py", "-p", mod], mode))
+        for mode, runs in all_runs.items():
+            per[mode] = {"time": _stats([dt for dt, _ in runs]), "summary": runs[-1][1]}
         sp, sr = per["python"]["time"], per["rust"]["time"]
         results[f"tests:{mod}"] = {**per, "speedup": sp["median"] / sr["median"], "rust_over_python": sr["median"] / sp["median"]}
         print(f"tests {mod:28s} py {_fmt(sp)} | rs {_fmt(sr)} | rs/py {sr['median'] / sp['median']:.2f} | {per['rust']['summary']}", flush=True)
@@ -278,12 +288,9 @@ def bench_tests(modules: list[str], repeat: int, results: dict) -> None:
 
 def bench_gate(repeat: int, results: dict) -> None:
     per = {}
-    for mode in ("python", "rust"):
-        xs, tail = [], ""
-        for _ in range(repeat):
-            dt, tail = _wall([sys.executable, "xiryu.py", "domain", "check", "sql_migration"], mode)
-            xs.append(dt)
-        per[mode] = {"time": _stats(xs), "summary": tail}
+    all_runs = _interleaved(repeat, lambda mode: _wall([sys.executable, "xiryu.py", "domain", "check", "sql_migration"], mode))
+    for mode, runs in all_runs.items():
+        per[mode] = {"time": _stats([dt for dt, _ in runs]), "summary": runs[-1][1]}
     sp, sr = per["python"]["time"], per["rust"]["time"]
     results["gate:sql_migration"] = {**per, "speedup": sp["median"] / sr["median"]}
     print(f"gate domain check sql_migration  py {_fmt(sp)} | rs {_fmt(sr)} | x{sp['median'] / sr['median']:.2f}", flush=True)
