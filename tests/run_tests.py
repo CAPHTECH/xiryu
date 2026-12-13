@@ -50,6 +50,7 @@ SMOKE_TESTS = (
     "test_solver_output",
     "test_kernel_protocol",
     "test_tcb_budget",
+    "test_tt_difftest_model.BoundedProgramsTest",
     "test_missing_tools",
     "test_cross_platform",
     "test_install",

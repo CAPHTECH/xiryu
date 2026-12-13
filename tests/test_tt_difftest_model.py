@@ -21,6 +21,21 @@ def import_lines_after_header(text):
     return [ln for ln in after.splitlines() if ln.lstrip().startswith("import ")]
 
 
+class BoundedProgramsTest(unittest.TestCase):
+    def test_all_bounded_cli_cases_reach_the_lean_converter(self):
+        programs, skipped = tt_difftest.extract_rust_tests(REPO / "xiryu-kernel/tests/tt_cli/bounded.rs")
+        self.assertEqual(skipped, 0)
+        self.assertEqual(len(programs), 12)  # distinct programs, including the negative cases
+        for program in programs:
+            with self.subTest(program=program):
+                parsed = tt_difftest.parse_program(program)
+                self.assertEqual(parsed[0], "ok")
+                self.assertEqual(len(parsed[1]), 1)
+                _, unbound, overflow = tt_difftest.convert(parsed[1])
+                self.assertFalse(unbound)
+                self.assertFalse(overflow)
+
+
 class MergeModelSourcesTest(unittest.TestCase):
     A = "/- model A\n  /- nested -/ -/\n-- note\nimport Lean\n\nnamespace TT\ndef a := 1\nend TT\n"
     B = "/-! B -/\nimport Lean\nimport Std -- why\nnamespace TT\ndef b := a\nend TT\n"

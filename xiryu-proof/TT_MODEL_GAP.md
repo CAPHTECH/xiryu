@@ -140,7 +140,17 @@ the Rust binary, converts each program with a Python copy of the Rust front end 
 rejects (parse errors, duplicate names) are not sent to Lean and are counted separately. Rust's per-def `QED` count
 and parse-error position are compared with the converter.
 
-Final run, on this branch's release binary (fresh-counter change included) and the final `XiryuTTSoundness.lean`:
+CI adds 12 fixed programs to the 2,000 random programs from seed 7. The option
+`--extract-rust-tests xiryu-kernel/tests/tt_cli/bounded.rs` reads the exact inputs used by
+the Rust CLI tests for reflexivity and nested shadowing (#37). The smoke suite checks that
+all 12 are distinct, parse successfully and convert to closed terms without overflow.
+
+A local run of this CI selection agreed on all 2,012 cases. Rust accepted 846 and rejected
+1,166. The converter rejected 173 at the front end and sent 1,839 to Lean, including all
+12 fixed cases (7 accepted and 5 rejected). Rechecking all 993 Lean rejections at fuel
+400000 left the verdicts unchanged.
+
+Original baseline before the generator changes in #41 (fresh-counter change included):
 
 | Command (`--tt <release xiryu-tt>`) | Rust acc/rej | front-end rejected | sent to Lean | mismatches | wall |
 |---|---|---|---|---|---|
@@ -337,8 +347,9 @@ run directly. Kani 0.68.0 and CBMC 6.11.0 satisfied all five cover checks, inclu
 
 The three operations on reflexivity do not prove that the `Eq` branch of `def_eq` checks
 both endpoints. The direct comparison of `Eq Nat 0 0` and `Eq Nat 0 1` timed out after
-145 s at unwind 3. The scope supplied to the `Pi` check also leaves the outer binder
-outside that proof. General soundness for terms through depth three remains open.
+145 s at unwind 3. A retry with `--paths lifo` at the same bound reached its 90 s limit.
+The scope supplied to the `Pi` check also leaves the outer binder outside that proof.
+General soundness for terms through depth three remains open.
 
 The CLI regressions in `xiryu-kernel/tests/tt_cli.rs` run the complete checker. For n = 0, 1, 2,
 `Refl Nat n` proves the matching equality and fails against `Eq Nat 0 1`. For both names,
@@ -349,7 +360,10 @@ Calibration used separate mutations. Each harness failed its assertion (exit 1) 
 `infer` returned 1 as the right endpoint of reflexivity at 0, `def_eq` equated 0 with a
 successor, `whnf` copied the left endpoint over the right, or `rename_binders` used the
 outer scope for the body, respectively. The CLI tests caught a skipped right-endpoint
-comparison in the `Eq` branch and capture of the variable inside `Succ`.
+comparison in the `Eq` branch and capture of the variable inside `Succ`. On the 12 shared
+programs alone, those faults produced one and four Rust–Lean verdict mismatches respectively.
+The first allowed `Refl Nat 0` to prove `Eq Nat 0 1`. The second reversed the verdict for
+both application results for each binder name.
 
 ### Earlier split bounded-soundness experiments (#37)
 
