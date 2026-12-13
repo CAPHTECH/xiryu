@@ -241,17 +241,20 @@ class StaleMessageParityTest(unittest.TestCase):
             ]
             for var, tool, argv in cases:
                 stub = write_exe(tmp / f"old-{tool}", f"#!/bin/sh\necho '{tool} protocol 1'\nexit 0\n")
-                env = {**os.environ, var: str(stub)}
-                runs = {
-                    name: subprocess.run([*exe, *argv], capture_output=True, text=True, encoding="utf-8", env=env,
-                                         timeout=120)
-                    for name, exe in (("python", [sys.executable, str(CLI)]), ("native", [str(native)]))
-                }
-                with self.subTest(tool=tool):
-                    want = (f"{STALE} ({stub}: `--protocol` gave exit 0 and '{tool} protocol 1', "
-                            f"expected '{tool} protocol 2')\n")
-                    for name, r in runs.items():
-                        self.assertEqual((name, r.returncode, r.stdout, r.stderr), (name, 2, "", want))
+                alias = tmp / f"linked-{tool}"
+                alias.symlink_to(stub.name)
+                for path in (stub, alias):
+                    env = {**os.environ, var: str(path)}
+                    runs = {
+                        name: subprocess.run([*exe, *argv], capture_output=True, text=True, encoding="utf-8", env=env,
+                                             timeout=120)
+                        for name, exe in (("python", [sys.executable, str(CLI)]), ("native", [str(native)]))
+                    }
+                    with self.subTest(tool=tool, path=path):
+                        want = (f"{STALE} ({stub.resolve()}: `--protocol` gave exit 0 and '{tool} protocol 1', "
+                                f"expected '{tool} protocol 2')\n")
+                        for name, r in runs.items():
+                            self.assertEqual((name, r.returncode, r.stdout, r.stderr), (name, 2, "", want))
 
 
 class RealKernelsAnswerTest(unittest.TestCase):

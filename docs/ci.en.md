@@ -41,10 +41,17 @@ only, no publishing).
 ## QA (`workflow_dispatch`)
 
 Start **Actions → CI → Run workflow** on `main` (or on a branch) at QA time. Every job except `pr-light` and
-`changes` runs: `verify-suite` (Fast Unittest Suite & TV, both modes), `verify-gates` (all 11 DSFL domain gates),
+`changes` runs: `verify-suite` (Linux fast tests in both modes), `verify-gates` (all 11 DSFL domain gates),
 `verify-lean`, `verify-tcb`, `full-suite` (Linux: full `run_tests.py`, full Python DSFL gates, differential suite),
 `full-suite-macos` (macOS on Apple Silicon, Rust-required full suite and pure-Python `--fast`, [docs/e2e-tests.en.md](e2e-tests.en.md)), `verify-windows` (native
 Windows smoke) and `full-suite-windows` (both modes). The Linux `full-suite` takes about 50 minutes.
+
+The two Linux `verify-suite` jobs run in parallel with a 45-minute limit each.
+Both build the release binaries and run `--fast` once with `skipped=0`.
+Each job reports its result even if the other fails. The Rust job also
+checks Cargo metadata and runs the Rust unit tests, DSFL gate unit tests
+and targeted translation validation tests.
+
 In [QA run 48975404076](https://github.com/CAPHTECH/xiryu/actions/runs/48975404076), macOS hit
 the previous 120-minute job limit with 67 of 1,022 tests reported at `-j 1` (7 failures and 5 errors).
 The timeout cut off the final diagnostics. With `-v`, the runner now prints failure and error details
