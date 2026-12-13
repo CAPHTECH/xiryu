@@ -57,9 +57,11 @@ The Phase 5 table below records the later decision on follow-up C (#54).
 - **Other agents were using the machine at the same time.** The load average was 11–22 during the
   CNF / TV / explore runs, 31–105 during a first test-module / gate run, and 4–17 during the rerun
   that the table reports. Ratios are
-  more trustworthy than absolute seconds. Every number in this audit is the median of 3 sequential runs
-  (every Python run before every Rust run); min and max are in the JSON (`--json`). Since 2026-12-13
-  the script alternates the two modes one run at a time, so a load change affects both sides. A row is marked [R] when max/min > 1.2 or the result is near a threshold.
+  more trustworthy than absolute seconds. Every number in this audit is the median of 3 runs; min and max are in the
+  JSON (`--json`). The TV, explore, test-module and gate measurements ran every Python run before every
+  Rust run. The CNF measurement has alternated the two modes since it was added (d71c438). Since
+  2026-12-13 the other measurements alternate as well, one run at a time, so a load change affects
+  both sides. A row is marked [R] when max/min > 1.2 or the result is near a threshold.
 - "Python" = `XIRYU_NO_RUST_FORGE=1`, "Rust" = `XIRYU_REQUIRE_RUST_FORGE=1`, both on this host. The
   Issue's own figures (61.9 s, 52.7 s, ...) were taken on a 4-vCPU GitHub runner before the port, so
   they are not the "before" side of any ratio here.
@@ -367,9 +369,11 @@ native command and the Python CLI with the pure Python backend on
 `examples/refine/{design.xry,requirements.xry,map.txt}`. Both must print
 `REFINES` and exit 0. On 2026-12-13 (load average 16–18) the medians were
 0.008 s (0.008–0.010) for the native command and 0.319 s (0.316–0.327) for the
-Python CLI, a ratio of 0.026. A separate six-round rotation under load average
-24 gave 10.9 ms for the native command, 411.5 ms for the Python CLI with the
-pure Python backend and 381.7 ms with Rust acceleration (0.026) [R]. An
+Python CLI with the pure Python backend, a native / pure Python ratio of 0.026.
+A separate six-round rotation under load average 24 gave 10.9 ms for the
+native command, 411.5 ms for the Python CLI with the pure Python backend and
+381.7 ms with Rust acceleration: native / pure Python 0.026, native / Python
+CLI with Rust acceleration 0.0286 [R]. An
 earlier run on a heavily loaded host had given 0.116 s, 1.865 s and 1.899 s. The original acceptance benchmark runs
 `test_refine.py` through the Python API and Python CLI with each backend.
 Three runs of `bench_issue1_acceptance.py --only tests --tests test_refine.py`
@@ -409,14 +413,20 @@ load average 16–26. Before the change, three runs under load average 7–8 gav
 
 **#53 metric.** #53 replaced the `test_refine` criterion with the native /
 Python CLI ratio of `refine-cli` above, measured on the fixed example with
-alternating runs. The `test_refine` ratio is kept as a reference value. The
-module's wall time is that of `test_finite_state_oracle` (24.1 s in Python and
-19.8 s in Rust; the next test took 3.3 s). On four CPUs, the two passes of its
-independent Python oracle took 14.8 s in both modes: 65 % of the Python test
-and 80 % of the Rust test. Computing decisions took 7.8 s in Python and 3.75 s
-in Rust. Even with decisions taking no time in Rust, the ratio cannot fall
-below 14.8 / (14.8 + 7.8) = 0.65, so 0.20 is out of reach while the oracle
-stays in the module [R]. The oracle stays: it is the independent check of the
+alternating runs. The `test_refine` ratio is kept as a reference value. `test_finite_state_oracle` dominated the module's wall time. In one
+`run_tests.py -p test_refine.py` run per mode, the test itself took 24.10 s in
+Python and 19.78 s in Rust, and the runner's elapsed time for all 28 tests
+(run in parallel) printed the same values; the next test took 3.3 s. In a
+separate profile of this test on four CPUs, the two passes of its independent
+Python oracle took 14.8 s in both modes and computing decisions took 7.8 s in
+Python and 3.75 s in Rust. The oracle is 65 % of oracle plus decisions in
+Python and 80 % in Rust, and 61 % and 75 % of the test times above, which
+come from those separate `run_tests.py` runs. A model with only these
+two parts estimates that, even with decisions taking no time in Rust, the
+ratio could not fall below 14.8 / (14.8 + 7.8) ≈ 0.65. This is an estimate
+from this profile, not a strict bound on the measured module time, but it
+indicates that 0.20 is out of reach with the current measurement while the
+oracle stays in the module [R]. The oracle stays: it is the independent check of the
 decisions.
 
 The 608-pair `test_finite_state_oracle` determined the module's wall time in
@@ -432,7 +442,7 @@ Original Phase 3 audit before #53:
 | 6-pillar structure audit in Rust, thread-parallel | partial | `src/structure.rs`: `solve_cnf_batch` (parallel CaDiCaL + kernel) and `structure_bfs` (BFS + iterative Tarjan, trap / deadlock summaries). The pillars' CNF generation and verdict assembly remain in `xiryu-forge/structure_audit.py` (2,791 lines), which calls those two RPCs. |
 | Stuttering refinement and counterexample replay in Rust | partial | `src/refine.rs` compiles and solves all 1-step obligations; `xiryu-forge/refine.py` still parses the mapping, replays every SAT witness and formats output. |
 | Acceptance: `test_structure_audit`, `test_refine` all pass | done | Both are in `--fast`: 645/645 in both modes. Also run alone: `test_structure_audit.py` 19/19 and `test_refine.py` 28/28 ok, skipped=0, in both modes (3 runs each). |
-| Acceptance: `test_refine` time ≤ 1/5 | replaced (#53); reference value | Replaced by the native / Python CLI `refine` ratio, 0.026 on 2026-12-13 (`--only refine-cli --repeat 6`). The independent oracle takes 65–80 % of the module, so the ratio cannot fall below 0.65 (see "#53 metric" above). On 2026-12-13: 0.85 under load average 7–8 and 0.94 under 16–26 [R]. Audit: `tests/run_tests.py -p test_refine.py`, 28/28 ok, skipped=0 in both modes: Python 24.2 s, Rust 28.3 s (Rust/Python 1.17; load average 4–14, spread < 5 %). An earlier run under load average 50–105 gave 109.5 s vs 92.0 s with a 2× spread [R]; even its most Rust-favourable pairing (44.5 s vs 109.5 s, 0.41) is above 1/5. |
+| Acceptance: `test_refine` time ≤ 1/5 | replaced (#53); reference value | Replaced by the native / Python CLI `refine` ratio, 0.026 on 2026-12-13 (`--only refine-cli --repeat 6`). In a profile, the independent oracle took 65–80 % of oracle plus decisions, which puts the ratio at about 0.65 or more (an estimate, not a strict bound; see "#53 metric" above). On 2026-12-13: 0.85 under load average 7–8 and 0.94 under 16–26 [R]. Audit: `tests/run_tests.py -p test_refine.py`, 28/28 ok, skipped=0 in both modes: Python 24.2 s, Rust 28.3 s (Rust/Python 1.17; load average 4–14, spread < 5 %). An earlier run under load average 50–105 gave 109.5 s vs 92.0 s with a 2× spread [R]; even its most Rust-favourable pairing (44.5 s vs 109.5 s, 0.41) is above 1/5. |
 | (CLI) native `xiryu refine` / `xiryu structure` | not done | The native binary delegates both to `xiryu.py` (README cli-coverage table, `tests/test_cli_coverage.py`). Follow-up B. |
 
 ### Phase 4: declarative TOML DSFL engine and `meta`

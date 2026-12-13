@@ -312,10 +312,17 @@ def bench_refine_cli(repeat: int, results: dict) -> None:
     cmds = {"python": [sys.executable, "xiryu.py", *args], "rust": [str(NATIVE_XIRYU), *args]}
 
     def run(mode: str) -> tuple[float, str]:
-        dt, last = _wall(cmds[mode], mode)
-        if last != "REFINES":
-            raise RuntimeError(f"refine ({mode}) printed {last!r}, expected 'REFINES'")
-        return dt, last
+        # Check the exit code and the verdict line on stdout separately; stderr is only
+        # diagnostic output for a failure (a warning there must not decide the verdict).
+        t0 = time.perf_counter()
+        p = subprocess.run(cmds[mode], cwd=REPO, env=_env(mode), capture_output=True, text=True)
+        dt = time.perf_counter() - t0
+        out = p.stdout.strip().splitlines()
+        verdict = out[-1].strip() if out else ""
+        if p.returncode != 0 or verdict != "REFINES":
+            raise RuntimeError(f"refine ({mode}) rc={p.returncode}, last stdout line {verdict!r}, expected rc=0 and "
+                               f"'REFINES'\n{p.stdout[-3000:]}\n{p.stderr[-3000:]}")
+        return dt, verdict
 
     all_runs = _interleaved(repeat, run)
     per = {("python_cli" if mode == "python" else "native"): {"time": _stats([dt for dt, _ in runs]), "summary": runs[-1][1]}
