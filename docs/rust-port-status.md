@@ -18,9 +18,10 @@ Marks: **[R]** = a judgement or a noisy number (the reason is given), **[U]** = 
 
 On the 16-flag workload the Rust worker verified 2,746,684 states in a median
 of 1.51 s after the bitmap and fixed-assignment changes [R]. The 64-bit layout covers this workload. Wider states and
-domains with more than 64 values still use the vector implementation. The
-fivefold memory reduction against Python remains unconfirmed. See the Phase 2
-measurements below for the distinction between the CLI and worker timings.
+domains with more than 64 values still use the vector implementation. A
+completed Python search confirmed the same verdict, depth and state count.
+The Rust worker met the fivefold memory reduction target on the 16-flag input
+[R]. See the Phase 2 measurements below for smaller cases and RSS accounting.
 
 ## Original audit summary (before Issue #52)
 
@@ -133,6 +134,18 @@ The load increased during these runs on the shared 32-CPU Linux host [R].
 | Packed keys and compiled tables | 9.20 (3.99–14.96) | 83.7 MiB |
 | Plus bitmap | 3.25 (3.05–7.96) | 45.8 MiB |
 | Plus fixed assignments | 1.51 (1.47–3.50) | 45.8 MiB |
+
+A longer comparison on the same day used
+`benchmarks/bench_issue1_acceptance.py --worker explore aflow_16f_2c` with
+a final argument of `5400` seconds for Python and `60` for Rust. Both kept the
+50,000,000-state cap. The input matched `tests/test_domain_tv.py::_large_spec()`
+byte for byte (149 transitions). All four searches returned VERIFIED with
+depth null and 2,746,684 states. The Python run took 2,407.204 s and peaked
+at 1,549.3 MiB from a 45.3 MiB baseline. The three Rust runs took a median
+2.020 s (2.018–2.044 s), with median peak RSS of 46.0 MiB for the Rust
+child and 46.0 MiB for its Python driver [R]. Even the sum of those two
+process peaks was below one fifth of the Python-only peak on this input.
+The host ran other tests concurrently.
 
 Safety BFS uses one bit per packed key when the resulting bitmap fits in 16 MiB
 and costs at most one byte per budgeted state. Otherwise it keeps the hash set.
@@ -250,6 +263,39 @@ and a cancellation request 10 ms after startup, all 31 runs per build
 reported cancellation. Median total time was 12.2 ms before and 14.8 ms
 after. The 5 ms cap bounds the requested sleep. Scheduling can add latency.
 
+#### Solver output and TV timing on 2026-12-13
+
+The Rust backend sets `CADICAL_QUIET=1` for the CaDiCaL child unless the caller
+has supplied a value. This saves formatting and reading statistics on every
+query. The solver arguments, SAT model validation and kernel checks are
+unchanged. Paired runs of the 173 TV queries and 15 queries from the refinement
+example with CaDiCaL 2.1.3 gave identical exit codes, status and model lines,
+stderr and proof files. Solver stdout fell from 989,336 to 3,046 bytes across
+187 UNSAT answers and one SAT answer.
+
+A wrapper that limits conflicts can trigger a solver error with empty stderr.
+With `cadical -c 0`, `solve_cnf_batch` still exited 2. The diagnostic ended in
+`c UNKNOWN` instead of the previous last line, `c exit 0`. Set
+`CADICAL_QUIET=0` to retain the previous verbosity.
+
+Six rounds rotated Python and the two Rust builds through all three positions
+on the shared 32-CPU Linux host with Python 3.13.5. The acceptance TV workers
+used normal parallelism, including the solver and kernel. All 36 runs passed.
+These are medians in milliseconds [R]. Child CPU sums user and system time
+for the Rust worker and its descendants.
+
+| Input | Python wall | Rust wall before | Rust wall after | Child CPU before | Child CPU after |
+|---|---:|---:|---:|---:|---:|
+| `sqlm_expand_contract` | 241.46 | 60.77 | 56.55 | 267.68 | 231.57 |
+| `aflow_16f_2c` | 1,323.68 | 275.12 | 245.26 | 1,470.46 | 1,254.23 |
+
+After the fast suites finished, `bench_issue1_acceptance.py --only tv,tests
+--tests test_refine.py --repeat 3` measured the updated backend while a long
+Python exploration continued. Median SQL time fell from 177.70 ms in Python
+to 43.62 ms in Rust (21 obligations, 4.07×). Approval flow went from
+1,153.09 ms to 219.71 ms (152 obligations, 5.25×). Only approval flow reached
+the 5× lower bound [R].
+
 ### Phase 2: explicit-state search
 
 | Item | Status | Evidence |
@@ -258,7 +304,7 @@ after. The 5 ms cap bounds the requested sleep. Scheduling can add latency.
 | Flat / bytecode expression evaluator and component-split `_models` | partial (Issue #52) | Each transition's top-level conjuncts are tabulated once over the cur variables they read (`compile_trans`); frame conjuncts become a bit copy. The packed path calls `subst` / `models` per state when a table exceeds 4,096 entries or a conjunct retains a non-atomic expression (then for that state and transition); `init` / `assume` / `bad` / fairness, still go through `subst` / `models` / `eval_b` on the `BExpr` tree (not a bytecode evaluator). |
 | Bounded / unbounded BFS and non-recursive Tarjan Fair-SCC | done | `safety_bfs`, `tarjan_sccs`, `check_fair_scc`, `explore_ltl` in `src/explore.rs`; `tests/test_rust_forge_parity.py::ExplicitExploreParityTest`. |
 | Acceptance: `16 flags + 2×0..10 counters` finishes in seconds, not at the 60 s limit | met on the measured input [R], 18.35 s median initially and 1.51 s after bitmap and fixed assignments. Original audit evidence at right | Spec = `tests/test_domain_tv.py::_large_spec()` (horizon 12, 149 transitions). With the 60 s deadline both Python and Rust stop at the budget (3/3 runs each). With a 600 s deadline Rust finished once: VERIFIED, 2,746,684 states, 354 s, 860 MiB peak (one run, load average 31–55 [R]). For the 13-flag variant (212,960 states) Rust takes 8.5 s and Python hits 60 s. |
-| Acceptance: memory ≤ 1/5 | not met [R] | On a size both modes finish (11 flags, 68,068 states): Python process grew by 22 MiB (29 → 51 MiB peak); the Rust `xiryu-forge serve` worker peaked at 29 MiB (whole process, idle worker ≈ 5–7 MiB). So the Rust explorer uses about as much memory as Python, not 1/5. [R] `ru_maxrss` granularity and the idle-worker baseline make small numbers imprecise, but no reading reaches 1/5. |
+| Acceptance: memory ≤ 1/5 | met for 16 flags, missed for 11 flags [R] | The 16-flag comparison above measured 46.0 MiB for the Rust worker and 1,549.3 MiB for Python. On the original smaller case (11 flags, 68,068 states): Python process grew by 22 MiB (29 → 51 MiB peak); the Rust `xiryu-forge serve` worker peaked at 29 MiB (whole process, idle worker ≈ 5–7 MiB). The small-case comparison is sensitive to `ru_maxrss` granularity and the idle-worker baseline. |
 
 ### Phase 3: `structure` and `refine`
 
@@ -297,6 +343,20 @@ The two ranges for Rust overlap. The load varied between runs and the
 0.20 target remains unmet. A separate check alternated six calls per build
 to `python3 xiryu.py refine` on the above example using the Rust backend.
 All twelve returned REFINES with exit 0. The median fell from 0.299 to 0.276 s.
+
+After suppressing solver statistics, the three-run acceptance measurement
+described above took 23.432 s in Python (23.271–23.681 s) and 19.792 s in
+Rust (19.734–19.903 s). The ratio of 0.845 misses the 0.20 target [R].
+A separate comparison alternated the order of the two Rust builds over three
+pairs of `tests/run_tests.py -p test_refine.py` runs. The median went from
+20.224 to 19.478 s with 28 tests passing and no skips throughout. Load
+varied during the comparison [R].
+
+The 608-pair `test_finite_state_oracle` determined the module's wall time in
+a separate profile before the change. On four CPUs this one test took
+35.42 s [R]. The 1,216 calls to its independent Python oracle took 25.67 s.
+Computing decisions took 9.62 s, including 8.61 s for the 608 Rust worker
+requests. Both oracle passes remain in the benchmark.
 
 Original Phase 3 audit before #53:
 
