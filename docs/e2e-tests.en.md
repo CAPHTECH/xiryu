@@ -99,7 +99,13 @@ The three Rust-required selections together cover the full discovery list exactl
 [`tests/run_tests.py`](../tests/run_tests.py) excludes only `HEAVY_MODULES`
 (`test_domain_dsl` and `test_domain_tv`) from `--fast`, so both modes cover all fast tests (#56).
 At `8b55f7f`, local discovery found 925 fast tests among 1,022 total. These counts are historical.
-The parallel jobs have yet to be timed together on macOS.
+
+In [QA run 49065934281](https://github.com/CAPHTECH/xiryu/actions/runs/49065934281), `fast` took
+41 min 12 s, `dsl` 33 min 59 s and `tv` 39 min 37 s. The three macOS jobs used 114 min 48 s
+of combined runner time and overlapped within the 41 min 14 s elapsed across all 12 successful jobs.
+The single macOS job on the [first attempt of `main` run 49058477025](https://github.com/CAPHTECH/xiryu/actions/runs/49058477025)
+passed in 111 min 16 s. Each layout was measured once, and Linux `full-suite` was interrupted
+on that first attempt.
 
 ### macOS resource checks
 
