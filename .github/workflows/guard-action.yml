@@ -117,6 +117,20 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Make unzip available to mise-action on Windows
+        if: runner.os == 'Windows'
+        shell: python
+        run: |
+          import os, shutil, subprocess
+          from pathlib import Path
+
+          git_bin = Path(os.environ["ProgramFiles"]) / "Git/usr/bin"
+          if (git_bin / "unzip.exe").is_file():
+              with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path:
+                  print(git_bin, file=path)
+          elif not shutil.which("unzip.exe"):
+              subprocess.run(["choco", "install", "unzip", "-y", "--no-progress"], check=True)
+
       - name: Set up mise
         uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
         with:
