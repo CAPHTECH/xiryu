@@ -55,7 +55,7 @@ class VersionAndKernelResolutionTest(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(proc.stdout.strip(), "xiryu 0.3.2")
+        self.assertEqual(proc.stdout.strip(), "xiryu 0.3.3")
 
     def test_resolve_default_kernel_precedence(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -134,7 +134,7 @@ class InstallScriptTest(unittest.TestCase):
             # Wrapper executes cleanly even outside the repo directory
             ver = subprocess.run([str(wrapper), "--version"], cwd=td_path, capture_output=True, text=True)
             self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
-            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.2")
+            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.3")
 
             # Uninstall removes wrapper while preserving the local checkout
             uninst = subprocess.run(
@@ -260,7 +260,7 @@ class InstallScriptTest(unittest.TestCase):
             self.assertTrue((checkout / "xiryu-forge-rs/target/release/xiryu-forge").is_file())
             ver = subprocess.run([str(prefix / "bin" / "xiryu"), "--version"], cwd=td_path, capture_output=True, text=True)
             self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
-            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.2")
+            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.3")
 
             # Tamper 1 byte in kernel tarball -> install.sh must fail closed on SHA-256 mismatch
             shutil.rmtree(checkout / "xiryu-kernel/target")
@@ -423,7 +423,7 @@ class InstallScriptTest(unittest.TestCase):
             k_bin.write_text("#!/bin/sh\necho 'xiryu-kernel protocol 2'\n", encoding="utf-8")
             tt_bin.write_text("#!/bin/sh\necho 'xiryu-tt protocol 2'\n", encoding="utf-8")
             fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 8'\n", encoding="utf-8")
-            cli_bin.write_text("#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then echo 'xiryu 0.3.2'; fi\n", encoding="utf-8")
+            cli_bin.write_text("#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then echo 'xiryu 0.3.3'; fi\n", encoding="utf-8")
             for p in (k_bin, tt_bin, fg_bin, cli_bin):
                 os.chmod(p, 0o755)
 
@@ -474,7 +474,7 @@ class InstallScriptTest(unittest.TestCase):
             self.assertTrue((checkout / "xiryu-forge-rs/target/release/xiryu").is_file())
             ver = subprocess.run([str(prefix / "bin" / "xiryu"), "--version"], env=env, cwd=td_path, capture_output=True, text=True)
             self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
-            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.2")
+            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.3")
 
             # Path traversal / symlink member inside forge tarball must fail closed without Python
             sym_path = stage / "xiryu-forge-sym"
@@ -520,7 +520,7 @@ class InstallScriptTest(unittest.TestCase):
                 "xiryu-kernel": "echo 'xiryu-kernel protocol 2'\n",
                 "xiryu-tt": "echo 'xiryu-tt protocol 2'\n",
                 "xiryu-forge": "echo 'xiryu-forge protocol 8'\n",
-                "xiryu": "if [ \"${1:-}\" = \"--version\" ]; then echo 'xiryu 0.3.2'; fi\n",
+                "xiryu": "if [ \"${1:-}\" = \"--version\" ]; then echo 'xiryu 0.3.3'; fi\n",
                 "cadical": "echo 'fake cadical'\n",
             }
             for name, body in bodies.items():
@@ -595,7 +595,7 @@ class InstallScriptTest(unittest.TestCase):
             self.assertFalse(os.access(f_out / "THIRD_PARTY_LICENSES", os.X_OK))
             ver = subprocess.run([str(prefix / "bin" / "xiryu"), "--version"], env=env, cwd=td_path,
                                  capture_output=True, text=True)
-            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.2", ver.stdout + ver.stderr)
+            self.assertEqual(ver.stdout.strip(), "xiryu 0.3.3", ver.stdout + ver.stderr)
 
             # Tampered archive -> fail closed, nothing installed.
             wipe()
