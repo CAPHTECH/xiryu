@@ -49,7 +49,7 @@ import math
 from pathlib import Path
 from typing import NoReturn
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "xiryu-forge"))
 
