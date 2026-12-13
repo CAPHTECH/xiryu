@@ -378,12 +378,20 @@ fn find_exact(cmd: &Cmd, s: &str) -> Option<(&'static Opt, &'static str)> {
     all_opts(cmd).find_map(|o| o.names.iter().find(|n| **n == s).map(|n| (o, *n)))
 }
 
+/// Accept ASCII and fullwidth digits for help detection. Keep signs and punctuation unchanged.
+fn fold_digit(c: char) -> char {
+    match c {
+        '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
+        _ => c,
+    }
+}
+
 fn is_negative_number(s: &str) -> bool {
     // argparse `_negative_number_matcher`: `^-\d+$|^-\d*\.\d+$` (none of these parsers has a number-like option).
     let Some(rest) = s.strip_prefix('-') else {
         return false;
     };
-    let digits = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit());
+    let digits = |t: &str| !t.is_empty() && t.chars().all(|c| fold_digit(c).is_ascii_digit());
     digits(rest)
         || rest
             .split_once('.')
@@ -461,7 +469,7 @@ fn arg_name(opt: &Opt) -> String {
     opt.names.join("/")
 }
 
-/// Python `int(s)` (ASCII digits; argparse `type=int`).
+/// Python `int(s)` (argparse `type=int`) for ASCII and fullwidth digits.
 fn py_int(s: &str) -> bool {
     let t = s.trim();
     let t = t.strip_prefix(['+', '-']).unwrap_or(t);
@@ -469,13 +477,14 @@ fn py_int(s: &str) -> bool {
         && !t.starts_with('_')
         && !t.ends_with('_')
         && !t.contains("__")
-        && t.chars().all(|c| c.is_ascii_digit() || c == '_')
+        && t.chars()
+            .all(|c| fold_digit(c).is_ascii_digit() || c == '_')
 }
 
 /// Python `float(s)` (argparse `type=float`), approximated: Rust's grammar plus surrounding whitespace and
 /// `_` between digits.
 fn py_float(s: &str) -> bool {
-    let t = s.trim();
+    let t: String = s.trim().chars().map(fold_digit).collect();
     if t.contains('_') {
         let b = t.as_bytes();
         let ok = b.iter().enumerate().all(|(k, c)| {
