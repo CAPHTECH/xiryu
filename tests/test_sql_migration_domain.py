@@ -47,6 +47,33 @@ class SqlMigrationStaticTest(unittest.TestCase):
         self.assertEqual(lst.returncode, 0, lst.stdout + lst.stderr)
         self.assertIn("sql_migration: READY", lst.stdout)
 
+    def test_targeted_probes_survive_gate_deduplication(self) -> None:
+        _, ref, gen, _ = _load_sqlm_modules()
+        # Each fresh seed used to repeat the fixed seed's text at this index.
+        for fresh, index, mutant in (
+            (29325, 17, "M06-add-col-no-initial-null"),
+            (10495, 29, "M21-create-index-uq-noop"),
+            (2959, 33, "M34-add-col-unique-lock-ignore"),
+        ):
+            with self.subTest(fresh=fresh, mutant=mutant):
+                texts = {gen.generate(seed, i)[0] for seed, i in (
+                    (2026, index), (2026, index + 34), (fresh, index),
+                )}
+                hits = sum(ref.evaluate(text)["status"] != ref.evaluate(text, mutant=mutant)["status"]
+                           for text in texts)
+                self.assertEqual(hits, 3)
+
+    def test_targeted_probe_names_are_distinct_and_repeatable(self) -> None:
+        _, ref, gen, _ = _load_sqlm_modules()
+        seen = set()
+        for seed in (-16, -124, -2026, 2026, 0, 2**31 - 1, 10**200):
+            for index in (-34 * 10**200 - 5, -5, *range(68)):
+                text, meta = gen.generate(seed, index)
+                self.assertEqual((text, meta), gen.generate(seed, index))
+                self.assertNotIn(text, seen)
+                seen.add(text)
+                domain_tv.parse_semantics(ref.semantics(text))
+
     def test_mutants_faults_and_examples_manifest(self) -> None:
         trans, ref, _gen, faults = _load_sqlm_modules()
         self.assertGreaterEqual(len(ref.SEMANTIC_MUTANTS), 25)

@@ -10,9 +10,9 @@ def _rng_for(seed: int, index: int) -> Random:
     return Random(int.from_bytes(digest[:8], "big"))
 
 
-def _l31_probe(rng: Random, variant: int, batch: int) -> str:
+def _l31_probe(suffix: str, variant: int, batch: int) -> str:
     """Canonical 31-bool-var schema (`5 errs + 2 rels + 1 tbl_sd + 3*7 cols + 2 fk = 31` bools)."""
-    p = f"b{rng.randrange(1000, 9999)}"
+    p = "b" + suffix
     t0, t1 = f"{p}_u", f"{p}_o"
     c0, c1, c2 = f"{p}_c0", f"{p}_c1", f"{p}_c2"
     r0, r1 = f"{p}_r0", f"{p}_r1"
@@ -229,26 +229,31 @@ def _l31_probe(rng: Random, variant: int, batch: int) -> str:
     ]) + "\n"
 
 
-def _targeted_probe(rng: Random, index: int) -> tuple[str, dict] | None:
+def _targeted_probe(seed: int, index: int) -> tuple[str, dict] | None:
     if index >= 68:
         return None
 
     mod = index % 34
     batch = index // 34
-    p = f"m{rng.randrange(1000, 9999)}_{index}"
+    # The gate deduplicates whole programs. Keep every 31-bit fresh seed distinct
+    # and bound identifier lengths for arbitrary user-supplied integers.
+    tag = str(seed) if 0 <= seed < 2**31 else f"x{_rng_for(seed, index).getrandbits(64):016x}"
+    # L31 also accepts negative --case indices, which may exceed the TV name limit.
+    suffix = f"{tag}_{index}" if index >= 0 else f"n{_rng_for(seed, index).getrandbits(64):016x}"
 
     if mod <= 9:
-        return _l31_probe(rng, mod, batch), {"kind": f"l31_v{mod}"}
+        return _l31_probe(suffix, mod, batch), {"kind": f"l31_v{mod}"}
 
     if mod == 29:
-        return _l31_probe(rng, 10, batch), {"kind": "l31_v10_uq_chknn2"}
+        return _l31_probe(suffix, 10, batch), {"kind": "l31_v10_uq_chknn2"}
 
     if mod == 30:
-        return _l31_probe(rng, 11, batch), {"kind": "l31_v11_chkval_c1"}
+        return _l31_probe(suffix, 11, batch), {"kind": "l31_v11_chkval_c1"}
 
     if mod == 31:
-        return _l31_probe(rng, 12, batch), {"kind": "l31_v12_chkval_c2"}
+        return _l31_probe(suffix, 12, batch), {"kind": "l31_v12_chkval_c2"}
 
+    p = f"m{tag}_{index}"
     # Slot 10: 12-step linear chain (int_max=12>=10, horizon=12>=10, transitions=12>=12, drop-transition#10/#11, M19, M32, F09, F16)
     if mod == 10:
         t = f"{p}_t"
@@ -678,8 +683,7 @@ def _random_spec(rng: Random) -> tuple[str, dict]:
 
 def generate(seed: int, index: int) -> tuple[str, dict]:
     """Deterministically generate `.sqlm` programs exercising all syntax, mutants, and limits."""
-    rng = _rng_for(seed, index)
-    probe = _targeted_probe(rng, index)
+    probe = _targeted_probe(seed, index)
     if probe is not None:
         return probe
-    return _random_spec(rng)
+    return _random_spec(_rng_for(seed, index))
