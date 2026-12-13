@@ -181,7 +181,7 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
       # `XIRYU_REQUIRE_CADICAL=1 cargo test` for the kernels runs in pr-light on every PR and main push, and in
-      # verify-suite / full-suite at QA, so this job only builds the release xiryu-tt it compares.
+      # verify-suite (rust) at QA, so this job only builds the release xiryu-tt it compares.
       - name: Build release xiryu-tt
         working-directory: xiryu-kernel
         run: cargo build --release --bin xiryu-tt
@@ -279,37 +279,6 @@ jobs:
           set -euo pipefail
           out="$(mktemp)"
           python3 tests/run_tests.py --fast | tee "$out"
-          grep -Fq "skipped=0" "$out"
-
-      - name: Run DSFL gate unit smoke tests
-        if: matrix.mode == 'rust'
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_REQUIRE_RUST_FORGE: "1"
-        run: |
-          set -euo pipefail
-          out="$(mktemp)"
-          python3 tests/run_tests.py -p "test_domain_dsl.py" -k "GateUnitTest" | tee "$out"
-          grep -Fq "skipped=0" "$out"
-
-      - name: Run targeted 1-step translation validation tests
-        if: matrix.mode == 'rust'
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_REQUIRE_RUST_FORGE: "1"
-        run: |
-          set -euo pipefail
-          out="$(mktemp)"
-          python3 tests/run_tests.py -p "test_domain_tv.py" \
-            -k "TVPassTest" \
-            -k "TVLoweringFaultTest" \
-            -k "TVParserFaultTest" \
-            -k "TVCorrespondenceTest" \
-            -k "SideBEncoderDifferentialTest" \
-            -k "AssuranceLabelTest" \
-            -k "TVLabelSanitizingTest" \
-            -k "TVPolicyTest" \
-            -k "TVHonestyTest" | tee "$out"
           grep -Fq "skipped=0" "$out"
 
   verify-gates:
@@ -418,7 +387,7 @@ jobs:
           lean XiryuTTSoundness.lean
 
   full-suite:
-    name: Full Test Suite
+    name: Domain DSL, TV, gates and differential tests
     # QA tier: Actions → CI → Run workflow only (not on PRs or pushes to main; no scheduled runs).
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -449,14 +418,13 @@ jobs:
       - name: Install CaDiCaL
         run: sudo apt-get update && sudo apt-get install -y cadical
 
-      - name: Build and test Rust kernels and xiryu-forge
+      # verify-suite (rust) already runs both Cargo test suites.
+      - name: Build Rust kernels and xiryu-forge
         run: |
           set -euo pipefail
           cd xiryu-kernel
-          XIRYU_REQUIRE_CADICAL=1 cargo test
           cargo build --release
           cd ../xiryu-forge-rs
-          cargo test --workspace
           cargo build --release
 
       - name: Verify solver and kernel binaries
@@ -467,14 +435,25 @@ jobs:
           test -x xiryu-kernel/target/release/xiryu-tt
           test -x xiryu-forge-rs/target/release/xiryu-forge
 
-      - name: Run full unittest suite
+      # Together with verify-suite --fast these cover every module exactly once in Rust mode.
+      - name: Run all domain DSL tests
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"
-          python3 tests/run_tests.py | tee "$out"
+          python3 tests/run_tests.py -p test_domain_dsl.py | tee "$out"
+          grep -Fq "skipped=0" "$out"
+
+      - name: Run all domain TV tests
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          XIRYU_REQUIRE_RUST_FORGE: "1"
+        run: |
+          set -euo pipefail
+          out="$(mktemp)"
+          python3 tests/run_tests.py -p test_domain_tv.py | tee "$out"
           grep -Fq "skipped=0" "$out"
 
       - name: Run full Python DSFL domain gates
@@ -497,13 +476,22 @@ jobs:
           ! grep -Fq "skipped=" "$out"
 
   full-suite-macos:
-    name: Full macOS Test Suite (arm64)
+    name: Full macOS Test Suite (arm64, ${{ matrix.part }})
     # Manual only (no scheduled runs): Actions → CI → Run workflow (Issue #43). The step summary
     # records the wall time, the slowest tests and any failed / skipped test.
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
-    # The previous macOS job timed out at 120 minutes. Reuse one build for both modes.
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: dsl
+            selection: -p test_domain_dsl.py
+          - part: fast
+            selection: --fast
+          - part: tv
+            selection: -p test_domain_tv.py
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -530,19 +518,27 @@ jobs:
       - name: Build the release version of CaDiCaL
         run: |
           set -euo pipefail
+          test "$(uname -m)" = arm64
           sh packaging/build_cadical.sh darwin "$RUNNER_TEMP/xiryu-tools/cadical"
           echo "$RUNNER_TEMP/xiryu-tools" >> "$GITHUB_PATH"
 
-      - name: Build and test Rust kernels and xiryu-forge
-        run: |
-          set -euo pipefail
-          test "$(uname -m)" = arm64
-          cd xiryu-kernel
-          XIRYU_REQUIRE_CADICAL=1 cargo test
-          cargo build --release
-          cd ../xiryu-forge-rs
-          cargo test --workspace
-          cargo build --release
+      - name: Test Rust kernels
+        if: matrix.part == 'tv'
+        working-directory: xiryu-kernel
+        run: XIRYU_REQUIRE_CADICAL=1 cargo test
+
+      - name: Build Rust kernels
+        working-directory: xiryu-kernel
+        run: cargo build --release
+
+      - name: Test xiryu-forge
+        if: matrix.part == 'tv'
+        working-directory: xiryu-forge-rs
+        run: cargo test --workspace
+
+      - name: Build xiryu-forge
+        working-directory: xiryu-forge-rs
+        run: cargo build --release
 
       - name: Verify solver and kernel binaries
         run: |
@@ -554,8 +550,7 @@ jobs:
           test -x xiryu-kernel/target/release/xiryu-tt
           test -x xiryu-forge-rs/target/release/xiryu-forge
 
-      # The Rust-required full run already includes every --fast test (#56).
-      - name: Run full unittest suite
+      - name: Run Rust-required tests (${{ matrix.part }})
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           XIRYU_REQUIRE_RUST_FORGE: "1"
@@ -563,9 +558,9 @@ jobs:
           set -euo pipefail
           out="$(mktemp)"
           status=0
-          python3 tests/run_tests.py -v --top-slow 25 2>&1 | tee "$out" || status=$?
+          python3 tests/run_tests.py -v --top-slow 25 ${{ matrix.selection }} 2>&1 | tee "$out" || status=$?
           {
-            echo "### Full macOS arm64 suite"
+            echo "### macOS arm64 suite (${{ matrix.part }})"
             echo '```'
             grep -E '^\[run_tests\] Ran |^ +[0-9]+\.[0-9]+s ' "$out" || true
             grep -E '^\[[0-9]+/[0-9]+\] (FAIL|ERROR|SKIPPED)' "$out" || true
@@ -575,6 +570,7 @@ jobs:
           grep -Fq "skipped=0" "$out"
 
       - name: Run full Python DSFL domain gates
+        if: matrix.part == 'dsl'
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           XIRYU_REQUIRE_RUST_FORGE: "1"
@@ -584,6 +580,7 @@ jobs:
           python3 xiryu.py domain check sql_migration
 
       - name: Run differential test suite
+        if: matrix.part == 'fast'
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           XIRYU_REQUIRE_RUST_FORGE: "1"
@@ -594,6 +591,7 @@ jobs:
           ! grep -Fq "skipped=" "$out"
 
       - name: Run pure-Python fallback suite (XIRYU_NO_RUST_FORGE=1)
+        if: matrix.part == 'tv'
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           XIRYU_NO_RUST_FORGE: "1"

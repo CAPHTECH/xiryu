@@ -468,16 +468,18 @@ GitHub Actions CI is tiered ([docs/ci.en.md](docs/ci.en.md) is the reference: jo
   and `verify-tcb` (the `xiryu-tt` vs Lean differential test; on a PR only when it touches `xiryu-kernel/`,
   `xiryu-proof/` or `.github/workflows/`, or when that path filter fails). `.github/workflows/guard-action.yml` (a smoke
   test of the `guard` composite action) also runs on every pull request.
-* **QA: Actions → CI → Run workflow** (on `main` or any branch, started by hand) runs the complete set: exact-hash
-  Cargo-cached `XIRYU_REQUIRE_CADICAL=1 cargo test` + `cargo build --release` (no broad `restore-keys` fallback on `target/`),
-  `python3 tests/run_tests.py --fast` in both modes (`skipped=0`), DSFL gate unit smoke checks
-  (`test_domain_dsl.py -k GateUnitTest`), targeted 1-step DRAT translation validation tests (`test_domain_tv.py`),
-  `domain check` across all 11 DSFL domain gates (9 declarative `.toml` gates — `workflow`, `state_machine`,
-  `protocol`, `cluster`, `config_policy`, `db_migration`, `order_flow.toml`, `peterson_dsl.toml`,
-  `approval_declarative.toml` — plus bounded `approval_flow` and `sql_migration`), the Lean proofs, the `xiryu-tt`
-  differential test, the exhaustive `full-suite` job (`python3 tests/run_tests.py`, full `domain check approval_flow`
-  & `domain check sql_migration`, and `tests/differential`), `full-suite-macos`, and the native Windows jobs
-  (`verify-windows`, `full-suite-windows`). No full suite runs on a pull request or a push to `main`.
+* **QA: Actions → CI → Run workflow** starts the complete checks manually on `main` or a branch.
+  Linux and macOS each run `python3 tests/run_tests.py --fast` once per mode (`skipped=0`).
+  The Rust-required runs also cover all tests in `test_domain_dsl.py` and `test_domain_tv.py`,
+  the full `approval_flow` and `sql_migration` gates, and `tests/differential`.
+  * Linux splits the two fast runs between the `verify-suite` jobs. The Rust job also checks dependencies
+    and runs the Rust tests. `full-suite` runs the two remaining test modules, full gates and differential tests.
+    `verify-gates` checks all 11 DSFL gates (nine declarative and two bounded Python gates).
+  * On Apple Silicon, three `full-suite-macos` jobs can run in parallel. One runs the DSL tests and full gates,
+    one runs Rust-required fast tests and differential tests, and one runs translation validation, the
+    pure-Python fast tests and Rust tests.
+  * QA also runs the Lean proofs, the `xiryu-tt` differential test and native Windows checks
+    (`verify-windows` and `full-suite-windows`).
 * **Every push to `main`** also runs `.github/workflows/release.yml`: the 4-platform release build with its archive
   checks (build only; publishing needs a `v*` tag).
 * A release build on a pull request branch runs only when started by hand (**Actions → Release → Run workflow** with
