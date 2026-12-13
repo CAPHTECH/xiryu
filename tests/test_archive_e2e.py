@@ -279,6 +279,13 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertNotIn("native_exec", rel)
         for text in (rel, ci):
             self.assertNotIn("schedule:", text)
+        from run_tests import HEAVY_MODULES
+
+        heavy = {"dsl": "-p test_domain_dsl.py", "tv": "-p test_domain_tv.py"}
+        self.assertEqual({f"-p {m}.py" for m in HEAVY_MODULES}, set(heavy.values()))
+        for selection in heavy.values():
+            self.assertIn(f'python3 tests/run_tests.py {selection} | tee "$out"', ci)
+            self.assertIn(f"selection: {selection}\n", ci)
         try:
             import yaml  # type: ignore
         except ImportError:
@@ -297,34 +304,57 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertEqual(job["strategy"]["matrix"], {"mode": ["rust", "python"]})
         required = "XIRYU_REQUIRE_RUST_FORGE"
         fallback = "XIRYU_NO_RUST_FORGE"
-        suites = []
-        for step in job["steps"]:
-            run = step.get("run", "")
-            if "python3 tests/run_tests.py" not in run:
-                continue
-            self.assertIn('grep -Fq "skipped=0"', run)
-            self.assertIn("set -euo pipefail", run)
-            mode, flag, other = ("python", fallback, required) if fallback in step["env"] else ("rust", required, fallback)
-            self.assertEqual(step["if"], f"matrix.mode == '{mode}'")
-            self.assertEqual(step["env"][flag], "1")
-            self.assertNotIn(other, step["env"])
-            suites.extend((mode, key) for key in ("--fast", "GateUnitTest", "test_domain_tv.py") if key in run)
-        self.assertCountEqual(suites, [
-            ("rust", "--fast"), ("python", "--fast"),
-            ("rust", "GateUnitTest"), ("rust", "test_domain_tv.py"),
+
+        def suites(job):
+            for step in job["steps"]:
+                run = step.get("run", "")
+                for line in run.splitlines():
+                    if not line.startswith("python3 tests/run_tests.py "):
+                        continue
+                    self.assertIn('grep -Fq "skipped=0" "$out"', run)
+                    self.assertIn("set -euo pipefail", run)
+                    flag = fallback if fallback in step["env"] else required
+                    self.assertEqual(step["env"], {"PYTHONDONTWRITEBYTECODE": "1", flag: "1"})
+                    yield step.get("if"), flag, line.split("tests/run_tests.py ")[1]
+
+        fast = '--fast | tee "$out"'
+        self.assertCountEqual(suites(job), [
+            ("matrix.mode == 'rust'", required, fast),
+            ("matrix.mode == 'python'", fallback, fast),
         ])
-        job = jobs["full-suite-macos"]
-        self.assertEqual(job["runs-on"], "macos-latest")
-        runs = "\n".join(s.get("run", "") for s in job["steps"])
-        self.assertIn("python3 tests/run_tests.py -v --top-slow 25", runs)
-        self.assertIn('grep -Fq "skipped=0"', runs)
-        self.assertIn("cargo test --workspace", runs)
+        linux = jobs["full-suite"]
+        self.assertCountEqual(suites(linux), [
+            (None, required, f'{selection} | tee "$out"') for selection in heavy.values()
+        ])
+        self.assertFalse(any("cargo test" in s.get("run", "") for s in linux["steps"]))
+        mac = jobs["full-suite-macos"]
+        self.assertEqual(mac["runs-on"], "macos-latest")
+        self.assertFalse(mac["strategy"]["fail-fast"])
+        self.assertEqual(mac["strategy"]["matrix"], {"include": [
+            {"part": "dsl", "selection": heavy["dsl"]},
+            {"part": "fast", "selection": "--fast"},
+            {"part": "tv", "selection": heavy["tv"]},
+        ]})
+        self.assertCountEqual(suites(mac), [
+            (None, required, '-v --top-slow 25 ${{ matrix.selection }} 2>&1 | tee "$out" || status=$?'),
+            ("matrix.part == 'tv'", fallback, fast),
+        ])
+        runs = "\n".join(s.get("run", "") for s in mac["steps"])
         self.assertIn("sh packaging/build_cadical.sh darwin", runs)
-        for command, mode in (("python3 tests/run_tests.py -v --top-slow 25", "XIRYU_REQUIRE_RUST_FORGE"),
-                              ("python3 tests/run_tests.py --fast", "XIRYU_NO_RUST_FORGE")):
-            step = next(s for s in job["steps"] if command in s.get("run", ""))
-            self.assertEqual(step["env"][mode], "1")
-            self.assertIn('grep -Fq "skipped=0"', step["run"])
+        self.assertIn("GITHUB_STEP_SUMMARY", runs)
+        self.assertIn('test "$status" -eq 0', runs)
+        for command in ("XIRYU_REQUIRE_CADICAL=1 cargo test", "cargo test --workspace"):
+            for target, condition in ((job, "matrix.mode == 'rust'"), (mac, "matrix.part == 'tv'")):
+                self.assertEqual([s.get("if") for s in target["steps"] if command in s.get("run", "")], [condition])
+        for target in (linux, mac):
+            for command, part in (("domain check approval_flow", "dsl"), ("domain check sql_migration", "dsl"),
+                                  ("unittest discover -s tests/differential", "fast")):
+                steps = [s for s in target["steps"] if command in s.get("run", "")]
+                self.assertEqual(len(steps), 1)
+                self.assertEqual(steps[0].get("if"), f"matrix.part == '{part}'" if target is mac else None)
+                self.assertEqual(steps[0]["env"][required], "1")
+                if part == "fast":
+                    self.assertIn('! grep -Fq "skipped=" "$out"', steps[0]["run"])
         steps = yaml.safe_load(rel)["jobs"]["build"]["steps"]
         smoke = next(s for s in steps if s.get("name", "").startswith("Smoke-test archive"))
         self.assertNotIn("if", smoke)

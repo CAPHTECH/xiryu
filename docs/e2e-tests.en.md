@@ -78,21 +78,34 @@ for successful commands, so the reason for the apparent lack of cache reuse is u
 
 ## 2. macOS full suite (`ci.yml` `full-suite-macos`)
 
-This job is manual only (Actions → CI → Run workflow, `workflow_dispatch`), with no schedule. On `macos-latest`
-(Apple Silicon), it builds the same pinned arm64 CaDiCaL as the macOS release archive with
-`sh packaging/build_cadical.sh darwin "$RUNNER_TEMP/xiryu-tools/cadical"`. It runs the kernel tests and `cargo test --workspace` for Forge.
-With `XIRYU_REQUIRE_RUST_FORGE=1` it runs the full Python suite, the Python DSFL gates and the
-differential suite. It then runs `tests/run_tests.py --fast` with `XIRYU_NO_RUST_FORGE=1`.
+Start **Actions → CI → Run workflow** (`workflow_dispatch`) for manual QA. The
+`full-suite-macos` matrix schedules three jobs on separate `macos-latest` runners
+(Apple Silicon). Each builds the release binaries. To match the macOS archive,
+each also builds the pinned arm64 CaDiCaL with `sh packaging/build_cadical.sh darwin "$RUNNER_TEMP/xiryu-tools/cadical"`.
+A failed job leaves the other two running. Each has a 240-minute limit.
 
-Both modes cover all fast tests and require `skipped=0` (#56). In
-[`tests/run_tests.py`](../tests/run_tests.py), `--fast` only excludes `HEAVY_MODULES`
-(`test_domain_dsl` and `test_domain_tv`) from the same discovery list. The unfiltered Rust-required
-run therefore includes every fast test. At `8b55f7f`, local discovery found 925 fast tests among
-1,022 total. Running Rust-required `--fast` separately would repeat those tests.
+| `matrix.part` | Rust-required selection | Additional checks |
+|---|---|---|
+| `dsl` | `-p test_domain_dsl.py` | Full `domain check approval_flow` and `domain check sql_migration` |
+| `fast` | `--fast` | `python3 -m unittest discover -s tests/differential -v` |
+| `tv` | `-p test_domain_tv.py` | Pure-Python `--fast`, kernel tests and `cargo test --workspace` for Forge |
 
-The step summary records
-the wall time, the 25 slowest tests and any failed or skipped test, so timing and flaky tests can be
-compared across runs.
+Each Rust-required selection uses `XIRYU_REQUIRE_RUST_FORGE=1 python3 tests/run_tests.py -v --top-slow 25`
+with the argument shown. Its step summary records elapsed time, up to 25 slowest tests and any
+failures, errors or skips. The pure-Python run uses `XIRYU_NO_RUST_FORGE=1`. All four selections
+require `skipped=0`.
+
+The three Rust-required selections together cover the full discovery list exactly once.
+[`tests/run_tests.py`](../tests/run_tests.py) excludes only `HEAVY_MODULES`
+(`test_domain_dsl` and `test_domain_tv`) from `--fast`, so both modes cover all fast tests (#56).
+At `8b55f7f`, local discovery found 925 fast tests among 1,022 total. These counts are historical.
+
+In [QA run 49065934281](https://github.com/CAPHTECH/xiryu/actions/runs/49065934281), `fast` took
+41 min 12 s, `dsl` 33 min 59 s and `tv` 39 min 37 s. The three macOS jobs used 114 min 48 s
+of combined runner time and overlapped within the 41 min 14 s elapsed across all 12 successful jobs.
+The single macOS job on the [first attempt of `main` run 49058477025](https://github.com/CAPHTECH/xiryu/actions/runs/49058477025)
+passed in 111 min 16 s. Each layout was measured once, and Linux `full-suite` was interrupted
+on that first attempt.
 
 ### macOS resource checks
 

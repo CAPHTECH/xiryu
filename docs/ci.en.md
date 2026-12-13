@@ -40,23 +40,43 @@ only, no publishing).
 
 ## QA (`workflow_dispatch`)
 
-Start **Actions → CI → Run workflow** on `main` (or on a branch) at QA time. Every job except `pr-light` and
-`changes` runs: `verify-suite` (Linux fast tests in both modes), `verify-gates` (all 11 DSFL domain gates),
-`verify-lean`, `verify-tcb`, `full-suite` (Linux: full `run_tests.py`, full Python DSFL gates, differential suite),
-`full-suite-macos` (macOS on Apple Silicon, Rust-required full suite and pure-Python `--fast`, [docs/e2e-tests.en.md](e2e-tests.en.md)), `verify-windows` (native
-Windows smoke) and `full-suite-windows` (both modes). The Linux `full-suite` takes about 50 minutes.
+Start **Actions → CI → Run workflow** on `main` or a branch. All jobs except `pr-light` and
+`changes` run. The entire Rust-required suite on each of Linux and macOS is the union of three
+selections from [`tests/run_tests.py`](../tests/run_tests.py). The `--fast` selection excludes
+exactly `test_domain_dsl.py` and `test_domain_tv.py`. Each of those modules runs in full with
+`-p`, including the gate unit tests and the one-step DRAT translation validation tests.
+Both systems also run `--fast` once in pure-Python mode. Every selection requires `skipped=0`.
 
-The two Linux `verify-suite` jobs run in parallel with a 45-minute limit each.
-Both build the release binaries and run `--fast` once with `skipped=0`.
-Each job reports its result even if the other fails. The Rust job also
-checks Cargo metadata and runs the Rust unit tests, DSFL gate unit tests
-and targeted translation validation tests.
+| Job | Checks |
+|---|---|
+| Linux `verify-suite`, Rust | `--fast` with `XIRYU_REQUIRE_RUST_FORGE=1`, Cargo dependency checks, kernel and Forge Rust tests |
+| Linux `verify-suite`, Python | `--fast` with `XIRYU_NO_RUST_FORGE=1` |
+| Linux `full-suite` | Rust-required `-p test_domain_dsl.py` and `-p test_domain_tv.py`, full `domain check` for `approval_flow` and `sql_migration`, and `tests/differential` |
+| Linux `verify-gates` | All 11 DSFL gates, including bounded runs for the two Python domains |
+| Apple Silicon `full-suite-macos` | [Three parallel jobs](e2e-tests.en.md#2-macos-full-suite-ciyml-full-suite-macos) covering the same test selections, full Python gates, differential tests and Rust tests |
+| `verify-lean`, `verify-tcb` | Lean proofs and `xiryu-tt` vs Lean model differential test |
+| `verify-windows`, `full-suite-windows` | Native Windows smoke checks and the portable suite in both modes |
 
-In [QA run 48975404076](https://github.com/CAPHTECH/xiryu/actions/runs/48975404076), macOS hit
-the previous 120-minute job limit with 67 of 1,022 tests reported at `-j 1` (7 failures and 5 errors).
-The timeout cut off the final diagnostics. With `-v`, the runner now prints failure and error details
-as each test finishes. Both modes share one macOS runner and build. The new 240-minute limit
-has yet to be validated on macOS.
+The nine declarative gates in `verify-gates` cover `workflow`, `state_machine`, `protocol`,
+`cluster`, `config_policy`, `db_migration`, `order_flow.toml`, `peterson_dsl.toml` and
+`approval_declarative.toml`. The two Python gates use bounded counts here. The Linux
+`full-suite` and macOS `dsl` jobs run both gates with their full default counts.
+
+The Linux `verify-suite` jobs each have 45 minutes and `full-suite` has 60 minutes.
+Each of the three macOS jobs has 240 minutes. Both matrices keep the other jobs running
+if one fails. Each of these jobs builds the release binaries with an exact
+Cargo cache key and no broad `restore-keys` fallback for `target/`. These limits apply per job.
+
+All 12 jobs in [parallel QA run 49065934281](https://github.com/CAPHTECH/xiryu/actions/runs/49065934281)
+passed in 41 min 14 s from the first job start to the last finish. On the first attempt of
+[`main` run 49058477025](https://github.com/CAPHTECH/xiryu/actions/runs/49058477025), the single
+macOS job passed in 111 min 16 s, but Linux `full-suite` was interrupted. With one run per layout
+and an incomplete baseline, these timings cannot establish an overall speedup.
+
+In [QA run 48975404076](https://github.com/CAPHTECH/xiryu/actions/runs/48975404076), the
+previous single macOS job hit its 120-minute limit with 67 of 1,022 tests reported at
+`-j 1` (7 failures and 5 errors). The timeout cut off the final diagnostics. The Rust-required
+macOS selections now use `-v` to report failure and error details as each test finishes.
 
 `release.yml` (the 4-platform `Build` matrix with its archive checks) runs on every push to `main`; publishing
 still happens only for a `v*` tag push or a dispatch with a tag. To check a packaging change before merge, start
