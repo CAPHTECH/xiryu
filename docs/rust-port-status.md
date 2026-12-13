@@ -32,10 +32,13 @@ The Phase 5 table below records the later decision on follow-up C (#54).
   `refine` orchestration and native commands (Phase 3 / 6), the `domain_engine.py` gate runner in
   Rust (Phase 5, partly superseded by #27 / PR #38), and, at the time of the audit, a macOS test job.
 - Quantitative acceptance criteria measured on one Linux host: CNF generation 11.6–14.9× (met);
-  1-step TV end to end 2.3–2.9× (not met, including the solver per #81); the Issue's
+  1-step TV end to end 2.3–2.9× at the audit (not met, including the solver per #81; 4.1× for SQL and
+  5.4× for approval flow on 2026-12-13, see Phase 1); the Issue's
   16-flag explicit search hit the 60 s limit in Rust (not met at the time of the audit, Rust finished it in 354 s).
-  Explorer memory is about the same as Python, not 1/5 (not met); `test_refine` is 1.17× **slower**
-  in the Rust mode, not 1/5 (not met). Whole test modules and the `sql_migration` gate are 12–57 %
+  Explorer memory is about the same as Python, not 1/5 (not met); `test_refine` was 1.17× **slower**
+  in the Rust mode, not 1/5 (not met; 0.85–0.94 on 2026-12-13). #53 replaced this criterion with the
+  native / Python CLI `refine` ratio, 0.026 on 2026-12-13; the `test_refine` ratio is now a reference
+  value (see Phase 3). Whole test modules and the `sql_migration` gate are 12–57 %
   slower in the Rust mode on this host.
 - Python-free: the native binary ran all 9 declarative gates, `check --domain` and `prove` with no
   Python reachable. At audit time, `refine`, `structure`, `trace`, `check --json` and Python DSFLs needed
@@ -54,8 +57,9 @@ The Phase 5 table below records the later decision on follow-up C (#54).
 - **Other agents were using the machine at the same time.** The load average was 11–22 during the
   CNF / TV / explore runs, 31–105 during a first test-module / gate run, and 4–17 during the rerun
   that the table reports. Ratios are
-  more trustworthy than absolute seconds. Every number is the median of 3 sequential runs; min and max
-  are in the JSON (`--json`). A row is marked [R] when max/min > 1.2 or the result is near a threshold.
+  more trustworthy than absolute seconds. Every number in this audit is the median of 3 sequential runs
+  (every Python run before every Rust run); min and max are in the JSON (`--json`). Since 2026-12-13
+  the script alternates the two modes one run at a time, so a load change affects both sides. A row is marked [R] when max/min > 1.2 or the result is near a threshold.
 - "Python" = `XIRYU_NO_RUST_FORGE=1`, "Rust" = `XIRYU_REQUIRE_RUST_FORGE=1`, both on this host. The
   Issue's own figures (61.9 s, 52.7 s, ...) were taken on a 4-vCPU GitHub runner before the port, so
   they are not the "before" side of any ratio here.
@@ -70,6 +74,7 @@ python3 benchmarks/bench_issue1_acceptance.py --only cnf,tv,explore --repeat 3 -
 python3 benchmarks/bench_issue1_acceptance.py --only explore --explore aflow_11f_2c --repeat 3
 XIRYU_REQUIRE_RUST_FORGE=1 python3 benchmarks/bench_issue1_acceptance.py --worker explore aflow_16f_2c 600
 python3 benchmarks/bench_issue1_acceptance.py --only tests,gate --repeat 3 --json c.json
+python3 benchmarks/bench_issue1_acceptance.py --only tv,refine-cli --repeat 6 --json d.json
 ```
 
 ### Results
@@ -195,13 +200,20 @@ each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was 
 | 1-step TV: Side B encoder, correspondence check, per-action obligations | done | `src/tv.rs` (`check_correspondence`, `validate_translation`, threads). `tests/test_rust_forge_parity.py::test_tv_parity_pass_fail_and_ltl_fairness`, `test_m1_tv_verifies_obligations_and_init_kernel_rejection`. |
 | Acceptance: `test_encoder_differential`, `test_domain_tv`, error-contract tests agree with Python | done | `--fast` (includes `test_encoder_differential`, `test_error_contract`): 645/645 in both modes. `test_domain_tv` (heavy, not in `--fast`): 39/39 ok, skipped=0 in both modes (`tests/run_tests.py -p test_domain_tv.py`, 3 runs each). |
 | Acceptance: CNF generation throughput ≥ 5–10× | met | 11.6× / 13.8× / 14.9× (table above, CNF rows). |
-| Acceptance: 1-step TV throughput ≥ 5–10× | not met | The audit measured 2.3× for 21 obligations and 2.9× for 152. The end-to-end target remains 5–10× (#81). |
+| Acceptance: 1-step TV throughput ≥ 5–10× | met for approval flow, not for SQL [R] | On 2026-12-13, six alternating runs gave 4.1× for 21 obligations (SQL) and 5.4× for 152 (approval flow), load average 16–18; see "Short child polling and alternating runs". The audit measured 2.3× and 2.9×. The end-to-end target remains 5–10× (#81). |
 
 #### TV measurement decision (#81)
 
 Measure Python wall time divided by Rust wall time for the same successful validation, including
 CaDiCaL and the proof checker for each obligation. This measures the wait for a certified result.
 The separate CNF generation benchmark cannot establish that the TV target has been met.
+
+The Python backend solves the obligations one after another. The Rust backend runs them on
+`min(8, available CPUs)` threads (`rust_bridge._default_threads`). Both start one CaDiCaL and one
+`xiryu-kernel` process per obligation, and one obligation costs about the same in both: on
+2026-12-13 a single Rust thread took 585 ms for approval flow and 92.7 ms for SQL, against about
+630 ms and 92 ms in Python [R]. The speedup therefore comes from running obligations in parallel. It
+depends on the number of obligations, the thread count and the host load.
 
 On 2026-12-12, `python3 benchmarks/bench_issue1_acceptance.py --only tv --repeat 3` on Linux
 (32 CPUs, Python 3.13.5, code based on `4669772`) gave these medians. Other checks ran concurrently,
@@ -296,6 +308,39 @@ to 43.62 ms in Rust (21 obligations, 4.07×). Approval flow went from
 1,153.09 ms to 219.71 ms (152 obligations, 5.25×). Only approval flow reached
 the 5× lower bound [R].
 
+#### Short child polling and alternating runs on 2026-12-13
+
+On the captured approval-flow CNFs, one CaDiCaL run took 1.10 ms (0.33 ms of
+it process start) and one kernel check 1.26 ms (0.66 ms start), run one after
+another. With the 0.2 ms doubling wait, a child that exited at 1.1 ms was
+noticed at 1.4 ms. The wait loop now polls every 50 µs during the first 5 ms
+of a child and then continues with the 0.2 ms to 5 ms back-off. The solver,
+kernel and proof checks are unchanged, and cancellation is still checked
+before every poll.
+
+Eight rounds rotated Python, the previous build and the new build through the
+acceptance TV worker on the shared 32-CPU host (load average 24–27). All runs
+passed. Medians in milliseconds [R]:
+
+| Input | Python | Rust before | Rust after | Python / after |
+|---|---:|---:|---:|---:|
+| `sqlm_expand_contract` | 131.8 | 33.4 (30.3–36.8) | 29.5 (27.5–31.9) | 4.47× |
+| `aflow_16f_2c` | 844.8 | 160.4 (150.7–168.8) | 146.7 (142.7–155.0) | 5.76× |
+
+A cancellation probe ran CaDiCaL replaced by a sleeping script through
+`solve_and_certify` and requested cancellation 3, 10 or 30 ms after start,
+31 times per build and delay. Every run reported cancellation. The median
+time from the request to the return was 2.3–2.8 ms for both builds at 10 and
+30 ms. At 3 ms it fell from 1.05–1.11 ms to 0.53–0.57 ms.
+
+Afterwards the benchmark ran the two modes alternately:
+`bench_issue1_acceptance.py --only tv --repeat 6` (load average 16–18) gave
+SQL 95 ms (92–97) in Python and 23 ms (22–24) in Rust, 4.1×, and approval
+flow 617 ms (607–745) and 115 ms (112–122), 5.4×. SQL stays below 5× [R]:
+with 21 obligations on 8 threads and per-process fixed costs (protocol
+checks, worker start, correspondence check), the Rust time cannot fall much
+below the time of three obligations in a row.
+
 ### Phase 2: explicit-state search
 
 | Item | Status | Evidence |
@@ -317,11 +362,15 @@ Python gate in `structure --domain`, and is not an accepted input for `refine`.
 See `tests/test_rust_refine_parity.py`, `tests/test_structure_audit.py` and
 `tests/archive_e2e.py`.
 
-On a heavily loaded Linux host, five interleaved invocations on
-`examples/refine/{design.xry,requirements.xry,map.txt}` all printed `REFINES`
-and exited 0. Median wall times were 0.116 s for the native command, 1.865 s
-for the Python CLI with the pure Python backend and 1.899 s for the Python CLI
-with Rust acceleration [R]. The original acceptance benchmark runs
+`bench_issue1_acceptance.py --only refine-cli --repeat 6` alternates the
+native command and the Python CLI with the pure Python backend on
+`examples/refine/{design.xry,requirements.xry,map.txt}`. Both must print
+`REFINES` and exit 0. On 2026-12-13 (load average 16–18) the medians were
+0.008 s (0.008–0.010) for the native command and 0.319 s (0.316–0.327) for the
+Python CLI, a ratio of 0.026. A separate six-round rotation under load average
+24 gave 10.9 ms for the native command, 411.5 ms for the Python CLI with the
+pure Python backend and 381.7 ms with Rust acceleration (0.026) [R]. An
+earlier run on a heavily loaded host had given 0.116 s, 1.865 s and 1.899 s. The original acceptance benchmark runs
 `test_refine.py` through the Python API and Python CLI with each backend.
 Three runs of `bench_issue1_acceptance.py --only tests --tests test_refine.py`
 gave medians of 98.119 s for Python and 133.046 s for the Rust backend
@@ -343,6 +392,7 @@ The two ranges for Rust overlap. The load varied between runs and the
 0.20 target remains unmet. A separate check alternated six calls per build
 to `python3 xiryu.py refine` on the above example using the Rust backend.
 All twelve returned REFINES with exit 0. The median fell from 0.299 to 0.276 s.
+The later rotation above measured 0.382 s for this command under higher load [R].
 
 After suppressing solver statistics, the three-run acceptance measurement
 described above took 23.432 s in Python (23.271–23.681 s) and 19.792 s in
@@ -351,6 +401,23 @@ A separate comparison alternated the order of the two Rust builds over three
 pairs of `tests/run_tests.py -p test_refine.py` runs. The median went from
 20.224 to 19.478 s with 28 tests passing and no skips throughout. Load
 varied during the comparison [R].
+
+On 2026-12-13, after the polling change, three alternating runs gave 30.511 s
+in Python (30.366–43.867 s) and 28.602 s in Rust (28.327–36.247 s), 0.94, under
+load average 16–26. Before the change, three runs under load average 7–8 gave
+23.895 s and 20.315 s (0.85) [R].
+
+**#53 metric.** #53 replaced the `test_refine` criterion with the native /
+Python CLI ratio of `refine-cli` above, measured on the fixed example with
+alternating runs. The `test_refine` ratio is kept as a reference value. The
+module's wall time is that of `test_finite_state_oracle` (24.1 s in Python and
+19.8 s in Rust; the next test took 3.3 s). On four CPUs, the two passes of its
+independent Python oracle took 14.8 s in both modes: 65 % of the Python test
+and 80 % of the Rust test. Computing decisions took 7.8 s in Python and 3.75 s
+in Rust. Even with decisions taking no time in Rust, the ratio cannot fall
+below 14.8 / (14.8 + 7.8) = 0.65, so 0.20 is out of reach while the oracle
+stays in the module [R]. The oracle stays: it is the independent check of the
+decisions.
 
 The 608-pair `test_finite_state_oracle` determined the module's wall time in
 a separate profile before the change. On four CPUs this one test took
@@ -365,7 +432,7 @@ Original Phase 3 audit before #53:
 | 6-pillar structure audit in Rust, thread-parallel | partial | `src/structure.rs`: `solve_cnf_batch` (parallel CaDiCaL + kernel) and `structure_bfs` (BFS + iterative Tarjan, trap / deadlock summaries). The pillars' CNF generation and verdict assembly remain in `xiryu-forge/structure_audit.py` (2,791 lines), which calls those two RPCs. |
 | Stuttering refinement and counterexample replay in Rust | partial | `src/refine.rs` compiles and solves all 1-step obligations; `xiryu-forge/refine.py` still parses the mapping, replays every SAT witness and formats output. |
 | Acceptance: `test_structure_audit`, `test_refine` all pass | done | Both are in `--fast`: 645/645 in both modes. Also run alone: `test_structure_audit.py` 19/19 and `test_refine.py` 28/28 ok, skipped=0, in both modes (3 runs each). |
-| Acceptance: `test_refine` time ≤ 1/5 | not met | `tests/run_tests.py -p test_refine.py`, 28/28 ok, skipped=0 in both modes: Python 24.2 s, Rust 28.3 s (Rust/Python 1.17; load average 4–14, spread < 5 %). An earlier run under load average 50–105 gave 109.5 s vs 92.0 s with a 2× spread [R]; even its most Rust-favourable pairing (44.5 s vs 109.5 s, 0.41) is above 1/5. |
+| Acceptance: `test_refine` time ≤ 1/5 | replaced (#53); reference value | Replaced by the native / Python CLI `refine` ratio, 0.026 on 2026-12-13 (`--only refine-cli --repeat 6`). The independent oracle takes 65–80 % of the module, so the ratio cannot fall below 0.65 (see "#53 metric" above). On 2026-12-13: 0.85 under load average 7–8 and 0.94 under 16–26 [R]. Audit: `tests/run_tests.py -p test_refine.py`, 28/28 ok, skipped=0 in both modes: Python 24.2 s, Rust 28.3 s (Rust/Python 1.17; load average 4–14, spread < 5 %). An earlier run under load average 50–105 gave 109.5 s vs 92.0 s with a 2× spread [R]; even its most Rust-favourable pairing (44.5 s vs 109.5 s, 0.41) is above 1/5. |
 | (CLI) native `xiryu refine` / `xiryu structure` | not done | The native binary delegates both to `xiryu.py` (README cli-coverage table, `tests/test_cli_coverage.py`). Follow-up B. |
 
 ### Phase 4: declarative TOML DSFL engine and `meta`

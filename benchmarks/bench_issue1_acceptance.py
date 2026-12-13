@@ -15,6 +15,9 @@ Measures the quantitative acceptance criteria of Issue #1 that `bench_rust_forge
   tests     Phase 1/3 wall time of `tests/run_tests.py -p <module>` (test_encoder_differential,
                      test_refine, test_structure_audit, test_domain_tv).
   gate      Phase 1  `xiryu.py domain check sql_migration` (full live gate, default sizes).
+  refine-cli Phase 3 (#53) `refine` on `examples/refine/{design.xry,requirements.xry,map.txt}`:
+                     wall time of the native `xiryu` binary vs `python3 xiryu.py` with the pure
+                     Python backend. Both must print `REFINES` and exit 0. Reports native / Python.
 
 Every measurement runs in a fresh subprocess with either `XIRYU_REQUIRE_RUST_FORGE=1` (rust) or
 `XIRYU_NO_RUST_FORGE=1` (python), is repeated `--repeat` times (default 3), and the median / min /
@@ -26,6 +29,9 @@ Usage:
   python3 benchmarks/bench_issue1_acceptance.py                 # everything (tens of minutes)
   python3 benchmarks/bench_issue1_acceptance.py --only cnf,tv,explore --repeat 3
   python3 benchmarks/bench_issue1_acceptance.py --json out.json
+
+The refine-cli native side runs `xiryu-forge-rs/target/release/xiryu` directly; its `xiryu.py` side
+is the pure Python CLI. Every other measurement uses the two backend modes above.
 
 Needs: release builds of xiryu-kernel and xiryu-forge-rs (`cargo build --release`), the example
 harness (`cargo build --release --example cnf_throughput` in xiryu-forge-rs), and cadical
@@ -46,6 +52,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 FORGE_RS = REPO / "xiryu-forge-rs"
+NATIVE_XIRYU = FORGE_RS / "target" / "release" / ("xiryu" + (".exe" if os.name == "nt" else ""))
 CNF_HARNESS = FORGE_RS / "target" / "release" / "examples" / ("cnf_throughput" + (".exe" if os.name == "nt" else ""))
 
 # --- workloads --------------------------------------------------------------------------------
@@ -296,12 +303,34 @@ def bench_gate(repeat: int, results: dict) -> None:
     print(f"gate domain check sql_migration  py {_fmt(sp)} | rs {_fmt(sr)} | x{sp['median'] / sr['median']:.2f}", flush=True)
 
 
+def bench_refine_cli(repeat: int, results: dict) -> None:
+    """Issue #53 metric: native `xiryu refine` / Python CLI `xiryu.py refine` on the fixed example."""
+    if not NATIVE_XIRYU.is_file():
+        raise SystemExit(f"missing {NATIVE_XIRYU}: run `cargo build --release` in xiryu-forge-rs")
+    ex = REPO / "examples" / "refine"
+    args = ["refine", str(ex / "design.xry"), str(ex / "requirements.xry"), str(ex / "map.txt")]
+    cmds = {"python": [sys.executable, "xiryu.py", *args], "rust": [str(NATIVE_XIRYU), *args]}
+
+    def run(mode: str) -> tuple[float, str]:
+        dt, last = _wall(cmds[mode], mode)
+        if last != "REFINES":
+            raise RuntimeError(f"refine ({mode}) printed {last!r}, expected 'REFINES'")
+        return dt, last
+
+    all_runs = _interleaved(repeat, run)
+    per = {("python_cli" if mode == "python" else "native"): {"time": _stats([dt for dt, _ in runs]), "summary": runs[-1][1]}
+           for mode, runs in all_runs.items()}
+    sp, sn = per["python_cli"]["time"], per["native"]["time"]
+    results["refine_cli:examples/refine"] = {**per, "native_over_python": sn["median"] / sp["median"]}
+    print(f"refine-cli examples/refine        py-cli {_fmt(sp)} | native {_fmt(sn)} | native/py {sn['median'] / sp['median']:.3f}", flush=True)
+
+
 def main() -> None:
     if len(sys.argv) >= 2 and sys.argv[1] == "--worker":
         print(json.dumps(worker(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)))
         return
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--only", default="cnf,tv,explore,tests,gate")
+    ap.add_argument("--only", default="cnf,tv,explore,tests,gate,refine-cli")
     ap.add_argument("--repeat", type=int, default=3)
     ap.add_argument("--tests", default="test_encoder_differential.py,test_refine.py,test_structure_audit.py,test_domain_tv.py")
     ap.add_argument("--explore", default="aflow_11f_2c,aflow_13f_2c,aflow_16f_2c",
@@ -322,6 +351,8 @@ def main() -> None:
         bench_tests(a.tests.split(","), a.repeat, results)
     if "gate" in only:
         bench_gate(a.repeat, results)
+    if "refine-cli" in only:
+        bench_refine_cli(a.repeat, results)
     if a.json:
         a.json.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
 
