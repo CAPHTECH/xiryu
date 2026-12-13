@@ -90,37 +90,7 @@ class ArchiveE2ETest(unittest.TestCase):
     def test_archive_passes_all_phases(self):
         self.assertEqual(e2e.run_e2e(self.archive, REPO, quick=True), [])
 
-    def test_emulated_runs_the_stand_ins_and_says_so(self):
-        # release.yml's Rosetta 2 run: the approval_flow gate is replaced by its `--case` stand-ins, which
-        # run for real here (they are not heavy, so --quick keeps them), and the swap is listed as a note.
-        gate = ["domain", "check", "--count", "60", "--fresh-count", "30", "approval_flow"]
-        stand_ins = [["domain", "check", "--case", "2026:0", "approval_flow"],
-                     ["domain", "check", "--case", "2026:1", "approval_flow"]]
-        real, ran = e2e._run, []
-
-        def record(exe, argv, *a, **k):
-            if isinstance(exe, Path):
-                ran.append(list(argv))
-            return real(exe, argv, *a, **k)
-
-        for emulated in (True, False):
-            with self.subTest(emulated=emulated), mock.patch.object(e2e, "_run", record):
-                ran.clear()
-                notes: list[str] = []
-                probs = e2e.run_e2e(self.archive, REPO, phases="C", quick=True, notes=notes, emulated=emulated)
-                self.assertEqual(probs, [])
-                reduced = [n for n in notes if n.startswith("phase C: reduced coverage (--emulated)")]
-                if emulated:
-                    self.assertEqual([a for a in ran if a in stand_ins], stand_ins)
-                    self.assertEqual(len(reduced), 1, notes)
-                    self.assertIn(f"`xiryu {' '.join(gate)}` not run", reduced[0])
-                else:  # the native platforms keep their checks; --quick only leaves out the heavy gate
-                    self.assertEqual([a for a in ran if a in stand_ins], [])
-                    self.assertEqual(reduced, [], notes)
-                self.assertNotIn(gate, ran)
-
-    def test_emulated_never_drops_the_gate_on_native_runs(self):
-        # Without --emulated (every native platform), phase C plans the full approval_flow gate.
+    def test_phase_c_runs_the_full_gate_unless_quick(self):
         gate = ["domain", "check", "--count", "60", "--fresh-count", "30", "approval_flow"]
         real, ran = e2e._run, []
 
@@ -133,6 +103,8 @@ class ArchiveE2ETest(unittest.TestCase):
             return real(exe, argv, *a, **k)
 
         with mock.patch.object(e2e, "_run", record):
+            e2e.run_e2e(self.archive, REPO, phases="C", quick=True)
+            self.assertEqual(ran, [])
             e2e.run_e2e(self.archive, REPO, phases="C")
         self.assertEqual(ran, [gate])
 
@@ -268,7 +240,7 @@ class DelegationHandsArchiveKernelsTest(unittest.TestCase):
             env.update({"XIRYU_HOME": str(home), "XIRYU_PYTHON": sys.executable})
 
             def ran(exe=bindir / "xiryu", **extra):
-                p = subprocess.run([str(exe), "refine", "a", "b", "c"], env={**env, **extra}, cwd=root,
+                p = subprocess.run([str(exe), "trace", "check", "b", "c"], env={**env, **extra}, cwd=root,
                                    capture_output=True, text=True, timeout=60)
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                 return p.stdout.splitlines()
@@ -294,19 +266,17 @@ class DelegationHandsArchiveKernelsTest(unittest.TestCase):
 
 
 class WorkflowWiringTest(unittest.TestCase):
-    """release.yml runs the archive E2E on every native platform and darwin-x86_64 under Rosetta 2;
+    """release.yml runs the archive E2E natively on every release platform.
     ci.yml runs its full suites (macOS arm64 included) only when started by hand (QA). No workflow is scheduled."""
 
     def test_wiring(self):
         wf = REPO / ".github" / "workflows"
         rel = (wf / "release.yml").read_text(encoding="utf-8")
         ci = (wf / "ci.yml").read_text(encoding="utf-8")
-        self.assertEqual(rel.count('python tests/archive_e2e.py "$a" --home .'), 2)
-        # Only the Rosetta 2 step trades the approval_flow gate for its stand-ins.
-        self.assertEqual(rel.count("tests/archive_e2e.py"), 2)
-        self.assertEqual(rel.count('python tests/archive_e2e.py "$a" --home . --emulated'), 1)
-        self.assertIn("if: matrix.platform == 'darwin-x86_64'", rel)
-        self.assertIn("arch -x86_64 /usr/bin/true", rel)
+        self.assertEqual(rel.count('python tests/archive_e2e.py "$a" --home .'), 1)
+        self.assertEqual(rel.count("tests/archive_e2e.py"), 1)
+        self.assertNotIn("--emulated", rel)
+        self.assertNotIn("native_exec", rel)
         for text in (rel, ci):
             self.assertNotIn("schedule:", text)
         try:
@@ -335,12 +305,9 @@ class WorkflowWiringTest(unittest.TestCase):
             self.assertIn('grep -Fq "skipped=0"', step["run"])
         steps = yaml.safe_load(rel)["jobs"]["build"]["steps"]
         smoke = next(s for s in steps if s.get("name", "").startswith("Smoke-test archive"))
-        self.assertEqual(smoke["if"], "matrix.native_exec")
-        self.assertIn("tests/archive_e2e.py", smoke["run"])
-        self.assertNotIn("--emulated", smoke["run"])
-        rosetta = next(s for s in steps if s.get("name", "").startswith("Archive E2E under Rosetta 2"))
-        self.assertEqual(rosetta["if"], "matrix.platform == 'darwin-x86_64'")
-        self.assertIn('python tests/archive_e2e.py "$a" --home . --emulated', rosetta["run"])
+        self.assertNotIn("if", smoke)
+        self.assertIn('python tests/archive_e2e.py "$a" --home .', smoke["run"])
+        self.assertNotIn("--quick", smoke["run"])
 
 
 if __name__ == "__main__":

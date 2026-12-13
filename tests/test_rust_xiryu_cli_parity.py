@@ -176,6 +176,15 @@ class RustXiryuCliParityTest(unittest.TestCase):
                 exact_stdout=False,
             )
 
+    def test_domain_help_explains_cache(self) -> None:
+        p = _run_py(["domain", "--help"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("cached", p.stdout)
+        p = _run_py(["domain", "verify", "--help"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("--no-cache", p.stdout)
+        self.assertNotIn("live gate summary", p.stdout)
+
     def test_prove_extract_sql_extract_and_init_parity(self) -> None:
         rs_bin = _find_native_xiryu()
         self._assert_cli_parity(["prove", "--equiv", "p -> q", "not p or q"])
@@ -206,6 +215,8 @@ class RustXiryuCliParityTest(unittest.TestCase):
                 p2 = _run_rs(rs_bin, ["domain", "init", str(rs_out), "--template", tmpl, "--name", f"dom_{tmpl}"])
                 self.assertEqual(p1.returncode, 0, p1.stderr)
                 self.assertEqual(p2.returncode, 0, p2.stderr)
+                self.assertIn(f"[domain-init] Next: python3 xiryu.py domain check {py_out}", p1.stdout.splitlines())
+                self.assertIn(f"[domain-init] Next: xiryu domain check {rs_out}", p2.stdout.splitlines())
                 self.assertEqual(rs_out.read_text(encoding="utf-8"), py_out.read_text(encoding="utf-8"))
             self._assert_cli_parity(["domain", "init", str(td_path / "rs_workflow.toml")], exact_stdout=False)
 
@@ -294,6 +305,7 @@ class RustXiryuCliParityTest(unittest.TestCase):
             dsl_file = work / "w.dsl"
             dsl_file.write_text("mode bmc\nhorizon 2\nstates a, b\ninitial a\nroles u\ntransition go: a -> b by u\nforbid state == b\n", encoding="utf-8")
 
+            (work / "map.txt").write_text("x := x\n", encoding="utf-8")
             # Empty PATH and no XIRYU_HOME / XIRYU_KERNEL / XIRYU_TT -> proves sibling discovery & zero Python!
             env_zero_py = {
                 "PATH": "",
@@ -307,6 +319,8 @@ class RustXiryuCliParityTest(unittest.TestCase):
             for args, exp_rc in (
                 (["--version"], 0),
                 (["check", str(xry_file)], 0),
+                (["refine", "s.xry", "s.xry", "map.txt"], 0),
+                (["structure", "s.xry"], 0),
                 (["check", "--domain", "workflow", str(dsl_file)], 1),
                 (["prove", "--equiv", "a and b", "b and a"], 0),
                 (["domain", "list"], 0),
@@ -323,7 +337,7 @@ class RustXiryuCliParityTest(unittest.TestCase):
                 self.assertEqual(p.returncode, exp_rc, f"standalone zero-py failed on {args!r}: out={p.stdout}\nerr={p.stderr}")
 
             # Escape hatch when Python/checkout missing must fail closed with clear exit 2
-            esc = _run_rs(solo_xiryu, ["structure", str(xry_file)], cwd=work, env=env_zero_py)
+            esc = _run_rs(solo_xiryu, ["trace", "check", str(xry_file)], cwd=work, env=env_zero_py)
             self.assertEqual(esc.returncode, 2)
             self.assertIn("[xiryu] ERROR:", esc.stderr)
 
@@ -388,13 +402,52 @@ class RustXiryuCliParityTest(unittest.TestCase):
             # Escape hatch must NOT execute cwd/xiryu.py
             esc = _run_rs(
                 solo_xiryu,
-                ["refine", "a", "b", "c"],
+                ["trace", "check", "b", "c"],
                 cwd=evil_cwd,
                 env=env_clean,
             )
             self.assertEqual(esc.returncode, 2)
             self.assertNotIn("PWNED_FROM_CWD", esc.stdout + esc.stderr)
 
+
+
+class DomainNewNameWarningTest(unittest.TestCase):
+    """Issue #75: `domain new NAME --declarative` warns (identically in xiryu.py and the native binary) when the
+    generated TOML declares another `[domain] name` than NAME, since the gate reports that name; no warning when
+    they agree."""
+
+    def test_generated_name_mismatch_is_warned(self) -> None:
+        rs_bin = _find_native_xiryu()
+        template = REPO / "xiryu-forge" / "declarative_templates" / "workflow.toml"  # [domain] name = "workflow"
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            req = t / "req.md"
+            req.write_text("A workflow.\n", encoding="utf-8")
+            llm = t / "llm.py"
+            llm.write_text(f"import sys\nsys.stdin.read()\nprint(open({str(template)!r}, encoding='utf-8').read())\n",
+                           encoding="utf-8")
+            llm_cmd = f'"{sys.executable}" "{llm}"'
+            for name, warned in (("my_flow2", True), ("workflow", False)):
+                outs = {}
+                for impl, exe in (("python", [sys.executable, str(XIRYU_PY)]), ("native", [str(rs_bin)])):
+                    dest = t / f"{impl}-{name}.toml"
+                    p = subprocess.run(
+                        [*exe, "domain", "new", name, str(req), "--declarative", "-o", str(dest), "--llm-cmd", llm_cmd],
+                        cwd=str(REPO), capture_output=True, text=True, encoding="utf-8", timeout=600,
+                    )
+                    with self.subTest(impl=impl, name=name):
+                        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                        warn = [ln for ln in p.stdout.splitlines() if ln.startswith("[domain-forge] WARNING:")]
+                        if warned:
+                            self.assertEqual(warn, [
+                                "[domain-forge] WARNING: the generated TOML declares domain name 'workflow', not the "
+                                f"requested '{name}'; the gate above checked it under that name "
+                                f"(fix `[domain] name` in {dest} or regenerate)"
+                            ])
+                        else:
+                            self.assertEqual(warn, [])
+                    outs[impl] = [ln.replace(str(t / f"{impl}-"), "<dest>-") for ln in warn]
+                self.assertEqual(outs["python"], outs["native"])
 
 if __name__ == "__main__":
     unittest.main()

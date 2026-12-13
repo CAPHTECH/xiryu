@@ -18,7 +18,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import EXAMPLES, REPO, requires_cadical, requires_kernel  # noqa: E402
+from helpers import EXAMPLES, REPO, make_python_exe, requires_cadical, requires_kernel, run_cli  # noqa: E402
 
 import bmc_compiler as bc  # noqa: E402
 import declarative_domain as dd  # noqa: E402
@@ -99,6 +99,47 @@ class RustForgeContractTest(unittest.TestCase):
 @requires_kernel
 @requires_rust_forge
 class VerifyAndTVParityTest(unittest.TestCase):
+    def test_kernel_confirmation_for_core_structure_and_translation_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            kernel = make_python_exe(
+                Path(td), "kernel",
+                "import os, sys\n"
+                "if sys.argv[1:] == ['--protocol']:\n"
+                "    print('xiryu-kernel protocol 2')\n"
+                "    sys.exit(0)\n"
+                "sys.stdin.buffer.read()\n"
+                "sys.stdout.write(os.environ['KERNEL_OUTPUT'])\n"
+                "sys.exit(int(os.environ['KERNEL_EXIT']))\n",
+            )
+            spec = Path(td) / "safe.xry"
+            spec.write_text("mode bmc\nsteps 1\nvar a\ninit not a\naction stay: true => (next.a <-> a)\nforbid a\n", encoding="utf-8")
+            for mode in ("python", "rust"):
+                with _backend(mode):
+                    for output, code, accepted in (
+                        ("VERIFIED\n", 0, True),
+                        ("log\n  VERIFIED (UNSAT)  \r\nend\n", 0, True),
+                        ("", 0, False),
+                        ("NOT VERIFIED\n", 0, False),
+                        ("VERIFIED\n", 1, False),
+                    ):
+                        env = dict(os.environ, XIRYU_KERNEL=str(kernel), KERNEL_OUTPUT=output, KERNEL_EXIT=str(code))
+                        with self.subTest(mode=mode, output=output, code=code, command="structure"):
+                            p = run_cli("structure", str(spec), "--checks", "determinism", env=env)
+                            self.assertEqual(p.returncode, 0 if accepted else 4, p.stdout + p.stderr)
+                            self.assertIn("Result: PASS" if accepted else "Result: REJECTED", p.stdout)
+                        for args, rejected in (
+                            ([str(spec)], 4),
+                            (["--domain", "cluster", "examples/infra/rolling_deploy_safe.dsl"], 2),
+                        ):
+                            with self.subTest(mode=mode, output=output, code=code, args=args):
+                                p = run_cli("check", *args, env=env)
+                                self.assertEqual(p.returncode, 0 if accepted else rejected, p.stdout + p.stderr)
+                                self.assertEqual("Result: VERIFIED" in p.stdout, accepted, p.stdout + p.stderr)
+                                if not accepted and rejected == 4:
+                                    self.assertIn("Result: REJECTED", p.stdout)
+                                if not accepted and rejected == 2:
+                                    self.assertIn("Init", p.stdout + p.stderr)
+
     def test_verify_spec_parity_across_all_modes_and_outcomes(self) -> None:
         cases = [
             (
@@ -291,6 +332,68 @@ class ExplicitExploreParityTest(unittest.TestCase):
             rs_ltl = domain_tv.explore_ltl(sem_ltl)
         self.assertEqual((rs_ltl.status, rs_ltl.depth, rs_ltl.states), (py_ltl.status, py_ltl.depth, py_ltl.states))
         self.assertEqual(rs_ltl.status, "VERIFIED")
+
+    def test_packed_states_match_python_on_aflow_and_past_64_bits(self) -> None:
+        # Issue #52: Rust packs a state into one u64 when the value fields fit and keeps
+        # Vec<usize> otherwise. Both readings must give Python's verdict, depth and state count
+        # (the count at a violation depends on the successor order), on both sides of 64 bits.
+        ref = domain_engine._load_module(REPO / "domains/approval_flow/reference.py", "_parity52_ref")
+
+        def aflow(viol: bool) -> str:
+            # tests/test_domain_tv.py::_large_spec shape with 3 flags (fin reachable at depth 12 if `viol`).
+            lines = ["horizon 12", "states s0, s1, s2, s3, sink", "initial s0", "roles r, auditor",
+                     "flags f0, f1, f2", "counter c0 10", "counter c1 10"]
+            for i in range(4):
+                lines.append(f"transition mv{i}: s{i} -> s{(i + 1) % 4} by r")
+                for j in range(3):
+                    lines.append(f"transition st{i}_{j}: s{i} -> s{i} by r set f{j}")
+                    lines.append(f"transition cl{i}_{j}: s{i} -> s{i} by r clear f{j}")
+                for j in range(2):
+                    lines.append(f"transition in{i}_{j}: s{i} -> s{i} by r inc c{j}")
+                    lines.append(f"transition rs{i}_{j}: s{i} -> s{i} by r reset c{j}")
+            lines.append("transition fin: s3 -> sink by auditor when c0 == 8")
+            if not viol:
+                lines.append("deny auditor fin")
+            lines += ["assume c1 <= 9", "forbid_state sink", "forbid_flag f0 when f1 and c0 == 10 and c1 >= 10"]
+            return "\n".join(lines) + "\n"
+
+        def bools(n: int) -> domain_tv.BSemantics:
+            # n bools; only b0, b_{n-2}, b_{n-1} can be set; bad = b_{n-1} and b0.
+            def frame(j: int) -> list:
+                return ["or", ["and", ["cur", f"b{j}", False], ["next", f"b{j}", False]],
+                        ["and", ["cur", f"b{j}", True], ["next", f"b{j}", True]]]
+            movers = (0, n - 2, n - 1)
+            trans = [{"name": f"set{i}", "rel": ["and", ["cur", f"b{i}", False], ["next", f"b{i}", True]]
+                      + [frame(j) for j in range(n) if j != i]} for i in movers]
+            return domain_tv.parse_semantics({
+                "mode": "bmc", "horizon": 3,
+                "vars": [{"name": f"b{i}", "kind": "bool"} for i in range(n)],
+                "init": ["and"] + [["cur", f"b{i}", False] for i in range(n)],
+                "assume": True, "bad": ["and", ["cur", f"b{n - 1}", True], ["cur", "b0", True]],
+                "transitions": trans,
+            })
+
+        cases = [
+            ("aflow viol", domain_tv.parse_semantics(json.loads(json.dumps(ref.semantics(aflow(True)))))),
+            ("aflow safe", domain_tv.parse_semantics(json.loads(json.dumps(ref.semantics(aflow(False)))))),
+            ("64 bools (packed)", bools(64)),
+            ("65 bools (Vec fallback)", bools(65)),
+        ]
+        got: dict[tuple[str, str], tuple] = {}
+        for label, sem in cases:
+            for fn in (domain_tv.explore, domain_tv.explore_induction, domain_tv.explore_ltl):
+                with _backend("python"):
+                    py = fn(sem)
+                with _backend("rust"):
+                    rs = fn(sem)
+                key = (label, fn.__name__)
+                got[key] = (rs.status, rs.depth, rs.states)
+                self.assertEqual(got[key], (py.status, py.depth, py.states), key)
+        # The cases reach what they are meant to reach (so the parity above is not vacuous).
+        self.assertEqual(got[("aflow viol", "explore")][:2], ("VIOLATION", 12))
+        self.assertEqual(got[("aflow safe", "explore_induction")][0], "VERIFIED")
+        self.assertEqual(got[("64 bools (packed)", "explore")][:2], ("VIOLATION", 2))
+        self.assertEqual(got[("65 bools (Vec fallback)", "explore")][:2], ("VIOLATION", 2))
 
     def test_gate_fingerprint_tracks_rust_forge_backend(self) -> None:
         files = domain_engine._read_domain_tree(REPO / "domains" / "approval_flow")

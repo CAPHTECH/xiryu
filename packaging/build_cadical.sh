@@ -5,9 +5,7 @@
 #
 #   linux    run inside an Alpine (musl) container: fully static (`g++ -static`), so the
 #            binary runs on any Linux kernel without a matching glibc (old distros, Alpine).
-#   darwin   universal (arm64 + x86_64) Mach-O linked only against system libc++/libSystem,
-#            with a fixed minimum macOS version; one build serves both darwin archives and
-#            configure's hello-world probe runs natively on either runner architecture.
+#   darwin   arm64 Mach-O linked only against system libc++/libSystem, minimum macOS 11.
 #   windows  MSYS2 UCRT64 `g++ -static` (same recipe as ci.yml's Windows jobs).
 #
 # The CaDiCaL revision is pinned by full commit SHA; packaging/THIRD_PARTY_LICENSES must
@@ -26,7 +24,7 @@ out="$2"
 
 case "$flavor" in
   linux|windows) cxx="g++ -static" ;;
-  darwin) cxx="clang++ -arch arm64 -arch x86_64 -mmacosx-version-min=11.0" ;;
+  darwin) cxx="clang++ -arch arm64 -mmacosx-version-min=11.0" ;;
   *)
     echo "unknown flavor: $flavor" >&2
     exit 2

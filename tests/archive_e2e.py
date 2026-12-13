@@ -27,9 +27,7 @@ C. --home: a clean copy of the checkout's Python sources (xiryu.py, xiryu-forge/
    same stdout (elapsed times normalized) and exit code as `python3 xiryu.py`. A delegated row without
    a real case: `<words> --help` must be delegated and print what `python3 xiryu.py <words> --help` does.
 
-`--phases` is a non-empty subset of ABC (default ABC). `--emulated` (release.yml's darwin-x86_64 run under
-Rosetta 2) runs the cheaper stand-ins of `EMULATED_SUBSTITUTES` in place of the full approval_flow gate of
-phase C and prints that reduced coverage as a note.
+`--phases` is a non-empty subset of ABC (default ABC).
 
 Exit 0 when every check holds, otherwise 1 with one line per problem. Standard library only.
 See docs/e2e-tests.en.md.
@@ -80,9 +78,7 @@ class Case:
     creates: str | None = None  # file (relative to the work dir) the run must write
     empty_stdout: bool = False
     compare: bool = False  # phase C: stdout and exit code must equal `python3 xiryu.py <argv>`
-    heavy: bool = False  # phase C: runs a Python DSFL gate (10-20 s on a cold gate cache); left out by --quick
-    # phase C with --emulated: run these cases in its place (EMULATED_SUBSTITUTES; listed in the notes)
-    emulated: tuple["Case", ...] | None = None
+    heavy: bool = False  # phase C: runs a Python DSFL gate, left out by --quick
 
 
 def native_cases(llm) -> dict[str, list[Case]]:
@@ -105,6 +101,8 @@ def native_cases(llm) -> dict[str, list[Case]]:
             Case(["prove", "--equiv", "a and b", "b and a"], 0, ("VERIFIED (ALL THEOREMS QED)",)),
             Case(["prove", "--equiv", "a or b", "b and a"], 1, ("[xiryu-tt] Result: REJECTED", "Counterexample:")),
         ],
+        "`refine`": [Case(["refine", "s.xry", "s.xry", "map.txt"], 0, ("REFINES",))],
+        "`structure`": [Case(["structure", "s.xry"], 0, ("[structure] Result: PASS",))],
         "`domain list`": [Case(["domain", "list"], 0, ("workflow: READY (built-in declarative template",))],
         "`domain check`": [Case(["domain", "check", "workflow"], 0, (f"{gate}: workflow",))],
         "`domain verify`": [Case(["domain", "verify", "workflow", "w.dsl"], 1, ("[xiryu] Result: VIOLATION",))],
@@ -136,8 +134,7 @@ def _unknown_domain(*argv: str) -> Case:
 FAIL_CLOSED: dict[str, Case | str] = {
     "`check --domain <Python DSFL>`": _unknown_domain("check", "--domain", "sql_migration", "x.sqlm"),
     "`check --json` / `check --json-out`": _no_checkout("check", "--json", "s.xry"),
-    "`refine`": _no_checkout("refine", "s.xry", "s.xry", "map.txt"),
-    "`structure`": _no_checkout("structure", "s.xry"),
+    "`structure --domain <Python DSFL>`": _unknown_domain("structure", "--domain", "approval_flow", "x.aflow"),
     "`trace check`": _no_checkout("trace", "check", "s.xry", "t_ok.json"),
     "`trace refine`": _no_checkout("trace", "refine", "s.xry", "obs.toml", "t_ok.json"),
     "`domain list` (checkout has Python DSFLs)": Case(["domain", "list"], 0, ("workflow: READY",)),
@@ -158,8 +155,10 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
         Case(["check", "--json-out", "o.json", "s.xry"], 0, ("[xiryu] Result: VERIFIED",), creates="o.json",
              compare=True),
     ],
-    "`refine`": [Case(["refine", "design.xry", "requirements.xry", "map.txt"], 0, ("REFINES",), compare=True)],
-    "`structure`": [Case(["structure", "approval.xry"], 0, ("[structure] Result: PASS",), compare=True)],
+    "`structure --domain <Python DSFL>`": [
+        Case(["structure", "--domain", "sql_migration", "--checks", "none", "soft_delete_fk_unsafe.sqlm"],
+             0, ("(domain: sql_migration, 1-step DRAT TV: PASS)", "[structure] Result: PASS"), compare=True, heavy=True),
+    ],
     "`trace check`": [
         Case(["trace", "check", "s.xry", "t_ok.json"], 0, ("CONFORMS",), compare=True),
         Case(["trace", "check", "--json", "s.xry", "t_bad.json"], 5, ('"status":"INVALID_TRACE"',), compare=True),
@@ -174,15 +173,7 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
         Case(["domain", "list"], 0, ("sql_migration", "approval_flow"), compare=True),
     ],
     "`domain check <Python DSFL>`": [
-        Case(["domain", "check", "--count", "60", "--fresh-count", "30", "approval_flow"], 0, ("PASSED",), heavy=True,
-             emulated=(
-                 Case(["domain", "check", "--case", "2026:0", "approval_flow"], 0,
-                      ("[domain] Case MATCH: approval_flow seed=2026 index=0 oracle=VERIFIED pipeline=VERIFIED",),
-                      compare=True),
-                 Case(["domain", "check", "--case", "2026:1", "approval_flow"], 0,
-                      ("[domain] Case MATCH: approval_flow seed=2026 index=1 oracle=VIOLATION pipeline=VIOLATION",),
-                      compare=True),
-             )),
+        Case(["domain", "check", "--count", "60", "--fresh-count", "30", "approval_flow"], 0, ("PASSED",), heavy=True),
     ],
     "`domain verify <Python DSFL>`": [
         Case(["domain", "verify", "sql_migration", "soft_delete_fk_unsafe.sqlm"], 1, ("VIOLATION",), compare=True,
@@ -191,18 +182,6 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
     "`domain new` (Python DSFL)": "writes domains/<name>/ and needs two LLM answers; phase B checks that the "
     "acceptance gate is delegated with its exit code",
 }
-# Why --emulated replaces the approval_flow gate (docs/e2e-tests.en.md, darwin-x86_64). That gate starts
-# ~27,000 xiryu-kernel / cadical processes (counted on Linux); under Rosetta 2 on the arm64 macOS runner the
-# run alone exceeded `_run`'s 600 s limit, while all of phase C takes 60-360 s on the native platforms.
-# The stand-ins delegate the same command and run one generated program each (VERIFIED, VIOLATION) through
-# translator, archive xiryu-kernel and cadical, compared with `python3 xiryu.py`. Not covered under
-# emulation: the full approval_flow gate (90 generated programs, fault injection) on the x86_64 archive.
-EMULATED_SUBSTITUTES = (
-    "the full approval_flow gate (`domain check --count 60 --fresh-count 30 approval_flow`, ~27,000 kernel / "
-    "solver processes) ran past the 600 s limit under Rosetta 2 in release.yml; the single-case runs "
-    "`domain check --case 2026:0|2026:1 approval_flow` take its place, and the live gate still runs through "
-    "`check --domain sql_migration`"
-)
 PHASE_C_DATA = {
     "examples/db/soft_delete_fk_unsafe.sqlm": "soft_delete_fk_unsafe.sqlm",
     "examples/refine/design.xry": "design.xry",
@@ -318,7 +297,7 @@ def generic_fail_closed(words: list[str]) -> Case:
 
 def _write_work(work: Path) -> None:
     work.mkdir(parents=True, exist_ok=True)
-    for name, text in (("s.xry", SPEC_OK), ("v.xry", SPEC_BAD), ("w.dsl", cov._DSL), ("t_ok.json", TRACE_OK),
+    for name, text in (("s.xry", SPEC_OK), ("map.txt", "x := x\n"), ("v.xry", SPEC_BAD), ("w.dsl", cov._DSL), ("t_ok.json", TRACE_OK),
                        ("t_bad.json", TRACE_BAD), ("req.md", "# Requirements\nA door opens and closes.\n"),
                        ("llm_xry.txt", LLM_XRY)):
         (work / name).write_text(text, encoding="utf-8")
@@ -391,6 +370,7 @@ def phase_b(dist: Path, exe: str, root: Path, readme: str) -> list[str]:
     work = root / "work_b"
     work.mkdir()
     (work / "s.xry").write_text(cov._SPEC, encoding="utf-8")
+    (work / "map.txt").write_text("x := x\n", encoding="utf-8")
     (work / "w.dsl").write_text(cov._DSL, encoding="utf-8")
     (work / "req.md").write_text("# Requirements\nA door opens and closes.\n", encoding="utf-8")
     (work / "llm.py").write_text(cov._FAKE_LLM, encoding="utf-8")
@@ -410,7 +390,7 @@ def phase_b(dist: Path, exe: str, root: Path, readme: str) -> list[str]:
 
 
 def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: list[str],
-            quick: bool = False, emulated: bool = False, log=None) -> list[str]:
+            quick: bool = False, log=None) -> list[str]:
     clean = root / "checkout"
     clean.mkdir()
     shutil.copy2(home / "xiryu.py", clean / "xiryu.py")
@@ -426,20 +406,16 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: li
     env = _env(python=True, extra={"XIRYU_HOME": str(clean), "XIRYU_PYTHON": sys.executable})
     ref_env = dict(env, XIRYU_KERNEL=str(dist / f"xiryu-kernel{exe}"), XIRYU_TT=str(dist / f"xiryu-tt{exe}"),
                    XIRYU_CADICAL=str(dist / f"cadical{exe}"))
-    for label in explicit:
-        lst = REAL_DELEGATED[label]
+    # Retain the real archive-vs-Python comparison after these commands moved to phase A.
+    parity = {
+        "`refine`": [Case(["refine", "design.xry", "requirements.xry", "map.txt"], 0, ("REFINES",), compare=True)],
+        "`structure`": [Case(["structure", "approval.xry"], 0, ("[structure] Result: PASS",), compare=True)],
+    }
+    for label in [*explicit, *parity]:
+        lst = parity[label] if label in parity else REAL_DELEGATED[label]
         if isinstance(lst, str):
             continue
-        todo: list[Case] = []
         for case in lst:
-            if emulated and case.emulated:
-                notes.append(f"phase C: reduced coverage (--emulated): `xiryu {' '.join(case.argv)}` not run; "
-                             f"ran {['xiryu ' + ' '.join(c.argv) for c in case.emulated]} instead: "
-                             f"{EMULATED_SUBSTITUTES}")
-                todo += case.emulated
-            else:
-                todo.append(case)
-        for case in todo:
             if quick and case.heavy:
                 continue
             _clear(work, case)
@@ -479,11 +455,10 @@ def _inside_checkout(path: Path) -> Path | None:
 
 
 def run_e2e(archive: Path, home: Path | None = None, phases: str = "ABC", readme: str | None = None,
-            log=None, quick: bool = False, notes: list[str] | None = None, emulated: bool = False) -> list[str]:
+            log=None, quick: bool = False, notes: list[str] | None = None) -> list[str]:
     """All problems found (empty = the archive passed). `phases`: a non-empty subset of "ABC".
     `readme` overrides README.md (fault injection); `quick` leaves out the phase C cases that run a
-    live Python DSFL gate (the --fast suite does); `emulated` runs the `Case.emulated` stand-ins in
-    place of their case (release.yml's Rosetta 2 run) and lists that in `notes`."""
+    live Python DSFL gate (the --fast suite does)."""
     if not phases or set(phases) - set("ABC"):
         raise ValueError(f"phases must be a non-empty subset of ABC, got {phases!r}")
     archive = archive.resolve()
@@ -507,7 +482,7 @@ def run_e2e(archive: Path, home: Path | None = None, phases: str = "ABC", readme
         todo = [("A", lambda: phase_a(dist, exe, root, text, notes))]
         if home is not None:
             todo += [("B", lambda: phase_b(dist, exe, root, text)),
-                     ("C", lambda: phase_c(dist, exe, root, text, home.resolve(), notes, quick, emulated, log))]
+                     ("C", lambda: phase_c(dist, exe, root, text, home.resolve(), notes, quick, log))]
         elif set(phases) - {"A"}:
             probs.append("phases B and C need --home (a xiryu checkout)")
         for name, fn in todo:
@@ -531,14 +506,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--home", type=Path, help="xiryu checkout for phases B and C (delegated commands)")
     ap.add_argument("--phases", default="ABC")
     ap.add_argument("--quick", action="store_true", help="leave out the live Python DSFL gate runs of phase C")
-    ap.add_argument("--emulated", action="store_true",
-                    help="the archive runs under emulation (Rosetta 2): phase C runs the cheaper stand-ins of "
-                    "the full approval_flow gate and prints that reduced coverage as a note")
     args = ap.parse_args(argv)
     if not args.phases or set(args.phases) - set("ABC"):
         ap.error(f"--phases must be a non-empty subset of ABC, got {args.phases!r}")
-    probs = run_e2e(args.archive, args.home, args.phases, log=lambda m: print(m, flush=True), quick=args.quick,
-                    emulated=args.emulated)
+    probs = run_e2e(args.archive, args.home, args.phases, log=lambda m: print(m, flush=True), quick=args.quick)
     for p in probs:
         print(f"[archive-e2e] PROBLEM: {p}", file=sys.stderr)
     if not probs:

@@ -1,0 +1,958 @@
+//! Native refinement command. The solver certifies UNSAT. Replay SAT from concrete
+//! states and the original mapping recipes before printing a counterexample.
+use super::*;
+use crate::cnf::{eval_ast, make_or, BoolAst, DeclKind, Val};
+use crate::refine::{run_refine, RefineRequest};
+use crate::xry_parser::{IntAst, StateExpr};
+use std::collections::BTreeMap;
+
+enum Recipe {
+    Bool(BoolAst),
+    Int(IntAst),
+    Cases(Vec<(BoolAst, String)>),
+}
+struct Mapping {
+    recipes: Vec<Recipe>,
+    rank: Option<IntAst>,
+    dd: Option<Domain>,
+    rd: Option<Domain>,
+}
+fn mapping(
+    design: &Spec,
+    req: &Spec,
+    file: &str,
+    text: &str,
+    dd: Option<Domain>,
+    rd: Option<Domain>,
+) -> Result<(Mapping, Vec<BoolAst>), String> {
+    let parser = StateExpr::new(design, "mapping", Some(file));
+    let mut recipes = BTreeMap::new();
+    let mut predicates = vec![BoolAst::Const(false); req.num_atoms];
+    let mut rank = None;
+    for (i, raw) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        let n = i + 1;
+        let raw = raw.split('#').next().unwrap().trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let err = |msg: &str| format!("{file}:{n}: {msg}");
+        let (name, rhs) = raw
+            .split_once(":=")
+            .filter(|(_, r)| !r.trim().is_empty())
+            .ok_or_else(|| err("Expected `<requirement variable> := <expression>`"))?;
+        let (name, rhs) = (name.trim(), rhs.trim());
+        let name = rd
+            .as_ref()
+            .and_then(|dom| {
+                dom.decl
+                    .decls
+                    .iter()
+                    .find(|v| display_name(v) == name || v.domain_name == name)
+            })
+            .map_or(name, |v| v.xry_name.as_str());
+        let decl = req.decls.iter().find(|d| d.name == name);
+        if name == "@rank" || (name == "rank" && decl.is_none()) {
+            if rank.is_some() {
+                return Err(err("Duplicate ranking function `rank`"));
+            }
+            if rhs.split_whitespace().next() == Some("case") {
+                return Err(err("case is only allowed for enum mappings; expected an integer expression for `rank`"));
+            }
+            rank = Some(parser.integer(&expr(dd.as_ref(), rhs, true).map_err(|e| err(&e))?, n)?);
+            continue;
+        }
+        let d = decl.ok_or_else(|| err(&format!("Unknown requirement variable '{name}'")))?;
+        if recipes.contains_key(name) {
+            return Err(err(&format!("Duplicate mapping for '{name}'")));
+        }
+        let recipe = match d.kind {
+            DeclKind::Bool => {
+                if rhs
+                    .strip_prefix("case")
+                    .is_some_and(|x| x.trim_start().starts_with('('))
+                {
+                    return Err(err(
+                        "case is only allowed for enum mappings; expected a boolean expression",
+                    ));
+                }
+                let expr =
+                    parser.boolean(&expr(dd.as_ref(), rhs, false).map_err(|e| err(&e))?, n)?;
+                predicates[d.atom_slots[0]] = expr.clone();
+                Recipe::Bool(expr)
+            }
+            DeclKind::Int => {
+                let expr =
+                    parser.integer(&expr(dd.as_ref(), rhs, true).map_err(|e| err(&e))?, n)?;
+                for (v, &idx) in d.values.iter().zip(&d.atom_slots) {
+                    let Val::Int(k) = v else {
+                        return Err(err("Expected integer domain"));
+                    };
+                    predicates[idx] =
+                        parser.compare("==", &expr, &IntAst::Const(i128::from(*k)), n)?;
+                }
+                Recipe::Int(expr)
+            }
+            DeclKind::Enum => {
+                let source = rhs
+                    .strip_prefix("case")
+                    .filter(|x| x.starts_with(char::is_whitespace))
+                    .ok_or_else(|| err("Expected `case (<condition>) -> <value> | ...`"))?;
+                let mut branches = vec![];
+                for branch in source.split('|') {
+                    let (cond, val) = branch
+                        .rsplit_once("->")
+                        .map(|(c, v)| (c.trim(), v.trim()))
+                        .filter(|(c, _)| c.starts_with('(') && c.ends_with(')'))
+                        .ok_or_else(|| err("Expected `(<condition>) -> <value>`"))?;
+                    let val = enum_name(rd.as_ref(), name, val, true);
+                    if !d.values.contains(&Val::Enum(val.clone())) {
+                        return Err(err(&format!("Unknown enum value '{val}' for '{name}'")));
+                    }
+                    branches.push((
+                        parser.boolean(&expr(dd.as_ref(), cond, false).map_err(|e| err(&e))?, n)?,
+                        val.to_owned(),
+                    ));
+                }
+                for (v, &idx) in d.values.iter().zip(&d.atom_slots) {
+                    predicates[idx] = make_or(
+                        branches
+                            .iter()
+                            .filter(|(_, s)| v == &Val::Enum(s.clone()))
+                            .map(|(c, _)| c.clone())
+                            .collect(),
+                    );
+                }
+                Recipe::Cases(branches)
+            }
+        };
+        recipes.insert(name, recipe);
+    }
+    let mut missing: Vec<_> = req
+        .decls
+        .iter()
+        .filter(|d| !recipes.contains_key(d.name.as_str()))
+        .map(|d| label(rd.as_ref(), &d.name))
+        .collect();
+    if !missing.is_empty() {
+        missing.sort();
+        return Err(format!(
+            "{file}: Missing mapping for: {}",
+            missing.join(", ")
+        ));
+    }
+    Ok((
+        Mapping {
+            recipes: req
+                .decls
+                .iter()
+                .map(|d| recipes.remove(d.name.as_str()).unwrap())
+                .collect(),
+            rank,
+            dd,
+            rd,
+        },
+        predicates,
+    ))
+}
+
+fn atoms(spec: &Spec, state: &[Val]) -> Result<Vec<bool>, String> {
+    if state.len() != spec.decls.len() {
+        return Err("refine: incomplete state".into());
+    }
+    let mut bits = vec![false; spec.num_atoms];
+    for (d, v) in spec.decls.iter().zip(state) {
+        if let Val::Bool(b) = v {
+            bits[d.atom_slots[0]] = *b
+        } else {
+            let vi = d
+                .values
+                .iter()
+                .position(|x| x == v)
+                .ok_or("refine: invalid value")?;
+            bits[d.atom_slots[vi]] = true;
+        }
+    }
+    Ok(bits)
+}
+fn display(spec: &Spec, values: Vec<String>, dom: Option<&Domain>) -> String {
+    let fields: BTreeMap<_, _> = spec
+        .decls
+        .iter()
+        .map(|d| label(dom, &d.name))
+        .zip(values)
+        .collect();
+    format!(
+        "{{{}}}",
+        fields
+            .into_iter()
+            .map(|(k, v)| format!("{k:?}: {v}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+fn show(spec: &Spec, state: &[Val], dom: Option<&Domain>) -> String {
+    display(
+        spec,
+        spec.decls
+            .iter()
+            .zip(state)
+            .map(|(d, v)| {
+                if let Val::Enum(x) = v {
+                    format!("{:?}", enum_name(dom, &d.name, x, false))
+                } else {
+                    v.to_json().to_json_string()
+                }
+            })
+            .collect(),
+        dom,
+    )
+}
+struct Image {
+    bits: Vec<bool>,
+    valid: bool,
+    text: String,
+}
+impl Mapping {
+    fn evaluate(&self, r: &RefineRequest, state: &[Val], cur: &[bool]) -> Result<Image, String> {
+        let mut bits = vec![false; r.req.num_atoms];
+        let mut valid = true;
+        let mut values = vec![];
+        for (d, recipe) in r.req.decls.iter().zip(&self.recipes) {
+            values.push(match recipe {
+                Recipe::Bool(expr) => {
+                    let b = eval_ast(expr, cur, None, None)?;
+                    bits[d.atom_slots[0]] = b;
+                    b.to_string()
+                }
+                Recipe::Int(expr) => {
+                    let k = expr.evaluate(&r.design, state)?;
+                    if let Some(i) = d
+                        .values
+                        .iter()
+                        .position(|v| matches!(v,Val::Int(j) if i128::from(*j)==k))
+                    {
+                        bits[d.atom_slots[i]] = true;
+                    } else {
+                        valid = false;
+                    }
+                    k.to_string()
+                }
+                Recipe::Cases(branches) => {
+                    let mut hits = vec![];
+                    for (v, &idx) in d.values.iter().zip(&d.atom_slots) {
+                        for (c, label) in branches {
+                            if matches!(v,Val::Enum(s) if s==label) && eval_ast(c, cur, None, None)?
+                            {
+                                bits[idx] = true;
+                                hits.push(format!(
+                                    "{:?}",
+                                    enum_name(self.rd.as_ref(), &d.name, label, false)
+                                ));
+                                break;
+                            }
+                        }
+                    }
+                    if hits.len() == 1 {
+                        hits.remove(0)
+                    } else {
+                        valid = false;
+                        format!("{{\"matches\": [{}]}}", hits.join(", "))
+                    }
+                }
+            });
+        }
+        Ok(Image {
+            bits,
+            valid,
+            text: display(&r.req, values, self.rd.as_ref()),
+        })
+    }
+}
+fn holds(exprs: &[BoolAst], s: &[bool], next: Option<&[bool]>) -> Result<bool, String> {
+    for e in exprs {
+        if !eval_ast(e, s, next, None)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+fn step(spec: &Spec, s: &[bool], next: &[bool], name: Option<&str>) -> Result<bool, String> {
+    if !holds(&spec.transitions, s, Some(next))? {
+        return Ok(false);
+    }
+    if spec.actions.is_empty() {
+        return Ok(name.is_none() || name == Some("trans"));
+    }
+    for a in &spec.actions {
+        if name.is_some_and(|n| a.name != n) {
+            continue;
+        }
+        if eval_ast(&a.guard, s, Some(next), None)? && eval_ast(&a.effect, s, Some(next), None)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+fn replay(
+    r: &RefineRequest,
+    m: &Mapping,
+    name: &str,
+    trace: &[Vec<Val>],
+) -> Result<String, String> {
+    let (kind, act) = match name.split_once('(') {
+        Some((k, a)) => (k, a.strip_suffix(')')),
+        None => (name, None),
+    };
+    let d = &r.design;
+    let q = &r.req;
+    let fail =
+        || format!("refine: internal error: SAT model did not replay as a violation of {name}");
+    if trace.len() != if act.is_some() { 2 } else { 1 } {
+        return Err(fail());
+    }
+    let states: Vec<_> = trace
+        .iter()
+        .map(|st| atoms(d, st))
+        .collect::<Result<_, _>>()?;
+    let cur = &states[0];
+    if act.is_some() && !step(d, cur, &states[1], act)? {
+        return Err(fail());
+    }
+    let mut images = vec![];
+    let mut ranks = vec![];
+    let violated = match kind {
+        "DRuleInit" => holds(&d.inits, cur, None)? && !holds(&d.rules, cur, None)?,
+        "DRuleStep" => holds(&d.rules, cur, None)? && !holds(&d.rules, &states[1], None)?,
+        _ => {
+            for (s, bits) in trace.iter().zip(&states) {
+                if !holds(&d.rules, bits, None)? {
+                    return Err(fail());
+                }
+                let img = m.evaluate(r, s, bits)?;
+                if !img.valid && kind != "MapTotal" {
+                    return Err(fail());
+                }
+                images.push(img);
+                if matches!(kind, "RankNonNeg" | "StutterDecreases") {
+                    ranks.push(m.rank.as_ref().ok_or_else(fail)?.evaluate(d, s)?)
+                }
+            }
+            let abstract_cur = &images[0].bits;
+            match kind {
+                "MapTotal" => !images[0].valid,
+                "Init" => holds(&d.inits, cur, None)? && !holds(&q.inits, abstract_cur, None)?,
+                "Rule" => !holds(&q.rules, abstract_cur, None)?,
+                "Step" => {
+                    *abstract_cur != images[1].bits
+                        && !step(q, abstract_cur, &images[1].bits, None)?
+                }
+                "RankNonNeg" => ranks[0] < 0,
+                "StutterDecreases" => *abstract_cur == images[1].bits && ranks[1] >= ranks[0],
+                _ => return Err(fail()),
+            }
+        }
+    };
+    if !violated {
+        return Err(fail());
+    }
+    let shown = act
+        .and_then(|n| m.dd.as_ref()?.decl.actions.iter().find(|a| a.xry_name == n))
+        .map_or_else(|| name.to_string(), |a| format!("{kind}({})", a.label));
+    let mut lines = vec![format!("REFINEMENT VIOLATION: {shown}")];
+    for (i, (state, label)) in trace.iter().zip(["s", "s'"]).enumerate() {
+        lines.push(format!("  {label} = {}", show(d, state, m.dd.as_ref())));
+        if let Some(img) = images.get(i) {
+            lines.push(format!("  map({label}) = {}", img.text))
+        }
+        if let Some(rank) = ranks.get(i) {
+            lines.push(format!("  rank({label}) = {rank}"))
+        }
+    }
+    if kind == "DRuleInit" {
+        lines.push("  This initial state does not satisfy the design rules.".into())
+    }
+    if kind == "DRuleStep" {
+        lines.push("  Design rules are not inductive; strengthen them with an inductive invariant, or revise the initial states or transitions.".into())
+    }
+    Ok(lines.join("\n"))
+}
+
+// A guard gap proves a deadlock directly. Otherwise enumerate candidate pre-states,
+// using a second certified query to find a post-state or prove its absence.
+fn deadlock(
+    cfg: &SolverConfig,
+    r: &RefineRequest,
+    m: &Mapping,
+    terminal: &BoolAst,
+    limit: usize,
+) -> Result<Option<String>, String> {
+    use crate::solver::{solve_and_certify, SolveOutcome};
+    let d = &r.design;
+    let query = |exprs: &[BoolAst], fixed: Option<&[bool]>| -> Result<Option<Vec<Val>>, String> {
+        let cnf = crate::refine::deadlock_cnf(d, exprs, fixed)?;
+        match solve_and_certify(cfg, &cnf).map_err(|e| e.message().to_string())? {
+            SolveOutcome::Unsat(_) => Ok(None),
+            SolveOutcome::Rejected(detail) => Err(format!(
+                "refine: DeadlockFree: no certified verdict (REJECTED): {detail}"
+            )),
+            SolveOutcome::Sat(model) => Ok(Some(cnf.decode_state(&d.decls, &model, cnf.steps)?)),
+        }
+    };
+    let report = |s: &[Val], bits: &[bool]| -> Result<Option<String>, String> {
+        let image = m.evaluate(r, s, bits)?;
+        if !image.valid {
+            return Err("refine: non-total map after proving MapTotal".into());
+        }
+        Ok(Some(format!("REFINEMENT VIOLATION: DeadlockFree\n  s = {}\n  map(s) = {}\n  This legal non-terminal design state has no valid post-state.",show(d,s,m.dd.as_ref()),image.text)))
+    };
+    let mut outer = vec![BoolAst::Not(Box::new(terminal.clone()))];
+    if !d.actions.is_empty() {
+        let mut miss = outer.clone();
+        miss.extend(
+            d.actions
+                .iter()
+                .map(|a| BoolAst::Not(Box::new(a.guard.clone()))),
+        );
+        if let Some(s) = query(&miss, None)? {
+            let cur = atoms(d, &s)?;
+            if !holds(&d.rules, &cur, None)? || !holds(&miss, &cur, None)? {
+                return Err("refine: guard witness did not replay".into());
+            }
+            return report(&s, &cur);
+        }
+    }
+    for _ in 0..limit {
+        let Some(s) = query(&outer, None)? else {
+            return Ok(None);
+        };
+        let cur = atoms(d, &s)?;
+        if !holds(&d.rules, &cur, None)? || !holds(&outer, &cur, None)? {
+            return Err("refine: deadlock outer witness did not replay".into());
+        }
+        let Some(t) = query(&[], Some(&cur))? else {
+            return report(&s, &cur);
+        };
+        let next = atoms(d, &t)?;
+        if !holds(&d.rules, &next, None)? || !step(d, &cur, &next, None)? {
+            return Err("refine: deadlock inner witness did not replay".into());
+        }
+        let mut active = vec![false; d.num_atoms];
+        for e in &d.transitions {
+            mark_atoms(e, &mut active)
+        }
+        for a in &d.actions {
+            if eval_ast(&a.guard, &cur, Some(&next), None)?
+                && eval_ast(&a.effect, &cur, Some(&next), None)?
+            {
+                mark_atoms(&a.guard, &mut active);
+                mark_effect(d, &a.effect, &mut active)?;
+                break;
+            }
+        }
+        let mut vars: Vec<_> = d
+            .decls
+            .iter()
+            .filter(|v| v.atom_slots.iter().any(|&i| active[i]))
+            .collect();
+        vars.sort_by_key(|v| &v.name);
+        outer.push(make_or(
+            vars.into_iter()
+                .map(|v| {
+                    let i = v
+                        .atom_slots
+                        .iter()
+                        .copied()
+                        .find(|&i| cur[i])
+                        .unwrap_or(v.atom_slots[0]);
+                    BoolAst::Lit {
+                        positive: !cur[i],
+                        is_next: false,
+                        atom_idx: i,
+                    }
+                })
+                .collect(),
+        ));
+    }
+    Err(format!(
+        "refine: DeadlockFree CEGAR exceeded --max-states={limit}; no verdict"
+    ))
+}
+
+fn mark_atoms(expr: &BoolAst, active: &mut [bool]) {
+    match expr {
+        BoolAst::Lit { atom_idx, .. } => active[*atom_idx] = true,
+        BoolAst::Not(e) => mark_atoms(e, active),
+        BoolAst::Imp(a, b) | BoolAst::Iff { lhs: a, rhs: b, .. } => {
+            mark_atoms(a, active);
+            mark_atoms(b, active)
+        }
+        BoolAst::And(es) | BoolAst::Or(es) => {
+            for e in es {
+                mark_atoms(e, active)
+            }
+        }
+        _ => {}
+    }
+}
+// Only a single-variable conjunct that permits every unchanged value can
+// be dropped. DRuleStep has already established preservation of all rules.
+fn mark_effect(d: &Spec, e: &BoolAst, active: &mut [bool]) -> Result<(), String> {
+    if let BoolAst::And(items) = e {
+        for a in items {
+            mark_effect(d, a, active)?
+        }
+        return Ok(());
+    }
+    let mut used = vec![false; d.num_atoms];
+    mark_atoms(e, &mut used);
+    let mut vars = d
+        .decls
+        .iter()
+        .filter(|v| v.atom_slots.iter().any(|&i| used[i]));
+    if let (Some(v), None) = (vars.next(), vars.next()) {
+        let mut bits = vec![false; d.num_atoms];
+        let mut frame = true;
+        for k in 0..v.values.len().max(2) {
+            for (j, &idx) in v.atom_slots.iter().enumerate() {
+                bits[idx] = j == k
+            }
+            frame &= eval_ast(e, &bits, Some(&bits), None)?;
+        }
+        if frame {
+            return Ok(());
+        }
+    }
+    for (x, b) in active.iter_mut().zip(used) {
+        *x |= b
+    }
+    Ok(())
+}
+
+fn pullback(e: &BoolAst, preds: &[BoolAst]) -> Result<BoolAst, String> {
+    use BoolAst::*;
+    let rec = |x: &BoolAst| pullback(x, preds);
+    Ok(match e {
+        Const(_) => e.clone(),
+        Lit {
+            atom_idx,
+            positive,
+            is_next: false,
+        } => {
+            let base = preds[*atom_idx].clone();
+            if *positive {
+                base
+            } else {
+                Not(Box::new(base))
+            }
+        }
+        Lit { .. } | ActionTaken { .. } => {
+            return Err("refine --check-liveness: expected a state predicate".into())
+        }
+        Not(a) => Not(Box::new(rec(a)?)),
+        And(es) => And(es.iter().map(rec).collect::<Result<_, _>>()?),
+        Or(es) => Or(es.iter().map(rec).collect::<Result<_, _>>()?),
+        Imp(a, b) => Imp(Box::new(rec(a)?), Box::new(rec(b)?)),
+        Iff { lhs, rhs, negated } => Iff {
+            lhs: Box::new(rec(lhs)?),
+            rhs: Box::new(rec(rhs)?),
+            negated: *negated,
+        },
+    })
+}
+
+fn lasso(
+    r: &RefineRequest,
+    m: &Mapping,
+    trace: &[Vec<Val>],
+    back: usize,
+) -> Result<String, String> {
+    let d = &r.design;
+    let fail = "refine: internal error: Liveness lasso did not replay";
+    if trace.len() < 2 || back >= trace.len() - 1 || trace.last() != trace.get(back) {
+        return Err(fail.into());
+    }
+    let mut states = vec![];
+    let mut images = vec![];
+    let mut lines = vec![
+        "REFINEMENT VIOLATION: Liveness".into(),
+        format!("  Lasso trace (loop back to step {back}):"),
+    ];
+    for (i, s) in trace.iter().enumerate() {
+        let cur = atoms(d, s)?;
+        if !holds(&d.rules, &cur, None)? || (i == 0 && !holds(&d.inits, &cur, None)?) {
+            return Err(fail.into());
+        }
+        let img = m.evaluate(r, s, &cur)?;
+        if !img.valid {
+            return Err(fail.into());
+        }
+        lines.push(format!(
+            "  step {i}: s = {} | map(s) = {}",
+            show(d, s, m.dd.as_ref()),
+            img.text
+        ));
+        states.push(cur);
+        images.push(img.bits);
+    }
+    for edge in states.windows(2) {
+        if !step(d, &edge[0], &edge[1], None)? {
+            return Err(fail.into());
+        }
+    }
+    let occurs = |e: &BoolAst| -> Result<bool, String> {
+        for edge in states[back..].windows(2) {
+            let (a, b) = (&edge[0], &edge[1]);
+            if d.actions.is_empty() && eval_ast(e, a, Some(b), None)? {
+                return Ok(true);
+            }
+            for act in &d.actions {
+                if step(d, a, b, Some(&act.name))? && eval_ast(e, a, Some(b), Some(&act.name))? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    };
+    for j in &d.justices {
+        if !occurs(j)? {
+            return Err(fail.into());
+        }
+    }
+    for (en, tk) in &d.compassions {
+        if occurs(en)? && !occurs(tk)? {
+            return Err(fail.into());
+        }
+    }
+    let absent = |goal: &BoolAst, from: usize| -> Result<bool, String> {
+        for img in &images[from..] {
+            if eval_ast(goal, img, None, None)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    for goal in &r.req.eventuallies {
+        if absent(goal, 0)? {
+            return Ok(lines.join("\n"));
+        }
+    }
+    for (trig, goal) in &r.req.always_eventuallies {
+        for i in 0..images.len() - 1 {
+            if eval_ast(trig, &images[i], None, None)? && absent(goal, i.min(back))? {
+                return Ok(lines.join("\n"));
+            }
+        }
+    }
+    Err(fail.into())
+}
+
+fn liveness(
+    cfg: &SolverConfig,
+    r: &RefineRequest,
+    m: &Mapping,
+    max: Option<usize>,
+) -> Result<Option<String>, String> {
+    let mut spec = r.design.clone();
+    spec.mode = Mode::LtlComplete;
+    spec.forbids.clear();
+    let pull = |e: &BoolAst| pullback(e, &r.mapping_predicates);
+    spec.eventuallies = r
+        .req
+        .eventuallies
+        .iter()
+        .map(pull)
+        .collect::<Result<_, _>>()?;
+    spec.always_eventuallies = r
+        .req
+        .always_eventuallies
+        .iter()
+        .map(|(a, b)| Ok((pull(a)?, pull(b)?)))
+        .collect::<Result<_, String>>()?;
+    let start = spec.steps.max(1).max(r.req.steps);
+    let end = max.unwrap_or(start.max(16));
+    for k in start.min(end)..=end {
+        spec.steps = k;
+        let res = verify_spec(cfg, &spec).map_err(|e| e.message().to_string())?;
+        match res.status {
+            "VERIFIED" => return Ok(None),
+            "VIOLATION" => {
+                return lasso(
+                    r,
+                    m,
+                    res.trace.as_deref().ok_or("missing trace")?,
+                    res.loop_start.ok_or("missing loop start")?,
+                )
+                .map(Some)
+            }
+            "REJECTED" => {
+                return Err(format!(
+                    "refine: Liveness: no certified verdict (REJECTED): {}",
+                    res.detail
+                ))
+            }
+            "INCONCLUSIVE" if k < end => continue,
+            "VACUOUS" if res.phase == "fair_run" && k < end => continue,
+            _ => {
+                return Err(format!(
+                    "refine: Liveness: {} at steps={k} ({}): {}",
+                    res.status, res.phase, res.detail
+                ))
+            }
+        }
+    }
+    Err("refine: liveness budget exhausted".into())
+}
+
+use super::decl_expr::{display_name, to_xry_expr};
+use xiryu_decl_ir::{DeclarativeSchema, DeclarativeSpec, VarValues};
+
+struct Domain {
+    schema: DeclarativeSchema,
+    decl: DeclarativeSpec,
+}
+fn schema(name: &str) -> Result<DeclarativeSchema, CliErr> {
+    xiryu_decl_ir::schema::load_declarative_schema_from_source(
+        &resolve_schema_source_arg(name),
+        domains_dir_if_present().as_deref(),
+        templates_dir_if_present().as_deref(),
+    )
+    .map_err(|e| {
+        CliErr::msg(format!(
+            "refine supports declarative .toml DSFLs: {}",
+            e.message
+        ))
+    })
+}
+fn input(
+    cfg: &SolverConfig,
+    path: &Path,
+    name: Option<&str>,
+) -> Result<(Spec, Option<Domain>), CliErr> {
+    use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
+    let Some(name) = name else {
+        return Ok((parse_xry_file(path)?, None));
+    };
+    let schema = schema(name)?;
+    let (base, source) = include_base_for_path(path);
+    let opts = ParseOptions {
+        base_dir: base.as_deref(),
+        source_name: source.as_deref(),
+        ..Default::default()
+    };
+    let decl = parse_declarative_spec(&schema, &read_utf8_file(path)?, &opts)
+        .map_err(|e| CliErr::spec(e.message))?;
+    let spec = crate::xry_parser::parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl))
+        .map_err(CliErr::spec)?;
+    let sem = xiryu_decl_semantics::build_semantics(&decl).map_err(|e| CliErr::spec(e.message))?;
+    let (sem, _) = crate::decl::sem_object_to_tv(&sem).map_err(CliErr::msg)?;
+    let tv =
+        crate::tv::validate_translation(cfg, &sem, &spec).map_err(|e| CliErr::msg(e.message()))?;
+    if tv.status != "PASS" {
+        return Err(CliErr::msg(format!("DOMAIN MISMATCH: 1-step translation validation failed on {} (declarative domain '{}'): {}",path.display(),schema.name,tv.reason)));
+    }
+    Ok((spec, Some(Domain { schema, decl })))
+}
+fn expr(dom: Option<&Domain>, raw: &str, int: bool) -> Result<String, String> {
+    match dom {
+        Some(d) => to_xry_expr(&d.decl, &d.schema, raw, int),
+        None => Ok(raw.to_owned()),
+    }
+}
+fn label(dom: Option<&Domain>, name: &str) -> String {
+    dom.and_then(|d| d.decl.decls.iter().find(|v| v.xry_name == name))
+        .map(display_name)
+        .unwrap_or_else(|| name.into())
+}
+fn enum_name(dom: Option<&Domain>, name: &str, value: &str, to_xry: bool) -> String {
+    if let Some(v) = dom.and_then(|d| d.decl.decls.iter().find(|v| v.xry_name == name)) {
+        if let (VarValues::Strings(d), VarValues::Strings(x)) = (&v.values, &v.xry_values) {
+            let (src, dst) = if to_xry { (d, x) } else { (x, d) };
+            if let Some(i) = src.iter().position(|s| s == value) {
+                return dst[i].clone();
+            }
+        }
+    }
+    value.to_owned()
+}
+pub(super) fn cmd_refine(args: &[String]) -> ExitCode {
+    if let Some(code) = super::help_scan::gate(args, &super::help_scan::REFINE) {
+        return code;
+    }
+    match run(args) {
+        Ok(Some(msg)) => {
+            println!("{msg}");
+            ExitCode::from(1)
+        }
+        Ok(None) => ExitCode::SUCCESS,
+        Err(e) => e.print_and_exit(),
+    }
+}
+fn run(args: &[String]) -> Result<Option<String>, CliErr> {
+    let mut files: Vec<&String> = vec![];
+    let (mut domain, mut design_domain, mut req_domain) = (None, None, None);
+    let (mut enabled, mut live) = (false, false);
+    let mut terminals = vec![];
+    let mut limit = 50000;
+    let mut steps = None;
+    let mut unknown = None;
+    let mut i = 0;
+    while i < args.len() {
+        let (flag, val) = split_flag(&args[i]);
+        match flag {
+            "--check-deadlock-free" | "--check-enabledness" | "--check-liveness"
+                if val.is_some() =>
+            {
+                return Err(CliErr::msg(format!(
+                    "argument {flag}: ignored explicit argument"
+                )))
+            }
+            "--" if val.is_none() => {
+                files.extend(&args[i + 1..]);
+                break;
+            }
+            "--domain" | "--design-domain" | "--req-domain" | "--terminal" => {
+                let value = take_opt_val(args, &mut i, val, flag)?;
+                if val.is_none()
+                    && value.starts_with('-')
+                    && value != "-"
+                    && value.parse::<f64>().is_err()
+                {
+                    return Err(CliErr::msg(format!(
+                        "argument {flag}: expected one argument"
+                    )));
+                }
+                match flag {
+                    "--domain" => domain = Some(value),
+                    "--design-domain" => design_domain = Some(value),
+                    "--req-domain" => req_domain = Some(value),
+                    _ => terminals.push(value),
+                }
+            }
+            "--max-states" => limit = take_state_i64(args, &mut i, val, flag)?,
+            "--liveness-steps" => steps = Some(take_state_i64(args, &mut i, val, flag)?),
+            "--check-deadlock-free" | "--check-enabledness" if val.is_none() => enabled = true,
+            "--check-liveness" if val.is_none() => live = true,
+            _ if flag.starts_with('-') && flag != "-" => {
+                unknown = Some(&args[i]);
+            }
+            _ => files.push(&args[i]),
+        }
+        i += 1;
+    }
+    if let Some(flag) = unknown {
+        return Err(CliErr::msg(format!("unrecognized arguments: {flag}")));
+    }
+    if files.len() != 3 {
+        return Err(CliErr::msg(
+            "refine requires design, requirements and mapping",
+        ));
+    }
+    if !enabled && !terminals.is_empty() {
+        return Err(CliErr::msg(
+            "--terminal requires --check-deadlock-free / --check-enabledness",
+        ));
+    }
+    if limit < 1 {
+        return Err(CliErr::msg("--max-states must be >= 1"));
+    }
+    if steps.is_some() && !live {
+        return Err(CliErr::msg("--liveness-steps requires --check-liveness"));
+    }
+    if steps.is_some_and(|n| n < 1) {
+        return Err(CliErr::msg("--liveness-steps must be >= 1"));
+    }
+    if let Some(name) = domain {
+        schema(name)?;
+    }
+    let cfg = SolverConfig {
+        cadical: find_cadical()?,
+        kernel: find_kernel("XIRYU_KERNEL", "xiryu-kernel")?,
+        threads: std::thread::available_parallelism().map_or(1, |v| v.get().min(8)),
+        skip_protocol_check: false,
+        cancel: None,
+        parent_cancel: None,
+    };
+    let (design, dd) = input(&cfg, Path::new(files[0]), design_domain.or(domain))?;
+    let (req, rd) = input(&cfg, Path::new(files[1]), req_domain.or(domain))?;
+    let terminal_parser = StateExpr::new(&design, "--terminal", None);
+    let terminal = make_or(
+        terminals
+            .iter()
+            .map(|s| terminal_parser.boolean(&expr(dd.as_ref(), s, false)?, 1))
+            .collect::<Result<_, String>>()
+            .map_err(CliErr::spec)?,
+    );
+    let (m, preds) = mapping(
+        &design,
+        &req,
+        files[2],
+        &read_utf8_file(Path::new(files[2]))?,
+        dd,
+        rd,
+    )
+    .map_err(CliErr::spec)?;
+    if live && !matches!(req.mode, Mode::Ltl | Mode::LtlComplete) {
+        return Err(CliErr::spec(format!(
+            "refine --check-liveness requires requirements with mode ltl or ltl_complete, not {}",
+            req.mode.as_str()
+        )));
+    }
+    if !live && !matches!(req.mode, Mode::Bmc | Mode::Induction) {
+        return Err(CliErr::spec(format!(
+            "requirements must use mode bmc or induction, not {}",
+            req.mode.as_str()
+        )));
+    }
+    let (rank_non_neg, rank_decreases) = if let Some(x) = &m.rank {
+        let (a, b) = StateExpr::new(&design, "mapping", Some(files[2]))
+            .rank(x)
+            .map_err(CliErr::spec)?;
+        (Some(a), Some(b))
+    } else {
+        (None, None)
+    };
+    let r = RefineRequest {
+        design,
+        req,
+        mapping_predicates: preds,
+        stop_on_first: true,
+        allow_ltl_req: live,
+        rank_non_neg,
+        rank_decreases,
+    };
+    let out = run_refine(&cfg, &r).map_err(|e| CliErr::msg(e.message()))?;
+    if out.vacuous {
+        return Err(CliErr::msg(
+            "refine: vacuous design: no legal initial state (init and rules are inconsistent)",
+        ));
+    }
+    if let Some(s) = out.init_state {
+        let cur = atoms(&r.design, &s).map_err(CliErr::msg)?;
+        if !holds(&r.design.rules, &cur, None).map_err(CliErr::msg)?
+            || !holds(&r.design.inits, &cur, None).map_err(CliErr::msg)?
+        {
+            return Err(CliErr::msg(
+                "refine: internal error: initial state SAT model did not replay",
+            ));
+        }
+    }
+    for result in out.results {
+        if let Some(trace) = result.trace {
+            return replay(&r, &m, &result.name, &trace)
+                .map(Some)
+                .map_err(CliErr::msg);
+        }
+    }
+    if enabled {
+        if let Some(msg) = deadlock(&cfg, &r, &m, &terminal, limit as usize).map_err(CliErr::msg)? {
+            return Ok(Some(msg));
+        }
+    }
+    if live {
+        if let Some(msg) = liveness(&cfg, &r, &m, steps.map(|n| n as usize)).map_err(CliErr::msg)? {
+            return Ok(Some(msg));
+        }
+    }
+    println!("REFINES");
+    Ok(None)
+}

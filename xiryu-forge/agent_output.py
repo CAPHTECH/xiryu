@@ -279,11 +279,14 @@ def check_hint(status: str, mode: str | None, phase: str | None) -> str | None:
 # ------------------------------------------------------------------ check --json
 def _attribute_violation(
     text: str, base_dir: Path | None, source_name: str | None, trace: list[dict], loop_start: int | None, kind: str
-) -> list[dict] | None:
+) -> tuple[list[dict] | None, str | None]:
     """Which properties the trace violates, with their `#:` annotations, by replaying the full
-    trace through the independent pure-Python trace checker. None = not attributed."""
+    trace through the independent pure-Python trace checker: (violated, annotation error).
+    violated None = not attributed; the annotation error (one line) is set when the `#:` annotations
+    do not parse, which is also what makes `trace check --from-cex` stop with ANNOTATION ERROR."""
     if kind == TRACE_KIND_COMPLETENESS:
-        return None
+        return None, None
+    import annotation_reader  # noqa: PLC0415
     import trace_check  # noqa: PLC0415 (lazy: heavy imports)
 
     cex = format_trace(trace, loop_start, "Counterexample Trace:", full=True)
@@ -296,11 +299,13 @@ def _attribute_violation(
             fmt="cex",
             check_init=(kind == TRACE_KIND_COUNTEREXAMPLE),
         )
-    except Exception:  # annotation / replay errors must not turn a verdict into an error
-        return None
+    except annotation_reader.AnnotationError as e:  # must not turn a verdict into an error, but is reported
+        return None, _printable(" ".join(str(e).split()))
+    except Exception:  # replay errors must not turn a verdict into an error
+        return None, None
     if rep.get("status") != "PROPERTY_VIOLATED":
-        return None
-    return rep.get("violated_properties")
+        return None, None
+    return rep.get("violated_properties"), None
 
 
 def _printable(x: str) -> str:
@@ -323,8 +328,22 @@ def check_result_record(
     kind = trace_kind(res.status, res.phase) if trace else None
     scope, unmodeled = scope_contract(res.status, res.mode, steps, res.phase, len(trace) if trace else None)
     violated: list[dict] | None = None
+    annotation_error: str | None = None
     if trace and kind != TRACE_KIND_COMPLETENESS and text is not None:
-        violated = _attribute_violation(text, base_dir, source_name, trace, res.loop_start, kind)
+        violated, annotation_error = _attribute_violation(text, base_dir, source_name, trace, res.loop_start, kind)
+    hint = check_hint(res.status, res.mode, res.phase)
+    if annotation_error is not None:
+        # Issue #75: say why `violated` is null, and do not send the agent to a `trace check --from-cex`
+        # that stops with ANNOTATION ERROR before the annotation is fixed. The verdict is unchanged.
+        print(
+            f"[xiryu] WARNING: {spec_label}: the violation is not attributed (`violated` is null): "
+            f"`#:` annotation error {annotation_error}",
+            file=sys.stderr,
+        )
+        hint = (
+            f"fix the `#:` annotation first ({annotation_error}), else `trace check --from-cex` stops with "
+            "ANNOTATION ERROR" + (f"; then {hint}" if hint else "")
+        )
     import runner  # noqa: PLC0415
 
     return {
@@ -339,7 +358,7 @@ def check_result_record(
         "unmodeled": unmodeled,
         "trace": trace_json(trace, res.loop_start, kind, full=full) if trace else None,
         "violated": violated,
-        "hint": check_hint(res.status, res.mode, res.phase),
+        "hint": hint,
         "error": None,
     }
 
@@ -400,6 +419,8 @@ def run_check_cli(
     records: list[dict] = []
     summary: list[tuple[str, str, int]] = []
     pending_error: BaseException | None = None
+    if file_out is not None:
+        check_json_out_writable(file_out)
 
     for spec_path in specs:
         label = _printable(str(spec_path))
@@ -435,9 +456,8 @@ def run_check_cli(
     doc = check_document(records)
     payload = dumps_compact(doc) + "\n"
     if file_out is not None:
-        out_path = Path(file_out)
+        out_path = _make_json_out_parent(file_out)
         try:
-            out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(payload, encoding="utf-8")
         except OSError as e:
             raise runner.XiryuError(f"cannot write {file_out}: {e.strerror or e}") from e
@@ -830,14 +850,59 @@ def domain_check_document(domain: str, records: list[dict]) -> dict:
     }
 
 
+def _make_json_out_parent(file_out: str) -> Path:
+    """Create the parent directories of `--json-out PATH`; an error names the directory that cannot be made."""
+    import runner  # noqa: PLC0415
+
+    out_path = Path(file_out)
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise runner.XiryuError(
+            f"cannot write {file_out}: cannot create directory {out_path.parent}: {e.strerror or e}"
+        ) from e
+    return out_path
+
+
+def check_json_out_writable(file_out: str) -> None:
+    """Fail (XiryuError, exit 2) before anything is checked or printed when `--json-out PATH` cannot be
+    written, so that no `[xiryu] Result:` line is printed by a run that then exits 2 (Issue #75).
+
+    PATH is opened for appending, which does not change an existing file; the file and the directories the
+    probe created are removed again, so a run that stops before its report leaves nothing behind. The final
+    write can still fail (e.g. a full disk); that stays an exit-2 error."""
+    import runner  # noqa: PLC0415
+
+    created_dirs: list[Path] = []
+    d = Path(file_out).parent
+    while d != d.parent and not d.exists():
+        created_dirs.append(d)  # deepest first
+        d = d.parent
+    out_path = Path(file_out)
+    existed = out_path.exists()
+    try:
+        _make_json_out_parent(file_out)
+        with out_path.open("a", encoding="utf-8"):
+            pass
+    except OSError as e:
+        raise runner.XiryuError(f"cannot write {file_out}: {e.strerror or e}") from e
+    finally:
+        try:
+            if not existed and out_path.is_file():
+                out_path.unlink()
+            for c in created_dirs:
+                c.rmdir()
+        except OSError:
+            pass
+
+
 def write_json_outputs(doc: dict, *, to_stdout: bool, file_out: str | None) -> None:
     import runner  # noqa: PLC0415
 
     payload = dumps_compact(doc) + "\n"
     if file_out is not None:
-        out_path = Path(file_out)
+        out_path = _make_json_out_parent(file_out)
         try:
-            out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(payload, encoding="utf-8")
         except OSError as e:
             raise runner.XiryuError(f"cannot write {file_out}: {e.strerror or e}") from e

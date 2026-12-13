@@ -23,15 +23,19 @@ EXAMPLE = ROOT / "examples/refine"
 DESIGN, REQ, MAP = ((EXAMPLE / name).read_text(encoding="utf-8") for name in ("design.xry", "requirements.xry", "map.txt"))
 
 
+def _run_refine(args):
+    return subprocess.run(
+        [sys.executable, str(ROOT / "xiryu.py"), "refine", *args],
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=False,
+    )
+
+
 def _cli(design=DESIGN, req=REQ, mapping=MAP, extra_args=()):
     with tempfile.TemporaryDirectory() as temp:
         files = tuple(Path(temp) / n for n in ("d.xry", "r.xry", "map.txt"))
         for path, text in zip(files, (design, req, mapping)):
             path.write_text(text, encoding="utf-8")
-        return subprocess.run(
-            [sys.executable, str(ROOT / "xiryu.py"), "refine", *extra_args, *files],
-            cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=False,
-        )
+        return _run_refine([*extra_args, *files])
 
 
 def _decisions(d, r, m):
@@ -457,24 +461,10 @@ expr = "{a} and {b}"
                 "authorized := both_ok(m_ok, f_ok) # expr macro in map.txt\n",
                 encoding="utf-8",
             )
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    str(ROOT / "xiryu.py"),
-                    "refine",
-                    "--design-domain",
-                    str(sp),
-                    "--req-domain",
-                    "state_machine",
-                    str(d_sm_file),
-                    str(r_file),
-                    str(m_sm_file),
-                ],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            proc = _run_refine([
+                "--design-domain", str(sp), "--req-domain", "state_machine",
+                str(d_sm_file), str(r_file), str(m_sm_file),
+            ])
             self.assertEqual(proc.returncode, 0, proc)
             self.assertEqual(proc.stdout, "REFINES\n")
 

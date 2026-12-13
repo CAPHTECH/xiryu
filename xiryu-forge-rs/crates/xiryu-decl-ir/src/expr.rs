@@ -1157,6 +1157,34 @@ fn parse_expr_inner(
     })
 }
 
+/// An integer state expression in a command-line obligation (no next state or actor).
+pub fn parse_state_integer(raw: &str, env: &ParseExprEnv<'_>) -> Result<IntExpr, ExprErr> {
+    let mut p = ParserState {
+        raw,
+        toks: tokenize_expr(raw, None, None)?,
+        pos: 0,
+        depth: 0,
+        ln: None,
+        file: None,
+        where_ctx: "state expression",
+        env,
+        allow_next: false,
+        allow_actor: false,
+        bound_vars: HashMap::new(),
+        macro_stack: Vec::new(),
+        modified_xry: HashSet::new(),
+        next_containers: HashSet::new(),
+        used_expr_macros: Vec::new(),
+        fresh_bv_counter: &mut 0,
+        existing_idents: HashSet::new(),
+    };
+    let value = p.parse_int_expr()?;
+    if p.pos != p.toks.len() {
+        return Err(p.err(format!("unexpected trailing token in integer expression {raw:?}")));
+    }
+    Ok(value)
+}
+
 enum TargetRef {
     Decl(usize),
     QueueEmpty(String),

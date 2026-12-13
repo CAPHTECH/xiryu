@@ -5,6 +5,7 @@ import ast
 import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,7 +21,7 @@ from helpers import (
     requires_cadical,
     requires_kernel,
     result_line,
-    run_cli,
+    run_cli as run_python_cli,
     speaks_protocol,
 )
 
@@ -33,6 +34,26 @@ import structure_audit  # noqa: E402
 
 
 STRUCTURE_RESULT_PREFIX = "[structure] Result: "
+
+
+def run_cli(*args: str, env: dict | None = None, timeout: int = 120,
+            solver_marker: Path | None = None) -> subprocess.CompletedProcess:
+    """Compare every existing CLI case, including the exact order and content of witnesses."""
+    py = run_python_cli(*args, env=env, timeout=timeout)
+    if solver_marker is not None:
+        # Give both CLIs the same real-sanity-then-bogus-proof solver.
+        solver_marker.unlink()
+    exe = "xiryu.exe" if sys.platform == "win32" else "xiryu"
+    native = REPO / "xiryu-forge-rs" / "target" / "release" / exe
+    if not native.is_file():
+        native = native.parent.parent / "debug" / exe
+    result = subprocess.run(
+        [str(native), *args], cwd=REPO, env=env, capture_output=True,
+        text=True, encoding="utf-8", timeout=timeout,
+    )
+    if (py.returncode, py.stdout) != (result.returncode, result.stdout):
+        raise AssertionError(f"structure mismatch for {args}:\nPython: {py}\nNative: {result}")
+    return py
 
 
 def _write_file(directory: Path, name: str, content: str) -> Path:
@@ -142,6 +163,18 @@ class SoundnessGatesTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
+    def test_option_precedence_and_relative_paths(self) -> None:
+        for args in (["--domain", "--help"], ["--strict=f", "--help"],
+                     ["--max-states", "bad", "-h"], ["--help=x"]):
+            with self.subTest(args=args):
+                self.assertEqual(run_cli("structure", *args).returncode, 2)
+        for value in ("1_0", "+10"):
+            with self.subTest(value=value):
+                proc = run_cli("structure", "./examples/refine/design.xry", "--checks", "none",
+                               "--max-states", "0", "--max-states", value)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertTrue(proc.stdout.startswith(f"[structure] Spec: {Path('examples/refine/design.xry')}\n"))
+
     def test_vacuous_xry_and_dsl_exit_3(self) -> None:
         vac_xry = _write_file(
             self.tmp,
@@ -194,7 +227,7 @@ class SoundnessGatesTest(unittest.TestCase):
         )
         env = os.environ.copy()
         env["XIRYU_CADICAL"] = str(bad_solver)
-        proc = run_cli("structure", str(spec_xry), env=env)
+        proc = run_cli("structure", str(spec_xry), env=env, solver_marker=calls_file)
         self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
         self.assertEqual(result_line(proc.stdout, STRUCTURE_RESULT_PREFIX), "REJECTED")
 
@@ -231,7 +264,7 @@ class SoundnessGatesTest(unittest.TestCase):
         )
         env2 = os.environ.copy()
         env2["XIRYU_CADICAL"] = str(empty_clause_solver)
-        proc_empty = run_cli("structure", str(res_spec), "--checks", "coverage", env=env2)
+        proc_empty = run_cli("structure", str(res_spec), "--checks", "coverage", env=env2, solver_marker=calls_file2)
         self.assertEqual(proc_empty.returncode, 4, proc_empty.stdout + proc_empty.stderr)
         self.assertEqual(result_line(proc_empty.stdout, STRUCTURE_RESULT_PREFIX), "REJECTED")
 

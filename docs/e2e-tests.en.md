@@ -41,7 +41,12 @@ vacuously. An explicit case is still the stronger check, so add one when you add
 canned non-Python LLM cannot give, and in phase C it would also write into the checkout. Phase B checks
 its delegation.
 
-Phase C found a bug, which this change fixes. When a delegated command ran from an unpacked archive with
+Since Issue #53, phase A runs `refine` and `structure` on `.xry` files without
+Python. Phase C retains the comparison with the Python CLI for both examples.
+The `structure --domain sql_migration` case uses a Python DSFL and still
+requires a checkout and the acceptance gate.
+
+Phase C originally found a bug in delegation. When a delegated command ran from an unpacked archive with
 `XIRYU_HOME` set to a plain checkout, the Python fallback could not find `xiryu-kernel` / `xiryu-tt`, and
 `check --json-out`, `refine` and `structure` exited 2 with `kernel binary not built`. The native binary now
 passes the kernels next to it to the fallback as `XIRYU_KERNEL` / `XIRYU_TT`, as it already did with
@@ -53,33 +58,29 @@ looks). A checkout with a build keeps using its own kernels, since the variables
 **Where it runs.** In `release.yml`, the smoke step runs it after `package_release.py smoke` on
 `linux-x86_64`, `linux-aarch64`, `darwin-aarch64` and `windows-x86_64`. The `--fast` suite runs it through
 `tests/test_archive_e2e.py` against an archive packed from the local build. That run uses `--quick`, which
-leaves out the three phase C runs that start a Python DSFL gate (10-20 s each with a cold gate cache).
+leaves out the three phase C runs that start a Python DSFL gate. With a cold gate cache, one such run takes
+from about 10 s to over a minute, depending on the gate and the host: `check --domain sql_migration` took 11 s
+on a 32-core Linux machine (one run, #76) and 21-35 s with 3 cores (#72); the 60/30 `approval_flow` gate took 63 s
+with 3 cores (#72). All four release targets run the full phase C, including the
+`domain check --count 60 --fresh-count 30 approval_flow` gate and its fault injection.
 
-**darwin-x86_64.** `macos-latest` is an arm64 runner. A separate step checks that the built binaries are
-x86_64 only (`lipo -archs`). It then runs the smoke test and this E2E under Rosetta 2, which it installs
-with `softwareupdate --install-rosetta` if it is missing. If Rosetta is not available, the step fails; it is
-not skipped. The step does not run on real x86_64 hardware: Rosetta translation is what it checks.
+**Historical Intel Mac runs.** Before macOS releases moved to Apple Silicon only, CI tested the
+Intel archive under Rosetta 2 on an arm64 runner. The full `approval_flow` gate, which started
+about 27,000 kernel and solver processes in a Linux measurement, exceeded the 600 s limit in three
+December 2026 release runs. The preceding run took 1015 s for phase C. The native platforms
+took 60–360 s. The reduced run substituted two generated `approval_flow` cases (2026:0 and 2026:1)
+for the full gate and retained the live `sql_migration` gate.
 
-**Reduced coverage under Rosetta 2 (`--emulated`).** This step runs the E2E with `--emulated`, which leaves
-out one phase C run: the full `domain check --count 60 --fresh-count 30 approval_flow` gate. That gate starts
-about 27,000 `xiryu-kernel` / `cadical` processes (counted on Linux). Under Rosetta 2 it alone ran past the
-600 s limit of a single E2E run in three release runs (December 2026); the run that passed before
-them needed 1015 s for all of phase C. On the native platforms all of phase C takes 60-360 s. In its place,
-`--emulated` runs `domain check --case 2026:0 approval_flow` (VERIFIED) and `domain check --case 2026:1
-approval_flow` (VIOLATION): the same delegated command, each running one generated program through the
-translator, the archive's `xiryu-kernel` and `cadical`, with stdout and exit code compared with
-`python3 xiryu.py`. The live gate still runs on the x86_64 archive through `check --domain sql_migration`
-and `domain verify sql_migration`. Not checked on the x86_64 archive: the full approval_flow gate (90
-generated programs and its fault injection); the other four platforms still run it. The run prints the
-swap as a `[archive-e2e] note: phase C: reduced coverage (--emulated): ...` line, and phase C prints the
-exit code and time of each of its runs. The other platforms do not pass `--emulated`. With `--emulated`,
-phase C took 298 s under Rosetta 2 (release run 48907040655).
+In release run 48907040655, reduced phase C took 298 s under Rosetta 2. The `sql_migration`
+`check` and `domain verify` runs took 118.4 s and 115.9 s respectively. On Linux, a cached
+second run took 0.66 s after an 11 s first run on 32 cores. The Rosetta run did not log stderr
+for successful commands, so the reason for the apparent lack of cache reuse is unknown.
 
 ## 2. macOS full suite (`ci.yml` `full-suite-macos`)
 
 This job is manual only (Actions → CI → Run workflow, `workflow_dispatch`), with no schedule. On `macos-latest`
-(arm64), it builds the same pinned universal CaDiCaL as the release archives with
-`packaging/build_cadical.sh darwin`. It runs the kernel tests and `cargo test --workspace` for Forge.
+(Apple Silicon), it builds the same pinned arm64 CaDiCaL as the macOS release archive with
+`sh packaging/build_cadical.sh darwin "$RUNNER_TEMP/xiryu-tools/cadical"`. It runs the kernel tests and `cargo test --workspace` for Forge.
 With `XIRYU_REQUIRE_RUST_FORGE=1` it runs the full Python suite, the Python DSFL gates and the
 differential suite. It then runs `tests/run_tests.py --fast` with `XIRYU_NO_RUST_FORGE=1`.
 
@@ -129,10 +130,10 @@ The loop runs through both `python3 xiryu.py` and the native binary (which hands
 | `test_archive_e2e` | archive without `xiryu-tt` | `archive: ... missing: ['xiryu-tt']` |
 | `test_archive_e2e` | `xiryu-tt` replaced by a script that passes the protocol handshake and refuses every proof | only the native `prove` row fails (exit 1, want 0) |
 | `test_archive_e2e` | README: a native row `domain gc` (no such command) / `domain init` flipped to delegated / a wrong demo exit code | `phase A native ... (generic)` (`domain gc --help` exits 2) / `phase A fail-closed ... (generic)` (`domain init` is not delegated) / `phase A demo: ...` |
-| `test_archive_e2e` | native binary without the kernel hand-off | `DelegationHandsArchiveKernelsTest` fails; phase C reports `check --json-out`, `refine` and `structure` exiting 2 |
+| `test_archive_e2e` | native binary without the kernel hand-off | `DelegationHandsArchiveKernelsTest` fails; phase C reports `check --json-out` exiting 2 (before #53, this also affected `refine` and `structure` on `.xry` files) |
 | `test_archive_e2e` | hand-off that ignores the checkout's own kernel build | `DelegationHandsArchiveKernelsTest` fails (the archive's `xiryu-tt` ran although the checkout has a debug build) |
 | `test_archive_e2e` | README rows a later change might add: `frobnicate` (no such command) / `trace frob` (delegated, but not a `xiryu.py` command) / `trace refine` (again) (real) | `frobnicate` fails the generic checks of phases A and C; `trace frob` fails phase C; the real row passes and is listed in the notes. With the phase C comparison disabled, or the phase A message requirement dropped, this test fails |
-| `test_archive_e2e` | `--emulated` that drops the approval_flow gate without running its `--case` stand-ins | `test_emulated_runs_the_stand_ins_and_says_so` fails (the stand-ins did not run) |
+| Historical Intel Mac archive test | reduced phase C omitted the two replacement `approval_flow` cases | `test_emulated_runs_the_stand_ins_and_says_so` failed |
 | `test_archive_e2e` | `domain extract -o` that prints success and exits 0 but writes nothing | a `phase A demo:` problem saying `domain extract` did not write the file, and the next demo step fails |
 | `test_agent_loop_e2e` | `check --json` result without `violated` | `LoopError: VIOLATION without a 'violated' property` |
 | `test_agent_loop_e2e` | counterexample trace missing its last step | `LoopError: counterexample not reproduced` (`trace check` says `CONFORMS`) |

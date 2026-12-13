@@ -219,6 +219,41 @@ class StaleTtTest(ProtocolHarness):
             self.assert_stale(code, out, err)
 
 
+@unittest.skipIf(os.name == "nt", "POSIX shell kernel stubs")
+class StaleMessageParityTest(unittest.TestCase):
+    """Issue #75: the native binary words a stale kernel like xiryu.py (`gave exit 0 and '...'`), not with Rust
+    Debug text (`gave exit Some(0)`), for both `xiryu-kernel` (`check`) and `xiryu-tt` (`prove`)."""
+
+    def test_native_and_python_messages_match(self):
+        import subprocess
+
+        native = next((p for p in (CLI.parent / "xiryu-forge-rs" / "target" / sub / "xiryu" for sub in ("release", "debug"))
+                       if p.is_file() and os.access(p, os.X_OK)), None)
+        if native is None:
+            self.skipTest("native xiryu binary not built")
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            spec = tmp / "s.xry"
+            spec.write_text(VERIFIED_SPEC, encoding="utf-8")
+            cases = [
+                ("XIRYU_KERNEL", "xiryu-kernel", ["check", str(spec)]),
+                ("XIRYU_TT", "xiryu-tt", ["prove", str(EXAMPLES / "poc_theorem/add_zero.xrytt")]),
+            ]
+            for var, tool, argv in cases:
+                stub = write_exe(tmp / f"old-{tool}", f"#!/bin/sh\necho '{tool} protocol 1'\nexit 0\n")
+                env = {**os.environ, var: str(stub)}
+                runs = {
+                    name: subprocess.run([*exe, *argv], capture_output=True, text=True, encoding="utf-8", env=env,
+                                         timeout=120)
+                    for name, exe in (("python", [sys.executable, str(CLI)]), ("native", [str(native)]))
+                }
+                with self.subTest(tool=tool):
+                    want = (f"{STALE} ({stub}: `--protocol` gave exit 0 and '{tool} protocol 1', "
+                            f"expected '{tool} protocol 2')\n")
+                    for name, r in runs.items():
+                        self.assertEqual((name, r.returncode, r.stdout, r.stderr), (name, 2, "", want))
+
+
 class RealKernelsAnswerTest(unittest.TestCase):
     @requires_kernel
     def test_kernel_protocol_line(self):

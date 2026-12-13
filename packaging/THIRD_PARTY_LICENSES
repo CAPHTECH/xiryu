@@ -30,8 +30,8 @@ CaDiCaL SAT solver  (bundled as `cadical` / `cadical.exe`)
 
 Source:   https://github.com/arminbiere/cadical
 Revision: f13d74439a5b5c963ac5b02d05ce93a8098018b8 (version 2.1.3), unmodified
-Build:    packaging/build_cadical.sh (Linux: static musl via Alpine; macOS: universal
-          arm64+x86_64; Windows: static MSYS2 UCRT64 g++)
+Build:    packaging/build_cadical.sh (Linux: static musl via Alpine; macOS: arm64;
+          Windows: static MSYS2 UCRT64 g++)
 License:  MIT
 
 MIT License

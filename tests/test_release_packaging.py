@@ -337,7 +337,7 @@ class SiblingCadicalDiscoveryTest(unittest.TestCase):
                     runner.find_cadical()
 
     def test_native_delegation_hands_sibling_cadical_to_python(self) -> None:
-        """`xiryu refine` delegates to Python; the bundled solver next to the native binary
+        """`xiryu trace` delegates to Python; the bundled solver next to the native binary
         must reach the Python runner via XIRYU_CADICAL unless the user set one."""
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -353,19 +353,19 @@ class SiblingCadicalDiscoveryTest(unittest.TestCase):
             )
             env = {k: v for k, v in os.environ.items() if not k.startswith("XIRYU_")}
             env.update({"XIRYU_HOME": str(REPO), "XIRYU_PYTHON": str(fake_py), "MARKER": str(marker)})
-            p = subprocess.run([str(bindir / "xiryu"), "refine", "a", "b"], env=env, cwd=root,
+            p = subprocess.run([str(bindir / "xiryu"), "trace", "check", "a", "b"], env=env, cwd=root,
                                capture_output=True, text=True, timeout=60)
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertEqual(Path(marker.read_text()).resolve(), sib.resolve())
 
             env["XIRYU_CADICAL"] = "/explicit/cadical"
-            subprocess.run([str(bindir / "xiryu"), "refine", "a", "b"], env=env, cwd=root,
+            subprocess.run([str(bindir / "xiryu"), "trace", "check", "a", "b"], env=env, cwd=root,
                            capture_output=True, text=True, timeout=60)
             self.assertEqual(marker.read_text(), "/explicit/cadical")
 
             sib.unlink()
             env.pop("XIRYU_CADICAL")
-            subprocess.run([str(bindir / "xiryu"), "refine", "a", "b"], env=env, cwd=root,
+            subprocess.run([str(bindir / "xiryu"), "trace", "check", "a", "b"], env=env, cwd=root,
                            capture_output=True, text=True, timeout=60)
             self.assertEqual(marker.read_text(), "<unset>")
 
@@ -381,7 +381,6 @@ class RealArchiveSmokeTest(unittest.TestCase):
             ("linux", "x86_64"): "linux-x86_64",
             ("linux", "aarch64"): "linux-aarch64",
             ("darwin", "arm64"): "darwin-aarch64",
-            ("darwin", "x86_64"): "darwin-x86_64",
             ("win32", "AMD64"): "windows-x86_64",
         }.get((sys.platform, os.uname().machine if hasattr(os, "uname") else "AMD64"))
         if plat is None:
@@ -406,8 +405,11 @@ class RealArchiveSmokeTest(unittest.TestCase):
 class ReleaseWorkflowContractTest(unittest.TestCase):
     def test_release_yml_builds_verifies_and_publishes_single_archives(self) -> None:
         text = RELEASE_YML.read_text(encoding="utf-8")
-        for plat in pr.PLATFORMS:
-            self.assertIn(f"platform: {plat}", text)
+        self.assertEqual(set(pr.PLATFORMS), {"linux-x86_64", "linux-aarch64", "darwin-aarch64", "windows-x86_64"})
+        self.assertCountEqual(re.findall(r"- platform: (\S+)", text), pr.PLATFORMS)
+        self.assertIn('wc -l)" -eq 4', text)
+        self.assertIn('test "$(lipo -archs dist/cadical/cadical)" = arm64', text)
+        self.assertNotIn("-arch x86_64", BUILD_CADICAL.read_text(encoding="utf-8"))
         for step in ("package_release.py package", "package_release.py verify", "package_release.py smoke"):
             self.assertIn(step, text)
         self.assertIn("build_cadical.sh linux", text)

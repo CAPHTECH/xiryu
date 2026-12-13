@@ -36,7 +36,7 @@ packages:
       asset: SHA256SUMS.txt
       algorithm: sha256
     supported_envs:
-      - darwin
+      - darwin/arm64
       - linux
       - windows/amd64
     version_overrides:

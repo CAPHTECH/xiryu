@@ -295,6 +295,26 @@ class RustSqlExtractParityTest(unittest.TestCase):
         self.assertEqual(p_py.stdout.replace("\r\n", "\n"), p_rs.stdout.replace("\r\n", "\n"))
         self.assertEqual(p_cli.stdout.replace("\r\n", "\n"), p_rs.stdout.replace("\r\n", "\n"))
 
+    def test_concurrently_is_postgres_only_and_outside_transactions(self):
+        base = "CREATE TABLE u (id INT PRIMARY KEY, a INT);\n"
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "index.sql"
+            for unique in ("", "UNIQUE "):
+                index = f"CREATE {unique}INDEX CONCURRENTLY idx ON u (a);\n"
+                path.write_text(base + index, encoding="utf-8")
+                self.assertIn("concurrently", self._assert_extract_parity([path], dialect="postgres"))
+                for dialect, sql, reason in (
+                    ("mysql", index, "CONCURRENTLY is only supported in PostgreSQL"),
+                    ("postgres", "BEGIN;\n" + index + "COMMIT;\n", "cannot run inside a transaction block"),
+                ):
+                    with self.subTest(unique=unique, dialect=dialect):
+                        path.write_text(base + sql, encoding="utf-8")
+                        with self.assertRaisesRegex(sql_extract.SqlExtractError, reason) as py:
+                            _extract_python([path], dialect=dialect)
+                        with self.assertRaisesRegex(sql_extract.SqlExtractError, reason) as rs:
+                            rust_bridge.sql_extract_rust([path], dialect=dialect, forge_bin_path=_find_forge())
+                        self.assertEqual(str(py.exception), str(rs.exception))
+
     def test_fail_closed_error_matrix_parity(self) -> None:
         forge_bin = _find_forge()
         self.assertTrue(issubclass(sql_extract.SqlExtractError, runner.XiryuError))

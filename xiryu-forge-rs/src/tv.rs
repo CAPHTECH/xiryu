@@ -451,6 +451,10 @@ pub struct TvOutput {
 }
 
 impl TvOutput {
+    pub(crate) fn rejected(&self) -> bool {
+        self.obligations.iter().any(|ob| ob.status == "REJECTED")
+    }
+
     pub fn summary(&self) -> String {
         let n = self.obligations.len();
         format!(

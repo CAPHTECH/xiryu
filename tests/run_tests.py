@@ -49,6 +49,7 @@ SMOKE_TESTS = (
     "test_error_contract",
     "test_solver_output",
     "test_kernel_protocol",
+    "test_tcb_budget",
     "test_missing_tools",
     "test_cross_platform",
     "test_install",

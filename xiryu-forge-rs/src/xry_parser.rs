@@ -206,7 +206,7 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
 }
 
 #[derive(Debug, Clone)]
-enum IntAst {
+pub(crate) enum IntAst {
     Const(i128),
     Var { is_next: bool, name: String },
     Bin { op: char, lhs: Box<IntAst>, rhs: Box<IntAst> },
@@ -1463,6 +1463,183 @@ impl<'a> ExprParser<'a> {
             is_next,
             atom_idx: decl.atom_slots[0],
         }))
+    }
+}
+
+/// Expressions in a map or audit option use the same parser and domain limits as the specification.
+pub(crate) struct StateExpr<'a> {
+    decls: &'a [Decl],
+    names: HashMap<String, usize>,
+    context: &'a str,
+    file: Option<&'a str>,
+}
+impl<'a> StateExpr<'a> {
+    pub(crate) fn new(spec: &'a Spec, context: &'a str, file: Option<&'a str>) -> Self {
+        Self {
+            decls: &spec.decls,
+            names: spec
+                .decls
+                .iter()
+                .enumerate()
+                .map(|(i, d)| (d.name.clone(), i))
+                .collect(),
+            context,
+            file,
+        }
+    }
+    pub(crate) fn boolean(&self, s: &str, line_no: usize) -> Result<BoolAst, String> {
+        parse_expr(
+            s,
+            self.decls,
+            &self.names,
+            false,
+            self.context,
+            Loc {
+                file: self.file,
+                line_no,
+            },
+        )
+    }
+    pub(crate) fn integer(&self, s: &str, line_no: usize) -> Result<IntAst, String> {
+        let loc = Loc {
+            file: self.file,
+            line_no,
+        };
+        let mut p = ExprParser {
+            tokens: tokenize_expr(s, loc)?,
+            pos: 0,
+            depth: 0,
+            decls: self.decls,
+            decl_by_name: &self.names,
+            allow_next: false,
+            allow_havoc: false,
+            next_ctx: self.context,
+            loc,
+            next_vars: HashSet::new(),
+            unchanged_vars: HashSet::new(),
+            havoc_vars: HashSet::new(),
+        };
+        let expr = p.parse_int_expr()?;
+        if let Some(t) = p.peek() {
+            return Err(spec_err(
+                format!("Unexpected trailing token {}", py_repr(t)),
+                Some(loc),
+            ));
+        }
+        Ok(expr)
+    }
+    pub(crate) fn compare(
+        &self,
+        op: &str,
+        x: &IntAst,
+        y: &IntAst,
+        line_no: usize,
+    ) -> Result<BoolAst, String> {
+        lower_int_cmp(
+            op,
+            x,
+            y,
+            self.decls,
+            &self.names,
+            Loc {
+                file: self.file,
+                line_no,
+            },
+        )
+        .map(raw_to_bool_ast)
+    }
+    pub(crate) fn rank(&self, x: &IntAst) -> Result<(BoolAst, BoolAst), String> {
+        let nonneg = self.compare(">=", x, &IntAst::Const(0), 1)?;
+        let next = x.next();
+        let mut vars = Vec::new();
+        collect_int_vars(x, &mut vars);
+        collect_int_vars(&next, &mut vars);
+        let prod = vars.iter().fold(1usize, |n, (_, v)| {
+            n.saturating_mul(self.decls[self.names[v]].values.len())
+        });
+        let decreases = if prod <= MAX_INT_CMP_PRODUCT {
+            self.compare("<", &next, x, 1)?
+        } else {
+            let (lo, hi) = x.bounds(self)?;
+            if hi.saturating_sub(lo) > 512 {
+                return Err("Ranking expression value span > 512".into());
+            }
+            let mut terms = vec![];
+            for v in lo..hi {
+                terms.push(BoolAst::And(vec![
+                    self.compare(">=", x, &IntAst::Const(v + 1), 1)?,
+                    self.compare("<", &next, &IntAst::Const(v + 1), 1)?,
+                ]));
+            }
+            crate::cnf::make_or(terms)
+        };
+        Ok((nonneg, decreases))
+    }
+}
+impl IntAst {
+    pub(crate) fn next(&self) -> Self {
+        match self {
+            Self::Const(_) => self.clone(),
+            Self::Var { name, .. } => Self::Var {
+                is_next: true,
+                name: name.clone(),
+            },
+            Self::Bin { op, lhs, rhs } => Self::Bin {
+                op: *op,
+                lhs: Box::new(lhs.next()),
+                rhs: Box::new(rhs.next()),
+            },
+        }
+    }
+    pub(crate) fn evaluate(&self, spec: &Spec, vals: &[Val]) -> Result<i128, String> {
+        let env = spec
+            .decls
+            .iter()
+            .zip(vals)
+            .filter_map(|(d, v)| match v {
+                Val::Int(n) => Some(((false, d.name.clone()), *n)),
+                _ => None,
+            })
+            .collect();
+        eval_int(
+            self,
+            &env,
+            Loc {
+                file: None,
+                line_no: 1,
+            },
+        )
+    }
+    fn bounds(&self, p: &StateExpr) -> Result<(i128, i128), String> {
+        match self {
+            Self::Const(v) => Ok((*v, *v)),
+            Self::Var { name, .. } => {
+                let vs = p.decls[p.names[name]].values.iter().filter_map(|v| {
+                    if let Val::Int(i) = v {
+                        Some(i128::from(*i))
+                    } else {
+                        None
+                    }
+                });
+                Ok((
+                    vs.clone().min().ok_or("empty rank domain")?,
+                    vs.max().ok_or("empty rank domain")?,
+                ))
+            }
+            Self::Bin { op, lhs, rhs } => {
+                let (l, h) = lhs.bounds(p)?;
+                let (a, b) = rhs.bounds(p)?;
+                let (lo, hi) = if *op == '+' {
+                    (l.checked_add(a), h.checked_add(b))
+                } else {
+                    (l.checked_sub(b), h.checked_sub(a))
+                };
+                Ok((
+                    lo.ok_or("Integer arithmetic overflow")?,
+                    hi.ok_or("Integer arithmetic overflow")?,
+                ))
+            }
+        }
     }
 }
 

@@ -251,7 +251,15 @@ pub fn try_parse_json_or_yaml(text: &str) -> Result<Vec<Val>, ConfigExtractError
                     py_repr(&k)
                 )));
             }
-            Err(JsonErr::Syntax { .. }) => {}
+            Err(JsonErr::Syntax { line, msg }) => {
+                // Not JSON: it may still be a YAML flow mapping/sequence. If YAML refuses it as well,
+                // report the JSON error first (the input looks like JSON, e.g. a Terraform plan).
+                return parse_yaml_docs(text).map_err(|yaml_err| {
+                    ConfigExtractError::new(format!(
+                        "JSON parse error at line {line}: {msg} (not YAML either: {yaml_err})"
+                    ))
+                });
+            }
         }
     }
     parse_yaml_docs(text)

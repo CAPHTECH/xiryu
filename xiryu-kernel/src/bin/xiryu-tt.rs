@@ -940,6 +940,10 @@ mod kani_map {
         pub fn new() -> Self {
             VecMap(Vec::new())
         }
+        #[cfg(feature = "kani-unbound-succ")]
+        pub(super) fn is_empty(&self) -> bool {
+            self.0.is_empty()
+        }
         pub fn get(&self, k: &str) -> Option<&V> {
             self.0.iter().find(|(x, _)| x == k).map(|(_, v)| v)
         }
@@ -1000,7 +1004,8 @@ mod kani_proofs {
     //! The two `rename_binders` harnesses use unwind 6 (string comparison and the 2-entry
     //! scope map need more than 2 iterations).
     //!
-    //! Stubs (they are NOT covered by the harnesses; std / display code only):
+    //! Default stubs (std / display code only). The optional successor proof also substitutes
+    //! the separately verified leaf judgment for `check`, with assertions on every argument.
     //! - `pretty_single` / `reduction_hint` -> "" : they only build the text of an `Err`; every
     //!   `Err` propagates unchanged to a rejection (`?` / `main`); their real code uses `HashMap`.
     //! - `std::fmt::format` -> "" : `core::fmt`'s dynamic dispatch makes CBMC explore every
@@ -1252,6 +1257,27 @@ mod kani_proofs {
         assert!(rejected(usize::MAX, &mut c));
     }
 
+    /// Empty context and definitions. Use CBMC path splitting to avoid merging
+    /// the inferred universe with the overflow error (TT_MODEL_GAP.md §4).
+    #[cfg(feature = "kani-symbolic-universes")]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(crate::reduction_hint, stub_reduction_hint)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(crate::fresh_name, stub_fresh_name)]
+    fn prove_universe_pair() {
+        let u: usize = kani::any();
+        let v: usize = kani::any();
+        let mut c = 0usize;
+        let r = check(&Term::Type(u), &Term::Type(v), &Map::new(), &Map::new(), &mut c);
+        assert!(r.is_ok() == (u < usize::MAX && v == u + 1), "wrong universe judgment");
+        kani::cover!(r.is_ok());
+        kani::cover!(u == v && r.is_err());
+        kani::cover!(u == usize::MAX && r.is_err());
+        std::mem::forget(r);
+    }
+
     // ---------------------------------------------------------------- binders
 
     /// Shadowing, concrete: `(Lam x x x)` renamed under an enclosing scope `{x -> "x;0"}`
@@ -1313,6 +1339,64 @@ mod kani_proofs {
             }
             _ => panic!("rename_binders changed the term's shape"),
         }
+        std::mem::forget(r);
+        std::mem::forget(t);
+    }
+
+    /// Real check -> infer. With the formatting stub, the error string is empty.
+    #[cfg(feature = "kani-unbound-succ")]
+    #[kani::proof]
+    #[kani::unwind(2)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(crate::reduction_hint, stub_reduction_hint)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(crate::fresh_name, stub_fresh_name)]
+    fn prove_unbound_leaf() {
+        let t = Term::Var(any_name());
+        let mut c = 0;
+        let r = check(&t, &Term::Nat, &Map::new(), &Map::new(), &mut c);
+        assert!(matches!(&r, Err(e) if e.is_empty()), "wrong leaf judgment");
+        assert!(c == 0, "fresh counter changed");
+        kani::cover!(matches!(&t, Term::Var(s) if s == "x") && r.is_err());
+        kani::cover!(matches!(&t, Term::Var(s) if s == "y") && r.is_err());
+        std::mem::forget(t);
+    }
+
+    /// Match exactly the input domain and observable result of prove_unbound_leaf.
+    /// A call outside that domain must fail verification.
+    #[cfg(feature = "kani-unbound-succ")]
+    fn unbound_leaf(t: &Term, expected: &Term, ctx: &Map<Term>, defs: &Map<Term>, c: &mut usize) -> Result<(), String> {
+        assert!(matches!(t, Term::Var(s) if s == "x" || s == "y"));
+        assert!(matches!(expected, Term::Nat));
+        assert!(ctx.is_empty() && defs.is_empty() && *c == 0);
+        kani::cover!(matches!(t, Term::Var(s) if s == "x"));
+        kani::cover!(matches!(t, Term::Var(s) if s == "y"));
+        Err(String::new())
+    }
+
+    /// Real infer on Succ^n(Var x/y), using the leaf judgment above. Run both proofs.
+    #[cfg(feature = "kani-unbound-succ")]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(crate::reduction_hint, stub_reduction_hint)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(crate::fresh_name, stub_fresh_name)]
+    #[kani::stub(crate::check, unbound_leaf)]
+    fn prove_unbound_succ() {
+        let mut c = 0;
+        let depth: u8 = kani::any();
+        kani::assume(1 <= depth && depth <= 3);
+        let mut inner = Term::Var(any_name());
+        if depth >= 2 { inner = Term::Succ(bx(inner)); }
+        if depth == 3 { inner = Term::Succ(bx(inner)); }
+        let t = Term::Succ(bx(inner));
+        let r = infer(&t, &Map::new(), &Map::new(), &mut c);
+        assert!(r.is_err(), "unbound successor accepted");
+        assert!(c == 0, "fresh counter changed");
+        kani::cover!(depth == 1 && r.is_err());
+        kani::cover!(depth == 2 && r.is_err());
+        kani::cover!(depth == 3 && r.is_err());
         std::mem::forget(r);
         std::mem::forget(t);
     }

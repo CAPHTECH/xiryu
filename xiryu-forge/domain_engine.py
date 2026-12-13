@@ -5,8 +5,8 @@ then verifies them via the existing trusted pipeline (`bmc_compiler` -> CaDiCaL 
 
 Security & trust boundary:
 - There is NO trusted persisted receipt (`.gate.json` is not used or trusted for authorization).
-  `domain verify` and `check --domain` require a live gate pass or an authenticated user-local
-  cache hit for the same snapshot. They execute only the validated `translator.py` bytes.
+  `domain verify` and `check --domain` run the gate live or validate an authenticated local
+  cache entry for the snapshot. They execute the in-memory translator from that snapshot.
 - `run_domain_gate` always tests BOTH a fixed deterministic seed and a fresh random seed per
   invocation, printing both seeds and reproducing instructions on any mismatch.
 - `check_independence` performs static AST import/call checks plus a heuristic check that
@@ -568,10 +568,17 @@ def _terminate_now(signum: int) -> None:
 
 @contextlib.contextmanager
 def _install_termination_handlers():
-    """Convert SIGTERM/SIGHUP into `_TerminationSignal` cleanly so process groups and tempdirs clean up."""
+    """Clean up children and temp dirs on SIGTERM/SIGHUP, then exit by the same signal."""
     installed: list[tuple[int, Any]] = []
+    terminating_signal = None
 
     def _on_sig(signum: int, _frame: Any) -> None:
+        # The native CLI can forward a group signal we already received. Do not restart
+        # cleanup or print a second error. _terminate_now never returns.
+        nonlocal terminating_signal
+        if signum == terminating_signal:
+            return
+        terminating_signal = signum
         # Do NOT raise: untrusted-code wrappers catch BaseException, so an exception could be
         # swallowed and the run would continue to a verdict (exit 0). Clean up and die instead.
         _terminate_now(signum)
@@ -777,7 +784,7 @@ def check_domain_structure(name: str, domains_dir: Path = DOMAINS_DIR) -> tuple[
     _, man_errors = _load_examples_manifest(domain_dir)
     if man_errors:
         return "INVALID", man_errors[0]
-    return "READY", "static checks passed; acceptance gate runs live on domain check / verify"
+    return "READY", "static checks passed; domain check runs the gate live, verify may use a cached result"
 
 
 def list_domains(domains_dir: Path = DOMAINS_DIR) -> list[tuple[str, str, str]]:
@@ -4118,8 +4125,9 @@ def format_reference_witness(witness: list[dict], title: str = REFERENCE_WITNESS
     return "\n".join(lines)
 
 
-# `[xiryu] Assurance: <level> (<explanation>)`, printed for every domain result right after the
-# Result line. <level> is machine-greppable; exit codes do not depend on it.
+# `[xiryu] Assurance: <level> (<explanation>)`, printed for every cross-checked domain result
+# (DomainVerifyResult) right after the Result line; a REJECTED passthrough (a plain runner result) has none.
+# <level> is machine-greppable; exit codes do not depend on it.
 ASSURANCE_LINES = {
     "tv+reference": "translator+semantics+evaluate (translator, semantics() and evaluate() agree on this spec)",
     "reference": (
@@ -5041,10 +5049,8 @@ def _verify_specs_with_snapshot(
 ) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
     """Verify `spec_paths` with the translator AND the reference of `snapshot`, cross-checked.
 
-    INTERNAL: `snapshot` MUST come from a live gate pass or a verified cache hit
-    (`verify_domain_specs` is the only production caller). The unit tests call this directly
-    with an injected faulty translator to exercise the cross-check in isolation (test-only
-    gate bypass).
+    INTERNAL: `snapshot` must have passed the gate or matched an authenticated cache entry
+    in this invocation. Only unit tests bypass this check to inject a faulty translator.
 
     Every error is returned as an XiryuError or XrySpecError (never another exception type and
     never a BaseException such as SystemExit raised by untrusted code).
