@@ -242,6 +242,42 @@ val 4
 
 
 class DomainGateUnitTest(unittest.TestCase):
+    def test_targeted_probes_survive_gate_deduplication(self):
+        gen = _load_fresh(APPROVAL_DIR / "generator.py")
+        ref = _load_fresh(APPROVAL_DIR / "reference.py")
+        # Each fresh seed used to duplicate one of the two fixed probes for these mutants.
+        for fresh, index, mutants in (
+            (43401, 10, ("M47-ctx-rb-state-skip-depth0", "M50-ctx-rb-state-skip-in-initial")),
+            (9036253, 11, ("M93-user-disable-index4", "M94-user-disable-index5")),
+            (1707, 12, ("M55-ctx-rb-flag-skip-final-depth",)),
+            (3149, 18, ("M18-cmp-ne-always-true", "M19-cmp-lt-to-le", "M21-cmp-gt-to-ge")),
+            (72251, 21, ("M20-cmp-le-to-lt",)),
+            (13835, 23, ("M15-prop-drop-forbid-flag-guard",)),
+        ):
+            texts = {gen.generate(seed, i)[0] for seed, i in (
+                (2026, index), (2026, index + 25), (fresh, index),
+            )}
+            for mutant in mutants:
+                with self.subTest(fresh=fresh, mutant=mutant):
+                    hits = sum(ref.evaluate(text)["status"] != ref.evaluate(text, mutant=mutant)["status"]
+                               for text in texts)
+                    self.assertEqual(hits, 3)
+
+    def test_targeted_probe_names_are_distinct_and_repeatable(self):
+        gen = _load_fresh(APPROVAL_DIR / "generator.py")
+        trans = _load_fresh(APPROVAL_DIR / "translator.py")
+        seen = set()
+        for seed in (2026, 0, 2**31 - 1, -1, 10**200):
+            for index in (-25 * 10**200, -1, *range(60)):
+                if index % 25 in (16, 17, 19, 20, 22):  # Fixed size-limit probes deliberately repeat.
+                    continue
+                text, meta = gen.generate(seed, index)
+                self.assertEqual((text, meta), gen.generate(seed, index))
+                self.assertNotIn(text, seen)
+                seen.add(text)
+                if meta["kind"] != "invalid":
+                    trans.translate(text)
+
     def test_no_gate_receipt_shipped_and_static_status_is_readiness_only(self):
         self.assertFalse((APPROVAL_DIR / ".gate.json").exists())
         st, reason = domain_engine.check_domain_structure("approval_flow")
