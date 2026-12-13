@@ -31,9 +31,9 @@ def _rand_guard_atom(
     return fl
 
 
-def _u4_rand_verified(rng: random.Random) -> tuple[str, dict]:
+def _u4_rand_verified(rng: random.Random, suffix: str) -> tuple[str, dict]:
     """Randomized VERIFIED user-mode probe with 6 users, 4 records, all guard atoms, clear_record, and deny."""
-    p = f"v{rng.randrange(100, 999)}"
+    p = f"v{rng.randrange(100, 999)}_{suffix}"
     s0, s1, s2, s_bad = f"{p}_init", f"{p}_mid", f"{p}_done", f"{p}_bad"
     r0, r1, r2, r_blk, r_solo = f"{p}_req", f"{p}_rev", f"{p}_aud", f"{p}_blk", f"{p}_solo"
     users = [
@@ -112,9 +112,9 @@ def _u4_rand_verified(rng: random.Random) -> tuple[str, dict]:
     return "\n".join(lines) + "\n", {"kind": "u4_rand_verified"}
 
 
-def _u4_rand_violation_chain(rng: random.Random) -> tuple[str, dict]:
+def _u4_rand_violation_chain(rng: random.Random, suffix: str) -> tuple[str, dict]:
     """Randomized 3-step VIOLATION chain hitting 5th/6th users, 4th slot, none comparisons, and clear_record."""
-    p = f"c{rng.randrange(100, 999)}"
+    p = f"c{rng.randrange(100, 999)}_{suffix}"
     s0, s1, s2, s3 = f"{p}_s0", f"{p}_s1", f"{p}_s2", f"{p}_s3"
     r_d1, r_d2, r_step1, r_step2, r_aud = f"{p}_rd1", f"{p}_rd2", f"{p}_r1", f"{p}_r2", f"{p}_aud"
     u0, u1, u2, u3, u4, u5 = (f"{p}_u{k}" for k in range(6))
@@ -168,9 +168,9 @@ def _u4_rand_violation_chain(rng: random.Random) -> tuple[str, dict]:
     return "\n".join(lines) + "\n", {"kind": "u4_rand_violation_chain"}
 
 
-def _u4_rand_separate_violation(rng: random.Random) -> tuple[str, dict]:
+def _u4_rand_separate_violation(rng: random.Random, suffix: str) -> tuple[str, dict]:
     """Randomized VIOLATION exercising separate with non-first user and multi-match has_role."""
-    p = f"p{rng.randrange(100, 999)}"
+    p = f"p{rng.randrange(100, 999)}_{suffix}"
     s0, s1, s2 = f"{p}_s0", f"{p}_s1", f"{p}_s2"
     r0, r1, r2 = f"{p}_r0", f"{p}_r1", f"{p}_r2"
     u0, u1, u2, u3, u4 = (f"{p}_u{k}" for k in range(5))
@@ -196,9 +196,9 @@ def _u4_rand_separate_violation(rng: random.Random) -> tuple[str, dict]:
     return "\n".join(lines) + "\n", {"kind": "u4_rand_separate_violation"}
 
 
-def _u4_limits_6u_4r_64act(rng: random.Random) -> tuple[str, dict]:
+def _u4_limits_6u_4r_64act(rng: random.Random, suffix: str) -> tuple[str, dict]:
     """Randomized user-mode size-limit probe: 6 users, 4 records (enum_vars=5), 64 expanded actions."""
-    p = f"m{rng.randrange(100, 999)}"
+    p = f"m{rng.randrange(100, 999)}_{suffix}"
     q0, q1 = f"{p}_q0", f"{p}_q1"
     r_all, r_one = f"{p}_all", f"{p}_one"
     users = [f"{p}_u{k}" for k in range(6)]
@@ -223,23 +223,29 @@ def _u4_limits_6u_4r_64act(rng: random.Random) -> tuple[str, dict]:
     return "\n".join(lines) + "\n", {"kind": "u4_limits_6u_4r_64act"}
 
 
-def _targeted_probe(rng: random.Random, index: int) -> tuple[str, dict] | None:
+def _targeted_probe(rng: random.Random, seed: int, index: int) -> tuple[str, dict] | None:
     """Deterministic targeted shapes exercising every spec.md feature & semantic mutant."""
     mod = index % 25
-
-    if mod == 0:
-        return _u4_rand_verified(rng)
-    if mod == 11:
-        return _u4_rand_violation_chain(rng)
-    if mod == 13:
-        return _u4_rand_separate_violation(rng)
-    if mod == 24:
-        return _u4_limits_6u_4r_64act(rng)
-
     if mod in (16, 17, 19, 20, 22):
         return _size_limit_probe(mod, index)
 
-    p = f"g{rng.randrange(1000, 9999)}"
+    # The gate deduplicates whole programs. Keep the original random draws and
+    # distinguish each gate case by seed and index without changing later draws.
+    if 0 <= seed < 2**31 and 0 <= index < 2**31:
+        suffix = f"{seed}_{index}"
+    else:
+        suffix = f"x{_rng_for(seed, index).getrandbits(64):016x}"
+
+    if mod == 0:
+        return _u4_rand_verified(rng, suffix)
+    if mod == 11:
+        return _u4_rand_violation_chain(rng, suffix)
+    if mod == 13:
+        return _u4_rand_separate_violation(rng, suffix)
+    if mod == 24:
+        return _u4_limits_6u_4r_64act(rng, suffix)
+
+    p = f"g{rng.randrange(1000, 9999)}_{suffix}"
 
     if mod == 1:
         # Multi-set & multi-clear (clr.aflow -> M29, M30, M31, M32, M56, M57, F17)
@@ -556,7 +562,7 @@ def _size_limit_probe(mod: int, index: int) -> tuple[str, dict]:
 def generate(seed: int, index: int) -> tuple[str, dict]:
     """Deterministically generate diverse `.aflow` specs covering all of `spec.md`."""
     rng = _rng_for(seed, index)
-    probe = _targeted_probe(rng, index)
+    probe = _targeted_probe(rng, seed, index)
     if probe is not None:
         return probe
 
