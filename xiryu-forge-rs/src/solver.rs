@@ -536,7 +536,11 @@ pub fn solve_and_certify(cfg: &SolverConfig, compiled: &CompiledCnf) -> Result<S
     let drat_path = tmp.path().join("proof.drat");
     fs::write(&cnf_path, &data).map_err(|e| SolveError::Tool(format!("temporary file error: {e}")))?;
 
+    // Suppress CaDiCaL's per-query statistics while retaining status, model and proof.
+    // Keep an explicit override and the existing argv for solver wrappers.
+    let quiet = std::env::var_os("CADICAL_QUIET").unwrap_or_else(|| "1".into());
     let cad_child = Command::new(&cfg.cadical)
+        .env("CADICAL_QUIET", quiet)
         .arg("--no-binary")
         .arg(&cnf_path)
         .arg(&drat_path)
