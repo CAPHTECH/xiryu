@@ -301,7 +301,10 @@ def _parse_mapping(
         name, rhs = name.strip(), rhs.strip()
         if not sep or not rhs:
             raise bc._spec_error("Expected `<requirement variable> := <expression>`", line, source)
-        if name == "@rank" or (name == "rank" and "rank" not in req_lhs_lookup):
+        # `rank` is the ranking function unless the requirement declares something named `rank`:
+        # a variable (mapped as usual) or a map / set (a bare map name, a SPEC ERROR below).
+        # `@rank` is always the ranking function.
+        if name == "@rank" or (name == "rank" and "rank" not in req_lhs_lookup and "rank" not in req_maps):
             if rank_expr is not None:
                 raise bc._spec_error("Duplicate ranking function `rank`", line, source)
             if rhs.split(maxsplit=1)[0] == "case":

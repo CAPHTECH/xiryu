@@ -330,6 +330,34 @@ class RefineMapsErrorTest(unittest.TestCase):
                                        where="terminal")
 
 
+    def test_rank_left_side_with_a_requirement_map_named_rank(self):
+        # A map or set named `rank` makes the bare `rank :=` a bare map name, not the ranking
+        # function shorthand; `@rank :=` is still the ranking function.
+        design = "mode bmc\nsteps 1\nmap m : a | b -> bool = false\nforbid m[a] and m[b]\n" \
+                 "action go(k in m): not m[k] => next.m[k]\n"
+        for decl in ("map rank : a | b -> bool = false", "set rank : a | b = {}"):
+            req = (f"mode bmc\nsteps 1\n{decl}\nforbid rank[a] and rank[b]\n"
+                   "action go(k in rank): not rank[k] => next.rank[k]\n")
+            with self.subTest(decl=decl):
+                self.assert_spec_error("rank[a] := m[a]\nrank[b] := m[b]\nrank := 1\n",
+                                       "3: 'rank' is a map; map each of its cells `rank[key]` separately",
+                                       design=design, req=req)
+                res, _ = _cli(design, req, "rank[a] := m[a]\nrank[b] := m[b]\n@rank := 0 - 1\n")
+                self.assertEqual(res.returncode, 1, res)
+                self.assertEqual(res.stdout.splitlines()[0], "REFINEMENT VIOLATION: RankNonNeg")
+        # An indexed action named `rank` is not a left-side name: `rank :=` stays the ranking function.
+        req = ("mode bmc\nsteps 1\nmap q : a | b -> bool = false\nforbid q[a] and q[b]\n"
+               "action rank(k in q): not q[k] => next.q[k]\n")
+        res, _ = _cli(design, req, "q[a] := m[a]\nq[b] := m[b]\nrank := 0 - 1\n")
+        self.assertEqual(res.returncode, 1, res)
+        self.assertEqual(res.stdout.splitlines(), [
+            "REFINEMENT VIOLATION: RankNonNeg",
+            '  s = {"m[a]": false, "m[b]": false}',
+            '  map(s) = {"q[a]": false, "q[b]": false}',
+            "  rank(s) = -1",
+        ])
+
+
 class RefineNoMapRegressionTest(unittest.TestCase):
     """Specs without maps behave as before (outputs recorded at c445bb9, before refine accepted maps)."""
 
@@ -360,6 +388,21 @@ class RefineNoMapRegressionTest(unittest.TestCase):
                 res, map_path = _cli(*texts, m)
                 self.assertEqual((res.returncode, res.stdout), (2, ""), res)
                 self.assertEqual(res.stderr, f"[xiryu] SPEC ERROR: {map_path}:{message}\n")
+
+
+    def test_rank_left_side_without_maps(self):
+        # As at c445bb9: a requirement variable named `rank` is mapped like any variable; an action
+        # named `rank` leaves `rank :=` as the ranking function.
+        design = "mode bmc\nsteps 1\nvar x\ninit not x\nforbid x\naction up: not x => next.x\n"
+        res, _ = _cli(design, "mode bmc\nsteps 1\nvar rank\ninit not rank\nforbid rank\n"
+                              "action up: not rank => next.rank\n", "rank := x\n")
+        self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "REFINES\n", ""), res)
+        res, _ = _cli(design, "mode bmc\nsteps 1\nvar y\ninit not y\nforbid y\naction rank: not y => next.y\n",
+                      "y := x\nrank := 0 - 1\n")
+        self.assertEqual(res.returncode, 1, res)
+        self.assertEqual(res.stdout.splitlines(), [
+            "REFINEMENT VIOLATION: RankNonNeg", '  s = {"x": false}', '  map(s) = {"y": false}', "  rank(s) = -1",
+        ])
 
 
 if __name__ == "__main__":
