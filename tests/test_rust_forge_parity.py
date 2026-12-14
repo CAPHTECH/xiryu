@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -707,6 +708,36 @@ class ExplicitExploreParityTest(unittest.TestCase):
                 m_res = rust_bridge.validate_translation_rust(sem, spec, fake_jobs, cad, kern, time.monotonic())
             self.assertEqual(m_res.status, domain_tv.TV_ERROR)
 
+    @staticmethod
+    def _stop_cli_group(p: subprocess.Popen[str]) -> tuple[str, str]:
+        """SIGKILL the CLI's process group (the CLI and its solver children) and the group of its persistent
+        `xiryu-forge serve` worker, then reap the CLI and return its output.
+
+        The CLI's group is signalled only while the CLI is unreaped: once `p.returncode` is set its PID (and so the
+        group number) may already belong to someone else. The worker leads its own session, so its solver children
+        are not in the CLI's group; it is found through /proc where there is one, by the exact command line
+        `rust_bridge` starts it with (elsewhere the worker still exits once its parent is gone, but its children
+        may outlive it)."""
+        groups = [] if p.poll() is not None else [p.pid]
+        proc_root = Path("/proc")
+        if proc_root.is_dir():
+            want = [str(rust_bridge.resolve_forge_bin()), "serve", "--parent-pid", str(p.pid)]
+            for d in proc_root.iterdir():
+                if not d.name.isdigit():
+                    continue
+                try:
+                    argv = (d / "cmdline").read_bytes().decode("utf-8", "replace").rstrip("\0").split("\0")
+                except OSError:
+                    continue
+                if argv == want:
+                    groups.append(int(d.name))
+        for pgid in groups:
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        return p.communicate(timeout=15)
+
     @requires_rust_forge
     def test_m2_sigint_cleans_up_worker_tempdirs_and_minor_thread_validation(self) -> None:
         real_cadical = runner.find_cadical()
@@ -717,7 +748,12 @@ class ExplicitExploreParityTest(unittest.TestCase):
             spec_p = td_p / "s.xry"
             spec_p.write_text("mode bmc\nsteps 1\nvar a\ninit not a\ntrans next.a -> a\nforbid a\n", encoding="utf-8")
             slow_cad = td_p / "slow_cad.sh"
-            slow_cad.write_text(f"#!/bin/sh\nsleep 2.0\nexec '{real_cadical}' \"$@\"\n", encoding="utf-8")
+            started = td_p / "cad_started"
+            slow_cad.write_text(
+                f"#!/bin/sh\n: > {shlex.quote(str(started))}\nsleep 2.0\n"
+                f"exec {shlex.quote(str(real_cadical))} \"$@\"\n",
+                encoding="utf-8",
+            )
             slow_cad.chmod(0o755)
             env = {
                 **os.environ,
@@ -732,12 +768,27 @@ class ExplicitExploreParityTest(unittest.TestCase):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                start_new_session=True,  # so a failed run can stop the CLI together with its solver children
             )
-            deadline = time.monotonic() + 5.0
-            while time.monotonic() < deadline and not any(iso_tmp.iterdir()):
-                time.sleep(0.02)
-            p.send_signal(signal.SIGINT)
-            p.communicate(timeout=15)
+            reaped = False
+            try:
+                # Interrupt while the solver runs, not at the first entry in TMPDIR: that entry can be one being
+                # created right then (the stdlib's gettempdir() probe file, or the run's `xiryu-*` directory
+                # before its cleanup is armed). A SIGINT in that creation window can leave the entry behind; that
+                # is a known limitation (#113), and this sync keeps the test from firing into it by chance.
+                deadline = time.monotonic() + 15.0
+                while time.monotonic() < deadline and not started.exists() and p.poll() is None:
+                    time.sleep(0.02)
+                if not started.exists():
+                    _, err = self._stop_cli_group(p)
+                    reaped = True
+                    self.fail(f"the solver never started (CLI exit {p.returncode}); stderr: {err.strip()[-2000:]!r}")
+                p.send_signal(signal.SIGINT)
+                p.communicate(timeout=15)
+                reaped = True
+            finally:
+                if not reaped:
+                    self._stop_cli_group(p)
             time.sleep(0.2)
             self.assertEqual(list(iso_tmp.iterdir()), [], f"leaked tempdirs on SIGINT: {list(iso_tmp.iterdir())}")
 
