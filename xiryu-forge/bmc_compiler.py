@@ -20,7 +20,7 @@ the first terminal result never constructs the deeper formulas.
 import itertools
 import os
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -41,17 +41,36 @@ I64_MAX = 2**63 - 1
 MAX_MAP_EXCLUSIVITY = MAX_DOMAIN_VALUES * (MAX_DOMAIN_VALUES - 1) // 2
 # Indexed-action instances: per declaration (= at most one map's keys) and in total.
 MAX_ACTION_INSTANCES = 4096
-# Estimated clauses per transition (S + F + A + B, see `_estimate_transition_clauses`).
+# Estimated clauses per transition (S + F + A + B, see `_ClauseBudget`).
 # Only specs that declare a map or set are checked, so existing specs behave as before.
 MAX_CLAUSES_PER_TRANSITION = 4_000_000
 # Internal names of map cells (`@<decl>.<key>`) and indexed-action instances
 # (`@a<action>.<key>`). `@` cannot be written in a spec, so they never collide with user names.
-_INTERNAL_NAME_RE = re.compile(r"@a?\d+\.\d+")
+_INTERNAL_NAME_RE = re.compile(r"@a?[0-9]+\.[0-9]+")
 
 
 class XrySpecError(ValueError):
     """The .xry text is invalid or uses an unsupported form. Subclass of ValueError
     so existing `except ValueError` callers keep working."""
+
+
+class _InternalNameSpecError(XrySpecError):
+    """An internal name (`@0.1`) written in a spec: reported as written, never publicized."""
+
+
+def _norm_int(text: str) -> tuple[str, int | None]:
+    """A matched `[+-]?[0-9]+` as (normalized spelling, value if it fits in a signed 64-bit
+    integer, else None). Does not call `int()` on unbounded text, so it does not depend on the
+    interpreter's integer-string length limit."""
+    neg = text.startswith("-")
+    digits = text.lstrip("+-").lstrip("0")
+    if not digits:
+        return "0", 0
+    shown = f"-{digits}" if neg else digits
+    if len(digits) > 19:
+        return shown, None
+    value = int(shown)
+    return shown, value if I64_MIN <= value <= I64_MAX else None
 
 
 class XryLimitError(XrySpecError):
@@ -494,6 +513,8 @@ def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str
                 if expr[i].isalnum() or expr[i] in ("_", "."):
                     i += 1
                 elif expr[i] == "[":
+                    if not expr[start:i].isascii():
+                        raise _spec_error(f"Unexpected token starting at {expr[start:]!r} in {expr!r}", line_no, file)
                     # Map cell `m[k]` / `next.m[k]` (Issue #119): one token `m[k]`, spaces
                     # inside the brackets dropped. The key is resolved by the parser.
                     close = expr.find("]", i)
@@ -560,9 +581,9 @@ def _resolve_map_key(mi: MapInfo, key: str, bindings: Mapping, decls: Mapping, m
     if mi.key_kind == "int":
         if not re.fullmatch(r"[+-]?\d+", key) or not key.lstrip("+-").isascii():
             raise _spec_error(f"Key {key!r} in {shown!r} is not an integer key of map {mi.name!r}", line_no, file)
-        value = int(key)
+        _, value = _norm_int(key)
         lo, hi = mi.keys[0], mi.keys[-1]
-        if not lo <= value <= hi:
+        if value is None or not lo <= value <= hi:
             raise _spec_error(
                 f"Key {key!r} in {shown!r} is out of range for map {mi.name!r} ({lo}..{hi})", line_no, file
             )
@@ -1181,10 +1202,13 @@ def _parse_int_range(text: str, what: str, line: str, line_no: int, file: str | 
     m = _MAP_RANGE_RE.fullmatch(text)
     if not m or not text.replace("-", "").replace(".", "").replace(" ", "").isascii():
         raise _spec_error(f"Invalid {what} {text!r} in {line!r}", line_no, file)
-    lo, hi = int(m.group(1)), int(m.group(2))
-    for v in (lo, hi):
-        if not I64_MIN <= v <= I64_MAX:
-            raise _spec_error(f"{what} endpoint {v} does not fit in a signed 64-bit integer: {line!r}", line_no, file)
+    ends = (_norm_int(m.group(1)), _norm_int(m.group(2)))
+    for shown, v in ends:
+        if v is None:
+            raise _spec_error(
+                f"{what} endpoint {shown} does not fit in a signed 64-bit integer: {line!r}", line_no, file
+            )
+    lo, hi = ends[0][1], ends[1][1]
     width = hi - lo + 1
     if width < 1:
         raise _spec_error(f"{what} {text!r} is empty (lo > hi): {line!r}", line_no, file)
@@ -1279,13 +1303,13 @@ def _map_default_inits(mi: MapInfo, default: str, line: str, line_no: int, file:
             raise _spec_error(f"default of bool map {mi.name!r} must be `true` or `false`: {line!r}", line_no, file)
         return [LitNode(default == "true", False, (c, None)) for c in mi.cells]
     if mi.value_kind == "int":
-        if not re.fullmatch(r"-?\d+", default) or not default.isascii() or int(default) not in mi.values:
+        if not re.fullmatch(r"-?[0-9]+", default) or _norm_int(default)[1] not in mi.values:
             raise _spec_error(
                 f"default {default!r} is not a value of map {mi.name!r} ({mi.values[0]}..{mi.values[-1]}): {line!r}",
                 line_no,
                 file,
             )
-        value = int(default)
+        value = _norm_int(default)[1]
     else:
         if default not in mi.values:
             raise _spec_error(
@@ -1302,23 +1326,42 @@ _INDEXED_ACTION_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)")
 
 def _ast_cost(node, budget: int) -> int:
     """Upper bound on the clauses `_CNFEmitter.emit_implies` emits for `node` under one guard,
-    in either polarity (`<->` is expanded twice by Tseitin). Saturates at `budget + 1`."""
-    if isinstance(node, (BoolConst, LitNode, ActionTaken, HavocNode)):
-        return 1
-    if isinstance(node, NotNode):
-        return _ast_cost(node.sub, budget)
-    if isinstance(node, (AndNode, OrNode)):
-        total = 1
-        for item in node.items:
-            total += _ast_cost(item, budget)
-            if total > budget:
-                return budget + 1
-        return total
-    if isinstance(node, ImpNode):
-        return min(budget + 1, 1 + _ast_cost(node.lhs, budget) + _ast_cost(node.rhs, budget))
-    if isinstance(node, IffNode):
-        return min(budget + 1, 2 + 2 * (_ast_cost(node.lhs, budget) + _ast_cost(node.rhs, budget)))
-    raise TypeError(f"Unexpected AST node: {node!r}")
+    in either polarity (`<->` is expanded twice by Tseitin). Saturates at `budget + 1`.
+    A subtree shared by several parents is counted once per parent, as Tseitin expands it."""
+    cap = budget + 1
+    # Post-order without recursion: deep `<->` / `->` chains must not hit the recursion limit.
+    # Every rule is monotone and at least the cost of each child, so saturating children at
+    # `cap` gives the same result as saturating only the root.
+    done: dict[int, int] = {}
+    stack: list[tuple[object, bool]] = [(node, False)]
+    while stack:
+        cur, expanded = stack.pop()
+        if isinstance(cur, (BoolConst, LitNode, ActionTaken, HavocNode)):
+            done[id(cur)] = 1
+            continue
+        if isinstance(cur, NotNode):
+            kids: tuple = (cur.sub,)
+        elif isinstance(cur, (AndNode, OrNode)):
+            kids = tuple(cur.items)
+        elif isinstance(cur, (ImpNode, IffNode)):
+            kids = (cur.lhs, cur.rhs)
+        else:
+            raise TypeError(f"Unexpected AST node: {cur!r}")
+        if not expanded:
+            stack.append((cur, True))
+            stack.extend((k, False) for k in kids if id(k) not in done)
+            continue
+        costs = [done[id(k)] for k in kids]
+        if isinstance(cur, NotNode):
+            value = costs[0]
+        elif isinstance(cur, (AndNode, OrNode)):
+            value = 1 + sum(costs)
+        elif isinstance(cur, ImpNode):
+            value = 1 + costs[0] + costs[1]
+        else:
+            value = 2 + 2 * (costs[0] + costs[1])
+        done[id(cur)] = min(cap, value)
+    return done[id(node)]
 
 
 def _frame_cost(decl: Decl) -> int:
@@ -1436,7 +1479,7 @@ def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
     try:
         return _parse_resolved(resolved_lines, public_names)
     except XrySpecError as e:
-        if not public_names:
+        if not public_names or isinstance(e, _InternalNameSpecError):
             raise
         # Messages are written in terms of the variables the parser sees; show map cells and
         # action instances by their public names (`m[alice]`, `lock(alice)`).
@@ -1462,13 +1505,25 @@ def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, st
         for k in ("init", "trans", "eventually", "always_eventually",
                   "fair", "weak_fair", "strong_fair")
     }
-    one_hot: list = []
+    # (name, values) of enum/int variables and non-bool cells, in declaration order; their
+    # exactly-one constraints are built after the size estimate has accepted the spec.
+    one_hot_decls: list[tuple[str, Sequence]] = []
 
     for sl in resolved_lines:
         line_no, cur_file = sl.line_no, sl.file
         line = strip_inline_comment(sl.text).strip()
         if not line:
             continue
+        internal = _INTERNAL_NAME_RE.search(line)
+        if internal is not None:
+            raise _InternalNameSpecError(
+                _spec_error(
+                    f"{internal.group(0)!r} is an internal name and cannot be written in a spec; "
+                    "write a map cell as `m[key]`",
+                    line_no,
+                    cur_file,
+                ).args[0]
+            )
         if line.startswith("mode "):
             if seen_mode:
                 raise _spec_error("Duplicate `mode` directive", line_no, cur_file)
@@ -1498,7 +1553,7 @@ def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, st
                 decls[cell] = Decl(cell, mi.value_kind, vals)
                 public_names[cell] = mi.public(j)
                 if mi.value_kind != "bool":
-                    one_hot += _exactly_one(cell, vals)
+                    one_hot_decls.append((cell, vals))
             if default is not None:
                 map_defaults.append((mi, default, line))
         elif line.startswith("enum "):
@@ -1518,7 +1573,7 @@ def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, st
                 if v in vals[:i]:
                     raise _spec_error(f"duplicate value {v!r} in enum {name!r}: {line!r}", line_no, cur_file)
             decls[name] = Decl(name, "enum", tuple(vals))
-            one_hot += _exactly_one(name, vals)
+            one_hot_decls.append((name, vals))
             decl_count += 1
         elif line.startswith("int "):
             m = _INT_DECL_RE.fullmatch(line[4:].strip())
@@ -1529,7 +1584,7 @@ def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, st
             _check_width(name, hi - lo + 1, line, line_no, cur_file)
             vals = tuple(range(lo, hi + 1))
             decls[name] = Decl(name, "int", vals)
-            one_hot += _exactly_one(name, vals)
+            one_hot_decls.append((name, vals))
             decl_count += 1
         elif line.startswith("action "):
             body = line[7:].strip()
@@ -1662,6 +1717,15 @@ def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, st
         if not (ev_raw or ae_raw):
             raise _spec_error(f"`mode {mode}` requires at least one `eventually` or `always_eventually`.")
 
+    # Size estimate for specs with maps (design §6), counted while the spec is expanded so that
+    # an oversized spec stops before its constraints and action instances are all built.
+    budget = _ClauseBudget(MAX_CLAUSES_PER_TRANSITION) if maps else None
+    if budget is not None:
+        n_instances = sum(len(maps[action_params[a][1]].keys) if a in action_params else 1
+                          for _, _, a, _, _ in actions_raw)
+        budget.add("S", _exclusivity_cost(one_hot_decls))
+        budget.add("A", _action_exclusivity_cost(n_instances))
+    one_hot = [c for name, vals in one_hot_decls for c in _exactly_one(name, vals)]
     inits = [_parse_expr(e, decls, False, "init", ln, fn) for ln, fn, e in raw["init"]]
     init_origins: list = [None] * len(inits)
     for mi, default, dline in map_defaults:
@@ -1671,6 +1735,9 @@ def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, st
     rules = one_hot + [_parse_expr(e, decls, False, kw, ln, fn) for ln, fn, kw, e in rules_raw]
     user_rules = rules[len(one_hot):]
     transitions = [_parse_expr(e, decls, True, "trans", ln, fn) for ln, fn, e in raw["trans"]]
+    if budget is not None:
+        for ast in [*transitions, *user_rules]:
+            budget.add_ast(ast)
     forbids = [
         _parse_expr(e, decls, False, "forbid", ln, fn)
         if kw == "forbid"
@@ -1708,6 +1775,7 @@ def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, st
         )
 
     all_decl_names = list(decls.keys())
+    all_frame = sum(_frame_cost(d) for d in decls.values()) if budget is not None else 0
     parsed_actions: list[tuple[str, int, str | None, object, object, set]] = []
     for iname, ln, fn, guard_str, effect_str, bindings in instances:
         shown = public_names.get(iname, iname)
@@ -1718,9 +1786,10 @@ def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, st
             effect_str, decls, True, f"action {shown} effect", ln, fn, allow_havoc=True, maps=maps, bindings=bindings
         )
         parsed_actions.append((iname, ln, fn, guard_ast, eff_ast, modified))
-
-    if maps:
-        _check_transition_estimate(decls, parsed_actions, transitions, user_rules)
+        if budget is not None:
+            budget.add("F", all_frame - sum(_frame_cost(decls[v]) for v in modified))
+            budget.add_ast(guard_ast)
+            budget.add_ast(eff_ast)
 
     actions_dict: dict[str, Action] = {}
     actions_list: list[Action] = []
@@ -1814,47 +1883,80 @@ def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, st
     )
 
 
+class _EstimateExceeded(Exception):
+    pass
+
+
+class _ClauseBudget:
+    """Clauses per transition of a spec with maps (design §6): S value exclusivity of enum/int
+    variables and cells, A action exclusivity, B `trans` and `rule` bodies, then per action
+    instance F its automatic frame and B its guard and effect (`_ast_cost`, an upper bound),
+    added in that order. The first addition that takes the total over `limit` raises the
+    SPEC ERROR, showing the parts counted so far."""
+
+    def __init__(self, limit: int, *, raise_spec_error: bool = True) -> None:
+        self.limit = limit
+        self.raise_spec_error = raise_spec_error
+        self.c = {"S": 0, "F": 0, "A": 0, "B": 0}
+
+    def total(self) -> int:
+        return self.c["S"] + self.c["F"] + self.c["A"] + self.c["B"]
+
+    def add(self, part: str, n: int) -> None:
+        self.c[part] += n
+        if self.total() > self.limit:
+            if not self.raise_spec_error:
+                raise _EstimateExceeded()
+            c = self.c
+            raise _spec_error(
+                f"the spec needs more than {self.limit} CNF clauses per transition, the limit for specs with maps "
+                f"(counted before stopping: S={c['S']} value exclusivity, F={c['F']} frames, "
+                f"A={c['A']} action exclusivity, B={c['B']} guards/effects/trans/rules)"
+            )
+
+    def add_ast(self, ast) -> None:
+        self.add("B", _ast_cost(ast, self.limit - self.total()))
+
+
+def _exclusivity_cost(one_hot_decls) -> int:
+    return sum(len(v) * (len(v) - 1) // 2 + 1 for _, v in one_hot_decls)
+
+
+def _action_exclusivity_cost(n_actions: int) -> int:
+    return n_actions * (n_actions - 1) // 2 + 1 if n_actions else 0
+
+
 def _transition_estimate(decls: Mapping, parsed_actions: list, transitions: list, user_rules: list,
                          limit: int) -> tuple[dict, bool]:
-    """Clauses per transition, counted before any frame is built: S value exclusivity of enum/int
-    variables, F automatic frames, A action exclusivity, B guards, effects, `trans` and `rule`
-    bodies (`_ast_cost`, an upper bound). Stops counting once the total exceeds `limit`;
-    returns ({"S", "F", "A", "B"}, exceeded)."""
-    c = {"S": sum(len(d.values) * (len(d.values) - 1) // 2 + 1 for d in decls.values() if d.kind != "bool"),
-         "F": 0, "A": 0, "B": 0}
-    n_act = len(parsed_actions)
-    c["A"] = n_act * (n_act - 1) // 2 + 1 if n_act else 0
-
-    def total() -> int:
-        return c["S"] + c["F"] + c["A"] + c["B"]
-
-    if total() > limit:
-        return c, True
+    """The `_ClauseBudget` count of an already parsed spec (for tests); returns
+    ({"S", "F", "A", "B"}, exceeded)."""
+    budget = _ClauseBudget(limit, raise_spec_error=False)
     all_frame = sum(_frame_cost(d) for d in decls.values())
-    for _, _, _, guard_ast, eff_ast, modified in parsed_actions:
-        c["F"] += all_frame - sum(_frame_cost(decls[v]) for v in modified)
-        for ast in (guard_ast, eff_ast):
-            if total() > limit:
-                return c, True
-            c["B"] += _ast_cost(ast, limit - total())
-    for ast in [*transitions, *user_rules]:
-        if total() > limit:
-            return c, True
-        c["B"] += _ast_cost(ast, limit - total())
-    return c, total() > limit
+    try:
+        budget.add("S", _exclusivity_cost((d.name, d.values) for d in decls.values() if d.kind != "bool"))
+        budget.add("A", _action_exclusivity_cost(len(parsed_actions)))
+        for ast in [*transitions, *user_rules]:
+            budget.add_ast(ast)
+        for _, _, _, guard_ast, eff_ast, modified in parsed_actions:
+            budget.add("F", all_frame - sum(_frame_cost(decls[v]) for v in modified))
+            budget.add_ast(guard_ast)
+            budget.add_ast(eff_ast)
+    except _EstimateExceeded:
+        return budget.c, True
+    return budget.c, False
 
 
-def _check_transition_estimate(decls: Mapping, parsed_actions: list, transitions: list, user_rules: list) -> None:
-    """Reject a spec with maps whose CNF would exceed MAX_CLAUSES_PER_TRANSITION clauses per
-    transition, before any frame is built (design §6)."""
-    limit = MAX_CLAUSES_PER_TRANSITION
-    c, exceeded = _transition_estimate(decls, parsed_actions, transitions, user_rules, limit)
-    if exceeded:
-        raise _spec_error(
-            f"the spec needs more than {limit} CNF clauses per transition, the limit for specs with maps "
-            f"(counted before stopping: S={c['S']} value exclusivity, F={c['F']} frames, "
-            f"A={c['A']} action exclusivity, B={c['B']} guards/effects/trans/rules)"
-        )
+DOMAIN_MAPS_UNSUPPORTED = (
+    "the domain translator produced a `map` / `set` declaration, which `--domain` does not support yet "
+    "(Issue #119)"
+)
+
+
+def declares_maps(xry_text: str) -> bool:
+    """Whether `.xry` text (without `include`s) has a `map` or `set` line: the same test the
+    parser uses to dispatch the line."""
+    return any(strip_inline_comment(raw.rstrip("\r")).strip().startswith(("map ", "set "))
+               for raw in xry_text.split("\n"))
 
 
 # ------------------------------------------------------------ NNF & CNF Emitter

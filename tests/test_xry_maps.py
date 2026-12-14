@@ -292,6 +292,98 @@ class EstimateTest(unittest.TestCase):
         return sum(c.values())
 
 
+class ResourceAndNamingTest(unittest.TestCase):
+    """Rejections that must happen before the expansion is built, and names written as given."""
+
+    def setUp(self):
+        self.saved = bc.MAX_CLAUSES_PER_TRANSITION
+
+    def tearDown(self):
+        bc.MAX_CLAUSES_PER_TRANSITION = self.saved
+
+    def counting(self, name: str):
+        real = getattr(bc, name)
+        calls = []
+
+        def wrapper(*args, **kwargs):
+            calls.append(1)
+            return real(*args, **kwargs)
+
+        setattr(bc, name, wrapper)
+        self.addCleanup(setattr, bc, name, real)
+        return calls
+
+    def test_value_exclusivity_is_counted_before_it_is_built(self):
+        calls = self.counting("_exactly_one")
+        text = bmc("".join(f"map m{i} : a -> 0..1023\n" for i in range(8)) + "forbid false\n")
+        with self.assertRaisesRegex(bc.XrySpecError, r"counted before stopping: S=4190216 "):
+            parse(text)
+        self.assertEqual(calls, [])
+
+    def test_instances_stop_at_the_limit(self):
+        bc.MAX_CLAUSES_PER_TRANSITION = 600_000
+        calls = self.counting("_make_unchanged")
+        text = bmc("set m : 0..1023\naction a(k in m): true => unchanged(m)\nforbid false\n")
+        with self.assertRaisesRegex(bc.XrySpecError, "more than 600000 CNF clauses"):
+            parse(text)
+        self.assertLess(len(calls), 100)  # A alone is 523777; each instance adds about 6000 to B
+
+    def test_deep_formula_is_a_spec_error_not_a_crash(self):
+        text = bmc("set m : a\naction a: true => " + " <-> ".join(["next.m[a]"] * 1050) + "\nforbid false\n", 1)
+        with self.assertRaisesRegex(bc.XrySpecError, r"A=1 action exclusivity, B=4000000 "):
+            parse(text)
+
+    def test_long_integer_keys_do_not_depend_on_int_limits(self):
+        spec = parse(bmc("set m : 0..1\nforbid m[" + "0" * 4301 + "1]\n"))
+        self.assertEqual(spec.public_names["@0.1"], "m[1]")
+        with self.assertRaisesRegex(bc.XrySpecError, "is out of range for map 'm'"):
+            parse(bmc("set m : 0..1\nforbid m[" + "9" * 5000 + "]\n"))
+        with self.assertRaisesRegex(bc.XrySpecError, r"key range endpoint 9{5000} does not fit"):
+            parse(bmc("set m : 0.." + "9" * 5000 + "\nforbid false\n"))
+        self.assertEqual(parse(bmc("map m : a -> 0..2 = 0002\nforbid false\n")).inits[0].atom, ("@0.0", 2))
+
+    def test_internal_names_are_rejected_as_written(self):
+        for text in (bmc("set m : a\nforbid @0.0\n"), bmc("var x\nforbid @0.0\n"),
+                     bmc("set m : a\naction @a0.0: true => true\nforbid false\n")):
+            with self.subTest(text=text), self.assertRaisesRegex(bc.XrySpecError, r"'@a?0\.0' is an internal name"):
+                parse(text)
+
+    def test_map_token_head_must_be_ascii(self):
+        with self.assertRaisesRegex(bc.XrySpecError, r"Unexpected token starting at 'é\[0\]'"):
+            parse(bmc("set m : 0..1\nforbid é[0]\n"))
+
+    def test_declares_maps(self):
+        self.assertTrue(bc.declares_maps("var x\n  set s : a # c\n"))
+        self.assertTrue(bc.declares_maps("map m : a -> bool\r\n"))
+        self.assertFalse(bc.declares_maps("var x\n# map m : a -> bool\nvar mapping\n"))
+
+    def test_domain_translator_output_with_maps_is_a_spec_error(self):
+        import types
+
+        import domain_engine
+
+        tr = types.SimpleNamespace(translate=lambda _t: bmc("set m : a\nforbid m[a]\n"))
+        status, detail, xry, _ = domain_engine._run_pipeline_full(tr, "x")
+        self.assertEqual((status, xry), ("SPEC ERROR", None))
+        self.assertIn("does not support yet (Issue #119)", detail)
+
+    def test_annotations_on_maps_and_indexed_actions(self):
+        import annotation_reader
+
+        base = "set m : a = {}\naction flip(k in m): true => next.m[k]\n"
+        cases = {
+            bmc(base + "#: id: flip\nforbid m[a]\n"): "flip",
+            bmc(base + "#: id: m\nforbid m[a]\n"): "'m'",
+            bmc("#: label: flags\n" + base + "forbid m[a]\n"): "annotations on `set` are not supported yet",
+            bmc("set m : a\n#: label: go\naction flip(k in m): true => next.m[k]\nforbid m[a]\n"):
+                "annotations on indexed actions are not supported yet",
+        }
+        for text, needle in cases.items():
+            with self.subTest(needle=needle), self.assertRaises(annotation_reader.AnnotationError) as cm:
+                annotation_reader.read_xry_annotations(text)
+            self.assertIn(needle, str(cm.exception))
+
+
 @requires_cadical
 @requires_kernel
 class EndToEndTest(unittest.TestCase):
@@ -414,6 +506,17 @@ class EndToEndTest(unittest.TestCase):
                     r = run_cli(*argv)
                     self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
                     self.assertIn(f"`xiryu {name}` does not support `map` / `set` declarations yet", r.stdout + r.stderr)
+
+    def test_internal_name_in_cex_trace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = Path(tmp) / "spec.xry"
+            spec.write_text(bmc("set m : a\nforbid m[a]\n", 1))
+            cex = Path(tmp) / "cex.txt"
+            cex.write_text("Counterexample Trace:\nStep 0: @0.0\n")
+            r = run_cli("trace", "check", str(spec), "--from-cex", str(cex))
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            self.assertIn("'@0.0' is an internal name", r.stdout + r.stderr)
+            self.assertNotIn("m[a]", r.stdout + r.stderr)
 
     def test_spec_error_exit_code(self):
         r = self.check(bmc("map m : a -> bool\nforbid m[b]\n"))

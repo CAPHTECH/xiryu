@@ -1254,6 +1254,12 @@ def _check_trace(
     elif fmt == "jsonl":
         parsed = _parse_jsonl_trace(trace_text)
     elif fmt == "cex":
+        internal = bc._INTERNAL_NAME_RE.search(trace_text) if spec.public_names else None
+        if internal is not None:
+            raise _InternalNameError(
+                f"{internal.group(0)!r} is an internal name; a trace names map cells `m[key]` and "
+                "indexed actions `a(key)`"
+            )
         parsed = _parse_cex_trace(trace_text, _public_view(spec) if spec.public_names else spec)
     else:
         raise runner.XiryuError(f"unsupported trace format {fmt!r}")

@@ -64,13 +64,13 @@ AMBIGUITIES = {
                        "VERIFIED, e.g. for an empty file). Missing `steps` defaults to 0 as in the code.",
     "D9-next-not": "`next.not x` is undocumented (doc form is `not next.x`); the reference rejects it.",
     # ---- finite maps / sets (design doc docs/proposals/finite-data-structures.md, Phase 1)
-    "M1-cell-lexeme": "`m[k]` must be written without whitespace (`m[k]`, `next.m[k]`); `m [k]` and "
-                      "`m[ k ]` are rejected. Int keys are `[+-]?[0-9]+` (ASCII digits only; `1_000` and "
+    "M1-cell-lexeme": "No whitespace between the name and `[` (`m [k]` is rejected); whitespace inside the "
+                      "brackets is allowed (`m[ k ]` is `m[k]`, as documented in xry-dsl.md). Int keys are `[+-]?[0-9]+` (ASCII digits only; `1_000` and "
                       "`0x1` are not int keys).",
     "M2-decl-lexeme": "Key / value ranges use the lexeme of the existing `int` declaration: `-?[0-9]+..-?[0-9]+` "
                       "without spaces around `..` and without `+`. Spaces around `:`, `->`, `=`, `|` are free.",
-    "M3-value-range-i64": "The i64 endpoint rule is stated for KEY ranges only; value ranges (`-> lo..hi`) follow "
-                          "the existing `int` declaration (lo <= hi, at most 1024 values, no i64 check).",
+    "M3-value-range-i64": "Both endpoints of key AND value ranges must fit in a signed 64-bit integer (the "
+                          "product applies the rule to both; the design states it for keys).",
     "M4-single-label": "A key list without `..` is a label list even if it looks numeric (`map m: 7 -> bool` has "
                        "the single label key `7`). `-> bool` is the bool type; any other value list is labels.",
     "M5-set-literal": "`set s: K = {a, a}` (duplicate element) and an unknown element are SPEC ERRORs; int "
@@ -303,10 +303,10 @@ def _walk(e):
 # ---------------------------------------------------------------- parser
 _TOKEN_RE = re.compile(
     r"\s*(?:(?P<op><->|->|==|!=|<=|>=|[(),+\-<>])"
-    r"|(?P<cell>(?:next\.)?[A-Za-z_][A-Za-z0-9_]*\[[^\]\s]*\])"
+    r"|(?P<cell>(?:next\.)?[A-Za-z_][A-Za-z0-9_]*\[\s*[^\]\s]*\s*\])"
     r"|(?P<word>[\w.]+))"
 )
-_CELL_RE = re.compile(rf"(next\.)?({IDENT})\[([^\]\s]*)\]")
+_CELL_RE = re.compile(rf"(next\.)?({IDENT})\[\s*([^\]\s]*)\s*\]")
 
 
 def _ref_tok(tok: str):
@@ -802,6 +802,8 @@ def _parse_value_domain(text: str) -> tuple[str, tuple]:
     m = _RANGE_RE.fullmatch(text)
     if m:
         lo, hi = int(m.group(1)), int(m.group(2))
+        if not (-(2**63) <= lo < 2**63 and -(2**63) <= hi < 2**63):
+            raise SpecError(f"value range {text!r} endpoint outside signed 64 bits")
         if lo > hi:
             raise SpecError(f"empty value range {text!r}")
         if hi - lo + 1 > MAX_DOMAIN_VALUES:

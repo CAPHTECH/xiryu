@@ -141,7 +141,8 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   are compared as numbers (`m[007]`, `m[7]` and `m[+7]` are the same cell); label keys are compared as
   written (`007` and `7` are two different labels). An unknown or out-of-range key, a label that is
   also a declared name (ambiguous), a bare `m` where a cell is expected, and `x[k]` on a non-map are
-  SPEC ERRORs. No `m[x]` with a variable `x`, no arithmetic in brackets.
+  SPEC ERRORs. No `m[x]` with a variable `x`, no arithmetic in brackets. Spaces inside the brackets
+  are allowed (`m[ a ]`), not before `[`. Very long integer keys are compared by value (`m[0001]` is `m[1]`).
 - **Frames.** As for plain variables: in each action (each instance of an indexed action), a cell
   that does not appear under `next.`, in `unchanged(...)` or in `havoc(...)` keeps its value.
   `unchanged(m)` together with `havoc(m[a])` is a SPEC ERROR. `trans` gets no frame.
@@ -150,12 +151,15 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   reserved word.
 - **Names in outputs.** Traces, `--json`, `trace check` input and output, and error messages use
   `m[key]` and `a(key)`. (Internally each cell is `@<declaration>.<key>`, which cannot be written in a spec
-  or a trace.)
+  or a trace: `@0.1` in a spec or a `--from-cex` trace is a SPEC ERROR.)
 - **Size.** A map adds `|keys|` variables, and every action that does not write a cell adds its frame.
   A spec with a map is rejected with a SPEC ERROR (no CNF is built) when the clauses of one transition
-  would exceed 4,000,000 (S value exclusivity + F frames + A action exclusivity + B formula bodies, all
-  shown), and one map may not need more than 523,776 value-exclusivity clauses (keys × C(values, 2)).
-- **Commands.** `check` and `trace check` support maps. `meta`, `structure`, `refine`, `conformance`,
+  would exceed 4,000,000 (S value exclusivity + F frames + A action exclusivity + B formula bodies; the
+  count stops at the first part that crosses the limit and shows the parts counted so far), and one map may not need more than 523,776 value-exclusivity clauses (keys × C(values, 2)).
+- **Annotations.** `#:` annotations on a `map` / `set` line or an indexed action are not supported yet
+  (reported as an annotation error; the verdict is unchanged), and a property `id` may not be a map or
+  action name.
+- **Commands.** `check` and `trace check` support maps; a `--domain` translator that emits `map` / `set` is a SPEC ERROR. `meta`, `structure`, `refine`, `conformance`,
   `trace refine` and `trace attest` stop with a SPEC ERROR (exit 2) on a spec that declares a map or set.
 
 ```xry

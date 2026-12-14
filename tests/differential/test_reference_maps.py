@@ -157,9 +157,14 @@ class KeyIdentity(unittest.TestCase):
 
     def test_bad_keys(self):
         for line in ("forbid m[8]", "forbid m[5]", "forbid m[a]", "forbid m[]", "forbid m[6,7]", "forbid m [6]",
-                     "forbid m[ 6 ]", "forbid m[1_000]", "forbid m[0x6]"):
+                     "forbid m[ 6 7 ]", "forbid m[1_000]", "forbid m[0x6]"):
             with self.subTest(line=line):
                 reject(self, HDR + "map m : 6..7 -> bool\n" + line + "\n")
+
+    def test_whitespace_inside_brackets(self):  # M1: `m[ 6 ]` is `m[6]`
+        x = ref.explore(HDR + "map m : 6..7 -> bool\ninit m[ 6 ] and not m[ 7]\nforbid false\n")
+        y = ref.explore(HDR + "map m : 6..7 -> bool\ninit m[6] and not m[7]\nforbid false\n")
+        self.assertEqual(x.inits, y.inits)
 
     def test_label_equal_to_variable_name_is_ambiguous(self):
         reject(self, HDR + "var lbl\nmap m : lbl | q -> bool\nforbid m[lbl]\n")
@@ -346,6 +351,7 @@ class Generator(unittest.TestCase):
             except ref.SpecError:
                 cats["rejected" if "invalid" in meta["tags"] else "GEN-invalid"] += 1
         self.assertEqual(cats["GEN-invalid"], 0, cats)
+        self.assertEqual(cats["accepted-invalid"], 0, cats)
         self.assertGreater(cats["rejected"], 10)
         self.assertGreater(cats["ok"], 80)
         for t in ("maps", "indexed", "keyspell", "havoc", "not-unchanged"):
@@ -391,7 +397,7 @@ class ProductExpansion(unittest.TestCase):
     def setUpClass(cls):
         cls.bc, why = _product()
         if why:
-            raise unittest.SkipTest(why)
+            raise AssertionError(f"the product must support maps (Issue #119): {why}")
 
     def _check(self, text):
         try:
@@ -422,7 +428,7 @@ class ProductPipeline(unittest.TestCase):
     def setUpClass(cls):
         _, why = _product()
         if why:
-            raise unittest.SkipTest(why)
+            raise AssertionError(f"the product must support maps (Issue #119): {why}")
         cls.runner = harness.setup_env()
 
     def test_random_maps(self):
