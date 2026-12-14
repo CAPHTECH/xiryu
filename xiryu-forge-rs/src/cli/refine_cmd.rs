@@ -56,7 +56,12 @@ fn mapping(
             })
             .map_or(name, |v| v.xry_name.as_str());
         let decl = req.decls.iter().find(|d| d.name == name);
-        if name == "@rank" || (name == "rank" && decl.is_none()) {
+        // `rank` is the ranking function unless the requirement declares something named `rank`:
+        // a variable (mapped as usual) or a map / set (a bare map name, a spec error below).
+        // `@rank` is always the ranking function.
+        if name == "@rank"
+            || (name == "rank" && decl.is_none() && !req.maps.iter().any(|m| m.name == "rank"))
+        {
             if rank.is_some() {
                 return Err(err("Duplicate ranking function `rank`"));
             }
