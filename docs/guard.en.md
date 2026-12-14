@@ -227,9 +227,9 @@ steps:
   - uses: actions/setup-python@v5
     with:
       python-version: "3.12"
-  - uses: CAPHTECH/xiryu@3df9fed2f95c07475b4ee281f1f51572d017cb43   # v0.3.3
+  - uses: CAPHTECH/xiryu@c03e09aebffd8506103887d2f9ab01a678357e49   # v0.3.4
     with:
-      version: v0.3.3             # pinned xiryu release (required)
+      version: v0.3.4             # pinned xiryu release (required)
       pack: k8s
       targets: deploy
       waivers: .xiryu/waivers.toml
@@ -253,7 +253,7 @@ environment variables. Use a Linux runner or a macOS runner with Apple Silicon. 
 What is tested: `tests/test_guard_action.py` runs the action's steps with a local binary (outputs, SARIF,
 changed-only against a real git history, input validation, no shell evaluation of inputs) and checks
 `action.yml` statically; `.github/workflows/guard-action.yml` runs the action with `uses: ./` and a local
-build. A [separate run with the published v0.3.3 release](guard-corpus.md#public-release-action-check-78)
+build. [Separate runs with the published v0.3.3 and v0.3.4 releases](guard-corpus.md#public-release-action-check-78)
 tested installation through `version:`, the three Compose outcomes and local SARIF files with uploads disabled.
 
 ## Agent output: Scope line and `--json`
