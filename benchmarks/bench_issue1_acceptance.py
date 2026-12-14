@@ -15,16 +15,23 @@ Measures the quantitative acceptance criteria of Issue #1 that `bench_rust_forge
   tests     Phase 1/3 wall time of `tests/run_tests.py -p <module>` (test_encoder_differential,
                      test_refine, test_structure_audit, test_domain_tv).
   gate      Phase 1  `xiryu.py domain check sql_migration` (full live gate, default sizes).
+  refine-cli Phase 3 (#53) `refine` on `examples/refine/{design.xry,requirements.xry,map.txt}`:
+                     wall time of the native `xiryu` binary vs `python3 xiryu.py` with the pure
+                     Python backend. Both must print `REFINES` and exit 0. Reports native / Python.
 
 Every measurement runs in a fresh subprocess with either `XIRYU_REQUIRE_RUST_FORGE=1` (rust) or
-`XIRYU_NO_RUST_FORGE=1` (python), is repeated `--repeat` times (default 3) sequentially, and the
-median / min / max are printed. Peak RSS is `getrusage` `ru_maxrss` of the worker process (and, in
+`XIRYU_NO_RUST_FORGE=1` (python), is repeated `--repeat` times (default 3), and the median / min /
+max are printed. The two modes alternate one run at a time (python, rust, python, rust, ...), so a
+change in host load during a benchmark affects both sides instead of only the mode measured last. Peak RSS is `getrusage` `ru_maxrss` of the worker process (and, in
 rust mode, of its `xiryu-forge serve` child, read after the worker is closed and reaped).
 
 Usage:
   python3 benchmarks/bench_issue1_acceptance.py                 # everything (tens of minutes)
   python3 benchmarks/bench_issue1_acceptance.py --only cnf,tv,explore --repeat 3
   python3 benchmarks/bench_issue1_acceptance.py --json out.json
+
+The refine-cli native side runs `xiryu-forge-rs/target/release/xiryu` directly; its `xiryu.py` side
+is the pure Python CLI. Every other measurement uses the two backend modes above.
 
 Needs: release builds of xiryu-kernel and xiryu-forge-rs (`cargo build --release`), the example
 harness (`cargo build --release --example cnf_throughput` in xiryu-forge-rs), and cadical
@@ -45,6 +52,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 FORGE_RS = REPO / "xiryu-forge-rs"
+NATIVE_XIRYU = FORGE_RS / "target" / "release" / ("xiryu" + (".exe" if os.name == "nt" else ""))
 CNF_HARNESS = FORGE_RS / "target" / "release" / "examples" / ("cnf_throughput" + (".exe" if os.name == "nt" else ""))
 
 # --- workloads --------------------------------------------------------------------------------
@@ -200,6 +208,18 @@ def _wall(cmd: list[str], mode: str, ok_codes: tuple[int, ...] = (0,)) -> tuple[
     return dt, (tail[-1] if tail else "")
 
 
+MODES = ("python", "rust")
+
+
+def _interleaved(repeat: int, run) -> dict[str, list]:
+    """`run(mode)` `repeat` times per mode, alternating python and rust one run at a time."""
+    out: dict[str, list] = {mode: [] for mode in MODES}
+    for _ in range(repeat):
+        for mode in MODES:
+            out[mode].append(run(mode))
+    return out
+
+
 def _stats(xs: list[float]) -> dict:
     return {"median": statistics.median(xs), "min": min(xs), "max": max(xs), "runs": xs}
 
@@ -248,8 +268,8 @@ def bench_cnf(repeat: int, results: dict) -> None:
 def bench_worker_kind(kind: str, names: list[str], repeat: int, results: dict, extra: str | None = None) -> None:
     for name in names:
         per = {}
-        for mode in ("python", "rust"):
-            runs = [_run_worker(mode, kind, name, extra) for _ in range(repeat)]
+        all_runs = _interleaved(repeat, lambda mode: _run_worker(mode, kind, name, extra))
+        for mode, runs in all_runs.items():
             per[mode] = {"time": _stats([r["seconds"] for r in runs]), "last": runs[-1],
                          "rss_self_peak_mib": statistics.median(r["rss_self_peak_mib"] for r in runs),
                          "rss_children_peak_mib": statistics.median(r["rss_children_peak_mib"] for r in runs),
@@ -265,12 +285,9 @@ def bench_worker_kind(kind: str, names: list[str], repeat: int, results: dict, e
 def bench_tests(modules: list[str], repeat: int, results: dict) -> None:
     for mod in modules:
         per = {}
-        for mode in ("python", "rust"):
-            xs, tail = [], ""
-            for _ in range(repeat):
-                dt, tail = _wall([sys.executable, "tests/run_tests.py", "-p", mod], mode)
-                xs.append(dt)
-            per[mode] = {"time": _stats(xs), "summary": tail}
+        all_runs = _interleaved(repeat, lambda mode: _wall([sys.executable, "tests/run_tests.py", "-p", mod], mode))
+        for mode, runs in all_runs.items():
+            per[mode] = {"time": _stats([dt for dt, _ in runs]), "summary": runs[-1][1]}
         sp, sr = per["python"]["time"], per["rust"]["time"]
         results[f"tests:{mod}"] = {**per, "speedup": sp["median"] / sr["median"], "rust_over_python": sr["median"] / sp["median"]}
         print(f"tests {mod:28s} py {_fmt(sp)} | rs {_fmt(sr)} | rs/py {sr['median'] / sp['median']:.2f} | {per['rust']['summary']}", flush=True)
@@ -278,15 +295,41 @@ def bench_tests(modules: list[str], repeat: int, results: dict) -> None:
 
 def bench_gate(repeat: int, results: dict) -> None:
     per = {}
-    for mode in ("python", "rust"):
-        xs, tail = [], ""
-        for _ in range(repeat):
-            dt, tail = _wall([sys.executable, "xiryu.py", "domain", "check", "sql_migration"], mode)
-            xs.append(dt)
-        per[mode] = {"time": _stats(xs), "summary": tail}
+    all_runs = _interleaved(repeat, lambda mode: _wall([sys.executable, "xiryu.py", "domain", "check", "sql_migration"], mode))
+    for mode, runs in all_runs.items():
+        per[mode] = {"time": _stats([dt for dt, _ in runs]), "summary": runs[-1][1]}
     sp, sr = per["python"]["time"], per["rust"]["time"]
     results["gate:sql_migration"] = {**per, "speedup": sp["median"] / sr["median"]}
     print(f"gate domain check sql_migration  py {_fmt(sp)} | rs {_fmt(sr)} | x{sp['median'] / sr['median']:.2f}", flush=True)
+
+
+def bench_refine_cli(repeat: int, results: dict) -> None:
+    """Issue #53 metric: native `xiryu refine` / Python CLI `xiryu.py refine` on the fixed example."""
+    if not NATIVE_XIRYU.is_file():
+        raise SystemExit(f"missing {NATIVE_XIRYU}: run `cargo build --release` in xiryu-forge-rs")
+    ex = REPO / "examples" / "refine"
+    args = ["refine", str(ex / "design.xry"), str(ex / "requirements.xry"), str(ex / "map.txt")]
+    cmds = {"python": [sys.executable, "xiryu.py", *args], "rust": [str(NATIVE_XIRYU), *args]}
+
+    def run(mode: str) -> tuple[float, str]:
+        # Check the exit code and the verdict line on stdout separately; stderr is only
+        # diagnostic output for a failure (a warning there must not decide the verdict).
+        t0 = time.perf_counter()
+        p = subprocess.run(cmds[mode], cwd=REPO, env=_env(mode), capture_output=True, text=True)
+        dt = time.perf_counter() - t0
+        out = p.stdout.strip().splitlines()
+        verdict = out[-1].strip() if out else ""
+        if p.returncode != 0 or verdict != "REFINES":
+            raise RuntimeError(f"refine ({mode}) rc={p.returncode}, last stdout line {verdict!r}, expected rc=0 and "
+                               f"'REFINES'\n{p.stdout[-3000:]}\n{p.stderr[-3000:]}")
+        return dt, verdict
+
+    all_runs = _interleaved(repeat, run)
+    per = {("python_cli" if mode == "python" else "native"): {"time": _stats([dt for dt, _ in runs]), "summary": runs[-1][1]}
+           for mode, runs in all_runs.items()}
+    sp, sn = per["python_cli"]["time"], per["native"]["time"]
+    results["refine_cli:examples/refine"] = {**per, "native_over_python": sn["median"] / sp["median"]}
+    print(f"refine-cli examples/refine        py-cli {_fmt(sp)} | native {_fmt(sn)} | native/py {sn['median'] / sp['median']:.3f}", flush=True)
 
 
 def main() -> None:
@@ -294,7 +337,7 @@ def main() -> None:
         print(json.dumps(worker(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)))
         return
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--only", default="cnf,tv,explore,tests,gate")
+    ap.add_argument("--only", default="cnf,tv,explore,tests,gate,refine-cli")
     ap.add_argument("--repeat", type=int, default=3)
     ap.add_argument("--tests", default="test_encoder_differential.py,test_refine.py,test_structure_audit.py,test_domain_tv.py")
     ap.add_argument("--explore", default="aflow_11f_2c,aflow_13f_2c,aflow_16f_2c",
@@ -315,6 +358,8 @@ def main() -> None:
         bench_tests(a.tests.split(","), a.repeat, results)
     if "gate" in only:
         bench_gate(a.repeat, results)
+    if "refine-cli" in only:
+        bench_refine_cli(a.repeat, results)
     if a.json:
         a.json.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
 
