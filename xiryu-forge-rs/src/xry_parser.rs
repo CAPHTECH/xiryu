@@ -1808,6 +1808,18 @@ impl<'a> ExprParser<'a> {
     }
 }
 
+/// The tokens of a CLI expression (`bmc_compiler._tokenize_expr(expr, 1, None)`), for callers that
+/// decide from tokens rather than from an error message.
+pub(crate) fn tokenize_cli_expr(expr: &str) -> Result<Vec<String>, String> {
+    tokenize_expr(
+        expr,
+        Loc {
+            file: None,
+            line_no: 1,
+        },
+    )
+}
+
 /// Expressions in a map or audit option use the same parser and domain limits as the specification.
 pub(crate) struct StateExpr<'a> {
     decls: &'a [Decl],

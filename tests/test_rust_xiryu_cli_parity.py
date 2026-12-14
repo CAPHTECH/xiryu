@@ -669,7 +669,25 @@ class StructureMapsCliParityTest(unittest.TestCase):
             "forbid c[-1] == 2 and s[b]\n"
         ),
         "ltl": _MAP_VERDICT_SPECS["lasso"],
+        # Keys spelled like `next` and negative keys (Codex review of PR-B).
+        "next": (
+            "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\n"
+            "map d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\n"
+            "action up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+        ),
     }
+    NEXT_ARGS = (
+        ["--checks", "none", "--monotone", "m[next_key]", "--monotone", "m[nextx] or m[b]", "--monotone", "d[-1]",
+         "--monotone", "c[-1] + n[nexty]", "--conserve", "c[-1] + n[nexty]"],
+        ["--checks", "scc", "--terminal", "m[next_key] and m[nextx]"],
+        ["--checks", "none", "--symmetry", "m[next_key]:m[nextx]", "--symmetry", "m[next_key]:m[b],c[-1]:c[0],n[nextq]:n[nexty]"],
+        ["--actions", "go(next_key),up(-1),upn(nextq)"],
+        # refusals (from here on)
+        ["--checks", "none", "--monotone", "next.m[b]"], ["--checks", "none", "--monotone", "next.n[nexty] + 1"],
+        ["--checks", "none", "--terminal", "next.m[nextx]"], ["--checks", "none", "--monotone", "m[next_key] +"],
+        ["--checks", "none", "--monotone", "d[-1] and"], ["--checks", "none", "--monotone", "m[b] -> "],
+        ["--checks", "none", "--conserve", "m[next_key]"],
+    )
     ARGS = (
         [],
         ["--strict"],
@@ -716,7 +734,8 @@ class StructureMapsCliParityTest(unittest.TestCase):
                 paths[name] = Path(td) / f"{name}.xry"
                 paths[name].write_text(text, encoding="utf-8")
             codes = {}
-            for name, arg_list in (("locks", self.ARGS), ("mixed", self.MIXED_ARGS), ("ltl", ([],))):
+            for name, arg_list in (("locks", self.ARGS), ("mixed", self.MIXED_ARGS), ("ltl", ([],)),
+                                   ("next", self.NEXT_ARGS)):
                 for args in arg_list:
                     with self.subTest(spec=name, args=args):
                         rs = self._three_way(["structure", str(paths[name]), *args])
@@ -730,7 +749,8 @@ class StructureMapsCliParityTest(unittest.TestCase):
             # Every refusal is exit 2 with no verdict; the audits themselves give a verdict.
             self.assertEqual({k: v for k, v in codes.items() if v == 2}.keys(),
                              {("locks", tuple(a)) for a in self.ARGS[7:]}
-                             | {("mixed", tuple(a)) for a in self.MIXED_ARGS[5:]})
+                             | {("mixed", tuple(a)) for a in self.MIXED_ARGS[5:]}
+                             | {("next", tuple(a)) for a in self.NEXT_ARGS[4:]})
 
 if __name__ == "__main__":
     unittest.main()

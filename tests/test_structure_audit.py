@@ -1521,6 +1521,46 @@ class StructureMapsTest(unittest.TestCase):
         term = run_cli("structure", str(self.spec), "--checks", "scc", "--terminal", "locked[alice] and locked[bob]")
         self.assertEqual(term.returncode, 0, term.stdout + term.stderr)
 
+    def test_keys_containing_next_and_signs(self) -> None:
+        # Codex review (PR-B): a key spelled `next_key` is not a `next.` reference, and the `-` of
+        # `c[-1]` is not an arithmetic operator; the decision comes from the tokens, not the message.
+        spec = _write_file(self.tmp, "nk.xry", (
+            "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\n"
+            "map c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\n"
+            "action go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\n"
+            "forbid false\n"))
+        ok = {
+            ("--monotone", "m[next_key]"): "monotone: MONOTONE (latch: true -> true): m[next_key] ",
+            ("--monotone", "m[nextx] or m[b]"): "monotone: MONOTONE (latch: true -> true): m[nextx] or m[b] ",
+            ("--monotone", "d[-1]"): "monotone: MONOTONE (latch: true -> true): d[-1] ",
+            ("--monotone", "n[nexty]"): "monotone: MONOTONE (>=): n[nexty] ",
+            ("--monotone", "c[-1] + n[nexty]"): "monotone: MONOTONE (>=): c[-1] + n[nexty] ",
+            ("--conserve", "c[-1] + n[nexty]"): "conserve: VIOLATION (conserve): c[-1] + n[nexty] ",
+            ("--terminal", "m[next_key] and m[nextx]"): "Result: PASS",
+            ("--symmetry", "m[next_key]:m[nextx]"): "symmetry: SYMMETRIC: m[next_key]:m[nextx] ",
+            ("--symmetry", "m[next_key]:m[b],c[-1]:c[0],n[nextq]:n[nexty]"): "symmetry: SYMMETRIC: m[next_key]:m[b],c[-1]:c[0],n[nextq]:n[nexty] ",
+        }
+        for (opt, expr), want in ok.items():
+            with self.subTest(opt=opt, expr=expr):
+                proc = run_cli("structure", str(spec), "--checks", "none", opt, expr)
+                self.assertIn(proc.returncode, (0, 1), proc.stdout + proc.stderr)
+                self.assertIn(f"[structure] {want}", proc.stdout)
+        bad = {
+            ("--monotone", "next.m[b]"): "`next.` is only allowed in `trans`, `action` effect, or fairness (not in `--monotone`)",
+            ("--monotone", "next.n[nexty] + 1"): "`next.` is only allowed in `trans`, `action` effect, or fairness (not in `--monotone`)",
+            ("--terminal", "next.m[nextx]"): "`next.` is only allowed in `trans`, `action` effect, or fairness (not in `--terminal`)",
+            # Both parses fail: an arithmetic operator token selects the integer parse's message.
+            ("--monotone", "m[next_key] +"): "not bool 'm[next_key]'",
+            ("--monotone", "d[-1] and"): "Expected expression, got end of line",
+            ("--monotone", "m[b] -> "): "Expected expression, got end of line",
+            ("--conserve", "m[next_key]"): "not bool 'm[next_key]'",
+        }
+        for (opt, expr), msg in bad.items():
+            with self.subTest(opt=opt, expr=expr):
+                proc = run_cli("structure", str(spec), "--checks", "none", opt, expr)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertIn(msg, proc.stderr)
+
     def test_bracket_split_is_comma_split_without_brackets(self) -> None:
         for raw in ("a", "a,b", " a , b ", "a,,b", ",", "", "a:b,c:d", "x y,z"):
             self.assertEqual(structure_audit._split_top_level(raw), raw.split(","))
