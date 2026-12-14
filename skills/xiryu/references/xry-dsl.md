@@ -151,7 +151,7 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   reserved word.
 - **Names in outputs.** Traces, `--json`, `trace check` input and output, and error messages use
   `m[key]` and `a(key)`. (Internally each cell is `@<declaration>.<key>`, which cannot be written in a spec
-  or a trace: `@0.1` in a spec or a `--from-cex` trace is a SPEC ERROR.)
+  or a trace: `@0.1` in a spec is a SPEC ERROR, and in a `--from-cex` trace an ERROR, exit 2, like other trace input errors.)
 - **Size.** A map adds `|keys|` variables, and every action that does not write a cell adds its frame.
   A spec with a map is rejected with a SPEC ERROR (no CNF is built) when the clauses of one transition
   would exceed 4,000,000 (S value exclusivity + F frames + A action exclusivity + B formula bodies; the
@@ -159,7 +159,7 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
 - **Annotations.** `#:` annotations on a `map` / `set` line or an indexed action are not supported yet
   (reported as an annotation error; the verdict is unchanged), and a property `id` may not be a map or
   action name.
-- **Commands.** `check` and `trace check` support maps; a `--domain` translator that emits `map` / `set` is a SPEC ERROR. `meta`, `structure`, `refine`, `conformance`,
+- **Commands.** `check` and `trace check` support maps; a `--domain` translator that emits `map` / `set` is a SPEC ERROR (not compared with the domain's reference). `meta`, `structure`, `refine`, `conformance`,
   `trace refine` and `trace attest` stop with a SPEC ERROR (exit 2) on a spec that declares a map or set.
 
 ```xry

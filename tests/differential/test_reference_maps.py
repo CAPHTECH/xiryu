@@ -161,6 +161,11 @@ class KeyIdentity(unittest.TestCase):
             with self.subTest(line=line):
                 reject(self, HDR + "map m : 6..7 -> bool\n" + line + "\n")
 
+    def test_long_integer_keys(self):  # compared by value, without Python's int() digit limit
+        ref.parse_spec(HDR + "set m : 0..1\nforbid m[" + "0" * 4301 + "1]\n")
+        reject(self, HDR + "set m : 0..1\nforbid m[" + "9" * 5000 + "]\n")
+        reject(self, HDR + "set m : 0.." + "9" * 5000 + "\nforbid false\n")
+
     def test_whitespace_inside_brackets(self):  # M1: `m[ 6 ]` is `m[6]`
         x = ref.explore(HDR + "map m : 6..7 -> bool\ninit m[ 6 ] and not m[ 7]\nforbid false\n")
         y = ref.explore(HDR + "map m : 6..7 -> bool\ninit m[6] and not m[7]\nforbid false\n")

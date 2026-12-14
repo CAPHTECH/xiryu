@@ -367,6 +367,25 @@ class ResourceAndNamingTest(unittest.TestCase):
         self.assertEqual((status, xry), ("SPEC ERROR", None))
         self.assertIn("does not support yet (Issue #119)", detail)
 
+    def test_domain_batch_reports_maps_as_a_spec_error(self):
+        # The parallel batch path must not turn the refusal into a DOMAIN MISMATCH against the reference.
+        import types
+
+        import domain_engine
+
+        snap = types.SimpleNamespace(
+            name="fake", trans_mod=types.SimpleNamespace(translate=lambda _t: bmc("set m : a\nforbid m[a]\n"))
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "s.txt"
+            p.write_text("x")
+            for timeout in (1.0, 30.0):
+                with self.subTest(timeout=timeout):
+                    [(_, res, err)] = domain_engine._verify_specs_batch_parallel(snap, [p], None, timeout, None, False)
+                    self.assertIsNone(res)
+                    self.assertIsInstance(err, bc.XrySpecError)
+                    self.assertIn(bc.DOMAIN_MAPS_UNSUPPORTED, str(err))
+
     def test_annotations_on_maps_and_indexed_actions(self):
         import annotation_reader
 
@@ -382,6 +401,13 @@ class ResourceAndNamingTest(unittest.TestCase):
             with self.subTest(needle=needle), self.assertRaises(annotation_reader.AnnotationError) as cm:
                 annotation_reader.read_xry_annotations(text)
             self.assertIn(needle, str(cm.exception))
+
+    def test_map_and_set_stay_valid_annotation_ids_without_maps(self):
+        import annotation_reader
+
+        for word in ("map", "set"):
+            with self.subTest(word=word):
+                annotation_reader.read_xry_annotations(bmc(f"var x\n#: id: {word}\nforbid x\n"))
 
 
 @requires_cadical
@@ -515,7 +541,7 @@ class EndToEndTest(unittest.TestCase):
             cex.write_text("Counterexample Trace:\nStep 0: @0.0\n")
             r = run_cli("trace", "check", str(spec), "--from-cex", str(cex))
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-            self.assertIn("'@0.0' is an internal name", r.stdout + r.stderr)
+            self.assertIn("[xiryu] ERROR: '@0.0' is an internal name", r.stdout + r.stderr)
             self.assertNotIn("m[a]", r.stdout + r.stderr)
 
     def test_spec_error_exit_code(self):

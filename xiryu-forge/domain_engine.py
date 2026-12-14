@@ -4747,9 +4747,10 @@ def _verify_specs_batch_parallel(
                         f"domain translator '{snapshot.name}' returned {type(xry_text).__name__}, expected str"
                     )
                 entry["xry_text"] = xry_text
+                if bc.declares_maps(xry_text):
+                    # A SPEC ERROR of the run, as in _verify_one_spec: not compared with the reference.
+                    raise XrySpecError(_format_domain_spec_error(spec_path, bc.DOMAIN_MAPS_UNSUPPORTED))
                 try:
-                    if bc.declares_maps(xry_text):
-                        raise XrySpecError(_format_domain_spec_error(spec_path, bc.DOMAIN_MAPS_UNSUPPORTED))
                     entry["spec"] = runner._parse(xry_text)
                     need_tools = True
                 except XrySpecError as e:
@@ -5923,9 +5924,10 @@ def translate_domain_spec_gated(
                 raise XiryuError(
                     f"domain translator '{name}' returned {type(xry_text).__name__}, expected str"
                 )
+            if bc.declares_maps(xry_text):
+                # Unsupported input, not a translation result: never cross-checked with the reference.
+                raise XrySpecError(_format_domain_spec_error(spec_path, bc.DOMAIN_MAPS_UNSUPPORTED))
             try:
-                if bc.declares_maps(xry_text):
-                    raise XrySpecError(_format_domain_spec_error(spec_path, bc.DOMAIN_MAPS_UNSUPPORTED))
                 runner._parse(xry_text)
             except XrySpecError as e:
                 pipe_err = e

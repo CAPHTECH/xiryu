@@ -75,7 +75,7 @@ _RESERVED_POS_ID_RE = re.compile(r"^(?:F|E|AE)[0-9]+$")
 _LINE_COL_SUFFIX_RE = re.compile(r"^(.*?)(:\d+(?::\d+)?)$")
 
 _XRY_DIRECTIVE_WORDS: frozenset[str] = frozenset({
-    "include", "mode", "steps", "var", "enum", "int", "map", "set", "init", "rule", "assume",
+    "include", "mode", "steps", "var", "enum", "int", "init", "rule", "assume",
     "trans", "action", "forbid", "invariant", "eventually", "always_eventually",
     "fair", "weak_fair", "strong_fair",
 })

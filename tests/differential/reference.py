@@ -36,6 +36,18 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+
+def _dec(text: str) -> int:
+    """A decimal literal's value without Python's int() digit limit (Issue #119 long keys).
+
+    Anything longer than 19 significant digits is outside i64 and every domain, so its exact
+    value is replaced by a value of the same sign beyond i64."""
+    neg = text.startswith("-")
+    digits = text.lstrip("+-").lstrip("0") or "0"
+    if len(digits) > 19:
+        return -(2**64) if neg else 2**64
+    return -int(digits) if neg else int(digits)
+
 AMBIGUITIES = {
     "D1-precedence": "Now documented (docs/dsl-reference.en.md, Expressions): not > and > or > -> > <->; "
                      "`->` right-associative, `<->` left-associative. The alternative parses (`prec`, "
@@ -782,7 +794,7 @@ def _parse_labels(text: str, what: str) -> tuple:
 def _parse_key_domain(text: str) -> tuple[str, tuple]:
     m = _RANGE_RE.fullmatch(text)
     if m:
-        lo, hi = int(m.group(1)), int(m.group(2))
+        lo, hi = _dec(m.group(1)), _dec(m.group(2))
         if not (I64_MIN <= lo <= I64_MAX and I64_MIN <= hi <= I64_MAX):
             raise SpecError(f"key range {text!r}: endpoint outside i64")
         width = hi - lo + 1
@@ -801,7 +813,7 @@ def _parse_value_domain(text: str) -> tuple[str, tuple]:
         return "bool", (False, True)
     m = _RANGE_RE.fullmatch(text)
     if m:
-        lo, hi = int(m.group(1)), int(m.group(2))
+        lo, hi = _dec(m.group(1)), _dec(m.group(2))
         if not (-(2**63) <= lo < 2**63 and -(2**63) <= hi < 2**63):
             raise SpecError(f"value range {text!r} endpoint outside signed 64 bits")
         if lo > hi:
@@ -818,7 +830,7 @@ def _norm_key(key_kind: str, keys: frozenset, text: str, mname: str):
     if key_kind == "int":
         if not _INT_KEY_RE.fullmatch(text):
             raise SpecError(f"{mname}[{text}]: key of an int-keyed map must be an integer constant")
-        k = int(text)
+        k = _dec(text)
         if k not in keys:
             raise SpecError(f"{mname}[{text}]: key out of range")
         return k
@@ -865,9 +877,9 @@ def _parse_map_decl(kw: str, rest: str) -> MapDecl:
                     raise SpecError(f"bad bool default {dflt!r}")
                 default = ("value", dflt == "true")
             elif val_kind == "int":
-                if not re.fullmatch(r"-?[0-9]+", dflt) or int(dflt) not in values:
+                if not re.fullmatch(r"-?[0-9]+", dflt) or _dec(dflt) not in values:
                     raise SpecError(f"default {dflt!r} not in value range")
-                default = ("value", int(dflt))
+                default = ("value", _dec(dflt))
             else:
                 if dflt not in values:
                     raise SpecError(f"default {dflt!r} not a declared value")
