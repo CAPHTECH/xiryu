@@ -404,6 +404,43 @@ capture at depth 3" properties of the Rust code rest on the tests and on the Lea
 Fault injection (after the exit-code change): `fresh` changed back to `exit(1)` → `prove_fresh_never_wraps`
 `VERIFICATION:- FAILED` (`fail-closed internal-error exit must use code 2`); with `exit(2)` it passes (0.07 s).
 
+### Whole `Eq`, nested binders and successors in a nonempty context: not checked (#37)
+
+These three properties are **not** Kani-checked. The harnesses below were written and run, but none
+of them finished. None was added to the code. Kani 0.68.0 with CBMC 6.11.0, one harness at a time,
+`ulimit -v 14000000` unless stated otherwise, and several runs in parallel. Each row was run once.
+Besides the usual formatting and fresh-name stubs, most attempts replaced `Term::clone` with a
+hand-written clone restricted to a few small shapes, and replaced `subst` with a function that
+panics. Either stub panics outside its range, so reaching it would fail verification. Neither
+stub hides a path.
+
+| Property | Harness shape | Bound | Result |
+|---|---|---|---|
+| Whole `Eq` | Symbolic x1, y1, x2, y2 ∈ {0, 1}: `def_eq(Eq Nat x1 y1, Eq Nat x2 y2)` holds exactly when x1 = x2 and y1 = y2 | unwind 3 | no result in 600 s; with `--paths lifo`, none in 900 s |
+| Whole `Eq`, split (leaf) | Real `whnf` returns each term of the finite set {Nat, 0, 1, `Eq Nat a b` with a, b ∈ {0, 1}} unchanged (symbolic choice) | unwind 3, then 2 | CBMC exit status 6 after 413 s and 376 s. With a smaller clone stub, no result in 900 s, and a `--paths lifo` run was stopped by hand without a result |
+| Whole `Eq`, split (caller) | Real `def_eq` with `whnf` replaced by a stub limited to that set, same property as the first row | unwind 4 | no result in 900 s |
+| Nested binders | Symbolic n1, n2, d, b ∈ {x, y}: `rename_binders(Lam n1 Nat (Lam n2 (Var d) (Var b)))` from an empty scope, counter 0, binds every occurrence to its innermost binder or leaves it free | unwind 4, then 3 | unwind 4: no result in 600 s, and none in 900 s with `--paths lifo`. Unwind 3 (names compared byte by byte without loops): `VERIFICATION:- FAILED` with no failed check after 157 s. A rerun with regular output showed "Solver ran out of memory during propositional reduction" (symbolic execution 123 s, 1.43 M steps) and `Status: ERROR` on all three cover checks. At a 25 GB limit, the same terse result after 199 s (cause not shown in that output) |
+| Successors, direct | Context `{b : Nat}`, definitions `{b := 0}`, symbolic b, v ∈ {x, y} and n ∈ {0, …, 3}: `infer` and `check` of `Succⁿ(Var v)` against `Nat` succeed exactly when v = b | unwind 4 | no result in 600 s |
+| Successors, split (leaf) | Real `check(Var v, Nat)` in the same scope is `Ok` exactly when v = b. First symbolic, then one harness per concrete pair | unwind 2 | symbolic: CBMC exit status 6 after 882 s; a `--paths lifo` run was stopped by hand without a result. Concrete b = v = x: no result in 900 s, peak CBMC RSS 13.5 GB. The other three pairs were not run |
+| Successors, split (caller) | Real `infer(Succⁿ(Var v))` for n ∈ {1, 2, 3}, with `check` replaced by a stub that asserts the leaf's domain and returns its result | unwind 3 | SUCCESSFUL in 7.4 s with 3/3 cover checks. **Not evidence:** the leaf it relies on never finished |
+
+Likely cause [R, from the "Unwinding recursion" lines, not from a profiler]: symbolic `Term` shapes,
+and the drop glue for temporary `Term`s created inside the checker. `mem::forget` in a harness only
+covers terms that the harness owns. In the concrete leaf run, CBMC had unwound
+`drop_glue::<Box<Term>>` 8,953 times, `drop_glue::<Term>` 1,041 times and `whnf` 11 times when it
+was stopped, and it had not reached the solver. Even with concrete inputs, the drop glue unrolls
+every constructor. This guess would be wrong if the solver turned out to dominate once symbolic
+execution finishes, which was not observed. Of the ways forward listed in the previous section,
+LIFO path exploration and splits with stubbed callees have now been tried, within the limits
+above. Still untried: splits that never call a checker function that creates and drops a
+`Term` (for example the map lookup and `def_eq(Nat, Nat)` proved separately), and higher memory
+and time limits.
+
+Reading results: with `--output-format terse`, a run whose solver ran out of memory printed
+`** 0 of 1018 failed` and then `VERIFICATION:- FAILED`. The regular output showed every cover check
+with `Status: ERROR`. Judge a run by the `VERIFICATION:` line and by the cover check lines, not by
+the failed-check count.
+
 ## 5. What the Lean proof does NOT guarantee about the Rust binary
 
 * The Rust ↔ Lean correspondence (rows 2–6) is argued in §2 and tested in §3. It is not proved.
