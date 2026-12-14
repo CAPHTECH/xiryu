@@ -465,20 +465,6 @@ def _parse_spec(spec_text: str, base_dir: Path | None, source_name: str | None) 
         raise bc.XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
 
 
-class _ObsNaming:
-    """`obs.toml` names of a spec with maps: a cell is named `m[key]` (its public name), every other
-    variable by its own name; an internal name (`@0.1`) does not resolve (`trace_refine._Naming` duck type)."""
-
-    def __init__(self, spec: bc.Spec) -> None:
-        self.var_display = {d.name: bc.public_name(spec, d.name) for d in spec.decls}
-        self.var = {pub: name for name, pub in self.var_display.items()}
-        self.enum_alias: dict[str, Any] = {}
-
-
-def _load_obs(obs_text: str, spec: bc.Spec, obs_name: str) -> tr.ObsConfig:
-    return tr.load_obs(obs_text, spec, obs_name, _ObsNaming(spec) if spec.public_names else None)
-
-
 def _load(spec_arg: str) -> tuple[str, bc.Spec, Path | None, str | None]:
     if trace_check._is_stdin_target(spec_arg):
         raise runner.XiryuError("SPEC must be a file")
@@ -536,8 +522,8 @@ class _Driver:
         try:
             image, ghost, rank = tr._project(self.m.obs, raw, None if first else ep.raw, None if first else ep.ghost, where)
         except tr._StepFailure as e:
-            raise _Violation("INVALID_TRACE", e.reason,
-                             f"{where}: {bc.publicize_text(e.detail, self.m.public)}") from None
+            # `e.detail` already names cells publicly (`ObsConfig.labels`) and shows raw JSON as is.
+            raise _Violation("INVALID_TRACE", e.reason, f"{where}: {e.detail}") from None
         if rank is not None and rank < 0:
             raise _Violation("CONFORMANCE_VIOLATED", tr.REASON_RANK_NEGATIVE, f"{where}: rank = {rank} < 0 (RankNonNeg)",
                              observed=image)
@@ -810,7 +796,9 @@ def drive(
     if not spec.actions:
         raise runner.XiryuError("conformance needs a spec with `action` declarations (the driver fires actions)")
     roles = _read_roles(spec, spec_text, base_dir, source_name)
-    obs = _load_obs(obs_text, spec, obs_name)
+    # One rule for `obs.toml` names, shared with `trace refine`: with maps, cells are named publicly and
+    # projection messages carry public labels (`trace_refine._PublicNames`, `ObsConfig.labels`).
+    obs = tr.load_obs(obs_text, spec, obs_name)
     model = _Model(spec, obs, roles)
 
     report: dict[str, Any] = {
@@ -962,18 +950,19 @@ def _ast_json(node: Any, pub: Any = lambda n: n) -> Any:
 
 def _source_texts(spec_text: str, base_dir: Path | None, source_name: str | None) -> dict[str, Any]:
     """Directive texts in parse order (the order of the `init` lines / rules / transitions / forbids);
-    action and `map` / `set` lines by location `(file, line)`, which `Spec.actions` and the origin
-    tables (`action_origins`, `init_origins`) refer to."""
-    out: dict[str, Any] = {"init": [], "assume": [], "trans": [], "forbid": [], "action": {}, "map": {}}
+    action texts and every line by location `(file, line)`, which `Spec.actions`, `Spec.maps` and the
+    origin tables (`action_origins`, `init_origins`) refer to. Names, parameters and keys are never read
+    from the text: they come from the compiler's tables."""
+    out: dict[str, Any] = {"init": [], "assume": [], "trans": [], "forbid": [], "action": {}, "line": {}}
     for sl in bc.resolve_includes(spec_text, base_dir=base_dir, source_name=source_name):
         line = bc.strip_inline_comment(sl.text).strip()
         loc = {"file": sl.file, "line": sl.line_no}
+        out["line"][(sl.file, sl.line_no)] = (line, loc)
         if line.startswith("action "):
-            name, rest = line[7:].split(":", 1)
+            # The same split as the compiler (`_parse_resolved`): pre/post source text only.
+            _header, rest = line[7:].split(":", 1)
             guard, effect = rest.split("=>", 1)
-            out["action"][(sl.file, sl.line_no)] = (name.strip(), guard.strip(), effect.strip(), loc)
-        elif line.startswith(("map ", "set ")):
-            out["map"][(sl.file, sl.line_no)] = (line, line[4:].split(":", 1)[0].strip(), loc)
+            out["action"][(sl.file, sl.line_no)] = (guard.strip(), effect.strip(), loc)
         elif line.startswith(("rule ", "assume ")):
             out["assume"].append((line.split(" ", 1)[1].strip(), loc))
         elif line.startswith(("forbid ", "invariant ")):
@@ -1017,6 +1006,7 @@ def export_contracts(spec_text: str, *, base_dir: Path | None = None, source_nam
     def item(text: str, loc: dict, ast: Any, **extra: Any) -> dict[str, Any]:
         return {"text": text, **extra, **loc, "ast": _ast_json(ast, pub)}
 
+    maps_at = {(m.file, m.line_no): m.name for m in spec.maps}
     inits = []
     init_lines = iter(texts["init"])
     for ast, origin in zip(spec.inits, init_origins):
@@ -1025,10 +1015,10 @@ def export_contracts(spec_text: str, *, base_dir: Path | None = None, source_nam
             inits.append(item(t, loc, ast))
             continue
         _kind, map_name, ln, fn = origin
-        decl = texts["map"].get((fn, ln))
-        if decl is None or decl[1] != map_name:
+        decl = texts["line"].get((fn, ln))
+        if decl is None or maps_at.get((fn, ln)) != map_name:
             raise _misaligned()
-        inits.append(item(decl[0], decl[2], ast, default_of=map_name))
+        inits.append(item(decl[0], decl[1], ast, default_of=map_name))
 
     actions = []
     for a in spec.actions:
@@ -1037,17 +1027,10 @@ def export_contracts(spec_text: str, *, base_dir: Path | None = None, source_nam
         src = texts["action"].get(where)
         if src is None or where != (a.file, a.line_no):
             raise _misaligned()
-        header, g_text, e_text, loc = src
+        g_text, e_text, loc = src
         extra: dict[str, Any] = {}
-        if origin is None:
-            if header != a.name:
-                raise _misaligned()
-        else:
-            template, key = origin[0], origin[1]
-            head, _, params = header.partition("(")
-            param = params.split(" in ", 1)[0].strip()
-            if head.strip() != template or not param:
-                raise _misaligned()
+        if origin is not None:
+            template, key, _ln, _fn, param = origin
             # The pre/post texts are the template's; `binding` says what its parameter stands for.
             extra = {"template": template, "binding": {param: key}}
         actions.append({
