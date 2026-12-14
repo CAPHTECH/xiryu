@@ -1006,7 +1006,9 @@ def _load_spec_input(
 ) -> tuple[bc.Spec, dd.DeclarativeSpec | None]:
     text = runner._read_input(spec_path)
     if domain is None:
-        return runner._parse(text, spec_path.parent, str(spec_path)), None
+        spec = runner._parse(text, spec_path.parent, str(spec_path))
+        bc.reject_maps(spec, "refine")
+        return spec, None
     schema = dd.resolve_declarative_schema(domain, f"refine {flag_name}")
     base_dir, _ = runner.include_base(spec_path)
     decl_spec = dd.parse_declarative_spec(schema, text, base_dir=base_dir, source_name=str(spec_path))

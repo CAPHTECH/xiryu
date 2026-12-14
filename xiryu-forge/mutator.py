@@ -642,6 +642,7 @@ def run_meta_verification(
             raise
         except (ValueError, IndexError, KeyError) as e:  # same mapping as runner._parse
             raise XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
+        compiler.reject_maps(base_spec, "meta")
         if check_liveness_support and base_spec.mode not in ("ltl", "ltl_complete"):
             raise XiryuError("--check-liveness-support requires mode ltl or ltl_complete")
 
@@ -676,6 +677,7 @@ def run_meta_verification(
         raise
     except (ValueError, IndexError, KeyError) as e:  # same mapping as runner._parse
         raise XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
+    compiler.reject_maps(base_spec, "meta")
     if check_liveness_support and base_spec.mode not in ("ltl", "ltl_complete"):
         raise XiryuError("--check-liveness-support requires mode ltl or ltl_complete")
 

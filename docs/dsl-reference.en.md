@@ -32,6 +32,21 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   comparison whose arithmetic leaves the declared range of the variable it constrains is simply false, so
   `next.c == c + 1` with `c == hi` makes that step impossible (in `ltl` a run that cannot step further is a deadlock,
   never a counterexample). Any direct comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) between a bare `int` variable (`n` or `next.n`, including parenthesized forms such as `(n) < 5` or `(-1) == n`) and an out-of-range integer constant literal (including negative constants like `-1`) raises `SPEC ERROR` **symmetrically** whether the variable is on the LHS or RHS, whereas multi-term arithmetic (`n + 1 == 5`, `n == 4 + 1`, `n + m < 0`) and two-variable comparisons (`n == m`, `n < m`) remain valid (evaluating to false when outside the declared range).
+* `map <name> : <keys> -> <values> [= <default>]` / `set <name> : <keys> [= {k1, k2}]` — A finite map (a set is a
+  map to `bool`), expanded into one ordinary variable (cell) per key. Keys are a signed range `lo..hi` (both ends
+  within signed 64 bits, 1..1024 keys; a reversed range is a spec error) or labels `a | b | c`; values are `bool`,
+  labels or `lo..hi`. A cell is read as `m[k]` / `next.m[k]` with a constant key (integer keys are compared as numbers,
+  so `m[007]` is `m[7]`; label keys as written, so labels `007` and `7` differ) and then behaves exactly like a
+  `var` / `enum` / `int`. `= <default>` constrains every cell at step 0 in addition to the `init` lines (a
+  contradiction is `VACUOUS`); a set literal makes the listed keys true and the others false. `unchanged(m)` /
+  `havoc(m)` cover every cell. Unknown, out-of-range or ambiguous keys (a label that is also a declared name) are spec
+  errors. Outputs name cells `m[key]`.
+* `action <name>(k in m): <guard> => <effect>` — An indexed action: one action per key of map/set `m`, shown as
+  `name(key)`; inside it `m[k]` (and `n[k]` for a map with exactly the same keys) is that key's cell, and the automatic
+  frame works per instance. One parameter; naming an indexed action in `fair` / `weak_fair` / `strong_fair` is a spec
+  error. A spec with a map is rejected before any CNF is built when one transition would need more than 4,000,000
+  clauses (the message shows the estimate's parts). `check` and `trace check` support maps; `meta`, `structure`,
+  `refine`, `conformance`, `trace refine` and `trace attest` stop with a spec error on a spec with a map (Issue #119).
 * An `enum` or `int` may have at most 1024 values (`hi - lo + 1 <= 1024`); a wider one is a spec error, because
   the one-hot encoding grows quadratically (n(n-1)/2 clauses per declaration and step).
 * Names: letters, digits and `_`, not starting with a digit; `not`, `and`, `or`, `next`, `unchanged`, `havoc`, `true`, `false` are reserved (also as `enum` values).

@@ -411,6 +411,236 @@ class RustXiryuCliParityTest(unittest.TestCase):
 
 
 
+def _map_bmc(body: str, steps: int = 2) -> str:
+    return f"mode bmc\nsteps {steps}\n{body}"
+
+
+# Issue #119 (finite maps / sets): specs with every verdict, and every SPEC ERROR class of
+# tests/test_xry_maps.py (declarations, key ranges at the i64 / width boundaries, reads, indexed
+# actions, fairness, the size estimate). Python (`bmc_compiler.py`) is the specification.
+_MAP_VERDICT_SPECS = {
+    "verified": (
+        "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\n"
+        "action lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\n"
+        "action unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\n"
+        "forbid locked[alice] and locked[bob]\n"
+    ),
+    "violation": (
+        "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\n"
+        "action go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\n"
+        "action add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    ),
+    "vacuous": _map_bmc("map m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"),
+    "cti": (
+        "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\n"
+        "action ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+    ),
+    "lasso": (
+        "mode ltl\nsteps 3\nmap m : a | b -> bool = false\n"
+        "action flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    ),
+    "edge_keys": _map_bmc(
+        "map m : 9223372036854774784..9223372036854775807 -> bool = false\n"
+        "set lo : -9223372036854775808..-9223372036854775808 = {-9223372036854775808}\n"
+        "map w : -512..511 -> bool = false\n"
+        "action t: true => next.m[9223372036854775807] and next.w[-512]\n"
+        "forbid m[9223372036854775807] and w[-512] and lo[-9223372036854775808]\n",
+        1,
+    ),
+    # 4301 zeros then 1 is key 1 (`_norm_int`, no int() on unbounded text).
+    "long_key": _map_bmc("set m : 0..1\nforbid m[" + "0" * 4301 + "1]\n"),
+}
+
+_MAP_ERROR_BODIES = (
+    # declarations and defaults
+    "map m : a | a -> bool\n", "map m : a | b\n", "map m : a | b -> x | x\n", "var m\nmap m : a -> bool\n",
+    "map m : a -> bool\nvar m\n", "map m : a -> bool\nset m : a\n", "map m : a | true -> bool\n",
+    "map m : a -> bool = maybe\n", "map m : a -> 0..3 = 4\n", "map m : a -> x | y = z\n", "set s : a | b = {c}\n",
+    "set s : a | b = {a, a}\n", "set s : a | b = a\n", "set s : a | b = {a,}\n", "set s : 0..2 = {+1, 01}\n",
+    "map m : 0..63 -> 0..1023\n", "map m : a -> bool =\n", "map 1m : a -> bool\n", "map m : a | é -> bool\n",
+    "map m : a -> 0..3 = 99999999999999999999999\n",
+    # key ranges: width 1025, reversed, i64 + 1 / - 1, oversized literals, non-ASCII digits
+    "map m : -512..512 -> bool\n", "map m : 3..1 -> bool\n",
+    "map m : 9223372036854775807..9223372036854775808 -> bool\n",
+    "map m : -9223372036854775809..-9223372036854775808 -> bool\n",
+    "map m : -00009223372036854775809..1 -> bool\n", "map m : 99999999999999999999999999999999999999999..1 -> bool\n",
+    "map m : 1..x -> bool\n", "map m : ١..3 -> bool\n", "map m : 0..1 -> -2..1022\n",
+    # reads
+    "map m : a | b -> bool\nforbid m[c]\n", "map m : 0..3 -> bool\nforbid m[4]\n", "map m : 0..3 -> bool\nforbid m[x]\n",
+    "map m : a | b -> bool\nvar a\nforbid m[a]\n", "map m : a | b -> bool\nforbid m\n", "var x\nforbid x[a]\n",
+    "forbid y[a]\n", "map m : a -> bool\nforbid m[a b]\n", "map m : a -> bool\nforbid m[a][a]\n",
+    "map m : a -> x | y\nforbid m[a]\n", "map m : a -> bool\nforbid m[a\n", "map m : a -> bool\nforbid m [a]\n",
+    "map m : a -> 0..3\nforbid m[a] == 7\n", "map m : a -> x | y\nmap n : a -> x | z\nforbid m[a] == n[a]\n",
+    "map m : a -> 0..3\nvar v\nforbid v == m\n", "map m : a | b -> bool\naction x: true => unchanged(m) and havoc(m[a])\n",
+    "map m : a -> bool\naction t: true => unchanged(next.m[a])\n", "map m : a -> bool\nforbid true\nbogus @0.0 here\n",
+    # indexed actions
+    "var k\nmap m : a -> bool\naction x(k in m): true => true\n", "map m : a | k -> bool\naction x(k in m): true => true\n",
+    "enum e = k | z\nmap m : a -> bool\naction x(k in m): true => true\n",
+    "map m : a -> bool\naction x(not in m): true => true\n",
+    "map m : a -> bool\naction y: true => true\naction x(y in m): true => true\n",
+    "map m : a -> bool\naction x(k in q): true => true\n", "map m : a -> bool\naction x(k in m, j in m): true => true\n",
+    "map m : a -> bool\naction x(k): true => true\n",
+    "map m : a | b -> bool\nmap n : a | c -> bool\naction x(k in m): true => next.n[k]\n",
+    "map m : 0..1 -> bool\nmap n : 0..2 -> bool\naction x(k in m): true => next.n[k]\n",
+    "map m : a -> bool\naction x(k in m): true => true\naction x: true => true\n",
+    "map m : a | b -> x | y\naction x(k in m): m[k] => true\n",
+    "map m : 0..1023 -> bool\n" + "".join(f"action a{i}(k in m): true => true\n" for i in range(5)),
+    # size estimate (design §6): 1024 instances plus an untouched 1024-cell map; action exclusivity
+    "map m : 0..1023 -> bool\nmap u : 0..1023 -> bool\naction set(k in m): not m[k] => next.m[k]\n",
+    "map m : 0..1023 -> 0..1\nmap n : 0..1023 -> 0..1\naction a(k in m): m[k] == 0 => next.m[k] == 1\n"
+    "action b(k in m): m[k] == 1 => next.m[k] == 0\naction c(k in n): n[k] == 1 => next.n[k] == 0\n",
+    # Review fixes (3cab8ec): S over the limit before one-hot is built; a 1050-deep `<->` chain
+    # (iterative cost, saturated); internal names written in a spec (maps or not, and as an
+    # action name); a non-ASCII head before `[`; unbounded integer keys and range endpoints.
+    "".join(f"map m{i} : a -> 0..1023\n" for i in range(8)),
+    "set m : a\naction a: true => " + " <-> ".join(["next.m[a]"] * 1050) + "\n",
+    "set m : a\nforbid @0.0\n", "var x\nforbid @0.0\n", "set m : a\naction @a0.0: true => true\n",
+    "var x\nforbid x # @0.0 in a comment is fine\nbogus @a12.34 here\n",
+    "set m : 0..1\nforbid é[0]\n", "set m : 0..1\nforbid aé[0]\n", "var a\nforbid aα\n",
+    "set m : 0..1\nforbid m[" + "9" * 5000 + "]\n", "set m : 0.." + "9" * 5000 + "\n",
+    "map m : a -> 0..2 = " + "9" * 40 + "\n",
+)
+# Reference commit 481f10f (feat/issue119-phase1): no spaces around `..` in map ranges, and an enum value
+# that is also a map name is ambiguous. Compared three-way once this tree's bmc_compiler.py has that
+# commit; until then the native output is pinned to the texts that commit prints.
+_MAP_481F10F_CASES = (
+    ("map m : 0 .. 3 -> bool\nforbid false\n", "line 3: Invalid key range '0 .. 3' in 'map m : 0 .. 3 -> bool'"),
+    ("map m : 0..1 -> 0.. 1\nforbid false\n", "line 3: Invalid value range '0.. 1' in 'map m : 0..1 -> 0.. 1'"),
+    (
+        "map s : a -> m | x\nmap m : a -> bool\nforbid s[a] == m\n",
+        "line 5: Ambiguous identifier 'm' in 's[a]==m': matches both an enum value of 's[a]' and declared map 'm'",
+    ),
+)
+
+
+def _python_has_481f10f() -> bool:
+    import bmc_compiler
+
+    return bmc_compiler._MAP_RANGE_RE.pattern == r"(-?\d+)\.\.(-?\d+)"
+
+
+_MAP_FAIRNESS_BASE = "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\n"
+
+
+def _map_error_specs() -> list[str]:
+    specs = [_map_bmc(body + "forbid false\n") for body in _MAP_ERROR_BODIES]
+    specs += [_MAP_FAIRNESS_BASE + line + "\n" for line in ("fair x", "weak_fair x", "strong_fair x", "fair x(a)")]
+    return specs
+
+
+def _run_py_backend(args: list[str], backend: str) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ)
+    env.pop("XIRYU_NO_RUST_FORGE", None)
+    env.pop("XIRYU_REQUIRE_RUST_FORGE", None)
+    env["XIRYU_REQUIRE_RUST_FORGE" if backend == "rust" else "XIRYU_NO_RUST_FORGE"] = "1"
+    return subprocess.run(
+        [sys.executable, str(XIRYU_PY), *args], cwd=str(REPO), env=env, capture_output=True, text=True,
+        encoding="utf-8", timeout=120,
+    )
+
+
+class XryMapsCliParityTest(unittest.TestCase):
+    """Issue #119: `xiryu check` on map specs is byte-identical (stdout, stderr, exit code) between the native
+    binary, xiryu.py with the Rust forge, and xiryu.py without it; traces show public names (`m[k]`)."""
+
+    def _assert_three_way(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        rs = _run_rs(_find_native_xiryu(), args)
+        for backend in ("rust", "python"):
+            py = _run_py_backend(args, backend)
+            got = (rs.returncode, rs.stdout, rs.stderr)
+            want = (py.returncode, py.stdout, py.stderr)
+            self.assertEqual(got, want, f"native vs xiryu.py ({backend} forge) for {args!r}")
+        return rs
+
+    def test_verdicts_and_public_traces(self) -> None:
+        expect = {"verified": 0, "violation": 1, "vacuous": 3, "cti": 3, "lasso": 1, "edge_keys": 1, "long_key": 1}
+        with tempfile.TemporaryDirectory() as td:
+            for name, text in _MAP_VERDICT_SPECS.items():
+                p = Path(td) / f"{name}.xry"
+                p.write_text(text, encoding="utf-8")
+                for extra in ([], ["--full-trace"]):
+                    with self.subTest(spec=name, extra=extra):
+                        rs = self._assert_three_way(["check", *extra, str(p)])
+                        self.assertEqual(rs.returncode, expect[name], rs.stdout + rs.stderr)
+                        self.assertNotIn("@", rs.stdout + rs.stderr)
+            out = self._assert_three_way(["check", str(Path(td) / "violation.xry")]).stdout
+            self.assertIn("Step 0: st[a]==idle, st[b]==idle, n[-1]==0, n[0]==0, n[1]==0, s[1]", out)
+            self.assertIn("Counterexample-to-Induction", self._assert_three_way(["check", str(Path(td) / "cti.xry")]).stdout)
+            self.assertIn("[LOOP START]", self._assert_three_way(["check", str(Path(td) / "lasso.xry")]).stdout)
+            self.assertIn("m[9223372036854775807]", self._assert_three_way(["check", str(Path(td) / "edge_keys.xry")]).stdout)
+            # `check --json` is produced by xiryu.py for both CLIs; its trace uses public names too.
+            rs = self._assert_three_way(["check", "--json", str(Path(td) / "violation.xry")])
+            self.assertIn('"st[a]"', rs.stdout)
+            self.assertNotIn("@", rs.stdout)
+
+    def test_every_spec_error_is_identical(self) -> None:
+        specs = _map_error_specs()
+        with tempfile.TemporaryDirectory() as td:
+            paths = []
+            for i, text in enumerate(specs):
+                p = Path(td) / f"e{i:03d}.xry"
+                p.write_text(text, encoding="utf-8")
+                paths.append(str(p))
+            # One multi-spec run carries every message (stdout); single-spec runs pin the stream and exit code.
+            rs = self._assert_three_way(["check", *paths])
+            self.assertEqual(rs.returncode, 2)
+            self.assertEqual(rs.stdout.count("[xiryu] SPEC ERROR: "), len(specs), rs.stdout)
+            # Internal names appear only where the spec itself wrote one (reported as written).
+            for line in rs.stdout.splitlines():
+                if "@" in line:
+                    self.assertIn("is an internal name and cannot be written in a spec", line)
+            self.assertIn("'@a0.0' is an internal name", rs.stdout)
+            self.assertIn("S=4190216 value exclusivity", rs.stdout)
+            self.assertIn("A=1 action exclusivity, B=4000000 ", rs.stdout)
+            self.assertIn("F=3475806 frames, A=523777 action exclusivity, B=1696 ", rs.stdout)
+            for p in (paths[0], paths[21], paths[-1]):
+                rs = self._assert_three_way(["check", p])
+                self.assertEqual(rs.returncode, 2)
+                self.assertEqual(rs.stdout, "")
+                self.assertTrue(rs.stderr.startswith("[xiryu] SPEC ERROR: "), rs.stderr)
+
+    def test_range_spacing_and_map_name_ambiguity(self) -> None:
+        three_way = _python_has_481f10f()
+        with tempfile.TemporaryDirectory() as td:
+            for i, (body, msg) in enumerate(_MAP_481F10F_CASES):
+                p = Path(td) / f"r{i}.xry"
+                p.write_text(_map_bmc(body), encoding="utf-8")
+                with self.subTest(body=body, three_way=three_way):
+                    if three_way:
+                        rs = self._assert_three_way(["check", str(p)])
+                    else:
+                        rs = _run_rs(_find_native_xiryu(), ["check", str(p)])
+                    self.assertEqual((rs.returncode, rs.stdout), (2, ""))
+                    self.assertEqual(rs.stderr, f"[xiryu] SPEC ERROR: {p.name}:{msg[len('line '):]}\n")
+
+    def test_meta_refine_structure_reject_maps(self) -> None:
+        # Native guard (Issue #119); xiryu.py prints the same line (stderr, exit 2).
+        rs_bin = _find_native_xiryu()
+        with tempfile.TemporaryDirectory() as td:
+            spec = Path(td) / "m.xry"
+            spec.write_text(_MAP_VERDICT_SPECS["verified"], encoding="utf-8")
+            plain = Path(td) / "p.xry"
+            plain.write_text("mode bmc\nsteps 1\nvar a\ninit not a\nforbid a\n", encoding="utf-8")
+            mapping = Path(td) / "map.txt"
+            mapping.write_text("a = a\n", encoding="utf-8")
+            for cmd, args in (
+                ("meta", ["meta", str(spec)]),
+                ("refine", ["refine", str(spec), str(plain), str(mapping)]),
+                ("refine", ["refine", str(plain), str(spec), str(mapping)]),
+                ("structure", ["structure", str(spec)]),
+            ):
+                with self.subTest(args=args):
+                    rs = _run_rs(rs_bin, args)
+                    self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
+                    self.assertEqual(rs.stdout, "")
+                    self.assertEqual(
+                        rs.stderr,
+                        f"[xiryu] SPEC ERROR: `xiryu {cmd}` does not support `map` / `set` declarations yet "
+                        "(Issue #119); use `xiryu check`\n",
+                    )
+
+
+
 class DomainNewNameWarningTest(unittest.TestCase):
     """Issue #75: `domain new NAME --declarative` warns (identically in xiryu.py and the native binary) when the
     generated TOML declares another `[domain] name` than NAME, since the gate reports that name; no warning when

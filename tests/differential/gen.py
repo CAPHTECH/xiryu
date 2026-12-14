@@ -40,9 +40,18 @@ spec written with CRLF line ends.
 
 Every spec i of gen_many(seed, ...) is drawn from its own RNG, so specs can be generated
 in worker processes (`spec_at`).
+
+Maps / sets (`maps=True`, tag `maps`; issue #119 Phase 1): declarations `map` / `set` with
+bool / label / int values, int keys (negative ones too, written `m[07]`, `m[+7]`, `m[-0]`:
+tag `keyspell`) and label keys (also `007 | 7`, two different cells), defaults (`= v`,
+`= {a}`, `= {}`), indexed actions `action upd_0(k in m): ...` (tag `indexed`), whole-map
+`unchanged(m)` / `havoc(m)` and cell `havoc(m[a])`, and with probes the invalid map forms
+of the design (tag `invalid`). Without `maps=True` the generator draws exactly the same
+random numbers as before, so existing seeds give the same specs.
 """
 from __future__ import annotations
 
+import copy
 import posixpath
 import random
 import re
@@ -101,6 +110,10 @@ class _Vars:
 
     def names(self) -> list[str]:
         return self.bools + [n for n, _ in self.enums] + [n for n, _ in self.ints]
+
+    def clashes(self, name: str, unchanged: set) -> bool:
+        """`havoc(name)` would conflict with one of the `unchanged(...)` names."""
+        return name in unchanged
 
     def decls(self) -> list[str]:
         out = [f"var {b}" for b in self.bools]
@@ -178,7 +191,8 @@ def _int_cmp(rng, V: _Vars, nxt: bool, lead_next: bool = False, op: str | None =
             lhs = _int_expr(rng, V, nxt, 1, keys)
             rhs = _int_expr(rng, V, nxt, 1, keys) if rng.random() < 0.6 else _int_const(rng)[0]
             lhs_core = lhs.strip("() ").replace("next.", "")
-            if rhs.lstrip("-").isdigit() and lhs_core in dict(V.ints) and "+" not in lhs and "-" not in lhs:
+            lhs_ops = re.sub(r"\[[^\]]*\]", "", lhs)  # `-` inside a map key `m[-1]` is no operator
+            if rhs.lstrip("-").isdigit() and lhs_core in dict(V.ints) and "+" not in lhs_ops and "-" not in lhs_ops:
                 c = rng.choice(dict(V.ints)[lhs_core])
                 rhs = f"-{-c}" if c < 0 else str(c)
         if keys and _cmp_product(V, keys) <= INT_CMP_CAP:
@@ -351,7 +365,7 @@ def _maybe_add_havoc(rng, V: _Vars, eff: str, tags: set) -> str:
     for m in re.finditer(r"\bunchanged\(([^)]*)\)", eff):
         for piece in m.group(1).split(","):
             unch.add(piece.strip())
-    candidates = [nm for nm in V.names() if nm not in unch]
+    candidates = [nm for nm in V.names() if not V.clashes(nm, unch)]
     if not candidates:
         return eff
     tags.add("havoc")
@@ -710,10 +724,12 @@ def _invalid(rng, lines, V, mode, tags):
         lines.append(rng.choice((f"{prop} 2 == d_oob", f"{prop} d_oob < -1", f"{prop} -1 <= d_oob")))
 
 
-def _build(rng: random.Random, probes: bool, mode: str | None) -> tuple[str, dict]:
+def _build(rng: random.Random, probes: bool, mode: str | None, maps: bool = False) -> tuple[str, dict]:
     tags: set = set()
     mode = mode or rng.choice(MODES)
     V = None
+    if maps:
+        return _build_maps(rng, probes, mode, tags)
     if mode in ("ltl", "ltl_complete") and rng.random() < (0.4 if mode == "ltl_complete" else 0.25):
         lines = _graph_spec(rng, mode, tags)
     else:
@@ -837,12 +853,13 @@ def _include_tree(rng, text: str, meta: dict, probes: bool) -> tuple[str, dict]:
 
 
 def gen_spec(rng: random.Random, probes: bool = True, mode: str | None = None,
-             includes: bool = True) -> tuple[str, dict]:
+             includes: bool = True, maps: bool = False) -> tuple[str, dict]:
     """(text, meta). With `includes`, about INCLUDE_SHARE of the specs are multi-file:
     meta["files"] maps relative paths to file texts, `text` is `main.xry`; such a spec
-    must be checked from files on disk (harness.classify(..., files=meta["files"]))."""
+    must be checked from files on disk (harness.classify(..., files=meta["files"])).
+    With `maps`, every spec declares maps / sets (tag `maps`)."""
     for _ in range(8):
-        text, meta = _build(rng, probes, mode)
+        text, meta = _build(rng, probes, mode, maps)
         if "invalid" in meta["tags"] or not _vacuous(text) or rng.random() < VACUOUS_KEEP:
             break
     if includes and rng.random() < INCLUDE_SHARE:
@@ -851,12 +868,336 @@ def gen_spec(rng: random.Random, probes: bool = True, mode: str | None = None,
 
 
 def spec_at(seed: int, index: int, probes: bool = True, mode: str | None = None,
-            includes: bool = True) -> tuple[str, dict]:
-    text, meta = gen_spec(random.Random(seed * 1_000_003 + index), probes, mode, includes)
+            includes: bool = True, maps: bool = False) -> tuple[str, dict]:
+    text, meta = gen_spec(random.Random(seed * 1_000_003 + index), probes, mode, includes, maps)
     meta["index"] = index
     return text, meta
 
 
-def gen_many(seed: int, count: int, probes: bool = True, mode: str | None = None, includes: bool = True):
+def gen_many(seed: int, count: int, probes: bool = True, mode: str | None = None, includes: bool = True,
+             maps: bool = False):
     for i in range(count):
-        yield spec_at(seed, i, probes, mode, includes)
+        yield spec_at(seed, i, probes, mode, includes, maps)
+
+
+# ------------------------------------------------------------ finite maps / sets (issue #119)
+_KEY_LABELS = (("alice", "bob"), ("alice", "bob", "carol"), ("007", "7"), ("a", "b"), ("x1", "007", "7"))
+_KEY_RANGES = ((-1, 0), (-1, 1), (0, 1), (5, 6), (-2, -1), (0, 2), (7, 8))
+_VAL_LABELS = (("idle", "busy"), ("idle", "busy", "done"))
+_VAL_RANGES = ((0, 1), (-1, 1), (0, 2))
+_MAP_NAMES = ("flag", "st", "cnt", "mem", "own")
+BINDERS = ("k", "u", "who")
+
+
+class _MapVars(_Vars):
+    """Scalars plus 1-2 maps / sets. Every cell is also listed as a pseudo-variable (`flag[alice]`
+    among the bools, `st[7]` among the enums, `cnt[-1]` among the ints), so the expression
+    generator above writes cell reads, `next.` cells, cell comparisons, `unchanged(cell)` and
+    `havoc(cell)`; names() also lists the whole maps (for `unchanged(m)` / `havoc(m)`)."""
+
+    def __init__(self, rng: random.Random):
+        self.enums, self.ints, self.bools = [], [], []
+        self.maps: list[dict] = []
+        for _ in range(rng.choice((1, 1, 2))):
+            name = rng.choice([n for n in _MAP_NAMES if n not in [m["name"] for m in self.maps]])
+            is_set = rng.random() < 0.25
+            if rng.random() < 0.5:
+                key_kind, keys = "label", list(rng.choice(_KEY_LABELS))
+            else:
+                lo, hi = rng.choice(_KEY_RANGES)
+                key_kind, keys = "int", list(range(lo, hi + 1))
+            r = rng.random()
+            if is_set or r < 0.45:
+                val_kind, vals = "bool", [False, True]
+            elif r < 0.75:
+                val_kind, vals = "enum", list(rng.choice(_VAL_LABELS))
+            else:
+                lo, hi = rng.choice(_VAL_RANGES)
+                val_kind, vals = "int", list(range(lo, hi + 1))
+            self.maps.append(dict(name=name, is_set=is_set, key_kind=key_kind, keys=keys,
+                                  val_kind=val_kind, vals=vals, default=None))
+        if len(self.maps) == 2 and rng.random() < 0.5:  # same key domain: `n[k]` with k bound to m
+            self.maps[1]["keys"] = list(self.maps[0]["keys"])
+            self.maps[1]["key_kind"] = self.maps[0]["key_kind"]
+        self.scalar_bools = [f"b{i}" for i in range(rng.randint(0, 2))]
+        self.scalar_enums = [("e", list(rng.choice(_VAL_LABELS)))] if rng.random() < 0.35 else []
+        self.scalar_ints = [("n", list(range(0, rng.randint(2, 3))))] if rng.random() < 0.35 else []
+        # the expression generator needs at least one bool (variable or cell)
+        min_bools = 0 if any(m["val_kind"] == "bool" for m in self.maps) else 1
+        if len(self.scalar_bools) < min_bools:
+            self.scalar_bools = ["b0"]
+        while self.n_states_total() > STATE_BUDGET:
+            if len(self.scalar_bools) > min_bools:
+                self.scalar_bools.pop()
+            elif self.scalar_ints:
+                self.scalar_ints.pop()
+            elif self.scalar_enums:
+                self.scalar_enums.pop()
+            elif len(self.maps) > 1:
+                self.maps.pop()
+            else:
+                self.maps[0]["keys"] = self.maps[0]["keys"][:2]
+                self.maps[0]["vals"] = self.maps[0]["vals"][:2]
+        for m in self.maps:
+            r = rng.random()
+            if r < 0.45:
+                if m["is_set"]:
+                    m["default"] = "{" + ", ".join(str(k) for k in rng.sample(m["keys"], rng.randint(0, len(m["keys"])))) + "}"
+                elif m["val_kind"] == "bool":
+                    m["default"] = rng.choice(("true", "false"))
+                else:
+                    m["default"] = str(rng.choice(m["vals"]))
+        self._fill()
+
+    def _fill(self, bind: tuple[str, str] | None = None):
+        """(Re)build the pseudo-variable lists; with bind = (binder, map) the cells of maps whose
+        key domain equals the bound map's are added as `n[binder]` too."""
+        self.bools = list(self.scalar_bools)
+        self.enums = list(self.scalar_enums)
+        self.ints = list(self.scalar_ints)
+        bound = next((m for m in self.maps if bind and m["name"] == bind[1]), None)
+        for m in self.maps:
+            cells = [f"{m['name']}[{k}]" for k in m["keys"]]
+            if bound is not None and m["keys"] == bound["keys"] and m["key_kind"] == bound["key_kind"]:
+                cells = [f"{m['name']}[{bind[0]}]"] * 2 + cells
+            for c in cells:
+                if m["val_kind"] == "bool":
+                    self.bools.append(c)
+                elif m["val_kind"] == "enum":
+                    self.enums.append((c, m["vals"]))
+                else:
+                    self.ints.append((c, m["vals"]))
+
+    def bound(self, binder: str, mname: str) -> "_MapVars":
+        out = copy.copy(self)
+        out._fill((binder, mname))
+        return out
+
+    def n_states_total(self) -> int:
+        out = 2 ** len(self.scalar_bools)
+        for _, vals in self.scalar_enums + self.scalar_ints:
+            out *= len(vals)
+        for m in self.maps:
+            out *= len(m["vals"]) ** len(m["keys"])
+        return out
+
+    def names(self) -> list[str]:
+        return self.bools + [n for n, _ in self.enums] + [n for n, _ in self.ints] + [m["name"] for m in self.maps]
+
+    def clashes(self, name: str, unchanged: set) -> bool:
+        base = name.split("[", 1)[0]
+        return any(u == name or u.split("[", 1)[0] == base for u in unchanged)
+
+    def decls(self) -> list[str]:
+        out = [f"var {b}" for b in self.scalar_bools]
+        out += [f"enum {n} = {' | '.join(v)}" for n, v in self.scalar_enums]
+        out += [f"int {n} {v[0]}..{v[-1]}" for n, v in self.scalar_ints]
+        for m in self.maps:
+            keys = (f"{m['keys'][0]}..{m['keys'][-1]}" if m["key_kind"] == "int" else " | ".join(m["keys"]))
+            dflt = f" = {m['default']}" if m["default"] is not None else ""
+            if m["is_set"]:
+                out.append(f"set {m['name']} : {keys}{dflt}")
+                continue
+            if m["val_kind"] == "bool":
+                vals = "bool"
+            elif m["val_kind"] == "enum":
+                vals = " | ".join(m["vals"])
+            else:
+                vals = f"{m['vals'][0]}..{m['vals'][-1]}"
+            out.append(f"map {m['name']} : {keys} -> {vals}{dflt}")
+        return out
+
+
+def _spell_keys(rng, line: str, V: _MapVars, tags: set) -> str:
+    """Rewrite int keys `m[7]` as `m[07]` / `m[+7]` / `m[-0]` (all the same cell)."""
+    for m in V.maps:
+        if m["key_kind"] != "int":
+            continue
+
+        def sub(mo):
+            k = int(mo.group(2))
+            if rng.random() < 0.6:
+                return mo.group(0)
+            tags.add("keyspell")
+            forms = [f"{'-' if k < 0 else ''}0{abs(k)}"]
+            if k >= 0:
+                forms.append(f"+{k}")
+            if k == 0:
+                forms += ["-0", "+00"]
+            return f"{mo.group(1)}[{rng.choice(forms)}]"
+
+        line = re.sub(rf"\b({m['name']})\[(-?\d+)\]", sub, line)
+    return line
+
+
+def _cell_update(rng, Vb: _MapVars, cell: str) -> str:
+    """An effect atom that writes `cell` (`next.m[k]`, `not next.m[k]`, `next.m[k]==busy`,
+    `next.m[k] == m[k] + 1`)."""
+    for name, vals in Vb.enums:
+        if name == cell:
+            return f"next.{cell}{'==' if rng.random() < 0.8 else '!='}{rng.choice(vals)}"
+    for name, vals in Vb.ints:
+        if name == cell:
+            return rng.choice((f"next.{cell} == {cell} + 1", f"next.{cell} == {vals[0]}",
+                               f"next.{cell} != {cell}", f"next.{cell} <= {cell}"))
+    return rng.choice((f"next.{cell}", f"not next.{cell}", f"next.{cell} != {cell}"))
+
+
+def _map_body(rng, V: _MapVars, mode, lines, tags):
+    plain: list[str] = []
+    use_actions = rng.random() < 0.85
+    if use_actions:
+        tags.add("actions")
+        for ai in range(rng.choice((0, 1, 1, 2))):
+            aname = f"act_{ai}"
+            plain.append(aname)
+            guard = "true" if rng.random() < 0.25 else _lit(rng, V, False)
+            eff = _next_atom(rng, V) if rng.random() < 0.5 else _expr(rng, V, True, 0, 2)
+            if rng.random() < 0.15:
+                m = rng.choice(V.maps)["name"]
+                eff = f"({eff}) and {rng.choice(('unchanged', 'not unchanged'))}({m})"
+                if "not unchanged" in eff:
+                    tags.add("not-unchanged")
+            eff = _maybe_add_havoc(rng, V, eff, tags)
+            lines.append(f"action {aname}: {guard} => {eff}")
+        for ii in range(rng.choice((1, 1, 2))):
+            tags.add("indexed")
+            m = rng.choice(V.maps)
+            binder = rng.choice(BINDERS)
+            Vb = V.bound(binder, m["name"])
+            cell = f"{m['name']}[{binder}]"
+            g = rng.random()
+            if m["val_kind"] == "bool":
+                guard = rng.choice((f"not {cell}", cell, "true", f"not {cell} and {_lit(rng, Vb, False)}"))
+            else:
+                guard = "true" if g < 0.4 else _lit(rng, Vb, False)
+            r = rng.random()
+            if r < 0.55:
+                eff = _cell_update(rng, Vb, cell)
+                if rng.random() < 0.35:
+                    eff = f"{eff} and {_lit(rng, Vb, True)}"
+            elif r < 0.7:
+                eff = f"not unchanged({cell})"
+                tags.add("not-unchanged")
+            elif r < 0.8:
+                eff = f"{_cell_update(rng, Vb, cell)} or {_lit(rng, Vb, True)}"
+            else:
+                eff = _expr(rng, Vb, True, 0, 2)
+            eff = _maybe_add_havoc(rng, Vb, eff, tags)
+            lines.append(f"action upd_{ii}({binder} in {m['name']}): {guard} => {eff}")
+    for _ in range(rng.randint(0, 2)):
+        lines.append(f"init {_expr(rng, V, False, 0, 2)}")
+    if rng.random() < 0.25:
+        rkw = "assume" if rng.random() < 0.5 else "rule"
+        lines.append(f"{rkw} {_expr(rng, V, False, 1, 2)}")
+    n_trans = (rng.choice((0, 0, 1)) if use_actions else rng.randint(1, 3))
+    for _ in range(n_trans):
+        if rng.random() < 0.2:
+            m = rng.choice(V.maps)["name"]
+            lines.append(f"trans {_lit(rng, V, False)} -> unchanged({m})")
+        else:
+            lines.append(f"trans {_trans_expr(rng, V)}")
+    if mode in ("bmc", "induction"):
+        for _ in range(rng.choice((1, 1, 2))):
+            p_expr = _conj(rng, V, False) if rng.random() < 0.4 else _expr(rng, V, False, 1, 2)
+            lines.append(f"{'invariant' if rng.random() < 0.4 else 'forbid'} {p_expr}")
+    else:
+        if rng.random() < 0.55:
+            lines.append(f"eventually {_expr(rng, V, False, 0, 2)}")
+        else:
+            lines.append(f"always_eventually {_imp_sides(rng, V, False, False, 1)}")
+        if rng.random() < 0.45:
+            _fairness(rng, V, plain, lines, tags)  # indexed actions are never named in fairness
+
+
+def _invalid_map(rng, lines, V: _MapVars, mode, tags):
+    """One map form that design 3.1-3.6 makes a SPEC ERROR (both sides must reject)."""
+    tags.add("invalid")
+    prop = "forbid" if mode in ("bmc", "induction") else "eventually"
+    m = V.maps[0]
+    name = m["name"]
+    k0 = m["keys"][0]
+    k = rng.randint(0, 24)
+    ins = lambda line: lines.insert(3, line)  # noqa: E731
+    if k == 0:
+        ins(f"map d_r : {rng.choice(('3..1', '0..-1', '-1..-2'))} -> bool")  # reversed range
+    elif k == 1:
+        ins(f"map d_w : {rng.choice(('0..1024', '-512..512', '1..1025'))} -> bool")  # 1025 keys
+    elif k == 2:
+        ins(rng.choice(("map d_i : 9223372036854775807..9223372036854775808 -> bool",
+                        "map d_i : -9223372036854775809..-9223372036854775808 -> bool")))  # beyond i64
+    elif k == 3:
+        ins(rng.choice(("map d_d : a | b | a -> bool", "set d_d : 007 | 7 | 007")))  # duplicate label
+    elif k == 4:
+        ins("map d_n : " + " | ".join(f"l{i}" for i in range(1025)) + " -> bool")  # > 1024 labels
+    elif k == 5:  # out-of-range / unknown constant key
+        bad = (f"{m['keys'][-1] + 1}" if m["key_kind"] == "int" else rng.choice(("zed", "07", "+7")))
+        lines.append(f"{prop} {name}[{bad}] {'== ' + str(m['vals'][0]).lower() if m['val_kind'] != 'bool' else ''}".rstrip())
+    elif k == 6:  # label key equal to a declared variable name
+        ins("var lbl")
+        ins("map d_a : lbl | q -> bool")
+        lines.append(f"{prop} d_a[lbl]")
+    elif k == 7:  # bare map name as a value
+        lines.append(f"{prop} {name}")
+    elif k == 8:  # unchanged(m) and havoc(m[a])
+        lines.append(f"action bad_uh: true => unchanged({name}) and havoc({name}[{k0}])")
+    elif k == 9:  # havoc not in positive top-level conjunct position
+        lines.append(f"action bad_hv: true => not havoc({name}[{k0}])")
+    elif k == 10:  # binder = declared variable / map name
+        other = rng.choice([nm for nm in [mm["name"] for mm in V.maps] + V.scalar_bools])
+        lines.append(f"action bad_b({other} in {name}): true => true")
+    elif k == 11:  # binder = key label of the bound map / enum value / reserved word
+        ins("map d_l : alice | bob -> idle | busy")
+        lines.append(f"action bad_b({rng.choice(('alice', 'busy', 'not', 'true', 'next'))} in d_l): true => true")
+    elif k == 12:  # binder = an action name
+        lines.append("action bad_c: true => true")
+        lines.append(f"action bad_b(bad_c in {name}): true => true")
+    elif k == 13:  # n[k] with a different key domain
+        ins("map d_o : zz1 | zz2 -> bool")
+        lines.append(f"action bad_x(k in {name}): true => next.d_o[k]")
+    elif k == 14:  # two parameters (Phase 1c)
+        lines.append(f"action bad_two(k in {name}, j in {name}): true => true")
+    elif k == 15 and mode not in ("ltl", "ltl_complete"):  # fairness lines are an ltl-mode error anyway
+        lines.append(f"action bad_two(k in {name}, j in {name}): true => true")
+    elif k == 15:  # fairness naming an indexed action
+        lines.append(f"action fam(k in {name}): true => true")
+        lines.append(f"{rng.choice(('fair', 'weak_fair', 'strong_fair'))} fam")
+    elif k == 16:  # name clashes
+        lines.append(rng.choice((f"var {name}", f"action {name}: true => true", f"set {name} : a | b")))
+    elif k == 17:  # indexed action name clashes with a declaration
+        lines.append(f"action {name}(k in {name}): true => true")
+    elif k == 18:  # bad defaults
+        ins(rng.choice(("set d_s : a | b = {c}", "set d_s : a | b = {a, a}", "map d_s : a | b -> bool = idle",
+                        "map d_s : a | b -> 0..2 = 3", "set d_s : a | b = true", "map d_s : a | b -> bool = {a}")))
+    elif k == 19:  # symbolic index (Phase 3) / empty / multi-key
+        ins("int d_x 0..1")
+        ins("map d_y : 0..1 -> bool")
+        lines.append(f"{prop} {rng.choice(('d_y[d_x]', 'd_y[]', 'd_y[0,1]', 'd_y[1.0]'))}")
+    elif k == 20:  # indexing a scalar
+        ins("var d_v")
+        lines.append(f"{prop} d_v[0]")
+    elif k == 21:  # reserved word / bad lexeme in a key or value list
+        ins(rng.choice(("map d_k : true | b -> bool", "map d_k : a | b -> x | not", "map d_k : a-b | c -> bool",
+                        "map d_k : 0 .. 1 -> bool", "map d_k : 0..1 -> -1 .. 1")))
+    elif k == 22:  # out-of-range constant compared with an int-valued cell, or enum value not declared
+        ins("map d_c : a | b -> 0..2")
+        lines.append(f"{prop} {rng.choice(('d_c[a] == 3', '-1 == d_c[b]', 'd_c[a] == busy'))}")
+    elif k == 23:  # unknown map in unchanged / havoc / next
+        lines.append(f"action bad_u: true => {rng.choice(('unchanged(nomap)', 'havoc(nomap[a])', 'next.nomap[a]'))}")
+    else:  # map value compared with a value of the wrong kind
+        ins("map d_e : a | b -> idle | busy")
+        ins("map d_f : a | b -> idle | done")
+        lines.append(f"{prop} {rng.choice(('d_e[a] == d_f[a]', 'd_e[a] == 1', 'd_e[a] < d_e[b]'))}")
+
+
+def _build_maps(rng, probes, mode, tags) -> tuple[str, dict]:
+    tags.add("maps")
+    V = _MapVars(rng)
+    steps = rng.randint(0, 3) if mode == "bmc" else rng.randint(1, 3)
+    lines = ["# generated", f"mode {mode}", f"steps {steps}"] + V.decls()
+    n_decl = len(lines)
+    _map_body(rng, V, mode, lines, tags)
+    lines = lines[:n_decl] + [_spell_keys(rng, l, V, tags) for l in lines[n_decl:]]
+    if probes and rng.random() < 0.2:
+        _invalid_map(rng, lines, V, mode, tags)
+    return "\n".join(lines) + "\n", {"mode": mode, "tags": sorted(tags)}

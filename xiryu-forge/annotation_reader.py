@@ -566,6 +566,9 @@ def read_xry_annotations(
         | set(_XRY_DIRECTIVE_WORDS)
         | {d.name for d in spec.decls}
         | {a.name for a in spec.actions}
+        # Issue #119: map / set names and indexed-action names (cells and instances are internal).
+        | {m.name for m in getattr(spec, "maps", ())}
+        | {o[0] for o in getattr(spec, "action_origins", {}).values()}
     )
 
     by_property: dict[tuple[str, int], TargetAnnotation] = {}
@@ -625,6 +628,12 @@ def read_xry_annotations(
                 seen_done.add(target)
                 continue
 
+            if head in ("map", "set") and pending:
+                raise AnnotationError(
+                    cur_file,
+                    pending[0][0],
+                    f"`#:` annotations on `{head}` are not supported yet (Issue #119)",
+                )
             if head not in _XRY_ANNOTATABLE:
                 if pending:
                     raise AnnotationError(
@@ -645,6 +654,12 @@ def read_xry_annotations(
                 target_name = code[len(head):].strip().split("=", 1)[0].strip()
             elif head == "action":
                 target_name = code[len(head):].strip().split(":", 1)[0].strip()
+                if "(" in target_name and pending:
+                    raise AnnotationError(
+                        cur_file,
+                        pending[0][0],
+                        "`#:` annotations on indexed actions are not supported yet (Issue #119)",
+                    )
             elif head in ("forbid", "invariant"):
                 prop_group = "forbid"
                 prop_index = prop_counters["forbid"]

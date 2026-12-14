@@ -211,6 +211,45 @@ class VerifyAndTVParityTest(unittest.TestCase):
                 if py_res.status in ("VERIFIED", "INCONCLUSIVE"):
                     self.assertEqual(rs_res.detail, py_res.detail)
 
+    def test_map_specs_cross_the_protocol_with_internal_names(self) -> None:
+        """Issue #119: decl / action names of map specs are internal (`@1.2`, `@a3.0`); the worker accepts them
+        and keys traces by them unchanged (no protocol change); `public_trace()` renames them afterwards."""
+        cases = {
+            "bmc_violation": (
+                "mode bmc\nsteps 3\nvar g\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\n"
+                "set s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\n"
+                "action add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+            ),
+            "induction_cti": (
+                "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\n"
+                "action ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+            ),
+            "ltl_lasso": (
+                "mode ltl\nsteps 3\nmap m : a | b -> bool = false\n"
+                "action flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+            ),
+        }
+        for label, text in cases.items():
+            with self.subTest(case=label):
+                with _backend("python"):
+                    py_res = verify_text(text)
+                seq_before = rust_bridge._REQ_SEQ
+                with _backend("rust"):
+                    rs_res = verify_text(text)
+                self.assertGreater(rust_bridge._REQ_SEQ, seq_before)
+                self.assertEqual(
+                    (rs_res.status, rs_res.phase, rs_res.loop_start, rs_res.detail),
+                    (py_res.status, py_res.phase, py_res.loop_start, py_res.detail),
+                )
+                self.assertIn(rs_res.status, ("VIOLATION", "INCONCLUSIVE"))
+                spec = bc.parse_spec(text)
+                internal = [d.name for d in spec.decls]
+                self.assertTrue(any(n.startswith("@") for n in internal))
+                self.assertEqual([list(st) for st in rs_res.trace], [internal] * len(rs_res.trace))
+                self.assertEqual(rs_res.trace, py_res.trace)
+                self.assertEqual(rs_res.public_trace(), py_res.public_trace())
+                self.assertFalse(any(k.startswith("@") for st in rs_res.public_trace() for k in st))
+
     def test_tv_parity_pass_fail_and_ltl_fairness(self) -> None:
         # 1. Declarative LTL complete spec (Peterson) TV PASS
         schema = dd.load_declarative_schema(EXAMPLES / "declarative" / "peterson_dsl.toml")

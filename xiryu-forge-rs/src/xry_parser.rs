@@ -1,13 +1,24 @@
 //! Standalone `.xry` parser lowering `.xry` source text directly into `cnf::Spec`.
 //! Aligned with `xiryu-forge/bmc_compiler.py` (`parse_spec`, `_ExprParser`, `_lower_int_cmp`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::cnf::{ActionSpec, BoolAst, Decl, DeclKind, Mode, Spec, Val};
+use crate::cnf::{
+    find_internal_name, publicize_text, ActionOrigin, ActionSpec, BoolAst, Decl, DeclKind, InitOrigin, MapInfo, MapKey, Mode, Spec,
+    Val,
+};
 
 const MAX_DOMAIN_VALUES: usize = 1024;
 const MAX_INT_CMP_PRODUCT: usize = 4096;
 const MAX_XRY_DEPTH: usize = 256;
+// Finite maps / sets (Issue #119, Phase 1; mirrors `bmc_compiler.py`). Map keys and int endpoints of
+// map declarations must fit in an i64.
+/// Value-exclusivity clauses of one map (|K| * C(|V|, 2)) may not exceed one 1024-value enum.
+const MAX_MAP_EXCLUSIVITY: u128 = (MAX_DOMAIN_VALUES as u128) * (MAX_DOMAIN_VALUES as u128 - 1) / 2;
+/// Indexed-action instances in total.
+const MAX_ACTION_INSTANCES: usize = 4096;
+/// Estimated clauses per transition (S + F + A + B); only specs that declare a map or set are checked.
+pub(crate) const MAX_CLAUSES_PER_TRANSITION: u64 = 4_000_000;
 
 fn is_reserved(s: &str) -> bool {
     matches!(
@@ -133,6 +144,82 @@ fn validate_resolved_lines(lines: &[XryLine<'_>]) -> Result<Vec<String>, String>
     Ok(out)
 }
 
+/// Code points that Rust's `char::is_alphanumeric` accepts but Python's `str.isalnum()` does not
+/// (marks and symbols with the Alphabetic property: Mn, Mc, So), as inclusive ranges. Generated
+/// from Python 3.13.5 (Unicode 15.1.0).
+const NOT_PY_ALNUM: &[(u32, u32)] = &[
+    (0x345, 0x345), (0x363, 0x36F), (0x5B0, 0x5BD), (0x5BF, 0x5BF), (0x5C1, 0x5C2), (0x5C4, 0x5C5),
+    (0x5C7, 0x5C7), (0x610, 0x61A), (0x64B, 0x657), (0x659, 0x65F), (0x670, 0x670), (0x6D6, 0x6DC),
+    (0x6E1, 0x6E4), (0x6E7, 0x6E8), (0x6ED, 0x6ED), (0x711, 0x711), (0x730, 0x73F), (0x7A6, 0x7B0),
+    (0x816, 0x817), (0x81B, 0x823), (0x825, 0x827), (0x829, 0x82C), (0x8D4, 0x8DF), (0x8E3, 0x8E9),
+    (0x8F0, 0x903), (0x93A, 0x93B), (0x93E, 0x94C), (0x94E, 0x94F), (0x955, 0x957), (0x962, 0x963),
+    (0x981, 0x983), (0x9BE, 0x9C4), (0x9C7, 0x9C8), (0x9CB, 0x9CC), (0x9D7, 0x9D7), (0x9E2, 0x9E3),
+    (0xA01, 0xA03), (0xA3E, 0xA42), (0xA47, 0xA48), (0xA4B, 0xA4C), (0xA51, 0xA51), (0xA70, 0xA71),
+    (0xA75, 0xA75), (0xA81, 0xA83), (0xABE, 0xAC5), (0xAC7, 0xAC9), (0xACB, 0xACC), (0xAE2, 0xAE3),
+    (0xAFA, 0xAFC), (0xB01, 0xB03), (0xB3E, 0xB44), (0xB47, 0xB48), (0xB4B, 0xB4C), (0xB56, 0xB57),
+    (0xB62, 0xB63), (0xB82, 0xB82), (0xBBE, 0xBC2), (0xBC6, 0xBC8), (0xBCA, 0xBCC), (0xBD7, 0xBD7),
+    (0xC00, 0xC04), (0xC3E, 0xC44), (0xC46, 0xC48), (0xC4A, 0xC4C), (0xC55, 0xC56), (0xC62, 0xC63),
+    (0xC81, 0xC83), (0xCBE, 0xCC4), (0xCC6, 0xCC8), (0xCCA, 0xCCC), (0xCD5, 0xCD6), (0xCE2, 0xCE3),
+    (0xCF3, 0xCF3), (0xD00, 0xD03), (0xD3E, 0xD44), (0xD46, 0xD48), (0xD4A, 0xD4C), (0xD57, 0xD57),
+    (0xD62, 0xD63), (0xD81, 0xD83), (0xDCF, 0xDD4), (0xDD6, 0xDD6), (0xDD8, 0xDDF), (0xDF2, 0xDF3),
+    (0xE31, 0xE31), (0xE34, 0xE3A), (0xE4D, 0xE4D), (0xEB1, 0xEB1), (0xEB4, 0xEB9), (0xEBB, 0xEBC),
+    (0xECD, 0xECD), (0xF71, 0xF83), (0xF8D, 0xF97), (0xF99, 0xFBC), (0x102B, 0x1036),
+    (0x1038, 0x1038), (0x103B, 0x103E), (0x1056, 0x1059), (0x105E, 0x1060), (0x1062, 0x1064),
+    (0x1067, 0x106D), (0x1071, 0x1074), (0x1082, 0x108D), (0x108F, 0x108F), (0x109A, 0x109D),
+    (0x1712, 0x1713), (0x1732, 0x1733), (0x1752, 0x1753), (0x1772, 0x1773), (0x17B6, 0x17C8),
+    (0x1885, 0x1886), (0x18A9, 0x18A9), (0x1920, 0x192B), (0x1930, 0x1938), (0x1A17, 0x1A1B),
+    (0x1A55, 0x1A5E), (0x1A61, 0x1A74), (0x1ABF, 0x1AC0), (0x1ACC, 0x1ACE), (0x1B00, 0x1B04),
+    (0x1B35, 0x1B43), (0x1B80, 0x1B82), (0x1BA1, 0x1BA9), (0x1BAC, 0x1BAD), (0x1BE7, 0x1BF1),
+    (0x1C24, 0x1C36), (0x1DD3, 0x1DF4), (0x24B6, 0x24E9), (0x2DE0, 0x2DFF), (0xA674, 0xA67B),
+    (0xA69E, 0xA69F), (0xA802, 0xA802), (0xA80B, 0xA80B), (0xA823, 0xA827), (0xA880, 0xA881),
+    (0xA8B4, 0xA8C3), (0xA8C5, 0xA8C5), (0xA8FF, 0xA8FF), (0xA926, 0xA92A), (0xA947, 0xA952),
+    (0xA980, 0xA983), (0xA9B4, 0xA9BF), (0xA9E5, 0xA9E5), (0xAA29, 0xAA36), (0xAA43, 0xAA43),
+    (0xAA4C, 0xAA4D), (0xAA7B, 0xAA7D), (0xAAB0, 0xAAB0), (0xAAB2, 0xAAB4), (0xAAB7, 0xAAB8),
+    (0xAABE, 0xAABE), (0xAAEB, 0xAAEF), (0xAAF5, 0xAAF5), (0xABE3, 0xABEA), (0xFB1E, 0xFB1E),
+    (0x10376, 0x1037A), (0x10A01, 0x10A03), (0x10A05, 0x10A06), (0x10A0C, 0x10A0F),
+    (0x10D24, 0x10D27), (0x10EAB, 0x10EAC), (0x11000, 0x11002), (0x11038, 0x11045),
+    (0x11073, 0x11074), (0x11080, 0x11082), (0x110B0, 0x110B8), (0x110C2, 0x110C2),
+    (0x11100, 0x11102), (0x11127, 0x11132), (0x11145, 0x11146), (0x11180, 0x11182),
+    (0x111B3, 0x111BF), (0x111CE, 0x111CF), (0x1122C, 0x11234), (0x11237, 0x11237),
+    (0x1123E, 0x1123E), (0x11241, 0x11241), (0x112DF, 0x112E8), (0x11300, 0x11303),
+    (0x1133E, 0x11344), (0x11347, 0x11348), (0x1134B, 0x1134C), (0x11357, 0x11357),
+    (0x11362, 0x11363), (0x11435, 0x11441), (0x11443, 0x11445), (0x114B0, 0x114C1),
+    (0x115AF, 0x115B5), (0x115B8, 0x115BE), (0x115DC, 0x115DD), (0x11630, 0x1163E),
+    (0x11640, 0x11640), (0x116AB, 0x116B5), (0x1171D, 0x1172A), (0x1182C, 0x11838),
+    (0x11930, 0x11935), (0x11937, 0x11938), (0x1193B, 0x1193C), (0x11940, 0x11940),
+    (0x11942, 0x11942), (0x119D1, 0x119D7), (0x119DA, 0x119DF), (0x119E4, 0x119E4),
+    (0x11A01, 0x11A0A), (0x11A35, 0x11A39), (0x11A3B, 0x11A3E), (0x11A51, 0x11A5B),
+    (0x11A8A, 0x11A97), (0x11C2F, 0x11C36), (0x11C38, 0x11C3E), (0x11C92, 0x11CA7),
+    (0x11CA9, 0x11CB6), (0x11D31, 0x11D36), (0x11D3A, 0x11D3A), (0x11D3C, 0x11D3D),
+    (0x11D3F, 0x11D41), (0x11D43, 0x11D43), (0x11D47, 0x11D47), (0x11D8A, 0x11D8E),
+    (0x11D90, 0x11D91), (0x11D93, 0x11D96), (0x11EF3, 0x11EF6), (0x11F00, 0x11F01),
+    (0x11F03, 0x11F03), (0x11F34, 0x11F3A), (0x11F3E, 0x11F40), (0x16F4F, 0x16F4F),
+    (0x16F51, 0x16F87), (0x16F8F, 0x16F92), (0x16FF0, 0x16FF1), (0x1BC9E, 0x1BC9E),
+    (0x1E000, 0x1E006), (0x1E008, 0x1E018), (0x1E01B, 0x1E021), (0x1E023, 0x1E024),
+    (0x1E026, 0x1E02A), (0x1E08F, 0x1E08F), (0x1E947, 0x1E947), (0x1F130, 0x1F149),
+    (0x1F150, 0x1F169), (0x1F170, 0x1F189),
+];
+
+/// Python `str.isalnum()` for one character (identifier tokens in `.xry` expressions).
+fn py_isalnum(c: char) -> bool {
+    if c.is_ascii() {
+        return c.is_ascii_alphanumeric();
+    }
+    let cp = c as u32;
+    c.is_alphanumeric()
+        && NOT_PY_ALNUM
+            .binary_search_by(|&(lo, hi)| {
+                if hi < cp {
+                    std::cmp::Ordering::Less
+                } else if lo > cp {
+                    std::cmp::Ordering::Greater
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .is_err()
+}
+
 fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
     let mut tokens = Vec::new();
     let bytes = expr.as_bytes();
@@ -163,8 +250,11 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
             i += 1;
             continue;
         }
-        if b.is_ascii_alphanumeric() || b == b'_' || b == b'.' {
+        // Python `str.isalnum()`: a token may hold non-ASCII letters and digits; the parser then
+        // rejects it as a name (the same message as `bmc_compiler.py`).
+        if py_isalnum(ch) || ch == '_' || ch == '.' {
             let start = i;
+            let mut token: Option<String> = None;
             while i < n {
                 let c = expr[i..].chars().next().unwrap();
                 if c.is_whitespace()
@@ -177,8 +267,53 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
                 {
                     break;
                 }
-                if c.is_ascii_alphanumeric() || c == '_' || c == '.' {
+                if py_isalnum(c) || c == '_' || c == '.' {
                     i += c.len_utf8();
+                } else if c == '[' {
+                    if !expr[start..i].is_ascii() {
+                        return Err(spec_err(
+                            format!(
+                                "Unexpected token starting at {} in {}",
+                                py_repr(&expr[start..]),
+                                py_repr(expr)
+                            ),
+                            Some(loc),
+                        ));
+                    }
+                    // Map cell `m[k]` / `next.m[k]` (Issue #119): one token `m[k]`, spaces inside
+                    // the brackets dropped. The key is resolved by `resolve_map_tokens`.
+                    let close = expr[i..].find(']').map(|k| i + k);
+                    let key = close.map_or("", |c| expr[i + 1..c].trim());
+                    if close.is_none() || !is_map_key_token(key) {
+                        let shown = match close {
+                            Some(c) => &expr[start..=c],
+                            None => &expr[start..],
+                        };
+                        return Err(spec_err(
+                            format!(
+                                "Invalid map key in {}: write `m[k]` with one constant key or the action's parameter",
+                                py_repr(shown)
+                            ),
+                            Some(loc),
+                        ));
+                    }
+                    let tok = format!("{}[{key}]", &expr[start..i]);
+                    i = close.unwrap() + 1;
+                    if let Some(nc) = expr[i..].chars().next() {
+                        if py_isalnum(nc) || matches!(nc, '_' | '.' | '[') {
+                            return Err(spec_err(
+                                format!(
+                                    "Unexpected character {} after {} in expression {}",
+                                    py_repr(&nc.to_string()),
+                                    py_repr(&tok),
+                                    py_repr(expr)
+                                ),
+                                Some(loc),
+                            ));
+                        }
+                    }
+                    token = Some(tok);
+                    break;
                 } else {
                     return Err(spec_err(
                         format!(
@@ -190,7 +325,7 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
                     ));
                 }
             }
-            tokens.push(expr[start..i].to_string());
+            tokens.push(token.unwrap_or_else(|| expr[start..i].to_string()));
             continue;
         }
         return Err(spec_err(
@@ -203,6 +338,157 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
         ));
     }
     Ok(tokens)
+}
+
+/// `[+-]?[A-Za-z0-9_]+` (`_MAP_KEY_TOKEN_RE`).
+fn is_map_key_token(s: &str) -> bool {
+    let body = s.strip_prefix(['+', '-']).unwrap_or(s);
+    is_enum_val(body)
+}
+
+/// `[+-]?\d+` with ASCII digits.
+fn is_signed_digits(s: &str) -> bool {
+    is_digits(s.strip_prefix(['+', '-']).unwrap_or(s))
+}
+
+/// The maps of one spec, by name (`maps` in declaration order).
+#[derive(Clone, Copy)]
+struct Maps<'a> {
+    list: &'a [MapInfo],
+    by_name: &'a HashMap<String, usize>,
+}
+
+impl<'a> Maps<'a> {
+    fn get(&self, name: &str) -> Option<&'a MapInfo> {
+        self.by_name.get(name).map(|&i| &self.list[i])
+    }
+    fn contains(&self, name: &str) -> bool {
+        self.by_name.contains_key(name)
+    }
+}
+
+/// The parameter of the indexed-action instance being parsed: `(param, map, key index)`.
+type Binding<'a> = Option<(&'a str, &'a MapInfo, usize)>;
+
+/// Index of the cell of `mi` named by the key text `key` (a constant, or the bound parameter).
+/// `names` is `(declared variables, maps)` for the label-key ambiguity check; `None` skips it
+/// (`set` defaults, like `_resolve_map_key(..., {}, {}, {}, ...)`).
+fn resolve_map_key(
+    mi: &MapInfo,
+    key: &str,
+    binding: Binding<'_>,
+    names: Option<(&HashMap<String, usize>, Maps<'_>)>,
+    shown: &str,
+    loc: Loc<'_>,
+) -> Result<usize, String> {
+    if let Some((param, bmi, idx)) = binding {
+        if param == key {
+            if bmi.keys != mi.keys {
+                return Err(spec_err(
+                    format!(
+                        "Parameter {} ranges over the keys of map {}; map {} has different keys, so {} is not allowed",
+                        py_repr(key),
+                        py_repr(&bmi.name),
+                        py_repr(&mi.name),
+                        py_repr(shown)
+                    ),
+                    Some(loc),
+                ));
+            }
+            return Ok(idx);
+        }
+    }
+    if mi.int_keys() {
+        if !is_signed_digits(key) {
+            return Err(spec_err(
+                format!(
+                    "Key {} in {} is not an integer key of map {}",
+                    py_repr(key),
+                    py_repr(shown),
+                    py_repr(&mi.name)
+                ),
+                Some(loc),
+            ));
+        }
+        let (MapKey::Int(lo), MapKey::Int(hi)) = (&mi.keys[0], &mi.keys[mi.keys.len() - 1]) else {
+            unreachable!("int map with label keys")
+        };
+        // `_norm_int`: no parse of unbounded text; more than 19 digits never fits in an i64.
+        let value = norm_int_text(key).1.filter(|v| (*lo..=*hi).contains(v));
+        let Some(value) = value else {
+            return Err(spec_err(
+                format!(
+                    "Key {} in {} is out of range for map {} ({lo}..{hi})",
+                    py_repr(key),
+                    py_repr(shown),
+                    py_repr(&mi.name)
+                ),
+                Some(loc),
+            ));
+        };
+        return Ok((i128::from(value) - i128::from(*lo)) as usize);
+    }
+    if let Some((decl_by_name, maps)) = names {
+        if decl_by_name.contains_key(key) || maps.contains(key) {
+            return Err(spec_err(
+                format!(
+                    "Ambiguous key {} in {}: it is a key of map {} and also a declared name",
+                    py_repr(key),
+                    py_repr(shown),
+                    py_repr(&mi.name)
+                ),
+                Some(loc),
+            ));
+        }
+    }
+    mi.keys
+        .iter()
+        .position(|k| matches!(k, MapKey::Label(l) if l == key))
+        .ok_or_else(|| {
+            spec_err(
+                format!(
+                    "Key {} in {} is not a key of map {}",
+                    py_repr(key),
+                    py_repr(shown),
+                    py_repr(&mi.name)
+                ),
+                Some(loc),
+            )
+        })
+}
+
+/// Replace each `m[k]` / `next.m[k]` token by the internal cell name (`_resolve_map_tokens`).
+fn resolve_map_tokens(
+    tokens: Vec<String>,
+    decl_by_name: &HashMap<String, usize>,
+    maps: Maps<'_>,
+    binding: Binding<'_>,
+    loc: Loc<'_>,
+) -> Result<Vec<String>, String> {
+    let mut out = Vec::with_capacity(tokens.len());
+    for tok in tokens {
+        if !tok.ends_with(']') || !tok.contains('[') {
+            out.push(tok);
+            continue;
+        }
+        let prefix = if tok.starts_with("next.") { "next." } else { "" };
+        let (name, key) = tok[prefix.len()..tok.len() - 1].split_once('[').unwrap();
+        let Some(mi) = maps.get(name) else {
+            if decl_by_name.contains_key(name) {
+                return Err(spec_err(
+                    format!("{} is not a map, so {} cannot index it", py_repr(name), py_repr(&tok)),
+                    Some(loc),
+                ));
+            }
+            return Err(spec_err(
+                format!("Undeclared map {} in {}", py_repr(name), py_repr(&tok)),
+                Some(loc),
+            ));
+        };
+        let idx = resolve_map_key(mi, key, binding, Some((decl_by_name, maps)), &tok, loc)?;
+        out.push(format!("{prefix}{}", mi.cells[idx]));
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Clone)]
@@ -668,6 +954,7 @@ struct ExprParser<'a> {
     depth: usize,
     decls: &'a [Decl],
     decl_by_name: &'a HashMap<String, usize>,
+    maps: Maps<'a>,
     allow_next: bool,
     allow_havoc: bool,
     next_ctx: &'a str,
@@ -678,6 +965,21 @@ struct ExprParser<'a> {
 }
 
 impl<'a> ExprParser<'a> {
+    /// A user identifier, or the internal name of a declared map cell (`_is_ident`).
+    fn is_ident(&self, name: &str) -> bool {
+        is_name(name) || (name.starts_with('@') && self.decl_by_name.contains_key(name))
+    }
+
+    fn reject_bare_map(&self, name: &str, shown: &str) -> Result<(), String> {
+        if self.maps.contains(name) {
+            return Err(spec_err(
+                format!("Map {} needs a key here: write `{name}[k]` (in {})", py_repr(name), py_repr(shown)),
+                Some(self.loc),
+            ));
+        }
+        Ok(())
+    }
+
     fn peek(&self) -> Option<&str> {
         self.tokens.get(self.pos).map(String::as_str)
     }
@@ -932,13 +1234,14 @@ impl<'a> ExprParser<'a> {
                 Some(self.loc),
             ));
         }
-        if !is_name(&name) {
+        if !self.is_ident(&name) {
             return Err(spec_err(
                 format!("Unsupported integer expression token {}", py_repr(&tok)),
                 Some(self.loc),
             ));
         }
         let Some(&di) = self.decl_by_name.get(&name) else {
+            self.reject_bare_map(&name, &tok)?;
             return Err(spec_err(
                 format!("Undeclared variable '{}' in '{}'", name, tok),
                 Some(self.loc),
@@ -1115,19 +1418,26 @@ impl<'a> ExprParser<'a> {
                     Some(self.loc),
                 ));
             }
-            if is_reserved(&name_tok) || !is_name(&name_tok) {
+            if is_reserved(&name_tok) || !self.is_ident(&name_tok) {
                 return Err(spec_err(
                     format!("Invalid variable name {} in `{fn_name}(...)`", py_repr(&name_tok)),
                     Some(self.loc),
                 ));
             }
-            if !self.decl_by_name.contains_key(&name_tok) {
+            if let Some(mi) = self.maps.get(&name_tok) {
+                for c in &mi.cells {
+                    if !names.contains(c) {
+                        names.push(c.clone());
+                    }
+                }
+            } else if !self.decl_by_name.contains_key(&name_tok) {
                 return Err(spec_err(
                     format!("Undeclared variable '{name_tok}' in `{fn_name}(...)`"),
                     Some(self.loc),
                 ));
+            } else if !names.contains(&name_tok) {
+                names.push(name_tok);
             }
-            names.push(name_tok);
             if self.peek() == Some(",") {
                 let _ = self.take(Some(","))?;
                 if self.peek() == Some(")") {
@@ -1197,7 +1507,7 @@ impl<'a> ExprParser<'a> {
                 Some(self.loc),
             ));
         }
-        if !is_name(&name) {
+        if !self.is_ident(&name) {
             return Err(spec_err(
                 format!("Unsupported literal or expression form {}", py_repr(&tok)),
                 Some(self.loc),
@@ -1242,6 +1552,7 @@ impl<'a> ExprParser<'a> {
             }
             let orig = format!("{tok}{op}{val_tok}");
             let Some(&di) = self.decl_by_name.get(&name) else {
+                self.reject_bare_map(&name, &orig)?;
                 return Err(spec_err(
                     format!("Undeclared variable '{name}' in '{orig}'"),
                     Some(self.loc),
@@ -1266,7 +1577,7 @@ impl<'a> ExprParser<'a> {
                         Some(self.loc),
                     ));
                 }
-                if !is_name(&rhs_name) {
+                if !self.is_ident(&rhs_name) {
                     return Err(spec_err(
                         format!(
                             "Unknown value or unsupported comparison in {}: {} is not a boolean `var`",
@@ -1277,6 +1588,7 @@ impl<'a> ExprParser<'a> {
                     ));
                 }
                 let Some(&rdi) = self.decl_by_name.get(&rhs_name) else {
+                    self.reject_bare_map(&rhs_name, &orig)?;
                     return Err(spec_err(
                         format!("Undeclared variable '{rhs_name}' in '{orig}'"),
                         Some(self.loc),
@@ -1332,7 +1644,7 @@ impl<'a> ExprParser<'a> {
                         Some(self.loc),
                     ));
                 }
-                if is_name(&rhs_name) && (rhs_is_next || self.decl_by_name.contains_key(&rhs_name)) {
+                if self.is_ident(&rhs_name) && (rhs_is_next || self.decl_by_name.contains_key(&rhs_name)) {
                     let Some(&rdi) = self.decl_by_name.get(&rhs_name) else {
                         return Err(spec_err(
                             format!("Undeclared variable '{rhs_name}' in '{orig}'"),
@@ -1353,8 +1665,25 @@ impl<'a> ExprParser<'a> {
                         ));
                     }
                     if decl.values != rdecl.values {
+                        let join = |d: &Decl| {
+                            d.values
+                                .iter()
+                                .map(|v| match v {
+                                    Val::Enum(s) => s.clone(),
+                                    other => format!("{other:?}"),
+                                })
+                                .collect::<Vec<_>>()
+                                .join(" | ")
+                        };
                         return Err(spec_err(
-                            format!("enum value sets do not match in {}", py_repr(&orig)),
+                            format!(
+                                "Cannot compare enum {} ({}) with enum {} ({}): enum value sets do not match in {}",
+                                py_repr(&name),
+                                join(decl),
+                                py_repr(&rhs_name),
+                                join(rdecl),
+                                py_repr(&orig)
+                            ),
                             Some(self.loc),
                         ));
                     }
@@ -1414,6 +1743,18 @@ impl<'a> ExprParser<'a> {
                     Some(self.loc),
                 ));
             };
+            if self.maps.contains(&val_tok) {
+                return Err(spec_err(
+                    format!(
+                        "Ambiguous identifier {} in {}: matches both an enum value of {} and declared map {}",
+                        py_repr(&val_tok),
+                        py_repr(&orig),
+                        py_repr(&name),
+                        py_repr(&val_tok)
+                    ),
+                    Some(self.loc),
+                ));
+            }
             if let Some(&vdi) = self.decl_by_name.get(&val_tok) {
                 if self.decls[vdi].kind == DeclKind::Enum {
                     return Err(spec_err(
@@ -1439,6 +1780,7 @@ impl<'a> ExprParser<'a> {
         }
 
         let Some(&di) = self.decl_by_name.get(&name) else {
+            self.reject_bare_map(&name, &tok)?;
             return Err(spec_err(
                 format!("Undeclared variable '{name}' in '{tok}'"),
                 Some(self.loc),
@@ -1470,6 +1812,8 @@ impl<'a> ExprParser<'a> {
 pub(crate) struct StateExpr<'a> {
     decls: &'a [Decl],
     names: HashMap<String, usize>,
+    maps: &'a [MapInfo],
+    map_names: HashMap<String, usize>,
     context: &'a str,
     file: Option<&'a str>,
 }
@@ -1483,15 +1827,27 @@ impl<'a> StateExpr<'a> {
                 .enumerate()
                 .map(|(i, d)| (d.name.clone(), i))
                 .collect(),
+            maps: &spec.maps,
+            map_names: spec.maps.iter().enumerate().map(|(i, m)| (m.name.clone(), i)).collect(),
             context,
             file,
+        }
+    }
+    fn scope(&self) -> Scope<'_> {
+        Scope {
+            decls: self.decls,
+            decl_by_name: &self.names,
+            maps: Maps {
+                list: self.maps,
+                by_name: &self.map_names,
+            },
+            binding: None,
         }
     }
     pub(crate) fn boolean(&self, s: &str, line_no: usize) -> Result<BoolAst, String> {
         parse_expr(
             s,
-            self.decls,
-            &self.names,
+            self.scope(),
             false,
             self.context,
             Loc {
@@ -1505,12 +1861,14 @@ impl<'a> StateExpr<'a> {
             file: self.file,
             line_no,
         };
+        let scope = self.scope();
         let mut p = ExprParser {
-            tokens: tokenize_expr(s, loc)?,
+            tokens: scope.tokens(s, loc)?,
             pos: 0,
             depth: 0,
             decls: self.decls,
             decl_by_name: &self.names,
+            maps: scope.maps,
             allow_next: false,
             allow_havoc: false,
             next_ctx: self.context,
@@ -1643,22 +2001,43 @@ impl IntAst {
     }
 }
 
+/// What an expression can name: the declared variables, the maps, and (inside an indexed-action
+/// instance) the bound parameter.
+#[derive(Clone, Copy)]
+struct Scope<'a> {
+    decls: &'a [Decl],
+    decl_by_name: &'a HashMap<String, usize>,
+    maps: Maps<'a>,
+    binding: Binding<'a>,
+}
+
+impl<'a> Scope<'a> {
+    /// Tokens of `expr` with every `m[k]` replaced by its cell (`_parse_expr_with_next`).
+    fn tokens(&self, expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
+        let tokens = tokenize_expr(expr, loc)?;
+        if tokens.iter().any(|t| t.ends_with(']')) {
+            return resolve_map_tokens(tokens, self.decl_by_name, self.maps, self.binding, loc);
+        }
+        Ok(tokens)
+    }
+}
+
 fn parse_expr_with_next(
     expr: &str,
-    decls: &[Decl],
-    decl_by_name: &HashMap<String, usize>,
+    scope: Scope<'_>,
     allow_next: bool,
     next_ctx: &str,
     loc: Loc<'_>,
     allow_havoc: bool,
 ) -> Result<(BoolAst, HashSet<String>), String> {
-    let tokens = tokenize_expr(expr, loc)?;
+    let tokens = scope.tokens(expr, loc)?;
     let mut parser = ExprParser {
         tokens,
         pos: 0,
         depth: 0,
-        decls,
-        decl_by_name,
+        decls: scope.decls,
+        decl_by_name: scope.decl_by_name,
+        maps: scope.maps,
         allow_next,
         allow_havoc,
         next_ctx,
@@ -1673,13 +2052,12 @@ fn parse_expr_with_next(
 
 fn parse_expr(
     expr: &str,
-    decls: &[Decl],
-    decl_by_name: &HashMap<String, usize>,
+    scope: Scope<'_>,
     allow_next: bool,
     next_ctx: &str,
     loc: Loc<'_>,
 ) -> Result<BoolAst, String> {
-    Ok(parse_expr_with_next(expr, decls, decl_by_name, allow_next, next_ctx, loc, false)?.0)
+    Ok(parse_expr_with_next(expr, scope, allow_next, next_ctx, loc, false)?.0)
 }
 
 fn neg_bool_ast(node: BoolAst) -> BoolAst {
@@ -1745,9 +2123,559 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
     parse_xry_resolved(&lines)
 }
 
+fn check_decl_name(
+    raw_name: &str,
+    line: &str,
+    decl_by: &HashMap<String, usize>,
+    maps: &HashMap<String, usize>,
+    loc: Loc<'_>,
+) -> Result<String, String> {
+    let name = raw_name.trim();
+    if !is_name(name) {
+        return Err(spec_err(
+            format!("Invalid name {} in {} (use letters, digits and _)", py_repr(name), py_repr(line)),
+            Some(loc),
+        ));
+    }
+    if is_reserved(name) {
+        return Err(spec_err(
+            format!("{} is a reserved word and cannot be declared: {}", py_repr(name), py_repr(line)),
+            Some(loc),
+        ));
+    }
+    if decl_by.contains_key(name) {
+        return Err(spec_err(
+            format!(
+                "{} is already declared ({}); each var/enum/int name may be declared once",
+                py_repr(name),
+                py_repr(line)
+            ),
+            Some(loc),
+        ));
+    }
+    if maps.contains_key(name) {
+        return Err(spec_err(
+            format!("{} is already declared as a map or set ({})", py_repr(name), py_repr(line)),
+            Some(loc),
+        ));
+    }
+    Ok(name.to_string())
+}
+
+/// `(-?\d+)\.\.(-?\d+)` (fullmatch; no spaces around `..`, like `int`) on an all-ASCII text:
+/// `_MAP_RANGE_RE` plus the `isascii` check of `_parse_int_range`.
+/// Returns `((negative, digits), (negative, digits))`.
+fn match_int_range(text: &str) -> Option<((bool, &str), (bool, &str))> {
+    if !text.is_ascii() {
+        return None;
+    }
+    let b = text.as_bytes();
+    let num = |i: &mut usize| -> Option<(bool, &str)> {
+        let neg = b.get(*i) == Some(&b'-');
+        if neg {
+            *i += 1;
+        }
+        let s = *i;
+        while *i < b.len() && b[*i].is_ascii_digit() {
+            *i += 1;
+        }
+        (*i > s).then(|| (neg, &text[s..*i]))
+    };
+    let mut i = 0usize;
+    let lo = num(&mut i)?;
+    if !text[i..].starts_with("..") {
+        return None;
+    }
+    i += 2;
+    let hi = num(&mut i)?;
+    (i == b.len()).then_some((lo, hi))
+}
+
+/// Python `int()` of a matched `-?\d+`: its normalized spelling and the value if it fits in an i64.
+fn norm_int(neg: bool, digits: &str) -> (String, Option<i64>) {
+    let d = digits.trim_start_matches('0');
+    let shown = if d.is_empty() {
+        "0".to_string()
+    } else if neg {
+        format!("-{d}")
+    } else {
+        d.to_string()
+    };
+    let v = shown.parse::<i64>().ok();
+    (shown, v)
+}
+
+/// `_norm_int` of a matched `[+-]?[0-9]+`.
+fn norm_int_text(text: &str) -> (String, Option<i64>) {
+    norm_int(text.starts_with('-'), text.trim_start_matches(['+', '-']))
+}
+
+fn parse_int_range(text: &str, what: &str, line: &str, loc: Loc<'_>) -> Result<Vec<i64>, String> {
+    let Some(((ln, ld), (hn, hd))) = match_int_range(text) else {
+        return Err(spec_err(
+            format!("Invalid {what} {} in {}", py_repr(text), py_repr(line)),
+            Some(loc),
+        ));
+    };
+    let mut ends = [0i64; 2];
+    for (slot, (neg, digits)) in [(ln, ld), (hn, hd)].into_iter().enumerate() {
+        let (shown, v) = norm_int(neg, digits);
+        let Some(v) = v else {
+            return Err(spec_err(
+                format!(
+                    "{what} endpoint {shown} does not fit in a signed 64-bit integer: {}",
+                    py_repr(line)
+                ),
+                Some(loc),
+            ));
+        };
+        ends[slot] = v;
+    }
+    let [lo, hi] = ends;
+    let width = i128::from(hi) - i128::from(lo) + 1;
+    if width < 1 {
+        return Err(spec_err(
+            format!("{what} {} is empty (lo > hi): {}", py_repr(text), py_repr(line)),
+            Some(loc),
+        ));
+    }
+    if width > MAX_DOMAIN_VALUES as i128 {
+        return Err(spec_err(
+            format!(
+                "{what} {} has {width} values; at most {MAX_DOMAIN_VALUES} are allowed: {}",
+                py_repr(text),
+                py_repr(line)
+            ),
+            Some(loc),
+        ));
+    }
+    Ok((lo..=hi).collect())
+}
+
+fn parse_labels(text: &str, what: &str, line: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
+    let vals: Vec<&str> = text.split('|').map(str::trim).collect();
+    if vals.len() > MAX_DOMAIN_VALUES {
+        return Err(spec_err(
+            format!(
+                "{what} has {} values; at most {MAX_DOMAIN_VALUES} are allowed: {}",
+                vals.len(),
+                py_repr(line)
+            ),
+            Some(loc),
+        ));
+    }
+    for (i, v) in vals.iter().enumerate() {
+        if !is_enum_val(v) {
+            return Err(spec_err(
+                format!("Invalid {what} {} in {}", py_repr(v), py_repr(line)),
+                Some(loc),
+            ));
+        }
+        if is_reserved(v) {
+            return Err(spec_err(
+                format!("{} is a reserved word and cannot be a {what}: {}", py_repr(v), py_repr(line)),
+                Some(loc),
+            ));
+        }
+        if vals[..i].contains(v) {
+            return Err(spec_err(
+                format!("duplicate {what} {}: {}", py_repr(v), py_repr(line)),
+                Some(loc),
+            ));
+        }
+    }
+    Ok(vals.into_iter().map(str::to_string).collect())
+}
+
+/// Parse `map <name> : <keys> -> <values> [= <default>]` or `set <name> : <keys> [= {..}]`
+/// (`_parse_map_decl`). Returns the map and its default text.
+fn parse_map_decl(
+    line: &str,
+    kw: &str,
+    decl_index: usize,
+    decl_by_name: &HashMap<String, usize>,
+    map_by_name: &HashMap<String, usize>,
+    loc: Loc<'_>,
+) -> Result<(MapInfo, Option<String>), String> {
+    let body = &line[kw.len() + 1..];
+    let form = if kw == "map" {
+        "`map` needs the form `map <name> : <keys> -> <values> [= <default>]`"
+    } else {
+        "`set` needs the form `set <name> : <keys> [= {k1, k2}]`"
+    };
+    let form_err = || spec_err(format!("{form}: {}", py_repr(line)), Some(loc));
+    let Some((name_raw, rest)) = body.split_once(':') else {
+        return Err(form_err());
+    };
+    let name = check_decl_name(name_raw, line, decl_by_name, map_by_name, loc)?;
+    let (rest, default) = match rest.split_once('=') {
+        Some((r, d)) => {
+            let d = d.trim();
+            if d.is_empty() {
+                return Err(form_err());
+            }
+            (r, Some(d.to_string()))
+        }
+        None => (rest, None),
+    };
+    let (keys_text, vals_text) = if kw == "map" {
+        let Some((k, v)) = rest.split_once("->") else {
+            return Err(form_err());
+        };
+        (k.trim(), v.trim())
+    } else {
+        (rest.trim(), "bool")
+    };
+    if keys_text.is_empty() || vals_text.is_empty() {
+        return Err(form_err());
+    }
+    let keys: Vec<MapKey> = if keys_text.contains("..") {
+        parse_int_range(keys_text, "key range", line, loc)?
+            .into_iter()
+            .map(MapKey::Int)
+            .collect()
+    } else {
+        parse_labels(keys_text, "key", line, loc)?
+            .into_iter()
+            .map(MapKey::Label)
+            .collect()
+    };
+    let (value_kind, values): (DeclKind, Vec<Val>) = if vals_text == "bool" {
+        (DeclKind::Bool, Vec::new())
+    } else if vals_text.contains("..") {
+        let vs = parse_int_range(vals_text, "value range", line, loc)?;
+        (DeclKind::Int, vs.into_iter().map(Val::Int).collect())
+    } else {
+        let vs = parse_labels(vals_text, "value", line, loc)?;
+        (DeclKind::Enum, vs.into_iter().map(Val::Enum).collect())
+    };
+    if value_kind != DeclKind::Bool {
+        let nv = values.len() as u128;
+        let excl = keys.len() as u128 * (nv * (nv - 1) / 2);
+        if excl > MAX_MAP_EXCLUSIVITY {
+            return Err(spec_err(
+                format!(
+                    "map {} needs {excl} value-exclusivity clauses per step ({} keys x {} values); at most {MAX_MAP_EXCLUSIVITY} are allowed: {}",
+                    py_repr(&name),
+                    keys.len(),
+                    values.len(),
+                    py_repr(line)
+                ),
+                Some(loc),
+            ));
+        }
+    }
+    let cells = (0..keys.len()).map(|j| format!("@{decl_index}.{j}")).collect();
+    Ok((
+        MapInfo {
+            name,
+            decl_index,
+            is_set: kw == "set",
+            keys,
+            value_kind,
+            values,
+            cells,
+            line_no: loc.line_no,
+            file: loc.file.map(str::to_string),
+        },
+        default,
+    ))
+}
+
+/// The per-cell initial conditions of `= <default>`, built directly as literals (`_map_default_inits`).
+fn map_default_inits(
+    mi: &MapInfo,
+    default: &str,
+    line: &str,
+    decls: &[Decl],
+    decl_by_name: &HashMap<String, usize>,
+    loc: Loc<'_>,
+) -> Result<Vec<BoolAst>, String> {
+    let slots = |value: Option<usize>| -> Vec<usize> {
+        mi.cells
+            .iter()
+            .map(|c| decls[decl_by_name[c]].atom_slots[value.unwrap_or(0)])
+            .collect()
+    };
+    let lit = |positive: bool, atom_idx: usize| BoolAst::Lit {
+        positive,
+        is_next: false,
+        atom_idx,
+    };
+    if mi.is_set {
+        if !(default.starts_with('{') && default.ends_with('}')) {
+            return Err(spec_err(
+                format!("`set` default must be a literal `{{k1, k2}}`: {}", py_repr(line)),
+                Some(loc),
+            ));
+        }
+        let inner = default[1..default.len() - 1].trim();
+        let mut members: Vec<usize> = Vec::new();
+        if !inner.is_empty() {
+            let shown = format!("{} = {default}", mi.name);
+            for raw in inner.split(',').map(str::trim) {
+                if raw.is_empty() || !is_map_key_token(raw) {
+                    return Err(spec_err(
+                        format!("Invalid element {} in `set` default: {}", py_repr(raw), py_repr(line)),
+                        Some(loc),
+                    ));
+                }
+                let idx = resolve_map_key(mi, raw, None, None, &shown, loc)?;
+                if members.contains(&idx) {
+                    return Err(spec_err(
+                        format!("duplicate element {} in `set` default: {}", py_repr(raw), py_repr(line)),
+                        Some(loc),
+                    ));
+                }
+                members.push(idx);
+            }
+        }
+        return Ok(slots(None)
+            .into_iter()
+            .enumerate()
+            .map(|(j, s)| lit(members.contains(&j), s))
+            .collect());
+    }
+    match mi.value_kind {
+        DeclKind::Bool => {
+            if default != "true" && default != "false" {
+                return Err(spec_err(
+                    format!(
+                        "default of bool map {} must be `true` or `false`: {}",
+                        py_repr(&mi.name),
+                        py_repr(line)
+                    ),
+                    Some(loc),
+                ));
+            }
+            Ok(slots(None).into_iter().map(|s| lit(default == "true", s)).collect())
+        }
+        DeclKind::Int => {
+            let body = default.strip_prefix('-').unwrap_or(default);
+            let vi = if is_digits(body) {
+                norm_int_text(default)
+                    .1
+                    .and_then(|v| mi.values.iter().position(|x| *x == Val::Int(v)))
+            } else {
+                None
+            };
+            let Some(vi) = vi else {
+                let (Val::Int(lo), Val::Int(hi)) = (&mi.values[0], &mi.values[mi.values.len() - 1]) else {
+                    unreachable!("int map with non-int values")
+                };
+                return Err(spec_err(
+                    format!(
+                        "default {} is not a value of map {} ({lo}..{hi}): {}",
+                        py_repr(default),
+                        py_repr(&mi.name),
+                        py_repr(line)
+                    ),
+                    Some(loc),
+                ));
+            };
+            Ok(slots(Some(vi)).into_iter().map(|s| lit(true, s)).collect())
+        }
+        DeclKind::Enum => {
+            let Some(vi) = mi
+                .values
+                .iter()
+                .position(|x| matches!(x, Val::Enum(s) if s == default))
+            else {
+                let joined = mi
+                    .values
+                    .iter()
+                    .map(|v| match v {
+                        Val::Enum(s) => s.as_str(),
+                        _ => "",
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                return Err(spec_err(
+                    format!(
+                        "default {} is not a value of map {} ({joined}): {}",
+                        py_repr(default),
+                        py_repr(&mi.name),
+                        py_repr(line)
+                    ),
+                    Some(loc),
+                ));
+            };
+            Ok(slots(Some(vi)).into_iter().map(|s| lit(true, s)).collect())
+        }
+    }
+}
+
+/// `_INDEXED_ACTION_RE` (`([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)`, fullmatch): (name, text in parens).
+fn split_indexed_action(aname: &str) -> Option<(&str, &str)> {
+    let open = aname.find('(')?;
+    if !aname.ends_with(')') {
+        return None;
+    }
+    let name = aname[..open].trim_end_matches(char::is_whitespace);
+    is_name(name).then(|| (name, &aname[open + 1..aname.len() - 1]))
+}
+
+/// `([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z_][A-Za-z0-9_]*)` (fullmatch): (parameter, map).
+fn split_action_param(p: &str) -> Option<(&str, &str)> {
+    let end = p
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(p.len());
+    let (param, rest) = p.split_at(end);
+    let r1 = rest.trim_start_matches(char::is_whitespace);
+    if !is_name(param) || r1.len() == rest.len() {
+        return None;
+    }
+    let r2 = r1.strip_prefix("in")?;
+    let mname = r2.trim_start_matches(char::is_whitespace);
+    (mname.len() < r2.len() && is_name(mname)).then_some((param, mname))
+}
+
+/// Upper bound on the clauses the CNF emitter produces for `node` under one guard, in either
+/// polarity (`<->` is expanded twice). Saturates at `budget + 1` (`_ast_cost`). Post-order without
+/// recursion, so deep `<->` / `->` chains cannot overflow the stack; every rule is monotone and at
+/// least the cost of each child, so saturating every node gives the same result as the root only.
+fn ast_cost(node: &BoolAst, budget: u64) -> u64 {
+    let cap = budget.saturating_add(1);
+    let mut stack: Vec<(&BoolAst, bool)> = vec![(node, false)];
+    let mut vals: Vec<u64> = Vec::new();
+    while let Some((cur, expanded)) = stack.pop() {
+        let kids: &[BoolAst] = match cur {
+            BoolAst::Const(_) | BoolAst::Lit { .. } | BoolAst::ActionTaken { .. } => {
+                vals.push(1);
+                continue;
+            }
+            BoolAst::Not(sub) => std::slice::from_ref(sub.as_ref()),
+            BoolAst::And(items) | BoolAst::Or(items) => items,
+            BoolAst::Imp(..) | BoolAst::Iff { .. } => &[],
+        };
+        let pair = match cur {
+            BoolAst::Imp(l, r) | BoolAst::Iff { lhs: l, rhs: r, .. } => Some([l.as_ref(), r.as_ref()]),
+            _ => None,
+        };
+        let n = pair.map_or(kids.len(), |_| 2);
+        if !expanded {
+            stack.push((cur, true));
+            match pair {
+                Some(p) => stack.extend(p.into_iter().map(|k| (k, false))),
+                None => stack.extend(kids.iter().map(|k| (k, false))),
+            }
+            continue;
+        }
+        let costs = vals.split_off(vals.len() - n);
+        let sum = costs.iter().fold(0u64, |a, &c| a.saturating_add(c));
+        let value = match cur {
+            BoolAst::Not(_) => sum,
+            BoolAst::And(_) | BoolAst::Or(_) | BoolAst::Imp(..) => sum.saturating_add(1),
+            _ => sum.saturating_mul(2).saturating_add(2),
+        };
+        vals.push(value.min(cap));
+    }
+    vals[0]
+}
+
+fn frame_cost(d: &Decl) -> u64 {
+    if d.kind == DeclKind::Bool {
+        2
+    } else {
+        d.values.len() as u64
+    }
+}
+
+/// Clauses per transition of a spec with maps (design §6, `_ClauseBudget`): S value exclusivity of
+/// enum/int variables and cells, A action exclusivity, B `trans` and `rule` bodies, then per action
+/// instance F its automatic frame and B its guard and effect (`ast_cost`), added in that order. The
+/// first addition that takes the total over `limit` is the SPEC ERROR, showing the parts so far.
+struct ClauseBudget {
+    limit: u64,
+    /// S, F, A, B
+    c: [u64; 4],
+}
+
+const BUDGET_S: usize = 0;
+const BUDGET_F: usize = 1;
+const BUDGET_A: usize = 2;
+const BUDGET_B: usize = 3;
+
+impl ClauseBudget {
+    fn total(&self) -> u64 {
+        self.c.iter().fold(0u64, |a, &n| a.saturating_add(n))
+    }
+
+    fn add(&mut self, part: usize, n: u64) -> Result<(), String> {
+        self.c[part] = self.c[part].saturating_add(n);
+        if self.total() > self.limit {
+            let c = self.c;
+            return Err(spec_err(
+                format!(
+                    "the spec needs more than {} CNF clauses per transition, the limit for specs with maps \
+                     (counted before stopping: S={} value exclusivity, F={} frames, A={} action exclusivity, \
+                     B={} guards/effects/trans/rules)",
+                    self.limit, c[BUDGET_S], c[BUDGET_F], c[BUDGET_A], c[BUDGET_B]
+                ),
+                None,
+            ));
+        }
+        Ok(())
+    }
+
+    fn add_ast(&mut self, ast: &BoolAst) -> Result<(), String> {
+        let room = self.limit - self.total();
+        self.add(BUDGET_B, ast_cost(ast, room))
+    }
+}
+
+/// `_exclusivity_cost`: one at-least-one clause plus C(n, 2) at-most-one clauses per enum/int.
+fn exclusivity_cost(n_values: usize) -> u64 {
+    let n = n_values as u64;
+    n * n.saturating_sub(1) / 2 + 1
+}
+
+/// `_action_exclusivity_cost`.
+fn action_exclusivity_cost(n_actions: u64) -> u64 {
+    if n_actions == 0 {
+        0
+    } else {
+        n_actions.saturating_mul(n_actions - 1) / 2 + 1
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The last finished estimate of this thread (tests compare it with `bmc_compiler.py`).
+    static LAST_ESTIMATE: std::cell::Cell<Option<[u64; 4]>> = const { std::cell::Cell::new(None) };
+}
+
 /// Parse pre-resolved `.xry` lines (preserving original `file` and `line_no` across `include`)
 /// into `cnf::Spec`.
 pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String> {
+    parse_xry_resolved_with_limit(resolved_lines, MAX_CLAUSES_PER_TRANSITION)
+}
+
+/// [`parse_xry_resolved`] with an explicit clauses-per-transition limit (tests use small ones).
+pub(crate) fn parse_xry_resolved_with_limit(
+    resolved_lines: &[XryLine<'_>],
+    clause_limit: u64,
+) -> Result<Spec, String> {
+    let mut public_names = BTreeMap::new();
+    let mut as_written = false;
+    // Messages are written in terms of the variables the parser sees; show map cells and action
+    // instances by their public names (`m[alice]`, `lock(alice)`), like `parse_resolved` — except an
+    // internal name written in the spec, which is reported as written.
+    parse_resolved_inner(resolved_lines, &mut public_names, clause_limit, &mut as_written).map_err(|e| {
+        if as_written {
+            e
+        } else {
+            publicize_text(&e, &public_names)
+        }
+    })
+}
+
+fn parse_resolved_inner(
+    resolved_lines: &[XryLine<'_>],
+    public_names: &mut BTreeMap<String, String>,
+    clause_limit: u64,
+    as_written: &mut bool,
+) -> Result<Spec, String> {
     let lines = validate_resolved_lines(resolved_lines)?;
     let mut steps: usize = 0;
     let mut steps_loc: Option<Loc<'_>> = None;
@@ -1757,7 +2685,17 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
     let mut decls: Vec<Decl> = Vec::new();
     let mut decl_by_name: HashMap<String, usize> = HashMap::new();
     let mut num_atoms: usize = 0;
-    let mut one_hot: Vec<BoolAst> = Vec::new();
+    // Indices of enum/int variables and non-bool cells, in declaration order; their exactly-one
+    // constraints are built after the size estimate has accepted S and A.
+    let mut one_hot_decls: Vec<usize> = Vec::new();
+    // Finite maps (Issue #119): declaration order, name index, and `= <default>` texts.
+    let mut maps: Vec<MapInfo> = Vec::new();
+    let mut map_by_name: HashMap<String, usize> = HashMap::new();
+    let mut map_defaults: Vec<(usize, String, String, Loc<'_>)> = Vec::new();
+    // var / enum / int / map / set declarations, in order (internal cell names).
+    let mut decl_count: usize = 0;
+    // action name -> (parameter, map name) for indexed actions `action a(k in m): ...`
+    let mut action_params: HashMap<String, (String, String)> = HashMap::new();
 
     struct ActionRaw<'a> {
         loc: Loc<'a>,
@@ -1776,33 +2714,6 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
     let mut wf_raw: Vec<(Loc<'_>, String)> = Vec::new();
     let mut sf_raw: Vec<(Loc<'_>, String)> = Vec::new();
 
-    let check_decl_name = |raw_name: &str, line: &str, decl_by: &HashMap<String, usize>, loc: Loc<'_>| -> Result<String, String> {
-        let name = raw_name.trim();
-        if !is_name(name) {
-            return Err(spec_err(
-                format!("Invalid name {} in {} (use letters, digits and _)", py_repr(name), py_repr(line)),
-                Some(loc),
-            ));
-        }
-        if is_reserved(name) {
-            return Err(spec_err(
-                format!("{} is a reserved word and cannot be declared: {}", py_repr(name), py_repr(line)),
-                Some(loc),
-            ));
-        }
-        if decl_by.contains_key(name) {
-            return Err(spec_err(
-                format!(
-                    "{} is already declared ({}); each var/enum/int name may be declared once",
-                    py_repr(name),
-                    py_repr(line)
-                ),
-                Some(loc),
-            ));
-        }
-        Ok(name.to_string())
-    };
-
     for (xl, raw_line) in resolved_lines.iter().zip(lines.iter()) {
         let loc = Loc {
             file: xl.file,
@@ -1811,6 +2722,16 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
         let line = strip_inline_comment(raw_line).trim();
         if line.is_empty() {
             continue;
+        }
+        if let Some(internal) = find_internal_name(line) {
+            *as_written = true;
+            return Err(spec_err(
+                format!(
+                    "{} is an internal name and cannot be written in a spec; write a map cell as `m[key]`",
+                    py_repr(internal)
+                ),
+                Some(loc),
+            ));
         }
         if let Some(rest) = line.strip_prefix("mode ") {
             if seen_mode {
@@ -1843,7 +2764,7 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
                 .map_err(|_| spec_err("`steps` integer overflow", Some(loc)))?;
             steps_loc = Some(loc);
         } else if let Some(rest) = line.strip_prefix("var ") {
-            let name = check_decl_name(rest, line, &decl_by_name, loc)?;
+            let name = check_decl_name(rest, line, &decl_by_name, &map_by_name, loc)?;
             let di = decls.len();
             decl_by_name.insert(name.clone(), di);
             decls.push(Decl {
@@ -1853,6 +2774,33 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
                 atom_slots: vec![num_atoms],
             });
             num_atoms += 1;
+            decl_count += 1;
+        } else if line.starts_with("map ") || line.starts_with("set ") {
+            let kw = &line[..3];
+            let (mi, default) =
+                parse_map_decl(line, kw, decl_count, &decl_by_name, &map_by_name, loc)?;
+            decl_count += 1;
+            for (j, cell) in mi.cells.iter().enumerate() {
+                let n_slots = if mi.value_kind == DeclKind::Bool { 1 } else { mi.values.len() };
+                let d = Decl {
+                    name: cell.clone(),
+                    kind: mi.value_kind,
+                    values: mi.values.clone(),
+                    atom_slots: (num_atoms..num_atoms + n_slots).collect(),
+                };
+                num_atoms += n_slots;
+                public_names.insert(cell.clone(), mi.public(j));
+                if d.kind != DeclKind::Bool {
+                    one_hot_decls.push(decls.len());
+                }
+                decl_by_name.insert(cell.clone(), decls.len());
+                decls.push(d);
+            }
+            if let Some(default) = default {
+                map_defaults.push((maps.len(), default, line.to_string(), loc));
+            }
+            map_by_name.insert(mi.name.clone(), maps.len());
+            maps.push(mi);
         } else if let Some(rest) = line.strip_prefix("enum ") {
             let Some((lhs, rhs)) = rest.split_once('=') else {
                 return Err(spec_err(
@@ -1860,7 +2808,7 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
                     Some(loc),
                 ));
             };
-            let name = check_decl_name(lhs, line, &decl_by_name, loc)?;
+            let name = check_decl_name(lhs, line, &decl_by_name, &map_by_name, loc)?;
             let vals: Vec<String> = rhs.split('|').map(|v| v.trim().to_string()).collect();
             if vals.len() > MAX_DOMAIN_VALUES {
                 return Err(spec_err(
@@ -1906,10 +2854,11 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
                 values: val_objs,
                 atom_slots,
             };
-            one_hot.extend(exactly_one(&d));
+            one_hot_decls.push(decls.len());
             let di = decls.len();
             decl_by_name.insert(name, di);
             decls.push(d);
+            decl_count += 1;
         } else if let Some(rest) = line.strip_prefix("int ") {
             let rtrim = rest.trim();
             let Some((raw_name, range_s)) = rtrim.split_once(char::is_whitespace) else {
@@ -1942,7 +2891,7 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
                     Some(loc),
                 ));
             }
-            let name = check_decl_name(raw_name, line, &decl_by_name, loc)?;
+            let name = check_decl_name(raw_name, line, &decl_by_name, &map_by_name, loc)?;
             let width_i = (hi as i128) - (lo as i128) + 1;
             if width_i > MAX_DOMAIN_VALUES as i128 {
                 return Err(spec_err(
@@ -1967,10 +2916,11 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
                 values: val_objs,
                 atom_slots,
             };
-            one_hot.extend(exactly_one(&d));
+            one_hot_decls.push(decls.len());
             let di = decls.len();
             decl_by_name.insert(name, di);
             decls.push(d);
+            decl_count += 1;
         } else if let Some(rest) = line.strip_prefix("action ") {
             let body = rest.trim();
             let Some((aname_raw, rhs)) = body.split_once(':') else {
@@ -1979,7 +2929,34 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
                     Some(loc),
                 ));
             };
-            let aname = aname_raw.trim();
+            let mut aname = aname_raw.trim();
+            if let Some((iname, inner)) = split_indexed_action(aname) {
+                let params: Vec<&str> = inner.split(',').map(str::trim).collect();
+                if params.len() != 1 {
+                    return Err(spec_err(
+                        format!(
+                            "Indexed action {} must have exactly one parameter `(k in m)`: {}",
+                            py_repr(iname),
+                            py_repr(line)
+                        ),
+                        Some(loc),
+                    ));
+                }
+                let Some((param, mname)) = split_action_param(params[0]) else {
+                    return Err(spec_err(
+                        format!("Indexed action parameter must have the form `k in m`: {}", py_repr(line)),
+                        Some(loc),
+                    ));
+                };
+                aname = iname;
+                if action_params.contains_key(aname) || actions_raw.iter().any(|a| a.name == aname) {
+                    return Err(spec_err(
+                        format!("Action {} is already declared", py_repr(aname)),
+                        Some(loc),
+                    ));
+                }
+                action_params.insert(aname.to_string(), (param.to_string(), mname.to_string()));
+            }
             if !is_name(aname) {
                 return Err(spec_err(
                     format!("Invalid action name {} in {}", py_repr(aname), py_repr(line)),
@@ -2053,7 +3030,7 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
 
     let mut seen_actions: HashSet<String> = HashSet::new();
     for ar in &actions_raw {
-        if decl_by_name.contains_key(&ar.name) {
+        if decl_by_name.contains_key(&ar.name) || map_by_name.contains_key(&ar.name) {
             return Err(spec_err(
                 format!("Action name {} collides with a declared variable", py_repr(&ar.name)),
                 Some(ar.loc),
@@ -2064,6 +3041,56 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
                 format!("Action {} is already declared", py_repr(&ar.name)),
                 Some(ar.loc),
             ));
+        }
+    }
+    if !action_params.is_empty() {
+        let enum_values: HashSet<&str> = decls
+            .iter()
+            .filter(|d| d.kind == DeclKind::Enum)
+            .flat_map(|d| d.values.iter())
+            .filter_map(|v| match v {
+                Val::Enum(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        for ar in &actions_raw {
+            let Some((param, mname)) = action_params.get(&ar.name) else {
+                continue;
+            };
+            let Some(&mi_idx) = map_by_name.get(mname) else {
+                return Err(spec_err(
+                    format!(
+                        "Indexed action {} ranges over {}, which is not a declared map or set",
+                        py_repr(&ar.name),
+                        py_repr(mname)
+                    ),
+                    Some(ar.loc),
+                ));
+            };
+            let mi = &maps[mi_idx];
+            let clash = if is_reserved(param) {
+                Some("a reserved word".to_string())
+            } else if decl_by_name.contains_key(param) || map_by_name.contains_key(param) {
+                Some("a declared variable or map".to_string())
+            } else if seen_actions.contains(param) {
+                Some("an action name".to_string())
+            } else if !mi.int_keys() && mi.keys.iter().any(|k| matches!(k, MapKey::Label(l) if l == param)) {
+                Some(format!("a key of map {}", py_repr(mname)))
+            } else if enum_values.contains(param.as_str()) {
+                Some("an enum value".to_string())
+            } else {
+                None
+            };
+            if let Some(clash) = clash {
+                return Err(spec_err(
+                    format!(
+                        "Parameter {} of action {} is {clash}; choose another name",
+                        py_repr(param),
+                        py_repr(&ar.name)
+                    ),
+                    Some(ar.loc),
+                ));
+            }
         }
     }
 
@@ -2115,30 +3142,81 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
         }
     }
 
+    // Size estimate for specs with maps (design §6), counted while the spec is expanded, so that an
+    // oversized spec stops before its constraints and action instances are built.
+    let mut budget = (!maps.is_empty()).then(|| ClauseBudget {
+        limit: clause_limit,
+        c: [0; 4],
+    });
+    if let Some(b) = budget.as_mut() {
+        let n_instances: u64 = actions_raw
+            .iter()
+            .map(|ar| {
+                action_params
+                    .get(&ar.name)
+                    .map_or(1, |(_, m)| maps[map_by_name[m]].keys.len() as u64)
+            })
+            .sum();
+        b.add(
+            BUDGET_S,
+            one_hot_decls.iter().map(|&di| exclusivity_cost(decls[di].values.len())).sum(),
+        )?;
+        b.add(BUDGET_A, action_exclusivity_cost(n_instances))?;
+    }
+    let one_hot: Vec<BoolAst> = one_hot_decls.iter().flat_map(|&di| exactly_one(&decls[di])).collect();
+
+    let scope = Scope {
+        decls: &decls,
+        decl_by_name: &decl_by_name,
+        maps: Maps {
+            list: &maps,
+            by_name: &map_by_name,
+        },
+        binding: None,
+    };
     let mut inits = Vec::with_capacity(init_raw.len());
     for (loc, e) in &init_raw {
-        inits.push(parse_expr(e, &decls, &decl_by_name, false, "init", *loc)?);
+        inits.push(parse_expr(e, scope, false, "init", *loc)?);
     }
+    let mut init_origins: Vec<Option<InitOrigin>> = vec![None; inits.len()];
+    for (mi_idx, default, dline, loc) in &map_defaults {
+        let mi = &maps[*mi_idx];
+        let cell_inits = map_default_inits(mi, default, dline, &decls, &decl_by_name, *loc)?;
+        init_origins.extend(cell_inits.iter().map(|_| {
+            Some(InitOrigin {
+                map: mi.name.clone(),
+                line_no: mi.line_no,
+                file: mi.file.clone(),
+            })
+        }));
+        inits.extend(cell_inits);
+    }
+    let n_one_hot = one_hot.len();
     let mut rules = one_hot;
     for (loc, kw, e) in &rules_raw {
-        rules.push(parse_expr(e, &decls, &decl_by_name, false, kw, *loc)?);
+        rules.push(parse_expr(e, scope, false, kw, *loc)?);
     }
     let mut transitions = Vec::with_capacity(trans_raw.len());
     for (loc, e) in &trans_raw {
-        transitions.push(parse_expr(e, &decls, &decl_by_name, true, "trans", *loc)?);
+        transitions.push(parse_expr(e, scope, true, "trans", *loc)?);
+    }
+    if let Some(b) = budget.as_mut() {
+        for ast in transitions.iter().chain(&rules[n_one_hot..]) {
+            b.add_ast(ast)?;
+        }
     }
     let mut forbids = Vec::with_capacity(safety_raw.len());
     for (loc, kw, e) in &safety_raw {
-        let ast = parse_expr(e, &decls, &decl_by_name, false, kw, *loc)?;
+        let ast = parse_expr(e, scope, false, kw, *loc)?;
         forbids.push(if *kw == "forbid" { ast } else { neg_bool_ast(ast) });
     }
     let mut eventuallies = Vec::with_capacity(ev_raw.len());
     for (loc, e) in &ev_raw {
-        eventuallies.push(parse_expr(e, &decls, &decl_by_name, false, "eventually", *loc)?);
+        eventuallies.push(parse_expr(e, scope, false, "eventually", *loc)?);
     }
     let mut always_eventuallies = Vec::with_capacity(ae_raw.len());
     for (loc, e) in &ae_raw {
-        let ast = parse_expr(e, &decls, &decl_by_name, false, "always_eventually", *loc)?;
+        let ast = parse_expr(e, scope, false, "always_eventually", *loc)?;
         let BoolAst::Imp(lhs, rhs) = ast else {
             return Err(spec_err(
                 format!("`always_eventually` needs the form `<trig> -> <goal>`: {}", py_repr(e)),
@@ -2148,15 +3226,87 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
         always_eventuallies.push((*lhs, *rhs));
     }
 
+    // Actions: an indexed action `a(k in m)` becomes one instance per key of `m`, named
+    // `@a<action index>.<key index>` (public name `a(<key>)`); its guard and effect are parsed with
+    // `k` bound to that key, so `m[k]` is a constant cell in each instance.
+    struct Instance<'r> {
+        name: String,
+        shown: String,
+        raw: &'r ActionRaw<'r>,
+        binding: Option<(&'r str, usize, usize)>,
+    }
+    let mut instances: Vec<Instance<'_>> = Vec::new();
+    let mut action_origins: BTreeMap<String, ActionOrigin> = BTreeMap::new();
+    for (a_index, ar) in actions_raw.iter().enumerate() {
+        let Some((param, mname)) = action_params.get(&ar.name) else {
+            instances.push(Instance {
+                name: ar.name.clone(),
+                shown: ar.name.clone(),
+                raw: ar,
+                binding: None,
+            });
+            continue;
+        };
+        let mi_idx = map_by_name[mname];
+        for (j, key) in maps[mi_idx].keys.iter().enumerate() {
+            let iname = format!("@a{a_index}.{j}");
+            let shown = format!("{}({key})", ar.name);
+            public_names.insert(iname.clone(), shown.clone());
+            action_origins.insert(
+                iname.clone(),
+                ActionOrigin {
+                    template: ar.name.clone(),
+                    key: key.clone(),
+                    line_no: ar.loc.line_no,
+                    file: ar.loc.file.map(str::to_string),
+                },
+            );
+            instances.push(Instance {
+                name: iname,
+                shown,
+                raw: ar,
+                binding: Some((param.as_str(), mi_idx, j)),
+            });
+        }
+    }
+    if instances.len() - (actions_raw.len() - action_params.len()) > MAX_ACTION_INSTANCES {
+        return Err(spec_err(
+            format!("indexed actions expand to more than {MAX_ACTION_INSTANCES} instances in total"),
+            None,
+        ));
+    }
+
+    let all_frame: u64 = if budget.is_some() { decls.iter().map(frame_cost).sum() } else { 0 };
+    let mut parsed: Vec<(BoolAst, BoolAst, HashSet<String>)> = Vec::with_capacity(instances.len());
+    for inst in &instances {
+        let ar = inst.raw;
+        let inst_scope = Scope {
+            binding: inst.binding.map(|(p, mi, j)| (p, &maps[mi], j)),
+            ..scope
+        };
+        let g_ctx = format!("action {} guard", inst.shown);
+        let e_ctx = format!("action {} effect", inst.shown);
+        let guard = parse_expr(&ar.guard_str, inst_scope, false, &g_ctx, ar.loc)?;
+        let (effect, modified) =
+            parse_expr_with_next(&ar.effect_str, inst_scope, true, &e_ctx, ar.loc, true)?;
+        if let Some(b) = budget.as_mut() {
+            let kept: u64 = modified.iter().map(|v| frame_cost(&decls[decl_by_name[v]])).sum();
+            b.add(BUDGET_F, all_frame - kept)?;
+            b.add_ast(&guard)?;
+            b.add_ast(&effect)?;
+        }
+        parsed.push((guard, effect, modified));
+    }
+
+    #[cfg(test)]
+    if let Some(b) = &budget {
+        LAST_ESTIMATE.with(|l| l.set(Some(b.c)));
+    }
+
     let all_decl_names: Vec<String> = decls.iter().map(|d| d.name.clone()).collect();
-    let mut actions = Vec::with_capacity(actions_raw.len());
-    let mut act_idx_by_name: HashMap<String, usize> = HashMap::with_capacity(actions_raw.len());
-    for (ai, ar) in actions_raw.iter().enumerate() {
-        let g_ctx = format!("action {} guard", ar.name);
-        let e_ctx = format!("action {} effect", ar.name);
-        let guard = parse_expr(&ar.guard_str, &decls, &decl_by_name, false, &g_ctx, ar.loc)?;
-        let (mut effect, modified) =
-            parse_expr_with_next(&ar.effect_str, &decls, &decl_by_name, true, &e_ctx, ar.loc, true)?;
+    let mut actions = Vec::with_capacity(instances.len());
+    let mut act_idx_by_name: HashMap<String, usize> = HashMap::with_capacity(instances.len());
+    for (ai, (inst, (guard, mut effect, modified))) in instances.iter().zip(parsed).enumerate() {
         let frame_vars: Vec<String> = all_decl_names
             .iter()
             .filter(|v| !modified.contains(*v))
@@ -2166,9 +3316,9 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
             let frame_ast = make_unchanged_bool_ast(&frame_vars, &decls, &decl_by_name);
             effect = BoolAst::And(vec![effect, frame_ast]);
         }
-        act_idx_by_name.insert(ar.name.clone(), ai);
+        act_idx_by_name.insert(inst.name.clone(), ai);
         actions.push(ActionSpec {
-            name: ar.name.clone(),
+            name: inst.name.clone(),
             guard,
             effect,
         });
@@ -2177,7 +3327,23 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
     let mut justices: Vec<BoolAst> = Vec::new();
     let mut compassions: Vec<(BoolAst, BoolAst)> = Vec::new();
 
+    let reject_indexed_fairness = |kw: &str, arg: &str, loc: Loc<'_>| -> Result<(), String> {
+        let head = arg.split('(').next().unwrap_or("").trim();
+        if action_params.contains_key(head) {
+            return Err(spec_err(
+                format!(
+                    "`{kw}` on indexed action {} is not supported yet; state a fairness condition over map cells \
+                     instead (for example `{kw} m[k]`)",
+                    py_repr(head)
+                ),
+                Some(loc),
+            ));
+        }
+        Ok(())
+    };
+
     for (loc, arg) in &fair_raw {
+        reject_indexed_fairness("fair", arg, *loc)?;
         if is_name(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
                 justices.push(BoolAst::ActionTaken {
@@ -2188,10 +3354,11 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
                 continue;
             }
         }
-        justices.push(parse_expr(arg, &decls, &decl_by_name, true, "fair", *loc)?);
+        justices.push(parse_expr(arg, scope, true, "fair", *loc)?);
     }
 
     for (loc, arg) in &wf_raw {
+        reject_indexed_fairness("weak_fair", arg, *loc)?;
         if is_name(arg) && !is_reserved(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
                 let guard = actions[ai].guard.clone();
@@ -2216,7 +3383,7 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
                 Some(*loc),
             ));
         }
-        let ast = parse_expr(arg, &decls, &decl_by_name, true, "weak_fair", *loc)?;
+        let ast = parse_expr(arg, scope, true, "weak_fair", *loc)?;
         let BoolAst::Imp(lhs, rhs) = ast else {
             return Err(spec_err(
                 "`weak_fair` needs an action name or `<enabled> -> <taken>`",
@@ -2227,6 +3394,7 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
     }
 
     for (loc, arg) in &sf_raw {
+        reject_indexed_fairness("strong_fair", arg, *loc)?;
         if is_name(arg) && !is_reserved(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
                 let guard = actions[ai].guard.clone();
@@ -2251,7 +3419,7 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
                 Some(*loc),
             ));
         }
-        let ast = parse_expr(arg, &decls, &decl_by_name, true, "strong_fair", *loc)?;
+        let ast = parse_expr(arg, scope, true, "strong_fair", *loc)?;
         let BoolAst::Imp(lhs, rhs) = ast else {
             return Err(spec_err(
                 "`strong_fair` needs an action name or `<enabled> -> <taken>`",
@@ -2275,6 +3443,10 @@ pub fn parse_xry_resolved(resolved_lines: &[XryLine<'_>]) -> Result<Spec, String
         always_eventuallies,
         justices,
         compassions,
+        maps,
+        public_names: public_names.clone(),
+        action_origins,
+        init_origins,
     })
 }
 
@@ -2381,5 +3553,616 @@ mod tests {
         // Excessive nesting returns clean Err instead of stack overflow
         let deep = format!("{}true{}", "(".repeat(300), ")".repeat(300));
         assert!(parse_xry_spec(&format!("mode bmc\nsteps 1\nvar a\nforbid {deep}\n")).is_err());
+    }
+
+    // ---- Finite maps / sets (Issue #119): mirrors tests/test_xry_maps.py; messages are the
+    // exact `bmc_compiler.py` texts (the CLI parity test compares them end to end).
+
+    fn bmc(body: &str) -> String {
+        format!("mode bmc\nsteps 2\n{body}")
+    }
+
+    fn err(text: &str) -> String {
+        parse_xry_spec(text).expect_err(text)
+    }
+
+    fn decl_names(spec: &Spec) -> Vec<&str> {
+        spec.decls.iter().map(|d| d.name.as_str()).collect()
+    }
+
+    /// Names of the variables an action's automatic frame holds (the second conjunct of its effect).
+    fn frame_names(spec: &Spec, action: &str) -> Vec<String> {
+        let a = spec.actions.iter().find(|a| a.name == action).unwrap();
+        let BoolAst::And(items) = &a.effect else { return vec![] };
+        let mut slots = Vec::new();
+        fn walk(n: &BoolAst, out: &mut Vec<usize>) {
+            match n {
+                BoolAst::Lit { atom_idx, .. } => out.push(*atom_idx),
+                BoolAst::And(v) | BoolAst::Or(v) => v.iter().for_each(|x| walk(x, out)),
+                BoolAst::Imp(l, r) | BoolAst::Iff { lhs: l, rhs: r, .. } => {
+                    walk(l, out);
+                    walk(r, out)
+                }
+                BoolAst::Not(x) => walk(x, out),
+                _ => {}
+            }
+        }
+        walk(&items[1], &mut slots);
+        let mut names: Vec<String> = Vec::new();
+        for d in &spec.decls {
+            if d.atom_slots.iter().any(|s| slots.contains(s)) {
+                names.push(d.name.clone());
+            }
+        }
+        names
+    }
+
+    fn lit_cells(spec: &Spec, ast: &BoolAst) -> Vec<String> {
+        let mut out = Vec::new();
+        fn walk(spec: &Spec, n: &BoolAst, out: &mut Vec<String>) {
+            match n {
+                BoolAst::Lit { atom_idx, .. } => {
+                    let d = spec.decls.iter().find(|d| d.atom_slots.contains(atom_idx)).unwrap();
+                    if !out.contains(&d.name) {
+                        out.push(d.name.clone());
+                    }
+                }
+                BoolAst::And(v) | BoolAst::Or(v) => v.iter().for_each(|x| walk(spec, x, out)),
+                BoolAst::Not(x) => walk(spec, x, out),
+                BoolAst::Imp(l, r) | BoolAst::Iff { lhs: l, rhs: r, .. } => {
+                    walk(spec, l, out);
+                    walk(spec, r, out)
+                }
+                _ => {}
+            }
+        }
+        walk(spec, ast, &mut out);
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn map_cells_public_names_and_numbering() {
+        let spec = parse_xry_spec(&bmc(
+            "var a\nmap st : alice | bob -> idle | busy = idle\nint n 0..2\nset s : -1..1 = {0}\n\
+             map bal : 007 | 7 -> -2..2\nforbid a\n",
+        ))
+        .unwrap();
+        // Declaration numbers count every var/enum/int/map/set line, from 0.
+        assert_eq!(
+            decl_names(&spec),
+            ["a", "@1.0", "@1.1", "n", "@3.0", "@3.1", "@3.2", "@4.0", "@4.1"]
+        );
+        let pubs: Vec<(&str, &str)> =
+            spec.public_names.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(
+            pubs,
+            [
+                ("@1.0", "st[alice]"),
+                ("@1.1", "st[bob]"),
+                ("@3.0", "s[-1]"),
+                ("@3.1", "s[0]"),
+                ("@3.2", "s[1]"),
+                ("@4.0", "bal[007]"),
+                ("@4.1", "bal[7]")
+            ]
+        );
+        let d = |n: &str| spec.decls.iter().find(|d| d.name == n).unwrap();
+        assert_eq!(d("@1.0").kind, DeclKind::Enum);
+        assert_eq!(d("@1.0").values, [Val::Enum("idle".into()), Val::Enum("busy".into())]);
+        assert_eq!(d("@3.0").kind, DeclKind::Bool);
+        assert_eq!(d("@4.1").values, (-2..=2).map(Val::Int).collect::<Vec<_>>());
+        assert_eq!(spec.maps.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["st", "s", "bal"]);
+        assert!(spec.maps[1].is_set && !spec.maps[0].is_set);
+        // Cells take consecutive atoms in declaration order: a, st[alice] x2, st[bob] x2, n x3, ...
+        assert_eq!(d("@1.1").atom_slots, [3, 4]);
+        assert_eq!(d("@3.0").atom_slots, [8]);
+        // one-hot: st x2 (1 + 1 each), n (1 + 3), bal x2 (1 + 10 each)
+        assert_eq!(spec.rules.len(), 2 * 2 + 4 + 2 * 11);
+        assert_eq!(spec.public_name("@4.0"), "bal[007]");
+        assert_eq!(spec.public_name("a"), "a");
+    }
+
+    #[test]
+    fn map_int_keys_are_normalized_label_keys_are_literal() {
+        let spec =
+            parse_xry_spec(&bmc("map m : -1..8 -> bool\nmap l : 007 | 7 -> bool\nforbid m[007] and m[+7] and m[-0] and l[007]\n"))
+                .unwrap();
+        // m[007] and m[+7] are both key 7 (index 8 of -1..8); m[-0] is key 0; l[007] is the label `007`.
+        assert_eq!(lit_cells(&spec, &spec.forbids[0]), ["@0.1", "@0.8", "@1.0"]);
+        let spec2 = parse_xry_spec(&bmc("map l : 007 | 7 -> bool\nforbid l[7] and not l[007]\n")).unwrap();
+        assert_eq!(lit_cells(&spec2, &spec2.forbids[0]), ["@0.0", "@0.1"]);
+    }
+
+    #[test]
+    fn map_key_range_boundaries() {
+        for (rng, n) in [
+            ("9223372036854775807..9223372036854775807", 1usize),
+            ("-9223372036854775808..-9223372036854775808", 1),
+            ("-512..511", 1024),
+            ("9223372036854774784..9223372036854775807", 1024),
+            ("-3..-1", 3),
+            ("-0..00", 1),
+        ] {
+            let spec = parse_xry_spec(&bmc(&format!("map m : {rng} -> bool\nforbid false\n"))).unwrap();
+            assert_eq!(spec.maps[0].keys.len(), n, "{rng}");
+            assert_eq!(spec.decls.len(), n, "{rng}");
+        }
+        let last = parse_xry_spec(&bmc(
+            "map m : 9223372036854774784..9223372036854775807 -> bool\nforbid m[9223372036854775807] and m[9223372036854774784]\n",
+        ))
+        .unwrap();
+        assert_eq!(lit_cells(&last, &last.forbids[0]), ["@0.0", "@0.1023"]);
+        assert_eq!(last.public_name("@0.1023"), "m[9223372036854775807]");
+        for (rng, msg) in [
+            ("-512..512", "line 3: key range '-512..512' has 1025 values; at most 1024 are allowed: 'map m : -512..512 -> bool'"),
+            ("3..1", "line 3: key range '3..1' is empty (lo > hi): 'map m : 3..1 -> bool'"),
+            (
+                "9223372036854775807..9223372036854775808",
+                "line 3: key range endpoint 9223372036854775808 does not fit in a signed 64-bit integer: \
+                 'map m : 9223372036854775807..9223372036854775808 -> bool'",
+            ),
+            (
+                "-9223372036854775809..-9223372036854775808",
+                "line 3: key range endpoint -9223372036854775809 does not fit in a signed 64-bit integer: \
+                 'map m : -9223372036854775809..-9223372036854775808 -> bool'",
+            ),
+            (
+                "-00009223372036854775809..1",
+                "line 3: key range endpoint -9223372036854775809 does not fit in a signed 64-bit integer: \
+                 'map m : -00009223372036854775809..1 -> bool'",
+            ),
+            (
+                "99999999999999999999999999999999999999999..1",
+                "line 3: key range endpoint 99999999999999999999999999999999999999999 does not fit in a signed \
+                 64-bit integer: 'map m : 99999999999999999999999999999999999999999..1 -> bool'",
+            ),
+            ("1..x", "line 3: Invalid key range '1..x' in 'map m : 1..x -> bool'"),
+            ("0 .. 3", "line 3: Invalid key range '0 .. 3' in 'map m : 0 .. 3 -> bool'"),
+            ("0 ..3", "line 3: Invalid key range '0 ..3' in 'map m : 0 ..3 -> bool'"),
+            ("١..3", "line 3: Invalid key range '١..3' in 'map m : ١..3 -> bool'"),
+        ] {
+            assert_eq!(err(&bmc(&format!("map m : {rng} -> bool\nforbid false\n"))), msg, "{rng}");
+        }
+        assert_eq!(
+            err(&bmc("map m : 0..1 -> 0.. 1\nforbid false\n")),
+            "line 3: Invalid value range '0.. 1' in 'map m : 0..1 -> 0.. 1'"
+        );
+        assert_eq!(
+            err(&bmc("map m : 0..1 -> -2..1022\nforbid false\n")),
+            "line 3: value range '-2..1022' has 1025 values; at most 1024 are allowed: 'map m : 0..1 -> -2..1022'"
+        );
+    }
+
+    #[test]
+    fn map_declaration_errors() {
+        let cases: &[(&str, &str)] = &[
+            ("map m : a | a -> bool\n", "line 3: duplicate key 'a': 'map m : a | a -> bool'"),
+            (
+                "map m : a | b\n",
+                "line 3: `map` needs the form `map <name> : <keys> -> <values> [= <default>]`: 'map m : a | b'",
+            ),
+            ("map m : a | b -> x | x\n", "line 3: duplicate value 'x': 'map m : a | b -> x | x'"),
+            (
+                "var m\nmap m : a -> bool\n",
+                "line 4: 'm' is already declared ('map m : a -> bool'); each var/enum/int name may be declared once",
+            ),
+            ("map m : a -> bool\nvar m\n", "line 4: 'm' is already declared as a map or set ('var m')"),
+            ("map m : a -> bool\nset m : a\n", "line 4: 'm' is already declared as a map or set ('set m : a')"),
+            ("map m : a -> bool\nenum m = x\n", "line 4: 'm' is already declared as a map or set ('enum m = x')"),
+            ("map m : a -> bool\nint m 0..1\n", "line 4: 'm' is already declared as a map or set ('int m 0..1')"),
+            (
+                "map m : a | true -> bool\n",
+                "line 3: 'true' is a reserved word and cannot be a key: 'map m : a | true -> bool'",
+            ),
+            (
+                "map m : a -> bool = maybe\n",
+                "line 3: default of bool map 'm' must be `true` or `false`: 'map m : a -> bool = maybe'",
+            ),
+            ("map m : a -> 0..3 = 4\n", "line 3: default '4' is not a value of map 'm' (0..3): 'map m : a -> 0..3 = 4'"),
+            ("map m : a -> 0..3 = +1\n", "line 3: default '+1' is not a value of map 'm' (0..3): 'map m : a -> 0..3 = +1'"),
+            (
+                "map m : a -> x | y = z\n",
+                "line 3: default 'z' is not a value of map 'm' (x | y): 'map m : a -> x | y = z'",
+            ),
+            ("set s : a | b = {c}\n", "line 3: Key 'c' in 's = {c}' is not a key of map 's'"),
+            ("set s : a | b = {a, a}\n", "line 3: duplicate element 'a' in `set` default: 'set s : a | b = {a, a}'"),
+            ("set s : 0..2 = {+1, 01}\n", "line 3: duplicate element '01' in `set` default: 'set s : 0..2 = {+1, 01}'"),
+            ("set s : a | b = {a,}\n", "line 3: Invalid element '' in `set` default: 'set s : a | b = {a,}'"),
+            ("set s : 0..2 = {3}\n", "line 3: Key '3' in 's = {3}' is out of range for map 's' (0..2)"),
+            ("set s : a | b = a\n", "line 3: `set` default must be a literal `{k1, k2}`: 'set s : a | b = a'"),
+            (
+                "map m : 0..63 -> 0..1023\n",
+                "line 3: map 'm' needs 33521664 value-exclusivity clauses per step (64 keys x 1024 values); \
+                 at most 523776 are allowed: 'map m : 0..63 -> 0..1023'",
+            ),
+            (
+                "map m : a -> bool =\n",
+                "line 3: `map` needs the form `map <name> : <keys> -> <values> [= <default>]`: 'map m : a -> bool ='",
+            ),
+            ("map 1m : a -> bool\n", "line 3: Invalid name '1m' in 'map 1m : a -> bool' (use letters, digits and _)"),
+            ("map m : a | -b -> bool\n", "line 3: Invalid key '-b' in 'map m : a | -b -> bool'"),
+            ("map m : a | é -> bool\n", "line 3: Invalid key 'é' in 'map m : a | é -> bool'"),
+            ("map m : a -> bool\naction m: true => true\n", "line 4: Action name 'm' collides with a declared variable"),
+        ];
+        for (body, msg) in cases {
+            assert_eq!(err(&bmc(&format!("{body}forbid false\n"))), *msg, "{body}");
+        }
+        // 1024 values x 1 key is exactly the per-map limit (one 1024-value enum).
+        assert!(parse_xry_spec(&bmc("map m : 0..0 -> 0..1023\nforbid false\n")).is_ok());
+    }
+
+    #[test]
+    fn map_read_errors_show_public_names() {
+        let cases: &[(&str, &str)] = &[
+            ("map m : a | b -> bool\nforbid m[c]\n", "line 4: Key 'c' in 'm[c]' is not a key of map 'm'"),
+            ("map m : 0..3 -> bool\nforbid m[4]\n", "line 4: Key '4' in 'm[4]' is out of range for map 'm' (0..3)"),
+            ("map m : 0..3 -> bool\nforbid m[x]\n", "line 4: Key 'x' in 'm[x]' is not an integer key of map 'm'"),
+            (
+                "map m : a | b -> bool\nvar a\nforbid m[a]\n",
+                "line 5: Ambiguous key 'a' in 'm[a]': it is a key of map 'm' and also a declared name",
+            ),
+            ("map m : a | b -> bool\nforbid m\n", "line 4: Map 'm' needs a key here: write `m[k]` (in 'm')"),
+            ("var x\nforbid x[a]\n", "line 4: 'x' is not a map, so 'x[a]' cannot index it"),
+            ("forbid y[a]\n", "line 3: Undeclared map 'y' in 'y[a]'"),
+            (
+                "map m : a -> bool\nforbid m[a b]\n",
+                "line 4: Invalid map key in 'm[a b]': write `m[k]` with one constant key or the action's parameter",
+            ),
+            (
+                "map m : a -> bool\nforbid m[a\n",
+                "line 4: Invalid map key in 'm[a': write `m[k]` with one constant key or the action's parameter",
+            ),
+            (
+                "map m : a -> bool\nforbid m[a][a]\n",
+                "line 4: Unexpected character '[' after 'm[a]' in expression 'm[a][a]'",
+            ),
+            ("map m : a -> bool\nforbid m[a]é\n", "line 4: Unexpected character 'é' after 'm[a]' in expression 'm[a]é'"),
+            ("map m : a -> bool\nforbid m [a]\n", "line 4: Unexpected token starting at '[a]' in 'm [a]'"),
+            (
+                "map m : a -> x | y\nforbid m[a]\n",
+                "line 4: 'm[a]' is an enum/int; compare it with a value (`m[a]==v` / `m[a]!=v`) in 'm[a]'",
+            ),
+            (
+                "map m : a -> 0..3\nforbid m[a] == 7\n",
+                "line 4: Out-of-range integer comparison 'm[a]==7': '7' is not a declared value of int 'm[a]' (0..3)",
+            ),
+            (
+                "map m : a -> x | y\nmap n : a -> x | z\nforbid m[a] == n[a]\n",
+                "line 5: Cannot compare enum 'm[a]' (x | y) with enum 'n[a]' (x | z): enum value sets do not match in 'm[a]==n[a]'",
+            ),
+            ("map m : a -> 0..3\nvar v\nforbid v == m\n", "line 5: Map 'm' needs a key here: write `m[k]` (in 'v==m')"),
+            ("map m : a -> 0..3\nforbid m + 1 > 2\n", "line 4: Map 'm' needs a key here: write `m[k]` (in 'm')"),
+            (
+                "map m : a -> bool\naction t: true => unchanged(next.m[a])\nforbid false\n",
+                "line 4: Write variable name without `next.` inside `unchanged(...)`: 'next.m[a]'",
+            ),
+            ("map m : a -> bool\nforbid m.x[a]\n", "line 4: Undeclared map 'm.x' in 'm.x[a]'"),
+            (
+                "map s : a -> m | x\nmap m : a -> bool\nforbid s[a] == m\n",
+                "line 5: Ambiguous identifier 'm' in 's[a]==m': matches both an enum value of 's[a]' and declared map 'm'",
+            ),
+            // An internal name written in the spec is reported as written.
+            (
+                "map m : a -> bool\nforbid true\nbogus @0.0 here\n",
+                "line 5: '@0.0' is an internal name and cannot be written in a spec; write a map cell as `m[key]`",
+            ),
+        ];
+        for (body, msg) in cases {
+            assert_eq!(err(&bmc(body)), *msg, "{body}");
+        }
+        assert!(parse_xry_spec(&bmc(
+            "map st : a | b -> idle | busy\nmap n : a | b -> 0..3\nenum e = idle | busy\n\
+             forbid st[a] == st[b] and st[a] == e and n[a] + n[b] >= 5 and st[b] != busy\n"
+        ))
+        .is_ok());
+    }
+
+    #[test]
+    fn map_publicize_text_matches_python_regex() {
+        let names: BTreeMap<String, String> =
+            [("@0.1", "m[a]"), ("@a2.0", "t(x)"), ("@12.3", "q[7]")].into_iter().map(|(a, b)| (a.into(), b.into())).collect();
+        assert_eq!(publicize_text("x @0.1 @a2.0 @12.3 @0.10 @a2 @ @0.", &names), "x m[a] t(x) q[7] @0.10 @a2 @ @0.");
+        assert_eq!(publicize_text("@@0.1:@0.1.5", &names), "@m[a]:m[a].5");
+        // ASCII digits only (`@a?[0-9]+\.[0-9]+`).
+        assert_eq!(publicize_text("@12.3٣", &names), "q[7]٣");
+        assert_eq!(find_internal_name("x @a.1 @a7.8 @1.2"), Some("@a7.8"));
+        assert_eq!(find_internal_name("@٣.1 @1."), None);
+        assert_eq!(publicize_text("@0.1", &BTreeMap::new()), "@0.1");
+    }
+
+    #[test]
+    fn map_unchanged_havoc_conflict_and_frames() {
+        assert_eq!(
+            err(&bmc("map m : a | b -> bool\naction x: true => unchanged(m) and havoc(m[a])\nforbid false\n")),
+            "line 4: Conflicting `unchanged` and `havoc` for variable 'm[a]' in `action x effect`"
+        );
+        let spec = parse_xry_spec(&bmc(
+            "map m : a | b | c -> bool\nvar f\naction w: true => havoc(m[b]) and (next.m[a] or next.f)\n\
+             action u: true => unchanged(m)\ntrans next.m[c] -> m[c]\nforbid false\n",
+        ))
+        .unwrap();
+        // N is the union over branches: m[a] and f are free, m[b] is havoc, only m[c] is framed.
+        assert_eq!(frame_names(&spec, "w"), ["@0.2"]);
+        assert_eq!(frame_names(&spec, "u"), ["f"]);
+        // `trans` gets no automatic frame.
+        assert_eq!(lit_cells(&spec, &spec.transitions[0]), ["@0.2"]);
+        // unchanged(m, m[a]) lists each cell once (the same clauses as unchanged(m)).
+        let once = parse_xry_spec(&bmc("map m : a | b -> bool\naction u: true => unchanged(m, m[a], m)\nforbid false\n")).unwrap();
+        let BoolAst::And(parts) = &once.actions[0].effect else { panic!() };
+        assert_eq!(parts.len(), 4);
+    }
+
+    #[test]
+    fn map_defaults_are_literals_with_origins() {
+        let spec = parse_xry_spec(&bmc(
+            "map b : x | y -> bool = true\nset s : 0..2 = {1}\nmap e : x | y -> p | q = q\ninit b[x]\nforbid false\n",
+        ))
+        .unwrap();
+        assert_eq!(spec.inits.len(), 1 + 2 + 3 + 2);
+        assert_eq!(spec.init_origins.len(), spec.inits.len());
+        assert!(spec.init_origins[0].is_none());
+        let lits: Vec<(bool, String)> = spec.inits[1..]
+            .iter()
+            .map(|n| {
+                let BoolAst::Lit { positive, is_next: false, atom_idx } = n else { panic!("{n:?}") };
+                let d = spec.decls.iter().find(|d| d.atom_slots.contains(atom_idx)).unwrap();
+                let v = d.atom_slots.iter().position(|s| s == atom_idx).unwrap();
+                let shown = match d.values.get(v) {
+                    Some(Val::Enum(s)) => format!("{}={s}", d.name),
+                    _ => d.name.clone(),
+                };
+                (*positive, shown)
+            })
+            .collect();
+        let want: Vec<(bool, String)> = [
+            (true, "@0.0"),
+            (true, "@0.1"),
+            // The set literal makes listed elements true and every other element false.
+            (false, "@1.0"),
+            (true, "@1.1"),
+            (false, "@1.2"),
+            (true, "@2.0=q"),
+            (true, "@2.1=q"),
+        ]
+        .into_iter()
+        .map(|(p, s)| (p, s.to_string()))
+        .collect();
+        assert_eq!(lits, want);
+        let maps: Vec<&str> = spec.init_origins[1..].iter().map(|o| o.as_ref().unwrap().map.as_str()).collect();
+        assert_eq!(maps, ["b", "b", "s", "s", "s", "e", "e"]);
+        assert_eq!(spec.init_origins[3].as_ref().unwrap().line_no, 4);
+    }
+
+    #[test]
+    fn map_indexed_action_instances_names_and_frames() {
+        let spec = parse_xry_spec(&bmc(
+            "var g\nmap m : a | b -> bool\nmap n : a | b -> 0..1\naction plain: true => next.g\n\
+             action set(k in m): not m[k] => next.m[k] and next.n[k] == 1\nforbid false\n",
+        ))
+        .unwrap();
+        assert_eq!(spec.actions.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["plain", "@a1.0", "@a1.1"]);
+        assert_eq!(spec.public_name("@a1.0"), "set(a)");
+        let o = &spec.action_origins["@a1.1"];
+        assert_eq!((o.template.as_str(), &o.key, o.line_no), ("set", &MapKey::Label("b".into()), 7));
+        assert_eq!(frame_names(&spec, "@a1.0"), ["g", "@1.1", "@2.1"]);
+        assert_eq!(frame_names(&spec, "@a1.1"), ["g", "@1.0", "@2.0"]);
+        let ints = parse_xry_spec(&bmc("map m : -1..0 -> bool\naction t(i in m): true => next.m[i]\nforbid false\n")).unwrap();
+        let shown: Vec<&str> = ints.actions.iter().map(|a| ints.public_name(&a.name)).collect();
+        assert_eq!(shown, ["t(-1)", "t(0)"]);
+        // A parameter may index another map with the same keys.
+        let same = parse_xry_spec(&bmc("map m : a | b -> bool\nset n : a | b\naction x(k in m): true => next.n[k]\nforbid false\n")).unwrap();
+        assert_eq!(same.actions.len(), 2);
+        // Errors inside an instance name it publicly.
+        assert_eq!(
+            err(&bmc("map m : a | b -> x | y\naction x(k in m): m[k] => true\nforbid false\n")),
+            "line 4: 'm[a]' is an enum/int; compare it with a value (`m[a]==v` / `m[a]!=v`) in 'm[a]'"
+        );
+    }
+
+    #[test]
+    fn map_indexed_action_parameter_and_header_errors() {
+        let cases: &[(&str, &str)] = &[
+            ("var k\nmap m : a -> bool\naction x(k in m): true => true\n", "line 5: Parameter 'k' of action 'x' is a declared variable or map; choose another name"),
+            ("map m : a | k -> bool\naction x(k in m): true => true\n", "line 4: Parameter 'k' of action 'x' is a key of map 'm'; choose another name"),
+            ("enum e = k | z\nmap m : a -> bool\naction x(k in m): true => true\n", "line 5: Parameter 'k' of action 'x' is an enum value; choose another name"),
+            ("map v : a -> p | k\nmap m : a -> bool\naction x(k in m): true => true\n", "line 5: Parameter 'k' of action 'x' is an enum value; choose another name"),
+            ("map m : a -> bool\naction x(not in m): true => true\n", "line 4: Parameter 'not' of action 'x' is a reserved word; choose another name"),
+            ("map m : a -> bool\naction y: true => true\naction x(y in m): true => true\n", "line 5: Parameter 'y' of action 'x' is an action name; choose another name"),
+            ("map m : a -> bool\naction x(k in q): true => true\n", "line 4: Indexed action 'x' ranges over 'q', which is not a declared map or set"),
+            ("map m : a -> bool\naction x(k in m, j in m): true => true\n", "line 4: Indexed action 'x' must have exactly one parameter `(k in m)`: 'action x(k in m, j in m): true => true'"),
+            ("map m : a -> bool\naction x(k): true => true\n", "line 4: Indexed action parameter must have the form `k in m`: 'action x(k): true => true'"),
+            ("map m : a -> bool\naction x(): true => true\n", "line 4: Indexed action parameter must have the form `k in m`: 'action x(): true => true'"),
+            ("map m : a | b -> bool\nmap n : a | c -> bool\naction x(k in m): true => next.n[k]\n", "line 5: Parameter 'k' ranges over the keys of map 'm'; map 'n' has different keys, so 'next.n[k]' is not allowed"),
+            ("map m : 0..1 -> bool\nmap n : 0..2 -> bool\naction x(k in m): true => next.n[k]\n", "line 5: Parameter 'k' ranges over the keys of map 'm'; map 'n' has different keys, so 'next.n[k]' is not allowed"),
+            ("map m : a -> bool\naction x(k in m): true => true\naction x: true => true\n", "line 5: Action 'x' is already declared"),
+            ("map m : a -> bool\naction x: true => true\naction x(k in m): true => true\n", "line 5: Action 'x' is already declared"),
+            ("map m : a -> bool\naction 1x(k in m): true => true\n", "line 4: Invalid action name '1x(k in m)' in 'action 1x(k in m): true => true'"),
+            ("map m : a -> bool\naction not(k in m): true => true\n", "line 4: 'not' is a reserved word and cannot be an action name: 'action not(k in m): true => true'"),
+            ("map m : a -> bool\naction x(k in m): true => next.m[+k]\n", "line 4: Key '+k' in 'next.m[+k]' is not a key of map 'm'"),
+            ("map m : a -> bool\naction x(m in m): true => true\n", "line 4: Parameter 'm' of action 'x' is a declared variable or map; choose another name"),
+        ];
+        for (body, msg) in cases {
+            assert_eq!(err(&bmc(&format!("{body}forbid false\n"))), *msg, "{body}");
+        }
+        // Spacing inside the header is free.
+        assert!(parse_xry_spec(&bmc("map m : a -> bool\naction x (k  in\tm): true => true\nforbid false\n")).is_ok());
+        // 5 x 1024 instances: action exclusivity (A) is counted, and over the limit, before any
+        // instance is expanded. With a larger clause limit the total instance limit applies.
+        let many = |n: usize| {
+            let acts: String = (0..n).map(|i| format!("action a{i}(k in m): true => true\n")).collect();
+            bmc(&format!("map m : 0..1023 -> bool\n{acts}forbid false\n"))
+        };
+        assert_eq!(
+            err(&many(5)),
+            "the spec needs more than 4000000 CNF clauses per transition, the limit for specs with maps (counted \
+             before stopping: S=0 value exclusivity, F=0 frames, A=13104641 action exclusivity, B=0 \
+             guards/effects/trans/rules)"
+        );
+        let big = |t: &str| {
+            parse_xry_resolved_with_limit(
+                &t.split('\n').enumerate().map(|(i, t)| XryLine { text: t, file: None, line_no: i + 1 }).collect::<Vec<_>>(),
+                u64::MAX / 4,
+            )
+        };
+        assert_eq!(big(&many(5)).unwrap_err(), "indexed actions expand to more than 4096 instances in total");
+        assert_eq!(big(&many(4)).unwrap().actions.len(), 4096);
+    }
+
+    #[test]
+    fn map_fairness_on_indexed_action_is_rejected() {
+        let base = "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\n";
+        for (line, kw) in [("fair x", "fair"), ("weak_fair x", "weak_fair"), ("strong_fair x", "strong_fair"), ("fair x(a)", "fair"), ("strong_fair x (b)", "strong_fair")] {
+            assert_eq!(
+                err(&format!("{base}{line}\n")),
+                format!(
+                    "line 6: `{kw}` on indexed action 'x' is not supported yet; state a fairness condition over map \
+                     cells instead (for example `{kw} m[k]`)"
+                )
+            );
+        }
+        // State-expression fairness over cells stays allowed.
+        assert!(parse_xry_spec(&format!("{base}fair m[a]\n")).is_ok());
+    }
+
+    fn lines(text: &str) -> Vec<XryLine<'_>> {
+        text.split('\n').enumerate().map(|(i, t)| XryLine { text: t, file: None, line_no: i + 1 }).collect()
+    }
+
+    fn estimate_spec(cells: usize, idle: usize) -> String {
+        let idle_s = if idle > 0 { format!("map u : 0..{} -> bool\n", idle - 1) } else { String::new() };
+        bmc(&format!("map m : 0..{} -> bool\n{idle_s}action set(k in m): not m[k] => next.m[k]\nforbid false\n", cells - 1))
+    }
+
+    /// Frames of `cells` instances (other cells of m and every idle cell, 2 clauses per bool) plus
+    /// action exclusivity; bodies are not counted, so this is a lower bound.
+    fn lower_bound(cells: u64, idle: u64) -> u64 {
+        cells * ((cells - 1) + idle) * 2 + cells * (cells - 1) / 2 + 1
+    }
+
+    #[test]
+    fn map_estimate_both_sides_of_the_limit() {
+        let limit = lower_bound(40, 0) * 2;
+        assert!(lower_bound(40, 80) > limit);
+        assert!(parse_xry_resolved_with_limit(&lines(&estimate_spec(40, 0)), limit).is_ok());
+        let e = parse_xry_resolved_with_limit(&lines(&estimate_spec(40, 80)), limit).unwrap_err();
+        assert!(e.starts_with(&format!("the spec needs more than {limit} CNF clauses per transition")), "{e}");
+        assert!(e.contains(" F="), "{e}");
+    }
+
+    #[test]
+    fn map_estimate_real_limit_rejects_the_design_example() {
+        // 1024-cell map updated by 1024 instances plus an untouched 1024-cell map (design §8).
+        assert_eq!(
+            err(&estimate_spec(1024, 1024)),
+            "the spec needs more than 4000000 CNF clauses per transition, the limit for specs with maps (counted \
+             before stopping: S=0 value exclusivity, F=3475806 frames, A=523777 action exclusivity, B=1696 \
+             guards/effects/trans/rules)"
+        );
+        assert!(lower_bound(1024, 1024) > 4_000_000 && lower_bound(1024, 0) < 4_000_000);
+        assert!(parse_xry_spec(&estimate_spec(1024, 0)).is_ok());
+    }
+
+    #[test]
+    fn map_estimate_counts_match_bmc_compiler() {
+        // (S, F, A, B) from `bmc_compiler._transition_estimate` for the same texts (limit 10**12).
+        let cases: [(&str, [u64; 4]); 3] = [
+            (
+                "map m : a | b | c -> p | q | r\nvar f\nint n 0..3\naction t(k in m): m[k] == p or (f <-> (n >= 2)) => \
+                 next.m[k] == q and (next.f <-> not f) and next.n + 1 == n\ntrans (f <-> m[a] == r) -> unchanged(n)\n\
+                 rule n != 3 or not f\nforbid false\n",
+                [19, 18, 4, 116],
+            ),
+            (
+                "map m : 0..4 -> bool\naction t(k in m): (m[k] <-> m[0]) <-> (m[1] -> m[2]) => (next.m[k] <-> not m[k]) \
+                 and havoc(m[3])\nforbid false\n",
+                [0, 32, 11, 140],
+            ),
+            (
+                "map st : a | b -> x | y | z = x\nenum e = x | y | z\nint c 0..5\nvar g\naction go(k in st): st[k] == e \
+                 and not (c >= 3 and g) => next.st[k] != st[k] and unchanged(c, g, c)\naction w: c + c >= 4 -> g => \
+                 next.c == c - 1 or next.e == next.st[a]\ntrans not (g == next.g) or (next.c > c)\nassume c != 5\nforbid false\n",
+                [28, 17, 4, 171],
+            ),
+        ];
+        for (body, want) in cases {
+            LAST_ESTIMATE.with(|l| l.set(None));
+            parse_xry_resolved_with_limit(&lines(&bmc(body)), 1_000_000_000_000).unwrap();
+            assert_eq!(LAST_ESTIMATE.with(|l| l.get()), Some(want), "{body}");
+        }
+    }
+
+    #[test]
+    fn map_estimate_stops_before_building() {
+        // S alone (8 cells of 1024 values) is over the limit: rejected before one-hot is built.
+        let eight: String = (0..8).map(|i| format!("map m{i} : a -> 0..1023\n")).collect();
+        let e = err(&bmc(&format!("{eight}forbid false\n")));
+        assert!(e.contains("counted before stopping: S=4190216 value exclusivity, F=0 frames, A=0 "), "{e}");
+        // Instances stop at the first one over the limit (A is 523777, each instance adds ~6000 to B).
+        let e = parse_xry_resolved_with_limit(
+            &lines(&bmc("set m : 0..1023\naction a(k in m): true => unchanged(m)\nforbid false\n")),
+            600_000,
+        )
+        .unwrap_err();
+        assert!(e.starts_with("the spec needs more than 600000 CNF clauses"), "{e}");
+    }
+
+    #[test]
+    fn map_deep_formula_is_a_spec_error_not_a_crash() {
+        let chain = vec!["next.m[a]"; 1050].join(" <-> ");
+        let text = format!("mode bmc\nsteps 1\nset m : a\naction a: true => {chain}\nforbid false\n");
+        let e = err(&text);
+        assert!(e.contains("A=1 action exclusivity, B=4000000 "), "{e}");
+        // Each node saturates at budget + 1; the rules are those of `_ast_cost`.
+        let lit = || BoolAst::Lit { positive: true, is_next: false, atom_idx: 0 };
+        let mut deep = lit();
+        for _ in 0..100_000 {
+            deep = BoolAst::Iff { lhs: Box::new(deep), rhs: Box::new(lit()), negated: false };
+        }
+        assert_eq!(ast_cost(&deep, 1000), 1001);
+        let small = BoolAst::Imp(Box::new(BoolAst::Not(Box::new(lit()))), Box::new(BoolAst::Or(vec![lit(), lit()])));
+        assert_eq!(ast_cost(&small, 1000), 1 + 1 + 3);
+        assert_eq!(ast_cost(&BoolAst::Iff { lhs: Box::new(small.clone()), rhs: Box::new(lit()), negated: false }, 1000), 2 + 2 * 6);
+        assert_eq!(ast_cost(&small, 3), 4);
+        // Dropping a 100000-deep Box chain recursively would overflow; unwind it by hand.
+        while let BoolAst::Iff { lhs, .. } = deep {
+            deep = *lhs;
+        }
+    }
+
+    #[test]
+    fn map_long_integer_keys_and_internal_names() {
+        let spec = parse_xry_spec(&bmc(&format!("set m : 0..1\nforbid m[{}1]\n", "0".repeat(4301)))).unwrap();
+        assert_eq!(lit_cells(&spec, &spec.forbids[0]), ["@0.1"]);
+        assert!(err(&bmc(&format!("set m : 0..1\nforbid m[{}]\n", "9".repeat(5000)))).contains("is out of range for map 'm'"));
+        let nines = "9".repeat(5000);
+        assert!(err(&bmc(&format!("set m : 0..{nines}\nforbid false\n")))
+            .contains(&format!("key range endpoint {nines} does not fit")));
+        let d = parse_xry_spec(&bmc("map m : a -> 0..2 = 0002\nforbid false\n")).unwrap();
+        let BoolAst::Lit { atom_idx, .. } = d.inits[0] else { panic!() };
+        assert_eq!(d.decls[0].atom_slots.iter().position(|s| *s == atom_idx), Some(2));
+        // Internal names written in a spec are rejected as written (never publicized), maps or not.
+        for (text, name) in [
+            (bmc("set m : a\nforbid @0.0\n"), "@0.0"),
+            (bmc("var x\nforbid @0.0\n"), "@0.0"),
+            (bmc("set m : a\naction @a0.0: true => true\nforbid false\n"), "@a0.0"),
+        ] {
+            assert_eq!(
+                err(&text),
+                format!("line 4: '{name}' is an internal name and cannot be written in a spec; write a map cell as `m[key]`")
+            );
+        }
+        assert_eq!(
+            err(&bmc("set m : 0..1\nforbid é[0]\n")),
+            "line 4: Unexpected token starting at 'é[0]' in 'é[0]'"
+        );
+        assert_eq!(
+            err(&bmc("set m : 0..1\nforbid aé[0]\n")),
+            "line 4: Unexpected token starting at 'aé[0]' in 'aé[0]'"
+        );
+        assert_eq!(err(&bmc("var a\nforbid aα\n")), "line 4: Unsupported literal or expression form 'aα'");
+        // A combining mark is not `str.isalnum()`: it ends the token.
+        assert_eq!(err(&bmc("var a\nforbid a\u{93e}\n")), "line 4: Unexpected character '\u{93e}' in expression 'a\u{93e}'");
+        assert!(py_isalnum('é') && py_isalnum('٣') && py_isalnum('Ⅻ') && !py_isalnum('\u{93e}') && !py_isalnum('\u{300}'));
     }
 }

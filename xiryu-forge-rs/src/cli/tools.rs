@@ -53,6 +53,20 @@ impl CliErr {
     }
 }
 
+/// `xiryu meta` / `refine` / `structure` do not handle maps yet (Issue #119): a spec that declares a
+/// `map` / `set` is a spec error (exit 2), with the same text as the Python commands.
+pub fn maps_unsupported_message(cmd: &str) -> String {
+    format!("`xiryu {cmd}` does not support `map` / `set` declarations yet (Issue #119); use `xiryu check`")
+}
+
+pub fn reject_maps(spec: &crate::cnf::Spec, cmd: &str) -> Result<(), CliErr> {
+    if spec.maps.is_empty() {
+        Ok(())
+    } else {
+        Err(CliErr::spec(maps_unsupported_message(cmd)))
+    }
+}
+
 pub fn printable_str(s: &str) -> String {
     printable(s)
 }

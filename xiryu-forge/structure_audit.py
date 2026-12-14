@@ -874,6 +874,7 @@ def _load_spec_input(
     if domain is None:
         text = runner._read_input(spec_path)
         parsed = runner._parse(text, base_dir=base_dir, source_name=src_label)
+        bc.reject_maps(parsed, "structure")
         act_infos = [_ActionInfo(a, a.name) for a in parsed.actions]
         return parsed, None, act_infos
 
@@ -932,6 +933,7 @@ def _load_spec_input(
                 f"domain '{domain}': translation validation did not complete on {spec_path}: {tv.reason}"
             )
         parsed = runner._parse(xry_text, base_dir=base_dir, source_name=src_label)
+        bc.reject_maps(parsed, "structure")
         act_infos = [_ActionInfo(a, a.name) for a in parsed.actions]
         return parsed, None, act_infos
 

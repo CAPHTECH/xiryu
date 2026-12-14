@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import bmc_compiler as compiler  # module attribute so tests can swap in a fault-injected copy
@@ -160,6 +160,15 @@ class VerifyResult:
     detail: str = ""
     # effective `steps` bound of the checked spec (set by verify_text; drives the Scope line)
     steps: int | None = None
+    # internal -> public names of map cells (Issue #119); `trace` keeps the internal names and
+    # every output (text, --json) shows `public_trace()`.
+    public_names: dict = field(default_factory=dict)
+
+    def public_trace(self) -> list[dict] | None:
+        if not self.trace or not self.public_names:
+            return self.trace
+        pub = self.public_names
+        return [{pub.get(k, k): v for k, v in state.items()} for state in self.trace]
 
 
 def _run_tool(
@@ -488,7 +497,7 @@ def verify_text(
     """Verify exactly this spec text (resolving `include`s relative to `base_dir` if given)."""
     spec = _parse(text, base_dir=base_dir, source_name=source_name)
     if auto_steps is None:
-        return replace(verify_spec(spec), steps=spec.steps)
+        return replace(verify_spec(spec), steps=spec.steps, public_names=spec.public_names)
     if auto_steps < 0:
         raise XiryuError("--auto-steps must be a non-negative integer")
     if spec.mode not in ("ltl_complete", "induction"):
@@ -497,7 +506,7 @@ def verify_text(
     if auto_steps < start:
         raise XiryuError(f"--auto-steps ({auto_steps}) must be >= starting steps ({start})")
     for cur in range(start, auto_steps + 1):
-        res = replace(verify_spec(replace(spec, steps=cur)), steps=cur)
+        res = replace(verify_spec(replace(spec, steps=cur)), steps=cur, public_names=spec.public_names)
         if res.status == "VERIFIED" and spec.mode == "induction":
             res = replace(res, detail=f"{res.detail} at steps={cur} (--auto-steps)")
         if (
@@ -662,7 +671,7 @@ def print_check_result(res: VerifyResult, full_trace: bool = False) -> int:
         else:
             title = "Counterexample Trace:"
         try:
-            print(agent_output.format_trace(res.trace, res.loop_start, title, full=full_trace))
+            print(agent_output.format_trace(res.public_trace(), res.loop_start, title, full=full_trace))
         except agent_output.DiffError as e:
             raise XiryuError(str(e)) from e
     if res.detail:

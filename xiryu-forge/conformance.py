@@ -449,7 +449,7 @@ def _load(spec_arg: str) -> tuple[str, bc.Spec, Path | None, str | None]:
     spec_path = Path(spec_arg)
     spec_text = runner._read_input(spec_path)
     base_dir, source_name = runner.include_base(spec_path)
-    spec = tr._load_spec(spec_text, base_dir, source_name)
+    spec = tr._load_spec(spec_text, base_dir, source_name, "conformance")
     return spec_text, spec, base_dir, source_name
 
 
@@ -764,7 +764,7 @@ def drive(
         raise runner.XiryuError("--timeout must be in (0, 3600] seconds")
     if not 0 <= parallel_rate <= 1:
         raise runner.XiryuError("--parallel-rate must be in [0, 1]")
-    spec = tr._load_spec(spec_text, base_dir, source_name)
+    spec = tr._load_spec(spec_text, base_dir, source_name, "conformance")
     if not spec.actions:
         raise runner.XiryuError("conformance needs a spec with `action` declarations (the driver fires actions)")
     roles = _read_roles(spec, spec_text, base_dir, source_name)
@@ -940,7 +940,7 @@ def _source_texts(spec_text: str, base_dir: Path | None, source_name: str | None
 
 def export_contracts(spec_text: str, *, base_dir: Path | None = None, source_name: str | None = None,
                      spec_label: str = "spec") -> dict[str, Any]:
-    spec = tr._load_spec(spec_text, base_dir, source_name)
+    spec = tr._load_spec(spec_text, base_dir, source_name, "conformance")
     roles = _read_roles(spec, spec_text, base_dir, source_name)
     texts = _source_texts(spec_text, base_dir, source_name)
     user_rules = spec.rules[structure_audit._domain_expr_count(spec):]

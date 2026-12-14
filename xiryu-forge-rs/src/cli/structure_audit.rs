@@ -260,6 +260,9 @@ impl Model {
             .map_err(|e| CliErr::spec(e.message))?;
             let mut spec =
                 parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)).map_err(CliErr::spec)?;
+            // Like `structure_audit._load_spec_input` (Issue #119); the declarative translator emits
+            // no `map` / `set` today, so this only keeps the two CLIs aligned.
+            tools::reject_maps(&spec, "structure")?;
             let sem = xiryu_decl_semantics::build_semantics(&decl)
                 .map_err(|e| CliErr::spec(e.message))?;
             let tv = validate_translation(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?;
@@ -304,6 +307,7 @@ impl Model {
             (spec, Some((decl, schema)), labels, names)
         } else {
             let spec = super::parse_xry_file(path)?;
+            tools::reject_maps(&spec, "structure")?;
             let labels = spec.actions.iter().map(|a| a.name.clone()).collect();
             let names = spec.decls.iter().map(|d| d.name.clone()).collect();
             (spec, None, labels, names)

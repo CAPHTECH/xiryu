@@ -17,11 +17,13 @@ const NOT_DECLARED: &str = "anything not declared in the spec";
 fn full_body(spec: &Spec, row: &[Val]) -> String {
     let mut shown = Vec::new();
     for (decl, val) in spec.decls.iter().zip(row.iter()) {
+        // Public names (`m[alice]`) for map cells, like `VerifyResult.public_trace()`.
+        let name = spec.public_name(&decl.name);
         match val {
-            Val::Bool(true) => shown.push(decl.name.clone()),
+            Val::Bool(true) => shown.push(name.to_string()),
             Val::Bool(false) => {}
-            Val::Int(n) => shown.push(format!("{}=={n}", decl.name)),
-            Val::Enum(s) => shown.push(format!("{}=={s}", decl.name)),
+            Val::Int(n) => shown.push(format!("{name}=={n}")),
+            Val::Enum(s) => shown.push(format!("{name}=={s}")),
         }
     }
     if shown.is_empty() {
@@ -37,11 +39,12 @@ fn diff_body(spec: &Spec, prev: &[Val], row: &[Val]) -> String {
         if old == val {
             continue;
         }
+        let name = spec.public_name(&decl.name);
         match val {
-            Val::Bool(true) => shown.push(decl.name.clone()),
-            Val::Bool(false) => shown.push(format!("!{}", decl.name)),
-            Val::Int(n) => shown.push(format!("{}=={n}", decl.name)),
-            Val::Enum(s) => shown.push(format!("{}=={s}", decl.name)),
+            Val::Bool(true) => shown.push(name.to_string()),
+            Val::Bool(false) => shown.push(format!("!{name}")),
+            Val::Int(n) => shown.push(format!("{name}=={n}")),
+            Val::Enum(s) => shown.push(format!("{name}=={s}")),
         }
     }
     if shown.is_empty() {

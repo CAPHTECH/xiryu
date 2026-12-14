@@ -324,7 +324,8 @@ def check_result_record(
     source_name: str | None = None,
 ) -> dict:
     steps = getattr(res, "steps", None)
-    trace = res.trace or None
+    # Public names (`m[alice]`) on every output, including the replay through `trace check`.
+    trace = (res.public_trace() if hasattr(res, "public_trace") else res.trace) or None
     kind = trace_kind(res.status, res.phase) if trace else None
     scope, unmodeled = scope_contract(res.status, res.mode, steps, res.phase, len(trace) if trace else None)
     violated: list[dict] | None = None

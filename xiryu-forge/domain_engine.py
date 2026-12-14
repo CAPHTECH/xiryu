@@ -45,6 +45,7 @@ from typing import Any, Iterable
 
 import domain_tv
 import runner
+import bmc_compiler as bc
 from bmc_compiler import XrySpecError
 from runner import VerifyResult, XiryuError, _read_input
 
@@ -1563,6 +1564,8 @@ def _run_pipeline_full(
             xry_val = _call_untrusted(audit_dirs, trans_mod.translate, text)
             if output_transform is not None:
                 xry_val = _call_untrusted(audit_dirs, output_transform, xry_val)
+            if isinstance(xry_val, str) and bc.declares_maps(xry_val):
+                return "spec_error", bc.DOMAIN_MAPS_UNSUPPORTED
             return "ok", xry_val
         except ValueError as e:
             return "spec_error", str(e)
@@ -4387,6 +4390,8 @@ def _verify_one_spec(
             raise XiryuError(
                 f"domain translator '{name}' returned {type(xry_text).__name__}, expected str"
             )
+        if bc.declares_maps(xry_text):
+            raise XrySpecError(_format_domain_spec_error(spec_path, bc.DOMAIN_MAPS_UNSUPPORTED))
         try:
             pipe_res = runner.verify_text(xry_text, auto_steps=auto_steps)
         except XrySpecError as e:
@@ -4742,6 +4747,9 @@ def _verify_specs_batch_parallel(
                         f"domain translator '{snapshot.name}' returned {type(xry_text).__name__}, expected str"
                     )
                 entry["xry_text"] = xry_text
+                if bc.declares_maps(xry_text):
+                    # A SPEC ERROR of the run, as in _verify_one_spec: not compared with the reference.
+                    raise XrySpecError(_format_domain_spec_error(spec_path, bc.DOMAIN_MAPS_UNSUPPORTED))
                 try:
                     entry["spec"] = runner._parse(xry_text)
                     need_tools = True
@@ -5916,6 +5924,9 @@ def translate_domain_spec_gated(
                 raise XiryuError(
                     f"domain translator '{name}' returned {type(xry_text).__name__}, expected str"
                 )
+            if bc.declares_maps(xry_text):
+                # Unsupported input, not a translation result: never cross-checked with the reference.
+                raise XrySpecError(_format_domain_spec_error(spec_path, bc.DOMAIN_MAPS_UNSUPPORTED))
             try:
                 runner._parse(xry_text)
             except XrySpecError as e:

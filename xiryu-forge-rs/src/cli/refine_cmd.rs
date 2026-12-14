@@ -730,7 +730,9 @@ fn input(
 ) -> Result<(Spec, Option<Domain>), CliErr> {
     use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
     let Some(name) = name else {
-        return Ok((parse_xry_file(path)?, None));
+        let spec = parse_xry_file(path)?;
+        super::tools::reject_maps(&spec, "refine")?;
+        return Ok((spec, None));
     };
     let schema = schema(name)?;
     let (base, source) = include_base_for_path(path);

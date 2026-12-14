@@ -18,9 +18,12 @@ followed by a space.
 | `var x` | Boolean variable | Name: letters, digits, `_` (not first a digit); not `not`/`and`/`or`/`next`/`unchanged`/`havoc`/`true`/`false`. Declared once. |
 | `enum s = a \| b \| c` | One-hot enum; exactly one value holds at each step | Referenced as `s==a`, `s!=a`, or `s1==s2` / `s1!=s2` when `s1` and `s2` declare the exact same `values` tuple. Values: letters, digits, `_`; 1..1024 values; no duplicates; not a reserved word. |
 | `int c lo..hi` | Bounded integer, one-hot over lo..hi | Supports `+`, `-` and comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), e.g. `next.c == c + 1`, `c < 3`. `lo <= hi`, at most 1024 values; negative bounds work (`int t -2..1`). Direct comparisons between bare `c` / `next.c` (incl. `(c)`) and an out-of-range integer constant literal (incl. `-1` / `(-1)`) raise `SPEC ERROR` **symmetrically** on LHS or RHS; multi-term arithmetic (`c + 1 == 5`) and two-var comparisons remain valid and evaluate to false when out of range (no wrap-around). Multi-var comparison product capped at `MAX_INT_CMP_PRODUCT` (4096). |
+| `map m : <keys> -> <values> [= <default>]` | Finite map: one variable (*cell*) per key | Keys: a signed range `lo..hi` (`0..3`, `-1..1`; both ends within signed 64 bits, 1..1024 keys) or labels `a \| b \| c` (enum-value syntax, 1..1024, no duplicates). Values: `bool`, labels `idle \| busy`, or `lo..hi`. Read a cell as `m[k]` / `next.m[k]` with a constant key (see [Finite maps and sets](#finite-maps-and-sets)). `= <default>` sets every cell at step 0 (`true`/`false`, a label, or an integer). |
+| `set s : <keys> [= {k1, k2}]` | Finite set = map from the keys to `bool` | `= {a, b}` makes the listed keys true and every other key false; `= {}` all false. |
 | `init <expr>` | Constraint at step 0 | No `next.`, `unchanged(...)`, or `havoc(...)`. |
 | `rule <expr>` / `assume <expr>` | Assumption at **every** step 0..N | First-class aliases across all 4 modes, `include`s, `refine`, and `meta`. Not checked. No `next.`, `unchanged(...)`, or `havoc(...)`. |
 | `trans <expr>` | Constraint on transitions t → t+1 (t = 0..N-1) | `next.` and `unchanged(...)` allowed (`havoc(...)` not allowed). |
+| `action <name>(k in m): <guard> => <effect>` | Indexed action: one action per key of map/set `m` | Inside the action `m[k]` (and `n[k]` for a map `n` with exactly the same keys) is the cell of that key. Shown as `name(key)` in traces. One parameter only. `fair`/`weak_fair`/`strong_fair` on an indexed action is a SPEC ERROR (state a fairness condition over cells instead). |
 | `action <name>: <guard> => <effect>` | Named action with automatic frame conditions | Exactly one action runs per step. Variables not under `next.`, `unchanged(...)`, or `havoc(...)` in `<effect>` automatically stay unchanged; `havoc(v1, ...)` strictly in positive top-level conjunction position (`havoc(x)` or `<effect> and havoc(x)`) leaves listed variables free within their declared domain (negated/nested `not havoc(x)`, `not not havoc(x)`, or `... or havoc(x)` is a SPEC ERROR). |
 | `fair <expr \| action>` | Justice $\mathbf{G}\mathbf{F}\, P$ | `ltl` / `ltl_complete` only. |
 | `weak_fair <action \| enabled -> taken>` | Weak fairness $\mathbf{F}\mathbf{G}\,\mathit{enabled} \to \mathbf{G}\mathbf{F}\,\mathit{taken}$ | `ltl` / `ltl_complete` only. |
@@ -126,6 +129,61 @@ forbid pc1==crit and pc0==wait and turn==0
 ```
 Weaken `p0_enter`'s guard to `pc0==wait` and check only the first `forbid` with `mode bmc`, `steps 6`:
 the result is a VIOLATION whose last step has both processes in `crit`.
+
+## Finite maps and sets
+
+A `map` / `set` is a family of ordinary variables, one per key, so everything above applies to each
+cell: `m[k]` of a `bool` map is a literal (`m[a]`, `not next.m[a]`), an enum/int-valued cell is compared
+like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <= n[b]`), and
+`unchanged(m)` / `havoc(m)` cover all cells (`unchanged(m[a])` one cell).
+
+- **Keys.** `m[k]` takes one constant key, or the parameter of the indexed action it is in. Integer keys
+  are compared as numbers (`m[007]`, `m[7]` and `m[+7]` are the same cell); label keys are compared as
+  written (`007` and `7` are two different labels). An unknown or out-of-range key, a label that is
+  also a declared name (ambiguous), a bare `m` where a cell is expected, and `x[k]` on a non-map are
+  SPEC ERRORs. No `m[x]` with a variable `x`, no arithmetic in brackets. Spaces inside the brackets
+  are allowed (`m[ a ]`), not before `[`. Very long integer keys are compared by value (`m[0001]` is `m[1]`).
+- **Frames.** As for plain variables: in each action (each instance of an indexed action), a cell
+  that does not appear under `next.`, in `unchanged(...)` or in `havoc(...)` keeps its value.
+  `unchanged(m)` together with `havoc(m[a])` is a SPEC ERROR. `trans` gets no frame.
+- **Indexed actions.** `action a(k in m): ...` is one action per key of `m`, named `a(<key>)`. The
+  parameter name must not be a declared name, an action name, a key label of `m`, an enum value or a
+  reserved word.
+- **Names in outputs.** Traces, `--json`, `trace check` input and output, and error messages use
+  `m[key]` and `a(key)`. (Internally each cell is `@<declaration>.<key>`, which cannot be written in a spec
+  or a trace: `@0.1` in a spec is a SPEC ERROR, and in a `--from-cex` trace an ERROR, exit 2, like other trace input errors.)
+- **Size.** A map adds `|keys|` variables, and every action that does not write a cell adds its frame.
+  A spec with a map is rejected with a SPEC ERROR (no CNF is built) when the clauses of one transition
+  would exceed 4,000,000 (S value exclusivity + F frames + A action exclusivity + B formula bodies; the
+  count stops at the first part that crosses the limit and shows the parts counted so far), and one map may not need more than 523,776 value-exclusivity clauses (keys × C(values, 2)).
+- **Annotations.** `#:` annotations on a `map` / `set` line or an indexed action are not supported yet
+  (reported as an annotation error; the verdict is unchanged), and a property `id` may not be a map or
+  action name.
+- **Commands.** `check` and `trace check` support maps; a `--domain` translator that emits `map` / `set` is a SPEC ERROR (not compared with the domain's reference). `meta`, `structure`, `refine`, `conformance`,
+  `trace refine` and `trace attest` stop with a SPEC ERROR (exit 2) on a spec that declares a map or set.
+
+```xry
+# expect: VERIFIED (exit 0), Detail: VERIFIED UP TO 4 STEPS (BMC)
+mode bmc
+steps 4
+map locked : alice | bob | carol -> bool = false
+var busy
+init not busy
+action lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy
+action unlock(k in locked): locked[k] => not next.locked[k] and not next.busy
+forbid locked[alice] and locked[bob]
+```
+
+Without the `busy` flag two users can hold locks; the trace names cells publicly:
+
+```xry
+# expect: VIOLATION (exit 1), trace: (none) | locked[alice] | locked[bob]
+mode bmc
+steps 4
+map locked : alice | bob | carol -> bool = false
+action lock(k in locked): not locked[k] => next.locked[k]
+forbid locked[alice] and locked[bob]
+```
 
 ## Liveness: `ltl`, `ltl_complete` and fairness
 
