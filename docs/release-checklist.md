@@ -4,6 +4,19 @@
 one archive per supported platform (#24, #34). This page records the results and the remaining
 registry, signing and clean-machine checks.
 
+## Published v0.3.5 results
+
+v0.3.5 is the first release with forge protocol 9 (#122, #1). The [QA run](https://github.com/CAPHTECH/xiryu/actions/runs/49217260973)
+passed all 12 jobs for [`b0d275c`](https://github.com/CAPHTECH/xiryu/commit/b0d275c12ede56615a5bc20656fc26270f3d38c9).
+The [release run](https://github.com/CAPHTECH/xiryu/actions/runs/49222513263) built and published
+all four archives in §2 and `SHA256SUMS.txt`. On Linux x86_64, the four downloaded archives passed
+`sha256sum -c SHA256SUMS.txt` and `packaging/package_release.py verify` against that tag.
+The Linux x86_64 archive also passed `package_release.py smoke --version 0.3.5`. `file` reported
+its four Rust binaries as `static-pie linked` and `cadical` as `statically linked`, and
+`xiryu-forge --protocol` printed `xiryu-forge protocol 9`. `objdump -p` listed the same imported
+DLL names as the v0.3.4 ZIP for all five Windows executables (§2). The
+[mise and Guard Action run](https://github.com/CAPHTECH/xiryu/actions/runs/49224074123) passed all five jobs (§3).
+
 ## Published v0.3.4 results
 
 The [QA run](https://github.com/CAPHTECH/xiryu/actions/runs/49178515123) passed all 12 jobs for
@@ -143,7 +156,7 @@ Checks after the release is published. Run them from the root of a checkout of t
 tag, because `verify` compares the archived notice files with the checkout's:
 
 ```bash
-TAG=v0.3.4
+TAG=v0.3.5
 REPO_DIR="$PWD"                            # checkout of $TAG
 REL=/tmp/xiryu-rel
 mkdir -p "$REL"
@@ -160,7 +173,7 @@ Then on each platform (host matching the archive), still from the checkout root.
 
 ```bash
 python3 packaging/package_release.py smoke "$REL/xiryu-<platform>.tar.gz" \
-  --examples examples --version 0.3.4
+  --examples examples --version 0.3.5
 ```
 
 `smoke` runs the protocol handshakes, `xiryu --version` (with `--version` it also compares the
@@ -187,17 +200,22 @@ Per-platform extras:
   `dumpbin /dependents xiryu.exe cadical.exe` (VS developer prompt) or
   `objdump -p *.exe | grep 'DLL Name'` (MSYS2). In the published v0.3.3 ZIP, `objdump -p`
   showed that `xiryu.exe`, `xiryu-forge.exe`, `xiryu-kernel.exe` and `xiryu-tt.exe` all
-  directly import `VCRUNTIME140.dll`. The v0.3.4 ZIP showed the same imports. The direct imports of `cadical.exe` were limited to
+  directly import `VCRUNTIME140.dll`. The v0.3.4 and v0.3.5 ZIPs showed the same imports. The direct imports of `cadical.exe` were limited to
   `KERNEL32.dll` and `api-ms-win-crt-*.dll`. Static linkage of MinGW runtime components
   remains unverified [U]. Startup in Windows Sandbox or a fresh VM also remains unverified [U].
 - **install.sh** (Linux, macOS): `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh -s -- --prebuilt`.
   Without `--ref`, it downloads from `releases/latest/download`. Expect the log line for the
   single archive, not "using legacy split archives".
-- **install.ps1** (Windows): `.\install.ps1 -Prebuilt -Ref v0.3.4` (without `-Prebuilt`, a checkout
+- **install.ps1** (Windows): `.\install.ps1 -Prebuilt -Ref v0.3.5` (without `-Prebuilt`, a checkout
   with `cargo` builds from source instead, `install.ps1` line 144); expect
-  `Verified native Windows CLI: xiryu 0.3.4`.
+  `Verified native Windows CLI: xiryu 0.3.5`.
 
 ## 3. mise on real machines (Linux / macOS / Windows)
+
+For v0.3.5, [run 49224074123](https://github.com/CAPHTECH/xiryu/actions/runs/49224074123) passed all
+five jobs with the [same workflow](https://github.com/CAPHTECH/xiryu/blob/01e5f69132f45c0b3957dae5773cd1e2a78ed16b/.github/workflows/guard-action.yml)
+changed to 0.3.5. On all four runners, the seven installed files matched the archive, `policy.xry` gave
+VERIFIED (0) and `violation.xry` gave VIOLATION (1). mise logged `using GitHub API digest for checksum verification`.
 
 For v0.3.4, [run 49185600062](https://github.com/CAPHTECH/xiryu/actions/runs/49185600062) passed all
 five jobs. The [test workflow](https://github.com/CAPHTECH/xiryu/blob/1191b057c58a6068d759e05747708af17cf9a776/.github/workflows/guard-action.yml)
@@ -242,11 +260,11 @@ Linux / macOS:
 ```bash
 mkdir -p ~/tmp/xiryu-mise-check && cd ~/tmp/xiryu-mise-check
 command -v cadical || echo "no cadical on PATH (good: the bundled one must be used)"
-mise use -v github:CAPHTECH/xiryu@0.3.4          # writes ./mise.toml; -v shows installer output
+mise use -v github:CAPHTECH/xiryu@0.3.5          # writes ./mise.toml; -v shows installer output
 mise ls github:CAPHTECH/xiryu
 X="$(mise which xiryu)"; echo "$X"
 ls -l "$(dirname "$X")"     # xiryu xiryu-forge xiryu-kernel xiryu-tt cadical THIRD_PARTY_LICENSES LICENSE
-mise exec -- xiryu --version                     # xiryu 0.3.4
+mise exec -- xiryu --version                     # xiryu 0.3.5
 cp /path/to/xiryu/examples/poc_rbac/policy.xry .
 mise exec -- xiryu check policy.xry; echo "exit=$?"          # VERIFIED, exit=0
 printf 'steps 0\nvar a\nforbid a\n' > violation.xry
@@ -260,7 +278,7 @@ Windows (PowerShell):
 ```powershell
 New-Item -ItemType Directory -Force "$env:TEMP\xiryu-mise-check" | Set-Location
 Get-Command cadical -ErrorAction SilentlyContinue      # should print nothing
-mise use -v github:CAPHTECH/xiryu@0.3.4
+mise use -v github:CAPHTECH/xiryu@0.3.5
 $X = mise which xiryu; $X                               # ...\xiryu.exe
 Get-ChildItem (Split-Path $X)                          # 5 .exe + THIRD_PARTY_LICENSES + LICENSE
 mise exec -- xiryu --version
@@ -272,7 +290,7 @@ Record the OS, architecture, mise version, selected asset, checksum source, inst
 command output and exit codes for each run. Use the workflow above to repeat the independent
 archive and file comparisons.
 
-Cleanup: `mise uninstall github:CAPHTECH/xiryu@0.3.4` and remove the scratch directory.
+Cleanup: `mise uninstall github:CAPHTECH/xiryu@0.3.5` and remove the scratch directory.
 
 ## 4. aqua-registry and mise registry (drafts, not submitted)
 
@@ -450,6 +468,7 @@ Then update the README's "macOS Gatekeeper" section (owner).
 - [x] Publish `v0.3.3` and verify the four archives and checksums (§2).
 - [x] Check the GitHub backend of mise on all four hosted platforms (§3).
 - [x] Publish `v0.3.4`, verify the four archives and checksums (§2) and repeat the mise check (§3).
+- [x] Publish `v0.3.5` (forge protocol 9), verify the four archives and checksums (§2) and repeat the mise check (§3).
 - [ ] Complete the remaining manual checks in §2, including a browser download on macOS and a clean Windows installation.
 - [ ] Local aqua check, then the aqua-registry PR, then the mise registry PR (§4).
 - [ ] Apple Developer ID certificate + API key, secrets (§5.1), the `release.yml` steps (§5.2),
