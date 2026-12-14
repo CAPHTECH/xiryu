@@ -43,16 +43,16 @@ Files this page is based on: `.github/workflows/release.yml`, `packaging/package
 ### 1.1 Version bump
 
 `release.yml` checks the version that the built `xiryu` prints, so the tag, the sources and the
-workflow must agree. For release 0.3.4, check the following locations.
+workflow must agree. For release 0.3.5, check the following locations.
 
 | File | What |
 | :--- | :--- |
 | `xiryu-kernel/Cargo.toml`, `xiryu-forge-rs/Cargo.toml`, `xiryu-forge-rs/crates/*/Cargo.toml` | crate versions (then `cargo update -w` or a build to refresh both `Cargo.lock` files) |
 | `xiryu-forge-rs/src/cli/tools.rs` | `pub const VERSION` (`xiryu --version`) |
 | `xiryu.py` | `VERSION` |
-| `.github/workflows/release.yml` | step "Verify built binaries": `= "xiryu 0.3.4"` |
-| `.github/workflows/ci.yml` | two Windows checks `-ne "xiryu 0.3.4"` |
-| `tests/test_install.py` | several `xiryu 0.3.4` expectations |
+| `.github/workflows/release.yml` | step "Verify built binaries": `= "xiryu 0.3.5"` |
+| `.github/workflows/ci.yml` | two Windows checks `-ne "xiryu 0.3.5"` |
+| `tests/test_install.py` | several `xiryu 0.3.5` expectations |
 | `packaging/aqua/registry.yaml` | `version_constraint: semver(">= 0.3.3")` marks the first single-archive release and stays at v0.3.3 |
 
 Mentions of "v0.3.2" as the last split-archive release (README, `install.sh`, `install.ps1`,
