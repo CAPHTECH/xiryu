@@ -111,7 +111,7 @@ jobs:
           command -v cadical
           test "$(xiryu-kernel/target/release/xiryu-kernel --protocol)" = "xiryu-kernel protocol 2"
           test "$(xiryu-kernel/target/release/xiryu-tt --protocol)" = "xiryu-tt protocol 2"
-          test "$(xiryu-forge-rs/target/release/xiryu-forge --protocol)" = "xiryu-forge protocol 8"
+          test "$(xiryu-forge-rs/target/release/xiryu-forge --protocol)" = "xiryu-forge protocol 9"
           xiryu-forge-rs/target/release/xiryu --version
 
       - name: Python smoke subset (XIRYU_REQUIRE_RUST_FORGE=1)
@@ -702,7 +702,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           if ((& .\xiryu-kernel\target\release\xiryu-kernel.exe --protocol) -ne "xiryu-kernel protocol 2") { throw "xiryu-kernel protocol mismatch" }
           if ((& .\xiryu-kernel\target\release\xiryu-tt.exe --protocol) -ne "xiryu-tt protocol 2") { throw "xiryu-tt protocol mismatch" }
-          if ((& .\xiryu-forge-rs\target\release\xiryu-forge.exe --protocol) -ne "xiryu-forge protocol 8") { throw "xiryu-forge protocol mismatch" }
+          if ((& .\xiryu-forge-rs\target\release\xiryu-forge.exe --protocol) -ne "xiryu-forge protocol 9") { throw "xiryu-forge protocol mismatch" }
           if ((& .\xiryu-forge-rs\target\release\xiryu.exe --version) -ne "xiryu 0.3.5") { throw "xiryu version mismatch" }
           $errs = $null
           [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path install.ps1).Path, [ref]$null, [ref]$errs)

@@ -3,6 +3,10 @@
 use std::fmt::Write as _;
 
 const MAX_JSON_DEPTH: usize = 4096;
+/// Nesting cap for ASTs expanded from a protocol-9 `ast_nodes` table. The decoders count the JSON
+/// nesting the same tree would have in the inline encoding (a table hop adds nothing), so a DAG is
+/// accepted exactly when its inline tree would fit within the JSON parser's own depth limit.
+pub const MAX_AST_DEPTH: usize = MAX_JSON_DEPTH;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Json {

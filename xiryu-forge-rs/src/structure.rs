@@ -228,10 +228,15 @@ pub struct StructureBfsRequest {
 
 impl StructureBfsRequest {
     pub fn from_json(j: &Json) -> Result<Self, String> {
+        Self::from_json_at(j, 0)
+    }
+
+    /// `depth`: JSON nesting of this request object in its document (see `Spec::from_json_at`).
+    pub fn from_json_at(j: &Json, depth: usize) -> Result<Self, String> {
         let sem_j = j
             .get("semantics")
             .ok_or_else(|| "missing 'semantics' in structure_bfs".to_string())?;
-        let sem = BSemantics::from_json(sem_j)?;
+        let sem = BSemantics::from_json_at(sem_j, depth + 1)?;
         let var_by_name: HashMap<String, usize> = sem
             .vars
             .iter()

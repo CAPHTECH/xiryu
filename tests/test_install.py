@@ -210,7 +210,7 @@ class InstallScriptTest(unittest.TestCase):
             fg_bin = stage / "xiryu-forge"
             k_bin.write_text("#!/bin/sh\necho 'xiryu-kernel protocol 2'\n", encoding="utf-8")
             tt_bin.write_text("#!/bin/sh\necho 'xiryu-tt protocol 2'\n", encoding="utf-8")
-            fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 8'\n", encoding="utf-8")
+            fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 9'\n", encoding="utf-8")
             os.chmod(k_bin, 0o755)
             os.chmod(tt_bin, 0o755)
             os.chmod(fg_bin, 0o755)
@@ -301,7 +301,7 @@ class InstallScriptTest(unittest.TestCase):
             evil_file = stage / "evil"
             k_bin.write_text("#!/bin/sh\necho 'xiryu-kernel protocol 2'\n", encoding="utf-8")
             tt_bin.write_text("#!/bin/sh\necho 'xiryu-tt protocol 2'\n", encoding="utf-8")
-            fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 8'\n", encoding="utf-8")
+            fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 9'\n", encoding="utf-8")
             evil_file.write_text("#!/bin/sh\necho evil\n", encoding="utf-8")
             for p in (k_bin, tt_bin, fg_bin, evil_file):
                 os.chmod(p, 0o755)
@@ -422,7 +422,7 @@ class InstallScriptTest(unittest.TestCase):
             cli_bin = stage / "xiryu"
             k_bin.write_text("#!/bin/sh\necho 'xiryu-kernel protocol 2'\n", encoding="utf-8")
             tt_bin.write_text("#!/bin/sh\necho 'xiryu-tt protocol 2'\n", encoding="utf-8")
-            fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 8'\n", encoding="utf-8")
+            fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 9'\n", encoding="utf-8")
             cli_bin.write_text("#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then echo 'xiryu 0.3.5'; fi\n", encoding="utf-8")
             for p in (k_bin, tt_bin, fg_bin, cli_bin):
                 os.chmod(p, 0o755)
@@ -519,7 +519,7 @@ class InstallScriptTest(unittest.TestCase):
             bodies = {
                 "xiryu-kernel": "echo 'xiryu-kernel protocol 2'\n",
                 "xiryu-tt": "echo 'xiryu-tt protocol 2'\n",
-                "xiryu-forge": "echo 'xiryu-forge protocol 8'\n",
+                "xiryu-forge": "echo 'xiryu-forge protocol 9'\n",
                 "xiryu": "if [ \"${1:-}\" = \"--version\" ]; then echo 'xiryu 0.3.5'; fi\n",
                 "cadical": "echo 'fake cadical'\n",
             }

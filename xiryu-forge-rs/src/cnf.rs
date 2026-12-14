@@ -1,10 +1,11 @@
 //! NNF, Tseitin CNF emitter, DIMACS serializer, and BMC/k-Induction/LTL CNF builders.
 //! Exact semantic mirror of `xiryu-forge/bmc_compiler.py` (untrusted frontend).
 
+use std::cell::Cell;
 use std::fmt::Write as _;
 use std::io::Write as _;
 
-use crate::json::Json;
+use crate::json::{Json, MAX_AST_DEPTH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -102,8 +103,188 @@ pub enum BoolAst {
     },
 }
 
+/// Budget, in bytes, for decoding the ASTs of one object that carries an `ast_nodes` table.
+///
+/// It is an allocation limit with a conservative margin: before a container or node is built, the
+/// decoder charges the heap allocation it is about to make for the trees (the object's root lists,
+/// pair lists, action or transition vector, and each `Box` / `Vec` a node holds), plus the bytes of
+/// every string in a node, whether copied (action names) or only looked up (variable names, enum
+/// values). So the charge bounds the heap the decoded trees occupy (allocator overhead aside) and
+/// the expansion work. Nothing is charged twice: a node's own slot belongs to the container that
+/// holds it. Strings outside the trees (action, transition and variable declarations) are not
+/// charged; each is spelled out once in the request, so the request size bounds them. Sharing lets a small table describe an exponentially large tree (`and[i-1, i-1]`, or a long
+/// name referenced through doubling levels), which the inline encoding cannot; the budget turns
+/// such input into an error before the memory is allocated. The largest benchmark request (879 kB
+/// inline) decodes to a few MB.
+///
+/// This is the one intended difference from the inline encoding: a valid DAG whose expansion
+/// exceeds the budget is a tool error even though its (very large) inline form would decode, e.g.
+/// a `BExpr` table that references a node with a 64 KiB name 4,096 times.
+pub const MAX_AST_EXPANDED_BYTES: usize = 256 << 20;
+
+/// Stack for threads that recurse over ASTs (decode, evaluation, CNF encoding, drop): once per
+/// nesting level, up to the JSON depth limit (4096) for both request encodings. Reserved, not
+/// committed, until used.
+pub const AST_COMMAND_STACK_BYTES: usize = 64 << 20;
+/// Stack for the parallel obligation workers (CNF encoding and evaluation of one obligation).
+pub const AST_WORKER_STACK_BYTES: usize = 16 << 20;
+
+/// Run `workers` copies of `work` (a loop that pulls jobs from a shared queue) on scoped threads with
+/// [`AST_WORKER_STACK_BYTES`] of stack, independent of `RUST_MIN_STACK`. A worker that cannot be
+/// created is replaced by one run of `work` on the calling thread, which drains the queue.
+pub fn run_scoped_workers<F: Fn() + Sync>(workers: usize, work: F) {
+    std::thread::scope(|s| {
+        let mut missing = false;
+        for _ in 0..workers {
+            let spawned = std::thread::Builder::new()
+                .stack_size(AST_WORKER_STACK_BYTES)
+                .spawn_scoped(s, &work);
+            missing |= spawned.is_err();
+        }
+        if missing {
+            work();
+        }
+    });
+}
+
+/// The protocol-9 `ast_nodes` table of one serialized `Spec` or `BSemantics`.
+///
+/// Every AST position of that object may hold either an inline tree (the protocol-8 shape) or an
+/// integer index into this table. An entry has the inline shape too, but a child position inside
+/// entry `i` may only hold an index below `i`; references therefore always point backwards and the
+/// expansion terminates. An entry must be a JSON array (an index cannot point at another index).
+/// Decoding expands the references into the same owned trees as the inline encoding.
+pub struct AstNodes<'a> {
+    nodes: &'a [Json],
+    budget: Cell<usize>,
+}
+
+impl<'a> AstNodes<'a> {
+    /// Read `owner.ast_nodes` with a budget of `budget_bytes`; `Ok(None)` when absent (inline-only
+    /// object).
+    pub fn from_owner(j: &'a Json, owner: &str, budget_bytes: usize) -> Result<Option<Self>, String> {
+        match j.get("ast_nodes") {
+            None => Ok(None),
+            Some(t) => {
+                let nodes = t
+                    .as_array()
+                    .ok_or_else(|| format!("{owner}.ast_nodes must be a JSON array"))?;
+                Ok(Some(Self::with_budget(nodes, budget_bytes)))
+            }
+        }
+    }
+
+    pub fn with_budget(nodes: &'a [Json], budget_bytes: usize) -> Self {
+        Self { nodes, budget: Cell::new(budget_bytes) }
+    }
+
+    /// Exclusive upper bound for references at an AST root position.
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// Follow reference `i` from a position whose references must be below `bound`; returns the
+    /// entry and the bound for references inside it.
+    pub fn resolve(&self, what: &str, i: i64, bound: usize) -> Result<(&'a Json, usize), String> {
+        let idx = usize::try_from(i)
+            .ok()
+            .filter(|&x| x < bound)
+            .ok_or_else(|| format!("{what} node reference {i} out of range (must be in 0..{bound})"))?;
+        Ok((&self.nodes[idx], idx))
+    }
+
+    /// Account for `bytes` of decoded AST memory before it is allocated.
+    pub fn charge(&self, what: &str, bytes: usize) -> Result<(), String> {
+        let left = self.budget.get();
+        if bytes > left {
+            return Err(format!(
+                "{what} expansion of ast_nodes exceeds {MAX_AST_EXPANDED_BYTES} bytes"
+            ));
+        }
+        self.budget.set(left - bytes);
+        Ok(())
+    }
+}
+
+/// Charge the reservation of a container of `count` items of `item_bytes` each, when decoding
+/// against a table (inline-only objects are not charged).
+pub fn charge_reservation(tab: Option<&AstNodes<'_>>, what: &str, count: usize, item_bytes: usize) -> Result<(), String> {
+    match tab {
+        Some(t) => t.charge(what, count.saturating_mul(item_bytes)),
+        None => Ok(()),
+    }
+}
+
+/// Bytes charged for decoding one AST node array (see [`MAX_AST_EXPANDED_BYTES`]): the `Box`es of
+/// a `not` (1) or `imp` / `iff` (2), the item `Vec` of an `and` / `or`, and every string the node
+/// holds. The node's own slot is charged by its container (a parent's `Box` / `Vec` or a root list).
+fn node_cost(arr: &[Json], node_bytes: usize) -> usize {
+    let children = match arr.first().and_then(Json::as_str) {
+        Some("not") => 1,
+        Some("imp" | "iff") => 2,
+        Some("and" | "or") => arr.get(1).and_then(Json::as_array).map_or(0, <[Json]>::len),
+        _ => 0,
+    };
+    let strings = arr.iter().fold(0usize, |acc, e| match e {
+        Json::Str(s) => acc.saturating_add(s.len()),
+        _ => acc,
+    });
+    children.saturating_mul(node_bytes).saturating_add(strings)
+}
+
+/// Shared by `BoolAst` and `tv::BExpr` decoding. Without a table this returns `j` unchanged: an
+/// inline-only object is exactly the protocol-8 input, whose depth the JSON parser already bounds.
+/// With a table it resolves a reference, checks the depth the node would have in the inline
+/// encoding (`depth` = JSON nesting of the node in the request; its elements sit one level deeper
+/// and must stay within the parser's limit), and charges the node's memory before it is decoded.
+pub fn resolve_ast_node<'a>(
+    what: &str,
+    j: &'a Json,
+    tab: Option<&AstNodes<'a>>,
+    bound: usize,
+    depth: usize,
+    node_bytes: usize,
+) -> Result<(&'a Json, usize), String> {
+    let Some(t) = tab else {
+        if matches!(j, Json::Int(_)) {
+            return Err(format!("{what} node reference without ast_nodes table"));
+        }
+        return Ok((j, bound));
+    };
+    let (j, bound) = match j {
+        Json::Int(i) => t.resolve(what, *i, bound)?,
+        _ => (j, bound),
+    };
+    if let Some(arr) = j.as_array() {
+        if !arr.is_empty() && depth + 1 > MAX_AST_DEPTH {
+            return Err(format!(
+                "{what} nesting too deep: its inline JSON form exceeds the nesting depth {MAX_AST_DEPTH}"
+            ));
+        }
+        t.charge(what, node_cost(arr, node_bytes))?;
+    }
+    Ok((j, bound))
+}
+
 impl BoolAst {
     pub fn from_json(j: &Json) -> Result<Self, String> {
+        Self::from_json_in(j, None, 0, 0)
+    }
+
+    /// Decode an inline tree or (protocol 9) a reference into `tab`; see [`AstNodes`]. `bound` is the
+    /// exclusive limit for references at this position, `depth` the JSON nesting this node has (or
+    /// would have, inline) in the request document.
+    pub fn from_json_in<'a>(
+        j: &'a Json,
+        tab: Option<&AstNodes<'a>>,
+        bound: usize,
+        depth: usize,
+    ) -> Result<Self, String> {
+        let (j, bound) = resolve_ast_node("BoolAst", j, tab, bound, depth, std::mem::size_of::<BoolAst>())?;
         let arr = j
             .as_array()
             .ok_or_else(|| "BoolAst node must be JSON array".to_string())?;
@@ -162,7 +343,7 @@ impl BoolAst {
             }
             "not" => {
                 let sub = arr.get(1).ok_or_else(|| "missing not sub".to_string())?;
-                Ok(BoolAst::Not(Box::new(BoolAst::from_json(sub)?)))
+                Ok(BoolAst::Not(Box::new(BoolAst::from_json_in(sub, tab, bound, depth + 1)?)))
             }
             "and" => {
                 let items_j = arr
@@ -171,7 +352,7 @@ impl BoolAst {
                     .ok_or_else(|| "missing and items".to_string())?;
                 let mut items = Vec::with_capacity(items_j.len());
                 for item in items_j {
-                    items.push(BoolAst::from_json(item)?);
+                    items.push(BoolAst::from_json_in(item, tab, bound, depth + 2)?);
                 }
                 Ok(BoolAst::And(items))
             }
@@ -182,7 +363,7 @@ impl BoolAst {
                     .ok_or_else(|| "missing or items".to_string())?;
                 let mut items = Vec::with_capacity(items_j.len());
                 for item in items_j {
-                    items.push(BoolAst::from_json(item)?);
+                    items.push(BoolAst::from_json_in(item, tab, bound, depth + 2)?);
                 }
                 Ok(BoolAst::Or(items))
             }
@@ -190,8 +371,8 @@ impl BoolAst {
                 let lhs = arr.get(1).ok_or_else(|| "missing imp lhs".to_string())?;
                 let rhs = arr.get(2).ok_or_else(|| "missing imp rhs".to_string())?;
                 Ok(BoolAst::Imp(
-                    Box::new(BoolAst::from_json(lhs)?),
-                    Box::new(BoolAst::from_json(rhs)?),
+                    Box::new(BoolAst::from_json_in(lhs, tab, bound, depth + 1)?),
+                    Box::new(BoolAst::from_json_in(rhs, tab, bound, depth + 1)?),
                 ))
             }
             "iff" => {
@@ -199,8 +380,8 @@ impl BoolAst {
                 let rhs = arr.get(2).ok_or_else(|| "missing iff rhs".to_string())?;
                 let negated = arr.get(3).and_then(Json::as_bool).unwrap_or(false);
                 Ok(BoolAst::Iff {
-                    lhs: Box::new(BoolAst::from_json(lhs)?),
-                    rhs: Box::new(BoolAst::from_json(rhs)?),
+                    lhs: Box::new(BoolAst::from_json_in(lhs, tab, bound, depth + 1)?),
+                    rhs: Box::new(BoolAst::from_json_in(rhs, tab, bound, depth + 1)?),
                     negated,
                 })
             }
@@ -233,21 +414,35 @@ pub struct Spec {
     pub compassions: Vec<(BoolAst, BoolAst)>,
 }
 
-fn parse_ast_list(j: Option<&Json>) -> Result<Vec<BoolAst>, String> {
+/// `depth`: JSON nesting of the list's items (owner object + 2).
+fn parse_ast_list<'a>(
+    j: Option<&'a Json>,
+    tab: Option<&AstNodes<'a>>,
+    depth: usize,
+) -> Result<Vec<BoolAst>, String> {
+    let bound = tab.map_or(0, AstNodes::len);
     let arr = j
         .and_then(Json::as_array)
         .ok_or_else(|| "expected JSON array of BoolAst".to_string())?;
+    charge_reservation(tab, "BoolAst", arr.len(), std::mem::size_of::<BoolAst>())?;
     let mut out = Vec::with_capacity(arr.len());
     for item in arr {
-        out.push(BoolAst::from_json(item)?);
+        out.push(BoolAst::from_json_in(item, tab, bound, depth)?);
     }
     Ok(out)
 }
 
-fn parse_pair_list(j: Option<&Json>) -> Result<Vec<(BoolAst, BoolAst)>, String> {
+/// `depth`: JSON nesting of the pair elements (owner object + 3).
+fn parse_pair_list<'a>(
+    j: Option<&'a Json>,
+    tab: Option<&AstNodes<'a>>,
+    depth: usize,
+) -> Result<Vec<(BoolAst, BoolAst)>, String> {
+    let bound = tab.map_or(0, AstNodes::len);
     let arr = j
         .and_then(Json::as_array)
         .ok_or_else(|| "expected JSON array of BoolAst pairs".to_string())?;
+    charge_reservation(tab, "BoolAst", arr.len(), std::mem::size_of::<(BoolAst, BoolAst)>())?;
     let mut out = Vec::with_capacity(arr.len());
     for item in arr {
         let pair = item
@@ -256,7 +451,10 @@ fn parse_pair_list(j: Option<&Json>) -> Result<Vec<(BoolAst, BoolAst)>, String> 
         if pair.len() != 2 {
             return Err("pair item must have length 2".to_string());
         }
-        out.push((BoolAst::from_json(&pair[0])?, BoolAst::from_json(&pair[1])?));
+        out.push((
+            BoolAst::from_json_in(&pair[0], tab, bound, depth)?,
+            BoolAst::from_json_in(&pair[1], tab, bound, depth)?,
+        ));
     }
     Ok(out)
 }
@@ -299,6 +497,17 @@ pub(crate) fn checked_vid(v: usize) -> Result<i32, String> {
 
 impl Spec {
     pub fn from_json(j: &Json) -> Result<Self, String> {
+        Self::from_json_at(j, 0)
+    }
+
+    /// Decode a spec object found at JSON nesting `depth` of its request document (0 = the document
+    /// root). The depth only matters for `ast_nodes` tables, see [`resolve_ast_node`].
+    pub fn from_json_at(j: &Json, depth: usize) -> Result<Self, String> {
+        Self::from_json_with_budget(j, depth, MAX_AST_EXPANDED_BYTES)
+    }
+
+    /// [`Spec::from_json_at`] with an explicit `ast_nodes` budget (tests use small ones).
+    pub fn from_json_with_budget(j: &Json, depth: usize, budget_bytes: usize) -> Result<Self, String> {
         let mode_str = j
             .get("mode")
             .and_then(Json::as_str)
@@ -309,6 +518,9 @@ impl Spec {
             .and_then(Json::as_i64)
             .ok_or_else(|| "missing spec.steps".to_string())?;
         let steps = usize::try_from(steps_i).map_err(|_| "negative spec.steps".to_string())?;
+        let tab_owned = AstNodes::from_owner(j, "spec", budget_bytes)?;
+        let tab = tab_owned.as_ref();
+        let bound = tab.map_or(0, AstNodes::len);
 
         let raw_atoms = j
             .get("atoms")
@@ -398,6 +610,7 @@ impl Spec {
             .get("actions")
             .and_then(Json::as_array)
             .ok_or_else(|| "missing spec.actions".to_string())?;
+        charge_reservation(tab, "BoolAst", raw_actions.len(), std::mem::size_of::<ActionSpec>())?;
         let mut actions = Vec::with_capacity(raw_actions.len());
         for aj in raw_actions {
             let name = aj
@@ -405,13 +618,19 @@ impl Spec {
                 .and_then(Json::as_str)
                 .ok_or_else(|| "action missing name".to_string())?
                 .to_string();
-            let guard = BoolAst::from_json(
+            let guard = BoolAst::from_json_in(
                 aj.get("guard")
                     .ok_or_else(|| "action missing guard".to_string())?,
+                tab,
+                bound,
+                depth + 3,
             )?;
-            let effect = BoolAst::from_json(
+            let effect = BoolAst::from_json_in(
                 aj.get("effect")
                     .ok_or_else(|| "action missing effect".to_string())?,
+                tab,
+                bound,
+                depth + 3,
             )?;
             for step in [&guard, &effect] {
                 validate_ast(step, raw_atoms.len(), raw_actions.len())?;
@@ -425,14 +644,14 @@ impl Spec {
 
         let num_atoms = raw_atoms.len();
         let num_actions = actions.len();
-        let inits = parse_ast_list(j.get("inits"))?;
-        let rules = parse_ast_list(j.get("rules"))?;
-        let transitions = parse_ast_list(j.get("transitions"))?;
-        let forbids = parse_ast_list(j.get("forbids"))?;
-        let eventuallies = parse_ast_list(j.get("eventuallies"))?;
-        let always_eventuallies = parse_pair_list(j.get("always_eventuallies"))?;
-        let justices = parse_ast_list(j.get("justices"))?;
-        let compassions = parse_pair_list(j.get("compassions"))?;
+        let inits = parse_ast_list(j.get("inits"), tab, depth + 2)?;
+        let rules = parse_ast_list(j.get("rules"), tab, depth + 2)?;
+        let transitions = parse_ast_list(j.get("transitions"), tab, depth + 2)?;
+        let forbids = parse_ast_list(j.get("forbids"), tab, depth + 2)?;
+        let eventuallies = parse_ast_list(j.get("eventuallies"), tab, depth + 2)?;
+        let always_eventuallies = parse_pair_list(j.get("always_eventuallies"), tab, depth + 3)?;
+        let justices = parse_ast_list(j.get("justices"), tab, depth + 2)?;
+        let compassions = parse_pair_list(j.get("compassions"), tab, depth + 3)?;
 
         for ast in inits
             .iter()
@@ -1390,5 +1609,511 @@ mod tests {
         let dim = String::from_utf8(c0.to_dimacs_bytes()).unwrap();
         assert!(dim.starts_with("p cnf "));
         assert!(c0.num_vars >= 2);
+    }
+}
+
+/// Protocol-9 `ast_nodes` decoding: a DAG decodes to the same trees as the inline encoding, and a
+/// malformed table is an error (never a panic, loop or unbounded expansion).
+#[cfg(test)]
+mod ast_nodes_tests {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::json::parse_json;
+    use crate::tv::BSemantics;
+
+    /// Independent test-side encoder: hash-cons one inline AST into `tab` (post-order, children
+    /// replaced by indices of earlier entries, structurally equal entries shared).
+    fn dagify(node: &Json, tab: &mut Vec<Json>, memo: &mut HashMap<String, usize>) -> Json {
+        let arr = node.as_array().expect("inline AST node is an array");
+        let mut out = arr.to_vec();
+        match arr[0].as_str().expect("tag") {
+            "not" => out[1] = dagify(&arr[1], tab, memo),
+            "and" | "or" => {
+                let items = arr[1].as_array().expect("items").iter().map(|c| dagify(c, tab, memo)).collect();
+                out[1] = Json::Array(items);
+            }
+            "imp" | "iff" => {
+                out[1] = dagify(&arr[1], tab, memo);
+                out[2] = dagify(&arr[2], tab, memo);
+            }
+            _ => {}
+        }
+        let entry = Json::Array(out);
+        let key = entry.to_json_string();
+        let idx = *memo.entry(key).or_insert_with(|| {
+            tab.push(entry);
+            tab.len() - 1
+        });
+        Json::Int(idx as i64)
+    }
+
+    fn set(obj: &mut Json, key: &str, v: Json) {
+        let Json::Object(fields) = obj else { panic!("object") };
+        fields.iter_mut().find(|(k, _)| k == key).expect(key).1 = v;
+    }
+
+    /// Rewrite every AST position of a serialized `Spec` (`sem == false`) or `BSemantics` into table
+    /// references, append `ast_nodes`, and return the table size and the inline node count.
+    fn to_dag(inline: &Json, sem: bool) -> (Json, usize) {
+        let mut out = inline.clone();
+        let mut tab = Vec::new();
+        let mut memo = HashMap::new();
+        let lists: &[&str] = if sem {
+            &["eventuallies", "justices"]
+        } else {
+            &["inits", "rules", "transitions", "forbids", "eventuallies", "justices"]
+        };
+        for &k in lists {
+            let v = inline.get(k).unwrap().as_array().unwrap();
+            set(&mut out, k, Json::Array(v.iter().map(|x| dagify(x, &mut tab, &mut memo)).collect()));
+        }
+        for k in ["always_eventuallies", "compassions"] {
+            let v = inline.get(k).unwrap().as_array().unwrap();
+            let pairs = v
+                .iter()
+                .map(|p| Json::Array(p.as_array().unwrap().iter().map(|x| dagify(x, &mut tab, &mut memo)).collect()))
+                .collect();
+            set(&mut out, k, Json::Array(pairs));
+        }
+        let (arr_key, fields): (&str, &[&str]) = if sem { ("transitions", &["rel"]) } else { ("actions", &["guard", "effect"]) };
+        let mut items = inline.get(arr_key).unwrap().as_array().unwrap().to_vec();
+        for it in &mut items {
+            for &f in fields {
+                let r = dagify(it.get(f).unwrap(), &mut tab, &mut memo);
+                set(it, f, r);
+            }
+        }
+        set(&mut out, arr_key, Json::Array(items));
+        if sem {
+            for k in ["init", "assume", "bad"] {
+                let r = dagify(inline.get(k).unwrap(), &mut tab, &mut memo);
+                set(&mut out, k, r);
+            }
+        }
+        let n = tab.len();
+        let Json::Object(fields) = &mut out else { unreachable!() };
+        fields.push(("ast_nodes".to_string(), Json::Array(tab)));
+        (out, n)
+    }
+
+    const SPEC: &str = r#"{
+        "mode":"ltl","steps":2,
+        "decls":[{"name":"a","kind":"bool","values":[]},{"name":"b","kind":"bool","values":[]}],
+        "atoms":[["a",null],["b",null]],
+        "inits":[["and",[["lit",false,false,0],["lit",false,false,1]]]],
+        "rules":[["or",[["lit",true,false,0],["not",["lit",true,false,1]],["and",[]]]]],
+        "transitions":[["imp",["lit",true,false,0],["lit",true,true,0]]],
+        "actions":[
+            {"name":"go","guard":["not",["lit",true,false,0]],"effect":["and",[["lit",true,true,0],["iff",["lit",true,true,1],["lit",true,false,1],false]]]},
+            {"name":"flip","guard":["const",true],"effect":["iff",["lit",true,true,1],["lit",true,false,1],true]}
+        ],
+        "forbids":[["and",[["lit",true,false,0],["lit",true,false,1]]]],
+        "eventuallies":[["lit",true,false,0]],
+        "always_eventuallies":[[["act",true,"go",0],["lit",true,false,0]]],
+        "justices":[["act",true,"go",0],["act",false,"flip",1]],
+        "compassions":[[["not",["lit",true,false,0]],["act",true,"flip",1]]]
+    }"#;
+
+    const SEM: &str = r#"{
+        "mode":"ltl","horizon":2,
+        "vars":[{"name":"a","kind":"bool"},{"name":"st","kind":"enum","values":["s0","s1"]},{"name":"n","kind":"int","values":[0,1,2]}],
+        "init":["and",[["cur","a",false],["cur","st","s0"],["cur","n",0]]],
+        "assume":["const",true],
+        "bad":["and",[["cur","a",true],["cur","n",2]]],
+        "transitions":[
+            {"name":"go","label":"go","rel":["and",[["cur","st","s0"],["next","st","s1"],["next","a",true],["not",["next","n",0]]]]},
+            {"name":"back","label":"back","rel":["or",[["and",[["cur","st","s1"],["next","st","s0"]]],["and",[]]]]}
+        ],
+        "eventuallies":[["cur","st","s1"]],
+        "always_eventuallies":[[["action","go"],["cur","st","s1"]]],
+        "justices":[["action","go"]],
+        "compassions":[[["cur","st","s0"],["action","back"]]]
+    }"#;
+
+    fn spec_dbg(j: &Json) -> Result<String, String> {
+        Spec::from_json(j).map(|s| format!("{s:?}"))
+    }
+
+    fn sem_dbg(j: &Json) -> Result<String, String> {
+        BSemantics::from_json(j).map(|s| format!("{s:?}"))
+    }
+
+    #[test]
+    fn spec_dag_decodes_to_the_inline_tree() {
+        let inline = parse_json(SPEC).unwrap();
+        let (dag, n) = to_dag(&inline, false);
+        let line = dag.to_json_string();
+        assert!(line.len() < inline.to_json_string().len(), "sharing must shrink the request");
+        assert!(n > 10, "fixture must exercise the table ({n} entries)");
+        let want = spec_dbg(&inline).unwrap();
+        assert_eq!(spec_dbg(&parse_json(&line).unwrap()).unwrap(), want);
+        // Inline trees and references may be mixed in one object, also inside a table entry.
+        let mut mixed = dag.clone();
+        set(&mut mixed, "inits", inline.get("inits").unwrap().clone());
+        let Json::Object(f) = &mut mixed else { unreachable!() };
+        let tab = &mut f.iter_mut().find(|(k, _)| k == "ast_nodes").unwrap().1;
+        let Json::Array(t) = tab else { unreachable!() };
+        t.push(parse_json(r#"["not",["not",["lit",true,true,0]]]"#).unwrap());
+        let last = t.len() as i64 - 1;
+        set(&mut mixed, "eventuallies", Json::Array(vec![Json::Int(last)]));
+        let mut want_mixed = inline.clone();
+        set(&mut want_mixed, "eventuallies", parse_json(r#"[["not",["not",["lit",true,true,0]]]]"#).unwrap());
+        assert_eq!(spec_dbg(&mixed).unwrap(), spec_dbg(&want_mixed).unwrap());
+    }
+
+    #[test]
+    fn semantics_dag_decodes_to_the_inline_tree() {
+        let inline = parse_json(SEM).unwrap();
+        let (dag, n) = to_dag(&inline, true);
+        assert!(n > 10, "fixture must exercise the table ({n} entries)");
+        let line = dag.to_json_string();
+        assert!(line.len() < inline.to_json_string().len(), "sharing must shrink the request");
+        assert_eq!(sem_dbg(&parse_json(&line).unwrap()).unwrap(), sem_dbg(&inline).unwrap());
+    }
+
+    /// `SPEC` with `inits` = `[root]` and table `tab` (other AST fields inline).
+    fn spec_with(tab: &str, root: &str) -> Json {
+        let mut j = parse_json(SPEC).unwrap();
+        set(&mut j, "inits", parse_json(&format!("[{root}]")).unwrap());
+        let Json::Object(f) = &mut j else { unreachable!() };
+        f.push(("ast_nodes".to_string(), parse_json(tab).unwrap()));
+        j
+    }
+
+    fn sem_with(tab: &str, root: &str) -> Json {
+        let mut j = parse_json(SEM).unwrap();
+        set(&mut j, "init", parse_json(root).unwrap());
+        let Json::Object(f) = &mut j else { unreachable!() };
+        f.push(("ast_nodes".to_string(), parse_json(tab).unwrap()));
+        j
+    }
+
+    #[test]
+    fn malformed_references_are_errors() {
+        // entry 0: leaf; 1: refers to itself; 2: forward ref; 3: negative; 4: past the end; 5: ref-to-ref root.
+        let st = r#"[["lit",true,false,0],["not",1],["not",3],["not",-1],["and",[0,99]]]"#;
+        let cases: [(&str, &str); 7] = [
+            ("1", "node reference 1 out of range (must be in 0..1)"),
+            ("2", "node reference 3 out of range (must be in 0..2)"),
+            ("3", "node reference -1 out of range (must be in 0..3)"),
+            ("4", "node reference 99 out of range (must be in 0..4)"),
+            ("5", "node reference 5 out of range (must be in 0..5)"),
+            ("-7", "node reference -7 out of range (must be in 0..5)"),
+            ("[\"not\",9223372036854775807]", "node reference 9223372036854775807 out of range (must be in 0..5)"),
+        ];
+        for (root, want) in cases {
+            let e = spec_dbg(&spec_with(st, root)).expect_err(root);
+            assert_eq!(e, format!("BoolAst {want}"), "root {root}");
+        }
+        assert_eq!(spec_dbg(&spec_with(st, "0")).map(|_| ()), Ok(()));
+        // A table entry that is itself a reference.
+        let e = spec_dbg(&spec_with("[[\"const\",true],0]", "1")).unwrap_err();
+        assert_eq!(e, "BoolAst node must be JSON array");
+        // A reference without a table, and a table that is not an array.
+        let mut no_tab = parse_json(SPEC).unwrap();
+        set(&mut no_tab, "inits", parse_json("[0]").unwrap());
+        assert_eq!(spec_dbg(&no_tab).unwrap_err(), "BoolAst node reference without ast_nodes table");
+        assert_eq!(spec_dbg(&spec_with("{}", "[\"const\",true]")).unwrap_err(), "spec.ast_nodes must be a JSON array");
+        // An empty table accepts only inline trees.
+        assert_eq!(spec_dbg(&spec_with("[]", "0")).unwrap_err(), "BoolAst node reference 0 out of range (must be in 0..0)");
+        assert!(spec_dbg(&spec_with("[]", "[\"const\",true]")).is_ok());
+
+        let tt = r#"[["cur","a",false],["not",1],["not",2],["and",[0,7]]]"#;
+        for (root, want) in [
+            ("1", "node reference 1 out of range (must be in 0..1)"),
+            ("2", "node reference 2 out of range (must be in 0..2)"),
+            ("3", "node reference 7 out of range (must be in 0..3)"),
+            ("-1", "node reference -1 out of range (must be in 0..4)"),
+            ("4", "node reference 4 out of range (must be in 0..4)"),
+        ] {
+            assert_eq!(sem_dbg(&sem_with(tt, root)).unwrap_err(), format!("BExpr {want}"), "root {root}");
+        }
+        assert!(sem_dbg(&sem_with(tt, "0")).is_ok());
+        let mut no_tab = parse_json(SEM).unwrap();
+        set(&mut no_tab, "bad", Json::Int(0));
+        assert_eq!(sem_dbg(&no_tab).unwrap_err(), "BExpr node reference without ast_nodes table");
+        assert_eq!(sem_dbg(&sem_with("null", "0")).unwrap_err(), "sem.ast_nodes must be a JSON array");
+        // The inline-only decoders used by refine mapping predicates / the structure terminal take no table.
+        assert_eq!(BoolAst::from_json(&Json::Int(0)).unwrap_err(), "BoolAst node reference without ast_nodes table");
+    }
+
+    /// A chain of `n` nested `not`s over one leaf, as table entries 0..=n; root is entry n.
+    fn not_chain(n: usize, leaf: &str) -> String {
+        let mut t = vec![leaf.to_string()];
+        t.extend((0..n).map(|i| format!("[\"not\",{i}]")));
+        format!("[{}]", t.join(","))
+    }
+
+    /// The same chains, inline.
+    fn not_chain_inline(n: usize, leaf: &str) -> String {
+        format!("{}{leaf}{}", "[\"not\",".repeat(n), "]".repeat(n))
+    }
+
+    /// A chain of `n` nested single-item `and`s (two JSON levels each).
+    fn and_chain(n: usize, leaf: &str) -> String {
+        let mut t = vec![leaf.to_string()];
+        t.extend((0..n).map(|i| format!("[\"and\",[{i}]]")));
+        format!("[{}]", t.join(","))
+    }
+
+    fn and_chain_inline(n: usize, leaf: &str) -> String {
+        format!("{}{leaf}{}", "[\"and\",[".repeat(n), "]]".repeat(n))
+    }
+
+    /// Decode `owner_json` (a Spec when `sem == false`) placed under `wrap` extra object levels, as
+    /// in a request (`{"payload":{"spec":..}}`), so the decoder must add the enclosing depth.
+    fn decode_wrapped(owner_json: &str, sem: bool, wrap: usize) -> Result<(), String> {
+        let doc = format!("{}{owner_json}{}", "{\"k\":".repeat(wrap), "}".repeat(wrap));
+        let j = parse_json(&doc)?;
+        let mut o = &j;
+        for _ in 0..wrap {
+            o = o.get("k").unwrap();
+        }
+        if sem {
+            BSemantics::from_json_at(o, wrap).map(|_| ())
+        } else {
+            Spec::from_json_at(o, wrap).map(|_| ())
+        }
+    }
+
+    /// Spec with `inits = [root]` (and, for the DAG form, the table), as a JSON string.
+    fn spec_text(root: &str, tab: Option<&str>) -> String {
+        let mut j = parse_json(SPEC).unwrap();
+        set(&mut j, "inits", Json::Array(vec![Json::Str("@@ROOT@@".into())]));
+        let mut out = j.to_json_string().replace("\"@@ROOT@@\"", root);
+        if let Some(t) = tab {
+            out = format!("{},\"ast_nodes\":{t}}}", &out[..out.len() - 1]);
+        }
+        out
+    }
+
+    fn sem_text(root: &str, tab: Option<&str>) -> String {
+        let mut j = parse_json(SEM).unwrap();
+        set(&mut j, "init", Json::Str("@@ROOT@@".into()));
+        let mut out = j.to_json_string().replace("\"@@ROOT@@\"", root);
+        if let Some(t) = tab {
+            out = format!("{},\"ast_nodes\":{t}}}", &out[..out.len() - 1]);
+        }
+        out
+    }
+
+    /// A DAG is accepted exactly when its inline form is: the decoder counts the request nesting
+    /// around the object, the levels of the tree (`not` 1, `and` item 2) and the leaf's elements,
+    /// as the JSON parser does for the inline encoding. Checked at the boundary for `not` and `and`
+    /// chains, Spec and BSemantics roots, and three enclosing depths.
+    #[test]
+    fn depth_limit_matches_the_inline_encoding_exactly() {
+        let body = || {
+            let lit = r#"["lit",true,false,0]"#;
+            let cur = r#"["cur","a",true]"#;
+            for wrap in [0usize, 1, 2] {
+                // Spec: `inits` items sit at wrap + 2; BSemantics: `init` at wrap + 1.
+                for (sem, leaf, root_depth) in [(false, lit, wrap + 2), (true, cur, wrap + 1)] {
+                    let text = |root: &str, tab: Option<&str>| if sem { sem_text(root, tab) } else { spec_text(root, tab) };
+                    // Leaf elements at root_depth + levels + 1 must be <= MAX_AST_DEPTH.
+                    let not_max = MAX_AST_DEPTH - 1 - root_depth;
+                    let and_max = (MAX_AST_DEPTH - 1 - root_depth) / 2;
+                    for (max, chains) in [
+                        (not_max, (not_chain as fn(usize, &str) -> String, not_chain_inline as fn(usize, &str) -> String)),
+                        (and_max, (and_chain, and_chain_inline)),
+                    ] {
+                        let mut seen = Vec::new();
+                        for n in [max - 1, max, max + 1, max + 2] {
+                            let inline = decode_wrapped(&text(&chains.1(n, leaf), None), sem, wrap);
+                            let dag = decode_wrapped(&text(&n.to_string(), Some(&chains.0(n, leaf))), sem, wrap);
+                            assert_eq!(inline.is_ok(), dag.is_ok(), "wrap {wrap} sem {sem} n {n}: {inline:?} / {dag:?}");
+                            if let Err(e) = &dag {
+                                assert!(e.contains("nesting too deep"), "{e}");
+                            }
+                            seen.push(dag.is_ok());
+                        }
+                        assert_eq!(seen, [true, true, false, false], "wrap {wrap} sem {sem} max {max}");
+                    }
+                }
+            }
+        };
+        // The test harness thread has 2 MiB; the worker runs commands on a 64 MiB thread (main.rs).
+        std::thread::Builder::new().stack_size(64 << 20).spawn(body).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn shared_expansion_is_bounded_in_bytes() {
+        let node = std::mem::size_of::<BoolAst>();
+        // Entry i = and[i-1, i-1]: 41 entries describe 2^41 leaves.
+        let leaf = r#"["lit",true,false,0]"#;
+        let mut t = vec![leaf.to_string()];
+        t.extend((0..40).map(|i| format!("[\"and\",[{i},{i}]]")));
+        let tab = parse_json(&format!("[{}]", t.join(","))).unwrap();
+        let nodes = tab.as_array().unwrap();
+        let small = AstNodes::with_budget(nodes, 1 << 20);
+        let e = BoolAst::from_json_in(&Json::Int(40), Some(&small), nodes.len(), 0).unwrap_err();
+        assert_eq!(e, format!("BoolAst expansion of ast_nodes exceeds {MAX_AST_EXPANDED_BYTES} bytes"));
+        // Exact accounting: entry 8 = 2^8 leaves and 2^8 - 1 `and`s; a leaf costs its tag, an `and`
+        // its tag and its two-item vector (each node's own slot is in its parent's vector; the
+        // root's slot belongs to the caller).
+        let cost = 256 * 3 + 255 * (3 + 2 * node);
+        assert!(BoolAst::from_json_in(&Json::Int(8), Some(&AstNodes::with_budget(nodes, cost)), nodes.len(), 0).is_ok());
+        assert!(BoolAst::from_json_in(&Json::Int(8), Some(&AstNodes::with_budget(nodes, cost - 1)), nodes.len(), 0).is_err());
+
+        // A long action name shared through doubling levels: 2^20 copies of 64 KiB would be 64 GiB;
+        // the name's bytes are charged before each copy is made.
+        let name = "x".repeat(64 << 10);
+        let mut t = vec![format!("[\"act\",true,\"{name}\",0]")];
+        t.extend((0..20).map(|i| format!("[\"or\",[{i},{i}]]")));
+        let tab = parse_json(&format!("[{}]", t.join(","))).unwrap();
+        let nodes = tab.as_array().unwrap();
+        let mb = AstNodes::with_budget(nodes, 1 << 20);
+        let e = BoolAst::from_json_in(&Json::Int(20), Some(&mb), nodes.len(), 0).unwrap_err();
+        assert!(e.ends_with("bytes"), "{e}");
+        // One copy costs the tag and the name.
+        let one = 3 + (64 << 10);
+        assert!(BoolAst::from_json_in(&Json::Int(0), Some(&AstNodes::with_budget(nodes, one)), nodes.len(), 0).is_ok());
+        assert!(BoolAst::from_json_in(&Json::Int(0), Some(&AstNodes::with_budget(nodes, one - 1)), nodes.len(), 0).is_err());
+
+        // The same table through the real decoder (Spec::from_json_at) with the default budget:
+        // the vector reserved for a huge item list is charged before it is allocated.
+        let wide = format!("[[\"const\",true],[\"and\",[{}]]]", vec!["0"; 1000].join(","));
+        let owner = parse_json(&spec_text("1", Some(&wide))).unwrap();
+        let tab = AstNodes::from_owner(&owner, "spec", MAX_AST_EXPANDED_BYTES).unwrap().unwrap();
+        assert_eq!((tab.len(), tab.budget.get()), (2, MAX_AST_EXPANDED_BYTES));
+        let tight = AstNodes::with_budget(tab.nodes, 1000 * node);
+        assert!(BoolAst::from_json_in(&Json::Int(1), Some(&tight), 2, 0).is_err(), "vector + node > budget");
+        assert!(Spec::from_json(&owner).is_ok());
+    }
+
+    fn with_table(obj: &mut Json) {
+        let Json::Object(fields) = obj else { panic!("object") };
+        fields.push(("ast_nodes".to_string(), parse_json(r#"[["const",true]]"#).unwrap()));
+    }
+
+    /// The containers whose reservation is charged hold exactly that many slots: none grows past
+    /// its charge while it is filled.
+    #[test]
+    fn root_containers_are_allocated_as_charged() {
+        let k = 1000usize; // not a power of two, so a growing `Vec` would end with spare capacity
+        let refs = Json::Array(vec![Json::Int(0); k]);
+        let pairs = Json::Array(vec![Json::Array(vec![Json::Int(0), Json::Int(0)]); k]);
+        let mut j = parse_json(SPEC).unwrap();
+        with_table(&mut j);
+        for key in ["inits", "rules", "transitions", "forbids", "eventuallies", "justices"] {
+            set(&mut j, key, refs.clone());
+        }
+        for key in ["always_eventuallies", "compassions"] {
+            set(&mut j, key, pairs.clone());
+        }
+        let spec = Spec::from_json(&j).unwrap();
+        for (key, v) in [
+            ("inits", &spec.inits),
+            ("rules", &spec.rules),
+            ("transitions", &spec.transitions),
+            ("forbids", &spec.forbids),
+            ("eventuallies", &spec.eventuallies),
+            ("justices", &spec.justices),
+        ] {
+            assert_eq!((v.len(), v.capacity()), (k, k), "{key}");
+        }
+        for (key, v) in [("always_eventuallies", &spec.always_eventuallies), ("compassions", &spec.compassions)] {
+            assert_eq!((v.len(), v.capacity()), (k, k), "{key}");
+        }
+
+        let mut j = parse_json(SEM).unwrap();
+        with_table(&mut j);
+        for key in ["eventuallies", "justices"] {
+            set(&mut j, key, refs.clone());
+        }
+        for key in ["always_eventuallies", "compassions"] {
+            set(&mut j, key, pairs.clone());
+        }
+        let sem = crate::tv::BSemantics::from_json(&j).unwrap();
+        for (key, v) in [("eventuallies", &sem.eventuallies), ("justices", &sem.justices)] {
+            assert_eq!((v.len(), v.capacity()), (k, k), "{key}");
+        }
+        for (key, v) in [("always_eventuallies", &sem.always_eventuallies), ("compassions", &sem.compassions)] {
+            assert_eq!((v.len(), v.capacity()), (k, k), "{key}");
+        }
+    }
+
+    /// Smallest budget with which `decode` succeeds (it is monotone in the budget).
+    fn min_budget(decode: impl Fn(usize) -> bool) -> usize {
+        let (mut lo, mut hi) = (0usize, 1usize << 30);
+        assert!(decode(hi));
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if decode(mid) {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        lo
+    }
+
+    /// The vectors the decoder reserves for an object's root lists, pair lists, actions and
+    /// transitions are charged (before they are allocated), so `k` references to a cheap shared
+    /// node cost `k` slots plus `k` copies of the node.
+    #[test]
+    fn root_containers_are_charged() {
+        let node = std::mem::size_of::<BoolAst>();
+        let pair = std::mem::size_of::<(BoolAst, BoolAst)>();
+        let k = 1000usize;
+        let refs = |n: usize| Json::Array(vec![Json::Int(0); n]);
+        let pairs = |n: usize| Json::Array(vec![Json::Array(vec![Json::Int(0), Json::Int(0)]); n]);
+        let spec_cost = |key: &str, v: Json| {
+            let mut j = parse_json(SPEC).unwrap();
+            with_table(&mut j);
+            set(&mut j, key, v);
+            if let Err(e) = Spec::from_json_with_budget(&j, 0, 1 << 30) {
+                panic!("{key}: {e}");
+            }
+            min_budget(|b| Spec::from_json_with_budget(&j, 0, b).is_ok())
+        };
+        // `const` (5 bytes) per copy.
+        for key in ["inits", "rules", "transitions", "forbids", "eventuallies", "justices"] {
+            assert_eq!(spec_cost(key, refs(k)) - spec_cost(key, refs(0)), k * (node + 5), "{key}");
+        }
+        for key in ["always_eventuallies", "compassions"] {
+            assert_eq!(spec_cost(key, pairs(k)) - spec_cost(key, pairs(0)), k * (pair + 10), "{key}");
+        }
+        // The fixture's two actions (referenced by its properties) plus `n` more.
+        let actions = |n: usize| {
+            let mut v = parse_json(SPEC).unwrap().get("actions").and_then(Json::as_array).unwrap().to_vec();
+            v.extend((0..n).map(|i| parse_json(&format!(r#"{{"name":"x{i:04}","guard":0,"effect":0}}"#)).unwrap()));
+            Json::Array(v)
+        };
+        let act = std::mem::size_of::<ActionSpec>();
+        assert_eq!(spec_cost("actions", actions(k)) - spec_cost("actions", actions(0)), k * (act + 10));
+
+        let bnode = std::mem::size_of::<crate::tv::BExpr>();
+        let bpair = std::mem::size_of::<(crate::tv::BExpr, crate::tv::BExpr)>();
+        let sem_cost = |key: &str, v: Json| {
+            let mut j = parse_json(SEM).unwrap();
+            with_table(&mut j);
+            set(&mut j, key, v);
+            if let Err(e) = crate::tv::BSemantics::from_json_with_budget(&j, 0, 1 << 30) {
+                panic!("{key}: {e}");
+            }
+            min_budget(|b| crate::tv::BSemantics::from_json_with_budget(&j, 0, b).is_ok())
+        };
+        for key in ["eventuallies", "justices"] {
+            assert_eq!(sem_cost(key, refs(k)) - sem_cost(key, refs(0)), k * (bnode + 5), "{key}");
+        }
+        for key in ["always_eventuallies", "compassions"] {
+            assert_eq!(sem_cost(key, pairs(k)) - sem_cost(key, pairs(0)), k * (bpair + 10), "{key}");
+        }
+        let trans = |n: usize| {
+            let mut v = parse_json(SEM).unwrap().get("transitions").and_then(Json::as_array).unwrap().to_vec();
+            v.extend((0..n).map(|i| parse_json(&format!(r#"{{"name":"t{i:04}","label":"t","rel":0}}"#)).unwrap()));
+            Json::Array(v)
+        };
+        let bt = std::mem::size_of::<crate::tv::BTransition>();
+        assert_eq!(sem_cost("transitions", trans(k)) - sem_cost("transitions", trans(0)), k * (bt + 5));
+
+        // A long list of references to one cheap node is refused by its reservation alone.
+        let mut j = parse_json(SPEC).unwrap();
+        with_table(&mut j);
+        set(&mut j, "forbids", refs(1 << 16));
+        let e = Spec::from_json_with_budget(&j, 0, (1 << 16) * node - 1).unwrap_err();
+        assert_eq!(e, format!("BoolAst expansion of ast_nodes exceeds {MAX_AST_EXPANDED_BYTES} bytes"));
     }
 }

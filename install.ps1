@@ -204,7 +204,7 @@ $ForgeExe = Join-Path $BinDir "xiryu-forge.exe"
 
 if ((& $KernelExe --protocol) -ne "xiryu-kernel protocol 2") { Fail "xiryu-kernel protocol mismatch" }
 if ((& $TtExe --protocol) -ne "xiryu-tt protocol 2") { Fail "xiryu-tt protocol mismatch" }
-if ((Test-Path $ForgeExe) -and ((& $ForgeExe --protocol) -ne "xiryu-forge protocol 8")) { Fail "xiryu-forge protocol mismatch" }
+if ((Test-Path $ForgeExe) -and ((& $ForgeExe --protocol) -ne "xiryu-forge protocol 9")) { Fail "xiryu-forge protocol mismatch" }
 if (-not (Test-Path $XiryuExe)) {
     Fail "xiryu.exe was not installed into $BinDir"
 }

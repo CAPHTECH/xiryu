@@ -38,7 +38,7 @@ from runner import SolverError, ToolError, ToolNotFoundError, VerifyResult, Xiry
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _EXE = ".exe" if sys.platform == "win32" else ""
 _HAS_KILLPG = hasattr(os, "killpg") and hasattr(signal, "SIGKILL")
-FORGE_PROTOCOL = "xiryu-forge protocol 8"
+FORGE_PROTOCOL = "xiryu-forge protocol 9"
 STALE_FORGE_MSG = "xiryu-forge binary is stale or incompatible; run cd xiryu-forge-rs && cargo build --release"
 _forge_protocol_ok: set[tuple] = set()
 _WORKER_LOCK = threading.Lock()
@@ -343,10 +343,77 @@ def _ast_to_json(root: Any, atom_slot: dict[Any, int], act_slot: dict[str, int])
     return results[0]
 
 
+def _ast_to_dag(
+    root: Any, atom_slot: dict[Any, int], act_slot: dict[str, int], tab: list[Any], memo: dict[Any, int]
+) -> int:
+    """Protocol 9: hash-cons `root` into the shared `ast_nodes` table and return its index.
+
+    Each table entry has the inline `_ast_to_json` shape with child positions replaced by the
+    indices of earlier entries (post-order), so the Rust side expands it to the same tree.
+    """
+    stack: list[tuple[Any, int]] = [(root, 0)]
+    results: list[int] = []
+    while stack:
+        node, state = stack.pop()
+        if isinstance(node, bc.BoolConst):
+            key: Any = ("const", bool(node.value))
+        elif isinstance(node, bc.LitNode):
+            idx = atom_slot.get(node.atom)
+            if idx is None:
+                raise _CannotSerialize(f"unindexed atom {node.atom!r}")
+            key = ("lit", bool(node.positive), bool(node.is_next), idx)
+        elif isinstance(node, bc.ActionTaken):
+            idx = act_slot.get(node.name)
+            if idx is None:
+                raise _CannotSerialize(f"unindexed action {node.name!r}")
+            key = ("act", bool(node.positive), node.name, idx)
+        elif isinstance(node, bc.NotNode):
+            if state == 0:
+                stack.append((node, 1))
+                stack.append((node.sub, 0))
+                continue
+            key = ("not", results.pop())
+        elif isinstance(node, (bc.AndNode, bc.OrNode)):
+            if state == 0:
+                stack.append((node, 1))
+                for child in reversed(node.items):
+                    stack.append((child, 0))
+                continue
+            n = len(node.items)
+            items = tuple(results[-n:]) if n else ()
+            if n:
+                del results[-n:]
+            key = ("and" if isinstance(node, bc.AndNode) else "or", items)
+        elif isinstance(node, (bc.ImpNode, bc.IffNode)):
+            if state == 0:
+                stack.append((node, 1))
+                stack.append((node.rhs, 0))
+                stack.append((node.lhs, 0))
+                continue
+            rhs = results.pop()
+            lhs = results.pop()
+            key = ("imp", lhs, rhs) if isinstance(node, bc.ImpNode) else ("iff", lhs, rhs, bool(node.negated))
+        else:
+            raise _CannotSerialize(f"unsupported AST node {type(node).__name__}")
+        i = memo.get(key)
+        if i is None:
+            i = len(tab)
+            memo[key] = i
+            tab.append(key)  # tuples encode as JSON arrays
+        results.append(i)
+    return results[0]
+
+
 def serialize_spec(spec: bc.Spec) -> dict[str, Any]:
     atom_slot = {a: i for i, a in enumerate(spec.atoms)}
     act_slot = {a.name: i for i, a in enumerate(spec.actions)}
-    return {
+    tab: list[Any] = []
+    memo: dict[Any, int] = {}
+
+    def ast(x: Any) -> int:
+        return _ast_to_dag(x, atom_slot, act_slot, tab, memo)
+
+    out = {
         "mode": spec.mode,
         "steps": spec.steps,
         "decls": [
@@ -354,29 +421,18 @@ def serialize_spec(spec: bc.Spec) -> dict[str, Any]:
             for d in spec.decls
         ],
         "atoms": [[a[0], a[1]] for a in spec.atoms],
-        "inits": [_ast_to_json(x, atom_slot, act_slot) for x in spec.inits],
-        "rules": [_ast_to_json(x, atom_slot, act_slot) for x in spec.rules],
-        "transitions": [_ast_to_json(x, atom_slot, act_slot) for x in spec.transitions],
-        "actions": [
-            {
-                "name": a.name,
-                "guard": _ast_to_json(a.guard, atom_slot, act_slot),
-                "effect": _ast_to_json(a.effect, atom_slot, act_slot),
-            }
-            for a in spec.actions
-        ],
-        "forbids": [_ast_to_json(x, atom_slot, act_slot) for x in spec.forbids],
-        "eventuallies": [_ast_to_json(x, atom_slot, act_slot) for x in spec.eventuallies],
-        "always_eventuallies": [
-            [_ast_to_json(tr, atom_slot, act_slot), _ast_to_json(gl, atom_slot, act_slot)]
-            for tr, gl in spec.always_eventuallies
-        ],
-        "justices": [_ast_to_json(x, atom_slot, act_slot) for x in spec.justices],
-        "compassions": [
-            [_ast_to_json(en, atom_slot, act_slot), _ast_to_json(tk, atom_slot, act_slot)]
-            for en, tk in spec.compassions
-        ],
+        "inits": [ast(x) for x in spec.inits],
+        "rules": [ast(x) for x in spec.rules],
+        "transitions": [ast(x) for x in spec.transitions],
+        "actions": [{"name": a.name, "guard": ast(a.guard), "effect": ast(a.effect)} for a in spec.actions],
+        "forbids": [ast(x) for x in spec.forbids],
+        "eventuallies": [ast(x) for x in spec.eventuallies],
+        "always_eventuallies": [[ast(tr), ast(gl)] for tr, gl in spec.always_eventuallies],
+        "justices": [ast(x) for x in spec.justices],
+        "compassions": [[ast(en), ast(tk)] for en, tk in spec.compassions],
     }
+    out["ast_nodes"] = tab
+    return out
 
 
 def _bexpr_to_json(root: tuple) -> Any:
@@ -414,8 +470,67 @@ def _bexpr_to_json(root: tuple) -> Any:
     return results[0]
 
 
+# Leaf payload types that may be shared: exactly the JSON scalars `tv::BExpr` accepts. Python's `==`
+# equates `True`, `1` and `1.0` (and `0.0` with `-0.0`), which serialize differently, so a key carries
+# the exact type; any other payload type gets an entry of its own, as it would inline.
+_SHAREABLE_LEAF_TYPES = (bool, int, str)
+
+
+def _bexpr_to_dag(root: tuple, tab: list[Any], memo: dict[Any, int]) -> int:
+    """Protocol 9: hash-cons a Side B `BExpr` into the shared `ast_nodes` table (see `_ast_to_dag`)."""
+    stack: list[tuple[tuple, int]] = [(root, 0)]
+    results: list[int] = []
+    while stack:
+        node, state = stack.pop()
+        op = node[0]
+        if op in ("const", "action"):
+            entry: Any = [op, node[1]]
+            key: Any = (op, type(node[1]), node[1]) if type(node[1]) in _SHAREABLE_LEAF_TYPES else None
+        elif op in ("cur", "next"):
+            entry = [op, node[1], node[2]]
+            key = (
+                (op, type(node[1]), node[1], type(node[2]), node[2])
+                if type(node[1]) in _SHAREABLE_LEAF_TYPES and type(node[2]) in _SHAREABLE_LEAF_TYPES
+                else None
+            )
+        elif op == "not":
+            if state == 0:
+                stack.append((node, 1))
+                stack.append((node[1], 0))
+                continue
+            key = entry = ("not", results.pop())
+        elif op in ("and", "or"):
+            args = node[1]
+            if state == 0:
+                stack.append((node, 1))
+                for child in reversed(args):
+                    stack.append((child, 0))
+                continue
+            n = len(args)
+            items = tuple(results[-n:]) if n else ()
+            if n:
+                del results[-n:]
+            key = entry = (op, items)
+        else:
+            raise _CannotSerialize(f"unsupported BExpr op {op!r}")
+        i = memo.get(key) if key is not None else None
+        if i is None:
+            i = len(tab)
+            if key is not None:
+                memo[key] = i
+            tab.append(entry)
+        results.append(i)
+    return results[0]
+
+
 def serialize_semantics(sem: Any) -> dict[str, Any]:
-    return {
+    tab: list[Any] = []
+    memo: dict[Any, int] = {}
+
+    def bx(x: tuple) -> int:
+        return _bexpr_to_dag(x, tab, memo)
+
+    out = {
         "mode": sem.mode,
         "horizon": sem.horizon,
         "vars": [
@@ -426,22 +541,17 @@ def serialize_semantics(sem: Any) -> dict[str, Any]:
             }
             for v in sem.vars
         ],
-        "init": _bexpr_to_json(sem.init),
-        "assume": _bexpr_to_json(sem.assume),
-        "bad": _bexpr_to_json(sem.bad),
-        "transitions": [
-            {"name": t.name, "label": t.label, "rel": _bexpr_to_json(t.rel)}
-            for t in sem.transitions
-        ],
-        "eventuallies": [_bexpr_to_json(x) for x in sem.eventuallies],
-        "always_eventuallies": [
-            [_bexpr_to_json(tr), _bexpr_to_json(gl)] for tr, gl in sem.always_eventuallies
-        ],
-        "justices": [_bexpr_to_json(x) for x in sem.justices],
-        "compassions": [
-            [_bexpr_to_json(en), _bexpr_to_json(tk)] for en, tk in sem.compassions
-        ],
+        "init": bx(sem.init),
+        "assume": bx(sem.assume),
+        "bad": bx(sem.bad),
+        "transitions": [{"name": t.name, "label": t.label, "rel": bx(t.rel)} for t in sem.transitions],
+        "eventuallies": [bx(x) for x in sem.eventuallies],
+        "always_eventuallies": [[bx(tr), bx(gl)] for tr, gl in sem.always_eventuallies],
+        "justices": [bx(x) for x in sem.justices],
+        "compassions": [[bx(en), bx(tk)] for en, tk in sem.compassions],
     }
+    out["ast_nodes"] = tab
+    return out
 
 
 def _require_rust_requested() -> bool:
