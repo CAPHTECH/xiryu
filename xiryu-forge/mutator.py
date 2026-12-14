@@ -486,7 +486,10 @@ def check_xry_action_reachability(
         elif st == "UNSAT":
             dead.append(act.name)
         else:
-            raise XiryuError(f"action reachability check for {act.name!r} failed ({st}): {detail}")
+            # Exit point of the action name: the public name `a(key)` of an instance (Issue #119).
+            raise XiryuError(
+                f"action reachability check for {compiler.public_name(base_spec, act.name)!r} failed ({st}): {detail}"
+            )
     return {"checked": True, "steps": k, "dead_actions": dead, "reachable_actions": reachable}
 
 
