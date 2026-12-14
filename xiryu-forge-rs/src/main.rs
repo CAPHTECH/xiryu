@@ -14,7 +14,7 @@ use std::sync::Arc;
 #[cfg(unix)]
 use std::time::Duration;
 
-use cnf::Spec;
+use cnf::{Spec, AST_COMMAND_STACK_BYTES};
 use explore::run_explore;
 use json::{parse_json, Json};
 use refine::{run_refine, RefineRequest};
@@ -23,8 +23,12 @@ use structure::{parse_batch_problems, run_structure_bfs, solve_cnf_batch, Struct
 use tv::{validate_translation, BSemantics};
 use verify::verify_spec;
 
-const PROTOCOL_LINE: &str = "xiryu-forge protocol 8";
+const PROTOCOL_LINE: &str = "xiryu-forge protocol 9";
 const MAX_THREADS: usize = 32;
+/// JSON nesting of `payload` in a serve request line (`{"cmd":..,"payload":{..}}`); one-shot
+/// commands read the payload as the document root (0). Decoders use it to bound `ast_nodes`
+/// expansions exactly as the JSON parser bounds the inline encoding.
+const SERVE_PAYLOAD_DEPTH: usize = 1;
 
 fn err_obj(kind: &str, msg: &str) -> Json {
     Json::Object(vec![
@@ -121,8 +125,8 @@ fn read_stdin_json() -> Result<Json, String> {
     parse_json(&raw)
 }
 
-fn handle_verify_spec(cfg: &SolverConfig, j: &Json) -> (bool, Json) {
-    let spec = match Spec::from_json(j) {
+fn handle_verify_spec(cfg: &SolverConfig, j: &Json, depth: usize) -> (bool, Json) {
+    let spec = match Spec::from_json_at(j, depth) {
         Ok(s) => s,
         Err(m) => return (false, err_obj("tool", &m)),
     };
@@ -132,7 +136,7 @@ fn handle_verify_spec(cfg: &SolverConfig, j: &Json) -> (bool, Json) {
     }
 }
 
-fn handle_tv(cfg: &SolverConfig, j: &Json) -> (bool, Json) {
+fn handle_tv(cfg: &SolverConfig, j: &Json, depth: usize) -> (bool, Json) {
     let sem_j = match j.get("semantics") {
         Some(v) => v,
         None => return (false, err_obj("tool", "missing 'semantics' in tv request")),
@@ -141,11 +145,11 @@ fn handle_tv(cfg: &SolverConfig, j: &Json) -> (bool, Json) {
         Some(v) => v,
         None => return (false, err_obj("tool", "missing 'spec' in tv request")),
     };
-    let sem = match BSemantics::from_json(sem_j) {
+    let sem = match BSemantics::from_json_at(sem_j, depth + 1) {
         Ok(s) => s,
         Err(m) => return (false, err_obj("tool", &m)),
     };
-    let spec = match Spec::from_json(spec_j) {
+    let spec = match Spec::from_json_at(spec_j, depth + 1) {
         Ok(s) => s,
         Err(m) => return (false, err_obj("tool", &m)),
     };
@@ -155,7 +159,7 @@ fn handle_tv(cfg: &SolverConfig, j: &Json) -> (bool, Json) {
     }
 }
 
-fn handle_explore(j: &Json) -> (bool, Json) {
+fn handle_explore(j: &Json, depth: usize) -> (bool, Json) {
     let mode = match j.get("explore_mode").and_then(Json::as_str) {
         Some(m) => m.to_string(),
         None => return (false, err_obj("tool", "missing 'explore_mode' in explore request")),
@@ -177,7 +181,7 @@ fn handle_explore(j: &Json) -> (bool, Json) {
         Some(v) => v,
         None => return (false, err_obj("tool", "missing 'semantics' in explore request")),
     };
-    let sem = match BSemantics::from_json(sem_j) {
+    let sem = match BSemantics::from_json_at(sem_j, depth + 1) {
         Ok(s) => s,
         Err(m) => return (false, err_obj("tool", &m)),
     };
@@ -187,8 +191,8 @@ fn handle_explore(j: &Json) -> (bool, Json) {
     }
 }
 
-fn handle_refine(cfg: &SolverConfig, j: &Json) -> (bool, Json) {
-    let req = match RefineRequest::from_json(j) {
+fn handle_refine(cfg: &SolverConfig, j: &Json, depth: usize) -> (bool, Json) {
+    let req = match RefineRequest::from_json_at(j, depth) {
         Ok(r) => r,
         Err(m) => return (false, err_obj("tool", &m)),
     };
@@ -198,7 +202,7 @@ fn handle_refine(cfg: &SolverConfig, j: &Json) -> (bool, Json) {
     }
 }
 
-fn handle_solve_cnf_batch(cfg: &SolverConfig, j: &Json) -> (bool, Json) {
+fn handle_solve_cnf_batch(cfg: &SolverConfig, j: &Json, _depth: usize) -> (bool, Json) {
     let problems = match parse_batch_problems(j) {
         Ok(p) => p,
         Err(m) => return (false, err_obj("tool", &m)),
@@ -209,8 +213,8 @@ fn handle_solve_cnf_batch(cfg: &SolverConfig, j: &Json) -> (bool, Json) {
     }
 }
 
-fn handle_structure_bfs(j: &Json, cancel: Option<&Arc<AtomicBool>>) -> (bool, Json) {
-    let req = match StructureBfsRequest::from_json(j) {
+fn handle_structure_bfs(j: &Json, depth: usize, cancel: Option<&Arc<AtomicBool>>) -> (bool, Json) {
+    let req = match StructureBfsRequest::from_json_at(j, depth) {
         Ok(r) => r,
         Err(m) => return (false, err_obj("tool", &m)),
     };
@@ -250,8 +254,8 @@ fn dispatch_serve_line(line: &str, cancel: Option<Arc<AtomicBool>>) -> String {
         None => return with_req_id(err_obj("tool", "missing 'payload' in serve request"), req_id),
     };
     let obj = match cmd {
-        "explore" => handle_explore(payload).1,
-        "structure_bfs" => handle_structure_bfs(payload, cancel.as_ref()).1,
+        "explore" => handle_explore(payload, SERVE_PAYLOAD_DEPTH).1,
+        "structure_bfs" => handle_structure_bfs(payload, SERVE_PAYLOAD_DEPTH, cancel.as_ref()).1,
         "decl-compile" => decl::handle_decl_compile(payload).1,
         "decl-check" => match solver_config_from_json(&j, cancel) {
             Ok(cfg) => decl::handle_decl_check(&cfg, payload).1,
@@ -274,19 +278,19 @@ fn dispatch_serve_line(line: &str, cancel: Option<Arc<AtomicBool>>) -> String {
         "sql-extract" => sql_extract::handle_sql_extract(payload).1,
         "config-extract" => config_extract::handle_config_extract(payload).1,
         "verify-spec" => match solver_config_from_json(&j, cancel) {
-            Ok(cfg) => handle_verify_spec(&cfg, payload).1,
+            Ok(cfg) => handle_verify_spec(&cfg, payload, SERVE_PAYLOAD_DEPTH).1,
             Err(m) => err_obj("tool", &m),
         },
         "tv" => match solver_config_from_json(&j, cancel) {
-            Ok(cfg) => handle_tv(&cfg, payload).1,
+            Ok(cfg) => handle_tv(&cfg, payload, SERVE_PAYLOAD_DEPTH).1,
             Err(m) => err_obj("tool", &m),
         },
         "refine" => match solver_config_from_json(&j, cancel) {
-            Ok(cfg) => handle_refine(&cfg, payload).1,
+            Ok(cfg) => handle_refine(&cfg, payload, SERVE_PAYLOAD_DEPTH).1,
             Err(m) => err_obj("tool", &m),
         },
         "solve_cnf_batch" => match solver_config_from_json(&j, cancel) {
-            Ok(cfg) => handle_solve_cnf_batch(&cfg, payload).1,
+            Ok(cfg) => handle_solve_cnf_batch(&cfg, payload, SERVE_PAYLOAD_DEPTH).1,
             Err(m) => err_obj("tool", &m),
         },
         other => err_obj("tool", &format!("unknown serve command {other:?}")),
@@ -382,7 +386,7 @@ fn exit_with_handled((ok, obj): (bool, Json)) -> ExitCode {
     }
 }
 
-fn run_solver_cli(args: &[String], f: fn(&SolverConfig, &Json) -> (bool, Json)) -> ExitCode {
+fn run_solver_cli(args: &[String], f: fn(&SolverConfig, &Json, usize) -> (bool, Json)) -> ExitCode {
     let cfg = match parse_solver_args(args) {
         Ok(c) => c,
         Err(m) => {
@@ -397,10 +401,34 @@ fn run_solver_cli(args: &[String], f: fn(&SolverConfig, &Json) -> (bool, Json)) 
             return ExitCode::from(2);
         }
     };
-    exit_with_handled(f(&cfg, &j))
+    exit_with_handled(f(&cfg, &j, 0))
 }
 
+/// Every command runs on a thread with `AST_COMMAND_STACK_BYTES` of stack: decoding, evaluating,
+/// encoding and dropping an AST recurse once per nesting level, and the main thread's stack is
+/// whatever the caller's `ulimit -s` (or 1 MiB on Windows) gives. If that thread cannot be created
+/// (e.g. under a tight address-space limit), the command fails with a tool error instead of running
+/// on a stack that may be too small.
 fn main() -> ExitCode {
+    match std::thread::Builder::new()
+        .name("xiryu-forge".to_string())
+        .stack_size(AST_COMMAND_STACK_BYTES)
+        .spawn(run_main)
+    {
+        // A panic has already been reported by the panic hook; exit as an unwinding `main` would.
+        Ok(h) => h.join().unwrap_or_else(|_| ExitCode::from(101)),
+        Err(e) => {
+            let msg = format!(
+                "cannot start the xiryu-forge command thread with a {} MiB stack: {e}",
+                AST_COMMAND_STACK_BYTES >> 20
+            );
+            println!("{}", err_obj("tool", &msg).to_json_string());
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run_main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--protocol") => {
@@ -439,9 +467,9 @@ fn main() -> ExitCode {
                 }
             };
             if cmd == "explore" {
-                exit_with_handled(handle_explore(&j))
+                exit_with_handled(handle_explore(&j, 0))
             } else {
-                exit_with_handled(handle_structure_bfs(&j, None))
+                exit_with_handled(handle_structure_bfs(&j, 0, None))
             }
         }
         _ => {

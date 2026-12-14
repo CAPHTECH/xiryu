@@ -82,7 +82,7 @@ DEFAULT_EPOCH = 315532800  # 1980-01-01, the earliest time a zip entry can carry
 EXPECTED_PROTOCOLS = {
     "xiryu-kernel": ("--protocol", "xiryu-kernel protocol 2"),
     "xiryu-tt": ("--protocol", "xiryu-tt protocol 2"),
-    "xiryu-forge": ("--protocol", "xiryu-forge protocol 8"),
+    "xiryu-forge": ("--protocol", "xiryu-forge protocol 9"),
 }
 
 

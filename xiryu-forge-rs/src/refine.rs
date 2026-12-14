@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::cnf::{
-    checked_vid, make_and, make_or, sanity_cnf, to_nnf, validate_ast, BoolAst, CnfEmitter,
-    CompiledCnf, Decl, DeclKind, EmitterEnv, Spec, Val,
+    checked_vid, make_and, make_or, run_scoped_workers, sanity_cnf, to_nnf, validate_ast, BoolAst,
+    CnfEmitter, CompiledCnf, Decl, DeclKind, EmitterEnv, Spec, Val,
 };
 use crate::json::Json;
 use crate::solver::{solve_and_certify, verify_kernel_protocol, SolveError, SolveOutcome, SolverConfig};
@@ -26,14 +26,19 @@ pub struct RefineRequest {
 
 impl RefineRequest {
     pub fn from_json(j: &Json) -> Result<Self, String> {
+        Self::from_json_at(j, 0)
+    }
+
+    /// `depth`: JSON nesting of this request object in its document (see `Spec::from_json_at`).
+    pub fn from_json_at(j: &Json, depth: usize) -> Result<Self, String> {
         let design_j = j
             .get("design")
             .ok_or_else(|| "missing 'design' in refine request".to_string())?;
         let req_j = j
             .get("req")
             .ok_or_else(|| "missing 'req' in refine request".to_string())?;
-        let design = Spec::from_json(design_j)?;
-        let req = Spec::from_json(req_j)?;
+        let design = Spec::from_json_at(design_j, depth + 1)?;
+        let req = Spec::from_json_at(req_j, depth + 1)?;
 
         let preds_j = j
             .get("mapping_predicates")
@@ -658,36 +663,32 @@ pub fn run_refine(cfg: &SolverConfig, req: &RefineRequest) -> Result<RefineOutpu
         let next_idx = AtomicUsize::new(0);
         let earliest_stop = AtomicUsize::new(usize::MAX);
 
-        std::thread::scope(|s| {
-            for _ in 0..workers {
-                s.spawn(|| loop {
-                    if cfg.is_cancelled() {
-                        break;
+        run_scoped_workers(workers, || loop {
+            if cfg.is_cancelled() {
+                break;
+            }
+            let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+            if idx >= total || idx >= earliest_stop.load(Ordering::Acquire) {
+                break;
+            }
+            let res = eval_refine_job(cfg, &jobs[idx], req);
+            let triggers_stop = match &res {
+                Err(_) | Ok(JobEval::Rejected(_)) => true,
+                Ok(JobEval::Unsat) => matches!(jobs[idx].kind, JobKind::InitialState),
+                Ok(JobEval::Sat(_)) => {
+                    if matches!(jobs[idx].kind, JobKind::InitialState) {
+                        false
+                    } else {
+                        matches!(jobs[idx].kind, JobKind::DRuleInit | JobKind::MapTotal)
+                            || req.stop_on_first
                     }
-                    let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-                    if idx >= total || idx >= earliest_stop.load(Ordering::Acquire) {
-                        break;
-                    }
-                    let res = eval_refine_job(cfg, &jobs[idx], req);
-                    let triggers_stop = match &res {
-                        Err(_) | Ok(JobEval::Rejected(_)) => true,
-                        Ok(JobEval::Unsat) => matches!(jobs[idx].kind, JobKind::InitialState),
-                        Ok(JobEval::Sat(_)) => {
-                            if matches!(jobs[idx].kind, JobKind::InitialState) {
-                                false
-                            } else {
-                                matches!(jobs[idx].kind, JobKind::DRuleInit | JobKind::MapTotal)
-                                    || req.stop_on_first
-                            }
-                        }
-                    };
-                    if triggers_stop {
-                        earliest_stop.fetch_min(idx, Ordering::AcqRel);
-                    }
-                    if let Ok(mut g) = slots[idx].lock() {
-                        *g = Some(res);
-                    }
-                });
+                }
+            };
+            if triggers_stop {
+                earliest_stop.fetch_min(idx, Ordering::AcqRel);
+            }
+            if let Ok(mut g) = slots[idx].lock() {
+                *g = Some(res);
             }
         });
     }
