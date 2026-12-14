@@ -529,34 +529,40 @@ def _is_int(v: Any) -> bool:
     return type(v) is int  # not bool
 
 
+def _diff_keys(x: Any, y: Any) -> str:
+    """The keys in which two dicts differ, printable whatever the key types are."""
+    if not (isinstance(x, dict) and isinstance(y, dict)):
+        return "its type"
+    ks = [k for k in list(x) + [k for k in y if k not in x] if not _same(x.get(k, KeyError), y.get(k, KeyError))]
+    return ", ".join(sorted(repr(k) if not isinstance(k, str) else k for k in ks)) or "its key types"
+
+
 def _check_refine_report(
-    refine_report: Any, spec: Any, obs_text: str, traces: list[tuple[str, str]], *,
-    obs_name: str, jsonl: bool, check_init: bool,
+    refine_report: Any, spec: Any, spec_text: str, obs_text: str, traces: list[tuple[str, str]], *,
+    base_dir: Path | None, source_name: str | None, obs_name: str, jsonl: bool, check_init: bool,
 ) -> None:
-    """Fail closed (exit 2, no verdict) unless the `trace refine` report is exactly what `trace refine`
-    produces for these inputs and fits the explanation rule.  Runs before any field is used: a missing,
-    mistyped, empty or contradicting field could otherwise drop a fired action and read as ATTESTED.
+    """Fail closed (exit 2, no verdict) unless the `trace refine` report is what `trace refine` produces
+    for attest's own inputs and arguments.  Runs before any field is used: a missing, mistyped, empty or
+    contradicting field could otherwise drop a fired action and read as ATTESTED.  `traces` is attest's
+    own copy of the inputs, taken before `trace refine` ran.
 
     1. Shape of every field the attest summary reads: `status` is one of CONFORMS / INVALID_TRACE /
-       REFINEMENT_VIOLATED; `traces` is a list of objects with `trace` (str), `status` (one of those),
-       `reason_code` (str or null) and `failed_step` (int or null).
-    2. For CONFORMS: binding to the input.  Each input trace is re-read (`parse_raw_trace`,
-       `split_partitions`), its snapshots re-projected through obs.toml and its belief graph recomputed
-       with `trace refine`'s own functions (`_check_one_trace`; trace actions resolved from public names,
-       an internal or unknown name is an error), shown with the same exit names; every trace of the report
-       must equal that result field for field with equal types (steps, `observed`, `abstract`,
-       `belief_size`, `explained_belief_size`, `internal`, status, `reason_code` / `failed_step` null, ...).
-    3. The explanation rule (from `trace_refine._check_one_trace`), on internal names: `explanations` is
-       a sorted list of distinct strings and
-         * step 0:                    [] and certain_label null;
-         * rejected step of action a: ["<rejected>"] == [certain_label], a an action of the spec;
-         * applied step labelled a:   [a] == [certain_label], a an action of the spec;
-         * applied step, no label:    non-empty, each an action of the spec or `<stutter>` (`<trans>`
-                                      only without actions); certain_label the only label or null;
-                                      `<stutter>` only if `observed` equals the previous step's."""
+       REFINEMENT_VIOLATED; `traces` is a non-empty list of objects with `trace` (str), `status` (one of
+       those), `reason_code` (str or null) and `failed_step` (int or null, not bool).
+    2. For CONFORMS, without `trace refine`'s belief tracking: the input traces, re-read and split into
+       partitions, name every step; each step of the report has `index` (int) = its position, `outcome`
+       = the input record's, and `internal.action` = the input action converted here from its public
+       name (an internal or unknown name is an error).
+    3. For CONFORMS: the whole report equals, key for key with equal types (`True` is not `1`), the
+       report that `trace refine` computes again from the same inputs and attest's own `check_init`
+       (top-level `check_init`, `exit_code`, `coverage`, `hidden`, `premises`, ... and every trace and
+       step: `observed`, `abstract`, belief sizes, explanations, failure metadata null).
+    4. The explanation rule (`_check_explanation_rule`), which with 2 ties a labelled step to its
+       input action even if `trace refine` computed it wrongly both times."""
     def bad(where: str, why: str) -> AttestError:
         return AttestError(f"trace attest: {where}: the trace refine report {why} (no verdict)")
 
+    # 1. Shape.
     if not isinstance(refine_report, dict) or refine_report.get("status") not in _REFINE_STATUSES:
         st = refine_report.get("status") if isinstance(refine_report, dict) else None
         raise bad("report", f"has status {st!r}, expected one of {', '.join(_REFINE_STATUSES)}")
@@ -573,40 +579,53 @@ def _check_refine_report(
     if refine_report["status"] != "CONFORMS":
         return
 
-    # 2. Binding to the input: recompute what `trace refine` reports for each input trace.
+    # 2. Steps against the input, independent of the belief tracking.
+    action_in = {spec.public_names.get(a.name, a.name): a.name for a in spec.actions}
     try:
         obs = trace_refine.load_obs(obs_text, spec, obs_name)
         parsed: list[Any] = []
         for name, text in traces:
             raw = trace_refine.parse_raw_trace(text, name, jsonl=jsonl, partitioned=obs.partition_by is not None)
             parsed.extend(trace_refine.split_partitions(raw, obs.partition_by) if obs.partition_by is not None else [raw])
-        disp = trace_refine._PublicNames(spec) if spec.public_names else None
-        expected = []
-        for tr in parsed:
-            exp = trace_refine._check_one_trace(spec, obs, tr, check_init=check_init)
-            for key in ("_proj", "_xacts", "_outs"):
-                exp.pop(key, None)
-            if disp is not None:
-                trace_refine._display_result(exp, disp)
-            expected.append(exp)
+    except runner.XiryuError as e:
+        raise AttestError(f"trace attest: re-reading the input traces failed ({e}) (no verdict)") from None
+    if len(results) != len(parsed):
+        raise bad("report", f"lists {len(results)} trace(s), the input has {len(parsed)}")
+    for res, tr in zip(results, parsed):
+        infos = res.get("steps")
+        if res["trace"] != tr.name or not isinstance(infos, list) or len(infos) != len(tr.steps):
+            raise bad(tr.name, f"does not list the {len(tr.steps)} input step(s) of this trace in input order")
+        for t, (info, (_snap, act, outcome)) in enumerate(zip(infos, tr.steps)):
+            if act is not None and act not in action_in:
+                raise AttestError(f"trace attest: {tr.name} step {t}: undeclared action {act!r} (no verdict)")
+            iact = None if act is None else action_in[act]
+            internal = info.get("internal") if isinstance(info, dict) else None
+            if (not isinstance(internal, dict) or not _same(info.get("index"), t)
+                    or not _same(info.get("outcome"), outcome) or not _same(internal.get("action", KeyError), iact)):
+                raise bad(f"{tr.name} step {t}", f"disagrees with the input step (action {act!r}, outcome {outcome!r})")
+
+    # 3. The whole report against a recomputation from the same inputs and arguments.
+    try:
+        again = trace_refine.check_traces(
+            spec_text, obs_text, list(traces), base_dir=base_dir, source_name=source_name,
+            obs_name=obs_name, jsonl=jsonl, check_init=check_init,
+        )
     except runner.XiryuError as e:
         raise AttestError(f"trace attest: re-checking the input traces failed ({e}) (no verdict)") from None
-    if len(results) != len(expected):
-        raise bad("report", f"lists {len(results)} trace(s), the input has {len(expected)}")
-    for res, exp in zip(results, expected):
-        if exp["status"] != "CONFORMS" or not _same(res, exp):
-            def keys(x: Any, y: Any) -> str:
-                ks = set(x) | set(y) if isinstance(x, dict) and isinstance(y, dict) else set()
-                return ", ".join(sorted(k for k in ks if not _same(x.get(k, KeyError), y.get(k, KeyError)))) or "its type"
-            where = exp["trace"]
-            rs, es = res.get("steps"), exp["steps"]
-            if exp["status"] == "CONFORMS" and isinstance(rs, list) and len(rs) == len(es) and _same(
-                    {k: v for k, v in res.items() if k != "steps"}, {k: v for k, v in exp.items() if k != "steps"}):
-                t = next(i for i, (x, y) in enumerate(zip(rs, es)) if not _same(x, y))
-                raise bad(f"{where} step {t}", f"differs from the input trace in {keys(rs[t], es[t])}")
-            raise bad(where, f"differs from the input trace in {keys(res, exp) if exp['status'] == 'CONFORMS' else 'its status'}")
+    if not _same(refine_report, again):
+        top = {k: v for k, v in refine_report.items() if k != "traces"}
+        if not _same(top, {k: v for k, v in again.items() if k != "traces"}) or not isinstance(again.get("traces"), list) \
+                or len(again["traces"]) != len(results):
+            raise bad("report", f"differs from the recomputation in {_diff_keys(refine_report, again)}")
+        res, exp = next((r, e) for r, e in zip(results, again["traces"]) if not _same(r, e))
+        rs, es = res.get("steps"), exp.get("steps")
+        if (isinstance(rs, list) and isinstance(es, list) and len(rs) == len(es)
+                and _same({k: v for k, v in res.items() if k != "steps"}, {k: v for k, v in exp.items() if k != "steps"})):
+            t = next(i for i, (x, y) in enumerate(zip(rs, es)) if not _same(x, y))
+            raise bad(f"{exp.get('trace')} step {t}", f"differs from the recomputation in {_diff_keys(rs[t], es[t])}")
+        raise bad(str(exp.get("trace")), f"differs from the recomputation in {_diff_keys(res, exp)}")
 
-    # 3. The explanation rule (also catches a producer that is consistently wrong).
+    # 4. The explanation rule (also catches a producer that is consistently wrong).
     _check_explanation_rule(results, [a.name for a in spec.actions])
 
 
@@ -715,6 +734,8 @@ def attest(
     parsed = [(name, parse_lcov(text, name)) for name, text in lcovs]
     coverage = merge_coverage(parsed, src_root=src_root, path_maps=path_maps)
     spec = trace_refine._load_spec(spec_text, base_dir, source_name)
+    # attest's own copy of the inputs (tuples of strings), taken before `trace refine` sees the list.
+    inputs = [(name, text) for name, text in traces]
     refine_report = trace_refine.check_traces(
         spec_text, obs_text, traces,
         base_dir=base_dir, source_name=source_name, obs_name=obs_name, jsonl=jsonl, check_init=check_init,
@@ -722,7 +743,8 @@ def attest(
     anns = annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
     action_names = [a.name for a in spec.actions]
     # Before any field of the report is used (Issue #119): shape, binding to the input, explanation rule.
-    _check_refine_report(refine_report, spec, obs_text, traces, obs_name=obs_name, jsonl=jsonl, check_init=check_init)
+    _check_refine_report(refine_report, spec, spec_text, obs_text, inputs, base_dir=base_dir, source_name=source_name,
+                         obs_name=obs_name, jsonl=jsonl, check_init=check_init)
 
     refinement = {
         "status": refine_report["status"],
