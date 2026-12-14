@@ -386,16 +386,22 @@ class ResourceAndNamingTest(unittest.TestCase):
                     self.assertIsInstance(err, bc.XrySpecError)
                     self.assertIn(bc.DOMAIN_MAPS_UNSUPPORTED, str(err))
 
-    def test_annotations_on_maps_and_indexed_actions(self):
+    def test_annotation_errors_on_maps_and_indexed_actions(self):
+        """Map, set and template names stay unusable as ids; `id` / `values` are not inheritable
+        (named targets), so no two cells or instances can ever share an id."""
         import annotation_reader
 
         base = "set m : a = {}\naction flip(k in m): true => next.m[k]\n"
         cases = {
             bmc(base + "#: id: flip\nforbid m[a]\n"): "flip",
             bmc(base + "#: id: m\nforbid m[a]\n"): "'m'",
-            bmc("#: label: flags\n" + base + "forbid m[a]\n"): "annotations on `set` are not supported yet",
-            bmc("set m : a\n#: label: go\naction flip(k in m): true => next.m[k]\nforbid m[a]\n"):
-                "annotations on indexed actions are not supported yet",
+            bmc("#: id: flags\n" + base + "forbid m[a]\n"): "`id` is not allowed on named `set` (var)",
+            bmc("#: id: f\nmap n : a | b -> bool\nforbid n[a]\n"): "`id` is not allowed on named `map` (var)",
+            bmc("set m : a\n#: id: go\naction flip(k in m): true => next.m[k]\nforbid m[a]\n"):
+                "`id` is not allowed on named `action` (action)",
+            bmc("#: values: idle=I busy=B\nmap st : a -> idle | busy\nforbid st[a] == busy\n"):
+                "`values` is not allowed on `map`",
+            bmc("#: role: x\n" + base + "forbid m[a]\n"): "reserved",
         }
         for text, needle in cases.items():
             with self.subTest(needle=needle), self.assertRaises(annotation_reader.AnnotationError) as cm:
@@ -408,6 +414,92 @@ class ResourceAndNamingTest(unittest.TestCase):
         for word in ("map", "set"):
             with self.subTest(word=word):
                 annotation_reader.read_xry_annotations(bmc(f"var x\n#: id: {word}\nforbid x\n"))
+
+
+class AnnotationInheritanceTest(unittest.TestCase):
+    """`#:` on a `map` / `set` line is inherited by every cell, on an indexed-action template by
+    every instance (design §5 row `#: 注釈`). Expected values are written out by hand per public
+    name from the unexpanded spec below; the product's tables are used only to translate the
+    reader's internal keys, never to build the expectation."""
+
+    SPEC = (
+        "mode bmc\nsteps 2\n"
+        "#: Lock table.\n#: src: locks.py:10\n#: x.conformance.role: internal\n"
+        "map locked : alice | bob | carol -> bool = false\n"
+        "#: Seen slots.\n#: ref: R1\n"
+        "set seen : 1..2\n"
+        "set plain : a\n"
+        "#: Busy flag.\n"
+        "var busy\n"
+        "#: Take a lock.\n#: src: locks.py:20\n#: x.conformance.role: env\n"
+        "action lock(k in locked): not locked[k] => next.locked[k]\n"
+        "action unlock(k in locked): locked[k] => not next.locked[k]\n"
+        "#: Mark a slot.\n#: src: seen.py:5\n"
+        "action mark(i in seen): not seen[i] => next.seen[i]\n"
+        "#: Tick.\n#: x.conformance.role: input\n"
+        "action tick: true => next.busy\n"
+        "forbid locked[alice] and locked[bob]\n"
+    )
+    # public name -> (label, ref, src, role, line of the annotated declaration)
+    LOCKED = ("Lock table.", (), ("locks.py:10",), "internal", 6)
+    SEEN = ("Seen slots.", ("R1",), (), None, 9)
+    VARS = {
+        "locked[alice]": LOCKED, "locked[bob]": LOCKED, "locked[carol]": LOCKED,
+        "seen[1]": SEEN, "seen[2]": SEEN,
+        "busy": ("Busy flag.", (), (), None, 12),
+    }
+    LOCK = ("Take a lock.", (), ("locks.py:20",), "env", 16)
+    MARK = ("Mark a slot.", (), ("seen.py:5",), None, 20)
+    ACTIONS = {
+        "lock(alice)": LOCK, "lock(bob)": LOCK, "lock(carol)": LOCK,
+        "mark(1)": MARK, "mark(2)": MARK,
+        "tick": ("Tick.", (), (), "input", 23),
+    }
+
+    @staticmethod
+    def _view(table, public_names):
+        return {
+            public_names.get(k, k): (a.doc_label, a.ref, a.src, (a.ext or {}).get("x.conformance.role"), a.line)
+            for k, a in table.items()
+        }
+
+    def test_cells_and_instances_inherit(self):
+        import annotation_reader
+
+        anns = annotation_reader.read_xry_annotations(self.SPEC)
+        pub = parse(self.SPEC).public_names
+        self.assertEqual(self._view(anns.by_var, pub), self.VARS)
+        self.assertEqual(self._view(anns.by_action, pub), self.ACTIONS)
+        # The keys are internal names (no public name, no template / map name).
+        self.assertTrue(all(k.startswith("@") for k in anns.by_var if k != "busy"))
+        self.assertTrue(all(k.startswith("@a") for k in anns.by_action if k != "tick"))
+        # The declaration itself is still found by location, under its own name.
+        self.assertEqual(anns.by_loc[(None, 6)].target_name, "locked")
+        self.assertEqual(anns.by_loc[(None, 16)].target_name, "lock")
+        self.assertEqual(anns.by_id, {})
+
+    def test_conformance_role_is_inherited_not_defaulted(self):
+        """Without inheritance every instance would silently get the default role `input`."""
+        import conformance
+
+        spec = parse(self.SPEC)
+        roles = conformance._read_roles(spec, self.SPEC, None, None)
+        shown = {spec.public_names.get(a, a): r for a, r in roles.items()}
+        self.assertEqual(shown, {
+            "lock(alice)": "env", "lock(bob)": "env", "lock(carol)": "env",
+            "unlock(alice)": "input", "unlock(bob)": "input", "unlock(carol)": "input",
+            "mark(1)": "input", "mark(2)": "input", "tick": "input",
+        })
+
+    def test_specs_without_maps_are_unchanged(self):
+        import annotation_reader
+
+        text = bmc("#: Flag.\nvar x\n#: Go.\n#: src: a.py:1\naction go: true => next.x\nforbid x\n")
+        anns = annotation_reader.read_xry_annotations(text)
+        self.assertEqual(set(anns.by_var), {"x"})
+        self.assertEqual(set(anns.by_action), {"go"})
+        self.assertEqual(anns.by_action["go"].src, ("a.py:1",))
+        self.assertEqual(anns.by_action["go"].target_name, "go")
 
 
 @requires_cadical

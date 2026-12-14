@@ -156,9 +156,10 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   A spec with a map is rejected with a SPEC ERROR (no CNF is built) when the clauses of one transition
   would exceed 4,000,000 (S value exclusivity + F frames + A action exclusivity + B formula bodies; the
   count stops at the first part that crosses the limit and shows the parts counted so far), and one map may not need more than 523,776 value-exclusivity clauses (keys × C(values, 2)).
-- **Annotations.** `#:` annotations on a `map` / `set` line or an indexed action are not supported yet
-  (reported as an annotation error; the verdict is unchanged), and a property `id` may not be a map or
-  action name.
+- **Annotations.** A `#:` block on a `map` / `set` line applies to every cell, and one on an indexed action
+  `action a(k in m)` to every instance `a(key)`: `label`, `ref`, `src` and `x.*` keys (such as
+  `x.conformance.role`) are inherited. `id` is not allowed there (as on any named declaration), so cells and
+  instances never share an id; a property `id` may not be a map, set or action name.
 - **Commands.** `check`, `trace check`, `meta`, `structure` and `refine` support maps; a `--domain` translator that emits `map` / `set` is a SPEC ERROR (not compared with the domain's reference).
   `meta` mutates source lines: one `[guard -> true]` per indexed-action declaration, never a `map` / `set` line;
   `--check-reachability` reports each instance (`lock(carol)`).
