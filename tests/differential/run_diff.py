@@ -3,6 +3,7 @@
 
   python3 tests/differential/run_diff.py --count 2000 --seed 1
   python3 tests/differential/run_diff.py --compiler /path/to/faulty_bmc_compiler.py --count 300
+  python3 tests/differential/run_diff.py --maps --count 500      # finite maps / sets (issue #119)
 
 Exit code 0 iff no MISMATCH-* category occurred. CaDiCaL is selected like the product:
 XIRYU_CADICAL, then `cadical` on PATH.
@@ -40,8 +41,8 @@ def status_label(res) -> str:
 
 
 def _work(item):
-    seed, index, probes, mode = item
-    text, meta = gen.spec_at(seed, index, probes, mode)
+    seed, index, probes, mode, maps = item
+    text, meta = gen.spec_at(seed, index, probes, mode, maps=maps)
     cat, why, res = harness.classify(text, _RUNNER, meta["tags"], meta.get("files"))
     return meta, cat, why, text, status_label(res)
 
@@ -53,6 +54,7 @@ def main(argv=None) -> int:
     ap.add_argument("--workers", type=int, default=min(16, mp.cpu_count()))
     ap.add_argument("--compiler", default=None, help="alternative bmc_compiler.py (calibration)")
     ap.add_argument("--no-probes", action="store_true")
+    ap.add_argument("--maps", action="store_true", help="generate specs with maps / sets (issue #119)")
     ap.add_argument("--mode", choices=gen.MODES, default=None, help="generate only this mode")
     ap.add_argument("--save-repros", action="store_true", help="shrink and save repros")
     ap.add_argument("--max-shrink", type=int, default=3, help="repros saved per category")
@@ -67,13 +69,14 @@ def main(argv=None) -> int:
         spec = ref.parse_spec(text, base_dir=spec_path.parent, source_name=spec_path.name)
         rv = ref.verdicts(spec)
         res = runner.run_pipeline(spec_path)
+        res = harness.to_public(runner, spec, res, text, spec_path.parent)
         cat, why = harness._judge(spec, rv, res)
         print(f"spec={args.spec} category={cat} pipeline={status_label(res)} detail={why}")
         return 1 if cat.startswith("MISMATCH") or cat.startswith("GEN") else 0
 
     t0 = time.time()
     # specs are generated in the workers (gen.spec_at draws spec i from its own RNG)
-    items = [(args.seed, i, not args.no_probes, args.mode) for i in range(args.count)]
+    items = [(args.seed, i, not args.no_probes, args.mode, args.maps) for i in range(args.count)]
     by_mode = collections.defaultdict(collections.Counter)
     examples = collections.defaultdict(list)
     statuses = collections.defaultdict(collections.Counter)
@@ -81,7 +84,7 @@ def main(argv=None) -> int:
     with mp.Pool(args.workers, initializer=_init, initargs=(args.compiler,)) as pool:
         for meta, cat, why, text, status in pool.imap_unordered(_work, items, chunksize=4):
             by_mode[meta["mode"]][cat] += 1
-            for tag in ("include", "arith"):
+            for tag in ("include", "arith", "maps", "indexed", "keyspell"):
                 if tag in meta["tags"]:
                     by_tag[tag][cat] += 1
             statuses[meta["mode"]][status] += 1
