@@ -508,21 +508,43 @@ def _locate(
 
 
 # ------------------------------------------------------------------ attestation
-def _fired_actions(refine_report: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """{action: {certain, steps, first}} over the steps of CONFORMS traces (every possible explanation)."""
+_SPECIAL_LABELS = frozenset({trace_refine.STUTTER, trace_refine.TRANS, trace_refine.REJECTED})
+
+
+def _fired_actions(refine_report: dict[str, Any], action_names: list[str]) -> dict[str, dict[str, Any]]:
+    """{action: {certain, steps, at}} over the steps of CONFORMS traces (every possible explanation).
+
+    Reads only the internal-name field (`steps[].internal`) of the `trace refine` report, never the
+    display labels (Issue #119).  A rejected step (`<rejected>`), a stutter and a `trans` step fire no
+    action.  Fail-closed (exit 2, no verdict): a step of a CONFORMS trace without its explanations, or a
+    label that is not an action of the spec, would otherwise read as "not fired"."""
     fired: dict[str, dict[str, Any]] = {}
     for res in refine_report["traces"]:
         if res["status"] != "CONFORMS":
             continue
         for info in res["steps"]:
-            labels = [x for x in info.get("explanations") or [] if x not in (trace_refine.STUTTER, trace_refine.TRANS)]
+            internal = info.get("internal")
+            labels = internal.get("explanations") if isinstance(internal, dict) else None
+            if not isinstance(labels, list):
+                raise AttestError(
+                    f"trace attest: {res['trace']} step {info.get('index')}: the trace refine report has no "
+                    "explanations for this step of a conforming trace (no verdict)"
+                )
             for a in labels:
+                if a in _SPECIAL_LABELS:
+                    continue
                 ent = fired.setdefault(a, {"certain": False, "steps": 0, "at": []})
                 ent["steps"] += 1
-                if info.get("certain_label") == a:
+                if internal.get("certain_label") == a:
                     ent["certain"] = True
                 if len(ent["at"]) < MAX_LISTED_STEPS:
                     ent["at"].append({"trace": res["trace"], "step": info["index"]})
+    unknown = sorted(set(fired) - set(action_names))
+    if unknown:
+        raise AttestError(
+            f"trace attest: the trace refine report names {len(unknown)} label(s) that are not actions of the "
+            f"spec: {', '.join(repr(u) for u in unknown)} (no verdict)"
+        )
     return fired
 
 
@@ -556,7 +578,7 @@ def attest(
     # Parse every input before any verdict: a broken LCOV is exit 2 whatever the traces say.
     parsed = [(name, parse_lcov(text, name)) for name, text in lcovs]
     coverage = merge_coverage(parsed, src_root=src_root, path_maps=path_maps)
-    spec = trace_refine._load_spec(spec_text, base_dir, source_name, "trace attest")
+    spec = trace_refine._load_spec(spec_text, base_dir, source_name)
     refine_report = trace_refine.check_traces(
         spec_text, obs_text, traces,
         base_dir=base_dir, source_name=source_name, obs_name=obs_name, jsonl=jsonl, check_init=check_init,
@@ -596,16 +618,19 @@ def attest(
         return {**base, "status": st, "exit_code": EXIT_CODES[st], "assurance": _assurance(st),
                 "actions": None, "unattested_actions": None, "unfired_actions": None}
 
-    fired = _fired_actions(refine_report)
+    fired = _fired_actions(refine_report, action_names)
     sources = _SourceFiles(base_dir.resolve() if base_dir is not None else None)
     stale_checked: set[str] = set()
     actions: list[dict[str, Any]] = []
+    # Internal names throughout; public names (`lock(alice)`) only in the report and messages (Issue #119).
+    pub = spec.public_names
     for name in action_names:
         if name not in fired:
             continue
+        shown = pub.get(name, name)
         ann = anns.by_action.get(name)
         srcs = ann.src if ann is not None else ()
-        locs = [_locate(parse_src_entry(s, name), name, sources, coverage, stale_checked) for s in srcs]
+        locs = [_locate(parse_src_entry(s, shown), shown, sources, coverage, stale_checked) for s in srcs]
         checked = [l for l in locs if l["checked"]]
         if not srcs:
             reason = REASON_SRC_MISSING
@@ -617,7 +642,7 @@ def attest(
             reason = None
         f = fired[name]
         actions.append({
-            "action": name,
+            "action": shown,
             "fired": "certain" if f["certain"] else "possible",
             "steps": f["steps"],
             "at": f["at"],
@@ -640,7 +665,7 @@ def attest(
         "assurance": _assurance(status),
         "actions": actions,
         "unattested_actions": unattested,
-        "unfired_actions": [a for a in action_names if a not in fired],
+        "unfired_actions": [pub.get(a, a) for a in action_names if a not in fired],
     }
 
 

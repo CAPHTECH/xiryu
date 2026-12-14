@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
@@ -477,6 +478,147 @@ class LcovParserTest(unittest.TestCase):
         self.assertEqual(sa._apply_path_map("rel/y.py", [("/", "/w")]), "rel/y.py")
         with self.assertRaises(sa.AttestError):
             sa.parse_path_map("noequals")
+
+
+
+# ------------------------------------------------------------------ Issue #119: labels, maps, fail-closed report
+# Plain action `open_door` and indexed action `lock(k in locked)`.  Hand enumeration of the unexpanded
+# spec: actions 0 (`open_door`), 1 (`lock`); keys alice=0, bob=1, so lock(alice) is `@a1.0`.
+MAP_SPEC = """\
+mode bmc
+steps 4
+map locked : alice | bob -> bool = false
+var opened
+init not opened
+#: src: svc.py#fn:open_door
+action open_door: not opened => next.opened
+{ann_lock}action lock(k in locked): opened and not locked[k] => next.locked[k]
+forbid false
+"""
+MAP_OBS = (
+    'schema = "xiryu-obs/v1"\n[map]\nopened = \'$.open\'\n'
+    '"locked[alice]" = \'contains($.held, "alice")\'\n"locked[bob]" = \'contains($.held, "bob")\'\n'
+)
+MAP_SRC = """\
+def open_door(o):
+    o["open"] = True
+
+
+def lock(o, k):
+    o["held"].append(k)
+"""
+
+
+def _map_lcov(lock_hits: int) -> str:
+    return (f"SF:svc.py\nFN:1,open_door\nFN:5,lock\nFNDA:1,open_door\nFNDA:{lock_hits},lock\nFNF:2\n"
+            f"FNH:{1 + (lock_hits > 0)}\nDA:1,1\nDA:2,1\nDA:5,1\nDA:6,{lock_hits}\nLF:4\nLH:{3 + (lock_hits > 0)}\n"
+            "end_of_record\n")
+
+
+# open_door; lock(alice); lock(alice) again is rejected (already locked).
+MAP_TRACE = {"steps": [
+    {"state": {"open": False, "held": []}},
+    {"action": "open_door", "state": {"open": True, "held": []}},
+    {"action": "lock(alice)", "state": {"open": True, "held": ["alice"]}},
+    {"action": "lock(alice)", "outcome": "rejected", "state": {"open": True, "held": ["alice"]}},
+]}
+
+
+class AttestLabelTest(unittest.TestCase):
+    """`trace attest` reads only the internal-name field of the `trace refine` report, drops the special
+    labels (`<rejected>` included), and refuses unknown labels and missing explanations (exit 2)."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.dir = Path(self._td.name)
+        (self.dir / "svc.py").write_text(SRC, encoding="utf-8")
+        (self.dir / "map_svc.py").write_text(MAP_SRC, encoding="utf-8")
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def attest(self, spec, obs, trace, lcov, mutate=None):
+        orig = sa.trace_refine.check_traces
+
+        def patched(*a, **k):
+            rep = orig(*a, **k)
+            if mutate is not None:
+                mutate(rep)
+            return rep
+
+        with mock.patch.object(sa.trace_refine, "check_traces", patched):
+            return sa.attest(spec, obs, [("t.json", json.dumps(trace))], [("c.lcov", lcov)],
+                             base_dir=self.dir, source_name="s.xry", src_root=self.dir)
+
+    def plain(self, steps, mutate=None):
+        spec = SPEC.format(ann_submit="#: src: svc.py#@submit\n", ann_fast="#: src: svc.py#@fast\n",
+                           ann_finish="#: src: svc.py#fn:finish\n")
+        trace = {"steps": [dict({"state": {"s": s}}, **({"action": a} if a else {}), **({"outcome": o} if o else {}))
+                           for s, a, o in steps]}
+        return self.attest(spec, OBS, trace, LCOV, mutate)
+
+    def map_attest(self, lock_hits=1, ann_lock="", mutate=None):
+        spec = MAP_SPEC.format(ann_lock=ann_lock).replace("svc.py", "map_svc.py")
+        lcov = _map_lcov(lock_hits).replace("SF:svc.py", "SF:map_svc.py")
+        return self.attest(spec, MAP_OBS, MAP_TRACE, lcov, mutate)
+
+    def test_rejected_steps_fire_nothing(self):
+        # finish is rejected at step 1 (guard false in draft) and applied at step 3.
+        rep = self.plain([("D", None, None), ("D", "finish", "rejected"), ("S", "submit", None), ("F", "finish", None)])
+        self.assertEqual((rep["status"], rep["exit_code"]), ("ATTESTED", 0), rep)
+        self.assertEqual({a["action"]: (a["fired"], a["steps"], a["at"]) for a in rep["actions"]}, {
+            "submit": ("certain", 1, [{"trace": "t.json", "step": 2}]),
+            "finish": ("certain", 1, [{"trace": "t.json", "step": 3}]),
+        })
+        self.assertEqual(rep["unfired_actions"], ["fast_submit"])
+
+    def test_missing_explanations_are_an_error(self):
+        steps = [("D", None, None), ("S", "submit", None), ("F", "finish", None)]
+
+        def drop(key):
+            def mutate(rep):
+                info = rep["traces"][0]["steps"][2]
+                if key is None:
+                    del info["internal"]
+                else:
+                    del info["internal"][key]
+            return mutate
+
+        for key in (None, "explanations"):
+            with self.subTest(key), self.assertRaises(sa.AttestError) as cm:
+                self.plain(steps, drop(key))
+            self.assertIn("t.json step 2: the trace refine report has no explanations", str(cm.exception))
+
+    def test_unknown_label_is_an_error(self):
+        def rename(rep):
+            rep["traces"][0]["steps"][2]["internal"]["explanations"] = ["Finish"]
+        with self.assertRaises(sa.AttestError) as cm:
+            self.plain([("D", None, None), ("S", "submit", None), ("F", "finish", None)], rename)
+        self.assertIn("not actions of the spec: 'Finish'", str(cm.exception))
+
+    def test_map_spec_public_names_in_report(self):
+        rep = self.map_attest()
+        # lock(alice) has no `#: src:` here; the rejected second lock(alice) is not a firing.
+        self.assertEqual((rep["status"], rep["reason_code"], rep["exit_code"]),
+                         ("UNATTESTED_SOURCE_EXECUTION", "UNATTESTED_ACTION", 4), rep)
+        self.assertEqual({a["action"]: (a["status"], a["reason_code"], a["steps"], a["at"]) for a in rep["actions"]}, {
+            "open_door": ("ATTESTED", None, 1, [{"trace": "t.json", "step": 1}]),
+            "lock(alice)": ("UNATTESTED", "SRC_MISSING", 1, [{"trace": "t.json", "step": 2}]),
+        })
+        self.assertEqual(rep["unattested_actions"], ["lock(alice)"])
+        self.assertEqual(rep["unfired_actions"], ["lock(bob)"])
+        self.assertNotIn("@", json.dumps(rep))
+
+    def test_attest_reading_display_labels_is_an_error_not_attested(self):
+        # Fault: the internal field carries the public (display) labels, i.e. the label conversion is
+        # applied on one side only.  Must be exit 2, never a verdict with lock(alice) silently unfired.
+        def public_in_internal(rep):
+            for info in rep["traces"][0]["steps"]:
+                info["internal"]["explanations"] = list(info["explanations"])
+                info["internal"]["certain_label"] = info["certain_label"]
+        with self.assertRaises(sa.AttestError) as cm:
+            self.map_attest(mutate=public_in_internal)
+        self.assertIn("'lock(alice)'", str(cm.exception))
 
 
 if __name__ == "__main__":

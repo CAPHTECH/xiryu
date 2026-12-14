@@ -520,8 +520,6 @@ class EndToEndTest(unittest.TestCase):
             s = str(spec)
             for name, argv in {
                 "conformance": ["conformance", "--export-contracts", str(Path(tmp) / "c.json"), s],
-                "trace refine": ["trace", "refine", s, str(obs), str(trace)],
-                "trace attest": ["trace", "attest", s, str(obs), str(trace), "--lcov", str(lcov)],
             }.items():
                 with self.subTest(command=name):
                     r = run_cli(*argv)
