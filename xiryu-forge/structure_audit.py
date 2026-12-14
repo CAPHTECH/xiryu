@@ -543,9 +543,16 @@ def _decl_display_name(vd: dd.VarDecl) -> str:
     return vd.domain_name
 
 
-def _format_state_dict(state: dict[str, Any], decl_spec: dd.DeclarativeSpec | None) -> dict[str, Any]:
+# How witness states are shown: by the declarative spec's names, or (a `.xry` spec) by the
+# spec's internal -> public name table (Issue #119; empty without maps).
+_Display = dd.DeclarativeSpec | dict[str, str] | None
+
+
+def _format_state_dict(state: dict[str, Any], decl_spec: _Display) -> dict[str, Any]:
     if decl_spec is None:
         return dict(state)
+    if isinstance(decl_spec, dict):
+        return {decl_spec.get(k, k): v for k, v in state.items()}
     out: dict[str, Any] = {}
     for vd in decl_spec.decls:
         disp = _decl_display_name(vd)
@@ -558,7 +565,7 @@ def _format_state_dict(state: dict[str, Any], decl_spec: dd.DeclarativeSpec | No
     return out
 
 
-def _fmt_state(state: dict[str, Any], decl_spec: dd.DeclarativeSpec | None) -> str:
+def _fmt_state(state: dict[str, Any], decl_spec: _Display) -> str:
     return domain_tv.printable(json.dumps(_format_state_dict(state, decl_spec), sort_keys=True))
 
 
@@ -649,6 +656,30 @@ def _make_domain_parser(
     )
 
 
+def _xry_cli_expr(raw: str, spec: bc.Spec, where: str, parse: Any) -> Any:
+    """Parse a `.xry` CLI expression (Issue #119): map cells are written `m[k]`; an internal name
+    (`@0.1`) is refused as written, and parser messages name map cells publicly."""
+    if not spec.public_names:
+        return parse()
+    internal = bc._INTERNAL_NAME_RE.search(raw)
+    if internal is not None:
+        raise bc.XrySpecError(
+            f"{where}: {internal.group(0)!r} is an internal name and cannot be written in an expression; "
+            "write a map cell as `m[key]`"
+        )
+    try:
+        return parse()
+    except bc.XrySpecError as e:
+        raise type(e)(bc.publicize_text(str(e), spec.public_names)) from None
+
+
+def _cli_decls(spec: bc.Spec) -> dict[str, bc.Decl]:
+    """The declarations of `spec` with its maps, so `m[k]` resolves in a CLI expression."""
+    table = bc._DeclTable({mi.name: mi for mi in spec.maps})
+    table.update((d.name, d) for d in spec.decls)
+    return table
+
+
 def _parse_bool_cli_expr(
     expr_str: str,
     spec: bc.Spec,
@@ -659,7 +690,7 @@ def _parse_bool_cli_expr(
     raw = expr_str.strip()
     if not raw:
         raise bc.XrySpecError(f"{where}: empty expression")
-    decls_map = {d.name: d for d in spec.decls}
+    decls_map = _cli_decls(spec)
     if decl_spec is not None:
         assert containers is not None
         ep = _make_domain_parser(raw, decl_spec, containers, where)
@@ -668,7 +699,9 @@ def _parse_bool_cli_expr(
             raise bc.XrySpecError(f"{where}: `unchanged(...)` is not allowed in {where}")
         xry_str = dd._expr_to_xry(dom_ast, decl_spec)
         return bc._parse_expr(xry_str, decls_map, False, where, 1, None, allow_havoc=False)
-    return bc._parse_expr(raw, decls_map, False, where, 1, None, allow_havoc=False)
+    return _xry_cli_expr(
+        raw, spec, where, lambda: bc._parse_expr(raw, decls_map, False, where, 1, None, allow_havoc=False)
+    )
 
 
 def _walk_domain_bool(node: dd.BoolExpr):
@@ -693,7 +726,7 @@ def _parse_int_cli_expr(
     raw = expr_str.strip()
     if not raw:
         raise bc.XrySpecError(f"{where}: empty integer expression")
-    decls_map = {d.name: d for d in spec.decls}
+    decls_map = _cli_decls(spec)
     if decl_spec is not None:
         assert containers is not None
         ep = _make_domain_parser(raw, decl_spec, containers, where)
@@ -703,14 +736,22 @@ def _parse_int_cli_expr(
         if ep.pos != len(ep.toks):
             raise ep._err(f"unexpected trailing token {ep.toks[ep.pos].text!r} in integer expression {raw!r}")
         raw = dd._int_to_xry(int_ast, decl_spec.decl_by_domain)
-    toks = bc._tokenize_expr(raw, 1, None)
-    if not toks:
-        raise bc.XrySpecError(f"{where}: empty integer expression")
-    parser = bc._ExprParser(toks, decls_map, False, where, 1, None, allow_havoc=False)
-    node = parser.parse_int_expr()
-    if parser.peek() is not None:
-        raise bc.XrySpecError(f"{where}: unexpected trailing token {parser.peek()!r} in integer expression {expr_str!r}")
-    return node
+
+    def parse() -> Any:
+        toks = bc._tokenize_expr(raw, 1, None)
+        if not toks:
+            raise bc.XrySpecError(f"{where}: empty integer expression")
+        if any(t.endswith("]") for t in toks):
+            toks = bc._resolve_map_tokens(toks, decls_map, decls_map.maps, {}, 1, None)
+        parser = bc._ExprParser(toks, decls_map, False, where, 1, None, allow_havoc=False, maps=decls_map.maps)
+        node = parser.parse_int_expr()
+        if parser.peek() is not None:
+            raise bc.XrySpecError(
+                f"{where}: unexpected trailing token {parser.peek()!r} in integer expression {expr_str!r}"
+            )
+        return node
+
+    return parse() if decl_spec is not None else _xry_cli_expr(raw, spec, where, parse)
 
 
 def _parse_monotone_cli_expr(
@@ -746,6 +787,27 @@ def _canonical_ref_key(text: str) -> str:
     return re.sub(r"\[\s*(-?\d+)\s*\]", r"[\1]", text.strip())
 
 
+def _split_top_level(raw: str) -> list[str] | None:
+    """Split `raw` on the commas outside `(...)` / `[...]`, so `lock(alice)` and `m[k]` stay whole
+    (Issue #119). Without brackets this is `raw.split(",")`. None when the brackets are unbalanced."""
+    parts: list[str] = []
+    open_stack: list[str] = []
+    start = 0
+    for i, ch in enumerate(raw):
+        if ch in "([":
+            open_stack.append(")" if ch == "(" else "]")
+        elif ch in ")]":
+            if not open_stack or open_stack.pop() != ch:
+                return None
+        elif ch == "," and not open_stack:
+            parts.append(raw[start:i])
+            start = i + 1
+    if open_stack:
+        return None
+    parts.append(raw[start:])
+    return parts
+
+
 def _parse_symmetry_cli_spec(
     sym_str: str,
     spec: bc.Spec,
@@ -776,14 +838,19 @@ def _parse_symmetry_cli_spec(
             if not vd.is_internal:
                 var_lookup[vd.domain_name] = (bdecl, sem_tag)
     else:
+        # Entry (Issue #119): a map cell is named by its public name `m[k]`; its internal name
+        # (`@0.1`) is not a name of the spec.
         for d in spec.decls:
-            var_lookup[d.name] = (d, d.kind)
+            var_lookup[bc.public_name(spec, d.name)] = (d, d.kind)
 
     pool_slot_re = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\[\s*(-?\d+)\s*\]$")
     resolved_pairs: list[tuple[bc.Decl, bc.Decl]] = []
     seen_xry_vars: set[str] = set()
 
-    parts = [p.strip() for p in raw.split(",")]
+    split = _split_top_level(raw)
+    if split is None:
+        raise runner.XiryuError(f"invalid --symmetry spec {sym_str!r}: unbalanced brackets")
+    parts = [p.strip() for p in split]
     if any(not p for p in parts):
         raise runner.XiryuError(f"invalid --symmetry spec {sym_str!r}: empty pair entry")
 
@@ -874,8 +941,7 @@ def _load_spec_input(
     if domain is None:
         text = runner._read_input(spec_path)
         parsed = runner._parse(text, base_dir=base_dir, source_name=src_label)
-        bc.reject_maps(parsed, "structure")
-        act_infos = [_ActionInfo(a, a.name) for a in parsed.actions]
+        act_infos = [_ActionInfo(a, bc.public_name(parsed, a.name)) for a in parsed.actions]
         return parsed, None, act_infos
 
     if any((ord(c) < 32 and c not in "\t\n\r") or ord(c) == 127 for c in domain):
@@ -932,9 +998,10 @@ def _load_spec_input(
             raise runner.XiryuError(
                 f"domain '{domain}': translation validation did not complete on {spec_path}: {tv.reason}"
             )
+        # A translator output with a `map` / `set` line is refused by `translate_domain_spec_gated`
+        # (DOMAIN_MAPS_UNSUPPORTED); one that reaches a map through an `include` is audited like `.xry`.
         parsed = runner._parse(xry_text, base_dir=base_dir, source_name=src_label)
-        bc.reject_maps(parsed, "structure")
-        act_infos = [_ActionInfo(a, a.name) for a in parsed.actions]
+        act_infos = [_ActionInfo(a, bc.public_name(parsed, a.name)) for a in parsed.actions]
         return parsed, None, act_infos
 
     raise runner.XiryuError(
@@ -947,12 +1014,16 @@ def _resolve_action_filter(
     raw_actions_arg: list[str] | None,
     user_actions: list[_ActionInfo],
     decl_spec: dd.DeclarativeSpec | None,
+    public_names: dict[str, str],
 ) -> list[_ActionInfo]:
     if not raw_actions_arg:
         return list(user_actions)
     requested: list[str] = []
     for entry in raw_actions_arg:
-        parts = [p.strip() for p in entry.split(",")]
+        split = _split_top_level(entry)
+        if split is None:
+            raise runner.XiryuError(f"invalid --actions entry {entry!r}: unbalanced brackets")
+        parts = [p.strip() for p in split]
         if any(not p for p in parts):
             raise runner.XiryuError(f"invalid --actions entry {entry!r}: action names must be non-empty")
         requested.extend(parts)
@@ -960,12 +1031,19 @@ def _resolve_action_filter(
     if not user_actions:
         raise runner.XiryuError(f"unknown action {requested[0]!r} in --actions (spec has no named actions)")
 
+    # Entry (Issue #119): an indexed-action instance is named `lock(alice)`, converted here once to
+    # its internal name; the internal name itself (`@a0.0`) is not a name of the spec.
+    to_internal = {pub: name for name, pub in public_names.items()}
     selected: list[_ActionInfo] = []
     seen_xry: set[str] = set()
     for req in requested:
         matches: list[_ActionInfo] = []
+        name = None if req in public_names else to_internal.get(req, req)
         for ai in user_actions:
-            if ai.label == req or ai.xry_action.name == req:
+            if decl_spec is None:
+                if ai.xry_action.name == name:
+                    matches.append(ai)
+            elif ai.label == req or ai.xry_action.name == req:
                 matches.append(ai)
             elif decl_spec is not None and (
                 ai.label.startswith(f"{req} by ")
@@ -1273,7 +1351,7 @@ def iterative_tarjan_scc(num_nodes: int, adj: list[list[int]]) -> list[list[int]
 # ------------------------------------------------------------------ The 6 Structural Pillars
 def _audit_coverage(
     spec: bc.Spec,
-    decl_spec: dd.DeclarativeSpec | None,
+    decl_spec: _Display,
     user_actions: list[_ActionInfo],
     has_declared_actions: bool,
     terminal_ast: Any,
@@ -1406,7 +1484,7 @@ def _check_intra_deterministic(
 
 def _audit_determinism(
     spec: bc.Spec,
-    decl_spec: dd.DeclarativeSpec | None,
+    decl_spec: _Display,
     inspected: list[_ActionInfo],
     has_declared_actions: bool,
     bfs: _BFSGraph | rust_bridge.StructureBfsSummary,
@@ -1538,7 +1616,7 @@ def _audit_determinism(
 
 def _audit_idempotence(
     spec: bc.Spec,
-    decl_spec: dd.DeclarativeSpec | None,
+    decl_spec: _Display,
     inspected: list[_ActionInfo],
     has_declared_actions: bool,
     bfs: _BFSGraph | rust_bridge.StructureBfsSummary | None,
@@ -1898,7 +1976,7 @@ def _two_step_seq_builder(spec: bc.Spec, first: _ActionInfo, second: _ActionInfo
 
 def _audit_commutativity(
     spec: bc.Spec,
-    decl_spec: dd.DeclarativeSpec | None,
+    decl_spec: _Display,
     inspected: list[_ActionInfo],
     has_declared_actions: bool,
     explicit_actions_filter: bool,
@@ -2196,7 +2274,7 @@ def _audit_commutativity(
 
 
 def _audit_scc(
-    decl_spec: dd.DeclarativeSpec | None,
+    decl_spec: _Display,
     terminal_ast: Any,
     has_explicit_terminal: bool,
     bfs: _BFSGraph | rust_bridge.StructureBfsSummary,
@@ -2327,7 +2405,7 @@ def _audit_conserve(
     expr_str: str,
     int_ast: Any,
     spec: bc.Spec,
-    decl_spec: dd.DeclarativeSpec | None,
+    decl_spec: _Display,
     user_actions: list[_ActionInfo],
     has_declared_actions: bool,
 ) -> tuple[str, bool]:
@@ -2374,7 +2452,7 @@ def _audit_monotone(
     kind: str,
     ast_node: Any,
     spec: bc.Spec,
-    decl_spec: dd.DeclarativeSpec | None,
+    decl_spec: _Display,
     user_actions: list[_ActionInfo],
     has_declared_actions: bool,
 ) -> tuple[str, bool]:
@@ -2447,7 +2525,7 @@ def _audit_symmetry(
     atom_map: dict[tuple[str, Any], tuple[str, Any]],
     var_swap: dict[str, str],
     spec: bc.Spec,
-    decl_spec: dd.DeclarativeSpec | None,
+    decl_spec: _Display,
     user_actions: list[_ActionInfo],
     has_declared_actions: bool,
 ) -> tuple[str, bool]:
@@ -2610,8 +2688,10 @@ def audit_structure(
             )
         has_declared_actions = bool(user_actions)
         containers = _reconstruct_containers(decl_spec) if decl_spec is not None else None
+        # Exit (Issue #119): witness states name map cells publicly.
+        display: _Display = decl_spec if decl_spec is not None else spec.public_names
 
-        inspected_actions = _resolve_action_filter(actions, user_actions, decl_spec)
+        inspected_actions = _resolve_action_filter(actions, user_actions, decl_spec, spec.public_names)
         explicit_actions_filter = bool(actions)
 
         has_explicit_terminal = bool(terminals)
@@ -2705,20 +2785,20 @@ def audit_structure(
             if chk == "coverage":
                 assert bfs is not None
                 c_lines, c_def = _audit_coverage(
-                    spec, decl_spec, user_actions, has_declared_actions, terminal_ast, bfs, max_states
+                    spec, display, user_actions, has_declared_actions, terminal_ast, bfs, max_states
                 )
                 out_lines.extend(c_lines)
                 strict_defect = strict_defect or c_def
             elif chk == "determinism":
                 assert bfs is not None
                 d_lines, d_def = _audit_determinism(
-                    spec, decl_spec, inspected_actions, has_declared_actions, bfs, det_cache
+                    spec, display, inspected_actions, has_declared_actions, bfs, det_cache
                 )
                 out_lines.extend(d_lines)
                 strict_defect = strict_defect or d_def
             elif chk == "idempotence":
                 i_lines, i_def = _audit_idempotence(
-                    spec, decl_spec, inspected_actions, has_declared_actions, bfs
+                    spec, display, inspected_actions, has_declared_actions, bfs
                 )
                 out_lines.extend(i_lines)
                 strict_defect = strict_defect or i_def
@@ -2726,7 +2806,7 @@ def audit_structure(
                 assert bfs is not None
                 m_lines, m_def = _audit_commutativity(
                     spec,
-                    decl_spec,
+                    display,
                     inspected_actions,
                     has_declared_actions,
                     explicit_actions_filter,
@@ -2738,25 +2818,25 @@ def audit_structure(
                 strict_defect = strict_defect or m_def
             elif chk == "scc":
                 assert bfs is not None
-                s_lines, s_def = _audit_scc(decl_spec, terminal_ast, has_explicit_terminal, bfs, max_states)
+                s_lines, s_def = _audit_scc(display, terminal_ast, has_explicit_terminal, bfs, max_states)
                 out_lines.extend(s_lines)
                 strict_defect = strict_defect or s_def
 
         obligation_failed = False
         for c_str, c_ast in parsed_conserves:
-            line, ok = _audit_conserve(c_str, c_ast, spec, decl_spec, user_actions, has_declared_actions)
+            line, ok = _audit_conserve(c_str, c_ast, spec, display, user_actions, has_declared_actions)
             out_lines.append(line)
             if not ok:
                 obligation_failed = True
 
         for m_str, m_kind, m_ast in parsed_monotones:
-            line, ok = _audit_monotone(m_str, m_kind, m_ast, spec, decl_spec, user_actions, has_declared_actions)
+            line, ok = _audit_monotone(m_str, m_kind, m_ast, spec, display, user_actions, has_declared_actions)
             out_lines.append(line)
             if not ok:
                 obligation_failed = True
 
         for s_str, s_amap, s_vswap in parsed_symmetries:
-            line, ok = _audit_symmetry(s_str, s_amap, s_vswap, spec, decl_spec, user_actions, has_declared_actions)
+            line, ok = _audit_symmetry(s_str, s_amap, s_vswap, spec, display, user_actions, has_declared_actions)
             out_lines.append(line)
             if not ok:
                 obligation_failed = True

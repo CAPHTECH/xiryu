@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -1359,6 +1361,172 @@ class RegressionAndMutantDefenseTest(unittest.TestCase):
         self.assertEqual(res_aflow.exit_code, 0, "\n".join(res_aflow.lines))
         self.assertEqual(res_aflow.status, "PASS")
         self.assertTrue(any("(domain: approval_flow, 1-step DRAT TV: PASS)" in ln for ln in res_aflow.lines))
+
+
+# Issue #119: `structure` on `.xry` specs with maps / sets / indexed actions. The expectations below are
+# enumerated by hand from the unexpanded spec (templates x keys, in declaration order), not read from the
+# product's name tables.
+_MAP_LOCKS = (
+    "mode bmc\nsteps 3\nmap locked : alice | bob -> bool = false\nvar busy\ninit not busy\n"
+    "action lock(k in locked): not locked[k] => next.locked[k]\n"
+    "action unlock(k in locked): locked[k] => not next.locked[k]\n"
+    "forbid locked[alice] and locked[bob] and busy\n"
+)
+_MAP_KEYS = ("alice", "bob")
+_MAP_TEMPLATES = ("lock", "unlock")
+# lock(x) / unlock(x) read and write only the cell locked[x]; `busy` is framed by every instance.
+_MAP_INSTANCES = tuple((t, k) for t in _MAP_TEMPLATES for k in _MAP_KEYS)
+_MAP_CELLS = {"busy", "locked[alice]", "locked[bob]"}
+_STATE_RE = re.compile(r"\{[^{}]*\}")
+
+
+def _public(inst: tuple[str, str]) -> str:
+    return f"{inst[0]}({inst[1]})"
+
+
+def _expected_pairs(insts: tuple[tuple[str, str], ...]) -> list[tuple[str, str, str, str]]:
+    """(a, b, determinism, commutativity) per pair, from the read / write sets: instances on
+    different keys touch disjoint cells (both enabled, so the determinism audit sees a conflict;
+    the diamond closes); lock / unlock of one key have complementary guards."""
+    out = []
+    for i, a in enumerate(insts):
+        for b in insts[i + 1:]:
+            if a[1] != b[1]:
+                out.append((_public(a), _public(b), "CONFLICT", "COMMUTES"))
+            else:
+                out.append((_public(a), _public(b), "DISJOINT", "DIAMOND-SAFE"))
+    return out
+
+
+@requires_cadical
+@requires_kernel
+class StructureMapsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.spec = _write_file(self.tmp, "locks.xry", _MAP_LOCKS)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _assert_public_names(self, out: str, actions: set[str]) -> None:
+        # Name fields only: action / pair labels and the keys of every witness state.
+        named = set()
+        for line in out.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("action "):
+                named.add(stripped[len("action "):].split(": ", 1)[0])
+            elif stripped.startswith("pair ("):
+                a, b = stripped[len("pair ("):].split("): ", 1)[0].split(", ")
+                named.update((a, b))
+        self.assertEqual(named, actions, out)
+        states = [json.loads(m.group(0)) for m in _STATE_RE.finditer(out)]
+        for st in states:
+            self.assertEqual(set(st), _MAP_CELLS, out)
+
+    def test_audit_of_map_spec_per_public_name(self) -> None:
+        proc = run_cli("structure", str(self.spec), "--checks", "determinism,idempotence,commutativity")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = proc.stdout
+        actions = {_public(i) for i in _MAP_INSTANCES}
+        self._assert_public_names(out, actions)
+        for inst in _MAP_INSTANCES:
+            self.assertIn(f"  action {_public(inst)}: DETERMINISTIC (DRAT-certified)\n", out)
+            self.assertIn(f"  action {_public(inst)}: IDEMPOTENT (dedup-guarded", out)
+        for a, b, det, comm in _expected_pairs(_MAP_INSTANCES):
+            self.assertIn(f"  pair ({a}, {b}): {det} ", out)
+            self.assertIn(f"  pair ({a}, {b}): {comm} ", out)
+        # Every pair is listed once per pairwise check, in declaration order.
+        pairs = [ln.split(":", 1)[0].strip() for ln in out.splitlines() if ln.startswith("  pair (")]
+        want = [f"pair ({a}, {b})" for a, b, _, _ in _expected_pairs(_MAP_INSTANCES)]
+        self.assertEqual(pairs, want + want)
+
+    def test_actions_filter_by_public_instance_names(self) -> None:
+        proc = run_cli("structure", str(self.spec), "--checks", "determinism,commutativity",
+                       "--actions", "lock(alice),unlock(bob)")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        insts = (("lock", "alice"), ("unlock", "bob"))
+        self._assert_public_names(proc.stdout, {_public(i) for i in insts})
+        self.assertIn("(actions=2, disjoint=0, confluent_overlap=0, conflicts=1)", proc.stdout)
+        for a, b, det, comm in _expected_pairs(insts):
+            self.assertIn(f"  pair ({a}, {b}): {det} ", proc.stdout)
+            self.assertIn(f"  pair ({a}, {b}): {comm} ", proc.stdout)
+        # Two --actions options and spaces around names select the same instances.
+        again = run_cli("structure", str(self.spec), "--checks", "determinism,commutativity",
+                        "--actions", " lock(alice) ", "--actions", "unlock(bob)")
+        self.assertEqual(again.stdout, proc.stdout)
+
+    def test_symmetry_over_map_cells(self) -> None:
+        sym = run_cli("structure", str(self.spec), "--checks", "none", "--symmetry", "locked[alice]:locked[bob]")
+        self.assertEqual(sym.returncode, 0, sym.stdout + sym.stderr)
+        self.assertIn("[structure] symmetry: SYMMETRIC: locked[alice]:locked[bob] (1-step DRAT equivariant)",
+                      sym.stdout)
+        # `forbid locked[alice]` breaks the swap in the Property component; sigma(s) swaps the two
+        # cells' values and keeps `busy` (checked per public name).
+        asym_spec = _write_file(self.tmp, "asym.xry", _MAP_LOCKS.replace(
+            "forbid locked[alice] and locked[bob] and busy", "forbid locked[alice]"))
+        asym = run_cli("structure", str(asym_spec), "--checks", "none", "--symmetry", "locked[alice]:locked[bob]")
+        self.assertEqual(asym.returncode, 1, asym.stdout + asym.stderr)
+        line = next(ln for ln in asym.stdout.splitlines() if "symmetry:" in ln)
+        self.assertIn("ASYMMETRIC: locked[alice]:locked[bob] (component Property: ", line)
+        s, sig = (json.loads(m.group(0)) for m in _STATE_RE.finditer(line))
+        self.assertEqual(set(s), _MAP_CELLS)
+        self.assertEqual(sig, {"busy": s["busy"], "locked[alice]": s["locked[bob]"], "locked[bob]": s["locked[alice]"]})
+        self.assertNotEqual(s["locked[alice]"], s["locked[bob]"])
+        # Integer keys, an enum-valued map and a template that writes only key 0: Trans is asymmetric.
+        ints = _write_file(self.tmp, "ints.xry", (
+            "mode bmc\nsteps 2\nmap c : 0..1 -> 0..2 = 0\nmap e : 0..1 -> lo | hi = lo\n"
+            "action inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\n"
+            "action bump: c[0] == 0 => next.c[0] == 1\nforbid false\n"))
+        both = run_cli("structure", str(ints), "--checks", "none", "--symmetry", "c[0]:c[1],e[0]:e[1]")
+        self.assertEqual(both.returncode, 1, both.stdout + both.stderr)
+        self.assertIn("ASYMMETRIC: c[0]:c[1],e[0]:e[1] (component Trans: ", both.stdout)
+        for st in (json.loads(m.group(0)) for m in _STATE_RE.finditer(both.stdout)):
+            self.assertEqual(set(st), {"c[0]", "c[1]", "e[0]", "e[1]"})
+
+    def test_unresolvable_and_internal_names_exit_2(self) -> None:
+        declared = "(declared: lock(alice), lock(bob), unlock(alice), unlock(bob))"
+        for args, msg in (
+            (["--actions", "lock(zed)"], f"unknown action 'lock(zed)' in --actions {declared}"),
+            (["--actions", "lock"], f"unknown action 'lock' in --actions {declared}"),
+            (["--actions", "@a0.0"], f"unknown action '@a0.0' in --actions {declared}"),
+            # A comma inside brackets does not split the entry.
+            (["--actions", "lock(alice,bob)"], f"unknown action 'lock(alice,bob)' in --actions {declared}"),
+            (["--actions", "lock(alice"], "invalid --actions entry 'lock(alice': unbalanced brackets"),
+            (["--actions", "lock(alice]"], "invalid --actions entry 'lock(alice]': unbalanced brackets"),
+            (["--actions", "lock(alice))"], "invalid --actions entry 'lock(alice))': unbalanced brackets"),
+            (["--symmetry", "@0.0:@0.1"], "--symmetry: unknown state variable '@0.0'"),
+            (["--symmetry", "locked[alice]:locked[zed]"], "--symmetry: unknown state variable 'locked[zed]'"),
+            (["--symmetry", "locked[alice,bob]:busy"], "--symmetry: unknown state variable 'locked[alice,bob]'"),
+            (["--symmetry", "locked[alice:locked[bob]"],
+             "invalid --symmetry spec 'locked[alice:locked[bob]': unbalanced brackets"),
+            (["--terminal", "@0.0"], "--terminal: '@0.0' is an internal name and cannot be written in an "
+                                     "expression; write a map cell as `m[key]`"),
+            (["--terminal", "locked[zed]"], "Key 'zed' in 'locked[zed]' is not a key of map 'locked'"),
+            (["--conserve", "locked[alice] + 1"],
+             "Arithmetic/ordered comparison is only supported on `int` variables, not bool 'locked[alice]'"),
+        ):
+            with self.subTest(args=args):
+                proc = run_cli("structure", str(self.spec), "--checks", "none", *args)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertEqual(proc.stdout, "")
+                self.assertIn(msg, proc.stderr)
+
+    def test_cli_expressions_name_map_cells(self) -> None:
+        proc = run_cli("structure", str(self.spec), "--checks", "none", "--monotone", "locked[alice]")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("[structure] monotone: VIOLATION (monotone): locked[alice] (action unlock(alice): true -> false; "
+                      "s0 = {\"busy\": false, \"locked[alice]\": true, \"locked[bob]\": false}, "
+                      "s1 = {\"busy\": false, \"locked[alice]\": false, \"locked[bob]\": false})", proc.stdout)
+        term = run_cli("structure", str(self.spec), "--checks", "scc", "--terminal", "locked[alice] and locked[bob]")
+        self.assertEqual(term.returncode, 0, term.stdout + term.stderr)
+
+    def test_bracket_split_is_comma_split_without_brackets(self) -> None:
+        for raw in ("a", "a,b", " a , b ", "a,,b", ",", "", "a:b,c:d", "x y,z"):
+            self.assertEqual(structure_audit._split_top_level(raw), raw.split(","))
+        self.assertEqual(structure_audit._split_top_level("m[a,b]:m[b,a],mv(a,b)"), ["m[a,b]:m[b,a]", "mv(a,b)"])
+        for raw in ("(", "]", "(]", "[)", "a(b", "a)b("):
+            self.assertIsNone(structure_audit._split_top_level(raw))
 
 
 if __name__ == "__main__":

@@ -522,7 +522,6 @@ class EndToEndTest(unittest.TestCase):
             s = str(spec)
             for name, argv in {
                 "meta": ["meta", s],
-                "structure": ["structure", s],
                 "refine": ["refine", s, s, str(empty)],
                 "conformance": ["conformance", "--export-contracts", str(Path(tmp) / "c.json"), s],
                 "trace refine": ["trace", "refine", s, str(obs), str(trace)],
