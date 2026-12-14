@@ -626,7 +626,6 @@ class XryMapsCliParityTest(unittest.TestCase):
             for cmd, args in (
                 ("refine", ["refine", str(spec), str(plain), str(mapping)]),
                 ("refine", ["refine", str(plain), str(spec), str(mapping)]),
-                ("structure", ["structure", str(spec)]),
             ):
                 with self.subTest(args=args):
                     rs = _run_rs(rs_bin, args)
@@ -677,6 +676,85 @@ class DomainNewNameWarningTest(unittest.TestCase):
                             self.assertEqual(warn, [])
                     outs[impl] = [ln.replace(str(t / f"{impl}-"), "<dest>-") for ln in warn]
                 self.assertEqual(outs["python"], outs["native"])
+
+
+class StructureMapsCliParityTest(unittest.TestCase):
+    """Issue #119: `xiryu structure` on map / set / indexed-action specs is byte-identical (stdout, stderr,
+    exit code) between the native binary, xiryu.py with the Rust forge and xiryu.py without it, for every
+    check, --actions / --symmetry by public name, and every refusal (unresolvable or internal names,
+    unbalanced brackets)."""
+
+    SPECS = {
+        "locks": _MAP_VERDICT_SPECS["verified"],
+        "mixed": (
+            "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\n"
+            "var flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\n"
+            "action drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\n"
+            "forbid c[-1] == 2 and s[b]\n"
+        ),
+        "ltl": _MAP_VERDICT_SPECS["lasso"],
+    }
+    ARGS = (
+        [],
+        ["--strict"],
+        ["--checks", "commutativity", "--actions", "lock(alice),unlock(bob)"],
+        ["--checks", "determinism", "--actions", "lock(alice)", "--actions", " unlock(carol) "],
+        ["--checks", "none", "--symmetry", "locked[alice]:locked[bob]", "--symmetry", "locked[alice]:busy"],
+        ["--checks", "none", "--monotone", "locked[alice]", "--conserve", "0"],
+        ["--checks", "scc", "--terminal", "locked[alice] and locked[bob]"],
+        # refusals (from here on): a name is its exact public spelling
+        ["--checks", "none", "--symmetry", "locked[alice]:locked[bob],locked[ carol ]:busy"],
+        ["--actions", "lock(zed)"], ["--actions", "@a0.0"], ["--actions", "lock(alice,bob)"],
+        ["--actions", "lock(alice"], ["--actions", "lock(alice))"], ["--actions", "lock(alice),,unlock(bob)"],
+        ["--checks", "none", "--symmetry", "@0.0:@0.1"], ["--checks", "none", "--symmetry", "locked[alice,bob]:busy"],
+        ["--checks", "none", "--symmetry", "locked[alice:locked[bob]"],
+        ["--checks", "none", "--symmetry", "locked[alice]:locked[zed]"],
+        ["--checks", "none", "--terminal", "@0.0 or busy"], ["--checks", "none", "--terminal", "locked[zed]"],
+        ["--checks", "none", "--conserve", "locked[alice] + 1"], ["--checks", "none", "--monotone", "busy and"],
+    )
+    MIXED_ARGS = (
+        [],
+        ["--actions", "inc(-1),drop(a),raise"],
+        ["--checks", "none", "--symmetry", "c[-1]:c[1],e[-1]:e[1]", "--conserve", "c[-1] + c[0] + c[1]",
+         "--monotone", "c[0]"],
+        ["--checks", "none", "--symmetry", "s[a]:s[b]"],
+        ["--checks", "none", "--symmetry", "c[ -1 ]:c[1]"],
+        # refusals (from here on)
+        ["--actions", "inc(-01)"], ["--checks", "none", "--symmetry", "c[-01]:c[1]"],
+    )
+
+    def _three_way(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        rs = _run_rs(_find_native_xiryu(), args)
+        for backend in ("rust", "python"):
+            py = _run_py_backend(args, backend)
+            self.assertEqual(
+                (rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr),
+                f"native vs xiryu.py ({backend} forge) for {args!r}",
+            )
+        return rs
+
+    def test_structure_on_map_specs_is_identical(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            paths = {}
+            for name, text in self.SPECS.items():
+                paths[name] = Path(td) / f"{name}.xry"
+                paths[name].write_text(text, encoding="utf-8")
+            codes = {}
+            for name, arg_list in (("locks", self.ARGS), ("mixed", self.MIXED_ARGS), ("ltl", ([],))):
+                for args in arg_list:
+                    with self.subTest(spec=name, args=args):
+                        rs = self._three_way(["structure", str(paths[name]), *args])
+                        codes[(name, tuple(args))] = rs.returncode
+                        if rs.returncode == 2:
+                            self.assertEqual(rs.stdout, "")
+                            self.assertTrue(rs.stderr.startswith("[xiryu] "), rs.stderr)
+                        else:
+                            self.assertEqual(rs.stderr, "")
+                            self.assertNotIn("does not support", rs.stdout)
+            # Every refusal is exit 2 with no verdict; the audits themselves give a verdict.
+            self.assertEqual({k: v for k, v in codes.items() if v == 2}.keys(),
+                             {("locks", tuple(a)) for a in self.ARGS[7:]}
+                             | {("mixed", tuple(a)) for a in self.MIXED_ARGS[5:]})
 
 if __name__ == "__main__":
     unittest.main()
