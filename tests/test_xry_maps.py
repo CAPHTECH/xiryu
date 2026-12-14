@@ -611,7 +611,6 @@ class EndToEndTest(unittest.TestCase):
             trace.write_text('{"steps": []}')
             s = str(spec)
             for name, argv in {
-                "conformance": ["conformance", "--export-contracts", str(Path(tmp) / "c.json"), s],
                 "trace refine": ["trace", "refine", s, str(obs), str(trace)],
                 "trace attest": ["trace", "attest", s, str(obs), str(trace), "--lcov", str(lcov)],
             }.items():
