@@ -106,7 +106,7 @@ exit codes.
 
 ### Requirements
 * OS: Linux (`x86_64` / `aarch64`), macOS on Apple Silicon (`arm64`), or native Windows (`x86_64-pc-windows-msvc` — core `.xry`, declarative `.toml` DSFLs, `tt_bridge`, and bounded live Python DSFLs supported; on Windows, **WSL2 (Ubuntu/Debian)** remains recommended if you need `apt install cadical`, `install.sh`, `fork`-parallel Python DSFL gates, or HMAC gate caching)
-* On Windows, the four Rust executables in the v0.3.3 x86_64 archive require `VCRUNTIME140.dll` (Microsoft Visual C++ runtime).
+* On Windows, the four Rust executables in the v0.3.3 and v0.3.4 x86_64 archives require `VCRUNTIME140.dll` (Microsoft Visual C++ runtime).
 * Python 3.11+ (standard library only; no `pip` dependencies): only for `python3 xiryu.py`, for the commands the native binary delegates to it, and for the test suite. The native binary from the release archive needs no Python.
 * CaDiCaL SAT solver — **bundled** in the single release archive (`mise`, `install.sh --prebuilt`, `install.ps1`): `cadical` (pinned revision, MIT, see `THIRD_PARTY_LICENSES`) ships next to `xiryu`, so nothing else to install. Otherwise: `brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu, or `cadical.exe` on Windows
   * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` (`cadical.exe`) in the same directory as the running native `xiryu` / `xiryu-forge` binary (the Python runner: next to the resolved `xiryu-kernel`), then for `cadical` on `PATH`

@@ -4,6 +4,18 @@
 one archive per supported platform (#24, #34). This page records the results and the remaining
 registry, signing and clean-machine checks.
 
+## Published v0.3.4 results
+
+The [QA run](https://github.com/CAPHTECH/xiryu/actions/runs/49178515123) passed all 12 jobs for
+[`c03e09a`](https://github.com/CAPHTECH/xiryu/commit/c03e09aebffd8506103887d2f9ab01a678357e49).
+The [release run](https://github.com/CAPHTECH/xiryu/actions/runs/49183416246) built and published
+all four archives in §2 and `SHA256SUMS.txt`. On Linux x86_64, the four downloaded archives passed
+`sha256sum -c SHA256SUMS.txt` and `packaging/package_release.py verify` against that tag.
+The Linux x86_64 archive also passed `package_release.py smoke --version 0.3.4`, and `file` reported
+all five of its binaries as statically linked. `objdump -p` showed the same Windows DLL imports as in
+v0.3.3 (§2). The [mise and Guard Action run](https://github.com/CAPHTECH/xiryu/actions/runs/49185600062)
+passed all five jobs (§3).
+
 ## Published v0.3.3 results
 
 The [QA run](https://github.com/CAPHTECH/xiryu/actions/runs/49098894668) passed for
@@ -131,7 +143,7 @@ Checks after the release is published. Run them from the root of a checkout of t
 tag, because `verify` compares the archived notice files with the checkout's:
 
 ```bash
-TAG=v0.3.3
+TAG=v0.3.4
 REPO_DIR="$PWD"                            # checkout of $TAG
 REL=/tmp/xiryu-rel
 mkdir -p "$REL"
@@ -148,7 +160,7 @@ Then on each platform (host matching the archive), still from the checkout root.
 
 ```bash
 python3 packaging/package_release.py smoke "$REL/xiryu-<platform>.tar.gz" \
-  --examples examples --version 0.3.3
+  --examples examples --version 0.3.4
 ```
 
 `smoke` runs the protocol handshakes, `xiryu --version` (with `--version` it also compares the
@@ -171,17 +183,26 @@ Per-platform extras:
   `dumpbin /dependents xiryu.exe cadical.exe` (VS developer prompt) or
   `objdump -p *.exe | grep 'DLL Name'` (MSYS2). In the published v0.3.3 ZIP, `objdump -p`
   showed that `xiryu.exe`, `xiryu-forge.exe`, `xiryu-kernel.exe` and `xiryu-tt.exe` all
-  directly import `VCRUNTIME140.dll`. The direct imports of `cadical.exe` were limited to
+  directly import `VCRUNTIME140.dll`. The v0.3.4 ZIP showed the same imports. The direct imports of `cadical.exe` were limited to
   `KERNEL32.dll` and `api-ms-win-crt-*.dll`. Static linkage of MinGW runtime components
   remains unverified [U]. Startup in Windows Sandbox or a fresh VM also remains unverified [U].
 - **install.sh** (Linux, macOS): `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh -s -- --prebuilt`.
   Without `--ref`, it downloads from `releases/latest/download`. Expect the log line for the
   single archive, not "using legacy split archives".
-- **install.ps1** (Windows): `.\install.ps1 -Prebuilt -Ref v0.3.3` (without `-Prebuilt`, a checkout
+- **install.ps1** (Windows): `.\install.ps1 -Prebuilt -Ref v0.3.4` (without `-Prebuilt`, a checkout
   with `cargo` builds from source instead, `install.ps1` line 144); expect
-  `Verified native Windows CLI: xiryu 0.3.3`.
+  `Verified native Windows CLI: xiryu 0.3.4`.
 
 ## 3. mise on real machines (Linux / macOS / Windows)
+
+For v0.3.4, [run 49185600062](https://github.com/CAPHTECH/xiryu/actions/runs/49185600062) passed all
+five jobs. The [test workflow](https://github.com/CAPHTECH/xiryu/blob/1191b057c58a6068d759e05747708af17cf9a776/.github/workflows/guard-action.yml)
+is the v0.3.3 workflow with the version changed to 0.3.4. It checked out `v0.3.4` and ran
+`mise use -v github:CAPHTECH/xiryu@0.3.4` with mise 2026.10.13. On all four runners in the table below,
+the seven installed files matched the archive, `policy.xry` gave VERIFIED (0) and `violation.xry` gave
+VIOLATION (1). mise again logged `using GitHub API digest for checksum verification`.
+
+The v0.3.3 results follow.
 
 [Run 49104325867](https://github.com/CAPHTECH/xiryu/actions/runs/49104325867) passed all five jobs.
 The [test workflow](https://github.com/CAPHTECH/xiryu/blob/84d6746c7b32dc5bb44b40ed22bc186ea1fde72a/.github/workflows/guard-action.yml)
@@ -424,6 +445,7 @@ Then update the README's "macOS Gatekeeper" section (owner).
       MSYS2 mingw-w64 commit, winpthreads).
 - [x] Publish `v0.3.3` and verify the four archives and checksums (§2).
 - [x] Check the GitHub backend of mise on all four hosted platforms (§3).
+- [x] Publish `v0.3.4`, verify the four archives and checksums (§2) and repeat the mise check (§3).
 - [ ] Complete the remaining manual checks in §2, including a browser download on macOS and a clean Windows installation.
 - [ ] Local aqua check, then the aqua-registry PR, then the mise registry PR (§4).
 - [ ] Apple Developer ID certificate + API key, secrets (§5.1), the `release.yml` steps (§5.2),
