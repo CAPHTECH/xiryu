@@ -1987,6 +1987,53 @@ mod ast_nodes_tests {
         fields.push(("ast_nodes".to_string(), parse_json(r#"[["const",true]]"#).unwrap()));
     }
 
+    /// The containers whose reservation is charged hold exactly that many slots: none grows past
+    /// its charge while it is filled.
+    #[test]
+    fn root_containers_are_allocated_as_charged() {
+        let k = 1000usize; // not a power of two, so a growing `Vec` would end with spare capacity
+        let refs = Json::Array(vec![Json::Int(0); k]);
+        let pairs = Json::Array(vec![Json::Array(vec![Json::Int(0), Json::Int(0)]); k]);
+        let mut j = parse_json(SPEC).unwrap();
+        with_table(&mut j);
+        for key in ["inits", "rules", "transitions", "forbids", "eventuallies", "justices"] {
+            set(&mut j, key, refs.clone());
+        }
+        for key in ["always_eventuallies", "compassions"] {
+            set(&mut j, key, pairs.clone());
+        }
+        let spec = Spec::from_json(&j).unwrap();
+        for (key, v) in [
+            ("inits", &spec.inits),
+            ("rules", &spec.rules),
+            ("transitions", &spec.transitions),
+            ("forbids", &spec.forbids),
+            ("eventuallies", &spec.eventuallies),
+            ("justices", &spec.justices),
+        ] {
+            assert_eq!((v.len(), v.capacity()), (k, k), "{key}");
+        }
+        for (key, v) in [("always_eventuallies", &spec.always_eventuallies), ("compassions", &spec.compassions)] {
+            assert_eq!((v.len(), v.capacity()), (k, k), "{key}");
+        }
+
+        let mut j = parse_json(SEM).unwrap();
+        with_table(&mut j);
+        for key in ["eventuallies", "justices"] {
+            set(&mut j, key, refs.clone());
+        }
+        for key in ["always_eventuallies", "compassions"] {
+            set(&mut j, key, pairs.clone());
+        }
+        let sem = crate::tv::BSemantics::from_json(&j).unwrap();
+        for (key, v) in [("eventuallies", &sem.eventuallies), ("justices", &sem.justices)] {
+            assert_eq!((v.len(), v.capacity()), (k, k), "{key}");
+        }
+        for (key, v) in [("always_eventuallies", &sem.always_eventuallies), ("compassions", &sem.compassions)] {
+            assert_eq!((v.len(), v.capacity()), (k, k), "{key}");
+        }
+    }
+
     /// Smallest budget with which `decode` succeeds (it is monotone in the budget).
     fn min_budget(decode: impl Fn(usize) -> bool) -> usize {
         let (mut lo, mut hi) = (0usize, 1usize << 30);

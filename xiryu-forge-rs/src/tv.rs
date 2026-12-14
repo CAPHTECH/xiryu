@@ -268,9 +268,12 @@ impl BSemantics {
                 .and_then(Json::as_array)
                 .ok_or_else(|| format!("missing sem.{key}"))?;
             charge_reservation(tab, "BExpr", arr.len(), std::mem::size_of::<BExpr>())?;
-            arr.iter()
-                .map(|x| dec(x, &var_by_name, &vars, &trans_names, 2))
-                .collect()
+            // Exactly the charged reservation (`collect` into a `Result` may grow past it).
+            let mut out = Vec::with_capacity(arr.len());
+            for x in arr {
+                out.push(dec(x, &var_by_name, &vars, &trans_names, 2)?);
+            }
+            Ok(out)
         };
         let parse_pairs = |key: &str| -> Result<Vec<(BExpr, BExpr)>, String> {
             let arr = j
