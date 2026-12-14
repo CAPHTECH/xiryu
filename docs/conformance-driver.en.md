@@ -33,6 +33,12 @@ The protocol is JSON lines. Each request and each answer is one UTF-8 JSON objec
 | `{"op":"step","action":"book"}` | `{"outcome":"applied"\|"rejected"\|"error","state":<raw JSON>,"detail":"..."}` (`state` may be omitted only with `error`; `detail` is optional) |
 | `{"op":"parallel","actions":["book","book"]}` | `{"results":[{"outcome":...,"detail":...}, ...],"state":<raw JSON>}` (one result per action, in request order) |
 
+**Names.** Action names on the protocol are the spec's public names. For a spec with maps (Issue #119) an
+instance of an indexed action `action lock(k in locked)` is `lock(alice)` in the handshake `actions`, in
+`step` / `parallel` requests and in the `env` answer; the driver never sends an internal name such as `@a0.0`.
+A name in `env` that is not a public action name of the spec (an internal name, an unknown key, a bare
+template name such as `lock`) is a protocol violation (exit 2, no verdict).
+
 For `parallel`, the implementation should start all the requests together, for example behind a barrier, and answer with the state reached after all of them finish. It is sent only if the handshake declared `"parallel": true`.
 
 ## Action roles: `#: x.conformance.role:`
@@ -49,11 +55,13 @@ action close: open => not next.open
 | `internal` | yes: internal progress the implementation exposes as a request, such as a worker tick |
 | `env` | only if the handshake lists the action in `env` (timeouts, failures, clock). Every other `env` action is listed as `UNDRIVEN_ENV` in the report, and in `unmodeled` |
 
+A role written on an indexed action applies to every instance (`#:` annotations on the template are inherited).
+
 Issue #29 writes the role as `#: role:`. In the existing `#:` annotation reader, `role:` is a reserved key that is rejected with `ANNOTATION ERROR` (exit 2). `trace check`, `trace refine` and the other commands depend on that, so #80 retains `#: x.conformance.role:` as the supported spelling. A value other than `input` / `internal` / `env` is an error (exit 2).
 
 ## What is checked
 
-The answers are projected through `obs.toml` exactly as in `trace refine`: the same fail-closed projection, ghosts, `hidden` belief states, and `rank`. The reset state must satisfy `init` (`--no-check-init` skips this). Every state must satisfy `assume` / `rule`.
+The answers are projected through `obs.toml` exactly as in `trace refine`: the same fail-closed projection, ghosts, `hidden` belief states, and `rank`. With maps, `[map]` keys and `hidden` name each cell publicly (`"locked[alice]" = "$.locks.alice"`); an internal name (`@0.0`) is an undeclared variable (exit 2). The reset state must satisfy `init` (`--no-check-init` skips this). Every state must satisfy `assume` / `rule`.
 
 | Answer | Required | Violation |
 | :--- | :--- | :--- |
@@ -99,6 +107,9 @@ These are the same notions that `xiryu structure` audits with SAT, decided here 
 - `violation` (reason code, episode, step, detail, observed abstract state, belief sample, episode log)
 - `implementation_exit_code`
 
+Every action and variable name in the report (`roles`, `handshake.env`, `undriven_env`, `coverage`, the
+`observed` and belief-sample keys, the log's `action` / `actions` / `linearization`, `detail`) is a public name.
+
 ## Static contract export (`--export-contracts`)
 
 `conformance SPEC --export-contracts PATH|-` runs nothing. It writes `xiryu-contracts/v1`, a language-independent JSON document with these parts:
@@ -106,6 +117,14 @@ These are the same notions that `xiryu structure` audits with SAT, decided here 
 - the variables and their domains;
 - `init`, `assume`, `trans` and `forbid`, each with its source text, location and a JSON AST. A `forbid` AST is the bad-state predicate, so an `invariant` is negated;
 - for every action: its role, `pre` (the guard) and `post` (the effect, including the frame), each as source text plus a JSON AST, and the `writes`, `reads` and `frame` variable lists.
+
+With maps (Issue #119) every name is public. Each cell is a variable (`locked[alice]`); a `map` / `set` default
+adds one `init` item per cell whose `text`, `file` and `line` are those of the declaration and whose `default_of`
+names the map; explicit `init` lines keep their own text and line. Each instance of an indexed action is one
+contract named `lock(alice)` with the template's `file`, `line` and `pre` / `post` text, plus `template` (`lock`)
+and `binding` (`{"k": "alice"}`, the key the template's parameter stands for); its ASTs and variable lists are the
+instance's own. Items are matched to source lines through the spec's origin tables, never by position alone; a
+mismatch is an internal error (exit 2, no export).
 
 AST nodes are `{"const": b}`, `{"var": v, "next": bool}` (a bool variable), `{"var": v, "next": bool, "eq": value}` (an enum or int value), `{"not": n}`, `{"and": [...]}`, `{"or": [...]}`, `{"implies": [l, r]}`, `{"iff": [l, r]}` and `{"action_taken": name}`. Int comparisons appear lowered to value literals, the same relation that `check` encodes.
 

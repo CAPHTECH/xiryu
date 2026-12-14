@@ -762,5 +762,252 @@ class ExportContractsTest(unittest.TestCase):
                 self.assertEqual(_eval_json(item["ast"], s, None), domain_tv._eval_a(ast, s, None))
 
 
+
+# ------------------------------------------------------------------ maps (Issue #119)
+# Every expected value below is enumerated by hand from the unexpanded spec text; the product's
+# name tables are never used to build an expectation.
+MAP_SPEC = """\
+mode bmc
+steps 4
+# lock table
+#: Lock table.
+map locked : alice | bob -> bool = false
+set seen : 1..2 = {2}
+var busy
+init not busy
+#: Take a lock.
+#: x.conformance.role: env
+action lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy
+#: Release.
+#: x.conformance.role: internal
+action unlock(k in locked): locked[k] => not next.locked[k] and not next.busy
+forbid locked[alice] and locked[bob]
+"""
+MAP_VARS = ["locked[alice]", "locked[bob]", "seen[1]", "seen[2]", "busy"]
+MAP_ACTIONS = ["lock(alice)", "lock(bob)", "unlock(alice)", "unlock(bob)"]
+
+
+def _lit(var, positive=True):
+    j = {"var": var, "next": False}
+    return j if positive else {"not": j}
+
+
+class MapContractExportTest(unittest.TestCase):
+    def export(self, text: str = MAP_SPEC) -> dict:
+        with tempfile.TemporaryDirectory() as td:
+            spec = Path(td) / "locks.xry"
+            spec.write_text(text, encoding="utf-8")
+            p = _cli(str(spec), "--export-contracts", "-")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return json.loads(p.stdout)
+
+    def test_names_lines_roles_and_default_inits(self):
+        doc = self.export()
+        self.assertEqual([v["name"] for v in doc["variables"]], MAP_VARS)
+        self.assertEqual(
+            [(i["text"], i["line"], i.get("default_of"), i["ast"]) for i in doc["init"]],
+            [
+                ("not busy", 8, None, _lit("busy", False)),
+                ("map locked : alice | bob -> bool = false", 5, "locked", _lit("locked[alice]", False)),
+                ("map locked : alice | bob -> bool = false", 5, "locked", _lit("locked[bob]", False)),
+                ("set seen : 1..2 = {2}", 6, "seen", _lit("seen[1]", False)),
+                ("set seen : 1..2 = {2}", 6, "seen", _lit("seen[2]")),
+            ],
+        )
+        got = {a["name"]: (a["role"], a["line"], a["template"], a["binding"], a["pre"]["text"], a["writes"],
+                           a["reads"], a["frame"]) for a in doc["actions"]}
+        lock_pre = "not locked[k] and not busy"
+        unlock_pre = "locked[k]"
+        self.assertEqual(list(got), MAP_ACTIONS)
+        self.assertEqual(got, {
+            "lock(alice)": ("env", 11, "lock", {"k": "alice"}, lock_pre, ["locked[alice]", "busy"],
+                            ["locked[alice]", "busy"], ["locked[bob]", "seen[1]", "seen[2]"]),
+            "lock(bob)": ("env", 11, "lock", {"k": "bob"}, lock_pre, ["locked[bob]", "busy"],
+                          ["locked[bob]", "busy"], ["locked[alice]", "seen[1]", "seen[2]"]),
+            "unlock(alice)": ("internal", 14, "unlock", {"k": "alice"}, unlock_pre, ["locked[alice]", "busy"],
+                              ["locked[alice]"], ["locked[bob]", "seen[1]", "seen[2]"]),
+            "unlock(bob)": ("internal", 14, "unlock", {"k": "bob"}, unlock_pre, ["locked[bob]", "busy"],
+                            ["locked[bob]"], ["locked[alice]", "seen[1]", "seen[2]"]),
+        })
+        self.assertEqual([(f["text"], f["line"]) for f in doc["forbid"]], [("locked[alice] and locked[bob]", 15)])
+        self.assertNotIn("@", json.dumps({k: v for k, v in doc.items() if k not in ("assurance", "semantics")}))
+
+    def test_exported_relations_per_public_name(self):
+        """Evaluate each instance's AST on every state pair against a hand-written relation."""
+        doc = self.export()
+        acts = {a["name"]: a for a in doc["actions"]}
+        states = [dict(zip(MAP_VARS, c)) for c in itertools.product([False, True], repeat=len(MAP_VARS))]
+
+        def same(s, s2, keep):
+            return all(s[v] == s2[v] for v in keep)
+
+        for key, other in (("alice", "bob"), ("bob", "alice")):
+            mine, theirs = f"locked[{key}]", f"locked[{other}]"
+            frame = [theirs, "seen[1]", "seen[2]"]
+            rel = {
+                f"lock({key})": (lambda s, m=mine: not s[m] and not s["busy"],
+                                 lambda s, s2, m=mine, f=frame: s2[m] and s2["busy"] and same(s, s2, f)),
+                f"unlock({key})": (lambda s, m=mine: s[m],
+                                   lambda s, s2, m=mine, f=frame: not s2[m] and not s2["busy"] and same(s, s2, f)),
+            }
+            for name, (pre, post) in rel.items():
+                with self.subTest(action=name):
+                    for s in states:
+                        self.assertEqual(_eval_json(acts[name]["pre"]["ast"], s, None), pre(s))
+                        for s2 in states:
+                            self.assertEqual(_eval_json(acts[name]["post"]["ast"], s, s2), post(s, s2))
+
+    def test_role_is_not_defaulted_without_annotation(self):
+        doc = self.export(MAP_SPEC.replace("#: Release.\n#: x.conformance.role: internal\n", ""))
+        self.assertEqual({a["name"]: a["role"] for a in doc["actions"]},
+                         {"lock(alice)": "env", "lock(bob)": "env", "unlock(alice)": "input", "unlock(bob)": "input"})
+
+    def test_include_and_int_keys(self):
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "decls.xry").write_text("map n : -1..0 -> 0..1 = 1\n", encoding="utf-8")
+            spec = Path(td) / "main.xry"
+            spec.write_text("mode bmc\nsteps 2\ninclude decls.xry\ninit n[0] == 1\n"
+                            "action dec(k in n): n[k] == 1 => next.n[k] == 0\nforbid false\n", encoding="utf-8")
+            p = _cli(str(spec), "--export-contracts", "-")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            doc = json.loads(p.stdout)
+        self.assertEqual([v["name"] for v in doc["variables"]], ["n[-1]", "n[0]"])
+        self.assertEqual([(i["file"], i["line"], i.get("default_of")) for i in doc["init"]],
+                         [("main.xry", 4, None), ("decls.xry", 1, "n"), ("decls.xry", 1, "n")])
+        self.assertEqual([(a["name"], a["file"], a["line"], a["binding"]) for a in doc["actions"]],
+                         [("dec(-1)", "main.xry", 5, {"k": -1}), ("dec(0)", "main.xry", 5, {"k": 0})])
+
+
+MAP_OBS = """\
+schema = "xiryu-obs/v1"
+[map]
+"locked[alice]" = "$.locks.alice"
+"locked[bob]" = "$.locks.bob"
+"seen[1]" = "$.seen.one"
+"seen[2]" = "$.seen.two"
+busy = "$.busy"
+"""
+
+# A fake implementation of MAP_SPEC. Every request line it receives is appended to argv[2].
+_MAP_IMPL = textwrap.dedent(r"""
+    import json, sys
+    MODE, LOG = sys.argv[1], sys.argv[2]
+    ENV = {"correct": ["lock(alice)", "lock(bob)"], "internal_env": ["@a0.0"], "unknown_env": ["lock(carol)"],
+           "template_env": ["lock"], "wrong_key": ["lock(alice)", "lock(bob)"],
+           "parallel": ["lock(alice)", "lock(bob)"]}[MODE]
+    st = {}
+    def reset():
+        st.clear(); st.update({"locks": {"alice": False, "bob": False}, "seen": {"one": False, "two": True},
+                               "busy": False})
+    def fire(action):
+        name, key = action.rstrip(")").split("(")
+        if MODE == "wrong_key" and name == "lock":
+            key = {"alice": "bob", "bob": "alice"}[key]
+        if name == "lock" and not st["locks"][key] and not st["busy"]:
+            st["locks"][key] = True; st["busy"] = True; return "applied"
+        if name == "unlock" and st["locks"][key]:
+            st["locks"][key] = False; st["busy"] = False; return "applied"
+        return "rejected"
+    for line in sys.stdin:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(line)
+        req = json.loads(line)
+        if req["op"] == "handshake":
+            out = {"protocol": "xiryu-stdio/v1", "env": ENV, "parallel": MODE == "parallel"}
+        elif req["op"] == "reset":
+            reset(); out = {"state": st}
+        elif req["op"] == "parallel":
+            out = {"results": [{"outcome": fire(a)} for a in req["actions"]], "state": st}
+        else:
+            out = {"outcome": fire(req["action"]), "state": st}
+        sys.stdout.write(json.dumps(out) + "\n"); sys.stdout.flush()
+""")
+
+
+class MapStdioTest(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._td.name)
+        (self.tmp / "locks.xry").write_text(MAP_SPEC, encoding="utf-8")
+        (self.tmp / "obs.toml").write_text(MAP_OBS, encoding="utf-8")
+        (self.tmp / "impl.py").write_text(_MAP_IMPL, encoding="utf-8")
+        self.log = self.tmp / "wire.jsonl"
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def run_mode(self, mode: str, *extra: str) -> subprocess.CompletedProcess[str]:
+        return _cli(str(self.tmp / "locks.xry"), str(self.tmp / "obs.toml"),
+                    "--cmd", _cmd(sys.executable, self.tmp / "impl.py", mode, self.log), "--json", *extra)
+
+    def wire(self) -> list[dict]:
+        return [json.loads(x) for x in self.log.read_text(encoding="utf-8").splitlines()]
+
+    def test_round_trip_in_public_names(self):
+        p = self.run_mode("correct", "--episodes", "6", "--depth", "6")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        rep = json.loads(p.stdout)
+        self.assertEqual(rep["status"], "CONFORMS")
+        wire = self.wire()
+        self.assertEqual(wire[0]["actions"], [
+            {"name": "lock(alice)", "role": "env"}, {"name": "lock(bob)", "role": "env"},
+            {"name": "unlock(alice)", "role": "internal"}, {"name": "unlock(bob)", "role": "internal"},
+        ])
+        steps = [r["action"] for r in wire if r["op"] == "step"]
+        self.assertTrue(steps)
+        self.assertTrue(set(steps) <= set(MAP_ACTIONS), steps)
+        self.assertNotIn("@", "".join(json.dumps(r) for r in wire))
+        # Per public name: the report's counts are exactly the requests sent under that name.
+        self.assertEqual(rep["roles"], {"lock(alice)": "env", "lock(bob)": "env",
+                                        "unlock(alice)": "internal", "unlock(bob)": "internal"})
+        self.assertEqual(rep["handshake"]["env"], ["lock(alice)", "lock(bob)"])
+        self.assertEqual(rep["undriven_env"], [])
+        self.assertEqual({a: c["attempted"] for a, c in rep["coverage"]["actions"].items()},
+                         {a: steps.count(a) for a in MAP_ACTIONS})
+        self.assertEqual(sum(c["applied"] for c in rep["coverage"]["actions"].values()), rep["stats"]["applied"])
+
+    def test_parallel_requests_and_pairs_in_public_names(self):
+        p = self.run_mode("parallel", "--episodes", "6", "--depth", "4", "--parallel-rate", "1")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        rep = json.loads(p.stdout)
+        fired = [tuple(r["actions"]) for r in self.wire() if r["op"] == "parallel"]
+        self.assertTrue(fired)
+        self.assertTrue(all(set(f) <= set(MAP_ACTIONS) for f in fired), fired)
+        pairs = {tuple(x["pair"]): x["fired"] for x in rep["coverage"]["parallel_pairs"]}
+        self.assertTrue(all(set(k) <= set(MAP_ACTIONS) for k in pairs), pairs)
+        self.assertEqual({k: v for k, v in pairs.items() if v}, {k: fired.count(k) for k in set(fired)})
+
+    def test_wrong_key_is_a_violation_reported_in_public_names(self):
+        p = self.run_mode("wrong_key", "--episodes", "4", "--depth", "4")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        v = json.loads(p.stdout)["violation"]
+        self.assertEqual(v["reason_code"], "EFFECT_MISMATCH")
+        last = v["log"][-1]
+        self.assertIn(last["action"], ("lock(alice)", "lock(bob)"))
+        # The implementation locked the other key: the observed state, per public name, is exactly that.
+        other = "bob" if last["action"] == "lock(alice)" else "alice"
+        self.assertEqual(v["observed"], {"locked[alice]": other == "alice", "locked[bob]": other == "bob",
+                                         "seen[1]": False, "seen[2]": True, "busy": True})
+        self.assertIn(f"`{last['action']}` effect", v["detail"])
+        self.assertTrue(all(set(s) == set(MAP_VARS) for s in v["prev_belief_sample"]))
+
+    def test_unresolvable_env_names_are_protocol_errors(self):
+        for mode, name in (("internal_env", "@a0.0"), ("unknown_env", "lock(carol)"), ("template_env", "lock")):
+            with self.subTest(mode=mode):
+                p = self.run_mode(mode)
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertIn(f"`env` names {name}, which are not env-role spec actions", p.stderr)
+
+    def test_obs_names_cells_publicly(self):
+        obs = self.tmp / "obs.toml"
+        obs.write_text(MAP_OBS.replace('"locked[alice]"', '"@0.0"'), encoding="utf-8")
+        p = self.run_mode("correct")
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("undeclared abstract variable '@0.0'", p.stderr)
+        obs.write_text(MAP_OBS.replace('"locked[bob]" = "$.locks.bob"\n', ""), encoding="utf-8")
+        p = self.run_mode("correct")
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("neither mapped nor `hidden`: locked[bob]", p.stderr)
+
 if __name__ == "__main__":
     unittest.main()
