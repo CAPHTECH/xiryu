@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::cnf::{
-    build_ltl_completeness_cnf, build_ltl_lasso_cnf, build_safety, sanity_cnf, CompiledCnf,
-    CompProp, Mode, Spec, Val,
+    build_ltl_completeness_cnf, build_ltl_lasso_cnf, build_safety, run_scoped_workers, sanity_cnf,
+    CompiledCnf, CompProp, Mode, Spec, Val,
 };
 use crate::json::Json;
 use crate::solver::{solve_and_certify, verify_kernel_protocol, SolveError, SolveOutcome, SolverConfig};
@@ -152,25 +152,21 @@ where
     let slots: Vec<Mutex<Option<Result<Option<VerifyOutput>, SolveError>>>> =
         (0..total).map(|_| Mutex::new(None)).collect();
 
-    std::thread::scope(|s| {
-        for _ in 0..workers {
-            s.spawn(|| loop {
-                let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-                if idx >= total {
-                    break;
-                }
-                if idx >= earliest_term.load(Ordering::Acquire) || cfg.is_cancelled() {
-                    break;
-                }
-                let res = build_and_eval(idx);
-                let is_non_unsat = matches!(&res, Ok(Some(_)) | Err(_));
-                if is_non_unsat {
-                    earliest_term.fetch_min(idx, Ordering::AcqRel);
-                }
-                if let Ok(mut guard) = slots[idx].lock() {
-                    *guard = Some(res);
-                }
-            });
+    run_scoped_workers(workers, || loop {
+        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+        if idx >= total {
+            break;
+        }
+        if idx >= earliest_term.load(Ordering::Acquire) || cfg.is_cancelled() {
+            break;
+        }
+        let res = build_and_eval(idx);
+        let is_non_unsat = matches!(&res, Ok(Some(_)) | Err(_));
+        if is_non_unsat {
+            earliest_term.fetch_min(idx, Ordering::AcqRel);
+        }
+        if let Ok(mut guard) = slots[idx].lock() {
+            *guard = Some(res);
         }
     });
 

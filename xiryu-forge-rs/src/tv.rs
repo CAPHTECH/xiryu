@@ -10,8 +10,9 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use crate::cnf::{
-    checked_vid, eval_ast, make_and, make_or, BoolAst, CompiledCnf, CnfEmitter, Decl, DeclKind,
-    EmitterEnv, Mode, Spec, Val,
+    charge_reservation, checked_vid, eval_ast, make_and, make_or, resolve_ast_node, run_scoped_workers,
+    AstNodes, BoolAst, CompiledCnf, CnfEmitter, Decl, DeclKind, EmitterEnv, Mode, Spec, Val,
+    MAX_AST_EXPANDED_BYTES,
 };
 use crate::json::Json;
 use crate::solver::{solve_and_certify, verify_kernel_protocol, SolveError, SolveOutcome, SolverConfig};
@@ -63,6 +64,22 @@ impl BExpr {
         vars: &[BVar],
         trans_names: Option<&[String]>,
     ) -> Result<Self, String> {
+        Self::from_json_in(j, var_by_name, vars, trans_names, None, 0, 0)
+    }
+
+    /// Inline tree or (protocol 9) a reference into the hash-consed `ast_nodes` table; see
+    /// [`AstNodes`]. `bound` / `depth` as in [`BoolAst::from_json_in`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_json_in<'a>(
+        j: &'a Json,
+        var_by_name: &HashMap<String, usize>,
+        vars: &[BVar],
+        trans_names: Option<&[String]>,
+        tab: Option<&AstNodes<'a>>,
+        bound: usize,
+        depth: usize,
+    ) -> Result<Self, String> {
+        let (j, bound) = resolve_ast_node("BExpr", j, tab, bound, depth, std::mem::size_of::<BExpr>())?;
         let arr = j
             .as_array()
             .ok_or_else(|| "BExpr node must be JSON array".to_string())?;
@@ -109,11 +126,14 @@ impl BExpr {
                     .ok_or_else(|| format!("unknown semantics transition {aname:?}"))?;
                 Ok(BExpr::Action(ai))
             }
-            "not" => Ok(BExpr::Not(Box::new(BExpr::from_json(
+            "not" => Ok(BExpr::Not(Box::new(BExpr::from_json_in(
                 arr.get(1).ok_or_else(|| "BExpr not missing sub".to_string())?,
                 var_by_name,
                 vars,
                 trans_names,
+                tab,
+                bound,
+                depth + 1,
             )?))),
             "and" | "or" => {
                 let items_j = arr
@@ -122,7 +142,7 @@ impl BExpr {
                     .ok_or_else(|| "BExpr logical missing args".to_string())?;
                 let mut items = Vec::with_capacity(items_j.len());
                 for item in items_j {
-                    items.push(BExpr::from_json(item, var_by_name, vars, trans_names)?);
+                    items.push(BExpr::from_json_in(item, var_by_name, vars, trans_names, tab, bound, depth + 2)?);
                 }
                 if tag == "and" {
                     Ok(BExpr::And(items))
@@ -137,6 +157,17 @@ impl BExpr {
 
 impl BSemantics {
     pub fn from_json(j: &Json) -> Result<Self, String> {
+        Self::from_json_at(j, 0)
+    }
+
+    /// Decode a semantics object found at JSON nesting `depth` of its request document (see
+    /// `Spec::from_json_at`).
+    pub fn from_json_at(j: &Json, depth: usize) -> Result<Self, String> {
+        Self::from_json_with_budget(j, depth, MAX_AST_EXPANDED_BYTES)
+    }
+
+    /// [`BSemantics::from_json_at`] with an explicit `ast_nodes` budget (tests use small ones).
+    pub fn from_json_with_budget(j: &Json, depth: usize, budget_bytes: usize) -> Result<Self, String> {
         let mode = Mode::parse(
             j.get("mode")
                 .and_then(Json::as_str)
@@ -148,6 +179,15 @@ impl BSemantics {
                 .ok_or_else(|| "missing sem.horizon".to_string())?,
         )
         .map_err(|_| "negative sem.horizon".to_string())?;
+
+        let tab_owned = AstNodes::from_owner(j, "sem", budget_bytes)?;
+        let tab = tab_owned.as_ref();
+        let bound = tab.map_or(0, AstNodes::len);
+        // `at`: JSON nesting of the AST root relative to this object (`init`: 1, list items: 2,
+        // `transitions[i].rel` and pair elements: 3).
+        let dec = |x: &Json, vbn: &HashMap<String, usize>, vs: &[BVar], tn: &[String], at: usize| {
+            BExpr::from_json_in(x, vbn, vs, Some(tn), tab, bound, depth + at)
+        };
 
         let raw_vars = j
             .get("vars")
@@ -197,6 +237,7 @@ impl BSemantics {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
+        charge_reservation(tab, "BExpr", raw_trans.len(), std::mem::size_of::<BTransition>())?;
         let mut transitions = Vec::with_capacity(raw_trans.len());
         for (i, rt) in raw_trans.iter().enumerate() {
             let label = rt
@@ -207,7 +248,7 @@ impl BSemantics {
             let rel_j = rt
                 .get("rel")
                 .ok_or_else(|| "sem.transition missing rel".to_string())?;
-            let rel = BExpr::from_json(rel_j, &var_by_name, &vars, Some(&trans_names))?;
+            let rel = dec(rel_j, &var_by_name, &vars, &trans_names, 3)?;
             transitions.push(BTransition {
                 name: trans_names[i].clone(),
                 label,
@@ -219,22 +260,27 @@ impl BSemantics {
             let node = j
                 .get(key)
                 .ok_or_else(|| format!("missing sem.{key}"))?;
-            BExpr::from_json(node, &var_by_name, &vars, Some(&trans_names))
+            dec(node, &var_by_name, &vars, &trans_names, 1)
         };
         let parse_list = |key: &str| -> Result<Vec<BExpr>, String> {
             let arr = j
                 .get(key)
                 .and_then(Json::as_array)
                 .ok_or_else(|| format!("missing sem.{key}"))?;
-            arr.iter()
-                .map(|x| BExpr::from_json(x, &var_by_name, &vars, Some(&trans_names)))
-                .collect()
+            charge_reservation(tab, "BExpr", arr.len(), std::mem::size_of::<BExpr>())?;
+            // Exactly the charged reservation (`collect` into a `Result` may grow past it).
+            let mut out = Vec::with_capacity(arr.len());
+            for x in arr {
+                out.push(dec(x, &var_by_name, &vars, &trans_names, 2)?);
+            }
+            Ok(out)
         };
         let parse_pairs = |key: &str| -> Result<Vec<(BExpr, BExpr)>, String> {
             let arr = j
                 .get(key)
                 .and_then(Json::as_array)
                 .ok_or_else(|| format!("missing sem.{key}"))?;
+            charge_reservation(tab, "BExpr", arr.len(), std::mem::size_of::<(BExpr, BExpr)>())?;
             let mut out = Vec::with_capacity(arr.len());
             for item in arr {
                 let pair = item
@@ -244,8 +290,8 @@ impl BSemantics {
                     return Err(format!("sem.{key} pair length != 2"));
                 }
                 out.push((
-                    BExpr::from_json(&pair[0], &var_by_name, &vars, Some(&trans_names))?,
-                    BExpr::from_json(&pair[1], &var_by_name, &vars, Some(&trans_names))?,
+                    dec(&pair[0], &var_by_name, &vars, &trans_names, 3)?,
+                    dec(&pair[1], &var_by_name, &vars, &trans_names, 3)?,
                 ));
             }
             Ok(out)
@@ -1288,32 +1334,28 @@ pub fn validate_translation(
             }
         }
     } else {
-        std::thread::scope(|s| {
-            for _ in 0..workers {
-                s.spawn(|| loop {
-                    let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-                    if idx >= total {
-                        break;
-                    }
-                    if idx >= earliest_fail.load(Ordering::Acquire) || cfg.is_cancelled() {
-                        break;
-                    }
-                    let res = run_one_obligation(
-                        cfg,
-                        spec,
-                        sem,
-                        &var_to_decl_slots,
-                        &bvar_to_decl_idx,
-                        &trans_to_act_idx,
-                        &jobs[idx],
-                    );
-                    if !matches!(&res, Ok((_, None))) {
-                        earliest_fail.fetch_min(idx, Ordering::AcqRel);
-                    }
-                    if let Ok(mut g) = slots[idx].lock() {
-                        *g = Some(res);
-                    }
-                });
+        run_scoped_workers(workers, || loop {
+            let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+            if idx >= total {
+                break;
+            }
+            if idx >= earliest_fail.load(Ordering::Acquire) || cfg.is_cancelled() {
+                break;
+            }
+            let res = run_one_obligation(
+                cfg,
+                spec,
+                sem,
+                &var_to_decl_slots,
+                &bvar_to_decl_idx,
+                &trans_to_act_idx,
+                &jobs[idx],
+            );
+            if !matches!(&res, Ok((_, None))) {
+                earliest_fail.fetch_min(idx, Ordering::AcqRel);
+            }
+            if let Ok(mut g) = slots[idx].lock() {
+                *g = Some(res);
             }
         });
     }

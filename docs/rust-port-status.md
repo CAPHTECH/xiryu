@@ -33,7 +33,8 @@ The Phase 5 table below records the later decision on follow-up C (#54).
   Rust (Phase 5, partly superseded by #27 / PR #38), and, at the time of the audit, a macOS test job.
 - Quantitative acceptance criteria measured on one Linux host: CNF generation 11.6–14.9× (met);
   1-step TV end to end 2.3–2.9× at the audit (not met, including the solver per #81; 4.1× for SQL and
-  5.4× for approval flow on 2026-12-13, see Phase 1); the Issue's
+  5.4× for approval flow on 2026-12-13, 4.4× and 6.2× on 2026-12-14 after the AST DAG request encoding,
+  see Phase 1); the Issue's
   16-flag explicit search hit the 60 s limit in Rust (not met at the time of the audit, Rust finished it in 354 s).
   Explorer memory is about the same as Python, not 1/5 (not met); `test_refine` was 1.17× **slower**
   in the Rust mode, not 1/5 (not met; 0.85–0.94 on 2026-12-13). #53 replaced this criterion with the
@@ -202,7 +203,7 @@ each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was 
 | 1-step TV: Side B encoder, correspondence check, per-action obligations | done | `src/tv.rs` (`check_correspondence`, `validate_translation`, threads). `tests/test_rust_forge_parity.py::test_tv_parity_pass_fail_and_ltl_fairness`, `test_m1_tv_verifies_obligations_and_init_kernel_rejection`. |
 | Acceptance: `test_encoder_differential`, `test_domain_tv`, error-contract tests agree with Python | done | `--fast` (includes `test_encoder_differential`, `test_error_contract`): 645/645 in both modes. `test_domain_tv` (heavy, not in `--fast`): 39/39 ok, skipped=0 in both modes (`tests/run_tests.py -p test_domain_tv.py`, 3 runs each). |
 | Acceptance: CNF generation throughput ≥ 5–10× | met | 11.6× / 13.8× / 14.9× (table above, CNF rows). |
-| Acceptance: 1-step TV throughput ≥ 5–10× | met for approval flow, not for SQL [R] | On 2026-12-13, six alternating runs gave 4.1× for 21 obligations (SQL) and 5.4× for 152 (approval flow), load average 16–18; see "Short child polling and alternating runs". The audit measured 2.3× and 2.9×. The end-to-end target remains 5–10× (#81). |
+| Acceptance: 1-step TV throughput ≥ 5–10× | met for approval flow, not for SQL [R] | On 2026-12-14, with the AST DAG request encoding (forge protocol 9), 4.4× for 21 obligations (SQL) and 6.2× for 152 (approval flow), load average 8–11; see "AST DAG request encoding". On 2026-12-13, six alternating runs gave 4.1× and 5.4×, load average 16–18; see "Short child polling and alternating runs". The audit measured 2.3× and 2.9×. The end-to-end target remains 5–10× (#81). |
 
 #### TV measurement decision (#81)
 
@@ -342,6 +343,34 @@ flow 617 ms (607–745) and 115 ms (112–122), 5.4×. SQL stays below 5× [R]:
 with 21 obligations on 8 threads and per-process fixed costs (protocol
 checks, worker start, correspondence check), the Rust time cannot fall much
 below the time of three obligations in a row.
+
+#### AST DAG request encoding (forge protocol 9) on 2026-12-14
+
+Before the change, building and decoding the request took a visible share of a
+TV run: Python serialized every AST as a separate tree (178 kB for SQL, 879 kB
+for the 16-flag approval flow), and the worker parsed and decoded all of it.
+Protocol 9 sends each spec / semantics object with one hash-consed
+`ast_nodes` table, so a shared subtree is sent once. The TV payloads shrink to
+30 kB and 51 kB. The worker expands the table into the same trees as before,
+so the CNF, the obligations and the kernel checks are unchanged.
+
+`bench_issue1_acceptance.py --only tv,refine-cli --repeat 5` ran three times
+for the previous build (c8f536b) and three times for the new build,
+alternating builds. Each cell is the median of the 15 runs, with min–max.
+Speedups are Python / Rust medians from the same runs. Times are in ms:
+
+| Load average | Input | Rust before | Rust after | Speedup before | Speedup after |
+|---|---|---:|---:|---:|---:|
+| 8–11 | `sqlm_expand_contract` | 20.5 (19.7–21.7) | 17.8 (17.0–18.5) | 3.82× | 4.38× |
+| 8–11 | `aflow_16f_2c` | 101.2 (99.6–108.7) | 85.0 (83.2–88.8) | 5.18× | 6.18× |
+| 14–22 [R] | `sqlm_expand_contract` | 27.8 (23.2–44.0) | 29.0 (22.6–40.3) | 3.87× | 4.55× |
+| 14–22 [R] | `aflow_16f_2c` | 149.1 (123.5–210.6) | 124.5 (109.0–218.9) | 5.56× | 6.71× |
+
+The second load level comes from a concurrent `tests/run_tests.py --fast`.
+There the SQL Rust medians do not differ (the ranges overlap), and the SQL
+speedup moved with the Python side. The native `refine` CLI does not use the
+forge request; its native / Python ratio stayed 0.057–0.079 for both builds.
+SQL is still below 5× [R].
 
 ### Phase 2: explicit-state search
 
