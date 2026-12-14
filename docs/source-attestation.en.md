@@ -43,9 +43,12 @@ the traces say; then the refinement runs unchanged, and only then are `#: src:` 
    explanations (`fired: "possible"`); all of them must be attested, so label steps in the trace
    when the spec allows several actions to produce the same abstract step. A rejected step
    (`outcome: "rejected"`), a stutter and a `trans` step fire nothing. Fired actions are read from the
-   internal-name field of the refinement (`steps[].internal`); a label there that is not an action of the
-   spec, or a step of a conforming trace without explanations, is an error (exit 2, no verdict), never
-   "not fired".
+   internal-name field of the refinement (`steps[].internal`), after checking that the refinement lists
+   exactly the input steps (count, `outcome`, action) and that each step's explanations fit it: a step
+   labelled `a` is explained by `a` only, a rejected step by `<rejected>` only, an unlabelled step by a
+   non-empty set of spec actions / `<stutter>` (recomputed from the spec when the abstract states before
+   and after are unique). Anything else (a missing, empty or contradicting field, a label that is not an
+   action of the spec) is an error (exit 2, no verdict), never "not fired".
 3. A fired action is attested when it has at least one *checked* `#: src:` location and every checked
    location was executed. Otherwise the result is `UNATTESTED_SOURCE_EXECUTION` (exit 4) with a reason
    per action: `SRC_MISSING` (no `src:`), `SRC_NOT_CHECKABLE` (only URLs / bare paths),

@@ -7,6 +7,7 @@ LCOV / trace files are checked against a real execution of the real and the mock
 """
 from __future__ import annotations
 
+import copy
 import json
 import shutil
 import subprocess
@@ -587,14 +588,14 @@ class AttestLabelTest(unittest.TestCase):
         for key in (None, "explanations"):
             with self.subTest(key), self.assertRaises(sa.AttestError) as cm:
                 self.plain(steps, drop(key))
-            self.assertIn("t.json step 2: the trace refine report has no explanations", str(cm.exception))
+            self.assertIn("t.json step 2: the trace refine report has no", str(cm.exception))
 
     def test_unknown_label_is_an_error(self):
         def rename(rep):
             rep["traces"][0]["steps"][2]["internal"]["explanations"] = ["Finish"]
         with self.assertRaises(sa.AttestError) as cm:
             self.plain([("D", None, None), ("S", "submit", None), ("F", "finish", None)], rename)
-        self.assertIn("not actions of the spec: 'Finish'", str(cm.exception))
+        self.assertIn("has explanations ['Finish'] / certain_label 'finish' that do not fit the step", str(cm.exception))
 
     def test_map_spec_public_names_in_report(self):
         rep = self.map_attest()
@@ -638,6 +639,163 @@ class AttestLabelTest(unittest.TestCase):
         with self.assertRaises(sa.AttestError) as cm:
             self.map_attest(mutate=public_in_internal)
         self.assertIn("'lock(alice)'", str(cm.exception))
+
+
+
+def _set(path, value):
+    """Tamper: set report[...path] = value (a missing key in `path`'s last place is created)."""
+    def mutate(rep):
+        cur = rep
+        for k in path[:-1]:
+            cur = cur[k]
+        cur[path[-1]] = value
+    return mutate
+
+
+def _delete(path):
+    def mutate(rep):
+        cur = rep
+        for k in path[:-1]:
+            cur = cur[k]
+        del cur[path[-1]]
+    return mutate
+
+
+T0 = ("traces", 0)
+S = lambda i: (*T0, "steps", i)  # noqa: E731
+I = lambda i: (*S(i), "internal")  # noqa: E731
+
+
+class AttestReportConsistencyTest(unittest.TestCase):
+    """Every field `trace attest` reads from the `trace refine` report, tampered one at a time.  The
+    unmodified report is UNATTESTED (exit 4: lock(alice)'s inherited src never ran); no tampering may
+    turn it into a verdict, least of all ATTESTED -- each must be exit 2 (AttestError)."""
+
+    ANN = "#: src: svc.py#fn:lock\n"
+    setUp, tearDown, attest = AttestLabelTest.setUp, AttestLabelTest.tearDown, AttestLabelTest.attest
+
+    def run_map(self, trace, mutate=None, lock_hits=0):
+        spec = MAP_SPEC.format(ann_lock=self.ANN).replace("svc.py", "map_svc.py")
+        lcov = _map_lcov(lock_hits).replace("SF:svc.py", "SF:map_svc.py")
+        return self.attest(spec, MAP_OBS, trace, lcov, mutate)
+
+    def test_unmodified_reports(self):
+        self.assertEqual(self.run_map(MAP_TRACE)["exit_code"], 4)
+        self.assertEqual(self.run_map(MAP_TRACE, lock_hits=1)["exit_code"], 0)
+        unlabelled = copy.deepcopy(MAP_TRACE)
+        del unlabelled["steps"][2]["action"]
+        self.assertEqual(self.run_map(unlabelled)["exit_code"], 4)
+
+    def test_each_field_tampered_is_exit_2(self):
+        # Step 2 is `lock(alice)` (internal `@a1.0`), step 3 its rejection; hand-derived from MAP_SPEC.
+        cases = {
+            # report and trace level
+            "report status": _set(("status",), "COVERAGE_INSUFFICIENT"),
+            "report status missing": _delete(("status",)),
+            "traces emptied": _set(("traces",), []),
+            "trace status": _set((*T0, "status"), "REFINEMENT_VIOLATED"),
+            "trace name": _set((*T0, "trace"), "other.json"),
+            "trace partition": _set((*T0, "partition"), "x"),
+            "steps: lock step removed": lambda r: r["traces"][0]["steps"].pop(2),
+            "steps: truncated": lambda r: r["traces"][0].__setitem__("steps", r["traces"][0]["steps"][:2]),
+            "steps: emptied": _set((*T0, "steps"), []),
+            # step level
+            "index": _set((*S(2), "index"), 5),
+            "outcome": _set((*S(2), "outcome"), "rejected"),
+            "outcome missing": _delete((*S(2), "outcome")),
+            "internal missing": _delete(I(2)),
+            "internal not an object": _set(I(2), ["@a1.0"]),
+            "internal.action None": _set((*I(2), "action"), None),
+            "internal.action other": _set((*I(2), "action"), "open_door"),
+            "internal.action missing": _delete((*I(2), "action")),
+            "explanations missing": _delete((*I(2), "explanations")),
+            "explanations []": _set((*I(2), "explanations"), []),
+            "explanations other action": _set((*I(2), "explanations"), ["open_door"]),
+            "explanations <stutter>": _set((*I(2), "explanations"), ["<stutter>"]),
+            "explanations public name": _set((*I(2), "explanations"), ["lock(alice)"]),
+            "explanations not a list": _set((*I(2), "explanations"), "@a1.0"),
+            "explanations duplicated": _set((*I(2), "explanations"), ["@a1.0", "@a1.0"]),
+            "explanations extra": _set((*I(2), "explanations"), ["@a1.0", "open_door"]),
+            "certain_label missing": _delete((*I(2), "certain_label")),
+            "certain_label None": _set((*I(2), "certain_label"), None),
+            "certain_label other": _set((*I(2), "certain_label"), "open_door"),
+            "step 0 explanations": _set((*I(0), "explanations"), ["@a1.0"]),
+            "step 0 action": _set((*I(0), "action"), "@a1.0"),
+            "rejected step explanations []": _set((*I(3), "explanations"), []),
+            "rejected step fires lock": _set((*I(3), "explanations"), ["@a1.0"]),
+            "rejected step certain_label": _set((*I(3), "certain_label"), None),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name), self.assertRaises(sa.AttestError):
+                self.run_map(MAP_TRACE, mutate)
+
+    def test_unlabelled_step_tampered_is_exit_2(self):
+        unlabelled = copy.deepcopy(MAP_TRACE)
+        del unlabelled["steps"][2]["action"]
+        cases = {
+            "explanations []": _set((*I(2), "explanations"), []),
+            "explanations <stutter> on a changed state": _set((*I(2), "explanations"), ["<stutter>"]),
+            "explanations and certain_label <stutter> on a changed state": lambda r: (
+                _set((*I(2), "explanations"), ["<stutter>"])(r), _set((*I(2), "certain_label"), "<stutter>")(r)),
+            "explanations <rejected>": _set((*I(2), "explanations"), ["<rejected>"]),
+            "explanations <trans> with actions": _set((*I(2), "explanations"), ["<trans>"]),
+            "explanations unknown": _set((*I(2), "explanations"), ["@a9.0"]),
+            "certain_label not the only explanation": _set((*I(2), "certain_label"), None),
+            "internal.action set": _set((*I(2), "action"), "@a1.0"),
+            # Fits the structural rule; caught by recomputing the labels between the unique states.
+            "explanations another action": lambda r: (
+                _set((*I(2), "explanations"), ["open_door"])(r), _set((*I(2), "certain_label"), "open_door")(r)),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name), self.assertRaises(sa.AttestError):
+                self.run_map(unlabelled, mutate)
+
+    def test_stutter_needs_an_unchanged_observation_when_states_are_not_unique(self):
+        unlabelled = copy.deepcopy(MAP_TRACE)
+        del unlabelled["steps"][2]["action"]
+        spec_text = MAP_SPEC.format(ann_lock="")
+        spec = sa.trace_refine._load_spec(spec_text, None, None)
+        rep = sa.trace_refine.check_traces(spec_text, MAP_OBS, [("t.json", json.dumps(unlabelled))])
+        expected = sa._expected_steps(spec, MAP_OBS, [("t.json", json.dumps(unlabelled))], obs_name="obs", jsonl=False)
+        names = [a.name for a in spec.actions]
+        sa._check_refine_report(rep, names, expected, spec)  # unmodified: no error
+        steps = rep["traces"][0]["steps"]
+        for st in steps:
+            st["abstract"] = None  # as with `hidden` variables: no unique state to recompute from
+        steps[2]["internal"].update(explanations=["<stutter>"], certain_label="<stutter>")
+        with self.assertRaises(sa.AttestError):
+            sa._check_refine_report(rep, names, expected, spec)
+
+    def test_rule_accepts_unmodified_dsfl_report(self):
+        # The same rule on a `.dsl` report, whose `internal` holds the emitted `.xry` names.
+        from helpers import cadical_path, KERNEL_BIN
+        if cadical_path() is None or not Path(KERNEL_BIN).exists():
+            self.skipTest("needs CaDiCaL and xiryu-kernel")
+        ex = EXAMPLES / "trace_refine"
+        dsl_obs = (ex / "obs_dsl.toml").read_text(encoding="utf-8")
+        text = (ex / "good_dsl.jsonl").read_text(encoding="utf-8")
+        rep = sa.trace_refine.check_traces("", dsl_obs, [("g", text)], jsonl=True, domain="state_machine",
+                                           spec_path=ex / "approval.dsl")
+        spec, decl = sa.trace_refine.load_declarative_spec(ex / "approval.dsl", "state_machine")
+        naming = sa.trace_refine._Naming(decl, spec)
+        raw = sa.trace_refine.parse_raw_trace(text, "g", jsonl=True)
+        expected = [("g", None, [(None if a is None else naming.action[a], o) for _s, a, o in raw.steps])]
+        names = [a.name for a in spec.actions]
+        sa._check_refine_report(rep, names, expected)  # no error
+        self.assertTrue(any(s["internal"]["action"] not in (None, s["action"]) for s in rep["traces"][0]["steps"]))
+        labelled = next(i for i, s in enumerate(rep["traces"][0]["steps"]) if s["internal"]["action"] is not None)
+        rep["traces"][0]["steps"][labelled]["internal"]["explanations"] = []
+        with self.assertRaises(sa.AttestError):
+            sa._check_refine_report(rep, names, expected)
+
+    def test_examples_without_maps_keep_their_verdicts(self):
+        for lcov, code in (("real.lcov", 0), ("mock.lcov", 4)):
+            with self.subTest(lcov):
+                rep = sa.attest((EX / "order.xry").read_text(encoding="utf-8"), (EX / "obs.toml").read_text(encoding="utf-8"),
+                                [("trace.json", (EX / "trace.json").read_text(encoding="utf-8"))],
+                                [(lcov, (EX / lcov).read_text(encoding="utf-8"))],
+                                base_dir=EX, source_name="order.xry", src_root=EX)
+                self.assertEqual(rep["exit_code"], code, rep)
 
 
 if __name__ == "__main__":
