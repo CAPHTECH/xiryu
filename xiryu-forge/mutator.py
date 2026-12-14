@@ -431,6 +431,11 @@ def check_antecedent_reachability(
         actions=base_spec.actions,
         justices=[],
         compassions=[],
+        # A derived Spec keeps the name and origin tables of the spec it probes (Issue #119).
+        maps=base_spec.maps,
+        public_names=base_spec.public_names,
+        action_origins=base_spec.action_origins,
+        init_origins=base_spec.init_origins,
     )
     bmc_res = runner.verify_spec(bmc_probe)
     if bmc_res.status == "VIOLATION":
@@ -642,7 +647,6 @@ def run_meta_verification(
             raise
         except (ValueError, IndexError, KeyError) as e:  # same mapping as runner._parse
             raise XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
-        compiler.reject_maps(base_spec, "meta")
         if check_liveness_support and base_spec.mode not in ("ltl", "ltl_complete"):
             raise XiryuError("--check-liveness-support requires mode ltl or ltl_complete")
 
@@ -677,7 +681,6 @@ def run_meta_verification(
         raise
     except (ValueError, IndexError, KeyError) as e:  # same mapping as runner._parse
         raise XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
-    compiler.reject_maps(base_spec, "meta")
     if check_liveness_support and base_spec.mode not in ("ltl", "ltl_complete"):
         raise XiryuError("--check-liveness-support requires mode ltl or ltl_complete")
 
@@ -698,6 +701,13 @@ def run_meta_verification(
     reach_report: dict[str, Any] | None = None
     if check_reachability:
         reach_report = check_xry_action_reachability(base_spec, depth=depth)
+        # Exit point of the action names (text and --json-out): instances of an indexed action
+        # are reported one by one under their public names `a(key)` (Issue #119).
+        reach_report = {
+            **reach_report,
+            "dead_actions": [compiler.public_name(base_spec, a) for a in reach_report["dead_actions"]],
+            "reachable_actions": [compiler.public_name(base_spec, a) for a in reach_report["reachable_actions"]],
+        }
         if not reach_report["checked"]:
             print("[meta] Reachability: skipped (no declared actions or steps=0)")
         elif reach_report["dead_actions"]:

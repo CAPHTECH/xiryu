@@ -697,18 +697,12 @@ pub fn identify_violated_properties(
     violated
 }
 
-/// Check whether LTL `always_eventually (T -> G)` trigger `T` is reachable from init.
-/// Exact port of `mutator.check_antecedent_reachability`.
-pub fn check_antecedent_reachability(
-    cfg: &SolverConfig,
-    base_spec: &Spec,
-    trig_ast: &BoolAst,
-    depth: Option<usize>,
-) -> Result<(&'static str, String), SolveError> {
-    let bmc_steps = base_spec.steps.max(depth.unwrap_or(0)).max(1);
-    let mut bmc_probe = Spec {
+/// The BMC Spec that searches for a state satisfying `trig_ast` from init. A derived Spec keeps the
+/// name and origin tables of `base_spec` (Issue #119), like `mutator.check_antecedent_reachability`.
+pub(crate) fn antecedent_probe(base_spec: &Spec, trig_ast: &BoolAst, steps: usize) -> Spec {
+    Spec {
         mode: Mode::Bmc,
-        steps: bmc_steps,
+        steps,
         decls: base_spec.decls.clone(),
         num_atoms: base_spec.num_atoms,
         inits: base_spec.inits.clone(),
@@ -724,7 +718,19 @@ pub fn check_antecedent_reachability(
         public_names: base_spec.public_names.clone(),
         action_origins: base_spec.action_origins.clone(),
         init_origins: base_spec.init_origins.clone(),
-    };
+    }
+}
+
+/// Check whether LTL `always_eventually (T -> G)` trigger `T` is reachable from init.
+/// Exact port of `mutator.check_antecedent_reachability`.
+pub fn check_antecedent_reachability(
+    cfg: &SolverConfig,
+    base_spec: &Spec,
+    trig_ast: &BoolAst,
+    depth: Option<usize>,
+) -> Result<(&'static str, String), SolveError> {
+    let bmc_steps = base_spec.steps.max(depth.unwrap_or(0)).max(1);
+    let mut bmc_probe = antecedent_probe(base_spec, trig_ast, bmc_steps);
     let bmc_res = verify_spec(cfg, &bmc_probe)?;
     if bmc_res.status == "VIOLATION" {
         return Ok(("REACHABLE", "VIOLATION".to_string()));
@@ -859,6 +865,30 @@ pub fn make_worker_solver_cfg(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #119: the probe Spec of the antecedent check keeps the name and origin tables, so the
+    /// derived search never sees a spec whose internal names it cannot publicize.
+    #[test]
+    fn antecedent_probe_keeps_name_and_origin_tables() {
+        let base = crate::xry_parser::parse_xry_spec(
+            "mode ltl\nsteps 4\nset req : a | b = {}\n\
+             action raise(k in req): not req[k] => next.req[k]\n\
+             action serve(k in req): req[k] => not next.req[k]\n\
+             fair not req[a]\nalways_eventually req[a] -> not req[a]\n",
+        )
+        .expect("spec parses");
+        let trig = base.always_eventuallies[0].0.clone();
+        let probe = antecedent_probe(&base, &trig, 4);
+        let mut public: Vec<&str> = probe.public_names.values().map(String::as_str).collect();
+        public.sort_unstable();
+        assert_eq!(public, ["raise(a)", "raise(b)", "req[a]", "req[b]", "serve(a)", "serve(b)"]);
+        assert_eq!(probe.public_names, base.public_names);
+        assert_eq!(probe.maps, base.maps);
+        assert_eq!(probe.action_origins, base.action_origins);
+        assert_eq!(probe.init_origins, base.init_origins);
+        assert_eq!(probe.mode, Mode::Bmc);
+        assert_eq!(probe.forbids.len(), 1);
+    }
 
     #[test]
     fn expr_structural_helpers_match_mutator_rules() {

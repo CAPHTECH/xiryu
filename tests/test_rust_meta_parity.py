@@ -338,6 +338,132 @@ class RustMetaXryParityTest(unittest.TestCase):
                 self.assertNotIn("ERR_LATER_MUTANT", proc_rs.stderr)
 
 
+_MAP_LOCKS_INC = (
+    "map locked : alice | bob | carol -> bool = false\n"
+    "set seen : alice | bob | carol = {alice}\n"
+    "rule not locked[carol]\n"
+)
+_MAP_LOCKS = (
+    "include inc_maps.xry\n"
+    "mode bmc\n"
+    "steps 3\n"
+    "var busy\n"
+    "init not busy\n"
+    "action lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy and next.seen[k]\n"
+    "# meta:allow-redundant\n"
+    "action unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\n"
+    "forbid locked[alice] and locked[bob]\n"
+    "invariant not locked[carol]\n"
+)
+_MAP_REQ = (
+    "mode ltl\n"
+    "steps 4\n"
+    "set req : a | b = {}\n"
+    "action raise(k in req): not req[k] => next.req[k]\n"
+    "action serve(k in req): req[k] => not next.req[k]\n"
+    "fair not req[a]\n"
+    "always_eventually req[a] and req[b] -> not req[a]\n"
+)
+_MAP_COUNT = (
+    "mode induction\n"
+    "steps 1\n"
+    "map cnt : a | b -> 0..3 = 0\n"
+    "int x 0..3\n"
+    "init x == 0\n"
+    "action inc(k in cnt): cnt[k] < 2 => next.cnt[k] == cnt[k] + 1 and unchanged(x)\n"
+    "action bump: x < 2 => next.x == x + 1\n"
+    "forbid cnt[a] >= 3 or x >= 3\n"
+)
+
+
+@requires_cadical
+@requires_kernel
+class RustMetaXryMapsParityTest(unittest.TestCase):
+    """Issue #119 PR-B: `xiryu meta` on specs with `map` / `set` and indexed actions. Python and Rust give
+    byte-identical stdout / stderr / exit code / --json-out, and the name fields hold public names only."""
+
+    _assert_meta_ab_parity = RustMetaXryParityTest._assert_meta_ab_parity
+
+    def _assert_public_name_fields(self, json_path: str) -> None:
+        rep = json.loads(Path(json_path).read_text(encoding="utf-8"))
+        names = [w["label"] for w in rep["weakening_mutants"] + rep["liveness_support"]]
+        names += [c["label"] for c in rep["property_strengthening"]]
+        for p in rep["properties"]:
+            names += [p["label"], *p["protecting_constraints"]]
+        if rep.get("reachability"):
+            names += rep["reachability"]["dead_actions"] + rep["reachability"]["reachable_actions"]
+        self.assertTrue(names)
+        for name in names:
+            self.assertNotIn("@", name)
+
+    def _spec_builder(self, text: str, flags: list[str], *, inc: str | None = None, name: str = "spec.xry"):
+        def build(tmpdir: str, json_out: str) -> list[str]:
+            if inc is not None:
+                (Path(tmpdir) / "inc_maps.xry").write_text(inc, encoding="utf-8")
+            spec_path = Path(tmpdir) / name
+            spec_path.write_text(text, encoding="utf-8")
+            return ["meta", *flags, "--json-out", json_out, str(spec_path)]
+
+        return build
+
+    def test_map_bmc_include_all_flags_and_standalone_cli(self) -> None:
+        flags = ["--check-properties", "--traceability", "--check-reachability"]
+        self._assert_meta_ab_parity(
+            self._spec_builder(_MAP_LOCKS, flags, inc=_MAP_LOCKS_INC), expected_rc=1, check_standalone_cli=True
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out = str(Path(tmpdir) / "o.json")
+            args = self._spec_builder(_MAP_LOCKS, flags, inc=_MAP_LOCKS_INC)(tmpdir, out)
+            proc = _run_xiryu(args, use_rust=True)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self._assert_public_name_fields(out)
+            # Mutations come from source lines, the included ones with their own file and line.
+            labels = [w["label"] for w in json.loads(Path(out).read_text(encoding="utf-8"))["weakening_mutants"]]
+            self.assertEqual(
+                [lb.split(" ", 1)[0] for lb in labels], ["inc_maps.xry:3:", "spec.xry:6:", "spec.xry:8:"]
+            )
+
+    def test_map_ltl_fairness_liveness_and_properties(self) -> None:
+        flags = ["--check-properties", "--check-liveness-support", "--traceability", "--check-reachability"]
+        self._assert_meta_ab_parity(self._spec_builder(_MAP_REQ, flags), expected_rc=1)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out = str(Path(tmpdir) / "o.json")
+            proc = _run_xiryu(self._spec_builder(_MAP_REQ, flags)(tmpdir, out), use_rust=False)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self._assert_public_name_fields(out)
+
+    def test_map_induction_depth_and_int_cells(self) -> None:
+        # `--depth 3` reaches `cnt[a] == 3` / `x == 3` in the guard -> true mutants (k-induction alone is INCONCLUSIVE);
+        # `cnt[a] >= 3` is a map cell and is not strengthened, `x >= 3` is.
+        flags = ["--depth", "3", "--check-properties", "--traceability"]
+        self._assert_meta_ab_parity(self._spec_builder(_MAP_COUNT, flags), expected_rc=0)
+
+    def test_map_native_xiryu_binary_matches(self) -> None:
+        native = REPO / "xiryu-forge-rs" / "target" / "release" / ("xiryu.exe" if os.name == "nt" else "xiryu")
+        if not native.is_file():
+            raise unittest.SkipTest("native xiryu binary not built")
+        flags = ["--check-properties", "--traceability", "--check-reachability"]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            py_args = self._spec_builder(_MAP_LOCKS, flags, inc=_MAP_LOCKS_INC)(tmpdir, str(Path(tmpdir) / "py.json"))
+            nat_args = self._spec_builder(_MAP_LOCKS, flags, inc=_MAP_LOCKS_INC)(tmpdir, str(Path(tmpdir) / "nat.json"))
+            proc_py = _run_xiryu(py_args, use_rust=False)
+            proc_nat = subprocess.run([str(native), *nat_args], cwd=str(REPO), capture_output=True, text=True,
+                                      encoding="utf-8", timeout=60)
+            self.assertEqual((proc_nat.returncode, proc_nat.stdout, proc_nat.stderr),
+                             (proc_py.returncode, proc_py.stdout, proc_py.stderr))
+            self.assertEqual(json.loads((Path(tmpdir) / "nat.json").read_text(encoding="utf-8")),
+                             json.loads((Path(tmpdir) / "py.json").read_text(encoding="utf-8")))
+
+    def test_map_spec_errors(self) -> None:
+        big = (
+            "mode bmc\nsteps 1\nmap m : 0..1023 -> bool\nmap u : 0..1023 -> bool\n"
+            "action set(k in m): not m[k] => next.m[k]\nforbid false\n"
+        )
+        for text in (_MAP_REQ.replace("fair not req[a]\n", "fair raise\n"), big):
+            with self.subTest(text=text.splitlines()[-2]):
+                self._assert_meta_ab_parity(self._spec_builder(text, []), expected_rc=2, forbid_rc2=False)
+
+
 @requires_cadical
 @requires_kernel
 class RustDeclMetaParityTest(unittest.TestCase):

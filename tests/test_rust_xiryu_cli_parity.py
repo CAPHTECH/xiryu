@@ -624,7 +624,6 @@ class XryMapsCliParityTest(unittest.TestCase):
             mapping = Path(td) / "map.txt"
             mapping.write_text("a = a\n", encoding="utf-8")
             for cmd, args in (
-                ("meta", ["meta", str(spec)]),
                 ("refine", ["refine", str(spec), str(plain), str(mapping)]),
                 ("refine", ["refine", str(plain), str(spec), str(mapping)]),
                 ("structure", ["structure", str(spec)]),
