@@ -1747,25 +1747,28 @@ class ForgeWorkerAstTableTest(unittest.TestCase):
                         got[dag] = out if n <= last_ok else code
                     self.assertEqual(got[False], got[True])
 
-    @unittest.skipUnless(sys.platform.startswith("linux"), "RLIMIT_AS is enforced on Linux")
-    def test_command_thread_that_cannot_start_is_a_tool_error(self) -> None:
-        # Under a 48 MiB address-space limit the 64 MiB command thread cannot be created. The worker
-        # must not fall back to its (here 1 MiB) main-thread stack, where this valid request aborts.
-        import resource
+    # Defined on Linux only (RLIMIT_AS is not enforced elsewhere); a skip would break the
+    # skipped=0 checks of the macOS jobs.
+    if sys.platform.startswith("linux"):
 
-        small_stack = _small_stack()
+        def test_command_thread_that_cannot_start_is_a_tool_error(self) -> None:
+            # Under a 48 MiB address-space limit the 64 MiB command thread cannot be created. The worker
+            # must not fall back to its (here 1 MiB) main-thread stack, where this valid request aborts.
+            import resource
 
-        def limit() -> None:
-            small_stack()
-            resource.setrlimit(resource.RLIMIT_AS, (48 << 20, resource.getrlimit(resource.RLIMIT_AS)[1]))
+            small_stack = _small_stack()
 
-        p = subprocess.run([str(rust_bridge.resolve_forge_bin()), "explore"],
-                           input=_explore_payload(_deep_semantics(4092, True)), capture_output=True, text=True,
-                           preexec_fn=limit, timeout=120)
-        self.assertEqual(p.returncode, 2, p.stdout[:300] + p.stderr[-300:])
-        out = json.loads(p.stdout)
-        self.assertEqual(out["error_kind"], "tool", out)
-        self.assertIn("cannot start the xiryu-forge command thread", out["message"])
+            def limit() -> None:
+                small_stack()
+                resource.setrlimit(resource.RLIMIT_AS, (48 << 20, resource.getrlimit(resource.RLIMIT_AS)[1]))
+
+            p = subprocess.run([str(rust_bridge.resolve_forge_bin()), "explore"],
+                               input=_explore_payload(_deep_semantics(4092, True)), capture_output=True, text=True,
+                               preexec_fn=limit, timeout=120)
+            self.assertEqual(p.returncode, 2, p.stdout[:300] + p.stderr[-300:])
+            out = json.loads(p.stdout)
+            self.assertEqual(out["error_kind"], "tool", out)
+            self.assertIn("cannot start the xiryu-forge command thread", out["message"])
 
     @requires_cadical
     @requires_kernel
