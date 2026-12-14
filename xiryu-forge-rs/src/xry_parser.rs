@@ -1856,6 +1856,22 @@ impl<'a> StateExpr<'a> {
             },
         )
     }
+    /// The internal name of the map cell `m[k]` written alone (a refinement-mapping left side),
+    /// resolved with the spec's own key rules (`m[007]` is `m[7]` for integer keys); `None` if `s`
+    /// is not a single `m[k]` token. An unknown map or key is a spec error (`refine._resolve_map_cell`).
+    pub(crate) fn map_cell(&self, s: &str, line_no: usize) -> Result<Option<String>, String> {
+        let loc = Loc {
+            file: self.file,
+            line_no,
+        };
+        let tokens = tokenize_expr(s, loc)?;
+        if tokens.len() != 1 || !tokens[0].ends_with(']') || tokens[0].starts_with("next.") {
+            return Ok(None);
+        }
+        let scope = self.scope();
+        let mut cells = resolve_map_tokens(tokens, scope.decl_by_name, scope.maps, None, loc)?;
+        Ok(cells.pop())
+    }
     pub(crate) fn integer(&self, s: &str, line_no: usize) -> Result<IntAst, String> {
         let loc = Loc {
             file: self.file,

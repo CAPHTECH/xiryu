@@ -164,6 +164,52 @@ def _make_domain_expr_parser(
     )
 
 
+def _reject_internal_names(text: str, where: str, line: int | None, source: str | None) -> None:
+    """An internal map-cell / action-instance name (`@0.1`, `@a0.1`) written in a refine input is a
+    SPEC ERROR: inputs name map cells `m[key]` (Issue #119; converted to internal names here, once)."""
+    internal = bc._INTERNAL_NAME_RE.search(text)
+    if internal is not None:
+        # Reported as written: `_publicized` leaves this message alone.
+        raise bc._InternalNameSpecError(
+            bc._spec_error(
+                f"{internal.group(0)!r} is an internal name and cannot be written in {where}; "
+                "write a map cell as `m[key]`",
+                line,
+                source,
+            ).args[0]
+        )
+
+
+def _resolve_map_cell(name: str, spec: bc.Spec, line: int, source: str | None) -> str | None:
+    """The internal name of the map cell `m[k]` of `spec` written as a mapping left side, resolved
+    with the spec's own key rules (`m[007]` is `m[7]` for integer keys); None if `name` is not a
+    single `m[k]` token. An unknown map or key is a SPEC ERROR."""
+    tokens = bc._tokenize_expr(name, line, source)
+    if len(tokens) != 1 or not tokens[0].endswith("]") or tokens[0].startswith("next."):
+        return None
+    maps = {mi.name: mi for mi in spec.maps}
+    decls = {d.name: d for d in spec.decls}
+    return bc._resolve_map_tokens(tokens, decls, maps, {}, line, source)[0]
+
+
+def _design_decl_table(design: bc.Spec) -> dict:
+    """Design declarations by name, carrying the design's maps so expressions resolve `m[k]`."""
+    table = bc._DeclTable({mi.name: mi for mi in design.maps})
+    table.update((d.name, d) for d in design.decls)
+    return table
+
+
+def _publicized(e: Exception, spec: bc.Spec) -> Exception:
+    """`e` with the internal names of `spec` in its message shown as public names (`m[key]`,
+    `a(key)`); `e` itself when its message has none, or when it reports an internal name the user
+    wrote (shown as written)."""
+    if isinstance(e, bc._InternalNameSpecError):
+        return e
+    text = str(e)
+    shown = bc.publicize_text(text, spec.public_names)
+    return e if shown == text else type(e)(shown)
+
+
 def parse_mapping(
     text: str,
     design: bc.Spec,
@@ -173,9 +219,30 @@ def parse_mapping(
     design_decl: dd.DeclarativeSpec | None = None,
     req_decl: dd.DeclarativeSpec | None = None,
 ) -> StateMap:
-    """Parse state-only, typed mapping expressions and lower their abstract atoms."""
-    ddecls = {d.name: d for d in design.decls}
+    """Parse state-only, typed mapping expressions and lower their abstract atoms.
+
+    Map cells are written `m[key]` on both sides and resolved to internal names here, once. The
+    right sides are design expressions: their messages are shown with the design's public names.
+    Messages about the left sides are written with the requirement's public names directly."""
+    try:
+        return _parse_mapping(text, design, req, source, design_decl=design_decl, req_decl=req_decl)
+    except bc.XrySpecError as e:
+        raise _publicized(e, design) from None
+
+
+def _parse_mapping(
+    text: str,
+    design: bc.Spec,
+    req: bc.Spec,
+    source: str | None,
+    *,
+    design_decl: dd.DeclarativeSpec | None,
+    req_decl: dd.DeclarativeSpec | None,
+) -> StateMap:
+    ddecls = _design_decl_table(design)
+    design_maps = ddecls.maps
     rdecls = {d.name: d for d in req.decls}
+    req_maps = {mi.name: mi for mi in req.maps}
     design_containers = _reconstruct_containers(design_decl) if design_decl is not None else None
 
     req_lhs_lookup: dict[str, tuple[bc.Decl, dd.VarDecl | None]] = {}
@@ -191,8 +258,9 @@ def parse_mapping(
             req_lhs_lookup.setdefault(vd.xry_name, (rdecls[vd.xry_name], vd))
     else:
         for d in req.decls:
-            req_display_by_xry[d.name] = d.name
-            req_lhs_lookup[d.name] = (d, None)
+            req_display_by_xry[d.name] = bc.public_name(req, d.name)
+            if d.name not in req.public_names:
+                req_lhs_lookup[d.name] = (d, None)
 
     def _parse_bool_rhs(rhs_expr: str, line_no: int) -> object:
         if design_decl is not None:
@@ -212,9 +280,10 @@ def parse_mapping(
             if ep.pos != len(ep.toks):
                 raise ep._err(f"unexpected trailing token {ep.toks[ep.pos].text!r}")
             rhs_expr = dd._int_to_xry(int_ast, design_decl.decl_by_domain)
-        parser = bc._ExprParser(
-            bc._tokenize_expr(rhs_expr, line_no, source), ddecls, False, "mapping", line_no, source
-        )
+        tokens = bc._tokenize_expr(rhs_expr, line_no, source)
+        if design_maps and any(t.endswith("]") for t in tokens):
+            tokens = bc._resolve_map_tokens(tokens, ddecls, design_maps, {}, line_no, source)
+        parser = bc._ExprParser(tokens, ddecls, False, "mapping", line_no, source, maps=design_maps)
         expr_node = parser.parse_int_expr()
         if parser.peek() is not None:
             raise bc._spec_error(f"Unexpected trailing token {parser.peek()!r}", line_no, source)
@@ -227,6 +296,7 @@ def parse_mapping(
         raw = raw.split("#", 1)[0].strip()
         if not raw:
             continue
+        _reject_internal_names(raw, "a mapping", line, source)
         name, sep, rhs = raw.partition(":=")
         name, rhs = name.strip(), rhs.strip()
         if not sep or not rhs:
@@ -242,9 +312,22 @@ def parse_mapping(
                 )
             rank_expr = _parse_int_rhs(rhs, line)
             continue
-        if name not in req_lhs_lookup:
-            raise bc._spec_error(f"Unknown requirement variable {name!r}", line, source)
-        decl, req_vd = req_lhs_lookup[name]
+        entry = None
+        if req_decl is None and req_maps:
+            if name in req_maps:
+                raise bc._spec_error(
+                    f"{name!r} is a map; map each of its cells `{name}[key]` separately", line, source
+                )
+            cell = _resolve_map_cell(name, req, line, source)
+            if cell is not None:
+                # Messages below show the resolved public name (`m[7]` for `m[007]`).
+                name = bc.public_name(req, cell)
+                entry = (rdecls[cell], None)
+        if entry is None:
+            if name not in req_lhs_lookup:
+                raise bc._spec_error(f"Unknown requirement variable {name!r}", line, source)
+            entry = req_lhs_lookup[name]
+        decl, req_vd = entry
         if decl.name in recipes:
             raise bc._spec_error(f"Duplicate mapping for {name!r}", line, source)
         if decl.kind == "bool":
@@ -1006,9 +1089,7 @@ def _load_spec_input(
 ) -> tuple[bc.Spec, dd.DeclarativeSpec | None]:
     text = runner._read_input(spec_path)
     if domain is None:
-        spec = runner._parse(text, spec_path.parent, str(spec_path))
-        bc.reject_maps(spec, "refine")
-        return spec, None
+        return runner._parse(text, spec_path.parent, str(spec_path)), None
     schema = dd.resolve_declarative_schema(domain, f"refine {flag_name}")
     base_dir, _ = runner.include_base(spec_path)
     decl_spec = dd.parse_declarative_spec(schema, text, base_dir=base_dir, source_name=str(spec_path))
@@ -1027,9 +1108,11 @@ def _load_spec_input(
     return parsed_xry, decl_spec
 
 
-def _format_state_for_output(state: dict, decl_spec: dd.DeclarativeSpec | None) -> dict:
+def _format_state_for_output(state: dict, decl_spec: dd.DeclarativeSpec | None, spec: bc.Spec) -> dict:
+    """A design or requirement state as shown: keyed by public names (`m[key]` for map cells of
+    `spec`; display names of a declarative spec)."""
     if decl_spec is None:
-        return state
+        return {bc.public_name(spec, name): value for name, value in state.items()}
     out = {}
     for vd in decl_spec.decls:
         disp = _decl_display_name(vd)
@@ -1045,8 +1128,12 @@ def _format_state_for_output(state: dict, decl_spec: dd.DeclarativeSpec | None) 
     return out
 
 
-def _format_obligation_name(name: str, design_decl: dd.DeclarativeSpec | None) -> str:
+def _format_obligation_name(name: str, design_decl: dd.DeclarativeSpec | None, design: bc.Spec) -> str:
+    """An obligation name as shown: `Step(a(key))` for an instance of an indexed design action."""
     if design_decl is None:
+        for prefix in ("Step(", "DRuleStep(", "StutterDecreases("):
+            if name.startswith(prefix) and name.endswith(")"):
+                return f"{prefix}{bc.public_name(design, name[len(prefix):-1])})"
         return name
     act_labels = {a.xry_name: a.label for a in design_decl.actions}
     for prefix in ("Step(", "DRuleStep(", "StutterDecreases("):
@@ -1076,13 +1163,14 @@ def _parse_terminal_exprs(
 ) -> object | None:
     if not terminals:
         return None
-    ddecls = {d.name: d for d in design.decls}
+    ddecls = _design_decl_table(design)
     design_containers = _reconstruct_containers(design_decl) if design_decl is not None else None
     parsed = []
     for raw_t in terminals:
         raw = raw_t.strip()
         if not raw:
             raise bc.XrySpecError("--terminal: empty expression")
+        _reject_internal_names(raw, "--terminal", 1, None)
         if design_decl is not None:
             assert design_containers is not None
             ep = _make_domain_expr_parser(raw, design_decl, design_containers, 1, None)
@@ -1090,7 +1178,10 @@ def _parse_terminal_exprs(
             if any(isinstance(n, dd.UnchangedExpr) for n in _walk_domain_bool(dom_ast)):
                 raise bc.XrySpecError("--terminal: `unchanged(...)` is not allowed in --terminal")
             raw = dd._expr_to_xry(dom_ast, design_decl)
-        parsed.append(bc._parse_expr(raw, ddecls, False, "--terminal", 1, None))
+        try:
+            parsed.append(bc._parse_expr(raw, ddecls, False, "--terminal", 1, None))
+        except bc.XrySpecError as e:
+            raise _publicized(e, design) from None
     return bc._make_or(tuple(parsed))
 
 
@@ -1139,7 +1230,7 @@ def run(
         raise
     except ValueError as e:
         raise bc.XrySpecError(f"{map_path}: invalid mapping: {e}") from e
-    for result in obligations(
+    results = obligations(
         design,
         req,
         mapping,
@@ -1149,26 +1240,34 @@ def run(
         max_states=max_states,
         check_liveness=check_liveness,
         liveness_steps=liveness_steps,
-    ):
+    )
+    while True:
+        try:
+            result = next(results, None)
+        except (bc.XrySpecError, runner.XiryuError) as e:
+            # Messages name design obligations (`Step(<action>)`): show them by public names.
+            raise _publicized(e, design) from None
+        if result is None:
+            break
         if result.design is not None:
-            ob_name = _format_obligation_name(result.name, design_decl)
+            ob_name = _format_obligation_name(result.name, design_decl, design)
             lines = [f"REFINEMENT VIOLATION: {ob_name}"]
             if result.name == "Liveness":
                 lines.append(f"  Lasso trace (loop back to step {result.loop_start}):")
                 assert result.mapped is not None
                 for step_idx, (st, mp_st) in enumerate(zip(result.design, result.mapped)):
-                    shown_s = _format_state_for_output(st, design_decl)
-                    shown_m = _format_state_for_output(mp_st, req_decl)
+                    shown_s = _format_state_for_output(st, design_decl, design)
+                    shown_m = _format_state_for_output(mp_st, req_decl, req)
                     lines.append(
                         f"  step {step_idx}: s = {json.dumps(shown_s, sort_keys=True)}"
                         f" | map(s) = {json.dumps(shown_m, sort_keys=True)}"
                     )
             else:
                 for i, (label, state) in enumerate(zip(("s", "s'"), result.design)):
-                    shown_s = _format_state_for_output(state, design_decl)
+                    shown_s = _format_state_for_output(state, design_decl, design)
                     lines.append(f"  {label} = {json.dumps(shown_s, sort_keys=True)}")
                     if result.mapped is not None:
-                        shown_m = _format_state_for_output(result.mapped[i], req_decl)
+                        shown_m = _format_state_for_output(result.mapped[i], req_decl, req)
                         lines.append(f"  map({label}) = {json.dumps(shown_m, sort_keys=True)}")
                     if result.ranks is not None:
                         lines.append(f"  rank({label}) = {result.ranks[i]}")
