@@ -12,8 +12,8 @@ The [release run](https://github.com/CAPHTECH/xiryu/actions/runs/49183416246) bu
 all four archives in §2 and `SHA256SUMS.txt`. On Linux x86_64, the four downloaded archives passed
 `sha256sum -c SHA256SUMS.txt` and `packaging/package_release.py verify` against that tag.
 The Linux x86_64 archive also passed `package_release.py smoke --version 0.3.4`, and `file` reported
-its four Rust binaries as `static-pie linked` and `cadical` as `statically linked`. `objdump -p` showed the same Windows DLL imports as in
-v0.3.3 (§2). The [mise and Guard Action run](https://github.com/CAPHTECH/xiryu/actions/runs/49185600062)
+its four Rust binaries as `static-pie linked` and `cadical` as `statically linked`. `objdump -p` listed the same imported DLL names as the v0.3.3 ZIP for all
+five Windows executables (§2). The [mise and Guard Action run](https://github.com/CAPHTECH/xiryu/actions/runs/49185600062)
 passed all five jobs (§3).
 
 ## Published v0.3.3 results
@@ -164,10 +164,14 @@ python3 packaging/package_release.py smoke "$REL/xiryu-<platform>.tar.gz" \
 ```
 
 `smoke` runs the protocol handshakes, `xiryu --version` (with `--version` it also compares the
-version), `xiryu check` on `examples/poc_rbac/policy.xry` (exit 0, VERIFIED) and on a
-one-line violating spec (exit 1), and finally removes the bundled `cadical` and expects exit 2
-with "CaDiCaL SAT solver not found". `release.yml` does not pass `--version`, so this is the
-first place where the version is compared against the tag.
+version), the bundled `cadical --version`, and `xiryu check` on `examples/poc_rbac/policy.xry`
+(exit 0, VERIFIED) and on a three-line violating spec (exit 1). Without Python on `PATH`, it then
+runs the cluster DSL checks (exit 0 and 1), `xiryu domain check cluster` and one `xiryu prove`.
+Finally it removes the bundled `cadical` and expects exit 2 with "CaDiCaL SAT solver not found",
+then removes `xiryu-tt` and expects `xiryu prove` to exit 2 naming `xiryu-tt`. `release.yml` does
+not pass `--version` to `smoke`. Its "Verify built binaries" step compares the built `xiryu --version`
+with the version written in the workflow, not with the tag, so this is the first place where the
+archive is compared against the tag.
 
 Per-platform extras:
 
@@ -238,11 +242,11 @@ Linux / macOS:
 ```bash
 mkdir -p ~/tmp/xiryu-mise-check && cd ~/tmp/xiryu-mise-check
 command -v cadical || echo "no cadical on PATH (good: the bundled one must be used)"
-mise use -v github:CAPHTECH/xiryu@0.3.3          # writes ./mise.toml; -v shows installer output
+mise use -v github:CAPHTECH/xiryu@0.3.4          # writes ./mise.toml; -v shows installer output
 mise ls github:CAPHTECH/xiryu
 X="$(mise which xiryu)"; echo "$X"
 ls -l "$(dirname "$X")"     # xiryu xiryu-forge xiryu-kernel xiryu-tt cadical THIRD_PARTY_LICENSES LICENSE
-mise exec -- xiryu --version                     # xiryu 0.3.3
+mise exec -- xiryu --version                     # xiryu 0.3.4
 cp /path/to/xiryu/examples/poc_rbac/policy.xry .
 mise exec -- xiryu check policy.xry; echo "exit=$?"          # VERIFIED, exit=0
 printf 'steps 0\nvar a\nforbid a\n' > violation.xry
@@ -256,7 +260,7 @@ Windows (PowerShell):
 ```powershell
 New-Item -ItemType Directory -Force "$env:TEMP\xiryu-mise-check" | Set-Location
 Get-Command cadical -ErrorAction SilentlyContinue      # should print nothing
-mise use -v github:CAPHTECH/xiryu@0.3.3
+mise use -v github:CAPHTECH/xiryu@0.3.4
 $X = mise which xiryu; $X                               # ...\xiryu.exe
 Get-ChildItem (Split-Path $X)                          # 5 .exe + THIRD_PARTY_LICENSES + LICENSE
 mise exec -- xiryu --version
@@ -268,7 +272,7 @@ Record the OS, architecture, mise version, selected asset, checksum source, inst
 command output and exit codes for each run. Use the workflow above to repeat the independent
 archive and file comparisons.
 
-Cleanup: `mise uninstall github:CAPHTECH/xiryu@0.3.3` and remove the scratch directory.
+Cleanup: `mise uninstall github:CAPHTECH/xiryu@0.3.4` and remove the scratch directory.
 
 ## 4. aqua-registry and mise registry (drafts, not submitted)
 
