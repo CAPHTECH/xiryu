@@ -582,18 +582,13 @@ def read_xry_annotations(
 
     prop_counters: dict[str, int] = {"forbid": 0, "eventually": 0, "always_eventually": 0}
 
-    # Issue #119: the expanded names an annotated `map` / `set` line or indexed-action template
-    # stands for, read from the spec's own tables (cells of the MapInfo, the origin table).
-    map_cells: dict[str, tuple[str, ...]] = {m.name: tuple(m.cells) for m in getattr(spec, "maps", ())}
-    templates: dict[str, list[str]] = {}
+    # Issue #119: what an annotated `map` / `set` line or indexed-action template stands for is read
+    # from the compiler's tables by source location (`MapInfo.file` / `line_no`, `action_origins`),
+    # never by parsing the declaration text again.
+    maps_at: dict[tuple[str | None, int], Any] = {(m.file, m.line_no): m for m in getattr(spec, "maps", ())}
+    templates_at: dict[tuple[str | None, int], tuple[str, list[str]]] = {}
     for inst, origin in getattr(spec, "action_origins", {}).items():
-        templates.setdefault(origin[0], []).append(inst)
-
-    def _map_cells(name: str | None, cur_file: str | None, block_ln: int) -> tuple[str, ...]:
-        cells = map_cells.get(name or "")
-        if not cells:  # fail closed: an annotated map line the spec does not know
-            raise AnnotationError(cur_file, block_ln, f"internal error: no cells for map {name!r}")
-        return cells
+        templates_at.setdefault((origin[3], origin[2]), (origin[0], []))[1].append(inst)
 
     def walk(cur_text: str, cur_dir: Path | None, cur_file: str | None) -> None:
         pending: list[tuple[int, str]] = []
@@ -663,10 +658,16 @@ def read_xry_annotations(
             elif head == "enum":
                 target_name = code[len(head):].strip().split("=", 1)[0].strip()
             elif head in ("map", "set"):
-                target_name = code[len(head):].strip().split(":", 1)[0].strip()
+                mi = maps_at.get((cur_file, line_no))
+                if mi is None:  # fail closed: a map line the compiler's table does not know
+                    raise AnnotationError(cur_file, line_no, f"internal error: no `{head}` declared at this line")
+                target_name = mi.name
             elif head == "action":
-                # `a(k in m)` is an indexed-action template: its name is `a`.
-                target_name = code[len(head):].strip().split(":", 1)[0].split("(", 1)[0].strip()
+                template = templates_at.get((cur_file, line_no))
+                if template is not None:  # `a(k in m)`: the template name from the origin table
+                    target_name = template[0]
+                else:
+                    target_name = code[len(head):].strip().split(":", 1)[0].strip()
             elif head in ("forbid", "invariant"):
                 prop_group = "forbid"
                 prop_index = prop_counters["forbid"]
@@ -721,12 +722,12 @@ def read_xry_annotations(
             if head in ("map", "set"):
                 # Issue #119: every cell (internal name) inherits the map's block; the map name
                 # itself is not a variable of the expanded spec.
-                for cell in _map_cells(target_name, cur_file, block_ln):
+                for cell in maps_at[(cur_file, line_no)].cells:
                     by_var[cell] = replace(ann, target_name=cell)
-            elif target_name in templates:
+            elif head == "action" and (cur_file, line_no) in templates_at:
                 # Issue #119: every instance of an indexed action (internal name) inherits the
                 # template's block (`label`, `ref`, `src`, `x.*` such as `x.conformance.role`).
-                for inst in templates[target_name]:
+                for inst in templates_at[(cur_file, line_no)][1]:
                     by_action[inst] = replace(ann, target_name=inst)
             elif target_kind == "var" and target_name is not None:
                 by_var[target_name] = ann

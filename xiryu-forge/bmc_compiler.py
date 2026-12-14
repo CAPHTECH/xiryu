@@ -229,7 +229,7 @@ class Spec:
     # internal name -> public name, for map cells and indexed-action instances only;
     # every other variable or action name is already public.
     public_names: dict = field(default_factory=dict)
-    # internal action name -> (template name, key, line_no, file), for indexed-action instances.
+    # internal action name -> (template name, key, line_no, file, parameter name), for indexed-action instances.
     action_origins: dict = field(default_factory=dict)
     # parallel to `inits`: None for an `init` line, else ("default", map name, line_no, file).
     init_origins: list = field(default_factory=list)
@@ -1767,7 +1767,7 @@ def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, st
         for j, key in enumerate(mi.keys):
             iname = f"@a{a_index}.{j}"
             public_names[iname] = f"{aname}({key})"
-            action_origins[iname] = (aname, key, ln, fn)
+            action_origins[iname] = (aname, key, ln, fn, param)
             instances.append((iname, ln, fn, guard_str, effect_str, {param: (mi, j)}))
     if len(instances) - (len(actions_raw) - len(action_params)) > MAX_ACTION_INSTANCES:
         raise _spec_error(

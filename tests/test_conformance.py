@@ -1009,5 +1009,101 @@ class MapStdioTest(unittest.TestCase):
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertIn("neither mapped nor `hidden`: locked[bob]", p.stderr)
 
+
+class MapNamesFromCompilerTablesTest(unittest.TestCase):
+    """Names, parameters and keys come from the compiler's tables, not from re-reading the text."""
+
+    def test_binding_with_tabs_and_spaces(self):
+        for header in ("lock(k\tin\tlocked)", "lock (k  in  locked)", "lock( k in locked )"):
+            with self.subTest(header=header), tempfile.TemporaryDirectory() as td:
+                spec = Path(td) / "s.xry"
+                spec.write_text(f"mode bmc\nsteps 1\nmap locked : alice | bob -> bool\n#: x.conformance.role: env\n"
+                                f"action {header}: not locked[k] => next.locked[k]\nforbid false\n", encoding="utf-8")
+                p = _cli(str(spec), "--export-contracts", "-")
+                self.assertEqual(p.returncode, 0, p.stderr)
+                acts = json.loads(p.stdout)["actions"]
+                self.assertEqual([(a["name"], a["template"], a["binding"], a["role"], a["line"]) for a in acts],
+                                 [("lock(alice)", "lock", {"k": "alice"}, "env", 5),
+                                  ("lock(bob)", "lock", {"k": "bob"}, "env", 5)])
+
+    def test_annotations_with_tabs(self):
+        import annotation_reader
+
+        text = ("mode bmc\nsteps 1\n#: Locks.\nmap locked\t:\talice | bob -> bool\n#: Take.\n"
+                "action lock\t(k\tin\tlocked): not locked[k] => next.locked[k]\nforbid false\n")
+        pub = cf.bc.parse_spec(text).public_names
+        anns = annotation_reader.read_xry_annotations(text)
+        self.assertEqual({pub[k]: a.doc_label for k, a in anns.by_var.items()},
+                         {"locked[alice]": "Locks.", "locked[bob]": "Locks."})
+        self.assertEqual({pub[k]: a.doc_label for k, a in anns.by_action.items()},
+                         {"lock(alice)": "Take.", "lock(bob)": "Take."})
+        # `map<TAB>` is not a declaration for the compiler, so it is not an annotation target either.
+        with self.assertRaises(cf.bc.XrySpecError):
+            annotation_reader.read_xry_annotations(text.replace("map locked", "map\tlocked"))
+
+ENUM_SPEC = "mode bmc\nsteps 1\nmap m : a -> idle | busy = idle\naction go(k in m): m[k] == idle => next.m[k] == busy\nforbid false\n"
+ENUM_OBS = 'schema = "xiryu-obs/v1"\n[map]\n"m[a]" = "$.x"\n'
+
+
+class ObsMessagesUsePublicNamesTest(unittest.TestCase):
+    """Projection messages name cells publicly at the point the name is inserted, and show the
+    implementation's raw JSON (values and keys) as is, even when it looks like an internal name."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._td.name)
+        (self.tmp / "s.xry").write_text(ENUM_SPEC, encoding="utf-8")
+        (self.tmp / "obs.toml").write_text(ENUM_OBS, encoding="utf-8")
+        self.sc = _Scripted(self.tmp)
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def conformance(self, state):
+        plan = {"handshake": [{"protocol": "xiryu-stdio/v1"}], "reset": [{"state": state}],
+                "step": [{"outcome": "rejected", "state": state}]}
+        return _cli(str(self.tmp / "s.xry"), str(self.tmp / "obs.toml"), "--cmd", _cmd(*self.sc.argv(plan)),
+                    "--episodes", "1", "--depth", "1", "--json")
+
+    def trace_refine(self, state):
+        trace = self.tmp / "t.json"
+        trace.write_text(json.dumps({"steps": [{"state": state}]}), encoding="utf-8")
+        return subprocess.run([sys.executable, str(CLI), "trace", "refine", str(self.tmp / "s.xry"),
+                               str(self.tmp / "obs.toml"), str(trace), "--json"],
+                              cwd=str(REPO), capture_output=True, text=True, encoding="utf-8", timeout=120)
+
+    @staticmethod
+    def detail(p) -> str:
+        rep = json.loads(p.stdout)
+        if "violation" in rep:
+            return rep["violation"]["detail"]
+        return json.dumps(rep["traces"], ensure_ascii=False)
+
+    def test_raw_value_that_looks_internal_is_shown_as_is(self):
+        for name, run in (("conformance", self.conformance), ("trace refine", self.trace_refine)):
+            with self.subTest(command=name):
+                p = run({"x": "@0.0"})
+                self.assertEqual(p.returncode, 5, p.stdout + p.stderr)
+                d = self.detail(p)
+                self.assertIn("m[a]: value '@0.0' is outside", d)
+                self.assertNotIn("'m[a]' is outside", d)
+
+    def test_raw_key_that_looks_internal_is_shown_as_is(self):
+        for name, run in (("conformance", self.conformance), ("trace refine", self.trace_refine)):
+            with self.subTest(command=name):
+                p = run({"x": "idle", "@0.0": 1})
+                self.assertEqual(p.returncode, 5, p.stdout + p.stderr)
+                d = self.detail(p)
+                self.assertIn("@0.0", d)
+                self.assertNotIn("m[a]", d)
+
+    def test_type_error_names_the_cell_publicly(self):
+        for name, run in (("conformance", self.conformance), ("trace refine", self.trace_refine)):
+            with self.subTest(command=name):
+                p = run({"x": True})
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertIn("map m[a]: type error: m[a]: expected an enum value (string), got bool", p.stderr)
+                self.assertNotIn("@0.0", p.stderr)
+
 if __name__ == "__main__":
     unittest.main()
