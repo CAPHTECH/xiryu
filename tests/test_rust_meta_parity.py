@@ -454,6 +454,44 @@ class RustMetaXryMapsParityTest(unittest.TestCase):
             self.assertEqual(json.loads((Path(tmpdir) / "nat.json").read_text(encoding="utf-8")),
                              json.loads((Path(tmpdir) / "py.json").read_text(encoding="utf-8")))
 
+    def test_reachability_reject_message_names_the_public_instance(self) -> None:
+        # Fault injection: a CaDiCaL wrapper turns every SAT answer to an action-reachability query (the CNF ends
+        # with an all-positive "some step fires this action" clause) into UNSAT with an empty proof, so the kernel
+        # rejects it. The error names the first instance by its public name, quoted like Python's repr; a spec
+        # without maps keeps its plain action name.
+        real_cadical, _ = _find_cadical_and_kernel()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            td = Path(tmpdir)
+            wrapper = make_python_exe(
+                td,
+                "cad_reject_reach",
+                "import subprocess\n"
+                f"r = subprocess.run([{real_cadical!r}] + sys.argv[1:], capture_output=True, text=True)\n"
+                "last = [l.split() for l in open(sys.argv[-2]) if l.strip()][-1][:-1]\n"
+                "if r.returncode == 10 and all(int(x) > 0 for x in last):\n"
+                "    open(sys.argv[-1], 'w').close()\n"
+                "    print('s UNSATISFIABLE')\n"
+                "    sys.exit(20)\n"
+                "sys.stdout.write(r.stdout); sys.stderr.write(r.stderr); sys.exit(r.returncode)\n",
+            )
+            env = {"XIRYU_CADICAL": str(wrapper)}
+            cases = {
+                "go(a)": "mode bmc\nsteps 1\nset m : a | b = {}\naction go(k in m): not m[k] => next.m[k]\nforbid false\n",
+                "go": "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+            }
+            for public, text in cases.items():
+                spec = td / f"s{len(public)}.xry"
+                spec.write_text(text, encoding="utf-8")
+                expected = (
+                    f"[xiryu] ERROR: action reachability check for '{public}' failed (REJECTED): "
+                    "REJECTED: Proof ended without deriving empty clause\n"
+                )
+                for use_rust in (False, True):
+                    with self.subTest(action=public, use_rust=use_rust):
+                        proc = _run_xiryu(["meta", "--check-reachability", str(spec)], use_rust=use_rust, extra_env=env)
+                        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                        self.assertEqual(proc.stderr, expected)
+
     def test_map_spec_errors(self) -> None:
         big = (
             "mode bmc\nsteps 1\nmap m : 0..1023 -> bool\nmap u : 0..1023 -> bool\n"

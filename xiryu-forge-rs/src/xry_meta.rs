@@ -13,6 +13,7 @@ use xiryu_decl_ir::ast::SourceLine;
 use xiryu_decl_ir::expr::resolve_includes;
 
 use crate::cnf::{build_action_reachability_cnf, build_safety, Mode, Spec, Val};
+use crate::config_extract::py_repr;
 use crate::json::Json;
 use crate::meta_common::{
     check_antecedent_reachability, extract_negated_group, format_traceability_lines,
@@ -362,9 +363,11 @@ fn check_xry_action_reachability(
         match solve_and_certify(wcfg, &cnf)? {
             SolveOutcome::Sat(_) => Ok(true),
             SolveOutcome::Unsat(_) => Ok(false),
+            // Exit point of the action name: the public name `a(key)` of an instance (Issue #119),
+            // quoted like Python's `repr`.
             SolveOutcome::Rejected(detail) => Err(SolveError::Tool(format!(
-                "action reachability check for {:?} failed (REJECTED): {detail}",
-                base_spec.actions[ai].name
+                "action reachability check for {} failed (REJECTED): {detail}",
+                py_repr(base_spec.public_name(&base_spec.actions[ai].name))
             ))),
         }
     })?;
