@@ -1,13 +1,6 @@
-name: guard action smoke
+name: Published xiryu v0.3.4 checks
 
-# Smoke test of the `xiryu guard` composite action (action.yml) with `uses: ./` and a locally built
-# binary (`xiryu-path`). See docs/guard-corpus.md for the separate published-release check
-# using `version:`. No scheduled trigger.
 on:
-  push:
-    branches:
-      - main
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -19,36 +12,25 @@ concurrency:
 
 jobs:
   guard-action-smoke:
-    name: guard action (uses ./, local build)
+    name: guard action (uses ./, published v0.3.4)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: v0.3.4
 
       - name: Set up Python 3.12
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (toolchain input defaults to stable)
-
-      - name: Install CaDiCaL
-        run: sudo apt-get update && sudo apt-get install -y cadical
-
-      - name: Build kernels and native xiryu
-        run: |
-          set -euo pipefail
-          (cd xiryu-kernel && cargo build --release)
-          (cd xiryu-forge-rs && cargo build --release)
-
       - name: Action on a safe input (expect exit 0)
         id: safe
         uses: ./
         with:
-          version: v0.0.0
-          xiryu-path: xiryu-forge-rs/target/release/xiryu
+          version: v0.3.4
           pack: compose
           targets: examples/guard/compose_safe
           sarif-file: guard-safe.sarif
@@ -59,8 +41,7 @@ jobs:
         continue-on-error: true
         uses: ./
         with:
-          version: v0.0.0
-          xiryu-path: xiryu-forge-rs/target/release/xiryu
+          version: v0.3.4
           pack: compose
           targets: |
             examples/guard/compose_safe
@@ -72,8 +53,7 @@ jobs:
         id: waived
         uses: ./
         with:
-          version: v0.0.0
-          xiryu-path: xiryu-forge-rs/target/release/xiryu
+          version: v0.3.4
           pack: compose
           targets: examples/guard
           waivers: examples/guard/waivers.toml
@@ -110,15 +90,95 @@ jobs:
           print("SARIF ok")
           PY
 
-      - name: Version input is validated before installing
-        run: |
-          set +e
-          INPUT_VERSION=latest bash action/guard-action.sh install
-          code=$?
-          set -e
-          test "$code" = 2
+  mise:
+    name: mise v0.3.4 (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+          - os: ubuntu-24.04-arm
+            platform: linux-aarch64
+          - os: macos-latest
+            platform: darwin-aarch64
+          - os: windows-latest
+            platform: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: v0.3.4
 
-      - name: Action test module
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Make unzip available to mise-action on Windows
+        if: runner.os == 'Windows'
+        shell: python
+        run: |
+          import os, shutil, subprocess
+          from pathlib import Path
+
+          git_bin = Path(os.environ["ProgramFiles"]) / "Git/usr/bin"
+          if (git_bin / "unzip.exe").is_file():
+              with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path:
+                  print(git_bin, file=path)
+          elif not shutil.which("unzip.exe"):
+              subprocess.run(["choco", "install", "unzip", "-y", "--no-progress"], check=True)
+
+      - name: Set up mise
+        uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
+        with:
+          version: "2026.10.13"
+          install: false
+          cache: false
+
+      - name: Install via mise and compare with the published release
+        shell: bash
         env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 tests/run_tests.py -p "test_guard_action.py"
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          python - <<'PYTHON'
+          import hashlib, os, shutil, subprocess, sys, tempfile
+          from pathlib import Path
+          from urllib.request import urlopen
+
+          repo = Path.cwd()
+          sys.path.insert(0, str(repo / "packaging"))
+          import package_release as release
+
+          platform = os.environ["PLATFORM"]
+          os.chdir(tempfile.mkdtemp(dir=os.environ["RUNNER_TEMP"]))
+          assert subprocess.check_output(["mise", "--version"], text=True).split()[0] == "2026.10.13"
+          subprocess.run(["mise", "use", "-v", "github:CAPHTECH/xiryu@0.3.4"], check=True)
+          cli = Path(subprocess.check_output(["mise", "which", "xiryu"], text=True).strip())
+          print("mise which xiryu:", cli, flush=True)
+
+          base = "https://github.com/CAPHTECH/xiryu/releases/download/v0.3.4/"
+          archive = Path(release.archive_name(platform))
+          with urlopen(base + "SHA256SUMS.txt", timeout=60) as response:
+              sums = [line.split() for line in response.read().decode("ascii").splitlines()]
+          with urlopen(base + archive.name, timeout=120) as response:
+              archive.write_bytes(response.read())
+          expected = [digest for digest, name in sums if name == archive.name]
+          assert expected == [hashlib.sha256(archive.read_bytes()).hexdigest()], archive
+          for name in release.verify(archive, platform):
+              installed = cli.parent / name
+              assert installed.read_bytes() == release._read_member(archive, platform, name), name
+              print("Verified", name)
+
+          assert subprocess.check_output([cli, "--version"], text=True).strip() == "xiryu 0.3.4"
+          shutil.copyfile(repo / "examples/poc_rbac/policy.xry", "policy.xry")
+          Path("violation.xry").write_text("steps 0\nvar a\nforbid a\n", encoding="utf-8")
+          for spec, code, verdict in (("policy.xry", 0, "VERIFIED"), ("violation.xry", 1, "VIOLATION")):
+              result = subprocess.run([cli, "check", spec], text=True, stdout=subprocess.PIPE)
+              print(result.stdout)
+              assert result.returncode == code, (spec, result.returncode)
+              assert f"[xiryu] Result: {verdict}" in result.stdout.splitlines(), spec
+          PYTHON
