@@ -120,6 +120,7 @@ class ExpressionTest(unittest.TestCase):
             "map m : a -> bool\nforbid m[a b]\n": "Invalid map key",
             "map m : a -> bool\nforbid m[a][a]\n": "Unexpected character",
             "map m : a -> x | y\nforbid m[a]\n": "compare it with a value",
+            "map s : a -> m | x\nmap m : a -> bool\nforbid s[a] == m\n": "Ambiguous identifier 'm'",
         }
         for body, msg in cases.items():
             with self.subTest(body=body), self.assertRaisesRegex(bc.XrySpecError, msg):

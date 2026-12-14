@@ -1039,6 +1039,13 @@ class _ExprParser:
                     self.line_no,
                     self.file,
                 )
+            if val_tok in self.maps:
+                raise _spec_error(
+                    f"Ambiguous identifier {val_tok!r} in {original!r}: matches both an enum value of {name!r} "
+                    f"and declared map {val_tok!r}",
+                    self.line_no,
+                    self.file,
+                )
             if val_tok in self.decls and self.decls[val_tok].kind == "enum":
                 raise _spec_error(
                     f"Ambiguous identifier {val_tok!r} in {original!r}: matches both an enum value of {name!r} "
@@ -1167,7 +1174,7 @@ def _exactly_one(name: str, values) -> list:
     return clauses
 
 
-_MAP_RANGE_RE = re.compile(r"(-?\d+)\s*\.\.\s*(-?\d+)")
+_MAP_RANGE_RE = re.compile(r"(-?\d+)\.\.(-?\d+)")
 
 
 def _parse_int_range(text: str, what: str, line: str, line_no: int, file: str | None) -> tuple:
