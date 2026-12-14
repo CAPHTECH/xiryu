@@ -159,7 +159,9 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
 - **Annotations.** `#:` annotations on a `map` / `set` line or an indexed action are not supported yet
   (reported as an annotation error; the verdict is unchanged), and a property `id` may not be a map or
   action name.
-- **Commands.** `check` and `trace check` support maps; a `--domain` translator that emits `map` / `set` is a SPEC ERROR (not compared with the domain's reference). `meta`, `structure`, `refine`, `conformance`,
+- **Commands.** `check`, `trace check` and `meta` support maps; a `--domain` translator that emits `map` / `set` is a SPEC ERROR (not compared with the domain's reference).
+  `meta` mutates source lines: one `[guard -> true]` per indexed-action declaration, never a `map` / `set` line;
+  `--check-reachability` reports each instance (`lock(carol)`). `structure`, `refine`, `conformance`,
   `trace refine` and `trace attest` stop with a SPEC ERROR (exit 2) on a spec that declares a map or set.
 
 ```xry
