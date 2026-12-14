@@ -784,6 +784,8 @@ class ObsConfig:
     partition_by: tuple | None = None  # `$...` path node
     audit: list[dict[str, str]] = field(default_factory=list)  # static soundness findings
     extra: dict[str, Any] = field(default_factory=dict)  # raw tables named by load_obs(extra_keys=...)
+    # Issue #119: public names of map cells for the messages of `_project` (empty without maps).
+    labels: dict[str, str] = field(default_factory=dict)
 
 
 _OBS_TOP_KEYS = frozenset({"schema", "hidden", "rank", "@rank", "unmapped_fields", "ignore", "map", "ghost", "partition_by"})
@@ -944,6 +946,41 @@ class _Naming:
             return name
         return self.action_display.get(name, name)
 
+    def text(self, s: str) -> str:
+        """A rendered spec formula: shown with the emitted `.xry` names (as before)."""
+        return s
+
+
+class _PublicNames:
+    """Names of a `.xry` spec with `map` / `set` (Issue #119): map cells and indexed-action instances are
+    internal (`@0.1`, `@a0.1`) inside the checker and public (`m[alice]`, `lock(alice)`) in its inputs and
+    outputs.  `obs.toml` names and trace actions are converted to internal names once at the entrance
+    (`var_in`, `action_in`); a report is converted to public names once at the exit (`_display_result`).
+    An internal name written in the input is not a public name, so it does not resolve (exit 2)."""
+
+    def __init__(self, spec: bc.Spec):
+        pub = spec.public_names
+        self.public_names = pub
+        self.var_display = {d.name: pub.get(d.name, d.name) for d in spec.decls}
+        self.action_display = {a.name: pub.get(a.name, a.name) for a in spec.actions}
+        self.var_in = {v: k for k, v in self.var_display.items()}
+        self.action_in = {v: k for k, v in self.action_display.items()}
+        self.map_names = frozenset(m.name for m in spec.maps)
+
+    def state(self, st: dict[str, Any] | None) -> dict[str, Any] | None:
+        if st is None:
+            return None
+        return {self.var_display.get(k, k): v for k, v in st.items()}
+
+    def act(self, name: str | None) -> str | None:
+        if name is None or name in (STUTTER, TRANS, REJECTED):
+            return name
+        return self.action_display.get(name, name)
+
+    def text(self, s: str) -> str:
+        """A rendered spec formula (`render_ast`): spec names and values only, never raw JSON."""
+        return bc.publicize_text(s, self.public_names)
+
 
 def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | None = None,
              extra_keys: frozenset[str] = frozenset()) -> ObsConfig:
@@ -960,8 +997,17 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
         raise ObsError(f"{source}: `schema = \"{OBS_SCHEMA}\"` is required")
 
     decls = {d.name: d for d in spec.decls}
+    pubn = _PublicNames(spec) if naming is None and spec.public_names else None
 
     def resolve(name: str) -> str | None:
+        if pubn is not None:
+            if name in pubn.map_names:
+                raise ObsError(
+                    f"{source}: {name!r} is a whole `map` / `set`; name its cells one by one "
+                    f"(`{name}[key]`). Projecting a whole map (one JSON object onto all cells) is not "
+                    "supported yet (Issue #119 Phase 3)"
+                )
+            return pubn.var_in.get(name)
         if naming is None:
             return name if name in decls else None
         return naming.var.get(name)
@@ -1030,7 +1076,8 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
         targets[vname] = target
     missing = sorted(set(decls) - set(maps) - set(hidden_raw))
     if missing:
-        shown = [naming.var_display[m] for m in missing] if naming is not None else missing
+        shown = [naming.var_display[m] for m in missing] if naming is not None else (
+            [pubn.var_display[m] for m in missing] if pubn is not None else missing)
         raise ObsError(f"{source}: abstract variable(s) neither mapped nor `hidden`: {', '.join(shown)}")
 
     n_hidden = 1
@@ -1077,7 +1124,8 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
         ignored.append(ast[2])
 
     hidden_t = tuple(h for h in (d.name for d in spec.decls) if h in hidden_raw)
-    show = (lambda x: naming.var_display[x]) if naming is not None else (lambda x: x)
+    show = ((lambda x: naming.var_display[x]) if naming is not None
+            else (lambda x: pubn.var_display[x]) if pubn is not None else (lambda x: x))
     audit = _static_audit(spec, maps, ghosts, rank_ast, hidden_t, unm, ign, ignored, show)
     return ObsConfig(
         maps=maps,
@@ -1092,6 +1140,7 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
         partition_by=partition_ast,
         audit=audit,
         extra={k: doc[k] for k in extra_keys if k in doc},
+        labels=dict(pubn.var_display) if pubn is not None else {},
     )
 
 
@@ -1403,7 +1452,8 @@ def _project(
     for vname, ast in obs.maps.items():
         env = _Env(raw, None, ghost, work)
         tgt = obs.targets[vname]
-        image[vname] = _guarded(lambda: _to_target(_eval(ast, env), tgt, vname), f"map {vname}", where)
+        label = obs.labels.get(vname, vname)
+        image[vname] = _guarded(lambda: _to_target(_eval(ast, env), tgt, label), f"map {label}", where)
     rank_val: int | None = None
     if obs.rank is not None:
         env = _Env(raw, None, ghost, work)
@@ -1460,13 +1510,16 @@ def _check_one_trace(
     n = len(trace.steps)
     outs = [o for _, _, o in trace.steps]
 
-    # Emitted (`.xry`) action of each step; a `.dsl` trace may name the domain label.
+    # Emitted (`.xry`) action of each step; a `.dsl` trace may name the domain label.  Entrance conversion
+    # (Issue #119): a `.xry` trace names an indexed-action instance by its public name `lock(alice)`; an
+    # internal name `@a0.0` written in the trace is undeclared.
+    action_in = {bc.public_name(spec, a): a for a in actions}
     xacts: list[str | None] = []
     for t, (_, act, _o) in enumerate(trace.steps):
         if act is not None:
             if not spec.actions:
                 raise runner.XiryuError(f"{trace.name}: step {t}: trace names action {act!r}, but the spec has no actions")
-            xa = naming.action.get(act) if naming is not None else (act if act in actions else None)
+            xa = naming.action.get(act) if naming is not None else action_in.get(act)
             if xa is None:
                 raise runner.XiryuError(f"{trace.name}: step {t}: undeclared action {act!r}")
             xacts.append(xa)
@@ -1651,6 +1704,8 @@ def _check_one_trace(
             "ghost": ghost,
             "rank": rank_val,
             "belief_size": len(beliefs[-1]),
+            # Internal (emitted `.xry`) names, never converted for display: what `trace attest` reads.
+            "internal": {"action": act},
         })
         prev_raw, prev_ghost, prev_rank = raw, ghost, rank_val
 
@@ -1674,6 +1729,8 @@ def _check_one_trace(
             all_labels = sorted({lab for ls in label_sets for lab in ls})
             info["explanations"] = all_labels
             info["certain_label"] = next(iter(label_sets))[0] if len(label_sets) == 1 and len(next(iter(label_sets))) == 1 else None
+        info["internal"]["explanations"] = list(info["explanations"])
+        info["internal"]["certain_label"] = info["certain_label"]
 
     result_status, reason, failed, diag = "CONFORMS", None, None, None
     property_warnings: list[dict[str, Any]] = []
@@ -2148,7 +2205,9 @@ def certify_failure(
 
 # ------------------------------------------------------------------ Driver / report
 def _load_spec(spec_text: str, base_dir: Path | None, source_name: str | None,
-               command: str = "trace refine") -> bc.Spec:
+               command: str | None = None) -> bc.Spec:
+    """`command`: a caller that does not handle `map` / `set` yet (Issue #119) names itself here and
+    such a spec is refused (exit 2).  Serial `trace refine` and `trace attest` pass None."""
     try:
         resolved = bc.resolve_includes(spec_text, base_dir=base_dir, source_name=source_name)
         spec = bc.parse_resolved(resolved)
@@ -2156,7 +2215,8 @@ def _load_spec(spec_text: str, base_dir: Path | None, source_name: str | None,
         raise
     except (ValueError, IndexError, KeyError) as e:
         raise bc.XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
-    bc.reject_maps(spec, command)
+    if command is not None:
+        bc.reject_maps(spec, command)
     return spec
 
 
@@ -2222,6 +2282,9 @@ def check_traces(
         # Same fail-closed `#:` annotation validation as `trace check` (malformed annotations exit 2).
         annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
     _assert_no_action_refs(spec)
+    # Exit conversion of the report: `.dsl` names, or the public names of a `.xry` spec with maps.
+    disp: _Naming | _PublicNames | None = naming if naming is not None else (
+        _PublicNames(spec) if spec.public_names else None)
     obs = load_obs(obs_text, spec, obs_name, naming)
     findings = list(obs.audit)
     if strict_obs:
@@ -2331,7 +2394,7 @@ def check_traces(
         }
 
     def act_out(a: str) -> str:
-        return naming.act(a) if naming is not None else a
+        return disp.act(a) if disp is not None else a
 
     coverage = {
         "actions_total": len(action_names),
@@ -2374,14 +2437,15 @@ def check_traces(
         )
     for res in results:
         for w in res.get("property_warnings", []):
-            warnings.append(f"FORBID_POSSIBLE: {res['trace']} step {w['step']}: {w['detail']} `{w['forbid']}`")
+            forbid = disp.text(w["forbid"]) if disp is not None else w["forbid"]
+            warnings.append(f"FORBID_POSSIBLE: {res['trace']} step {w['step']}: {w['detail']} `{forbid}`")
 
     for res in results:
         res.pop("_proj", None)
         res.pop("_xacts", None)
         res.pop("_outs", None)
-        if naming is not None:
-            _display_result(res, naming)
+        if disp is not None:
+            _display_result(res, disp)
 
     statuses = [r["status"] for r in results]
     if "INVALID_TRACE" in statuses:
@@ -2401,7 +2465,7 @@ def check_traces(
         "exit_code": code,
         "assurance": "dynamic conformance of the observed traces only; not a proof",
         "check_init": bool(check_init),
-        "hidden": [naming.var_display[h] for h in obs.hidden] if naming is not None else list(obs.hidden),
+        "hidden": [disp.var_display[h] for h in obs.hidden] if disp is not None else list(obs.hidden),
         "ghosts": [g.name for g in obs.ghosts],
         "rank": obs.rank is not None,
         "require_action_coverage": bool(require_action_coverage),
@@ -2426,8 +2490,9 @@ def check_traces(
     return report
 
 
-def _display_result(res: dict[str, Any], naming: _Naming) -> None:
-    """Rewrite emitted `.xry` names in one trace result to the `.dsl` names."""
+def _display_result(res: dict[str, Any], naming: "_Naming | _PublicNames") -> None:
+    """Rewrite emitted `.xry` names in one trace result to the `.dsl` names (or, for a `.xry` spec with
+    maps, internal names to public names).  The `internal` field of each step is left as it is."""
     for info in res["steps"]:
         info["observed"] = naming.state(info["observed"])
         if "abstract" in info:
@@ -2450,6 +2515,15 @@ def _display_result(res: dict[str, Any], naming: _Naming) -> None:
             nm["action"] = naming.act(nm["action"])
             nm["from"], nm["to"] = naming.state(nm["from"]), naming.state(nm["to"])
             nm["frame_violations"] = [naming.var_display[v] for v in nm["frame_violations"]]
+            for key in ("failing_guard", "failing_effect", "failing_trans"):
+                nm[key] = [naming.text(x) for x in nm[key]]
+        if res.get("reason_code") == REASON_FORBID_REACHED:
+            # Built from rendered `forbid` formulas only (no trace text).
+            diag["detail"] = naming.text(diag["detail"])
+            if diag.get("item") is not None:
+                diag["item"] = naming.text(diag["item"])
+    for w in res.get("property_warnings", []):
+        w["forbid"] = naming.text(w["forbid"])
 
 
 def format_text_report(report: dict[str, Any]) -> str:

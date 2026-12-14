@@ -160,7 +160,7 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   `action a(k in m)` to every instance `a(key)`: `label`, `ref`, `src` and `x.*` keys (such as
   `x.conformance.role`) are inherited. `id` is not allowed there (as on any named declaration), so cells and
   instances never share an id; a property `id` may not be a map, set or action name.
-- **Commands.** `check`, `trace check`, `meta`, `structure`, `refine` and `conformance` support maps; a `--domain` translator that emits `map` / `set` is a SPEC ERROR (not compared with the domain's reference).
+- **Commands.** `check`, `trace check`, `meta`, `structure`, `refine`, `conformance`, `trace refine` and `trace attest` support maps; a `--domain` translator that emits `map` / `set` is a SPEC ERROR (not compared with the domain's reference).
   `meta` mutates source lines: one `[guard -> true]` per indexed-action declaration, never a `map` / `set` line;
   `--check-reachability` reports each instance (`lock(carol)`).
   `structure --actions` / `--symmetry` take public names (`lock(alice)`, `m[alice]`, exactly as printed); an internal
@@ -170,8 +170,13 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   `env`), in its report and in `obs.toml` (`"m[alice]" = "$..."`); an `env` name that is not a public action name
   (an internal `@a0.0`, an unknown key, a bare template name) is a protocol error (exit 2). `--export-contracts`
   writes one contract per instance (`lock(alice)`, the template's line and pre/post text, `template`, `binding`)
-  and one `init` per default cell (the `map` / `set` line, `default_of`). `trace refine` and `trace attest` stop
-  with a SPEC ERROR (exit 2) on a spec that declares a map or set.
+  and one `init` per default cell (the `map` / `set` line, `default_of`).
+  `trace refine` (serial; `--concurrent` still stops with exit 2) and `trace attest` take public names: a trace
+  step's `action` is `lock(alice)`, and `obs.toml` `[map]` keys and `hidden` entries are cells (`"m[alice]"`, a
+  quoted TOML key). An internal name (`@a0.0`), an unknown name or a whole map name is an ERROR (exit 2); projecting
+  one JSON object onto all cells of a map is not supported yet (Phase 3). Reports show public names; each step also
+  has an `internal` field (internal names) that `trace attest` reads. `trace attest` checks a fired instance
+  `lock(alice)` against the `#: src:` of its `action lock(k in m)` line.
 - **`refine`.** The design, the requirement or both may declare maps, sets and indexed actions. `map.txt`
   names a cell `m[key]` on the left (one line per cell; a bare map name is a SPEC ERROR) and in right sides,
   `rank` and `case` conditions, as does `--terminal`. Counterexamples show cells `m[key]` and obligations

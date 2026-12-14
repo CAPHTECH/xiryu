@@ -611,8 +611,7 @@ class EndToEndTest(unittest.TestCase):
             trace.write_text('{"steps": []}')
             s = str(spec)
             for name, argv in {
-                "trace refine": ["trace", "refine", s, str(obs), str(trace)],
-                "trace attest": ["trace", "attest", s, str(obs), str(trace), "--lcov", str(lcov)],
+                "trace refine --concurrent": ["trace", "refine", "--concurrent", s, str(obs), str(trace)],
             }.items():
                 with self.subTest(command=name):
                     r = run_cli(*argv)

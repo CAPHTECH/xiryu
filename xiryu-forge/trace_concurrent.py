@@ -875,7 +875,7 @@ def check_concurrent_traces(
         raise runner.XiryuError("trace refine needs at least one trace")
     import annotation_reader
 
-    spec = tr._load_spec(spec_text, base_dir, source_name)
+    spec = tr._load_spec(spec_text, base_dir, source_name, "trace refine --concurrent")  # Issue #119: serial only
     annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
     tr._assert_no_action_refs(spec)
     if not spec.actions:
