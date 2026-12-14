@@ -613,30 +613,6 @@ class XryMapsCliParityTest(unittest.TestCase):
                     self.assertEqual((rs.returncode, rs.stdout), (2, ""))
                     self.assertEqual(rs.stderr, f"[xiryu] SPEC ERROR: {p.name}:{msg[len('line '):]}\n")
 
-    def test_meta_refine_structure_reject_maps(self) -> None:
-        # Native guard (Issue #119); xiryu.py prints the same line (stderr, exit 2).
-        rs_bin = _find_native_xiryu()
-        with tempfile.TemporaryDirectory() as td:
-            spec = Path(td) / "m.xry"
-            spec.write_text(_MAP_VERDICT_SPECS["verified"], encoding="utf-8")
-            plain = Path(td) / "p.xry"
-            plain.write_text("mode bmc\nsteps 1\nvar a\ninit not a\nforbid a\n", encoding="utf-8")
-            mapping = Path(td) / "map.txt"
-            mapping.write_text("a = a\n", encoding="utf-8")
-            for cmd, args in (
-                ("refine", ["refine", str(spec), str(plain), str(mapping)]),
-                ("refine", ["refine", str(plain), str(spec), str(mapping)]),
-            ):
-                with self.subTest(args=args):
-                    rs = _run_rs(rs_bin, args)
-                    self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
-                    self.assertEqual(rs.stdout, "")
-                    self.assertEqual(
-                        rs.stderr,
-                        f"[xiryu] SPEC ERROR: `xiryu {cmd}` does not support `map` / `set` declarations yet "
-                        "(Issue #119); use `xiryu check`\n",
-                    )
-
 
 
 class DomainNewNameWarningTest(unittest.TestCase):

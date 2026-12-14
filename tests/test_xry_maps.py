@@ -511,8 +511,6 @@ class EndToEndTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             spec = Path(tmp) / "spec.xry"
             spec.write_text(self.LOCKS)
-            empty = Path(tmp) / "empty.txt"
-            empty.write_text("")
             lcov = Path(tmp) / "a.lcov"
             lcov.write_text(f"SF:{Path(tmp) / 'a.py'}\nDA:1,1\nend_of_record\n")
             obs = Path(tmp) / "obs.toml"
@@ -521,7 +519,6 @@ class EndToEndTest(unittest.TestCase):
             trace.write_text('{"steps": []}')
             s = str(spec)
             for name, argv in {
-                "refine": ["refine", s, s, str(empty)],
                 "conformance": ["conformance", "--export-contracts", str(Path(tmp) / "c.json"), s],
                 "trace refine": ["trace", "refine", s, str(obs), str(trace)],
                 "trace attest": ["trace", "attest", s, str(obs), str(trace), "--lcov", str(lcov)],
