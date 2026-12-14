@@ -7,6 +7,7 @@ LCOV / trace files are checked against a real execution of the real and the mock
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import shutil
@@ -542,9 +543,13 @@ class AttestLabelTest(unittest.TestCase):
     def attest(self, spec, obs, trace, lcov, mutate=None):
         orig = sa.trace_refine.check_traces
 
+        calls = []
+
         def patched(*a, **k):
+            # Only the report attest judges is tampered; attest's own recomputation (2nd call) is not.
             rep = orig(*a, **k)
-            if mutate is not None:
+            calls.append(1)
+            if mutate is not None and len(calls) == 1:
                 mutate(rep)
             return rep
 
@@ -589,14 +594,14 @@ class AttestLabelTest(unittest.TestCase):
         for key in (None, "explanations"):
             with self.subTest(key), self.assertRaises(sa.AttestError) as cm:
                 self.plain(steps, drop(key))
-            self.assertIn("t.json step 2: the trace refine report differs from the input trace in internal", str(cm.exception))
+            self.assertIn("t.json step 2: the trace refine report", str(cm.exception))
 
     def test_unknown_label_is_an_error(self):
         def rename(rep):
             rep["traces"][0]["steps"][2]["internal"]["explanations"] = ["Finish"]
         with self.assertRaises(sa.AttestError) as cm:
             self.plain([("D", None, None), ("S", "submit", None), ("F", "finish", None)], rename)
-        self.assertIn("t.json step 2: the trace refine report differs from the input trace in internal", str(cm.exception))
+        self.assertIn("t.json step 2: the trace refine report", str(cm.exception))
 
     def test_map_spec_public_names_in_report(self):
         rep = self.map_attest()
@@ -639,7 +644,7 @@ class AttestLabelTest(unittest.TestCase):
                 info["internal"]["certain_label"] = info["certain_label"]
         with self.assertRaises(sa.AttestError) as cm:
             self.map_attest(mutate=public_in_internal)
-        self.assertIn("t.json step 2: the trace refine report differs from the input trace in internal", str(cm.exception))
+        self.assertIn("t.json step 2: the trace refine report", str(cm.exception))
 
 
 
@@ -787,7 +792,7 @@ class AttestReportConsistencyTest(unittest.TestCase):
         with mock.patch.object(sa.trace_refine, "_check_one_trace", rejected_unknown):
             with self.assertRaises(sa.AttestError) as cm:
                 self.run_map(MAP_TRACE)
-            self.assertIn("do not fit the step (action '@a9.9', outcome 'rejected')", str(cm.exception))
+            self.assertIn("t.json step 3: the trace refine report disagrees with the input step", str(cm.exception))
 
     def test_rule_accepts_unmodified_dsfl_report(self):
         # The same explanation rule on a `.dsl` report, whose `internal` holds the emitted `.xry` names.
@@ -839,9 +844,13 @@ class AttestReportBindingTest(unittest.TestCase):
         lcov = _map_lcov(lock_hits).replace("SF:svc.py", "SF:map_svc.py")
         orig = sa.trace_refine.check_traces
 
+        calls = []
+
         def patched(*a, **k):
+            # Only the report attest judges is tampered; attest's own recomputation (2nd call) is not.
             rep = orig(*a, **k)
-            if mutate is not None:
+            calls.append(1)
+            if mutate is not None and len(calls) == 1:
                 mutate(rep)
             return rep
 
@@ -996,6 +1005,123 @@ class AttestReportBindingTest(unittest.TestCase):
         rep = self.attest_many([("n.json", trace)], spec=spec, obs=obs)
         self.assertEqual((rep["status"], rep["reason_code"], rep["exit_code"]),
                          ("UNATTESTED_SOURCE_EXECUTION", "NO_FIRED_ACTION", 4), rep)
+
+
+
+class AttestProducerFaultTest(unittest.TestCase):
+    """Third review (Issue #119): faults injected into the producer (`trace refine`), not into the
+    report afterwards.  Each must end as exit 2, never as a verdict."""
+
+    ANN = AttestReportBindingTest.ANN
+    setUp, tearDown = AttestReportBindingTest.setUp, AttestReportBindingTest.tearDown
+    attest_many = AttestReportBindingTest.attest_many
+
+    def attest_with(self, traces, *, check_traces=None, check_one=None, check_init=True, **kw):
+        spec = MAP_SPEC.format(ann_lock=self.ANN).replace("svc.py", "map_svc.py")
+        lcov = _map_lcov(kw.pop("lock_hits", 0)).replace("SF:svc.py", "SF:map_svc.py")
+        texts = [(n, json.dumps(t)) for n, t in traces]
+        patches = []
+        if check_traces is not None:
+            patches.append(mock.patch.object(sa.trace_refine, "check_traces", check_traces))
+        if check_one is not None:
+            patches.append(mock.patch.object(sa.trace_refine, "_check_one_trace", check_one))
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            return sa.attest(spec, MAP_OBS, texts, [("c.lcov", lcov)], base_dir=self.dir, source_name="s.xry",
+                             src_root=self.dir, check_init=check_init)
+
+    def test_producer_shortening_the_shared_input_list(self):
+        orig = sa.trace_refine.check_traces
+        short = copy.deepcopy(MAP_TRACE)
+        short["steps"] = short["steps"][:2]  # drops lock(alice)
+
+        def shortening(spec_text, obs_text, traces, **k):
+            traces[:] = [("t.json", json.dumps(short))]  # edits the caller's list in place
+            return orig(spec_text, obs_text, traces, **k)
+
+        with self.assertRaises(sa.AttestError) as cm:
+            self.attest_with([("t.json", MAP_TRACE)], check_traces=shortening)
+        self.assertIn("does not list the 4 input step(s)", str(cm.exception))
+
+    def test_consistently_wrong_producer_on_a_labelled_step(self):
+        orig = sa.trace_refine._check_one_trace
+
+        def wrong(how):
+            def run(*a, **k):
+                res = orig(*a, **k)
+                if len(res["steps"]) > 3 and "explanations" in res["steps"][2]:
+                    how(res["steps"])
+                return res
+            return run
+
+        def unlabel(steps):  # lock(alice) (labelled in the input) reported as an unlabelled stutter
+            steps[2]["internal"].update(action=None, explanations=["<stutter>"], certain_label="<stutter>")
+
+        def relabel(steps):  # ... reported as open_door
+            steps[2]["internal"].update(action="open_door", explanations=["open_door"], certain_label="open_door")
+
+        def applied(steps):  # the rejected step reported as applied
+            steps[3]["outcome"] = "applied"
+
+        def index(steps):
+            steps[1]["index"] = True
+
+        for how in (unlabel, relabel, applied, index):
+            with self.subTest(how.__name__), self.assertRaises(sa.AttestError) as cm:
+                self.attest_with([("t.json", MAP_TRACE)], check_one=wrong(how))
+            self.assertIn("disagrees with the input step", str(cm.exception))
+
+    def test_top_level_fields_are_bound(self):
+        cases = {
+            "check_init": _set(("check_init",), False),
+            "exit_code": _set(("exit_code",), 1),
+            "exit_code bool": _set(("exit_code",), False),
+            "coverage": lambda r: r["coverage"]["actions_covered"].append("lock(bob)"),
+            "hidden": _set(("hidden",), ["opened"]),
+            "premises": _set(("premises", "max_abstract_depth_upper_bound"), 9),
+            "assurance_warnings": lambda r: r["assurance_warnings"].append("x"),
+            "schema": _set(("schema",), "other"),
+            "extra key": _set(("extra",), 1),
+            "key removed": _delete(("scope",)),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name), self.assertRaises(sa.AttestError) as cm:
+                self.attest_many([("t.json", MAP_TRACE)], mutate=mutate)
+            self.assertIn("differs from the recomputation", str(cm.exception))
+
+    def test_report_made_with_another_check_init(self):
+        orig = sa.trace_refine.check_traces
+
+        def no_init(*a, **k):
+            return orig(*a, **{**k, "check_init": False})
+
+        calls = []
+
+        def first_only(*a, **k):
+            calls.append(1)
+            return (no_init if len(calls) == 1 else orig)(*a, **k)
+
+        with self.assertRaises(sa.AttestError) as cm:
+            self.attest_with([("t.json", MAP_TRACE)], check_traces=first_only)
+        self.assertIn("check_init", str(cm.exception))
+
+    def test_legitimate_no_check_init(self):
+        for hits, code in ((0, 4), (1, 0)):
+            with self.subTest(hits):
+                rep = self.attest_with([("t.json", MAP_TRACE)], check_init=False, lock_hits=hits)
+                self.assertEqual((rep["exit_code"], rep["check_init"]), (code, False), rep)
+
+    def test_non_string_keys_end_as_attest_error(self):
+        for name, mutate in {
+            "step": lambda r: r["traces"][0]["steps"][2].__setitem__(1, "x"),
+            "trace": lambda r: r["traces"][0].__setitem__(None, "x"),
+            "top level": lambda r: r.__setitem__(("t",), "x"),
+            "step, mixed with a string key": lambda r: r["traces"][0]["steps"][2].update({1: "x", "rank": 5}),
+            "top level, mixed with a string key": lambda r: r.update({None: "x", "exit_code": 3}),
+        }.items():
+            with self.subTest(name), self.assertRaises(sa.AttestError):
+                self.attest_many([("t.json", MAP_TRACE)], mutate=mutate)
 
 
 if __name__ == "__main__":

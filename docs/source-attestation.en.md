@@ -44,12 +44,22 @@ the traces say; then the refinement runs unchanged, and only then are `#: src:` 
    when the spec allows several actions to produce the same abstract step. A rejected step
    (`outcome: "rejected"`), a stutter and a `trans` step fire nothing. Fired actions are read from the
    internal-name field of the refinement (`steps[].internal`). Before any of it is used, the refinement
-   is checked: its shape and types; for a conforming run, that it equals, field for field, what
-   `trace refine` computes from the input traces (re-read, re-projected through `obs.toml`, belief graph
-   recomputed); and that each step's explanations fit it (a step labelled `a` is explained by `a` only, a
-   rejected step by `<rejected>` only, an unlabelled step by a non-empty set of spec actions / `<stutter>`).
-   Anything else (a missing, mistyped, empty or contradicting field, a label that is not an action of the
-   spec) is an error (exit 2, no verdict), never "not fired".
+   report is checked against attest's own copy of the inputs (exit 2, no verdict, on any mismatch):
+   - the shape and types of every field the attest summary reads;
+   - for a conforming run, each step's position, `outcome` and action (converted from its public name by
+     attest itself) against the input trace, without `trace refine`'s belief tracking;
+   - the whole report, every top-level field (`check_init`, `exit_code`, `coverage`, `hidden`,
+     `premises`, ...) and every trace and step, against a second `trace refine` run on the same inputs
+     with attest's own `--no-check-init` setting, key for key with equal types;
+   - the explanation rule: a step labelled `a` is explained by `a` only, a rejected step by
+     `<rejected>` only, an unlabelled step by a non-empty set of spec actions / `<stutter>` (`<stutter>`
+     only when the observation is unchanged).
+
+   A missing, mistyped, empty or contradicting field, or a label that is not an action of the spec, is
+   therefore never read as "not fired". The second run uses the same `trace refine` code as the first,
+   so a fault inside `trace refine` that repeats on both runs is caught only where the checks above do
+   not depend on it: labelled and rejected steps are tied to the input, but the explanations of an
+   unlabelled step are trusted to `trace refine` (label the steps to avoid relying on it).
 3. A fired action is attested when it has at least one *checked* `#: src:` location and every checked
    location was executed. Otherwise the result is `UNATTESTED_SOURCE_EXECUTION` (exit 4) with a reason
    per action: `SRC_MISSING` (no `src:`), `SRC_NOT_CHECKABLE` (only URLs / bare paths),
