@@ -12,7 +12,7 @@ The [release run](https://github.com/CAPHTECH/xiryu/actions/runs/49183416246) bu
 all four archives in §2 and `SHA256SUMS.txt`. On Linux x86_64, the four downloaded archives passed
 `sha256sum -c SHA256SUMS.txt` and `packaging/package_release.py verify` against that tag.
 The Linux x86_64 archive also passed `package_release.py smoke --version 0.3.4`, and `file` reported
-all five of its binaries as statically linked. `objdump -p` showed the same Windows DLL imports as in
+its four Rust binaries as `static-pie linked` and `cadical` as `statically linked`. `objdump -p` showed the same Windows DLL imports as in
 v0.3.3 (§2). The [mise and Guard Action run](https://github.com/CAPHTECH/xiryu/actions/runs/49185600062)
 passed all five jobs (§3).
 
