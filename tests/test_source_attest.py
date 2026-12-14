@@ -609,6 +609,25 @@ class AttestLabelTest(unittest.TestCase):
         self.assertEqual(rep["unfired_actions"], ["lock(bob)"])
         self.assertNotIn("@", json.dumps(rep))
 
+    def test_indexed_action_inherits_src_mixed_with_plain_action(self):
+        ann = "#: src: svc.py#fn:lock\n"
+        # lock never ran: the inherited src of lock(alice) is not executed -> exit 4.
+        rep = self.map_attest(lock_hits=0, ann_lock=ann)
+        self.assertEqual((rep["status"], rep["reason_code"], rep["exit_code"]),
+                         ("UNATTESTED_SOURCE_EXECUTION", "UNATTESTED_ACTION", 4), rep)
+        acts = {a["action"]: a for a in rep["actions"]}
+        self.assertEqual({k: (a["status"], a["reason_code"]) for k, a in acts.items()},
+                         {"open_door": ("ATTESTED", None), "lock(alice)": ("UNATTESTED", "SRC_NOT_EXECUTED")})
+        self.assertEqual([(l["src"], l["function"], l["result"]) for l in acts["lock(alice)"]["locations"]],
+                         [("map_svc.py#fn:lock", "lock", "NOT_EXECUTED")])
+        self.assertEqual(acts["open_door"]["locations"][0]["src"], "map_svc.py#fn:open_door")
+        self.assertEqual(rep["unattested_actions"], ["lock(alice)"])
+        # lock ran: both are attested.
+        rep = self.map_attest(lock_hits=1, ann_lock=ann)
+        self.assertEqual((rep["status"], rep["exit_code"]), ("ATTESTED", 0), rep)
+        self.assertEqual([(a["action"], a["steps"]) for a in rep["actions"]], [("open_door", 1), ("lock(alice)", 1)])
+        self.assertEqual(rep["unfired_actions"], ["lock(bob)"])
+
     def test_attest_reading_display_labels_is_an_error_not_attested(self):
         # Fault: the internal field carries the public (display) labels, i.e. the label conversion is
         # applied on one side only.  Must be exit 2, never a verdict with lock(alice) silently unfired.

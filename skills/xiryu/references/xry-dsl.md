@@ -165,8 +165,14 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   `--check-reachability` reports each instance (`lock(carol)`).
   `structure --actions` / `--symmetry` take public names (`lock(alice)`, `m[alice]`, exactly as printed); an internal
   name such as `@a0.0` or an unknown name is an ERROR (exit 2). `--symmetry` compares Assume, Init, the union of all
-  transitions and the property; it says nothing about a single action or about fairness. `conformance`,
-  `trace refine` and `trace attest` stop with a SPEC ERROR (exit 2) on a spec that declares a map or set.
+  transitions and the property; it says nothing about a single action or about fairness. `conformance`
+  stops with a SPEC ERROR (exit 2) on a spec that declares a map or set.
+  `trace refine` (serial; `--concurrent` still stops with exit 2) and `trace attest` take public names: a trace
+  step's `action` is `lock(alice)`, and `obs.toml` `[map]` keys and `hidden` entries are cells (`"m[alice]"`, a
+  quoted TOML key). An internal name (`@a0.0`), an unknown name or a whole map name is an ERROR (exit 2); projecting
+  one JSON object onto all cells of a map is not supported yet (Phase 3). Reports show public names; each step also
+  has an `internal` field (internal names) that `trace attest` reads. `trace attest` checks a fired instance
+  `lock(alice)` against the `#: src:` of its `action lock(k in m)` line.
 - **`refine`.** The design, the requirement or both may declare maps, sets and indexed actions. `map.txt`
   names a cell `m[key]` on the left (one line per cell; a bare map name is a SPEC ERROR) and in right sides,
   `rank` and `case` conditions, as does `--terminal`. Counterexamples show cells `m[key]` and obligations

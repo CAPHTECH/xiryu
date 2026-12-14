@@ -48,8 +48,12 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   clauses (the message shows the estimate's parts). `check`, `trace check`, `meta`, `structure` and `refine` support
   maps (`meta` mutates source lines: one `[guard -> true]` per indexed-action declaration, never a `map` / `set` line;
   `--check-reachability` reports each instance `name(key)`; `structure --actions` / `--symmetry` name instances and
-  cells publicly, e.g. `lock(alice)`, `m[alice]`); `conformance`, `trace refine` and `trace attest` stop with a spec
-  error on a spec with a map (Issue #119).
+  cells publicly, e.g. `lock(alice)`, `m[alice]`); `conformance` stops with a spec error on a spec with a map
+  (Issue #119). Serial `trace refine` and `trace attest` support maps (`trace refine --concurrent` stops with exit
+  2): trace actions are public instance names (`lock(alice)`), `obs.toml` `[map]` keys and `hidden` entries are
+  cells (`"m[alice]"`); an internal, unknown or whole-map name is an error (exit 2; projecting a whole map is Phase
+  3). Reports use public names, plus a per-step `internal` field with internal names that `trace attest` reads; a
+  fired instance is checked against the `#: src:` of its indexed-action line.
   `refine` accepts maps in the design, the requirement or both: `map.txt` and `--terminal` name cells `m[key]`
   (left sides, right sides, `rank`, `case` conditions), outputs show `m[key]` and `Step(a(key))`, and an unknown
   map or key or an internal name (`@0.1`) is a spec error.

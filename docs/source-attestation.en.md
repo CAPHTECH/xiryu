@@ -41,7 +41,11 @@ the traces say; then the refinement runs unchanged, and only then are `#: src:` 
 2. Otherwise every spec action that appears in the explanation of some step is **fired**. A step
    labelled with `action` is explained by that action only. An unlabelled step may have several
    explanations (`fired: "possible"`); all of them must be attested, so label steps in the trace
-   when the spec allows several actions to produce the same abstract step.
+   when the spec allows several actions to produce the same abstract step. A rejected step
+   (`outcome: "rejected"`), a stutter and a `trans` step fire nothing. Fired actions are read from the
+   internal-name field of the refinement (`steps[].internal`); a label there that is not an action of the
+   spec, or a step of a conforming trace without explanations, is an error (exit 2, no verdict), never
+   "not fired".
 3. A fired action is attested when it has at least one *checked* `#: src:` location and every checked
    location was executed. Otherwise the result is `UNATTESTED_SOURCE_EXECUTION` (exit 4) with a reason
    per action: `SRC_MISSING` (no `src:`), `SRC_NOT_CHECKABLE` (only URLs / bare paths),
@@ -163,6 +167,10 @@ locations`, and each location `src, kind, checked, file, line, function, anchor,
 `ATTESTED` is dynamic evidence that the annotated production locations ran during the covered run,
 never a proof: it does not show that those executions produced the traced states, and it says
 nothing about runs other than these traces.
+
+Specs with `map` / `set` (Issue #119) are supported: a fired indexed-action instance is reported by its
+public name (`lock(alice)`) and checked against the `#: src:` of its `action lock(k in m)` line, which every
+instance inherits; the trace and `obs.toml` use public names as in `trace refine`.
 
 ## Not in Phase 2
 
