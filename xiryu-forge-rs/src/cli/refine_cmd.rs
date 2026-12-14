@@ -1,7 +1,7 @@
 //! Native refinement command. The solver certifies UNSAT. Replay SAT from concrete
 //! states and the original mapping recipes before printing a counterexample.
 use super::*;
-use crate::cnf::{eval_ast, make_or, BoolAst, DeclKind, Val};
+use crate::cnf::{eval_ast, find_internal_name, make_or, publicize_text, BoolAst, DeclKind, Val};
 use crate::refine::{run_refine, RefineRequest};
 use crate::xry_parser::{IntAst, StateExpr};
 use std::collections::BTreeMap;
@@ -26,7 +26,11 @@ fn mapping(
     rd: Option<Domain>,
 ) -> Result<(Mapping, Vec<BoolAst>), String> {
     let parser = StateExpr::new(design, "mapping", Some(file));
-    let mut recipes = BTreeMap::new();
+    let req_parser = StateExpr::new(req, "mapping", Some(file));
+    // Right sides are design expressions: their messages show the design's map cells by public
+    // names. (An internal name written in the mapping is rejected first and shown as written.)
+    let public = |e: String| publicize_text(&e, &design.public_names);
+    let mut recipes: BTreeMap<&str, Recipe> = BTreeMap::new();
     let mut predicates = vec![BoolAst::Const(false); req.num_atoms];
     let mut rank = None;
     for (i, raw) in text.trim_start_matches('\u{feff}').lines().enumerate() {
@@ -36,6 +40,7 @@ fn mapping(
             continue;
         }
         let err = |msg: &str| format!("{file}:{n}: {msg}");
+        reject_internal_names(raw, "a mapping", &err)?;
         let (name, rhs) = raw
             .split_once(":=")
             .filter(|(_, r)| !r.trim().is_empty())
@@ -51,19 +56,43 @@ fn mapping(
             })
             .map_or(name, |v| v.xry_name.as_str());
         let decl = req.decls.iter().find(|d| d.name == name);
-        if name == "@rank" || (name == "rank" && decl.is_none()) {
+        // `rank` is the ranking function unless the requirement declares something named `rank`:
+        // a variable (mapped as usual) or a map / set (a bare map name, a spec error below).
+        // `@rank` is always the ranking function.
+        if name == "@rank"
+            || (name == "rank" && decl.is_none() && !req.maps.iter().any(|m| m.name == "rank"))
+        {
             if rank.is_some() {
                 return Err(err("Duplicate ranking function `rank`"));
             }
             if rhs.split_whitespace().next() == Some("case") {
                 return Err(err("case is only allowed for enum mappings; expected an integer expression for `rank`"));
             }
-            rank = Some(parser.integer(&expr(dd.as_ref(), rhs, true).map_err(|e| err(&e))?, n)?);
+            rank = Some(
+                parser
+                    .integer(&expr(dd.as_ref(), rhs, true).map_err(|e| err(&e))?, n)
+                    .map_err(public)?,
+            );
             continue;
         }
-        let d = decl.ok_or_else(|| err(&format!("Unknown requirement variable '{name}'")))?;
-        if recipes.contains_key(name) {
-            return Err(err(&format!("Duplicate mapping for '{name}'")));
+        // A map cell `m[k]` of a plain `.xry` requirement: its internal name, resolved once here;
+        // messages below show the resolved public name (`m[7]` for `m[007]`).
+        let mut decl = decl;
+        let mut shown = name.to_string();
+        if rd.is_none() && !req.maps.is_empty() {
+            if req.maps.iter().any(|m| m.name == name) {
+                return Err(err(&format!(
+                    "'{name}' is a map; map each of its cells `{name}[key]` separately"
+                )));
+            }
+            if let Some(cell) = req_parser.map_cell(name, n)? {
+                shown = req.public_name(&cell).to_string();
+                decl = req.decls.iter().find(|d| d.name == cell);
+            }
+        }
+        let d = decl.ok_or_else(|| err(&format!("Unknown requirement variable '{shown}'")))?;
+        if recipes.contains_key(d.name.as_str()) {
+            return Err(err(&format!("Duplicate mapping for '{shown}'")));
         }
         let recipe = match d.kind {
             DeclKind::Bool => {
@@ -75,20 +104,23 @@ fn mapping(
                         "case is only allowed for enum mappings; expected a boolean expression",
                     ));
                 }
-                let expr =
-                    parser.boolean(&expr(dd.as_ref(), rhs, false).map_err(|e| err(&e))?, n)?;
+                let expr = parser
+                    .boolean(&expr(dd.as_ref(), rhs, false).map_err(|e| err(&e))?, n)
+                    .map_err(public)?;
                 predicates[d.atom_slots[0]] = expr.clone();
                 Recipe::Bool(expr)
             }
             DeclKind::Int => {
-                let expr =
-                    parser.integer(&expr(dd.as_ref(), rhs, true).map_err(|e| err(&e))?, n)?;
+                let expr = parser
+                    .integer(&expr(dd.as_ref(), rhs, true).map_err(|e| err(&e))?, n)
+                    .map_err(public)?;
                 for (v, &idx) in d.values.iter().zip(&d.atom_slots) {
                     let Val::Int(k) = v else {
                         return Err(err("Expected integer domain"));
                     };
-                    predicates[idx] =
-                        parser.compare("==", &expr, &IntAst::Const(i128::from(*k)), n)?;
+                    predicates[idx] = parser
+                        .compare("==", &expr, &IntAst::Const(i128::from(*k)), n)
+                        .map_err(public)?;
                 }
                 Recipe::Int(expr)
             }
@@ -104,12 +136,14 @@ fn mapping(
                         .map(|(c, v)| (c.trim(), v.trim()))
                         .filter(|(c, _)| c.starts_with('(') && c.ends_with(')'))
                         .ok_or_else(|| err("Expected `(<condition>) -> <value>`"))?;
-                    let val = enum_name(rd.as_ref(), name, val, true);
+                    let val = enum_name(rd.as_ref(), &d.name, val, true);
                     if !d.values.contains(&Val::Enum(val.clone())) {
-                        return Err(err(&format!("Unknown enum value '{val}' for '{name}'")));
+                        return Err(err(&format!("Unknown enum value '{val}' for '{shown}'")));
                     }
                     branches.push((
-                        parser.boolean(&expr(dd.as_ref(), cond, false).map_err(|e| err(&e))?, n)?,
+                        parser
+                            .boolean(&expr(dd.as_ref(), cond, false).map_err(|e| err(&e))?, n)
+                            .map_err(public)?,
                         val.to_owned(),
                     ));
                 }
@@ -125,13 +159,13 @@ fn mapping(
                 Recipe::Cases(branches)
             }
         };
-        recipes.insert(name, recipe);
+        recipes.insert(d.name.as_str(), recipe);
     }
     let mut missing: Vec<_> = req
         .decls
         .iter()
         .filter(|d| !recipes.contains_key(d.name.as_str()))
-        .map(|d| label(rd.as_ref(), &d.name))
+        .map(|d| label(req, rd.as_ref(), &d.name))
         .collect();
     if !missing.is_empty() {
         missing.sort();
@@ -178,7 +212,7 @@ fn display(spec: &Spec, values: Vec<String>, dom: Option<&Domain>) -> String {
     let fields: BTreeMap<_, _> = spec
         .decls
         .iter()
-        .map(|d| label(dom, &d.name))
+        .map(|d| label(spec, dom, &d.name))
         .zip(values)
         .collect();
     format!(
@@ -355,9 +389,16 @@ fn replay(
     if !violated {
         return Err(fail());
     }
-    let shown = act
-        .and_then(|n| m.dd.as_ref()?.decl.actions.iter().find(|a| a.xry_name == n))
-        .map_or_else(|| name.to_string(), |a| format!("{kind}({})", a.label));
+    let shown = match (act, m.dd.as_ref()) {
+        (Some(n), Some(dom)) => dom
+            .decl
+            .actions
+            .iter()
+            .find(|a| a.xry_name == n)
+            .map_or_else(|| name.to_string(), |a| format!("{kind}({})", a.label)),
+        (Some(n), None) => format!("{kind}({})", d.public_name(n)),
+        (None, _) => name.to_string(),
+    };
     let mut lines = vec![format!("REFINEMENT VIOLATION: {shown}")];
     for (i, (state, label)) in trace.iter().zip(["s", "s'"]).enumerate() {
         lines.push(format!("  {label} = {}", show(d, state, m.dd.as_ref())));
@@ -730,9 +771,7 @@ fn input(
 ) -> Result<(Spec, Option<Domain>), CliErr> {
     use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
     let Some(name) = name else {
-        let spec = parse_xry_file(path)?;
-        super::tools::reject_maps(&spec, "refine")?;
-        return Ok((spec, None));
+        return Ok((parse_xry_file(path)?, None));
     };
     let schema = schema(name)?;
     let (base, source) = include_base_for_path(path);
@@ -760,10 +799,26 @@ fn expr(dom: Option<&Domain>, raw: &str, int: bool) -> Result<String, String> {
         None => Ok(raw.to_owned()),
     }
 }
-fn label(dom: Option<&Domain>, name: &str) -> String {
+/// The name of a variable of `spec` as shown: its display name in a declarative spec, else its
+/// public name (`m[key]` for a map cell).
+fn label(spec: &Spec, dom: Option<&Domain>, name: &str) -> String {
     dom.and_then(|d| d.decl.decls.iter().find(|v| v.xry_name == name))
         .map(display_name)
-        .unwrap_or_else(|| name.into())
+        .unwrap_or_else(|| spec.public_name(name).into())
+}
+/// An internal map-cell / action-instance name (`@0.1`) written in a refine input is a spec error
+/// (`refine._reject_internal_names`); inputs name map cells `m[key]`.
+fn reject_internal_names(
+    text: &str,
+    place: &str,
+    err: &dyn Fn(&str) -> String,
+) -> Result<(), String> {
+    match find_internal_name(text) {
+        Some(m) => Err(err(&format!(
+            "'{m}' is an internal name and cannot be written in {place}; write a map cell as `m[key]`"
+        ))),
+        None => Ok(()),
+    }
 }
 fn enum_name(dom: Option<&Domain>, name: &str, value: &str, to_xry: bool) -> String {
     if let Some(v) = dom.and_then(|d| d.decl.decls.iter().find(|v| v.xry_name == name)) {
@@ -880,7 +935,12 @@ fn run(args: &[String]) -> Result<Option<String>, CliErr> {
     let terminal = make_or(
         terminals
             .iter()
-            .map(|s| terminal_parser.boolean(&expr(dd.as_ref(), s, false)?, 1))
+            .map(|s| {
+                reject_internal_names(s, "--terminal", &|msg| format!("line 1: {msg}"))?;
+                terminal_parser
+                    .boolean(&expr(dd.as_ref(), s, false)?, 1)
+                    .map_err(|e| publicize_text(&e, &design.public_names))
+            })
             .collect::<Result<_, String>>()
             .map_err(CliErr::spec)?,
     );
@@ -922,16 +982,18 @@ fn run(args: &[String]) -> Result<Option<String>, CliErr> {
         rank_non_neg,
         rank_decreases,
     };
-    let out = run_refine(&cfg, &r).map_err(|e| CliErr::msg(e.message()))?;
+    // Messages name design obligations (`Step(<action>)`): show them by public names.
+    let public = |e: String| CliErr::msg(publicize_text(&e, &r.design.public_names));
+    let out = run_refine(&cfg, &r).map_err(|e| public(e.message().to_string()))?;
     if out.vacuous {
         return Err(CliErr::msg(
             "refine: vacuous design: no legal initial state (init and rules are inconsistent)",
         ));
     }
     if let Some(s) = out.init_state {
-        let cur = atoms(&r.design, &s).map_err(CliErr::msg)?;
-        if !holds(&r.design.rules, &cur, None).map_err(CliErr::msg)?
-            || !holds(&r.design.inits, &cur, None).map_err(CliErr::msg)?
+        let cur = atoms(&r.design, &s).map_err(public)?;
+        if !holds(&r.design.rules, &cur, None).map_err(public)?
+            || !holds(&r.design.inits, &cur, None).map_err(public)?
         {
             return Err(CliErr::msg(
                 "refine: internal error: initial state SAT model did not replay",
@@ -942,16 +1004,16 @@ fn run(args: &[String]) -> Result<Option<String>, CliErr> {
         if let Some(trace) = result.trace {
             return replay(&r, &m, &result.name, &trace)
                 .map(Some)
-                .map_err(CliErr::msg);
+                .map_err(public);
         }
     }
     if enabled {
-        if let Some(msg) = deadlock(&cfg, &r, &m, &terminal, limit as usize).map_err(CliErr::msg)? {
+        if let Some(msg) = deadlock(&cfg, &r, &m, &terminal, limit as usize).map_err(public)? {
             return Ok(Some(msg));
         }
     }
     if live {
-        if let Some(msg) = liveness(&cfg, &r, &m, steps.map(|n| n as usize)).map_err(CliErr::msg)? {
+        if let Some(msg) = liveness(&cfg, &r, &m, steps.map(|n| n as usize)).map_err(public)? {
             return Ok(Some(msg));
         }
     }

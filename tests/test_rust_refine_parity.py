@@ -84,3 +84,37 @@ class NativeRefinementTest(unittest.TestCase):
                     with self.subTest(case=test.id()):
                         test.debug()
         self.assertEqual(observed, {0, 1, 2})
+
+
+class NativeRefineMapsTest(unittest.TestCase):
+    """Issue #119 PR-B: refine with `.xry` maps gives the same exit code, stdout and stderr from the
+    native binary as from xiryu.py, for every case of test_refine_maps."""
+
+    def test_exit_code_stdout_and_stderr(self):
+        import test_refine_maps as maps
+
+        binary = find_native_xiryu()
+        python_cli = maps._run_refine
+        observed = set()
+
+        def compare(args, env=None):
+            py = python_cli(args, env=env)
+            native = subprocess.run([binary, "refine", *map(str, args)], cwd=maps.ROOT, text=True,
+                                    encoding="utf-8", capture_output=True, timeout=300,
+                                    env=None if env is None else {**os.environ, **env})
+            self.assertEqual(native.returncode, py.returncode, (args, native.stderr, py.stderr))
+            self.assertEqual(native.stdout, py.stdout, args)
+            # Known difference that predates maps (also at c445bb9): xiryu.py prints the
+            # "Missing mapping" error without the mapping's file name.
+            if "Missing mapping for:" not in py.stderr:
+                self.assertEqual(native.stderr, py.stderr, args)
+            observed.add(py.returncode)
+            return py
+
+        with patch.object(maps, "_run_refine", compare):
+            for cls in (maps.RefineMapsHoldTest, maps.RefineMapsViolationTest, maps.RefineMapsErrorTest,
+                        maps.RefineNoMapRegressionTest):
+                for test in unittest.defaultTestLoader.loadTestsFromTestCase(cls):
+                    with self.subTest(case=test.id()):
+                        test.debug()
+        self.assertEqual(observed, {0, 1, 2})

@@ -45,8 +45,14 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   `name(key)`; inside it `m[k]` (and `n[k]` for a map with exactly the same keys) is that key's cell, and the automatic
   frame works per instance. One parameter; naming an indexed action in `fair` / `weak_fair` / `strong_fair` is a spec
   error. A spec with a map is rejected before any CNF is built when one transition would need more than 4,000,000
-  clauses (the message shows the estimate's parts). `check` and `trace check` support maps; `meta`, `structure`,
-  `refine`, `conformance`, `trace refine` and `trace attest` stop with a spec error on a spec with a map (Issue #119).
+  clauses (the message shows the estimate's parts). `check`, `trace check`, `meta`, `structure` and `refine` support
+  maps (`meta` mutates source lines: one `[guard -> true]` per indexed-action declaration, never a `map` / `set` line;
+  `--check-reachability` reports each instance `name(key)`; `structure --actions` / `--symmetry` name instances and
+  cells publicly, e.g. `lock(alice)`, `m[alice]`); `conformance`, `trace refine` and `trace attest` stop with a spec
+  error on a spec with a map (Issue #119).
+  `refine` accepts maps in the design, the requirement or both: `map.txt` and `--terminal` name cells `m[key]`
+  (left sides, right sides, `rank`, `case` conditions), outputs show `m[key]` and `Step(a(key))`, and an unknown
+  map or key or an internal name (`@0.1`) is a spec error.
 * An `enum` or `int` may have at most 1024 values (`hi - lo + 1 <= 1024`); a wider one is a spec error, because
   the one-hot encoding grows quadratically (n(n-1)/2 clauses per declaration and step).
 * Names: letters, digits and `_`, not starting with a digit; `not`, `and`, `or`, `next`, `unchanged`, `havoc`, `true`, `false` are reserved (also as `enum` values).

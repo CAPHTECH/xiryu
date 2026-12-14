@@ -1808,6 +1808,18 @@ impl<'a> ExprParser<'a> {
     }
 }
 
+/// The tokens of a CLI expression (`bmc_compiler._tokenize_expr(expr, 1, None)`), for callers that
+/// decide from tokens rather than from an error message.
+pub(crate) fn tokenize_cli_expr(expr: &str) -> Result<Vec<String>, String> {
+    tokenize_expr(
+        expr,
+        Loc {
+            file: None,
+            line_no: 1,
+        },
+    )
+}
+
 /// Expressions in a map or audit option use the same parser and domain limits as the specification.
 pub(crate) struct StateExpr<'a> {
     decls: &'a [Decl],
@@ -1855,6 +1867,22 @@ impl<'a> StateExpr<'a> {
                 line_no,
             },
         )
+    }
+    /// The internal name of the map cell `m[k]` written alone (a refinement-mapping left side),
+    /// resolved with the spec's own key rules (`m[007]` is `m[7]` for integer keys); `None` if `s`
+    /// is not a single `m[k]` token. An unknown map or key is a spec error (`refine._resolve_map_cell`).
+    pub(crate) fn map_cell(&self, s: &str, line_no: usize) -> Result<Option<String>, String> {
+        let loc = Loc {
+            file: self.file,
+            line_no,
+        };
+        let tokens = tokenize_expr(s, loc)?;
+        if tokens.len() != 1 || !tokens[0].ends_with(']') || tokens[0].starts_with("next.") {
+            return Ok(None);
+        }
+        let scope = self.scope();
+        let mut cells = resolve_map_tokens(tokens, scope.decl_by_name, scope.maps, None, loc)?;
+        Ok(cells.pop())
     }
     pub(crate) fn integer(&self, s: &str, line_no: usize) -> Result<IntAst, String> {
         let loc = Loc {

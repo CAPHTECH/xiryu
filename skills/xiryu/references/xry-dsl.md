@@ -159,8 +159,17 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
 - **Annotations.** `#:` annotations on a `map` / `set` line or an indexed action are not supported yet
   (reported as an annotation error; the verdict is unchanged), and a property `id` may not be a map or
   action name.
-- **Commands.** `check` and `trace check` support maps; a `--domain` translator that emits `map` / `set` is a SPEC ERROR (not compared with the domain's reference). `meta`, `structure`, `refine`, `conformance`,
+- **Commands.** `check`, `trace check`, `meta`, `structure` and `refine` support maps; a `--domain` translator that emits `map` / `set` is a SPEC ERROR (not compared with the domain's reference).
+  `meta` mutates source lines: one `[guard -> true]` per indexed-action declaration, never a `map` / `set` line;
+  `--check-reachability` reports each instance (`lock(carol)`).
+  `structure --actions` / `--symmetry` take public names (`lock(alice)`, `m[alice]`, exactly as printed); an internal
+  name such as `@a0.0` or an unknown name is an ERROR (exit 2). `--symmetry` compares Assume, Init, the union of all
+  transitions and the property; it says nothing about a single action or about fairness. `conformance`,
   `trace refine` and `trace attest` stop with a SPEC ERROR (exit 2) on a spec that declares a map or set.
+- **`refine`.** The design, the requirement or both may declare maps, sets and indexed actions. `map.txt`
+  names a cell `m[key]` on the left (one line per cell; a bare map name is a SPEC ERROR) and in right sides,
+  `rank` and `case` conditions, as does `--terminal`. Counterexamples show cells `m[key]` and obligations
+  such as `Step(a(key))`. An unknown map or key, or an internal name (`@0.1`), is a SPEC ERROR (exit 2).
 
 ```xry
 # expect: VERIFIED (exit 0), Detail: VERIFIED UP TO 4 STEPS (BMC)

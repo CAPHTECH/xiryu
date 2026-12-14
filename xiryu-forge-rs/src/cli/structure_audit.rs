@@ -4,6 +4,7 @@ use super::{
     decl_expr::{display_name, to_xry_expr},
     tools::{self, printable_str as printable, CliErr},
 };
+use crate::sql_extract::py_repr;
 use crate::{
     cnf::{
         self, eval_ast, make_and, make_or, ActionSpec, BoolAst as Ast, CnfEmitter, CompiledCnf,
@@ -126,14 +127,22 @@ fn parse(args: &[String]) -> Result<Options> {
                         "--domain" => opt.domain = Some(val.to_owned()),
                         "--checks" => checks = Some(val),
                         "--terminal" => opt.terminals.push(val.to_owned()),
-                        "--actions" => {
-                            for a in val.split(',').map(str::trim) {
-                                if a.is_empty() {
-                                    leftover = Some(format!("invalid --actions entry '{val}': action names must be non-empty"));
-                                }
-                                opt.actions.push(a.to_owned())
+                        "--actions" => match split_top_level(val) {
+                            None => {
+                                leftover = Some(format!(
+                                    "invalid --actions entry {}: unbalanced brackets",
+                                    py_repr(val)
+                                ))
                             }
-                        }
+                            Some(parts) => {
+                                for a in parts.into_iter().map(str::trim) {
+                                    if a.is_empty() {
+                                        leftover = Some(format!("invalid --actions entry '{val}': action names must be non-empty"));
+                                    }
+                                    opt.actions.push(a.to_owned())
+                                }
+                            }
+                        },
                         "--conserve" => opt.conserves.push(val.to_owned()),
                         "--monotone" => opt.monotones.push(val.to_owned()),
                         _ => opt.symmetries.push(val.to_owned()),
@@ -181,6 +190,63 @@ fn parse(args: &[String]) -> Result<Options> {
         }
     }
     Ok(opt)
+}
+
+/// `structure_audit._split_top_level`: split on the commas outside `(...)` / `[...]`, so `lock(alice)`
+/// and `m[k]` stay whole (Issue #119). Without brackets this is `raw.split(',')`. None when the
+/// brackets are unbalanced.
+fn split_top_level(raw: &str) -> Option<Vec<&str>> {
+    let mut parts = vec![];
+    let mut open = vec![];
+    let mut start = 0;
+    for (i, ch) in raw.char_indices() {
+        match ch {
+            '(' => open.push(')'),
+            '[' => open.push(']'),
+            ')' | ']' => {
+                if open.pop() != Some(ch) {
+                    return None;
+                }
+            }
+            ',' if open.is_empty() => {
+                parts.push(&raw[start..i]);
+                start = i + 1
+            }
+            _ => {}
+        }
+    }
+    if !open.is_empty() {
+        return None;
+    }
+    parts.push(&raw[start..]);
+    Some(parts)
+}
+
+/// `structure_audit._canonical_ref_key`: `re.sub(r"\[\s*(-?\d+)\s*\]", r"[\1]", text.strip())`.
+fn canonical_ref_key(text: &str) -> String {
+    let s = text.trim();
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('[') {
+        out.push_str(&rest[..=i]);
+        rest = &rest[i + 1..];
+        let t = rest.trim_start();
+        let digits = t.strip_prefix('-').unwrap_or(t);
+        let n = digits
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(digits.len());
+        if n == 0 {
+            continue;
+        }
+        let number = &t[..t.len() - digits.len() + n];
+        if let Some(after) = digits[n..].trim_start().strip_prefix(']') {
+            out.push_str(number);
+            out.push(']');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 pub(super) fn cmd_structure(args: &[String]) -> ExitCode {
@@ -260,9 +326,6 @@ impl Model {
             .map_err(|e| CliErr::spec(e.message))?;
             let mut spec =
                 parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)).map_err(CliErr::spec)?;
-            // Like `structure_audit._load_spec_input` (Issue #119); the declarative translator emits
-            // no `map` / `set` today, so this only keeps the two CLIs aligned.
-            tools::reject_maps(&spec, "structure")?;
             let sem = xiryu_decl_semantics::build_semantics(&decl)
                 .map_err(|e| CliErr::spec(e.message))?;
             let tv = validate_translation(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?;
@@ -307,9 +370,17 @@ impl Model {
             (spec, Some((decl, schema)), labels, names)
         } else {
             let spec = super::parse_xry_file(path)?;
-            tools::reject_maps(&spec, "structure")?;
-            let labels = spec.actions.iter().map(|a| a.name.clone()).collect();
-            let names = spec.decls.iter().map(|d| d.name.clone()).collect();
+            // Exit (Issue #119): actions and witness states name instances and map cells publicly.
+            let labels = spec
+                .actions
+                .iter()
+                .map(|a| spec.public_name(&a.name).to_owned())
+                .collect();
+            let names = spec
+                .decls
+                .iter()
+                .map(|d| spec.public_name(&d.name).to_owned())
+                .collect();
             (spec, None, labels, names)
         };
         // The XRY parser prepends one-hot constraints. Builder inserts these once per layer.
@@ -376,16 +447,36 @@ impl Model {
         if o.actions.is_empty() {
             return Ok((0..self.spec.actions.len().max(1)).collect());
         }
+        if self.spec.actions.is_empty() {
+            return Err(format!(
+                "unknown action {} in --actions (spec has no named actions)",
+                py_repr(&o.actions[0])
+            )
+            .into());
+        }
+        // Entry (Issue #119): an indexed-action instance is named `lock(alice)`, converted here once
+        // to its internal name; the internal name itself (`@a0.0`) is not a name of the spec.
+        let pub_names = &self.spec.public_names;
+        let to_internal: HashMap<&str, &str> = pub_names
+            .iter()
+            .map(|(k, v)| (v.as_str(), k.as_str()))
+            .collect();
         let mut out = Vec::new();
         for r in &o.actions {
+            let name = (!pub_names.contains_key(r))
+                .then(|| *to_internal.get(r.as_str()).unwrap_or(&r.as_str()));
             let mut found = false;
             for (i, a) in self.spec.actions.iter().enumerate() {
                 let l = self.label(i);
-                if a.name == *r
-                    || l == r
-                    || self.domain.is_some()
-                        && (l.starts_with(&format!("{r} by ")) || l.starts_with(&format!("{r}__")))
-                {
+                let hit = if self.domain.is_none() {
+                    name == Some(a.name.as_str())
+                } else {
+                    a.name == *r
+                        || l == r
+                        || l.starts_with(&format!("{r} by "))
+                        || l.starts_with(&format!("{r}__"))
+                };
+                if hit {
                     found = true;
                     if !out.contains(&i) {
                         out.push(i)
@@ -393,26 +484,55 @@ impl Model {
                 }
             }
             if !found {
-                return Err(format!("unknown action '{r}' in --actions").into());
+                let declared = (0..self.spec.actions.len().min(12))
+                    .map(|i| self.label(i))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(format!(
+                    "unknown action {} in --actions (declared: {declared})",
+                    py_repr(r)
+                )
+                .into());
             }
         }
         Ok(out)
     }
-    fn expr(&self, s: &str, int: bool) -> Result<String> {
+    fn expr(&self, s: &str, int: bool, k: &str) -> Result<String> {
         match &self.domain {
             Some((d, schema)) => Ok(to_xry_expr(d, schema, s.trim(), int).map_err(CliErr::spec)?),
-            None => Ok(s.trim().into()),
+            None => {
+                // `structure_audit._xry_cli_expr` (Issue #119): an internal name is refused as written.
+                if !self.spec.public_names.is_empty() {
+                    if let Some(name) = cnf::find_internal_name(s.trim()) {
+                        return Err(CliErr::spec(format!("{k}: '{name}' is an internal name and cannot be written in an expression; write a map cell as `m[key]`")).into());
+                    }
+                }
+                Ok(s.trim().into())
+            }
         }
+    }
+    /// The tokens of `s` on a `.xry` spec with maps (`structure_audit._cli_tokens`); None otherwise.
+    fn map_tokens(&self, s: &str) -> Option<Vec<String>> {
+        (self.domain.is_none() && !self.spec.public_names.is_empty())
+            .then(|| crate::xry_parser::tokenize_cli_expr(s.trim()).unwrap_or_default())
+    }
+    /// Parser messages name map cells publicly (`structure_audit._xry_cli_expr`).
+    fn public_err(&self, e: String) -> CliErr {
+        CliErr::spec(if self.domain.is_none() {
+            cnf::publicize_text(&e, &self.spec.public_names)
+        } else {
+            e
+        })
     }
     fn boolean(&self, s: &str, k: &str) -> Result<Ast> {
         Ok(StateExpr::new(&self.spec, k, None)
-            .boolean(&self.expr(s, false)?, 1)
-            .map_err(CliErr::spec)?)
+            .boolean(&self.expr(s, false, k)?, 1)
+            .map_err(|e| self.public_err(e))?)
     }
     fn integer(&self, s: &str, k: &str) -> Result<IntAst> {
         Ok(StateExpr::new(&self.spec, k, None)
-            .integer(&self.expr(s, true)?, 1)
-            .map_err(CliErr::spec)?)
+            .integer(&self.expr(s, true, k)?, 1)
+            .map_err(|e| self.public_err(e))?)
     }
     fn action_expr(&self, i: usize) -> Ast {
         let mut terms = self.spec.transitions.clone();
@@ -1586,10 +1706,15 @@ impl Model {
         let mut swap: Vec<usize> = (0..decls.len()).collect();
         let mut used = HashSet::new();
         let mut names = vec![];
-        for pair in raw.split(',') {
+        let pairs = split_top_level(raw.trim()).ok_or_else(|| {
+            format!(
+                "invalid --symmetry spec {}: unbalanced brackets",
+                py_repr(raw)
+            )
+        })?;
+        for pair in pairs {
             let (l, r) = pair.split_once(':').ok_or("expected v:w in --symmetry")?;
-            let canonical = |s: &str| s.trim().replace("[ ", "[").replace(" ]", "]");
-            let (l, r) = (canonical(l), canonical(r));
+            let (l, r) = (canonical_ref_key(l), canonical_ref_key(r));
             if let Some((d, _)) = &self.domain {
                 if let Some((pool, idx)) = l.strip_suffix(']').and_then(|s| s.split_once('[')) {
                     if let Some(p) = d.pools.get(pool) {
@@ -1799,7 +1924,26 @@ fn audit(o: Options) -> Result<(u8, Vec<String>)> {
     for s in &o.monotones {
         let prop = match m.integer(s, "--monotone") {
             Ok(e) => Property::Increase(e),
-            Err(_) => Property::Latch(m.boolean(s, "--monotone")?),
+            Err(int_err) => match m.map_tokens(s) {
+                // `structure_audit._parse_monotone_cli_expr` on a `.xry` spec with maps (Issue #119):
+                // decided from the tokens, never from the message text.
+                Some(toks) => {
+                    if toks.iter().any(|t| t.starts_with("next.")) {
+                        return Err(int_err);
+                    }
+                    match m.boolean(s, "--monotone") {
+                        Ok(b) => Property::Latch(b),
+                        Err(bool_err) => {
+                            return Err(if toks.iter().any(|t| t == "+" || t == "-") {
+                                int_err
+                            } else {
+                                bool_err
+                            })
+                        }
+                    }
+                }
+                None => Property::Latch(m.boolean(s, "--monotone")?),
+            },
         };
         props.push((s, prop));
     }
@@ -1860,4 +2004,42 @@ fn audit(o: Options) -> Result<(u8, Vec<String>)> {
         if failed { "FAIL" } else { "PASS" }
     ));
     Ok((u8::from(failed), out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{canonical_ref_key, split_top_level};
+
+    #[test]
+    fn split_top_level_keeps_bracketed_commas() {
+        for raw in ["a", "a,b", " a , b ", "a,,b", ",", "", "a:b,c:d"] {
+            assert_eq!(split_top_level(raw).unwrap(), raw.split(',').collect::<Vec<_>>());
+        }
+        assert_eq!(
+            split_top_level("m[a,b]:m[b,a],mv(a,b)").unwrap(),
+            ["m[a,b]:m[b,a]", "mv(a,b)"]
+        );
+        for raw in ["(", "]", "(]", "[)", "a(b", "a)b("] {
+            assert!(split_top_level(raw).is_none(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn canonical_ref_key_matches_python_regex() {
+        // Expected values from `re.sub(r"\[\s*(-?\d+)\s*\]", r"[\1]", text.strip())`.
+        for (raw, want) in [
+            (" m[  1 ]x[ -2]", "m[1]x[-2]"),
+            ("p[ a ]", "p[ a ]"),
+            ("m[ -]", "m[ -]"),
+            ("m[]", "m[]"),
+            ("a[[ 3 ]]", "a[[3]]"),
+            ("q[ 0 ].f:q[1 ].f", "q[0].f:q[1].f"),
+            ("m[-01 ]", "m[-01]"),
+            ("n[ 1 2]", "n[ 1 2]"),
+            ("x[ 7 ", "x[ 7"),
+            ("é[ 1 ]", "é[1]"),
+        ] {
+            assert_eq!(canonical_ref_key(raw), want, "{raw:?}");
+        }
+    }
 }

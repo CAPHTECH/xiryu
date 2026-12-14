@@ -613,32 +613,6 @@ class XryMapsCliParityTest(unittest.TestCase):
                     self.assertEqual((rs.returncode, rs.stdout), (2, ""))
                     self.assertEqual(rs.stderr, f"[xiryu] SPEC ERROR: {p.name}:{msg[len('line '):]}\n")
 
-    def test_meta_refine_structure_reject_maps(self) -> None:
-        # Native guard (Issue #119); xiryu.py prints the same line (stderr, exit 2).
-        rs_bin = _find_native_xiryu()
-        with tempfile.TemporaryDirectory() as td:
-            spec = Path(td) / "m.xry"
-            spec.write_text(_MAP_VERDICT_SPECS["verified"], encoding="utf-8")
-            plain = Path(td) / "p.xry"
-            plain.write_text("mode bmc\nsteps 1\nvar a\ninit not a\nforbid a\n", encoding="utf-8")
-            mapping = Path(td) / "map.txt"
-            mapping.write_text("a = a\n", encoding="utf-8")
-            for cmd, args in (
-                ("meta", ["meta", str(spec)]),
-                ("refine", ["refine", str(spec), str(plain), str(mapping)]),
-                ("refine", ["refine", str(plain), str(spec), str(mapping)]),
-                ("structure", ["structure", str(spec)]),
-            ):
-                with self.subTest(args=args):
-                    rs = _run_rs(rs_bin, args)
-                    self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
-                    self.assertEqual(rs.stdout, "")
-                    self.assertEqual(
-                        rs.stderr,
-                        f"[xiryu] SPEC ERROR: `xiryu {cmd}` does not support `map` / `set` declarations yet "
-                        "(Issue #119); use `xiryu check`\n",
-                    )
-
 
 
 class DomainNewNameWarningTest(unittest.TestCase):
@@ -678,6 +652,105 @@ class DomainNewNameWarningTest(unittest.TestCase):
                             self.assertEqual(warn, [])
                     outs[impl] = [ln.replace(str(t / f"{impl}-"), "<dest>-") for ln in warn]
                 self.assertEqual(outs["python"], outs["native"])
+
+
+class StructureMapsCliParityTest(unittest.TestCase):
+    """Issue #119: `xiryu structure` on map / set / indexed-action specs is byte-identical (stdout, stderr,
+    exit code) between the native binary, xiryu.py with the Rust forge and xiryu.py without it, for every
+    check, --actions / --symmetry by public name, and every refusal (unresolvable or internal names,
+    unbalanced brackets)."""
+
+    SPECS = {
+        "locks": _MAP_VERDICT_SPECS["verified"],
+        "mixed": (
+            "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\n"
+            "var flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\n"
+            "action drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\n"
+            "forbid c[-1] == 2 and s[b]\n"
+        ),
+        "ltl": _MAP_VERDICT_SPECS["lasso"],
+        # Keys spelled like `next` and negative keys (Codex review of PR-B).
+        "next": (
+            "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\n"
+            "map d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\n"
+            "action up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+        ),
+    }
+    NEXT_ARGS = (
+        ["--checks", "none", "--monotone", "m[next_key]", "--monotone", "m[nextx] or m[b]", "--monotone", "d[-1]",
+         "--monotone", "c[-1] + n[nexty]", "--conserve", "c[-1] + n[nexty]"],
+        ["--checks", "scc", "--terminal", "m[next_key] and m[nextx]"],
+        ["--checks", "none", "--symmetry", "m[next_key]:m[nextx]", "--symmetry", "m[next_key]:m[b],c[-1]:c[0],n[nextq]:n[nexty]"],
+        ["--actions", "go(next_key),up(-1),upn(nextq)"],
+        # refusals (from here on)
+        ["--checks", "none", "--monotone", "next.m[b]"], ["--checks", "none", "--monotone", "next.n[nexty] + 1"],
+        ["--checks", "none", "--terminal", "next.m[nextx]"], ["--checks", "none", "--monotone", "m[next_key] +"],
+        ["--checks", "none", "--monotone", "d[-1] and"], ["--checks", "none", "--monotone", "m[b] -> "],
+        ["--checks", "none", "--conserve", "m[next_key]"],
+    )
+    ARGS = (
+        [],
+        ["--strict"],
+        ["--checks", "commutativity", "--actions", "lock(alice),unlock(bob)"],
+        ["--checks", "determinism", "--actions", "lock(alice)", "--actions", " unlock(carol) "],
+        ["--checks", "none", "--symmetry", "locked[alice]:locked[bob]", "--symmetry", "locked[alice]:busy"],
+        ["--checks", "none", "--monotone", "locked[alice]", "--conserve", "0"],
+        ["--checks", "scc", "--terminal", "locked[alice] and locked[bob]"],
+        # refusals (from here on): a name is its exact public spelling
+        ["--checks", "none", "--symmetry", "locked[alice]:locked[bob],locked[ carol ]:busy"],
+        ["--actions", "lock(zed)"], ["--actions", "@a0.0"], ["--actions", "lock(alice,bob)"],
+        ["--actions", "lock(alice"], ["--actions", "lock(alice))"], ["--actions", "lock(alice),,unlock(bob)"],
+        ["--checks", "none", "--symmetry", "@0.0:@0.1"], ["--checks", "none", "--symmetry", "locked[alice,bob]:busy"],
+        ["--checks", "none", "--symmetry", "locked[alice:locked[bob]"],
+        ["--checks", "none", "--symmetry", "locked[alice]:locked[zed]"],
+        ["--checks", "none", "--terminal", "@0.0 or busy"], ["--checks", "none", "--terminal", "locked[zed]"],
+        ["--checks", "none", "--conserve", "locked[alice] + 1"], ["--checks", "none", "--monotone", "busy and"],
+    )
+    MIXED_ARGS = (
+        [],
+        ["--actions", "inc(-1),drop(a),raise"],
+        ["--checks", "none", "--symmetry", "c[-1]:c[1],e[-1]:e[1]", "--conserve", "c[-1] + c[0] + c[1]",
+         "--monotone", "c[0]"],
+        ["--checks", "none", "--symmetry", "s[a]:s[b]"],
+        ["--checks", "none", "--symmetry", "c[ -1 ]:c[1]"],
+        # refusals (from here on)
+        ["--actions", "inc(-01)"], ["--checks", "none", "--symmetry", "c[-01]:c[1]"],
+    )
+
+    def _three_way(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        rs = _run_rs(_find_native_xiryu(), args)
+        for backend in ("rust", "python"):
+            py = _run_py_backend(args, backend)
+            self.assertEqual(
+                (rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr),
+                f"native vs xiryu.py ({backend} forge) for {args!r}",
+            )
+        return rs
+
+    def test_structure_on_map_specs_is_identical(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            paths = {}
+            for name, text in self.SPECS.items():
+                paths[name] = Path(td) / f"{name}.xry"
+                paths[name].write_text(text, encoding="utf-8")
+            codes = {}
+            for name, arg_list in (("locks", self.ARGS), ("mixed", self.MIXED_ARGS), ("ltl", ([],)),
+                                   ("next", self.NEXT_ARGS)):
+                for args in arg_list:
+                    with self.subTest(spec=name, args=args):
+                        rs = self._three_way(["structure", str(paths[name]), *args])
+                        codes[(name, tuple(args))] = rs.returncode
+                        if rs.returncode == 2:
+                            self.assertEqual(rs.stdout, "")
+                            self.assertTrue(rs.stderr.startswith("[xiryu] "), rs.stderr)
+                        else:
+                            self.assertEqual(rs.stderr, "")
+                            self.assertNotIn("does not support", rs.stdout)
+            # Every refusal is exit 2 with no verdict; the audits themselves give a verdict.
+            self.assertEqual({k: v for k, v in codes.items() if v == 2}.keys(),
+                             {("locks", tuple(a)) for a in self.ARGS[7:]}
+                             | {("mixed", tuple(a)) for a in self.MIXED_ARGS[5:]}
+                             | {("next", tuple(a)) for a in self.NEXT_ARGS[4:]})
 
 if __name__ == "__main__":
     unittest.main()

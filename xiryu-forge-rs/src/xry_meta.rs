@@ -13,6 +13,7 @@ use xiryu_decl_ir::ast::SourceLine;
 use xiryu_decl_ir::expr::resolve_includes;
 
 use crate::cnf::{build_action_reachability_cnf, build_safety, Mode, Spec, Val};
+use crate::config_extract::py_repr;
 use crate::json::Json;
 use crate::meta_common::{
     check_antecedent_reachability, extract_negated_group, format_traceability_lines,
@@ -362,9 +363,11 @@ fn check_xry_action_reachability(
         match solve_and_certify(wcfg, &cnf)? {
             SolveOutcome::Sat(_) => Ok(true),
             SolveOutcome::Unsat(_) => Ok(false),
+            // Exit point of the action name: the public name `a(key)` of an instance (Issue #119),
+            // quoted like Python's `repr`.
             SolveOutcome::Rejected(detail) => Err(SolveError::Tool(format!(
-                "action reachability check for {:?} failed (REJECTED): {detail}",
-                base_spec.actions[ai].name
+                "action reachability check for {} failed (REJECTED): {detail}",
+                py_repr(base_spec.public_name(&base_spec.actions[ai].name))
             ))),
         }
     })?;
@@ -431,14 +434,6 @@ pub fn handle_meta_xry(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         Ok(s) => s,
         Err(m) => return err_json("spec", &m),
     };
-    // Mutation audit of maps is not supported yet (Issue #119); same text as `mutator.py`.
-    if !base_spec.maps.is_empty() {
-        return err_json(
-            "spec",
-            "`xiryu meta` does not support `map` / `set` declarations yet (Issue #119); use `xiryu check`",
-        );
-    }
-
     if check_liveness_support && !matches!(base_spec.mode, Mode::Ltl | Mode::LtlComplete) {
         return err_json(
             "tool",
@@ -487,10 +482,15 @@ pub fn handle_meta_xry(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
     let mut all_caught = true;
     let mut reach_report: Option<ActionReachReport> = None;
     if check_reachability {
-        let rep = match check_xry_action_reachability(&fast_cfg, &base_spec, depth) {
+        let mut rep = match check_xry_action_reachability(&fast_cfg, &base_spec, depth) {
             Ok(r) => r,
             Err(e) => return err_from_solve(e),
         };
+        // Exit point of the action names (text and --json-out): instances of an indexed action
+        // are reported one by one under their public names `a(key)` (Issue #119).
+        for name in rep.dead_actions.iter_mut().chain(rep.reachable_actions.iter_mut()) {
+            *name = base_spec.public_name(name).to_string();
+        }
         if !rep.checked {
             logs.push("[meta] Reachability: skipped (no declared actions or steps=0)".to_string());
         } else if !rep.dead_actions.is_empty() {
@@ -1452,6 +1452,74 @@ mod tests {
                 None
             }
         }
+    }
+
+    /// Issue #119: a mutant over the size estimate is a SPEC ERROR status (UNDECIDED in meta), stated
+    /// in public names; it stops in the parser, before any solver is started.
+    #[test]
+    fn over_estimate_mutant_is_a_spec_error_status() {
+        let cfg = SolverConfig {
+            cadical: PathBuf::from("/nonexistent/cadical"),
+            kernel: PathBuf::from("/nonexistent/xiryu-kernel"),
+            threads: 1,
+            skip_protocol_check: true,
+            cancel: None,
+            parent_cancel: None,
+        };
+        let big = "mode bmc\nsteps 1\nmap m : 0..1023 -> bool\nmap u : 0..1023 -> bool\n\
+                   action set(k in m): true => next.m[k]\nforbid false\n";
+        let out = run_xry_text_with_depth(&cfg, big, None).expect("no solver call");
+        assert!(out.status.starts_with("SPEC ERROR: "), "{}", out.status);
+        assert!(out.status.contains("more than 4000000 CNF clauses"), "{}", out.status);
+        assert!(!out.status.contains('@'), "{}", out.status);
+        assert!(out.trace.is_none() && out.parsed_spec.is_none());
+    }
+
+    /// Issue #119: action reachability is decided per instance and reported under public names.
+    #[test]
+    fn meta_xry_reports_dead_instances_by_public_name() {
+        let Some(cfg) = test_cfg() else {
+            return;
+        };
+        let spec = "mode bmc\nsteps 3\nmap locked : alice | bob | carol -> bool = false\nvar busy\n\
+                    init not busy\nrule not locked[carol]\n\
+                    action lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\n\
+                    action unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\n\
+                    forbid locked[alice] and locked[bob]\nforbid locked[carol]\n";
+        let payload = Json::Object(vec![
+            ("spec_text".to_string(), Json::Str(spec.to_string())),
+            ("check_reachability".to_string(), Json::Bool(true)),
+            ("include_json_report".to_string(), Json::Bool(true)),
+        ]);
+        let (ok, resp) = handle_meta_xry(&cfg, &payload);
+        assert!(ok, "{resp:?}");
+        let reach = resp.get("json_report").and_then(|j| j.get("reachability")).expect("reachability");
+        let names = |key: &str| -> Vec<String> {
+            reach
+                .get(key)
+                .and_then(Json::as_array)
+                .expect(key)
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(names("dead_actions"), ["lock(carol)", "unlock(carol)"]);
+        assert_eq!(names("reachable_actions"), ["lock(alice)", "lock(bob)", "unlock(alice)", "unlock(bob)"]);
+        let logs: Vec<String> = resp
+            .get("logs")
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .filter(|l| l.contains("DEAD ACTION"))
+            .collect();
+        assert_eq!(
+            logs,
+            [
+                "[meta]   WARN: DEAD ACTION (within 3 steps): lock(carol) never fires",
+                "[meta]   WARN: DEAD ACTION (within 3 steps): unlock(carol) never fires",
+            ]
+        );
     }
 
     #[test]
