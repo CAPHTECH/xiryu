@@ -33,6 +33,20 @@ MAX_DOMAIN_VALUES = 1024
 MAX_INT_CMP_PRODUCT = 4096
 # Words of the expression syntax; a declaration with one of these names would be ambiguous.
 RESERVED = frozenset({"not", "and", "or", "next", "unchanged", "havoc", "true", "false"})
+# Finite maps / sets (Issue #119, Phase 1). Map keys and int endpoints of map declarations
+# must fit in a signed 64-bit integer (the Rust parser reads them as i64).
+I64_MIN = -(2**63)
+I64_MAX = 2**63 - 1
+# Value-exclusivity clauses of one map (|K| * C(|V|, 2)) may not exceed one 1024-value enum.
+MAX_MAP_EXCLUSIVITY = MAX_DOMAIN_VALUES * (MAX_DOMAIN_VALUES - 1) // 2
+# Indexed-action instances: per declaration (= at most one map's keys) and in total.
+MAX_ACTION_INSTANCES = 4096
+# Estimated clauses per transition (S + F + A + B, see `_estimate_transition_clauses`).
+# Only specs that declare a map or set are checked, so existing specs behave as before.
+MAX_CLAUSES_PER_TRANSITION = 4_000_000
+# Internal names of map cells (`@<decl>.<key>`) and indexed-action instances
+# (`@a<action>.<key>`). `@` cannot be written in a spec, so they never collide with user names.
+_INTERNAL_NAME_RE = re.compile(r"@a?\d+\.\d+")
 
 
 class XrySpecError(ValueError):
@@ -157,6 +171,25 @@ class Action:
     file: str | None = None
 
 
+@dataclass(frozen=True)
+class MapInfo:
+    """A `map` / `set` declaration. Each key is one ordinary variable (a *cell*) whose
+    internal name is `@<decl_index>.<key_index>` and whose public name is `name[key]`."""
+    name: str
+    decl_index: int
+    is_set: bool
+    key_kind: str  # "int" | "label"
+    keys: tuple  # int keys (normalized) or label strings, in declaration order
+    value_kind: str  # "bool" | "enum" | "int"
+    values: tuple  # as `Decl.values`
+    cells: tuple  # internal cell names, parallel to `keys`
+    line_no: int
+    file: str | None = None
+
+    def public(self, key_index: int) -> str:
+        return f"{self.name}[{self.keys[key_index]}]"
+
+
 @dataclass
 class Spec:
     mode: str
@@ -172,6 +205,27 @@ class Spec:
     actions: tuple = ()
     justices: list = field(default_factory=list)
     compassions: list = field(default_factory=list)
+    # Finite maps (Issue #119). Empty for specs without `map` / `set`.
+    maps: tuple = ()  # MapInfo, in declaration order
+    # internal name -> public name, for map cells and indexed-action instances only;
+    # every other variable or action name is already public.
+    public_names: dict = field(default_factory=dict)
+    # internal action name -> (template name, key, line_no, file), for indexed-action instances.
+    action_origins: dict = field(default_factory=dict)
+    # parallel to `inits`: None for an `init` line, else ("default", map name, line_no, file).
+    init_origins: list = field(default_factory=list)
+
+
+def public_name(spec: "Spec", name: str) -> str:
+    """The public spelling of a variable or action name of `spec`."""
+    return spec.public_names.get(name, name)
+
+
+def publicize_text(text: str, public_names: Mapping) -> str:
+    """Replace every internal map-cell / action-instance name in `text` by its public name."""
+    if not public_names or "@" not in text:
+        return text
+    return _INTERNAL_NAME_RE.sub(lambda m: public_names.get(m.group(0), m.group(0)), text)
 
 
 @dataclass
@@ -388,6 +442,7 @@ def _lower_int_cmp(op: str, lhs, rhs, decls: dict[str, Decl], line_no: int, file
 
 # -------------------------------------------------------------------- Tokenizer
 _STOP_TWO = ("->", "==", "!=", "<=", ">=")
+_MAP_KEY_TOKEN_RE = re.compile(r"[+-]?[A-Za-z0-9_]+")
 _SINGLE_OPS = ("(", ")", ",", "+", "-", "<", ">")
 
 
@@ -422,6 +477,7 @@ def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str
             continue
         if ch.isalnum() or ch in ("_", "."):
             start = i
+            token = None
             while i < n:
                 if expr[i].isspace() or expr[i] in _SINGLE_OPS or expr[i] == "#":
                     break
@@ -429,9 +485,31 @@ def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str
                     break
                 if expr[i].isalnum() or expr[i] in ("_", "."):
                     i += 1
+                elif expr[i] == "[":
+                    # Map cell `m[k]` / `next.m[k]` (Issue #119): one token `m[k]`, spaces
+                    # inside the brackets dropped. The key is resolved by the parser.
+                    close = expr.find("]", i)
+                    key = expr[i + 1:close].strip() if close >= 0 else ""
+                    if close < 0 or not _MAP_KEY_TOKEN_RE.fullmatch(key):
+                        shown = expr[start:close + 1] if close >= 0 else expr[start:]
+                        raise _spec_error(
+                            f"Invalid map key in {shown!r}: write `m[k]` with one constant key "
+                            "or the action's parameter",
+                            line_no,
+                            file,
+                        )
+                    token = f"{expr[start:i]}[{key}]"
+                    i = close + 1
+                    if i < n and (expr[i].isalnum() or expr[i] in ("_", ".", "[")):
+                        raise _spec_error(
+                            f"Unexpected character {expr[i]!r} after {token!r} in expression {expr!r}",
+                            line_no,
+                            file,
+                        )
+                    break
                 else:
                     raise _spec_error(f"Unexpected character {expr[i]!r} in expression {expr!r}", line_no, file)
-            tokens.append(expr[start:i])
+            tokens.append(token if token is not None else expr[start:i])
             continue
         raise _spec_error(f"Unexpected token starting at {expr[i:]!r} in {expr!r}", line_no, file)
     return tokens
@@ -442,13 +520,85 @@ _CMP_OPS = ("==", "!=", "<", "<=", ">", ">=")
 _NON_VALUE_TOKENS = frozenset({"(", ")", ",", "->", "<->", "==", "!=", "<", "<=", ">", ">=", "+", "-", "and", "or", "not"})
 
 
+class _DeclTable(dict):
+    """The declaration table of one spec: name -> Decl, plus its maps (`.maps`, name -> MapInfo),
+    so every expression parsed against it can resolve `m[k]`."""
+
+    def __init__(self, maps: Mapping):
+        super().__init__()
+        self.maps = maps
+
+
+def _is_ident(name: str, decls: Mapping) -> bool:
+    """A user identifier, or the internal name of a declared map cell."""
+    return bool(_NAME_RE.fullmatch(name)) or (name.startswith("@") and name in decls)
+
+
+def _resolve_map_key(mi: MapInfo, key: str, bindings: Mapping, decls: Mapping, maps: Mapping,
+                     shown: str, line_no: int, file: str | None) -> int:
+    """Index of the cell of `mi` named by the key text `key` (a constant, or the parameter
+    of the indexed action being expanded)."""
+    bound = bindings.get(key)
+    if bound is not None:
+        bmi, idx = bound
+        if bmi.key_kind != mi.key_kind or bmi.keys != mi.keys:
+            raise _spec_error(
+                f"Parameter {key!r} ranges over the keys of map {bmi.name!r}; map {mi.name!r} has "
+                f"different keys, so {shown!r} is not allowed",
+                line_no,
+                file,
+            )
+        return idx
+    if mi.key_kind == "int":
+        if not re.fullmatch(r"[+-]?\d+", key) or not key.lstrip("+-").isascii():
+            raise _spec_error(f"Key {key!r} in {shown!r} is not an integer key of map {mi.name!r}", line_no, file)
+        value = int(key)
+        lo, hi = mi.keys[0], mi.keys[-1]
+        if not lo <= value <= hi:
+            raise _spec_error(
+                f"Key {key!r} in {shown!r} is out of range for map {mi.name!r} ({lo}..{hi})", line_no, file
+            )
+        return value - lo
+    if key in decls or key in maps:
+        raise _spec_error(
+            f"Ambiguous key {key!r} in {shown!r}: it is a key of map {mi.name!r} and also a declared name",
+            line_no,
+            file,
+        )
+    try:
+        return mi.keys.index(key)
+    except ValueError:
+        raise _spec_error(f"Key {key!r} in {shown!r} is not a key of map {mi.name!r}", line_no, file) from None
+
+
+def _resolve_map_tokens(tokens: list[str], decls: Mapping, maps: Mapping, bindings: Mapping,
+                        line_no: int, file: str | None) -> list[str]:
+    """Replace each `m[k]` / `next.m[k]` token by the internal cell name (Issue #119)."""
+    out = []
+    for tok in tokens:
+        if not tok.endswith("]") or "[" not in tok:
+            out.append(tok)
+            continue
+        prefix = "next." if tok.startswith("next.") else ""
+        name, key = tok[len(prefix):-1].split("[", 1)
+        mi = maps.get(name)
+        if mi is None:
+            if name in decls:
+                raise _spec_error(f"{name!r} is not a map, so {tok!r} cannot index it", line_no, file)
+            raise _spec_error(f"Undeclared map {name!r} in {tok!r}", line_no, file)
+        idx = _resolve_map_key(mi, key, bindings, decls, maps, tok, line_no, file)
+        out.append(prefix + mi.cells[idx])
+    return out
+
+
 class _ExprParser:
     def __init__(self, tokens: list[str], decls: dict[str, Decl], allow_next: bool,
                  next_ctx: str, line_no: int, file: str | None = None,
-                 allow_havoc: bool = False):
+                 allow_havoc: bool = False, maps: Mapping | None = None):
         self.tokens = tokens
         self.pos = 0
         self.decls = decls
+        self.maps = maps or {}
         self.allow_next = allow_next
         self.allow_havoc = allow_havoc
         self.next_ctx = next_ctx
@@ -583,10 +733,11 @@ class _ExprParser:
         is_next, name = self._split_var_tok(tok)
         if name in RESERVED:
             raise _spec_error(f"Reserved word {name!r} cannot be used as a variable in {tok!r}", self.line_no, self.file)
-        if not _NAME_RE.fullmatch(name):
+        if not _is_ident(name, self.decls):
             raise _spec_error(f"Unsupported integer expression token {tok!r}", self.line_no, self.file)
         decl = self.decls.get(name)
         if decl is None:
+            self._reject_bare_map(name, tok)
             raise _spec_error(f"Undeclared variable {name!r} in {tok!r}", self.line_no, self.file)
         if decl.kind != "int":
             raise _spec_error(
@@ -706,11 +857,14 @@ class _ExprParser:
                     self.line_no,
                     self.file,
                 )
-            if name_tok in RESERVED or not _NAME_RE.fullmatch(name_tok):
+            if name_tok in RESERVED or not _is_ident(name_tok, self.decls):
                 raise _spec_error(f"Invalid variable name {name_tok!r} in `{fn_name}(...)`", self.line_no, self.file)
-            if name_tok not in self.decls:
+            if name_tok in self.maps:
+                names.extend(c for c in self.maps[name_tok].cells if c not in names)
+            elif name_tok not in self.decls:
                 raise _spec_error(f"Undeclared variable {name_tok!r} in `{fn_name}(...)`", self.line_no, self.file)
-            names.append(name_tok)
+            elif name_tok not in names:
+                names.append(name_tok)
             if self.peek() == ",":
                 self.take(",")
                 if self.peek() == ")":
@@ -719,6 +873,12 @@ class _ExprParser:
                 break
         self.take(")")
         return names
+
+    def _reject_bare_map(self, name: str, shown: str) -> None:
+        if name in self.maps:
+            raise _spec_error(
+                f"Map {name!r} needs a key here: write `{name}[k]` (in {shown!r})", self.line_no, self.file
+            )
 
     def _parse_unchanged(self):
         self.take("unchanged")
@@ -753,7 +913,7 @@ class _ExprParser:
         is_next, name = self._split_var_tok(tok)
         if name in RESERVED:
             raise _spec_error(f"Reserved word {name!r} cannot be used as a variable in {tok!r}", self.line_no, self.file)
-        if not _NAME_RE.fullmatch(name):
+        if not _is_ident(name, self.decls):
             raise _spec_error(f"Unsupported literal or expression form {tok!r}", self.line_no, self.file)
 
         if self.peek() in ("<", "<=", ">", ">="):
@@ -781,6 +941,7 @@ class _ExprParser:
             original = f"{tok}{op}{val_tok}"
             decl = self.decls.get(name)
             if decl is None:
+                self._reject_bare_map(name, original)
                 raise _spec_error(f"Undeclared variable {name!r} in {original!r}", self.line_no, self.file)
             if decl.kind == "bool":
                 if neg_val:
@@ -796,7 +957,7 @@ class _ExprParser:
                         self.line_no,
                         self.file,
                     )
-                if not _NAME_RE.fullmatch(rhs_name):
+                if not _is_ident(rhs_name, self.decls):
                     raise _spec_error(
                         f"Unknown value or unsupported comparison in {original!r}: {val_tok!r} is not a boolean `var`",
                         self.line_no,
@@ -804,6 +965,7 @@ class _ExprParser:
                     )
                 rdecl = self.decls.get(rhs_name)
                 if rdecl is None:
+                    self._reject_bare_map(rhs_name, original)
                     raise _spec_error(f"Undeclared variable {rhs_name!r} in {original!r}", self.line_no, self.file)
                 if rdecl.kind != "bool":
                     raise _spec_error(
@@ -827,7 +989,7 @@ class _ExprParser:
                         self.line_no,
                         self.file,
                     )
-                if _NAME_RE.fullmatch(rhs_name) and (rhs_is_next or rhs_name in self.decls):
+                if _is_ident(rhs_name, self.decls) and (rhs_is_next or rhs_name in self.decls):
                     rdecl = self.decls.get(rhs_name)
                     if rdecl is None:
                         raise _spec_error(f"Undeclared variable {rhs_name!r} in {original!r}", self.line_no, self.file)
@@ -882,6 +1044,7 @@ class _ExprParser:
 
         decl = self.decls.get(name)
         if decl is None:
+            self._reject_bare_map(name, tok)
             raise _spec_error(f"Undeclared variable {name!r} in {tok!r}", self.line_no, self.file)
         if decl.kind != "bool":
             raise _spec_error(
@@ -931,9 +1094,15 @@ def _parse_expr_with_next(
     line_no: int,
     file: str | None = None,
     allow_havoc: bool = False,
+    maps: Mapping | None = None,
+    bindings: Mapping | None = None,
 ) -> tuple[object, set[str]]:
     tokens = _tokenize_expr(expr, line_no, file)
-    parser = _ExprParser(tokens, decls, allow_next, next_ctx, line_no, file, allow_havoc=allow_havoc)
+    if maps is None:
+        maps = getattr(decls, "maps", None)
+    if any(t.endswith("]") for t in tokens):
+        tokens = _resolve_map_tokens(tokens, decls, maps or {}, bindings or {}, line_no, file)
+    parser = _ExprParser(tokens, decls, allow_next, next_ctx, line_no, file, allow_havoc=allow_havoc, maps=maps)
     return parser.parse(), parser.next_vars
 
 
@@ -945,12 +1114,15 @@ def _parse_expr(
     line_no: int,
     file: str | None = None,
     allow_havoc: bool = False,
+    maps: Mapping | None = None,
 ):
-    return _parse_expr_with_next(expr, decls, allow_next, next_ctx, line_no, file, allow_havoc=allow_havoc)[0]
+    return _parse_expr_with_next(expr, decls, allow_next, next_ctx, line_no, file, allow_havoc=allow_havoc,
+                                 maps=maps)[0]
 
 
 # ------------------------------------------------------------------ Declarations
-def _decl_name(name: str, line: str, decls: dict[str, Decl], line_no: int, file: str | None) -> str:
+def _decl_name(name: str, line: str, decls: dict[str, Decl], line_no: int, file: str | None,
+               maps: Mapping | None = None) -> str:
     name = name.strip()
     if not _NAME_RE.fullmatch(name):
         raise _spec_error(f"Invalid name {name!r} in {line!r} (use letters, digits and _)", line_no, file)
@@ -962,6 +1134,8 @@ def _decl_name(name: str, line: str, decls: dict[str, Decl], line_no: int, file:
             line_no,
             file,
         )
+    if maps is not None and name in maps:
+        raise _spec_error(f"{name!r} is already declared as a map or set ({line!r})", line_no, file)
     return name
 
 
@@ -983,6 +1157,157 @@ def _exactly_one(name: str, values) -> list:
         for j in range(i + 1, len(atoms)):
             clauses.append(OrNode((LitNode(False, False, atoms[i]), LitNode(False, False, atoms[j]))))
     return clauses
+
+
+_MAP_RANGE_RE = re.compile(r"(-?\d+)\s*\.\.\s*(-?\d+)")
+
+
+def _parse_int_range(text: str, what: str, line: str, line_no: int, file: str | None) -> tuple:
+    m = _MAP_RANGE_RE.fullmatch(text)
+    if not m or not text.replace("-", "").replace(".", "").replace(" ", "").isascii():
+        raise _spec_error(f"Invalid {what} {text!r} in {line!r}", line_no, file)
+    lo, hi = int(m.group(1)), int(m.group(2))
+    for v in (lo, hi):
+        if not I64_MIN <= v <= I64_MAX:
+            raise _spec_error(f"{what} endpoint {v} does not fit in a signed 64-bit integer: {line!r}", line_no, file)
+    width = hi - lo + 1
+    if width < 1:
+        raise _spec_error(f"{what} {text!r} is empty (lo > hi): {line!r}", line_no, file)
+    if width > MAX_DOMAIN_VALUES:
+        raise _spec_error(
+            f"{what} {text!r} has {width} values; at most {MAX_DOMAIN_VALUES} are allowed: {line!r}", line_no, file
+        )
+    return tuple(range(lo, hi + 1))
+
+
+def _parse_labels(text: str, what: str, line: str, line_no: int, file: str | None) -> tuple:
+    vals = [v.strip() for v in text.split("|")]
+    if len(vals) > MAX_DOMAIN_VALUES:
+        raise _spec_error(
+            f"{what} has {len(vals)} values; at most {MAX_DOMAIN_VALUES} are allowed: {line!r}", line_no, file
+        )
+    for i, v in enumerate(vals):
+        if not _ENUM_VALUE_RE.fullmatch(v) or not v.isascii():
+            raise _spec_error(f"Invalid {what} {v!r} in {line!r}", line_no, file)
+        if v in RESERVED:
+            raise _spec_error(f"{v!r} is a reserved word and cannot be a {what}: {line!r}", line_no, file)
+        if v in vals[:i]:
+            raise _spec_error(f"duplicate {what} {v!r}: {line!r}", line_no, file)
+    return tuple(vals)
+
+
+def _parse_map_decl(line: str, kw: str, decl_index: int, decls: dict, maps: dict, line_no: int,
+                    file: str | None) -> tuple[MapInfo, str | None]:
+    """Parse `map <name> : <keys> -> <values> [= <default>]` or `set <name> : <keys> [= {..}]`.
+    Returns the MapInfo and the default text (None when absent)."""
+    body = line[len(kw) + 1:]
+    form = (f"`map` needs the form `map <name> : <keys> -> <values> [= <default>]`" if kw == "map"
+            else "`set` needs the form `set <name> : <keys> [= {k1, k2}]`")
+    if ":" not in body:
+        raise _spec_error(f"{form}: {line!r}", line_no, file)
+    name_raw, rest = body.split(":", 1)
+    name = _decl_name(name_raw, line, decls, line_no, file, maps)
+    default = None
+    if "=" in rest:
+        rest, default = rest.split("=", 1)
+        default = default.strip()
+        if not default:
+            raise _spec_error(f"{form}: {line!r}", line_no, file)
+    if kw == "map":
+        if "->" not in rest:
+            raise _spec_error(f"{form}: {line!r}", line_no, file)
+        keys_text, vals_text = (x.strip() for x in rest.split("->", 1))
+    else:
+        keys_text, vals_text = rest.strip(), "bool"
+    if not keys_text or not vals_text:
+        raise _spec_error(f"{form}: {line!r}", line_no, file)
+    if ".." in keys_text:
+        key_kind, keys = "int", _parse_int_range(keys_text, "key range", line, line_no, file)
+    else:
+        key_kind, keys = "label", _parse_labels(keys_text, "key", line, line_no, file)
+    if vals_text == "bool":
+        value_kind, values = "bool", ()
+    elif ".." in vals_text:
+        value_kind, values = "int", _parse_int_range(vals_text, "value range", line, line_no, file)
+    else:
+        value_kind, values = "enum", _parse_labels(vals_text, "value", line, line_no, file)
+    if value_kind != "bool":
+        excl = len(keys) * (len(values) * (len(values) - 1) // 2)
+        if excl > MAX_MAP_EXCLUSIVITY:
+            raise _spec_error(
+                f"map {name!r} needs {excl} value-exclusivity clauses per step ({len(keys)} keys x "
+                f"{len(values)} values); at most {MAX_MAP_EXCLUSIVITY} are allowed: {line!r}",
+                line_no,
+                file,
+            )
+    cells = tuple(f"@{decl_index}.{j}" for j in range(len(keys)))
+    return MapInfo(name, decl_index, kw == "set", key_kind, keys, value_kind, values, cells, line_no, file), default
+
+
+def _map_default_inits(mi: MapInfo, default: str, line: str, line_no: int, file: str | None) -> list:
+    """The per-cell initial conditions of `= <default>`, built directly as literals."""
+    if mi.is_set:
+        if not (default.startswith("{") and default.endswith("}")):
+            raise _spec_error(f"`set` default must be a literal `{{k1, k2}}`: {line!r}", line_no, file)
+        inner = default[1:-1].strip()
+        members: set[int] = set()
+        for raw in ([x.strip() for x in inner.split(",")] if inner else []):
+            if not raw or not _MAP_KEY_TOKEN_RE.fullmatch(raw):
+                raise _spec_error(f"Invalid element {raw!r} in `set` default: {line!r}", line_no, file)
+            idx = _resolve_map_key(mi, raw, {}, {}, {}, f"{mi.name} = {default}", line_no, file)
+            if idx in members:
+                raise _spec_error(f"duplicate element {raw!r} in `set` default: {line!r}", line_no, file)
+            members.add(idx)
+        return [LitNode(j in members, False, (c, None)) for j, c in enumerate(mi.cells)]
+    if mi.value_kind == "bool":
+        if default not in ("true", "false"):
+            raise _spec_error(f"default of bool map {mi.name!r} must be `true` or `false`: {line!r}", line_no, file)
+        return [LitNode(default == "true", False, (c, None)) for c in mi.cells]
+    if mi.value_kind == "int":
+        if not re.fullmatch(r"-?\d+", default) or not default.isascii() or int(default) not in mi.values:
+            raise _spec_error(
+                f"default {default!r} is not a value of map {mi.name!r} ({mi.values[0]}..{mi.values[-1]}): {line!r}",
+                line_no,
+                file,
+            )
+        value = int(default)
+    else:
+        if default not in mi.values:
+            raise _spec_error(
+                f"default {default!r} is not a value of map {mi.name!r} ({' | '.join(mi.values)}): {line!r}",
+                line_no,
+                file,
+            )
+        value = default
+    return [LitNode(True, False, (c, value)) for c in mi.cells]
+
+
+_INDEXED_ACTION_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)")
+
+
+def _ast_cost(node, budget: int) -> int:
+    """Upper bound on the clauses `_CNFEmitter.emit_implies` emits for `node` under one guard,
+    in either polarity (`<->` is expanded twice by Tseitin). Saturates at `budget + 1`."""
+    if isinstance(node, (BoolConst, LitNode, ActionTaken, HavocNode)):
+        return 1
+    if isinstance(node, NotNode):
+        return _ast_cost(node.sub, budget)
+    if isinstance(node, (AndNode, OrNode)):
+        total = 1
+        for item in node.items:
+            total += _ast_cost(item, budget)
+            if total > budget:
+                return budget + 1
+        return total
+    if isinstance(node, ImpNode):
+        return min(budget + 1, 1 + _ast_cost(node.lhs, budget) + _ast_cost(node.rhs, budget))
+    if isinstance(node, IffNode):
+        return min(budget + 1, 2 + 2 * (_ast_cost(node.lhs, budget) + _ast_cost(node.rhs, budget)))
+    raise TypeError(f"Unexpected AST node: {node!r}")
+
+
+def _frame_cost(decl: Decl) -> int:
+    return 2 if decl.kind == "bool" else len(decl.values)
 
 
 def split_spec_lines(text: str, file: str | None = None) -> list[str]:
@@ -1092,12 +1417,29 @@ def parse_spec(xry_text: str, base_dir: Path | None = None, source_name: str | N
 
 def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
     """Parse and validate already-expanded source lines."""
+    public_names: dict[str, str] = {}
+    try:
+        return _parse_resolved(resolved_lines, public_names)
+    except XrySpecError as e:
+        if not public_names:
+            raise
+        # Messages are written in terms of the variables the parser sees; show map cells and
+        # action instances by their public names (`m[alice]`, `lock(alice)`).
+        raise type(e)(publicize_text(str(e), public_names)) from None
+
+
+def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, str]) -> Spec:
     steps = 0
     steps_loc: tuple[int | None, str | None] = (None, None)
     mode = "bmc"
     seen_mode = False
-    decls: dict[str, Decl] = {}
+    maps: dict[str, MapInfo] = {}
+    decls: dict[str, Decl] = _DeclTable(maps)
+    map_defaults: list[tuple[MapInfo, str, str]] = []  # (map, default text, line)
+    decl_count = 0  # var / enum / int / map / set declarations, in order (internal cell names)
     actions_raw: list[tuple[int, str | None, str, str, str]] = []
+    # action name -> (parameter, map name) for indexed actions `action a(k in m): ...`
+    action_params: dict[str, tuple[str, str]] = {}
     rules_raw: list[tuple[int, str | None, str, str]] = []
     safety_raw: list[tuple[int, str | None, str, str]] = []
     raw: dict[str, list[tuple[int, str | None, str]]] = {
@@ -1128,13 +1470,27 @@ def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
             steps = int(arg)
             steps_loc = (line_no, cur_file)
         elif line.startswith("var "):
-            name = _decl_name(line[4:], line, decls, line_no, cur_file)
+            name = _decl_name(line[4:], line, decls, line_no, cur_file, maps)
             decls[name] = Decl(name, "bool")
+            decl_count += 1
+        elif line.startswith(("map ", "set ")):
+            kw = line[:3]
+            mi, default = _parse_map_decl(line, kw, decl_count, decls, maps, line_no, cur_file)
+            maps[mi.name] = mi
+            decl_count += 1
+            for j, cell in enumerate(mi.cells):
+                vals = mi.values
+                decls[cell] = Decl(cell, mi.value_kind, vals)
+                public_names[cell] = mi.public(j)
+                if mi.value_kind != "bool":
+                    one_hot += _exactly_one(cell, vals)
+            if default is not None:
+                map_defaults.append((mi, default, line))
         elif line.startswith("enum "):
             if "=" not in line:
                 raise _spec_error(f"`enum` needs the form `enum <name> = v1 | v2 ...`: {line!r}", line_no, cur_file)
             lhs, rhs = line[5:].split("=", 1)
-            name = _decl_name(lhs, line, decls, line_no, cur_file)
+            name = _decl_name(lhs, line, decls, line_no, cur_file, maps)
             vals = [v.strip() for v in rhs.split("|")]
             _check_width(name, len(vals), line, line_no, cur_file)
             for i, v in enumerate(vals):
@@ -1148,22 +1504,42 @@ def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
                     raise _spec_error(f"duplicate value {v!r} in enum {name!r}: {line!r}", line_no, cur_file)
             decls[name] = Decl(name, "enum", tuple(vals))
             one_hot += _exactly_one(name, vals)
+            decl_count += 1
         elif line.startswith("int "):
             m = _INT_DECL_RE.fullmatch(line[4:].strip())
             if not m or int(m.group(2)) > int(m.group(3)):
                 raise _spec_error(f"`int` needs the form `int <name> lo..hi` with lo <= hi: {line!r}", line_no, cur_file)
-            name = _decl_name(m.group(1), line, decls, line_no, cur_file)
+            name = _decl_name(m.group(1), line, decls, line_no, cur_file, maps)
             lo, hi = int(m.group(2)), int(m.group(3))
             _check_width(name, hi - lo + 1, line, line_no, cur_file)
             vals = tuple(range(lo, hi + 1))
             decls[name] = Decl(name, "int", vals)
             one_hot += _exactly_one(name, vals)
+            decl_count += 1
         elif line.startswith("action "):
             body = line[7:].strip()
             if ":" not in body:
                 raise _spec_error("`action` needs the form `action <name>: <guard> => <effect>`", line_no, cur_file)
             aname_raw, rest = body.split(":", 1)
             aname = aname_raw.strip()
+            im = _INDEXED_ACTION_RE.fullmatch(aname)
+            if im is not None:
+                params = [x.strip() for x in im.group(2).split(",")]
+                if len(params) != 1:
+                    raise _spec_error(
+                        f"Indexed action {im.group(1)!r} must have exactly one parameter `(k in m)`: {line!r}",
+                        line_no,
+                        cur_file,
+                    )
+                pm = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z_][A-Za-z0-9_]*)", params[0])
+                if pm is None:
+                    raise _spec_error(
+                        f"Indexed action parameter must have the form `k in m`: {line!r}", line_no, cur_file
+                    )
+                aname = im.group(1)
+                if aname in action_params or any(a[2] == aname for a in actions_raw):
+                    raise _spec_error(f"Action {aname!r} is already declared", line_no, cur_file)
+                action_params[aname] = (pm.group(1), pm.group(2))
             if not _NAME_RE.fullmatch(aname):
                 raise _spec_error(f"Invalid action name {aname!r} in {line!r}", line_no, cur_file)
             if aname in RESERVED:
@@ -1200,11 +1576,39 @@ def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
 
     seen_actions: set[str] = set()
     for line_no, cur_file, aname, _, _ in actions_raw:
-        if aname in decls:
+        if aname in decls or aname in maps:
             raise _spec_error(f"Action name {aname!r} collides with a declared variable", line_no, cur_file)
         if aname in seen_actions:
             raise _spec_error(f"Action {aname!r} is already declared", line_no, cur_file)
         seen_actions.add(aname)
+    if action_params:
+        enum_values = {v for d in decls.values() if d.kind == "enum" for v in d.values}
+        for line_no, cur_file, aname, _, _ in actions_raw:
+            if aname not in action_params:
+                continue
+            param, mname = action_params[aname]
+            mi = maps.get(mname)
+            if mi is None:
+                raise _spec_error(
+                    f"Indexed action {aname!r} ranges over {mname!r}, which is not a declared map or set",
+                    line_no,
+                    cur_file,
+                )
+            clash = None
+            if param in RESERVED:
+                clash = "a reserved word"
+            elif param in decls or param in maps:
+                clash = "a declared variable or map"
+            elif param in seen_actions:
+                clash = "an action name"
+            elif mi.key_kind == "label" and param in mi.keys:
+                clash = f"a key of map {mname!r}"
+            elif param in enum_values:
+                clash = "an enum value"
+            if clash is not None:
+                raise _spec_error(
+                    f"Parameter {param!r} of action {aname!r} is {clash}; choose another name", line_no, cur_file
+                )
 
     ev_raw = raw["eventually"]
     ae_raw = raw["always_eventually"]
@@ -1244,7 +1648,13 @@ def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
             raise _spec_error(f"`mode {mode}` requires at least one `eventually` or `always_eventually`.")
 
     inits = [_parse_expr(e, decls, False, "init", ln, fn) for ln, fn, e in raw["init"]]
+    init_origins: list = [None] * len(inits)
+    for mi, default, dline in map_defaults:
+        cell_inits = _map_default_inits(mi, default, dline, mi.line_no, mi.file)
+        inits.extend(cell_inits)
+        init_origins.extend(("default", mi.name, mi.line_no, mi.file) for _ in cell_inits)
     rules = one_hot + [_parse_expr(e, decls, False, kw, ln, fn) for ln, fn, kw, e in rules_raw]
+    user_rules = rules[len(one_hot):]
     transitions = [_parse_expr(e, decls, True, "trans", ln, fn) for ln, fn, e in raw["trans"]]
     forbids = [
         _parse_expr(e, decls, False, "forbid", ln, fn)
@@ -1261,32 +1671,75 @@ def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
             raise _spec_error(f"`always_eventually` needs the form `<trig> -> <goal>`: {expr!r}", ln, fn)
         always_eventuallies.append((ast.lhs, ast.rhs))
 
+    # Actions: an indexed action `a(k in m)` becomes one instance per key of `m`, named
+    # `@a<action index>.<key index>` (public name `a(<key>)`); its guard and effect are parsed
+    # with `k` bound to that key, so `m[k]` is a constant cell in each instance.
+    instances: list[tuple[str, int, str | None, str, str, Mapping]] = []
+    action_origins: dict[str, tuple] = {}
+    for a_index, (ln, fn, aname, guard_str, effect_str) in enumerate(actions_raw):
+        if aname not in action_params:
+            instances.append((aname, ln, fn, guard_str, effect_str, {}))
+            continue
+        param, mname = action_params[aname]
+        mi = maps[mname]
+        for j, key in enumerate(mi.keys):
+            iname = f"@a{a_index}.{j}"
+            public_names[iname] = f"{aname}({key})"
+            action_origins[iname] = (aname, key, ln, fn)
+            instances.append((iname, ln, fn, guard_str, effect_str, {param: (mi, j)}))
+    if len(instances) - (len(actions_raw) - len(action_params)) > MAX_ACTION_INSTANCES:
+        raise _spec_error(
+            f"indexed actions expand to more than {MAX_ACTION_INSTANCES} instances in total"
+        )
+
+    all_decl_names = list(decls.keys())
+    parsed_actions: list[tuple[str, int, str | None, object, object, set]] = []
+    for iname, ln, fn, guard_str, effect_str, bindings in instances:
+        shown = public_names.get(iname, iname)
+        guard_ast = _parse_expr_with_next(
+            guard_str, decls, False, f"action {shown} guard", ln, fn, maps=maps, bindings=bindings
+        )[0]
+        eff_ast, modified = _parse_expr_with_next(
+            effect_str, decls, True, f"action {shown} effect", ln, fn, allow_havoc=True, maps=maps, bindings=bindings
+        )
+        parsed_actions.append((iname, ln, fn, guard_ast, eff_ast, modified))
+
+    if maps:
+        _check_transition_estimate(decls, parsed_actions, transitions, user_rules)
+
     actions_dict: dict[str, Action] = {}
     actions_list: list[Action] = []
-    all_decl_names = list(decls.keys())
-    for ln, fn, aname, guard_str, effect_str in actions_raw:
-        guard_ast = _parse_expr(guard_str, decls, False, f"action {aname} guard", ln, fn)
-        eff_ast, modified = _parse_expr_with_next(
-            effect_str, decls, True, f"action {aname} effect", ln, fn, allow_havoc=True
-        )
+    for iname, ln, fn, guard_ast, eff_ast, modified in parsed_actions:
         frame_vars = tuple(v for v in all_decl_names if v not in modified)
         if frame_vars:
             frame_ast = _make_unchanged(list(frame_vars), decls)
             eff_ast = AndNode((eff_ast, frame_ast))
-        act = Action(aname, guard_ast, eff_ast, frame_vars, ln, fn)
-        actions_dict[aname] = act
+        act = Action(iname, guard_ast, eff_ast, frame_vars, ln, fn)
+        actions_dict[iname] = act
         actions_list.append(act)
 
     justices: list = []
     compassions: list[tuple] = []
 
+    def reject_indexed_fairness(kw: str, arg: str, ln: int, fn: str | None) -> None:
+        head = arg.split("(", 1)[0].strip()
+        if head in action_params:
+            raise _spec_error(
+                f"`{kw}` on indexed action {head!r} is not supported yet; state a fairness condition "
+                f"over map cells instead (for example `{kw} m[k]`)",
+                ln,
+                fn,
+            )
+
     for ln, fn, arg in raw["fair"]:
+        reject_indexed_fairness("fair", arg, ln, fn)
         if _NAME_RE.fullmatch(arg) and arg in actions_dict:
             justices.append(ActionTaken(True, arg))
             continue
         justices.append(_parse_expr(arg, decls, True, "fair", ln, fn))
 
     for ln, fn, arg in raw["weak_fair"]:
+        reject_indexed_fairness("weak_fair", arg, ln, fn)
         if _NAME_RE.fullmatch(arg) and arg not in RESERVED:
             if arg in actions_dict:
                 act = actions_dict[arg]
@@ -1304,6 +1757,7 @@ def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
         justices.append(OrNode((_neg_ast(ast.lhs), ast.rhs)))
 
     for ln, fn, arg in raw["strong_fair"]:
+        reject_indexed_fairness("strong_fair", arg, ln, fn)
         if _NAME_RE.fullmatch(arg) and arg not in RESERVED:
             if arg in actions_dict:
                 act = actions_dict[arg]
@@ -1338,7 +1792,54 @@ def parse_resolved(resolved_lines: list[SourceLine]) -> Spec:
         actions=tuple(actions_list),
         justices=justices,
         compassions=compassions,
+        maps=tuple(maps.values()),
+        public_names=dict(public_names),
+        action_origins=action_origins,
+        init_origins=init_origins,
     )
+
+
+def _transition_estimate(decls: Mapping, parsed_actions: list, transitions: list, user_rules: list,
+                         limit: int) -> tuple[dict, bool]:
+    """Clauses per transition, counted before any frame is built: S value exclusivity of enum/int
+    variables, F automatic frames, A action exclusivity, B guards, effects, `trans` and `rule`
+    bodies (`_ast_cost`, an upper bound). Stops counting once the total exceeds `limit`;
+    returns ({"S", "F", "A", "B"}, exceeded)."""
+    c = {"S": sum(len(d.values) * (len(d.values) - 1) // 2 + 1 for d in decls.values() if d.kind != "bool"),
+         "F": 0, "A": 0, "B": 0}
+    n_act = len(parsed_actions)
+    c["A"] = n_act * (n_act - 1) // 2 + 1 if n_act else 0
+
+    def total() -> int:
+        return c["S"] + c["F"] + c["A"] + c["B"]
+
+    if total() > limit:
+        return c, True
+    all_frame = sum(_frame_cost(d) for d in decls.values())
+    for _, _, _, guard_ast, eff_ast, modified in parsed_actions:
+        c["F"] += all_frame - sum(_frame_cost(decls[v]) for v in modified)
+        for ast in (guard_ast, eff_ast):
+            if total() > limit:
+                return c, True
+            c["B"] += _ast_cost(ast, limit - total())
+    for ast in [*transitions, *user_rules]:
+        if total() > limit:
+            return c, True
+        c["B"] += _ast_cost(ast, limit - total())
+    return c, total() > limit
+
+
+def _check_transition_estimate(decls: Mapping, parsed_actions: list, transitions: list, user_rules: list) -> None:
+    """Reject a spec with maps whose CNF would exceed MAX_CLAUSES_PER_TRANSITION clauses per
+    transition, before any frame is built (design §6)."""
+    limit = MAX_CLAUSES_PER_TRANSITION
+    c, exceeded = _transition_estimate(decls, parsed_actions, transitions, user_rules, limit)
+    if exceeded:
+        raise _spec_error(
+            f"the spec needs more than {limit} CNF clauses per transition, the limit for specs with maps "
+            f"(counted before stopping: S={c['S']} value exclusivity, F={c['F']} frames, "
+            f"A={c['A']} action exclusivity, B={c['B']} guards/effects/trans/rules)"
+        )
 
 
 # ------------------------------------------------------------ NNF & CNF Emitter
