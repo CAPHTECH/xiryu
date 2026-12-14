@@ -11,7 +11,8 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest import mock
 
@@ -19,7 +20,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import EXAMPLES, REPO, make_python_exe, requires_cadical, requires_kernel, run_cli  # noqa: E402
+from helpers import CLI, EXAMPLES, REPO, make_python_exe, requires_cadical, requires_kernel, run_cli  # noqa: E402
 
 import bmc_compiler as bc  # noqa: E402
 import declarative_domain as dd  # noqa: E402
@@ -1403,6 +1404,438 @@ class Phase3RefineAndStructureParityTest(unittest.TestCase):
             finally:
                 runner.KERNEL_BIN = old_k
                 runner._protocol_ok.clear()
+
+
+# --- Forge protocol 9: `ast_nodes` DAG encoding vs the protocol-8 inline trees ----------------------
+
+_DAG_SERIALIZE_SPEC = rust_bridge.serialize_spec
+_DAG_SERIALIZE_SEMANTICS = rust_bridge.serialize_semantics
+
+
+def _inline_spec(spec: bc.Spec) -> dict:
+    """The protocol-8 request shape: every AST inline, built by `_ast_to_json` (independent of the DAG
+    encoder), no `ast_nodes`. A field the DAG encoder adds later and this misses stays a bare index,
+    which the worker rejects, so the differential test fails loudly instead of passing vacuously."""
+    out = _DAG_SERIALIZE_SPEC(spec)
+    del out["ast_nodes"]
+    atom_slot = {a: i for i, a in enumerate(spec.atoms)}
+    act_slot = {a.name: i for i, a in enumerate(spec.actions)}
+
+    def t(x):
+        return rust_bridge._ast_to_json(x, atom_slot, act_slot)
+
+    for k in ("inits", "rules", "transitions", "forbids", "eventuallies", "justices"):
+        out[k] = [t(x) for x in getattr(spec, k)]
+    for k in ("always_eventuallies", "compassions"):
+        out[k] = [[t(a), t(b)] for a, b in getattr(spec, k)]
+    out["actions"] = [{"name": a.name, "guard": t(a.guard), "effect": t(a.effect)} for a in spec.actions]
+    return out
+
+
+def _inline_semantics(sem) -> dict:
+    """Protocol-8 shape of `serialize_semantics`, built by `_bexpr_to_json` (see `_inline_spec`)."""
+    out = _DAG_SERIALIZE_SEMANTICS(sem)
+    del out["ast_nodes"]
+    b = rust_bridge._bexpr_to_json
+    for k in ("init", "assume", "bad"):
+        out[k] = b(getattr(sem, k))
+    out["transitions"] = [{"name": t.name, "label": t.label, "rel": b(t.rel)} for t in sem.transitions]
+    for k in ("eventuallies", "justices"):
+        out[k] = [b(x) for x in getattr(sem, k)]
+    for k in ("always_eventuallies", "compassions"):
+        out[k] = [[b(x), b(y)] for x, y in getattr(sem, k)]
+    return out
+
+
+@contextmanager
+def _ast_encoding(kind: str, sent: list):
+    """Rust backend with the production DAG encoding (`kind == "dag"`) or the inline trees (`"tree"`).
+    Records `(cmd, request carries ast_nodes)` for every worker request into `sent`."""
+    real_invoke = rust_bridge._invoke_forge
+
+    def spy(subcmd, payload, **kw):
+        sent.append((subcmd, '"ast_nodes"' in json.dumps(payload)))
+        return real_invoke(subcmd, payload, **kw)
+
+    with ExitStack() as st:
+        st.enter_context(_backend("rust"))
+        st.enter_context(mock.patch.object(rust_bridge, "_invoke_forge", spy))
+        if kind == "tree":
+            st.enter_context(mock.patch.object(rust_bridge, "serialize_spec", _inline_spec))
+            st.enter_context(mock.patch.object(rust_bridge, "serialize_semantics", _inline_semantics))
+        else:
+            assert kind == "dag", kind
+        yield
+
+
+def _run_cli_in_process(argv: list[str]) -> tuple[int, str, str]:
+    """`xiryu.py <argv>` in this process (so the encoding patches apply to its worker requests)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("xiryu_cli_dag_test", CLI)
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    out, err = StringIO(), StringIO()
+    code: int | str | None = 0
+    with mock.patch.object(sys, "argv", ["xiryu", *argv]), redirect_stdout(out), redirect_stderr(err):
+        try:
+            cli.main()
+        except SystemExit as e:
+            code = e.code
+    return code if isinstance(code, int) else (0 if code is None else 1), out.getvalue(), err.getvalue()
+
+
+@requires_cadical
+@requires_kernel
+@requires_rust_forge
+class AstDagEncodingParityTest(unittest.TestCase):
+    """Protocol 9 sends TV / spec / semantics ASTs as a hash-consed DAG. For the same inputs, every
+    verdict, exit code and output line must be what the protocol-8 inline encoding gives."""
+
+    def _both(self, run, expect_cmds: set[str]):
+        results = {}
+        for kind in ("dag", "tree"):
+            sent: list = []
+            with _ast_encoding(kind, sent):
+                results[kind] = run()
+            ast_cmds = [(c, has) for c, has in sent if c in expect_cmds]
+            self.assertTrue(ast_cmds, f"{kind}: no {sorted(expect_cmds)} request reached the worker ({sent})")
+            # Every AST-carrying request uses the table under DAG and never under the inline encoding.
+            self.assertEqual({has for _, has in ast_cmds}, {kind == "dag"}, f"{kind}: {sent}")
+        self.assertEqual(results["dag"], results["tree"])
+        return results["dag"]
+
+    def test_cli_verdicts_exit_codes_and_output_match(self) -> None:
+        ex = EXAMPLES
+        ref = ex / "refine"
+        cases = [
+            (["check", str(ex / "poc_approval" / "approval.xry")], {"verify-spec"}, 0),
+            (["check", str(ex / "poc_ltl" / "liveness_approval.xry")], {"verify-spec"}, 1),
+            (["check", "--json", str(ex / "poc_ltl" / "liveness_approval.xry")], {"verify-spec"}, 1),
+            (["check", str(ex / "poc_retry" / "retry_limit.xry")], {"verify-spec"}, 0),
+            (["refine", str(ref / "design.xry"), str(ref / "requirements.xry"), str(ref / "map.txt")], {"refine"}, 0),
+        ]
+        for argv, cmds, want_code in cases:
+            with self.subTest(argv=argv[:2] + [Path(argv[-1]).name]):
+                code, out, err = self._both(lambda: _run_cli_in_process(argv), cmds)
+                self.assertEqual(code, want_code, out + err)
+                self.assertTrue(out.strip(), err)
+
+    def test_verify_tv_explore_and_structure_results_match(self) -> None:
+        for name in ("retry_limit.xry",):
+            text = (EXAMPLES / "poc_retry" / name).read_text(encoding="utf-8")
+            res = self._both(lambda: verify_text(text, base_dir=EXAMPLES / "poc_retry"), {"verify-spec"})
+            self.assertEqual(res.status, "VERIFIED")
+
+        def tv_case(sem, spec):
+            def run():
+                r = domain_tv.validate_translation(sem, spec)
+                obs = [(o.name, o.status, o.num_vars, o.num_clauses) for o in r.obligations]
+                return r.status, r.reason, obs
+            return run
+
+        schema = dd.load_declarative_schema(EXAMPLES / "declarative" / "peterson_dsl.toml")
+        src = EXAMPLES / "declarative" / "peterson_liveness.dsl"
+        decl = dd.parse_declarative_spec(
+            schema, src.read_text(encoding="utf-8"), base_dir=src.parent, source_name=str(src)
+        )
+        xry_text = dd.emit_xry(decl)
+        sem = domain_tv.parse_semantics(json.loads(json.dumps(dd.build_semantics(decl))))
+        cases = [("peterson", sem, bc.parse_spec(xry_text), domain_tv.TV_PASS),
+                 ("peterson mutated", sem, bc.parse_spec(xry_text.replace("turn == 0", "turn == 1", 1)), domain_tv.TV_FAIL)]
+        for domain, path in (("sql_migration", EXAMPLES / "db" / "expand_contract_safe.sqlm"),
+                             ("approval_flow", EXAMPLES / "approval_flow" / "safe_workflow.aflow")):
+            text = path.read_text(encoding="utf-8")
+            t_mod = domain_engine._load_module(REPO / f"domains/{domain}/translator.py", f"_dag_{domain}_t")
+            r_mod = domain_engine._load_module(REPO / f"domains/{domain}/reference.py", f"_dag_{domain}_r")
+            cases.append((path.name, domain_tv.parse_semantics(json.loads(json.dumps(r_mod.semantics(text)))),
+                          bc.parse_spec(t_mod.translate(text)), domain_tv.TV_PASS))
+        for label, s, sp, want in cases:
+            with self.subTest(tv=label):
+                status, reason, obs = self._both(tv_case(s, sp), {"tv"})
+                self.assertEqual(status, want, reason)
+                self.assertTrue(obs)
+            with self.subTest(explore=label):
+                r = self._both(lambda: domain_tv.explore(s, max_states=20_000), {"explore"})
+                self.assertGreater(r.states, 0)
+
+        with tempfile.TemporaryDirectory() as td:
+            sp = Path(td) / "multi.xry"
+            sp.write_text(
+                "mode bmc\nsteps 1\nvar a\nenum st = s0 | s1\ninit not a and st==s0\n"
+                "action go: st==s0 => next.a and next.st==s1\naction back: st==s1 => (next.a <-> a) and next.st==s0\n"
+                "forbid false\n",
+                encoding="utf-8",
+            )
+            r = self._both(lambda: structure_audit.audit_structure(sp, max_states=500), {"structure_bfs"})
+            self.assertTrue(r.lines)
+
+    def test_dag_shares_subtrees_and_keeps_scalar_types_apart(self) -> None:
+        # Equal-looking leaves of different JSON types must not share an entry: Python's `True == 1`.
+        sem = domain_tv.parse_semantics({
+            "mode": "bmc", "horizon": 1,
+            "vars": [{"name": "a", "kind": "bool"}, {"name": "n", "kind": "int", "values": [0, 1]}],
+            "init": ["and", ["cur", "a", True], ["cur", "n", 1], ["cur", "a", True]],
+            "assume": True, "bad": ["and", ["cur", "n", 1], ["cur", "a", True]],
+            "transitions": [{"name": "t", "label": "t", "rel": ["and", ["next", "a", True], ["next", "n", 1]]}],
+        })
+        d = rust_bridge.serialize_semantics(sem)
+        tab = d["ast_nodes"]
+        self.assertEqual(sum(1 for e in tab if list(e) == ["cur", "a", True]), 1)
+        self.assertEqual(sum(1 for e in tab if list(e) == ["cur", "n", 1]), 1)
+        cur_entries = [json.dumps(list(e)) for e in tab if e[0] == "cur"]
+        self.assertCountEqual(cur_entries, ['["cur", "a", true]', '["cur", "n", 1]'])
+        # Expanding the table gives back the inline encoding.
+        def expand(x):
+            if isinstance(x, int) and not isinstance(x, bool):
+                return expand(tab[x])
+            e = list(x)
+            if e[0] == "not":
+                return ["not", expand(e[1])]
+            if e[0] in ("and", "or"):
+                return [e[0], [expand(c) for c in e[1]]]
+            return e
+        inline = _inline_semantics(sem)
+        for k in ("init", "assume", "bad"):
+            self.assertEqual(json.dumps(expand(d[k])), json.dumps(inline[k]), k)
+        # The encoder itself, on raw leaves that compare equal in Python but serialize differently.
+        raw = ("and", (("cur", "n", 1), ("cur", "n", True), ("const", True), ("const", 1), ("cur", "n", 1.0),
+                       ("cur", "n", 1), ("const", True)))
+        tab, memo = [], {}
+        root = rust_bridge._bexpr_to_dag(raw, tab, memo)
+        self.assertEqual(json.dumps(expand(root)), json.dumps(rust_bridge._bexpr_to_json(raw)))
+        self.assertEqual(len(tab), 6)  # the repeated `["cur","n",1]` and `["const",true]` are shared
+
+
+class StaleForgeProtocolTest(unittest.TestCase):
+    """A forge that still speaks protocol 8 cannot read `ast_nodes`; it is refused before any request."""
+
+    @requires_cadical
+    @requires_kernel
+    def test_protocol_8_forge_is_refused_with_one_error_line(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            used = Path(td) / "used"
+            fake = make_python_exe(
+                Path(td),
+                "xiryu-forge",
+                "import pathlib\n"
+                "if sys.argv[1:] == ['--protocol']:\n"
+                "    print('xiryu-forge protocol 8')\n"
+                "    sys.exit(0)\n"
+                f"pathlib.Path({str(used)!r}).write_text(' '.join(sys.argv[1:]))\n"
+                "sys.exit(3)\n",
+            )
+            want = (
+                f"[xiryu] ERROR: {rust_bridge.STALE_FORGE_MSG} ({fake}: `--protocol` gave exit 0 and "
+                f"'xiryu-forge protocol 8', expected '{rust_bridge.FORGE_PROTOCOL}')"
+            )
+            self.assertEqual(rust_bridge.FORGE_PROTOCOL, "xiryu-forge protocol 9")
+            spec = str(EXAMPLES / "poc_approval" / "approval.xry")
+            for extra in ({"XIRYU_REQUIRE_RUST_FORGE": "1"}, {}):
+                with self.subTest(env=extra):
+                    env = {k: v for k, v in os.environ.items() if k not in ("XIRYU_NO_RUST_FORGE", "XIRYU_REQUIRE_RUST_FORGE")}
+                    env.update(extra, XIRYU_FORGE=str(fake))
+                    proc = run_cli("check", spec, env=env)
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertNotIn("[xiryu] Result:", proc.stdout)
+                    self.assertEqual(proc.stderr.strip().splitlines(), [want])
+            self.assertFalse(used.exists(), "the stale forge must never receive a request")
+
+            old = {k: os.environ.get(k) for k in ("XIRYU_FORGE", "XIRYU_NO_RUST_FORGE")}
+            try:
+                os.environ.pop("XIRYU_NO_RUST_FORGE", None)
+                os.environ["XIRYU_FORGE"] = str(fake)
+                with self.assertRaises(ToolError) as cm:
+                    rust_bridge.active_forge_bin()
+                self.assertIn("'xiryu-forge protocol 8', expected 'xiryu-forge protocol 9'", str(cm.exception))
+            finally:
+                for k, v in old.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+
+def _small_stack():
+    """preexec_fn lowering the child's soft main-thread stack limit to 1 MiB (or the hard limit, if
+    lower), keeping the hard limit (POSIX; elsewhere None). The baseline worker (protocol 8) aborts
+    with SIGABRT at about 2,600 nested `not`s under this limit."""
+    try:
+        import resource
+    except ImportError:
+        return None
+
+    def limit() -> None:
+        _soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+        soft = 1 << 20 if hard == resource.RLIM_INFINITY else min(1 << 20, hard)
+        resource.setrlimit(resource.RLIMIT_STACK, (soft, hard))
+
+    return limit
+
+
+def _deep_semantics(n: int, dag: bool) -> str:
+    """Semantics JSON whose `init` is `n` nested `not`s over `cur a false`, inline or as a table."""
+    base = {"mode": "bmc", "horizon": 1, "vars": [{"name": "a", "kind": "bool"}],
+            "assume": ["const", True], "bad": ["cur", "a", True],
+            "transitions": [{"name": "stay", "label": "stay", "rel": ["next", "a", False]}],
+            "eventuallies": [], "always_eventuallies": [], "justices": [], "compassions": []}
+    if dag:
+        base["ast_nodes"] = [["cur", "a", False]] + [["not", i] for i in range(n)]
+        base["init"] = n
+        return json.dumps(base)
+    base["init"] = "@@INIT@@"
+    return json.dumps(base).replace('"@@INIT@@"', '["not",' * n + '["cur","a",false]' + "]" * n)
+
+
+def _explore_payload(sem_json: str) -> str:
+    return '{"explore_mode":"explore","max_states":100,"timeout_ms":null,"semantics":' + sem_json + "}"
+
+
+@requires_rust_forge
+class ForgeWorkerAstTableTest(unittest.TestCase):
+    """The real worker binary on full protocol-9 requests, one-shot and `serve`."""
+
+    def _oneshot(self, payload: str) -> tuple[int, dict]:
+        p = subprocess.run([str(rust_bridge.resolve_forge_bin()), "explore"], input=payload, capture_output=True,
+                           text=True, preexec_fn=_small_stack(), timeout=120)
+        self.assertEqual(p.stdout.count("\n"), 1, p.stdout[:300] + p.stderr[:300])
+        return p.returncode, json.loads(p.stdout)
+
+    def _serve(self, *payloads: str, unparsed: tuple[int, ...] = ()) -> list[dict]:
+        """Run `serve` on `payloads`; the responses at `unparsed` are for lines the JSON parser
+        rejects (inline, too deep), which carry no `req_id`. Every other response has its own."""
+        lines = "".join('{"req_id":%d,"cmd":"explore","payload":%s}\n' % (i, pl) for i, pl in enumerate(payloads))
+        p = subprocess.run([str(rust_bridge.resolve_forge_bin()), "serve"], input=lines, capture_output=True,
+                           text=True, preexec_fn=_small_stack(), timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr[:300])
+        out = [json.loads(line) for line in p.stdout.splitlines()]
+        self.assertEqual(len(out), len(payloads), p.stdout[:300])
+        for i, o in enumerate(out):
+            if i in unparsed:
+                self.assertNotIn("req_id", o, o)
+                self.assertEqual((o.get("error_kind"), o.get("message")), ("tool", "JSON nesting depth exceeded"), o)
+            else:
+                self.assertEqual(o.get("req_id"), i, o)
+        return out
+
+    def test_depth_boundary_is_the_inline_one_in_oneshot_and_serve(self) -> None:
+        # One-shot: `init` sits at nesting 2 and the leaf's elements at n + 3 <= 4096. In `serve` the
+        # payload is one level deeper. Both encodings must flip at the same n, with a tool error
+        # (never an abort, also with a 1 MiB stack).
+        for mode, last_ok in (("oneshot", 4093), ("serve", 4092)):
+            for n in (last_ok - 1, last_ok, last_ok + 1, last_ok + 4):
+                with self.subTest(mode=mode, n=n):
+                    got = {}
+                    for dag in (False, True):
+                        payload = _explore_payload(_deep_semantics(n, dag))
+                        if mode == "oneshot":
+                            code, out = self._oneshot(payload)
+                        else:
+                            unparsed = (0,) if n > last_ok and not dag else ()
+                            out = self._serve(payload, _explore_payload(_deep_semantics(0, False)), unparsed=unparsed)
+                            self.assertEqual(out[1]["status"], "VERIFIED", out[1])
+                            out = out[0]
+                            out.pop("req_id", None)
+                            code = 2 if "error_kind" in out else 0
+                        if n <= last_ok:
+                            self.assertEqual(code, 0, out)
+                            self.assertEqual(out["status"], "VIOLATION" if n % 2 else "VERIFIED", out)
+                        else:
+                            self.assertEqual(code, 2, out)
+                            self.assertEqual(out["error_kind"], "tool", out)
+                            self.assertNotIn("status", out)
+                        got[dag] = out if n <= last_ok else code
+                    self.assertEqual(got[False], got[True])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "RLIMIT_AS is enforced on Linux")
+    def test_command_thread_that_cannot_start_is_a_tool_error(self) -> None:
+        # Under a 48 MiB address-space limit the 64 MiB command thread cannot be created. The worker
+        # must not fall back to its (here 1 MiB) main-thread stack, where this valid request aborts.
+        import resource
+
+        small_stack = _small_stack()
+
+        def limit() -> None:
+            small_stack()
+            resource.setrlimit(resource.RLIMIT_AS, (48 << 20, resource.getrlimit(resource.RLIMIT_AS)[1]))
+
+        p = subprocess.run([str(rust_bridge.resolve_forge_bin()), "explore"],
+                           input=_explore_payload(_deep_semantics(4092, True)), capture_output=True, text=True,
+                           preexec_fn=limit, timeout=120)
+        self.assertEqual(p.returncode, 2, p.stdout[:300] + p.stderr[-300:])
+        out = json.loads(p.stdout)
+        self.assertEqual(out["error_kind"], "tool", out)
+        self.assertIn("cannot start the xiryu-forge command thread", out["message"])
+
+    @requires_cadical
+    @requires_kernel
+    def test_parallel_workers_handle_the_deepest_trees_with_a_small_default_thread_stack(self) -> None:
+        # `tv`, `verify-spec` and `refine` encode each obligation on scoped worker threads, which
+        # recurse once per nesting level; `RUST_MIN_STACK` (the default for spawned threads) must
+        # not decide whether the deepest accepted tree aborts the worker.
+        n = 4091  # the deepest `imp` chain an action effect accepts in a one-shot `tv` request
+        tab = [["lit", True, True, 0]] + [["imp", ["const", False], i] for i in range(n)]
+
+        def spec(effect: object, forbid: object) -> dict:
+            return {"mode": "bmc", "steps": 2,
+                    "decls": [{"name": "a", "kind": "bool", "values": []}, {"name": "b", "kind": "bool", "values": []}],
+                    "atoms": [["a", None], ["b", None]], "inits": [["lit", False, False, 0]], "rules": [],
+                    "transitions": [],
+                    "actions": [{"name": "go", "guard": ["const", True], "effect": effect},
+                                {"name": "stay", "guard": ["const", True], "effect": ["lit", True, True, 1]}],
+                    "forbids": [forbid], "eventuallies": [], "always_eventuallies": [], "justices": [],
+                    "compassions": [], "ast_nodes": tab}
+
+        shallow = ["lit", True, True, 0]
+        sem = {"mode": "bmc", "horizon": 2, "vars": [{"name": "a", "kind": "bool"}, {"name": "b", "kind": "bool"}],
+               "init": ["cur", "a", False], "assume": ["const", True], "bad": ["cur", "b", True],
+               "transitions": [{"name": "go", "label": "go", "rel": ["next", "a", True]},
+                               {"name": "stay", "label": "stay", "rel": ["next", "b", True]}],
+               "eventuallies": [], "always_eventuallies": [], "justices": [], "compassions": []}
+        requests = {
+            "tv": ({"semantics": sem, "spec": spec(n, ["lit", True, False, 1])}, "FAIL"),
+            "verify-spec": (spec(shallow, n), "VIOLATION"),
+            "refine": ({"design": spec(n, ["lit", True, False, 1]), "req": spec(shallow, ["lit", True, False, 1]),
+                        "mapping_predicates": [["lit", True, False, 0], ["lit", True, False, 1]]}, "OK"),
+        }
+        argv = ["--cadical", runner.find_cadical(), "--kernel", str(runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")),
+                "--threads", "2"]
+        env = dict(os.environ, RUST_MIN_STACK=str(1 << 20))
+        for cmd, (payload, status) in requests.items():
+            with self.subTest(cmd):
+                p = subprocess.run([str(rust_bridge.resolve_forge_bin()), cmd, *argv], input=json.dumps(payload),
+                                   capture_output=True, text=True, env=env, preexec_fn=_small_stack(), timeout=120)
+                self.assertEqual(p.returncode, 0, p.stdout[:300] + p.stderr[-300:])
+                self.assertEqual(json.loads(p.stdout)["status"], status, p.stdout[:300])
+
+    def test_malformed_tables_are_tool_errors_and_serve_continues(self) -> None:
+        good = _explore_payload(_deep_semantics(2, True))
+        bad = {
+            "forward reference": ([["cur", "a", False], ["not", 2], ["not", 0]], 1, "out of range"),
+            "self reference": ([["cur", "a", False], ["not", 1]], 1, "out of range"),
+            "negative reference": ([["cur", "a", False]], -1, "out of range"),
+            "entry is a reference": ([["cur", "a", False], 0], 1, "must be JSON array"),
+            "table not an array": ({"0": 1}, 0, "ast_nodes must be a JSON array"),
+        }
+        for label, (tab, root, msg) in bad.items():
+            with self.subTest(label):
+                sem = json.loads(_deep_semantics(0, True))
+                sem["ast_nodes"], sem["init"] = tab, root
+                payload = _explore_payload(json.dumps(sem))
+                code, out = self._oneshot(payload)
+                self.assertEqual(code, 2, out)
+                self.assertEqual(out["error_kind"], "tool", out)
+                self.assertIn(msg, out["message"])
+                self.assertNotIn("status", out)
+                first, second = self._serve(payload, good)
+                self.assertEqual((first["error_kind"], first["message"]), (out["error_kind"], out["message"]))
+                self.assertEqual(second["status"], "VERIFIED", second)
+        # A reference where no table was sent.
+        sem = json.loads(_deep_semantics(0, False))
+        sem["init"] = 0
+        code, out = self._oneshot(_explore_payload(json.dumps(sem)))
+        self.assertEqual((code, out["error_kind"]), (2, "tool"), out)
+        self.assertIn("without ast_nodes table", out["message"])
 
 
 if __name__ == "__main__":
