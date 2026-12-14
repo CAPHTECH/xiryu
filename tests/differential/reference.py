@@ -15,6 +15,19 @@ fair LTL).
 
 Semantic decisions (D*) where the docs are silent are listed in AMBIGUITIES
 and are reported by the differential runner rather than silently assumed.
+
+Finite maps / sets (issue #119, Phase 1 of docs/proposals/finite-data-structures.md
+sections 3.1-3.7, 6, 7.2 and 8) were added from that design document only, again
+without reading bmc_compiler.py / xry_parser.rs. A map is NOT flattened into product
+variables: in a state, a map name is bound to a FrozenMap {key: value}; `m[k]` reads
+that dict, `unchanged(m)` compares whole dicts, the automatic frame of an action is a
+set of cells (Cell(map, key)) plus plain variables. Decisions on points the design
+leaves open are the M* entries of AMBIGUITIES.
+
+Public names (design 3.7): a state in public form is a flat dict {"x": 3, "m[7]": True,
+"s[alice]": "busy"}; an instance of an indexed action is labelled "lock(alice)" /
+"lock(-1)". `explore(text)` returns, in public names, the initial states, the labelled
+transition relation and per-property verdicts (design 7.2 item 1); see its docstring.
 """
 from __future__ import annotations
 
@@ -50,11 +63,66 @@ AMBIGUITIES = {
     "D11-no-property": "A spec without any property is rejected (the compiler used to answer "
                        "VERIFIED, e.g. for an empty file). Missing `steps` defaults to 0 as in the code.",
     "D9-next-not": "`next.not x` is undocumented (doc form is `not next.x`); the reference rejects it.",
+    # ---- finite maps / sets (design doc docs/proposals/finite-data-structures.md, Phase 1)
+    "M1-cell-lexeme": "`m[k]` must be written without whitespace (`m[k]`, `next.m[k]`); `m [k]` and "
+                      "`m[ k ]` are rejected. Int keys are `[+-]?[0-9]+` (ASCII digits only; `1_000` and "
+                      "`0x1` are not int keys).",
+    "M2-decl-lexeme": "Key / value ranges use the lexeme of the existing `int` declaration: `-?[0-9]+..-?[0-9]+` "
+                      "without spaces around `..` and without `+`. Spaces around `:`, `->`, `=`, `|` are free.",
+    "M3-value-range-i64": "The i64 endpoint rule is stated for KEY ranges only; value ranges (`-> lo..hi`) follow "
+                          "the existing `int` declaration (lo <= hi, at most 1024 values, no i64 check).",
+    "M4-single-label": "A key list without `..` is a label list even if it looks numeric (`map m: 7 -> bool` has "
+                       "the single label key `7`). `-> bool` is the bool type; any other value list is labels.",
+    "M5-set-literal": "`set s: K = {a, a}` (duplicate element) and an unknown element are SPEC ERRORs; int "
+                      "elements are normalized like keys (`{+1, 01}` is a duplicate). Only `{...}` is a set "
+                      "default; a map default is one value (`true`/`false`, a label, an int literal `-?[0-9]+`).",
+    "M6-ambiguous-label": "The label/variable ambiguity is checked where `m[k]` is USED (as the issue states): "
+                          "a constant label key equal to ANY declared name (var / enum / int / map / set) is a "
+                          "SPEC ERROR; a declaration whose label equals a variable name is accepted while unused.",
+    "M7-binder-scope": "Binder-name collisions are checked against the whole spec (all declarations, all action "
+                       "names, all enum values of enum declarations and of label-valued maps), independent of line "
+                       "order. Bound variables may appear only as a map index (`m[k]`, `n[k]`); a bare `k` is an "
+                       "undeclared variable. The binder wins over a literal label in `n[k]` (and then n's key "
+                       "domain must equal m's).",
+    "M8-instance-conflict": "unchanged/havoc conflicts (U and H share a cell) are checked per instance of an "
+                            "indexed action after substituting the key; one conflicting instance is a SPEC ERROR.",
+    "M9-bare-map-value": "A map name used where a value or variable is expected (bare literal, either side of "
+                         "==/!=, arithmetic) is a SPEC ERROR, including `s[a] == m` where `m` is both a value of "
+                         "s and a map name.",
+    "M10-out-of-range-cell": "Direct comparison of an int-valued cell with an out-of-range constant (`c[a] == 9`) "
+                             "is a SPEC ERROR, as for a bare int variable (dsl-reference: 'bare int variable').",
+    "M11-indexed-unused-binder": "An indexed action whose guard/effect never uses the binder still expands to one "
+                                 "instance per key (instances differ only in their label).",
+    "M13-default-is-ast": "A default value is a constant by construction (design 3.2: built as AST literals, not "
+                          "text), so `map st : a -> e | x = e` next to `enum e = ...` is accepted although the "
+                          "written comparison `st[a] == e` would be ambiguous.",
+    "M12-fair-instance": "Phase 1: `fair lock(alice)` is not parsed as an instance name (rejected like any bad "
+                         "fairness expression); naming the family `fair lock` is a SPEC ERROR.",
 }
 
 
 class SpecError(Exception):
     pass
+
+
+class FrozenMap(dict):
+    """Value of a map in a state: {key: value}, immutable and hashable."""
+
+    __slots__ = ()
+
+    def __hash__(self):
+        return hash(frozenset(self.items()))
+
+    def _ro(self, *a, **k):
+        raise TypeError("FrozenMap is immutable")
+
+    __setitem__ = __delitem__ = clear = pop = popitem = setdefault = update = _ro  # type: ignore[assignment]
+
+    def __repr__(self):
+        return f"FrozenMap({dict.__repr__(self)})"
+
+
+I64_MIN, I64_MAX = -(2 ** 63), 2 ** 63 - 1
 
 
 KEYWORDS = {"not", "and", "or", "next", "unchanged", "havoc", "true", "false"}
@@ -67,6 +135,42 @@ LINE_RE = re.compile(r"^(\w+)\s*(.*)$")
 
 # ---------------------------------------------------------------- AST
 @dataclass(frozen=True)
+class RawKey:
+    """Key text of `m[k]` as written, before it is resolved against the map's key domain."""
+    text: str
+
+
+@dataclass(frozen=True)
+class Cell:
+    """`m[k]`. Before resolution key is a RawKey; after it is the normalized key (int for int-range
+    keys, the literal label string for label keys)."""
+    map: str
+    key: object
+
+
+@dataclass(frozen=True)
+class MapDecl:
+    name: str
+    is_set: bool
+    key_kind: str  # "int" | "label"
+    keys: tuple
+    val_kind: str  # "bool" | "enum" | "int"
+    values: tuple
+    default: object = None  # None | ("value", v) | ("set", frozenset of keys)
+
+    @property
+    def key_set(self) -> frozenset:
+        return frozenset(self.keys)
+
+
+@dataclass(frozen=True)
+class Pred:
+    """Already-compiled predicate f(cur, nxt, act) -> bool (used to run the graph algorithms on a
+    state graph that was not built from a reference Spec, e.g. the product's expanded Spec)."""
+    fn: object
+
+
+@dataclass(frozen=True)
 class BoolConst:
     value: bool
 
@@ -74,10 +178,11 @@ class BoolConst:
 @dataclass(frozen=True)
 class Lit:
     nxt: bool
-    var: str
+    var: object  # str (variable) | Cell
     op: str | None  # None for bool vars, "==" / "!=" for comparison
-    val: str | None
+    val: object  # None | str (value or variable name) | Cell
     val_nxt: bool = False
+    const: bool = False  # val is a value by construction (map defaults), never a variable name
 
 
 @dataclass(frozen=True)
@@ -87,12 +192,12 @@ class ActionTaken:
 
 @dataclass(frozen=True)
 class Unchanged:
-    vars: tuple[str, ...]
+    vars: tuple  # of str (variable or map name) | Cell
 
 
 @dataclass(frozen=True)
 class Havoc:
-    vars: tuple[str, ...]
+    vars: tuple  # of str (variable or map name) | Cell
 
 
 @dataclass(frozen=True)
@@ -132,7 +237,7 @@ class IntConst:
 @dataclass(frozen=True)
 class IntVar:
     nxt: bool
-    var: str
+    var: object  # str | Cell
 
 
 @dataclass(frozen=True)
@@ -154,7 +259,7 @@ class Action:
     name: str
     guard: object
     effect: object
-    frame_vars: tuple[str, ...]
+    frame_vars: tuple  # of str (plain variable) | Cell (map cell)
 
 
 def _int_uses_next(e) -> bool:
@@ -173,7 +278,7 @@ def _walk_int(e):
 
 
 def uses_next(e) -> bool:
-    if isinstance(e, (BoolConst, ActionTaken)):
+    if isinstance(e, (BoolConst, ActionTaken, Pred)):
         return False
     if isinstance(e, (Unchanged, Havoc)):
         return True
@@ -196,7 +301,24 @@ def _walk(e):
 
 
 # ---------------------------------------------------------------- parser
-_TOKEN_RE = re.compile(r"\s*(?:(?P<op><->|->|==|!=|<=|>=|[(),+\-<>])|(?P<word>[\w.]+))")
+_TOKEN_RE = re.compile(
+    r"\s*(?:(?P<op><->|->|==|!=|<=|>=|[(),+\-<>])"
+    r"|(?P<cell>(?:next\.)?[A-Za-z_][A-Za-z0-9_]*\[[^\]\s]*\])"
+    r"|(?P<word>[\w.]+))"
+)
+_CELL_RE = re.compile(rf"(next\.)?({IDENT})\[([^\]\s]*)\]")
+
+
+def _ref_tok(tok: str):
+    """(is_next, ref) for `x`, `next.x`, `m[k]`, `next.m[k]` (ref = name or Cell with a RawKey);
+    None for anything else."""
+    m = re.fullmatch(rf"(next\.)?({IDENT})", tok)
+    if m:
+        return bool(m.group(1)), m.group(2)
+    m = _CELL_RE.fullmatch(tok)
+    if m:
+        return bool(m.group(1)), Cell(m.group(2), RawKey(m.group(3)))
+    return None
 _CMP_OPS = ("==", "!=", "<", "<=", ">", ">=")
 _NON_VAL = {"(", ")", ",", "+", "-", "<", ">", "<=", ">=", "==", "!=", "->", "<->", "and", "or", "not"}
 
@@ -212,7 +334,7 @@ def _tokenize(s: str) -> list[str]:
             if rest.startswith("#"):
                 break
             raise SpecError(f"unexpected character at {rest!r}")
-        toks.append(m.group("op") or m.group("word"))
+        toks.append(m.group("op") or m.group("cell") or m.group("word"))
         pos = m.end()
     return toks
 
@@ -298,11 +420,11 @@ class _P:
         tok = self.take()
         if tok.isascii() and tok.isdigit():
             return IntConst(int(tok))
-        m = re.fullmatch(rf"(next\.)?({IDENT})", tok)
-        if not m:
+        r = _ref_tok(tok)
+        if r is None:
             raise SpecError(f"bad int token {tok!r}")
-        nxt, var = bool(m.group(1)), m.group(2)
-        if var in KEYWORDS:
+        nxt, var = r
+        if isinstance(var, str) and var in KEYWORDS:
             raise SpecError(f"keyword {var!r} in int expr")
         return IntVar(nxt, var)
 
@@ -340,9 +462,10 @@ class _P:
             names = []
             while True:
                 v = self.take()
-                if not re.fullmatch(IDENT, v) or v in KEYWORDS:
+                r = _ref_tok(v)
+                if r is None or r[0] or (isinstance(r[1], str) and r[1] in KEYWORDS):
                     raise SpecError(f"bad var in {fn}(): {v!r}")
-                names.append(v)
+                names.append(r[1])
                 if self.peek() == ",":
                     self.take(",")
                     if self.peek() == ")":
@@ -363,11 +486,11 @@ class _P:
         tok = self.take()
         if tok == "next.not" or tok.startswith("next.not."):
             raise SpecError(f"bad literal {tok!r} (write `not next.x`)")
-        m_lhs = re.fullmatch(rf"(next\.)?({IDENT})", tok)
-        if not m_lhs:
+        r_lhs = _ref_tok(tok)
+        if r_lhs is None:
             raise SpecError(f"bad literal {tok!r}")
-        nxt, var = bool(m_lhs.group(1)), m_lhs.group(2)
-        if var in KEYWORDS:
+        nxt, var = r_lhs
+        if isinstance(var, str) and var in KEYWORDS:
             raise SpecError(f"bad literal {tok!r} (keyword used as variable)")
         if self.peek() in ("+", "-", "<", "<=", ">", ">="):
             self.i = saved
@@ -407,6 +530,9 @@ class _P:
             val_tok = self.take()
             if val_tok in _NON_VAL:
                 raise SpecError(f"bad value {val_tok!r}")
+            r_val = _ref_tok(val_tok)
+            if r_val is not None and isinstance(r_val[1], Cell):
+                return Lit(nxt, var, op, r_val[1], r_val[0])
             if val_tok.startswith("next."):
                 rvar = val_tok[5:]
                 if not re.fullmatch(IDENT, rvar) or rvar in KEYWORDS:
@@ -444,6 +570,58 @@ class Spec:
     actions: list = field(default_factory=list)
     justices: list = field(default_factory=list)
     compassions: list = field(default_factory=list)
+    maps: dict = field(default_factory=dict)  # name -> MapDecl (spec.kinds[name] == "map")
+    indexed: dict = field(default_factory=dict)  # indexed action name -> tuple of instance labels
+
+
+# ---------------------------------------------------------------- maps: references and atoms
+def _kind_of(spec: Spec, ref) -> str | None:
+    """Value kind ("bool" | "enum" | "int") of a variable or cell; "map" for a bare map name."""
+    if isinstance(ref, Cell):
+        return spec.maps[ref.map].val_kind
+    return spec.kinds.get(ref)
+
+
+def _dom_of(spec: Spec, ref) -> tuple:
+    if isinstance(ref, Cell):
+        return spec.maps[ref.map].values
+    return spec.domains[ref]
+
+
+def _atoms_of(spec: Spec, ref) -> list:
+    """Frame atoms named by a reference: a map name stands for all of its cells."""
+    if isinstance(ref, Cell):
+        return [ref]
+    if spec.kinds.get(ref) == "map":
+        md = spec.maps[ref]
+        return [Cell(ref, k) for k in md.keys]
+    return [ref]
+
+
+def all_atoms(spec: Spec) -> list:
+    """Every plain variable and every map cell, in declaration (and key) order."""
+    out: list = []
+    for n in spec.order:
+        out.extend(_atoms_of(spec, n))
+    return out
+
+
+def _getter(ref, nxt: bool):
+    if isinstance(ref, Cell):
+        m, k = ref.map, ref.key
+        return (lambda c, n: n[m][k]) if nxt else (lambda c, n: c[m][k])
+    return (lambda c, n: n[ref]) if nxt else (lambda c, n: c[ref])
+
+
+def key_text(key) -> str:
+    """Public spelling of a normalized key (decimal for int keys, the label otherwise)."""
+    return str(key)
+
+
+def public_name(ref) -> str:
+    if isinstance(ref, Cell):
+        return f"{ref.map}[{key_text(ref.key)}]"
+    return ref
 
 
 def _check_havoc_placement(root, *, allow_top: bool, top: bool = True) -> None:
@@ -463,73 +641,99 @@ def _check_havoc_placement(root, *, allow_top: bool, top: bool = True) -> None:
         _check_havoc_placement(root.b, allow_top=allow_top, top=False)
 
 
+def _check_value_ref(spec: Spec, name: str, what: str) -> str:
+    """Kind of a variable named on the right of ==/!= (never a map)."""
+    if not re.fullmatch(IDENT, name) or name in KEYWORDS:
+        raise SpecError(f"value {name!r} not in domain of {what!r}")
+    if name not in spec.kinds:
+        raise SpecError(f"undeclared variable {name!r}")
+    kind = spec.kinds[name]
+    if kind == "map":
+        raise SpecError(f"map {name!r} used as a value (write {name}[<key>])")
+    return kind
+
+
 def _check_expr(spec: Spec, root):
-    unch_vars: set[str] = set()
-    havoc_vars: set[str] = set()
+    unch_atoms: set = set()
+    havoc_atoms: set = set()
     for node in _walk(root):
         if isinstance(node, Lit):
-            if node.var not in spec.kinds:
-                raise SpecError(f"undeclared variable {node.var!r}")
-            kind = spec.kinds[node.var]
+            if isinstance(node.var, str):
+                if node.var not in spec.kinds:
+                    raise SpecError(f"undeclared variable {node.var!r}")
+                if spec.kinds[node.var] == "map":
+                    raise SpecError(f"map {node.var!r} used as a value (write {node.var}[<key>])")
+            kind = _kind_of(spec, node.var)
+            what = public_name(node.var)
+            if isinstance(node.val, Cell):
+                if node.op is None:
+                    raise SpecError("internal: cell rhs without operator")
+                rkind = _kind_of(spec, node.val)
+                if rkind != kind:
+                    raise SpecError(f"cannot compare {kind} {what!r} with {rkind} {public_name(node.val)!r}")
+                if kind == "enum" and _dom_of(spec, node.val) != _dom_of(spec, node.var):
+                    raise SpecError(f"enum domain mismatch between {what!r} and {public_name(node.val)!r}")
+                continue
             if kind == "bool":
                 if node.op is not None:
                     assert node.val is not None
                     if not re.fullmatch(IDENT, node.val) or node.val in KEYWORDS:
                         raise SpecError(f"bad boolean comparison rhs {node.val!r}")
-                    if node.val not in spec.kinds:
-                        raise SpecError(f"undeclared variable {node.val!r}")
-                    if spec.kinds[node.val] != "bool":
-                        raise SpecError(f"cannot compare bool {node.var!r} with {spec.kinds[node.val]} {node.val!r}")
+                    rkind = _check_value_ref(spec, node.val, what)
+                    if rkind != "bool":
+                        raise SpecError(f"cannot compare bool {what!r} with {rkind} {node.val!r}")
             elif kind == "enum":
                 if node.op is None:
-                    raise SpecError(f"bare enum var {node.var!r} used as literal")
+                    raise SpecError(f"bare enum var {what!r} used as literal")
                 assert node.val is not None
-                dom = spec.domains[node.var]
-                if not node.val_nxt and node.val in dom:
+                dom = _dom_of(spec, node.var)
+                if node.const and node.val in dom:
+                    pass
+                elif not node.val_nxt and node.val in dom:
                     if spec.kinds.get(node.val) == "enum":
                         raise SpecError(f"ambiguous enum identifier {node.val!r}")
+                    if spec.kinds.get(node.val) == "map":
+                        raise SpecError(f"ambiguous identifier {node.val!r}: value of {what!r} and a map name")
                 else:
-                    if not re.fullmatch(IDENT, node.val) or node.val in KEYWORDS:
-                        raise SpecError(f"value {node.val!r} not in domain of {node.var!r}")
-                    if node.val not in spec.kinds:
-                        raise SpecError(f"value {node.val!r} not in domain of {node.var!r}")
-                    if spec.kinds[node.val] != "enum":
-                        raise SpecError(f"cannot compare enum {node.var!r} with {spec.kinds[node.val]} {node.val!r}")
+                    rkind = _check_value_ref(spec, node.val, what)
+                    if rkind != "enum":
+                        raise SpecError(f"cannot compare enum {what!r} with {rkind} {node.val!r}")
                     if spec.domains[node.val] != dom:
-                        raise SpecError(f"enum domain mismatch between {node.var!r} and {node.val!r}")
+                        raise SpecError(f"enum domain mismatch between {what!r} and {node.val!r}")
             else:
                 if node.op is None:
-                    raise SpecError(f"bare int var {node.var!r} used as literal")
+                    raise SpecError(f"bare int var {what!r} used as literal")
                 assert node.val is not None
-                dom = spec.domains[node.var]
+                dom = _dom_of(spec, node.var)
                 if not node.val_nxt and re.fullmatch(r"-?\d+", node.val):
                     if int(node.val) not in dom:
-                        raise SpecError(f"value {node.val!r} not in domain of {node.var!r}")
+                        raise SpecError(f"value {node.val!r} not in domain of {what!r}")
                 else:
-                    if not re.fullmatch(IDENT, node.val) or node.val in KEYWORDS:
-                        raise SpecError(f"value {node.val!r} not in domain of {node.var!r}")
-                    if node.val not in spec.kinds:
-                        raise SpecError(f"value {node.val!r} not in domain of {node.var!r}")
-                    if spec.kinds[node.val] != "int":
-                        raise SpecError(f"cannot compare int {node.var!r} with {spec.kinds[node.val]} {node.val!r}")
+                    rkind = _check_value_ref(spec, node.val, what)
+                    if rkind != "int":
+                        raise SpecError(f"cannot compare int {what!r} with {rkind} {node.val!r}")
         elif isinstance(node, IntCmp):
-            seen_iv: list[tuple[bool, str]] = []
+            seen_iv: list = []
             for side in (node.a, node.b):
                 for iv in _walk_int(side):
                     if isinstance(iv, IntVar):
-                        if iv.var not in spec.kinds:
-                            raise SpecError(f"undeclared variable {iv.var!r}")
-                        if spec.kinds[iv.var] != "int":
-                            raise SpecError(f"arithmetic/ordered comparison on {spec.kinds[iv.var]} {iv.var!r}")
+                        if isinstance(iv.var, str):
+                            if iv.var not in spec.kinds:
+                                raise SpecError(f"undeclared variable {iv.var!r}")
+                            if spec.kinds[iv.var] == "map":
+                                raise SpecError(f"map {iv.var!r} used as a value (write {iv.var}[<key>])")
+                        ikind = _kind_of(spec, iv.var)
+                        if ikind != "int":
+                            raise SpecError(f"arithmetic/ordered comparison on {ikind} {public_name(iv.var)!r}")
                         key = (iv.nxt, iv.var)
                         if key not in seen_iv:
                             seen_iv.append(key)
             if isinstance(node.a, IntVar) and isinstance(node.b, IntConst):
-                if node.b.value not in spec.domains[node.a.var]:
-                    raise SpecError(f"out-of-range int comparison on {node.a.var!r}: {node.b.value}")
+                if node.b.value not in _dom_of(spec, node.a.var):
+                    raise SpecError(f"out-of-range int comparison on {public_name(node.a.var)!r}: {node.b.value}")
             elif isinstance(node.b, IntVar) and isinstance(node.a, IntConst):
-                if node.a.value not in spec.domains[node.b.var]:
-                    raise SpecError(f"out-of-range int comparison on {node.b.var!r}: {node.a.value}")
+                if node.a.value not in _dom_of(spec, node.b.var):
+                    raise SpecError(f"out-of-range int comparison on {public_name(node.b.var)!r}: {node.a.value}")
             if len(seen_iv) > 2 or (
                 len(seen_iv) == 2
                 and not (
@@ -542,21 +746,197 @@ def _check_expr(spec: Spec, root):
             ):
                 prod = 1
                 for _, vn in seen_iv:
-                    prod *= len(spec.domains[vn])
+                    prod *= len(_dom_of(spec, vn))
                     if prod > MAX_INT_CMP_PRODUCT:
                         raise SpecError(f"int comparison product > {MAX_INT_CMP_PRODUCT}")
-        elif isinstance(node, Unchanged):
+        elif isinstance(node, (Unchanged, Havoc)):
+            fn = "unchanged" if isinstance(node, Unchanged) else "havoc"
             for v in node.vars:
-                if v not in spec.kinds:
-                    raise SpecError(f"undeclared variable {v!r} in unchanged()")
-            unch_vars.update(node.vars)
-        elif isinstance(node, Havoc):
-            for v in node.vars:
-                if v not in spec.kinds:
-                    raise SpecError(f"undeclared variable {v!r} in havoc()")
-            havoc_vars.update(node.vars)
-    if unch_vars & havoc_vars:
-        raise SpecError(f"conflicting unchanged() and havoc() on {sorted(unch_vars & havoc_vars)[0]!r}")
+                if isinstance(v, str) and v not in spec.kinds:
+                    raise SpecError(f"undeclared variable {v!r} in {fn}()")
+                (unch_atoms if fn == "unchanged" else havoc_atoms).update(_atoms_of(spec, v))
+    clash = unch_atoms & havoc_atoms
+    if clash:
+        raise SpecError(f"conflicting unchanged() and havoc() on {sorted(public_name(a) for a in clash)[0]!r}")
+
+
+# ---------------------------------------------------------------- maps: declarations and keys
+_INT_KEY_RE = re.compile(r"[+-]?[0-9]+")
+_LABEL_RE = re.compile(r"[A-Za-z0-9_]+")
+_RANGE_RE = re.compile(r"(-?[0-9]+)\.\.(-?[0-9]+)")
+
+
+def _parse_labels(text: str, what: str) -> tuple:
+    vals = [v.strip() for v in text.split("|")]
+    if len(vals) > MAX_DOMAIN_VALUES:
+        raise SpecError(f"{what} has {len(vals)} labels (at most {MAX_DOMAIN_VALUES})")
+    if not vals or any(not _LABEL_RE.fullmatch(v) for v in vals):
+        raise SpecError(f"bad {what} {text!r}")
+    if len(set(vals)) != len(vals):
+        raise SpecError(f"duplicate label in {what} {text!r}")
+    if KEYWORDS & set(vals):
+        raise SpecError(f"reserved word as label in {what} {text!r}")
+    return tuple(vals)
+
+
+def _parse_key_domain(text: str) -> tuple[str, tuple]:
+    m = _RANGE_RE.fullmatch(text)
+    if m:
+        lo, hi = int(m.group(1)), int(m.group(2))
+        if not (I64_MIN <= lo <= I64_MAX and I64_MIN <= hi <= I64_MAX):
+            raise SpecError(f"key range {text!r}: endpoint outside i64")
+        width = hi - lo + 1
+        if width < 1:
+            raise SpecError(f"key range {text!r} is empty (reversed)")
+        if width > MAX_DOMAIN_VALUES:
+            raise SpecError(f"key range {text!r} has {width} keys (at most {MAX_DOMAIN_VALUES})")
+        return "int", tuple(range(lo, hi + 1))
+    if ".." in text:
+        raise SpecError(f"bad key range {text!r}")
+    return "label", _parse_labels(text, "key list")
+
+
+def _parse_value_domain(text: str) -> tuple[str, tuple]:
+    if text == "bool":
+        return "bool", (False, True)
+    m = _RANGE_RE.fullmatch(text)
+    if m:
+        lo, hi = int(m.group(1)), int(m.group(2))
+        if lo > hi:
+            raise SpecError(f"empty value range {text!r}")
+        if hi - lo + 1 > MAX_DOMAIN_VALUES:
+            raise SpecError(f"value range {text!r} has more than {MAX_DOMAIN_VALUES} values")
+        return "int", tuple(range(lo, hi + 1))
+    if ".." in text:
+        raise SpecError(f"bad value range {text!r}")
+    return "enum", _parse_labels(text, "value list")
+
+
+def _norm_key(key_kind: str, keys: frozenset, text: str, mname: str):
+    if key_kind == "int":
+        if not _INT_KEY_RE.fullmatch(text):
+            raise SpecError(f"{mname}[{text}]: key of an int-keyed map must be an integer constant")
+        k = int(text)
+        if k not in keys:
+            raise SpecError(f"{mname}[{text}]: key out of range")
+        return k
+    if text not in keys:
+        raise SpecError(f"{mname}[{text}]: unknown key")
+    return text
+
+
+def _parse_map_decl(kw: str, rest: str) -> MapDecl:
+    if kw == "map":
+        mm = re.fullmatch(rf"({IDENT})\s*:\s*(.*?)\s*->\s*(.*?)\s*(?:=\s*(.*?))?", rest)
+        if not mm:
+            raise SpecError(f"bad map declaration {rest!r}")
+        name, keys_t, vals_t, dflt = mm.group(1), mm.group(2), mm.group(3), mm.group(4)
+        val_kind, values = _parse_value_domain(vals_t)
+    else:
+        mm = re.fullmatch(rf"({IDENT})\s*:\s*(.*?)\s*(?:=\s*(.*?))?", rest)
+        if not mm:
+            raise SpecError(f"bad set declaration {rest!r}")
+        name, keys_t, dflt = mm.group(1), mm.group(2), mm.group(3)
+        val_kind, values = "bool", (False, True)
+    if name in KEYWORDS:
+        raise SpecError(f"reserved word {name!r} as map name")
+    key_kind, keys = _parse_key_domain(keys_t)
+    default = None
+    if dflt is not None:
+        if kw == "set":
+            sm = re.fullmatch(r"\{(.*)\}", dflt)
+            if not sm:
+                raise SpecError(f"set default must be {{...}}: {dflt!r}")
+            body = sm.group(1).strip()
+            elems: list = []
+            if body:
+                kset = frozenset(keys)
+                for piece in body.split(","):
+                    k = _norm_key(key_kind, kset, piece.strip(), name)
+                    if k in elems:
+                        raise SpecError(f"duplicate element {piece.strip()!r} in set literal")
+                    elems.append(k)
+            default = ("set", frozenset(elems))
+        else:
+            if val_kind == "bool":
+                if dflt not in ("true", "false"):
+                    raise SpecError(f"bad bool default {dflt!r}")
+                default = ("value", dflt == "true")
+            elif val_kind == "int":
+                if not re.fullmatch(r"-?[0-9]+", dflt) or int(dflt) not in values:
+                    raise SpecError(f"default {dflt!r} not in value range")
+                default = ("value", int(dflt))
+            else:
+                if dflt not in values:
+                    raise SpecError(f"default {dflt!r} not a declared value")
+                default = ("value", dflt)
+    return MapDecl(name, kw == "set", key_kind, keys, val_kind, values, default)
+
+
+def _default_init(md: MapDecl):
+    """Initial condition of a default, built directly as AST literals (design 3.2)."""
+    lits = []
+    for k in md.keys:
+        c = Cell(md.name, k)
+        if md.default[0] == "set":
+            v = k in md.default[1]
+        else:
+            v = md.default[1]
+        if md.val_kind == "bool":
+            lits.append(Lit(False, c, None, None) if v else Not(Lit(False, c, None, None)))
+        else:
+            lits.append(Lit(False, c, "==", str(v), False, True))
+    out = lits[0]
+    for x in lits[1:]:
+        out = And(out, x)
+    return out
+
+
+def _resolve(spec: Spec, e, bind=None):
+    """Replace every RawKey by the normalized key. bind = (binder, bound map, key) inside an
+    instance of an indexed action."""
+
+    def ref(r):
+        if isinstance(r, Cell) and isinstance(r.key, RawKey):
+            return Cell(r.map, _resolve_key(spec, r.map, r.key.text, bind))
+        return r
+
+    def rint(x):
+        if isinstance(x, IntVar):
+            return IntVar(x.nxt, ref(x.var))
+        if isinstance(x, IntBinOp):
+            return IntBinOp(x.op, rint(x.a), rint(x.b))
+        return x
+
+    if isinstance(e, Lit):
+        return Lit(e.nxt, ref(e.var), e.op, ref(e.val), e.val_nxt, e.const)
+    if isinstance(e, IntCmp):
+        return IntCmp(e.op, rint(e.a), rint(e.b))
+    if isinstance(e, Unchanged):
+        return Unchanged(tuple(ref(v) for v in e.vars))
+    if isinstance(e, Havoc):
+        return Havoc(tuple(ref(v) for v in e.vars))
+    if isinstance(e, Not):
+        return Not(_resolve(spec, e.e, bind))
+    if isinstance(e, (And, Or, Imp, Iff)):
+        return type(e)(_resolve(spec, e.a, bind), _resolve(spec, e.b, bind))
+    return e
+
+
+def _resolve_key(spec: Spec, mname: str, text: str, bind):
+    md = spec.maps.get(mname)
+    if md is None:
+        if mname in spec.kinds:
+            raise SpecError(f"{mname!r} is not a map/set and cannot be indexed")
+        raise SpecError(f"undeclared map {mname!r}")
+    if bind is not None and text == bind[0]:
+        bm = spec.maps[bind[1]]
+        if (md.key_kind, md.keys) != (bm.key_kind, bm.keys):
+            raise SpecError(f"{mname}[{text}]: {text!r} is bound to {bind[1]!r}, whose key domain differs from {mname!r}")
+        return bind[2]
+    if md.key_kind == "label" and text in spec.kinds:
+        raise SpecError(f"{mname}[{text}]: key {text!r} is also a declared name (ambiguous)")
+    return _norm_key(md.key_kind, md.key_set, text, mname)
 
 
 def _expand_includes(text: str, base_dir: Path | None, source_name: str | None) -> list[str]:
@@ -636,7 +1016,7 @@ def parse_spec(
 ) -> Spec:
     spec = Spec()
     seen_mode = False
-    actions_raw: list[tuple[str, str, str]] = []
+    actions_raw: list[tuple[str, object, str, str]] = []  # (name, (binder, map) | None, guard, effect)
     fair_raw: list[tuple[str, str]] = []
 
     for raw in _expand_includes(text, base_dir, source_name):
@@ -693,17 +1073,35 @@ def parse_spec(
             spec.kinds[name] = "bool" if kw == "var" else kw
             spec.domains[name] = dom
             spec.order.append(name)
+        elif kw in ("map", "set"):
+            md = _parse_map_decl(kw, rest)
+            if md.name in spec.kinds:
+                raise SpecError(f"bad/duplicate declaration {md.name!r}")
+            spec.kinds[md.name] = "map"
+            spec.maps[md.name] = md
+            spec.order.append(md.name)
         elif kw == "action":
             if ":" not in rest or "=>" not in rest:
                 raise SpecError(f"bad action {rest!r}")
             aname, body = rest.split(":", 1)
             aname = aname.strip()
+            param = None
+            hm = re.fullmatch(rf"({IDENT})\s*\((.*)\)", aname)
+            if hm:
+                aname = hm.group(1)
+                params = [x.strip() for x in hm.group(2).split(",")]
+                if len(params) != 1:
+                    raise SpecError(f"indexed action {aname!r}: exactly one parameter in Phase 1")
+                pm = re.fullmatch(rf"({IDENT})\s+in\s+({IDENT})", params[0])
+                if not pm:
+                    raise SpecError(f"bad action parameter {params[0]!r} (write `k in <map>`)")
+                param = (pm.group(1), pm.group(2))
             if not re.fullmatch(IDENT, aname) or aname in KEYWORDS:
                 raise SpecError(f"bad action name {aname!r}")
             if "=>" not in body:
                 raise SpecError(f"bad action {rest!r}")
             g_str, e_str = body.split("=>", 1)
-            actions_raw.append((aname, g_str.strip(), e_str.strip()))
+            actions_raw.append((aname, param, g_str.strip(), e_str.strip()))
         elif kw in ("fair", "weak_fair", "strong_fair"):
             fair_raw.append((kw, rest))
         elif kw in ("init", "rule", "assume", "trans", "forbid", "invariant", "eventually", "always_eventually"):
@@ -743,37 +1141,79 @@ def parse_spec(
         if not (spec.eventually or spec.always_eventually):
             raise SpecError("no property (forbid / eventually / always_eventually): nothing to verify")
 
-    actions_map: dict[str, Action] = {}
-    for aname, g_str, e_str in actions_raw:
-        if aname in spec.kinds or aname in actions_map:
+    for md in spec.maps.values():
+        if md.default is not None:
+            spec.inits.append(_default_init(md))
+
+    action_names: set[str] = set()
+    for aname, _p, _g, _e in actions_raw:
+        if aname in spec.kinds or aname in action_names:
             raise SpecError(f"duplicate/colliding action {aname!r}")
+        action_names.add(aname)
+    enum_values: set = set()
+    for n, k in spec.kinds.items():
+        if k == "enum":
+            enum_values.update(spec.domains[n])
+    for md in spec.maps.values():
+        if md.val_kind == "enum":
+            enum_values.update(md.values)
+
+    def modified_atoms(eff) -> set:
+        modified: set = set()
+        for node in _walk(eff):
+            if isinstance(node, Lit):
+                if node.nxt:
+                    modified.update(_atoms_of(spec, node.var))
+                if node.val_nxt and node.val is not None:
+                    modified.update(_atoms_of(spec, node.val))
+            elif isinstance(node, IntCmp):
+                for side in (node.a, node.b):
+                    for iv in _walk_int(side):
+                        if isinstance(iv, IntVar) and iv.nxt:
+                            modified.update(_atoms_of(spec, iv.var))
+            elif isinstance(node, (Unchanged, Havoc)):
+                for v in node.vars:
+                    modified.update(_atoms_of(spec, v))
+        return modified
+
+    atoms = all_atoms(spec)
+    actions_map: dict[str, Action] = {}
+    for aname, param, g_str, e_str in actions_raw:
         g = parse_expr(g_str, prec, imp)
         _check_havoc_placement(g, allow_top=False)
         if uses_next(g):
             raise SpecError(f"`next.` in action guard {aname!r}")
         eff = parse_expr(e_str, prec, imp)
         _check_havoc_placement(eff, allow_top=True)
-        modified = set()
-        for node in _walk(eff):
-            if isinstance(node, Lit):
-                if node.nxt:
-                    modified.add(node.var)
-                if node.val_nxt and node.val is not None:
-                    modified.add(node.val)
-            elif isinstance(node, IntCmp):
-                for side in (node.a, node.b):
-                    for iv in _walk_int(side):
-                        if isinstance(iv, IntVar) and iv.nxt:
-                            modified.add(iv.var)
-            elif isinstance(node, (Unchanged, Havoc)):
-                modified.update(node.vars)
-        frame = tuple(v for v in spec.order if v not in modified)
-        act = Action(aname, g, eff, frame)
-        actions_map[aname] = act
-        spec.actions.append(act)
+        if param is None:
+            instances = [(aname, None)]
+        else:
+            binder, mname = param
+            if binder in KEYWORDS or binder in spec.kinds or binder in action_names:
+                raise SpecError(f"action {aname!r}: binder {binder!r} collides with a declared name")
+            if mname not in spec.maps:
+                raise SpecError(f"action {aname!r}: {mname!r} is not a declared map/set")
+            md = spec.maps[mname]
+            if md.key_kind == "label" and binder in md.key_set:
+                raise SpecError(f"action {aname!r}: binder {binder!r} is a key of {mname!r}")
+            if binder in enum_values:
+                raise SpecError(f"action {aname!r}: binder {binder!r} is an enum value")
+            instances = [(f"{aname}({key_text(k)})", (binder, mname, k)) for k in md.keys]
+            spec.indexed[aname] = tuple(lbl for lbl, _ in instances)
+        for label, bind in instances:
+            gi = _resolve(spec, g, bind)
+            ei = _resolve(spec, eff, bind)
+            modified = modified_atoms(ei)
+            frame = tuple(a for a in atoms if a not in modified)
+            act = Action(label, gi, ei, frame)
+            if bind is None:
+                actions_map[label] = act
+            spec.actions.append(act)
 
     for kw, arg in fair_raw:
         is_ident = bool(re.fullmatch(IDENT, arg)) and arg not in KEYWORDS
+        if is_ident and arg in spec.indexed:
+            raise SpecError(f"{kw} {arg}: fairness of an indexed action is not supported (Phase 1)")
         if kw == "fair":
             if is_ident and arg in actions_map:
                 spec.justices.append(ActionTaken(arg))
@@ -808,6 +1248,15 @@ def parse_spec(
                     raise SpecError("strong_fair needs action or `<enabled> -> <taken>`")
                 spec.compassions.append((e.a, e.b))
 
+    res = lambda e: _resolve(spec, e)  # noqa: E731
+    spec.inits = [res(e) for e in spec.inits]
+    spec.rules = [res(e) for e in spec.rules]
+    spec.trans = [res(e) for e in spec.trans]
+    spec.forbids = [res(e) for e in spec.forbids]
+    spec.eventually = [res(e) for e in spec.eventually]
+    spec.always_eventually = [(res(a), res(b)) for a, b in spec.always_eventually]
+    spec.justices = [res(e) for e in spec.justices]
+    spec.compassions = [(res(a), res(b)) for a, b in spec.compassions]
     all_exprs = list(itertools.chain(
         spec.inits, spec.rules, spec.trans, spec.forbids, spec.eventually,
         *(spec.always_eventually), spec.justices, *(spec.compassions),
@@ -825,8 +1274,7 @@ def _compile_int(e):
         v = e.value
         return lambda c, n: v
     if isinstance(e, IntVar):
-        var, nxt = e.var, e.nxt
-        return (lambda c, n: n[var]) if nxt else (lambda c, n: c[var])
+        return _getter(e.var, e.nxt)
     fa, fb = _compile_int(e.a), _compile_int(e.b)
     if e.op == "+":
         return lambda c, n: fa(c, n) + fb(c, n)
@@ -834,7 +1282,10 @@ def _compile_int(e):
 
 
 def _compile(spec: Spec, e):
-    """Return f(cur, nxt, act=None) -> bool where cur/nxt are dicts name->value."""
+    """Return f(cur, nxt, act=None) -> bool where cur/nxt are dicts name->value (a map name is
+    bound to a FrozenMap key->value)."""
+    if isinstance(e, Pred):
+        return e.fn
     if isinstance(e, BoolConst):
         val = e.value
         return lambda c, n, a=None: val
@@ -844,8 +1295,11 @@ def _compile(spec: Spec, e):
     if isinstance(e, Havoc):
         return lambda c, n, a=None: True
     if isinstance(e, Unchanged):
-        vs = e.vars
-        return lambda c, n, a=None: all(c[v] == n[v] for v in vs)
+        if not any(isinstance(v, Cell) for v in e.vars):
+            vs = e.vars  # plain variables and whole maps (FrozenMap equality)
+            return lambda c, n, a=None: all(c[v] == n[v] for v in vs)
+        gs = [(_getter(v, False), _getter(v, True)) for v in e.vars]
+        return lambda c, n, a=None: all(gc(c, n) == gn(c, n) for gc, gn in gs)
     if isinstance(e, IntCmp):
         fa, fb = _compile_int(e.a), _compile_int(e.b)
         op = e.op
@@ -861,26 +1315,27 @@ def _compile(spec: Spec, e):
             return lambda c, n, a=None: fa(c, n) > fb(c, n)
         return lambda c, n, a=None: fa(c, n) >= fb(c, n)
     if isinstance(e, Lit):
-        var, nxt = e.var, e.nxt
+        get = _getter(e.var, e.nxt)
         if e.op is None:
-            return (lambda c, n, a=None: n[var]) if nxt else (lambda c, n, a=None: c[var])
+            return lambda c, n, a=None: get(c, n)
         assert e.val is not None
-        kind = spec.kinds[var]
+        kind = _kind_of(spec, e.var)
         is_var_rhs = (
             e.val_nxt
+            or isinstance(e.val, Cell)
             or kind == "bool"
-            or (kind == "enum" and e.val not in spec.domains[var])
+            or (kind == "enum" and e.val not in _dom_of(spec, e.var))
             or (kind == "int" and not re.fullmatch(r"-?\d+", e.val))
         )
         if is_var_rhs:
-            rvar, rnxt = e.val, e.val_nxt
+            rget = _getter(e.val, e.val_nxt)
             if e.op == "==":
-                return lambda c, n, a=None: (n[var] if nxt else c[var]) == (n[rvar] if rnxt else c[rvar])
-            return lambda c, n, a=None: (n[var] if nxt else c[var]) != (n[rvar] if rnxt else c[rvar])
+                return lambda c, n, a=None: get(c, n) == rget(c, n)
+            return lambda c, n, a=None: get(c, n) != rget(c, n)
         val = int(e.val) if kind == "int" else e.val
         if e.op == "==":
-            return (lambda c, n, a=None: n[var] == val) if nxt else (lambda c, n, a=None: c[var] == val)
-        return (lambda c, n, a=None: n[var] != val) if nxt else (lambda c, n, a=None: c[var] != val)
+            return lambda c, n, a=None: get(c, n) == val
+        return lambda c, n, a=None: get(c, n) != val
     if isinstance(e, Not):
         f = _compile(spec, e.e)
         return lambda c, n, a=None: not f(c, n, a)
@@ -892,6 +1347,24 @@ def _compile(spec: Spec, e):
     if isinstance(e, Imp):
         return lambda c, n, a=None: (not fa(c, n, a)) or fb(c, n, a)
     return lambda c, n, a=None: fa(c, n, a) == fb(c, n, a)
+
+
+def state_domain(spec: Spec, name: str) -> list:
+    """Values of one state component: the declared domain, or for a map every FrozenMap
+    (key -> value) over its keys (|values| ** |keys| of them)."""
+    if spec.kinds[name] != "map":
+        return spec.domains[name]
+    md = spec.maps[name]
+    return [FrozenMap(zip(md.keys, vals)) for vals in itertools.product(md.values, repeat=len(md.keys))]
+
+
+def _frame_check(frame_vars):
+    """f(cur, nxt) -> bool: every frame atom (plain variable or cell) keeps its value."""
+    plain = [v for v in frame_vars if not isinstance(v, Cell)]
+    cells = [(v.map, v.key) for v in frame_vars if isinstance(v, Cell)]
+    if not cells:
+        return lambda c, n: all(c[v] == n[v] for v in plain)
+    return lambda c, n: all(c[v] == n[v] for v in plain) and all(c[m][k] == n[m][k] for m, k in cells)
 
 
 def _bits(m: int):
@@ -907,14 +1380,14 @@ class Model:
     def __init__(self, spec: Spec):
         self.spec = spec
         names = spec.order
-        self.states = [dict(zip(names, vals)) for vals in itertools.product(*(spec.domains[n] for n in names))]
+        self.states = [dict(zip(names, vals)) for vals in itertools.product(*(state_domain(spec, n) for n in names))]
         M = len(self.states)
         self.M = M
         rules = [_compile(spec, e) for e in spec.rules]
         inits = [_compile(spec, e) for e in spec.inits]
         trans = [_compile(spec, e) for e in spec.trans]
         actions = [
-            (act.name, _compile(spec, act.guard), _compile(spec, act.effect), act.frame_vars)
+            (act.name, _compile(spec, act.guard), _compile(spec, act.effect), _frame_check(act.frame_vars))
             for act in spec.actions
         ]
         self.V = 0
@@ -937,7 +1410,7 @@ class Model:
                     for j in vlist:
                         sj = self.states[j]
                         if (
-                            all(si[v] == sj[v] for v in frame)
+                            frame(si, sj)
                             and ef(si, sj, aname)
                             and all(f(si, sj, aname) for f in trans)
                         ):
@@ -951,6 +1424,29 @@ class Model:
                         m |= 1 << j
             self.succ[i] = m
         self.index = {tuple(s[n] for n in names): i for i, s in enumerate(self.states)}
+
+    @classmethod
+    def from_graph(cls, spec: Spec, states: list, valid: list[int], init: list[int],
+                   edges: list[list[tuple[object, int]]]) -> "Model":
+        """A Model over an explicitly given state graph (states: opaque dicts; edges[i]: list of
+        (label, j)). `spec` supplies mode / steps and the properties / fairness as Pred nodes."""
+        self = cls.__new__(cls)
+        self.spec = spec
+        self.states = states
+        self.M = len(states)
+        self.V = 0
+        for i in valid:
+            self.V |= 1 << i
+        self.I = 0
+        for i in init:
+            self.I |= 1 << i
+        self.edges = edges
+        self.succ = [0] * self.M
+        for i, es in enumerate(edges):
+            for _, j in es:
+                self.succ[i] |= 1 << j
+        self.index = {}
+        return self
 
     def pred_mask(self, e) -> int:
         f = _compile(self.spec, e)
@@ -1291,7 +1787,11 @@ def ltl_verdicts(model: Model, steps: int) -> dict:
 
 
 def verdicts(spec: Spec) -> dict:
-    model = Model(spec)
+    return model_verdicts(Model(spec))
+
+
+def model_verdicts(model: Model) -> dict:
+    spec = model.spec
     if spec.mode in ("bmc", "induction"):
         v = safety_verdicts(model, spec.steps)
     else:
@@ -1301,28 +1801,177 @@ def verdicts(spec: Spec) -> dict:
     return v
 
 
+def _props(spec: Spec) -> list[tuple[str, int, dict]]:
+    """(kind, index, replacement fields of a spec that keeps only this property)."""
+    if spec.mode in ("bmc", "induction"):
+        return [("forbid", i, {"forbids": [f]}) for i, f in enumerate(spec.forbids)]
+    out = [("eventually", i, {"eventually": [e], "always_eventually": []}) for i, e in enumerate(spec.eventually)]
+    out += [("always_eventually", i, {"eventually": [], "always_eventually": [p]})
+            for i, p in enumerate(spec.always_eventually)]
+    return out
+
+
+def property_verdicts(model: Model) -> list[dict]:
+    """Verdicts of each property alone, in order (forbid / invariant lines in bmc / induction;
+    eventually lines then always_eventually lines in ltl / ltl_complete). Keys as in
+    verdicts() without `model` / `bad_mask`, plus `kind` and `index`."""
+    import copy
+    import dataclasses
+
+    out = []
+    for kind, idx, repl in _props(model.spec):
+        m2 = copy.copy(model)
+        m2.spec = dataclasses.replace(model.spec, **repl)
+        v = model_verdicts(m2)
+        v.pop("model", None)
+        v.pop("bad_mask", None)
+        out.append(dict(v, kind=kind, index=idx))
+    return out
+
+
+@dataclass
+class Exploration:
+    """Expected values of design 7.2 item 1, all in public names.
+
+    space        "full": every state satisfying the `rule`/`assume` lines (pre-states of all
+                 transitions); "reachable": only states reachable from an initial state
+    states       frozenset of frozen public states of the space
+    inits        frozenset of frozen public initial states
+    transitions  frozenset of (pre, label, post); label is the public action name
+                 ("lock(alice)", "go") or None for a spec without actions
+    verdicts     mode-level verdicts of verdicts() (booleans / first_bad_depth only)
+    properties   property_verdicts()
+    property_states  per property: frozenset of states (in the space) satisfying the forbid /
+                 eventually goal, or (trigger states, goal states) for always_eventually
+    justice_edges    per justice: frozenset of transitions satisfying it
+    compassion_edges per compassion: (enabled transitions, taken transitions)
+    """
+    space: str
+    states: frozenset
+    inits: frozenset
+    transitions: frozenset
+    verdicts: dict
+    properties: list
+    property_states: list
+    justice_edges: list
+    compassion_edges: list
+
+
+def explore_model(model: Model, pub_state, pub_label, space: str = "full") -> Exploration:
+    """Exploration of any Model (reference-built or Model.from_graph); pub_state(i) is the frozen
+    public form of state i and pub_label(label) the public action label."""
+    if space not in ("full", "reachable"):
+        raise ValueError(f"space must be 'full' or 'reachable', not {space!r}")
+    spec = model.spec
+    S = model.V if space == "full" else model.reach(model.I)
+    idx = list(_bits(S))
+    frozen = {i: pub_state(i) for i in idx}
+    trans = set()
+    for i in idx:
+        for lbl, j in model.edges[i]:
+            if j not in frozen:
+                frozen[j] = pub_state(j)
+            trans.add((frozen[i], pub_label(lbl), frozen[j]))
+    v = model_verdicts(model)
+    v.pop("model", None)
+    v.pop("bad_mask", None)
+
+    def states_of(e) -> frozenset:
+        m = model.pred_mask(e) & S
+        return frozenset(frozen[i] for i in _bits(m))
+
+    pstates: list = []
+    for kind, _, repl in _props(spec):
+        if kind == "forbid":
+            pstates.append(states_of(repl["forbids"][0]))
+        elif kind == "eventually":
+            pstates.append(states_of(repl["eventually"][0]))
+        else:
+            a, b = repl["always_eventually"][0]
+            pstates.append((states_of(a), states_of(b)))
+
+    def edges_of(e) -> frozenset:
+        f = _compile(spec, e)
+        out = set()
+        for i in idx:
+            for lbl, j in model.edges[i]:
+                if f(model.states[i], model.states[j], lbl):
+                    out.add((frozen[i], pub_label(lbl), frozen[j]))
+        return frozenset(out)
+
+    return Exploration(
+        space=space,
+        states=frozenset(frozen[i] for i in idx),
+        inits=frozenset(frozen[i] for i in _bits(model.I & S)),
+        transitions=frozenset(trans),
+        verdicts=v,
+        properties=property_verdicts(model),
+        property_states=pstates,
+        justice_edges=[edges_of(j) for j in spec.justices],
+        compassion_edges=[(edges_of(e), edges_of(t)) for e, t in spec.compassions],
+    )
+
+
+def explore(text: str, space: str = "full", base_dir: Path | None = None,
+            source_name: str | None = None) -> Exploration:
+    """Initial states, labelled transitions and per-property verdicts of a `.xry` text,
+    computed by the reference (maps kept as dicts, never expanded), in public names.
+    Raises SpecError for an invalid spec."""
+    spec = parse_spec(text, base_dir=base_dir, source_name=source_name)
+    model = Model(spec)
+    return explore_model(model, lambda i: freeze(public_state(spec, model.states[i])), lambda lbl: lbl, space)
+
+
 # ---------------------------------------------------------------- trace validation
+def public_names(spec: Spec) -> list[tuple[str, object]]:
+    """[(public name, ref)] of every state component: plain variables by name, every map cell
+    as `m[key]` (keys in declaration order)."""
+    return [(public_name(a), a) for a in all_atoms(spec)]
+
+
+def public_state(spec: Spec, state: dict) -> dict:
+    """Flat public form of a reference state: {"x": 3, "m[7]": True, "s[alice]": "busy"}."""
+    out = {}
+    for a in all_atoms(spec):
+        out[public_name(a)] = state[a.map][a.key] if isinstance(a, Cell) else state[a]
+    return out
+
+
+def freeze(public: dict) -> tuple:
+    """Hashable form of a public state (sorted (name, value) pairs)."""
+    return tuple(sorted(public.items()))
+
+
 def decode_trace(spec: Spec, trace: list[dict]) -> list[dict]:
-    """Check the pipeline's trace rows ({name: bool | enum value | int value}, one key per
-    declaration) and return them as reference states. Raises ValueError on a missing or
-    extra name, a wrongly typed value or a value outside the domain."""
+    """Check the pipeline's trace rows ({public name: bool | enum value | int value}, one key per
+    declared variable and per map cell `m[key]`) and return them as reference states. Raises
+    ValueError on a missing or extra name, a wrongly typed value or a value outside the domain."""
+    pubs = public_names(spec)
+    names = [p for p, _ in pubs]
     out = []
     for t, row in enumerate(trace):
-        if set(row) != set(spec.order):
-            raise ValueError(f"step {t}: names {sorted(row)} != declarations {sorted(spec.order)}")
-        st = {}
-        for n in spec.order:
-            kind, v = spec.kinds[n], row[n]
+        if set(row) != set(names):
+            raise ValueError(f"step {t}: names {sorted(row)} != declarations {sorted(names)}")
+        st: dict = {}
+        cells: dict = {}
+        for pub, a in pubs:
+            kind, v = _kind_of(spec, a), row[pub]
             if kind == "bool":
                 ok = isinstance(v, bool)
             elif kind == "int":
-                ok = isinstance(v, int) and not isinstance(v, bool) and v in spec.domains[n]
+                ok = isinstance(v, int) and not isinstance(v, bool) and v in _dom_of(spec, a)
             else:
-                ok = isinstance(v, str) and v in spec.domains[n]
+                ok = isinstance(v, str) and v in _dom_of(spec, a)
             if not ok:
-                raise ValueError(f"step {t}: {kind} {n} has value {v!r}")
-            st[n] = v
-        out.append(st)
+                raise ValueError(f"step {t}: {kind} {pub} has value {v!r}")
+            if isinstance(a, Cell):
+                cells.setdefault(a.map, {})[a.key] = v
+            else:
+                st[a] = v
+        for n in spec.order:
+            if n in spec.maps:
+                st[n] = FrozenMap((k, cells[n][k]) for k in spec.maps[n].keys)
+        out.append({n: st[n] for n in spec.order})
     return out
 
 
@@ -1341,7 +1990,7 @@ def _matching_actions(spec, s, n) -> list[str | None]:
     for act in spec.actions:
         if (
             _compile(spec, act.guard)(s, s, None)
-            and all(s[v] == n[v] for v in act.frame_vars)
+            and _frame_check(act.frame_vars)(s, n)
             and _compile(spec, act.effect)(s, n, act.name)
             and all(_compile(spec, e)(s, n, act.name) for e in spec.trans)
         ):

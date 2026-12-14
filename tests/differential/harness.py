@@ -16,6 +16,7 @@ Categories
 from __future__ import annotations
 
 import contextlib
+import copy
 import hashlib
 import importlib.util
 import os
@@ -69,6 +70,28 @@ def materialize(files: dict):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(text.encode("utf-8"))
         yield root / "main.xry"
+
+
+class PublicNamesUnavailable(Exception):
+    pass
+
+
+def to_public(runner, spec, res, text: str, base_dir: Path | None = None):
+    """For a spec with maps, return `res` with its trace rows re-keyed from the product's
+    INTERNAL names to PUBLIC names via `compiler.parse_spec(text).public_names` (dict internal ->
+    public; a name absent from it is already public). Specs without maps: `res` unchanged.
+    Raises PublicNamesUnavailable when a map spec has a trace but the product Spec carries no
+    `public_names`."""
+    if not getattr(spec, "maps", None) or res is None or not getattr(res, "trace", None):
+        return res
+    comp = runner.compiler
+    psp = comp.parse_spec(text, base_dir=base_dir) if base_dir is not None else comp.parse_spec(text)
+    pn = getattr(psp, "public_names", None)
+    if pn is None:
+        raise PublicNamesUnavailable("product Spec has no `public_names`")
+    out = copy.copy(res)
+    out.trace = [{pn.get(k, k): v for k, v in row.items()} for row in res.trace]
+    return out
 
 
 def _judge(spec, rv: dict, res) -> tuple[str, str]:
@@ -215,6 +238,10 @@ def _classify(text: str, runner, tags, path: Path | None) -> tuple[str, str, obj
         return "MISMATCH-pipeline-exception", f"{type(e).__name__}: {e}", None
     if res.status == "REJECTED":
         return "MISMATCH-rejected", res.detail[:200], res
+    try:
+        res = to_public(runner, spec, res, text, path.parent if path is not None else None)
+    except PublicNamesUnavailable as e:
+        return "MISMATCH-no-public-names", str(e), res
     # Precedence and associativity are documented (not > and > or > -> > <->), so a
     # disagreement on unparenthesised operators is a MISMATCH, never an ambiguity.
     cat, why = _judge(spec, rv, res)
@@ -222,7 +249,7 @@ def _classify(text: str, runner, tags, path: Path | None) -> tuple[str, str, obj
 
 
 # ---------------------------------------------------------------- shrinking
-HEADER = ("mode", "steps", "var", "enum", "int")
+HEADER = ("mode", "steps", "var", "enum", "int", "map", "set")
 
 
 def _still(text, runner, cat, tags):
@@ -257,7 +284,7 @@ def shrink(text: str, runner, cat: str, tags=()) -> str:
             continue
         # 3. drop declarations / enum values
         for i in range(len(lines)):
-            if lines[i].split()[0] in ("var", "enum", "int"):
+            if lines[i].split()[0] in ("var", "enum", "int", "map", "set"):
                 cand = lines[:i] + lines[i + 1:]
                 if _still("\n".join(cand) + "\n", runner, cat, tags):
                     lines, changed = cand, True

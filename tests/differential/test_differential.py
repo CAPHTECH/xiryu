@@ -65,6 +65,7 @@ class Differential(unittest.TestCase):
                     continue
                 rv = ref.verdicts(spec)
                 res = self.runner.run_pipeline(p)
+                res = harness.to_public(self.runner, spec, res, text, p.parent)
                 cat, why = harness._judge(spec, rv, res)
                 self.assertFalse(_bad_category(cat), f"{p}: {cat} {why}")
 
