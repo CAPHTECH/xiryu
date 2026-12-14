@@ -86,7 +86,7 @@ $ echo $?
 
 ### 必要な環境
 * 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（Apple Silicon、`arm64`）・ネイティブ Windows（`x86_64-pc-windows-msvc` — コアの `.xry`・宣言的 `.toml` DSFL・`tt_bridge`・上限付きのライブ Python DSFL に対応）。Windows で `apt install cadical`・`install.sh`・`fork` 並列の Python DSFL ゲート・HMAC ゲートキャッシュが必要な場合は、引き続き **WSL2（Ubuntu / Debian）** を推奨します
-* Windows x86_64 向け v0.3.3・v0.3.4 アーカイブの Rust 製実行ファイル 4 本には、Microsoft Visual C++ ランタイムの `VCRUNTIME140.dll` が必要です。
+* Windows x86_64 向け v0.3.3〜v0.3.5 アーカイブの Rust 製実行ファイル 4 本には、Microsoft Visual C++ ランタイムの `VCRUNTIME140.dll` が必要です。
 * Python 3.11+（標準ライブラリのみ・`pip` 依存なし）: `python3 xiryu.py`、ネイティブバイナリがそこへ委譲するコマンド、テストスイートにだけ必要です。リリースアーカイブのネイティブバイナリは Python を必要としません。
 * CaDiCaL SATソルバ — 単一リリースアーカイブ（`mise`・`install.sh --prebuilt`・`install.ps1`）には、固定リビジョンからビルドした `cadical`（MIT、`THIRD_PARTY_LICENSES` 参照）が `xiryu` と同じディレクトリに**同梱**されるため、別途の導入は不要です。それ以外の場合は macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`
   * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に実行中のネイティブ `xiryu` / `xiryu-forge` と同じディレクトリの `cadical`（`cadical.exe`。Python ランナーは解決済み `xiryu-kernel` と同じディレクトリ）から、最後に `PATH` 上の `cadical` から探します

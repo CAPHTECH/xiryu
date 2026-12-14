@@ -137,6 +137,11 @@ component that affects the verdict.
 
 ## Public release Action check (#78)
 
+For v0.3.5, the Guard job in [run 49224074123](https://github.com/CAPHTECH/xiryu/actions/runs/49224074123)
+checked out [v0.3.5 at `b0d275c`](https://github.com/CAPHTECH/xiryu/commit/b0d275c12ede56615a5bc20656fc26270f3d38c9)
+and ran the same three steps with `version: v0.3.5`. The Action installed `xiryu 0.3.5` from the
+[published release](https://github.com/CAPHTECH/xiryu/releases/tag/v0.3.5), and the job passed.
+
 For v0.3.4, the Guard job in [run 49185600062](https://github.com/CAPHTECH/xiryu/actions/runs/49185600062)
 checked out [v0.3.4 at `c03e09a`](https://github.com/CAPHTECH/xiryu/commit/c03e09aebffd8506103887d2f9ab01a678357e49)
 and ran the same three steps with `version: v0.3.4`. The Action installed `xiryu 0.3.4` from the
