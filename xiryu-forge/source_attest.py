@@ -511,108 +511,135 @@ def _locate(
 _SPECIAL_LABELS = frozenset({trace_refine.STUTTER, trace_refine.TRANS, trace_refine.REJECTED})
 
 
-def _expected_steps(
-    spec: Any, obs_text: str, traces: list[tuple[str, str]], *, obs_name: str, jsonl: bool,
-) -> list[tuple[str, Any, list[tuple[str | None, str]]]]:
-    """[(trace name, partition, [(internal action or None, outcome), ...])] read from the inputs, as
-    `trace refine` splits them: what the steps of its report must describe."""
-    obs = trace_refine.load_obs(obs_text, spec, obs_name)
-    action_in = {spec.public_names.get(a.name, a.name): a.name for a in spec.actions}
-    out = []
-    for name, text in traces:
-        raw = trace_refine.parse_raw_trace(text, name, jsonl=jsonl, partitioned=obs.partition_by is not None)
-        for tr in (trace_refine.split_partitions(raw, obs.partition_by) if obs.partition_by is not None else [raw]):
-            out.append((tr.name, tr.partition, [(None if a is None else action_in.get(a, a), o) for _s, a, o in tr.steps]))
-    return out
+_REFINE_STATUSES = ("CONFORMS", "INVALID_TRACE", "REFINEMENT_VIOLATED")  # check_traces without coverage/properties
 
 
-def _unique_step_labels(spec: Any, s: dict[str, Any], c: dict[str, Any]) -> list[str]:
-    """The explanations `trace refine` gives an unlabelled applied step between the unique abstract
-    states `s` -> `c` (internal names): the same evaluation as `_check_one_trace`, recomputed here."""
-    labels = {trace_refine.STUTTER} if s == c else set()
-    if spec.actions:
-        for a in spec.actions:
-            if (domain_tv._eval_a(a.guard, s, None) and domain_tv._eval_a(a.effect, s, c)
-                    and all(domain_tv._eval_a(tr, s, c, action=a.name) for tr in spec.transitions)):
-                labels.add(a.name)
-    elif s != c and all(domain_tv._eval_a(tr, s, c) for tr in spec.transitions):
-        labels.add(trace_refine.TRANS)
-    return sorted(labels)
+def _same(a: Any, b: Any) -> bool:
+    """Equality that also requires equal types (`True` is not `1`, a tuple is not a list)."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def _is_int(v: Any) -> bool:
+    return type(v) is int  # not bool
 
 
 def _check_refine_report(
-    refine_report: dict[str, Any], action_names: list[str],
-    expected: list[tuple[str, Any, list[tuple[str | None, str]]]],
-    spec: Any = None,
+    refine_report: Any, spec: Any, obs_text: str, traces: list[tuple[str, str]], *,
+    obs_name: str, jsonl: bool, check_init: bool,
 ) -> None:
-    """Fail closed (exit 2, no verdict) unless the `trace refine` report describes exactly the input steps
-    with explanations that `trace refine` can produce.  A missing, empty or contradictory field could
-    otherwise drop a fired action and turn an unattested run into ATTESTED.
+    """Fail closed (exit 2, no verdict) unless the `trace refine` report is exactly what `trace refine`
+    produces for these inputs and fits the explanation rule.  Runs before any field is used: a missing,
+    mistyped, empty or contradicting field could otherwise drop a fired action and read as ATTESTED.
 
-    Rule (from `trace_refine._check_one_trace`, internal names): the report and every trace are CONFORMS;
-    the traces and steps are those of the input (name, partition, count, `index`, `outcome`,
-    `internal.action`); `internal.explanations` is a sorted list of distinct strings and
-      * step 0:                      explanations == [] and certain_label is None;
-      * rejected step of action a:   explanations == ["<rejected>"] == [certain_label];
-      * applied step labelled a:     explanations == [a] == [certain_label];
-      * applied step, no label:      explanations non-empty, each an action of the spec or `<stutter>`
-                                     (`<trans>` only in a spec without actions); certain_label is the
-                                     only explanation if there is exactly one, else None; `<stutter>`
-                                     only if `observed` equals the previous step's; with `spec` and a
-                                     unique `abstract` state before and after, exactly the labels
-                                     recomputed from the spec (`_unique_step_labels`).
-    Not detectable here: the explanations of an unlabelled step with a non-unique state before or after
-    (`hidden` variables) replaced by another set that fits this rule; that needs the belief graph."""
+    1. Shape of every field the attest summary reads: `status` is one of CONFORMS / INVALID_TRACE /
+       REFINEMENT_VIOLATED; `traces` is a list of objects with `trace` (str), `status` (one of those),
+       `reason_code` (str or null) and `failed_step` (int or null).
+    2. For CONFORMS: binding to the input.  Each input trace is re-read (`parse_raw_trace`,
+       `split_partitions`), its snapshots re-projected through obs.toml and its belief graph recomputed
+       with `trace refine`'s own functions (`_check_one_trace`; trace actions resolved from public names,
+       an internal or unknown name is an error), shown with the same exit names; every trace of the report
+       must equal that result field for field with equal types (steps, `observed`, `abstract`,
+       `belief_size`, `explained_belief_size`, `internal`, status, `reason_code` / `failed_step` null, ...).
+    3. The explanation rule (from `trace_refine._check_one_trace`), on internal names: `explanations` is
+       a sorted list of distinct strings and
+         * step 0:                    [] and certain_label null;
+         * rejected step of action a: ["<rejected>"] == [certain_label], a an action of the spec;
+         * applied step labelled a:   [a] == [certain_label], a an action of the spec;
+         * applied step, no label:    non-empty, each an action of the spec or `<stutter>` (`<trans>`
+                                      only without actions); certain_label the only label or null;
+                                      `<stutter>` only if `observed` equals the previous step's."""
     def bad(where: str, why: str) -> AttestError:
         return AttestError(f"trace attest: {where}: the trace refine report {why} (no verdict)")
 
-    if refine_report.get("status") != "CONFORMS":
-        raise bad("report", f"has status {refine_report.get('status')!r}, expected CONFORMS")
-    traces = refine_report.get("traces")
-    if not isinstance(traces, list) or len(traces) != len(expected):
-        raise bad("report", f"does not list the {len(expected)} input trace(s)")
+    if not isinstance(refine_report, dict) or refine_report.get("status") not in _REFINE_STATUSES:
+        st = refine_report.get("status") if isinstance(refine_report, dict) else None
+        raise bad("report", f"has status {st!r}, expected one of {', '.join(_REFINE_STATUSES)}")
+    results = refine_report.get("traces")
+    if not isinstance(results, list) or not results:
+        raise bad("report", "has no list of traces")
+    for k, res in enumerate(results):
+        if (not isinstance(res, dict) or not {"trace", "status", "reason_code", "failed_step"} <= set(res)
+                or not isinstance(res.get("trace"), str)
+                or res.get("status") not in _REFINE_STATUSES
+                or not (res.get("reason_code") is None or isinstance(res.get("reason_code"), str))
+                or not (res.get("failed_step") is None or _is_int(res.get("failed_step")))):
+            raise bad(f"trace #{k}", "lacks `trace` / `status` / `reason_code` / `failed_step` of the right type")
+    if refine_report["status"] != "CONFORMS":
+        return
+
+    # 2. Binding to the input: recompute what `trace refine` reports for each input trace.
+    try:
+        obs = trace_refine.load_obs(obs_text, spec, obs_name)
+        parsed: list[Any] = []
+        for name, text in traces:
+            raw = trace_refine.parse_raw_trace(text, name, jsonl=jsonl, partitioned=obs.partition_by is not None)
+            parsed.extend(trace_refine.split_partitions(raw, obs.partition_by) if obs.partition_by is not None else [raw])
+        disp = trace_refine._PublicNames(spec) if spec.public_names else None
+        expected = []
+        for tr in parsed:
+            exp = trace_refine._check_one_trace(spec, obs, tr, check_init=check_init)
+            for key in ("_proj", "_xacts", "_outs"):
+                exp.pop(key, None)
+            if disp is not None:
+                trace_refine._display_result(exp, disp)
+            expected.append(exp)
+    except runner.XiryuError as e:
+        raise AttestError(f"trace attest: re-checking the input traces failed ({e}) (no verdict)") from None
+    if len(results) != len(expected):
+        raise bad("report", f"lists {len(results)} trace(s), the input has {len(expected)}")
+    for res, exp in zip(results, expected):
+        if exp["status"] != "CONFORMS" or not _same(res, exp):
+            def keys(x: Any, y: Any) -> str:
+                ks = set(x) | set(y) if isinstance(x, dict) and isinstance(y, dict) else set()
+                return ", ".join(sorted(k for k in ks if not _same(x.get(k, KeyError), y.get(k, KeyError)))) or "its type"
+            where = exp["trace"]
+            rs, es = res.get("steps"), exp["steps"]
+            if exp["status"] == "CONFORMS" and isinstance(rs, list) and len(rs) == len(es) and _same(
+                    {k: v for k, v in res.items() if k != "steps"}, {k: v for k, v in exp.items() if k != "steps"}):
+                t = next(i for i, (x, y) in enumerate(zip(rs, es)) if not _same(x, y))
+                raise bad(f"{where} step {t}", f"differs from the input trace in {keys(rs[t], es[t])}")
+            raise bad(where, f"differs from the input trace in {keys(res, exp) if exp['status'] == 'CONFORMS' else 'its status'}")
+
+    # 3. The explanation rule (also catches a producer that is consistently wrong).
+    _check_explanation_rule(results, [a.name for a in spec.actions])
+
+
+def _check_explanation_rule(results: list[dict[str, Any]], action_names: list[str]) -> None:
+    """Part 3 of `_check_refine_report` on CONFORMS trace results (internal names; for a `.dsl` report
+    the emitted `.xry` names)."""
+    def bad(where: str, why: str) -> AttestError:
+        return AttestError(f"trace attest: {where}: the trace refine report {why} (no verdict)")
+
     names = frozenset(action_names)
-    to_internal = {spec.public_names.get(d.name, d.name): d.name for d in spec.decls} if spec is not None else None
-
-    def internal_state(st: Any) -> dict[str, Any] | None:
-        if to_internal is None or not isinstance(st, dict) or set(st) != set(to_internal):
-            return None
-        return {to_internal[k]: v for k, v in st.items()}
-
     unlabelled_ok = names | {trace_refine.STUTTER} | (frozenset() if names else {trace_refine.TRANS})
-    for res, (name, partition, steps) in zip(traces, expected):
-        if not isinstance(res, dict) or res.get("trace") != name or res.get("partition") != partition:
-            raise bad(name, "does not list this trace in input order")
-        if res.get("status") != "CONFORMS":
-            raise bad(name, f"has trace status {res.get('status')!r}, expected CONFORMS")
-        infos = res.get("steps")
-        if not isinstance(infos, list) or len(infos) != len(steps):
-            raise bad(name, f"does not list the {len(steps)} step(s) of this trace")
-        for t, (info, (act, outcome)) in enumerate(zip(infos, steps)):
-            where = f"{name} step {t}"
-            internal = info.get("internal") if isinstance(info, dict) else None
-            if not isinstance(internal, dict) or info.get("index") != t:
+    for res in results:
+        infos = res["steps"]
+        for t, info in enumerate(infos):
+            where = f"{res['trace']} step {t}"
+            internal = info.get("internal")
+            if not isinstance(internal, dict) or not _same(info.get("index"), t):
                 raise bad(where, "has no internal-name field for this step")
-            if info.get("outcome") != outcome or internal.get("action", "<missing>") != act:
-                raise bad(where, f"disagrees with the trace (action {act!r}, outcome {outcome!r})")
-            labels, certain = internal.get("explanations"), internal.get("certain_label", "<missing>")
-            if (not isinstance(labels, list) or any(not isinstance(x, str) for x in labels)
+            act, outcome = internal.get("action", KeyError), info.get("outcome")
+            labels, certain = internal.get("explanations"), internal.get("certain_label", KeyError)
+            if (not isinstance(labels, list) or any(type(x) is not str for x in labels)
                     or labels != sorted(set(labels))):
                 raise bad(where, "has no explanations for this step of a conforming trace")
             if t == 0:
-                ok = labels == [] and certain is None
+                ok = act is None and outcome == "applied" and labels == [] and certain is None
             elif outcome == "rejected":
-                ok = labels == [trace_refine.REJECTED] and certain == trace_refine.REJECTED
+                ok = act in names and labels == [trace_refine.REJECTED] and certain == trace_refine.REJECTED
             elif outcome == "applied" and act is not None:
-                ok = labels == [act] and certain == act
+                ok = act in names and labels == [act] and certain == act
             elif outcome == "applied":
-                # A stutter keeps the abstract state, so also its observed (mapped) part.
                 ok = (bool(labels) and set(labels) <= unlabelled_ok
                       and certain == (labels[0] if len(labels) == 1 else None)
-                      and (trace_refine.STUTTER not in labels or info.get("observed") == infos[t - 1].get("observed")))
-                s_prev, s_cur = internal_state(infos[t - 1].get("abstract")), internal_state(info.get("abstract"))
-                if ok and s_prev is not None and s_cur is not None:
-                    ok = labels == _unique_step_labels(spec, s_prev, s_cur)
+                      and (trace_refine.STUTTER not in labels or _same(info.get("observed"), infos[t - 1].get("observed"))))
             else:
                 ok = False  # outcome "error" never conforms
             if not ok:
@@ -694,9 +721,8 @@ def attest(
     )
     anns = annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
     action_names = [a.name for a in spec.actions]
-    if refine_report.get("status") not in ("CONFORMS", "INVALID_TRACE", "REFINEMENT_VIOLATED"):
-        # check_traces is called without --require-action-coverage / --check-properties.
-        raise AttestError(f"trace attest: the trace refine report has status {refine_report.get('status')!r} (no verdict)")
+    # Before any field of the report is used (Issue #119): shape, binding to the input, explanation rule.
+    _check_refine_report(refine_report, spec, obs_text, traces, obs_name=obs_name, jsonl=jsonl, check_init=check_init)
 
     refinement = {
         "status": refine_report["status"],
@@ -730,8 +756,6 @@ def attest(
         return {**base, "status": st, "exit_code": EXIT_CODES[st], "assurance": _assurance(st),
                 "actions": None, "unattested_actions": None, "unfired_actions": None}
 
-    _check_refine_report(refine_report, action_names,
-                         _expected_steps(spec, obs_text, traces, obs_name=obs_name, jsonl=jsonl), spec)
     fired = _fired_actions(refine_report, action_names)
     sources = _SourceFiles(base_dir.resolve() if base_dir is not None else None)
     stale_checked: set[str] = set()
