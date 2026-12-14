@@ -763,6 +763,10 @@ def _parse_monotone_cli_expr(
     raw = expr_str.strip()
     if not raw:
         raise bc.XrySpecError("--monotone: empty expression")
+    # A `.xry` spec with maps decides from the expression's tokens (Issue #119): a map key or cell
+    # name may contain `next` (`m[next_key]`) and `-` (`m[-1]`), and the messages name cells
+    # publicly. Other specs keep the message / text tests of c445bb9.
+    toks = _cli_tokens(raw) if decl_spec is None and spec.public_names else None
     int_err: bc.XrySpecError | None = None
     try:
         int_node = _parse_int_cli_expr(raw, spec, decl_spec, containers, "--monotone")
@@ -770,7 +774,7 @@ def _parse_monotone_cli_expr(
     except bc.XryLimitError:
         raise
     except bc.XrySpecError as e:
-        if "next" in str(e):
+        if any(t.startswith("next.") for t in toks) if toks is not None else "next" in str(e):
             raise
         int_err = e
 
@@ -778,9 +782,20 @@ def _parse_monotone_cli_expr(
         bool_node = _parse_bool_cli_expr(raw, spec, decl_spec, containers, "--monotone")
         return "bool", bool_node
     except bc.XrySpecError:
-        if int_err is not None and any(op in raw for op in ("+", "-")):
+        arith = (any(t in ("+", "-") for t in toks) if toks is not None
+                 else any(op in raw for op in ("+", "-")))
+        if int_err is not None and arith:
             raise int_err
         raise
+
+
+def _cli_tokens(raw: str) -> list[str]:
+    """The tokens of a `.xry` CLI expression; none when it does not tokenize (both parses then
+    report the tokenizer's error)."""
+    try:
+        return bc._tokenize_expr(raw, 1, None)
+    except bc.XrySpecError:
+        return []
 
 
 def _canonical_ref_key(text: str) -> str:

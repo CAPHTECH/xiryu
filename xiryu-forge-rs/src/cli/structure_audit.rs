@@ -511,6 +511,11 @@ impl Model {
             }
         }
     }
+    /// The tokens of `s` on a `.xry` spec with maps (`structure_audit._cli_tokens`); None otherwise.
+    fn map_tokens(&self, s: &str) -> Option<Vec<String>> {
+        (self.domain.is_none() && !self.spec.public_names.is_empty())
+            .then(|| crate::xry_parser::tokenize_cli_expr(s.trim()).unwrap_or_default())
+    }
     /// Parser messages name map cells publicly (`structure_audit._xry_cli_expr`).
     fn public_err(&self, e: String) -> CliErr {
         CliErr::spec(if self.domain.is_none() {
@@ -1919,7 +1924,26 @@ fn audit(o: Options) -> Result<(u8, Vec<String>)> {
     for s in &o.monotones {
         let prop = match m.integer(s, "--monotone") {
             Ok(e) => Property::Increase(e),
-            Err(_) => Property::Latch(m.boolean(s, "--monotone")?),
+            Err(int_err) => match m.map_tokens(s) {
+                // `structure_audit._parse_monotone_cli_expr` on a `.xry` spec with maps (Issue #119):
+                // decided from the tokens, never from the message text.
+                Some(toks) => {
+                    if toks.iter().any(|t| t.starts_with("next.")) {
+                        return Err(int_err);
+                    }
+                    match m.boolean(s, "--monotone") {
+                        Ok(b) => Property::Latch(b),
+                        Err(bool_err) => {
+                            return Err(if toks.iter().any(|t| t == "+" || t == "-") {
+                                int_err
+                            } else {
+                                bool_err
+                            })
+                        }
+                    }
+                }
+                None => Property::Latch(m.boolean(s, "--monotone")?),
+            },
         };
         props.push((s, prop));
     }
