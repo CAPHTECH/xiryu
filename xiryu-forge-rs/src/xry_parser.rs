@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::cnf::{
-    publicize_text, ActionOrigin, ActionSpec, BoolAst, Decl, DeclKind, InitOrigin, MapInfo, MapKey, Mode, Spec,
+    find_internal_name, publicize_text, ActionOrigin, ActionSpec, BoolAst, Decl, DeclKind, InitOrigin, MapInfo, MapKey, Mode, Spec,
     Val,
 };
 
@@ -144,6 +144,82 @@ fn validate_resolved_lines(lines: &[XryLine<'_>]) -> Result<Vec<String>, String>
     Ok(out)
 }
 
+/// Code points that Rust's `char::is_alphanumeric` accepts but Python's `str.isalnum()` does not
+/// (marks and symbols with the Alphabetic property: Mn, Mc, So), as inclusive ranges. Generated
+/// from Python 3.13.5 (Unicode 15.1.0).
+const NOT_PY_ALNUM: &[(u32, u32)] = &[
+    (0x345, 0x345), (0x363, 0x36F), (0x5B0, 0x5BD), (0x5BF, 0x5BF), (0x5C1, 0x5C2), (0x5C4, 0x5C5),
+    (0x5C7, 0x5C7), (0x610, 0x61A), (0x64B, 0x657), (0x659, 0x65F), (0x670, 0x670), (0x6D6, 0x6DC),
+    (0x6E1, 0x6E4), (0x6E7, 0x6E8), (0x6ED, 0x6ED), (0x711, 0x711), (0x730, 0x73F), (0x7A6, 0x7B0),
+    (0x816, 0x817), (0x81B, 0x823), (0x825, 0x827), (0x829, 0x82C), (0x8D4, 0x8DF), (0x8E3, 0x8E9),
+    (0x8F0, 0x903), (0x93A, 0x93B), (0x93E, 0x94C), (0x94E, 0x94F), (0x955, 0x957), (0x962, 0x963),
+    (0x981, 0x983), (0x9BE, 0x9C4), (0x9C7, 0x9C8), (0x9CB, 0x9CC), (0x9D7, 0x9D7), (0x9E2, 0x9E3),
+    (0xA01, 0xA03), (0xA3E, 0xA42), (0xA47, 0xA48), (0xA4B, 0xA4C), (0xA51, 0xA51), (0xA70, 0xA71),
+    (0xA75, 0xA75), (0xA81, 0xA83), (0xABE, 0xAC5), (0xAC7, 0xAC9), (0xACB, 0xACC), (0xAE2, 0xAE3),
+    (0xAFA, 0xAFC), (0xB01, 0xB03), (0xB3E, 0xB44), (0xB47, 0xB48), (0xB4B, 0xB4C), (0xB56, 0xB57),
+    (0xB62, 0xB63), (0xB82, 0xB82), (0xBBE, 0xBC2), (0xBC6, 0xBC8), (0xBCA, 0xBCC), (0xBD7, 0xBD7),
+    (0xC00, 0xC04), (0xC3E, 0xC44), (0xC46, 0xC48), (0xC4A, 0xC4C), (0xC55, 0xC56), (0xC62, 0xC63),
+    (0xC81, 0xC83), (0xCBE, 0xCC4), (0xCC6, 0xCC8), (0xCCA, 0xCCC), (0xCD5, 0xCD6), (0xCE2, 0xCE3),
+    (0xCF3, 0xCF3), (0xD00, 0xD03), (0xD3E, 0xD44), (0xD46, 0xD48), (0xD4A, 0xD4C), (0xD57, 0xD57),
+    (0xD62, 0xD63), (0xD81, 0xD83), (0xDCF, 0xDD4), (0xDD6, 0xDD6), (0xDD8, 0xDDF), (0xDF2, 0xDF3),
+    (0xE31, 0xE31), (0xE34, 0xE3A), (0xE4D, 0xE4D), (0xEB1, 0xEB1), (0xEB4, 0xEB9), (0xEBB, 0xEBC),
+    (0xECD, 0xECD), (0xF71, 0xF83), (0xF8D, 0xF97), (0xF99, 0xFBC), (0x102B, 0x1036),
+    (0x1038, 0x1038), (0x103B, 0x103E), (0x1056, 0x1059), (0x105E, 0x1060), (0x1062, 0x1064),
+    (0x1067, 0x106D), (0x1071, 0x1074), (0x1082, 0x108D), (0x108F, 0x108F), (0x109A, 0x109D),
+    (0x1712, 0x1713), (0x1732, 0x1733), (0x1752, 0x1753), (0x1772, 0x1773), (0x17B6, 0x17C8),
+    (0x1885, 0x1886), (0x18A9, 0x18A9), (0x1920, 0x192B), (0x1930, 0x1938), (0x1A17, 0x1A1B),
+    (0x1A55, 0x1A5E), (0x1A61, 0x1A74), (0x1ABF, 0x1AC0), (0x1ACC, 0x1ACE), (0x1B00, 0x1B04),
+    (0x1B35, 0x1B43), (0x1B80, 0x1B82), (0x1BA1, 0x1BA9), (0x1BAC, 0x1BAD), (0x1BE7, 0x1BF1),
+    (0x1C24, 0x1C36), (0x1DD3, 0x1DF4), (0x24B6, 0x24E9), (0x2DE0, 0x2DFF), (0xA674, 0xA67B),
+    (0xA69E, 0xA69F), (0xA802, 0xA802), (0xA80B, 0xA80B), (0xA823, 0xA827), (0xA880, 0xA881),
+    (0xA8B4, 0xA8C3), (0xA8C5, 0xA8C5), (0xA8FF, 0xA8FF), (0xA926, 0xA92A), (0xA947, 0xA952),
+    (0xA980, 0xA983), (0xA9B4, 0xA9BF), (0xA9E5, 0xA9E5), (0xAA29, 0xAA36), (0xAA43, 0xAA43),
+    (0xAA4C, 0xAA4D), (0xAA7B, 0xAA7D), (0xAAB0, 0xAAB0), (0xAAB2, 0xAAB4), (0xAAB7, 0xAAB8),
+    (0xAABE, 0xAABE), (0xAAEB, 0xAAEF), (0xAAF5, 0xAAF5), (0xABE3, 0xABEA), (0xFB1E, 0xFB1E),
+    (0x10376, 0x1037A), (0x10A01, 0x10A03), (0x10A05, 0x10A06), (0x10A0C, 0x10A0F),
+    (0x10D24, 0x10D27), (0x10EAB, 0x10EAC), (0x11000, 0x11002), (0x11038, 0x11045),
+    (0x11073, 0x11074), (0x11080, 0x11082), (0x110B0, 0x110B8), (0x110C2, 0x110C2),
+    (0x11100, 0x11102), (0x11127, 0x11132), (0x11145, 0x11146), (0x11180, 0x11182),
+    (0x111B3, 0x111BF), (0x111CE, 0x111CF), (0x1122C, 0x11234), (0x11237, 0x11237),
+    (0x1123E, 0x1123E), (0x11241, 0x11241), (0x112DF, 0x112E8), (0x11300, 0x11303),
+    (0x1133E, 0x11344), (0x11347, 0x11348), (0x1134B, 0x1134C), (0x11357, 0x11357),
+    (0x11362, 0x11363), (0x11435, 0x11441), (0x11443, 0x11445), (0x114B0, 0x114C1),
+    (0x115AF, 0x115B5), (0x115B8, 0x115BE), (0x115DC, 0x115DD), (0x11630, 0x1163E),
+    (0x11640, 0x11640), (0x116AB, 0x116B5), (0x1171D, 0x1172A), (0x1182C, 0x11838),
+    (0x11930, 0x11935), (0x11937, 0x11938), (0x1193B, 0x1193C), (0x11940, 0x11940),
+    (0x11942, 0x11942), (0x119D1, 0x119D7), (0x119DA, 0x119DF), (0x119E4, 0x119E4),
+    (0x11A01, 0x11A0A), (0x11A35, 0x11A39), (0x11A3B, 0x11A3E), (0x11A51, 0x11A5B),
+    (0x11A8A, 0x11A97), (0x11C2F, 0x11C36), (0x11C38, 0x11C3E), (0x11C92, 0x11CA7),
+    (0x11CA9, 0x11CB6), (0x11D31, 0x11D36), (0x11D3A, 0x11D3A), (0x11D3C, 0x11D3D),
+    (0x11D3F, 0x11D41), (0x11D43, 0x11D43), (0x11D47, 0x11D47), (0x11D8A, 0x11D8E),
+    (0x11D90, 0x11D91), (0x11D93, 0x11D96), (0x11EF3, 0x11EF6), (0x11F00, 0x11F01),
+    (0x11F03, 0x11F03), (0x11F34, 0x11F3A), (0x11F3E, 0x11F40), (0x16F4F, 0x16F4F),
+    (0x16F51, 0x16F87), (0x16F8F, 0x16F92), (0x16FF0, 0x16FF1), (0x1BC9E, 0x1BC9E),
+    (0x1E000, 0x1E006), (0x1E008, 0x1E018), (0x1E01B, 0x1E021), (0x1E023, 0x1E024),
+    (0x1E026, 0x1E02A), (0x1E08F, 0x1E08F), (0x1E947, 0x1E947), (0x1F130, 0x1F149),
+    (0x1F150, 0x1F169), (0x1F170, 0x1F189),
+];
+
+/// Python `str.isalnum()` for one character (identifier tokens in `.xry` expressions).
+fn py_isalnum(c: char) -> bool {
+    if c.is_ascii() {
+        return c.is_ascii_alphanumeric();
+    }
+    let cp = c as u32;
+    c.is_alphanumeric()
+        && NOT_PY_ALNUM
+            .binary_search_by(|&(lo, hi)| {
+                if hi < cp {
+                    std::cmp::Ordering::Less
+                } else if lo > cp {
+                    std::cmp::Ordering::Greater
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .is_err()
+}
+
 fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
     let mut tokens = Vec::new();
     let bytes = expr.as_bytes();
@@ -174,7 +250,9 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
             i += 1;
             continue;
         }
-        if b.is_ascii_alphanumeric() || b == b'_' || b == b'.' {
+        // Python `str.isalnum()`: a token may hold non-ASCII letters and digits; the parser then
+        // rejects it as a name (the same message as `bmc_compiler.py`).
+        if py_isalnum(ch) || ch == '_' || ch == '.' {
             let start = i;
             let mut token: Option<String> = None;
             while i < n {
@@ -189,9 +267,19 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
                 {
                     break;
                 }
-                if c.is_ascii_alphanumeric() || c == '_' || c == '.' {
+                if py_isalnum(c) || c == '_' || c == '.' {
                     i += c.len_utf8();
                 } else if c == '[' {
+                    if !expr[start..i].is_ascii() {
+                        return Err(spec_err(
+                            format!(
+                                "Unexpected token starting at {} in {}",
+                                py_repr(&expr[start..]),
+                                py_repr(expr)
+                            ),
+                            Some(loc),
+                        ));
+                    }
                     // Map cell `m[k]` / `next.m[k]` (Issue #119): one token `m[k]`, spaces inside
                     // the brackets dropped. The key is resolved by `resolve_map_tokens`.
                     let close = expr[i..].find(']').map(|k| i + k);
@@ -212,7 +300,7 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
                     let tok = format!("{}[{key}]", &expr[start..i]);
                     i = close.unwrap() + 1;
                     if let Some(nc) = expr[i..].chars().next() {
-                        if nc.is_alphanumeric() || matches!(nc, '_' | '.' | '[') {
+                        if py_isalnum(nc) || matches!(nc, '_' | '.' | '[') {
                             return Err(spec_err(
                                 format!(
                                     "Unexpected character {} after {} in expression {}",
@@ -325,8 +413,8 @@ fn resolve_map_key(
         let (MapKey::Int(lo), MapKey::Int(hi)) = (&mi.keys[0], &mi.keys[mi.keys.len() - 1]) else {
             unreachable!("int map with label keys")
         };
-        // Longer than any i128: certainly outside the i64 key range.
-        let value = key.parse::<i128>().ok().filter(|v| (*lo as i128..=*hi as i128).contains(v));
+        // `_norm_int`: no parse of unbounded text; more than 19 digits never fits in an i64.
+        let value = norm_int_text(key).1.filter(|v| (*lo..=*hi).contains(v));
         let Some(value) = value else {
             return Err(spec_err(
                 format!(
@@ -338,7 +426,7 @@ fn resolve_map_key(
                 Some(loc),
             ));
         };
-        return Ok((value - *lo as i128) as usize);
+        return Ok((i128::from(value) - i128::from(*lo)) as usize);
     }
     if let Some((decl_by_name, maps)) = names {
         if decl_by_name.contains_key(key) || maps.contains(key) {
@@ -2117,6 +2205,11 @@ fn norm_int(neg: bool, digits: &str) -> (String, Option<i64>) {
     (shown, v)
 }
 
+/// `_norm_int` of a matched `[+-]?[0-9]+`.
+fn norm_int_text(text: &str) -> (String, Option<i64>) {
+    norm_int(text.starts_with('-'), text.trim_start_matches(['+', '-']))
+}
+
 fn parse_int_range(text: &str, what: &str, line: &str, loc: Loc<'_>) -> Result<Vec<i64>, String> {
     let Some(((ln, ld), (hn, hd))) = match_int_range(text) else {
         return Err(spec_err(
@@ -2360,10 +2453,8 @@ fn map_default_inits(
         DeclKind::Int => {
             let body = default.strip_prefix('-').unwrap_or(default);
             let vi = if is_digits(body) {
-                default
-                    .parse::<i128>()
-                    .ok()
-                    .and_then(|v| i64::try_from(v).ok())
+                norm_int_text(default)
+                    .1
                     .and_then(|v| mi.values.iter().position(|x| *x == Val::Int(v)))
             } else {
                 None
@@ -2440,26 +2531,46 @@ fn split_action_param(p: &str) -> Option<(&str, &str)> {
 }
 
 /// Upper bound on the clauses the CNF emitter produces for `node` under one guard, in either
-/// polarity (`<->` is expanded twice). Saturates at `budget + 1` (`_ast_cost`).
+/// polarity (`<->` is expanded twice). Saturates at `budget + 1` (`_ast_cost`). Post-order without
+/// recursion, so deep `<->` / `->` chains cannot overflow the stack; every rule is monotone and at
+/// least the cost of each child, so saturating every node gives the same result as the root only.
 fn ast_cost(node: &BoolAst, budget: u64) -> u64 {
-    match node {
-        BoolAst::Const(_) | BoolAst::Lit { .. } | BoolAst::ActionTaken { .. } => 1,
-        BoolAst::Not(sub) => ast_cost(sub, budget),
-        BoolAst::And(items) | BoolAst::Or(items) => {
-            let mut total = 1u64;
-            for it in items {
-                total += ast_cost(it, budget);
-                if total > budget {
-                    return budget + 1;
-                }
+    let cap = budget.saturating_add(1);
+    let mut stack: Vec<(&BoolAst, bool)> = vec![(node, false)];
+    let mut vals: Vec<u64> = Vec::new();
+    while let Some((cur, expanded)) = stack.pop() {
+        let kids: &[BoolAst] = match cur {
+            BoolAst::Const(_) | BoolAst::Lit { .. } | BoolAst::ActionTaken { .. } => {
+                vals.push(1);
+                continue;
             }
-            total
+            BoolAst::Not(sub) => std::slice::from_ref(sub.as_ref()),
+            BoolAst::And(items) | BoolAst::Or(items) => items,
+            BoolAst::Imp(..) | BoolAst::Iff { .. } => &[],
+        };
+        let pair = match cur {
+            BoolAst::Imp(l, r) | BoolAst::Iff { lhs: l, rhs: r, .. } => Some([l.as_ref(), r.as_ref()]),
+            _ => None,
+        };
+        let n = pair.map_or(kids.len(), |_| 2);
+        if !expanded {
+            stack.push((cur, true));
+            match pair {
+                Some(p) => stack.extend(p.into_iter().map(|k| (k, false))),
+                None => stack.extend(kids.iter().map(|k| (k, false))),
+            }
+            continue;
         }
-        BoolAst::Imp(l, r) => (budget + 1).min(1 + ast_cost(l, budget) + ast_cost(r, budget)),
-        BoolAst::Iff { lhs, rhs, .. } => {
-            (budget + 1).min(2 + 2 * (ast_cost(lhs, budget) + ast_cost(rhs, budget)))
-        }
+        let costs = vals.split_off(vals.len() - n);
+        let sum = costs.iter().fold(0u64, |a, &c| a.saturating_add(c));
+        let value = match cur {
+            BoolAst::Not(_) => sum,
+            BoolAst::And(_) | BoolAst::Or(_) | BoolAst::Imp(..) => sum.saturating_add(1),
+            _ => sum.saturating_mul(2).saturating_add(2),
+        };
+        vals.push(value.min(cap));
     }
+    vals[0]
 }
 
 fn frame_cost(d: &Decl) -> u64 {
@@ -2470,50 +2581,62 @@ fn frame_cost(d: &Decl) -> u64 {
     }
 }
 
-/// Clauses per transition, counted before any frame is built: S value exclusivity of enum/int
-/// variables, F automatic frames, A action exclusivity, B guards, effects, `trans` and `rule` bodies
-/// (`_transition_estimate`). Stops counting once the total exceeds `limit`.
-/// Returns `([S, F, A, B], exceeded)`.
-fn transition_estimate(
-    decls: &[Decl],
-    decl_by_name: &HashMap<String, usize>,
-    parsed_actions: &[(BoolAst, BoolAst, HashSet<String>)],
-    transitions: &[BoolAst],
-    user_rules: &[BoolAst],
+/// Clauses per transition of a spec with maps (design §6, `_ClauseBudget`): S value exclusivity of
+/// enum/int variables and cells, A action exclusivity, B `trans` and `rule` bodies, then per action
+/// instance F its automatic frame and B its guard and effect (`ast_cost`), added in that order. The
+/// first addition that takes the total over `limit` is the SPEC ERROR, showing the parts so far.
+struct ClauseBudget {
     limit: u64,
-) -> ([u64; 4], bool) {
-    let mut c = [0u64; 4];
-    c[0] = decls
-        .iter()
-        .filter(|d| d.kind != DeclKind::Bool)
-        .map(|d| {
-            let n = d.values.len() as u64;
-            n * (n.saturating_sub(1)) / 2 + 1
-        })
-        .sum();
-    let n_act = parsed_actions.len() as u64;
-    c[2] = if n_act > 0 { n_act * (n_act - 1) / 2 + 1 } else { 0 };
-    let total = |c: &[u64; 4]| c.iter().sum::<u64>();
-    if total(&c) > limit {
-        return (c, true);
+    /// S, F, A, B
+    c: [u64; 4],
+}
+
+const BUDGET_S: usize = 0;
+const BUDGET_F: usize = 1;
+const BUDGET_A: usize = 2;
+const BUDGET_B: usize = 3;
+
+impl ClauseBudget {
+    fn total(&self) -> u64 {
+        self.c.iter().fold(0u64, |a, &n| a.saturating_add(n))
     }
-    let all_frame: u64 = decls.iter().map(frame_cost).sum();
-    for (guard, eff, modified) in parsed_actions {
-        c[1] += all_frame - modified.iter().map(|v| frame_cost(&decls[decl_by_name[v]])).sum::<u64>();
-        for ast in [guard, eff] {
-            if total(&c) > limit {
-                return (c, true);
-            }
-            c[3] += ast_cost(ast, limit - total(&c));
+
+    fn add(&mut self, part: usize, n: u64) -> Result<(), String> {
+        self.c[part] = self.c[part].saturating_add(n);
+        if self.total() > self.limit {
+            let c = self.c;
+            return Err(spec_err(
+                format!(
+                    "the spec needs more than {} CNF clauses per transition, the limit for specs with maps \
+                     (counted before stopping: S={} value exclusivity, F={} frames, A={} action exclusivity, \
+                     B={} guards/effects/trans/rules)",
+                    self.limit, c[BUDGET_S], c[BUDGET_F], c[BUDGET_A], c[BUDGET_B]
+                ),
+                None,
+            ));
         }
+        Ok(())
     }
-    for ast in transitions.iter().chain(user_rules) {
-        if total(&c) > limit {
-            return (c, true);
-        }
-        c[3] += ast_cost(ast, limit - total(&c));
+
+    fn add_ast(&mut self, ast: &BoolAst) -> Result<(), String> {
+        let room = self.limit - self.total();
+        self.add(BUDGET_B, ast_cost(ast, room))
     }
-    (c, total(&c) > limit)
+}
+
+/// `_exclusivity_cost`: one at-least-one clause plus C(n, 2) at-most-one clauses per enum/int.
+fn exclusivity_cost(n_values: usize) -> u64 {
+    let n = n_values as u64;
+    n * n.saturating_sub(1) / 2 + 1
+}
+
+/// `_action_exclusivity_cost`.
+fn action_exclusivity_cost(n_actions: u64) -> u64 {
+    if n_actions == 0 {
+        0
+    } else {
+        n_actions.saturating_mul(n_actions - 1) / 2 + 1
+    }
 }
 
 #[cfg(test)]
@@ -2534,16 +2657,24 @@ pub(crate) fn parse_xry_resolved_with_limit(
     clause_limit: u64,
 ) -> Result<Spec, String> {
     let mut public_names = BTreeMap::new();
+    let mut as_written = false;
     // Messages are written in terms of the variables the parser sees; show map cells and action
-    // instances by their public names (`m[alice]`, `lock(alice)`), like `parse_resolved`.
-    parse_resolved_inner(resolved_lines, &mut public_names, clause_limit)
-        .map_err(|e| publicize_text(&e, &public_names))
+    // instances by their public names (`m[alice]`, `lock(alice)`), like `parse_resolved` — except an
+    // internal name written in the spec, which is reported as written.
+    parse_resolved_inner(resolved_lines, &mut public_names, clause_limit, &mut as_written).map_err(|e| {
+        if as_written {
+            e
+        } else {
+            publicize_text(&e, &public_names)
+        }
+    })
 }
 
 fn parse_resolved_inner(
     resolved_lines: &[XryLine<'_>],
     public_names: &mut BTreeMap<String, String>,
     clause_limit: u64,
+    as_written: &mut bool,
 ) -> Result<Spec, String> {
     let lines = validate_resolved_lines(resolved_lines)?;
     let mut steps: usize = 0;
@@ -2554,7 +2685,9 @@ fn parse_resolved_inner(
     let mut decls: Vec<Decl> = Vec::new();
     let mut decl_by_name: HashMap<String, usize> = HashMap::new();
     let mut num_atoms: usize = 0;
-    let mut one_hot: Vec<BoolAst> = Vec::new();
+    // Indices of enum/int variables and non-bool cells, in declaration order; their exactly-one
+    // constraints are built after the size estimate has accepted S and A.
+    let mut one_hot_decls: Vec<usize> = Vec::new();
     // Finite maps (Issue #119): declaration order, name index, and `= <default>` texts.
     let mut maps: Vec<MapInfo> = Vec::new();
     let mut map_by_name: HashMap<String, usize> = HashMap::new();
@@ -2589,6 +2722,16 @@ fn parse_resolved_inner(
         let line = strip_inline_comment(raw_line).trim();
         if line.is_empty() {
             continue;
+        }
+        if let Some(internal) = find_internal_name(line) {
+            *as_written = true;
+            return Err(spec_err(
+                format!(
+                    "{} is an internal name and cannot be written in a spec; write a map cell as `m[key]`",
+                    py_repr(internal)
+                ),
+                Some(loc),
+            ));
         }
         if let Some(rest) = line.strip_prefix("mode ") {
             if seen_mode {
@@ -2648,7 +2791,7 @@ fn parse_resolved_inner(
                 num_atoms += n_slots;
                 public_names.insert(cell.clone(), mi.public(j));
                 if d.kind != DeclKind::Bool {
-                    one_hot.extend(exactly_one(&d));
+                    one_hot_decls.push(decls.len());
                 }
                 decl_by_name.insert(cell.clone(), decls.len());
                 decls.push(d);
@@ -2711,7 +2854,7 @@ fn parse_resolved_inner(
                 values: val_objs,
                 atom_slots,
             };
-            one_hot.extend(exactly_one(&d));
+            one_hot_decls.push(decls.len());
             let di = decls.len();
             decl_by_name.insert(name, di);
             decls.push(d);
@@ -2773,7 +2916,7 @@ fn parse_resolved_inner(
                 values: val_objs,
                 atom_slots,
             };
-            one_hot.extend(exactly_one(&d));
+            one_hot_decls.push(decls.len());
             let di = decls.len();
             decl_by_name.insert(name, di);
             decls.push(d);
@@ -2999,6 +3142,29 @@ fn parse_resolved_inner(
         }
     }
 
+    // Size estimate for specs with maps (design §6), counted while the spec is expanded, so that an
+    // oversized spec stops before its constraints and action instances are built.
+    let mut budget = (!maps.is_empty()).then(|| ClauseBudget {
+        limit: clause_limit,
+        c: [0; 4],
+    });
+    if let Some(b) = budget.as_mut() {
+        let n_instances: u64 = actions_raw
+            .iter()
+            .map(|ar| {
+                action_params
+                    .get(&ar.name)
+                    .map_or(1, |(_, m)| maps[map_by_name[m]].keys.len() as u64)
+            })
+            .sum();
+        b.add(
+            BUDGET_S,
+            one_hot_decls.iter().map(|&di| exclusivity_cost(decls[di].values.len())).sum(),
+        )?;
+        b.add(BUDGET_A, action_exclusivity_cost(n_instances))?;
+    }
+    let one_hot: Vec<BoolAst> = one_hot_decls.iter().flat_map(|&di| exactly_one(&decls[di])).collect();
+
     let scope = Scope {
         decls: &decls,
         decl_by_name: &decl_by_name,
@@ -3033,6 +3199,11 @@ fn parse_resolved_inner(
     let mut transitions = Vec::with_capacity(trans_raw.len());
     for (loc, e) in &trans_raw {
         transitions.push(parse_expr(e, scope, true, "trans", *loc)?);
+    }
+    if let Some(b) = budget.as_mut() {
+        for ast in transitions.iter().chain(&rules[n_one_hot..]) {
+            b.add_ast(ast)?;
+        }
     }
     let mut forbids = Vec::with_capacity(safety_raw.len());
     for (loc, kw, e) in &safety_raw {
@@ -3105,6 +3276,7 @@ fn parse_resolved_inner(
         ));
     }
 
+    let all_frame: u64 = if budget.is_some() { decls.iter().map(frame_cost).sum() } else { 0 };
     let mut parsed: Vec<(BoolAst, BoolAst, HashSet<String>)> = Vec::with_capacity(instances.len());
     for inst in &instances {
         let ar = inst.raw;
@@ -3117,31 +3289,18 @@ fn parse_resolved_inner(
         let guard = parse_expr(&ar.guard_str, inst_scope, false, &g_ctx, ar.loc)?;
         let (effect, modified) =
             parse_expr_with_next(&ar.effect_str, inst_scope, true, &e_ctx, ar.loc, true)?;
+        if let Some(b) = budget.as_mut() {
+            let kept: u64 = modified.iter().map(|v| frame_cost(&decls[decl_by_name[v]])).sum();
+            b.add(BUDGET_F, all_frame - kept)?;
+            b.add_ast(&guard)?;
+            b.add_ast(&effect)?;
+        }
         parsed.push((guard, effect, modified));
     }
 
-    if !maps.is_empty() {
-        let (c, exceeded) = transition_estimate(
-            &decls,
-            &decl_by_name,
-            &parsed,
-            &transitions,
-            &rules[n_one_hot..],
-            clause_limit,
-        );
-        #[cfg(test)]
-        LAST_ESTIMATE.with(|l| l.set(Some(c)));
-        if exceeded {
-            return Err(spec_err(
-                format!(
-                    "the spec needs more than {clause_limit} CNF clauses per transition, the limit for specs with maps \
-                     (counted before stopping: S={} value exclusivity, F={} frames, A={} action exclusivity, \
-                     B={} guards/effects/trans/rules)",
-                    c[0], c[1], c[2], c[3]
-                ),
-                None,
-            ));
-        }
+    #[cfg(test)]
+    if let Some(b) = &budget {
+        LAST_ESTIMATE.with(|l| l.set(Some(b.c)));
     }
 
     let all_decl_names: Vec<String> = decls.iter().map(|d| d.name.clone()).collect();
@@ -3683,8 +3842,11 @@ mod tests {
                 "map s : a -> m | x\nmap m : a -> bool\nforbid s[a] == m\n",
                 "line 5: Ambiguous identifier 'm' in 's[a]==m': matches both an enum value of 's[a]' and declared map 'm'",
             ),
-            // Every message, also of lines that do not use maps, shows public names.
-            ("map m : a -> bool\nforbid true\nbogus @0.0 here\n", "line 5: Unsupported syntax: bogus m[a] here"),
+            // An internal name written in the spec is reported as written.
+            (
+                "map m : a -> bool\nforbid true\nbogus @0.0 here\n",
+                "line 5: '@0.0' is an internal name and cannot be written in a spec; write a map cell as `m[key]`",
+            ),
         ];
         for (body, msg) in cases {
             assert_eq!(err(&bmc(body)), *msg, "{body}");
@@ -3702,7 +3864,10 @@ mod tests {
             [("@0.1", "m[a]"), ("@a2.0", "t(x)"), ("@12.3", "q[7]")].into_iter().map(|(a, b)| (a.into(), b.into())).collect();
         assert_eq!(publicize_text("x @0.1 @a2.0 @12.3 @0.10 @a2 @ @0.", &names), "x m[a] t(x) q[7] @0.10 @a2 @ @0.");
         assert_eq!(publicize_text("@@0.1:@0.1.5", &names), "@m[a]:m[a].5");
-        assert_eq!(publicize_text("@12.3٣", &names), "@12.3٣");
+        // ASCII digits only (`@a?[0-9]+\.[0-9]+`).
+        assert_eq!(publicize_text("@12.3٣", &names), "q[7]٣");
+        assert_eq!(find_internal_name("x @a.1 @a7.8 @1.2"), Some("@a7.8"));
+        assert_eq!(find_internal_name("@٣.1 @1."), None);
         assert_eq!(publicize_text("@0.1", &BTreeMap::new()), "@0.1");
     }
 
@@ -3822,18 +3987,26 @@ mod tests {
         }
         // Spacing inside the header is free.
         assert!(parse_xry_spec(&bmc("map m : a -> bool\naction x (k  in\tm): true => true\nforbid false\n")).is_ok());
-        // 5 x 1024 instances is over the total limit; 4 x 1024 is not.
+        // 5 x 1024 instances: action exclusivity (A) is counted, and over the limit, before any
+        // instance is expanded. With a larger clause limit the total instance limit applies.
         let many = |n: usize| {
             let acts: String = (0..n).map(|i| format!("action a{i}(k in m): true => true\n")).collect();
             bmc(&format!("map m : 0..1023 -> bool\n{acts}forbid false\n"))
         };
-        assert_eq!(err(&many(5)), "indexed actions expand to more than 4096 instances in total");
-        let ok = parse_xry_resolved_with_limit(
-            &many(4).split('\n').enumerate().map(|(i, t)| XryLine { text: t, file: None, line_no: i + 1 }).collect::<Vec<_>>(),
-            u64::MAX / 4,
-        )
-        .unwrap();
-        assert_eq!(ok.actions.len(), 4096);
+        assert_eq!(
+            err(&many(5)),
+            "the spec needs more than 4000000 CNF clauses per transition, the limit for specs with maps (counted \
+             before stopping: S=0 value exclusivity, F=0 frames, A=13104641 action exclusivity, B=0 \
+             guards/effects/trans/rules)"
+        );
+        let big = |t: &str| {
+            parse_xry_resolved_with_limit(
+                &t.split('\n').enumerate().map(|(i, t)| XryLine { text: t, file: None, line_no: i + 1 }).collect::<Vec<_>>(),
+                u64::MAX / 4,
+            )
+        };
+        assert_eq!(big(&many(5)).unwrap_err(), "indexed actions expand to more than 4096 instances in total");
+        assert_eq!(big(&many(4)).unwrap().actions.len(), 4096);
     }
 
     #[test]
@@ -3917,5 +4090,79 @@ mod tests {
             parse_xry_resolved_with_limit(&lines(&bmc(body)), 1_000_000_000_000).unwrap();
             assert_eq!(LAST_ESTIMATE.with(|l| l.get()), Some(want), "{body}");
         }
+    }
+
+    #[test]
+    fn map_estimate_stops_before_building() {
+        // S alone (8 cells of 1024 values) is over the limit: rejected before one-hot is built.
+        let eight: String = (0..8).map(|i| format!("map m{i} : a -> 0..1023\n")).collect();
+        let e = err(&bmc(&format!("{eight}forbid false\n")));
+        assert!(e.contains("counted before stopping: S=4190216 value exclusivity, F=0 frames, A=0 "), "{e}");
+        // Instances stop at the first one over the limit (A is 523777, each instance adds ~6000 to B).
+        let e = parse_xry_resolved_with_limit(
+            &lines(&bmc("set m : 0..1023\naction a(k in m): true => unchanged(m)\nforbid false\n")),
+            600_000,
+        )
+        .unwrap_err();
+        assert!(e.starts_with("the spec needs more than 600000 CNF clauses"), "{e}");
+    }
+
+    #[test]
+    fn map_deep_formula_is_a_spec_error_not_a_crash() {
+        let chain = vec!["next.m[a]"; 1050].join(" <-> ");
+        let text = format!("mode bmc\nsteps 1\nset m : a\naction a: true => {chain}\nforbid false\n");
+        let e = err(&text);
+        assert!(e.contains("A=1 action exclusivity, B=4000000 "), "{e}");
+        // Each node saturates at budget + 1; the rules are those of `_ast_cost`.
+        let lit = || BoolAst::Lit { positive: true, is_next: false, atom_idx: 0 };
+        let mut deep = lit();
+        for _ in 0..100_000 {
+            deep = BoolAst::Iff { lhs: Box::new(deep), rhs: Box::new(lit()), negated: false };
+        }
+        assert_eq!(ast_cost(&deep, 1000), 1001);
+        let small = BoolAst::Imp(Box::new(BoolAst::Not(Box::new(lit()))), Box::new(BoolAst::Or(vec![lit(), lit()])));
+        assert_eq!(ast_cost(&small, 1000), 1 + 1 + 3);
+        assert_eq!(ast_cost(&BoolAst::Iff { lhs: Box::new(small.clone()), rhs: Box::new(lit()), negated: false }, 1000), 2 + 2 * 6);
+        assert_eq!(ast_cost(&small, 3), 4);
+        // Dropping a 100000-deep Box chain recursively would overflow; unwind it by hand.
+        while let BoolAst::Iff { lhs, .. } = deep {
+            deep = *lhs;
+        }
+    }
+
+    #[test]
+    fn map_long_integer_keys_and_internal_names() {
+        let spec = parse_xry_spec(&bmc(&format!("set m : 0..1\nforbid m[{}1]\n", "0".repeat(4301)))).unwrap();
+        assert_eq!(lit_cells(&spec, &spec.forbids[0]), ["@0.1"]);
+        assert!(err(&bmc(&format!("set m : 0..1\nforbid m[{}]\n", "9".repeat(5000)))).contains("is out of range for map 'm'"));
+        let nines = "9".repeat(5000);
+        assert!(err(&bmc(&format!("set m : 0..{nines}\nforbid false\n")))
+            .contains(&format!("key range endpoint {nines} does not fit")));
+        let d = parse_xry_spec(&bmc("map m : a -> 0..2 = 0002\nforbid false\n")).unwrap();
+        let BoolAst::Lit { atom_idx, .. } = d.inits[0] else { panic!() };
+        assert_eq!(d.decls[0].atom_slots.iter().position(|s| *s == atom_idx), Some(2));
+        // Internal names written in a spec are rejected as written (never publicized), maps or not.
+        for (text, name) in [
+            (bmc("set m : a\nforbid @0.0\n"), "@0.0"),
+            (bmc("var x\nforbid @0.0\n"), "@0.0"),
+            (bmc("set m : a\naction @a0.0: true => true\nforbid false\n"), "@a0.0"),
+        ] {
+            assert_eq!(
+                err(&text),
+                format!("line 4: '{name}' is an internal name and cannot be written in a spec; write a map cell as `m[key]`")
+            );
+        }
+        assert_eq!(
+            err(&bmc("set m : 0..1\nforbid é[0]\n")),
+            "line 4: Unexpected token starting at 'é[0]' in 'é[0]'"
+        );
+        assert_eq!(
+            err(&bmc("set m : 0..1\nforbid aé[0]\n")),
+            "line 4: Unexpected token starting at 'aé[0]' in 'aé[0]'"
+        );
+        assert_eq!(err(&bmc("var a\nforbid aα\n")), "line 4: Unsupported literal or expression form 'aα'");
+        // A combining mark is not `str.isalnum()`: it ends the token.
+        assert_eq!(err(&bmc("var a\nforbid a\u{93e}\n")), "line 4: Unexpected character '\u{93e}' in expression 'a\u{93e}'");
+        assert!(py_isalnum('é') && py_isalnum('٣') && py_isalnum('Ⅻ') && !py_isalnum('\u{93e}') && !py_isalnum('\u{300}'));
     }
 }

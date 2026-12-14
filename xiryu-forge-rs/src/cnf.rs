@@ -493,60 +493,62 @@ impl Spec {
     }
 }
 
-/// Python `\d` for the purposes of [`publicize_text`]: ASCII digits, and (approximately) any
-/// non-ASCII numeric character. A match that contains a non-ASCII character is never a key of
-/// `public_names`, so the approximation only decides where a match ends, never what it maps to.
-fn py_digit(c: char) -> bool {
-    c.is_ascii_digit() || (!c.is_ascii() && c.is_numeric())
+/// Length of an internal name (`@a?[0-9]+\.[0-9]+`, greedy) starting at byte `at` of `text`.
+fn internal_name_len(text: &str, at: usize) -> Option<usize> {
+    let b = text.as_bytes();
+    if b.get(at) != Some(&b'@') {
+        return None;
+    }
+    let digits = |mut i: usize| -> usize {
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        i
+    };
+    let mut i = at + 1;
+    if b.get(i) == Some(&b'a') {
+        i += 1;
+    }
+    let d0 = i;
+    i = digits(i);
+    if i == d0 || b.get(i) != Some(&b'.') {
+        return None;
+    }
+    let d1 = i + 1;
+    i = digits(d1);
+    (i > d1).then_some(i - at)
 }
 
-/// Replace every internal map-cell / action-instance name (`@a?\d+\.\d+`) in `text` by its
-/// public name (mirrors `bmc_compiler.publicize_text`).
+/// The first internal name in `text` (`_INTERNAL_NAME_RE.search`).
+pub fn find_internal_name(text: &str) -> Option<&str> {
+    text.match_indices('@')
+        .find_map(|(at, _)| internal_name_len(text, at).map(|n| &text[at..at + n]))
+}
+
+/// Replace every internal map-cell / action-instance name (`@a?[0-9]+\.[0-9]+`, ASCII digits) in
+/// `text` by its public name (mirrors `bmc_compiler.publicize_text` / `_INTERNAL_NAME_RE`).
 pub fn publicize_text(text: &str, public_names: &BTreeMap<String, String>) -> String {
     if public_names.is_empty() || !text.contains('@') {
         return text.to_string();
     }
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0usize;
-    while i < chars.len() {
-        let (start, c) = chars[i];
-        if c == '@' {
-            let mut j = i + 1;
-            let try_from = |mut j: usize| -> Option<usize> {
-                let d0 = j;
-                while j < chars.len() && py_digit(chars[j].1) {
-                    j += 1;
-                }
-                if j == d0 || j >= chars.len() || chars[j].1 != '.' {
-                    return None;
-                }
-                j += 1;
-                let d1 = j;
-                while j < chars.len() && py_digit(chars[j].1) {
-                    j += 1;
-                }
-                (j > d1).then_some(j)
-            };
-            let mut end = None;
-            if j < chars.len() && chars[j].1 == 'a' {
-                end = try_from(j + 1);
-            }
-            if end.is_none() {
-                end = try_from(j);
-            }
-            if let Some(e) = end {
-                j = e;
-                let stop = chars.get(j).map_or(text.len(), |&(b, _)| b);
-                let m = &text[start..stop];
+    while let Some(off) = text[i..].find('@') {
+        let at = i + off;
+        out.push_str(&text[i..at]);
+        match internal_name_len(text, at) {
+            Some(n) => {
+                let m = &text[at..at + n];
                 out.push_str(public_names.get(m).map_or(m, String::as_str));
-                i = j;
-                continue;
+                i = at + n;
+            }
+            None => {
+                out.push('@');
+                i = at + 1;
             }
         }
-        out.push(c);
-        i += 1;
     }
+    out.push_str(&text[i..]);
     out
 }
 

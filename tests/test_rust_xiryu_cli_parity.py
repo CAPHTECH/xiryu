@@ -447,6 +447,8 @@ _MAP_VERDICT_SPECS = {
         "forbid m[9223372036854775807] and w[-512] and lo[-9223372036854775808]\n",
         1,
     ),
+    # 4301 zeros then 1 is key 1 (`_norm_int`, no int() on unbounded text).
+    "long_key": _map_bmc("set m : 0..1\nforbid m[" + "0" * 4301 + "1]\n"),
 }
 
 _MAP_ERROR_BODIES = (
@@ -487,6 +489,16 @@ _MAP_ERROR_BODIES = (
     "map m : 0..1023 -> bool\nmap u : 0..1023 -> bool\naction set(k in m): not m[k] => next.m[k]\n",
     "map m : 0..1023 -> 0..1\nmap n : 0..1023 -> 0..1\naction a(k in m): m[k] == 0 => next.m[k] == 1\n"
     "action b(k in m): m[k] == 1 => next.m[k] == 0\naction c(k in n): n[k] == 1 => next.n[k] == 0\n",
+    # Review fixes (3cab8ec): S over the limit before one-hot is built; a 1050-deep `<->` chain
+    # (iterative cost, saturated); internal names written in a spec (maps or not, and as an
+    # action name); a non-ASCII head before `[`; unbounded integer keys and range endpoints.
+    "".join(f"map m{i} : a -> 0..1023\n" for i in range(8)),
+    "set m : a\naction a: true => " + " <-> ".join(["next.m[a]"] * 1050) + "\n",
+    "set m : a\nforbid @0.0\n", "var x\nforbid @0.0\n", "set m : a\naction @a0.0: true => true\n",
+    "var x\nforbid x # @0.0 in a comment is fine\nbogus @a12.34 here\n",
+    "set m : 0..1\nforbid é[0]\n", "set m : 0..1\nforbid aé[0]\n", "var a\nforbid aα\n",
+    "set m : 0..1\nforbid m[" + "9" * 5000 + "]\n", "set m : 0.." + "9" * 5000 + "\n",
+    "map m : a -> 0..2 = " + "9" * 40 + "\n",
 )
 # Reference commit 481f10f (feat/issue119-phase1): no spaces around `..` in map ranges, and an enum value
 # that is also a map name is ambiguous. Compared three-way once this tree's bmc_compiler.py has that
@@ -541,7 +553,7 @@ class XryMapsCliParityTest(unittest.TestCase):
         return rs
 
     def test_verdicts_and_public_traces(self) -> None:
-        expect = {"verified": 0, "violation": 1, "vacuous": 3, "cti": 3, "lasso": 1, "edge_keys": 1}
+        expect = {"verified": 0, "violation": 1, "vacuous": 3, "cti": 3, "lasso": 1, "edge_keys": 1, "long_key": 1}
         with tempfile.TemporaryDirectory() as td:
             for name, text in _MAP_VERDICT_SPECS.items():
                 p = Path(td) / f"{name}.xry"
@@ -573,7 +585,14 @@ class XryMapsCliParityTest(unittest.TestCase):
             rs = self._assert_three_way(["check", *paths])
             self.assertEqual(rs.returncode, 2)
             self.assertEqual(rs.stdout.count("[xiryu] SPEC ERROR: "), len(specs), rs.stdout)
-            self.assertNotIn("@", rs.stdout)
+            # Internal names appear only where the spec itself wrote one (reported as written).
+            for line in rs.stdout.splitlines():
+                if "@" in line:
+                    self.assertIn("is an internal name and cannot be written in a spec", line)
+            self.assertIn("'@a0.0' is an internal name", rs.stdout)
+            self.assertIn("S=4190216 value exclusivity", rs.stdout)
+            self.assertIn("A=1 action exclusivity, B=4000000 ", rs.stdout)
+            self.assertIn("F=3475806 frames, A=523777 action exclusivity, B=1696 ", rs.stdout)
             for p in (paths[0], paths[21], paths[-1]):
                 rs = self._assert_three_way(["check", p])
                 self.assertEqual(rs.returncode, 2)
