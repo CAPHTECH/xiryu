@@ -1626,7 +1626,7 @@ class StaleForgeProtocolTest(unittest.TestCase):
                 "sys.exit(3)\n",
             )
             want = (
-                f"[xiryu] ERROR: {rust_bridge.STALE_FORGE_MSG} ({fake}: `--protocol` gave exit 0 and "
+                f"[xiryu] ERROR: {rust_bridge.STALE_FORGE_MSG} ({fake.resolve()}: `--protocol` gave exit 0 and "
                 f"'xiryu-forge protocol 8', expected '{rust_bridge.FORGE_PROTOCOL}')"
             )
             self.assertEqual(rust_bridge.FORGE_PROTOCOL, "xiryu-forge protocol 9")
