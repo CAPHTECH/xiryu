@@ -431,6 +431,13 @@ pub fn handle_meta_xry(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         Ok(s) => s,
         Err(m) => return err_json("spec", &m),
     };
+    // Mutation audit of maps is not supported yet (Issue #119); same text as `mutator.py`.
+    if !base_spec.maps.is_empty() {
+        return err_json(
+            "spec",
+            "`xiryu meta` does not support `map` / `set` declarations yet (Issue #119); use `xiryu check`",
+        );
+    }
 
     if check_liveness_support && !matches!(base_spec.mode, Mode::Ltl | Mode::LtlComplete) {
         return err_json(

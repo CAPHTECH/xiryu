@@ -720,6 +720,10 @@ pub fn check_antecedent_reachability(
         actions: base_spec.actions.clone(),
         justices: Vec::new(),
         compassions: Vec::new(),
+        maps: base_spec.maps.clone(),
+        public_names: base_spec.public_names.clone(),
+        action_origins: base_spec.action_origins.clone(),
+        init_origins: base_spec.init_origins.clone(),
     };
     let bmc_res = verify_spec(cfg, &bmc_probe)?;
     if bmc_res.status == "VIOLATION" {

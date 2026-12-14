@@ -304,6 +304,7 @@ impl Model {
             (spec, Some((decl, schema)), labels, names)
         } else {
             let spec = super::parse_xry_file(path)?;
+            tools::reject_maps(&spec, "structure")?;
             let labels = spec.actions.iter().map(|a| a.name.clone()).collect();
             let names = spec.decls.iter().map(|d| d.name.clone()).collect();
             (spec, None, labels, names)

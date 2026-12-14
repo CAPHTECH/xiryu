@@ -2,6 +2,7 @@
 //! Exact semantic mirror of `xiryu-forge/bmc_compiler.py` (untrusted frontend).
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
 
@@ -412,6 +413,141 @@ pub struct Spec {
     pub always_eventuallies: Vec<(BoolAst, BoolAst)>,
     pub justices: Vec<BoolAst>,
     pub compassions: Vec<(BoolAst, BoolAst)>,
+    /// Finite maps / sets (Issue #119), in declaration order. Empty for specs without `map` / `set`
+    /// and for specs decoded from the forge protocol (which carries only the expanded variables).
+    pub maps: Vec<MapInfo>,
+    /// internal name -> public name, for map cells (`@3.2` -> `m[k]`) and indexed-action instances
+    /// (`@a1.0` -> `lock(alice)`) only; every other variable or action name is already public.
+    pub public_names: BTreeMap<String, String>,
+    /// internal action name -> origin, for indexed-action instances.
+    pub action_origins: BTreeMap<String, ActionOrigin>,
+    /// Parallel to `inits` when built by the `.xry` parser: `None` for an `init` line, else the
+    /// map whose `= <default>` produced it.
+    pub init_origins: Vec<Option<InitOrigin>>,
+}
+
+/// A map key: an integer (normalized, `m[007]` is key 7) or a label (`m[007]` is the label `007`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MapKey {
+    Int(i64),
+    Label(String),
+}
+
+impl std::fmt::Display for MapKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MapKey::Int(n) => write!(f, "{n}"),
+            MapKey::Label(s) => f.write_str(s),
+        }
+    }
+}
+
+/// A `map` / `set` declaration (mirrors `bmc_compiler.MapInfo`). Each key is one ordinary variable
+/// (a *cell*) whose internal name is `@<decl_index>.<key_index>` and public name `name[key]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapInfo {
+    pub name: String,
+    pub decl_index: usize,
+    pub is_set: bool,
+    /// All `Int` or all `Label`, in declaration order.
+    pub keys: Vec<MapKey>,
+    pub value_kind: DeclKind,
+    /// As `Decl::values` (empty for bool values).
+    pub values: Vec<Val>,
+    /// Internal cell names, parallel to `keys`.
+    pub cells: Vec<String>,
+    pub line_no: usize,
+    pub file: Option<String>,
+}
+
+impl MapInfo {
+    pub fn int_keys(&self) -> bool {
+        matches!(self.keys.first(), Some(MapKey::Int(_)))
+    }
+    pub fn public(&self, key_index: usize) -> String {
+        format!("{}[{}]", self.name, self.keys[key_index])
+    }
+}
+
+/// Origin of an indexed-action instance (`bmc_compiler.Spec.action_origins`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionOrigin {
+    pub template: String,
+    pub key: MapKey,
+    pub line_no: usize,
+    pub file: Option<String>,
+}
+
+/// Origin of an initial condition built from a map default (`("default", map, line_no, file)`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InitOrigin {
+    pub map: String,
+    pub line_no: usize,
+    pub file: Option<String>,
+}
+
+impl Spec {
+    /// The public spelling of a variable or action name of this spec.
+    pub fn public_name<'a>(&'a self, name: &'a str) -> &'a str {
+        self.public_names.get(name).map_or(name, String::as_str)
+    }
+}
+
+/// Python `\d` for the purposes of [`publicize_text`]: ASCII digits, and (approximately) any
+/// non-ASCII numeric character. A match that contains a non-ASCII character is never a key of
+/// `public_names`, so the approximation only decides where a match ends, never what it maps to.
+fn py_digit(c: char) -> bool {
+    c.is_ascii_digit() || (!c.is_ascii() && c.is_numeric())
+}
+
+/// Replace every internal map-cell / action-instance name (`@a?\d+\.\d+`) in `text` by its
+/// public name (mirrors `bmc_compiler.publicize_text`).
+pub fn publicize_text(text: &str, public_names: &BTreeMap<String, String>) -> String {
+    if public_names.is_empty() || !text.contains('@') {
+        return text.to_string();
+    }
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        let (start, c) = chars[i];
+        if c == '@' {
+            let mut j = i + 1;
+            let try_from = |mut j: usize| -> Option<usize> {
+                let d0 = j;
+                while j < chars.len() && py_digit(chars[j].1) {
+                    j += 1;
+                }
+                if j == d0 || j >= chars.len() || chars[j].1 != '.' {
+                    return None;
+                }
+                j += 1;
+                let d1 = j;
+                while j < chars.len() && py_digit(chars[j].1) {
+                    j += 1;
+                }
+                (j > d1).then_some(j)
+            };
+            let mut end = None;
+            if j < chars.len() && chars[j].1 == 'a' {
+                end = try_from(j + 1);
+            }
+            if end.is_none() {
+                end = try_from(j);
+            }
+            if let Some(e) = end {
+                j = e;
+                let stop = chars.get(j).map_or(text.len(), |&(b, _)| b);
+                let m = &text[start..stop];
+                out.push_str(public_names.get(m).map_or(m, String::as_str));
+                i = j;
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
 }
 
 /// `depth`: JSON nesting of the list's items (owner object + 2).
@@ -682,6 +818,10 @@ impl Spec {
             always_eventuallies,
             justices,
             compassions,
+            maps: Vec::new(),
+            public_names: BTreeMap::new(),
+            action_origins: BTreeMap::new(),
+            init_origins: Vec::new(),
         })
     }
 }
