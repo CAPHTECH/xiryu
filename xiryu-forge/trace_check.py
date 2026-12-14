@@ -1,7 +1,8 @@
 """Pure-Python runtime trace conformance checker (`xiryu.py trace check`) for `.xry` specs."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
 import json
 import os
 from pathlib import Path
@@ -1162,6 +1163,47 @@ def _build_steps_report(
     return out
 
 
+def _public_view(spec: bc.Spec) -> SimpleNamespace:
+    """The declarations of `spec` under their public names (`m[alice]`), for the `--from-cex`
+    parser, which reads what `check` printed."""
+    return SimpleNamespace(decls=tuple(replace(d, name=bc.public_name(spec, d.name)) for d in spec.decls))
+
+
+class _InternalNameError(runner.XiryuError):
+    """An internal name written in the input: reported as written, never publicized."""
+
+
+def _to_internal(parsed: _ParsedTrace, spec: bc.Spec) -> _ParsedTrace:
+    """Entry conversion (Issue #119): the trace names map cells and indexed-action instances by
+    their public names; the checker works on internal names. An internal name written in the
+    trace is not a name of the spec."""
+    pub = spec.public_names
+    to_int = {v: k for k, v in pub.items()}
+
+    def conv(name: str, what: str, t: int) -> str:
+        if name in pub:
+            raise _InternalNameError(f"step {t}: undeclared {what} {name!r}")
+        return to_int.get(name, name)
+
+    steps = []
+    for t, (state, act) in enumerate(parsed.steps):
+        state = {conv(k, "variable", t): v for k, v in state.items()}
+        steps.append((state, None if act is None else conv(act, "action", t)))
+    return _ParsedTrace(tuple(steps), parsed.loop_start)
+
+
+def _to_public(report: dict[str, Any], spec: bc.Spec) -> dict[str, Any]:
+    """Exit conversion (Issue #119): action names and messages in public names."""
+    pub = spec.public_names
+    for step in report.get("steps") or []:
+        if step.get("action") is not None:
+            step["action"] = pub.get(step["action"], step["action"])
+    diag = report.get("diagnostic")
+    if diag and isinstance(diag.get("detail"), str):
+        diag["detail"] = bc.publicize_text(diag["detail"], pub)
+    return report
+
+
 def check_trace(
     spec_text: str,
     trace_text: str,
@@ -1180,6 +1222,30 @@ def check_trace(
         raise
     except (ValueError, IndexError, KeyError) as e:
         raise bc.XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
+    if not spec.public_names:
+        return _check_trace(spec_text, trace_text, resolved_lines, spec, base_dir, source_name, fmt,
+                            expect_violation, check_init)
+    try:
+        report = _check_trace(spec_text, trace_text, resolved_lines, spec, base_dir, source_name, fmt,
+                              expect_violation, check_init)
+    except _InternalNameError as e:
+        raise runner.XiryuError(str(e)) from None
+    except runner.XiryuError as e:
+        raise type(e)(bc.publicize_text(str(e), spec.public_names)) from None
+    return _to_public(report, spec)
+
+
+def _check_trace(
+    spec_text: str,
+    trace_text: str,
+    resolved_lines: list,
+    spec: bc.Spec,
+    base_dir: Path | None,
+    source_name: str | None,
+    fmt: str,
+    expect_violation: bool,
+    check_init: bool,
+) -> dict[str, Any]:
     prop_meta = mutator._extract_xry_properties(resolved_lines)
     annotations = annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
 
@@ -1188,9 +1254,11 @@ def check_trace(
     elif fmt == "jsonl":
         parsed = _parse_jsonl_trace(trace_text)
     elif fmt == "cex":
-        parsed = _parse_cex_trace(trace_text, spec)
+        parsed = _parse_cex_trace(trace_text, _public_view(spec) if spec.public_names else spec)
     else:
         raise runner.XiryuError(f"unsupported trace format {fmt!r}")
+    if spec.public_names:
+        parsed = _to_internal(parsed, spec)
 
     states, input_actions, loop_start = _validate_states_and_actions(
         parsed, spec, expect_violation=expect_violation

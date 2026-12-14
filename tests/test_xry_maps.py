@@ -343,6 +343,77 @@ class EndToEndTest(unittest.TestCase):
         text = bmc("map m : 007 | 7 -> bool = false\naction t: true => next.m[7]\nforbid m[007]\n", 3)
         self.assertEqual(result_line(self.check(text).stdout), "VERIFIED")
 
+    def test_trace_check_round_trip_in_public_names(self):
+        bad = self.LOCKS.replace(" and not busy =>", " =>").replace(" and next.busy\n", "\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = Path(tmp) / "spec.xry"
+            spec.write_text(bad)
+            cex = Path(tmp) / "cex.txt"
+            cex.write_text(run_cli("check", str(spec)).stdout)
+            r = run_cli("trace", "check", str(spec), "--from-cex", str(cex))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("PROPERTY_VIOLATED", r.stdout)
+            rec = json.loads(run_cli("check", "--json", str(spec)).stdout)["results"][0]
+            self.assertEqual([v["kind"] for v in rec["violated"]], ["forbid"])
+            cells = ("alice", "bob", "carol")
+
+            def state(*on):
+                return {**{f"locked[{c}]": c in on for c in cells}, "busy": False}
+
+            steps = [{"state": state()}, {"state": state("alice"), "action": "lock(alice)"},
+                     {"state": state("alice", "bob")}]
+            tj = Path(tmp) / "t.json"
+            tj.write_text(json.dumps({"steps": steps}))
+            r = run_cli("trace", "check", "--json", str(spec), str(tj))
+            rep = json.loads(r.stdout)
+            self.assertEqual(rep["status"], "PROPERTY_VIOLATED", r.stdout + r.stderr)
+            self.assertEqual([s["action"] for s in rep["steps"]], [None, "lock(alice)", "lock(bob)"])
+            self.assertEqual(rep["steps"][2]["inferred"], True)
+            # A wrong explicit action: the diagnostic names the instance publicly.
+            steps[2]["action"] = "lock(carol)"
+            tj.write_text(json.dumps({"steps": steps}))
+            r = run_cli("trace", "check", str(spec), str(tj))
+            self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+            self.assertIn("`lock(carol)` effect", r.stdout)
+            # Internal names are not names of the spec, for states and actions alike.
+            steps[2]["action"] = "@a0.2"
+            tj.write_text(json.dumps({"steps": steps}))
+            r = run_cli("trace", "check", str(spec), str(tj))
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("undeclared action '@a0.2'", r.stderr)
+            del steps[2]["action"]
+            steps[0]["state"]["@0.0"] = steps[0]["state"].pop("locked[alice]")
+            tj.write_text(json.dumps({"steps": steps}))
+            r = run_cli("trace", "check", str(spec), str(tj))
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("undeclared variable '@0.0'", r.stderr)
+
+    def test_commands_without_map_support_stop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = Path(tmp) / "spec.xry"
+            spec.write_text(self.LOCKS)
+            empty = Path(tmp) / "empty.txt"
+            empty.write_text("")
+            lcov = Path(tmp) / "a.lcov"
+            lcov.write_text(f"SF:{Path(tmp) / 'a.py'}\nDA:1,1\nend_of_record\n")
+            obs = Path(tmp) / "obs.toml"
+            obs.write_text("")
+            trace = Path(tmp) / "t.json"
+            trace.write_text('{"steps": []}')
+            s = str(spec)
+            for name, argv in {
+                "meta": ["meta", s],
+                "structure": ["structure", s],
+                "refine": ["refine", s, s, str(empty)],
+                "conformance": ["conformance", "--export-contracts", str(Path(tmp) / "c.json"), s],
+                "trace refine": ["trace", "refine", s, str(obs), str(trace)],
+                "trace attest": ["trace", "attest", s, str(obs), str(trace), "--lcov", str(lcov)],
+            }.items():
+                with self.subTest(command=name):
+                    r = run_cli(*argv)
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertIn(f"`xiryu {name}` does not support `map` / `set` declarations yet", r.stdout + r.stderr)
+
     def test_spec_error_exit_code(self):
         r = self.check(bmc("map m : a -> bool\nforbid m[b]\n"))
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)

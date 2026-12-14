@@ -2147,14 +2147,17 @@ def certify_failure(
 
 
 # ------------------------------------------------------------------ Driver / report
-def _load_spec(spec_text: str, base_dir: Path | None, source_name: str | None) -> bc.Spec:
+def _load_spec(spec_text: str, base_dir: Path | None, source_name: str | None,
+               command: str = "trace refine") -> bc.Spec:
     try:
         resolved = bc.resolve_includes(spec_text, base_dir=base_dir, source_name=source_name)
-        return bc.parse_resolved(resolved)
+        spec = bc.parse_resolved(resolved)
     except bc.XrySpecError:
         raise
     except (ValueError, IndexError, KeyError) as e:
         raise bc.XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
+    bc.reject_maps(spec, command)
+    return spec
 
 
 def load_declarative_spec(spec_path: Path, domain: str) -> tuple[bc.Spec, Any]:

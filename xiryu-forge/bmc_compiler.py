@@ -216,6 +216,14 @@ class Spec:
     init_origins: list = field(default_factory=list)
 
 
+def reject_maps(spec: "Spec", command: str) -> None:
+    """Fail closed in a command that does not handle maps yet (Issue #119): exit 2, no verdict."""
+    if spec.maps:
+        raise XrySpecError(
+            f"`xiryu {command}` does not support `map` / `set` declarations yet (Issue #119); use `xiryu check`"
+        )
+
+
 def public_name(spec: "Spec", name: str) -> str:
     """The public spelling of a variable or action name of `spec`."""
     return spec.public_names.get(name, name)

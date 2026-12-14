@@ -556,12 +556,12 @@ def attest(
     # Parse every input before any verdict: a broken LCOV is exit 2 whatever the traces say.
     parsed = [(name, parse_lcov(text, name)) for name, text in lcovs]
     coverage = merge_coverage(parsed, src_root=src_root, path_maps=path_maps)
+    spec = trace_refine._load_spec(spec_text, base_dir, source_name, "trace attest")
     refine_report = trace_refine.check_traces(
         spec_text, obs_text, traces,
         base_dir=base_dir, source_name=source_name, obs_name=obs_name, jsonl=jsonl, check_init=check_init,
     )
     anns = annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
-    spec = trace_refine._load_spec(spec_text, base_dir, source_name)
     action_names = [a.name for a in spec.actions]
 
     refinement = {
