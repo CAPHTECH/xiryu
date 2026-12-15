@@ -172,7 +172,7 @@ def flag_problems(block: str, help_texts: dict[str, str]) -> list[str]:
 SECTION1_COMMANDS = ("check", "meta", "structure", "refine", "prove", "forge", "trace check")
 # The option groups of the argparse parsers of the commands that left xiryu.py in Issue #137 P2b (native only), frozen
 # from xiryu.py at 1a53109 (`<cmd> --help`, one tuple per action). The native binary prints only a usage line for them;
-# `native_usage_problems` checks that each group still has a spelling in it.
+# `native_usage_problems` checks that each group still has a spelling in it, and that the line has no other flag.
 NATIVE_ONLY_OPTION_GROUPS = {
     "meta": [("--domain",), ("--depth",), ("--auto-steps",), ("--jobs",), ("--strict",), ("--verify-mutants-tv",),
              ("--no-reachability",), ("--check-properties", "--strengthen-properties"), ("--traceability",),
@@ -220,9 +220,11 @@ def section1_rows(text: str) -> dict[str, str]:
     return rows
 
 
-def native_usage_problems(help_texts: dict[str, str]) -> list[str]:
-    """Each frozen option group of a native-only command has a spelling in the native `usage:` line."""
+def native_usage_problems(help_texts: dict[str, str], text: str) -> list[str]:
+    """Each frozen option group of a native-only command has a spelling in the native `usage:` line, and each flag of
+    that line (but `-h`) is in a frozen group or in the command's section 1 row of the skill `text`."""
     problems = []
+    rows = section1_rows(text)
     for cmd, groups in NATIVE_ONLY_OPTION_GROUPS.items():
         usage = set(_FLAG.findall(help_texts[cmd].split("\n\n", 1)[0]))
         if not usage:
@@ -230,6 +232,9 @@ def native_usage_problems(help_texts: dict[str, str]) -> list[str]:
         for g in groups:
             if not usage & set(g):
                 problems.append(f"native `{cmd} --help` usage lacks {' / '.join(g)}")
+        known = {o for g in groups for o in g} | set(_FLAG.findall(rows.get(cmd, ""))) | {"-h", "--help"}
+        for flag in sorted(usage - known):
+            problems.append(f"native `{cmd} --help` usage has {flag}, which is neither documented nor frozen")
     return problems
 
 
@@ -366,10 +371,16 @@ class SkillContractTest(unittest.TestCase):
 
     def test_section1_flags_match_parsers(self):
         self.assertEqual(section1_flag_problems(self.text, self.help_section1), [])
-        self.assertEqual(native_usage_problems(self.help_section1), [])
+        self.assertEqual(native_usage_problems(self.help_section1, self.text), [])
         # A dropped option in the native usage line is caught.
         broken = dict(self.help_section1, meta=self.help_section1["meta"].replace("[--jobs N] ", ""))
-        self.assertEqual(native_usage_problems(broken), ["native `meta --help` usage lacks --jobs"])
+        self.assertEqual(native_usage_problems(broken, self.text), ["native `meta --help` usage lacks --jobs"])
+        # So is a native option that the skill does not document (Codex review of #144).
+        broken = dict(self.help_section1, meta=self.help_section1["meta"].replace("[--jobs N] ", "[--jobs N] [--undocumented] "))
+        self.assertEqual(
+            native_usage_problems(broken, self.text),
+            ["native `meta --help` usage has --undocumented, which is neither documented nor frozen"],
+        )
 
     def test_examples_run_as_documented(self):
         blocks = example_blocks(self.block)

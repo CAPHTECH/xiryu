@@ -249,10 +249,9 @@ pub(super) fn cmd_structure(args: &[String]) -> ExitCode {
         Err(_) => unreachable!(),
     };
     if let Some(domain) = &options.domain {
-        if !tools::is_declarative_domain_arg(domain) {
-            if !tools::is_python_domain_dir(domain) {
-                return tools::unknown_domain_err(domain).print_and_exit();
-            }
+        // A bare name means the checkout's Python DSFL first, as in native `check`, so a local `./NAME/domain.toml`
+        // cannot shadow it; a qualified path (`./NAME`, `x.toml`) still selects that schema.
+        if !tools::looks_like_schema_path(domain) && tools::is_python_domain_dir(domain) {
             // Issue #137 P2c: the Python structure auditor is gone. Audit the .xry that `check --domain`
             // lowers (gated and translation-validated there) instead.
             return CliErr::msg(format!(
@@ -261,23 +260,28 @@ pub(super) fn cmd_structure(args: &[String]) -> ExitCode {
             ))
             .print_and_exit();
         }
-    }
-    match audit(options) {
-        Ok((code, lines)) => {
-            for line in lines {
-                println!("{line}")
-            }
-            ExitCode::from(code)
+        if !tools::is_declarative_domain_arg(domain) {
+            return tools::unknown_domain_err(domain).print_and_exit();
         }
-        Err(Error::Cli(e)) => e.print_and_exit(),
+    }
+    let (code, stdout, stderr) = render(audit(options));
+    print!("{stdout}");
+    eprint!("{stderr}");
+    ExitCode::from(code)
+}
+
+/// What `structure` writes for an audit result: (exit code, stdout, stderr). Each stream is built whole before it
+/// is written (see `tools::print_check_result_opts`).
+fn render(res: Result<(u8, Vec<String>)>) -> (u8, String, String) {
+    match res {
+        Ok((code, lines)) => (code, lines.iter().map(|l| format!("{l}\n")).collect(), String::new()),
+        Err(Error::Cli(e)) => (2, String::new(), format!("{}\n", e.line())),
         Err(Error::Rejected(msg)) => {
-            // Built whole before it is written (see `tools::print_check_result_opts`).
             let mut text = String::from("[structure] Result: REJECTED\n");
             if !msg.is_empty() {
                 text.push_str(&format!("[structure] Detail: {}\n", tools::one_line(&msg)));
             }
-            print!("{text}");
-            ExitCode::from(4)
+            (4, text, String::new())
         }
     }
 }
@@ -305,7 +309,7 @@ struct Model {
     rule_start: usize,
 }
 impl Model {
-    fn load(o: &Options) -> Result<Self> {
+    fn load(o: &Options, tv: &TvFn<'_>) -> Result<Self> {
         let path = Path::new(&o.path);
         let cfg = SolverConfig {
             cadical: tools::find_cadical()?,
@@ -338,7 +342,7 @@ impl Model {
                 parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)).map_err(CliErr::spec)?;
             let sem = xiryu_decl_semantics::build_semantics(&decl)
                 .map_err(|e| CliErr::spec(e.message))?;
-            tv_gate(validate_translation(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?, &o.path)?;
+            tv_gate(tv(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?, &o.path)?;
             // Exclude the implicit stutter only after TV. A stutter-only domain has no user transitions.
             let mut labels = Vec::new();
             let mut actions = Vec::new();
@@ -1992,8 +1996,16 @@ impl Model {
         Err("structure: SAT witness has no matching action".into())
     }
 }
+/// The 1-step translation validation `Model::load` runs on a `--domain` spec: `validate_translation`, or a stand-in
+/// in tests.
+type TvFn<'a> = dyn Fn(&SolverConfig, &BSemantics, &Spec) -> std::result::Result<crate::tv::TvOutput, SolveError> + 'a;
+
 fn audit(o: Options) -> Result<(u8, Vec<String>)> {
-    let m = Model::load(&o)?;
+    audit_with(o, &validate_translation)
+}
+
+fn audit_with(o: Options, tv: &TvFn<'_>) -> Result<(u8, Vec<String>)> {
+    let m = Model::load(&o, tv)?;
     let actions = m.select(&o)?;
     let terminal = make_or(
         o.terminals
@@ -2103,48 +2115,59 @@ fn audit(o: Options) -> Result<(u8, Vec<String>)> {
 mod tests {
     use super::{canonical_ref_key, split_top_level};
 
-    /// The TV-failure branch (Issue #137 P2c; its Python test mocked `validate_translation`): the real declarative
-    /// lowering of a spec, then real `validate_translation` against a Path A `.xry` that lost its actions. The
-    /// correspondence check fails before any solver runs, so no solver or kernel is needed.
+    /// The TV-failure branch (Issue #137 P2c; its Python test mocked `validate_translation` under
+    /// `audit_structure`): the real audit path (`audit_with` -> `Model::load` -> `tv_gate`, then `render`, which
+    /// `cmd_structure` writes) with a TV stand-in that returns a real `FAIL` (real `validate_translation` against
+    /// a Path A spec that lost its actions; the correspondence check fails before any solver runs). Nothing is
+    /// audited: no `[structure]` line, `[xiryu] ERROR` on stderr, exit 2.
     #[test]
-    fn declarative_tv_failure_is_an_error_and_audits_nothing() {
+    fn declarative_tv_failure_stops_the_audit_with_an_error() {
         use super::*;
-        let tdir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../xiryu-forge/declarative_templates");
-        let schema = load_declarative_schema_from_source(
-            &tools::resolve_schema_source_arg("state_machine"),
-            None,
-            Some(tdir.as_path()),
-        )
-        .unwrap();
-        let decl = parse_declarative_spec(
-            &schema,
-            "states s0, s1\ninitial s0\ntransition go: s0 -> s1\nforbid false\n",
-            &ParseOptions::default(),
-        )
-        .unwrap();
-        let mut spec = parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)).unwrap();
-        let sem = sem_object_to_tv(&xiryu_decl_semantics::build_semantics(&decl).unwrap()).unwrap().0;
-        let cfg = SolverConfig {
-            cadical: "no-cadical".into(),
-            kernel: "no-kernel".into(),
-            threads: 1,
-            skip_protocol_check: true,
-            cancel: None,
-            parent_cancel: None,
-        };
-        spec.actions.clear();
-        let tv = validate_translation(&cfg, &sem, &spec).unwrap();
-        assert_eq!(tv.status, "FAIL");
-        let reason = tv.reason.clone();
-        match tv_gate(tv, "ok.dsl") {
-            // `CliErr::Msg` prints `[xiryu] ERROR: <msg>` and exits 2.
-            Err(Error::Cli(tools::CliErr::Msg(m))) => {
-                assert_eq!(m, format!("translation validation did not complete on ok.dsl: {reason}"))
-            }
-            Err(Error::Cli(e)) => panic!("not an ERROR (exit 2): {e:?}"),
-            Err(Error::Rejected(m)) => panic!("a TV FAIL must not be REJECTED: {m}"),
-            Ok(()) => panic!("a TV FAIL must stop the audit"),
+        use std::cell::{Cell, RefCell};
+        if tools::find_cadical().is_err() || tools::find_kernel("XIRYU_KERNEL", "xiryu-kernel").is_err() {
+            assert!(
+                std::env::var_os("CI").is_none() && std::env::var_os("XIRYU_REQUIRE_CADICAL").is_none(),
+                "cadical / xiryu-kernel not found in CI"
+            );
+            return;
         }
+        let dir = std::env::temp_dir().join(format!("xiryu-structure-tv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ok.dsl");
+        std::fs::write(&path, "states s0, s1\ninitial s0\ntransition go: s0 -> s1\nforbid false\n").unwrap();
+        let path_s = path.to_string_lossy().into_owned();
+        let args: Vec<String> = ["--domain", "state_machine", path_s.as_str()].iter().map(|s| s.to_string()).collect();
+        let calls = Cell::new(0);
+        let reason = RefCell::new(String::new());
+        let failing = |cfg: &SolverConfig, sem: &BSemantics, spec: &Spec| {
+            calls.set(calls.get() + 1);
+            let mut broken = spec.clone();
+            broken.actions.clear();
+            let out = validate_translation(cfg, sem, &broken)?;
+            assert_eq!(out.status, "FAIL");
+            *reason.borrow_mut() = out.reason.clone();
+            Ok(out)
+        };
+        let (code, stdout, stderr) = render(audit_with(parse(&args).ok().expect("options parse"), &failing));
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(calls.get(), 1);
+        assert_eq!((code, stdout.as_str()), (2, ""), "{stderr}");
+        assert_eq!(
+            stderr,
+            format!("[xiryu] ERROR: translation validation did not complete on {path_s}: {}\n", reason.borrow())
+        );
+
+        // The same path with the real `validate_translation` audits the spec (the stand-in is the only change).
+        let (code, stdout, stderr) = {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(&path, "states s0, s1\ninitial s0\ntransition go: s0 -> s1\nforbid false\n").unwrap();
+            let r = render(audit_with(parse(&args).ok().expect("options parse"), &validate_translation));
+            std::fs::remove_dir_all(&dir).ok();
+            r
+        };
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        assert!(stdout.contains("(domain: state_machine, 1-step DRAT TV: PASS)"), "{stdout}");
+        assert!(stdout.ends_with("[structure] Result: PASS\n"), "{stdout}");
     }
 
     #[test]

@@ -44,11 +44,15 @@ impl CliErr {
     pub fn msg(msg: impl Into<String>) -> Self {
         Self::Msg(msg.into())
     }
-    pub fn print_and_exit(&self) -> ExitCode {
+    /// The stderr line `print_and_exit` writes (without the newline).
+    pub fn line(&self) -> String {
         match self {
-            CliErr::Spec(m) => eprintln!("[xiryu] SPEC ERROR: {}", one_line(m)),
-            CliErr::Msg(m) => eprintln!("[xiryu] ERROR: {}", one_line(m)),
+            CliErr::Spec(m) => format!("[xiryu] SPEC ERROR: {}", one_line(m)),
+            CliErr::Msg(m) => format!("[xiryu] ERROR: {}", one_line(m)),
         }
+    }
+    pub fn print_and_exit(&self) -> ExitCode {
+        eprintln!("{}", self.line());
         ExitCode::from(2)
     }
 }
@@ -675,7 +679,7 @@ pub fn run_llm(llm_cmd: &[String], prompt: &str) -> Result<String, CliErr> {
     Ok(stdout)
 }
 
-fn looks_like_schema_path(domain: &str) -> bool {
+pub fn looks_like_schema_path(domain: &str) -> bool {
     domain.ends_with(".toml") || domain.contains('/') || domain.contains('\\')
 }
 

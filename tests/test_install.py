@@ -211,9 +211,13 @@ class InstallScriptTest(unittest.TestCase):
             k_bin.write_text("#!/bin/sh\necho 'xiryu-kernel protocol 2'\n", encoding="utf-8")
             tt_bin.write_text("#!/bin/sh\necho 'xiryu-tt protocol 2'\n", encoding="utf-8")
             fg_bin.write_text("#!/bin/sh\necho 'xiryu-forge protocol 9'\n", encoding="utf-8")
+            # The native `xiryu` is mandatory (no `python3 xiryu.py` wrapper since Issue #137 P2b).
+            cli_bin = stage / "xiryu"
+            cli_bin.write_text("#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then echo 'xiryu 0.3.5'; fi\n", encoding="utf-8")
             os.chmod(k_bin, 0o755)
             os.chmod(tt_bin, 0o755)
             os.chmod(fg_bin, 0o755)
+            os.chmod(cli_bin, 0o755)
 
             archive_name = f"xiryu-kernels-{plat}.tar.gz"
             archive_path = rel_dir / archive_name
@@ -225,6 +229,7 @@ class InstallScriptTest(unittest.TestCase):
             forge_archive_path = rel_dir / forge_archive_name
             with tarfile.open(forge_archive_path, "w:gz") as tf:
                 tf.add(fg_bin, arcname="xiryu-forge")
+                tf.add(cli_bin, arcname="xiryu")
 
             digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
             forge_digest = hashlib.sha256(forge_archive_path.read_bytes()).hexdigest()
@@ -386,7 +391,8 @@ class InstallScriptTest(unittest.TestCase):
             self.assertIn(f_archive, p_missing.stderr)
             self.assertFalse((checkout / "xiryu-forge-rs/target/release/xiryu-forge").exists())
 
-            # 4. Legacy v0.3.0/v0.3.1 manifest without xiryu-forge entry -> installs kernels cleanly & warns
+            # 4. Legacy v0.3.0/v0.3.1 manifest without xiryu-forge entry -> installs kernels, warns, then fails
+            #    closed: no native `xiryu`, and the `python3 xiryu.py` wrapper is gone (Issue #137 P2b).
             shutil.rmtree(checkout / "xiryu-kernel/target")
             (rel_dir / "SHA256SUMS.txt").write_text(f"{k_digest}  {k_archive}\n", encoding="utf-8")
             p_legacy = subprocess.run(
@@ -396,8 +402,10 @@ class InstallScriptTest(unittest.TestCase):
                 capture_output=True,
                 text=True,
             )
-            self.assertEqual(p_legacy.returncode, 0, p_legacy.stdout + p_legacy.stderr)
+            self.assertEqual(p_legacy.returncode, 1, p_legacy.stdout + p_legacy.stderr)
             self.assertIn("No prebuilt xiryu-forge entry", p_legacy.stderr)
+            self.assertIn("Native xiryu binary not found at", p_legacy.stderr)
+            self.assertFalse((prefix / "bin" / "xiryu").exists())
             self.assertTrue((checkout / "xiryu-kernel/target/release/xiryu-kernel").is_file())
             self.assertTrue((checkout / "xiryu-kernel/target/release/xiryu-tt").is_file())
             self.assertFalse((checkout / "xiryu-forge-rs/target/release/xiryu-forge").exists())
@@ -627,6 +635,38 @@ class InstallScriptTest(unittest.TestCase):
             self.assertNotEqual(bad.returncode, 0, bad.stdout + bad.stderr)
             self.assertIn("incomplete binary archive", bad.stderr)
             self.assertFalse((k_out / "xiryu-kernel").exists())
+
+    def test_failed_native_build_fails_the_install(self) -> None:
+        """A failed `cargo build` of xiryu-forge-rs is fatal: no `python3 xiryu.py` wrapper (Issue #137 P2b)."""
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            checkout = td_path / "checkout"
+            self._prepare_prebuilt_checkout(checkout)
+            fake_bin = td_path / "fake_bin"
+            fake_bin.mkdir()
+            cargo = fake_bin / "cargo"
+            # Builds the kernel, fails on xiryu-forge-rs.
+            cargo.write_text(
+                "#!/bin/sh\ncase \"$(pwd)\" in */xiryu-forge-rs) echo 'error: fake build failure' >&2; exit 101;; esac\n"
+                "mkdir -p target/release\nexit 0\n",
+                encoding="utf-8",
+            )
+            os.chmod(cargo, 0o755)
+            prefix = td_path / "prefix"
+            env = {**os.environ, "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}"}
+            proc = subprocess.run(
+                ["sh", str(checkout / "install.sh"), "--prefix", str(prefix), "--build-from-source"],
+                cwd=checkout,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn(
+                "[xiryu-install] ERROR: Building the native xiryu binary (xiryu-forge-rs) failed; there is no pure-Python fallback",
+                proc.stderr,
+            )
+            self.assertFalse((prefix / "bin" / "xiryu").exists())
 
     def test_install_ps1_exists_and_declares_prebuilt_contract(self) -> None:
         ps1 = REPO / "install.ps1"

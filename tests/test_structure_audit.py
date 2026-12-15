@@ -240,6 +240,25 @@ class SoundnessGatesTest(unittest.TestCase):
                 self.assertEqual(proc_py.stdout, "")
                 self.assertEqual(proc_py.stderr, _python_dsfl_refusal(dom))
 
+    def test_local_schema_cannot_shadow_a_python_dsfl_name(self) -> None:
+        """Codex review of #144: a bare `--domain approval_flow` is the checkout's Python DSFL (refused) even when the
+        working directory has `approval_flow/domain.toml`, as in native `check`; `./approval_flow` selects that local
+        schema and is audited."""
+        work = self.tmp / "shadow"
+        (work / "approval_flow").mkdir(parents=True)
+        (work / "approval_flow" / "domain.toml").write_text(
+            (REPO / "xiryu-forge" / "declarative_templates" / "state_machine.toml").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        _write_file(work, "ok.dsl", "states s0, s1\ninitial s0\ntransition go: s0 -> s1\nforbid false\n")
+        env = {**os.environ, "XIRYU_HOME": str(REPO)}
+        bare = run_xiryu("structure", "--domain", "approval_flow", "ok.dsl", env=env, cwd=work)
+        self.assertEqual((bare.returncode, bare.stdout), (2, ""), bare.stderr)
+        self.assertEqual(bare.stderr, _python_dsfl_refusal("approval_flow"))
+        local = run_xiryu("structure", "--domain", "./approval_flow", "--checks", "none", "ok.dsl", env=env, cwd=work)
+        self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
+        self.assertEqual(result_line(local.stdout, STRUCTURE_RESULT_PREFIX), "PASS")
+
     def test_invalid_cli_flags_and_expressions_exit_2(self) -> None:
         spec_xry = _write_file(
             self.tmp,

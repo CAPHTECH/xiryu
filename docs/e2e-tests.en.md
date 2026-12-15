@@ -42,9 +42,9 @@ canned non-Python LLM cannot give, and in phase C it would also write into the c
 its delegation.
 
 Since Issue #53, phase A runs `refine` and `structure` on `.xry` files without
-Python. Phase C retains the comparison with the Python CLI for both examples.
-The `structure --domain sql_migration` case uses a Python DSFL and still
-requires a checkout and the acceptance gate.
+Python. Both commands left `xiryu.py` in Issue #137 (P2b, P2c), so phase C no longer
+compares them with the Python CLI. Phase A also checks that `structure --domain
+approval_flow` (a Python DSFL) without a checkout exits 2 with `unknown domain`.
 
 Phase C originally found a bug in delegation. When a delegated command ran from an unpacked archive with
 `XIRYU_HOME` set to a plain checkout, the Python fallback could not find `xiryu-kernel` / `xiryu-tt`, and
