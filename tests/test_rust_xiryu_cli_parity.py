@@ -883,6 +883,50 @@ class XryQuantifierCliParityTest(unittest.TestCase):
                         self.assertIn(msg, rs.stdout + rs.stderr)
                     self.assertNotIn("Traceback", rs.stdout + rs.stderr)
 
+    def test_review_round2(self) -> None:
+        # Codex review of 6ed24cf: the cap at exactly 4,000,000 and 4,000,001 in both orders (a trailing
+        # `forbid missing` shows the formula was accepted without running the solver), and copies charged
+        # before a constant `count` is folded (design choice: the cap bounds expansion work).
+        import test_xry_quantifiers as tq
+
+        cases = []
+        for first in (False, True):
+            cases.append((tq.order_spec(0, first) + "forbid missing\n", "6: Undeclared variable 'missing'"))
+            cases.append((tq.order_spec(1, first) + "forbid missing\n", "5: Quantifiers in `forbid` expand"))
+        cases.append((_map_bmc("set s : 0..99\nset t : a | b\nforbid count(u in t: count(i in s: " + "not " * 203
+                               + "s[i]) >= 2) >= 0\n", 1), "5: Quantifiers in `forbid` expand"))
+        with tempfile.TemporaryDirectory() as td:
+            for i, (text, msg) in enumerate(cases):
+                p = Path(td) / f"o{i}.xry"
+                p.write_text(text, encoding="utf-8")
+                with self.subTest(case=i):
+                    rs = self._assert_three_way(["check", str(p)])
+                    self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
+                    self.assertIn(msg, rs.stdout + rs.stderr)
+
+    def test_deep_parentheses_inside_quantifiers(self) -> None:
+        # 16 quantifiers with 10 parentheses each: exit 2 with no traceback in every frontend once the
+        # expression-depth limit of #126 is merged (expected to fail until then; see test_xry_quantifiers).
+        import test_xry_quantifiers as tq
+
+        expr = "".join(f"forall(i{i} in s: " + "(" * 10 for i in range(16)) + "s[a]" + ")" * (11 * 16)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "deep.xry"
+            p.write_text(_map_bmc("set s : a\nforbid " + expr + "\n", 1), encoding="utf-8")
+            outs = [_run_rs(_find_native_xiryu(), ["check", str(p)])]
+            outs += [_run_py_backend(["check", str(p)], b) for b in ("rust", "python")]
+
+        def check() -> None:
+            for r in outs:
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertNotIn("Traceback", r.stdout + r.stderr)
+
+        if tq._EXPR_DEPTH_MERGED:
+            check()
+        else:
+            with self.assertRaises(AssertionError):
+                check()
+
     def test_structure(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "q.xry"

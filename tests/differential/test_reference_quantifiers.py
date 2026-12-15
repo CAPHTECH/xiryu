@@ -94,6 +94,12 @@ FOLDING = [
     "set s : 0..19\nset u : a | b\nforbid count(i in s: forall(j in u: true)) >= 10\n",  # two keys: not folded
     "set s : 0..19\nforbid count(i in s: count(j in s: s[j]) == 3) >= 10\n",  # inner count not constant
     "set s : 0..19\nforbid count(i in s: count(j in s: s[j]) >= 21) < 11\n",
+    # Integer comparisons (review 2): no variable, or one variable constant over its domain.
+    "set s : 0..19\nforbid count(i in s: 1 == 1) >= 10\n",
+    "set s : 0..19\nforbid count(i in s: count(j in s: 1 == 1) >= 1) >= 10\n",
+    "set s : 0..19\nint n 0..3\nforbid count(i in s: n >= 0) >= 10\n",
+    "set s : 0..19\nmap c : 0..19 -> 0..2\nforbid count(i in s: not (c[i] > 2)) == 10\n",
+    "set s : 0..19\nint n 0..3\nforbid count(i in s: n >= 1) >= 10\n",  # not constant
 ]
 
 
@@ -122,7 +128,15 @@ class FoldingAcceptance(unittest.TestCase):
                     got = False
                 self.assertEqual(got, want)
                 accepted.append(want)
-        self.assertEqual(accepted, [True, True, True, False, False, False, True])
+        self.assertEqual(accepted, [True, True, True, False, False, False, True, True, True, True, True, False])
+
+    def test_quantifier_depth(self):
+        def nested(d):
+            return HDR + "set s : a\nforbid " + "".join(f"forall(i{i} in s: " for i in range(d)) + "s[a]" + ")" * d + "\n"
+
+        ref.parse_spec(nested(16))
+        with self.assertRaises(ref.SpecError):
+            ref.parse_spec(nested(17))
 
 
 class Generator(unittest.TestCase):

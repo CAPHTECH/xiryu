@@ -122,15 +122,19 @@ AMBIGUITIES = {
                             "with 1 < m < n (n = non-constant copies, after constant copies are counted) and "
                             "C(n, m) > 50000 is a SPEC ERROR, as in DSFL (design 3.8). The per-expression "
                             "expansion size cap of the product (4,000,000, counted in the product's tokens) is "
-                            "not modelled (never reached by the generator).",
+                            "not modelled (never reached by the generator). Quantifiers nest at most 16 deep.",
     "Q4-quantifier-frame": "The frame of an action is computed from every copy of every quantifier body (design 3.4 "
                            "rule 1): `count(k in m: next.m[k]) >= 0` frees every cell of m. `havoc` inside a "
                            "quantifier is a SPEC ERROR; `unchanged` is allowed where `next.` is.",
     "Q5-constant-copies": "For the 50000-term limit, a `count` copy is constant when it is `true` / `false` under any "
-                          "number of `not`s, a one-key `forall` / `exists` of a constant copy, or a nested `count` "
+                          "number of `not`s, an integer comparison with no variable or with one variable and the same "
+                          "outcome over its whole domain, a one-key `forall` / `exists` of a constant copy, or a "
+                          "nested `count` "
                           "whose comparison has the same outcome for every possible number of true copies. A "
                           "`forall` / `exists` over two or more keys, or an and/or/->/<-> of constants, is not "
-                          "folded (counts as non-constant), as in the product's expansion.",
+                          "folded (counts as non-constant), as in the product's expansion. A comparison over two "
+                          "or more variables is never folded here; the product folds some of those that hold for "
+                          "every value (not modelled).",
     "M12-fair-instance": "Phase 1: `fair lock(alice)` is not parsed as an instance name (rejected like any bad "
                          "fairness expression); naming the family `fair lock` is a SPEC ERROR.",
 }
@@ -993,6 +997,7 @@ def _default_init(md: MapDecl):
 
 
 MAX_QUANT_PRODUCT = 4096
+MAX_QUANT_DEPTH = 16
 MAX_COUNT_TERMS = 50_000
 
 
@@ -1000,20 +1005,58 @@ _CMP = {"==": lambda a, b: a == b, "!=": lambda a, b: a != b, "<": lambda a, b: 
         "<=": lambda a, b: a <= b, ">": lambda a, b: a > b, ">=": lambda a, b: a >= b}
 
 
-def _const_value(e):
+def _int_vars(x, out: set) -> set:
+    if isinstance(x, IntVar):
+        out.add(x)
+    elif isinstance(x, IntBinOp):
+        _int_vars(x.a, out)
+        _int_vars(x.b, out)
+    return out
+
+
+def _int_value(x, env: dict) -> int:
+    if isinstance(x, IntConst):
+        return x.value
+    if isinstance(x, IntVar):
+        return env[x]
+    a, b = _int_value(x.a, env), _int_value(x.b, env)
+    return a + b if x.op == "+" else a - b
+
+
+def _const_int_cmp(spec: Spec, e: IntCmp):
+    """The value of an integer comparison that is the same for every value of its variables, when it
+    has at most one (Q5), else None."""
+    vs = _int_vars(e.a, set()) | _int_vars(e.b, set())
+    if len(vs) > 1:
+        return None
+    if not vs:
+        envs = [{}]
+    else:
+        (v,) = vs
+        dom = spec.maps[v.var.map].values if isinstance(v.var, Cell) else spec.domains[v.var]
+        envs = [{v: x} for x in dom]
+    outcomes = {_CMP[e.op](_int_value(e.a, env), _int_value(e.b, env)) for env in envs}
+    return outcomes.pop() if len(outcomes) == 1 else None
+
+
+def _const_value(e, spec: Spec):
     """The value of a copy that is a constant, else None (Q5): a truth value under any number of `not`s,
-    a one-key `forall` / `exists` of a constant, or a `count` whose comparison holds for every number
-    of true copies it can have (or for none)."""
+    an integer comparison with no variable (or one, constant over its domain), a one-key `forall` /
+    `exists` of a constant, or a `count` whose comparison holds for every number of true copies it can
+    have (or for none)."""
     neg = False
     while isinstance(e, Not):
         neg, e = not neg, e.e
     if isinstance(e, BoolConst):
         return e.value != neg
+    if isinstance(e, IntCmp):
+        v = _const_int_cmp(spec, e)
+        return None if v is None else v != neg
     if isinstance(e, QuantR):
         if e.kind != "count":
-            v = _const_value(e.bodies[0]) if len(e.bodies) == 1 else None
+            v = _const_value(e.bodies[0], spec) if len(e.bodies) == 1 else None
         else:
-            consts = [_const_value(b) for b in e.bodies]
+            consts = [_const_value(b, spec) for b in e.bodies]
             lo = sum(1 for x in consts if x is True)
             hi = lo + sum(1 for x in consts if x is None)
             outcomes = {_CMP[e.op](x, e.c) for x in range(lo, hi + 1)}
@@ -1022,10 +1065,10 @@ def _const_value(e):
     return None
 
 
-def _check_count_size(bodies: tuple, op: str, c: int) -> None:
+def _check_count_size(spec: Spec, bodies: tuple, op: str, c: int) -> None:
     """Design 3.8: `count` is expanded as in DSFL; an expansion of more than 50000 terms is a
     SPEC ERROR. Only the thresholds m with 1 < m < n build a combinatorial disjunction."""
-    consts = [_const_value(b) for b in bodies]
+    consts = [_const_value(b, spec) for b in bodies]
     n = sum(1 for v in consts if v is None)
     k = c - sum(1 for v in consts if v is True)
     if op == "<":
@@ -1037,7 +1080,7 @@ def _check_count_size(bodies: tuple, op: str, c: int) -> None:
             raise SpecError(f"count threshold {m} of {n}: more than {MAX_COUNT_TERMS} terms")
 
 
-def _resolve(spec: Spec, e, bind=None, prod: int = 1):
+def _resolve(spec: Spec, e, bind=None, prod: int = 1, depth: int = 0):
     """Replace every RawKey by the normalized key and expand quantifiers. bind = {binder: (bound
     map, key)}: the parameter of an indexed-action instance and the enclosing quantifiers."""
     bind = bind or {}
@@ -1063,9 +1106,9 @@ def _resolve(spec: Spec, e, bind=None, prod: int = 1):
     if isinstance(e, Havoc):
         return Havoc(tuple(ref(v) for v in e.vars))
     if isinstance(e, Not):
-        return Not(_resolve(spec, e.e, bind, prod))
+        return Not(_resolve(spec, e.e, bind, prod, depth))
     if isinstance(e, (And, Or, Imp, Iff)):
-        return type(e)(_resolve(spec, e.a, bind, prod), _resolve(spec, e.b, bind, prod))
+        return type(e)(_resolve(spec, e.a, bind, prod, depth), _resolve(spec, e.b, bind, prod, depth))
     if isinstance(e, Quant):
         md = spec.maps.get(e.map)
         if md is None:
@@ -1078,9 +1121,11 @@ def _resolve(spec: Spec, e, bind=None, prod: int = 1):
         prod *= len(md.keys)
         if prod > MAX_QUANT_PRODUCT:
             raise SpecError(f"nested quantifiers over more than {MAX_QUANT_PRODUCT} keys")
-        bodies = tuple(_resolve(spec, e.body, {**bind, e.var: (e.map, k)}, prod) for k in md.keys)
+        if depth >= MAX_QUANT_DEPTH:
+            raise SpecError(f"quantifiers nested more than {MAX_QUANT_DEPTH} deep")
+        bodies = tuple(_resolve(spec, e.body, {**bind, e.var: (e.map, k)}, prod, depth + 1) for k in md.keys)
         if e.kind == "count":
-            _check_count_size(bodies, e.op, e.c)
+            _check_count_size(spec, bodies, e.op, e.c)
         return QuantR(e.kind, bodies, e.op, e.c)
     return e
 

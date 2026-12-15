@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import requires_cadical, requires_kernel, result_line, run_cli
 
@@ -277,6 +278,72 @@ class ReviewFindingsTest(unittest.TestCase):
             with self.subTest(line=line), self.assertRaisesRegex(
                     bc.XrySpecError, "on indexed action 'exists' is not supported yet"):
                 parse(base + line + "\n")
+
+
+# Issue #126 adds a general expression-depth limit (`MAX_EXPR_DEPTH`); until it is merged, deep parentheses
+# inside quantifier bodies still exhaust Python's stack. The test below turns into a normal test once it is.
+_EXPR_DEPTH_MERGED = hasattr(bc, "MAX_EXPR_DEPTH")
+
+
+def _until_expr_depth_limit(test):
+    return test if _EXPR_DEPTH_MERGED else unittest.expectedFailure(test)
+
+
+def order_spec(extra: int, quant_first: bool) -> str:
+    """Codex review 2: an expression of exactly 4,000,000 expanded tokens (+ `extra`), in two orders.
+    count(j in w: ...) >= 2 over 100 keys of 404-token bodies is 99 * 100 * 404 = 3,999,600; 199 `and true`
+    add 398; `and forall(i in s: true)` adds 2. extra=1 turns one `true` into `not true`."""
+    big = "count(j in w: " + "not " * 201 + "w[j] and " + "not " * 200 + "w[j]) >= 2"
+    tail = " and true" * (199 - extra) + " and not true" * extra
+    q = "forall(i in s: true)"
+    expr = (q + " and " + big + tail) if quant_first else (big + tail + " and " + q)
+    return bmc("set s : a\nset w : 0..99\nforbid " + expr + "\n", 1)
+
+
+class ReviewRound2Test(unittest.TestCase):
+    """Codex review of 6ed24cf."""
+
+    EXPANSION = "Quantifiers in `forbid` expand to more than 4000000 terms"
+
+    def test_cap_does_not_depend_on_order(self):
+        for first in (False, True):
+            with self.subTest(quant_first=first):
+                parse(order_spec(0, first))
+                with self.assertRaisesRegex(bc.XrySpecError, self.EXPANSION):
+                    parse(order_spec(1, first))
+
+    def test_copies_are_charged_before_a_constant_count_is_folded(self):
+        # Design choice (a): the cap bounds the expansion work. Each inner count is 99 * 100 * 204 = 2,019,600;
+        # its two copies exceed the cap although `>= 0` makes the result constant.
+        spec = bmc("set s : 0..99\nset t : a | b\nforbid count(u in t: count(i in s: {}s[i]) >= 2) >= 0\n", 1)
+        with self.assertRaisesRegex(bc.XrySpecError, self.EXPANSION):
+            parse(spec.format("not " * 203))
+        self.assertEqual(parse(spec.format("not " * 100)).forbids[0], bc.BoolConst(True))
+
+    def test_equality_checks_both_thresholds_before_building(self):
+        # == 6 of 12 copies of 400 tokens: at least 6 and at least 7 are 462 * 12 * 400 = 2,217,600 each.
+        calls = []
+        orig = bc._ExprParser._at_least
+
+        def spy(self, bs, ws, m):
+            calls.append(m)
+            return orig(self, bs, ws, m)
+
+        spec = bmc("set s : 0..11\nforbid count(i in s: " + "not " * 399 + "s[i]) == 6\n", 1)
+        with mock.patch.object(bc._ExprParser, "_at_least", spy):
+            with self.assertRaisesRegex(bc.XrySpecError, self.EXPANSION):
+                parse(spec)
+            self.assertEqual(calls, [])
+            parse(spec.replace("== 6", "== 1"))  # 12 * 400 + 11 * 12 * 400 fits
+            self.assertEqual(calls, [1, 2])
+
+    @_until_expr_depth_limit
+    def test_deep_parentheses_inside_quantifiers_are_a_spec_error(self):
+        # 16 quantifiers with 10 parentheses each: within the quantifier depth limit, rejected by the
+        # expression-depth limit (#126), never a RecursionError.
+        expr = "".join(f"forall(i{i} in s: " + "(" * 10 for i in range(16)) + "s[a]" + ")" * (11 * 16)
+        with self.assertRaises(bc.XrySpecError):
+            parse(bmc("set s : a\nforbid " + expr + "\n", 1))
 
 
 class ContextualKeywordTest(unittest.TestCase):

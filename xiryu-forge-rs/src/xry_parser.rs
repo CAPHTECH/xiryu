@@ -1079,6 +1079,7 @@ struct ExprParser<'a> {
     quant_kw: Option<&'static str>,
     quant_depth: usize,
     quant_extra: i128,
+    quant_seen: bool,
 }
 
 impl<'a> ExprParser<'a> {
@@ -1134,6 +1135,11 @@ impl<'a> ExprParser<'a> {
                 format!("Unexpected trailing token {}", py_repr(rem)),
                 Some(self.loc),
             ));
+        }
+        if self.quant_seen {
+            // The whole expression, every quantifier expanded (order-independent; prefixes were
+            // checked as each quantifier was built).
+            self.check_expansion(self.tokens.len() as i128 + self.quant_extra)?;
         }
         let mut conflict: Vec<&str> = self
             .unchanged_vars
@@ -1778,6 +1784,7 @@ impl<'a> ExprParser<'a> {
                 quant_kw: Some(kw),
                 quant_depth: self.quant_depth + 1,
                 quant_extra: 0,
+                quant_seen: false,
             };
             let node = sub.parse()?;
             sizes.push(sub.tokens.len() as i128 + sub.quant_extra);
@@ -1798,7 +1805,9 @@ impl<'a> ExprParser<'a> {
         };
         self.check_expansion(size)?;
         self.quant_extra += size - (self.pos - first) as i128;
-        self.check_expansion(self.tokens.len() as i128 + self.quant_extra)?;
+        self.quant_seen = true;
+        // The expression parsed so far, expanded (a prefix is never larger than the whole).
+        self.check_expansion(self.pos as i128 + self.quant_extra)?;
         Ok(node)
     }
 
@@ -1819,21 +1828,10 @@ impl<'a> ExprParser<'a> {
             return Ok((if bs.len() == 1 { bs[0].clone() } else { RawBool::And(bs.to_vec()) }, sum));
         }
         let m = m as usize;
-        let n_terms = comb_capped(bs.len(), m, MAX_COUNT_TERMS);
-        if n_terms > MAX_COUNT_TERMS {
-            return Err(spec_err(
-                format!(
-                    "`count(...)` threshold {m} of {} exceeds the combinatorial expansion limit ({MAX_COUNT_TERMS} terms)",
-                    bs.len()
-                ),
-                Some(self.loc),
-            ));
-        }
-        // Each of the C(n, m) terms holds m copies: every copy is in C(n - 1, m - 1) terms. Checked
-        // before any copy is cloned.
-        let size = comb_capped(bs.len() - 1, m - 1, MAX_COUNT_TERMS) as i128 * sum;
+        // Checked before any copy is cloned.
+        let size = self.at_least_size(ws, m)?;
         self.check_expansion(size)?;
-        let mut terms = Vec::with_capacity(n_terms as usize);
+        let mut terms = Vec::with_capacity(comb_capped(bs.len(), m, MAX_COUNT_TERMS) as usize);
         let mut idx: Vec<usize> = (0..m).collect();
         loop {
             terms.push(RawBool::And(idx.iter().map(|&i| bs[i].clone()).collect()));
@@ -1847,6 +1845,22 @@ impl<'a> ExprParser<'a> {
             }
         }
         Ok((RawBool::Or(terms), size))
+    }
+
+    /// Expanded size of `at_least(bs, ws, m)` for 1 < m < ws.len(), without building it
+    /// (`_at_least_size`); a term count over MAX_COUNT_TERMS is a SPEC ERROR.
+    fn at_least_size(&self, ws: &[i128], m: usize) -> Result<i128, String> {
+        let n = ws.len();
+        if comb_capped(n, m, MAX_COUNT_TERMS) > MAX_COUNT_TERMS {
+            return Err(spec_err(
+                format!(
+                    "`count(...)` threshold {m} of {n} exceeds the combinatorial expansion limit ({MAX_COUNT_TERMS} terms)"
+                ),
+                Some(self.loc),
+            ));
+        }
+        // Each of the C(n, m) terms holds m copies: every copy is in C(n - 1, m - 1) terms.
+        Ok(comb_capped(n - 1, m - 1, MAX_COUNT_TERMS) as i128 * ws.iter().sum::<i128>())
     }
 
     /// `count(...) <op> target` over the body copies of sizes `ws` (`_desugar_count`), and its
@@ -1896,6 +1910,12 @@ impl<'a> ExprParser<'a> {
                 } else if k == n {
                     Ok((if rem.len() == 1 { rem.into_iter().next().unwrap() } else { RawBool::And(rem) }, sum))
                 } else {
+                    // Both threshold expansions together are checked before either is built.
+                    let mut both = 0i128;
+                    for t in [k, k + 1] {
+                        both += if 1 < t && t < n { self.at_least_size(&rw, t as usize)? } else { sum };
+                    }
+                    self.check_expansion(both)?;
                     let (lo, w_lo) = self.at_least(&rem, &rw, k)?;
                     let (hi, w_hi) = self.at_least(&rem, &rw, k + 1)?;
                     Ok((RawBool::And(vec![lo, neg_raw(hi)]), w_lo + w_hi))
@@ -2330,6 +2350,7 @@ impl<'a> StateExpr<'a> {
             quant_kw: None,
             quant_depth: 0,
             quant_extra: 0,
+            quant_seen: false,
         };
         let expr = p.parse_int_expr()?;
         if let Some(t) = p.peek() {
@@ -2505,6 +2526,7 @@ fn parse_expr_with_next(
         quant_kw: None,
         quant_depth: 0,
         quant_extra: 0,
+        quant_seen: false,
     };
     let raw = parser.parse()?;
     Ok((raw_to_bool_ast(raw), parser.next_vars))

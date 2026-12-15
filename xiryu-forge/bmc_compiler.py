@@ -722,6 +722,7 @@ class _ExprParser:
         self.quant_kw = quant_kw
         self.quant_depth = quant_depth
         self.quant_extra = 0
+        self.quant_seen = False
 
     def peek(self) -> str | None:
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
@@ -741,6 +742,10 @@ class _ExprParser:
         node = self.parse_iff()
         if self.peek() is not None:
             raise _spec_error(f"Unexpected trailing token {self.peek()!r}", self.line_no, self.file)
+        if self.quant_seen:
+            # The whole expression, every quantifier expanded (order-independent; prefixes were
+            # checked as each quantifier was built).
+            self._check_expansion(len(self.tokens) + self.quant_extra)
         conflict = sorted(self.unchanged_vars & self.havoc_vars)
         if conflict:
             raise _spec_error(
@@ -1148,7 +1153,9 @@ class _ExprParser:
             node, size = self._desugar_count(bodies, sizes, op, target)
         self._check_expansion(size)
         self.quant_extra += size - (self.pos - first)
-        self._check_expansion(len(self.tokens) + self.quant_extra)
+        self.quant_seen = True
+        # The expression parsed so far, expanded (a prefix is never larger than the whole).
+        self._check_expansion(self.pos + self.quant_extra)
         return node
 
     def _at_least(self, bs: list, ws: list, m: int):
@@ -1162,18 +1169,24 @@ class _ExprParser:
             return (bs[0] if len(bs) == 1 else OrNode(tuple(bs))), sum(ws)
         if m == len(bs):
             return (bs[0] if len(bs) == 1 else AndNode(tuple(bs))), sum(ws)
-        n_terms = math.comb(len(bs), m)
-        if n_terms > MAX_COUNT_TERMS:
+        size = self._at_least_size(ws, m)
+        self._check_expansion(size)
+        terms = [AndNode(tuple(bs[i] for i in comb)) for comb in itertools.combinations(range(len(bs)), m)]
+        return OrNode(tuple(terms)), size
+
+    def _at_least_size(self, ws: list, m: int) -> int:
+        """Expanded size of `_at_least(bs, ws, m)` for 1 < m < len(ws), without building it; a term
+        count over MAX_COUNT_TERMS is a SPEC ERROR."""
+        n = len(ws)
+        if math.comb(n, m) > MAX_COUNT_TERMS:
             raise _spec_error(
-                f"`count(...)` threshold {m} of {len(bs)} exceeds the combinatorial expansion limit "
+                f"`count(...)` threshold {m} of {n} exceeds the combinatorial expansion limit "
                 f"({MAX_COUNT_TERMS} terms)",
                 self.line_no,
                 self.file,
             )
         # Each of the C(n, m) terms holds m copies: every copy is in C(n - 1, m - 1) terms.
-        self._check_expansion(math.comb(len(bs) - 1, m - 1) * sum(ws))
-        terms = [AndNode(tuple(bs[i] for i in comb)) for comb in itertools.combinations(range(len(bs)), m)]
-        return OrNode(tuple(terms)), math.comb(len(bs) - 1, m - 1) * sum(ws)
+        return math.comb(n - 1, m - 1) * sum(ws)
 
     def _desugar_count(self, conds: list, ws: list, op: str, target: int):
         """`count(...) <op> target` over the body copies `conds` of sizes `ws`
@@ -1211,6 +1224,10 @@ class _ExprParser:
                 return (nots[0] if len(nots) == 1 else AndNode(tuple(nots))), sum(rw)
             if k == n:
                 return (rem[0] if n == 1 else AndNode(tuple(rem))), sum(rw)
+            # Both threshold expansions together are checked before either is built.
+            self._check_expansion(sum(
+                self._at_least_size(rw, t) if 1 < t < n else sum(rw) for t in (k, k + 1)
+            ))
             lo, w_lo = self._at_least(rem, rw, k)
             hi, w_hi = self._at_least(rem, rw, k + 1)
             return AndNode((lo, _neg_ast(hi))), w_lo + w_hi
