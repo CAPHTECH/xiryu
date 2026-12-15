@@ -358,6 +358,50 @@ class RefineMapsErrorTest(unittest.TestCase):
         ])
 
 
+# Issue #119 Phase 1b: quantifiers in the design, the requirement, `map.txt` right sides and `--terminal`.
+Q_DESIGN = DESIGN.replace("action grab(u in lock): not lock[alice] and not lock[bob] =>",
+                          "action grab(u in lock): forall(v in lock: not lock[v]) =>").replace(
+    "rule not (lock[alice] and lock[bob])", "rule count(v in lock: lock[v]) <= 1")
+Q_REQ = REQ.replace("rule any <-> (held[1] == taken or held[2] == taken)",
+                    "rule any <-> exists(k2 in held: held[k2] == taken)")
+Q_MAP = MAP.replace("any := lock[alice] or lock[bob]", "any := count(v in lock: lock[v]) >= 1")
+
+
+class RefineQuantifierTest(unittest.TestCase):
+    def test_quantified_specs_and_mapping_refine(self):
+        self.assertNotEqual((Q_DESIGN, Q_REQ, Q_MAP), (DESIGN, REQ, MAP))
+        for design, req, mapping in ((Q_DESIGN, Q_REQ, Q_MAP), (Q_DESIGN, REQ, MAP), (DESIGN, Q_REQ, Q_MAP)):
+            res, _ = _cli(design, req, mapping, ("--check-deadlock-free", "--terminal", "exists(v in lock: lock[v])"))
+            self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "REFINES\n", ""), res)
+
+    def test_violation_by_public_name(self):
+        bad = Q_DESIGN + "action pass(u in lock): lock[u] and not lock[bob] => not next.lock[u] and next.lock[bob]\n"
+        res, _ = _cli(bad, Q_REQ, Q_MAP)
+        self.assertEqual(res.returncode, 1, res)
+        lines = res.stdout.splitlines()
+        self.assertEqual(lines[0], "REFINEMENT VIOLATION: Step(pass(alice))")
+        self.assertEqual(_field(lines[2], "map(s)"), {"any": True, "held[1]": "taken", "held[2]": "free"})
+        self.assertIsNone(INTERNAL.search(res.stdout))
+
+    def test_errors(self):
+        for line, message in (
+            ("any := count(v in lock: lock[v])",
+             "3: `count(v in lock: ...)` must be compared with an integer constant (`count(...) >= 1`; ==, !=, <, "
+             "<=, >, >=)"),
+            ("any := forall(v in lock: v)",
+             "3: Bound variable 'v' of `forall` can only be used as a map key (`m[v]`); using it as a value or "
+             "comparing bound variables is not supported yet"),
+            ("any := forall(alice in lock: true)", "3: Bound variable 'alice' of `forall` is a key of map 'lock'; "
+                                                   "choose another name"),
+            ("any := exists(v in held: true)",
+             "3: `exists(v in held: ...)` ranges over 'held', which is not a declared map or set"),
+        ):
+            with self.subTest(line=line):
+                res, map_path = _cli(Q_DESIGN, Q_REQ, MAP.replace("any := lock[alice] or lock[bob]", line))
+                self.assertEqual((res.returncode, res.stdout), (2, ""), res)
+                self.assertEqual(res.stderr, f"[xiryu] SPEC ERROR: {map_path}:{message}\n")
+
+
 class RefineNoMapRegressionTest(unittest.TestCase):
     """Specs without maps behave as before (outputs recorded at c445bb9, before refine accepted maps)."""
 

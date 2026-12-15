@@ -48,6 +48,11 @@ tag `keyspell`) and label keys (also `007 | 7`, two different cells), defaults (
 `unchanged(m)` / `havoc(m)` and cell `havoc(m[a])`, and with probes the invalid map forms
 of the design (tag `invalid`). Without `maps=True` the generator draws exactly the same
 random numbers as before, so existing seeds give the same specs.
+
+Quantifiers (`maps=True, quants=True`, tag `quant`; issue #119 Phase 1b): `forall` / `exists` /
+`count(q in m: ...) <op> c` in properties, `trans`, guards and effects (including the design 3.4
+example `count(q in m: next.m[q]) >= 0`), nested quantifiers, and with probes the invalid
+quantifier forms (tag `invalid`). Without `quants` the map specs are drawn exactly as before.
 """
 from __future__ import annotations
 
@@ -724,12 +729,13 @@ def _invalid(rng, lines, V, mode, tags):
         lines.append(rng.choice((f"{prop} 2 == d_oob", f"{prop} d_oob < -1", f"{prop} -1 <= d_oob")))
 
 
-def _build(rng: random.Random, probes: bool, mode: str | None, maps: bool = False) -> tuple[str, dict]:
+def _build(rng: random.Random, probes: bool, mode: str | None, maps: bool = False,
+           quants: bool = False) -> tuple[str, dict]:
     tags: set = set()
     mode = mode or rng.choice(MODES)
     V = None
     if maps:
-        return _build_maps(rng, probes, mode, tags)
+        return _build_maps(rng, probes, mode, tags, quants)
     if mode in ("ltl", "ltl_complete") and rng.random() < (0.4 if mode == "ltl_complete" else 0.25):
         lines = _graph_spec(rng, mode, tags)
     else:
@@ -853,13 +859,13 @@ def _include_tree(rng, text: str, meta: dict, probes: bool) -> tuple[str, dict]:
 
 
 def gen_spec(rng: random.Random, probes: bool = True, mode: str | None = None,
-             includes: bool = True, maps: bool = False) -> tuple[str, dict]:
+             includes: bool = True, maps: bool = False, quants: bool = False) -> tuple[str, dict]:
     """(text, meta). With `includes`, about INCLUDE_SHARE of the specs are multi-file:
     meta["files"] maps relative paths to file texts, `text` is `main.xry`; such a spec
     must be checked from files on disk (harness.classify(..., files=meta["files"])).
     With `maps`, every spec declares maps / sets (tag `maps`)."""
     for _ in range(8):
-        text, meta = _build(rng, probes, mode, maps)
+        text, meta = _build(rng, probes, mode, maps, quants)
         if "invalid" in meta["tags"] or not _vacuous(text) or rng.random() < VACUOUS_KEEP:
             break
     if includes and rng.random() < INCLUDE_SHARE:
@@ -868,16 +874,16 @@ def gen_spec(rng: random.Random, probes: bool = True, mode: str | None = None,
 
 
 def spec_at(seed: int, index: int, probes: bool = True, mode: str | None = None,
-            includes: bool = True, maps: bool = False) -> tuple[str, dict]:
-    text, meta = gen_spec(random.Random(seed * 1_000_003 + index), probes, mode, includes, maps)
+            includes: bool = True, maps: bool = False, quants: bool = False) -> tuple[str, dict]:
+    text, meta = gen_spec(random.Random(seed * 1_000_003 + index), probes, mode, includes, maps, quants)
     meta["index"] = index
     return text, meta
 
 
 def gen_many(seed: int, count: int, probes: bool = True, mode: str | None = None, includes: bool = True,
-             maps: bool = False):
+             maps: bool = False, quants: bool = False):
     for i in range(count):
-        yield spec_at(seed, i, probes, mode, includes, maps)
+        yield spec_at(seed, i, probes, mode, includes, maps, quants)
 
 
 # ------------------------------------------------------------ finite maps / sets (issue #119)
@@ -1190,14 +1196,122 @@ def _invalid_map(rng, lines, V: _MapVars, mode, tags):
         lines.append(f"{prop} {rng.choice(('d_e[a] == d_f[a]', 'd_e[a] == 1', 'd_e[a] < d_e[b]'))}")
 
 
-def _build_maps(rng, probes, mode, tags) -> tuple[str, dict]:
+def _quant_cell_lit(rng, m: dict, binder: str, nxt: bool = False) -> str:
+    """A literal over the cell `m[binder]` (`next.` when nxt)."""
+    cell = f"{'next.' if nxt else ''}{m['name']}[{binder}]"
+    if m["val_kind"] == "bool":
+        return rng.choice((cell, f"not {cell}"))
+    if m["val_kind"] == "enum":
+        return f"{cell} {rng.choice(('==', '!='))} {rng.choice(m['vals'])}"
+    return f"{cell} {rng.choice(('==', '!=', '<=', '>='))} {rng.choice(m['vals'])}"
+
+
+def _quant(rng, V: _MapVars, nxt: bool, binder: str = "q") -> str:
+    """One quantified formula over a map of V; with nxt, the body writes the map's cells."""
+    m = rng.choice(V.maps)
+    Vb = V.bound(binder, m["name"])
+    kind = rng.choice(("forall", "exists", "count", "count"))
+    if nxt:
+        body = rng.choice((_cell_update(rng, Vb, f"{m['name']}[{binder}]"), _quant_cell_lit(rng, m, binder, True),
+                           f"unchanged({m['name']}[{binder}])"))
+    else:
+        r = rng.random()
+        if r < 0.45:
+            body = _quant_cell_lit(rng, m, binder)
+        elif r < 0.75:
+            body = _lit(rng, Vb, False)
+        elif r < 0.9 and len(V.maps) == 2:  # nested over the other map
+            n = V.maps[1] if m is V.maps[0] else V.maps[0]
+            inner = rng.choice(("forall", "exists"))
+            body = (f"{inner}(r in {n['name']}: {_quant_cell_lit(rng, m, binder)} "
+                    f"{rng.choice(('or', 'and', '->'))} {_quant_cell_lit(rng, n, 'r')})")
+        else:
+            body = f"{_quant_cell_lit(rng, m, binder)} {rng.choice(('and', 'or'))} {_lit(rng, Vb, False)}"
+    q = f"{kind}({binder} in {m['name']}: {body})"
+    if kind == "count":
+        q += f" {rng.choice(('==', '!=', '<', '<=', '>', '>='))} {rng.randint(-1, len(m['keys']) + 1)}"
+    return q
+
+
+def _quant_lines(rng, V: _MapVars, mode, lines, tags):
+    """Quantified lines added to a map spec (tag `quant`)."""
+    tags.add("quant")
+    if rng.random() < 0.7 or not any(l.startswith("action ") for l in lines):
+        guard = "true" if rng.random() < 0.4 else _quant(rng, V, False)
+        r = rng.random()
+        if r < 0.2:  # design 3.4 example: every cell of m is free
+            m = rng.choice(V.maps)
+            eff = f"count(q in {m['name']}: next.{m['name']}[q]) >= 0"
+            if m["val_kind"] != "bool":
+                eff = f"count(q in {m['name']}: {_quant_cell_lit(rng, m, 'q', True)}) >= 0"
+            tags.add("quant-frame")
+        elif r < 0.3:
+            m = rng.choice(V.maps)
+            eff = f"{rng.choice(('', 'not '))}forall(q in {m['name']}: unchanged({m['name']}[q]))"
+        else:
+            eff = _quant(rng, V, True)
+        lines.append(f"action qa_0: {guard} => {eff}")
+    if rng.random() < 0.25:
+        lines.append(f"trans {_quant(rng, V, False)} -> {_quant(rng, V, True)}")
+    prop = "forbid" if mode in ("bmc", "induction") else "eventually"
+    if rng.random() < 0.8:
+        lines.append(f"{prop} {_quant(rng, V, False)}")
+    if rng.random() < 0.3:
+        lines.append(f"{rng.choice(('init', 'assume'))} {_quant(rng, V, False)}")
+
+
+def _invalid_quant(rng, lines, V: _MapVars, mode, tags):
+    """One quantifier form that design 3.4 / 3.8 makes a SPEC ERROR (both sides must reject)."""
+    tags.add("invalid")
+    prop = "forbid" if mode in ("bmc", "induction") else "eventually"
+    m = V.maps[0]
+    name = m["name"]
+    ins = lambda line: lines.insert(3, line)  # noqa: E731
+    k = rng.randint(0, 11)
+    if k == 0:
+        lines.append(f"action bad_qh: true => forall(q in {name}: havoc({name}[q]))")
+    elif k == 1:
+        lines.append(f"{prop} {rng.choice(('forall', 'exists'))}(q in {name}: q)")
+    elif k == 2:
+        lines.append(f"{prop} count(q in {name}: {name}[q] == q) >= 1")
+    elif k == 3:  # binder collides with a declared name / map / reserved word / key label / enum value
+        ins("map d_l : alice | bob -> idle | busy")
+        b = rng.choice([name, "d_l", "true", "not", "alice", "busy"] + V.scalar_bools)
+        lines.append(f"{prop} forall({b} in d_l: d_l[alice] == idle)")
+    elif k == 4:
+        lines.append(f"{prop} forall(q in {name}: exists(q in {name}: {_quant_cell_lit(rng, m, 'q')}))")
+    elif k == 5:
+        ins("var d_v")
+        lines.append(f"{prop} forall(q in {rng.choice(('d_v', 'nomap'))}: true)")
+    elif k == 6:
+        lines.append(f"{prop} count(q in {name}: {_quant_cell_lit(rng, m, 'q')})")
+    elif k == 7:
+        lines.append(f"{prop} 1 <= count(q in {name}: {_quant_cell_lit(rng, m, 'q')})")
+    elif k == 8:
+        ins("map d_o : zz1 | zz2 -> bool")
+        lines.append(f"{prop} forall(q in {name}: d_o[q])")
+    elif k == 9:  # C(20, 10) = 184756 terms > 50000
+        ins("set d_big : 0..19")
+        lines.append(f"{prop} count(q in d_big: d_big[q]) {rng.choice(('==', '>=', '<', '!='))} 10")
+    elif k == 10:  # nesting product 1024 * 1024 > 4096
+        ins("set d_big : 0..1023")
+        lines.append(f"{prop} forall(q in d_big: exists(r in d_big: d_big[q] and d_big[r]))")
+    else:
+        lines.append(f"{prop} count(q in {name}: {_quant_cell_lit(rng, m, 'q')}) >= {rng.choice(('x', '1.5', 'true'))}")
+
+
+def _build_maps(rng, probes, mode, tags, quants: bool = False) -> tuple[str, dict]:
     tags.add("maps")
     V = _MapVars(rng)
     steps = rng.randint(0, 3) if mode == "bmc" else rng.randint(1, 3)
     lines = ["# generated", f"mode {mode}", f"steps {steps}"] + V.decls()
     n_decl = len(lines)
     _map_body(rng, V, mode, lines, tags)
+    if quants:
+        _quant_lines(rng, V, mode, lines, tags)
     lines = lines[:n_decl] + [_spell_keys(rng, l, V, tags) for l in lines[n_decl:]]
     if probes and rng.random() < 0.2:
         _invalid_map(rng, lines, V, mode, tags)
+    elif quants and probes and rng.random() < 0.2:
+        _invalid_quant(rng, lines, V, mode, tags)
     return "\n".join(lines) + "\n", {"mode": mode, "tags": sorted(tags)}

@@ -58,6 +58,17 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   `refine` accepts maps in the design, the requirement or both: `map.txt` and `--terminal` name cells `m[key]`
   (left sides, right sides, `rank`, `case` conditions), outputs show `m[key]` and `Step(a(key))`, and an unknown
   map or key or an internal name (`@0.1`) is a spec error.
+* `forall(k in m: body)` / `exists(k in m: body)` / `count(k in m: body) <op> c` — Quantifiers over the keys of
+  map/set `m` (issue #119 Phase 1b), allowed in every formula and nestable. The body is re-read once per key with
+  `m[k]` naming that key's cell (and `n[k]` for a map with the same keys); the copies are joined by `and`, by `or`,
+  or counted against the integer constant `c` (`<op>` is `== != < <= > >=`; the expansion is DSFL's, limited to
+  50,000 terms). Spec errors: a binder that is a declared name, a key label of `m`, an enum value, a reserved word
+  or already bound; `m` not a map or set; a bound variable used other than as a key (`k`, `m[k] == k`: comparing
+  bound variables is Phase 1c); `count(...)` not written as `count(...) <op> <integer>`; `havoc(...)` inside a
+  quantifier; nested quantifiers over more than 4096 key combinations; more than 4,000,000 expanded terms in one
+  formula. Frames are collected from every copy before simplification, so `count(k in m: next.m[k]) >= 0` frees
+  every cell of `m`. The words are keywords only before `(name in name:`, so a `var count` still works. The clause
+  estimate above counts the expanded formulas.
 * An `enum` or `int` may have at most 1024 values (`hi - lo + 1 <= 1024`); a wider one is a spec error, because
   the one-hot encoding grows quadratically (n(n-1)/2 clauses per declaration and step).
 * Names: letters, digits and `_`, not starting with a digit; `not`, `and`, `or`, `next`, `unchanged`, `havoc`, `true`, `false` are reserved (also as `enum` values).

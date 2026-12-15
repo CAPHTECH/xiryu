@@ -19,6 +19,71 @@ const MAX_MAP_EXCLUSIVITY: u128 = (MAX_DOMAIN_VALUES as u128) * (MAX_DOMAIN_VALU
 const MAX_ACTION_INSTANCES: usize = 4096;
 /// Estimated clauses per transition (S + F + A + B); only specs that declare a map or set are checked.
 pub(crate) const MAX_CLAUSES_PER_TRANSITION: u64 = 4_000_000;
+// Quantifiers over a map's keys (Issue #119, Phase 1b; mirrors `bmc_compiler.py`).
+const QUANT_KWS: [&str; 3] = ["forall", "exists", "count"];
+/// Nested quantifiers: product of the key counts along one nesting chain.
+const MAX_QUANT_PRODUCT: usize = 4096;
+/// `count(...)`: terms of one combinatorial expansion (as DSFL).
+const MAX_COUNT_TERMS: u64 = 50_000;
+/// Tokens re-parsed for body copies plus cell references in `count` terms, per expression.
+const MAX_QUANT_EXPANSION: u64 = 4_000_000;
+
+/// The keyword of `tok` if it is `forall` / `exists` / `count`.
+fn quant_kw(tok: &str) -> Option<&'static str> {
+    QUANT_KWS.iter().copied().find(|k| *k == tok)
+}
+
+/// Whether a `:` after `tokens` (plus `last`, if any) ends a quantifier header `forall ( k in m`
+/// (`_quant_colon`). Anywhere else `:` stays an unexpected character, as before.
+fn quant_colon(tokens: &[String], last: Option<&str>) -> bool {
+    let mut t: Vec<&str> = tokens.iter().rev().take(5).map(String::as_str).collect();
+    t.reverse();
+    if let Some(l) = last {
+        if !t.is_empty() && t.len() == 5 {
+            t.remove(0);
+        }
+        t.push(l);
+    }
+    t.len() == 5 && quant_kw(t[0]).is_some() && t[1] == "(" && is_name(t[2]) && t[3] == "in" && is_name(t[4])
+}
+
+/// C(n, m), or any value above `cap` once it exceeds `cap`.
+fn comb_capped(n: usize, m: usize, cap: u64) -> u64 {
+    let m = m.min(n - m);
+    let mut c: u128 = 1;
+    for i in 0..m {
+        c = c * (n - i) as u128 / (i + 1) as u128;
+        if c > u128::from(cap) {
+            return cap + 1;
+        }
+    }
+    c as u64
+}
+
+/// If a quantifier header `forall ( k in m :` starts at `tokens[i]`, the index after its closing `)`
+/// (or `tokens.len()` when it is unclosed); else `None` (`_quant_span_end`).
+fn quant_span_end(tokens: &[String], i: usize) -> Option<usize> {
+    if !(quant_kw(&tokens[i]).is_some()
+        && i + 5 < tokens.len()
+        && tokens[i + 5] == ":"
+        && tokens[i + 1] == "("
+        && tokens[i + 3] == "in")
+    {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (j, t) in tokens.iter().enumerate().skip(i + 6) {
+        if t == "(" {
+            depth += 1;
+        } else if t == ")" {
+            if depth == 0 {
+                return Some(j + 1);
+            }
+            depth -= 1;
+        }
+    }
+    Some(tokens.len())
+}
 
 fn is_reserved(s: &str) -> bool {
     matches!(
@@ -250,6 +315,11 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
             i += 1;
             continue;
         }
+        if b == b':' && quant_colon(&tokens, None) {
+            tokens.push(":".to_string());
+            i += 1;
+            continue;
+        }
         // Python `str.isalnum()`: a token may hold non-ASCII letters and digits; the parser then
         // rejects it as a name (the same message as `bmc_compiler.py`).
         if py_isalnum(ch) || ch == '_' || ch == '.' {
@@ -260,6 +330,9 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
                 if c.is_whitespace()
                     || matches!(c, '(' | ')' | ',' | '+' | '-' | '<' | '>' | '#')
                 {
+                    break;
+                }
+                if c == ':' && quant_colon(&tokens, Some(&expr[start..i])) {
                     break;
                 }
                 if bytes[i..].starts_with(b"<->")
@@ -369,6 +442,12 @@ impl<'a> Maps<'a> {
 
 /// The parameter of the indexed-action instance being parsed: `(param, map, key index)`.
 type Binding<'a> = Option<(&'a str, &'a MapInfo, usize)>;
+/// The bound keys in scope: the action parameter and the enclosing quantifiers' variables.
+type Bound<'a> = Vec<(String, &'a MapInfo, usize)>;
+
+fn bound_of<'a>(binding: Binding<'a>) -> Bound<'a> {
+    binding.map(|(p, mi, j)| vec![(p.to_string(), mi, j)]).unwrap_or_default()
+}
 
 /// Index of the cell of `mi` named by the key text `key` (a constant, or the bound parameter).
 /// `names` is `(declared variables, maps)` for the label-key ambiguity check; `None` skips it
@@ -376,17 +455,19 @@ type Binding<'a> = Option<(&'a str, &'a MapInfo, usize)>;
 fn resolve_map_key(
     mi: &MapInfo,
     key: &str,
-    binding: Binding<'_>,
+    bindings: &[(String, &MapInfo, usize)],
     names: Option<(&HashMap<String, usize>, Maps<'_>)>,
     shown: &str,
     loc: Loc<'_>,
+    what: &str,
 ) -> Result<usize, String> {
-    if let Some((param, bmi, idx)) = binding {
-        if param == key {
+    if let Some((_, bmi, idx)) = bindings.iter().find(|(p, _, _)| p == key) {
+        let (bmi, idx) = (*bmi, *idx);
+        {
             if bmi.keys != mi.keys {
                 return Err(spec_err(
                     format!(
-                        "Parameter {} ranges over the keys of map {}; map {} has different keys, so {} is not allowed",
+                        "{what} {} ranges over the keys of map {}; map {} has different keys, so {} is not allowed",
                         py_repr(key),
                         py_repr(&bmi.name),
                         py_repr(&mi.name),
@@ -458,15 +539,38 @@ fn resolve_map_key(
 }
 
 /// Replace each `m[k]` / `next.m[k]` token by the internal cell name (`_resolve_map_tokens`).
+/// Quantifier bodies are kept as written (the parser resolves them once per key); `qvars` are the
+/// enclosing quantifiers' bound variables (name, keyword), which may only appear as a map key.
 fn resolve_map_tokens(
     tokens: Vec<String>,
     decl_by_name: &HashMap<String, usize>,
     maps: Maps<'_>,
-    binding: Binding<'_>,
+    bindings: &[(String, &MapInfo, usize)],
+    qvars: &[(String, &'static str)],
     loc: Loc<'_>,
 ) -> Result<Vec<String>, String> {
     let mut out = Vec::with_capacity(tokens.len());
-    for tok in tokens {
+    let mut i = 0usize;
+    while i < tokens.len() {
+        if let Some(end) = quant_span_end(&tokens, i) {
+            out.extend(tokens[i..end].iter().cloned());
+            i = end;
+            continue;
+        }
+        let tok = tokens[i].clone();
+        i += 1;
+        if !qvars.is_empty() {
+            let bare = tok.strip_prefix("next.").unwrap_or(&tok);
+            if let Some((_, kw)) = qvars.iter().find(|(v, _)| v == bare) {
+                return Err(spec_err(
+                    format!(
+                        "Bound variable {} of `{kw}` can only be used as a map key (`m[{bare}]`); using it as a value or comparing bound variables is not supported yet",
+                        py_repr(bare)
+                    ),
+                    Some(loc),
+                ));
+            }
+        }
         if !tok.ends_with(']') || !tok.contains('[') {
             out.push(tok);
             continue;
@@ -485,7 +589,8 @@ fn resolve_map_tokens(
                 Some(loc),
             ));
         };
-        let idx = resolve_map_key(mi, key, binding, Some((decl_by_name, maps)), &tok, loc)?;
+        let what = if qvars.iter().any(|(v, _)| v == key) { "Bound variable" } else { "Parameter" };
+        let idx = resolve_map_key(mi, key, bindings, Some((decl_by_name, maps)), &tok, loc, what)?;
         out.push(format!("{prefix}{}", mi.cells[idx]));
     }
     Ok(out)
@@ -962,6 +1067,13 @@ struct ExprParser<'a> {
     next_vars: HashSet<String>,
     unchanged_vars: HashSet<String>,
     havoc_vars: HashSet<String>,
+    // Quantifiers (Issue #119, Phase 1b): bound keys in scope, enclosing quantifiers' variables,
+    // the product of their key counts, the innermost keyword, and the expansion size so far.
+    bindings: Bound<'a>,
+    qvars: Vec<(String, &'static str)>,
+    quant_product: usize,
+    quant_kw: Option<&'static str>,
+    expansion: u64,
 }
 
 impl<'a> ExprParser<'a> {
@@ -1220,6 +1332,16 @@ impl<'a> ExprParser<'a> {
                 }),
             };
         }
+        if let Some(kw) = self.peek().and_then(quant_kw) {
+            if quant_span_end(&self.tokens, self.pos).is_some() {
+                return Err(spec_err(
+                    format!(
+                        "`{kw}(...)` cannot be used in an integer expression; compare it as `count(k in m: ...) <op> <integer>`"
+                    ),
+                    Some(self.loc),
+                ));
+            }
+        }
         let tok = self.take(None)?;
         if is_digits(&tok) {
             let v: i128 = tok
@@ -1363,6 +1485,9 @@ impl<'a> ExprParser<'a> {
 
     fn parse_atom(&mut self) -> Result<RawBool, String> {
         let tok = self.peek().map(str::to_string);
+        if tok.as_deref().is_some_and(|t| quant_kw(t).is_some()) && quant_span_end(&self.tokens, self.pos).is_some() {
+            return self.parse_quantifier();
+        }
         if tok.as_deref() == Some("(") {
             let saved_pos = self.pos;
             let saved_next = self.next_vars.clone();
@@ -1484,12 +1609,270 @@ impl<'a> ExprParser<'a> {
                 Some(self.loc),
             ));
         }
+        if let Some(kw) = self.quant_kw {
+            return Err(spec_err(
+                format!("`havoc(...)` is not allowed inside `{kw}(...)`; write it outside the quantifier"),
+                Some(self.loc),
+            ));
+        }
         let names = self.parse_var_list("havoc")?;
         for n in &names {
             self.havoc_vars.insert(n.clone());
             self.next_vars.insert(n.clone());
         }
         Ok(RawBool::Havoc)
+    }
+
+    fn grow_expansion(&mut self, n: u64) -> Result<(), String> {
+        self.expansion = self.expansion.saturating_add(n);
+        if self.expansion > MAX_QUANT_EXPANSION {
+            return Err(spec_err(
+                format!(
+                    "Quantifiers in `{}` expand to more than {MAX_QUANT_EXPANSION} terms; use smaller maps or split the formula",
+                    self.next_ctx
+                ),
+                Some(self.loc),
+            ));
+        }
+        Ok(())
+    }
+
+    /// `forall(k in m: body)` / `exists(...)` / `count(k in m: body) <op> <int>` (`_parse_quantifier`):
+    /// the body is resolved and parsed once per key of `m`, so the `next.` / `unchanged` / `havoc`
+    /// sets are collected from every copy before `count` drops constant terms (design §3.4 rule 1).
+    fn parse_quantifier(&mut self) -> Result<RawBool, String> {
+        let kw_tok = self.take(None)?;
+        let kw = quant_kw(&kw_tok).expect("quantifier keyword");
+        let _ = self.take(Some("("))?;
+        let var = self.take(None)?;
+        let _ = self.take(Some("in"))?;
+        let mname = self.take(None)?;
+        let _ = self.take(Some(":"))?;
+        let shown = format!("{kw}({var} in {mname}: ...)");
+        let Some(mi) = self.maps.get(&mname) else {
+            return Err(spec_err(
+                format!("`{shown}` ranges over {}, which is not a declared map or set", py_repr(&mname)),
+                Some(self.loc),
+            ));
+        };
+        let clash = if is_reserved(&var) {
+            Some("a reserved word".to_string())
+        } else if self.decl_by_name.contains_key(&var) || self.maps.contains(&var) {
+            Some("a declared variable or map".to_string())
+        } else if mi.keys.iter().any(|k| matches!(k, MapKey::Label(l) if *l == var)) {
+            Some(format!("a key of map {}", py_repr(&mname)))
+        } else if self
+            .decls
+            .iter()
+            .any(|d| d.kind == DeclKind::Enum && d.values.iter().any(|v| matches!(v, Val::Enum(e) if *e == var)))
+        {
+            Some("an enum value".to_string())
+        } else if self.bindings.iter().any(|(p, _, _)| *p == var) {
+            Some("already bound by an enclosing quantifier or the action's parameter".to_string())
+        } else {
+            None
+        };
+        if let Some(clash) = clash {
+            return Err(spec_err(
+                format!("Bound variable {} of `{kw}` is {clash}; choose another name", py_repr(&var)),
+                Some(self.loc),
+            ));
+        }
+        let start = self.pos;
+        let mut close = start;
+        let mut depth = 0i64;
+        while close < self.tokens.len() && (self.tokens[close] != ")" || depth > 0) {
+            match self.tokens[close].as_str() {
+                "(" => depth += 1,
+                ")" => depth -= 1,
+                _ => {}
+            }
+            close += 1;
+        }
+        if close == self.tokens.len() {
+            return Err(spec_err("Expected `)`, got end of line", Some(self.loc)));
+        }
+        let body: Vec<String> = self.tokens[start..close].to_vec();
+        self.pos = close + 1;
+        let product = self.quant_product.saturating_mul(mi.keys.len());
+        if product > MAX_QUANT_PRODUCT {
+            return Err(spec_err(
+                format!("Nested quantifiers range over more than {MAX_QUANT_PRODUCT} key combinations (at `{shown}`)"),
+                Some(self.loc),
+            ));
+        }
+        let mut count_cmp: Option<(String, i128)> = None;
+        if kw == "count" {
+            let op = self.peek().map(str::to_string);
+            let mut c_tok: Option<String> = None;
+            let mut neg = false;
+            if Self::is_cmp_op(op.as_deref()) {
+                let _ = self.take(None)?;
+                neg = self.peek() == Some("-");
+                if neg {
+                    let _ = self.take(None)?;
+                }
+                c_tok = self.peek().filter(|t| is_digits(t)).map(str::to_string);
+            }
+            let Some(c_tok) = c_tok else {
+                return Err(spec_err(
+                    format!("`{shown}` must be compared with an integer constant (`count(...) >= 1`; ==, !=, <, <=, >, >=)"),
+                    Some(self.loc),
+                ));
+            };
+            let _ = self.take(None)?;
+            // Only the position relative to 0..|keys| matters; very long literals are clamped.
+            let digits = c_tok.trim_start_matches('0');
+            let mut target: i128 = if digits.len() > 18 {
+                1_000_000_000_000_000_000
+            } else if digits.is_empty() {
+                0
+            } else {
+                digits.parse().expect("digits")
+            };
+            if neg {
+                target = -target;
+            }
+            count_cmp = Some((op.unwrap(), target));
+        }
+        let mut qvars = self.qvars.clone();
+        qvars.push((var.clone(), kw));
+        let mut bodies: Vec<RawBool> = Vec::with_capacity(mi.keys.len());
+        for j in 0..mi.keys.len() {
+            self.grow_expansion(body.len() as u64)?;
+            let mut bindings = self.bindings.clone();
+            bindings.push((var.clone(), mi, j));
+            let toks = resolve_map_tokens(body.clone(), self.decl_by_name, self.maps, &bindings, &qvars, self.loc)?;
+            let mut sub = ExprParser {
+                tokens: toks,
+                pos: 0,
+                depth: self.depth,
+                decls: self.decls,
+                decl_by_name: self.decl_by_name,
+                maps: self.maps,
+                allow_next: self.allow_next,
+                allow_havoc: self.allow_havoc,
+                next_ctx: self.next_ctx,
+                loc: self.loc,
+                next_vars: HashSet::new(),
+                unchanged_vars: HashSet::new(),
+                havoc_vars: HashSet::new(),
+                bindings,
+                qvars: qvars.clone(),
+                quant_product: product,
+                quant_kw: Some(kw),
+                expansion: self.expansion,
+            };
+            let node = sub.parse()?;
+            self.expansion = sub.expansion;
+            self.next_vars.extend(sub.next_vars);
+            self.unchanged_vars.extend(sub.unchanged_vars);
+            self.havoc_vars.extend(sub.havoc_vars);
+            bodies.push(node);
+        }
+        match kw {
+            "forall" => Ok(if bodies.len() == 1 { bodies.pop().unwrap() } else { RawBool::And(bodies) }),
+            "exists" => Ok(if bodies.len() == 1 { bodies.pop().unwrap() } else { RawBool::Or(bodies) }),
+            _ => {
+                let (op, target) = count_cmp.expect("count comparison");
+                self.desugar_count(bodies, &op, target)
+            }
+        }
+    }
+
+    /// At least `m` of `bs` hold (`_at_least`).
+    fn at_least(&mut self, bs: &[RawBool], m: i128) -> Result<RawBool, String> {
+        let n = bs.len() as i128;
+        if m <= 0 {
+            return Ok(RawBool::Ast(BoolAst::Const(true)));
+        }
+        if m > n {
+            return Ok(RawBool::Ast(BoolAst::Const(false)));
+        }
+        if m == 1 {
+            return Ok(if bs.len() == 1 { bs[0].clone() } else { RawBool::Or(bs.to_vec()) });
+        }
+        if m == n {
+            return Ok(if bs.len() == 1 { bs[0].clone() } else { RawBool::And(bs.to_vec()) });
+        }
+        let m = m as usize;
+        let n_terms = comb_capped(bs.len(), m, MAX_COUNT_TERMS);
+        if n_terms > MAX_COUNT_TERMS {
+            return Err(spec_err(
+                format!(
+                    "`count(...)` threshold {m} of {} exceeds the combinatorial expansion limit ({MAX_COUNT_TERMS} terms)",
+                    bs.len()
+                ),
+                Some(self.loc),
+            ));
+        }
+        self.grow_expansion(n_terms * m as u64)?;
+        let mut terms = Vec::with_capacity(n_terms as usize);
+        let mut idx: Vec<usize> = (0..m).collect();
+        loop {
+            terms.push(RawBool::And(idx.iter().map(|&i| bs[i].clone()).collect()));
+            // Next combination in lexicographic order (`itertools.combinations`).
+            let Some(p) = (0..m).rev().find(|&p| idx[p] != p + bs.len() - m) else {
+                break;
+            };
+            idx[p] += 1;
+            for q in p + 1..m {
+                idx[q] = idx[q - 1] + 1;
+            }
+        }
+        Ok(RawBool::Or(terms))
+    }
+
+    /// `count(...) <op> target` over the body copies (`_desugar_count`).
+    fn desugar_count(&mut self, conds: Vec<RawBool>, op: &str, target: i128) -> Result<RawBool, String> {
+        let true_cnt = conds.iter().filter(|c| matches!(c, RawBool::Ast(BoolAst::Const(true)))).count() as i128;
+        let rem: Vec<RawBool> = conds.into_iter().filter(|c| !matches!(c, RawBool::Ast(BoolAst::Const(_)))).collect();
+        let k = target - true_cnt;
+        let n = rem.len() as i128;
+        let konst = |b: bool| Ok(RawBool::Ast(BoolAst::Const(b)));
+        let nots = |rem: Vec<RawBool>| {
+            let mut v: Vec<RawBool> = rem.into_iter().map(neg_raw).collect();
+            if v.len() == 1 { v.pop().unwrap() } else { RawBool::And(v) }
+        };
+        if n == 0 {
+            return konst(cmp_int(op, 0, k));
+        }
+        match op {
+            ">=" => self.at_least(&rem, k),
+            ">" => self.at_least(&rem, k + 1),
+            "<=" => {
+                if k < 0 {
+                    konst(false)
+                } else if k >= n {
+                    konst(true)
+                } else if k == 0 {
+                    Ok(nots(rem))
+                } else {
+                    Ok(neg_raw(self.at_least(&rem, k + 1)?))
+                }
+            }
+            "<" => self.desugar_count(rem, "<=", k - 1),
+            "==" => {
+                if k < 0 || k > n {
+                    konst(false)
+                } else if k == 0 {
+                    Ok(nots(rem))
+                } else if k == n {
+                    Ok(if rem.len() == 1 { rem.into_iter().next().unwrap() } else { RawBool::And(rem) })
+                } else {
+                    let lo = self.at_least(&rem, k)?;
+                    let hi = self.at_least(&rem, k + 1)?;
+                    Ok(RawBool::And(vec![lo, neg_raw(hi)]))
+                }
+            }
+            _ => {
+                if k < 0 || k > n {
+                    konst(true)
+                } else {
+                    Ok(neg_raw(self.desugar_count(rem, "==", k)?))
+                }
+            }
+        }
     }
 
     fn parse_lit(&mut self) -> Result<RawBool, String> {
@@ -1881,7 +2264,7 @@ impl<'a> StateExpr<'a> {
             return Ok(None);
         }
         let scope = self.scope();
-        let mut cells = resolve_map_tokens(tokens, scope.decl_by_name, scope.maps, None, loc)?;
+        let mut cells = resolve_map_tokens(tokens, scope.decl_by_name, scope.maps, &[], &[], loc)?;
         Ok(cells.pop())
     }
     pub(crate) fn integer(&self, s: &str, line_no: usize) -> Result<IntAst, String> {
@@ -1904,6 +2287,11 @@ impl<'a> StateExpr<'a> {
             next_vars: HashSet::new(),
             unchanged_vars: HashSet::new(),
             havoc_vars: HashSet::new(),
+            bindings: Vec::new(),
+            qvars: Vec::new(),
+            quant_product: 1,
+            quant_kw: None,
+            expansion: 0,
         };
         let expr = p.parse_int_expr()?;
         if let Some(t) = p.peek() {
@@ -2044,7 +2432,7 @@ impl<'a> Scope<'a> {
     fn tokens(&self, expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
         let tokens = tokenize_expr(expr, loc)?;
         if tokens.iter().any(|t| t.ends_with(']')) {
-            return resolve_map_tokens(tokens, self.decl_by_name, self.maps, self.binding, loc);
+            return resolve_map_tokens(tokens, self.decl_by_name, self.maps, &bound_of(self.binding), &[], loc);
         }
         Ok(tokens)
     }
@@ -2073,6 +2461,11 @@ fn parse_expr_with_next(
         next_vars: HashSet::new(),
         unchanged_vars: HashSet::new(),
         havoc_vars: HashSet::new(),
+        bindings: bound_of(scope.binding),
+        qvars: Vec::new(),
+        quant_product: 1,
+        quant_kw: None,
+        expansion: 0,
     };
     let raw = parser.parse()?;
     Ok((raw_to_bool_ast(raw), parser.next_vars))
@@ -2448,7 +2841,7 @@ fn map_default_inits(
                         Some(loc),
                     ));
                 }
-                let idx = resolve_map_key(mi, raw, None, None, &shown, loc)?;
+                let idx = resolve_map_key(mi, raw, &[], None, &shown, loc, "Parameter")?;
                 if members.contains(&idx) {
                     return Err(spec_err(
                         format!("duplicate element {} in `set` default: {}", py_repr(raw), py_repr(line)),

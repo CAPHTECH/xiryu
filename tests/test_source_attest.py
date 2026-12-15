@@ -635,6 +635,26 @@ class AttestLabelTest(unittest.TestCase):
         self.assertEqual([(a["action"], a["steps"]) for a in rep["actions"]], [("open_door", 1), ("lock(alice)", 1)])
         self.assertEqual(rep["unfired_actions"], ["lock(bob)"])
 
+    def test_quantified_guard(self):
+        # Issue #119 Phase 1b: the lock guard written with quantifiers; trace refine and attest see the
+        # expanded guard and report public names only.
+        ann = "#: src: svc.py#fn:lock\n"
+        q = ("action lock(k in locked): opened and not locked[k] =>",
+             "action lock(k in locked): opened and count(j in locked: locked[j]) <= 1 and "
+             "not exists(j in locked: locked[j] and locked[k]) =>")
+        spec = MAP_SPEC.format(ann_lock=ann).replace("svc.py", "map_svc.py")
+        self.assertIn(q[0], spec)
+        rep = self.attest(spec.replace(*q), MAP_OBS, MAP_TRACE, _map_lcov(1).replace("SF:svc.py", "SF:map_svc.py"))
+        self.assertEqual((rep["status"], rep["exit_code"]), ("ATTESTED", 0), rep)
+        self.assertEqual([(a["action"], a["steps"]) for a in rep["actions"]], [("open_door", 1), ("lock(alice)", 1)])
+        self.assertEqual(rep["unfired_actions"], ["lock(bob)"])
+        self.assertNotIn("@", json.dumps(rep))
+        # A guard that forbids the trace's lock: the trace does not refine the spec, so nothing is attested.
+        bad = spec.replace(q[0], "action lock(k in locked): opened and forall(j in locked: locked[j]) =>")
+        rep = self.attest(bad, MAP_OBS, MAP_TRACE, _map_lcov(1).replace("SF:svc.py", "SF:map_svc.py"))
+        self.assertEqual((rep["status"], rep["exit_code"]), ("REFINEMENT_VIOLATED", 1), rep)
+        self.assertNotIn("@", json.dumps(rep))
+
     def test_attest_reading_display_labels_is_an_error_not_attested(self):
         # Fault: the internal field carries the public (display) labels, i.e. the label conversion is
         # applied on one side only.  Must be exit 2, never a verdict with lock(alice) silently unfired.

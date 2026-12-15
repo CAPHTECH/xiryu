@@ -32,6 +32,7 @@ transition relation and per-property verdicts (design 7.2 item 1); see its docst
 from __future__ import annotations
 
 import itertools
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -108,6 +109,22 @@ AMBIGUITIES = {
     "M13-default-is-ast": "A default value is a constant by construction (design 3.2: built as AST literals, not "
                           "text), so `map st : a -> e | x = e` next to `enum e = ...` is accepted although the "
                           "written comparison `st[a] == e` would be ambiguous.",
+    # ---- quantifiers (design 3.4 rule 1, 3.8; Phase 1b)
+    "Q1-quantifier-scope": "`forall(k in m: B)` / `exists(...)` / `count(k in m: B) <op> <int>` are quantifiers only "
+                           "with that header; `:` is otherwise not a token of the documented syntax. Each is "
+                           "evaluated over m's keys (all / any / number of true copies, compared with the "
+                           "constant); no combinatorial formula is built here.",
+    "Q2-quantifier-binder": "A binder may not be a keyword, a declared name (variable / map / set), a label key of "
+                            "the quantified map, an enum value (of enum declarations and label-valued maps), or a "
+                            "name already bound (enclosing quantifier or the action's parameter). Action names are "
+                            "not checked (they are not expression names). A bare binder is an undeclared variable.",
+    "Q3-quantifier-limits": "Nested quantifiers: product of key counts along a chain <= 4096. `count`: a threshold m "
+                            "with 1 < m < n (n = non-constant copies, after constant copies are counted) and "
+                            "C(n, m) > 50000 is a SPEC ERROR, as in DSFL (design 3.8). The per-expression "
+                            "expansion size cap of the product (4,000,000) is not modelled (never reached here).",
+    "Q4-quantifier-frame": "The frame of an action is computed from every copy of every quantifier body (design 3.4 "
+                           "rule 1): `count(k in m: next.m[k]) >= 0` frees every cell of m. `havoc` inside a "
+                           "quantifier is a SPEC ERROR; `unchanged` is allowed where `next.` is.",
     "M12-fair-instance": "Phase 1: `fair lock(alice)` is not parsed as an instance name (rejected like any bad "
                          "fairness expression); naming the family `fair lock` is a SPEC ERROR.",
 }
@@ -267,6 +284,26 @@ class IntCmp:
 
 
 @dataclass(frozen=True)
+class Quant:
+    """`forall` / `exists` / `count` as parsed (body unresolved); op / c only for count."""
+    kind: str
+    var: str
+    map: str
+    body: object
+    op: str | None = None
+    c: int | None = None
+
+
+@dataclass(frozen=True)
+class QuantR:
+    """A resolved quantifier: one body per key of the map, in key order."""
+    kind: str
+    bodies: tuple
+    op: str | None = None
+    c: int | None = None
+
+
+@dataclass(frozen=True)
 class Action:
     name: str
     guard: object
@@ -300,6 +337,10 @@ def uses_next(e) -> bool:
         return _int_uses_next(e.a) or _int_uses_next(e.b)
     if isinstance(e, Not):
         return uses_next(e.e)
+    if isinstance(e, Quant):
+        return uses_next(e.body)
+    if isinstance(e, QuantR):
+        return any(uses_next(b) for b in e.bodies)
     return uses_next(e.a) or uses_next(e.b)
 
 
@@ -310,11 +351,16 @@ def _walk(e):
     elif isinstance(e, (And, Or, Imp, Iff)):
         yield from _walk(e.a)
         yield from _walk(e.b)
+    elif isinstance(e, Quant):
+        yield from _walk(e.body)
+    elif isinstance(e, QuantR):
+        for b in e.bodies:
+            yield from _walk(b)
 
 
 # ---------------------------------------------------------------- parser
 _TOKEN_RE = re.compile(
-    r"\s*(?:(?P<op><->|->|==|!=|<=|>=|[(),+\-<>])"
+    r"\s*(?:(?P<op><->|->|==|!=|<=|>=|[(),+\-<>:])"
     r"|(?P<cell>(?:next\.)?[A-Za-z_][A-Za-z0-9_]*\[\s*[^\]\s]*\s*\])"
     r"|(?P<word>[\w.]+))"
 )
@@ -418,8 +464,37 @@ class _P:
             a = IntBinOp(op, a, self.int_term())
         return a
 
+    def _at_quant(self) -> bool:
+        t = self.t[self.i:self.i + 6]
+        return (len(t) == 6 and t[0] in ("forall", "exists", "count") and t[1] == "(" and re.fullmatch(IDENT, t[2])
+                is not None and t[3] == "in" and re.fullmatch(IDENT, t[4]) is not None and t[5] == ":")
+
+    def quant(self):
+        kind = self.take()
+        self.take("(")
+        var = self.take()
+        self.take("in")
+        mname = self.take()
+        self.take(":")
+        body = self.iff()
+        self.take(")")
+        if kind != "count":
+            return Quant(kind, var, mname, body)
+        op = self.take()
+        if op not in _CMP_OPS:
+            raise SpecError("count(...) needs a comparison with an integer constant")
+        neg = self.peek() == "-"
+        if neg:
+            self.take()
+        c = self.take()
+        if not (c.isascii() and c.isdigit()):
+            raise SpecError("count(...) needs a comparison with an integer constant")
+        return Quant(kind, var, mname, body, op, -_dec(c) if neg else _dec(c))
+
     def int_term(self):
         tok = self.peek()
+        if self._at_quant():
+            raise SpecError("a quantifier is not an integer term")
         if tok == "(":
             self.take("(")
             e = self.int_expr()
@@ -442,6 +517,8 @@ class _P:
 
     def unary(self):
         tok = self.peek()
+        if self._at_quant():
+            return self.quant()
         if tok == "not":
             self.take()
             return Not(self.unary())
@@ -651,6 +728,9 @@ def _check_havoc_placement(root, *, allow_top: bool, top: bool = True) -> None:
     elif isinstance(root, (Or, Imp, Iff)):
         _check_havoc_placement(root.a, allow_top=allow_top, top=False)
         _check_havoc_placement(root.b, allow_top=allow_top, top=False)
+    elif isinstance(root, Quant):
+        if any(isinstance(n, Havoc) for n in _walk(root.body)):
+            raise SpecError("havoc() inside a quantifier")
 
 
 def _check_value_ref(spec: Spec, name: str, what: str) -> str:
@@ -906,9 +986,37 @@ def _default_init(md: MapDecl):
     return out
 
 
-def _resolve(spec: Spec, e, bind=None):
-    """Replace every RawKey by the normalized key. bind = (binder, bound map, key) inside an
-    instance of an indexed action."""
+MAX_QUANT_PRODUCT = 4096
+MAX_COUNT_TERMS = 50_000
+
+
+def _const_value(e):
+    """The value of a body that is a constant (`true`, `not false`, ...), else None."""
+    neg = False
+    while isinstance(e, Not):
+        neg, e = not neg, e.e
+    return (e.value != neg) if isinstance(e, BoolConst) else None
+
+
+def _check_count_size(bodies: tuple, op: str, c: int) -> None:
+    """Design 3.8: `count` is expanded as in DSFL; an expansion of more than 50000 terms is a
+    SPEC ERROR. Only the thresholds m with 1 < m < n build a combinatorial disjunction."""
+    consts = [_const_value(b) for b in bodies]
+    n = sum(1 for v in consts if v is None)
+    k = c - sum(1 for v in consts if v is True)
+    if op == "<":
+        op, k = "<=", k - 1
+    ms = {">=": [k], ">": [k + 1], "<=": [k + 1] if 0 < k < n else [],
+          "==": [k, k + 1] if 0 < k < n else [], "!=": [k, k + 1] if 0 < k < n else []}[op]
+    for m in ms:
+        if 1 < m < n and math.comb(n, m) > MAX_COUNT_TERMS:
+            raise SpecError(f"count threshold {m} of {n}: more than {MAX_COUNT_TERMS} terms")
+
+
+def _resolve(spec: Spec, e, bind=None, prod: int = 1):
+    """Replace every RawKey by the normalized key and expand quantifiers. bind = {binder: (bound
+    map, key)}: the parameter of an indexed-action instance and the enclosing quantifiers."""
+    bind = bind or {}
 
     def ref(r):
         if isinstance(r, Cell) and isinstance(r.key, RawKey):
@@ -931,9 +1039,25 @@ def _resolve(spec: Spec, e, bind=None):
     if isinstance(e, Havoc):
         return Havoc(tuple(ref(v) for v in e.vars))
     if isinstance(e, Not):
-        return Not(_resolve(spec, e.e, bind))
+        return Not(_resolve(spec, e.e, bind, prod))
     if isinstance(e, (And, Or, Imp, Iff)):
-        return type(e)(_resolve(spec, e.a, bind), _resolve(spec, e.b, bind))
+        return type(e)(_resolve(spec, e.a, bind, prod), _resolve(spec, e.b, bind, prod))
+    if isinstance(e, Quant):
+        md = spec.maps.get(e.map)
+        if md is None:
+            raise SpecError(f"{e.kind}({e.var} in {e.map}): not a declared map/set")
+        enum_values = {v for n, k in spec.kinds.items() if k == "enum" for v in spec.domains[n]}
+        enum_values |= {v for m in spec.maps.values() if m.val_kind == "enum" for v in m.values}
+        if (e.var in KEYWORDS or e.var in spec.kinds or (md.key_kind == "label" and e.var in md.key_set)
+                or e.var in enum_values or e.var in bind):
+            raise SpecError(f"{e.kind}: binder {e.var!r} collides")
+        prod *= len(md.keys)
+        if prod > MAX_QUANT_PRODUCT:
+            raise SpecError(f"nested quantifiers over more than {MAX_QUANT_PRODUCT} keys")
+        bodies = tuple(_resolve(spec, e.body, {**bind, e.var: (e.map, k)}, prod) for k in md.keys)
+        if e.kind == "count":
+            _check_count_size(bodies, e.op, e.c)
+        return QuantR(e.kind, bodies, e.op, e.c)
     return e
 
 
@@ -943,11 +1067,12 @@ def _resolve_key(spec: Spec, mname: str, text: str, bind):
         if mname in spec.kinds:
             raise SpecError(f"{mname!r} is not a map/set and cannot be indexed")
         raise SpecError(f"undeclared map {mname!r}")
-    if bind is not None and text == bind[0]:
-        bm = spec.maps[bind[1]]
+    if bind and text in bind:
+        bmap, bkey = bind[text]
+        bm = spec.maps[bmap]
         if (md.key_kind, md.keys) != (bm.key_kind, bm.keys):
-            raise SpecError(f"{mname}[{text}]: {text!r} is bound to {bind[1]!r}, whose key domain differs from {mname!r}")
-        return bind[2]
+            raise SpecError(f"{mname}[{text}]: {text!r} is bound to {bmap!r}, whose key domain differs from {mname!r}")
+        return bkey
     if md.key_kind == "label" and text in spec.kinds:
         raise SpecError(f"{mname}[{text}]: key {text!r} is also a declared name (ambiguous)")
     return _norm_key(md.key_kind, md.key_set, text, mname)
@@ -1212,7 +1337,7 @@ def parse_spec(
                 raise SpecError(f"action {aname!r}: binder {binder!r} is a key of {mname!r}")
             if binder in enum_values:
                 raise SpecError(f"action {aname!r}: binder {binder!r} is an enum value")
-            instances = [(f"{aname}({key_text(k)})", (binder, mname, k)) for k in md.keys]
+            instances = [(f"{aname}({key_text(k)})", {binder: (mname, k)}) for k in md.keys]
             spec.indexed[aname] = tuple(lbl for lbl, _ in instances)
         for label, bind in instances:
             gi = _resolve(spec, g, bind)
@@ -1353,6 +1478,16 @@ def _compile(spec: Spec, e):
     if isinstance(e, Not):
         f = _compile(spec, e.e)
         return lambda c, n, a=None: not f(c, n, a)
+    if isinstance(e, QuantR):
+        fs = [_compile(spec, b) for b in e.bodies]
+        if e.kind == "forall":
+            return lambda c, n, a=None: all(f(c, n, a) for f in fs)
+        if e.kind == "exists":
+            return lambda c, n, a=None: any(f(c, n, a) for f in fs)
+        cmp = {"==": lambda x, y: x == y, "!=": lambda x, y: x != y, "<": lambda x, y: x < y,
+               "<=": lambda x, y: x <= y, ">": lambda x, y: x > y, ">=": lambda x, y: x >= y}[e.op]
+        target = e.c
+        return lambda c, n, a=None: cmp(sum(1 for f in fs if f(c, n, a)), target)
     fa, fb = _compile(spec, e.a), _compile(spec, e.b)
     if isinstance(e, And):
         return lambda c, n, a=None: fa(c, n, a) and fb(c, n, a)

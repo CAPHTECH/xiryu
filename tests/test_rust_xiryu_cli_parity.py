@@ -752,5 +752,119 @@ class StructureMapsCliParityTest(unittest.TestCase):
                              | {("mixed", tuple(a)) for a in self.MIXED_ARGS[5:]}
                              | {("next", tuple(a)) for a in self.NEXT_ARGS[4:]})
 
+
+# Issue #119 Phase 1b: quantifiers `forall` / `exists` / `count` over map keys. Python is the specification.
+_QUANT_VERDICT_SPECS = {
+    # Design §3.4 example: every cell is free, so the forbid is violable in one step.
+    "review": _map_bmc("map m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n", 1),
+    "verified": _map_bmc(
+        "map locked : alice | bob | carol -> bool = false\n"
+        "action lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\n"
+        "action unlock(k in locked): locked[k] => not next.locked[k]\n"
+        "action reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\n"
+        "invariant count(j in locked: locked[j]) <= 1\n", 4),
+    "violation": _map_bmc(
+        "map st : a | b | c | d -> idle | busy = idle\nset s : 0..3 = {}\n"
+        "action go(k in st): count(j in st: st[j] == busy) != 2 => next.st[k] == busy\n"
+        "action add(k in s): forall(j in s: not s[j]) => next.s[k]\n"
+        "forbid count(j in st: st[j] == busy) == 2 and exists(j in s: s[j])\n", 4),
+    "cti": "mode induction\nsteps 1\nmap m : 0..3 -> bool = false\naction shift: count(j in m: m[j]) <= 4 => "
+           "not next.m[0] and next.m[1] == m[0] and next.m[2] == m[1] and next.m[3] == m[2]\n"
+           "invariant exists(j in m: not m[j]) and not m[3]\n",
+    "lasso": "mode ltl\nsteps 3\nset s : a | b = {}\naction add(k in s): not s[k] => next.s[k]\n"
+             "action drop(k in s): s[k] => not next.s[k]\neventually forall(k in s: s[k])\n",
+    "nested": _map_bmc("set s : 0..2 = {0}\nmap n : 0..2 -> 0..2 = 0\n"
+                       "action up(k in n): forall(j in s: s[j] -> n[j] <= n[k]) and n[k] < 2 => next.n[k] == n[k] + 1\n"
+                       "forbid exists(j in s: exists(i in n: s[j] and n[i] == 2 and count(h in n: n[h] > 0) == 1))\n", 3),
+}
+_QUANT_ERROR_BODIES = (
+    "map m : a | b -> bool\nvar x\nforbid forall(k in x: true)\n",
+    "map m : a | b -> bool\nforbid forall(a in m: true)\n",
+    "map m : a | b -> bool\nvar x\nforbid exists(x in m: true)\n",
+    "enum e = idle | busy\nmap m : a | b -> bool\nforbid forall(idle in m: true)\n",
+    "map m : a | b -> bool\nforbid forall(true in m: true)\n",
+    "map m : a | b -> bool\nforbid forall(k in m: exists(k in m: m[k]))\n",
+    "map m : a | b -> bool\naction x(k in m): forall(k in m: m[k]) => true\nforbid false\n",
+    "map m : a | b -> bool\nforbid forall(k in m: k)\n",
+    "map m : a | b -> idle | busy\nforbid exists(k in m: m[k] == k)\n",
+    "map m : a | b -> bool\naction x: true => forall(j in m: forall(k in m: m[k] <-> next.j))\n",
+    "map m : a | b -> bool\nmap n : 0..1 -> bool\nforbid forall(k in m: n[k])\n",
+    "map m : a | b -> bool\naction x: true => forall(k in m: havoc(m[k]))\n",
+    "map m : a | b -> bool\naction x: exists(k in m: havoc(m[k])) => true\n",
+    "map m : a | b -> bool\nforbid count(k in m: m[k])\n",
+    "map m : a | b -> bool\nvar x\nforbid count(k in m: m[k]) >= x\n",
+    "map m : a | b -> bool\nforbid 1 <= count(k in m: m[k])\n",
+    "map m : a | b -> bool\nforbid (count(k in m: m[k]) + 1 >= 2)\n",
+    "map m : a | b -> bool\nforbid forall(k in m: m[k]\n",
+    "map m : a | b -> bool\nforbid forall(k in m: )\n",
+    "map m : a | b -> bool\nforbid forall(k in m m[k])\n",
+    "var x\nvar y\nforbid x: y\n", "var x\nforbid x:y\n", "map m : a -> bool\nforbid forall(k in next.m: true)\n",
+    "map c : a | b -> 0..2\nforbid forall(k in c: c[k] == 7)\n",
+    "set s : 0..1023\nforbid forall(k in s: exists(j in s: s[k] and s[j]))\n",
+    "set s : 0..19\nforbid count(k in s: s[k]) == 10\n", "set s : 0..19\nforbid count(k in s: s[k]) < 11\n",
+    "set w : 0..315\nforbid count(k in w: w[k]) >= 314\n",
+    "set m : a | b\naction t: true => forall(k in m: unchanged(m[k])) and havoc(m[a])\n",
+    "set m : 0..15\n" + "".join(f"action a{i}: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\n" for i in range(12)),
+)
+
+
+class XryQuantifierCliParityTest(unittest.TestCase):
+    """Issue #119 Phase 1b: `xiryu check` and `xiryu structure` on quantified specs are byte-identical between the
+    native binary, xiryu.py with the Rust forge, and xiryu.py without it (verdicts, traces, every SPEC ERROR)."""
+
+    _assert_three_way = XryMapsCliParityTest._assert_three_way
+
+    def test_verdicts_and_traces(self) -> None:
+        expect = {"review": 1, "verified": 0, "violation": 1, "cti": 3, "lasso": 1, "nested": 1}
+        with tempfile.TemporaryDirectory() as td:
+            for name, text in _QUANT_VERDICT_SPECS.items():
+                p = Path(td) / f"{name}.xry"
+                p.write_text(text, encoding="utf-8")
+                for extra in ([], ["--full-trace"], ["--json"]):
+                    with self.subTest(spec=name, extra=extra):
+                        rs = self._assert_three_way(["check", *extra, str(p)])
+                        self.assertEqual(rs.returncode, expect[name], rs.stdout + rs.stderr)
+                        self.assertNotIn("@", rs.stdout + rs.stderr)
+
+    def test_every_spec_error_is_identical(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            paths = []
+            for i, body in enumerate(_QUANT_ERROR_BODIES):
+                text = _map_bmc(body if "forbid" in body else body + "forbid false\n")
+                p = Path(td) / f"q{i:02d}.xry"
+                p.write_text(text, encoding="utf-8")
+                paths.append(str(p))
+            rs = self._assert_three_way(["check", *paths])
+            self.assertEqual(rs.returncode, 2)
+            self.assertEqual(rs.stdout.count("[xiryu] SPEC ERROR: "), len(paths), rs.stdout)
+            self.assertNotIn("@", rs.stdout)
+            for msg in ("which is not a declared map or set", "is a key of map 'm'", "is an enum value",
+                        "already bound by an enclosing quantifier", "can only be used as a map key",
+                        "is not allowed inside `forall(...)`", "must be compared with an integer constant",
+                        "cannot be used in an integer expression", "more than 4096 key combinations",
+                        "threshold 10 of 20 exceeds", "threshold 11 of 20 exceeds", "expand to more than 4000000 terms",
+                        "CNF clauses per transition", "'c[a]==7'"):
+                self.assertIn(msg, rs.stdout)
+            for p in (paths[0], paths[-1]):
+                rs = self._assert_three_way(["check", p])
+                self.assertEqual((rs.returncode, rs.stdout), (2, ""))
+
+    def test_structure(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "q.xry"
+            p.write_text(_QUANT_VERDICT_SPECS["verified"], encoding="utf-8")
+            for args in ([], ["--strict"], ["--checks", "scc", "--terminal", "forall(j in locked: not locked[j])"],
+                         ["--checks", "none", "--monotone", "count(j in locked: locked[j]) <= 1"],
+                         ["--checks", "commutativity", "--actions", "lock(alice),reset"],
+                         ["--checks", "none", "--symmetry", "locked[alice]:locked[bob]"],
+                         ["--checks", "none", "--conserve", "count(j in locked: locked[j]) + 1"],
+                         ["--checks", "none", "--terminal", "forall(j in locked: k)"]):
+                with self.subTest(args=args):
+                    rs = self._assert_three_way(["structure", str(p), *args])
+                    self.assertNotIn("@", rs.stdout + rs.stderr)
+                    self.assertEqual(rs.returncode == 2, bool(args) and args[-1].endswith(("+ 1", ": k)")),
+                                     rs.stdout + rs.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

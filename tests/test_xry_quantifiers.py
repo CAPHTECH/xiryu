@@ -1,0 +1,308 @@
+"""Quantifiers over finite maps and sets in `.xry` (Issue #119, Phase 1b;
+docs/proposals/finite-data-structures.md §3.4, §3.8).
+
+`forall(k in m: body)`, `exists(k in m: body)` and `count(k in m: body) <op> c` re-parse the body once per
+key of `m`. Every expected value below is computed by the test itself from the unexpanded text (a direct
+count / all / any over the keys), never from the product's tables. tests/differential compares the
+product's expansion with the independent reference oracle on generated specs.
+"""
+import itertools
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import requires_cadical, requires_kernel, result_line, run_cli
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "xiryu-forge"))
+import bmc_compiler as bc  # noqa: E402
+
+OPS = {"==": lambda a, b: a == b, "!=": lambda a, b: a != b, "<": lambda a, b: a < b,
+       "<=": lambda a, b: a <= b, ">": lambda a, b: a > b, ">=": lambda a, b: a >= b}
+
+
+def bmc(body: str, steps: int = 2) -> str:
+    return f"mode bmc\nsteps {steps}\n{body}"
+
+
+def parse(text: str) -> bc.Spec:
+    return bc.parse_spec(text)
+
+
+def ev(node, cur: dict, nxt: dict | None = None) -> bool:
+    """Truth of a parsed AST over bool cells (cur / next values by internal cell name)."""
+    if isinstance(node, bc.BoolConst):
+        return node.value
+    if isinstance(node, bc.LitNode):
+        name, val = node.atom
+        v = (nxt if node.is_next else cur)[name]
+        v = v if val is None else v == val
+        return v if node.positive else not v
+    if isinstance(node, bc.NotNode):
+        return not ev(node.sub, cur, nxt)
+    if isinstance(node, bc.AndNode):
+        return all(ev(x, cur, nxt) for x in node.items)
+    if isinstance(node, bc.OrNode):
+        return any(ev(x, cur, nxt) for x in node.items)
+    if isinstance(node, bc.ImpNode):
+        return not ev(node.lhs, cur, nxt) or ev(node.rhs, cur, nxt)
+    if isinstance(node, bc.IffNode):
+        return (ev(node.lhs, cur, nxt) == ev(node.rhs, cur, nxt)) != node.negated
+    raise TypeError(node)
+
+
+class SemanticsTest(unittest.TestCase):
+    """The parsed formula, evaluated on every assignment of the cells, equals the quantifier computed
+    directly over the keys."""
+
+    KEYS = ("a", "b", "c", "d")
+
+    def states(self, spec):
+        cells = [c for mi in spec.maps for c in mi.cells]
+        for bits in itertools.product((False, True), repeat=len(cells)):
+            yield dict(zip(cells, bits))
+
+    def test_count_every_operator_and_threshold(self):
+        n = len(self.KEYS)
+        for op in OPS:
+            for c in range(-1, n + 2):
+                text = bmc(f"set s : {' | '.join(self.KEYS)}\nforbid count(k in s: s[k]) {op} {c}\n")
+                spec = parse(text)
+                cells = spec.maps[0].cells
+                for st in self.states(spec):
+                    with self.subTest(op=op, c=c, st=st):
+                        want = OPS[op](sum(st[x] for x in cells), c)
+                        self.assertEqual(ev(spec.forbids[0], st), want)
+
+    def test_count_over_a_compound_body_with_constant_copies(self):
+        # A body that is constant for no key, and one that is `true` / `false` for every key.
+        text = bmc("set s : 0..3\nset t : 0..3\nforbid count(k in s: s[k] and not t[k]) == 2\n")
+        spec = parse(text)
+        s, t = spec.maps[0].cells, spec.maps[1].cells
+        for st in self.states(spec):
+            want = sum(st[s[i]] and not st[t[i]] for i in range(4)) == 2
+            self.assertEqual(ev(spec.forbids[0], st), want)
+        for body, value in (("true", 3), ("false", 0), ("not false", 3)):
+            for op in OPS:
+                for c in (-1, 0, 2, 3, 4):
+                    f = parse(bmc(f"set s : 0..2\nforbid count(k in s: {body}) {op} {c}\n")).forbids[0]
+                    self.assertEqual(f, bc.BoolConst(OPS[op](value, c)), (body, op, c))
+
+    def test_forall_exists_and_nesting(self):
+        text = bmc("set s : a | b | c\nmap n : a | b | c -> bool\n"
+                   "forbid forall(k in s: s[k] -> n[k])\nforbid exists(k in s: s[k] and not n[k])\n"
+                   "forbid forall(k in s: exists(j in n: s[k] or n[j]))\n")
+        spec = parse(text)
+        s, n = spec.maps[0].cells, spec.maps[1].cells
+        for st in self.states(spec):
+            got = [ev(f, st) for f in spec.forbids]
+            want = [all(not st[s[i]] or st[n[i]] for i in range(3)),
+                    any(st[s[i]] and not st[n[i]] for i in range(3)),
+                    all(any(st[s[i]] or st[n[j]] for j in range(3)) for i in range(3))]
+            self.assertEqual(got, want, st)
+
+    def test_enum_and_int_cells_and_the_action_parameter(self):
+        text = bmc("map st : a | b -> idle | busy\nmap c : a | b -> 0..2\n"
+                   "action go(k in st): count(j in st: st[j] == busy) < 2 and forall(j in c: c[j] <= c[k]) "
+                   "=> next.st[k] == busy\nforbid false\n")
+        spec = parse(text)
+        st_cells, c_cells = spec.maps[0].cells, spec.maps[1].cells
+        for k, act in enumerate(spec.actions):
+            for sv in itertools.product(("idle", "busy"), repeat=2):
+                for cv in itertools.product(range(3), repeat=2):
+                    cur = {**dict(zip(st_cells, sv)), **dict(zip(c_cells, cv))}
+                    want = sv.count("busy") < 2 and all(cv[j] <= cv[k] for j in range(2))
+                    self.assertEqual(ev(act.guard, cur), want, (k, sv, cv))
+
+
+class FrameTest(unittest.TestCase):
+    """Design §3.4 rule 1: N / U / H are collected from every copy of the body, before `count` drops terms."""
+
+    def test_count_ge_zero_frees_every_cell(self):
+        spec = parse(bmc("map m : a | b -> bool = false\nvar x\naction t: true => count(k in m: next.m[k]) >= 0\n"
+                         "forbid m[a]\n", 1))
+        self.assertEqual(spec.actions[0].frame_vars, ("x",))
+
+    def test_any_quantified_write_frees_the_cells_it_names(self):
+        for eff in ("exists(k in m: next.m[k])", "forall(k in m: next.m[k] or true)", "count(k in m: next.m[k]) < 9",
+                    "not forall(k in m: unchanged(m[k]))"):
+            with self.subTest(eff=eff):
+                spec = parse(bmc(f"map m : a | b -> bool\nset s : 0..1\naction t: true => {eff}\nforbid false\n"))
+                self.assertEqual(spec.actions[0].frame_vars, ("@1.0", "@1.1"))
+
+    def test_quantifier_inside_an_indexed_action(self):
+        spec = parse(bmc("set s : 0..2\nset t : 0..2\naction go(k in s): true => next.s[k] and "
+                         "count(j in t: next.t[j]) >= 0\nforbid false\n"))
+        self.assertEqual([a.frame_vars for a in spec.actions], [("@0.1", "@0.2"), ("@0.0", "@0.2"), ("@0.0", "@0.1")])
+
+    def test_unchanged_havoc_conflict_through_a_quantifier(self):
+        with self.assertRaisesRegex(bc.XrySpecError, "Conflicting `unchanged` and `havoc` for variable 'm\\[a\\]'"):
+            parse(bmc("set m : a | b\naction t: true => forall(k in m: unchanged(m[k])) and havoc(m[a])\nforbid false\n"))
+
+
+class ErrorTest(unittest.TestCase):
+    BASE = "map m : a | b -> bool\nmap n : 0..1 -> bool\nenum e = idle | busy\nvar x\naction t: true => {}\nforbid x\n"
+    CASES = {
+        "forall(k in x: true)": "`forall(k in x: ...)` ranges over 'x', which is not a declared map or set",
+        "forall(k in zz: true)": "`forall(k in zz: ...)` ranges over 'zz', which is not a declared map or set",
+        "forall(a in m: true)": "Bound variable 'a' of `forall` is a key of map 'm'; choose another name",
+        "exists(x in m: true)": "Bound variable 'x' of `exists` is a declared variable or map; choose another name",
+        "exists(n in m: true)": "Bound variable 'n' of `exists` is a declared variable or map; choose another name",
+        "forall(idle in m: true)": "Bound variable 'idle' of `forall` is an enum value; choose another name",
+        "forall(true in m: true)": "Bound variable 'true' of `forall` is a reserved word; choose another name",
+        "forall(k in m: exists(k in n: true))":
+            "Bound variable 'k' of `exists` is already bound by an enclosing quantifier or the action's parameter",
+        "forall(k in m: k)": "Bound variable 'k' of `forall` can only be used as a map key (`m[k]`)",
+        "forall(k in m: m[k] == k)": "Bound variable 'k' of `forall` can only be used as a map key",
+        "forall(j in m: forall(k in m: m[k] <-> next.j))": "Bound variable 'j' of `forall` can only be used",
+        "forall(k in m: unchanged(k))": "Bound variable 'k' of `forall` can only be used",
+        "forall(k in m: n[k])": "Bound variable 'k' ranges over the keys of map 'm'; map 'n' has different keys",
+        "forall(k in m: havoc(m[k]))": "`havoc(...)` is not allowed inside `forall(...)`; write it outside",
+        "count(k in m: m[k])": "`count(k in m: ...)` must be compared with an integer constant",
+        "count(k in m: m[k]) >= x": "`count(k in m: ...)` must be compared with an integer constant",
+        "count(k in m: m[k]) == -x": "`count(k in m: ...)` must be compared with an integer constant",
+        "1 <= count(k in m: m[k])": "`count(...)` cannot be used in an integer expression",
+        "forall(k in m: m[k]": "Expected `)`, got end of line",
+        "forall(k in m: )": "Empty expression",
+        "forall(k in m m[k])": "Key 'k' in 'm[k]' is not a key of map 'm'",
+        "x: y": "Unexpected character ':' in expression 'x: y'",
+    }
+
+    def test_messages(self):
+        for expr, msg in self.CASES.items():
+            with self.subTest(expr=expr), self.assertRaises(bc.XrySpecError) as cm:
+                parse(bmc(self.BASE.format(expr)))
+            self.assertIn(msg, str(cm.exception))
+
+    def test_guard_havoc_keeps_the_existing_message(self):
+        with self.assertRaisesRegex(bc.XrySpecError, r"`havoc\(...\)` is only allowed in an `action` effect"):
+            parse(bmc("set m : a\naction t: forall(k in m: havoc(m[k])) => true\nforbid false\n"))
+
+    def test_errors_inside_a_body_show_public_names(self):
+        with self.assertRaises(bc.XrySpecError) as cm:
+            parse(bmc("map c : a | b -> 0..2\nforbid forall(k in c: c[k] == 7)\n"))
+        self.assertIn("'c[a]==7'", str(cm.exception))
+        self.assertNotIn("@", str(cm.exception))
+
+    def test_limits(self):
+        # Nesting: 64 * 64 = 4096 keys is allowed, 1024 * 1024 is not.
+        parse(bmc("set s : 0..63\nforbid forall(k in s: exists(j in s: s[k] and s[j]))\n"))
+        with self.assertRaisesRegex(bc.XrySpecError, "Nested quantifiers range over more than 4096 key combinations "
+                                                     r"\(at `exists\(j in s: ...\)`\)"):
+            parse(bmc("set s : 0..1023\nforbid forall(k in s: exists(j in s: s[k] and s[j]))\n"))
+        # count: C(20, 10) = 184756 terms > 50000; C(20, 3) = 1140 is fine.
+        parse(bmc("set s : 0..19\nforbid count(k in s: s[k]) == 3\n"))
+        for op in ("==", ">=", "<", "!="):
+            with self.subTest(op=op), self.assertRaisesRegex(
+                    bc.XrySpecError, r"`count\(...\)` threshold 1[01] of 20 exceeds the combinatorial expansion "
+                                     r"limit \(50000 terms\)"):
+                parse(bmc(f"set s : 0..19\nforbid count(k in s: s[k]) {op} 10\n"))
+        # Expansion per expression: C(316, 314) = 49770 terms of 314 cells each.
+        with self.assertRaisesRegex(bc.XrySpecError, "Quantifiers in `forbid` expand to more than 4000000 terms"):
+            parse(bmc("set w : 0..315\nforbid count(k in w: w[k]) >= 314\n"))
+
+    def test_clause_estimate_counts_the_expansion(self):
+        # One count == 5 of 12 cells: 2 * C(12, 5..6) terms. The bodies alone exceed a lowered limit.
+        saved = bc.MAX_CLAUSES_PER_TRANSITION
+        self.addCleanup(setattr, bc, "MAX_CLAUSES_PER_TRANSITION", saved)
+        text = bmc("set s : 0..11\naction t: count(k in s: s[k]) == 5 => count(k in s: next.s[k]) == 6\nforbid false\n")
+        bc.MAX_CLAUSES_PER_TRANSITION = 5_000
+        with self.assertRaisesRegex(bc.XrySpecError, r"more than 5000 CNF clauses per transition.*B=\d+"):
+            parse(text)
+        bc.MAX_CLAUSES_PER_TRANSITION = 10**9
+        spec = parse(text)
+        _, _, clauses, _ = bc._build_base_system(1, spec, include_init=False)
+        _, _, per_state, _ = bc._build_base_system(0, spec, include_init=False)
+        actual = len(clauses) - len(per_state)
+        self.assertGreater(actual, 5_000)
+        decls = {d.name: d for d in spec.decls}
+        a = spec.actions[0]
+        body = a.effect.items[0] if a.frame_vars else a.effect
+        c, exceeded = bc._transition_estimate(decls, [(a.name, 0, None, a.guard, body, set(decls) - set(a.frame_vars))],
+                                              spec.transitions, spec.rules, 10**12)
+        self.assertFalse(exceeded)
+        self.assertGreaterEqual(sum(c.values()), actual)
+
+
+class ContextualKeywordTest(unittest.TestCase):
+    def test_variables_named_like_keywords_keep_working(self):
+        text = bmc("var count\nvar forall\nint exists 0..3\nvar in\nset s : a | b\n"
+                   "init not count and not forall and exists == 0 and not in\n"
+                   "action t: not count => next.count and next.exists == exists + 1 and next.in\n"
+                   "forbid count and forall or exists > 2 or (count) and in\n")
+        spec = parse(text)
+        self.assertEqual([d.name for d in spec.decls][:4], ["count", "forall", "exists", "in"])
+        # ... and the keyword is still a quantifier when the header follows.
+        spec = parse(text.replace("forbid ", "forbid count(k in s: s[k]) == 2 or forall(k in s: s[k]) or "))
+        self.assertIsInstance(spec.forbids[0], bc.OrNode)
+        with self.assertRaisesRegex(bc.XrySpecError, "Undeclared variable 'forall'"):
+            parse(bmc("set s : a\nforbid forall\n"))
+
+
+@requires_cadical
+@requires_kernel
+class EndToEndTest(unittest.TestCase):
+    def check(self, text: str, *extra: str):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "spec.xry"
+            p.write_text(text)
+            return run_cli("check", *extra, str(p))
+
+    # Design §3.4 example: from all-false, an action whose effect is `count(k in m: next.m[k]) >= 0`
+    # leaves every cell free, so `forbid m[a]` is violable in one step.
+    REVIEW_EXAMPLE = bmc("map m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\n"
+                         "forbid m[a]\n", 1)
+
+    def test_review_example_is_a_violation(self):
+        r = self.check(self.REVIEW_EXAMPLE, "--json")
+        rec = json.loads(r.stdout)["results"][0]
+        self.assertEqual(rec["status"], "VIOLATION", r.stdout + r.stderr)
+        self.assertNotIn("@", r.stdout)
+        # Writing the cells explicitly is the same; keeping them gives VERIFIED.
+        self.assertEqual(result_line(self.check(self.REVIEW_EXAMPLE.replace(
+            "count(k in m: next.m[k]) >= 0", "next.m[a] or not next.m[a]")).stdout), "VIOLATION")
+        self.assertEqual(result_line(self.check(self.REVIEW_EXAMPLE.replace(
+            "count(k in m: next.m[k]) >= 0", "true")).stdout), "VERIFIED")
+
+    LOCKS = bmc("map locked : alice | bob | carol -> bool = false\n"
+                "action lock(k in locked): count(j in locked: locked[j]) <= {cap} => next.locked[k]\n"
+                "action unlock(k in locked): locked[k] => not next.locked[k]\n"
+                "invariant count(j in locked: locked[j]) <= 1\n", 4)
+
+    def test_count_guard_verdicts_and_trace_check_round_trip(self):
+        self.assertEqual(result_line(self.check(self.LOCKS.format(cap=0)).stdout), "VERIFIED")
+        bad = self.LOCKS.format(cap=1)
+        r = self.check(bad, "--json")
+        rec = json.loads(r.stdout)["results"][0]
+        self.assertEqual(rec["status"], "VIOLATION", r.stdout + r.stderr)
+        self.assertEqual(set(rec["trace"]["initial"]), {"locked[alice]", "locked[bob]", "locked[carol]"})
+        self.assertNotIn("@", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = Path(tmp) / "spec.xry"
+            spec.write_text(bad)
+            cex = Path(tmp) / "cex.txt"
+            cex.write_text(run_cli("check", str(spec)).stdout)
+            r = run_cli("trace", "check", str(spec), "--from-cex", str(cex))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("PROPERTY_VIOLATED", r.stdout)
+
+            def state(*on):
+                return {f"locked[{c}]": c in on for c in ("alice", "bob", "carol")}
+
+            steps = [{"state": state()}, {"state": state("bob"), "action": "lock(bob)"},
+                     {"state": state("bob", "carol")}]
+            tj = Path(tmp) / "t.json"
+            tj.write_text(json.dumps({"steps": steps}))
+            rep = json.loads(run_cli("trace", "check", "--json", str(spec), str(tj)).stdout)
+            self.assertEqual(rep["status"], "PROPERTY_VIOLATED")
+            self.assertEqual([s["action"] for s in rep["steps"]], [None, "lock(bob)", "lock(carol)"])
+            # With the guard `count <= 0`, the second lock is not a step of the spec.
+            spec.write_text(self.LOCKS.format(cap=0))
+            r = run_cli("trace", "check", str(spec), str(tj))
+            self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+            self.assertNotIn("@", r.stdout + r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
