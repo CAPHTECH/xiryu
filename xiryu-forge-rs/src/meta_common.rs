@@ -11,7 +11,7 @@ use crate::solver::{SolveError, SolverConfig};
 use crate::verify::verify_spec;
 
 /// Sanitize untrusted strings so control/non-printable Unicode characters cannot forge CLI lines.
-/// Matches `domain_tv.printable`.
+/// Matches `domain_tv.printable` (`py_text.printable`).
 pub fn printable(s: &str) -> String {
     if is_all_py_printable(s) {
         return s.to_string();
@@ -21,7 +21,7 @@ pub fn printable(s: &str) -> String {
         if is_py_printable(ch) {
             out.push(ch);
         } else {
-            out.push_str(&format!("\\u{{{:x}}}", ch as u32));
+            out.push_str(&crate::py_text::escape(ch));
         }
     }
     out

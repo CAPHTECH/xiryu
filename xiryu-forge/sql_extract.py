@@ -15,6 +15,7 @@ import sys
 import tomllib
 from typing import Any
 
+import py_text
 from runner import XiryuError
 
 
@@ -562,9 +563,9 @@ def _tokenize_sql(text: str, filename: str, dialect: str) -> list[Token]:
             continue
 
         # Unquoted word / identifier (allow `$` continuation so e.g. `f$q$` is one identifier token)
-        if ch.isalpha() or ch == "_":
+        if py_text.isalpha(ch) or ch == "_":  # pinned Unicode 15.1 (Issue #127), as the native lexer
             j = i + 1
-            while j < n and (text[j].isalnum() or text[j] in ("_", "$")):
+            while j < n and (py_text.isalnum(text[j]) or text[j] in ("_", "$")):
                 j += 1
             word = text[i:j]
             tokens.append(Token("WORD", word, word, start_line, start_col))

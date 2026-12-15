@@ -946,10 +946,12 @@ fn run(args: &[String]) -> Result<Option<String>, CliErr> {
             .collect::<Result<_, String>>()
             .map_err(CliErr::spec)?,
     );
+    // Messages name the mapping file as Python's `str(Path(...))` does.
+    let map_label = py_path_str(Path::new(files[2]));
     let (m, preds) = mapping(
         &design,
         &req,
-        files[2],
+        &map_label,
         &read_utf8_file(Path::new(files[2]))?,
         dd,
         rd,
@@ -968,7 +970,7 @@ fn run(args: &[String]) -> Result<Option<String>, CliErr> {
         )));
     }
     let (rank_non_neg, rank_decreases) = if let Some(x) = &m.rank {
-        let (a, b) = StateExpr::new(&design, "mapping", Some(files[2]))
+        let (a, b) = StateExpr::new(&design, "mapping", Some(&map_label))
             .rank(x)
             .map_err(CliErr::spec)?;
         (Some(a), Some(b))

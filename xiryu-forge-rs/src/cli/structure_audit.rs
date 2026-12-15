@@ -144,15 +144,7 @@ fn parse(args: &[String]) -> Result<Options> {
         return Err(message.into());
     }
     let file = path.ok_or("the following arguments are required: spec")?;
-    let path: std::path::PathBuf = Path::new(file)
-        .components()
-        .filter(|c| !matches!(c, std::path::Component::CurDir))
-        .collect();
-    opt.path = if path.as_os_str().is_empty() {
-        ".".into()
-    } else {
-        path.to_string_lossy().into_owned()
-    };
+    opt.path = super::py_path_str(Path::new(file)); // `Path(args.spec)`
     if max < 1 {
         return Err(format!("--max-states must be >= 1, got {max}").into());
     }
@@ -2010,7 +2002,8 @@ fn audit(o: Options) -> Result<(u8, Vec<String>)> {
         // `structure_audit._parse_monotone_cli_expr`: a `.xry` spec decides from the tokens
         // (Issues #119, #127); a `--domain` spec from the message / text (c445bb9).
         let toks = m.cli_tokens(s);
-        let prop = match m.integer(s, "--monotone") {
+        // Python hands the stripped text to its integer parser (its messages quote it so).
+        let prop = match m.integer(crate::py_text::py_strip(s), "--monotone") {
             Ok(e) => Property::Increase(e),
             Err(int_err) => {
                 let next = match &toks {

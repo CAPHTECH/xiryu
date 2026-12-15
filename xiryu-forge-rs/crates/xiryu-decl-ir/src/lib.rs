@@ -3,6 +3,7 @@
 pub mod ast;
 pub mod expr;
 pub mod parser;
+pub mod py_text;
 pub mod schema;
 pub mod templates;
 pub mod toml;

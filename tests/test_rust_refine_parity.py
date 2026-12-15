@@ -15,6 +15,7 @@ import test_refine as cases
 import runner
 from helpers import make_python_exe
 from test_cli_coverage import find_native_xiryu
+from test_rust_xiryu_cli_parity import _run_raw
 
 
 class NativeRefinementTest(unittest.TestCase):
@@ -62,13 +63,14 @@ class NativeRefinementTest(unittest.TestCase):
 
     def test_exit_code_and_stdout(self):
         binary = find_native_xiryu()
-        python_cli = cases._run_refine
         observed = set()
 
         def compare(args):
-            py = python_cli(args)
-            native = subprocess.run([binary, "refine", *args], cwd=cases.ROOT, text=True,
-                                    encoding="utf-8", capture_output=True, timeout=180)
+            # Both sides read byte for byte (no newline translation).
+            py = _run_raw([sys.executable, str(cases.ROOT / "xiryu.py"), "refine", *map(str, args)],
+                          stdin_text=None, cwd=cases.ROOT, env=dict(os.environ), timeout=180)
+            native = _run_raw([str(binary), "refine", *map(str, args)], stdin_text=None, cwd=cases.ROOT,
+                              env=dict(os.environ), timeout=180)
             self.assertEqual(native.returncode, py.returncode, (args, native.stderr, py.stderr))
             self.assertEqual(native.stdout, py.stdout, args)
             observed.add(py.returncode)
@@ -94,14 +96,15 @@ class NativeRefineMapsTest(unittest.TestCase):
         import test_refine_maps as maps
 
         binary = find_native_xiryu()
-        python_cli = maps._run_refine
         observed = set()
 
         def compare(args, env=None):
-            py = python_cli(args, env=env)
-            native = subprocess.run([binary, "refine", *map(str, args)], cwd=maps.ROOT, text=True,
-                                    encoding="utf-8", capture_output=True, timeout=300,
-                                    env=None if env is None else {**os.environ, **env})
+            # Both sides read byte for byte (no newline translation).
+            run_env = {**os.environ, **(env or {})}
+            py = _run_raw([sys.executable, str(maps.ROOT / "xiryu.py"), "refine", *map(str, args)],
+                          stdin_text=None, cwd=maps.ROOT, env=run_env, timeout=300)
+            native = _run_raw([str(binary), "refine", *map(str, args)], stdin_text=None, cwd=maps.ROOT,
+                              env=run_env, timeout=300)
             self.assertEqual(native.returncode, py.returncode, (args, native.stderr, py.stderr))
             self.assertEqual(native.stdout, py.stdout, args)
             self.assertEqual(native.stderr, py.stderr, args)

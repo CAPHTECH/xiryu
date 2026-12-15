@@ -24,6 +24,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import py_text
+
 MODES = ("bmc", "induction", "ltl", "ltl_complete")
 # Largest number of values of one `enum` / `int` declaration. The one-hot encoding adds
 # n*(n-1)/2 at-most-one clauses per declaration and step (523,776 at 1024), so wider
@@ -92,7 +94,8 @@ def _spec_error(msg: str, line_no: int | None = None, file: str | None = None) -
 
 _NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ENUM_VALUE_RE = re.compile(r"[A-Za-z0-9_]+")
-_INT_DECL_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s+(-?\d+)\.\.(-?\d+)")
+# Digits as Python 3.13 reads them on every Python (Issue #127; the native parser uses the same table).
+_INT_DECL_RE = re.compile(rf"([A-Za-z_][A-Za-z0-9_]*)\s+(-?{py_text.DIGIT}+)\.\.(-?{py_text.DIGIT}+)")
 
 
 @dataclass(frozen=True)
@@ -1583,10 +1586,10 @@ def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, st
             decl_count += 1
         elif line.startswith("int "):
             m = _INT_DECL_RE.fullmatch(line[4:].strip())
-            if not m or int(m.group(2)) > int(m.group(3)):
+            if not m or py_text.to_int(m.group(2)) > py_text.to_int(m.group(3)):
                 raise _spec_error(f"`int` needs the form `int <name> lo..hi` with lo <= hi: {line!r}", line_no, cur_file)
             name = _decl_name(m.group(1), line, decls, line_no, cur_file, maps)
-            lo, hi = int(m.group(2)), int(m.group(3))
+            lo, hi = py_text.to_int(m.group(2)), py_text.to_int(m.group(3))
             _check_width(name, hi - lo + 1, line, line_no, cur_file)
             vals = tuple(range(lo, hi + 1))
             decls[name] = Decl(name, "int", vals)

@@ -18,8 +18,11 @@ from unittest import mock
 
 from test_rust_xiryu_cli_parity import _find_native_xiryu, _run_py_backend, _run_rs
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "xiryu-forge"))
+import py_text  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[1]
-PY_TEXT_RS = REPO / "xiryu-forge-rs" / "src" / "py_text.rs"
+PY_TEXT_RS = REPO / "xiryu-forge-rs" / "crates" / "xiryu-decl-ir" / "src" / "py_text.rs"
 TABLE_UNICODE = "15.1.0"
 
 
@@ -85,6 +88,40 @@ class XryMessageParityTest(_ParityCase):
             with self.subTest(ch=repr(ch)):
                 self.check(f"var a\nforbid a{ch}\n", rc=1)
 
+    def test_unicode_version_does_not_matter(self) -> None:
+        # Code points without a character in Unicode 14.0 (Python 3.11) are shown escaped, in the
+        # form `repr` uses, on every Python: U+2EBF0 (assigned in 15.1), U+11F00 (15.0), U+1C89
+        # (16.0). In a `repr` and in a file name (which `printable` escapes).
+        for ch, shown in (("\U0002ebf0", "\\U0002ebf0"), ("\U00011f00", "\\U00011f00"), ("\u1c89", "\\u1c89")):
+            with self.subTest(ch=shown):
+                self.check(f"var a\nforbid a{ch}\n",
+                           stderr=f"[xiryu] SPEC ERROR: s.xry:4: Unexpected character '{shown}' in expression "
+                                  f"'a{shown}'\n")
+                spec = self.write(f"s{ch}.xry", _bmc("var a\nforbid b\n"))
+                self.same(["check", spec], 2, f"[xiryu] SPEC ERROR: s{shown}.xry:4: Undeclared variable 'b' in 'b'\n")
+        # Digits are Python 3.13's on every Python: U+11F53 is the Kawi digit 3 (Unicode 15.0).
+        self.check("int c 0..\U00011f53\nforbid c == 3\n", rc=1)
+        self.check("int c \U00011f50..\U0001e4f9\nforbid c == 10\n", rc=2)
+
+    def test_include_and_read_errors(self) -> None:
+        self.write("inc.xry", _bmc("include missing.xry\n"))
+        self.check_file("inc.xry", "[xiryu] SPEC ERROR: inc.xry:3: cannot include 'missing.xry': No such file or directory\n")
+        for raw, reason in ((b"\xff", "invalid start byte"), (b"ab\xe2\x82", "unexpected end of data"),
+                            (b"ab\xe2\x82c", "invalid continuation byte"), (b"\xe0\x80", "invalid continuation byte"),
+                            (b"\xed\xa0\x80", "invalid continuation byte"), (b"\xc0\xaf", "invalid start byte")):
+            with self.subTest(raw=raw):
+                (self.tmp / "bad8.xry").write_bytes(b"var x" + raw)
+                self.write("inc8.xry", _bmc("include bad8.xry\n"))
+                self.check_file("inc8.xry", f"[xiryu] SPEC ERROR: inc8.xry:3: cannot include 'bad8.xry': not UTF-8 text "
+                                            f"({reason})\n")
+                self.same(["check", self.tmp / "bad8.xry"], 2,
+                          f"[xiryu] ERROR: cannot read bad8.xry: not UTF-8 text ({reason})\n")
+        self.same(["check", self.tmp / "none.xry"], 2,
+                  "[xiryu] ERROR: cannot read none.xry: No such file or directory\n")
+
+    def check_file(self, name: str, stderr: str):
+        return self.same(["check", self.tmp / name], 2, stderr)
+
     def test_int_range_messages(self) -> None:
         nines = "9" * 30
         self.check(f"int c 0..{nines}\nforbid c == 1\n",
@@ -134,6 +171,12 @@ class RefineMessageParityTest(_ParityCase):
             with self.subTest(mapping=mapping):
                 self.refine(design, req, mapping)
 
+    def test_mapping_file_is_named_as_python_names_it(self) -> None:
+        files = [self.write(n, t) for n, t in (("d.xry", self.DESIGN), ("r.xry", self.PLAIN_REQ), ("map.txt", "bad\n"))]
+        mapping = f"{self.tmp}/.//map.txt"
+        self.same(["refine", files[0], files[1], mapping], 2,
+                  "[xiryu] SPEC ERROR: map.txt:1: Expected `<requirement variable> := <expression>`\n")
+
     def test_missing_mapping_has_no_file_name(self) -> None:
         self.refine(self.DESIGN, self.REQ, "n[a] := x\n", "[xiryu] SPEC ERROR: Missing mapping for: f[a]\n")
         self.refine(self.DESIGN, self.PLAIN_REQ, "n := x\n", "[xiryu] SPEC ERROR: Missing mapping for: f\n")
@@ -172,6 +215,13 @@ class StructureMessageParityTest(_ParityCase):
         self.structure(self.MAPS, "--monotone", "m[a] + 1",
                        stderr="[xiryu] SPEC ERROR: line 1: Arithmetic/ordered comparison is only supported on "
                               "`int` variables, not bool 'm[a]'\n")
+        # `--monotone` quotes the stripped text, `--conserve` the text as given (as xiryu.py does).
+        self.structure(self.MAPS, "--monotone", " 1 c + 1 ",
+                       stderr="[xiryu] SPEC ERROR: --monotone: unexpected trailing token 'c' in integer "
+                              "expression '1 c + 1'\n")
+        self.structure(self.MAPS, "--conserve", " 1 c + 1 ",
+                       stderr="[xiryu] SPEC ERROR: --conserve: unexpected trailing token 'c' in integer "
+                              "expression ' 1 c + 1 '\n")
         for args in (["--conserve", " 1 c "], ["--conserve", ""], ["--conserve", "#"], ["--conserve", "c +"],
                      ["--monotone", ""], ["--monotone", "1 c"], ["--terminal", " "]):
             with self.subTest(args=args):
@@ -259,15 +309,21 @@ class SourceLocationParityTest(_ParityCase):
             (["refine", "/dev/stdin", str(d), str(m)], bad, "/dev/stdin:4"),
             (["refine", "./sub//bad.xry", str(d), str(m)], None, "sub/bad.xry:4"),
             (["refine", str(d), "sub/../sub/bad.xry", str(m)], None, "sub/../sub/bad.xry:4"),
+            # POSIX keeps exactly two leading slashes (`//dev` is not `/dev` to Python's pathlib).
+            (["structure", "//dev/stdin"], bad, None),
+            (["refine", "//dev/stdin", str(d), str(m)], bad, "//dev/stdin:4"),
+            (["structure", "///dev/stdin"], bad, "/dev/stdin:4"),
         ):
             for pipe in ((False, True) if stdin else (False,)):
                 with self.subTest(args=args, pipe=pipe):
                     rc, _, err = self.run_both(args, stdin, pipe)
-                    self.assertEqual((rc, err), (2, f"[xiryu] SPEC ERROR: {want}: {msg}\n"))
+                    # `structure //dev/stdin`: the file name of a file, the path of a pipe.
+                    where = want or ("//dev/stdin:4" if pipe else "stdin:4")
+                    self.assertEqual((rc, err), (2, f"[xiryu] SPEC ERROR: {where}: {msg}\n"))
 
 
 class SqlLexerParityTest(unittest.TestCase):
-    """The SQL lexer reads words with Python's `str.isalpha()` / `str.isalnum()`."""
+    """The SQL lexer reads words with Python 3.13's `str.isalpha()` / `str.isalnum()` (`py_text`)."""
 
     def test_non_ascii_words_and_digits(self) -> None:
         sys.path.insert(0, str(REPO / "xiryu-forge"))
@@ -284,7 +340,12 @@ class SqlLexerParityTest(unittest.TestCase):
             "arabic_digit": "CREATE TABLE u (id INT PRIMARY KEY, n INT DEFAULT \u0663);\n",
             "superscript": "CREATE TABLE u (id INT PRIMARY KEY, n INT DEFAULT \u00b2);\n",
             "skipped_word": "CREATE TABLE u (id INT PRIMARY KEY) WITH (\u00e9 = 1);\n",
+            # Letters added in Unicode 15.1 (U+2EBF0) and 15.0 (Kawi U+11F04) are words on every Python
+            # (a table name must still be ASCII).
+            "skipped_word_15_1": "CREATE TABLE u (id INT PRIMARY KEY) WITH (\U0002ebf0 = 1);\n",
+            "kawi_table": "CREATE TABLE \U00011f04 (id INT PRIMARY KEY);\n",
         }
+        accepted = {"skipped_word", "skipped_word_15_1"}
         with tempfile.TemporaryDirectory() as td:
             for name, text in cases.items():
                 with self.subTest(case=name):
@@ -297,9 +358,11 @@ class SqlLexerParityTest(unittest.TestCase):
                             with mock.patch.object(rust_bridge, "active_forge_bin", return_value=None):
                                 results.append(("ok", run()))
                         except sql_extract.SqlExtractError as e:
-                            results.append(("error", str(e)))
+                            # As the CLI shows it: Python's own `repr` may leave a code point raw that
+                            # `printable` then escapes (`py_text`).
+                            results.append(("error", py_text.printable(str(e))))
                     self.assertEqual(results[0], results[1])
-                    self.assertEqual(results[0][0], "ok" if name == "skipped_word" else "error", results[0])
+                    self.assertEqual(results[0][0], "ok" if name in accepted else "error", results[0])
 
 
 def _rust_table(name: str) -> list[tuple[int, int]]:
@@ -311,9 +374,13 @@ def _rust_table(name: str) -> list[tuple[int, int]]:
     return [(int(a, 16), int(b, 16)) for a, b in re.findall(r"\(0x([0-9A-F]+), 0x([0-9A-F]+)\)", body.group(1))]
 
 
+def _py_table(name: str) -> list[tuple[int, int]]:
+    table = getattr(py_text, name)
+    return [(z, z + 9) for z in table] if name == "DECIMAL_ZEROS" else [tuple(r) for r in table]
+
+
 def _ranges(pred) -> list[tuple[int, int]]:
-    """The non-ASCII code points for which `pred(ch)` holds in this Python, as inclusive ranges
-    (how the tables of `py_text.rs` are generated, under Python 3.13)."""
+    """The non-ASCII code points for which `pred(ch)` holds in this Python, as inclusive ranges."""
     out: list[tuple[int, int]] = []
     start = None
     for cp in range(0x80, 0x110000):
@@ -332,10 +399,29 @@ def _points(ranges: list[tuple[int, int]]) -> set[int]:
     return {cp for lo, hi in ranges for cp in range(lo, hi + 1)}
 
 
-class PyTextTablesTest(unittest.TestCase):
-    """The Unicode tables of `py_text.rs` are Python 3.13's (Unicode 15.1). Under another Python
-    they may differ only at code points whose assignment changed between the two versions."""
+def _pinned_repr(s: str) -> str:
+    """`repr(s)` as Python would write it if its `str.isprintable()` were `py_text.isprintable`."""
+    quote = '"' if "'" in s and '"' not in s else "'"
+    out = []
+    for ch in s:
+        cp = ord(ch)
+        if ch in ("\\", quote):
+            out.append("\\" + ch)
+        elif ch in "\t\n\r":
+            out.append({"\t": "\\t", "\n": "\\n", "\r": "\\r"}[ch])
+        elif py_text.isprintable(ch):
+            out.append(ch)
+        else:
+            out.append(f"\\x{cp:02x}" if cp <= 0xFF else f"\\u{cp:04x}" if cp <= 0xFFFF else f"\\U{cp:08x}")
+    return quote + "".join(out) + quote
 
+
+class PyTextTablesTest(unittest.TestCase):
+    """`xiryu-forge/py_text.py` and the native `py_text.rs` hold the same tables, pinned to Unicode
+    15.1 (Python 3.13), so neither frontend depends on the Unicode database of the Python that runs
+    it. Python's own `repr` still does: `printable` (every CLI message line) makes up for it."""
+
+    NAMES = ("NON_PRINTABLE", "ALPHA", "ALNUM", "DECIMAL_ZEROS", "UNASSIGNED_14")
     PREDICATES = {
         "NON_PRINTABLE": lambda ch: not ch.isprintable(),
         "ALPHA": str.isalpha,
@@ -343,27 +429,56 @@ class PyTextTablesTest(unittest.TestCase):
         "DECIMAL_ZEROS": str.isdecimal,
     }
 
-    def test_tables_match_this_python(self) -> None:
-        version = tuple(int(x) for x in unicodedata.unidata_version.split("."))
-        pinned = tuple(int(x) for x in TABLE_UNICODE.split("."))
-        nonprint_151 = _points(_rust_table("NON_PRINTABLE"))
+    def test_rust_and_python_tables_are_equal(self) -> None:
+        for name in self.NAMES:
+            with self.subTest(table=name):
+                self.assertEqual(_rust_table(name), _py_table(name))
+
+    def test_tables_against_this_python(self) -> None:
+        """On Python 3.13 the tables are its own; on another Python every property that differs lies
+        in `UNASSIGNED_14`, which holds exactly the code points Unicode 14.0 (Python 3.11) leaves
+        unassigned (and so every one a later Unicode assigns)."""
+        unassigned_14 = _points(_py_table("UNASSIGNED_14"))
+        cn_here = {cp for cp in range(0x80, 0x110000) if unicodedata.category(chr(cp)) == "Cn"}
+        if unicodedata.unidata_version == "14.0.0":
+            self.assertEqual(unassigned_14, cn_here)
+        else:
+            self.assertLessEqual(cn_here, unassigned_14)
         for name, pred in self.PREDICATES.items():
             with self.subTest(table=name):
-                table = _points(_rust_table(name))
-                here = _points(_ranges(pred))
-                diff = table ^ here
-                if version == pinned:
+                diff = _points(_py_table(name)) ^ _points(_ranges(pred))
+                if unicodedata.unidata_version == TABLE_UNICODE:
                     self.assertEqual(diff, set())
-                elif version < pinned:
-                    # Assigned in 15.1, unassigned (Cn) in this Python.
-                    self.assertEqual({cp for cp in diff if unicodedata.category(chr(cp)) != "Cn"}, set())
                 else:
-                    # Unassigned (non-printable) in 15.1, assigned in this Python.
-                    self.assertTrue(diff <= nonprint_151, sorted(diff - nonprint_151)[:10])
-        # Every decimal-digit run is ten long and starts at the digit 0.
-        for lo, _ in _rust_table("DECIMAL_ZEROS"):
-            if unicodedata.category(chr(lo)) != "Cn":
-                self.assertEqual([unicodedata.decimal(chr(lo + i)) for i in range(10)], list(range(10)), hex(lo))
+                    self.assertLessEqual(diff, unassigned_14, sorted(hex(c) for c in diff - unassigned_14)[:10])
+        for lo, _ in _py_table("DECIMAL_ZEROS"):
+            self.assertEqual([py_text.decimal(chr(lo + i)) for i in range(10)], list(range(10)), hex(lo))
+
+    def test_printable_repr_is_the_same_on_every_python(self) -> None:
+        """For every code point, `printable(repr(ch))` with this Python's `repr` equals it with the
+        pinned `repr` (`_pinned_repr`, what the native `py_repr` writes): the bytes a message shows
+        do not depend on the Python."""
+        bad = []
+        for cp in range(0x110000):
+            ch = chr(cp)
+            if py_text.printable(repr(ch)) != py_text.printable(_pinned_repr(ch)):
+                bad.append(hex(cp))
+        self.assertEqual(bad[:10], [])
+        for s in ("it's", "'\"", "a\\b\t", "\U0002ebf0'\u1c89\x1f\u200b"):
+            self.assertEqual(py_text.printable(repr(s)), py_text.printable(_pinned_repr(s)))
+
+
+class ByteExactHelperTest(unittest.TestCase):
+    """The shared parity helpers compare bytes: `\r\n` and `\n` are different output."""
+
+    def test_crlf_and_lf_are_distinguished(self) -> None:
+        code = "import sys; sys.stdout.buffer.write(b'e\\r\\n'); sys.stderr.buffer.write(b'f\\n')"
+        p = _run_rs(Path(sys.executable), ["-c", code])
+        if os.name == "nt":
+            self.assertEqual((p.stdout, p.stderr), ("e\n", "f\n"))
+        else:
+            self.assertEqual((p.stdout, p.stderr), ("e\r\n", "f\n"))
+            self.assertNotEqual(p.stdout, "e\n")
 
 
 if __name__ == "__main__":
