@@ -145,7 +145,7 @@ class MetaMapsTest(unittest.TestCase):
         big = "mode bmc\nsteps 1\nmap m : 0..1023 -> bool\nmap u : 0..1023 -> bool\naction set(k in m): not m[k] => next.m[k]\nforbid false\n"
         r, rep = _meta("big.xry", big)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("more than 4000000 CNF clauses", r.stdout + r.stderr)
+        self.assertIn("more than 250000 CNF clauses", r.stdout + r.stderr)
         self.assertNotIn("@", r.stdout + r.stderr)
         self.assertIsNone(rep)
 
@@ -189,7 +189,7 @@ class MutantSizeEstimateTest(unittest.TestCase):
         big = "mode bmc\nsteps 1\nmap m : 0..1023 -> bool\nmap u : 0..1023 -> bool\naction set(k in m): true => next.m[k]\nforbid false\n"
         status, trace, loop = mutator._run_xry_text_with_depth(big, None)
         self.assertTrue(status.startswith("SPEC ERROR: "), status)
-        self.assertIn("more than 4000000 CNF clauses", status)
+        self.assertIn("more than 250000 CNF clauses", status)
         self.assertNotIn("@", status)
         self.assertEqual((trace, loop), (None, None))
 

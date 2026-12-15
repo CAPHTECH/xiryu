@@ -103,6 +103,28 @@ class XryMessageParityTest(_ParityCase):
         self.check("int c 0..\U00011f53\nforbid c == 3\n", rc=1)
         self.check("int c \U00011f50..\U0001e4f9\nforbid c == 10\n", rc=2)
 
+    def test_nesting_depth_and_character_errors(self) -> None:
+        # Issue #126 checks the depth on the tokens, so a character the tokenizer refuses is reported
+        # first wherever it stands; both frontends count the same depth.
+        deep = "(" * 120 + "a" + ")" * 120
+        depth = ("[xiryu] SPEC ERROR: s.xry:4: Expression nesting depth {} exceeds the limit of 100 (each `(`, "
+                 "`not`, `->`, `<->`, `+` and `-` adds a level)\n")
+        self.check(f"var a\nforbid {deep}\n", stderr=depth.format(121))
+        self.check("var a\nforbid " + " -> ".join(["a"] * 120) + "\n", stderr=depth.format(120))
+        self.check("var a\nforbid " + "(" * 98 + "a" + ")" * 98 + "\n", rc=1)
+        for body in (f"var a\nforbid a\u00e9 and {deep}\n", f"var a\nforbid {deep} and a\u00e9\n",
+                     "var a\nforbid " + "(" * 120 + "a\U0002ebf0" + ")" * 120 + "\n"):
+            with self.subTest(body=body[-20:]):
+                rs = self.check(body)
+                self.assertIn("Unexpected character", rs.stderr)
+        spec = self.write("w.xry", _bmc("var x\naction a: true => unchanged(x)\nforbid false\n"))
+        for expr, want in (("not " * 99 + "not\x1fx", "depth 101"), ("not " * 120 + "x\u00e9", "Unexpected character"),
+                           ("(" * 120 + "x\U0002ebf0" + ")" * 120, "Unexpected character")):
+            for flag in ("--monotone", "--terminal", "--conserve"):
+                with self.subTest(flag=flag, want=want):
+                    rs = self.same(["structure", spec, "--checks", "none", flag, expr], 2)
+                    self.assertIn(want, rs.stderr)
+
     def test_include_and_read_errors(self) -> None:
         self.write("inc.xry", _bmc("include missing.xry\n"))
         self.check_file("inc.xry", "[xiryu] SPEC ERROR: inc.xry:3: cannot include 'missing.xry': No such file or directory\n")
