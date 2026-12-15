@@ -43,7 +43,8 @@ MAX_MAP_EXCLUSIVITY = MAX_DOMAIN_VALUES * (MAX_DOMAIN_VALUES - 1) // 2
 MAX_ACTION_INSTANCES = 4096
 # Estimated clauses per transition (S + F + A + B, see `_ClauseBudget`).
 # Only specs that declare a map or set are checked, so existing specs behave as before.
-MAX_CLAUSES_PER_TRANSITION = 4_000_000
+# Calibrated in #128 (design §6): a spec at the limit, steps 2, checks in about 3 minutes.
+MAX_CLAUSES_PER_TRANSITION = 250_000
 # Internal names of map cells (`@<decl>.<key>`) and indexed-action instances
 # (`@a<action>.<key>`). `@` cannot be written in a spec, so they never collide with user names.
 _INTERNAL_NAME_RE = re.compile(r"@a?[0-9]+\.[0-9]+")

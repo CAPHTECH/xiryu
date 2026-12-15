@@ -253,12 +253,47 @@ class EstimateTest(unittest.TestCase):
         with self.assertRaisesRegex(bc.XrySpecError, r"more than \d+ CNF clauses per transition.*F="):
             parse(self.spec(cells, idle))
 
+    def test_small_limits_match_the_shared_fixture(self):
+        # The same table is checked by xry_parser.rs (`map_estimate_small_limits_match_fixture`), so both
+        # frontends accept exactly at the estimate (157), reject one below it, and stop at the same part.
+        fixture = json.loads((Path(__file__).parent / "fixtures" / "map_clause_budget_limits.json").read_text())
+        self.assertEqual([c[0] for c in fixture["cases"]][:2], [157, 156])
+        for limit, message in fixture["cases"]:
+            with self.subTest(limit=limit):
+                bc.MAX_CLAUSES_PER_TRANSITION = limit
+                if message is None:
+                    parse(fixture["spec"])
+                else:
+                    with self.assertRaises(bc.XrySpecError) as cm:
+                        parse(fixture["spec"])
+                    self.assertEqual(str(cm.exception), message)
+
+    def test_real_limit_both_sides(self):
+        # Fault 9 at the real limit (250,000, #128): 256 cells updated by 256 instances fit; an untouched
+        # 256-cell map crosses the limit only through its frames F (without F, A + B is about 33,000).
+        # Pinned identically in xry_parser.rs (`map_estimate_real_limit_both_sides`).
+        self.assertEqual(bc.MAX_CLAUSES_PER_TRANSITION, 250_000)
+        self.assertLess(self.lower_bound(256, 0) + 2 * 256, 250_000)  # + 2 per instance for the bodies
+        self.assertGreater(self.lower_bound(256, 256), 250_000)
+        self.assertLess(256 * 255 // 2 + 1 + 2 * 256, 250_000)  # A + B alone stay under the limit
+        parse(self.spec(256, 0))
+        with self.assertRaises(bc.XrySpecError) as cm:
+            parse(self.spec(256, 256))
+        self.assertEqual(
+            str(cm.exception),
+            "the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted "
+            "before stopping: S=0 value exclusivity, F=217686 frames, A=32641 action exclusivity, B=424 "
+            "guards/effects/trans/rules)",
+        )
+
     def test_real_limit_rejects_the_design_example(self):
-        # 1024-cell map updated by 1024 instances plus an untouched 1024-cell map (design §8, fault 9).
-        with self.assertRaisesRegex(bc.XrySpecError, "more than 4000000 CNF clauses"):
+        # 1024-cell map updated by 1024 instances plus an untouched 1024-cell map (design §8): since #128
+        # action exclusivity alone (A = C(1024, 2) + 1) is over the limit, before any instance is parsed.
+        with self.assertRaisesRegex(
+            bc.XrySpecError, r"more than 250000 CNF clauses .*S=0 value exclusivity, F=0 frames, A=523777 action "
+            r"exclusivity, B=0 "
+        ):
             parse(self.spec(1024, 1024))
-        self.assertGreater(self.lower_bound(1024, 1024), 4_000_000)
-        self.assertLess(self.lower_bound(1024, 0), 4_000_000)
 
     def test_estimate_bounds_the_actual_clause_count(self):
         bc.MAX_CLAUSES_PER_TRANSITION = 10**9
@@ -330,7 +365,7 @@ class ResourceAndNamingTest(unittest.TestCase):
 
     def test_deep_formula_is_a_spec_error_not_a_crash(self):
         text = bmc("set m : a\naction a: true => " + " <-> ".join(["next.m[a]"] * 1050) + "\nforbid false\n", 1)
-        with self.assertRaisesRegex(bc.XrySpecError, r"A=1 action exclusivity, B=4000000 "):
+        with self.assertRaisesRegex(bc.XrySpecError, r"A=1 action exclusivity, B=250000 "):
             parse(text)
 
     def test_long_integer_keys_do_not_depend_on_int_limits(self):
