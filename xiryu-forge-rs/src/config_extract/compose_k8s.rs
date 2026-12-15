@@ -1,4 +1,4 @@
-//! Docker Compose and Kubernetes extractors (`config_extract.py` L1063-1958 parity).
+//! Docker Compose and Kubernetes extractors.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 

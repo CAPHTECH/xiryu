@@ -114,8 +114,8 @@ component that affects the verdict.
    non-concurrent `CREATE INDEX` on a table created earlier in the same unit, because `CREATE TABLE` in the
    input is read as the existing baseline schema (reproduced with a 2-statement file; in this corpus it is the
    reading behind the 4 golang-migrate `VIOLATION`s, see the spot checks). Changing this changes the
-   extractor's semantics in both the Python and the Rust implementation (`domain sql-extract` output and
-   verdicts). Keep that baseline contract for both extractors.
+   extractor's semantics in the Rust forge implementation (`domain sql-extract` output and
+   verdicts). Keep that baseline contract in the extractor.
 3. **Terraform: plan JSON only, no HCL.** Unknown-after-apply attributes are refused by the extractor
    (checkov 45, terraform-compliance 111 `ERROR`s: "unknown non-benign attribute ... in
    change.after_unknown"), which is fail-closed by design; test-fixture plans are heavy in such values.

@@ -487,3 +487,124 @@ pub fn cidr_list_is_external(
     Ok(saw_wild || nets_are_external(&v4, &v6))
 }
 
+
+// Ported from the deleted Python-internal `_cidr_list_is_*` / `_count_external_addresses` / `_parse_cidr`
+// tests (tests/test_config_extract.py, TerraformExtractorTest, Issue #137 P2a). Python defaults:
+// `_cidr_list_is_public(allow_wildcards=False)`, `_cidr_list_is_broad_public` / `_cidr_list_is_external`
+// `(allow_wildcards=True)`.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strs(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn public(items: &[&str]) -> bool {
+        cidr_list_is_public(&strs(items), false).unwrap()
+    }
+
+    fn broad(items: &[&str]) -> bool {
+        cidr_list_is_broad_public(&strs(items), true).unwrap()
+    }
+
+    fn external(items: &[&str]) -> bool {
+        cidr_list_is_external(&strs(items), true).unwrap()
+    }
+
+    const PRIVATE_CIDRS: &[&str] = &[
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+        "::/128",
+        "::1/128",
+        "fc00::/7",
+        "fe80::/10",
+        "ff00::/8",
+    ];
+
+    #[test]
+    fn internal_and_non_unicast_blocks_are_not_exposed() {
+        for c in PRIVATE_CIDRS {
+            assert!(!public(&[c]), "{c}");
+            assert!(!broad(&[c]), "{c}");
+            assert!(!external(&[c]), "{c}");
+        }
+        assert!(!broad(PRIVATE_CIDRS));
+        assert!(!external(PRIVATE_CIDRS));
+        assert!(!external(&["VirtualNetwork", "AzureLoadBalancer"]));
+        assert!(!public(&["10.0.0.0/8"]));
+    }
+
+    #[test]
+    fn narrow_external_cidrs_are_external_only() {
+        let cases: &[&[&str]] = &[
+            &["203.0.113.10/32"],
+            &["203.0.113.0/24"],
+            &["192.0.2.5/32"],
+            &["198.51.100.42/32"],
+            &["8.8.8.8/32"],
+            &["1.0.0.0/9"],       // 2^23 external IPv4 < 2^24
+            &["2001:db8::1/128"],
+            &["2001:db8::/33"],   // 2^95 external IPv6 < 2^96
+            &["10.0.0.0/8", "203.0.113.10/32"],
+        ];
+        for narrow in cases {
+            assert!(!public(narrow), "{narrow:?}");
+            assert!(!broad(narrow), "{narrow:?}");
+            assert!(external(narrow), "{narrow:?}");
+        }
+        let IpNet::V4(net) = parse_cidr("203.0.113.10/32", "CIDR").unwrap() else {
+            panic!("expected an IPv4 network");
+        };
+        assert_eq!(count_external_addresses(&[net], &[]), (1, 0));
+    }
+
+    #[test]
+    fn broad_public_non_full_cidrs_and_unions() {
+        let cases: &[&[&str]] = &[
+            &["0.0.0.0/1"],
+            &["128.0.0.0/1"],
+            &["0.0.0.0/7"], // 0.0.0.0/8 excluded -> exactly 2^24 external IPv4 in 1.0.0.0/8
+            &["1.0.0.0/8"],
+            &["1.0.0.0/9", "1.128.0.0/9"],
+            &["0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/2", "192.0.0.0/3", "224.0.0.0/4"],
+            &["::/1"],
+            &["2000::/3"],
+            &["2001:db8::/32"],
+        ];
+        for b in cases {
+            assert!(!public(b), "{b:?}");
+            assert!(broad(b), "{b:?}");
+            assert!(external(b), "{b:?}");
+        }
+    }
+
+    #[test]
+    fn wildcards_and_full_space_are_broad_and_external() {
+        for full in [["*"], ["Internet"], ["Any"], ["0.0.0.0/0"], ["::/0"]] {
+            assert!(broad(&full), "{full:?}");
+            assert!(external(&full), "{full:?}");
+        }
+    }
+
+    #[test]
+    fn invalid_empty_or_non_string_entries_fail_closed() {
+        assert!(cidr_list_is_public(&strs(&["not-a-cidr"]), false).is_err());
+        assert!(cidr_list_is_broad_public(&strs(&["*"]), false).is_err());
+        assert!(cidr_list_is_broad_public(&strs(&["Any", "not-a-cidr"]), true).is_err());
+        assert!(cidr_list_is_external(&strs(&["Any", "not-a-cidr"]), true).is_err());
+        for bad in [&[""][..], &["   "][..], &["10.0.0.0/8", ""][..]] {
+            assert!(cidr_list_is_public(&strs(bad), false).is_err(), "{bad:?}");
+        }
+        // A non-string entry (Python `[123]`); a non-list value is rejected by the callers' list checks,
+        // see `config_extract::tests::non_list_cidr_field_fails_closed`.
+        assert!(parse_cidr_entries(Some(&[Val::Int(123)]), false).is_err());
+    }
+}
