@@ -31,9 +31,9 @@ positional arguments:
 options:
   -h, --help          show this help message and exit
   --jsonl             Parse TRACE as JSON-lines instead of JSON
-  --from-cex          Parse TRACE as pure `.xry` `xiryu.py check`
-                      counterexample text (rejects `[xiryu] Assurance:` and
-                      non-VIOLATION blocks)
+  --from-cex          Parse TRACE as the counterexample that `xiryu check`
+                      prints for a `.xry` spec (rejects `[xiryu] Assurance:`
+                      and non-VIOLATION blocks)
   --json-out PATH     Write JSON report (`xiryu-trace-check/v1`) to PATH, or
                       '-' for stdout-only JSON
   --json              Print the `xiryu-trace-check/v1` report as one compact

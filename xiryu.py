@@ -492,7 +492,7 @@ def _main() -> None:
     trace_sub = p_trace.add_subparsers(dest="trace_cmd", required=True)
     p_trace_check = trace_sub.add_parser(
         "check",
-        help="Check a runtime trace against a `.xry` spec (pure Python; exits 0 CONFORMS, 1 PROPERTY_VIOLATED, 2 SPEC ERROR/ANNOTATION ERROR/ERROR, 5 INVALID_TRACE)",
+        help="Check a runtime trace against a `.xry` spec (runs in the native xiryu binary; exits 0 CONFORMS, 1 PROPERTY_VIOLATED, 2 SPEC ERROR/ANNOTATION ERROR/ERROR, 5 INVALID_TRACE)",
     )
     p_trace_check.add_argument("spec", type=str, metavar="SPEC", help="Path to `.xry` spec file")
     p_trace_check.add_argument("trace", type=str, metavar="TRACE", help="Path to trace file, or '-' for stdin")
@@ -501,7 +501,7 @@ def _main() -> None:
     fmt_group.add_argument(
         "--from-cex",
         action="store_true",
-        help="Parse TRACE as pure `.xry` `xiryu.py check` counterexample text (rejects `[xiryu] Assurance:` and non-VIOLATION blocks)",
+        help="Parse TRACE as the counterexample that `xiryu check` prints for a `.xry` spec (rejects `[xiryu] Assurance:` and non-VIOLATION blocks)",
     )
     p_trace_check.add_argument(
         "--json-out",
