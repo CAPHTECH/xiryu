@@ -35,7 +35,7 @@ fn mapping(
     let mut rank = None;
     for (i, raw) in text.trim_start_matches('\u{feff}').lines().enumerate() {
         let n = i + 1;
-        let raw = raw.split('#').next().unwrap().trim();
+        let raw = crate::py_text::py_strip(raw.split('#').next().unwrap());
         if raw.is_empty() {
             continue;
         }
@@ -43,9 +43,9 @@ fn mapping(
         reject_internal_names(raw, "a mapping", &err)?;
         let (name, rhs) = raw
             .split_once(":=")
-            .filter(|(_, r)| !r.trim().is_empty())
+            .filter(|(_, r)| !crate::py_text::py_strip(r).is_empty())
             .ok_or_else(|| err("Expected `<requirement variable> := <expression>`"))?;
-        let (name, rhs) = (name.trim(), rhs.trim());
+        let (name, rhs) = (crate::py_text::py_strip(name), crate::py_text::py_strip(rhs));
         let name = rd
             .as_ref()
             .and_then(|dom| {
@@ -133,7 +133,7 @@ fn mapping(
                 for branch in source.split('|') {
                     let (cond, val) = branch
                         .rsplit_once("->")
-                        .map(|(c, v)| (c.trim(), v.trim()))
+                        .map(|(c, v)| (crate::py_text::py_strip(c), crate::py_text::py_strip(v)))
                         .filter(|(c, _)| c.starts_with('(') && c.ends_with(')'))
                         .ok_or_else(|| err("Expected `(<condition>) -> <value>`"))?;
                     let val = enum_name(rd.as_ref(), &d.name, val, true);
@@ -169,10 +169,8 @@ fn mapping(
         .collect();
     if !missing.is_empty() {
         missing.sort();
-        return Err(format!(
-            "{file}: Missing mapping for: {}",
-            missing.join(", ")
-        ));
+        // No file name, as `refine.parse_mapping` (it has no line number to report).
+        return Err(format!("Missing mapping for: {}", missing.join(", ")));
     }
     Ok((
         Mapping {
@@ -771,10 +769,11 @@ fn input(
 ) -> Result<(Spec, Option<Domain>), CliErr> {
     use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
     let Some(name) = name else {
-        return Ok((parse_xry_file(path)?, None));
+        return Ok((parse_xry_file_as(path, refine_source(path))?, None));
     };
     let schema = schema(name)?;
-    let (base, source) = include_base_for_path(path);
+    let (base, _) = include_base_for_path(path);
+    let (_, source) = refine_source(path);
     let opts = ParseOptions {
         base_dir: base.as_deref(),
         source_name: source.as_deref(),
@@ -936,6 +935,9 @@ fn run(args: &[String]) -> Result<Option<String>, CliErr> {
         terminals
             .iter()
             .map(|s| {
+                if crate::py_text::py_strip(s).is_empty() {
+                    return Err("--terminal: empty expression".to_owned());
+                }
                 reject_internal_names(s, "--terminal", &|msg| format!("line 1: {msg}"))?;
                 terminal_parser
                     .boolean(&expr(dd.as_ref(), s, false)?, 1)
@@ -944,10 +946,12 @@ fn run(args: &[String]) -> Result<Option<String>, CliErr> {
             .collect::<Result<_, String>>()
             .map_err(CliErr::spec)?,
     );
+    // Messages name the mapping file as Python's `str(Path(...))` does.
+    let map_label = py_path_str(Path::new(files[2]));
     let (m, preds) = mapping(
         &design,
         &req,
-        files[2],
+        &map_label,
         &read_utf8_file(Path::new(files[2]))?,
         dd,
         rd,
@@ -966,7 +970,7 @@ fn run(args: &[String]) -> Result<Option<String>, CliErr> {
         )));
     }
     let (rank_non_neg, rank_decreases) = if let Some(x) = &m.rank {
-        let (a, b) = StateExpr::new(&design, "mapping", Some(files[2]))
+        let (a, b) = StateExpr::new(&design, "mapping", Some(&map_label))
             .rank(x)
             .map_err(CliErr::spec)?;
         (Some(a), Some(b))

@@ -37,6 +37,7 @@ from typing import Any
 from urllib.parse import quote
 
 import agent_output
+import py_text
 import runner
 from runner import XiryuError
 
@@ -211,7 +212,7 @@ class Finding:
 
 # --------------------------------------------------------------------------------- validation
 def _printable(x: str) -> str:
-    return x if x.isprintable() else "".join(ch if ch.isprintable() else f"\\u{{{ord(ch):x}}}" for ch in x)
+    return py_text.printable(x)
 
 
 def _err(where: str, msg: str) -> GuardError:

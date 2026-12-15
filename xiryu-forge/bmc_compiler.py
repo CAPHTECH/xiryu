@@ -25,6 +25,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import py_text
+
 MODES = ("bmc", "induction", "ltl", "ltl_complete")
 # Largest number of values of one `enum` / `int` declaration. The one-hot encoding adds
 # n*(n-1)/2 at-most-one clauses per declaration and step (523,776 at 1024), so wider
@@ -112,7 +114,8 @@ def _spec_error(msg: str, line_no: int | None = None, file: str | None = None) -
 
 _NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ENUM_VALUE_RE = re.compile(r"[A-Za-z0-9_]+")
-_INT_DECL_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s+(-?\d+)\.\.(-?\d+)")
+# Digits as Python 3.13 reads them on every Python (Issue #127; the native parser uses the same table).
+_INT_DECL_RE = re.compile(rf"([A-Za-z_][A-Za-z0-9_]*)\s+(-?{py_text.DIGIT}+)\.\.(-?{py_text.DIGIT}+)")
 
 
 @dataclass(frozen=True)
@@ -499,6 +502,10 @@ def strip_inline_comment(line: str) -> str:
     return line if idx < 0 else line[:idx]
 
 
+def _is_name_char(ch: str) -> bool:
+    return (ch.isascii() and ch.isalnum()) or ch in ("_", ".")
+
+
 def _quant_colon(tokens: list[str]) -> bool:
     """Whether a `:` after `tokens` ends a quantifier header `forall ( k in m` (Issue #119, Phase 1b).
     Anywhere else `:` stays an unexpected character, as before."""
@@ -556,7 +563,9 @@ def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str
             tokens.append(":")
             i += 1
             continue
-        if ch.isalnum() or ch in ("_", "."):
+        # Names are ASCII (Issue #127): any other character ends the token, whatever the Unicode
+        # database of this Python says, so the native frontend gives the same message.
+        if _is_name_char(ch):
             start = i
             token = None
             while i < n:
@@ -566,7 +575,7 @@ def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str
                     break
                 if expr.startswith("<->", i) or expr[i:i + 2] in _STOP_TWO:
                     break
-                if expr[i].isalnum() or expr[i] in ("_", "."):
+                if _is_name_char(expr[i]):
                     i += 1
                 elif expr[i] == "[":
                     if not expr[start:i].isascii():
@@ -585,7 +594,7 @@ def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str
                         )
                     token = f"{expr[start:i]}[{key}]"
                     i = close + 1
-                    if i < n and (expr[i].isalnum() or expr[i] in ("_", ".", "[")):
+                    if i < n and (_is_name_char(expr[i]) or expr[i] == "["):
                         raise _spec_error(
                             f"Unexpected character {expr[i]!r} after {token!r} in expression {expr!r}",
                             line_no,
@@ -1947,10 +1956,10 @@ def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, st
             decl_count += 1
         elif line.startswith("int "):
             m = _INT_DECL_RE.fullmatch(line[4:].strip())
-            if not m or int(m.group(2)) > int(m.group(3)):
+            if not m or py_text.to_int(m.group(2)) > py_text.to_int(m.group(3)):
                 raise _spec_error(f"`int` needs the form `int <name> lo..hi` with lo <= hi: {line!r}", line_no, cur_file)
             name = _decl_name(m.group(1), line, decls, line_no, cur_file, maps)
-            lo, hi = int(m.group(2)), int(m.group(3))
+            lo, hi = py_text.to_int(m.group(2)), py_text.to_int(m.group(3))
             _check_width(name, hi - lo + 1, line, line_no, cur_file)
             vals = tuple(range(lo, hi + 1))
             decls[name] = Decl(name, "int", vals)

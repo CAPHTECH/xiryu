@@ -106,15 +106,22 @@ fn take_opt_f64(
         .map_err(|_| CliErr::msg(format!("argument {flag}: invalid float value: {raw:?}")))
 }
 
+/// `runner._read_input`: `cannot read {path}: {strerror}` / `... not UTF-8 text ({reason})`.
 fn read_utf8_file(path: &Path) -> Result<String, CliErr> {
-    let bytes = fs::read(path)
-        .map_err(|e| CliErr::msg(format!("cannot read {}: {e}", path.display())))?;
-    String::from_utf8(bytes)
-        .map_err(|_| CliErr::msg(format!("{} is not valid UTF-8", path.display())))
+    let bytes = fs::read(path).map_err(|e| {
+        CliErr::msg(format!("cannot read {}: {}", path.display(), crate::py_text::py_strerror(&e)))
+    })?;
+    String::from_utf8(bytes).map_err(|e| {
+        let reason = crate::py_text::py_utf8_reason(e.as_bytes(), &e.utf8_error());
+        CliErr::msg(format!("cannot read {}: not UTF-8 text ({reason})", path.display()))
+    })
 }
 
+/// `runner.include_base`: (base dir, file name) for resolving `include`, or (None, None) when the
+/// spec does not come from an ordinary file. Decided from the path as typed: /dev/... and
+/// /proc/... count as streams even when they are redirected from a regular file.
 fn include_base_for_path(path: &Path) -> (Option<PathBuf>, Option<String>) {
-    if !path.is_file() {
+    if is_stream_path(path) || !path.is_file() {
         return (None, None);
     }
     let parent = path
@@ -129,9 +136,88 @@ fn include_base_for_path(path: &Path) -> (Option<PathBuf>, Option<String>) {
     (parent, Some(name))
 }
 
+/// `Path(os.path.abspath(path)).parts[:2]` is `("/", "dev")` or `("/", "proc")`: decided lexically
+/// (`..` resolved, no symlinks). A path that starts with exactly `//` has the root `//` in Python, so
+/// it is never a stream there.
+fn is_stream_path(path: &Path) -> bool {
+    use std::path::Component;
+    if has_double_slash_root(path) {
+        return false;
+    }
+    let Ok(abs) = std::path::absolute(path) else {
+        return false;
+    };
+    let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
+    for c in abs.components() {
+        match c {
+            Component::Normal(x) => parts.push(x),
+            Component::ParentDir => {
+                parts.pop();
+            }
+            _ => {}
+        }
+    }
+    matches!(parts.first().and_then(|p| p.to_str()), Some("dev" | "proc")) && abs.has_root()
+}
+
+/// POSIX keeps exactly two leading slashes (`//dev/stdin`); three or more mean `/`.
+fn has_double_slash_root(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    cfg!(unix) && s.starts_with("//") && !s.starts_with("///")
+}
+
+/// `str(Path(path))` in Python: empty and `.` components dropped, `//` kept as a root, `.` for an
+/// empty result.
+fn py_path_str(path: &Path) -> String {
+    if !cfg!(unix) {
+        let p: PathBuf = path
+            .components()
+            .filter(|c| !matches!(c, std::path::Component::CurDir))
+            .collect();
+        return if p.as_os_str().is_empty() { ".".to_owned() } else { p.to_string_lossy().into_owned() };
+    }
+    let s = path.to_string_lossy();
+    let (root, rest) = if has_double_slash_root(path) {
+        ("//", &s[2..])
+    } else if s.starts_with('/') {
+        ("/", s.trim_start_matches('/'))
+    } else {
+        ("", &s[..])
+    };
+    let body: Vec<&str> = rest.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
+    let out = format!("{root}{}", body.join("/"));
+    if out.is_empty() {
+        ".".to_owned()
+    } else {
+        out
+    }
+}
+
+/// The source label of a spec in `structure` messages (`structure_audit._load_spec_input`): the
+/// file name of an ordinary file, else the path as given (`/dev/stdin`).
+fn structure_source(path: &Path) -> (Option<PathBuf>, Option<String>) {
+    let (base, name) = include_base_for_path(path);
+    (base, Some(name.unwrap_or_else(|| py_path_str(path))))
+}
+
+/// `refine._load_spec_input`: messages name the spec by its path as given; `include` resolves
+/// against its directory.
+fn refine_source(path: &Path) -> (Option<PathBuf>, Option<String>) {
+    let p = PathBuf::from(py_path_str(path));
+    let parent = p
+        .parent()
+        .filter(|x| !x.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    (Some(parent), Some(py_path_str(path)))
+}
+
 fn parse_xry_file(path: &Path) -> Result<Spec, CliErr> {
+    parse_xry_file_as(path, include_base_for_path(path))
+}
+
+fn parse_xry_file_as(path: &Path, (base_dir, source_name): (Option<PathBuf>, Option<String>)) -> Result<Spec, CliErr> {
     let text = read_utf8_file(path)?;
-    let (base_dir, source_name) = include_base_for_path(path);
     let resolved = resolve_includes(
         &text,
         "include",

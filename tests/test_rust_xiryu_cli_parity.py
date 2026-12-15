@@ -37,19 +37,31 @@ def _find_native_xiryu() -> Path:
     )
 
 
+def _run_raw(cmd: list[str], *, stdin_text: str | None, cwd: Path, env: dict[str, str], timeout: int,
+             preexec_fn=None) -> subprocess.CompletedProcess[str]:
+    """Run `cmd` and decode its output as UTF-8 without translating newlines, so that a parity
+    comparison sees every byte (`text=True` would read `\r\n` as `\n`). On Windows, Python's text
+    stdout writes `\r\n` where the native binary writes `\n` (a platform convention, not a message
+    difference), so there the output is read as `text=True` reads it."""
+    p = subprocess.run(
+        cmd,
+        cwd=str(cwd),
+        env=env,
+        input=None if stdin_text is None else stdin_text.encode("utf-8"),
+        capture_output=True,
+        timeout=timeout,
+        preexec_fn=preexec_fn,
+    )
+    out, err = p.stdout.decode("utf-8"), p.stderr.decode("utf-8")
+    if os.name == "nt":
+        out, err = (x.replace("\r\n", "\n").replace("\r", "\n") for x in (out, err))
+    return subprocess.CompletedProcess(p.args, p.returncode, out, err)
+
+
 def _run_py(args: list[str], *, stdin_text: str | None = None, cwd: Path = REPO) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "XIRYU_REQUIRE_RUST_FORGE": "1"}
     env.pop("XIRYU_NO_RUST_FORGE", None)
-    return subprocess.run(
-        [sys.executable, str(XIRYU_PY), *args],
-        cwd=str(cwd),
-        env=env,
-        input=stdin_text,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=60,
-    )
+    return _run_raw([sys.executable, str(XIRYU_PY), *args], stdin_text=stdin_text, cwd=cwd, env=env, timeout=60)
 
 
 def _run_rs(
@@ -62,17 +74,8 @@ def _run_rs(
     preexec_fn=None,
 ) -> subprocess.CompletedProcess[str]:
     run_env = dict(os.environ) if env is None else env
-    return subprocess.run(
-        [str(bin_path), *args],
-        cwd=str(cwd),
-        env=run_env,
-        input=stdin_text,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=60,
-        preexec_fn=preexec_fn,
-    )
+    return _run_raw([str(bin_path), *args], stdin_text=stdin_text, cwd=cwd, env=run_env, timeout=60,
+                    preexec_fn=preexec_fn)
 
 
 class RustXiryuCliParityTest(unittest.TestCase):
@@ -537,10 +540,8 @@ def _run_py_backend(args: list[str], backend: str, preexec_fn=None) -> subproces
     env.pop("XIRYU_NO_RUST_FORGE", None)
     env.pop("XIRYU_REQUIRE_RUST_FORGE", None)
     env["XIRYU_REQUIRE_RUST_FORGE" if backend == "rust" else "XIRYU_NO_RUST_FORGE"] = "1"
-    return subprocess.run(
-        [sys.executable, str(XIRYU_PY), *args], cwd=str(REPO), env=env, capture_output=True, text=True,
-        encoding="utf-8", timeout=120, preexec_fn=preexec_fn,
-    )
+    return _run_raw([sys.executable, str(XIRYU_PY), *args], stdin_text=None, cwd=REPO, env=env, timeout=120,
+                    preexec_fn=preexec_fn)
 
 
 class XryMapsCliParityTest(unittest.TestCase):
@@ -955,6 +956,44 @@ class XryQuantifierCliParityTest(unittest.TestCase):
                         py = _run_py_backend(["check", str(p)], backend, preexec_fn=limit)
                         self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr),
                                          backend)
+
+    def test_characters_around_binders(self) -> None:
+        # #127 tokenizer (ASCII names, Python's isspace, `printable` quoting) with quantifiers: the same message,
+        # and the same order (control character, then other characters, then depth, then binder, then key).
+        x = "\U0002EBF0"
+        rows = (
+            ("forall(\u00e9 in s: s[\u00e9])", "Unexpected token starting at '\u00e9 in s: s[\u00e9])'"),
+            ("forall\u00e9(k in s: s[k])", "Unexpected character '\u00e9' in expression"),
+            (f"forall(k{x} in s: s[k])", "Unexpected character '\\U0002ebf0' in expression 'forall(k\\U0002ebf0 in s"),
+            (f"forall(k in s{x}: s[k])", "Unexpected character '\\U0002ebf0'"),
+            (f"forall(k in s: s[{x}])", "Invalid map key in 's[\\U0002ebf0]'"),
+            (f"exists(k in s: s[k{x}])", "Invalid map key in 's[k\\U0002ebf0]'"),
+            ("count(k in s: s[k]) >= \u0661", "Unexpected token starting at '\u0661'"),
+            ("forall(k\x1cin s: s[k])", "control or line-separator character U+001C is not allowed"),
+            ("forall(\x1dk in s: s[k])", "control or line-separator character U+001D is not allowed"),
+            ("forall(k in s:\x1es[k])", "control or line-separator character U+001E is not allowed"),
+            ("forall(k in s\x1f: s[k])", "control or line-separator character U+001F is not allowed"),
+            ("forall(k\u00a0in s: s[k])", None),
+            ("forall(k in\u3000s: s[k])", None),
+            ("forall\u2000(k in s: s[k])", None),
+            ("count(k in s: s[k])\u00a0>=\u30001", None),
+            ("not " * 100 + "forall(\u00e9 in s: s[\u00e9])", "Unexpected token starting at '\u00e9 in s"),
+            ("not " * 100 + "forall(k\x1cin s: s[k])", "control or line-separator character U+001C"),
+            ("forall(s in s: s[z])", "Bound variable 's' of `forall` is a declared variable or map"),
+            ("forall(k in s: s[z]) and " + "not " * 100 + "x", "Expression nesting depth 101"),
+            ("forall(k in s: s[z])", "Key 'z' in 's[z]' is not a key of map 's'"),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            for i, (expr, msg) in enumerate(rows):
+                p = Path(td) / f"c{i}.xry"
+                p.write_text(_map_bmc("set s : a | b\nvar x\nforbid " + expr + "\n", 1), encoding="utf-8")
+                with self.subTest(row=i, expr=expr[-40:]):
+                    rs = self._assert_three_way(["check", str(p)])
+                    if msg is None:
+                        self.assertEqual(rs.returncode, 1, rs.stdout + rs.stderr)
+                    else:
+                        self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
+                        self.assertIn(f"c{i}.xry:5: {msg}", rs.stdout + rs.stderr)
 
     def test_deep_parentheses_inside_quantifiers(self) -> None:
         # 16 quantifiers with 10 parentheses each: exit 2 with no traceback in every frontend once the

@@ -763,10 +763,10 @@ def _parse_monotone_cli_expr(
     raw = expr_str.strip()
     if not raw:
         raise bc.XrySpecError("--monotone: empty expression")
-    # A `.xry` spec with maps decides from the expression's tokens (Issue #119): a map key or cell
-    # name may contain `next` (`m[next_key]`) and `-` (`m[-1]`), and the messages name cells
-    # publicly. Other specs keep the message / text tests of c445bb9.
-    toks = _cli_tokens(raw) if decl_spec is None and spec.public_names else None
+    # A `.xry` spec decides from the expression's tokens (Issues #119, #127): a variable, map key or
+    # cell name may contain `next` (`nextx`, `m[next_key]`) and `-` (`m[-1]`), and the messages name
+    # cells publicly. `--domain` specs keep the message / text tests of c445bb9.
+    toks = _cli_tokens(raw) if decl_spec is None else None
     int_err: bc.XrySpecError | None = None
     try:
         int_node = _parse_int_cli_expr(raw, spec, decl_spec, containers, "--monotone")
