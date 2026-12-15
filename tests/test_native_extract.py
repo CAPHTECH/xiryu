@@ -103,49 +103,118 @@ class ExtractorWrapperShapeTest(unittest.TestCase):
     """`sql_extract.py` / `config_extract.py` stay thin forge wrappers (Issue #137 P2a).
 
     The pure-Python extractors were deleted; the Rust forge is the only implementation. This fails if a
-    helper, a constant or an inline fallback grows back: the top-level names must equal the allowlist, and
-    every function body must be `[docstring] import rust_bridge; return rust_bridge.<op>(...)`."""
+    helper, a constant or an inline fallback grows back. Every top-level name is bound exactly once, by the
+    statement kind its role allows (constants by assignment, error classes by `class`, wrappers by `def`
+    with no decorators), and every wrapper body is `[docstring] import rust_bridge; return
+    rust_bridge.<op>(...)`."""
 
-    ALLOWED = {
+    SPEC = {
         "sql_extract.py": {
-            "SqlExtractError", "SUPPORTED_DIALECTS", "SUPPORTED_POLICIES", "MAX_HORIZON",
-            "extract_sql_migration",
+            "constants": {"SUPPORTED_DIALECTS", "SUPPORTED_POLICIES", "MAX_HORIZON"},
+            "classes": {"SqlExtractError"},
+            "functions": {"extract_sql_migration"},
         },
         "config_extract.py": {
-            "ConfigExtractError", "SUPPORTED_FORMATS", "SAFE_IGNORABLE_K8S_KINDS", "detect_format",
-            "extract_compose", "extract_k8s", "extract_terraform", "extract_config",
+            "constants": {"SUPPORTED_FORMATS", "SAFE_IGNORABLE_K8S_KINDS"},
+            "classes": {"ConfigExtractError"},
+            "functions": {
+                "detect_format", "extract_compose", "extract_k8s", "extract_terraform", "extract_config",
+            },
         },
     }
     ALLOWED_IMPORTS = {"__future__", "collections.abc", "pathlib", "runner"}
 
-    def test_only_constants_error_class_and_forge_wrappers(self) -> None:
-        for name, allowed in self.ALLOWED.items():
-            with self.subTest(module=name):
-                tree = ast.parse((REPO / "xiryu-forge" / name).read_text(encoding="utf-8"))
-                defined: set[str] = set()
-                for node in tree.body[1:]:  # [0] is the module docstring
-                    if isinstance(node, ast.ImportFrom):
-                        self.assertIn(node.module, self.ALLOWED_IMPORTS)
-                    elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-                        target = node.targets[0] if isinstance(node, ast.Assign) else node.target
-                        self.assertIsInstance(target, ast.Name)
-                        defined.add(target.id)
-                    elif isinstance(node, ast.ClassDef):
-                        self.assertEqual(len(node.body), 1, f"{node.name} must hold only its docstring")
-                        defined.add(node.name)
-                    elif isinstance(node, ast.FunctionDef):
-                        body = node.body[1:] if ast.get_docstring(node) else node.body
-                        self.assertEqual(len(body), 2, f"{node.name} must only delegate to rust_bridge")
-                        self.assertEqual(ast.unparse(body[0]), "import rust_bridge")
-                        ret = body[1]
-                        self.assertIsInstance(ret, ast.Return)
-                        self.assertIsInstance(ret.value, ast.Call)
-                        self.assertTrue(ast.unparse(ret.value.func).startswith("rust_bridge."), node.name)
-                        defined.add(node.name)
-                    else:
-                        self.fail(f"unexpected top-level statement in {name}: {ast.unparse(node)[:80]}")
-                self.assertEqual(defined, allowed)
+    @staticmethod
+    def _docstring_free(body: list[ast.stmt]) -> list[ast.stmt]:
+        if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
+                and isinstance(body[0].value.value, str):
+            return body[1:]
+        return body
 
+    def _shape_errors(self, src: str, spec: dict[str, set[str]]) -> list[str]:
+        errors: list[str] = []
+        bound: dict[str, set[str]] = {"constants": set(), "classes": set(), "functions": set(), "imports": set()}
+        seen: set[str] = set()
+
+        def bind(name: str, role: str) -> None:
+            if name in seen:
+                errors.append(f"{name!r} is bound more than once")
+            seen.add(name)
+            bound[role].add(name)
+
+        for node in self._docstring_free(ast.parse(src).body):
+            if isinstance(node, ast.ImportFrom):
+                if node.module not in self.ALLOWED_IMPORTS or node.level:
+                    errors.append(f"import from {node.module!r} is not allowed")
+                for alias in node.names:
+                    bind(alias.asname or alias.name, "imports")
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                if len(targets) != 1 or not isinstance(targets[0], ast.Name) or node.value is None:
+                    errors.append(f"unexpected assignment: {ast.unparse(node)[:80]}")
+                    continue
+                name = targets[0].id
+                if name not in spec["constants"]:
+                    errors.append(f"{name!r} may not be bound by assignment")
+                bind(name, "constants")
+            elif isinstance(node, ast.ClassDef):
+                if node.name not in spec["classes"]:
+                    errors.append(f"unexpected class {node.name}")
+                if self._docstring_free(node.body) or node.decorator_list:
+                    errors.append(f"class {node.name} must hold only its docstring")
+                bind(node.name, "classes")
+            elif isinstance(node, ast.FunctionDef):
+                if node.name not in spec["functions"]:
+                    errors.append(f"unexpected function {node.name}")
+                body = node.body[1:] if ast.get_docstring(node) is not None else node.body
+                ret = body[-1] if body else None
+                if (
+                    node.decorator_list
+                    or len(body) != 2
+                    or ast.unparse(body[0]) != "import rust_bridge"
+                    or not isinstance(ret, ast.Return)
+                    or not isinstance(ret.value, ast.Call)
+                    or not isinstance(ret.value.func, ast.Attribute)
+                    or not isinstance(ret.value.func.value, ast.Name)
+                    or ret.value.func.value.id != "rust_bridge"
+                ):
+                    errors.append(f"{node.name} must only delegate to rust_bridge")
+                bind(node.name, "functions")
+            else:
+                errors.append(f"unexpected top-level statement: {ast.unparse(node)[:80]}")
+        for role in ("constants", "classes", "functions"):
+            if bound[role] != spec[role]:
+                errors.append(f"{role}: {sorted(bound[role])} != {sorted(spec[role])}")
+        return errors
+
+    def test_only_constants_error_class_and_forge_wrappers(self) -> None:
+        for name, spec in self.SPEC.items():
+            with self.subTest(module=name):
+                src = (REPO / "xiryu-forge" / name).read_text(encoding="utf-8")
+                self.assertEqual(self._shape_errors(src, spec), [])
+
+    def test_shape_check_accepts_wrappers_and_rejects_fallbacks(self) -> None:
+        spec = {"constants": {"FORMATS"}, "classes": {"Err"}, "functions": {"detect"}}
+        head = 'from runner import XiryuError\n\nFORMATS = ("auto",)\n\n\nclass Err(XiryuError):\n    """e."""\n\n\n'
+        wrapper = 'def detect(text):\n    {doc}import rust_bridge\n\n    return rust_bridge.detect_rust(text)\n'
+        for doc in ('"""Detect."""\n    ', '""""""\n    ', ""):
+            with self.subTest(docstring=doc):
+                self.assertEqual(self._shape_errors(head + wrapper.format(doc=doc), spec), [])
+        ok = head + wrapper.format(doc="")
+        fallbacks = {
+            "lambda rebinding": ok + 'detect = lambda text, native=detect: "compose" if text else native(text)\n',
+            "duplicate def": ok + ok.split("\n\n\n")[-1],
+            "augmented assignment": ok + "FORMATS += ('compose',)\n",
+            "annotated rebinding": ok + "detect: object = print\n",
+            "decorator": head + "@staticmethod\n" + wrapper.format(doc=""),
+            "helper": ok + "def _parse(text):\n    import rust_bridge\n\n    return rust_bridge.x(text)\n",
+            "inline fallback": head + 'def detect(text):\n    import rust_bridge\n\n    if not text:\n'
+                               '        return "compose"\n    return rust_bridge.detect_rust(text)\n',
+            "module-level code": ok + "if True:\n    pass\n",
+        }
+        for label, src in fallbacks.items():
+            with self.subTest(fallback=label):
+                self.assertNotEqual(self._shape_errors(src, spec), [], src)
 
 if __name__ == "__main__":
     unittest.main()
