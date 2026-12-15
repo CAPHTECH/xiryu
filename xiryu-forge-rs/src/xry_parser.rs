@@ -11,6 +11,10 @@ use crate::cnf::{
 const MAX_DOMAIN_VALUES: usize = 1024;
 const MAX_INT_CMP_PRODUCT: usize = 4096;
 const MAX_XRY_DEPTH: usize = 256;
+/// Largest nesting depth of one expression (`expr_depth`, Issue #126; `bmc_compiler.MAX_EXPR_DEPTH`),
+/// checked on the tokens before any recursive parsing. It also bounds the parser's own `depth`
+/// counter far below `MAX_XRY_DEPTH`, which is no longer reachable from an expression.
+pub(crate) const MAX_EXPR_DEPTH: usize = 100;
 // Finite maps / sets (Issue #119, Phase 1; mirrors `bmc_compiler.py`). Map keys and int endpoints of
 // map declarations must fit in an i64.
 /// Value-exclusivity clauses of one map (|K| * C(|V|, 2)) may not exceed one 1024-value enum.
@@ -2040,14 +2044,74 @@ struct Scope<'a> {
 }
 
 impl<'a> Scope<'a> {
-    /// Tokens of `expr` with every `m[k]` replaced by its cell (`_parse_expr_with_next`).
+    /// Tokens of `expr` with every `m[k]` replaced by its cell (`_parse_expr_with_next`), checked
+    /// against `MAX_EXPR_DEPTH` (`_ExprParser.__init__`): every `ExprParser` is built from these.
     fn tokens(&self, expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
-        let tokens = tokenize_expr(expr, loc)?;
+        let mut tokens = tokenize_expr(expr, loc)?;
         if tokens.iter().any(|t| t.ends_with(']')) {
-            return resolve_map_tokens(tokens, self.decl_by_name, self.maps, self.binding, loc);
+            tokens = resolve_map_tokens(tokens, self.decl_by_name, self.maps, self.binding, loc)?;
+        }
+        let depth = expr_depth(&tokens);
+        if depth > MAX_EXPR_DEPTH {
+            return Err(spec_err(
+                format!(
+                    "Expression nesting depth {depth} exceeds the limit of {MAX_EXPR_DEPTH} \
+                     (each `(`, `not`, `->`, `<->`, `+` and `-` adds a level)"
+                ),
+                Some(loc),
+            ));
         }
         Ok(tokens)
     }
+}
+
+/// Nesting depth of an expression, from its tokens (`bmc_compiler._expr_depth`, Issue #126). A
+/// parenthesized group, and the whole expression, has depth 1 + (its `->` and `<->` tokens) + the
+/// largest, over the operands that its own `and` / `or` / `->` / `<->` separate, of (that operand's
+/// `not` / `+` / `-` tokens + its deepest group). An unmatched `)` is ignored and an unclosed `(`
+/// ends with the expression. Iterative.
+pub(crate) fn expr_depth(tokens: &[String]) -> usize {
+    // Per open group: `->`/`<->` count, current operand's `not`/`+`/`-` count, current operand's
+    // deepest group, deepest finished operand.
+    #[derive(Default)]
+    struct Group {
+        low: usize,
+        high: usize,
+        child: usize,
+        best: usize,
+    }
+    fn close(g: &Group) -> usize {
+        1 + g.low + g.best.max(g.high + g.child)
+    }
+    fn end_group(stack: &mut Vec<Group>) {
+        if stack.len() > 1 {
+            let g = stack.pop().expect("len > 1");
+            let outer = stack.last_mut().expect("len >= 1");
+            outer.child = outer.child.max(close(&g));
+        }
+    }
+    let mut stack = vec![Group::default()];
+    for tok in tokens {
+        match tok.as_str() {
+            "(" => stack.push(Group::default()),
+            ")" => end_group(&mut stack),
+            "and" | "or" | "->" | "<->" => {
+                let g = stack.last_mut().expect("len >= 1");
+                g.best = g.best.max(g.high + g.child);
+                g.high = 0;
+                g.child = 0;
+                if tok == "->" || tok == "<->" {
+                    g.low += 1;
+                }
+            }
+            "not" | "+" | "-" => stack.last_mut().expect("len >= 1").high += 1,
+            _ => {}
+        }
+    }
+    while stack.len() > 1 {
+        end_group(&mut stack);
+    }
+    close(&stack[0])
 }
 
 fn parse_expr_with_next(
@@ -3583,6 +3647,117 @@ mod tests {
         assert!(parse_xry_spec(&format!("mode bmc\nsteps 1\nvar a\nforbid {deep}\n")).is_err());
     }
 
+    // ---- Expression nesting limit (Issue #126); mirrors tests/test_expr_depth.py.
+
+    /// (expression, depth); `EXPR_DEPTHS` in tests/test_expr_depth.py holds the same table.
+    const EXPR_DEPTHS: &[(&str, usize)] = &[
+        ("x", 1),
+        ("(x)", 2),
+        ("x -> x -> x", 3),
+        ("not not x", 3),
+        ("not a and not b and not c", 2),
+        ("((x -> x -> x) <-> a) <-> a", 7),
+        ("n + n + 1 > 2 and m + 1 > 2", 3),
+        ("((x", 3),
+        ("x))", 1),
+        (") (x", 2),
+        ("not (not (x))", 5),
+        ("a <-> (b", 3),
+        ("(a) and ((b) or (c))", 3),
+        ("- - n == 0", 3),
+        ("unchanged(a, b) and havoc(c)", 2),
+        ("m[k] -> next.m[-1] == 2", 2),
+        ("x <-> y -> z or not w", 4),
+        ("(n - 1) + 1 == (n)", 4),
+        ("not (a -> b) or c -> d", 5),
+    ];
+
+    #[test]
+    fn expr_depth_matches_bmc_compiler() {
+        let loc = Loc { file: None, line_no: 1 };
+        for (expr, want) in EXPR_DEPTHS {
+            assert_eq!(expr_depth(&tokenize_expr(expr, loc).unwrap()), *want, "{expr}");
+        }
+    }
+
+    /// `depth_specs` of tests/test_expr_depth.py: (name, text, line of the deepest expression, build CNF).
+    fn depth_specs(d: usize) -> Vec<(&'static str, String, usize, bool)> {
+        let h = "mode bmc\nsteps 2\nvar x\nvar y\nint n 0..3\n";
+        let p = d - 1;
+        let q = if d % 2 == 1 { (d - 1) / 2 } else { (d - 2) / 2 };
+        let inner = format!("{}true{}", "not (".repeat(q), ")".repeat(q));
+        let not_parens = if d % 2 == 1 { inner } else { format!("({inner})") };
+        vec![
+            ("paren_forbid", format!("{h}forbid {}x and n == 3{}\n", "(".repeat(p), ")".repeat(p)), 6, true),
+            ("not_init", format!("{h}init {}x\nforbid false\n", "not ".repeat(p)), 6, true),
+            ("imp_trans", format!("{h}trans {}not next.x\nforbid false\n", "next.x -> ".repeat(p - 1)), 6, true),
+            ("int_paren_assume", format!("{h}assume {}n{} == 0\nforbid false\n", "(".repeat(p), ")".repeat(p)), 6, true),
+            ("neg_forbid", format!("{h}forbid n == {}n\n", "- ".repeat(p)), 6, true),
+            ("plus_effect", format!("{h}action go: true => next.n == n{} and havoc(x)\nforbid false\n", " + 0".repeat(p)), 6, true),
+            ("not_paren_guard", format!("{h}action go: {not_parens} => unchanged(x)\nforbid false\n"), 6, true),
+            (
+                "map_effect",
+                format!(
+                    "mode bmc\nsteps 2\nmap m : a | b -> bool\naction go(k in m): true => {}not next.m[k]\nforbid false\n",
+                    "next.m[k] -> ".repeat(p - 1)
+                ),
+                4,
+                true,
+            ),
+            (
+                "havoc_iff_effect",
+                format!("{h}action go: true => havoc(y) and ({})\nforbid false\n", vec!["next.x"; d - 1].join(" <-> ")),
+                6,
+                false,
+            ),
+        ]
+    }
+
+    fn depth_message(depth: usize) -> String {
+        format!(
+            "Expression nesting depth {depth} exceeds the limit of {MAX_EXPR_DEPTH} \
+             (each `(`, `not`, `->`, `<->`, `+` and `-` adds a level)"
+        )
+    }
+
+    #[test]
+    fn expr_depth_limit_both_sides_and_issue_inputs() {
+        for (name, text, line, _) in depth_specs(MAX_EXPR_DEPTH + 1) {
+            assert_eq!(err(&text), format!("line {line}: {}", depth_message(MAX_EXPR_DEPTH + 1)), "{name}");
+        }
+        let h = "mode bmc\nsteps 2\nvar x\nvar y\nint n 0..3\n";
+        let issue = [
+            (format!("{h}forbid {}\n", vec!["x"; 1050].join(" -> ")), 1050),
+            (format!("{h}action go: true => havoc(y) and ({})\nforbid false\n", vec!["next.x"; 1050].join(" <-> ")), 1051),
+            (format!("{h}action go: true => {}\nforbid false\n", vec!["next.x"; 100_000].join(" <-> ")), 100_000),
+        ];
+        for (text, depth) in issue {
+            assert_eq!(err(&text), format!("line 6: {}", depth_message(depth)));
+        }
+    }
+
+    #[test]
+    fn expr_depth_limit_admits_parse_cnf_and_drop_on_a_small_stack() {
+        // At the limit, parsing, CNF building and dropping the AST recurse at most a few hundred
+        // levels: they run on a 1 MiB thread (the main-thread stack on Windows), here unoptimized.
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(|| {
+                for (name, text, _, cnf) in depth_specs(MAX_EXPR_DEPTH) {
+                    let spec = parse_xry_spec(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
+                    if cnf {
+                        crate::cnf::sanity_cnf(&spec).unwrap();
+                        crate::cnf::build_safety(&spec, 2, true, false).unwrap();
+                        crate::cnf::build_safety(&spec, 2, false, true).unwrap();
+                    }
+                    drop(spec);
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     // ---- Finite maps / sets (Issue #119): mirrors tests/test_xry_maps.py; messages are the
     // exact `bmc_compiler.py` texts (the CLI parity test compares them end to end).
 
@@ -4137,10 +4312,15 @@ mod tests {
 
     #[test]
     fn map_deep_formula_is_a_spec_error_not_a_crash() {
-        let chain = vec!["next.m[a]"; 1050].join(" <-> ");
-        let text = format!("mode bmc\nsteps 1\nset m : a\naction a: true => {chain}\nforbid false\n");
-        let e = err(&text);
+        // At the nesting limit (Issue #126) the estimate still saturates; deeper is a depth error.
+        let text = |n: usize| {
+            let chain = vec!["next.m[a]"; n].join(" <-> ");
+            format!("mode bmc\nsteps 1\nset m : a\naction a: true => {chain}\nforbid false\n")
+        };
+        let e = err(&text(MAX_EXPR_DEPTH));
         assert!(e.contains("A=1 action exclusivity, B=4000000 "), "{e}");
+        let e = err(&text(1050));
+        assert!(e.starts_with("line 4: Expression nesting depth 1050 exceeds the limit of 100 "), "{e}");
         // Each node saturates at budget + 1; the rules are those of `_ast_cost`.
         let lit = || BoolAst::Lit { positive: true, is_next: false, atom_idx: 0 };
         let mut deep = lit();

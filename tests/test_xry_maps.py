@@ -329,9 +329,12 @@ class ResourceAndNamingTest(unittest.TestCase):
         self.assertLess(len(calls), 100)  # A alone is 523777; each instance adds about 6000 to B
 
     def test_deep_formula_is_a_spec_error_not_a_crash(self):
-        text = bmc("set m : a\naction a: true => " + " <-> ".join(["next.m[a]"] * 1050) + "\nforbid false\n", 1)
+        # At the nesting limit (Issue #126) the estimate still saturates; deeper is a depth error.
+        chain = lambda n: bmc("set m : a\naction a: true => " + " <-> ".join(["next.m[a]"] * n) + "\nforbid false\n", 1)
         with self.assertRaisesRegex(bc.XrySpecError, r"A=1 action exclusivity, B=4000000 "):
-            parse(text)
+            parse(chain(bc.MAX_EXPR_DEPTH))
+        with self.assertRaisesRegex(bc.XryLimitError, r"^line 4: Expression nesting depth 1050 exceeds the limit of 100 "):
+            parse(chain(1050))
 
     def test_long_integer_keys_do_not_depend_on_int_limits(self):
         spec = parse(bmc("set m : 0..1\nforbid m[" + "0" * 4301 + "1]\n"))

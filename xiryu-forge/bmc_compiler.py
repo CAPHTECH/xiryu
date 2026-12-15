@@ -31,6 +31,9 @@ MODES = ("bmc", "induction", "ltl", "ltl_complete")
 MAX_DOMAIN_VALUES = 1024
 # Bound on the Cartesian product size when lowering multi-variable integer arithmetic/comparisons.
 MAX_INT_CMP_PRODUCT = 4096
+# Largest nesting depth of one expression (`_expr_depth`, Issue #126), checked on the tokens
+# before any recursive parsing, so deeper input is a SPEC ERROR, not a RecursionError.
+MAX_EXPR_DEPTH = 100
 # Words of the expression syntax; a declaration with one of these names would be ambiguous.
 RESERVED = frozenset({"not", "and", "or", "next", "unchanged", "havoc", "true", "false"})
 # Finite maps / sets (Issue #119, Phase 1). Map keys and int endpoints of map declarations
@@ -620,10 +623,57 @@ def _resolve_map_tokens(tokens: list[str], decls: Mapping, maps: Mapping, bindin
     return out
 
 
+def _expr_depth(tokens: list[str]) -> int:
+    """Nesting depth of an expression, from its tokens (Issue #126; the Rust parser computes the
+    same number). A parenthesized group, and the whole expression, has depth
+    1 + (its `->` and `<->` tokens) + the largest, over the operands that its own `and` / `or` /
+    `->` / `<->` separate, of (that operand's `not` / `+` / `-` tokens + its deepest group).
+    An unmatched `)` is ignored and an unclosed `(` ends with the expression. Iterative."""
+    # Per open group: [`->`/`<->` count, current operand's `not`/`+`/`-` count,
+    # current operand's deepest group, deepest finished operand].
+    stack = [[0, 0, 0, 0]]
+
+    def end_group() -> None:
+        low, high, child, best = stack.pop()
+        stack[-1][2] = max(stack[-1][2], 1 + low + max(best, high + child))
+
+    for tok in tokens:
+        if tok == "(":
+            stack.append([0, 0, 0, 0])
+        elif tok == ")":
+            if len(stack) > 1:
+                end_group()
+        elif tok in ("and", "or", "->", "<->"):
+            group = stack[-1]
+            group[3] = max(group[3], group[1] + group[2])
+            group[1] = group[2] = 0
+            if tok != "and" and tok != "or":
+                group[0] += 1
+        elif tok in ("not", "+", "-"):
+            stack[-1][1] += 1
+    while len(stack) > 1:
+        end_group()
+    low, high, child, best = stack[0]
+    return 1 + low + max(best, high + child)
+
+
+def _check_expr_depth(tokens: list[str], line_no: int | None, file: str | None) -> None:
+    depth = _expr_depth(tokens)
+    if depth > MAX_EXPR_DEPTH:
+        raise XryLimitError(str(_spec_error(
+            f"Expression nesting depth {depth} exceeds the limit of {MAX_EXPR_DEPTH} "
+            "(each `(`, `not`, `->`, `<->`, `+` and `-` adds a level)",
+            line_no,
+            file,
+        )))
+
+
 class _ExprParser:
     def __init__(self, tokens: list[str], decls: dict[str, Decl], allow_next: bool,
                  next_ctx: str, line_no: int, file: str | None = None,
                  allow_havoc: bool = False, maps: Mapping | None = None):
+        # Before any recursive code: every parser of `.xry` expressions is built here.
+        _check_expr_depth(tokens, line_no, file)
         self.tokens = tokens
         self.pos = 0
         self.decls = decls
