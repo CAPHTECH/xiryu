@@ -358,6 +358,30 @@ class ReviewRound2Test(unittest.TestCase):
             parse(bmc("set s : a\nforbid " + expr + "\n", 1))
 
 
+def folded_work_spec(keys: int, siblings: bool = False) -> str:
+    """Codex review 3: a `count(...) >= 0` over copies that are `count(j in s: s[j]) >= 8` folds to `true`,
+    but building its copies is the work. Over 17 keys each copy is C(17, 8) * 8 = 194,480 tokens and the
+    middle count 17 * 194,480 = 3,306,160; two of them (two `forall` copies, or two siblings) are 6,612,320.
+    Over 16 keys: 16 * C(16, 8) * 8 = 1,647,360, two of them 3,294,720."""
+    mid = "count(i in s: count(j in s: s[j]) >= 8) >= 0"
+    expr = f"{mid} and {mid}" if siblings else f"forall(u in t: {mid})"
+    return bmc(f"set s : 1..{keys}\nset t : a | b\nforbid {expr}\n", 1)
+
+
+class ReviewRound3Test(unittest.TestCase):
+    """Codex review of 1b01e89."""
+
+    EXPANSION = "Quantifiers in `forbid` expand to more than 4000000 terms"
+
+    def test_folded_counts_are_charged_for_the_whole_formula(self):
+        for siblings in (False, True):
+            with self.subTest(siblings=siblings):
+                with self.assertRaisesRegex(bc.XrySpecError, self.EXPANSION):
+                    parse(folded_work_spec(17, siblings))
+                self.assertEqual(parse(folded_work_spec(16, siblings)).forbids[0],
+                                 bc.AndNode((bc.BoolConst(True), bc.BoolConst(True))))
+
+
 class ContextualKeywordTest(unittest.TestCase):
     def test_variables_named_like_keywords_keep_working(self):
         text = bmc("var count\nvar forall\nint exists 0..3\nvar in\nset s : a | b\n"

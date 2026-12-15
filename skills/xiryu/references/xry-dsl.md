@@ -168,7 +168,8 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
     combinations. For the expression nesting limit (100), a quantifier's `(` is one level; the keyword adds none.
   - The expansion work of one formula is limited to 4,000,000 tokens. The body copies of each quantifier
     and the terms of each `count` (a term counts the copies it selects) are counted as they are built, nested
-    quantifiers included, before a `count` whose result is constant is folded away; so a formula whose final
+    quantifiers included, before a `count` whose result is constant is folded away (that work stays
+    charged in the enclosing formula); so a formula whose final
     value is constant can still be rejected. The whole formula with every quantifier expanded must fit too,
     whatever the order of its parts. This cap is separate from the 250,000-clause estimate per transition
     (see Size below), which also counts guards, effects, `trans` and rules with their quantifiers expanded.

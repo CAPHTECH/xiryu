@@ -59,6 +59,7 @@ def _run_rs(
     stdin_text: str | None = None,
     cwd: Path = REPO,
     env: dict[str, str] | None = None,
+    preexec_fn=None,
 ) -> subprocess.CompletedProcess[str]:
     run_env = dict(os.environ) if env is None else env
     return subprocess.run(
@@ -70,6 +71,7 @@ def _run_rs(
         text=True,
         encoding="utf-8",
         timeout=60,
+        preexec_fn=preexec_fn,
     )
 
 
@@ -530,14 +532,14 @@ def _map_error_specs() -> list[str]:
     return specs
 
 
-def _run_py_backend(args: list[str], backend: str) -> subprocess.CompletedProcess[str]:
+def _run_py_backend(args: list[str], backend: str, preexec_fn=None) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env.pop("XIRYU_NO_RUST_FORGE", None)
     env.pop("XIRYU_REQUIRE_RUST_FORGE", None)
     env["XIRYU_REQUIRE_RUST_FORGE" if backend == "rust" else "XIRYU_NO_RUST_FORGE"] = "1"
     return subprocess.run(
         [sys.executable, str(XIRYU_PY), *args], cwd=str(REPO), env=env, capture_output=True, text=True,
-        encoding="utf-8", timeout=120,
+        encoding="utf-8", timeout=120, preexec_fn=preexec_fn,
     )
 
 
@@ -906,6 +908,53 @@ class XryQuantifierCliParityTest(unittest.TestCase):
                     rs = self._assert_three_way(["check", str(p)])
                     self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
                     self.assertIn(msg, rs.stdout + rs.stderr)
+
+    def test_review_round3_under_a_memory_limit(self) -> None:
+        # Codex review of 1b01e89, every frontend limited to 1 GiB of address space (Linux):
+        # - `count` terms share their copies: each lowered `unchanged(...)` body copied into all 48,620 terms
+        #   aborted the native binary before the clause estimate rejected the action;
+        # - a `forbid` with such a count (no estimate) is expanded only after every line is checked;
+        # - folded nested counts are charged their work for the whole formula (17 keys over the cap, 16 within);
+        # - error precedence: the depth error comes before a bad key inside a quantifier body, after one outside.
+        if not sys.platform.startswith("linux"):
+            self.skipTest("the address-space limit is applied on Linux only")
+        import resource
+
+        import test_xry_quantifiers as tq
+
+        def limit() -> None:
+            resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+
+        big = "map m : 1..18 -> 0..159\n"
+        cases = [
+            (_map_bmc(big + "action a: true => count(k in m: unchanged(m[k])) >= 9\nforbid false\n", 1),
+             "(counted before stopping: S=228978 value exclusivity, F=0 frames, A=1 action exclusivity, B=21022 "),
+            (_map_bmc("set m : 1..18\naction a: true => count(k in m: unchanged(m)) >= 9\nforbid false\n", 1),
+             "(counted before stopping: S=0 value exclusivity, F=0 frames, A=1 action exclusivity, B=250000 "),
+            (_map_bmc(big + "int n 0..159\nforbid count(k in m: m[k] == n) >= 9\nforbid unknown\n", 1),
+             "6: Undeclared variable 'unknown'"),
+            (_map_bmc("set s : a | b\nforbid " + "not " * 99 + "forall(i in s: s[z])\n", 1),
+             "4: Expression nesting depth 101 exceeds the limit of 100"),
+            (_map_bmc("set s : a | b\nforbid " + "not " * 100 + "s[z] and forall(i in s: s[i])\n", 1),
+             "4: Key 'z' in 's[z]' is not a key of map 's'"),
+            (_map_bmc("set s : a | b\nforbid " + "not " * 100 + "s[a] and forall(i in s: s[i])\n", 1),
+             "4: Expression nesting depth 101 exceeds the limit of 100"),
+        ]
+        for siblings in (False, True):
+            cases.append((tq.folded_work_spec(17, siblings), "5: Quantifiers in `forbid` expand"))
+            cases.append((tq.folded_work_spec(16, siblings) + "forbid missing\n", "6: Undeclared variable 'missing'"))
+        with tempfile.TemporaryDirectory() as td:
+            for i, (text, msg) in enumerate(cases):
+                p = Path(td) / f"r{i}.xry"
+                p.write_text(text, encoding="utf-8")
+                with self.subTest(case=i):
+                    rs = _run_rs(_find_native_xiryu(), ["check", str(p)], preexec_fn=limit)
+                    self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
+                    self.assertIn(msg, rs.stdout + rs.stderr)
+                    for backend in ("rust", "python"):
+                        py = _run_py_backend(["check", str(p)], backend, preexec_fn=limit)
+                        self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr),
+                                         backend)
 
     def test_deep_parentheses_inside_quantifiers(self) -> None:
         # 16 quantifiers with 10 parentheses each: exit 2 with no traceback in every frontend once the

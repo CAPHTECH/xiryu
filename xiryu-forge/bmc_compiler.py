@@ -776,13 +776,16 @@ class _ExprParser:
         # quantifiers, name -> (MapInfo, key index)), the enclosing quantifiers' variables (name ->
         # keyword), the product of their key counts, the innermost keyword, and how many quantifiers
         # enclose this parser. The expanded size of `tokens` is len(tokens) + quant_extra (each
-        # quantifier parsed here replaces its own tokens by its expanded size).
+        # quantifier parsed here replaces its own tokens by its expanded size). The expansion work is
+        # len(tokens) + quant_work: like quant_extra, but a quantifier that folds to a constant is
+        # still charged the work of its copies, so the cap bounds the whole formula's work.
         self.bindings = bindings or {}
         self.qvars = qvars or {}
         self.quant_product = quant_product
         self.quant_kw = quant_kw
         self.quant_depth = quant_depth
         self.quant_extra = 0
+        self.quant_work = 0
         self.quant_seen = False
 
     def peek(self) -> str | None:
@@ -804,9 +807,9 @@ class _ExprParser:
         if self.peek() is not None:
             raise _spec_error(f"Unexpected trailing token {self.peek()!r}", self.line_no, self.file)
         if self.quant_seen:
-            # The whole expression, every quantifier expanded (order-independent; prefixes were
-            # checked as each quantifier was built).
-            self._check_expansion(len(self.tokens) + self.quant_extra)
+            # The whole expression's expansion work (order-independent; prefixes were checked as
+            # each quantifier was built).
+            self._check_expansion(len(self.tokens) + self.quant_work)
         conflict = sorted(self.unchanged_vars & self.havoc_vars)
         if conflict:
             raise _spec_error(
@@ -1191,7 +1194,7 @@ class _ExprParser:
             if neg:
                 target = -target
         qvars = {**self.qvars, var: kw}
-        bodies, sizes = [], []
+        bodies, sizes, works = [], [], []
         for j in range(len(mi.keys)):
             bindings = {**self.bindings, var: (mi, j)}
             toks = _resolve_map_tokens(body, self.decls, self.maps, bindings, self.line_no, self.file, qvars)
@@ -1202,7 +1205,8 @@ class _ExprParser:
             )
             bodies.append(sub.parse())
             sizes.append(len(toks) + sub.quant_extra)
-            self._check_expansion(sum(sizes))
+            works.append(len(toks) + sub.quant_work)
+            self._check_expansion(sum(works))
             self.next_vars |= sub.next_vars
             self.unchanged_vars |= sub.unchanged_vars
             self.havoc_vars |= sub.havoc_vars
@@ -1212,11 +1216,14 @@ class _ExprParser:
             node, size = (bodies[0] if len(bodies) == 1 else OrNode(tuple(bodies))), sum(sizes)
         else:
             node, size = self._desugar_count(bodies, sizes, op, target)
-        self._check_expansion(size)
+        # Work done: the copies (even when the result folds to a constant) or the expansion built.
+        work = max(size, sum(works))
+        self._check_expansion(work)
         self.quant_extra += size - (self.pos - first)
+        self.quant_work += work - (self.pos - first)
         self.quant_seen = True
-        # The expression parsed so far, expanded (a prefix is never larger than the whole).
-        self._check_expansion(self.pos + self.quant_extra)
+        # The expression parsed so far (a prefix's work is never larger than the whole's).
+        self._check_expansion(self.pos + self.quant_work)
         return node
 
     def _at_least(self, bs: list, ws: list, m: int):
