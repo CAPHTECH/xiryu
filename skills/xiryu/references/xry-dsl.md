@@ -139,7 +139,8 @@ cell: `m[k]` of a `bool` map is a literal (`m[a]`, `not next.m[a]`), an enum/int
 like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <= n[b]`), and
 `unchanged(m)` / `havoc(m)` cover all cells (`unchanged(m[a])` one cell).
 
-- **Keys.** `m[k]` takes one constant key, or the parameter of the indexed action it is in. Integer keys
+- **Keys.** `m[k]` takes one constant key, the parameter of the indexed action it is in, or the bound
+  variable of an enclosing quantifier. Integer keys
   are compared as numbers (`m[007]`, `m[7]` and `m[+7]` are the same cell); label keys are compared as
   written (`007` and `7` are two different labels). An unknown or out-of-range key, a label that is
   also a declared name (ambiguous), a bare `m` where a cell is expected, and `x[k]` on a non-map are
@@ -151,12 +152,38 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
 - **Indexed actions.** `action a(k in m): ...` is one action per key of `m`, named `a(<key>)`. The
   parameter name must not be a declared name, an action name, a key label of `m`, an enum value or a
   reserved word.
+- **Quantifiers.** `forall(k in m: body)`, `exists(k in m: body)` and `count(k in m: body) <op> c` (`<op>` one of
+  `== != < <= > >=`, `c` an integer constant, possibly negative) range over the keys of map/set `m`; the body is
+  re-read once per key with `m[k]` (and `n[k]` for a map with exactly the same keys) naming that key's cell, and the
+  copies are joined by `and` (`forall`), `or` (`exists`) or "at least / exactly c of them are true" (`count`).
+  They may appear in any formula (guards, effects, `init`, `rule`, `assume`, `trans`, properties, `fair`,
+  `map.txt` right sides, `structure --terminal` / `--monotone`) and nest. Rules (each a SPEC ERROR):
+  - The binder must not be a declared name, a key label of `m`, an enum value, a reserved word, or a name already
+    bound by an enclosing quantifier or the action's parameter. `m` must be a declared map or set.
+  - The bound variable is only a key: `m[k]`. Using it as a value or comparing bound variables (`k`, `m[k] == k`,
+    `k != j`) is not supported yet (Phase 1c). `n[k]` on a map with other keys is an error.
+  - `count(...)` must be written `count(...) <op> <integer>`; `1 <= count(...)`, `count(...) + 1` or a comparison
+    with a variable is an error. A threshold whose expansion needs more than 50,000 terms is an error (as in DSFL).
+  - `havoc(...)` inside a quantifier is an error (write it outside).
+  - Quantifiers may be nested at most 16 deep, and nested quantifiers may range over at most 4096 key
+    combinations. For the expression nesting limit (100), a quantifier's `(` is one level; the keyword adds none.
+  - The expansion work of one formula is limited to 4,000,000 tokens. The body copies of each quantifier
+    and the terms of each `count` (a term counts the copies it selects) are counted as they are built, nested
+    quantifiers included, before a `count` whose result is constant is folded away (that work stays
+    charged in the enclosing formula); so a formula whose final
+    value is constant can still be rejected. The whole formula with every quantifier expanded must fit too,
+    whatever the order of its parts. This cap is separate from the 250,000-clause estimate per transition
+    (see Size below), which also counts guards, effects, `trans` and rules with their quantifiers expanded.
+  Frames are taken from every copy of the body before simplification: in `count(k in m: next.m[k]) >= 0` (always
+  true) every cell of `m` is written, so none of them keeps its value. `forall`, `exists` and `count` are keywords
+  only before `(name in name:`; a variable named `count` still works.
 - **Names in outputs.** Traces, `--json`, `trace check` input and output, and error messages use
   `m[key]` and `a(key)`. (Internally each cell is `@<declaration>.<key>`, which cannot be written in a spec
   or a trace: `@0.1` in a spec is a SPEC ERROR, and in a `--from-cex` trace an ERROR, exit 2, like other trace input errors.)
 - **Size.** A map adds `|keys|` variables, and every action that does not write a cell adds its frame.
   A spec with a map is rejected with a SPEC ERROR (no CNF is built) when the estimated clauses of one
-  transition exceed 250,000 (S value exclusivity + F frames + A action exclusivity + B formula bodies; the
+  transition exceed 250,000 (S value exclusivity + F frames + A action exclusivity + B formula bodies, with every
+  quantifier expanded; the
   count stops at the first part that crosses the limit and shows the parts counted so far), and one map may not need more than 523,776 value-exclusivity clauses (keys × C(values, 2)).
   The estimate is conservative, so it can be larger than the clauses actually emitted (for example, 706 actions
   `true => next.m[a]` are estimated at 250,278 clauses, while 249,572 are emitted, because a `true`
@@ -209,6 +236,18 @@ steps 4
 map locked : alice | bob | carol -> bool = false
 action lock(k in locked): not locked[k] => next.locked[k]
 forbid locked[alice] and locked[bob]
+```
+
+The same lock table with quantifiers instead of the `busy` flag:
+
+```xry
+# expect: VERIFIED (exit 0), Detail: VERIFIED UP TO 4 STEPS (BMC)
+mode bmc
+steps 4
+map locked : alice | bob | carol -> bool = false
+action lock(k in locked): forall(j in locked: not locked[j]) => next.locked[k]
+action unlock(k in locked): locked[k] => not next.locked[k]
+invariant count(j in locked: locked[j]) <= 1
 ```
 
 ## Liveness: `ltl`, `ltl_complete` and fairness

@@ -50,6 +50,14 @@ EXPR_DEPTHS = [
     ("not -1 < n", 2),
     ("- - 3 == n", 2),
     ("x - 1 == n -1", 3),
+    # Quantifiers (#119 Phase 1b): the header's `(` is the only level; the keyword adds none.
+    ("forall(k in m: x)", 2),
+    ("count(k in m: m[k] and not x) >= 1", 3),
+    ("not exists(k in m: forall(j in m: x -> y))", 5),
+    ("count(k in m: (x)) >= -1", 3),
+    ("forall(k in m: count(j in m: m[j]) == 2) <-> x", 4),
+    ("exists(k in m: not m[k]) and (forall(j in m: m[j]))", 3),
+    ("forall(k in m: x", 2),
 ]
 
 _H = "mode bmc\nsteps 2\nvar x\nvar y\nint n 0..3\n"
@@ -85,6 +93,20 @@ def depth_specs(d: int) -> dict[str, tuple[str, int, bool]]:
             _H + "action go: true => havoc(y) and (" + " <-> ".join(["next.x"] * (d - 1)) + ")\nforbid false\n",
             6,
             False,
+        ),
+        # Quantifiers (#119 Phase 1b): 15 `forall` and a `count` (each `(` a level) around parentheses.
+        "quant_forbid": (
+            _H + "set s : a\nset t : a | b\nforbid " + "".join(f"forall(i{i} in s: " for i in range(15))
+            + "count(j in t: " + "(" * (d - 17) + "t[j] and x" + ")" * (d - 17) + ") >= 1" + ")" * 15 + "\n",
+            8,
+            True,
+        ),
+        "quant_effect": (
+            "mode bmc\nsteps 2\nset m : a | b\naction go(k in m): true => next.m[k] and "
+            + "".join(f"exists(j{i} in m: " for i in range(3)) + "(" * (d - 4) + "m[j2]" + ")" * (d - 4) + ")" * 3
+            + "\nforbid false\n",
+            4,
+            True,
         ),
     }
 

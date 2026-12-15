@@ -37,7 +37,8 @@ def _find_native_xiryu() -> Path:
     )
 
 
-def _run_raw(cmd: list[str], *, stdin_text: str | None, cwd: Path, env: dict[str, str], timeout: int) -> subprocess.CompletedProcess[str]:
+def _run_raw(cmd: list[str], *, stdin_text: str | None, cwd: Path, env: dict[str, str], timeout: int,
+             preexec_fn=None) -> subprocess.CompletedProcess[str]:
     """Run `cmd` and decode its output as UTF-8 without translating newlines, so that a parity
     comparison sees every byte (`text=True` would read `\r\n` as `\n`). On Windows, Python's text
     stdout writes `\r\n` where the native binary writes `\n` (a platform convention, not a message
@@ -49,6 +50,7 @@ def _run_raw(cmd: list[str], *, stdin_text: str | None, cwd: Path, env: dict[str
         input=None if stdin_text is None else stdin_text.encode("utf-8"),
         capture_output=True,
         timeout=timeout,
+        preexec_fn=preexec_fn,
     )
     out, err = p.stdout.decode("utf-8"), p.stderr.decode("utf-8")
     if os.name == "nt":
@@ -69,9 +71,11 @@ def _run_rs(
     stdin_text: str | None = None,
     cwd: Path = REPO,
     env: dict[str, str] | None = None,
+    preexec_fn=None,
 ) -> subprocess.CompletedProcess[str]:
     run_env = dict(os.environ) if env is None else env
-    return _run_raw([str(bin_path), *args], stdin_text=stdin_text, cwd=cwd, env=run_env, timeout=60)
+    return _run_raw([str(bin_path), *args], stdin_text=stdin_text, cwd=cwd, env=run_env, timeout=60,
+                    preexec_fn=preexec_fn)
 
 
 class RustXiryuCliParityTest(unittest.TestCase):
@@ -531,12 +535,13 @@ def _map_error_specs() -> list[str]:
     return specs
 
 
-def _run_py_backend(args: list[str], backend: str) -> subprocess.CompletedProcess[str]:
+def _run_py_backend(args: list[str], backend: str, preexec_fn=None) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env.pop("XIRYU_NO_RUST_FORGE", None)
     env.pop("XIRYU_REQUIRE_RUST_FORGE", None)
     env["XIRYU_REQUIRE_RUST_FORGE" if backend == "rust" else "XIRYU_NO_RUST_FORGE"] = "1"
-    return _run_raw([sys.executable, str(XIRYU_PY), *args], stdin_text=None, cwd=REPO, env=env, timeout=120)
+    return _run_raw([sys.executable, str(XIRYU_PY), *args], stdin_text=None, cwd=REPO, env=env, timeout=120,
+                    preexec_fn=preexec_fn)
 
 
 class XryMapsCliParityTest(unittest.TestCase):
@@ -752,6 +757,285 @@ class StructureMapsCliParityTest(unittest.TestCase):
                              {("locks", tuple(a)) for a in self.ARGS[7:]}
                              | {("mixed", tuple(a)) for a in self.MIXED_ARGS[5:]}
                              | {("next", tuple(a)) for a in self.NEXT_ARGS[4:]})
+
+
+# Issue #119 Phase 1b: quantifiers `forall` / `exists` / `count` over map keys. Python is the specification.
+_QUANT_VERDICT_SPECS = {
+    # Design §3.4 example: every cell is free, so the forbid is violable in one step.
+    "review": _map_bmc("map m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n", 1),
+    "verified": _map_bmc(
+        "map locked : alice | bob | carol -> bool = false\n"
+        "action lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\n"
+        "action unlock(k in locked): locked[k] => not next.locked[k]\n"
+        "action reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\n"
+        "invariant count(j in locked: locked[j]) <= 1\n", 4),
+    "violation": _map_bmc(
+        "map st : a | b | c | d -> idle | busy = idle\nset s : 0..3 = {}\n"
+        "action go(k in st): count(j in st: st[j] == busy) != 2 => next.st[k] == busy\n"
+        "action add(k in s): forall(j in s: not s[j]) => next.s[k]\n"
+        "forbid count(j in st: st[j] == busy) == 2 and exists(j in s: s[j])\n", 4),
+    "cti": "mode induction\nsteps 1\nmap m : 0..3 -> bool = false\naction shift: count(j in m: m[j]) <= 4 => "
+           "not next.m[0] and next.m[1] == m[0] and next.m[2] == m[1] and next.m[3] == m[2]\n"
+           "invariant exists(j in m: not m[j]) and not m[3]\n",
+    "lasso": "mode ltl\nsteps 3\nset s : a | b = {}\naction add(k in s): not s[k] => next.s[k]\n"
+             "action drop(k in s): s[k] => not next.s[k]\neventually forall(k in s: s[k])\n",
+    "nested": _map_bmc("set s : 0..2 = {0}\nmap n : 0..2 -> 0..2 = 0\n"
+                       "action up(k in n): forall(j in s: s[j] -> n[j] <= n[k]) and n[k] < 2 => next.n[k] == n[k] + 1\n"
+                       "forbid exists(j in s: exists(i in n: s[j] and n[i] == 2 and count(h in n: n[h] > 0) == 1))\n", 3),
+}
+_QUANT_ERROR_BODIES = (
+    "map m : a | b -> bool\nvar x\nforbid forall(k in x: true)\n",
+    "map m : a | b -> bool\nforbid forall(a in m: true)\n",
+    "map m : a | b -> bool\nvar x\nforbid exists(x in m: true)\n",
+    "enum e = idle | busy\nmap m : a | b -> bool\nforbid forall(idle in m: true)\n",
+    "map m : a | b -> bool\nforbid forall(true in m: true)\n",
+    "map m : a | b -> bool\nforbid forall(k in m: exists(k in m: m[k]))\n",
+    "map m : a | b -> bool\naction x(k in m): forall(k in m: m[k]) => true\nforbid false\n",
+    "map m : a | b -> bool\nforbid forall(k in m: k)\n",
+    "map m : a | b -> idle | busy\nforbid exists(k in m: m[k] == k)\n",
+    "map m : a | b -> bool\naction x: true => forall(j in m: forall(k in m: m[k] <-> next.j))\n",
+    "map m : a | b -> bool\nmap n : 0..1 -> bool\nforbid forall(k in m: n[k])\n",
+    "map m : a | b -> bool\naction x: true => forall(k in m: havoc(m[k]))\n",
+    "map m : a | b -> bool\naction x: exists(k in m: havoc(m[k])) => true\n",
+    "map m : a | b -> bool\nforbid count(k in m: m[k])\n",
+    "map m : a | b -> bool\nvar x\nforbid count(k in m: m[k]) >= x\n",
+    "map m : a | b -> bool\nforbid 1 <= count(k in m: m[k])\n",
+    "map m : a | b -> bool\nforbid (count(k in m: m[k]) + 1 >= 2)\n",
+    "map m : a | b -> bool\nforbid forall(k in m: m[k]\n",
+    "map m : a | b -> bool\nforbid forall(k in m: )\n",
+    "map m : a | b -> bool\nforbid forall(k in m m[k])\n",
+    "var x\nvar y\nforbid x: y\n", "var x\nforbid x:y\n", "map m : a -> bool\nforbid forall(k in next.m: true)\n",
+    "map c : a | b -> 0..2\nforbid forall(k in c: c[k] == 7)\n",
+    "set s : 0..1023\nforbid forall(k in s: exists(j in s: s[k] and s[j]))\n",
+    "set s : 0..19\nforbid count(k in s: s[k]) == 10\n", "set s : 0..19\nforbid count(k in s: s[k]) < 11\n",
+    "set w : 0..315\nforbid count(k in w: w[k]) >= 314\n",
+    "set m : a | b\naction t: true => forall(k in m: unchanged(m[k])) and havoc(m[a])\n",
+    "set m : 0..15\n" + "".join(f"action a{i}: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\n" for i in range(12)),
+)
+
+
+class XryQuantifierCliParityTest(unittest.TestCase):
+    """Issue #119 Phase 1b: `xiryu check` and `xiryu structure` on quantified specs are byte-identical between the
+    native binary, xiryu.py with the Rust forge, and xiryu.py without it (verdicts, traces, every SPEC ERROR)."""
+
+    _assert_three_way = XryMapsCliParityTest._assert_three_way
+
+    def test_verdicts_and_traces(self) -> None:
+        expect = {"review": 1, "verified": 0, "violation": 1, "cti": 3, "lasso": 1, "nested": 1}
+        with tempfile.TemporaryDirectory() as td:
+            for name, text in _QUANT_VERDICT_SPECS.items():
+                p = Path(td) / f"{name}.xry"
+                p.write_text(text, encoding="utf-8")
+                for extra in ([], ["--full-trace"], ["--json"]):
+                    with self.subTest(spec=name, extra=extra):
+                        rs = self._assert_three_way(["check", *extra, str(p)])
+                        self.assertEqual(rs.returncode, expect[name], rs.stdout + rs.stderr)
+                        self.assertNotIn("@", rs.stdout + rs.stderr)
+
+    def test_every_spec_error_is_identical(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            paths = []
+            for i, body in enumerate(_QUANT_ERROR_BODIES):
+                text = _map_bmc(body if "forbid" in body else body + "forbid false\n")
+                p = Path(td) / f"q{i:02d}.xry"
+                p.write_text(text, encoding="utf-8")
+                paths.append(str(p))
+            rs = self._assert_three_way(["check", *paths])
+            self.assertEqual(rs.returncode, 2)
+            self.assertEqual(rs.stdout.count("[xiryu] SPEC ERROR: "), len(paths), rs.stdout)
+            self.assertNotIn("@", rs.stdout)
+            for msg in ("which is not a declared map or set", "is a key of map 'm'", "is an enum value",
+                        "already bound by an enclosing quantifier", "can only be used as a map key",
+                        "is not allowed inside `forall(...)`", "must be compared with an integer constant",
+                        "cannot be used in an integer expression", "more than 4096 key combinations",
+                        "threshold 10 of 20 exceeds", "threshold 11 of 20 exceeds", "expand to more than 4000000 terms",
+                        "CNF clauses per transition", "'c[a]==7'"):
+                self.assertIn(msg, rs.stdout)
+            for p in (paths[0], paths[-1]):
+                rs = self._assert_three_way(["check", p])
+                self.assertEqual((rs.returncode, rs.stdout), (2, ""))
+
+    def test_review_findings(self) -> None:
+        # Codex review of 879f115: nested expansion size, quantifier depth (just below / above / far above the
+        # limit), and fairness over a quantifier next to an indexed action named `exists`.
+        def nested(depth: int, tail: str = "") -> str:
+            return _map_bmc("set s : a\nforbid " + "".join(f"forall(i{i} in s: " for i in range(depth)) + "s[a]"
+                            + ")" * depth + "\n" + tail, 1)
+
+        fair = ("mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\n"
+                "{}\n")
+        cases = (
+            (_map_bmc("set s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 6) >= 6\n", 1), 2,
+             "expand to more than 4000000 terms"),
+            (_map_bmc("set s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 2) >= 2\n", 1), 1, None),
+            (nested(16), 1, None),
+            (nested(17), 2, "Quantifiers are nested more than 16 deep (at `forall(i16 in s: ...)`)"),
+            (nested(150, "forbid missing\n"), 2, "Expression nesting depth 151 exceeds the limit of 100"),
+            (fair.format("fair exists(j in m: m[j])"), 1, None),
+            (fair.format("weak_fair exists(j in m: m[j]) -> m[a]"), 0, None),
+            (fair.format("strong_fair exists (j in m: m[j]) -> m[b]"), 1, None),
+            (fair.format("fair exists(a)"), 2, "`fair` on indexed action 'exists' is not supported yet"),
+            (_map_bmc("set m : a | b\nint ni 0..3\nforbid ni == count(k in m: m[k])\n", 1), 2,
+             "`count(...)` cannot be used in an integer expression"),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            for i, (text, rc, msg) in enumerate(cases):
+                p = Path(td) / f"r{i}.xry"
+                p.write_text(text, encoding="utf-8")
+                with self.subTest(case=i):
+                    rs = self._assert_three_way(["check", str(p)])
+                    self.assertEqual(rs.returncode, rc, rs.stdout + rs.stderr)
+                    if msg is not None:
+                        self.assertIn(msg, rs.stdout + rs.stderr)
+                    self.assertNotIn("Traceback", rs.stdout + rs.stderr)
+
+    def test_review_round2(self) -> None:
+        # Codex review of 6ed24cf: the cap at exactly 4,000,000 and 4,000,001 in both orders (a trailing
+        # `forbid missing` shows the formula was accepted without running the solver), and copies charged
+        # before a constant `count` is folded (design choice: the cap bounds expansion work).
+        import test_xry_quantifiers as tq
+
+        cases = []
+        for first in (False, True):
+            cases.append((tq.order_spec(0, first) + "forbid missing\n", "6: Undeclared variable 'missing'"))
+            cases.append((tq.order_spec(1, first) + "forbid missing\n", "5: Quantifiers in `forbid` expand"))
+        cases.append((_map_bmc("set s : 0..99\nset t : a | b\nforbid count(u in t: count(i in s: not s[i]"
+                               + " and s[i]" * 101 + ") >= 2) >= 0\n", 1), "5: Quantifiers in `forbid` expand"))
+        with tempfile.TemporaryDirectory() as td:
+            for i, (text, msg) in enumerate(cases):
+                p = Path(td) / f"o{i}.xry"
+                p.write_text(text, encoding="utf-8")
+                with self.subTest(case=i):
+                    rs = self._assert_three_way(["check", str(p)])
+                    self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
+                    self.assertIn(msg, rs.stdout + rs.stderr)
+
+    def test_review_round3_under_a_memory_limit(self) -> None:
+        # Codex review of 1b01e89, every frontend limited to 1 GiB of address space (Linux):
+        # - `count` terms share their copies: each lowered `unchanged(...)` body copied into all 48,620 terms
+        #   aborted the native binary before the clause estimate rejected the action;
+        # - a `forbid` with such a count (no estimate) is expanded only after every line is checked;
+        # - folded nested counts are charged their work for the whole formula (17 keys over the cap, 16 within);
+        # - error precedence: the depth error comes before a bad key inside a quantifier body, after one outside.
+        # The limit makes a regression fail fast; it is applied on Linux only (macOS does not enforce RLIMIT_AS and
+        # Windows has no preexec_fn), and the cases run unlimited elsewhere so that no platform skips them.
+        import test_xry_quantifiers as tq
+
+        limit = None
+        if sys.platform.startswith("linux"):
+            import resource
+
+            def limit() -> None:
+                resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+
+        big = "map m : 1..18 -> 0..159\n"
+        cases = [
+            (_map_bmc(big + "action a: true => count(k in m: unchanged(m[k])) >= 9\nforbid false\n", 1),
+             "(counted before stopping: S=228978 value exclusivity, F=0 frames, A=1 action exclusivity, B=21022 "),
+            (_map_bmc("set m : 1..18\naction a: true => count(k in m: unchanged(m)) >= 9\nforbid false\n", 1),
+             "(counted before stopping: S=0 value exclusivity, F=0 frames, A=1 action exclusivity, B=250000 "),
+            (_map_bmc(big + "int n 0..159\nforbid count(k in m: m[k] == n) >= 9\nforbid unknown\n", 1),
+             "6: Undeclared variable 'unknown'"),
+            (_map_bmc("set s : a | b\nforbid " + "not " * 99 + "forall(i in s: s[z])\n", 1),
+             "4: Expression nesting depth 101 exceeds the limit of 100"),
+            (_map_bmc("set s : a | b\nforbid " + "not " * 100 + "s[z] and forall(i in s: s[i])\n", 1),
+             "4: Key 'z' in 's[z]' is not a key of map 's'"),
+            (_map_bmc("set s : a | b\nforbid " + "not " * 100 + "s[a] and forall(i in s: s[i])\n", 1),
+             "4: Expression nesting depth 101 exceeds the limit of 100"),
+        ]
+        for siblings in (False, True):
+            cases.append((tq.folded_work_spec(17, siblings), "5: Quantifiers in `forbid` expand"))
+            cases.append((tq.folded_work_spec(16, siblings) + "forbid missing\n", "6: Undeclared variable 'missing'"))
+        with tempfile.TemporaryDirectory() as td:
+            for i, (text, msg) in enumerate(cases):
+                p = Path(td) / f"r{i}.xry"
+                p.write_text(text, encoding="utf-8")
+                with self.subTest(case=i):
+                    rs = _run_rs(_find_native_xiryu(), ["check", str(p)], preexec_fn=limit)
+                    self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
+                    self.assertIn(msg, rs.stdout + rs.stderr)
+                    for backend in ("rust", "python"):
+                        py = _run_py_backend(["check", str(p)], backend, preexec_fn=limit)
+                        self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr),
+                                         backend)
+
+    def test_characters_around_binders(self) -> None:
+        # #127 tokenizer (ASCII names, Python's isspace, `printable` quoting) with quantifiers: the same message,
+        # and the same order (control character, then other characters, then depth, then binder, then key).
+        x = "\U0002EBF0"
+        rows = (
+            ("forall(\u00e9 in s: s[\u00e9])", "Unexpected token starting at '\u00e9 in s: s[\u00e9])'"),
+            ("forall\u00e9(k in s: s[k])", "Unexpected character '\u00e9' in expression"),
+            (f"forall(k{x} in s: s[k])", "Unexpected character '\\U0002ebf0' in expression 'forall(k\\U0002ebf0 in s"),
+            (f"forall(k in s{x}: s[k])", "Unexpected character '\\U0002ebf0'"),
+            (f"forall(k in s: s[{x}])", "Invalid map key in 's[\\U0002ebf0]'"),
+            (f"exists(k in s: s[k{x}])", "Invalid map key in 's[k\\U0002ebf0]'"),
+            ("count(k in s: s[k]) >= \u0661", "Unexpected token starting at '\u0661'"),
+            ("forall(k\x1cin s: s[k])", "control or line-separator character U+001C is not allowed"),
+            ("forall(\x1dk in s: s[k])", "control or line-separator character U+001D is not allowed"),
+            ("forall(k in s:\x1es[k])", "control or line-separator character U+001E is not allowed"),
+            ("forall(k in s\x1f: s[k])", "control or line-separator character U+001F is not allowed"),
+            ("forall(k\u00a0in s: s[k])", None),
+            ("forall(k in\u3000s: s[k])", None),
+            ("forall\u2000(k in s: s[k])", None),
+            ("count(k in s: s[k])\u00a0>=\u30001", None),
+            ("not " * 100 + "forall(\u00e9 in s: s[\u00e9])", "Unexpected token starting at '\u00e9 in s"),
+            ("not " * 100 + "forall(k\x1cin s: s[k])", "control or line-separator character U+001C"),
+            ("forall(s in s: s[z])", "Bound variable 's' of `forall` is a declared variable or map"),
+            ("forall(k in s: s[z]) and " + "not " * 100 + "x", "Expression nesting depth 101"),
+            ("forall(k in s: s[z])", "Key 'z' in 's[z]' is not a key of map 's'"),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            for i, (expr, msg) in enumerate(rows):
+                p = Path(td) / f"c{i}.xry"
+                p.write_text(_map_bmc("set s : a | b\nvar x\nforbid " + expr + "\n", 1), encoding="utf-8")
+                with self.subTest(row=i, expr=expr[-40:]):
+                    rs = self._assert_three_way(["check", str(p)])
+                    if msg is None:
+                        self.assertEqual(rs.returncode, 1, rs.stdout + rs.stderr)
+                    else:
+                        self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
+                        self.assertIn(f"c{i}.xry:5: {msg}", rs.stdout + rs.stderr)
+
+    def test_deep_parentheses_inside_quantifiers(self) -> None:
+        # 16 quantifiers with 10 parentheses each: exit 2 with no traceback in every frontend once the
+        # expression-depth limit of #126 is merged (expected to fail until then; see test_xry_quantifiers).
+        import test_xry_quantifiers as tq
+
+        expr = "".join(f"forall(i{i} in s: " + "(" * 10 for i in range(16)) + "s[a]" + ")" * (11 * 16)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "deep.xry"
+            p.write_text(_map_bmc("set s : a\nforbid " + expr + "\n", 1), encoding="utf-8")
+            outs = [_run_rs(_find_native_xiryu(), ["check", str(p)])]
+            outs += [_run_py_backend(["check", str(p)], b) for b in ("rust", "python")]
+
+        def check() -> None:
+            for r in outs:
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertNotIn("Traceback", r.stdout + r.stderr)
+
+        if tq._EXPR_DEPTH_MERGED:
+            check()
+        else:
+            with self.assertRaises(AssertionError):
+                check()
+
+    def test_structure(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "q.xry"
+            p.write_text(_QUANT_VERDICT_SPECS["verified"], encoding="utf-8")
+            for args in ([], ["--strict"], ["--checks", "scc", "--terminal", "forall(j in locked: not locked[j])"],
+                         ["--checks", "none", "--monotone", "count(j in locked: locked[j]) <= 1"],
+                         ["--checks", "commutativity", "--actions", "lock(alice),reset"],
+                         ["--checks", "none", "--symmetry", "locked[alice]:locked[bob]"],
+                         ["--checks", "none", "--conserve", "count(j in locked: locked[j]) + 1"],
+                         ["--checks", "none", "--terminal", "forall(j in locked: k)"]):
+                with self.subTest(args=args):
+                    rs = self._assert_three_way(["structure", str(p), *args])
+                    self.assertNotIn("@", rs.stdout + rs.stderr)
+                    self.assertEqual(rs.returncode == 2, bool(args) and args[-1].endswith(("+ 1", ": k)")),
+                                     rs.stdout + rs.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1010,6 +1010,46 @@ class MapStdioTest(unittest.TestCase):
         self.assertIn("neither mapped nor `hidden`: locked[bob]", p.stderr)
 
 
+# Issue #119 Phase 1b: the same contract written with quantifiers (lock also requires every lock free).
+Q_MAP_SPEC = MAP_SPEC.replace(
+    "action lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy",
+    "action lock(k in locked): forall(j in locked: not locked[j]) and not busy => next.locked[k] and next.busy "
+    "and forall(j in seen: unchanged(seen[j]))").replace(
+    "forbid locked[alice] and locked[bob]", "forbid count(j in locked: locked[j]) == 2")
+
+
+class QuantifiedMapStdioTest(MapStdioTest):
+    """Every MapStdioTest case against Q_MAP_SPEC: the fake implementation conforms to it too."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertNotEqual(Q_MAP_SPEC, MAP_SPEC)
+        (self.tmp / "locks.xry").write_text(Q_MAP_SPEC, encoding="utf-8")
+
+
+class QuantifiedMapContractExportTest(unittest.TestCase):
+    def test_expanded_relations_in_public_names(self):
+        doc = MapContractExportTest.export(self, Q_MAP_SPEC)
+        self.assertNotIn("@", json.dumps({k: v for k, v in doc.items() if k not in ("assurance", "semantics")}))
+        acts = {a["name"]: a for a in doc["actions"]}
+        self.assertEqual(acts["lock(alice)"]["pre"]["text"], "forall(j in locked: not locked[j]) and not busy")
+        # `unchanged(seen[j])` reads seen[j] in every copy.
+        self.assertEqual(acts["lock(alice)"]["reads"], ["locked[alice]", "locked[bob]", "seen[1]", "seen[2]", "busy"])
+        self.assertEqual([f["text"] for f in doc["forbid"]], ["count(j in locked: locked[j]) == 2"])
+        states = [dict(zip(MAP_VARS, c)) for c in itertools.product([False, True], repeat=len(MAP_VARS))]
+        for s in states:
+            self.assertEqual(_eval_json(doc["forbid"][0]["ast"], s, None), s["locked[alice]"] and s["locked[bob]"])
+        for key, other in (("alice", "bob"), ("bob", "alice")):
+            a = acts[f"lock({key})"]
+            for s in states:
+                self.assertEqual(_eval_json(a["pre"]["ast"], s, None),
+                                 not s["locked[alice]"] and not s["locked[bob]"] and not s["busy"])
+                for s2 in states:
+                    want = (s2[f"locked[{key}]"] and s2["busy"]
+                            and all(s[v] == s2[v] for v in (f"locked[{other}]", "seen[1]", "seen[2]")))
+                    self.assertEqual(_eval_json(a["post"]["ast"], s, s2), want)
+
+
 class MapNamesFromCompilerTablesTest(unittest.TestCase):
     """Names, parameters and keys come from the compiler's tables, not from re-reading the text."""
 

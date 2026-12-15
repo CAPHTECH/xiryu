@@ -113,7 +113,7 @@ class NativeRefineMapsTest(unittest.TestCase):
 
         with patch.object(maps, "_run_refine", compare):
             for cls in (maps.RefineMapsHoldTest, maps.RefineMapsViolationTest, maps.RefineMapsErrorTest,
-                        maps.RefineNoMapRegressionTest):
+                        maps.RefineNoMapRegressionTest, maps.RefineQuantifierTest):
                 for test in unittest.defaultTestLoader.loadTestsFromTestCase(cls):
                     with self.subTest(case=test.id()):
                         test.debug()

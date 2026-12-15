@@ -24,6 +24,74 @@ const MAX_ACTION_INSTANCES: usize = 4096;
 /// Estimated clauses per transition (S + F + A + B); only specs that declare a map or set are checked.
 /// Calibrated in #128 (design §6): a spec at the limit, steps 2, checks in about 3 minutes.
 pub(crate) const MAX_CLAUSES_PER_TRANSITION: u64 = 250_000;
+// Quantifiers over a map's keys (Issue #119, Phase 1b; mirrors `bmc_compiler.py`).
+const QUANT_KWS: [&str; 3] = ["forall", "exists", "count"];
+/// Nested quantifiers: product of the key counts along one nesting chain.
+const MAX_QUANT_PRODUCT: usize = 4096;
+/// `count(...)`: terms of one combinatorial expansion (as DSFL).
+const MAX_COUNT_TERMS: u64 = 50_000;
+/// Size of an expression with every quantifier expanded, in tokens (`MAX_QUANT_EXPANSION` in
+/// `bmc_compiler.py`); checked before each copy and each `count` expansion is built.
+const MAX_QUANT_EXPANSION: u64 = 4_000_000;
+/// Quantifiers nested inside one another (checked before the body is parsed).
+const MAX_QUANT_DEPTH: usize = 16;
+
+/// The keyword of `tok` if it is `forall` / `exists` / `count`.
+fn quant_kw(tok: &str) -> Option<&'static str> {
+    QUANT_KWS.iter().copied().find(|k| *k == tok)
+}
+
+/// Whether a `:` after `tokens` (plus `last`, if any) ends a quantifier header `forall ( k in m`
+/// (`_quant_colon`). Anywhere else `:` stays an unexpected character, as before.
+fn quant_colon(tokens: &[String], last: Option<&str>) -> bool {
+    let mut t: Vec<&str> = tokens.iter().rev().take(5).map(String::as_str).collect();
+    t.reverse();
+    if let Some(l) = last {
+        if !t.is_empty() && t.len() == 5 {
+            t.remove(0);
+        }
+        t.push(l);
+    }
+    t.len() == 5 && quant_kw(t[0]).is_some() && t[1] == "(" && is_name(t[2]) && t[3] == "in" && is_name(t[4])
+}
+
+/// C(n, m), or any value above `cap` once it exceeds `cap`.
+fn comb_capped(n: usize, m: usize, cap: u64) -> u64 {
+    let m = m.min(n - m);
+    let mut c: u128 = 1;
+    for i in 0..m {
+        c = c * (n - i) as u128 / (i + 1) as u128;
+        if c > u128::from(cap) {
+            return cap + 1;
+        }
+    }
+    c as u64
+}
+
+/// If a quantifier header `forall ( k in m :` starts at `tokens[i]`, the index after its closing `)`
+/// (or `tokens.len()` when it is unclosed); else `None` (`_quant_span_end`).
+fn quant_span_end(tokens: &[String], i: usize) -> Option<usize> {
+    if !(quant_kw(&tokens[i]).is_some()
+        && i + 5 < tokens.len()
+        && tokens[i + 5] == ":"
+        && tokens[i + 1] == "("
+        && tokens[i + 3] == "in")
+    {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (j, t) in tokens.iter().enumerate().skip(i + 6) {
+        if t == "(" {
+            depth += 1;
+        } else if t == ")" {
+            if depth == 0 {
+                return Some(j + 1);
+            }
+            depth -= 1;
+        }
+    }
+    Some(tokens.len())
+}
 
 fn is_reserved(s: &str) -> bool {
     matches!(
@@ -154,6 +222,11 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
             i += 1;
             continue;
         }
+        if b == b':' && quant_colon(&tokens, None) {
+            tokens.push(":".to_string());
+            i += 1;
+            continue;
+        }
         if is_name_char(ch) {
             let start = i;
             let mut token: Option<String> = None;
@@ -162,6 +235,9 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
                 if crate::py_text::py_isspace(c)
                     || matches!(c, '(' | ')' | ',' | '+' | '-' | '<' | '>' | '#')
                 {
+                    break;
+                }
+                if c == ':' && quant_colon(&tokens, Some(&expr[start..i])) {
                     break;
                 }
                 if bytes[i..].starts_with(b"<->")
@@ -271,6 +347,12 @@ impl<'a> Maps<'a> {
 
 /// The parameter of the indexed-action instance being parsed: `(param, map, key index)`.
 type Binding<'a> = Option<(&'a str, &'a MapInfo, usize)>;
+/// The bound keys in scope: the action parameter and the enclosing quantifiers' variables.
+type Bound<'a> = Vec<(String, &'a MapInfo, usize)>;
+
+fn bound_of<'a>(binding: Binding<'a>) -> Bound<'a> {
+    binding.map(|(p, mi, j)| vec![(p.to_string(), mi, j)]).unwrap_or_default()
+}
 
 /// Index of the cell of `mi` named by the key text `key` (a constant, or the bound parameter).
 /// `names` is `(declared variables, maps)` for the label-key ambiguity check; `None` skips it
@@ -278,17 +360,19 @@ type Binding<'a> = Option<(&'a str, &'a MapInfo, usize)>;
 fn resolve_map_key(
     mi: &MapInfo,
     key: &str,
-    binding: Binding<'_>,
+    bindings: &[(String, &MapInfo, usize)],
     names: Option<(&HashMap<String, usize>, Maps<'_>)>,
     shown: &str,
     loc: Loc<'_>,
+    what: &str,
 ) -> Result<usize, String> {
-    if let Some((param, bmi, idx)) = binding {
-        if param == key {
+    if let Some((_, bmi, idx)) = bindings.iter().find(|(p, _, _)| p == key) {
+        let (bmi, idx) = (*bmi, *idx);
+        {
             if bmi.keys != mi.keys {
                 return Err(spec_err(
                     format!(
-                        "Parameter {} ranges over the keys of map {}; map {} has different keys, so {} is not allowed",
+                        "{what} {} ranges over the keys of map {}; map {} has different keys, so {} is not allowed",
                         py_repr(key),
                         py_repr(&bmi.name),
                         py_repr(&mi.name),
@@ -360,15 +444,38 @@ fn resolve_map_key(
 }
 
 /// Replace each `m[k]` / `next.m[k]` token by the internal cell name (`_resolve_map_tokens`).
+/// Quantifier bodies are kept as written (the parser resolves them once per key); `qvars` are the
+/// enclosing quantifiers' bound variables (name, keyword), which may only appear as a map key.
 fn resolve_map_tokens(
     tokens: Vec<String>,
     decl_by_name: &HashMap<String, usize>,
     maps: Maps<'_>,
-    binding: Binding<'_>,
+    bindings: &[(String, &MapInfo, usize)],
+    qvars: &[(String, &'static str)],
     loc: Loc<'_>,
 ) -> Result<Vec<String>, String> {
     let mut out = Vec::with_capacity(tokens.len());
-    for tok in tokens {
+    let mut i = 0usize;
+    while i < tokens.len() {
+        if let Some(end) = quant_span_end(&tokens, i) {
+            out.extend(tokens[i..end].iter().cloned());
+            i = end;
+            continue;
+        }
+        let tok = tokens[i].clone();
+        i += 1;
+        if !qvars.is_empty() {
+            let bare = tok.strip_prefix("next.").unwrap_or(&tok);
+            if let Some((_, kw)) = qvars.iter().find(|(v, _)| v == bare) {
+                return Err(spec_err(
+                    format!(
+                        "Bound variable {} of `{kw}` can only be used as a map key (`m[{bare}]`); using it as a value or comparing bound variables is not supported yet",
+                        py_repr(bare)
+                    ),
+                    Some(loc),
+                ));
+            }
+        }
         if !tok.ends_with(']') || !tok.contains('[') {
             out.push(tok);
             continue;
@@ -387,7 +494,8 @@ fn resolve_map_tokens(
                 Some(loc),
             ));
         };
-        let idx = resolve_map_key(mi, key, binding, Some((decl_by_name, maps)), &tok, loc)?;
+        let what = if qvars.iter().any(|(v, _)| v == key) { "Bound variable" } else { "Parameter" };
+        let idx = resolve_map_key(mi, key, bindings, Some((decl_by_name, maps)), &tok, loc, what)?;
         out.push(format!("{prefix}{}", mi.cells[idx]));
     }
     Ok(out)
@@ -410,12 +518,17 @@ enum RawBool {
     Or(Vec<RawBool>),
     Imp(Box<RawBool>, Box<RawBool>),
     Iff { lhs: Box<RawBool>, rhs: Box<RawBool>, negated: bool },
+    /// A body copy shared by the terms of a `count(...)` expansion (`at_least`), as
+    /// `bmc_compiler.py` shares the body objects: it is expanded only by `raw_to_bool_ast`, after
+    /// the clause estimate (`raw_cost`) has accepted the expression.
+    Shared(std::rc::Rc<RawBool>),
 }
 
 fn contains_havoc(node: &RawBool) -> bool {
     match node {
         RawBool::Havoc => true,
         RawBool::Ast(_) => false,
+        RawBool::Shared(sub) => contains_havoc(sub),
         RawBool::Not(sub) => contains_havoc(sub),
         RawBool::And(items) | RawBool::Or(items) => items.iter().any(contains_havoc),
         RawBool::Imp(l, r) | RawBool::Iff { lhs: l, rhs: r, .. } => {
@@ -455,6 +568,7 @@ fn raw_to_bool_ast(node: RawBool) -> BoolAst {
     match node {
         RawBool::Ast(a) => a,
         RawBool::Havoc => unreachable!("Havoc stripped before conversion"),
+        RawBool::Shared(sub) => raw_to_bool_ast(std::rc::Rc::unwrap_or_clone(sub)),
         RawBool::Not(sub) => BoolAst::Not(Box::new(raw_to_bool_ast(*sub))),
         RawBool::And(items) => BoolAst::And(items.into_iter().map(raw_to_bool_ast).collect()),
         RawBool::Or(items) => BoolAst::Or(items.into_iter().map(raw_to_bool_ast).collect()),
@@ -483,6 +597,8 @@ fn strip_top_level_havoc(node: RawBool, top: bool, loc: Loc<'_>) -> Result<RawBo
             }
         }
         RawBool::Ast(_) => Ok(node),
+        RawBool::Shared(ref sub) if !contains_havoc(sub) => Ok(node),
+        RawBool::Shared(sub) => strip_top_level_havoc(std::rc::Rc::unwrap_or_clone(sub), top, loc),
         RawBool::And(items) => {
             let mut out = Vec::with_capacity(items.len());
             for it in items {
@@ -864,6 +980,19 @@ struct ExprParser<'a> {
     next_vars: HashSet<String>,
     unchanged_vars: HashSet<String>,
     havoc_vars: HashSet<String>,
+    // Quantifiers (Issue #119, Phase 1b): bound keys in scope, enclosing quantifiers' variables,
+    // the product of their key counts, the innermost keyword, how many quantifiers enclose this
+    // parser, and `quant_extra`: the expanded size of `tokens` is len(tokens) + quant_extra.
+    // `quant_work` is the same for the expansion work: a quantifier that folds to a constant is
+    // still charged the work of its copies.
+    bindings: Bound<'a>,
+    qvars: Vec<(String, &'static str)>,
+    quant_product: usize,
+    quant_kw: Option<&'static str>,
+    quant_depth: usize,
+    quant_extra: i128,
+    quant_work: i128,
+    quant_seen: bool,
 }
 
 impl<'a> ExprParser<'a> {
@@ -919,6 +1048,11 @@ impl<'a> ExprParser<'a> {
                 format!("Unexpected trailing token {}", py_repr(rem)),
                 Some(self.loc),
             ));
+        }
+        if self.quant_seen {
+            // The whole expression's expansion work (order-independent; prefixes were checked as
+            // each quantifier was built).
+            self.check_expansion(self.tokens.len() as i128 + self.quant_work)?;
         }
         let mut conflict: Vec<&str> = self
             .unchanged_vars
@@ -1122,6 +1256,16 @@ impl<'a> ExprParser<'a> {
                 }),
             };
         }
+        if let Some(kw) = self.peek().and_then(quant_kw) {
+            if quant_span_end(&self.tokens, self.pos).is_some() {
+                return Err(spec_err(
+                    format!(
+                        "`{kw}(...)` cannot be used in an integer expression; compare it as `count(k in m: ...) <op> <integer>`"
+                    ),
+                    Some(self.loc),
+                ));
+            }
+        }
         let tok = self.take(None)?;
         if is_digits(&tok) {
             let v: i128 = tok
@@ -1239,7 +1383,11 @@ impl<'a> ExprParser<'a> {
         if let IntAst::Var { ref name, .. } = lhs {
             if op == "==" || op == "!=" {
                 if let Some(nxt) = self.peek().map(str::to_string) {
-                    if !is_non_value_tok(&nxt) && nxt != "(" && !is_digits(&nxt) {
+                    if !is_non_value_tok(&nxt)
+                        && nxt != "("
+                        && !is_digits(&nxt)
+                        && quant_span_end(&self.tokens, self.pos).is_none()
+                    {
                         let (_, rname) = self.split_var_tok(&nxt)?;
                         if !self.decl_by_name.contains_key(&rname) {
                             let val_tok = self.take(None)?;
@@ -1265,6 +1413,9 @@ impl<'a> ExprParser<'a> {
 
     fn parse_atom(&mut self) -> Result<RawBool, String> {
         let tok = self.peek().map(str::to_string);
+        if tok.as_deref().is_some_and(|t| quant_kw(t).is_some()) && quant_span_end(&self.tokens, self.pos).is_some() {
+            return self.parse_quantifier();
+        }
         if tok.as_deref() == Some("(") {
             let saved_pos = self.pos;
             let saved_next = self.next_vars.clone();
@@ -1386,12 +1537,321 @@ impl<'a> ExprParser<'a> {
                 Some(self.loc),
             ));
         }
+        if let Some(kw) = self.quant_kw {
+            return Err(spec_err(
+                format!("`havoc(...)` is not allowed inside `{kw}(...)`; write it outside the quantifier"),
+                Some(self.loc),
+            ));
+        }
         let names = self.parse_var_list("havoc")?;
         for n in &names {
             self.havoc_vars.insert(n.clone());
             self.next_vars.insert(n.clone());
         }
         Ok(RawBool::Havoc)
+    }
+
+    fn check_expansion(&self, n: i128) -> Result<(), String> {
+        if n > MAX_QUANT_EXPANSION as i128 {
+            return Err(spec_err(
+                format!(
+                    "Quantifiers in `{}` expand to more than {MAX_QUANT_EXPANSION} terms; use smaller maps or split the formula",
+                    self.next_ctx
+                ),
+                Some(self.loc),
+            ));
+        }
+        Ok(())
+    }
+
+    /// `forall(k in m: body)` / `exists(...)` / `count(k in m: body) <op> <int>` (`_parse_quantifier`):
+    /// the body is resolved and parsed once per key of `m`, so the `next.` / `unchanged` / `havoc`
+    /// sets are collected from every copy before `count` drops constant terms (design §3.4 rule 1).
+    fn parse_quantifier(&mut self) -> Result<RawBool, String> {
+        let first = self.pos;
+        let kw_tok = self.take(None)?;
+        let kw = quant_kw(&kw_tok).expect("quantifier keyword");
+        let _ = self.take(Some("("))?;
+        let var = self.take(None)?;
+        let _ = self.take(Some("in"))?;
+        let mname = self.take(None)?;
+        let _ = self.take(Some(":"))?;
+        let shown = format!("{kw}({var} in {mname}: ...)");
+        let Some(mi) = self.maps.get(&mname) else {
+            return Err(spec_err(
+                format!("`{shown}` ranges over {}, which is not a declared map or set", py_repr(&mname)),
+                Some(self.loc),
+            ));
+        };
+        let clash = if is_reserved(&var) {
+            Some("a reserved word".to_string())
+        } else if self.decl_by_name.contains_key(&var) || self.maps.contains(&var) {
+            Some("a declared variable or map".to_string())
+        } else if mi.keys.iter().any(|k| matches!(k, MapKey::Label(l) if *l == var)) {
+            Some(format!("a key of map {}", py_repr(&mname)))
+        } else if self
+            .decls
+            .iter()
+            .any(|d| d.kind == DeclKind::Enum && d.values.iter().any(|v| matches!(v, Val::Enum(e) if *e == var)))
+        {
+            Some("an enum value".to_string())
+        } else if self.bindings.iter().any(|(p, _, _)| *p == var) {
+            Some("already bound by an enclosing quantifier or the action's parameter".to_string())
+        } else {
+            None
+        };
+        if let Some(clash) = clash {
+            return Err(spec_err(
+                format!("Bound variable {} of `{kw}` is {clash}; choose another name", py_repr(&var)),
+                Some(self.loc),
+            ));
+        }
+        let start = self.pos;
+        let mut close = start;
+        let mut depth = 0i64;
+        while close < self.tokens.len() && (self.tokens[close] != ")" || depth > 0) {
+            match self.tokens[close].as_str() {
+                "(" => depth += 1,
+                ")" => depth -= 1,
+                _ => {}
+            }
+            close += 1;
+        }
+        if close == self.tokens.len() {
+            return Err(spec_err("Expected `)`, got end of line", Some(self.loc)));
+        }
+        let body: Vec<String> = self.tokens[start..close].to_vec();
+        self.pos = close + 1;
+        if self.quant_depth >= MAX_QUANT_DEPTH {
+            return Err(spec_err(
+                format!("Quantifiers are nested more than {MAX_QUANT_DEPTH} deep (at `{shown}`)"),
+                Some(self.loc),
+            ));
+        }
+        let product = self.quant_product.saturating_mul(mi.keys.len());
+        if product > MAX_QUANT_PRODUCT {
+            return Err(spec_err(
+                format!("Nested quantifiers range over more than {MAX_QUANT_PRODUCT} key combinations (at `{shown}`)"),
+                Some(self.loc),
+            ));
+        }
+        let mut count_cmp: Option<(String, i128)> = None;
+        if kw == "count" {
+            let op = self.peek().map(str::to_string);
+            let mut c_tok: Option<String> = None;
+            let mut neg = false;
+            if Self::is_cmp_op(op.as_deref()) {
+                let _ = self.take(None)?;
+                neg = self.peek() == Some("-");
+                if neg {
+                    let _ = self.take(None)?;
+                }
+                c_tok = self.peek().filter(|t| is_digits(t)).map(str::to_string);
+            }
+            let Some(c_tok) = c_tok else {
+                return Err(spec_err(
+                    format!("`{shown}` must be compared with an integer constant (`count(...) >= 1`; ==, !=, <, <=, >, >=)"),
+                    Some(self.loc),
+                ));
+            };
+            let _ = self.take(None)?;
+            // Only the position relative to 0..|keys| matters; very long literals are clamped.
+            let digits = c_tok.trim_start_matches('0');
+            let mut target: i128 = if digits.len() > 18 {
+                1_000_000_000_000_000_000
+            } else if digits.is_empty() {
+                0
+            } else {
+                digits.parse().expect("digits")
+            };
+            if neg {
+                target = -target;
+            }
+            count_cmp = Some((op.unwrap(), target));
+        }
+        let mut qvars = self.qvars.clone();
+        qvars.push((var.clone(), kw));
+        let mut bodies: Vec<RawBool> = Vec::with_capacity(mi.keys.len());
+        let mut sizes: Vec<i128> = Vec::with_capacity(mi.keys.len());
+        let mut works: Vec<i128> = Vec::with_capacity(mi.keys.len());
+        for j in 0..mi.keys.len() {
+            let mut bindings = self.bindings.clone();
+            bindings.push((var.clone(), mi, j));
+            let toks = resolve_map_tokens(body.clone(), self.decl_by_name, self.maps, &bindings, &qvars, self.loc)?;
+            let mut sub = ExprParser {
+                tokens: toks,
+                pos: 0,
+                depth: self.depth,
+                decls: self.decls,
+                decl_by_name: self.decl_by_name,
+                maps: self.maps,
+                allow_next: self.allow_next,
+                allow_havoc: self.allow_havoc,
+                next_ctx: self.next_ctx,
+                loc: self.loc,
+                next_vars: HashSet::new(),
+                unchanged_vars: HashSet::new(),
+                havoc_vars: HashSet::new(),
+                bindings,
+                qvars: qvars.clone(),
+                quant_product: product,
+                quant_kw: Some(kw),
+                quant_depth: self.quant_depth + 1,
+                quant_extra: 0,
+                quant_work: 0,
+                quant_seen: false,
+            };
+            let node = sub.parse()?;
+            sizes.push(sub.tokens.len() as i128 + sub.quant_extra);
+            works.push(sub.tokens.len() as i128 + sub.quant_work);
+            self.check_expansion(works.iter().sum())?;
+            self.next_vars.extend(sub.next_vars);
+            self.unchanged_vars.extend(sub.unchanged_vars);
+            self.havoc_vars.extend(sub.havoc_vars);
+            bodies.push(node);
+        }
+        let total: i128 = sizes.iter().sum();
+        let (node, size) = match kw {
+            "forall" => (if bodies.len() == 1 { bodies.pop().unwrap() } else { RawBool::And(bodies) }, total),
+            "exists" => (if bodies.len() == 1 { bodies.pop().unwrap() } else { RawBool::Or(bodies) }, total),
+            _ => {
+                let (op, target) = count_cmp.expect("count comparison");
+                self.desugar_count(bodies, sizes, &op, target)?
+            }
+        };
+        // Work done: the copies (even when the result folds to a constant) or the expansion built.
+        let work = size.max(works.iter().sum());
+        self.check_expansion(work)?;
+        self.quant_extra += size - (self.pos - first) as i128;
+        self.quant_work += work - (self.pos - first) as i128;
+        self.quant_seen = true;
+        // The expression parsed so far (a prefix's work is never larger than the whole's).
+        self.check_expansion(self.pos as i128 + self.quant_work)?;
+        Ok(node)
+    }
+
+    /// At least `m` of `bs` hold (`_at_least`), and its expanded size (`ws`: the sizes of `bs`).
+    fn at_least(&mut self, bs: &[RawBool], ws: &[i128], m: i128) -> Result<(RawBool, i128), String> {
+        let n = bs.len() as i128;
+        let sum: i128 = ws.iter().sum();
+        if m <= 0 {
+            return Ok((RawBool::Ast(BoolAst::Const(true)), 1));
+        }
+        if m > n {
+            return Ok((RawBool::Ast(BoolAst::Const(false)), 1));
+        }
+        if m == 1 {
+            return Ok((if bs.len() == 1 { bs[0].clone() } else { RawBool::Or(bs.to_vec()) }, sum));
+        }
+        if m == n {
+            return Ok((if bs.len() == 1 { bs[0].clone() } else { RawBool::And(bs.to_vec()) }, sum));
+        }
+        let m = m as usize;
+        // Checked before any copy is cloned.
+        let size = self.at_least_size(ws, m)?;
+        self.check_expansion(size)?;
+        // Every term refers to the same copies (not clones of them): a lowered body such as
+        // `unchanged(m[k])` can be large, and the clause estimate must see it before it is expanded.
+        let shared: Vec<RawBool> = bs.iter().map(|b| RawBool::Shared(std::rc::Rc::new(b.clone()))).collect();
+        let mut terms = Vec::with_capacity(comb_capped(bs.len(), m, MAX_COUNT_TERMS) as usize);
+        let mut idx: Vec<usize> = (0..m).collect();
+        loop {
+            terms.push(RawBool::And(idx.iter().map(|&i| shared[i].clone()).collect()));
+            // Next combination in lexicographic order (`itertools.combinations`).
+            let Some(p) = (0..m).rev().find(|&p| idx[p] != p + bs.len() - m) else {
+                break;
+            };
+            idx[p] += 1;
+            for q in p + 1..m {
+                idx[q] = idx[q - 1] + 1;
+            }
+        }
+        Ok((RawBool::Or(terms), size))
+    }
+
+    /// Expanded size of `at_least(bs, ws, m)` for 1 < m < ws.len(), without building it
+    /// (`_at_least_size`); a term count over MAX_COUNT_TERMS is a SPEC ERROR.
+    fn at_least_size(&self, ws: &[i128], m: usize) -> Result<i128, String> {
+        let n = ws.len();
+        if comb_capped(n, m, MAX_COUNT_TERMS) > MAX_COUNT_TERMS {
+            return Err(spec_err(
+                format!(
+                    "`count(...)` threshold {m} of {n} exceeds the combinatorial expansion limit ({MAX_COUNT_TERMS} terms)"
+                ),
+                Some(self.loc),
+            ));
+        }
+        // Each of the C(n, m) terms holds m copies: every copy is in C(n - 1, m - 1) terms.
+        Ok(comb_capped(n - 1, m - 1, MAX_COUNT_TERMS) as i128 * ws.iter().sum::<i128>())
+    }
+
+    /// `count(...) <op> target` over the body copies of sizes `ws` (`_desugar_count`), and its
+    /// expanded size.
+    fn desugar_count(
+        &mut self,
+        conds: Vec<RawBool>,
+        ws: Vec<i128>,
+        op: &str,
+        target: i128,
+    ) -> Result<(RawBool, i128), String> {
+        let true_cnt = conds.iter().filter(|c| matches!(c, RawBool::Ast(BoolAst::Const(true)))).count() as i128;
+        let (rem, rw): (Vec<RawBool>, Vec<i128>) =
+            conds.into_iter().zip(ws).filter(|(c, _)| !matches!(c, RawBool::Ast(BoolAst::Const(_)))).unzip();
+        let k = target - true_cnt;
+        let n = rem.len() as i128;
+        let sum: i128 = rw.iter().sum();
+        let konst = |b: bool| Ok((RawBool::Ast(BoolAst::Const(b)), 1));
+        let nots = |rem: Vec<RawBool>| {
+            let mut v: Vec<RawBool> = rem.into_iter().map(neg_raw).collect();
+            if v.len() == 1 { v.pop().unwrap() } else { RawBool::And(v) }
+        };
+        if n == 0 {
+            return konst(cmp_int(op, 0, k));
+        }
+        match op {
+            ">=" => self.at_least(&rem, &rw, k),
+            ">" => self.at_least(&rem, &rw, k + 1),
+            "<=" => {
+                if k < 0 {
+                    konst(false)
+                } else if k >= n {
+                    konst(true)
+                } else if k == 0 {
+                    Ok((nots(rem), sum))
+                } else {
+                    let (node, size) = self.at_least(&rem, &rw, k + 1)?;
+                    Ok((neg_raw(node), size))
+                }
+            }
+            "<" => self.desugar_count(rem, rw, "<=", k - 1),
+            "==" => {
+                if k < 0 || k > n {
+                    konst(false)
+                } else if k == 0 {
+                    Ok((nots(rem), sum))
+                } else if k == n {
+                    Ok((if rem.len() == 1 { rem.into_iter().next().unwrap() } else { RawBool::And(rem) }, sum))
+                } else {
+                    // Both threshold expansions together are checked before either is built.
+                    let mut both = 0i128;
+                    for t in [k, k + 1] {
+                        both += if 1 < t && t < n { self.at_least_size(&rw, t as usize)? } else { sum };
+                    }
+                    self.check_expansion(both)?;
+                    let (lo, w_lo) = self.at_least(&rem, &rw, k)?;
+                    let (hi, w_hi) = self.at_least(&rem, &rw, k + 1)?;
+                    Ok((RawBool::And(vec![lo, neg_raw(hi)]), w_lo + w_hi))
+                }
+            }
+            _ => {
+                if k < 0 || k > n {
+                    konst(true)
+                } else {
+                    let (node, size) = self.desugar_count(rem, rw, "==", k)?;
+                    Ok((neg_raw(node), size))
+                }
+            }
+        }
     }
 
     fn parse_lit(&mut self) -> Result<RawBool, String> {
@@ -1783,7 +2243,7 @@ impl<'a> StateExpr<'a> {
             return Ok(None);
         }
         let scope = self.scope();
-        let mut cells = resolve_map_tokens(tokens, scope.decl_by_name, scope.maps, None, loc)?;
+        let mut cells = resolve_map_tokens(tokens, scope.decl_by_name, scope.maps, &[], &[], loc)?;
         Ok(cells.pop())
     }
     pub(crate) fn integer(&self, s: &str, line_no: usize) -> Result<IntAst, String> {
@@ -1820,6 +2280,14 @@ impl<'a> StateExpr<'a> {
             next_vars: HashSet::new(),
             unchanged_vars: HashSet::new(),
             havoc_vars: HashSet::new(),
+            bindings: Vec::new(),
+            qvars: Vec::new(),
+            quant_product: 1,
+            quant_kw: None,
+            quant_depth: 0,
+            quant_extra: 0,
+            quant_work: 0,
+            quant_seen: false,
         };
         let expr = p.parse_int_expr()?;
         Ok((expr, p.peek().map(str::to_owned)))
@@ -1955,7 +2423,7 @@ impl<'a> Scope<'a> {
     fn tokens(&self, expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
         let mut tokens = tokenize_expr(expr, loc)?;
         if tokens.iter().any(|t| t.ends_with(']')) {
-            tokens = resolve_map_tokens(tokens, self.decl_by_name, self.maps, self.binding, loc)?;
+            tokens = resolve_map_tokens(tokens, self.decl_by_name, self.maps, &bound_of(self.binding), &[], loc)?;
         }
         let depth = expr_depth(&tokens);
         if depth > MAX_EXPR_DEPTH {
@@ -1979,6 +2447,20 @@ fn parse_expr_with_next(
     loc: Loc<'_>,
     allow_havoc: bool,
 ) -> Result<(BoolAst, HashSet<String>), String> {
+    let (raw, next_vars) = parse_raw_with_next(expr, scope, allow_next, next_ctx, loc, allow_havoc)?;
+    Ok((raw_to_bool_ast(raw), next_vars))
+}
+
+/// `parse_expr_with_next` before `raw_to_bool_ast`: an expression in the clause estimate is
+/// expanded only after the estimate accepts it (`ClauseBudget::add_raw`).
+fn parse_raw_with_next(
+    expr: &str,
+    scope: Scope<'_>,
+    allow_next: bool,
+    next_ctx: &str,
+    loc: Loc<'_>,
+    allow_havoc: bool,
+) -> Result<(RawBool, HashSet<String>), String> {
     let tokens = scope.tokens(expr, loc)?;
     let mut parser = ExprParser {
         tokens,
@@ -1994,9 +2476,64 @@ fn parse_expr_with_next(
         next_vars: HashSet::new(),
         unchanged_vars: HashSet::new(),
         havoc_vars: HashSet::new(),
+        bindings: bound_of(scope.binding),
+        qvars: Vec::new(),
+        quant_product: 1,
+        quant_kw: None,
+        quant_depth: 0,
+        quant_extra: 0,
+        quant_work: 0,
+        quant_seen: false,
     };
     let raw = parser.parse()?;
-    Ok((raw_to_bool_ast(raw), parser.next_vars))
+    Ok((raw, parser.next_vars))
+}
+
+/// A parsed expression whose `raw_to_bool_ast` expansion waits until the whole spec has parsed, as
+/// `bmc_compiler.py` expands shared `count(...)` copies only when it emits CNF: a later SPEC ERROR is
+/// reported before a large expansion is built.
+enum Deferred {
+    Ast(BoolAst),
+    Raw(RawBool),
+    /// `neg_bool_ast` of the expression.
+    Neg(RawBool),
+    /// `neg_bool_ast(lhs) or rhs` (`weak_fair <enabled> -> <taken>`).
+    OrNeg(RawBool, RawBool),
+}
+
+impl Deferred {
+    fn finish(self) -> BoolAst {
+        match self {
+            Deferred::Ast(a) => a,
+            Deferred::Raw(r) => raw_to_bool_ast(r),
+            Deferred::Neg(r) => neg_bool_ast(raw_to_bool_ast(r)),
+            Deferred::OrNeg(l, r) => BoolAst::Or(vec![neg_bool_ast(raw_to_bool_ast(l)), raw_to_bool_ast(r)]),
+        }
+    }
+}
+
+fn finish_all(items: Vec<Deferred>) -> Vec<BoolAst> {
+    items.into_iter().map(Deferred::finish).collect()
+}
+
+/// `lhs -> rhs` of a parsed expression whose `raw_to_bool_ast` is a `BoolAst::Imp`.
+fn split_imp(raw: RawBool) -> Option<(RawBool, RawBool)> {
+    match raw {
+        RawBool::Imp(l, r) => Some((*l, *r)),
+        RawBool::Ast(BoolAst::Imp(l, r)) => Some((RawBool::Ast(*l), RawBool::Ast(*r))),
+        _ => None,
+    }
+}
+
+/// `parse_expr` with the expansion deferred (`Deferred`).
+fn parse_deferred(
+    expr: &str,
+    scope: Scope<'_>,
+    allow_next: bool,
+    next_ctx: &str,
+    loc: Loc<'_>,
+) -> Result<RawBool, String> {
+    Ok(parse_raw_with_next(expr, scope, allow_next, next_ctx, loc, false)?.0)
 }
 
 fn parse_expr(
@@ -2393,7 +2930,7 @@ fn map_default_inits(
                         Some(loc),
                     ));
                 }
-                let idx = resolve_map_key(mi, raw, None, None, &shown, loc)?;
+                let idx = resolve_map_key(mi, raw, &[], None, &shown, loc, "Parameter")?;
                 if members.contains(&idx) {
                     return Err(spec_err(
                         format!("duplicate element {} in `set` default: {}", py_repr(raw), py_repr(line)),
@@ -2546,6 +3083,38 @@ fn ast_cost(node: &BoolAst, budget: u64) -> u64 {
     vals[0]
 }
 
+/// `ast_cost(&raw_to_bool_ast(node), budget)` without expanding `RawBool::Shared` copies: each is
+/// costed once and counted once per parent (`_ast_cost` keys its memo by object, as here by pointer).
+fn raw_cost(node: &RawBool, budget: u64) -> u64 {
+    fn go(node: &RawBool, budget: u64, memo: &mut HashMap<*const RawBool, u64>) -> u64 {
+        let cap = budget.saturating_add(1);
+        let sum = |items: &mut dyn Iterator<Item = &RawBool>, memo: &mut HashMap<*const RawBool, u64>| {
+            items.fold(0u64, |a, k| a.saturating_add(go(k, budget, memo)))
+        };
+        let value = match node {
+            RawBool::Ast(a) => return ast_cost(a, budget),
+            RawBool::Havoc => unreachable!("Havoc stripped before the estimate"),
+            RawBool::Shared(sub) => {
+                let key = std::rc::Rc::as_ptr(sub);
+                if let Some(&c) = memo.get(&key) {
+                    return c;
+                }
+                let c = go(sub, budget, memo);
+                memo.insert(key, c);
+                return c;
+            }
+            RawBool::Not(sub) => go(sub, budget, memo),
+            RawBool::And(items) | RawBool::Or(items) => sum(&mut items.iter(), memo).saturating_add(1),
+            RawBool::Imp(l, r) => sum(&mut [l.as_ref(), r.as_ref()].into_iter(), memo).saturating_add(1),
+            RawBool::Iff { lhs, rhs, .. } => {
+                sum(&mut [lhs.as_ref(), rhs.as_ref()].into_iter(), memo).saturating_mul(2).saturating_add(2)
+            }
+        };
+        value.min(cap)
+    }
+    go(node, budget, &mut HashMap::new())
+}
+
 fn frame_cost(d: &Decl) -> u64 {
     if d.kind == DeclKind::Bool {
         2
@@ -2591,9 +3160,10 @@ impl ClauseBudget {
         Ok(())
     }
 
-    fn add_ast(&mut self, ast: &BoolAst) -> Result<(), String> {
+    /// Adds the `ast_cost` of the expression `raw_to_bool_ast(raw)` will build (`raw_cost`).
+    fn add_raw(&mut self, raw: &RawBool) -> Result<(), String> {
         let room = self.limit - self.total();
-        self.add(BUDGET_B, ast_cost(ast, room))
+        self.add(BUDGET_B, raw_cost(raw, room))
     }
 }
 
@@ -3118,7 +3688,7 @@ fn parse_resolved_inner(
     };
     let mut inits = Vec::with_capacity(init_raw.len());
     for (loc, e) in &init_raw {
-        inits.push(parse_expr(e, scope, false, "init", *loc)?);
+        inits.push(Deferred::Raw(parse_deferred(e, scope, false, "init", *loc)?));
     }
     let mut init_origins: Vec<Option<InitOrigin>> = vec![None; inits.len()];
     for (mi_idx, default, dline, loc) in &map_defaults {
@@ -3131,41 +3701,43 @@ fn parse_resolved_inner(
                 file: mi.file.clone(),
             })
         }));
-        inits.extend(cell_inits);
+        inits.extend(cell_inits.into_iter().map(Deferred::Ast));
     }
-    let n_one_hot = one_hot.len();
     let mut rules = one_hot;
+    let mut user_rules = Vec::with_capacity(rules_raw.len());
     for (loc, kw, e) in &rules_raw {
-        rules.push(parse_expr(e, scope, false, kw, *loc)?);
+        user_rules.push(parse_deferred(e, scope, false, kw, *loc)?);
     }
-    let mut transitions = Vec::with_capacity(trans_raw.len());
+    let mut trans_rawbool = Vec::with_capacity(trans_raw.len());
     for (loc, e) in &trans_raw {
-        transitions.push(parse_expr(e, scope, true, "trans", *loc)?);
+        trans_rawbool.push(parse_deferred(e, scope, true, "trans", *loc)?);
     }
     if let Some(b) = budget.as_mut() {
-        for ast in transitions.iter().chain(&rules[n_one_hot..]) {
-            b.add_ast(ast)?;
+        for raw in trans_rawbool.iter().chain(&user_rules) {
+            b.add_raw(raw)?;
         }
     }
+    rules.extend(user_rules.into_iter().map(raw_to_bool_ast));
+    let transitions: Vec<BoolAst> = trans_rawbool.into_iter().map(raw_to_bool_ast).collect();
     let mut forbids = Vec::with_capacity(safety_raw.len());
     for (loc, kw, e) in &safety_raw {
-        let ast = parse_expr(e, scope, false, kw, *loc)?;
-        forbids.push(if *kw == "forbid" { ast } else { neg_bool_ast(ast) });
+        let raw = parse_deferred(e, scope, false, kw, *loc)?;
+        forbids.push(if *kw == "forbid" { Deferred::Raw(raw) } else { Deferred::Neg(raw) });
     }
     let mut eventuallies = Vec::with_capacity(ev_raw.len());
     for (loc, e) in &ev_raw {
-        eventuallies.push(parse_expr(e, scope, false, "eventually", *loc)?);
+        eventuallies.push(Deferred::Raw(parse_deferred(e, scope, false, "eventually", *loc)?));
     }
     let mut always_eventuallies = Vec::with_capacity(ae_raw.len());
     for (loc, e) in &ae_raw {
-        let ast = parse_expr(e, scope, false, "always_eventually", *loc)?;
-        let BoolAst::Imp(lhs, rhs) = ast else {
+        let raw = parse_deferred(e, scope, false, "always_eventually", *loc)?;
+        let Some((lhs, rhs)) = split_imp(raw) else {
             return Err(spec_err(
                 format!("`always_eventually` needs the form `<trig> -> <goal>`: {}", py_repr(e)),
                 Some(*loc),
             ));
         };
-        always_eventuallies.push((*lhs, *rhs));
+        always_eventuallies.push((Deferred::Raw(lhs), Deferred::Raw(rhs)));
     }
 
     // Actions: an indexed action `a(k in m)` becomes one instance per key of `m`, named
@@ -3228,16 +3800,16 @@ fn parse_resolved_inner(
         };
         let g_ctx = format!("action {} guard", inst.shown);
         let e_ctx = format!("action {} effect", inst.shown);
-        let guard = parse_expr(&ar.guard_str, inst_scope, false, &g_ctx, ar.loc)?;
+        let (guard, _) = parse_raw_with_next(&ar.guard_str, inst_scope, false, &g_ctx, ar.loc, false)?;
         let (effect, modified) =
-            parse_expr_with_next(&ar.effect_str, inst_scope, true, &e_ctx, ar.loc, true)?;
+            parse_raw_with_next(&ar.effect_str, inst_scope, true, &e_ctx, ar.loc, true)?;
         if let Some(b) = budget.as_mut() {
             let kept: u64 = modified.iter().map(|v| frame_cost(&decls[decl_by_name[v]])).sum();
             b.add(BUDGET_F, all_frame - kept)?;
-            b.add_ast(&guard)?;
-            b.add_ast(&effect)?;
+            b.add_raw(&guard)?;
+            b.add_raw(&effect)?;
         }
-        parsed.push((guard, effect, modified));
+        parsed.push((raw_to_bool_ast(guard), raw_to_bool_ast(effect), modified));
     }
 
     #[cfg(test)]
@@ -3266,11 +3838,18 @@ fn parse_resolved_inner(
         });
     }
 
-    let mut justices: Vec<BoolAst> = Vec::new();
-    let mut compassions: Vec<(BoolAst, BoolAst)> = Vec::new();
+    let mut justices: Vec<Deferred> = Vec::new();
+    let mut compassions: Vec<(Deferred, Deferred)> = Vec::new();
 
     let reject_indexed_fairness = |kw: &str, arg: &str, loc: Loc<'_>| -> Result<(), String> {
         let head = arg.split('(').next().unwrap_or("").trim();
+        // `fair exists(j in m: ...)` is a quantifier (the expression parser's contextual rule), even
+        // next to an indexed action named `exists`.
+        if quant_kw(head).is_some()
+            && tokenize_expr(arg, loc).is_ok_and(|t| !t.is_empty() && quant_span_end(&t, 0).is_some())
+        {
+            return Ok(());
+        }
         if action_params.contains_key(head) {
             return Err(spec_err(
                 format!(
@@ -3288,15 +3867,15 @@ fn parse_resolved_inner(
         reject_indexed_fairness("fair", arg, *loc)?;
         if is_name(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
-                justices.push(BoolAst::ActionTaken {
+                justices.push(Deferred::Ast(BoolAst::ActionTaken {
                     positive: true,
                     name: arg.clone(),
                     act_idx: ai,
-                });
+                }));
                 continue;
             }
         }
-        justices.push(parse_expr(arg, scope, true, "fair", *loc)?);
+        justices.push(Deferred::Raw(parse_deferred(arg, scope, true, "fair", *loc)?));
     }
 
     for (loc, arg) in &wf_raw {
@@ -3304,14 +3883,14 @@ fn parse_resolved_inner(
         if is_name(arg) && !is_reserved(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
                 let guard = actions[ai].guard.clone();
-                justices.push(BoolAst::Or(vec![
+                justices.push(Deferred::Ast(BoolAst::Or(vec![
                     neg_bool_ast(guard),
                     BoolAst::ActionTaken {
                         positive: true,
                         name: arg.clone(),
                         act_idx: ai,
                     },
-                ]));
+                ])));
                 continue;
             }
             if !decl_by_name.contains_key(arg) {
@@ -3325,14 +3904,14 @@ fn parse_resolved_inner(
                 Some(*loc),
             ));
         }
-        let ast = parse_expr(arg, scope, true, "weak_fair", *loc)?;
-        let BoolAst::Imp(lhs, rhs) = ast else {
+        let raw = parse_deferred(arg, scope, true, "weak_fair", *loc)?;
+        let Some((lhs, rhs)) = split_imp(raw) else {
             return Err(spec_err(
                 "`weak_fair` needs an action name or `<enabled> -> <taken>`",
                 Some(*loc),
             ));
         };
-        justices.push(BoolAst::Or(vec![neg_bool_ast(*lhs), *rhs]));
+        justices.push(Deferred::OrNeg(lhs, rhs));
     }
 
     for (loc, arg) in &sf_raw {
@@ -3341,12 +3920,12 @@ fn parse_resolved_inner(
             if let Some(&ai) = act_idx_by_name.get(arg) {
                 let guard = actions[ai].guard.clone();
                 compassions.push((
-                    guard,
-                    BoolAst::ActionTaken {
+                    Deferred::Ast(guard),
+                    Deferred::Ast(BoolAst::ActionTaken {
                         positive: true,
                         name: arg.clone(),
                         act_idx: ai,
-                    },
+                    }),
                 ));
                 continue;
             }
@@ -3361,30 +3940,32 @@ fn parse_resolved_inner(
                 Some(*loc),
             ));
         }
-        let ast = parse_expr(arg, scope, true, "strong_fair", *loc)?;
-        let BoolAst::Imp(lhs, rhs) = ast else {
+        let raw = parse_deferred(arg, scope, true, "strong_fair", *loc)?;
+        let Some((lhs, rhs)) = split_imp(raw) else {
             return Err(spec_err(
                 "`strong_fair` needs an action name or `<enabled> -> <taken>`",
                 Some(*loc),
             ));
         };
-        compassions.push((*lhs, *rhs));
+        compassions.push((Deferred::Raw(lhs), Deferred::Raw(rhs)));
     }
 
+    // Every SPEC ERROR has been checked: expand the deferred expressions (`Deferred`).
+    let pairs = |v: Vec<(Deferred, Deferred)>| v.into_iter().map(|(a, b)| (a.finish(), b.finish())).collect();
     Ok(Spec {
         mode,
         steps,
         decls,
         num_atoms,
-        inits,
+        inits: finish_all(inits),
         rules,
         transitions,
         actions,
-        forbids,
-        eventuallies,
-        always_eventuallies,
-        justices,
-        compassions,
+        forbids: finish_all(forbids),
+        eventuallies: finish_all(eventuallies),
+        always_eventuallies: pairs(always_eventuallies),
+        justices: finish_all(justices),
+        compassions: pairs(compassions),
         maps,
         public_names: public_names.clone(),
         action_origins,
@@ -3525,6 +4106,14 @@ mod tests {
         ("not -1 < n", 2),
         ("- - 3 == n", 2),
         ("x - 1 == n -1", 3),
+        // Quantifiers (#119 Phase 1b): the header's `(` is the only level; the keyword adds none.
+        ("forall(k in m: x)", 2),
+        ("count(k in m: m[k] and not x) >= 1", 3),
+        ("not exists(k in m: forall(j in m: x -> y))", 5),
+        ("count(k in m: (x)) >= -1", 3),
+        ("forall(k in m: count(j in m: m[j]) == 2) <-> x", 4),
+        ("exists(k in m: not m[k]) and (forall(j in m: m[j]))", 3),
+        ("forall(k in m: x", 2),
     ];
 
     #[test]
@@ -3564,6 +4153,30 @@ mod tests {
                 format!("{h}action go: true => havoc(y) and ({})\nforbid false\n", vec!["next.x"; d - 1].join(" <-> ")),
                 6,
                 false,
+            ),
+            (
+                "quant_forbid",
+                format!(
+                    "{h}set s : a\nset t : a | b\nforbid {}count(j in t: {}t[j] and x{}) >= 1{}\n",
+                    (0..15).map(|i| format!("forall(i{i} in s: ")).collect::<String>(),
+                    "(".repeat(d - 17),
+                    ")".repeat(d - 17),
+                    ")".repeat(15)
+                ),
+                8,
+                true,
+            ),
+            (
+                "quant_effect",
+                format!(
+                    "mode bmc\nsteps 2\nset m : a | b\naction go(k in m): true => next.m[k] and {}{}m[j2]{}{}\nforbid false\n",
+                    (0..3).map(|i| format!("exists(j{i} in m: ")).collect::<String>(),
+                    "(".repeat(d - 4),
+                    ")".repeat(d - 4),
+                    ")".repeat(3)
+                ),
+                4,
+                true,
             ),
         ]
     }
@@ -4163,7 +4776,7 @@ mod tests {
     #[test]
     fn map_estimate_counts_match_bmc_compiler() {
         // (S, F, A, B) from `bmc_compiler._transition_estimate` for the same texts (limit 10**12).
-        let cases: [(&str, [u64; 4]); 3] = [
+        let cases: [(&str, [u64; 4]); 5] = [
             (
                 "map m : a | b | c -> p | q | r\nvar f\nint n 0..3\naction t(k in m): m[k] == p or (f <-> (n >= 2)) => \
                  next.m[k] == q and (next.f <-> not f) and next.n + 1 == n\ntrans (f <-> m[a] == r) -> unchanged(n)\n\
@@ -4180,6 +4793,18 @@ mod tests {
                  and not (c >= 3 and g) => next.st[k] != st[k] and unchanged(c, g, c)\naction w: c + c >= 4 -> g => \
                  next.c == c - 1 or next.e == next.st[a]\ntrans not (g == next.g) or (next.c > c)\nassume c != 5\nforbid false\n",
                 [28, 17, 4, 171],
+            ),
+            // Quantified (Codex review 3): `count` terms share their copies (`RawBool::Shared`, `raw_cost`).
+            (
+                "map m : a | b | c | d -> bool\nvar f\naction t: count(k in m: m[k] or f) == 2 => count(k in m: \
+                 unchanged(m[k]) or next.m[k] <-> m[k]) >= 2\ntrans forall(k in m: count(j in m: m[j] and m[k]) != 1)\n\
+                 rule exists(k in m: m[k] -> f)\nforbid false\n",
+                [0, 2, 1, 598],
+            ),
+            (
+                "set s : 0..5\nint n 0..3\naction a(k in s): count(j in s: s[j] or n == 2) < 3 => next.s[k] and \
+                 count(j in s: unchanged(s[j])) >= 4\nforbid false\n",
+                [7, 24, 16, 3834],
             ),
         ];
         for (body, want) in cases {

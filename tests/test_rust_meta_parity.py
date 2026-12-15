@@ -492,6 +492,50 @@ class RustMetaXryMapsParityTest(unittest.TestCase):
                         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                         self.assertEqual(proc.stderr, expected)
 
+    def test_quantified_specs(self) -> None:
+        # Issue #119 Phase 1b: quantifiers in guards, effects, rules and properties (bmc with every flag, an
+        # induction spec with --depth, an ltl spec with fairness over a count).
+        bmc_q = (
+            "mode bmc\nsteps 3\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\n"
+            "rule count(j in locked: locked[j]) <= 2\n"
+            "action lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k] and next.busy\n"
+            "action unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\n"
+            "action reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j]) and not next.busy\n"
+            "invariant count(j in locked: locked[j]) <= 1\nforbid forall(j in locked: locked[j])\n"
+        )
+        ind_q = (
+            "mode induction\nsteps 1\nmap cnt : a | b -> 0..3 = 0\n"
+            "action inc(k in cnt): forall(j in cnt: cnt[j] <= cnt[k]) and cnt[k] < 2 => next.cnt[k] == cnt[k] + 1\n"
+            "forbid exists(j in cnt: cnt[j] >= 3)\n"
+        )
+        ltl_q = (
+            "mode ltl\nsteps 3\nset req : a | b = {}\naction raise(k in req): not req[k] => next.req[k]\n"
+            "action serve: exists(k in req: req[k]) => forall(k in req: not next.req[k])\n"
+            "fair count(k in req: req[k]) == 0\nalways_eventually exists(k in req: req[k]) -> count(k in req: req[k]) == 0\n"
+        )
+        cases = (
+            (bmc_q, ["--check-properties", "--traceability", "--check-reachability"]),
+            (ind_q, ["--depth", "3", "--check-properties", "--traceability"]),
+            (ltl_q, ["--check-properties", "--check-liveness-support", "--traceability", "--check-reachability"]),
+        )
+        for text, flags in cases:
+            with self.subTest(mode=text.split("\n", 1)[0]):
+                self._assert_meta_ab_parity(self._spec_builder(text, flags), forbid_rc2=True)
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    out = str(Path(tmpdir) / "o.json")
+                    proc = _run_xiryu(self._spec_builder(text, flags)(tmpdir, out), use_rust=True)
+                    self.assertNotEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self._assert_public_name_fields(out)
+        native = REPO / "xiryu-forge-rs" / "target" / "release" / ("xiryu.exe" if os.name == "nt" else "xiryu")
+        if native.is_file():
+            with tempfile.TemporaryDirectory() as tmpdir:
+                args = self._spec_builder(bmc_q, cases[0][1])(tmpdir, str(Path(tmpdir) / "o.json"))
+                proc_py = _run_xiryu(args, use_rust=False)
+                proc_nat = subprocess.run([str(native), *args], cwd=str(REPO), capture_output=True, text=True,
+                                          encoding="utf-8", timeout=120)
+                self.assertEqual((proc_nat.returncode, proc_nat.stdout, proc_nat.stderr),
+                                 (proc_py.returncode, proc_py.stdout, proc_py.stderr))
+
     def test_map_spec_errors(self) -> None:
         big = (
             "mode bmc\nsteps 1\nmap m : 0..1023 -> bool\nmap u : 0..1023 -> bool\n"

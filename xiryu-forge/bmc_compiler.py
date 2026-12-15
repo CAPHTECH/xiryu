@@ -18,6 +18,7 @@ Phases are built lazily (`iter_phases`), one depth at a time, so a caller that s
 the first terminal result never constructs the deeper formulas.
 """
 import itertools
+import math
 import os
 import re
 from collections.abc import Iterator, Mapping, Sequence
@@ -53,6 +54,21 @@ MAX_CLAUSES_PER_TRANSITION = 250_000
 # Internal names of map cells (`@<decl>.<key>`) and indexed-action instances
 # (`@a<action>.<key>`). `@` cannot be written in a spec, so they never collide with user names.
 _INTERNAL_NAME_RE = re.compile(r"@a?[0-9]+\.[0-9]+")
+# Quantifiers over a map's keys (Issue #119, Phase 1b): `forall(k in m: ...)`, `exists(...)`,
+# `count(k in m: ...) <op> <int>`. Contextual: a quantifier only when followed by `( name in name :`.
+_QUANT_KWS = ("forall", "exists", "count")
+# Nested quantifiers: product of the key counts along one nesting chain (design §3.8).
+MAX_QUANT_PRODUCT = 4096
+# `count(...)`: terms of one combinatorial expansion, as DSFL (`declarative_expr._COUNT_AT_LEAST_MAX_TERMS`).
+MAX_COUNT_TERMS = 50_000
+# Size of an expression with every quantifier expanded, in tokens: a quantifier counts as the sizes
+# of its body copies (a `count` term as the sizes of the copies it selects), nested quantifiers
+# included. Checked before each copy and each `count` expansion is built.
+MAX_QUANT_EXPANSION = 4_000_000
+# Quantifiers nested inside one another (checked before the body is parsed). Nested quantifiers over
+# maps of two or more keys stop at 12 levels (2**12 = MAX_QUANT_PRODUCT); this bounds the rest
+# (single-key maps), well below the recursion either frontend can afford.
+MAX_QUANT_DEPTH = 16
 
 
 class XrySpecError(ValueError):
@@ -490,6 +506,36 @@ def _is_name_char(ch: str) -> bool:
     return (ch.isascii() and ch.isalnum()) or ch in ("_", ".")
 
 
+def _quant_colon(tokens: list[str]) -> bool:
+    """Whether a `:` after `tokens` ends a quantifier header `forall ( k in m` (Issue #119, Phase 1b).
+    Anywhere else `:` stays an unexpected character, as before."""
+    return (
+        len(tokens) >= 5
+        and tokens[-5] in _QUANT_KWS
+        and tokens[-4] == "("
+        and bool(_NAME_RE.fullmatch(tokens[-3]))
+        and tokens[-2] == "in"
+        and bool(_NAME_RE.fullmatch(tokens[-1]))
+    )
+
+
+def _quant_span_end(tokens: list[str], i: int) -> int | None:
+    """If a quantifier header `forall ( k in m :` starts at `tokens[i]`, the index after its closing
+    `)` (or `len(tokens)` when it is unclosed); else None."""
+    if not (tokens[i] in _QUANT_KWS and i + 5 < len(tokens) and tokens[i + 5] == ":" and tokens[i + 1] == "("
+            and tokens[i + 3] == "in"):
+        return None
+    depth = 0
+    for j in range(i + 6, len(tokens)):
+        if tokens[j] == "(":
+            depth += 1
+        elif tokens[j] == ")":
+            if depth == 0:
+                return j + 1
+            depth -= 1
+    return len(tokens)
+
+
 def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str]:
     tokens: list[str] = []
     i = 0
@@ -513,6 +559,10 @@ def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str
             tokens.append(ch)
             i += 1
             continue
+        if ch == ":" and _quant_colon(tokens):
+            tokens.append(":")
+            i += 1
+            continue
         # Names are ASCII (Issue #127): any other character ends the token, whatever the Unicode
         # database of this Python says, so the native frontend gives the same message.
         if _is_name_char(ch):
@@ -520,6 +570,8 @@ def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str
             token = None
             while i < n:
                 if expr[i].isspace() or expr[i] in _SINGLE_OPS or expr[i] == "#":
+                    break
+                if expr[i] == ":" and _quant_colon(tokens + [expr[start:i]]):
                     break
                 if expr.startswith("<->", i) or expr[i:i + 2] in _STOP_TWO:
                     break
@@ -577,15 +629,15 @@ def _is_ident(name: str, decls: Mapping) -> bool:
 
 
 def _resolve_map_key(mi: MapInfo, key: str, bindings: Mapping, decls: Mapping, maps: Mapping,
-                     shown: str, line_no: int, file: str | None) -> int:
+                     shown: str, line_no: int, file: str | None, what: str = "Parameter") -> int:
     """Index of the cell of `mi` named by the key text `key` (a constant, or the parameter
-    of the indexed action being expanded)."""
+    of the indexed action being expanded, or a quantifier's bound variable)."""
     bound = bindings.get(key)
     if bound is not None:
         bmi, idx = bound
         if bmi.key_kind != mi.key_kind or bmi.keys != mi.keys:
             raise _spec_error(
-                f"Parameter {key!r} ranges over the keys of map {bmi.name!r}; map {mi.name!r} has "
+                f"{what} {key!r} ranges over the keys of map {bmi.name!r}; map {mi.name!r} has "
                 f"different keys, so {shown!r} is not allowed",
                 line_no,
                 file,
@@ -614,10 +666,30 @@ def _resolve_map_key(mi: MapInfo, key: str, bindings: Mapping, decls: Mapping, m
 
 
 def _resolve_map_tokens(tokens: list[str], decls: Mapping, maps: Mapping, bindings: Mapping,
-                        line_no: int, file: str | None) -> list[str]:
-    """Replace each `m[k]` / `next.m[k]` token by the internal cell name (Issue #119)."""
+                        line_no: int, file: str | None, qvars: Mapping | None = None) -> list[str]:
+    """Replace each `m[k]` / `next.m[k]` token by the internal cell name (Issue #119).
+    Quantifier bodies are kept as written: the parser resolves them once per key (Phase 1b).
+    `qvars` (bound variable -> quantifier keyword) are the enclosing quantifiers' bound
+    variables, which may only appear as a map key."""
     out = []
-    for tok in tokens:
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        end = _quant_span_end(tokens, i)
+        if end is not None:
+            out.extend(tokens[i:end])
+            i = end
+            continue
+        i += 1
+        if qvars:
+            bare = tok[5:] if tok.startswith("next.") else tok
+            if bare in qvars:
+                raise _spec_error(
+                    f"Bound variable {bare!r} of `{qvars[bare]}` can only be used as a map key (`m[{bare}]`); "
+                    "using it as a value or comparing bound variables is not supported yet",
+                    line_no,
+                    file,
+                )
         if not tok.endswith("]") or "[" not in tok:
             out.append(tok)
             continue
@@ -628,7 +700,8 @@ def _resolve_map_tokens(tokens: list[str], decls: Mapping, maps: Mapping, bindin
             if name in decls:
                 raise _spec_error(f"{name!r} is not a map, so {tok!r} cannot index it", line_no, file)
             raise _spec_error(f"Undeclared map {name!r} in {tok!r}", line_no, file)
-        idx = _resolve_map_key(mi, key, bindings, decls, maps, tok, line_no, file)
+        what = "Bound variable" if qvars and key in qvars else "Parameter"
+        idx = _resolve_map_key(mi, key, bindings, decls, maps, tok, line_no, file, what)
         out.append(prefix + mi.cells[idx])
     return out
 
@@ -691,7 +764,9 @@ def _check_expr_depth(tokens: list[str], line_no: int | None, file: str | None) 
 class _ExprParser:
     def __init__(self, tokens: list[str], decls: dict[str, Decl], allow_next: bool,
                  next_ctx: str, line_no: int, file: str | None = None,
-                 allow_havoc: bool = False, maps: Mapping | None = None):
+                 allow_havoc: bool = False, maps: Mapping | None = None, *,
+                 bindings: Mapping | None = None, qvars: Mapping | None = None,
+                 quant_product: int = 1, quant_kw: str | None = None, quant_depth: int = 0):
         # Before any recursive code: every parser of `.xry` expressions is built here.
         _check_expr_depth(tokens, line_no, file)
         self.tokens = tokens
@@ -706,6 +781,21 @@ class _ExprParser:
         self.next_vars: set[str] = set()
         self.unchanged_vars: set[str] = set()
         self.havoc_vars: set[str] = set()
+        # Quantifiers (Issue #119, Phase 1b): the bound keys in scope (action parameter and enclosing
+        # quantifiers, name -> (MapInfo, key index)), the enclosing quantifiers' variables (name ->
+        # keyword), the product of their key counts, the innermost keyword, and how many quantifiers
+        # enclose this parser. The expanded size of `tokens` is len(tokens) + quant_extra (each
+        # quantifier parsed here replaces its own tokens by its expanded size). The expansion work is
+        # len(tokens) + quant_work: like quant_extra, but a quantifier that folds to a constant is
+        # still charged the work of its copies, so the cap bounds the whole formula's work.
+        self.bindings = bindings or {}
+        self.qvars = qvars or {}
+        self.quant_product = quant_product
+        self.quant_kw = quant_kw
+        self.quant_depth = quant_depth
+        self.quant_extra = 0
+        self.quant_work = 0
+        self.quant_seen = False
 
     def peek(self) -> str | None:
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
@@ -725,6 +815,10 @@ class _ExprParser:
         node = self.parse_iff()
         if self.peek() is not None:
             raise _spec_error(f"Unexpected trailing token {self.peek()!r}", self.line_no, self.file)
+        if self.quant_seen:
+            # The whole expression's expansion work (order-independent; prefixes were checked as
+            # each quantifier was built).
+            self._check_expansion(len(self.tokens) + self.quant_work)
         conflict = sorted(self.unchanged_vars & self.havoc_vars)
         if conflict:
             raise _spec_error(
@@ -826,6 +920,13 @@ class _ExprParser:
             if isinstance(sub, IntConst):
                 return IntConst(-sub.value)
             return IntBinOp("-", IntConst(0), sub)
+        if tok in _QUANT_KWS and _quant_span_end(self.tokens, self.pos) is not None:
+            raise _spec_error(
+                f"`{tok}(...)` cannot be used in an integer expression; compare it as "
+                "`count(k in m: ...) <op> <integer>`",
+                self.line_no,
+                self.file,
+            )
         tok = self.take()
         if tok.isascii() and tok.isdigit():
             return IntConst(int(tok))
@@ -889,7 +990,8 @@ class _ExprParser:
         # Preserve legacy error for e.g. `n==x` when rhs is an undeclared identifier
         if isinstance(lhs, IntVar) and op in ("==", "!=") and self.peek() is not None:
             nxt = self.peek()
-            if nxt is not None and nxt not in _NON_VALUE_TOKENS and nxt != "(" and not (nxt.isascii() and nxt.isdigit()):
+            if (nxt is not None and nxt not in _NON_VALUE_TOKENS and nxt != "(" and not (nxt.isascii() and nxt.isdigit())
+                    and _quant_span_end(self.tokens, self.pos) is None):
                 _, rname = self._split_var_tok(nxt)
                 if rname not in self.decls:
                     val_tok = self.take()
@@ -906,6 +1008,8 @@ class _ExprParser:
 
     def parse_atom(self):
         tok = self.peek()
+        if tok in _QUANT_KWS and _quant_span_end(self.tokens, self.pos) is not None:
+            return self._parse_quantifier()
         if tok == "(":
             saved_pos = self.pos
             saved_next = set(self.next_vars)
@@ -1000,10 +1104,214 @@ class _ExprParser:
                 self.line_no,
                 self.file,
             )
+        if self.quant_kw is not None:
+            raise _spec_error(
+                f"`havoc(...)` is not allowed inside `{self.quant_kw}(...)`; write it outside the quantifier",
+                self.line_no,
+                self.file,
+            )
         names = self._parse_var_list("havoc")
         self.havoc_vars.update(names)
         self.next_vars.update(names)
         return HavocNode(tuple(names))
+
+    def _check_expansion(self, n: int) -> None:
+        if n > MAX_QUANT_EXPANSION:
+            raise _spec_error(
+                f"Quantifiers in `{self.next_ctx}` expand to more than {MAX_QUANT_EXPANSION} terms; "
+                "use smaller maps or split the formula",
+                self.line_no,
+                self.file,
+            )
+
+    def _parse_quantifier(self):
+        """`forall(k in m: body)` / `exists(...)` / `count(k in m: body) <op> <int>` (Issue #119,
+        Phase 1b). The body is resolved and parsed once per key of `m` with `k` bound to that key,
+        so the `next.` / `unchanged` / `havoc` sets are collected from every copy before `count`
+        drops constant terms (design §3.4 rule 1)."""
+        first = self.pos
+        kw = self.take()
+        self.take("(")
+        var = self.take()
+        self.take("in")
+        mname = self.take()
+        self.take(":")
+        shown = f"{kw}({var} in {mname}: ...)"
+        mi = self.maps.get(mname)
+        if mi is None:
+            raise _spec_error(
+                f"`{shown}` ranges over {mname!r}, which is not a declared map or set", self.line_no, self.file
+            )
+        clash = None
+        if var in RESERVED:
+            clash = "a reserved word"
+        elif var in self.decls or var in self.maps:
+            clash = "a declared variable or map"
+        elif mi.key_kind == "label" and var in mi.keys:
+            clash = f"a key of map {mname!r}"
+        elif any(d.kind == "enum" and var in d.values for d in self.decls.values()):
+            clash = "an enum value"
+        elif var in self.bindings:
+            clash = "already bound by an enclosing quantifier or the action's parameter"
+        if clash is not None:
+            raise _spec_error(
+                f"Bound variable {var!r} of `{kw}` is {clash}; choose another name", self.line_no, self.file
+            )
+        start = close = self.pos
+        depth = 0
+        while close < len(self.tokens) and (self.tokens[close] != ")" or depth > 0):
+            depth += {"(": 1, ")": -1}.get(self.tokens[close], 0)
+            close += 1
+        if close == len(self.tokens):
+            raise _spec_error("Expected `)`, got end of line", self.line_no, self.file)
+        body = self.tokens[start:close]
+        self.pos = close + 1
+        if self.quant_depth >= MAX_QUANT_DEPTH:
+            raise _spec_error(
+                f"Quantifiers are nested more than {MAX_QUANT_DEPTH} deep (at `{shown}`)", self.line_no, self.file
+            )
+        product = self.quant_product * len(mi.keys)
+        if product > MAX_QUANT_PRODUCT:
+            raise _spec_error(
+                f"Nested quantifiers range over more than {MAX_QUANT_PRODUCT} key combinations (at `{shown}`)",
+                self.line_no,
+                self.file,
+            )
+        op = target = None
+        if kw == "count":
+            op = self.peek()
+            ok = op in _CMP_OPS
+            if ok:
+                self.take()
+                neg = self.peek() == "-"
+                if neg:
+                    self.take()
+                c_tok = self.peek()
+                ok = c_tok is not None and c_tok.isascii() and c_tok.isdigit()
+            if not ok:
+                raise _spec_error(
+                    f"`{shown}` must be compared with an integer constant (`count(...) >= 1`; "
+                    "==, !=, <, <=, >, >=)",
+                    self.line_no,
+                    self.file,
+                )
+            self.take()
+            digits = c_tok.lstrip("0") or "0"
+            # Only the position of the constant relative to 0..|keys| matters; very long literals are
+            # clamped so they never reach int()'s digit limit.
+            target = 10**18 if len(digits) > 18 else int(digits)
+            if neg:
+                target = -target
+        qvars = {**self.qvars, var: kw}
+        bodies, sizes, works = [], [], []
+        for j in range(len(mi.keys)):
+            bindings = {**self.bindings, var: (mi, j)}
+            toks = _resolve_map_tokens(body, self.decls, self.maps, bindings, self.line_no, self.file, qvars)
+            sub = _ExprParser(
+                toks, self.decls, self.allow_next, self.next_ctx, self.line_no, self.file,
+                allow_havoc=self.allow_havoc, maps=self.maps, bindings=bindings, qvars=qvars,
+                quant_product=product, quant_kw=kw, quant_depth=self.quant_depth + 1,
+            )
+            bodies.append(sub.parse())
+            sizes.append(len(toks) + sub.quant_extra)
+            works.append(len(toks) + sub.quant_work)
+            self._check_expansion(sum(works))
+            self.next_vars |= sub.next_vars
+            self.unchanged_vars |= sub.unchanged_vars
+            self.havoc_vars |= sub.havoc_vars
+        if kw == "forall":
+            node, size = (bodies[0] if len(bodies) == 1 else AndNode(tuple(bodies))), sum(sizes)
+        elif kw == "exists":
+            node, size = (bodies[0] if len(bodies) == 1 else OrNode(tuple(bodies))), sum(sizes)
+        else:
+            node, size = self._desugar_count(bodies, sizes, op, target)
+        # Work done: the copies (even when the result folds to a constant) or the expansion built.
+        work = max(size, sum(works))
+        self._check_expansion(work)
+        self.quant_extra += size - (self.pos - first)
+        self.quant_work += work - (self.pos - first)
+        self.quant_seen = True
+        # The expression parsed so far (a prefix's work is never larger than the whole's).
+        self._check_expansion(self.pos + self.quant_work)
+        return node
+
+    def _at_least(self, bs: list, ws: list, m: int):
+        """At least `m` of `bs` hold (`declarative_expr._at_least_bool`), and its expanded size (`ws`:
+        the sizes of `bs`)."""
+        if m <= 0:
+            return BoolConst(True), 1
+        if m > len(bs):
+            return BoolConst(False), 1
+        if m == 1:
+            return (bs[0] if len(bs) == 1 else OrNode(tuple(bs))), sum(ws)
+        if m == len(bs):
+            return (bs[0] if len(bs) == 1 else AndNode(tuple(bs))), sum(ws)
+        size = self._at_least_size(ws, m)
+        self._check_expansion(size)
+        terms = [AndNode(tuple(bs[i] for i in comb)) for comb in itertools.combinations(range(len(bs)), m)]
+        return OrNode(tuple(terms)), size
+
+    def _at_least_size(self, ws: list, m: int) -> int:
+        """Expanded size of `_at_least(bs, ws, m)` for 1 < m < len(ws), without building it; a term
+        count over MAX_COUNT_TERMS is a SPEC ERROR."""
+        n = len(ws)
+        if math.comb(n, m) > MAX_COUNT_TERMS:
+            raise _spec_error(
+                f"`count(...)` threshold {m} of {n} exceeds the combinatorial expansion limit "
+                f"({MAX_COUNT_TERMS} terms)",
+                self.line_no,
+                self.file,
+            )
+        # Each of the C(n, m) terms holds m copies: every copy is in C(n - 1, m - 1) terms.
+        return math.comb(n - 1, m - 1) * sum(ws)
+
+    def _desugar_count(self, conds: list, ws: list, op: str, target: int):
+        """`count(...) <op> target` over the body copies `conds` of sizes `ws`
+        (`declarative_expr._desugar_count`), and its expanded size: constant copies are counted and
+        dropped, the rest is expanded combinatorially."""
+        true_cnt = sum(1 for c in conds if isinstance(c, BoolConst) and c.value)
+        kept = [(c, w) for c, w in zip(conds, ws) if not isinstance(c, BoolConst)]
+        rem = [c for c, _ in kept]
+        rw = [w for _, w in kept]
+        k = target - true_cnt
+        n = len(rem)
+        if n == 0:
+            return BoolConst(_cmp_fn(op, 0, k)), 1
+        if op == ">=":
+            return self._at_least(rem, rw, k)
+        if op == ">":
+            return self._at_least(rem, rw, k + 1)
+        if op == "<=":
+            if k < 0:
+                return BoolConst(False), 1
+            if k >= n:
+                return BoolConst(True), 1
+            if k == 0:
+                nots = [_neg_ast(b) for b in rem]
+                return (nots[0] if len(nots) == 1 else AndNode(tuple(nots))), sum(rw)
+            node, size = self._at_least(rem, rw, k + 1)
+            return _neg_ast(node), size
+        if op == "<":
+            return self._desugar_count(rem, rw, "<=", k - 1)
+        if op == "==":
+            if k < 0 or k > n:
+                return BoolConst(False), 1
+            if k == 0:
+                nots = [_neg_ast(b) for b in rem]
+                return (nots[0] if len(nots) == 1 else AndNode(tuple(nots))), sum(rw)
+            if k == n:
+                return (rem[0] if n == 1 else AndNode(tuple(rem))), sum(rw)
+            # Both threshold expansions together are checked before either is built.
+            self._check_expansion(sum(
+                self._at_least_size(rw, t) if 1 < t < n else sum(rw) for t in (k, k + 1)
+            ))
+            lo, w_lo = self._at_least(rem, rw, k)
+            hi, w_hi = self._at_least(rem, rw, k + 1)
+            return AndNode((lo, _neg_ast(hi))), w_lo + w_hi
+        if k < 0 or k > n:  # "!="
+            return BoolConst(True), 1
+        node, size = self._desugar_count(rem, rw, "==", k)
+        return _neg_ast(node), size
 
     def _parse_lit(self):
         tok = self.take()
@@ -1208,7 +1516,8 @@ def _parse_expr_with_next(
         maps = getattr(decls, "maps", None)
     if any(t.endswith("]") for t in tokens):
         tokens = _resolve_map_tokens(tokens, decls, maps or {}, bindings or {}, line_no, file)
-    parser = _ExprParser(tokens, decls, allow_next, next_ctx, line_no, file, allow_havoc=allow_havoc, maps=maps)
+    parser = _ExprParser(tokens, decls, allow_next, next_ctx, line_no, file, allow_havoc=allow_havoc, maps=maps,
+                         bindings=bindings)
     return parser.parse(), parser.next_vars
 
 
@@ -1877,6 +2186,15 @@ def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, st
 
     def reject_indexed_fairness(kw: str, arg: str, ln: int, fn: str | None) -> None:
         head = arg.split("(", 1)[0].strip()
+        if head in _QUANT_KWS:
+            # `fair exists(j in m: ...)` is a quantifier (the expression parser's contextual rule),
+            # even next to an indexed action named `exists`.
+            try:
+                toks = _tokenize_expr(arg, ln, fn)
+            except XrySpecError:
+                toks = []
+            if toks and _quant_span_end(toks, 0) is not None:
+                return
         if head in action_params:
             raise _spec_error(
                 f"`{kw}` on indexed action {head!r} is not supported yet; state a fairness condition "
