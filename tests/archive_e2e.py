@@ -102,7 +102,11 @@ def native_cases(llm) -> dict[str, list[Case]]:
             Case(["prove", "--equiv", "a or b", "b and a"], 1, ("[xiryu-tt] Result: REJECTED", "Counterexample:")),
         ],
         "`refine`": [Case(["refine", "s.xry", "s.xry", "map.txt"], 0, ("REFINES",))],
-        "`structure`": [Case(["structure", "s.xry"], 0, ("[structure] Result: PASS",))],
+        "`structure`": [
+            Case(["structure", "s.xry"], 0, ("[structure] Result: PASS",)),
+            # A Python DSFL is rejected natively, without a checkout too (Issue #137 P2c).
+            _unknown_domain("structure", "--domain", "approval_flow", "x.aflow"),
+        ],
         "`domain list`": [Case(["domain", "list"], 0, ("workflow: READY (built-in declarative template",))],
         "`domain check`": [Case(["domain", "check", "workflow"], 0, (f"{gate}: workflow",))],
         "`domain verify`": [Case(["domain", "verify", "workflow", "w.dsl"], 1, ("[xiryu] Result: VIOLATION",))],
@@ -134,7 +138,6 @@ def _unknown_domain(*argv: str) -> Case:
 FAIL_CLOSED: dict[str, Case | str] = {
     "`check --domain <Python DSFL>`": _unknown_domain("check", "--domain", "sql_migration", "x.sqlm"),
     "`check --json` / `check --json-out`": _no_checkout("check", "--json", "s.xry"),
-    "`structure --domain <Python DSFL>`": _unknown_domain("structure", "--domain", "approval_flow", "x.aflow"),
     "`trace check`": _no_checkout("trace", "check", "s.xry", "t_ok.json"),
     "`trace refine`": _no_checkout("trace", "refine", "s.xry", "obs.toml", "t_ok.json"),
     "`domain list` (checkout has Python DSFLs)": Case(["domain", "list"], 0, ("workflow: READY",)),
@@ -154,10 +157,6 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
         Case(["check", "--json", "v.xry"], 1, ('"schema":"xiryu-check/v1"', '"status":"VIOLATION"'), compare=True),
         Case(["check", "--json-out", "o.json", "s.xry"], 0, ("[xiryu] Result: VERIFIED",), creates="o.json",
              compare=True),
-    ],
-    "`structure --domain <Python DSFL>`": [
-        Case(["structure", "--domain", "sql_migration", "--checks", "none", "soft_delete_fk_unsafe.sqlm"],
-             0, ("(domain: sql_migration, 1-step DRAT TV: PASS)", "[structure] Result: PASS"), compare=True, heavy=True),
     ],
     "`trace check`": [
         Case(["trace", "check", "s.xry", "t_ok.json"], 0, ("CONFORMS",), compare=True),
@@ -184,10 +183,6 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
 }
 PHASE_C_DATA = {
     "examples/db/soft_delete_fk_unsafe.sqlm": "soft_delete_fk_unsafe.sqlm",
-    "examples/refine/design.xry": "design.xry",
-    "examples/refine/requirements.xry": "requirements.xry",
-    "examples/refine/map.txt": "map.txt",
-    "examples/poc_approval/approval.xry": "approval.xry",
     "examples/trace_refine/approval.xry": "tr_approval.xry",
     "examples/trace_refine/obs.toml": "obs.toml",
     "examples/trace_refine/good.json": "good.json",
@@ -408,13 +403,10 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: li
     # (the forge too: xiryu.py has no pure-Python forge since Issue #137).
     ref_env = dict(env, XIRYU_KERNEL=str(dist / f"xiryu-kernel{exe}"), XIRYU_TT=str(dist / f"xiryu-tt{exe}"),
                    XIRYU_CADICAL=str(dist / f"cadical{exe}"), XIRYU_FORGE=str(dist / f"xiryu-forge{exe}"))
-    # Retain the real archive-vs-Python comparison after these commands moved to phase A.
-    parity = {
-        "`refine`": [Case(["refine", "design.xry", "requirements.xry", "map.txt"], 0, ("REFINES",), compare=True)],
-        "`structure`": [Case(["structure", "approval.xry"], 0, ("[structure] Result: PASS",), compare=True)],
-    }
-    for label in [*explicit, *parity]:
-        lst = parity[label] if label in parity else REAL_DELEGATED[label]
+    # `refine` (P2b) and `structure` (P2c) left xiryu.py (Issue #137): no archive-vs-Python comparison remains for
+    # them; their native cases are in phase A.
+    for label in explicit:
+        lst = REAL_DELEGATED[label]
         if isinstance(lst, str):
             continue
         for case in lst:

@@ -1,4 +1,5 @@
-"""Tests for `#:` annotation reader (`xiryu-forge/annotation_reader.py`) and `meta` pragma separation."""
+"""Tests for `#:` annotation reader (`xiryu-forge/annotation_reader.py`) and `meta` pragma separation (`meta` itself is
+native only since Issue #137 P2b: its pragma cases run the native binary)."""
 from __future__ import annotations
 
 import copy
@@ -14,7 +15,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import EXAMPLES, KERNEL_BIN, REPO, cadical_path, requires_cadical, requires_kernel
+from helpers import EXAMPLES, REPO, requires_cadical, requires_kernel, run_xiryu
 
 FORGE_DIR = REPO / "xiryu-forge"
 if str(FORGE_DIR) not in sys.path:
@@ -22,13 +23,12 @@ if str(FORGE_DIR) not in sys.path:
 
 import annotation_reader as ar
 import bmc_compiler as bc
-import declarative_meta
 import declarative_parser
 import declarative_schema
 import declarative_semantics
 import declarative_xry
-import mutator
 import rust_bridge
+import trace_check
 
 
 def _shipped_schemas_and_specs() -> list[tuple[str, Path, str, Path | None]]:
@@ -762,24 +762,19 @@ class ZeroImpactAndShippedSchemasTest(unittest.TestCase):
 
 class PragmaSeparationUnitTest(unittest.TestCase):
     def test_pragma_detectors_ignore_colon_annotations_and_preserve_real_pragmas(self):
+        """`trace check`'s reader of `# meta:allow-stronger` (trace_check.has_allow_stronger, from the removed mutator.py).
+        `meta`'s own detectors (allow-stronger / allow-redundant / allow-redundant:all) are Rust only
+        (xiryu-forge-rs/src/meta_common.rs, decl_meta.rs); their `#:` isolation is checked end to end through native
+        `meta` in AnnotationPragmaParityTest."""
         # Free-form annotation and trailing `#:` never enable pragmas
         for text in (
             "#: meta:allow-stronger note",
-            "#: meta:allow-redundant note",
-            "#: meta:allow-redundant:all note",
             "# regular comment #: meta:allow-stronger",
-            "# regular comment #: meta:allow-redundant",
-            "# regular comment #: meta:allow-redundant:all",
         ):
-            self.assertFalse(mutator.has_allow_stronger(text), text)
-            self.assertFalse(mutator.has_allow_redundant(text), text)
-            self.assertIsNone(declarative_meta._parse_allow_redundant_mode(text), text)
+            self.assertFalse(trace_check.has_allow_stronger(text), text)
 
         # Real pragma before `#:` on the same line IS honored
-        self.assertTrue(mutator.has_allow_stronger("# meta:allow-stronger #: note"))
-        self.assertTrue(mutator.has_allow_redundant("# meta:allow-redundant #: note"))
-        self.assertEqual(declarative_meta._parse_allow_redundant_mode("# meta:allow-redundant #: note"), "scoped")
-        self.assertEqual(declarative_meta._parse_allow_redundant_mode("# meta:allow-redundant:all #: note"), "all")
+        self.assertTrue(trace_check.has_allow_stronger("# meta:allow-stronger #: note"))
 
     def test_xry_and_dsl_loops_preserve_flags_across_adjacent_annotations(self):
         xry_src = """\
@@ -797,12 +792,13 @@ forbid not a
 forbid not b
 """
         resolved_xry = bc.resolve_includes(xry_src)
-        props_xry = mutator._extract_xry_properties(resolved_xry)
+        props_xry = trace_check._extract_xry_properties(resolved_xry)
         self.assertEqual(len(props_xry), 2)
         self.assertFalse(props_xry[0][1].allow_stronger)
         self.assertTrue(props_xry[1][1].allow_stronger)
 
-        schema = declarative_schema.resolve_declarative_schema("state_machine")
+        # `.dsl`: native `meta --domain` (the base spec must be VERIFIED there, so both forbids hold; the pragma layout
+        # is the one the removed declarative_meta.generate_mutants / _extract_declarative_properties case used).
         dsl_src = """\
 mode induction
 steps 1
@@ -817,32 +813,39 @@ transition go: s0 -> s1 when p and q set p
 #: Docs adjacent to real pragma
 transition stay: s0 -> s1 when not p set q
 #: property with meta:allow-stronger in #: label
-forbid state == s1 and not p
+forbid state == s1 and not q
 # meta:allow-stronger
 #: property allowed via preceding pragma
-forbid state == s1 and not q
+forbid state == s1 and p
 """
-        resolved_dsl = declarative_parser._resolve_includes(dsl_src, schema.keywords["include"], False, None, None)
-        decl_spec = declarative_parser.parse_declarative_spec(schema, dsl_src)
-        mutants = declarative_meta.generate_mutants(schema, decl_spec, resolved_dsl, root_source_name=None)
-        go_muts = [m for m in mutants if "go" in m.label]
-        stay_muts = [m for m in mutants if "stay" in m.label]
-        self.assertGreater(len(go_muts), 0)
-        self.assertGreater(len(stay_muts), 0)
-        self.assertTrue(all(not m.allow_redundant for m in go_muts))
-        self.assertTrue(any(m.allow_redundant for m in stay_muts))
+        with tempfile.TemporaryDirectory() as tmp:
+            dsl_path = Path(tmp) / "spec.dsl"
+            dsl_path.write_text(dsl_src, encoding="utf-8")
+            jpath = Path(tmp) / "rep.json"
+            proc = run_xiryu("meta", "--domain", "state_machine", "--check-properties", "--json-out", str(jpath), str(dsl_path))
+            self.assertIn("[meta] Base spec: VERIFIED", proc.stdout, proc.stdout + proc.stderr)
+            rep = json.loads(jpath.read_text(encoding="utf-8"))
+        mut_lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("[meta] ") and "transition " in ln]
+        go_muts = [ln for ln in mut_lines if "transition go:" in ln]
+        stay_muts = [ln for ln in mut_lines if "transition stay:" in ln]
+        self.assertGreater(len(go_muts), 0, proc.stdout)
+        self.assertGreater(len(stay_muts), 0, proc.stdout)
+        self.assertTrue(all("REDUNDANT (allowed)" not in ln for ln in go_muts), go_muts)
+        self.assertTrue(any("REDUNDANT (allowed)" in ln for ln in stay_muts), stay_muts)
 
-        dprops = declarative_meta._extract_declarative_properties(schema, decl_spec, resolved_dsl)
+        dprops = rep["properties"]
         self.assertEqual(len(dprops), 2)
-        self.assertFalse(dprops[0].entry.allow_stronger)
-        self.assertTrue(dprops[1].entry.allow_stronger)
+        self.assertFalse(dprops[0]["allow_stronger"])
+        self.assertTrue(dprops[1]["allow_stronger"])
 
 
 @requires_cadical
 @requires_kernel
 class AnnotationPragmaParityTest(unittest.TestCase):
-    def test_xry_meta_pragma_isolation_python_and_rust_parity(self):
-        use_rust = rust_bridge.active_forge_bin() is not None
+    """`#:` annotations never act as `meta` pragmas; a real pragma next to them still does. Native `meta` (the
+    Python mutator / declarative_meta and their Rust parity runs were removed in Issue #137 P2b): `ok` is exit 0."""
+
+    def test_xry_meta_pragma_isolation(self):
         # Case 1: `#: meta:allow-stronger` must NOT suppress `--check-properties` WARN (weak property / redundant antecedent)
         xry_fake = """\
 mode bmc
@@ -873,28 +876,10 @@ invariant trig -> ok
                 xry_path = Path(tmp) / "spec.xry"
                 xry_path.write_text(spec_txt, encoding="utf-8")
                 jpath = Path(tmp) / "rep.json"
-                # Run Python meta
-                with mock.patch("rust_bridge.active_forge_bin", return_value=None):
-                    ok_py = mutator.run_meta_verification(
-                        xry_path,
-                        depth=None,
-                        check_properties=True,
-                        json_out=jpath,
-                    )
-                rep_py = json.loads(jpath.read_text(encoding="utf-8"))
-                self.assertEqual(ok_py, exp_allow)
-                self.assertEqual(rep_py["properties"][0]["allow_stronger"], exp_allow)
-
-                if use_rust:
-                    r_out = rust_bridge.meta_xry_rust(
-                        bc.resolve_includes(spec_txt),
-                        cadical_path(),
-                        str(KERNEL_BIN),
-                        check_properties=True,
-                        include_json_report=True,
-                    )
-                    self.assertEqual(bool(r_out["ok"]), exp_allow)
-                    self.assertEqual(bool(r_out["json_report"]["properties"][0]["allow_stronger"]), exp_allow)
+                proc = run_xiryu("meta", "--check-properties", "--json-out", str(jpath), str(xry_path))
+                self.assertEqual(proc.returncode, 0 if exp_allow else 1, proc.stdout + proc.stderr)
+                rep = json.loads(jpath.read_text(encoding="utf-8"))
+                self.assertEqual(rep["properties"][0]["allow_stronger"], exp_allow)
 
         # Case 2: `.xry` LTL `--check-liveness-support` with `#: meta:allow-redundant`
         ltl_fake_unused = """\
@@ -922,37 +907,19 @@ action stay_ok: true => next.ok
 eventually ok
 """
         for spec_txt, exp_ok in ((ltl_fake_unused, False), (ltl_real_unused, True)):
-            resolved = bc.resolve_includes(spec_txt)
             exp_status = "REDUNDANT_ALLOWED" if exp_ok else "LIVENESS_REDUNDANT"
             with tempfile.TemporaryDirectory() as tmp:
                 xry_path = Path(tmp) / "ltl.xry"
                 jpath = Path(tmp) / "ltl_rep.json"
                 xry_path.write_text(spec_txt, encoding="utf-8")
-                with mock.patch("rust_bridge.active_forge_bin", return_value=None):
-                    ok_py = mutator.run_meta_verification(xry_path, check_liveness_support=True, json_out=jpath)
-                rep_py = json.loads(jpath.read_text(encoding="utf-8"))
-                self.assertEqual(ok_py, exp_ok, rep_py)
-                extra_py = [r for r in rep_py["liveness_support"] if "action extra:" in r["label"]]
-                self.assertEqual(len(extra_py), 1)
-                self.assertEqual(extra_py[0]["status"], exp_status)
-            if use_rust:
-                r_out = rust_bridge.meta_xry_rust(
-                    resolved,
-                    cadical_path(),
-                    str(KERNEL_BIN),
-                    check_liveness_support=True,
-                    include_json_report=True,
-                )
-                self.assertEqual(bool(r_out["ok"]), exp_ok, r_out)
-                extra_rs = [r for r in r_out["json_report"]["liveness_support"] if "action extra:" in r["label"]]
-                self.assertEqual(len(extra_rs), 1)
-                self.assertEqual(extra_rs[0]["status"], exp_status)
+                proc = run_xiryu("meta", "--check-liveness-support", "--json-out", str(jpath), str(xry_path))
+                rep = json.loads(jpath.read_text(encoding="utf-8"))
+                self.assertEqual(proc.returncode, 0 if exp_ok else 1, rep)
+                extra = [r for r in rep["liveness_support"] if "action extra:" in r["label"]]
+                self.assertEqual(len(extra), 1)
+                self.assertEqual(extra[0]["status"], exp_status)
 
-    def test_dsl_meta_pragma_isolation_python_and_rust_parity(self):
-        use_rust = rust_bridge.active_forge_bin() is not None
-        schema_path = declarative_schema.is_declarative_domain("state_machine")
-        self.assertIsNotNone(schema_path)
-
+    def test_dsl_meta_pragma_isolation(self):
         # Redundant conjunct `when true and true` after annotation mentioning `meta:allow-redundant:all`
         dsl_fake = """\
 mode bmc
@@ -986,23 +953,10 @@ forbid state == done and not flag
                 dsl_path = Path(tmp) / "spec.dsl"
                 dsl_path.write_text(spec_txt, encoding="utf-8")
                 jpath = Path(tmp) / "drep.json"
-                with mock.patch("rust_bridge.active_forge_bin", return_value=None):
-                    rc_py = declarative_meta.run_declarative_meta(
-                        dsl_path,
-                        "state_machine",
-                        json_out=jpath,
-                    )
+                proc = run_xiryu("meta", "--domain", "state_machine", "--json-out", str(jpath), str(dsl_path))
                 rep = json.loads(jpath.read_text(encoding="utf-8"))
-                self.assertEqual(rc_py == 0, exp_ok, rep)
-                if use_rust:
-                    r_out = rust_bridge.decl_meta_rust(
-                        schema_path,
-                        spec_txt,
-                        cadical_path(),
-                        str(KERNEL_BIN),
-                        include_json_report=True,
-                    )
-                    self.assertEqual(int(r_out["exit_code"]) == 0, exp_ok, r_out)
+                self.assertEqual(proc.returncode == 0, exp_ok, rep)
+                self.assertIn(proc.returncode, (0, 1), proc.stdout + proc.stderr)
 
         # Also test `--check-properties` with `meta:allow-stronger` in `.dsl` (fake in `#:` vs real `# meta:allow-stronger`)
         dsl_prop_fake = """\
@@ -1038,34 +992,15 @@ invariant gate -> flag
                 dsl_path = Path(tmp) / "p.dsl"
                 dsl_path.write_text(spec_txt, encoding="utf-8")
                 jpath = Path(tmp) / "prep.json"
-                with mock.patch("rust_bridge.active_forge_bin", return_value=None):
-                    rc_py = declarative_meta.run_declarative_meta(
-                        dsl_path,
-                        "state_machine",
-                        check_properties=True,
-                        json_out=jpath,
-                    )
+                proc = run_xiryu("meta", "--domain", "state_machine", "--check-properties", "--json-out", str(jpath),
+                                 str(dsl_path))
                 rep = json.loads(jpath.read_text(encoding="utf-8"))
                 exp_nt = "waived" if exp_allow else "vacuity_risk"
                 exp_row = "STRONGER_ALLOWED" if exp_allow else "STRENGTHENED_SURVIVED"
                 self.assertEqual(bool(rep["properties"][0]["allow_stronger"]), exp_allow, rep)
                 self.assertEqual(rep["properties"][0]["non_trivial_status"], exp_nt, rep)
                 self.assertEqual(rep["property_strengthening"][0]["status"], exp_row, rep)
-                self.assertEqual(rc_py, 0, rep)
-                if use_rust:
-                    r_out = rust_bridge.decl_meta_rust(
-                        schema_path,
-                        spec_txt,
-                        cadical_path(),
-                        str(KERNEL_BIN),
-                        check_properties=True,
-                        include_json_report=True,
-                    )
-                    rj = r_out["json_report"]
-                    self.assertEqual(bool(rj["properties"][0]["allow_stronger"]), exp_allow, r_out)
-                    self.assertEqual(rj["properties"][0]["non_trivial_status"], exp_nt, r_out)
-                    self.assertEqual(rj["property_strengthening"][0]["status"], exp_row, r_out)
-                    self.assertEqual(int(r_out["exit_code"]), rc_py, r_out)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
 class FaultInjectionSelfTest(unittest.TestCase):
@@ -1089,9 +1024,8 @@ class FaultInjectionSelfTest(unittest.TestCase):
             reader_fn(spec)
 
     def _check_pragma_truncation(self) -> None:
-        self.assertFalse(mutator.has_allow_stronger("#: meta:allow-stronger"))
-        self.assertFalse(mutator.has_allow_redundant("# comment #: meta:allow-redundant"))
-        self.assertIsNone(declarative_meta._parse_allow_redundant_mode("#: meta:allow-redundant:all"))
+        self.assertFalse(trace_check.has_allow_stronger("#: meta:allow-stronger"))
+        self.assertFalse(trace_check.has_allow_stronger("# comment #: meta:allow-stronger"))
 
     def test_fault_injections_all_caught(self):
         # 1. File-boundary isolation disabled (simulated flattened reader without include boundary)
@@ -1123,14 +1057,7 @@ class FaultInjectionSelfTest(unittest.TestCase):
                 self._check_unknown_key_rejection(ar.read_xry_annotations)
 
         # 4. Pragma `#:` truncation disabled
-        with (
-            mock.patch("mutator.has_allow_stronger", lambda t: bool(mutator._ALLOW_STRONGER_RE.search(t))),
-            mock.patch("mutator.has_allow_redundant", lambda t: bool(mutator._ALLOW_REDUNDANT_RE.search(t))),
-            mock.patch(
-                "declarative_meta._parse_allow_redundant_mode",
-                lambda t: "all" if declarative_meta._ALLOW_REDUNDANT_ALL_RE.search(t) else ("conjunct" if declarative_meta._ALLOW_REDUNDANT_RE.search(t) else None),
-            ),
-        ):
+        with mock.patch("trace_check.has_allow_stronger", lambda t: bool(trace_check._ALLOW_STRONGER_RE.search(t))):
             with self.assertRaises(AssertionError):
                 self._check_pragma_truncation()
 

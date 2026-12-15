@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import CLI, REPO, cadical_path, requires_cadical, requires_kernel, result_line, run_cli
+from helpers import CLI, REPO, cadical_path, requires_cadical, requires_kernel, result_line, run_cli, run_xiryu
 
 SPEC = "examples/poc_approval/approval.xry"
 
@@ -39,8 +39,9 @@ class MissingCadicalTest(unittest.TestCase):
         self.assertIn("not found on PATH", proc.stderr)
 
     def test_meta_without_cadical(self):
+        # `meta` is native only (Issue #137 P2b).
         with tempfile.TemporaryDirectory() as empty:
-            proc = run_cli("meta", SPEC, env=env_without_cadical(empty))
+            proc = run_xiryu("meta", SPEC, env=env_without_cadical(empty))
         self.assert_clean_error(proc)
 
     def test_invalid_xiryu_cadical_overrides_path(self):
@@ -89,7 +90,13 @@ class MissingKernelTest(unittest.TestCase):
         self.assertIn("cargo build", lines[0])
 
     def test_prove_without_tt(self):
-        self.assert_kernel_error(*self.run_main("prove", str(REPO / "examples/poc_theorem/add_zero.xrytt")))
+        # `prove` is native only (Issue #137 P2b): the missing xiryu-tt goes in through XIRYU_TT.
+        missing = Path(tempfile.gettempdir()) / "xiryu-no-such-dir" / "bin"
+        p = run_xiryu("prove", str(REPO / "examples/poc_theorem/add_zero.xrytt"),
+                      env={**os.environ, "XIRYU_TT": str(missing)})
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertEqual(p.stdout, "")
+        self.assert_kernel_error(p.returncode, p.stdout, p.stderr)
 
     @requires_cadical
     def test_check_unsat_without_kernel(self):

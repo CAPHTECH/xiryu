@@ -91,12 +91,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "xiryu-forge"))
 
 from annotation_reader import AnnotationError
 from bmc_compiler import XrySpecError
-import config_extract
 import declarative_domain
-import declarative_meta
 import domain_engine
 import domain_tv
-import sql_extract
 from domain_engine import (
     DEFAULT_FRESH_COUNT,
     DEFAULT_REFERENCE_MEMORY_MB,
@@ -110,13 +107,10 @@ from domain_engine import (
     run_domain_gate,
     verify_domain_specs,
 )
-from domain_forge import forge_domain
-from forge import forge_from_requirements
-from mutator import run_meta_verification
-from runner import XiryuError, _read_input, print_check_result, run_pipeline, run_tt_proof, split_llm_cmd
+from runner import XiryuError, print_check_result, run_pipeline
 
 # Exit codes (README "Results and exit codes"):
-#   check/forge: VERIFIED 0, VIOLATION 1, SPEC ERROR / ERROR 2, INCONCLUSIVE / VACUOUS 3, REJECTED 4
+#   check:       VERIFIED 0, VIOLATION 1, SPEC ERROR / ERROR 2, INCONCLUSIVE / VACUOUS 3, REJECTED 4
 #   check --domain additionally: DOMAIN MISMATCH (1-step translation validation failed, or translator
 #                pipeline vs independent reference disagree) 2; reference over its budget -> the
 #                verdict only if translation validation passed (Result line suffixed "(2-implementation
@@ -124,15 +118,6 @@ from runner import XiryuError, _read_input, print_check_result, run_pipeline, ru
 #                INCONCLUSIVE 3 under --require-reference or outside the gate's size envelope,
 #                otherwise no verdict (ERROR 2). Every cross-checked domain result has an `[xiryu] Assurance:`
 #                line; a kernel REJECTED (4) is passed through without one (domain_engine.print_domain_check_result).
-#   meta:        0 every mutant caught (with --domain: base VERIFIED, at least one check executed and no
-#                SURVIVED without # meta:allow-redundant),
-#                1 otherwise (base VIOLATION, WARN/UNDECIDED in .xry mode, any SURVIVED without
-#                # meta:allow-redundant under --domain even without --strict, or under --domain --strict
-#                any DEAD STATE/ACTION, VACUOUS, or INCONCLUSIVE),
-#                2 errors (SPEC ERROR, ERROR, DOMAIN MISMATCH, Python domain given to meta --domain),
-#                3 base VACUOUS/INCONCLUSIVE under meta --domain, 4 base REJECTED under meta --domain
-#   prove:       VERIFIED 0, REJECTED 1 (the proof term does not type-check), ERROR 2
-#                (including xiryu-tt killed by a signal or exiting with another code)
 #   trace check: CONFORMS 0 (1 with --expect-violation), PROPERTY_VIOLATED 1 (0 with --expect-violation),
 #                SPEC ERROR / ANNOTATION ERROR / ERROR 2 (CLI/input/JSON/CEX/budget errors),
 #                INVALID_TRACE 5 (trace violates init/assume/transition/lasso/fairness, always 5 even with --expect-violation)
@@ -155,7 +140,7 @@ from runner import XiryuError, _read_input, print_check_result, run_pipeline, ru
 
 
 AUTO_STEPS_DEFAULT_MAX = 32
-_AUTO_STEPS_COMMANDS = (("check",), ("meta",), ("domain", "verify"))
+_AUTO_STEPS_COMMANDS = (("check",), ("domain", "verify"))
 
 
 def _is_int(tok: str) -> bool:
@@ -170,7 +155,7 @@ def _is_int(tok: str) -> bool:
 
 
 def _normalize_auto_steps(argv: list[str]) -> list[str]:
-    """`--auto-steps [MAX]` (check / meta / domain verify) reads the next token as MAX only if it is an
+    """`--auto-steps [MAX]` (check / domain verify) reads the next token as MAX only if it is an
     integer, as the native binary does: `check --auto-steps spec.dsl` means `--auto-steps 32 spec.dsl`.
     argparse alone (`nargs="?"`, `type=int`) would take `spec.dsl` as MAX and exit 2 (Issue #39)."""
     for cmd in _AUTO_STEPS_COMMANDS:
@@ -276,28 +261,22 @@ class _VerdictGate:
 # starts with a `[tag]` and requires it to be exactly one of: a verdict (`_VERDICT_LINE`), a non-verdict
 # (`NON_VERDICT_PREFIXES`), or a line whose text after the tag is computed (`DYNAMIC_LINE_SITES`, counted per file),
 # so a new verdict line cannot be added without being classified here.
-# structure / trace / conformance / guard / xiryu-tt compose their whole report before printing it, so every line
-# of theirs is part of the verdict block (`_REPORT_TAGS`). meta streams: `[meta] Base spec:` comes first, and
-# every per-mutant classification after it.
-_REPORT_TAGS = ("structure", "trace", "conformance", "guard", "xiryu-tt")
+# trace / conformance / guard compose their whole report before printing it, so every line of theirs is part of the
+# verdict block (`_REPORT_TAGS`). The native-only commands (meta, prove, refine, structure, the declarative gate;
+# Issue #137 P2b/P2c) print nothing through xiryu.py.
+_REPORT_TAGS = ("trace", "conformance", "guard")
 VERDICT_LINES = (
     (r"\[[A-Za-z][\w-]*\] (Result|Summary):", "[xiryu] Result: VIOLATION",
      "runner.print_check_result, domain_engine.print_domain_check_result, the multi-spec summaries, all reports"),
-    (r"\[(" + "|".join(_REPORT_TAGS) + r")\] ", "[structure] monotone: VIOLATION (monotone): x", "the composed reports"),
-    (r"(QED|VERIFIED|REJECTED)\b", "QED [t]", "xiryu-tt detail lines (after `[xiryu-tt] Result:`)"),
-    (r"\[meta\] +(Base spec:|(PASS|FAIL|WARN|UNDECIDED|REDUNDANT|STRONGER|INCONCLUSIVE|VACUOUS|ASSUME-REQUIRED)\b)",
-     "[meta]   STRONGER (allowed): 'x'", "mutator / declarative_meta per-mutant lines"),
+    (r"\[(" + "|".join(_REPORT_TAGS) + r")\] ", "[conformance] Roles: u; undriven: -", "the composed reports"),
     (r"\[domain\] Case (MATCH|MISMATCH):", "[domain] Case MATCH: approval_flow seed=1 index=0 oracle=VERIFIED "
      "pipeline=VERIFIED", "domain_engine.check_domain_case"),
     (r"\[domain\] CASE MISMATCH\b", "[domain] CASE MISMATCH seed=1 index=0: ORACLE ERROR: x",
      "domain_engine.check_domain_case"),
     (r"\[domain\] (Live )?[Gg]ate PASSED:", "[domain] Gate PASSED: approval_flow (fixed_seed=0 n=1)",
      "domain_engine.run_gate (`Live gate` goes to stderr)"),
-    (r"\[domain\] Declarative gate (PASSED|FAILED):", "[domain] Declarative gate FAILED: wf (1 failure(s))",
-     "declarative_gate.check_declarative_domain"),
     (r"\[domain\] +FAIL\b", "[domain] FAIL [verdict_mismatch] (approval_flow): x",
-     "domain_engine._fail_gate, declarative_gate (per example: `[domain]   FAIL: ...`)"),
-    (r"REFINES$|REFINEMENT VIOLATION\b", "REFINEMENT VIOLATION: Init", "refine.run"),
+     "domain_engine._fail_gate"),
     (r"\{", '{"schema":"xiryu-check/v1"}', "every --json document"),
 )
 # `[tag]` lines that are not verdicts: errors (never a verdict; in a multi-spec run, that spec's outcome), lines
@@ -307,16 +286,12 @@ NON_VERDICT_PREFIXES = (
     "[xiryu] Detail:", "[xiryu] Assurance:", "[xiryu] Scope:",
     "[domain] Detail:", "[domain] Examples:", "[domain] Generated verdicts", "[domain] semantics() vs evaluate()",
     "[domain] Size coverage:", "[domain] Size envelope", "[domain] Position mutants", "[domain] Corpus sufficiency:",
-    "[domain] Gate cache", "[domain] Checking declarative", "[domain]   example ", "[domain] Note:",
-    "[meta] Domain:", "[meta] Reachability", "[meta] Liveness support:", "[meta] Property strengthening:",
-    "[meta] Traceability", "[meta] (no ", "[meta]   (no ",
-    "[forge] ", "[domain-init] ", "[domain-forge] ", "[domain-extract] ", "[domain-sql-extract] ", "[extract] WARNING",
+    "[domain] Gate cache", "[domain] Note:", "[extract] WARNING",
 )
-# Literals whose text after the tag is computed (`f"[meta]   {tag} (...)"`), per file. Each is printed only after
-# the family's first verdict line (meta: `Base spec`; trace / guard: inside the composed report). A new one changes
-# the count, and the test asks for it to be classified.
-DYNAMIC_LINE_SITES = {"declarative_meta.py": 12, "mutator.py": 2, "source_attest.py": 5, "trace_concurrent.py": 2,
-                      "trace_refine.py": 2, "guard.py": 1}
+# Literals whose text after the tag is computed (`f"[trace]   {tag} (...)"`), per file. Each is printed only after
+# the family's first verdict line (trace / guard: inside the composed report). A new one changes the count, and the
+# test asks for it to be classified.
+DYNAMIC_LINE_SITES = {"source_attest.py": 5, "trace_concurrent.py": 2, "trace_refine.py": 2, "guard.py": 1}
 _VERDICT_LINE = re.compile("|".join(p for p, _e, _w in VERDICT_LINES))
 
 _STDOUT_GATE: "_VerdictGate | None" = None
@@ -467,279 +442,6 @@ def _main() -> None:
     )
     _add_reference_budget_args(p_check)
 
-    p_meta = sub.add_parser(
-        "meta",
-        help="Run mutation meta-verification on a .xry spec (or a .dsl spec with --domain)",
-    )
-    p_meta.add_argument("spec", type=Path)
-    p_meta.add_argument(
-        "--domain",
-        type=str,
-        default=None,
-        metavar="NAME",
-        help="Run domain-level reachability & mutation testing against a declarative .toml DSFL",
-    )
-    p_meta.add_argument(
-        "--depth",
-        type=int,
-        default=None,
-        metavar="N",
-        help="Escalate depth/steps up to N when an `induction` (or `ltl_complete` with --domain) mutant returns INCONCLUSIVE",
-    )
-    p_meta.add_argument(
-        "--auto-steps",
-        nargs="?",
-        const=AUTO_STEPS_DEFAULT_MAX,
-        type=int,
-        default=None,
-        metavar="MAX",
-        help="With --domain, automatically increase `steps` up to MAX (default: 32) on INCONCLUSIVE in `ltl_complete`/`induction`",
-    )
-    p_meta.add_argument(
-        "--jobs",
-        type=int,
-        default=None,
-        metavar="N",
-        help="With --domain, parallel worker threads for mutant verification",
-    )
-    p_meta.add_argument(
-        "--strict",
-        action="store_true",
-        help="With --domain, exit 1 on any DEAD STATE/ACTION, SURVIVED (unless # meta:allow-redundant), VACUOUS, or INCONCLUSIVE",
-    )
-    p_meta.add_argument(
-        "--verify-mutants-tv",
-        action="store_true",
-        help="With --domain, enforce full 1-step DRAT translation validation on every mutant as well as base",
-    )
-    p_meta.add_argument(
-        "--no-reachability",
-        action="store_true",
-        help="With --domain, skip the pre-mutation reachability sanity pass",
-    )
-    p_meta.add_argument(
-        "--check-properties",
-        "--strengthen-properties",
-        dest="check_properties",
-        action="store_true",
-        help="Check property non-triviality via property strengthening and antecedent reachability",
-    )
-    p_meta.add_argument(
-        "--traceability",
-        action="store_true",
-        help="Print bidirectional Constraint <-> Requirement traceability tables",
-    )
-    p_meta.add_argument(
-        "--json-out",
-        "--traceability-json",
-        dest="json_out",
-        type=Path,
-        default=None,
-        metavar="PATH",
-        help="Write structured meta & traceability JSON report to PATH",
-    )
-    p_meta.add_argument(
-        "--check-liveness-support",
-        action="store_true",
-        help="In LTL modes, verify actions/transitions actively support liveness by disabling each guard",
-    )
-    p_meta.add_argument(
-        "--check-reachability",
-        action="store_true",
-        help="Run DRAT-certified bounded action reachability check in raw .xry mode (default in --domain mode)",
-    )
-
-    p_forge = sub.add_parser("forge", help="Generate .xry from requirements.md and verify")
-    p_forge.add_argument("requirements", type=Path)
-    p_forge.add_argument("-o", "--out", type=Path, default=Path("generated.xry"))
-    p_forge.add_argument(
-        "--llm-cmd",
-        type=str,
-        default="claude -p",
-        help="CLI command accepting prompt via stdin (default: 'claude -p')",
-    )
-
-    p_prove = sub.add_parser("prove", help="Check a dependent-type theorem proof (.xrytt) via xiryu-tt")
-    p_prove.add_argument("proof", nargs="?", type=Path, default=None)
-    prove_grp = p_prove.add_mutually_exclusive_group()
-    prove_grp.add_argument(
-        "--equiv",
-        nargs=2,
-        metavar=("LHS_EXPR", "RHS_EXPR"),
-        default=None,
-        help="Synthesize and verify a dependent-type proof for LHS_EXPR <-> RHS_EXPR via xiryu-tt",
-    )
-    prove_grp.add_argument(
-        "--implies",
-        nargs=2,
-        metavar=("LHS_EXPR", "RHS_EXPR"),
-        default=None,
-        help="Synthesize and verify a dependent-type proof for LHS_EXPR -> RHS_EXPR via xiryu-tt",
-    )
-    p_prove.add_argument(
-        "--domain",
-        type=str,
-        default=None,
-        metavar="DOMAIN_OR_TOML",
-        help="With --equiv / --implies, expand declarative .toml DSFL [exprs.*] and [properties.*] macros",
-    )
-    p_prove.add_argument(
-        "--name",
-        type=str,
-        default=None,
-        metavar="THEOREM_NAME",
-        help="With --equiv / --implies, theorem name for the synthesized .xrytt definition",
-    )
-    p_prove.add_argument(
-        "--nat-var",
-        action="append",
-        dest="nat_vars",
-        default=None,
-        metavar="NAME=LO..HI",
-        help="With --equiv / --implies, declare a bounded Nat variable NAME in LO..HI (repeatable, 0 <= LO <= HI <= 16)",
-    )
-    p_prove.add_argument(
-        "-o",
-        "--out",
-        dest="out",
-        type=Path,
-        default=None,
-        metavar="OUT.xrytt",
-        help="With --equiv / --implies, write verified standalone .xrytt file to OUT.xrytt",
-    )
-
-    p_refine = sub.add_parser("refine", help="Check stuttering safety, enabledness, and liveness refinement between .xry or declarative .dsl specs")
-    p_refine.add_argument(
-        "--domain",
-        type=str,
-        default=None,
-        metavar="DOMAIN_OR_TOML",
-        help="Declarative .toml DSFL for both <design> and <requirement>",
-    )
-    p_refine.add_argument(
-        "--design-domain",
-        type=str,
-        default=None,
-        metavar="DOMAIN_OR_TOML",
-        help="Declarative .toml DSFL for <design> (overrides --domain)",
-    )
-    p_refine.add_argument(
-        "--req-domain",
-        type=str,
-        default=None,
-        metavar="DOMAIN_OR_TOML",
-        help="Declarative .toml DSFL for <requirement> (overrides --domain)",
-    )
-    p_refine.add_argument(
-        "--check-deadlock-free",
-        "--check-enabledness",
-        dest="check_deadlock_free",
-        action="store_true",
-        help="Verify every legal non-terminal design state has a valid successor (DRAT-certified CEGAR)",
-    )
-    p_refine.add_argument(
-        "--terminal",
-        action="append",
-        dest="terminals",
-        default=None,
-        metavar="EXPR",
-        help="With --check-deadlock-free, predicate of intentional terminal design states (repeatable, disjoined)",
-    )
-    p_refine.add_argument(
-        "--max-states",
-        type=int,
-        default=50000,
-        metavar="N",
-        help="Maximum CEGAR blocking iterations for --check-deadlock-free (default: 50000)",
-    )
-    p_refine.add_argument(
-        "--check-liveness",
-        action="store_true",
-        help="Verify pullback LTL (eventually / always_eventually) liveness via ltl_complete",
-    )
-    p_refine.add_argument(
-        "--liveness-steps",
-        type=int,
-        default=None,
-        metavar="N",
-        help="Maximum unrolling steps for --check-liveness pullback LTL check",
-    )
-    p_refine.add_argument("design", type=Path)
-    p_refine.add_argument("requirements", type=Path)
-    p_refine.add_argument("mapping", type=Path)
-
-    p_structure = sub.add_parser(
-        "structure",
-        help="Audit mathematical structural properties (coverage, determinism, idempotence, commutativity, SCCs, conservation/monotonicity/symmetry)",
-    )
-    p_structure.add_argument("spec", type=Path)
-    p_structure.add_argument(
-        "--domain",
-        type=str,
-        default=None,
-        metavar="DOMAIN_OR_TOML",
-        help="Accepted Python DSFL under domains/NAME or declarative .toml DSFL for <spec>",
-    )
-    p_structure.add_argument(
-        "--checks",
-        type=str,
-        default=None,
-        metavar="CHECKS",
-        help="Comma-separated structural checks (default: coverage,determinism,idempotence,commutativity,scc; or `none`)",
-    )
-    p_structure.add_argument(
-        "--terminal",
-        action="append",
-        dest="terminals",
-        default=None,
-        metavar="EXPR",
-        help="Terminal state predicate (repeatable, disjoined; default: false)",
-    )
-    p_structure.add_argument(
-        "--conserve",
-        action="append",
-        dest="conserves",
-        default=None,
-        metavar="INT_EXPR",
-        help="1-step inductive integer conservation obligation Phi(s') == Phi(s) (repeatable, DRAT-certified)",
-    )
-    p_structure.add_argument(
-        "--monotone",
-        action="append",
-        dest="monotones",
-        default=None,
-        metavar="EXPR",
-        help="1-step inductive monotonicity obligation (int `>=` or bool `true -> true` latch; repeatable, DRAT-certified)",
-    )
-    p_structure.add_argument(
-        "--symmetry",
-        action="append",
-        dest="symmetries",
-        default=None,
-        metavar="V1:W1,...",
-        help="1-step DRAT equivariance obligation under variable involution V1<->W1,... (repeatable)",
-    )
-    p_structure.add_argument(
-        "--actions",
-        action="append",
-        dest="actions",
-        default=None,
-        metavar="ACT1,ACT2,...",
-        help="Filter actions inspected by determinism, idempotence, and commutativity",
-    )
-    p_structure.add_argument(
-        "--max-states",
-        type=int,
-        default=50000,
-        metavar="N",
-        help="Maximum reachable states for explicit BFS / Tarjan SCC analysis (default: 50000)",
-    )
-    p_structure.add_argument(
-        "--strict",
-        action="store_true",
-        help="Exit 1 on any structural defect (coverage hole/deadlock, conflict/non-determinism, non-idempotent/non-commutative, trap SCC, or SCC truncation)",
-    )
-
     p_domain = sub.add_parser("domain", help="Manage, gate-check, forge, and verify DSFLs")
     dom_sub = p_domain.add_subparsers(dest="domain_cmd", required=True)
 
@@ -782,141 +484,6 @@ def _main() -> None:
         help="Print every witness / trace step in full (default: Step 0 full, later steps only changed fields)",
     )
     _add_reference_budget_args(p_dom_verify)
-
-    p_dom_new = dom_sub.add_parser("new", help="Generate a DSFL via LLM and run the acceptance gate")
-    p_dom_new.add_argument("name", type=str)
-    p_dom_new.add_argument("requirements", type=Path)
-    p_dom_new.add_argument("--llm-cmd", type=str, default="claude -p")
-    p_dom_new.add_argument("--count", type=int, default=None)
-    p_dom_new.add_argument("--seed", type=int, default=None)
-    p_dom_new.add_argument("--fresh-seed", type=int, default=None)
-    p_dom_new.add_argument("--fresh-count", type=int, default=None)
-    p_dom_new.add_argument("--force", action="store_true")
-    p_dom_new.add_argument(
-        "--declarative",
-        action="store_true",
-        help="Generate a single pure-TOML declarative DSFL instead of Python modules",
-    )
-    p_dom_new.add_argument(
-        "-o",
-        "--out",
-        type=Path,
-        default=None,
-        metavar="PATH",
-        help="With --declarative, write schema to PATH (default: domains/NAME/domain.toml)",
-    )
-
-    p_dom_init = dom_sub.add_parser("init", help="Scaffold a starter declarative DSFL (.toml) file")
-    p_dom_init.add_argument("out", type=Path, help="Output .toml schema path")
-    p_dom_init.add_argument(
-        "--template",
-        type=str,
-        default="workflow",
-        choices=["workflow", "state_machine", "protocol", "db_migration"],
-        help="Built-in declarative base template (default: workflow)",
-    )
-    p_dom_init.add_argument("--name", type=str, default=None, help="Domain identifier (default: derived from path)")
-    p_dom_init.add_argument("--force", action="store_true", help="Overwrite existing file")
-
-    p_dom_extract = dom_sub.add_parser(
-        "extract",
-        help="Extract Docker Compose, Kubernetes, or Terraform config into a .dsl snippet",
-    )
-    p_dom_extract.add_argument(
-        "format",
-        type=str,
-        choices=list(config_extract.SUPPORTED_FORMATS),
-        help="Config format (auto, compose, k8s, terraform)",
-    )
-    p_dom_extract.add_argument(
-        "input",
-        type=str,
-        help="Config file path (YAML or JSON), or '-' for stdin",
-    )
-    p_dom_extract.add_argument(
-        "-o",
-        "--output",
-        dest="output",
-        type=Path,
-        default=None,
-        metavar="PATH",
-        help="Write generated .dsl snippet to PATH instead of stdout",
-    )
-    p_dom_extract.add_argument(
-        "--max-replicas",
-        type=int,
-        default=4,
-        metavar="N",
-        help="Maximum replica/count bound for emitted int ranges (default: 4, must be >= 1)",
-    )
-    p_dom_extract.add_argument(
-        "--emit-pools",
-        action="store_true",
-        help="Also emit a bounded `pool` declaration summarizing extracted items",
-    )
-    p_dom_extract.add_argument(
-        "--ignore-kind",
-        action="append",
-        dest="ignore_kinds",
-        default=[],
-        metavar="KIND",
-        help="Opt in to ignoring an unmodeled Kubernetes kind (repeatable or comma-separated; refuses modeled kinds)",
-    )
-
-    p_dom_sql_extract = dom_sub.add_parser(
-        "sql-extract",
-        help="Extract PostgreSQL or MySQL migration scripts (+ optional releases manifest) into a .sqlm spec",
-    )
-    p_dom_sql_extract.add_argument(
-        "inputs",
-        nargs="+",
-        type=str,
-        metavar="input",
-        help="One or more .sql migration files, directories of *.sql files, or '-' for stdin",
-    )
-    p_dom_sql_extract.add_argument(
-        "--dialect",
-        type=str,
-        choices=list(sql_extract.SUPPORTED_DIALECTS),
-        default=None,
-        help="Target SQL engine lock/DDL dialect (postgres or mysql; default: manifest dialect or postgres)",
-    )
-    p_dom_sql_extract.add_argument(
-        "--releases",
-        type=Path,
-        default=None,
-        metavar="PATH",
-        help="Optional TOML or JSON releases & baseline-schema manifest",
-    )
-    p_dom_sql_extract.add_argument(
-        "--allow-rollback",
-        action="store_true",
-        help="Enable concurrent rollback_release (`migration allow_rollback`) in emitted .sqlm",
-    )
-    p_dom_sql_extract.add_argument(
-        "--horizon",
-        type=int,
-        default=None,
-        metavar="N",
-        help="Bounded verification step horizon 0..32 (default: manifest horizon or auto)",
-    )
-    p_dom_sql_extract.add_argument(
-        "--checks",
-        action="append",
-        dest="checks",
-        default=None,
-        metavar="CHECK1,CHECK2",
-        help="Comma-separated safety policy subset to emit in `check ...` (default: all 5 policies)",
-    )
-    p_dom_sql_extract.add_argument(
-        "-o",
-        "--output",
-        dest="output",
-        type=Path,
-        default=None,
-        metavar="PATH",
-        help="Write extracted .sqlm spec to PATH instead of stdout",
-    )
 
     p_trace = sub.add_parser(
         "trace",
@@ -1561,58 +1128,6 @@ def _dispatch(args: argparse.Namespace) -> None:
             print(f"[xiryu] Summary: exit {code} {status_label}: {safe_path}")
         sys.exit(worst)
 
-    elif args.cmd == "meta":
-        if not args.domain:
-            bad_flags = [
-                flag
-                for flag, active in (
-                    ("--auto-steps", args.auto_steps is not None),
-                    ("--jobs", args.jobs is not None),
-                    ("--strict", bool(args.strict)),
-                    ("--verify-mutants-tv", bool(args.verify_mutants_tv)),
-                    ("--no-reachability", bool(args.no_reachability)),
-                )
-                if active
-            ]
-            if bad_flags:
-                raise XiryuError(f"{' / '.join(bad_flags)} require --domain")
-            ok = run_meta_verification(
-                args.spec,
-                depth=args.depth,
-                check_properties=bool(args.check_properties),
-                traceability=bool(args.traceability),
-                json_out=args.json_out,
-                check_liveness_support=bool(args.check_liveness_support),
-                check_reachability=bool(args.check_reachability),
-            )
-            sys.exit(0 if ok else 1)
-        sys.exit(
-            _domain_guard(
-                lambda: declarative_meta.run_declarative_meta(
-                    args.spec,
-                    args.domain,
-                    depth=args.depth,
-                    auto_steps=args.auto_steps,
-                    jobs=args.jobs,
-                    strict=bool(args.strict),
-                    verify_mutants_tv=bool(args.verify_mutants_tv),
-                    no_reachability=bool(args.no_reachability),
-                    check_properties=bool(args.check_properties),
-                    traceability=bool(args.traceability),
-                    json_out=args.json_out,
-                    check_liveness_support=bool(args.check_liveness_support),
-                    check_reachability=bool(args.check_reachability),
-                )
-            )
-        )
-
-    elif args.cmd == "forge":
-        try:
-            llm_cmd = split_llm_cmd(args.llm_cmd)
-        except ValueError as e:
-            raise XiryuError(f"--llm-cmd cannot be split into a command line ({e}): {args.llm_cmd!r}") from e
-        sys.exit(forge_from_requirements(args.requirements, args.out, llm_cmd))
-
     elif args.cmd == "guard":
         import guard
 
@@ -1695,83 +1210,6 @@ def _dispatch(args: argparse.Namespace) -> None:
             )
         )
 
-    elif args.cmd == "prove":
-        bridge_kind = "equiv" if args.equiv is not None else ("implies" if args.implies is not None else None)
-        if bridge_kind is not None:
-            if args.proof is not None:
-                raise XiryuError("cannot combine <proof.xrytt> with --equiv or --implies")
-            import tt_bridge
-
-            pair = args.equiv if bridge_kind == "equiv" else args.implies
-            sys.exit(
-                tt_bridge.run_prove_bridge_cli(
-                    kind=bridge_kind,
-                    lhs=pair[0],
-                    rhs=pair[1],
-                    domain=args.domain,
-                    name=args.name,
-                    out_path=args.out,
-                    nat_vars=args.nat_vars,
-                )
-            )
-        bad_bridge_flags = [
-            flag
-            for flag, active in (
-                ("--domain", args.domain is not None),
-                ("--name", args.name is not None),
-                ("--nat-var", bool(args.nat_vars)),
-                ("-o/--out", args.out is not None),
-            )
-            if active
-        ]
-        if bad_bridge_flags:
-            raise XiryuError(f"{' / '.join(bad_bridge_flags)} require --equiv or --implies")
-        if args.proof is None:
-            raise XiryuError("prove requires <proof.xrytt> or --equiv / --implies")
-        res = run_tt_proof(args.proof)
-        print("\n".join([f"[xiryu-tt] Result: {res.status}", *([res.detail] if res.detail else [])]))
-        sys.exit(0 if res.status == "VERIFIED" else 1)
-
-    elif args.cmd == "refine":
-        try:
-            import refine
-
-            code = refine.run(
-                args.design,
-                args.requirements,
-                args.mapping,
-                domain=args.domain,
-                design_domain=args.design_domain,
-                req_domain=args.req_domain,
-                check_deadlock_free=bool(args.check_deadlock_free),
-                terminals=args.terminals,
-                max_states=args.max_states,
-                check_liveness=bool(args.check_liveness),
-                liveness_steps=args.liveness_steps,
-            )
-        except (XrySpecError, XiryuError):
-            raise
-        except (RecursionError, MemoryError) as e:
-            raise XiryuError(f"refine: resource limit ({type(e).__name__}); no verdict") from e
-        except Exception as e:
-            raise XiryuError(f"refine: internal error ({type(e).__name__}): {e}; no verdict") from e
-        sys.exit(code)
-
-    elif args.cmd == "structure":
-        import structure_audit
-
-        if args.domain:
-            sys.exit(_domain_guard(lambda: structure_audit.run_structure_cli(args)))
-        try:
-            code = structure_audit.run_structure_cli(args)
-        except (XrySpecError, XiryuError):
-            raise
-        except (RecursionError, MemoryError) as e:
-            raise XiryuError(f"structure: resource limit ({type(e).__name__}); no verdict") from e
-        except Exception as e:
-            raise XiryuError(f"structure: internal error ({type(e).__name__}): {e}; no verdict") from e
-        sys.exit(code)
-
     elif args.cmd == "domain":
         if args.domain_cmd == "list":
             rows = list_domains()
@@ -1785,16 +1223,12 @@ def _dispatch(args: argparse.Namespace) -> None:
                     print(f"{tname}: READY (built-in declarative template: {tpath.name})")
             sys.exit(0)
         elif args.domain_cmd == "check":
-            decl_schema = declarative_domain.is_declarative_domain(args.name)
-            if decl_schema is not None:
-                if args.case is not None:
-                    raise XiryuError("--case is not applicable to declarative (.toml) domains")
-
-                def _decl_gate() -> int:
-                    passed, _ = declarative_domain.run_declarative_gate(decl_schema)
-                    return 0 if passed else 1
-
-                sys.exit(_domain_guard(_decl_gate))
+            if declarative_domain.is_declarative_domain(args.name) is not None:
+                # The declarative gate is native only (Issue #137 P2b); the native binary never hands it here.
+                raise XiryuError(
+                    f"the acceptance gate of declarative DSFL {domain_tv.printable(args.name)!r} runs in the native "
+                    "`xiryu` binary (`xiryu domain check`), not in xiryu.py"
+                )
             if args.case is not None:
                 if ":" not in args.case:
                     raise XiryuError("--case must have the form SEED:INDEX")
@@ -1822,105 +1256,6 @@ def _dispatch(args: argparse.Namespace) -> None:
                 raise XiryuError("--emit-xry can only be used with a single spec")
             args.domain = args.name
             sys.exit(_domain_guard(lambda: _check_domain_specs(args, args.specs, multi=len(args.specs) > 1)))
-        elif args.domain_cmd == "init":
-            sys.exit(
-                _domain_guard(
-                    lambda: declarative_domain.init_declarative_domain(
-                        args.out, template=args.template, name=args.name, force=args.force
-                    )
-                )
-            )
-        elif args.domain_cmd == "extract":
-            if args.max_replicas < 1:
-                raise XiryuError(f"--max-replicas must be >= 1, got {args.max_replicas}")
-            if args.input == "-":
-                try:
-                    raw_text = sys.stdin.read()
-                except (OSError, UnicodeDecodeError) as e:
-                    raise XiryuError(f"cannot read stdin: {e}") from e
-                filename = "<stdin>"
-            else:
-                in_path = Path(args.input)
-                raw_text = _read_input(in_path)
-                filename = in_path.name
-            dsl_text = config_extract.extract_config(
-                raw_text,
-                fmt=args.format,
-                filename=filename,
-                max_replicas=args.max_replicas,
-                emit_pools=bool(args.emit_pools),
-                ignore_kinds=args.ignore_kinds,
-            )
-            if args.output is not None:
-                try:
-                    args.output.parent.mkdir(parents=True, exist_ok=True)
-                    args.output.write_text(dsl_text, encoding="utf-8")
-                except OSError as e:
-                    raise XiryuError(f"cannot write {args.output}: {e.strerror or e}") from e
-                print(f"[domain-extract] Wrote {args.output}")
-            else:
-                sys.stdout.write(dsl_text)
-            sys.exit(0)
-        elif args.domain_cmd == "sql-extract":
-            sqlm_text = sql_extract.extract_sql_migration(
-                args.inputs,
-                dialect=args.dialect,
-                releases_path=args.releases,
-                allow_rollback=bool(args.allow_rollback),
-                horizon=args.horizon,
-                checks=args.checks,
-            )
-            if args.output is not None:
-                try:
-                    args.output.parent.mkdir(parents=True, exist_ok=True)
-                    args.output.write_text(sqlm_text, encoding="utf-8")
-                except OSError as e:
-                    raise XiryuError(f"cannot write {args.output}: {e.strerror or e}") from e
-                print(f"[domain-sql-extract] Wrote {args.output}")
-            else:
-                sys.stdout.write(sqlm_text)
-            sys.exit(0)
-        elif args.domain_cmd == "new":
-            if args.declarative:
-                bad_gate_opts = [
-                    opt
-                    for opt, val in (
-                        ("--count", args.count),
-                        ("--seed", args.seed),
-                        ("--fresh-seed", args.fresh_seed),
-                        ("--fresh-count", args.fresh_count),
-                    )
-                    if val is not None
-                ]
-                if bad_gate_opts:
-                    raise XiryuError(f"{' / '.join(bad_gate_opts)} not supported with --declarative")
-                sys.exit(
-                    _domain_guard(
-                        lambda: declarative_domain.forge_declarative_domain(
-                            args.name,
-                            args.requirements,
-                            args.llm_cmd,
-                            out_path=args.out,
-                            force=args.force,
-                        )
-                    )
-                )
-            if args.out is not None:
-                raise XiryuError("--out is only supported with --declarative")
-            sys.exit(
-                _domain_guard(
-                    lambda: forge_domain(
-                        args.name,
-                        args.requirements,
-                        args.llm_cmd,
-                        count=DEFAULT_GATE_COUNT if args.count is None else args.count,
-                        seed=DEFAULT_GATE_SEED if args.seed is None else args.seed,
-                        fresh_seed=args.fresh_seed,
-                        fresh_count=DEFAULT_FRESH_COUNT if args.fresh_count is None else args.fresh_count,
-                        force=args.force,
-                    )
-                )
-            )
         else:
             _unhandled_command(f"domain {args.domain_cmd}")
 

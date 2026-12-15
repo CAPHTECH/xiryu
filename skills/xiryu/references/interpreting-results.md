@@ -1,6 +1,6 @@
 # Interpreting xiryu results
 
-Source of truth: `xiryu-forge/runner.py`, `bmc_compiler.py`, `mutator.py`, `structure_audit.py`, `xiryu.py`.
+Source of truth: `xiryu-forge/runner.py`, `bmc_compiler.py`, `xiryu.py` (delegated commands), and `xiryu-forge-rs/src/` (native: `xry_meta.rs` for `meta`, `refine.rs`, `structure.rs`).
 
 ## What each mode actually checks
 
@@ -120,9 +120,9 @@ Exit 0 only if at least one mutant was generated and every mutant was PASS. A sp
 `FAIL: no mutants generated` and exits 1. `init`, `enum`/`int` constraints, action effects and the properties
 (`forbid`, `invariant`, `eventually`, `always_eventually`) are never mutated. `meta` is a smell detector, not a vacuity proof.
 
-## `structure` output (`xiryu.py structure`)
+## `structure` output (native `xiryu structure`)
 
-`structure` (`xiryu-forge/structure_audit.py`) supports declarative `.toml` DSFLs and accepted Python DSFLs (`sql_migration`, `approval_flow` via `domain_engine.translate_domain_spec_gated`, enforcing live/HMAC-cached `domain check` gate + 1-step DRAT TV + `reference` parse/semantics validation while skipping `reference.evaluate()` explicit BFS; `exit 2` on gate failure or `DOMAIN MISMATCH`), and runs a DRAT-certified vacuity check `Init(s0) ∧ Assume(s0)` (`exit 3`, `[structure] Result: VACUOUS (init + assume/rule is unsatisfiable)`). Every UNSAT claim is certified by `xiryu-kernel` (`exit 4`, `[structure] Result: REJECTED` on any refused proof) and every SAT witness is validated against every CNF clause and replayed concretely.
+`structure` (`xiryu-forge-rs/src/cli/structure_audit.rs`) supports `.xry` and declarative `.toml` DSFLs (1-step DRAT TV; `exit 2` on `DOMAIN MISMATCH`); a Python DSFL (`sql_migration`, `approval_flow`) exits `2`: audit the `.xry` that `check --domain NAME --emit-xry out.xry SPEC` writes (after the gate and 1-step DRAT TV) with `structure out.xry`, and runs a DRAT-certified vacuity check `Init(s0) ∧ Assume(s0)` (`exit 3`, `[structure] Result: VACUOUS (init + assume/rule is unsatisfiable)`). Every UNSAT claim is certified by `xiryu-kernel` (`exit 4`, `[structure] Result: REJECTED` on any refused proof) and every SAT witness is validated against every CNF clause and replayed concretely.
 
 | Pillar / Flag | Key Output Labels | Meaning & `--strict` Behavior |
 | :--- | :--- | :--- |

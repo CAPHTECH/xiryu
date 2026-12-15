@@ -1,10 +1,10 @@
 """Calibrate refinement against injected faults and a finite-state Python oracle."""
 
 from collections import Counter
-from contextlib import redirect_stderr, redirect_stdout
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-import io
 from itertools import product
+import os
 from pathlib import Path
 import random
 import subprocess
@@ -13,9 +13,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import xiryu  # also sets the module path for the forge
+from helpers import make_python_exe  # also puts xiryu-forge/ on sys.path
+from native_cli import native_xiryu
 import bmc_compiler as bc
-import refine
+from domain_tv import _eval_a
+import runner
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,31 +25,70 @@ EXAMPLE = ROOT / "examples/refine"
 DESIGN, REQ, MAP = ((EXAMPLE / name).read_text(encoding="utf-8") for name in ("design.xry", "requirements.xry", "map.txt"))
 
 
-def _run_refine(args):
+def _run_refine(args, env=None):
+    """The native `xiryu refine` (Issue #137 P2b: `refine` is native only; the Python `refine.py` is gone)."""
     return subprocess.run(
-        [sys.executable, str(ROOT / "xiryu.py"), "refine", *args],
-        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=False,
+        [str(native_xiryu()), "refine", *map(str, args)],
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=False, timeout=300,
+        env=None if env is None else {**os.environ, **env},
     )
 
 
-def _cli(design=DESIGN, req=REQ, mapping=MAP, extra_args=()):
+def _cli(design=DESIGN, req=REQ, mapping=MAP, extra_args=(), env=None):
     with tempfile.TemporaryDirectory() as temp:
         files = tuple(Path(temp) / n for n in ("d.xry", "r.xry", "map.txt"))
         for path, text in zip(files, (design, req, mapping)):
             path.write_text(text, encoding="utf-8")
-        return _run_refine([*extra_args, *files])
+        return _run_refine([*extra_args, *files], env=env)
 
 
-def _decisions(d, r, m):
-    design, req = bc.parse_spec(d), bc.parse_spec(r)
-    mapping = refine.parse_mapping(m, design, req)
-    results = {}
-    try:
-        for res in refine.obligations(design, req, mapping):
-            results[res.name] = res.design is None
-    except refine.VacuousDesign:
-        results["InitialState"] = False
-    return results
+def _holds(exprs, current, nxt=None) -> bool:
+    """The oracles' evaluator: every expression holds on (current, nxt) (`domain_tv._eval_a`, as the removed
+    `refine._holds` did); it is not the refinement checker under test (the native binary is)."""
+    return all(_eval_a(expr, current, nxt) for expr in exprs)
+
+
+VACUOUS = "VACUOUS"
+
+
+def _cli_outcome(res) -> str:
+    """What one native `xiryu refine` run decided: `REFINES`, the first failing obligation, or `VACUOUS`
+    (no legal initial state: exit 2, no verdict). Anything else fails the test."""
+    if res.returncode == 0 and res.stdout == "REFINES\n":
+        return "REFINES"
+    if res.returncode == 1 and res.stdout.startswith("REFINEMENT VIOLATION: "):
+        return res.stdout.splitlines()[0][len("REFINEMENT VIOLATION: "):]
+    if res.returncode == 2 and res.stdout == "" and "vacuous design: no legal initial state" in res.stderr:
+        return VACUOUS
+    raise AssertionError(f"unexpected refine outcome: exit {res.returncode}\n{res.stdout}{res.stderr}")
+
+
+def _first_failure(decisions: dict) -> str:
+    """The CLI outcome an obligation table (name -> holds, in obligation order) predicts: the CLI stops at the
+    first obligation that fails (`InitialState` False is the vacuous design, exit 2)."""
+    for name, holds in decisions.items():
+        if not holds:
+            return VACUOUS if name == "InitialState" else name
+    return "REFINES"
+
+
+def _observed_prefix(decisions: dict) -> dict:
+    """The obligations a CLI run decides observably: all of them up to and including the first failure."""
+    out = {}
+    for name, holds in decisions.items():
+        out[name] = holds
+        if not holds:
+            break
+    return out
+
+
+def _native_outcomes(jobs, extra_args=()):
+    """[(design, requirement, mapping)] -> native CLI outcomes, run in parallel."""
+    def one(job):
+        return _cli_outcome(_cli(*job, extra_args=extra_args))
+
+    with ThreadPoolExecutor(max_workers=min(16, os.cpu_count() or 1)) as pool:
+        return list(pool.map(one, jobs))
 
 
 class RefineCLI(unittest.TestCase):
@@ -154,33 +195,24 @@ class RefineCLI(unittest.TestCase):
         self.assertEqual(res.returncode, 2, res)
         self.assertIn("case is only allowed for enum mappings", res.stderr)
 
-    def test_tool_failure_and_replay_disagreement_dont_give_verdict(self):
-        argv = ["xiryu.py", "refine", *(str(EXAMPLE / n) for n in ("design.xry", "requirements.xry", "map.txt"))]
-        total_state = dict(phase="draft", manager_ok=False, finance_ok=False, returns=0)
-        for answer, message in (
-            (("REJECTED", None, None, "bad DRAT"), "no certified verdict (REJECTED)"),
-            (("SAT", [total_state], None, ""), "internal error: SAT model did not replay"),
-        ):
-            with self.subTest(answer=answer), patch.object(sys, "argv", argv), patch.object(
-                refine.runner, "_solve_and_certify", return_value=answer,
-            ), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
-                with self.assertRaises(SystemExit) as raised:
-                    xiryu.main()
-                self.assertEqual(raised.exception.code, 2)
-                self.assertEqual(out.getvalue(), "")
-                self.assertIn(message, err.getvalue())
-
-    def test_unexpected_exception_cannot_be_a_violation(self):
-        argv = ["xiryu.py", "refine", *(str(EXAMPLE / n) for n in ("design.xry", "requirements.xry", "map.txt"))]
-        with patch.object(sys, "argv", argv), patch.object(
-            refine.runner, "_solve_and_certify", side_effect=RuntimeError("unexpected fault"),
-        ), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
-            with self.assertRaises(SystemExit) as raised:
-                xiryu.main()
-        self.assertEqual(raised.exception.code, 2)
-        self.assertEqual(out.getvalue(), "")
-        self.assertIn("internal error", err.getvalue())
-        self.assertNotIn("Traceback", err.getvalue())
+    def test_rejected_proof_gives_no_verdict(self):
+        """A kernel that rejects every DRAT proof: no verdict (exit 2, empty stdout), never REFINES or a
+        violation. (The Python-internal variants, a mocked `_solve_and_certify` returning REJECTED / a
+        non-replaying SAT model / raising, went with `refine.py`, Issue #137 P2b.)"""
+        with tempfile.TemporaryDirectory() as td:
+            kernel = make_python_exe(Path(td), "reject_all", (
+                "if '--protocol' in sys.argv:\n"
+                "    print('xiryu-kernel protocol 2')\n"
+                "    sys.exit(0)\n"
+                "sys.stdin.buffer.read()\n"
+                "print('bad DRAT', file=sys.stderr)\n"
+                "sys.exit(1)\n"
+            ))
+            res = _run_refine([str(EXAMPLE / n) for n in ("design.xry", "requirements.xry", "map.txt")],
+                              env={"XIRYU_KERNEL": str(kernel)})
+        self.assertEqual(res.returncode, 2, res)
+        self.assertEqual(res.stdout, "")
+        self.assertEqual(res.stderr, "[xiryu] ERROR: refine: DRuleInit: no certified verdict (REJECTED): bad DRAT\n")
 
     def test_actionless_steps_and_stutter(self):
         design = "var p\ninit not p\ntrans next.p\nforbid false\n"
@@ -207,7 +239,6 @@ class RefineCLI(unittest.TestCase):
         self.assertIn('"matches": ["yes", "no"]', res.stdout)
 
     def test_map_trailing_hash_comments_and_line_numbers(self):
-        self.assertIs(refine.parse_refinement_map, refine.parse_mapping)
         d = "var p\nint n 0..2\ninit n==0\nrule n < 2\ntrans next.n==n\nforbid false\n"
         r = "enum e = yes | no\nint x 0..2\nvar q\nforbid false\n"
         m_ok = (
@@ -468,28 +499,26 @@ expr = "{a} and {b}"
             self.assertEqual(proc.returncode, 0, proc)
             self.assertEqual(proc.stdout, "REFINES\n")
 
-            # Verify 1-step DRAT TV is called and blocks refine on TV_FAIL
-            fake_fail = refine.domain_tv.TVResult(status=refine.domain_tv.TV_FAIL, reason="injected mismatch")
-            argv = [
-                "xiryu.py",
-                "refine",
-                "--design-domain",
-                "workflow",
-                "--req-domain",
-                "state_machine",
-                str(d_file),
-                str(r_file),
-                str(m_file),
-            ]
-            with patch.object(sys, "argv", argv), patch.object(
-                refine.domain_tv, "validate_translation", return_value=fake_fail
-            ) as tv_mock, redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
-                with self.assertRaises(SystemExit) as raised:
-                    xiryu.main()
-                self.assertEqual(raised.exception.code, 2)
-                self.assertEqual(tv_mock.call_count, 1)
-                self.assertEqual(out.getvalue(), "")
-                self.assertIn("DOMAIN MISMATCH", err.getvalue())
+            # The 1-step DRAT TV runs before refine and blocks it: with a kernel that rejects every
+            # certificate, the design's TV fails (DOMAIN MISMATCH, exit 2) and no refinement verdict is printed.
+            kernel = make_python_exe(td_p, "reject_all", (
+                "if '--protocol' in sys.argv:\n"
+                "    print('xiryu-kernel protocol 2')\n"
+                "    sys.exit(0)\n"
+                "sys.stdin.buffer.read()\n"
+                "sys.exit(1)\n"
+            ))
+            proc = _run_refine([
+                "--design-domain", "workflow", "--req-domain", "state_machine", str(d_file), str(r_file), str(m_file),
+            ], env={"XIRYU_KERNEL": str(kernel)})
+            self.assertEqual(proc.returncode, 2, proc)
+            self.assertEqual(proc.stdout, "")
+            self.assertIn(f"DOMAIN MISMATCH: 1-step translation validation failed on {d_file}", proc.stderr)
+            # The same files with the real kernel refine (the TV failure above is the kernel's, not the specs').
+            proc = _run_refine([
+                "--design-domain", "workflow", "--req-domain", "state_machine", str(d_file), str(r_file), str(m_file),
+            ])
+            self.assertEqual((proc.returncode, proc.stdout), (0, "REFINES\n"), proc)
 
     def test_python_dsfl_and_unknown_domain_errors(self):
         for flag in ("--domain", "--design-domain", "--req-domain"):
@@ -763,19 +792,40 @@ def _oracle(sizes, dl, rl, d, r, fault, *, forget_req_frame=False):
 
 class DifferentialRefine(unittest.TestCase):
     def test_finite_state_oracle(self):
+        """The independent finite-state oracle (`_oracle`, plain Python values, never the compiler) against the
+        native `xiryu refine` on generated text. The CLI stops at the first failing obligation, so each case
+        compares the oracle's first failure (or REFINES / the vacuous design) with the CLI's; the obligation
+        statistics count the obligations the CLI decided (those up to and including the first failure).
+
+        The frame check (an oracle that forgets the requirement's frame must disagree with the CLI somewhere):
+        in this corpus the frame only changes obligations behind an earlier failing DRuleStep, which the CLI
+        does not reach, so each case where the two oracles differ anywhere is also run without its
+        DRuleStep-failing design actions; those variants are compared with the oracle as well, and at least one
+        must have a different first failure under the frame-forgetting oracle."""
         seed, count = 0x51F17E, 608
-        totals, families, outcomes, broken_cases = Counter(), Counter(), Counter(), []
-        for i, (family, sizes, dl, rl, design, req, fault) in enumerate(_cases(seed, count)):
-            d, r, m = dl.render(design), rl.render(req), _map_text(dl, rl, fault)
+        totals, families, outcomes, broken_cases, frame_variants = Counter(), Counter(), Counter(), [], []
+        cases = list(_cases(seed, count))
+        texts = [(dl.render(design), rl.render(req), _map_text(dl, rl, fault))
+                 for _family, _sizes, dl, rl, design, req, fault in cases]
+        actuals = _native_outcomes(texts)
+        for i, ((family, sizes, dl, rl, design, req, fault), (d, r, m), actual) in enumerate(zip(cases, texts, actuals)):
             expected = _oracle(sizes, dl, rl, design, req, fault)
-            actual = _decisions(d, r, m)
-            self.assertEqual(actual, expected, f"seed={seed} case={i}\n{d}\n---\n{r}\n---\n{m}")
-            verdict = "REFINES" if all(actual.values()) else "VACUOUS" if "InitialState" in actual else "VIOLATION"
+            self.assertEqual(actual, _first_failure(expected), f"seed={seed} case={i}\n{d}\n---\n{r}\n---\n{m}")
+            verdict = "REFINES" if actual == "REFINES" else "VACUOUS" if actual == VACUOUS else "VIOLATION"
             totals[verdict] += 1
             families[family, verdict] += 1
-            for name, accepted in actual.items():
+            for name, accepted in _observed_prefix(expected).items():
                 outcomes[name.split("(")[0], accepted] += 1
-            if _oracle(sizes, dl, rl, design, req, fault, forget_req_frame=True) != actual:
+            if _oracle(sizes, dl, rl, design, req, fault, forget_req_frame=True) != expected:
+                kept = tuple(a for j, a in enumerate(design.actions) if expected.get(f"DRuleStep(dact{j})", True))
+                frame_variants.append((i, sizes, dl, rl, replace(design, actions=kept), req, fault))
+        variant_texts = [(dl.render(design), rl.render(req), _map_text(dl, rl, fault))
+                         for _i, _sizes, dl, rl, design, req, fault in frame_variants]
+        for (i, sizes, dl, rl, design, req, fault), (d, r, m), actual in zip(
+                frame_variants, variant_texts, _native_outcomes(variant_texts)):
+            expected = _oracle(sizes, dl, rl, design, req, fault)
+            self.assertEqual(actual, _first_failure(expected), f"frame variant of case {i}\n{d}\n---\n{r}\n---\n{m}")
+            if _first_failure(_oracle(sizes, dl, rl, design, req, fault, forget_req_frame=True)) != actual:
                 broken_cases.append(i)
         self.assertGreaterEqual(totals["REFINES"], 80)
         self.assertGreaterEqual(totals["VIOLATION"], 80)
@@ -921,9 +971,13 @@ class Phase1DeadlockFreeTest(unittest.TestCase):
         self.assertEqual(r.stdout, "REFINES\n")
 
     def test_deadlock_free_finite_state_differential_oracle(self):
+        """Explicit brute-force oracle against the native `xiryu refine --check-deadlock-free`. The CLI reports the
+        first failing obligation; before DeadlockFree only DRuleStep can fail here (the initial state is legal under
+        either rule, the map is total and the requirement has no rule, step or action), so the oracle predicts
+        DRuleStep from the same explicit states and DeadlockFree after it."""
         rng = random.Random(0xD3AD10C4)
-        req_spec = bc.parse_spec("var qa\nenum qe = s0 | s1\ninit not qa and qe==s0\nforbid false\n")
-        passed, failed = 0, 0
+        req_txt = "var qa\nenum qe = s0 | s1\ninit not qa and qe==s0\nforbid false\n"
+        passed, failed, jobs = 0, 0, []
         for case_idx in range(100):
             use_actions = case_idx % 5 != 0
             n_max = 2
@@ -960,24 +1014,6 @@ class Phase1DeadlockFreeTest(unittest.TestCase):
             d_txt = "\n".join(lines) + "\n"
             m_txt = "qa := a\nqe := case (e==s0) -> s0 | (e==s1) -> s1\n"
             d_spec = bc.parse_spec(d_txt)
-            mapping = refine.parse_mapping(m_txt, d_spec, req_spec)
-            term_ast = bc._parse_expr(term_mode, {d.name: d for d in d_spec.decls}, False, "--terminal", 1, None)
-
-            # Skip if DRuleInit/DRuleStep fails so we test DeadlockFree cleanly on valid designs,
-            # OR check exact correspondence of DeadlockFree decision when reached.
-            actual_results = list(
-                refine.obligations(
-                    d_spec,
-                    req_spec,
-                    mapping,
-                    stop_on_first=False,
-                    check_deadlock_free=True,
-                    terminal_expr=term_ast,
-                    max_states=200,
-                )
-            )
-            dl_row = next(r for r in actual_results if r.name == "DeadlockFree")
-            actual_dl_free = dl_row.design is None
 
             # Explicit brute-force oracle over all 2 * 2 * 3 = 12 states
             states = [(a, e, n) for a in (False, True) for e in ("s0", "s1") for n in (0, 1, 2)]
@@ -1001,21 +1037,37 @@ class Phase1DeadlockFreeTest(unittest.TestCase):
             def step_ok(s0, s1):
                 st0 = {"a": s0[0], "e": s0[1], "n": s0[2]}
                 st1 = {"a": s1[0], "e": s1[1], "n": s1[2]}
-                if not refine._holds(d_spec.transitions, st0, st1):
+                if not _holds(d_spec.transitions, st0, st1):
                     return False
                 if not d_spec.actions:
                     return True
-                return any(refine._holds((act.guard, act.effect), st0, st1) for act in d_spec.actions)
+                return any(_holds((act.guard, act.effect), st0, st1) for act in d_spec.actions)
+
+            def act_step(act, s0, s1):
+                st0 = {"a": s0[0], "e": s0[1], "n": s0[2]}
+                st1 = {"a": s1[0], "e": s1[1], "n": s1[2]}
+                return _holds(d_spec.transitions, st0, st1) and (act is None or _holds((act.guard, act.effect), st0, st1))
 
             legal_states = [st for st in states if legal(st)]
             expected_dl_free = all(
                 is_term(st) or any(step_ok(st, st2) for st2 in legal_states)
                 for st in legal_states
             )
-            self.assertEqual(actual_dl_free, expected_dl_free, f"case {case_idx}\n{d_txt}\nterm={term_mode}")
-            if expected_dl_free:
+            expected = "REFINES" if expected_dl_free else "DeadlockFree"
+            for act in d_spec.actions or (None,):
+                if not all(legal(t) for s in legal_states for t in states if act_step(act, s, t)):
+                    expected = f"DRuleStep({'trans' if act is None else act.name})"
+                    break
+            jobs.append(((d_txt, req_txt, m_txt), term_mode, expected))
+        actuals = []
+        with ThreadPoolExecutor(max_workers=min(16, os.cpu_count() or 1)) as pool:
+            actuals = list(pool.map(lambda job: _cli_outcome(_cli(*job[0], extra_args=(
+                "--check-deadlock-free", "--terminal", job[1], "--max-states", "200"))), jobs))
+        for case_idx, ((texts, term_mode, expected), actual) in enumerate(zip(jobs, actuals)):
+            self.assertEqual(actual, expected, f"case {case_idx}\n{texts[0]}\nterm={term_mode}")
+            if actual == "REFINES":
                 passed += 1
-            else:
+            elif actual == "DeadlockFree":
                 failed += 1
         self.assertGreater(passed, 20)
         self.assertGreater(failed, 20)
@@ -1106,10 +1158,15 @@ class Phase2RankingTest(unittest.TestCase):
             self.assertIn("SPEC ERROR", r_err.stderr)
 
     def test_ranking_finite_state_differential_oracle(self):
+        """Explicit oracle for RankNonNeg / StutterDecreases against the native `xiryu refine`. The CLI reports the
+        first failing obligation (DRuleStep(a0), DRuleStep(a1), then RankNonNeg, StutterDecreases(a0),
+        StutterDecreases(a1); the initial state is legal, the map total and the requirement has no rule or step);
+        the oracle predicts that first failure from the same explicit states. The counters count the rank
+        obligations the CLI decided."""
         rng = random.Random(0x2A4C02A1)
         req_txt = "var q\ninit q\nforbid false\n"
-        req_spec = bc.parse_spec(req_txt)
         passed_nn, failed_nn, passed_sd, failed_sd = 0, 0, 0, 0
+        jobs = []
 
         for idx in range(100):
             lo_k = rng.choice([-1, 0])
@@ -1136,38 +1193,36 @@ class Phase2RankingTest(unittest.TestCase):
             m_txt = f"q := q\nrank := k + ({offset})\n"
 
             d_spec = bc.parse_spec(d_txt)
-            mapping = refine.parse_mapping(m_txt, d_spec, req_spec)
-            results = list(refine.obligations(d_spec, req_spec, mapping, stop_on_first=False))
-            by_name = {r.name: r.design is None for r in results}
 
-            # Explicit oracle
+            # Explicit oracle, in the CLI's obligation order
             states = [(q, k) for q in (False, True) for k in range(lo_k, hi_k + 1)]
             legal = [
                 st for st in states
-                if refine._holds(d_spec.rules, {"q": st[0], "k": st[1]})
+                if _holds(d_spec.rules, {"q": st[0], "k": st[1]})
             ]
-            exp_nn = all(st[1] + offset >= 0 for st in legal)
-            self.assertEqual(by_name["RankNonNeg"], exp_nn, f"idx={idx}\n{d_txt}\n{m_txt}")
-            if exp_nn:
-                passed_nn += 1
-            else:
-                failed_nn += 1
 
+            def step(act, s0, s1):
+                return _holds((act.guard, act.effect), {"q": s0[0], "k": s0[1]}, {"q": s1[0], "k": s1[1]})
+
+            decisions = {}
             for act in d_spec.actions:
-                exp_sd = True
-                for s0 in legal:
-                    d0 = {"q": s0[0], "k": s0[1]}
-                    for s1 in legal:
-                        d1 = {"q": s1[0], "k": s1[1]}
-                        if refine._holds((act.guard, act.effect), d0, d1):
-                            if s0[0] == s1[0] and (s1[1] + offset) >= (s0[1] + offset):
-                                exp_sd = False
-                ob_name = f"StutterDecreases({act.name})"
-                self.assertEqual(by_name[ob_name], exp_sd, f"idx={idx} {ob_name}\n{d_txt}\n{m_txt}")
-                if exp_sd:
-                    passed_sd += 1
-                else:
-                    failed_sd += 1
+                decisions[f"DRuleStep({act.name})"] = all(t in legal for s0 in legal for t in states if step(act, s0, t))
+            decisions["RankNonNeg"] = all(st[1] + offset >= 0 for st in legal)
+            for act in d_spec.actions:
+                decisions[f"StutterDecreases({act.name})"] = not any(
+                    step(act, s0, s1) and s0[0] == s1[0] and (s1[1] + offset) >= (s0[1] + offset)
+                    for s0 in legal for s1 in legal
+                )
+            jobs.append(((d_txt, req_txt, m_txt), decisions))
+
+        actuals = _native_outcomes([texts for texts, _ in jobs])
+        for idx, ((texts, decisions), actual) in enumerate(zip(jobs, actuals)):
+            self.assertEqual(actual, _first_failure(decisions), f"idx={idx}\n{texts[0]}\n{texts[2]}")
+            for name, holds in _observed_prefix(decisions).items():
+                if name == "RankNonNeg":
+                    passed_nn, failed_nn = passed_nn + holds, failed_nn + (not holds)
+                elif name.startswith("StutterDecreases("):
+                    passed_sd, failed_sd = passed_sd + holds, failed_sd + (not holds)
 
         self.assertGreater(passed_nn, 15)
         self.assertGreater(failed_nn, 15)
@@ -1240,11 +1295,15 @@ class Phase3LivenessTest(unittest.TestCase):
         self.assertEqual(r_safety_req.returncode, 2, r_safety_req)
 
     def test_liveness_explicit_tarjan_fair_scc_differential_oracle(self):
+        """Explicit BFS + Tarjan fair-SCC oracle against the native `xiryu refine --check-liveness`. Every earlier
+        obligation holds by construction (no design rule, the requirement has no rule or step, the mapped initial
+        state satisfies its `init`), so the CLI's verdict is the Liveness decision."""
         rng = random.Random(0x117E55C)
-        req_ev_spec = bc.parse_spec("mode ltl_complete\nsteps 4\nvar g\ninit not g\neventually g\n")
-        req_ae_spec = bc.parse_spec("mode ltl_complete\nsteps 4\nvar tr\nvar g\ninit not tr and not g\nalways_eventually tr -> g\n")
+        req_ev_txt = "mode ltl_complete\nsteps 4\nvar g\ninit not g\neventually g\n"
+        req_ae_txt = "mode ltl_complete\nsteps 4\nvar tr\nvar g\ninit not tr and not g\nalways_eventually tr -> g\n"
 
         passed, failed = 0, 0
+        jobs = []
         for idx in range(60):
             use_ae = (idx % 2 == 1)
             # 3-state enum pc = s0 | s1 | s2, bool flag `t`
@@ -1277,29 +1336,15 @@ class Phase3LivenessTest(unittest.TestCase):
             goal_state = rng.choice(["s1", "s2"])
             if use_ae:
                 d_lines.append(f"always_eventually trig -> pc=={goal_state}")
-                req_spec = req_ae_spec
+                req_txt = req_ae_txt
                 m_txt = f"tr := trig\ng := pc=={goal_state}\n"
             else:
                 d_lines.append(f"eventually pc=={goal_state}")
-                req_spec = req_ev_spec
+                req_txt = req_ev_txt
                 m_txt = f"g := pc=={goal_state}\n"
 
             d_txt = "\n".join(d_lines) + "\n"
             d_spec = bc.parse_spec(d_txt)
-            mapping = refine.parse_mapping(m_txt, d_spec, req_spec)
-
-            res_list = list(
-                refine.obligations(
-                    d_spec,
-                    req_spec,
-                    mapping,
-                    stop_on_first=True,
-                    check_liveness=True,
-                    liveness_steps=10,
-                )
-            )
-            live_row = next(r for r in res_list if r.name == "Liveness")
-            actual_ok = live_row.design is None
 
             # Explicit BFS + Tarjan Fair-SCC oracle on concrete states (pc, trig)
             all_states = [(pc, tr) for pc in ("s0", "s1", "s2") for tr in (False, True)]
@@ -1307,10 +1352,10 @@ class Phase3LivenessTest(unittest.TestCase):
             for s in all_states:
                 st0 = {"pc": s[0], "trig": s[1]}
                 for act in d_spec.actions:
-                    if refine._holds((act.guard,), st0):
+                    if _holds((act.guard,), st0):
                         for s2 in all_states:
                             st1 = {"pc": s2[0], "trig": s2[1]}
-                            if refine._holds((act.effect,), st0, st1):
+                            if _holds((act.effect,), st0, st1):
                                 edges.append((s, s2, act.name))
 
             adj = {s: set() for s in all_states}
@@ -1349,7 +1394,7 @@ class Phase3LivenessTest(unittest.TestCase):
                     fair_ok = True
                     for jexpr in d_spec.justices:
                         if not any(
-                            refine._eval_a(jexpr, {"pc": u[0], "trig": u[1]}, {"pc": v[0], "trig": v[1]}, action=an)
+                            _eval_a(jexpr, {"pc": u[0], "trig": u[1]}, {"pc": v[0], "trig": v[1]}, action=an)
                             for (u, v, an) in comp_edges
                         ):
                             fair_ok = False
@@ -1366,7 +1411,11 @@ class Phase3LivenessTest(unittest.TestCase):
                 trig_bad = {s for s in reach if s[1] and s[0] != goal_state}
                 expected_ok = not has_fair_bad_cycle(trig_bad, bad)
 
-            self.assertEqual(actual_ok, expected_ok, f"idx={idx}\n{d_txt}\nactual={actual_ok}, exp={expected_ok}")
+            jobs.append(((d_txt, req_txt, m_txt), expected_ok))
+
+        actuals = _native_outcomes([texts for texts, _ in jobs], extra_args=("--check-liveness", "--liveness-steps", "10"))
+        for idx, ((texts, expected_ok), actual) in enumerate(zip(jobs, actuals)):
+            self.assertEqual(actual, "REFINES" if expected_ok else "Liveness", f"idx={idx}\n{texts[0]}")
             if expected_ok:
                 passed += 1
             else:

@@ -87,6 +87,25 @@ def run_cli(*args: str, env: dict | None = None, timeout: int = 120) -> subproce
     )
 
 
+def run_xiryu(*args: str, env: dict | None = None, timeout: int = 120, cwd: Path | str = REPO,
+              input: str | None = None) -> subprocess.CompletedProcess:
+    """Run the native `xiryu` binary (`xiryu-forge-rs/target/{release,debug}/xiryu`) like `run_cli` runs
+    `python3 xiryu.py`: for the commands the native binary runs itself (Issue #137 P2b removed them from
+    xiryu.py). A binary that is not built fails the test (AssertionError), it is never skipped."""
+    from native_cli import native_xiryu
+
+    return subprocess.run(
+        [str(native_xiryu()), *args],
+        cwd=str(cwd),
+        env=env if env is not None else os.environ.copy(),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=timeout,
+        input=input if input is not None else "",
+    )
+
+
 def result_line(stdout: str, prefix: str = "[xiryu] Result: ") -> str | None:
     for line in stdout.splitlines():
         if line.startswith(prefix):

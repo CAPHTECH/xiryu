@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import CLI, EXAMPLES, KERNEL_BIN, TT_BIN, cadical_path, requires_cadical, requires_kernel, requires_tt, result_line
+from helpers import CLI, EXAMPLES, KERNEL_BIN, TT_BIN, cadical_path, requires_cadical, requires_kernel, requires_tt, result_line, run_xiryu
 
 STALE = "[xiryu] ERROR: kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build"
 
@@ -100,6 +100,15 @@ class ProtocolHarness(unittest.TestCase):
             os.chdir(old)
         return cm.exception.code, out.getvalue(), err.getvalue()
 
+    def run_native(self, argv, cwd: Path, kernel=None, tt=None, solver=None):
+        """The same for the native `xiryu` (meta / forge / prove are native only, Issue #137 P2b): the kernels and
+        the solver go in through XIRYU_KERNEL / XIRYU_TT / XIRYU_CADICAL."""
+        env = {**os.environ, "XIRYU_KERNEL": str(kernel or KERNEL_BIN), "XIRYU_TT": str(tt or TT_BIN)}
+        if solver:
+            env["XIRYU_CADICAL"] = solver
+        p = run_xiryu(*argv, env=env, cwd=cwd)
+        return p.returncode, p.stdout, p.stderr
+
     def assert_stale(self, code, out, err):
         self.assertEqual(code, 2, out + err)
         self.assertNotIn("VERIFIED", out)
@@ -155,13 +164,13 @@ class StaleDratKernelTest(ProtocolHarness):
 
     def test_meta_with_legacy_kernel(self):
         (self.work / "-").write_text(EMPTY_CLAUSE_CNF)
-        code, out, err = self.run_main(["meta", self.spec(VERIFIED_SPEC)], self.work, kernel=self.legacy)
+        code, out, err = self.run_native(["meta", self.spec(VERIFIED_SPEC)], self.work, kernel=self.legacy)
         self.assert_stale(code, out, err)
 
     def test_forge_with_legacy_kernel(self):
         (self.work / "-").write_text(EMPTY_CLAUSE_CNF)
         llm = write_exe(self.tmp / "llm.sh", f"#!/bin/sh\ncat > /dev/null\nprintf '%s' '{GOOD_FORGE_SPEC}'\n")
-        code, out, err = self.run_main(
+        code, out, err = self.run_native(
             ["forge", str(EXAMPLES / "poc_approval/requirements.md"), "-o", str(self.tmp / "g.xry"),
              "--llm-cmd", str(llm)],
             self.work, kernel=self.legacy)
@@ -212,17 +221,18 @@ class StaleTtTest(ProtocolHarness):
             proof = EXAMPLES / "poc_theorem/add_zero.xrytt"
             # the old binary would open `--protocol` as a proof and print QED lines
             (work / "--protocol").write_bytes(proof.read_bytes())
-            code, out, err = self.run_main(["prove", str(proof)], work, tt=legacy)
+            code, out, err = self.run_native(["prove", str(proof)], work, tt=legacy)
             self.assert_stale(code, out, err)
             (work / "--protocol").unlink()
-            code, out, err = self.run_main(["prove", str(proof)], work, tt=legacy)
+            code, out, err = self.run_native(["prove", str(proof)], work, tt=legacy)
             self.assert_stale(code, out, err)
 
 
 @unittest.skipIf(os.name == "nt", "POSIX shell kernel stubs")
 class StaleMessageParityTest(unittest.TestCase):
     """Issue #75: the native binary words a stale kernel like xiryu.py (`gave exit 0 and '...'`), not with Rust
-    Debug text (`gave exit Some(0)`), for both `xiryu-kernel` (`check`) and `xiryu-tt` (`prove`)."""
+    Debug text (`gave exit Some(0)`), for both `xiryu-kernel` (`check`) and `xiryu-tt` (`prove`). `prove` is native
+    only since Issue #137 P2b, so its message is checked against the expected text alone."""
 
     def test_native_and_python_messages_match(self):
         import subprocess
@@ -249,10 +259,12 @@ class StaleMessageParityTest(unittest.TestCase):
                         name: subprocess.run([*exe, *argv], capture_output=True, text=True, encoding="utf-8", env=env,
                                              timeout=120)
                         for name, exe in (("python", [sys.executable, str(CLI)]), ("native", [str(native)]))
+                        if name == "native" or argv[0] != "prove"
                     }
                     with self.subTest(tool=tool, path=path):
                         want = (f"{STALE} ({stub.resolve()}: `--protocol` gave exit 0 and '{tool} protocol 1', "
                                 f"expected '{tool} protocol 2')\n")
+                        self.assertIn("native", runs)
                         for name, r in runs.items():
                             self.assertEqual((name, r.returncode, r.stdout, r.stderr), (name, 2, "", want))
 

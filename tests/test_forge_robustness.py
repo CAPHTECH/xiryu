@@ -33,10 +33,8 @@ import bmc_compiler as bc  # noqa: E402
 import declarative_domain as dd  # noqa: E402
 import domain_engine  # noqa: E402
 import domain_tv  # noqa: E402
-import refine  # noqa: E402
 import runner  # noqa: E402
 import rust_bridge  # noqa: E402
-import structure_audit  # noqa: E402
 from runner import ToolError, ToolNotFoundError, XiryuError, verify_text  # noqa: E402
 
 
@@ -74,6 +72,40 @@ def _native_xiryu() -> Path:
 def run_native(*args: str, env: dict | None = None, cwd: Path = REPO) -> subprocess.CompletedProcess:
     return subprocess.run([str(_native_xiryu()), *args], cwd=cwd, env=env if env is not None else os.environ.copy(),
                           capture_output=True, text=True, encoding="utf-8", timeout=120)
+
+
+def _run_native_refine(args, env: dict | None = None) -> subprocess.CompletedProcess:
+    """The native `xiryu refine ARGS` (`refine` is native only since Issue #137 P2b); `env` adds to os.environ."""
+    return run_native("refine", *map(str, args), env={**os.environ, **(env or {})})
+
+
+def _native_refine(d_txt: str, r_txt: str, m_txt: str, extra=(), env: dict | None = None) -> subprocess.CompletedProcess:
+    with tempfile.TemporaryDirectory() as td:
+        files = [Path(td) / n for n in ("d.xry", "r.xry", "map.txt")]
+        for path, text in zip(files, (d_txt, r_txt, m_txt)):
+            path.write_text(text, encoding="utf-8")
+        return _run_native_refine([*extra, *files], env=env)
+
+
+def _refine_outcome(p: subprocess.CompletedProcess) -> str:
+    """`REFINES`, the first failing obligation, or `VACUOUS` (exit 2, no verdict) of one native refine run."""
+    if p.returncode == 0 and p.stdout == "REFINES\n":
+        return "REFINES"
+    if p.returncode == 1 and p.stdout.startswith("REFINEMENT VIOLATION: "):
+        return p.stdout.splitlines()[0][len("REFINEMENT VIOLATION: "):]
+    if p.returncode == 2 and p.stdout == "" and "vacuous design: no legal initial state" in p.stderr:
+        return "VACUOUS"
+    raise AssertionError(f"unexpected refine outcome: exit {p.returncode}\n{p.stdout}{p.stderr}")
+
+
+def _refine_first_failure(rows, vacuous: bool = False) -> str:
+    """The CLI outcome of a pinned stop-on-first obligation table (rows of `[name, holds, ...]`)."""
+    if vacuous:
+        return "VACUOUS"
+    for row in rows:
+        if not row[1]:
+            return row[0]
+    return "REFINES"
 
 
 # ---- pinned results (what the Python and the Rust forge both gave before Phase 1b)
@@ -136,22 +168,42 @@ EXPECTED_PACKED = {'aflow viol / explore': ('VIOLATION', 12, 1525),
  '65 bools (Vec fallback) / explore': ('VIOLATION', 2, 6),
  '65 bools (Vec fallback) / explore_induction': ('VIOLATION', 2, 6),
  '65 bools (Vec fallback) / explore_ltl': ('VACUOUS', None, 8)}
-EXPECTED_REFINE = {'pass / stop=False': ([['DRuleInit', True],
-                        ['DRuleStep(send)', True],
-                        ['DRuleStep(manager_pass)', True],
-                        ['DRuleStep(send_back)', True],
-                        ['DRuleStep(finance_pass)', True],
-                        ['DRuleStep(pay)', True],
-                        ['MapTotal', True],
-                        ['Init', True],
-                        ['Rule', True],
-                        ['Step(send)', True],
-                        ['Step(manager_pass)', True],
-                        ['Step(send_back)', True],
-                        ['Step(finance_pass)', True],
-                        ['Step(pay)', True]],
-                       False),
- 'pass / stop=True': ([['DRuleInit', True],
+EXPECTED_REFINE = {'bad drule init': ([['DRuleInit', False]], False),
+ 'drop rule': ([['DRuleInit', True],
+                ['DRuleStep(send)', True],
+                ['DRuleStep(manager_pass)', True],
+                ['DRuleStep(send_back)', True],
+                ['DRuleStep(finance_pass)', True],
+                ['DRuleStep(pay)', True],
+                ['MapTotal', True],
+                ['Init', True],
+                ['Rule', False]],
+               False),
+ 'enum gap': ([['DRuleInit', True],
+               ['DRuleStep(send)', True],
+               ['DRuleStep(manager_pass)', True],
+               ['DRuleStep(send_back)', True],
+               ['DRuleStep(finance_pass)', True],
+               ['DRuleStep(pay)', True],
+               ['MapTotal', False]],
+              False),
+ 'pass': ([['DRuleInit', True],
+           ['DRuleStep(send)', True],
+           ['DRuleStep(manager_pass)', True],
+           ['DRuleStep(send_back)', True],
+           ['DRuleStep(finance_pass)', True],
+           ['DRuleStep(pay)', True],
+           ['MapTotal', True],
+           ['Init', True],
+           ['Rule', True],
+           ['Step(send)', True],
+           ['Step(manager_pass)', True],
+           ['Step(send_back)', True],
+           ['Step(finance_pass)', True],
+           ['Step(pay)', True]],
+          False),
+ 'vacuous design': ([['DRuleInit', True]], True),
+ 'weaken pay guard': ([['DRuleInit', True],
                        ['DRuleStep(send)', True],
                        ['DRuleStep(manager_pass)', True],
                        ['DRuleStep(send_back)', True],
@@ -164,83 +216,8 @@ EXPECTED_REFINE = {'pass / stop=False': ([['DRuleInit', True],
                        ['Step(manager_pass)', True],
                        ['Step(send_back)', True],
                        ['Step(finance_pass)', True],
-                       ['Step(pay)', True]],
-                      False),
- 'weaken pay guard / stop=False': ([['DRuleInit', True],
-                                    ['DRuleStep(send)', True],
-                                    ['DRuleStep(manager_pass)', True],
-                                    ['DRuleStep(send_back)', True],
-                                    ['DRuleStep(finance_pass)', True],
-                                    ['DRuleStep(pay)', True],
-                                    ['MapTotal', True],
-                                    ['Init', True],
-                                    ['Rule', True],
-                                    ['Step(send)', True],
-                                    ['Step(manager_pass)', True],
-                                    ['Step(send_back)', True],
-                                    ['Step(finance_pass)', True],
-                                    ['Step(pay)', False]],
-                                   False),
- 'weaken pay guard / stop=True': ([['DRuleInit', True],
-                                   ['DRuleStep(send)', True],
-                                   ['DRuleStep(manager_pass)', True],
-                                   ['DRuleStep(send_back)', True],
-                                   ['DRuleStep(finance_pass)', True],
-                                   ['DRuleStep(pay)', True],
-                                   ['MapTotal', True],
-                                   ['Init', True],
-                                   ['Rule', True],
-                                   ['Step(send)', True],
-                                   ['Step(manager_pass)', True],
-                                   ['Step(send_back)', True],
-                                   ['Step(finance_pass)', True],
-                                   ['Step(pay)', False]],
-                                  False),
- 'drop rule / stop=False': ([['DRuleInit', True],
-                             ['DRuleStep(send)', True],
-                             ['DRuleStep(manager_pass)', True],
-                             ['DRuleStep(send_back)', True],
-                             ['DRuleStep(finance_pass)', True],
-                             ['DRuleStep(pay)', True],
-                             ['MapTotal', True],
-                             ['Init', True],
-                             ['Rule', False],
-                             ['Step(send)', True],
-                             ['Step(manager_pass)', True],
-                             ['Step(send_back)', True],
-                             ['Step(finance_pass)', True],
-                             ['Step(pay)', True]],
-                            False),
- 'drop rule / stop=True': ([['DRuleInit', True],
-                            ['DRuleStep(send)', True],
-                            ['DRuleStep(manager_pass)', True],
-                            ['DRuleStep(send_back)', True],
-                            ['DRuleStep(finance_pass)', True],
-                            ['DRuleStep(pay)', True],
-                            ['MapTotal', True],
-                            ['Init', True],
-                            ['Rule', False]],
-                           False),
- 'enum gap / stop=False': ([['DRuleInit', True],
-                            ['DRuleStep(send)', True],
-                            ['DRuleStep(manager_pass)', True],
-                            ['DRuleStep(send_back)', True],
-                            ['DRuleStep(finance_pass)', True],
-                            ['DRuleStep(pay)', True],
-                            ['MapTotal', False]],
-                           False),
- 'enum gap / stop=True': ([['DRuleInit', True],
-                           ['DRuleStep(send)', True],
-                           ['DRuleStep(manager_pass)', True],
-                           ['DRuleStep(send_back)', True],
-                           ['DRuleStep(finance_pass)', True],
-                           ['DRuleStep(pay)', True],
-                           ['MapTotal', False]],
-                          False),
- 'bad drule init / stop=False': ([['DRuleInit', False]], False),
- 'bad drule init / stop=True': ([['DRuleInit', False]], False),
- 'vacuous design / stop=False': ([['DRuleInit', True]], True),
- 'vacuous design / stop=True': ([['DRuleInit', True]], True)}
+                       ['Step(pay)', False]],
+                      False)}
 EXPECTED_STRUCTURE = {0: ['FAIL',
      1,
      ['[structure] Spec: <REPO>/examples/declarative/peterson_safety.dsl (domain: '
@@ -406,149 +383,76 @@ EXPECTED_STRUCTURE = {0: ['FAIL',
       '  DEADLOCK state: {<S>}',
       '  TRAP SCC (1-state non-terminal deadlock): [{<S>}]',
       '[structure] Result: PASS']]}
-EXPECTED_REFINE_PHASES = {'rank_conv / stop=False': [['DRuleInit', True, None, False],
-                            ['DRuleStep(dec)', True, None, False],
-                            ['DRuleStep(finish)', True, None, False],
-                            ['MapTotal', True, None, False],
-                            ['Init', True, None, False],
-                            ['Rule', True, None, False],
-                            ['Step(dec)', True, None, False],
-                            ['Step(finish)', True, None, False],
-                            ['RankNonNeg', True, None, False],
-                            ['StutterDecreases(dec)', True, None, False],
-                            ['StutterDecreases(finish)', True, None, False],
-                            ['DeadlockFree', False, None, False]],
- 'rank_conv / stop=True': [['DRuleInit', True, None, False],
-                           ['DRuleStep(dec)', True, None, False],
-                           ['DRuleStep(finish)', True, None, False],
-                           ['MapTotal', True, None, False],
-                           ['Init', True, None, False],
-                           ['Rule', True, None, False],
-                           ['Step(dec)', True, None, False],
-                           ['Step(finish)', True, None, False],
-                           ['RankNonNeg', True, None, False],
-                           ['StutterDecreases(dec)', True, None, False],
-                           ['StutterDecreases(finish)', True, None, False],
-                           ['DeadlockFree', False, None, False]],
- 'rank_spin / stop=False': [['DRuleInit', True, None, False],
-                            ['DRuleStep(dec)', True, None, False],
-                            ['DRuleStep(finish)', True, None, False],
-                            ['MapTotal', True, None, False],
-                            ['Init', True, None, False],
-                            ['Rule', True, None, False],
-                            ['Step(dec)', True, None, False],
-                            ['Step(finish)', True, None, False],
-                            ['RankNonNeg', True, None, False],
-                            ['StutterDecreases(dec)', False, '<model>', False],
-                            ['StutterDecreases(finish)', True, None, False]],
- 'rank_spin / stop=True': [['DRuleInit', True, None, False],
-                           ['DRuleStep(dec)', True, None, False],
-                           ['DRuleStep(finish)', True, None, False],
-                           ['MapTotal', True, None, False],
-                           ['Init', True, None, False],
-                           ['Rule', True, None, False],
-                           ['Step(dec)', True, None, False],
-                           ['Step(finish)', True, None, False],
-                           ['RankNonNeg', True, None, False],
-                           ['StutterDecreases(dec)', False, '<model>', False]],
- 'rank_neg / stop=False': [['DRuleInit', True, None, False],
-                           ['DRuleStep(dec)', True, None, False],
-                           ['DRuleStep(finish)', True, None, False],
-                           ['MapTotal', True, None, False],
-                           ['Init', True, None, False],
-                           ['Rule', True, None, False],
-                           ['Step(dec)', True, None, False],
-                           ['Step(finish)', True, None, False],
-                           ['RankNonNeg', False, '<model>', False],
-                           ['StutterDecreases(dec)', True, None, False],
-                           ['StutterDecreases(finish)', True, None, False]],
- 'rank_neg / stop=True': [['DRuleInit', True, None, False],
-                          ['DRuleStep(dec)', True, None, False],
-                          ['DRuleStep(finish)', True, None, False],
-                          ['MapTotal', True, None, False],
-                          ['Init', True, None, False],
-                          ['Rule', True, None, False],
-                          ['Step(dec)', True, None, False],
-                          ['Step(finish)', True, None, False],
-                          ['RankNonNeg', False, '<model>', False]],
- 'rank_multivar / stop=False': [['DRuleInit', True, None, False],
-                                ['DRuleStep(dec_a)', True, None, False],
-                                ['DRuleStep(dec_b)', True, None, False],
-                                ['DRuleStep(finish)', True, None, False],
-                                ['MapTotal', True, None, False],
-                                ['Init', True, None, False],
-                                ['Rule', True, None, False],
-                                ['Step(dec_a)', True, None, False],
-                                ['Step(dec_b)', True, None, False],
-                                ['Step(finish)', True, None, False],
-                                ['RankNonNeg', True, None, False],
-                                ['StutterDecreases(dec_a)', True, None, False],
-                                ['StutterDecreases(dec_b)', True, None, False],
-                                ['StutterDecreases(finish)', True, None, False],
-                                ['DeadlockFree', True, None, False]],
- 'rank_multivar / stop=True': [['DRuleInit', True, None, False],
-                               ['DRuleStep(dec_a)', True, None, False],
-                               ['DRuleStep(dec_b)', True, None, False],
-                               ['DRuleStep(finish)', True, None, False],
-                               ['MapTotal', True, None, False],
-                               ['Init', True, None, False],
-                               ['Rule', True, None, False],
-                               ['Step(dec_a)', True, None, False],
-                               ['Step(dec_b)', True, None, False],
-                               ['Step(finish)', True, None, False],
-                               ['RankNonNeg', True, None, False],
-                               ['StutterDecreases(dec_a)', True, None, False],
-                               ['StutterDecreases(dec_b)', True, None, False],
-                               ['StutterDecreases(finish)', True, None, False],
-                               ['DeadlockFree', True, None, False]],
- 'liveness_ok / stop=False': [['DRuleInit', True, None, False],
-                              ['DRuleStep(spin)', True, None, False],
-                              ['DRuleStep(go)', True, None, False],
-                              ['DRuleStep(done_stay)', True, None, False],
-                              ['MapTotal', True, None, False],
-                              ['Init', True, None, False],
-                              ['Rule', True, None, False],
-                              ['Step(spin)', True, None, False],
-                              ['Step(go)', True, None, False],
-                              ['Step(done_stay)', True, None, False],
-                              ['DeadlockFree', True, None, False],
-                              ['Liveness', True, None, False]],
- 'liveness_ok / stop=True': [['DRuleInit', True, None, False],
-                             ['DRuleStep(spin)', True, None, False],
-                             ['DRuleStep(go)', True, None, False],
-                             ['DRuleStep(done_stay)', True, None, False],
-                             ['MapTotal', True, None, False],
-                             ['Init', True, None, False],
-                             ['Rule', True, None, False],
-                             ['Step(spin)', True, None, False],
-                             ['Step(go)', True, None, False],
-                             ['Step(done_stay)', True, None, False],
-                             ['DeadlockFree', True, None, False],
-                             ['Liveness', True, None, False]],
- 'liveness_bad / stop=False': [['DRuleInit', True, None, False],
-                               ['DRuleStep(spin)', True, None, False],
-                               ['DRuleStep(go)', True, None, False],
-                               ['DRuleStep(done_stay)', True, None, False],
-                               ['MapTotal', True, None, False],
-                               ['Init', True, None, False],
-                               ['Rule', True, None, False],
-                               ['Step(spin)', True, None, False],
-                               ['Step(go)', True, None, False],
-                               ['Step(done_stay)', True, None, False],
-                               ['DeadlockFree', True, None, False],
-                               ['Liveness', False, None, True]],
- 'liveness_bad / stop=True': [['DRuleInit', True, None, False],
-                              ['DRuleStep(spin)', True, None, False],
-                              ['DRuleStep(go)', True, None, False],
-                              ['DRuleStep(done_stay)', True, None, False],
-                              ['MapTotal', True, None, False],
-                              ['Init', True, None, False],
-                              ['Rule', True, None, False],
-                              ['Step(spin)', True, None, False],
-                              ['Step(go)', True, None, False],
-                              ['Step(done_stay)', True, None, False],
-                              ['DeadlockFree', True, None, False],
-                              ['Liveness', False, None, True]]}
+EXPECTED_REFINE_PHASES = {'liveness_bad': [['DRuleInit', True, None, False],
+                  ['DRuleStep(spin)', True, None, False],
+                  ['DRuleStep(go)', True, None, False],
+                  ['DRuleStep(done_stay)', True, None, False],
+                  ['MapTotal', True, None, False],
+                  ['Init', True, None, False],
+                  ['Rule', True, None, False],
+                  ['Step(spin)', True, None, False],
+                  ['Step(go)', True, None, False],
+                  ['Step(done_stay)', True, None, False],
+                  ['DeadlockFree', True, None, False],
+                  ['Liveness', False, None, True]],
+ 'liveness_ok': [['DRuleInit', True, None, False],
+                 ['DRuleStep(spin)', True, None, False],
+                 ['DRuleStep(go)', True, None, False],
+                 ['DRuleStep(done_stay)', True, None, False],
+                 ['MapTotal', True, None, False],
+                 ['Init', True, None, False],
+                 ['Rule', True, None, False],
+                 ['Step(spin)', True, None, False],
+                 ['Step(go)', True, None, False],
+                 ['Step(done_stay)', True, None, False],
+                 ['DeadlockFree', True, None, False],
+                 ['Liveness', True, None, False]],
+ 'rank_conv': [['DRuleInit', True, None, False],
+               ['DRuleStep(dec)', True, None, False],
+               ['DRuleStep(finish)', True, None, False],
+               ['MapTotal', True, None, False],
+               ['Init', True, None, False],
+               ['Rule', True, None, False],
+               ['Step(dec)', True, None, False],
+               ['Step(finish)', True, None, False],
+               ['RankNonNeg', True, None, False],
+               ['StutterDecreases(dec)', True, None, False],
+               ['StutterDecreases(finish)', True, None, False],
+               ['DeadlockFree', False, None, False]],
+ 'rank_multivar': [['DRuleInit', True, None, False],
+                   ['DRuleStep(dec_a)', True, None, False],
+                   ['DRuleStep(dec_b)', True, None, False],
+                   ['DRuleStep(finish)', True, None, False],
+                   ['MapTotal', True, None, False],
+                   ['Init', True, None, False],
+                   ['Rule', True, None, False],
+                   ['Step(dec_a)', True, None, False],
+                   ['Step(dec_b)', True, None, False],
+                   ['Step(finish)', True, None, False],
+                   ['RankNonNeg', True, None, False],
+                   ['StutterDecreases(dec_a)', True, None, False],
+                   ['StutterDecreases(dec_b)', True, None, False],
+                   ['StutterDecreases(finish)', True, None, False],
+                   ['DeadlockFree', True, None, False]],
+ 'rank_neg': [['DRuleInit', True, None, False],
+              ['DRuleStep(dec)', True, None, False],
+              ['DRuleStep(finish)', True, None, False],
+              ['MapTotal', True, None, False],
+              ['Init', True, None, False],
+              ['Rule', True, None, False],
+              ['Step(dec)', True, None, False],
+              ['Step(finish)', True, None, False],
+              ['RankNonNeg', False, '<model>', False]],
+ 'rank_spin': [['DRuleInit', True, None, False],
+               ['DRuleStep(dec)', True, None, False],
+               ['DRuleStep(finish)', True, None, False],
+               ['MapTotal', True, None, False],
+               ['Init', True, None, False],
+               ['Rule', True, None, False],
+               ['Step(dec)', True, None, False],
+               ['Step(finish)', True, None, False],
+               ['RankNonNeg', True, None, False],
+               ['StutterDecreases(dec)', False, '<model>', False]]}
 EXPECTED_TV_OBLIGATIONS = ['Init',
  'Assume',
  'Trans(p0_req)',
@@ -1311,36 +1215,25 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
             ),
         ]
 
-        def _collect(d_txt: str, r_txt: str, m_txt: str, stop_on_first: bool) -> tuple[list[tuple[str, bool]], bool]:
-            d = bc.parse_spec(d_txt)
-            r = bc.parse_spec(r_txt)
-            mp = refine.parse_mapping(m_txt, d, r)
-            rows = []
-            vac = False
-            try:
-                for res in refine.obligations(d, r, mp, stop_on_first=stop_on_first):
-                    rows.append((res.name, res.design is None))
-            except refine.VacuousDesign:
-                vac = True
-            return rows, vac
-
         for name, d_txt, r_txt, m_txt in cases:
-            for stop in (False, True):
-                with self.subTest(case=name, stop_on_first=stop):
-                    rows, vac = _collect(d_txt, r_txt, m_txt, stop)
-                    self.assertEqual(([list(r) for r in rows], vac), EXPECTED_REFINE[f"{name} / stop={stop}"])
+            with self.subTest(case=name):
+                rows, vac = EXPECTED_REFINE[name]
+                p = _native_refine(d_txt, r_txt, m_txt)
+                self.assertEqual(_refine_outcome(p), _refine_first_failure(rows, vac), p.stdout + p.stderr)
 
     @requires_kernel
     @requires_cadical
     @requires_rust_forge
-    def test_refine_spy_kernel_selective_rejection_and_malformed(self) -> None:
+    def test_refine_spy_kernel_selective_rejection(self) -> None:
+        """Every refine obligation of the approval example is certified by the kernel: a spy kernel sees one call
+        per obligation (all UNSAT; the initial-state check is SAT), and rejecting only the first (DRuleInit)
+        gives no verdict (exit 2). Through the native `xiryu refine`; the malformed-payload cases of the removed
+        Python bridge (`rust_bridge.refine_obligations_rust`, Issue #137 P2b) have no counterpart."""
         ref_dir = EXAMPLES / "refine"
-        d = bc.parse_spec((ref_dir / "design.xry").read_text(encoding="utf-8"))
-        r = bc.parse_spec((ref_dir / "requirements.xry").read_text(encoding="utf-8"))
-        mp = refine.parse_mapping((ref_dir / "map.txt").read_text(encoding="utf-8"), d, r)
-        real_kernel = runner.KERNEL_BIN
+        files = [ref_dir / n for n in ("design.xry", "requirements.xry", "map.txt")]
+        real_kernel = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
 
-        with tempfile.TemporaryDirectory() as td, _backend("rust"):
+        with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             spy_log = td_p / "refine_spy.txt"
             spy_kern = td_p / "spy_kern.py"
@@ -1358,19 +1251,13 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
                 encoding="utf-8",
             )
             spy_kern.chmod(0o755)
-            old_k = runner.KERNEL_BIN
-            try:
-                runner.KERNEL_BIN = spy_kern
-                runner._protocol_ok.clear()
-                res_list = list(refine.obligations(d, r, mp, stop_on_first=False))
-                self.assertTrue(all(x.design is None for x in res_list))
-                logged = spy_log.read_text(encoding="utf-8").splitlines()
-                # All refine obligations are UNSAT (and InitialState is SAT, so 1 kernel call per UNSAT obligation).
-                self.assertEqual(len(logged), len(res_list))
-                self.assertGreaterEqual(len(logged), 10)
-            finally:
-                runner.KERNEL_BIN = old_k
-                runner._protocol_ok.clear()
+            p = _run_native_refine(files, env={"XIRYU_KERNEL": str(spy_kern)})
+            self.assertEqual((p.returncode, p.stdout), (0, "REFINES\n"), p.stderr)
+            logged = spy_log.read_text(encoding="utf-8").splitlines()
+            # All refine obligations are UNSAT (and InitialState is SAT, so 1 kernel call per UNSAT obligation).
+            rows, _vac = EXPECTED_REFINE["pass"]
+            self.assertEqual(len(logged), len(rows))
+            self.assertGreaterEqual(len(logged), 10)
 
             # Selective rejection on ONLY the first UNSAT header (DRuleInit) while delegating all others.
             first_hdr = logged[0]
@@ -1391,35 +1278,10 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
                 encoding="utf-8",
             )
             sel_kern.chmod(0o755)
-            try:
-                runner.KERNEL_BIN = sel_kern
-                runner._protocol_ok.clear()
-                with self.assertRaises(ToolError) as ctx:
-                    list(refine.obligations(d, r, mp))
-                self.assertIn("REJECTED", str(ctx.exception))
-            finally:
-                runner.KERNEL_BIN = old_k
-                runner._protocol_ok.clear()
-
-        # Malformed Rust refine payloads fail closed with XiryuError.
-        bad_payloads = [
-            {"status": "BOGUS", "vacuous": False, "results": []},
-            {"status": "OK", "vacuous": False, "results": []},
-            {"status": "OK", "vacuous": False, "results": [{"name": "Wrong", "status": "UNSAT"}]},
-            {"status": "OK", "vacuous": False, "init_state": None, "results": [{"name": "DRuleInit", "status": "UNSAT"}]},
-            # Mid-list SAT followed by truncated list when stop_on_first=False must also fail closed.
-            {
-                "status": "OK",
-                "vacuous": False,
-                "init_state": {de.name: (False if de.kind == "bool" else de.values[0]) for de in d.decls},
-                "results": [{"name": "DRuleInit", "status": "UNSAT"}, {"name": "DRuleStep(send)", "status": "SAT", "trace": []}],
-            },
-        ]
-        with _backend("rust"):
-            for p in bad_payloads:
-                with mock.patch.object(rust_bridge, "_invoke_forge", return_value=p):
-                    with self.assertRaises(XiryuError):
-                        list(refine.obligations(d, r, mp, stop_on_first=False))
+            p = _run_native_refine(files, env={"XIRYU_KERNEL": str(sel_kern)})
+            self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+            self.assertIn("REJECTED", p.stderr)
+            self.assertIn("simulated first-obligation rejection", p.stderr)
 
     @requires_kernel
     @requires_cadical
@@ -1456,24 +1318,34 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
             nd_p = Path(td) / "nd_dl.xry"
             nd_p.write_text(nondet_dl_spec, encoding="utf-8")
 
+            # The native `xiryu structure` (the Python `structure_audit.audit_structure` these rows were pinned on is
+            # gone since Issue #137 P2c; the CLI printed exactly its lines).
             queries = [
-                (EXAMPLES / "declarative" / "peterson_safety.dsl", {"domain": str(EXAMPLES / "declarative" / "peterson_dsl.toml"), "symmetries": ["pc0:pc1,flag0:flag1"]}),
-                (sp, {"max_states": 500, "monotones": ["c"], "conserves": ["c"]}),
-                (sp, {"max_states": 2, "strict": True}),
-                (nd_p, {"max_states": 500}),
+                (EXAMPLES / "declarative" / "peterson_safety.dsl",
+                 ["--domain", str(EXAMPLES / "declarative" / "peterson_dsl.toml"), "--symmetry", "pc0:pc1,flag0:flag1"]),
+                (sp, ["--max-states", "500", "--monotone", "c", "--conserve", "c"]),
+                (sp, ["--max-states", "2", "--strict"]),
+                (nd_p, ["--max-states", "500"]),
             ]
-            for i, (path, kw) in enumerate(queries):
-                with self.subTest(path=path.name, kw=kw):
-                    rs_res = structure_audit.audit_structure(path, **kw)
+            for i, (path, extra) in enumerate(queries):
+                with self.subTest(path=path.name, args=extra):
+                    p = run_native("structure", *extra, str(path))
                     # The checkout and the temporary directory differ per machine (CI: /home/runner/work/...).
-                    got = [rs_res.status, rs_res.exit_code,
-                           [_mask_model(ln.replace(td, "<TMP>").replace(str(REPO), "<REPO>")) for ln in rs_res.lines]]
-                    self.assertEqual(got, EXPECTED_STRUCTURE[i])
+                    got = [result_line(p.stdout, "[structure] Result: "), p.returncode,
+                           [_mask_model(ln.replace(td, "<TMP>").replace(str(REPO), "<REPO>"))
+                            for ln in p.stdout.splitlines()]]
+                    self.assertEqual(got, EXPECTED_STRUCTURE[i], p.stderr)
+                    self.assertEqual(p.stderr, "")
 
     @requires_kernel
     @requires_cadical
     @requires_rust_forge
     def test_structure_spy_kernel_selective_rejection_and_lying_solver(self) -> None:
+        """Every UNSAT claim of the native `xiryu structure` goes through the kernel: a spy kernel sees the calls,
+        and rejecting one of them (the 2nd, or the last) or a kernel that exits 0 without VERIFIED gives REJECTED
+        (exit 4). The batch op `solve_cnf_batch` of the forge worker (threads 1 and 8) and its lying-solver check
+        are driven through `rust_bridge._invoke_forge`, since the Python client `solve_cnf_batch_rust` left with
+        structure_audit.py (Issue #137 P2c)."""
         spec_txt = (
             "mode bmc\n"
             "steps 1\n"
@@ -1486,11 +1358,15 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
         )
         real_kernel = runner.KERNEL_BIN
         real_cadical = runner.find_cadical()
-        with tempfile.TemporaryDirectory() as td, _backend("rust"):
+
+        def structure(kernel: Path) -> subprocess.CompletedProcess:
+            return run_native("structure", "--checks", "determinism", str(sp),
+                              env={**os.environ, "XIRYU_KERNEL": str(kernel)})
+
+        with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             sp = td_p / "s.xry"
             sp.write_text(spec_txt, encoding="utf-8")
-
             # 1. Spy kernel checks all UNSAT DRAT proofs pass through xiryu-kernel.
             spy_log = td_p / "s_spy.txt"
             spy_kern = td_p / "s_spy.py"
@@ -1508,18 +1384,12 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
                 encoding="utf-8",
             )
             spy_kern.chmod(0o755)
-            old_k = runner.KERNEL_BIN
-            try:
-                runner.KERNEL_BIN = spy_kern
-                runner._protocol_ok.clear()
-                res = structure_audit.audit_structure(sp, checks="determinism")
-                self.assertEqual(res.status, "PASS")
-                hdrs = spy_log.read_text(encoding="utf-8").splitlines()
-                # determinism (2 intra + 1 overlap or conflict): at least intra-det UNSAT calls go through kernel.
-                self.assertGreaterEqual(len(hdrs), 2)
-            finally:
-                runner.KERNEL_BIN = old_k
-                runner._protocol_ok.clear()
+            res = structure(spy_kern)
+            self.assertEqual((res.returncode, result_line(res.stdout, "[structure] Result: ")), (0, "PASS"),
+                             res.stdout + res.stderr)
+            hdrs = spy_log.read_text(encoding="utf-8").splitlines()
+            # determinism (2 intra + 1 overlap or conflict): at least intra-det UNSAT calls go through kernel.
+            self.assertGreaterEqual(len(hdrs), 2)
 
             # 2. Selective single-call rejection (reject ONLY the 2nd kernel invocation while delegating all others) -> REJECTED (exit 4)!
             cnt_file = td_p / "kcnt"
@@ -1548,18 +1418,12 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
                 encoding="utf-8",
             )
             sel_kern.chmod(0o755)
-            try:
-                runner.KERNEL_BIN = sel_kern
-                runner._protocol_ok.clear()
-                rej = structure_audit.audit_structure(sp, checks="determinism")
-                self.assertEqual(rej.exit_code, 4)
-                self.assertEqual(rej.status, "REJECTED")
-            finally:
-                runner.KERNEL_BIN = old_k
-                runner._protocol_ok.clear()
+            rej = structure(sel_kern)
+            self.assertEqual((rej.returncode, result_line(rej.stdout, "[structure] Result: ")), (4, "REJECTED"),
+                             rej.stdout + rej.stderr)
 
-            # 2b. Major: Reject ONLY the LAST element of batches (both [sat, unsat] and [unsat1, unsat2]
-            # and full audit_structure's final kernel call) under both threads=1 and threads=8!
+            # 2b. Major: Reject ONLY the LAST element of batches (both [sat, unsat] and [unsat1, unsat2]) of the worker's
+            # `solve_cnf_batch` under both threads=1 and threads=8, and the native audit's final kernel call!
             sat_cnf = ([[1]], 1)
             unsat_1 = ([[1], [-1]], 1)
             unsat_2 = ([[1, 2], [-1], [-2], [2]], 2)
@@ -1610,29 +1474,19 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
             )
             last_cnt_kern.chmod(0o755)
 
-            old_th = os.environ.get("XIRYU_FORGE_THREADS")
-            try:
-                for th in ("1", "8"):
-                    os.environ["XIRYU_FORGE_THREADS"] = th
-                    for batch in ([sat_cnf, unsat_2], [unsat_1, unsat_2]):
-                        st_b, _ = rust_bridge.solve_cnf_batch_rust(
-                            batch, cadical_path=real_cadical, kernel_path=str(last_hdr_kern),
-                        )
-                        self.assertEqual(st_b, "REJECTED", f"threads={th} failed to reject last batch element")
-
-                    last_cnt_file.unlink(missing_ok=True)
-                    runner.KERNEL_BIN = last_cnt_kern
-                    runner._protocol_ok.clear()
-                    rej_last = structure_audit.audit_structure(sp, checks="determinism")
-                    self.assertEqual(rej_last.exit_code, 4, f"threads={th} missed last kernel call rejection")
-                    self.assertEqual(rej_last.status, "REJECTED")
-            finally:
-                runner.KERNEL_BIN = old_k
-                runner._protocol_ok.clear()
-                if old_th is None:
-                    os.environ.pop("XIRYU_FORGE_THREADS", None)
-                else:
-                    os.environ["XIRYU_FORGE_THREADS"] = old_th
+            for th in (1, 8):
+                for batch in ([sat_cnf, unsat_2], [unsat_1, unsat_2]):
+                    data = rust_bridge._invoke_forge(
+                        "solve_cnf_batch",
+                        {"problems": [{"num_vars": nv, "clauses": cls} for cls, nv in batch]},
+                        cadical_path=real_cadical, kernel_path=str(last_hdr_kern), threads=th,
+                        kernel_protocol_verified=True,
+                    )
+                    self.assertEqual(data.get("status"), "REJECTED", f"threads={th} failed to reject last batch element")
+            last_cnt_file.unlink(missing_ok=True)
+            rej_last = structure(last_cnt_kern)
+            self.assertEqual((rej_last.returncode, result_line(rej_last.stdout, "[structure] Result: ")),
+                             (4, "REJECTED"), "missed last kernel call rejection: " + rej_last.stdout + rej_last.stderr)
 
             # 3. Silent or misleading ("NOT VERIFIED") kernel exiting 0 -> REJECTED (exit 4).
             for bad_out in ("OK_NO_MAGIC_WORD", "NOT VERIFIED"):
@@ -1642,60 +1496,20 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
                     encoding="utf-8",
                 )
                 silent_kern.chmod(0o755)
-                try:
-                    runner.KERNEL_BIN = silent_kern
-                    runner._protocol_ok.clear()
-                    sil = structure_audit.audit_structure(sp, checks="determinism")
-                    self.assertEqual(sil.exit_code, 4)
-                    self.assertEqual(sil.status, "REJECTED")
-                finally:
-                    runner.KERNEL_BIN = old_k
-                    runner._protocol_ok.clear()
+                sil = structure(silent_kern)
+                self.assertEqual((sil.returncode, result_line(sil.stdout, "[structure] Result: ")), (4, "REJECTED"),
+                                 sil.stdout + sil.stderr)
 
             # 4. Lying solver via solve_cnf_batch -> SolverError.
             liar = td_p / "liar.sh"
             liar.write_text("#!/bin/sh\necho 's SATISFIABLE'\necho 'v -1 0'\nexit 10\n", encoding="utf-8")
             liar.chmod(0o755)
             with self.assertRaises(runner.SolverError) as sctx:
-                rust_bridge.solve_cnf_batch_rust([([[1]], 1)], cadical_path=str(liar), kernel_path=str(real_kernel))
+                rust_bridge._invoke_forge(
+                    "solve_cnf_batch", {"problems": [{"num_vars": 1, "clauses": [[1]]}]},
+                    cadical_path=str(liar), kernel_path=str(real_kernel), threads=1, kernel_protocol_verified=True,
+                )
             self.assertIn("falsifies clause", str(sctx.exception))
-
-            # 5. Malformed / swapped batch index / mismatched pair_results fail closed with ToolError.
-            with mock.patch.object(rust_bridge, "_invoke_forge", return_value={"status": "OK", "results": []}):
-                with self.assertRaises(ToolError):
-                    rust_bridge.solve_cnf_batch_rust([([[1]], 1)], cadical_path=real_cadical, kernel_path=str(real_kernel))
-            with mock.patch.object(
-                rust_bridge,
-                "_invoke_forge",
-                return_value={"status": "OK", "results": [{"index": 1, "assignment": None}, {"index": 0, "assignment": None}]},
-            ):
-                with self.assertRaises(ToolError):
-                    rust_bridge.solve_cnf_batch_rust(
-                        [([[1]], 1), ([[1]], 1)], cadical_path=real_cadical, kernel_path=str(real_kernel)
-                    )
-            with mock.patch.object(rust_bridge, "_invoke_forge", return_value={"status": "OK", "num_vars": 99}):
-                with self.assertRaises(ToolError):
-                    b_sem, _ = structure_audit._build_bfs_semantics(bc.parse_spec(spec_txt), [], False)
-                    rust_bridge.structure_bfs_rust(b_sem, False, 10, {"a": False, "b": False}, ("const", False), False, [], False)
-            with mock.patch.object(
-                rust_bridge,
-                "_invoke_forge",
-                return_value={
-                    "status": "OK", "num_states": 1, "num_vars": 2, "truncated": False, "scc_count": 1,
-                    "bottom_scc_count": 1, "deadlock_count": 0, "deadlock_samples": [],
-                    "trap_scc_count": 0, "trap_samples": [], "info_absorbing_sizes": [],
-                    "pair_results": [{"pair": [1, 0], "rel_eq": True, "asym_witness": None, "has_reachable_2step": False}],
-                    "reachable_flat": None,
-                },
-            ):
-                with self.assertRaises(ToolError):
-                    parsed_s = bc.parse_spec(spec_txt)
-                    b_sem, _ = structure_audit._build_bfs_semantics(
-                        parsed_s, [structure_audit._ActionInfo(a, a.name) for a in parsed_s.actions], True
-                    )
-                    rust_bridge.structure_bfs_rust(
-                        b_sem, True, 10, {"a": False, "b": False}, ("const", False), False, [(0, 1)], False
-                    )
 
     @requires_kernel
     @requires_cadical
@@ -1745,43 +1559,32 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
             ("liveness_bad", d_ltl_bad_txt, req_ltl_txt, m_ltl_txt, {"check_deadlock_free": True, "terminal_mode": None, "check_liveness": True}),
         ]
 
-        def _eval(d_txt: str, r_txt: str, m_txt: str, opts: dict, stop_on_first: bool):
-            d = bc.parse_spec(d_txt)
-            r = bc.parse_spec(r_txt)
-            mp = refine.parse_mapping(m_txt, d, r)
-            term_ast = (
-                bc._parse_expr(opts["terminal_mode"], {de.name: de for de in d.decls}, False, "--terminal", 1, None)
-                if opts["terminal_mode"]
-                else None
-            )
-            out = []
-            for res in refine.obligations(
-                d,
-                r,
-                mp,
-                stop_on_first=stop_on_first,
-                check_deadlock_free=opts["check_deadlock_free"],
-                terminal_expr=term_ast,
-                check_liveness=opts["check_liveness"],
-            ):
-                # The ranks of a failed obligation are its counterexample (the solver's model): pin only that there are some.
-                ranks = res.ranks if res.design is None or res.ranks is None else "<model>"
-                out.append((res.name, res.design is None, ranks, res.loop_start is not None))
-            return out
-
         for name, d_txt, r_txt, m_txt, opts in cases:
-            for stop in (False, True):
-                with self.subTest(case=name, stop_on_first=stop):
-                    out = _eval(d_txt, r_txt, m_txt, opts, stop)
-                    self.assertEqual([list(r) for r in out], EXPECTED_REFINE_PHASES[f"{name} / stop={stop}"])
+            with self.subTest(case=name):
+                extra = []
+                if opts["check_deadlock_free"]:
+                    extra.append("--check-deadlock-free")
+                if opts["terminal_mode"]:
+                    extra += ["--terminal", opts["terminal_mode"]]
+                if opts["check_liveness"]:
+                    extra.append("--check-liveness")
+                p = _native_refine(d_txt, r_txt, m_txt, extra)
+                rows = EXPECTED_REFINE_PHASES[name]
+                self.assertEqual(_refine_outcome(p), _refine_first_failure(rows), p.stdout + p.stderr)
+                failed = rows[-1] if not rows[-1][1] else None
+                if failed is not None and failed[2] == "<model>":  # a rank counterexample shows its ranks
+                    self.assertIn("  rank(s) = ", p.stdout)
+                    if failed[0].startswith("StutterDecreases("):
+                        self.assertIn("  rank(s') = ", p.stdout)
+                if failed is not None and failed[3]:  # a liveness counterexample is a lasso
+                    self.assertIn("Lasso trace (loop back to step", p.stdout)
 
-        # Spy kernel verifies StutterDecreases + RankNonNeg DRAT proofs go through xiryu-kernel in Rust mode,
-        # and selective rejection on the RankNonNeg call fails closed with ToolError.
-        real_kernel = runner.KERNEL_BIN
-        d_conv = bc.parse_spec(d_conv_txt)
-        r_rank = bc.parse_spec(req_rank_txt)
-        mp_rank = refine.parse_mapping(m_rank_txt, d_conv, r_rank)
-        with tempfile.TemporaryDirectory() as td, _backend("rust"):
+        # Spy kernel verifies StutterDecreases + RankNonNeg DRAT proofs go through xiryu-kernel,
+        # and selective rejection on the last call (the final StutterDecreases obligation) fails closed (exit 2).
+        real_kernel = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+        conv_rows = [r for r in EXPECTED_REFINE_PHASES["rank_conv"] if r[0] != "DeadlockFree"]
+        self.assertEqual([r[0] for r in conv_rows][-3:], ["RankNonNeg", "StutterDecreases(dec)", "StutterDecreases(finish)"])
+        with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             spy_log = td_p / "r2_spy.txt"
             spy_kern = td_p / "r2_spy.py"
@@ -1807,21 +1610,12 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
                 encoding="utf-8",
             )
             spy_kern.chmod(0o755)
-            old_k = runner.KERNEL_BIN
-            try:
-                runner.KERNEL_BIN = spy_kern
-                runner._protocol_ok.clear()
-                res_all = list(refine.obligations(d_conv, r_rank, mp_rank, stop_on_first=False))
-                self.assertTrue(all(x.design is None for x in res_all))
-                hdrs = spy_log.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(len(hdrs), len(res_all))
-                self.assertIn("RankNonNeg", [x.name for x in res_all])
-                self.assertIn("StutterDecreases(dec)", [x.name for x in res_all])
-            finally:
-                runner.KERNEL_BIN = old_k
-                runner._protocol_ok.clear()
+            p = _native_refine(d_conv_txt, req_rank_txt, m_rank_txt, env={"XIRYU_KERNEL": str(spy_kern)})
+            self.assertEqual((p.returncode, p.stdout), (0, "REFINES\n"), p.stderr)
+            hdrs = spy_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(hdrs), len(conv_rows))
 
-            # Reject ONLY the LAST kernel call (final StutterDecreases obligation) -> ToolError!
+            # Reject ONLY the LAST kernel call (final StutterDecreases obligation) -> no verdict (exit 2).
             total_calls = len(hdrs)
             cnt_f = td_p / "r2_cnt"
             sel_last = td_p / "r2_sel_last.py"
@@ -1849,15 +1643,10 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
                 encoding="utf-8",
             )
             sel_last.chmod(0o755)
-            try:
-                runner.KERNEL_BIN = sel_last
-                runner._protocol_ok.clear()
-                with self.assertRaises(ToolError) as ctx:
-                    list(refine.obligations(d_conv, r_rank, mp_rank, stop_on_first=False))
-                self.assertIn("REJECTED", str(ctx.exception))
-            finally:
-                runner.KERNEL_BIN = old_k
-                runner._protocol_ok.clear()
+            p = _native_refine(d_conv_txt, req_rank_txt, m_rank_txt, env={"XIRYU_KERNEL": str(sel_last)})
+            self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+            self.assertIn("REJECTED", p.stderr)
+            self.assertIn("simulated final StutterDecreases rejection", p.stderr)
 
 
 # --- Forge protocol 9: `ast_nodes` DAG encoding vs the protocol-8 inline trees ----------------------
@@ -1961,13 +1750,12 @@ class AstDagEncodingParityTest(unittest.TestCase):
 
     def test_cli_verdicts_exit_codes_and_output_match(self) -> None:
         ex = EXAMPLES
-        ref = ex / "refine"
         cases = [
             (["check", str(ex / "poc_approval" / "approval.xry")], {"verify-spec"}, 0),
             (["check", str(ex / "poc_ltl" / "liveness_approval.xry")], {"verify-spec"}, 1),
             (["check", "--json", str(ex / "poc_ltl" / "liveness_approval.xry")], {"verify-spec"}, 1),
             (["check", str(ex / "poc_retry" / "retry_limit.xry")], {"verify-spec"}, 0),
-            (["refine", str(ref / "design.xry"), str(ref / "requirements.xry"), str(ref / "map.txt")], {"refine"}, 0),
+            # `refine` is native only since Issue #137 P2b: it sends no worker request, so it has no encoding to compare.
         ]
         for argv, cmds, want_code in cases:
             with self.subTest(argv=argv[:2] + [Path(argv[-1]).name]):
@@ -2013,16 +1801,8 @@ class AstDagEncodingParityTest(unittest.TestCase):
                 r = self._both(lambda: domain_tv.explore(s, max_states=20_000), {"explore"})
                 self.assertGreater(r.states, 0)
 
-        with tempfile.TemporaryDirectory() as td:
-            sp = Path(td) / "multi.xry"
-            sp.write_text(
-                "mode bmc\nsteps 1\nvar a\nenum st = s0 | s1\ninit not a and st==s0\n"
-                "action go: st==s0 => next.a and next.st==s1\naction back: st==s1 => (next.a <-> a) and next.st==s0\n"
-                "forbid false\n",
-                encoding="utf-8",
-            )
-            r = self._both(lambda: structure_audit.audit_structure(sp, max_states=500), {"structure_bfs"})
-            self.assertTrue(r.lines)
+        # `structure` is native only since Issue #137 P2c: it sends no worker request (no `structure_bfs`), so it has
+        # no encoding to compare.
 
     def test_dag_shares_subtrees_and_keeps_scalar_types_apart(self) -> None:
         # Equal-looking leaves of different JSON types must not share an entry: Python's `True == 1`.

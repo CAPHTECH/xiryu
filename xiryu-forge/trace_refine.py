@@ -27,7 +27,6 @@ import annotation_reader
 import bmc_compiler as bc
 import domain_tv
 import runner
-import structure_audit
 import trace_check
 
 SCHEMA_VERSION = "xiryu-trace-refine/v1"
@@ -888,13 +887,43 @@ def _collect_patterns(node: tuple) -> list[tuple[Any, ...]]:
     return out
 
 
+def _decl_display_name(vd: Any) -> str:
+    """Display name of a declarative variable (pool / queue / bag slots), as `refine` printed it (moved from the
+    removed `refine.py`, Issue #137 P2b)."""
+    if not vd.is_internal:
+        return vd.domain_name
+    if (m := re.fullmatch(r"pl_(\d+)_(.+)", vd.xry_name)) is not None:
+        plen = int(m.group(1))
+        rest = m.group(2)
+        pname = rest[:plen]
+        idx_s, fname = rest[plen + 2 :].split("__", 1)
+        return f"{pname}[{idx_s}].{fname}"
+    if (m := re.fullmatch(r"q_(\d+)_(.+)", vd.xry_name)) is not None:
+        qlen = int(m.group(1))
+        rest = m.group(2)
+        qname = rest[:qlen]
+        tail = rest[qlen + 2 :]
+        if tail == "len":
+            return f"{qname}.len"
+        if tail.startswith("slot_"):
+            return f"{qname}[{tail[5:]}]"
+    if (m := re.fullmatch(r"b_(\d+)_(.+)", vd.xry_name)) is not None:
+        blen = int(m.group(1))
+        rest = m.group(2)
+        bname = rest[:blen]
+        tail = rest[blen + 2 :]
+        if tail == "len":
+            return f"{bname}.len"
+        if tail.startswith("cnt_"):
+            return f"{bname}.count({tail[4:]})"
+    return vd.domain_name
+
+
 class _Naming:
     """Names of a declarative `.dsl` spec: what `obs.toml`, traces and reports use instead of the
     emitted `.xry` names.  Every accepted name must denote exactly one emitted name (fail closed)."""
 
     def __init__(self, decl_spec: Any, spec: bc.Spec):
-        import refine  # display names of pool/queue/bag slots, as in `refine`
-
         self.decl_spec = decl_spec
         self.var: dict[str, str] = {}
         self.var_display: dict[str, str] = {}
@@ -910,7 +939,7 @@ class _Naming:
             table[key] = val
 
         for vd in decl_spec.decls:
-            disp = refine._decl_display_name(vd)
+            disp = _decl_display_name(vd)
             self.var_display[vd.xry_name] = disp
             for key in (disp, vd.domain_name, vd.xry_name):
                 add(self.var, key, vd.xry_name, "variable")
@@ -1504,7 +1533,7 @@ def _check_one_trace(
     check_properties: bool = False,
     leaves: dict[str, int] | None = None,
 ) -> dict[str, Any]:
-    user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
+    user_rules = tuple(spec.rules[bc.domain_expr_count(spec):])
     actions = {a.name: a for a in spec.actions}
     names = tuple(d.name for d in spec.decls)
     n = len(trace.steps)
@@ -1891,7 +1920,7 @@ def reachable_transitions(spec: bc.Spec, budget: int = MAX_REACH_WORK) -> tuple[
     None when it needs more than `budget` candidate evaluations (no denominator is invented)."""
     names = tuple(d.name for d in spec.decls)
     doms = {d.name: _domain_values(d) for d in spec.decls}
-    user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
+    user_rules = tuple(spec.rules[bc.domain_expr_count(spec):])
     work = [budget]
 
     def spend() -> None:
@@ -2072,7 +2101,7 @@ def _replay_explanation(
     outs: list[str] | None = None,
 ) -> str | None:
     """Re-check a decoded SAT model with the concrete evaluator; returns a problem or None."""
-    user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
+    user_rules = tuple(spec.rules[bc.domain_expr_count(spec):])
     actions = {a.name: a for a in spec.actions}
     for t, st in enumerate(states):
         if any(st[k] != v for k, v in proj[t][0].items()):
@@ -2220,14 +2249,38 @@ def _load_spec(spec_text: str, base_dir: Path | None, source_name: str | None,
     return spec
 
 
+def _load_declarative_input(spec_path: Path, domain: str) -> tuple[bc.Spec, Any]:
+    """A declarative `.dsl` spec as `refine --domain` loaded it (moved from the removed `refine.py`, Issue #137
+    P2b): the emitted `.xry`, accepted only if the 1-step translation validation passes (else exit 2)."""
+    import declarative_domain as dd
+    import domain_engine
+
+    text = runner._read_input(spec_path)
+    schema = dd.resolve_declarative_schema(domain, "refine --domain")
+    base_dir, _ = runner.include_base(spec_path)
+    decl_spec = dd.parse_declarative_spec(schema, text, base_dir=base_dir, source_name=str(spec_path))
+    xry_text = dd.emit_xry(decl_spec)
+    parsed_xry = bc.parse_spec(xry_text, source_name=str(spec_path))
+    sem_obj = dd.build_semantics(decl_spec)
+    sem_b = domain_tv.parse_semantics(sem_obj)
+    tv = domain_tv.validate_translation(sem_b, parsed_xry)
+    if tv.status == domain_tv.TV_FAIL:
+        raise domain_engine.DomainMismatchError(
+            f"DOMAIN MISMATCH: 1-step translation validation failed on {spec_path} "
+            f"(declarative domain '{schema.name}'): {tv.reason}"
+        )
+    if tv.status != domain_tv.TV_PASS:
+        raise runner.XiryuError(f"translation validation did not complete on {spec_path}: {tv.reason}")
+    return parsed_xry, decl_spec
+
+
 def load_declarative_spec(spec_path: Path, domain: str) -> tuple[bc.Spec, Any]:
     """`.dsl` upper spec: the declarative engine's `.xry` emission, gated by its kernel-certified
     1-step translation validation exactly as in `refine --domain` (TV failure or no TV result: exit 2)."""
     import declarative_domain as dd
-    import refine
 
     dd.resolve_declarative_schema(domain, "trace refine --domain")  # names this command in its errors
-    spec, decl_spec = refine._load_spec_input(spec_path, domain, "--domain")
+    spec, decl_spec = _load_declarative_input(spec_path, domain)
     if spec.mode == "bmc" and spec.steps == 0:
         # With `steps 0` the 1-step TV skips the step relation (no step is ever taken in that BMC
         # run), but a trace has steps: checking it against an unvalidated step relation could

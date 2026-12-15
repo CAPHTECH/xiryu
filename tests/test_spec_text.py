@@ -57,17 +57,15 @@ class ReservedEnumValueTest(unittest.TestCase):
 @requires_kernel
 class MetaMutantsTest(unittest.TestCase):
     def run_meta(self, text):
-        import contextlib
-        import io
+        """Native `xiryu meta` (Issue #137 P2b: the Python mutator is gone); `ok` is exit 0, and only 0 / 1 are verdicts."""
         import tempfile
-        from mutator import run_meta_verification
+        from helpers import run_xiryu
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "s.xry"
             p.write_text(text)
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                ok = run_meta_verification(p)
-        return ok, out.getvalue()
+            proc = run_xiryu("meta", str(p))
+        self.assertIn(proc.returncode, (0, 1), proc.stdout + proc.stderr)
+        return proc.returncode == 0, proc.stdout
 
     def test_no_mutants_is_not_a_pass(self):
         ok, out = self.run_meta("var a\nvar b\ninit not a\nforbid a and b\n")

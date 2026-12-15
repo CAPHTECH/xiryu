@@ -2,7 +2,8 @@
 
 Until Phase 1b these tests compared the Rust engine with the pure-Python one. The native verdict of
 every template `[[examples]]` entry is in the golden corpus `declarative`; what stays here pins the
-compiler's outputs (Path A `.xry` and Path B semantics, by digest), the gate reports, the standalone
+compiler's outputs (Path A `.xry` and Path B semantics, by digest), the gate reports (of the native
+`xiryu domain check`, read by `native_gate`; the gate is native only since Issue #137 P2b), the standalone
 `xiryu-forge decl-gate` / `decl-check` commands and the review regressions, each with the value both
 engines agreed on. A missing binary fails these tests; nothing skips.
 
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -22,7 +24,6 @@ from native_cli import forge_bin, run_exe, run_native
 
 import bmc_compiler as bc
 import declarative_domain as dd
-import declarative_gate
 import declarative_schema
 import runner
 import rust_bridge
@@ -34,6 +35,32 @@ ALL_SCHEMAS = [
     REPO / "examples/declarative/approval_declarative.toml",
 ]
 STATE_MACHINE = declarative_schema.TEMPLATES_DIR / "state_machine.toml"
+
+
+_GATE_PASSED = re.compile(r"\[domain\] Declarative gate PASSED: (.+) \((\d+)/(\d+) examples verified with 1-step DRAT TV\)$")
+_GATE_FAILED = re.compile(r"\[domain\] Declarative gate FAILED: (.+) \((\d+) failure\(s\)\)$")
+
+
+def native_gate(schema_path, *, cwd=REPO) -> dict:
+    """The declarative acceptance gate as the native `xiryu domain check <schema>` reports it (Issue #137 P2b: the
+    Python `declarative_gate.run_declarative_gate` is gone). Keys as its report had them: `passed`, `domain`,
+    `examples_passed` (the `[domain]   example <name>: ok` lines), `examples_total` (printed only by a passing
+    gate, `None` otherwise) and `failures` (the `[domain]   FAIL: <msg>` lines, in order); plus `returncode` /
+    `stdout` / `stderr`. A run that ends in neither summary line (exit 2: invalid TOML, ...) fails the test."""
+    p = run_native(["domain", "check", schema_path], cwd=cwd)
+    lines = p.stdout.splitlines()
+    last = lines[-1] if lines else ""
+    rep = {"returncode": p.returncode, "stdout": p.stdout, "stderr": p.stderr,
+           "examples_passed": sum(1 for ln in lines if re.match(r"\[domain\]   example .+: ok( |$)", ln)),
+           "failures": [ln[len("[domain]   FAIL: "):] for ln in lines if ln.startswith("[domain]   FAIL: ")]}
+    if (m := _GATE_PASSED.match(last)) is not None and p.returncode == 0:
+        assert int(m.group(2)) == rep["examples_passed"], p.stdout
+        return {**rep, "passed": True, "domain": m.group(1), "examples_total": int(m.group(3))}
+    if (m := _GATE_FAILED.match(last)) is not None and p.returncode == 1:
+        assert int(m.group(2)) == len(rep["failures"]), p.stdout
+        return {**rep, "passed": False, "domain": m.group(1), "examples_total": None}
+    raise AssertionError(f"`xiryu domain check {schema_path}` gave no gate verdict (exit {p.returncode}):\n"
+                         f"{p.stdout}{p.stderr}")
 
 
 def _tools() -> tuple[str, str]:
@@ -164,11 +191,11 @@ class DeclCompileTest(unittest.TestCase):
 
 class DeclGateTest(unittest.TestCase):
     def test_decl_gate_reports(self) -> None:
-        cad, kern = _tools()
         for schema_path in ALL_SCHEMAS:
             with self.subTest(schema=schema_path.name):
-                passed, report, _logs = rust_bridge.decl_gate_rust(schema_path, cad, kern, forge_bin_path=forge_bin())
-                got = [passed, report["domain"], report["examples_total"], report["examples_passed"], report["failures"]]
+                report = native_gate(schema_path)
+                got = [report["passed"], report["domain"], report["examples_total"], report["examples_passed"],
+                       report["failures"]]
                 self.assertEqual(got, EXPECTED_DECL_GATE[schema_path.name])
 
     def test_standalone_cli_decl_gate_and_check_without_python(self) -> None:
@@ -266,8 +293,8 @@ class DeclReviewRegressionTest(unittest.TestCase):
                 'spec = "mode bmc\\nsteps 1\\nstates s0, s1\\ninitial s0\\ntransition go: s0 -> s1\\nforbid state == s1"\n',
                 encoding="utf-8",
             )
-            ok_gate, rep = declarative_gate.run_declarative_gate(fail_gate)
-            self.assertEqual([ok_gate, rep["failures"]], EXPECTED_REVIEW["fail_gate"])
+            rep = native_gate(fail_gate)
+            self.assertEqual([rep["passed"], rep["failures"]], EXPECTED_REVIEW["fail_gate"])
 
             # M2: `[[examples]]` followed by `[examples.meta]` is valid TOML.
             aot = td_p / "aot_ok.toml"
@@ -291,8 +318,9 @@ class DeclReviewRegressionTest(unittest.TestCase):
                 with self.subTest(toml=body.splitlines()[1]):
                     bad = td_p / "bad_toml.toml"
                     bad.write_text(body, encoding="utf-8")
-                    with self.assertRaises(Exception):
-                        rust_bridge.decl_gate_rust(bad, cad, kern, forge_bin_path=forge_bin())
+                    p = run_native(["domain", "check", bad])
+                    self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+                    self.assertIn("[xiryu] ERROR: invalid TOML in ", p.stderr)
 
             # Issue #11: --auto-steps progress on stderr, natively and from the standalone forge.
             auto = td_p / "auto_step.dsl"

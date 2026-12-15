@@ -43,7 +43,6 @@ import bmc_compiler as bc
 import domain_engine
 import domain_tv
 import runner
-import structure_audit
 import trace_check
 import trace_refine as tr
 
@@ -294,7 +293,7 @@ class _Model:
         # received. Without maps both tables are the identity.
         self.public = dict(spec.public_names)
         self.to_internal = {self.pub(a.name): a.name for a in spec.actions}
-        self.user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
+        self.user_rules = tuple(spec.rules[bc.domain_expr_count(spec):])
         self.actions = {a.name: a for a in spec.actions}
         self.budget_total = MAX_CHECKS
         self.budget = [MAX_CHECKS]
@@ -984,7 +983,7 @@ def export_contracts(spec_text: str, *, base_dir: Path | None = None, source_nam
     spec = _parse_spec(spec_text, base_dir, source_name)
     roles = _read_roles(spec, spec_text, base_dir, source_name)
     texts = _source_texts(spec_text, base_dir, source_name)
-    user_rules = spec.rules[structure_audit._domain_expr_count(spec):]
+    user_rules = spec.rules[bc.domain_expr_count(spec):]
     # Issue #119: `init` items are matched through `init_origins` (an `init` line, or the default of a
     # `map` / `set` line), never by count alone; an instance through `action_origins` (its template line).
     init_origins = list(spec.init_origins) if spec.init_origins else [None] * len(spec.inits)

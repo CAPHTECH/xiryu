@@ -11,8 +11,6 @@ Covers all 6 normalized `.xry` language features across `bmc`, `induction`, `ltl
 """
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import sys
 import tempfile
@@ -23,13 +21,12 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import REPO, requires_cadical, requires_kernel, result_line, run_cli  # noqa: E402
+from helpers import REPO, requires_cadical, requires_kernel, result_line, run_cli, run_xiryu  # noqa: E402
 
 sys.path.insert(0, str(REPO / "xiryu-forge"))
 import bmc_compiler as bc  # noqa: E402
 from bmc_compiler import XrySpecError  # noqa: E402
 import domain_tv  # noqa: E402
-import mutator  # noqa: E402
 import runner  # noqa: E402
 
 
@@ -108,11 +105,9 @@ class AssumeAliasTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "nec.xry"
             p.write_text(necessary)
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                ok = mutator.run_meta_verification(p)
-            out = buf.getvalue()
-            self.assertTrue(ok, out)
+            proc_nec = run_xiryu("meta", str(p))  # native `meta` (the Python mutator is gone, Issue #137 P2b)
+            out = proc_nec.stdout
+            self.assertEqual(proc_nec.returncode, 0, out + proc_nec.stderr)
             self.assertIn("PASS (caught): 'nec.xry:6: assume not b'", out)
 
             redundant = (
@@ -121,7 +116,7 @@ class AssumeAliasTest(unittest.TestCase):
             )
             p_red = Path(td) / "red.xry"
             p_red.write_text(redundant)
-            proc = run_cli("meta", str(p_red))
+            proc = run_xiryu("meta", str(p_red))
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
             self.assertIn("WARN (redundant or weak check -> VERIFIED): 'red.xry:6: assume not (a and b)'", proc.stdout)
 
@@ -672,7 +667,7 @@ class TrailingCommentTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "commented.xry"
             p.write_text(crisp_meta)
-            proc = run_cli("meta", str(p))
+            proc = run_xiryu("meta", str(p))
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertIn("PASS (caught): 'commented.xry:6: assume ok'", proc.stdout)
             self.assertIn("PASS (caught): 'commented.xry:7: action trig: not ok => next.bad  [guard -> true]'", proc.stdout)
@@ -680,7 +675,7 @@ class TrailingCommentTest(unittest.TestCase):
 
             p_ltl = Path(td) / "ltl_commented.xry"
             p_ltl.write_text(ltl_meta)
-            proc_ltl = run_cli("meta", str(p_ltl))
+            proc_ltl = run_xiryu("meta", str(p_ltl))
             self.assertEqual(proc_ltl.returncode, 0, proc_ltl.stdout + proc_ltl.stderr)
             self.assertIn("PASS (caught): 'ltl_commented.xry:7: weak_fair finish'", proc_ltl.stdout)
 

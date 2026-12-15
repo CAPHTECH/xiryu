@@ -297,6 +297,7 @@ jobs:
           test -x xiryu-kernel/target/release/xiryu-kernel
           test -x xiryu-kernel/target/release/xiryu-tt
           test -x xiryu-forge-rs/target/release/xiryu-forge
+          test -x xiryu-forge-rs/target/release/xiryu
 
       - name: Run all 11 DSFL domain gates
         env:
@@ -314,8 +315,9 @@ jobs:
             examples/declarative/peterson_dsl.toml \
             examples/declarative/approval_declarative.toml
           do
+            # The declarative gate is native only (Issue #137 P2b).
             echo "=== domain check: $gate ==="
-            python3 xiryu.py domain check "$gate"
+            xiryu-forge-rs/target/release/xiryu domain check "$gate"
           done
           echo "=== domain check (bounded): approval_flow ==="
           python3 xiryu.py domain check --count 75 --fresh-count 25 approval_flow
@@ -728,6 +730,7 @@ jobs:
             tests/test_native_extract.py \
             tests/test_native_cli.py \
             tests/test_golden.py \
+            tests/test_import_closure.py \
             tests/test_lazy_phases.py \
             tests/test_trace.py \
             tests/test_trace_check.py \
@@ -743,8 +746,8 @@ jobs:
             echo "ERROR: skipped tests detected in Windows smoke suite" >&2
             exit 1
           fi
-          python xiryu.py domain check workflow
-          python xiryu.py domain check state_machine
+          xiryu-forge-rs/target/release/xiryu.exe domain check workflow
+          xiryu-forge-rs/target/release/xiryu.exe domain check state_machine
 
   full-suite-windows:
     name: Full Windows Test Suite
@@ -902,8 +905,9 @@ jobs:
             examples/declarative/peterson_dsl.toml \
             examples/declarative/approval_declarative.toml
           do
+            # The declarative gate is native only (Issue #137 P2b).
             echo "=== Windows domain check: $gate ==="
-            python xiryu.py domain check "$gate"
+            xiryu-forge-rs/target/release/xiryu.exe domain check "$gate"
           done
           echo "=== Windows bounded live Python DSFL: approval_flow ==="
           python xiryu.py domain check --count 75 --fresh-count 25 approval_flow

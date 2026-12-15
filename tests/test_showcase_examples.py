@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -23,10 +24,9 @@ from helpers import (
     requires_tt,
     result_line,
     run_cli,
+    run_xiryu,
 )
 
-import declarative_domain as dd
-import declarative_meta
 import domain_engine
 import domain_tv
 import runner
@@ -89,7 +89,7 @@ UNIVERSAL_TT_QEDS = (
 @requires_kernel
 class DbMigrationTemplateGateTest(unittest.TestCase):
     def test_db_migration_builtin_template_passes_domain_check(self):
-        proc = run_cli("domain", "check", "db_migration")
+        proc = run_xiryu("domain", "check", "db_migration")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
         self.assertIn("Declarative gate PASSED: db_migration", proc.stdout)
@@ -118,24 +118,25 @@ class ShowcaseDeclarativeExamplesTest(unittest.TestCase):
         self._assert_showcase_examples("VIOLATION")
 
     def test_safe_showcase_specs_have_zero_dead_actions_or_states(self):
+        """The reachability pass of native `meta --domain` (declarative_meta.check_reachability before Issue #137 P2b):
+        not truncated, more than one state explored, no dead state and no dead action."""
+        reach_ok = re.compile(
+            r"^\[meta\] Reachability: (\d+) state\(s\) explored; all \d+ declared state\(s\) and \d+ action\(s\) reachable$",
+            re.M,
+        )
         for rel, (dom, expected_status, _) in SHOWCASE_CHECK_EXPECTED.items():
             if expected_status != "VERIFIED":
                 continue
             with self.subTest(example=rel, domain=dom):
-                schema = dd.resolve_declarative_schema(dom)
-                spec_path = EXAMPLES / rel
-                decl = dd.parse_declarative_spec(
-                    schema,
-                    spec_path.read_text(encoding="utf-8"),
-                    base_dir=spec_path.parent,
-                    source_name=spec_path.name,
-                )
-                sem = domain_tv.parse_semantics(dd.build_semantics(decl))
-                reach = declarative_meta.check_reachability(decl, sem)
-                self.assertFalse(reach.truncated, f"{rel}: reachability truncated")
-                self.assertGreater(reach.explored_states, 1, f"{rel}: trivial state space")
-                self.assertEqual(reach.dead_states, (), f"{rel}: dead states {reach.dead_states}")
-                self.assertEqual(reach.dead_actions, (), f"{rel}: dead actions {reach.dead_actions}")
+                proc = run_xiryu("meta", "--domain", dom, str(EXAMPLES / rel))
+                out = proc.stdout + proc.stderr
+                self.assertIn("[meta] Base spec: VERIFIED", proc.stdout, out)
+                self.assertNotIn("truncated", proc.stdout, f"{rel}: reachability truncated")
+                self.assertNotIn("DEAD STATE", proc.stdout, f"{rel}: dead states")
+                self.assertNotIn("DEAD ACTION", proc.stdout, f"{rel}: dead actions")
+                m = reach_ok.search(proc.stdout)
+                self.assertIsNotNone(m, out)
+                self.assertGreater(int(m.group(1)), 1, f"{rel}: trivial state space")
 
     def test_payment_v2_refines_v1_and_catches_fault_injection(self):
         design_path = EXAMPLES / "api/payment_v2_design.dsl"
@@ -151,7 +152,7 @@ class ShowcaseDeclarativeExamplesTest(unittest.TestCase):
                     f"{spec_p.name} must contain zero assume/rule lines: {raw_ln!r}",
                 )
 
-        proc = run_cli(
+        proc = run_xiryu(
             "refine",
             "--design-domain",
             "workflow",
@@ -166,7 +167,7 @@ class ShowcaseDeclarativeExamplesTest(unittest.TestCase):
 
         # Strict mutation testing confirms every guard in payment_v1_req and payment_v2_design is load-bearing.
         for dom, sp in (("state_machine", req_path), ("workflow", design_path)):
-            meta_proc = run_cli("meta", "--domain", dom, "--strict", str(sp))
+            meta_proc = run_xiryu("meta", "--domain", dom, "--strict", str(sp))
             self.assertEqual(meta_proc.returncode, 0, meta_proc.stdout + meta_proc.stderr)
             self.assertIn("assume_required=0 survived=0", meta_proc.stdout)
             self.assertIn("reachability_warnings=0", meta_proc.stdout)
@@ -183,7 +184,7 @@ class ShowcaseDeclarativeExamplesTest(unittest.TestCase):
             self.assertEqual(chk_bad.returncode, 1, chk_bad.stdout + chk_bad.stderr)
             self.assertEqual(result_line(chk_bad.stdout), "VIOLATION", chk_bad.stdout + chk_bad.stderr)
 
-            ref_bad = run_cli(
+            ref_bad = run_xiryu(
                 "refine",
                 "--design-domain",
                 "workflow",
@@ -205,7 +206,7 @@ class ShowcaseDeclarativeExamplesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             bad_map = Path(td) / "bad_map.txt"
             bad_map.write_text(bad_map_text, encoding="utf-8")
-            proc_bad = run_cli(
+            proc_bad = run_xiryu(
                 "refine",
                 "--design-domain",
                 "workflow",
@@ -220,7 +221,7 @@ class ShowcaseDeclarativeExamplesTest(unittest.TestCase):
 
     def test_idempotent_saga_conservation_and_post_debit_refund_safety(self):
         saga_path = EXAMPLES / "api/idempotent_saga_safe.dsl"
-        st_proc = run_cli(
+        st_proc = run_xiryu(
             "structure",
             "--domain",
             "protocol",
@@ -250,7 +251,7 @@ class ShowcaseDeclarativeExamplesTest(unittest.TestCase):
 class UniversalDependentTypeProofsTest(unittest.TestCase):
     def test_universal_invariants_xrytt_all_theorems_qed(self):
         tt_path = EXAMPLES / "tt_universal/universal_invariants.xrytt"
-        proc = run_cli("prove", str(tt_path))
+        proc = run_xiryu("prove", str(tt_path))
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
         self.assertNotIn("Assumed Nat bounds", proc.stdout)
@@ -259,7 +260,7 @@ class UniversalDependentTypeProofsTest(unittest.TestCase):
         self.assertIn("VERIFIED (ALL THEOREMS QED)", proc.stdout)
 
         # Bounded `--nat-var` bridge output explicitly reports its `LO..HI` theorem premise bounds.
-        bounded_proc = run_cli(
+        bounded_proc = run_xiryu(
             "prove",
             "--nat-var",
             "n=1..3",
@@ -281,7 +282,7 @@ class UniversalDependentTypeProofsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             bad_tt = Path(td) / "bad_universal.xrytt"
             bad_tt.write_text(mutated, encoding="utf-8")
-            proc_bad = run_cli("prove", str(bad_tt))
+            proc_bad = run_xiryu("prove", str(bad_tt))
         self.assertEqual(proc_bad.returncode, 1, proc_bad.stdout + proc_bad.stderr)
         self.assertEqual(result_line(proc_bad.stdout, "[xiryu-tt] Result: "), "REJECTED")
 
@@ -363,7 +364,7 @@ class SqlMigrationShowcaseEndToEndTest(unittest.TestCase):
             #    `examples/db/sql_pr_safe/` -> VERIFIED (exit 0); `examples/db/sql_pr_unsafe/` -> VIOLATION (exit 1).
             pr_safe_dir = EXAMPLES / "db" / "sql_pr_safe"
             pr_safe_out = td_path / "pr_safe.sqlm"
-            ext_safe = run_cli(
+            ext_safe = run_xiryu(
                 "domain",
                 "sql-extract",
                 str(pr_safe_dir),
@@ -384,7 +385,7 @@ class SqlMigrationShowcaseEndToEndTest(unittest.TestCase):
 
             pr_unsafe_dir = EXAMPLES / "db" / "sql_pr_unsafe"
             pr_unsafe_out = td_path / "pr_unsafe.sqlm"
-            ext_unsafe = run_cli(
+            ext_unsafe = run_xiryu(
                 "domain",
                 "sql-extract",
                 str(pr_unsafe_dir),
@@ -399,15 +400,33 @@ class SqlMigrationShowcaseEndToEndTest(unittest.TestCase):
             self.assertEqual(chk_pr_unsafe.returncode, 1, chk_pr_unsafe.stdout + chk_pr_unsafe.stderr)
             self.assertEqual(result_line(chk_pr_unsafe.stdout), "VIOLATION")
 
-            # 3. Structural audit (`structure --domain sql_migration`) on safe vs premature-drop unsafe showcase:
+            # 3. Structural audit of the sql_migration showcase, safe vs premature-drop unsafe. `structure --domain`
+            # takes declarative DSFLs only (Issue #137 P2c): the .xry that `check --domain --emit-xry` lowers (after
+            # the gate and 1-step DRAT TV) is audited instead.
+            refused = run_xiryu(
+                "structure", "--domain", "sql_migration", str(EXAMPLES / "db" / "expand_contract_safe.sqlm"),
+                env=cli_env, timeout=120,
+            )
+            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+            self.assertEqual(refused.stdout, "")
+            self.assertIn("is a Python DSFL; `xiryu structure --domain` supports declarative .toml DSFLs only", refused.stderr)
+            self.assertIn("--emit-xry out.xry", refused.stderr)
+
+            def emitted_xry(sqlm: str, name: str, rc: int) -> str:
+                out = Path(td) / name
+                chk = run_xiryu("check", "--domain", "sql_migration", "--emit-xry", str(out),
+                                str(EXAMPLES / "db" / sqlm), env=cli_env, timeout=120)
+                self.assertEqual(chk.returncode, rc, chk.stdout + chk.stderr)
+                self.assertIn("1-step translation validated (DRAT-certified", chk.stdout)
+                self.assertTrue(out.is_file(), chk.stdout + chk.stderr)
+                return str(out)
+
             safe_term = (
                 "mig_pc == 12 and not err_rw and not err_null_constraint "
                 "and not err_blocking_lock and not err_fk_integrity and not err_soft_delete"
             )
-            st_safe = run_cli(
+            st_safe = run_xiryu(
                 "structure",
-                "--domain",
-                "sql_migration",
                 "--checks",
                 "scc",
                 "--terminal",
@@ -415,12 +434,11 @@ class SqlMigrationShowcaseEndToEndTest(unittest.TestCase):
                 "--monotone",
                 "mig_pc",
                 "--strict",
-                str(EXAMPLES / "db" / "expand_contract_safe.sqlm"),
+                emitted_xry("expand_contract_safe.sqlm", "safe.xry", 0),
                 env=cli_env,
                 timeout=120,
             )
             self.assertEqual(st_safe.returncode, 0, st_safe.stdout + st_safe.stderr)
-            self.assertIn("(domain: sql_migration, 1-step DRAT TV: PASS)", st_safe.stdout)
             self.assertIn("trap_sccs=0", st_safe.stdout)
             self.assertIn("MONOTONE (>=): mig_pc (1-step inductive DRAT)", st_safe.stdout)
             self.assertIn("[structure] Result: PASS", st_safe.stdout)
@@ -429,24 +447,20 @@ class SqlMigrationShowcaseEndToEndTest(unittest.TestCase):
                 "mig_pc == 5 and not err_rw and not err_null_constraint "
                 "and not err_blocking_lock and not err_fk_integrity and not err_soft_delete"
             )
-            st_unsafe = run_cli(
+            st_unsafe = run_xiryu(
                 "structure",
-                "--domain",
-                "sql_migration",
                 "--checks",
                 "scc",
                 "--terminal",
                 unsafe_term,
                 "--strict",
-                str(EXAMPLES / "db" / "expand_contract_premature_drop_unsafe.sqlm"),
+                emitted_xry("expand_contract_premature_drop_unsafe.sqlm", "unsafe.xry", 1),
                 env=cli_env,
                 timeout=120,
             )
             self.assertEqual(st_unsafe.returncode, 1, st_unsafe.stdout + st_unsafe.stderr)
-            self.assertIn("(domain: sql_migration, 1-step DRAT TV: PASS)", st_unsafe.stdout)
             self.assertIn("TRAP SCC", st_unsafe.stdout)
             self.assertIn("[structure] Result: FAIL", st_unsafe.stdout)
-
 
 if __name__ == "__main__":
     unittest.main()

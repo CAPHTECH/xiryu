@@ -1574,6 +1574,17 @@ def _exactly_one(name: str, values) -> list:
     return clauses
 
 
+def domain_expr_count(spec: "Spec") -> int:
+    """How many leading `spec.rules` are the `_exactly_one` clauses of the enum / int declarations (the rest are
+    the user's `rule` / `assume` lines). Moved from structure_audit.py (Issue #137 P2c)."""
+    cnt = 0
+    for d in spec.decls:
+        if d.kind != "bool":
+            n = len(d.values)
+            cnt += 1 + (n * (n - 1)) // 2
+    return cnt
+
+
 _MAP_RANGE_RE = re.compile(r"(-?\d+)\.\.(-?\d+)")
 
 

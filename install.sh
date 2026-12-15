@@ -380,7 +380,7 @@ install_legacy_split_archives() {
   forge_rc=0
   lookup_sha256_entry "$tmp_dl/SHA256SUMS.txt" "$forge_archive" >/dev/null || forge_rc=$?
   if [ "$forge_rc" -eq 10 ]; then
-    warn "No prebuilt xiryu-forge entry in SHA256SUMS.txt for $platform; xiryu will fall back to pure-Python xiryu-forge"
+    warn "No prebuilt xiryu-forge entry in SHA256SUMS.txt for $platform; the native xiryu binary is not installed"
   elif [ "$forge_rc" -ne 0 ]; then
     die "SHA-256 manifest validation failed for $forge_archive"
   else
@@ -601,7 +601,7 @@ if [ "$NO_BUILD" -eq 0 ]; then
       say "Building Rust kernels (debug mode)..."
       (cd "$INSTALL_DIR/xiryu-kernel" && cargo build)
       if [ -f "$INSTALL_DIR/xiryu-forge-rs/Cargo.toml" ]; then
-        (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build) || warn "Optional xiryu-forge build failed; xiryu will fall back to pure-Python xiryu-forge"
+        (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build) || die "Building the native xiryu binary (xiryu-forge-rs) failed; there is no pure-Python fallback"
       fi
       BIN_SUBDIR="debug"
       ;;
@@ -609,7 +609,7 @@ if [ "$NO_BUILD" -eq 0 ]; then
       say "Building Rust kernels from source (release mode)..."
       (cd "$INSTALL_DIR/xiryu-kernel" && cargo build --release)
       if [ -f "$INSTALL_DIR/xiryu-forge-rs/Cargo.toml" ]; then
-        (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release) || warn "Optional xiryu-forge build failed; xiryu will fall back to pure-Python xiryu-forge"
+        (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release) || die "Building the native xiryu binary (xiryu-forge-rs) failed; there is no pure-Python fallback"
       fi
       BIN_SUBDIR="release"
       ;;
@@ -623,7 +623,7 @@ if [ "$NO_BUILD" -eq 0 ]; then
           say "Building Rust kernels from local checkout (release mode)..."
           (cd "$INSTALL_DIR/xiryu-kernel" && cargo build --release)
           if [ -f "$INSTALL_DIR/xiryu-forge-rs/Cargo.toml" ]; then
-            (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release) || warn "Optional xiryu-forge build failed; xiryu will fall back to pure-Python xiryu-forge"
+            (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release) || die "Building the native xiryu binary (xiryu-forge-rs) failed; there is no pure-Python fallback"
           fi
           BIN_SUBDIR="release"
         elif install_prebuilt_kernels; then
@@ -638,7 +638,7 @@ if [ "$NO_BUILD" -eq 0 ]; then
           warn "Prebuilt kernels unavailable; falling back to local \`cargo build --release\`..."
           (cd "$INSTALL_DIR/xiryu-kernel" && cargo build --release)
           if [ -f "$INSTALL_DIR/xiryu-forge-rs/Cargo.toml" ]; then
-            (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release) || warn "Optional xiryu-forge build failed; xiryu will fall back to pure-Python xiryu-forge"
+            (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release) || die "Building the native xiryu binary (xiryu-forge-rs) failed; there is no pure-Python fallback"
           fi
           BIN_SUBDIR="release"
         else
@@ -666,15 +666,8 @@ export XIRYU_HOME='${ESCAPED_INSTALL_DIR}'
 exec '${ESCAPED_NATIVE_XIRYU}' "\$@"
 EOF
 else
-  command -v python3 >/dev/null 2>&1 || die "python3 (>= 3.11) is required when native xiryu binary is absent, but was not found on PATH"
-  if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'; then
-    PY_VER="$(python3 -c 'import sys; print(".".join(map(str, sys.version_info[:3])))' 2>/dev/null || echo "unknown")"
-    die "Python 3.11+ is required (found Python $PY_VER)"
-  fi
-  cat >"$WRAPPER_TMP" <<EOF
-#!/bin/sh
-exec python3 '${ESCAPED_INSTALL_DIR}/xiryu.py' "\$@"
-EOF
+  # The native binary is mandatory (Issue #137 P1b): `xiryu.py` alone no longer runs every command.
+  die "Native xiryu binary not found at $NATIVE_XIRYU; build it (\`cd xiryu-forge-rs && cargo build --release\`), rerun with --build-from-source, or use a release that ships xiryu-forge archives"
 fi
 chmod 755 "$WRAPPER_TMP"
 mv -f "$WRAPPER_TMP" "$WRAPPER_PATH"

@@ -12,7 +12,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import CLI, EXAMPLES, REPO, cadical_path, speaks_protocol, requires_cadical, requires_kernel, requires_tt, result_line
+from helpers import (CLI, EXAMPLES, REPO, cadical_path, speaks_protocol, requires_cadical, requires_kernel, requires_tt,
+                     result_line, run_xiryu)
 
 SPEC = str(EXAMPLES / "poc_approval/approval.xry")
 VIOLATING = "mode bmc\nsteps 1\nvar a\ninit a\nforbid a\n"
@@ -31,6 +32,12 @@ def run(args, env=None, cwd=REPO):
                           timeout=120, env=env if env is not None else os.environ.copy())
 
 
+def run_native(args, env=None, cwd=REPO):
+    """The native `xiryu` binary, for the commands it runs itself (meta, forge, prove; Issue #137 P2b removed them
+    from xiryu.py). The same error contract holds there: one `[xiryu] ERROR:` line, exit 2."""
+    return run_xiryu(*map(str, args), env=env, cwd=cwd)
+
+
 class ErrorAssertions(unittest.TestCase):
     def assert_error(self, proc, fragment=""):
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
@@ -44,18 +51,18 @@ class ErrorAssertions(unittest.TestCase):
 
 
 class SolverSpawnAndProtocolTest(ErrorAssertions):
-    def with_solver(self, body, args=("check", SPEC)):
+    def with_solver(self, body, args=("check", SPEC), runner=run):
         with tempfile.TemporaryDirectory() as tmp:
             env = os.environ.copy()
             env["XIRYU_CADICAL"] = script(Path(tmp), "cadical", body)
-            return run(args, env)
+            return runner(args, env)
 
     def test_missing_interpreter(self):
         # executable bit set, but the interpreter does not exist: spawn fails with OSError
         self.assert_error(self.with_solver("#!/nonexistent/interpreter\n"), "cannot run CaDiCaL")
 
     def test_missing_interpreter_meta(self):
-        self.assert_error(self.with_solver("#!/nonexistent/interpreter\n", ("meta", SPEC)), "cannot run CaDiCaL")
+        self.assert_error(self.with_solver("#!/nonexistent/interpreter\n", ("meta", SPEC), run_native), "cannot run CaDiCaL")
 
     def test_malformed_model_token(self):
         self.assert_error(self.with_solver("#!/bin/sh\necho 's SATISFIABLE'\necho 'v 1 x 0'\nexit 10\n"),
@@ -146,30 +153,37 @@ class KernelAbnormalExitTest(ErrorAssertions):
     def test_drat_kernel_missing_interpreter(self):
         self.assert_error(self.run_main(["check", SPEC], "#!/nonexistent/interpreter\n"), "xiryu-kernel")
 
+    def run_native_tt(self, argv, tt_body):
+        """`prove` is native only (Issue #137 P2b): the fake xiryu-tt goes in through `XIRYU_TT`."""
+        with tempfile.TemporaryDirectory() as tmp:
+            env = os.environ.copy()
+            env["XIRYU_TT"] = script(Path(tmp), "fake-tt", speaks_protocol(tt_body, "TT_BIN"))
+            return run_native(argv, env)
+
     def test_tt_killed_by_signal(self):
         proof = str(EXAMPLES / "poc_theorem/add_zero.xrytt")
-        self.assert_error(self.run_main(["prove", proof], "#!/bin/sh\nkill -9 $$\n", "TT_BIN"), "xiryu-tt")
+        self.assert_error(self.run_native_tt(["prove", proof], "#!/bin/sh\nkill -9 $$\n"), "xiryu-tt")
 
     def test_tt_io_error_exit(self):
         proof = str(EXAMPLES / "poc_theorem/add_zero.xrytt")
-        self.assert_error(self.run_main(["prove", proof], "#!/bin/sh\necho 'io' >&2\nexit 2\n", "TT_BIN"),
+        self.assert_error(self.run_native_tt(["prove", proof], "#!/bin/sh\necho 'io' >&2\nexit 2\n"),
                           "xiryu-tt")
 
     def test_tt_internal_error_exit_2_is_error_not_rejected(self):
         # xiryu-tt's fresh-name counter overflow (an internal limit, not a wrong proof) exits 2
         proof = str(EXAMPLES / "poc_theorem/add_zero.xrytt")
         msg = "ERROR: internal error: fresh-name counter overflow (no verdict)"
-        self.assert_error(self.run_main(["prove", proof], f"#!/bin/sh\necho '{msg}' >&2\nexit 2\n", "TT_BIN"),
+        self.assert_error(self.run_native_tt(["prove", proof], f"#!/bin/sh\necho '{msg}' >&2\nexit 2\n"),
                           f"xiryu-tt stopped without a verdict (exit 2): {msg}")
 
     def test_tt_undecodable_output(self):
         proof = str(EXAMPLES / "poc_theorem/add_zero.xrytt")
-        self.assert_error(self.run_main(["prove", proof], b"#!/bin/sh\nprintf 'QED \\377\\n'\nexit 0\n", "TT_BIN"),
+        self.assert_error(self.run_native_tt(["prove", proof], b"#!/bin/sh\nprintf 'QED \\377\\n'\nexit 0\n"),
                           "xiryu-tt")
 
     def test_tt_rejection_is_still_rejected(self):
         proof = str(EXAMPLES / "poc_theorem/add_zero.xrytt")
-        proc = self.run_main(["prove", proof], "#!/bin/sh\necho 'REJECTED [x]: no' >&2\nexit 1\n", "TT_BIN")
+        proc = self.run_native_tt(["prove", proof], "#!/bin/sh\necho 'REJECTED [x]: no' >&2\nexit 1\n")
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "REJECTED")
 
@@ -199,8 +213,12 @@ class TempIoErrorTest(ErrorAssertions):
 
     @requires_tt
     def test_prove(self):
-        self.assert_error(self.run_main(["prove", str(EXAMPLES / "poc_theorem/add_zero.xrytt")]),
-                          "No space left on device")
+        # Native `prove` (Issue #137 P2b): a temporary directory that cannot be created is an ERROR, not a verdict.
+        env = os.environ.copy()
+        for var in ("TMPDIR", "TMP", "TEMP"):
+            env[var] = str(REPO / "no-such-dir" / "tmp")
+        self.assert_error(run_native(["prove", str(EXAMPLES / "poc_theorem/add_zero.xrytt")], env),
+                          "temporary file error")
 
 
 def make_llm(tmp: Path, body: str) -> str:
@@ -213,6 +231,8 @@ GOOD = "mode bmc\nsteps 1\nvar a\ninit not a\ntrans next.a -> a\nforbid a\n"
 
 
 class ForgeErrorTest(ErrorAssertions):
+    """`forge` is native only (Issue #137 P2b)."""
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
@@ -221,40 +241,42 @@ class ForgeErrorTest(ErrorAssertions):
         self._tmp.cleanup()
 
     def test_missing_requirements(self):
-        proc = run(["forge", str(self.tmp / "nope.md"), "-o", str(self.tmp / "o.xry"),
+        proc = run_native(["forge", str(self.tmp / "nope.md"), "-o", str(self.tmp / "o.xry"),
                     "--llm-cmd", make_llm(self.tmp, GOOD)])
         self.assert_error(proc, "cannot read")
 
     def test_unwritable_output(self):
-        proc = run(["forge", REQ, "-o", str(self.tmp / "no-such-dir" / "o.xry"),
-                    "--llm-cmd", make_llm(self.tmp, GOOD)])
+        # The native `forge` creates a missing parent directory (xiryu.py did not), so the parent here is a file.
+        (self.tmp / "a-file").write_text("x")
+        proc = run_native(["forge", REQ, "-o", str(self.tmp / "a-file" / "o.xry"),
+                           "--llm-cmd", make_llm(self.tmp, GOOD)])
         self.assert_error(proc, "cannot write")
 
     def test_empty_llm_cmd(self):
         for cmd in ("", "   "):
             with self.subTest(cmd=cmd):
-                self.assert_error(run(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", cmd]),
+                self.assert_error(run_native(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", cmd]),
                                   "--llm-cmd")
         self.assertFalse((self.tmp / "o.xry").exists())
 
     def test_unparsable_llm_cmd(self):
-        self.assert_error(run(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", "'unterminated"]),
+        self.assert_error(run_native(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", "'unterminated"]),
                           "--llm-cmd")
 
     def test_llm_not_found(self):
-        self.assert_error(run(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", str(self.tmp / "nope")]),
+        self.assert_error(run_native(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", str(self.tmp / "nope")]),
                           "LLM command not found")
 
     def test_llm_undecodable_output(self):
         llm = script(self.tmp, "llm.sh", b"#!/bin/sh\ncat >/dev/null\nprintf 'var \\377\\n'\n")
-        self.assert_error(run(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", llm]), "LLM")
+        self.assert_error(run_native(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", llm]), "LLM")
 
     def test_solver_failure_is_not_invalid_spec(self):
         # A solver protocol failure while checking a *valid* generated spec is an ERROR,
         # not "Generated .xry is invalid".
         env = os.environ.copy()
         env["XIRYU_CADICAL"] = script(self.tmp, "cadical", "#!/bin/sh\necho 's SATISFIABLE'\necho 'v 1 x 0'\nexit 10\n")
-        proc = run(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", make_llm(self.tmp, GOOD)], env)
+        proc = run_native(["forge", REQ, "-o", str(self.tmp / "o.xry"), "--llm-cmd", make_llm(self.tmp, GOOD)], env)
         self.assert_error(proc, "model")
         self.assertNotIn("Generated .xry is invalid", proc.stdout)
 
@@ -526,8 +548,8 @@ class FailClosedCrashTest(ErrorAssertions):
         p = self.run_with("argparse", "ArgumentParser", "ValueError", ["check", SPEC])
         self.assert_aborted(p, "ValueError")
         # At import time (a broken or missing module): the excepthook backstop.
-        p = self.run_with("json", "dumps", "ValueError", ["check", SPEC], pre="sys.modules['config_extract'] = None")
-        self.assert_aborted(p, "ModuleNotFoundError: import of config_extract halted")
+        p = self.run_with("json", "dumps", "ValueError", ["check", SPEC], pre="sys.modules['declarative_domain'] = None")
+        self.assert_aborted(p, "ModuleNotFoundError: import of declarative_domain halted")
 
     def test_import_time_exception_whose_str_raises_exits_2(self):
         # Codex review of a0d6749: the excepthook formatted `str(exc)` before its `try/finally`; an exception whose
@@ -537,11 +559,11 @@ class FailClosedCrashTest(ErrorAssertions):
                "        raise RuntimeError('no str')\n"
                "class _Finder:\n"
                "    def find_spec(self, name, path=None, target=None):\n"
-               "        if name == 'config_extract':\n"
+               "        if name == 'declarative_domain':\n"
                "            raise Unprintable()\n"
                "        return None\n"
                "sys.meta_path.insert(0, _Finder())\n"
-               "sys.modules.pop('config_extract', None)")
+               "sys.modules.pop('declarative_domain', None)")
         p = self.run_with("json", "dumps", "ValueError", ["check", SPEC], pre=pre)
         self.assert_error(p, "Unprintable")
         self.assertIn("could not be formatted", p.stderr)
@@ -584,19 +606,19 @@ class VerdictLineFamiliesTest(unittest.TestCase):
     family of verdict lines the Python commands print must start holding; progress lines must not."""
 
     VERDICTS = (
+        # meta / prove (`QED`, `VERIFIED`, `REJECTED` detail lines) / refine (`REFINES`) / structure / the declarative
+        # gate are native only (Issue #137 P2b/P2c) and print nothing through xiryu.py, so their families are gone from the gate.
         "[xiryu] Result: VIOLATION", "[xiryu] Summary: exit 1 VIOLATION: a.xry", "[xiryu-tt] Result: VERIFIED",
-        "QED [t]", "VERIFIED", "REJECTED", "[structure] Result: PASS", "[trace] Result: CONFORMS",
-        "[conformance] Result: CONFORMS", "[guard] Result: PASS", "[meta] Base spec: VERIFIED",
-        "[meta] PASS (caught): 'x'", "[meta] FAIL: no checks executed", "[meta] WARN (redundant): 'x'",
-        "[meta] UNDECIDED (x): 'y'", "[meta] REDUNDANT (allowed): 'x'", "REFINES", "REFINEMENT VIOLATION: Init",
-        "[domain] Gate PASSED: approval_flow", "[domain] Declarative gate FAILED: wf", "[domain] FAIL [tv] (d): r",
+        "[trace] Result: CONFORMS",
+        "[conformance] Result: CONFORMS", "[guard] Result: PASS",
+        "[domain] Gate PASSED: approval_flow", "[domain] FAIL [tv] (d): r",
         '{"schema":"xiryu-check/v1"}',
         # Codex review of a0d6749: the domain case verdicts were not held.
         "[domain] Case MATCH: x seed=1 index=0 oracle=VERIFIED pipeline=VERIFIED",
         "[domain] Case MISMATCH: x seed=1 index=0 oracle=VERIFIED pipeline=VIOLATION",
         "[domain] CASE MISMATCH seed=1 index=0: ORACLE ERROR: boom", "[domain]   FAIL: example e: expected VERIFIED",
-        "[meta]   STRONGER (allowed): 'x'", "[meta] INCONCLUSIVE (mutant -> UNKNOWN): 'x'",
-        "[structure] monotone: VIOLATION (monotone): x",
+        # A non-Result line of a composed report (`structure` left xiryu.py in Issue #137 P2c).
+        "[conformance] Roles: u; undriven: -",
     )
     PROGRESS = ("=== a.xry ===", "[domain] Examples: valid=3", "[domain] Checking declarative DSFL 'wf' (wf.toml)...",
                 "[meta] Reachability: all 2 action(s)", "[meta] Domain: wf (wf.toml)", "[forge] Wrote: f.xry",

@@ -2,13 +2,13 @@
 
 ```sh
 # Pure .xry <-> .xry refinement
-python3 xiryu.py refine examples/refine/design.xry examples/refine/requirements.xry examples/refine/map.txt
+xiryu refine examples/refine/design.xry examples/refine/requirements.xry examples/refine/map.txt
 python3 xiryu.py check examples/refine/requirements.xry
 
 # Declarative .dsl refinement (same domain, cross-domain, or mixed .dsl <-> .xry)
-python3 xiryu.py refine --domain workflow design.dsl req.dsl map.txt
-python3 xiryu.py refine --design-domain workflow --req-domain state_machine examples/api/payment_v2_design.dsl examples/api/payment_v1_req.dsl examples/api/payment_v1_v2_map.txt
-python3 xiryu.py refine --design-domain cluster design.dsl req.xry map.txt
+xiryu refine --domain workflow design.dsl req.dsl map.txt
+xiryu refine --design-domain workflow --req-domain state_machine examples/api/payment_v2_design.dsl examples/api/payment_v1_req.dsl examples/api/payment_v1_v2_map.txt
+xiryu refine --design-domain cluster design.dsl req.xry map.txt
 ```
 
 The design splits approval into manager and finance review. Both reviews map to `submitted`, so manager sign-off and a return for re-review can leave the requirement state unchanged. The return counter has no requirement counterpart.

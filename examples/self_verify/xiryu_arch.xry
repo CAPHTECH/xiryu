@@ -7,7 +7,7 @@
 # meta_ok     : mutation testing (`meta`) caught every mutant
 #
 # Property: a buggy system is never reported as finally verified.
-# `xiryu.py meta` catches every `rule`/`trans` line below, i.e. each one is needed:
+# `xiryu meta` catches every `rule`/`trans` line below, i.e. each one is needed:
 # the kernel gate alone is not enough (a weak spec admits a valid proof of a buggy
 # system), and neither is the meta gate alone.
 # Bugs are only assumed not to *appear* during verification; we deliberately do not
