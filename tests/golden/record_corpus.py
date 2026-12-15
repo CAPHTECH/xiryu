@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import os
 import subprocess
 import sys
@@ -275,6 +276,39 @@ def build_examples(rec: Recorder) -> None:
         rec.record(["prove", p.relative_to(REPO).as_posix()], {"cwd": str(REPO)})
 
 
+_INCLUDE = re.compile(r"^\s*include\s+(\S+)\s*$", re.M)
+
+
+def included_files(text: str, base: Path, seen: set[str] | None = None) -> dict[str, dict]:
+    """The files an example spec includes (`include NAME`, recursively), relative to the schema's
+    directory, so that the case resolves them as `domain check` does there. Without them the golden
+    would pin `cannot include ...` instead of the verification."""
+    seen = set() if seen is None else seen
+    out: dict[str, dict] = {}
+    for name in _INCLUDE.findall(text):
+        if name in seen or not (base / name).is_file():
+            continue
+        seen.add(name)
+        data = (base / name).read_text(encoding="utf-8")
+        out[name] = {"text": data}
+        out.update(included_files(data, (base / name).parent, seen))
+    return out
+
+
+def native_separator(cases: list[dict]) -> None:
+    """test_relative_input_path_normalization_parity writes `after_file` with `os.path.join`, so with
+    the OS's separator; recorded on POSIX it reads `mig/002_expand.sql`, which the native binary on
+    Windows does not match against `mig\\002_expand.sql` (its inputs). Write it as `{TOML_SEP}`
+    (regen.py substitutes the separator of the OS the case runs on), as the test did."""
+    for c in cases:
+        if "test_relative_input_path_normalization_parity" not in c["id"]:
+            continue
+        spec = c.get("files", {}).get("r.toml")
+        if spec and 'after_file = "mig/002_expand.sql"' in spec.get("text", ""):
+            spec["text"] = spec["text"].replace('after_file = "mig/002_expand.sql"',
+                                                'after_file = "mig{TOML_SEP}002_expand.sql"')
+
+
 def build_declarative(rec: Recorder) -> None:
     """Each declarative schema's gate (`domain check`) and each `[[examples]]` spec through
     `check --domain --emit-xry` (the emitted .xry text is kept as a digest)."""
@@ -290,8 +324,12 @@ def build_declarative(rec: Recorder) -> None:
         for i, ex in enumerate(doc.get("examples", [])):
             rec.cases.append({
                 "id": f"declarative.{name}#{i}:{ex['name']}",
-                "args": ["check", "--domain", dom, "--emit-xry", "{TMP}/out.xry", "{TMP}/spec.dsl"],
-                "cwd": "{TMP}", "stdin": None, "files": {"spec.dsl": {"text": ex["spec"]}},
+                # `auto_steps` is part of the example (the gate checks it with `--auto-steps`): without it a
+                # liveness example stops at its first bound and the golden would pin INCONCLUSIVE.
+                "args": ["check", "--domain", dom, "--emit-xry", "{TMP}/out.xry",
+                         *([f"--auto-steps={ex['auto_steps']}"] if "auto_steps" in ex else []), "{TMP}/spec.dsl"],
+                "cwd": "{TMP}", "stdin": None,
+                "files": {"spec.dsl": {"text": ex["spec"]}, **included_files(ex["spec"], toml_path.parent)},
             })
 
 
@@ -347,6 +385,7 @@ def main(argv: list[str] | None = None) -> int:
         if path.exists():
             excluded = json.loads(path.read_text(encoding="utf-8")).get("excluded", {})
         rec.cases += variants(rec.cases, excluded)
+        native_separator(rec.cases)
         ids = {c["id"] for c in rec.cases}
         doc = {
             "corpus": corpus,

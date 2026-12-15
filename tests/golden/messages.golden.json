@@ -625,7 +625,7 @@
   "test_rust_message_parity.StructureMessageParityTest.test_first_malformed_actions_entry_is_reported#3": {
    "level": "exact",
    "rc": 2,
-   "stderr": "[xiryu] ERROR: cannot read <TMP>/missing.xry: No such file or directory\n",
+   "stderr": "[xiryu] ERROR: cannot read <TMP>/missing.xry: <OS-ERROR>\n",
    "stdout": ""
   },
   "test_rust_message_parity.StructureMessageParityTest.test_integer_expression_errors#0": {
@@ -847,7 +847,7 @@
   "test_rust_message_parity.XryMessageParityTest.test_include_and_read_errors#0": {
    "level": "exact",
    "rc": 2,
-   "stderr": "[xiryu] SPEC ERROR: inc.xry:3: cannot include 'missing.xry': No such file or directory\n",
+   "stderr": "[xiryu] SPEC ERROR: inc.xry:3: cannot include 'missing.xry': <OS-ERROR>\n",
    "stdout": ""
   },
   "test_rust_message_parity.XryMessageParityTest.test_include_and_read_errors#1": {
@@ -877,7 +877,7 @@
   "test_rust_message_parity.XryMessageParityTest.test_include_and_read_errors#13": {
    "level": "exact",
    "rc": 2,
-   "stderr": "[xiryu] ERROR: cannot read <TMP>/none.xry: No such file or directory\n",
+   "stderr": "[xiryu] ERROR: cannot read <TMP>/none.xry: <OS-ERROR>\n",
    "stdout": ""
   },
   "test_rust_message_parity.XryMessageParityTest.test_include_and_read_errors#2": {

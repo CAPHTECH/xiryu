@@ -779,6 +779,7 @@ jobs:
             tests/test_rust_sql_extract_parity.py \
             tests/test_rust_config_extract_parity.py \
             tests/test_rust_xiryu_cli_parity.py \
+            tests/test_golden.py \
             tests/test_lazy_phases.py \
             tests/test_trace.py \
             tests/test_trace_check.py \
@@ -912,6 +913,7 @@ jobs:
             tests/test_rust_sql_extract_parity.py
             tests/test_rust_config_extract_parity.py
             tests/test_rust_xiryu_cli_parity.py
+            tests/test_golden.py
             tests/test_examples.py
             tests/test_lazy_phases.py
             tests/test_missing_tools.py
