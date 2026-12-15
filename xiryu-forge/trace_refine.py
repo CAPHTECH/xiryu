@@ -27,7 +27,6 @@ import annotation_reader
 import bmc_compiler as bc
 import domain_tv
 import runner
-import structure_audit
 import trace_check
 
 SCHEMA_VERSION = "xiryu-trace-refine/v1"
@@ -1534,7 +1533,7 @@ def _check_one_trace(
     check_properties: bool = False,
     leaves: dict[str, int] | None = None,
 ) -> dict[str, Any]:
-    user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
+    user_rules = tuple(spec.rules[bc.domain_expr_count(spec):])
     actions = {a.name: a for a in spec.actions}
     names = tuple(d.name for d in spec.decls)
     n = len(trace.steps)
@@ -1921,7 +1920,7 @@ def reachable_transitions(spec: bc.Spec, budget: int = MAX_REACH_WORK) -> tuple[
     None when it needs more than `budget` candidate evaluations (no denominator is invented)."""
     names = tuple(d.name for d in spec.decls)
     doms = {d.name: _domain_values(d) for d in spec.decls}
-    user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
+    user_rules = tuple(spec.rules[bc.domain_expr_count(spec):])
     work = [budget]
 
     def spend() -> None:
@@ -2102,7 +2101,7 @@ def _replay_explanation(
     outs: list[str] | None = None,
 ) -> str | None:
     """Re-check a decoded SAT model with the concrete evaluator; returns a problem or None."""
-    user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
+    user_rules = tuple(spec.rules[bc.domain_expr_count(spec):])
     actions = {a.name: a for a in spec.actions}
     for t, st in enumerate(states):
         if any(st[k] != v for k, v in proj[t][0].items()):

@@ -273,7 +273,6 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         "`prove`": Probe(["prove", "--equiv", "a and b", "b and a"]),
         "`refine`": Probe(["refine", spec, spec, str(work / "map.txt")]),
         "`structure`": Probe(["structure", spec]),
-        "`structure --domain <Python DSFL>`": Probe(["structure", "--domain", "pyfake", spec], home="py"),
         "`trace check`": Probe(["trace", "check", spec, str(work / "t.json")]),
         "`trace refine`": Probe(["trace", "refine", spec, str(work / "obs.toml"), str(work / "t.json")]),
         "`trace attest`": Probe(
@@ -410,6 +409,17 @@ class CliCoverageContractTest(unittest.TestCase):
                 p = self._run_native(pr.argv, env=env, cwd=work, stdin=pr.stdin)
                 observed[cell] = (p.returncode, p.stdout, p.stderr)
             self.assertEqual(probe_problems(coverage(self.en), observed, probe_map), [])
+            # `structure --domain <Python DSFL>` is not delegated any more (Issue #137 P2c): exit 2, no xiryu.py run.
+            env = {**os.environ, "XIRYU_HOME": str(homes["py"]), "XIRYU_KERNEL": str(KERNEL_BIN), "XIRYU_TT": str(TT_BIN)}
+            env.pop("XIRYU_PYTHON", None)
+            p = self._run_native(["structure", "--domain", "pyfake", str(work / "s.xry")], env=env, cwd=work)
+            self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+            self.assertEqual(
+                p.stderr,
+                '[xiryu] ERROR: domain "pyfake" is a Python DSFL; `xiryu structure --domain` supports declarative '
+                ".toml DSFLs only. Emit the translated .xry and audit it: `xiryu check --domain pyfake --emit-xry "
+                "out.xry SPEC`, then `xiryu structure out.xry`\n",
+            )
 
     def test_delegated_commands_fail_closed_without_checkout_or_python(self):
         with tempfile.TemporaryDirectory() as td:
@@ -619,9 +629,10 @@ _HELP_CASES = (
 # value, with a bad value in the token, and its shortest unique prefix) and their outcomes (exit code, usage printed)
 # were frozen from xiryu.py's argparse, the reference, at 1a53109, when native and xiryu.py agreed on every one
 # (`HELP_GOLDEN`). The native-only commands left xiryu.py in P2b, so the native binary is now checked against the
-# frozen outcomes, and xiryu.py against them for the commands it still hosts.
+# frozen outcomes, and xiryu.py against them for the commands it still hosts (`structure` left it in P2c).
 HELP_GOLDEN = REPO / "tests" / "golden" / "help_detection.json"
-_PY_GONE = ("meta", "forge", "prove", "refine", "domain init", "domain extract", "domain sql-extract", "domain new")
+_PY_GONE = ("meta", "forge", "prove", "refine", "structure", "domain init", "domain extract", "domain sql-extract",
+            "domain new")
 
 
 def _py_hosts(argv: list[str]) -> bool:

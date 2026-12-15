@@ -711,7 +711,7 @@ def _oracle_reachable(spec: bc.Spec) -> tuple[set, set]:
 
     names = [d.name for d in spec.decls]
     doms = [(False, True) if d.kind == "bool" else tuple(d.values) for d in spec.decls]
-    user_rules = spec.rules[tr.structure_audit._domain_expr_count(spec):]
+    user_rules = spec.rules[tr.bc.domain_expr_count(spec):]
     every = [dict(zip(names, c)) for c in itertools.product(*doms)]
     legal = [s for s in every if all(domain_tv._eval_a(r, s, None) for r in user_rules)]
 

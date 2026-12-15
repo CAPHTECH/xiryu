@@ -400,15 +400,33 @@ class SqlMigrationShowcaseEndToEndTest(unittest.TestCase):
             self.assertEqual(chk_pr_unsafe.returncode, 1, chk_pr_unsafe.stdout + chk_pr_unsafe.stderr)
             self.assertEqual(result_line(chk_pr_unsafe.stdout), "VIOLATION")
 
-            # 3. Structural audit (`structure --domain sql_migration`) on safe vs premature-drop unsafe showcase:
+            # 3. Structural audit of the sql_migration showcase, safe vs premature-drop unsafe. `structure --domain`
+            # takes declarative DSFLs only (Issue #137 P2c): the .xry that `check --domain --emit-xry` lowers (after
+            # the gate and 1-step DRAT TV) is audited instead.
+            refused = run_xiryu(
+                "structure", "--domain", "sql_migration", str(EXAMPLES / "db" / "expand_contract_safe.sqlm"),
+                env=cli_env, timeout=120,
+            )
+            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+            self.assertEqual(refused.stdout, "")
+            self.assertIn("is a Python DSFL; `xiryu structure --domain` supports declarative .toml DSFLs only", refused.stderr)
+            self.assertIn("--emit-xry out.xry", refused.stderr)
+
+            def emitted_xry(sqlm: str, name: str, rc: int) -> str:
+                out = Path(td) / name
+                chk = run_xiryu("check", "--domain", "sql_migration", "--emit-xry", str(out),
+                                str(EXAMPLES / "db" / sqlm), env=cli_env, timeout=120)
+                self.assertEqual(chk.returncode, rc, chk.stdout + chk.stderr)
+                self.assertIn("1-step translation validated (DRAT-certified", chk.stdout)
+                self.assertTrue(out.is_file(), chk.stdout + chk.stderr)
+                return str(out)
+
             safe_term = (
                 "mig_pc == 12 and not err_rw and not err_null_constraint "
                 "and not err_blocking_lock and not err_fk_integrity and not err_soft_delete"
             )
-            st_safe = run_cli(
+            st_safe = run_xiryu(
                 "structure",
-                "--domain",
-                "sql_migration",
                 "--checks",
                 "scc",
                 "--terminal",
@@ -416,12 +434,11 @@ class SqlMigrationShowcaseEndToEndTest(unittest.TestCase):
                 "--monotone",
                 "mig_pc",
                 "--strict",
-                str(EXAMPLES / "db" / "expand_contract_safe.sqlm"),
+                emitted_xry("expand_contract_safe.sqlm", "safe.xry", 0),
                 env=cli_env,
                 timeout=120,
             )
             self.assertEqual(st_safe.returncode, 0, st_safe.stdout + st_safe.stderr)
-            self.assertIn("(domain: sql_migration, 1-step DRAT TV: PASS)", st_safe.stdout)
             self.assertIn("trap_sccs=0", st_safe.stdout)
             self.assertIn("MONOTONE (>=): mig_pc (1-step inductive DRAT)", st_safe.stdout)
             self.assertIn("[structure] Result: PASS", st_safe.stdout)
@@ -430,24 +447,20 @@ class SqlMigrationShowcaseEndToEndTest(unittest.TestCase):
                 "mig_pc == 5 and not err_rw and not err_null_constraint "
                 "and not err_blocking_lock and not err_fk_integrity and not err_soft_delete"
             )
-            st_unsafe = run_cli(
+            st_unsafe = run_xiryu(
                 "structure",
-                "--domain",
-                "sql_migration",
                 "--checks",
                 "scc",
                 "--terminal",
                 unsafe_term,
                 "--strict",
-                str(EXAMPLES / "db" / "expand_contract_premature_drop_unsafe.sqlm"),
+                emitted_xry("expand_contract_premature_drop_unsafe.sqlm", "unsafe.xry", 1),
                 env=cli_env,
                 timeout=120,
             )
             self.assertEqual(st_unsafe.returncode, 1, st_unsafe.stdout + st_unsafe.stderr)
-            self.assertIn("(domain: sql_migration, 1-step DRAT TV: PASS)", st_unsafe.stdout)
             self.assertIn("TRAP SCC", st_unsafe.stdout)
             self.assertIn("[structure] Result: FAIL", st_unsafe.stdout)
-
 
 if __name__ == "__main__":
     unittest.main()

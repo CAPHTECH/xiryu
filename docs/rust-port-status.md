@@ -5,7 +5,8 @@
 > `XIRYU_REQUIRE_RUST_FORGE` (used throughout this file) no longer exist, nor do the Python/Rust parity tests;
 > P2b deleted the Python implementations of `meta`, `forge`, `prove` (the `tt_bridge` synthesis), `refine`, the
 > declarative gate and `domain new` (`mutator.py`, `declarative_meta.py`, `forge.py`, `tt_bridge.py`, `refine.py`,
-> `declarative_gate.py`, `domain_forge.py`), so `python3 xiryu.py meta` / `refine` / ... below no longer run. The
+> `declarative_gate.py`, `domain_forge.py`), and P2c deleted `structure_audit.py`, so `python3 xiryu.py meta` /
+> `refine` / `structure` / ... below no longer run. The
 > current contract is the README section "Native `xiryu` vs `python3 xiryu.py`" and [ci.en.md](ci.en.md).
 
 Audit of [Issue #1](https://github.com/CAPHTECH/xiryu/issues/1) (staged Rust port of the Python

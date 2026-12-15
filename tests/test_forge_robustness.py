@@ -35,7 +35,6 @@ import domain_engine  # noqa: E402
 import domain_tv  # noqa: E402
 import runner  # noqa: E402
 import rust_bridge  # noqa: E402
-import structure_audit  # noqa: E402
 from runner import ToolError, ToolNotFoundError, XiryuError, verify_text  # noqa: E402
 
 
@@ -1319,24 +1318,34 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
             nd_p = Path(td) / "nd_dl.xry"
             nd_p.write_text(nondet_dl_spec, encoding="utf-8")
 
+            # The native `xiryu structure` (the Python `structure_audit.audit_structure` these rows were pinned on is
+            # gone since Issue #137 P2c; the CLI printed exactly its lines).
             queries = [
-                (EXAMPLES / "declarative" / "peterson_safety.dsl", {"domain": str(EXAMPLES / "declarative" / "peterson_dsl.toml"), "symmetries": ["pc0:pc1,flag0:flag1"]}),
-                (sp, {"max_states": 500, "monotones": ["c"], "conserves": ["c"]}),
-                (sp, {"max_states": 2, "strict": True}),
-                (nd_p, {"max_states": 500}),
+                (EXAMPLES / "declarative" / "peterson_safety.dsl",
+                 ["--domain", str(EXAMPLES / "declarative" / "peterson_dsl.toml"), "--symmetry", "pc0:pc1,flag0:flag1"]),
+                (sp, ["--max-states", "500", "--monotone", "c", "--conserve", "c"]),
+                (sp, ["--max-states", "2", "--strict"]),
+                (nd_p, ["--max-states", "500"]),
             ]
-            for i, (path, kw) in enumerate(queries):
-                with self.subTest(path=path.name, kw=kw):
-                    rs_res = structure_audit.audit_structure(path, **kw)
+            for i, (path, extra) in enumerate(queries):
+                with self.subTest(path=path.name, args=extra):
+                    p = run_native("structure", *extra, str(path))
                     # The checkout and the temporary directory differ per machine (CI: /home/runner/work/...).
-                    got = [rs_res.status, rs_res.exit_code,
-                           [_mask_model(ln.replace(td, "<TMP>").replace(str(REPO), "<REPO>")) for ln in rs_res.lines]]
-                    self.assertEqual(got, EXPECTED_STRUCTURE[i])
+                    got = [result_line(p.stdout, "[structure] Result: "), p.returncode,
+                           [_mask_model(ln.replace(td, "<TMP>").replace(str(REPO), "<REPO>"))
+                            for ln in p.stdout.splitlines()]]
+                    self.assertEqual(got, EXPECTED_STRUCTURE[i], p.stderr)
+                    self.assertEqual(p.stderr, "")
 
     @requires_kernel
     @requires_cadical
     @requires_rust_forge
     def test_structure_spy_kernel_selective_rejection_and_lying_solver(self) -> None:
+        """Every UNSAT claim of the native `xiryu structure` goes through the kernel: a spy kernel sees the calls,
+        and rejecting one of them (the 2nd, or the last) or a kernel that exits 0 without VERIFIED gives REJECTED
+        (exit 4). The batch op `solve_cnf_batch` of the forge worker (threads 1 and 8) and its lying-solver check
+        are driven through `rust_bridge._invoke_forge`, since the Python client `solve_cnf_batch_rust` left with
+        structure_audit.py (Issue #137 P2c)."""
         spec_txt = (
             "mode bmc\n"
             "steps 1\n"
@@ -1349,11 +1358,15 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
         )
         real_kernel = runner.KERNEL_BIN
         real_cadical = runner.find_cadical()
-        with tempfile.TemporaryDirectory() as td, _backend("rust"):
+
+        def structure(kernel: Path) -> subprocess.CompletedProcess:
+            return run_native("structure", "--checks", "determinism", str(sp),
+                              env={**os.environ, "XIRYU_KERNEL": str(kernel)})
+
+        with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             sp = td_p / "s.xry"
             sp.write_text(spec_txt, encoding="utf-8")
-
             # 1. Spy kernel checks all UNSAT DRAT proofs pass through xiryu-kernel.
             spy_log = td_p / "s_spy.txt"
             spy_kern = td_p / "s_spy.py"
@@ -1371,18 +1384,12 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
                 encoding="utf-8",
             )
             spy_kern.chmod(0o755)
-            old_k = runner.KERNEL_BIN
-            try:
-                runner.KERNEL_BIN = spy_kern
-                runner._protocol_ok.clear()
-                res = structure_audit.audit_structure(sp, checks="determinism")
-                self.assertEqual(res.status, "PASS")
-                hdrs = spy_log.read_text(encoding="utf-8").splitlines()
-                # determinism (2 intra + 1 overlap or conflict): at least intra-det UNSAT calls go through kernel.
-                self.assertGreaterEqual(len(hdrs), 2)
-            finally:
-                runner.KERNEL_BIN = old_k
-                runner._protocol_ok.clear()
+            res = structure(spy_kern)
+            self.assertEqual((res.returncode, result_line(res.stdout, "[structure] Result: ")), (0, "PASS"),
+                             res.stdout + res.stderr)
+            hdrs = spy_log.read_text(encoding="utf-8").splitlines()
+            # determinism (2 intra + 1 overlap or conflict): at least intra-det UNSAT calls go through kernel.
+            self.assertGreaterEqual(len(hdrs), 2)
 
             # 2. Selective single-call rejection (reject ONLY the 2nd kernel invocation while delegating all others) -> REJECTED (exit 4)!
             cnt_file = td_p / "kcnt"
@@ -1411,18 +1418,12 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
                 encoding="utf-8",
             )
             sel_kern.chmod(0o755)
-            try:
-                runner.KERNEL_BIN = sel_kern
-                runner._protocol_ok.clear()
-                rej = structure_audit.audit_structure(sp, checks="determinism")
-                self.assertEqual(rej.exit_code, 4)
-                self.assertEqual(rej.status, "REJECTED")
-            finally:
-                runner.KERNEL_BIN = old_k
-                runner._protocol_ok.clear()
+            rej = structure(sel_kern)
+            self.assertEqual((rej.returncode, result_line(rej.stdout, "[structure] Result: ")), (4, "REJECTED"),
+                             rej.stdout + rej.stderr)
 
-            # 2b. Major: Reject ONLY the LAST element of batches (both [sat, unsat] and [unsat1, unsat2]
-            # and full audit_structure's final kernel call) under both threads=1 and threads=8!
+            # 2b. Major: Reject ONLY the LAST element of batches (both [sat, unsat] and [unsat1, unsat2]) of the worker's
+            # `solve_cnf_batch` under both threads=1 and threads=8, and the native audit's final kernel call!
             sat_cnf = ([[1]], 1)
             unsat_1 = ([[1], [-1]], 1)
             unsat_2 = ([[1, 2], [-1], [-2], [2]], 2)
@@ -1473,29 +1474,19 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
             )
             last_cnt_kern.chmod(0o755)
 
-            old_th = os.environ.get("XIRYU_FORGE_THREADS")
-            try:
-                for th in ("1", "8"):
-                    os.environ["XIRYU_FORGE_THREADS"] = th
-                    for batch in ([sat_cnf, unsat_2], [unsat_1, unsat_2]):
-                        st_b, _ = rust_bridge.solve_cnf_batch_rust(
-                            batch, cadical_path=real_cadical, kernel_path=str(last_hdr_kern),
-                        )
-                        self.assertEqual(st_b, "REJECTED", f"threads={th} failed to reject last batch element")
-
-                    last_cnt_file.unlink(missing_ok=True)
-                    runner.KERNEL_BIN = last_cnt_kern
-                    runner._protocol_ok.clear()
-                    rej_last = structure_audit.audit_structure(sp, checks="determinism")
-                    self.assertEqual(rej_last.exit_code, 4, f"threads={th} missed last kernel call rejection")
-                    self.assertEqual(rej_last.status, "REJECTED")
-            finally:
-                runner.KERNEL_BIN = old_k
-                runner._protocol_ok.clear()
-                if old_th is None:
-                    os.environ.pop("XIRYU_FORGE_THREADS", None)
-                else:
-                    os.environ["XIRYU_FORGE_THREADS"] = old_th
+            for th in (1, 8):
+                for batch in ([sat_cnf, unsat_2], [unsat_1, unsat_2]):
+                    data = rust_bridge._invoke_forge(
+                        "solve_cnf_batch",
+                        {"problems": [{"num_vars": nv, "clauses": cls} for cls, nv in batch]},
+                        cadical_path=real_cadical, kernel_path=str(last_hdr_kern), threads=th,
+                        kernel_protocol_verified=True,
+                    )
+                    self.assertEqual(data.get("status"), "REJECTED", f"threads={th} failed to reject last batch element")
+            last_cnt_file.unlink(missing_ok=True)
+            rej_last = structure(last_cnt_kern)
+            self.assertEqual((rej_last.returncode, result_line(rej_last.stdout, "[structure] Result: ")),
+                             (4, "REJECTED"), "missed last kernel call rejection: " + rej_last.stdout + rej_last.stderr)
 
             # 3. Silent or misleading ("NOT VERIFIED") kernel exiting 0 -> REJECTED (exit 4).
             for bad_out in ("OK_NO_MAGIC_WORD", "NOT VERIFIED"):
@@ -1505,60 +1496,20 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
                     encoding="utf-8",
                 )
                 silent_kern.chmod(0o755)
-                try:
-                    runner.KERNEL_BIN = silent_kern
-                    runner._protocol_ok.clear()
-                    sil = structure_audit.audit_structure(sp, checks="determinism")
-                    self.assertEqual(sil.exit_code, 4)
-                    self.assertEqual(sil.status, "REJECTED")
-                finally:
-                    runner.KERNEL_BIN = old_k
-                    runner._protocol_ok.clear()
+                sil = structure(silent_kern)
+                self.assertEqual((sil.returncode, result_line(sil.stdout, "[structure] Result: ")), (4, "REJECTED"),
+                                 sil.stdout + sil.stderr)
 
             # 4. Lying solver via solve_cnf_batch -> SolverError.
             liar = td_p / "liar.sh"
             liar.write_text("#!/bin/sh\necho 's SATISFIABLE'\necho 'v -1 0'\nexit 10\n", encoding="utf-8")
             liar.chmod(0o755)
             with self.assertRaises(runner.SolverError) as sctx:
-                rust_bridge.solve_cnf_batch_rust([([[1]], 1)], cadical_path=str(liar), kernel_path=str(real_kernel))
+                rust_bridge._invoke_forge(
+                    "solve_cnf_batch", {"problems": [{"num_vars": 1, "clauses": [[1]]}]},
+                    cadical_path=str(liar), kernel_path=str(real_kernel), threads=1, kernel_protocol_verified=True,
+                )
             self.assertIn("falsifies clause", str(sctx.exception))
-
-            # 5. Malformed / swapped batch index / mismatched pair_results fail closed with ToolError.
-            with mock.patch.object(rust_bridge, "_invoke_forge", return_value={"status": "OK", "results": []}):
-                with self.assertRaises(ToolError):
-                    rust_bridge.solve_cnf_batch_rust([([[1]], 1)], cadical_path=real_cadical, kernel_path=str(real_kernel))
-            with mock.patch.object(
-                rust_bridge,
-                "_invoke_forge",
-                return_value={"status": "OK", "results": [{"index": 1, "assignment": None}, {"index": 0, "assignment": None}]},
-            ):
-                with self.assertRaises(ToolError):
-                    rust_bridge.solve_cnf_batch_rust(
-                        [([[1]], 1), ([[1]], 1)], cadical_path=real_cadical, kernel_path=str(real_kernel)
-                    )
-            with mock.patch.object(rust_bridge, "_invoke_forge", return_value={"status": "OK", "num_vars": 99}):
-                with self.assertRaises(ToolError):
-                    b_sem, _ = structure_audit._build_bfs_semantics(bc.parse_spec(spec_txt), [], False)
-                    rust_bridge.structure_bfs_rust(b_sem, False, 10, {"a": False, "b": False}, ("const", False), False, [], False)
-            with mock.patch.object(
-                rust_bridge,
-                "_invoke_forge",
-                return_value={
-                    "status": "OK", "num_states": 1, "num_vars": 2, "truncated": False, "scc_count": 1,
-                    "bottom_scc_count": 1, "deadlock_count": 0, "deadlock_samples": [],
-                    "trap_scc_count": 0, "trap_samples": [], "info_absorbing_sizes": [],
-                    "pair_results": [{"pair": [1, 0], "rel_eq": True, "asym_witness": None, "has_reachable_2step": False}],
-                    "reachable_flat": None,
-                },
-            ):
-                with self.assertRaises(ToolError):
-                    parsed_s = bc.parse_spec(spec_txt)
-                    b_sem, _ = structure_audit._build_bfs_semantics(
-                        parsed_s, [structure_audit._ActionInfo(a, a.name) for a in parsed_s.actions], True
-                    )
-                    rust_bridge.structure_bfs_rust(
-                        b_sem, True, 10, {"a": False, "b": False}, ("const", False), False, [(0, 1)], False
-                    )
 
     @requires_kernel
     @requires_cadical
@@ -1850,16 +1801,8 @@ class AstDagEncodingParityTest(unittest.TestCase):
                 r = self._both(lambda: domain_tv.explore(s, max_states=20_000), {"explore"})
                 self.assertGreater(r.states, 0)
 
-        with tempfile.TemporaryDirectory() as td:
-            sp = Path(td) / "multi.xry"
-            sp.write_text(
-                "mode bmc\nsteps 1\nvar a\nenum st = s0 | s1\ninit not a and st==s0\n"
-                "action go: st==s0 => next.a and next.st==s1\naction back: st==s1 => (next.a <-> a) and next.st==s0\n"
-                "forbid false\n",
-                encoding="utf-8",
-            )
-            r = self._both(lambda: structure_audit.audit_structure(sp, max_states=500), {"structure_bfs"})
-            self.assertTrue(r.lines)
+        # `structure` is native only since Issue #137 P2c: it sends no worker request (no `structure_bfs`), so it has
+        # no encoding to compare.
 
     def test_dag_shares_subtrees_and_keeps_scalar_types_apart(self) -> None:
         # Equal-looking leaves of different JSON types must not share an entry: Python's `True == 1`.

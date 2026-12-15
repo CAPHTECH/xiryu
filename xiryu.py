@@ -261,14 +261,14 @@ class _VerdictGate:
 # starts with a `[tag]` and requires it to be exactly one of: a verdict (`_VERDICT_LINE`), a non-verdict
 # (`NON_VERDICT_PREFIXES`), or a line whose text after the tag is computed (`DYNAMIC_LINE_SITES`, counted per file),
 # so a new verdict line cannot be added without being classified here.
-# structure / trace / conformance / guard compose their whole report before printing it, so every line of theirs
-# is part of the verdict block (`_REPORT_TAGS`). The native-only commands (meta, prove, refine, the declarative gate;
-# Issue #137 P2b) print nothing through xiryu.py.
-_REPORT_TAGS = ("structure", "trace", "conformance", "guard")
+# trace / conformance / guard compose their whole report before printing it, so every line of theirs is part of the
+# verdict block (`_REPORT_TAGS`). The native-only commands (meta, prove, refine, structure, the declarative gate;
+# Issue #137 P2b/P2c) print nothing through xiryu.py.
+_REPORT_TAGS = ("trace", "conformance", "guard")
 VERDICT_LINES = (
     (r"\[[A-Za-z][\w-]*\] (Result|Summary):", "[xiryu] Result: VIOLATION",
      "runner.print_check_result, domain_engine.print_domain_check_result, the multi-spec summaries, all reports"),
-    (r"\[(" + "|".join(_REPORT_TAGS) + r")\] ", "[structure] monotone: VIOLATION (monotone): x", "the composed reports"),
+    (r"\[(" + "|".join(_REPORT_TAGS) + r")\] ", "[conformance] Roles: u; undriven: -", "the composed reports"),
     (r"\[domain\] Case (MATCH|MISMATCH):", "[domain] Case MATCH: approval_flow seed=1 index=0 oracle=VERIFIED "
      "pipeline=VERIFIED", "domain_engine.check_domain_case"),
     (r"\[domain\] CASE MISMATCH\b", "[domain] CASE MISMATCH seed=1 index=0: ORACLE ERROR: x",
@@ -441,78 +441,6 @@ def _main() -> None:
         help="Also write the compact JSON to PATH ('-' = stdout, same as --json)",
     )
     _add_reference_budget_args(p_check)
-
-    p_structure = sub.add_parser(
-        "structure",
-        help="Audit mathematical structural properties (coverage, determinism, idempotence, commutativity, SCCs, conservation/monotonicity/symmetry)",
-    )
-    p_structure.add_argument("spec", type=Path)
-    p_structure.add_argument(
-        "--domain",
-        type=str,
-        default=None,
-        metavar="DOMAIN_OR_TOML",
-        help="Accepted Python DSFL under domains/NAME or declarative .toml DSFL for <spec>",
-    )
-    p_structure.add_argument(
-        "--checks",
-        type=str,
-        default=None,
-        metavar="CHECKS",
-        help="Comma-separated structural checks (default: coverage,determinism,idempotence,commutativity,scc; or `none`)",
-    )
-    p_structure.add_argument(
-        "--terminal",
-        action="append",
-        dest="terminals",
-        default=None,
-        metavar="EXPR",
-        help="Terminal state predicate (repeatable, disjoined; default: false)",
-    )
-    p_structure.add_argument(
-        "--conserve",
-        action="append",
-        dest="conserves",
-        default=None,
-        metavar="INT_EXPR",
-        help="1-step inductive integer conservation obligation Phi(s') == Phi(s) (repeatable, DRAT-certified)",
-    )
-    p_structure.add_argument(
-        "--monotone",
-        action="append",
-        dest="monotones",
-        default=None,
-        metavar="EXPR",
-        help="1-step inductive monotonicity obligation (int `>=` or bool `true -> true` latch; repeatable, DRAT-certified)",
-    )
-    p_structure.add_argument(
-        "--symmetry",
-        action="append",
-        dest="symmetries",
-        default=None,
-        metavar="V1:W1,...",
-        help="1-step DRAT equivariance obligation under variable involution V1<->W1,... (repeatable)",
-    )
-    p_structure.add_argument(
-        "--actions",
-        action="append",
-        dest="actions",
-        default=None,
-        metavar="ACT1,ACT2,...",
-        help="Filter actions inspected by determinism, idempotence, and commutativity",
-    )
-    p_structure.add_argument(
-        "--max-states",
-        type=int,
-        default=50000,
-        metavar="N",
-        help="Maximum reachable states for explicit BFS / Tarjan SCC analysis (default: 50000)",
-    )
-    p_structure.add_argument(
-        "--strict",
-        action="store_true",
-        help="Exit 1 on any structural defect (coverage hole/deadlock, conflict/non-determinism, non-idempotent/non-commutative, trap SCC, or SCC truncation)",
-    )
 
     p_domain = sub.add_parser("domain", help="Manage, gate-check, forge, and verify DSFLs")
     dom_sub = p_domain.add_subparsers(dest="domain_cmd", required=True)
@@ -1281,21 +1209,6 @@ def _dispatch(args: argparse.Namespace) -> None:
                 json_compact=bool(args.json_compact),
             )
         )
-
-    elif args.cmd == "structure":
-        import structure_audit
-
-        if args.domain:
-            sys.exit(_domain_guard(lambda: structure_audit.run_structure_cli(args)))
-        try:
-            code = structure_audit.run_structure_cli(args)
-        except (XrySpecError, XiryuError):
-            raise
-        except (RecursionError, MemoryError) as e:
-            raise XiryuError(f"structure: resource limit ({type(e).__name__}); no verdict") from e
-        except Exception as e:
-            raise XiryuError(f"structure: internal error ({type(e).__name__}): {e}; no verdict") from e
-        sys.exit(code)
 
     elif args.cmd == "domain":
         if args.domain_cmd == "list":

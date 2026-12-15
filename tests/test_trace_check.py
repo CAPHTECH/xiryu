@@ -24,7 +24,6 @@ if str(FORGE_DIR) not in sys.path:
 import bmc_compiler as bc
 import domain_tv
 import runner
-import structure_audit
 import trace_check
 
 
@@ -842,15 +841,15 @@ forbid bad
 
 class PrivateApiAndFaultInjectionTest(unittest.TestCase):
     def test_private_dependencies_compatibility(self):
-        # Verify exact contract of domain_tv._eval_a and structure_audit._domain_expr_count
+        # Verify exact contract of domain_tv._eval_a and bmc_compiler.domain_expr_count
         spec = bc.parse_spec(
             "mode ltl\nsteps 1\nenum s = a | b\nint n -1..1\nvar ok\n"
             "init s == a and n == -1 and ok\nassume ok\n"
             "action go: s == a => next.s == b and next.n == 0 and not next.ok\n"
             "action idle: true => true\neventually not ok\n"
         )
-        self.assertGreater(structure_audit._domain_expr_count(spec), 0)
-        self.assertEqual(len(spec.rules[structure_audit._domain_expr_count(spec) :]), 1)
+        self.assertGreater(bc.domain_expr_count(spec), 0)
+        self.assertEqual(len(spec.rules[bc.domain_expr_count(spec) :]), 1)
         s0 = {"s": "a", "n": -1, "ok": True}
         s1 = {"s": "b", "n": 0, "ok": False}
         self.assertTrue(domain_tv._eval_a(spec.actions[0].guard, s0, None))

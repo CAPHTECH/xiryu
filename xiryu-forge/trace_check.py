@@ -15,7 +15,6 @@ import annotation_reader
 import bmc_compiler as bc
 import domain_tv
 import runner
-import structure_audit
 
 SCHEMA_VERSION = "xiryu-trace-check/v1"
 FIREABLE_MAX_TICKS = 50_000
@@ -1336,7 +1335,7 @@ def _check_trace(
     is_ltl = spec.mode in ("ltl", "ltl_complete")
     default_liveness = "not_checked" if is_ltl else "not_applicable"
 
-    user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec) :])
+    user_rules = tuple(spec.rules[bc.domain_expr_count(spec) :])
     actions_by_name = {a.name: a for a in spec.actions}
 
     chosen_actions: list[str | None] = [None] * n_states

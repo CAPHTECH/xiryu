@@ -253,9 +253,13 @@ pub(super) fn cmd_structure(args: &[String]) -> ExitCode {
             if !tools::is_python_domain_dir(domain) {
                 return tools::unknown_domain_err(domain).print_and_exit();
             }
-            let mut full = vec!["structure".to_owned()];
-            full.extend_from_slice(args);
-            return tools::delegate_to_python(&full, "`xiryu structure --domain` (Python DSFL)");
+            // Issue #137 P2c: the Python structure auditor is gone. Audit the .xry that `check --domain`
+            // lowers (gated and translation-validated there) instead.
+            return CliErr::msg(format!(
+                "domain {domain:?} is a Python DSFL; `xiryu structure --domain` supports declarative .toml DSFLs only. \
+                 Emit the translated .xry and audit it: `xiryu check --domain {domain} --emit-xry out.xry SPEC`, then `xiryu structure out.xry`"
+            ))
+            .print_and_exit();
         }
     }
     match audit(options) {

@@ -1,7 +1,7 @@
-"""Comprehensive tests for `xiryu-forge/structure_audit.py` and `xiryu.py structure`."""
+"""Comprehensive tests for the native `xiryu structure` (the Python `structure_audit.py` was deleted in
+Issue #137 P2c; these cases used to compare both CLIs and now run the native binary only)."""
 from __future__ import annotations
 
-import ast
 import json
 import os
 from pathlib import Path
@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
@@ -23,39 +22,25 @@ from helpers import (
     requires_cadical,
     requires_kernel,
     result_line,
-    run_cli as run_python_cli,
+    run_xiryu,
     speaks_protocol,
 )
-
-# Ensure xiryu-forge is on sys.path via root CLI module
-_ = REPO / "xiryu.py"
-import domain_engine  # noqa: E402
-import domain_tv  # noqa: E402
-import runner  # noqa: E402
-import structure_audit  # noqa: E402
 
 
 STRUCTURE_RESULT_PREFIX = "[structure] Result: "
 
 
-def run_cli(*args: str, env: dict | None = None, timeout: int = 120,
-            solver_marker: Path | None = None) -> subprocess.CompletedProcess:
-    """Compare every existing CLI case, including the exact order and content of witnesses."""
-    py = run_python_cli(*args, env=env, timeout=timeout)
-    if solver_marker is not None:
-        # Give both CLIs the same real-sanity-then-bogus-proof solver.
-        solver_marker.unlink()
-    exe = "xiryu.exe" if sys.platform == "win32" else "xiryu"
-    native = REPO / "xiryu-forge-rs" / "target" / "release" / exe
-    if not native.is_file():
-        native = native.parent.parent / "debug" / exe
-    result = subprocess.run(
-        [str(native), *args], cwd=REPO, env=env, capture_output=True,
-        text=True, encoding="utf-8", timeout=timeout,
+def run_cli(*args: str, env: dict | None = None, timeout: int = 120) -> subprocess.CompletedProcess:
+    """Run the native `xiryu` (the Python `structure` that these cases were compared against is gone)."""
+    return run_xiryu(*args, env=env, timeout=timeout)
+
+
+def _python_dsfl_refusal(domain: str) -> str:
+    return (
+        f'[xiryu] ERROR: domain "{domain}" is a Python DSFL; `xiryu structure --domain` supports declarative .toml '
+        f"DSFLs only. Emit the translated .xry and audit it: `xiryu check --domain {domain} --emit-xry out.xry SPEC`, "
+        "then `xiryu structure out.xry`\n"
     )
-    if (py.returncode, py.stdout) != (result.returncode, result.stdout):
-        raise AssertionError(f"structure mismatch for {args}:\nPython: {py}\nNative: {result}")
-    return py
 
 
 def _write_file(directory: Path, name: str, content: str) -> Path:
@@ -68,91 +53,6 @@ def _write_exe(directory: Path, name: str, content: str) -> Path:
     path = _write_file(directory, name, content)
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
     return path
-
-
-class StructureAuditHygieneTest(unittest.TestCase):
-    """AST hygiene: stdlib + xiryu-forge only, 0 unused imports, 0 dead helpers."""
-
-    def test_zero_third_party_and_zero_unused_imports_or_dead_defs(self) -> None:
-        src_path = REPO / "xiryu-forge" / "structure_audit.py"
-        tree = ast.parse(src_path.read_text(encoding="utf-8"), filename=str(src_path))
-
-        forge_modules = {
-            p.stem for p in (REPO / "xiryu-forge").glob("*.py")
-        }
-        allowed_roots = set(sys.stdlib_module_names) | forge_modules | {"__future__"}
-
-        imported_names: dict[str, int] = {}
-        top_defs: dict[str, int] = {}
-        public_exports = {
-            "ALL_CHECKS",
-            "DEFAULT_MAX_STATES",
-            "AuditResult",
-            "iterative_tarjan_scc",
-            "audit_structure",
-            "run_structure_cli",
-        }
-
-        for node in tree.body:
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    root = alias.name.split(".", 1)[0]
-                    self.assertIn(root, allowed_roots, f"Forbidden non-stdlib import: {alias.name}")
-                    bound = alias.asname or root
-                    imported_names[bound] = node.lineno
-            elif isinstance(node, ast.ImportFrom):
-                mod = (node.module or "").split(".", 1)[0]
-                self.assertIn(mod, allowed_roots, f"Forbidden non-stdlib from-import: {node.module}")
-                for alias in node.names:
-                    if alias.name == "annotations" and node.module == "__future__":
-                        continue
-                    bound = alias.asname or alias.name
-                    imported_names[bound] = node.lineno
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                if node.name not in public_exports:
-                    top_defs[node.name] = node.lineno
-            elif isinstance(node, ast.Assign):
-                for target in node.targets:
-                    if isinstance(target, ast.Name) and target.id not in public_exports:
-                        top_defs[target.id] = node.lineno
-            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-                if node.target.id not in public_exports:
-                    top_defs[node.target.id] = node.lineno
-
-        # Collect all load references across the module (excluding the defining node header itself).
-        load_names: set[str] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-                load_names.add(node.id)
-
-        unused_imports = sorted(name for name in imported_names if name not in load_names)
-        self.assertEqual(unused_imports, [], f"Unused imports in structure_audit.py: {unused_imports}")
-
-        dead_defs = sorted(name for name in top_defs if name not in load_names)
-        self.assertEqual(dead_defs, [], f"Dead top-level definitions in structure_audit.py: {dead_defs}")
-
-        # Also check this test module itself has 0 unused imports and 0 third-party imports
-        test_path = Path(__file__).resolve()
-        test_tree = ast.parse(test_path.read_text(encoding="utf-8"), filename=str(test_path))
-        allowed_test_roots = allowed_roots | {"helpers"}
-        test_imports: set[str] = set()
-        for node in test_tree.body:
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    root = alias.name.split(".", 1)[0]
-                    self.assertIn(root, allowed_test_roots)
-                    test_imports.add(alias.asname or root)
-            elif isinstance(node, ast.ImportFrom):
-                mod = (node.module or "").split(".", 1)[0]
-                self.assertIn(mod, allowed_test_roots)
-                for alias in node.names:
-                    if alias.name == "annotations" and node.module == "__future__":
-                        continue
-                    test_imports.add(alias.asname or alias.name)
-        test_loads = {
-            n.id for n in ast.walk(test_tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
-        }
-        self.assertEqual(sorted(test_imports - test_loads), [])
 
 
 @requires_cadical
@@ -229,7 +129,7 @@ class SoundnessGatesTest(unittest.TestCase):
         )
         env = os.environ.copy()
         env["XIRYU_CADICAL"] = str(bad_solver)
-        proc = run_cli("structure", str(spec_xry), env=env, solver_marker=calls_file)
+        proc = run_cli("structure", str(spec_xry), env=env)
         self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
         self.assertEqual(result_line(proc.stdout, STRUCTURE_RESULT_PREFIX), "REJECTED")
 
@@ -266,7 +166,7 @@ class SoundnessGatesTest(unittest.TestCase):
         )
         env2 = os.environ.copy()
         env2["XIRYU_CADICAL"] = str(empty_clause_solver)
-        proc_empty = run_cli("structure", str(res_spec), "--checks", "coverage", env=env2, solver_marker=calls_file2)
+        proc_empty = run_cli("structure", str(res_spec), "--checks", "coverage", env=env2)
         self.assertEqual(proc_empty.returncode, 4, proc_empty.stdout + proc_empty.stderr)
         self.assertEqual(result_line(proc_empty.stdout, STRUCTURE_RESULT_PREFIX), "REJECTED")
 
@@ -276,10 +176,9 @@ class SoundnessGatesTest(unittest.TestCase):
             "silent_kernel.sh",
             speaks_protocol("#!/bin/sh\necho 'OK_NO_MAGIC_WORD'\nexit 0\n"),
         )
-        with mock.patch.object(runner, "KERNEL_BIN", silent_kernel):
-            res = structure_audit.audit_structure(spec_xry)
-        self.assertEqual(res.exit_code, 4)
-        self.assertEqual(res.status, "REJECTED")
+        proc_silent = run_cli("structure", str(spec_xry), env={**os.environ, "XIRYU_KERNEL": str(silent_kernel)})
+        self.assertEqual(proc_silent.returncode, 4, proc_silent.stdout + proc_silent.stderr)
+        self.assertEqual(result_line(proc_silent.stdout, STRUCTURE_RESULT_PREFIX), "REJECTED")
 
         # 3. Bad DRAT during `--domain` check -> REJECTED (exit 4)
         spec_dsl = _write_file(
@@ -292,10 +191,10 @@ class SoundnessGatesTest(unittest.TestCase):
             "rej_kernel.sh",
             speaks_protocol("#!/bin/sh\necho 'REJECTED: corrupted proof' >&2\nexit 1\n"),
         )
-        with mock.patch.object(runner, "KERNEL_BIN", rej_kernel):
-            res_d = structure_audit.audit_structure(spec_dsl, domain="state_machine")
-        self.assertEqual(res_d.exit_code, 4)
-        self.assertEqual(res_d.status, "REJECTED")
+        proc_d = run_cli("structure", str(spec_dsl), "--domain", "state_machine",
+                         env={**os.environ, "XIRYU_KERNEL": str(rej_kernel)})
+        self.assertEqual(proc_d.returncode, 4, proc_d.stdout + proc_d.stderr)
+        self.assertEqual(result_line(proc_d.stdout, STRUCTURE_RESULT_PREFIX), "REJECTED")
 
     def test_invalid_sat_model_from_solver_is_error_exit_2(self) -> None:
         spec_xry = _write_file(
@@ -327,19 +226,14 @@ class SoundnessGatesTest(unittest.TestCase):
         self.assertEqual(proc_unk.returncode, 2, proc_unk.stdout + proc_unk.stderr)
         self.assertIn("unknown domain", proc_unk.stderr)
 
-        # Mocked 1-step TV failure -> fail-closed exit 2 (both declarative and Python DSFL paths)
-        fake_fail = domain_tv.TVResult(domain_tv.TV_FAIL, "simulated translator bug")
-        with mock.patch.object(domain_tv, "validate_translation", return_value=fake_fail):
-            with self.assertRaises(runner.XiryuError):
-                structure_audit.audit_structure(spec_dsl, domain="state_machine")
-
-        with mock.patch.object(
-            domain_engine,
-            "translate_domain_spec_gated",
-            return_value=("mode bmc\nsteps 1\nvar x\ninit not x\naction a: not x => next.x\nforbid x\n", fake_fail, True),
-        ):
-            with self.assertRaises(runner.XiryuError):
-                structure_audit.audit_structure(spec_dsl, domain="sql_migration")
+        # A Python DSFL is refused before anything runs (Issue #137 P2c): exit 2, pointing to
+        # `check --domain X --emit-xry` + `structure out.xry`.
+        for dom in ("sql_migration", "approval_flow"):
+            with self.subTest(domain=dom):
+                proc_py = run_cli("structure", str(spec_dsl), "--domain", dom)
+                self.assertEqual(proc_py.returncode, 2, proc_py.stdout + proc_py.stderr)
+                self.assertEqual(proc_py.stdout, "")
+                self.assertEqual(proc_py.stderr, _python_dsfl_refusal(dom))
 
     def test_invalid_cli_flags_and_expressions_exit_2(self) -> None:
         spec_xry = _write_file(
@@ -694,12 +588,24 @@ class StructuralPillarsTest(unittest.TestCase):
         self.assertIn("TRUNCATED at --max-states=2", p_trunc.stdout)
         self.assertIn("(incomplete)", p_trunc.stdout)
 
-        # 3. Direct iterative Tarjan SCC test on a 15,000-node deep chain (>> recursionlimit=1000)
-        n_deep = 15_000
-        deep_adj = [[i + 1] for i in range(n_deep - 1)] + [[n_deep - 2]]  # 2-node bottom cycle at tail
-        sccs = structure_audit.iterative_tarjan_scc(n_deep, deep_adj)
-        self.assertEqual(len(sccs), n_deep - 1)
-        self.assertEqual(sorted(sccs[0]), [n_deep - 2, n_deep - 1])
+        # 3. Iterative Tarjan SCC on a 15,000-state deep chain whose tail is a 2-state bottom cycle (was a direct call of
+        # the deleted Python `iterative_tarjan_scc`; now the same graph through the CLI): 14,999 SCCs, one bottom SCC.
+        tail_xry = _write_file(
+            self.tmp,
+            "deep_tail.xry",
+            (
+                "mode bmc\nsteps 1\nint hi 0..14\nint lo 0..999\ninit hi == 0 and lo == 0\n"
+                "action inc_lo: lo < 999 => next.lo == lo + 1\n"
+                "action carry: lo == 999 and hi < 14 => next.lo == 0 and next.hi == hi + 1\n"
+                "action back: hi == 14 and lo == 999 => next.lo == 998\n"
+                "forbid false\n"
+            ),
+        )
+        p_tail = run_cli("structure", str(tail_xry), "--checks", "scc", "--max-states", "20000")
+        self.assertEqual(p_tail.returncode, 0, p_tail.stdout + p_tail.stderr)
+        self.assertIn("reachable_states=15000, scc_count=14999, bottom_sccs=1, deadlocks=0, trap_sccs=1", p_tail.stdout)
+        self.assertIn('TRAP SCC (2-state absorbing livelock cycle): [{"hi": 14, "lo": 998}, {"hi": 14, "lo": 999}]',
+                      p_tail.stdout)
 
         # 4. End-to-end CLI SCC audit on a 2,500-state linear counter chain (> Python 1000 recursion limit)
         chain_xry = _write_file(
@@ -1272,6 +1178,17 @@ class RegressionAndMutantDefenseTest(unittest.TestCase):
             os.chmod(cache_dir, 0o700)
             cli_env = {**os.environ, "XIRYU_CACHE_DIR": str(cache_dir)}
 
+        # Issue #137 P2c: `structure --domain <Python DSFL>` exits 2 (SoundnessGatesTest); the audit runs on the .xry
+        # that `check --domain` emits after its gate, 1-step DRAT TV and reference cross-check. The `.xry` uses the
+        # translator's names (`mig_pc`, `err_rw`, ...), the same names these --terminal / --monotone expressions use.
+        def lowered(domain: str, spec: Path, expect_exit: int, name: str) -> Path:
+            out = self.tmp / name
+            proc = run_cli("check", "--domain", domain, "--emit-xry", str(out), str(spec), env=cli_env, timeout=600)
+            self.assertEqual(proc.returncode, expect_exit, proc.stdout + proc.stderr)
+            self.assertIn("1-step translation validated (DRAT-certified;", proc.stdout)
+            self.assertTrue(out.is_file(), proc.stdout + proc.stderr)
+            return out
+
         # 1. Safe expand-contract migration reaches clean terminal `mig_pc == 3` with zero trap SCCs
         safe_sqlm = _write_file(
             self.tmp,
@@ -1291,10 +1208,9 @@ class RegressionAndMutantDefenseTest(unittest.TestCase):
             "mig_pc == 3 and not err_rw and not err_null_constraint "
             "and not err_blocking_lock and not err_fk_integrity and not err_soft_delete"
         )
+        safe_xry = lowered("sql_migration", safe_sqlm, 0, "safe.xry")
         p_safe = run_cli(
             "structure",
-            "--domain",
-            "sql_migration",
             "--checks",
             "scc",
             "--terminal",
@@ -1302,65 +1218,51 @@ class RegressionAndMutantDefenseTest(unittest.TestCase):
             "--monotone",
             "mig_pc",
             "--strict",
-            str(safe_sqlm),
+            str(safe_xry),
             env=cli_env,
             timeout=600,
         )
         self.assertEqual(p_safe.returncode, 0, p_safe.stdout + p_safe.stderr)
-        self.assertIn("(domain: sql_migration, 1-step DRAT TV: PASS)", p_safe.stdout)
         self.assertIn("trap_sccs=0", p_safe.stdout)
         self.assertIn("MONOTONE (>=): mig_pc (1-step inductive DRAT)", p_safe.stdout)
         self.assertIn("[structure] Result: PASS", p_safe.stdout)
 
         # 2. Irreversible `drop_column` while rollback to v1 is allowed creates an absorbing error trap SCC!
         trap_sqlm = REPO / "domains" / "sql_migration" / "examples" / "rollback_after_drop_unsafe.sqlm"
+        trap_xry = lowered("sql_migration", trap_sqlm, 1, "trap.xry")  # `check` itself finds the err_rw VIOLATION
         p_trap = run_cli(
             "structure",
-            "--domain",
-            "sql_migration",
             "--checks",
             "scc",
             "--terminal",
             term_ok,
             "--strict",
-            str(trap_sqlm),
+            str(trap_xry),
             env=cli_env,
             timeout=120,
         )
         self.assertEqual(p_trap.returncode, 1, p_trap.stdout + p_trap.stderr)
-        self.assertIn("(domain: sql_migration, 1-step DRAT TV: PASS)", p_trap.stdout)
         self.assertIn("TRAP SCC", p_trap.stdout)
         self.assertIn("[structure] Result: FAIL", p_trap.stdout)
 
-        # 3. Invalid `.sqlm` passed to `structure --domain sql_migration` fails closed with exit 2 (SPEC ERROR)
+        # 3. An invalid `.sqlm` fails closed with exit 2 (SPEC ERROR) and emits no .xry
         bad_sqlm = _write_file(self.tmp, "bad.sqlm", "dialect bogus_engine\ntable t { col id pk }\n")
-        p_bad = run_cli("structure", "--domain", "sql_migration", str(bad_sqlm), env=cli_env, timeout=120)
+        bad_xry = self.tmp / "bad.xry"
+        p_bad = run_cli("check", "--domain", "sql_migration", "--emit-xry", str(bad_xry), str(bad_sqlm),
+                        env=cli_env, timeout=120)
         self.assertEqual(p_bad.returncode, 2, p_bad.stdout + p_bad.stderr)
         self.assertIn("[xiryu] SPEC ERROR:", p_bad.stderr)
+        self.assertFalse(bad_xry.exists())
+        p_bad_s = run_cli("structure", "--domain", "sql_migration", str(bad_sqlm), env=cli_env, timeout=120)
+        self.assertEqual((p_bad_s.returncode, p_bad_s.stdout, p_bad_s.stderr),
+                         (2, "", _python_dsfl_refusal("sql_migration")))
 
-        # 4. Accepted Python DSFL `approval_flow` also works end-to-end under `structure --domain`
-        # (using real translator + subprocess reference.semantics() + 1-step DRAT TV via xiryu-kernel)
-        aflow_dir = REPO / "domains" / "approval_flow"
-        aflow_safe = aflow_dir / "examples" / "safe_workflow.aflow"
-        aflow_trans_src = (aflow_dir / "translator.py").read_text(encoding="utf-8")
-        aflow_ref_src = (aflow_dir / "reference.py").read_text(encoding="utf-8")
-        aflow_snap = domain_engine.DomainSnapshot(
-            "approval_flow",
-            aflow_trans_src,
-            aflow_ref_src,
-            domain_engine._load_module_from_source(aflow_trans_src, "_test_aflow_struct_trans"),
-            None,
-            tv_required=True,
-        )
-        with mock.patch.object(domain_engine, "_ensure_domain_accepted_impl", return_value=aflow_snap):
-            res_aflow = structure_audit.audit_structure(
-                aflow_safe,
-                domain="approval_flow",
-                checks="determinism,scc",
-            )
-        self.assertEqual(res_aflow.exit_code, 0, "\n".join(res_aflow.lines))
-        self.assertEqual(res_aflow.status, "PASS")
-        self.assertTrue(any("(domain: approval_flow, 1-step DRAT TV: PASS)" in ln for ln in res_aflow.lines))
+        # 4. Accepted Python DSFL `approval_flow` also works end-to-end (real translator, live gate, 1-step DRAT TV)
+        aflow_safe = REPO / "domains" / "approval_flow" / "examples" / "safe_workflow.aflow"
+        aflow_xry = lowered("approval_flow", aflow_safe, 0, "aflow.xry")
+        p_aflow = run_cli("structure", "--checks", "determinism,scc", str(aflow_xry), env=cli_env, timeout=600)
+        self.assertEqual(p_aflow.returncode, 0, p_aflow.stdout + p_aflow.stderr)
+        self.assertEqual(result_line(p_aflow.stdout, STRUCTURE_RESULT_PREFIX), "PASS")
 
 
 # Issue #119: `structure` on `.xry` specs with maps / sets / indexed actions. The expectations below are
@@ -1560,13 +1462,6 @@ class StructureMapsTest(unittest.TestCase):
                 proc = run_cli("structure", str(spec), "--checks", "none", opt, expr)
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertIn(msg, proc.stderr)
-
-    def test_bracket_split_is_comma_split_without_brackets(self) -> None:
-        for raw in ("a", "a,b", " a , b ", "a,,b", ",", "", "a:b,c:d", "x y,z"):
-            self.assertEqual(structure_audit._split_top_level(raw), raw.split(","))
-        self.assertEqual(structure_audit._split_top_level("m[a,b]:m[b,a],mv(a,b)"), ["m[a,b]:m[b,a]", "mv(a,b)"])
-        for raw in ("(", "]", "(]", "[)", "a(b", "a)b("):
-            self.assertIsNone(structure_audit._split_top_level(raw))
 
 
 if __name__ == "__main__":

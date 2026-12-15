@@ -245,8 +245,8 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --domain DOMAIN_OR_TOML
-                        Accepted Python DSFL under domains/NAME or declarative
-                        .toml DSFL for <spec>
+                        Declarative .toml DSFL for <spec> (for a Python DSFL,
+                        audit the .xry of `check --domain NAME --emit-xry`)
   --checks CHECKS       Comma-separated structural checks (default:
                         coverage,determinism,idempotence,commutativity,scc; or
                         `none`)

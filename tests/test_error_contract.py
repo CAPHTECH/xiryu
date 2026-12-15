@@ -606,10 +606,10 @@ class VerdictLineFamiliesTest(unittest.TestCase):
     family of verdict lines the Python commands print must start holding; progress lines must not."""
 
     VERDICTS = (
-        # meta / prove (`QED`, `VERIFIED`, `REJECTED` detail lines) / refine (`REFINES`) / the declarative gate are
-        # native only (Issue #137 P2b) and print nothing through xiryu.py, so their families are gone from the gate.
+        # meta / prove (`QED`, `VERIFIED`, `REJECTED` detail lines) / refine (`REFINES`) / structure / the declarative
+        # gate are native only (Issue #137 P2b/P2c) and print nothing through xiryu.py, so their families are gone from the gate.
         "[xiryu] Result: VIOLATION", "[xiryu] Summary: exit 1 VIOLATION: a.xry", "[xiryu-tt] Result: VERIFIED",
-        "[structure] Result: PASS", "[trace] Result: CONFORMS",
+        "[trace] Result: CONFORMS",
         "[conformance] Result: CONFORMS", "[guard] Result: PASS",
         "[domain] Gate PASSED: approval_flow", "[domain] FAIL [tv] (d): r",
         '{"schema":"xiryu-check/v1"}',
@@ -617,7 +617,8 @@ class VerdictLineFamiliesTest(unittest.TestCase):
         "[domain] Case MATCH: x seed=1 index=0 oracle=VERIFIED pipeline=VERIFIED",
         "[domain] Case MISMATCH: x seed=1 index=0 oracle=VERIFIED pipeline=VIOLATION",
         "[domain] CASE MISMATCH seed=1 index=0: ORACLE ERROR: boom", "[domain]   FAIL: example e: expected VERIFIED",
-        "[structure] monotone: VIOLATION (monotone): x",
+        # A non-Result line of a composed report (`structure` left xiryu.py in Issue #137 P2c).
+        "[conformance] Roles: u; undriven: -",
     )
     PROGRESS = ("=== a.xry ===", "[domain] Examples: valid=3", "[domain] Checking declarative DSFL 'wf' (wf.toml)...",
                 "[meta] Reachability: all 2 action(s)", "[meta] Domain: wf (wf.toml)", "[forge] Wrote: f.xry",

@@ -182,6 +182,9 @@ NATIVE_ONLY_OPTION_GROUPS = {
     "refine": [("--domain",), ("--design-domain",), ("--req-domain",), ("--check-deadlock-free", "--check-enabledness"),
                ("--terminal",), ("--max-states",), ("--check-liveness",), ("--liveness-steps",)],
 }
+# Commands section 1 must spell with the native binary: the native-only ones above, and `structure` (left xiryu.py in
+# P2c; the native binary prints its full argparse-style `--help`, so its flags are read from that).
+NATIVE_ROWS = (*NATIVE_ONLY_OPTION_GROUPS, "structure")
 _FLAG = re.compile(r"(?<![\w-])(--?[A-Za-z][\w-]*)")
 
 
@@ -212,7 +215,7 @@ def section1_rows(text: str) -> dict[str, str]:
         first = re.split(r"(?<!\\)\|", ln.strip().strip("|"))[0]
         # Native-only commands (Issue #137 P2b) must be spelled with the native binary, the rest with xiryu.py.
         m = re.match(r'\s*`(python3 "\$XIRYU/xiryu.py"|"\$XIRYU/xiryu-forge-rs/target/release/xiryu") (trace check|[a-z]+)', first)
-        if m and m.group(2) in SECTION1_COMMANDS and (m.group(1).startswith('"')) == (m.group(2) in NATIVE_ONLY_OPTION_GROUPS):
+        if m and m.group(2) in SECTION1_COMMANDS and (m.group(1).startswith('"')) == (m.group(2) in NATIVE_ROWS):
             rows[m.group(2)] = rows.get(m.group(2), "") + first
     return rows
 
@@ -343,7 +346,7 @@ class SkillContractTest(unittest.TestCase):
             "guard": run_cli("guard", "--help").stdout,
         }
         wide = {**os.environ, "COLUMNS": "1000"}
-        cls.help_section1 = {cmd: (run_xiryu if cmd in NATIVE_ONLY_OPTION_GROUPS else run_cli)(
+        cls.help_section1 = {cmd: (run_xiryu if cmd in NATIVE_ROWS else run_cli)(
             *cmd.split(), "--help", env=wide).stdout for cmd in SECTION1_COMMANDS}
 
     @classmethod

@@ -35,7 +35,6 @@ from typing import Any
 import bmc_compiler as bc
 import domain_tv
 import runner
-import structure_audit
 import trace_refine as tr
 
 MAX_CONCURRENCY = 24  # operations whose intervals contain one point (the search is exponential in it)
@@ -344,7 +343,7 @@ class _Model:
         self.spec = spec
         self.names = tuple(d.name for d in spec.decls)
         self.decls = {d.name: d for d in spec.decls}
-        self.user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
+        self.user_rules = tuple(spec.rules[bc.domain_expr_count(spec):])
         self.actions = {a.name: a for a in spec.actions}
         self.writes = {a.name: tuple(n for n in self.names if n not in a.frame_vars) for a in spec.actions}
         self.budget_total = budget
