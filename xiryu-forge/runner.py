@@ -15,11 +15,26 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _EXE = ".exe" if sys.platform == "win32" else ""
 
 
+def env_path(value: str) -> Path:
+    """The path an `XIRYU_*` tool variable names, `~` expanded and resolved where possible. A value that
+    cannot be expanded or resolved (`~nouser/x`, a symlink loop) is kept as given, so the caller's
+    missing-binary check reports it as one `[xiryu] ERROR` line (exit 2) instead of a traceback."""
+    p = Path(value)
+    try:
+        p = p.expanduser()
+    except RuntimeError:
+        return p
+    try:
+        return p.resolve()
+    except (OSError, RuntimeError):
+        return p
+
+
 def _resolve_default_kernel(env_var: str, bin_name: str) -> Path:
     """Resolve kernel binary: explicit env override > newer executable of release/debug > debug."""
     env_val = os.environ.get(env_var, "").strip()
     if env_val:
-        return Path(env_val).expanduser().resolve()
+        return env_path(env_val)
     exe_name = bin_name if (not _EXE or bin_name.endswith(_EXE)) else f"{bin_name}{_EXE}"
     release_bin = _REPO_ROOT / "xiryu-kernel/target/release" / exe_name
     debug_bin = _REPO_ROOT / "xiryu-kernel/target/debug" / exe_name

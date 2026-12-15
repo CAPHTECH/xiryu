@@ -107,13 +107,14 @@ EXPECTED_NATIVE_CHECK = {'bmc_verified': [0, 'VERIFIED', 'VERIFIED UP TO 3 STEPS
                           'or increase `steps`.',
                           0,
                           False]}
-EXPECTED_MAP_VERIFY = {'bmc_violation': ('VIOLATION', 'bmc', ''),
+EXPECTED_MAP_VERIFY = {'bmc_violation': ('VIOLATION', 'bmc', '', False),
  'induction_cti': ('INCONCLUSIVE',
                    'inductive_step',
                    'k-induction step failed (k=2): no violation within 1 steps from init (kernel-certified), but no '
                    'unbounded proof either. The trace above is a counterexample to induction (CTI) and may start '
-                   'from an unreachable state. Add a helper `forbid` that excludes its Step 0, or increase `steps`.'),
- 'ltl_lasso': ('VIOLATION', 'ltl_lasso', '')}
+                   'from an unreachable state. Add a helper `forbid` that excludes its Step 0, or increase `steps`.',
+                   False),
+ 'ltl_lasso': ('VIOLATION', 'ltl_lasso', '', True)}
 EXPECTED_MAP_PUBLIC_TRACE = {'bmc_violation': [['g', 'n[-1]', 'n[0]', 'n[1]', 's[0]', 's[1]', 's[2]', 'st[a]', 'st[b]'],
                    ['g', 'n[-1]', 'n[0]', 'n[1]', 's[0]', 's[1]', 's[2]', 'st[a]', 'st[b]'],
                    ['g', 'n[-1]', 'n[0]', 'n[1]', 's[0]', 's[1]', 's[2]', 'st[a]', 'st[b]'],
@@ -699,7 +700,11 @@ class VerifyAndTVTest(unittest.TestCase):
                 seq_before = rust_bridge._REQ_SEQ
                 rs_res = verify_text(text)
                 self.assertGreater(rust_bridge._REQ_SEQ, seq_before)
-                self.assertEqual((rs_res.status, rs_res.phase, rs_res.detail), EXPECTED_MAP_VERIFY[label])
+                # Whether the run is a lasso is pinned; where its loop starts is the solver's choice.
+                self.assertEqual((rs_res.status, rs_res.phase, rs_res.detail, rs_res.loop_start is not None),
+                                 EXPECTED_MAP_VERIFY[label])
+                if rs_res.loop_start is not None:
+                    self.assertIn(rs_res.loop_start, range(len(rs_res.trace)))
                 self.assertIn(rs_res.status, ("VIOLATION", "INCONCLUSIVE"))
                 spec = bc.parse_spec(text)
                 internal = [d.name for d in spec.decls]

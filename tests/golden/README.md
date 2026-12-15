@@ -8,8 +8,10 @@ stored golden. A missing binary fails the test; nothing is skipped.
 - `<corpus>.cases.json`: the inputs (argv, files, stdin, working directory) and an `excluded` map
   (case id -> reason) of cases that are never run.
 - `<corpus>.golden.json`: what the native binary printed, per case, at level `exact`, `tagged`
-  or `rc` (see the docstring of `regen.py` for the levels and the normalization), and an `updates`
-  list recording every deliberate change.
+  or `rc` (see the docstring of `regen.py` for the levels and the normalization), always with the
+  run's verdict lines (`verdict`: `[xiryu] Result:`, `[structure] Result:`, `[meta] Summary:`, `REFINES`,
+  `[domain] ... gate PASSED`, the `status` / `exit_code` fields of a `--json` document, ...; see
+  `verdict_lines` in `regen.py`), and an `updates` list recording every deliberate change.
 
 ## Checking
 
@@ -27,8 +29,11 @@ line, a different exit code), record it in the same pull request:
 searches differently (`--phase=0 --lucky=0`), stores each case at the finest level on which the two
 runs agree, and prints every case it adds, removes or changes. It writes the corpus only if
 something changed, and appends `{"reason", "added", "removed", "changed"}` to the file's `updates`
-list, so the reason is reviewed together with the diff. It refuses (exit 1, nothing written) if a
-case's exit code depends on the solver. `--update` without `--reason` is refused.
+list, so the reason is reviewed together with the diff. It refuses (exit 1, no file written, for
+any of the selected corpora) if a case's exit code or verdict lines depend on the solver: only the
+witness (trace, counterexample details) may differ between the two runs, never the verdict, so
+VACUOUS in one run and INCONCLUSIVE in the other (both exit 3) is refused. `--update` without
+`--reason` is refused.
 
 Review rule: a golden diff in a pull request is a behaviour change. Each changed case must be
 explained by the `reason`; an unexplained change is a regression, not something to regenerate.

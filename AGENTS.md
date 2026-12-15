@@ -16,8 +16,10 @@ what the PR tier runs:
 PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py --smoke
 ```
 
-The Rust implementation is canonical (Issue #137): `xiryu.py` needs the built `xiryu-forge` and fails closed
-(`[xiryu] ERROR`, exit 2) without it; there is no pure-Python mode. The native binary's output is pinned by the
+The Rust implementation is canonical (Issue #137): the verifying commands of `xiryu.py` (`check`, `meta`, `refine`,
+`structure`, `forge`, `prove --equiv` / `--implies`, `domain check` / `verify`, `guard`, and `domain extract` /
+`sql-extract`) need the built `xiryu-forge` and fail closed (`[xiryu] ERROR`, exit 2) without it; there is no
+pure-Python mode. `trace check` / `refine` / `attest`, `conformance` and `prove` of a `.xrytt` file do not use it. The native binary's output is pinned by the
 goldens in `tests/golden/` (a deliberate output change is recorded with `regen.py --update --reason`, see
 [tests/golden/README.md](tests/golden/README.md)).
 

@@ -6,6 +6,7 @@ CaDiCaL wrapper, structural checks on the `--json-out` report, and the standalon
 meta-xry` / `decl-meta` commands agreeing with the native frontend."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import tempfile
@@ -202,6 +203,42 @@ class NativeMetaReportTest(unittest.TestCase):
                          ["inc_maps.xry:3:", "spec.xry:6:", "spec.xry:8:"])
         rep = self._run(_MAP_REQ, ["--check-properties", "--check-liveness-support", *_FLAGS[1:]])
         self.assertEqual([n for n in self._public_names(rep) if "@" in n], [])
+
+
+class SagaMetaReportTest(unittest.TestCase):
+    """`meta --domain protocol --check-properties --traceability --json-out` on the idempotent saga (was compared
+    between the Python and the Rust meta in test_rust_meta_parity; its goldens hold only the exit code because the
+    traceability witnesses depend on the solver). Pinned here: the report is written and parses, and everything in
+    it that is not a solver witness (`violated_properties`, `protecting_constraints`; both moved under a
+    `--phase=0 --lucky=0` CaDiCaL) is exact."""
+
+    STABLE_SHA256 = "7dd839888102e72b4adc65c6b0e3e61ac068b311e31764b13632d7eb61fe7136"
+
+    def test_report_structure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out = Path(tmpdir) / "saga.json"
+            p = run_native(["meta", "--domain", "protocol", "--check-properties", "--traceability", "--json-out", out,
+                            "examples/api/idempotent_saga_safe.dsl"], timeout=300)
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertTrue(out.is_file(), "the requested JSON report was not written")
+            report = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual({k: report[k] for k in ("domain", "base_status", "mode", "traceability_scope")},
+                         {"domain": "protocol", "base_status": "VERIFIED", "mode": "ltl_complete",
+                          "traceability_scope": "single_counterexample_witness"})
+        self.assertEqual([len(report[k]) for k in ("properties", "weakening_mutants", "property_strengthening",
+                                                   "liveness_support")], [6, 44, 11, 0])
+        statuses = [m["status"] for m in report["weakening_mutants"]]
+        self.assertEqual({s: statuses.count(s) for s in set(statuses)},
+                         {"SURVIVED": 23, "CAUGHT": 13, "INCONCLUSIVE": 4, "VACUOUS": 4})
+        for m in report["weakening_mutants"]:  # a caught mutant names what it violated; the others name nothing
+            self.assertEqual(bool(m["violated_properties"]), m["status"] == "CAUGHT", m["label"])
+        stable = dict(report)
+        stable["properties"] = [{k: v for k, v in q.items() if k != "protecting_constraints"}
+                                for q in report["properties"]]
+        stable["weakening_mutants"] = [{k: v for k, v in m.items() if k != "violated_properties"}
+                                       for m in report["weakening_mutants"]]
+        digest = hashlib.sha256(json.dumps(stable, sort_keys=True).encode("utf-8")).hexdigest()
+        self.assertEqual(digest, self.STABLE_SHA256)
 
 
 class StandaloneForgeMetaTest(unittest.TestCase):

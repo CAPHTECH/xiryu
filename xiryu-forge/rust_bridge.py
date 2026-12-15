@@ -199,7 +199,7 @@ def resolve_forge_bin() -> Path:
     """Resolve `xiryu-forge` binary: XIRYU_FORGE > newer executable of release/debug > release."""
     env_val = os.environ.get("XIRYU_FORGE", "").strip()
     if env_val:
-        return Path(env_val).expanduser().resolve()
+        return runner.env_path(env_val)
     release_bin = _REPO_ROOT / f"xiryu-forge-rs/target/release/xiryu-forge{_EXE}"
     debug_bin = _REPO_ROOT / f"xiryu-forge-rs/target/debug/xiryu-forge{_EXE}"
     rel_ok = release_bin.is_file() and os.access(release_bin, os.X_OK)
@@ -563,7 +563,10 @@ def _invoke_forge(
     forge_bin = _require_forge(forge_bin_path if forge_bin_path is not None else resolve_forge_bin())
 
     pid = os.getpid()
-    py_tempdir = tempfile.gettempdir()
+    try:
+        py_tempdir = tempfile.gettempdir()
+    except OSError as e:  # no usable temporary directory: an ERROR (exit 2), not a traceback
+        raise ToolError(f"temporary file error: no usable temporary directory ({e.strerror or e})") from e
     env_tmpdir = (
         os.environ.get("TMPDIR", "")
         if sys.platform != "win32"

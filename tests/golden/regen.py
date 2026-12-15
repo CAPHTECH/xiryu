@@ -20,7 +20,10 @@ the two runs agree (the same at `--update`):
 - `tagged`: exit code and the lines that start with `[` (`[xiryu] Result: ...`, `[structure] ...`):
   the verdict and summary lines without a solver-chosen counterexample trace;
 - `rc`: exit code only.
-A case whose exit code changes between the two runs is not stored (it is listed by `--update`).
+At every level a golden also holds the run's verdict lines (`verdict_lines`), and the two runs must
+agree on them: VACUOUS and INCONCLUSIVE share exit code 3, so an exit code alone cannot tell a verdict
+that depends on the solver. A case whose exit code or verdict changes between the two runs is not
+stored (it is listed by `--update`, which then writes nothing).
 
 Corpora marked `text` store stdout/stderr verbatim; the others ("broad" corpora) store the tagged
 lines verbatim and a SHA-256 of the full normalized output (when the level is `exact`). Files the
@@ -123,6 +126,48 @@ def tagged_lines(text: str) -> list[str]:
     return [ln for ln in text.split("\n") if ln.startswith("[")]
 
 
+# The lines that state a verdict, by command family (stdout or stderr):
+# - check / check --domain / domain verify / forge: `[xiryu] Result:`, `[xiryu] Summary:` (one per spec);
+# - prove: `[xiryu-tt] Result:`, and the `QED [name]` / `VERIFIED` / `REJECTED` lines of a proof file;
+# - structure / trace / guard / conformance: `[structure] Result:`, `[trace] Result:`, `[guard] Result:`,
+#   `[conformance] Result:`;
+# - meta: `[meta] Base spec:` (the base verdict), `[meta] Summary:` and `[meta] FAIL:`;
+# - refine: `REFINES` / `REFINEMENT VIOLATION: <obligation>`;
+# - domain check: `[domain] ... gate PASSED|FAILED`.
+# A JSON document on stdout (`--json`) contributes its `status` / `exit_code` / `result` values instead.
+# Timings in these lines are already `<T>s` (`normalize`).
+VERDICT_LINE = re.compile(
+    r"\[[A-Za-z][\w-]*\] (Result|Summary):|\[meta\] (Base spec|Summary|FAIL):|\[domain\] (.* )?[Gg]ate (PASSED|FAILED)"
+    r"|REFINES$|REFINEMENT VIOLATION\b|QED\b|VERIFIED$|REJECTED$"
+)
+_VERDICT_KEYS = ("status", "exit_code", "result")
+
+
+def verdict_lines(stdout: str, stderr: str) -> list[str]:
+    """The verdict of a run: its verdict lines (`VERDICT_LINE`) and, for a JSON document on stdout, the
+    `status` / `exit_code` / `result` values in it (as `json:<path>=<value>`)."""
+    out = [ln for ln in (stdout + "\n" + stderr).split("\n") if VERDICT_LINE.match(ln)]
+    if stdout.lstrip().startswith("{"):
+        try:
+            doc = json.loads(stdout)
+        except ValueError:
+            doc = None
+
+        def walk(x, path: str) -> None:
+            if isinstance(x, dict):
+                for k in sorted(x):
+                    if k in _VERDICT_KEYS and not isinstance(x[k], (dict, list)):
+                        out.append(f"json:{path}/{k}={json.dumps(x[k])}")
+                    else:
+                        walk(x[k], f"{path}/{k}")
+            elif isinstance(x, list):
+                for i, y in enumerate(x):
+                    walk(y, f"{path}[{i}]")
+
+        walk(doc, "")
+    return out
+
+
 def sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
 
@@ -216,6 +261,9 @@ def _file_text(rel: str, data: bytes, tmp: Path) -> str:
 def project(out: dict, level: str, text: bool) -> dict:
     """The part of a run that a golden at `level` holds."""
     rec: dict = {"level": level, "rc": out["rc"]}
+    verdict = verdict_lines(out["stdout"], out["stderr"])
+    if verdict:
+        rec["verdict"] = verdict
     if level == "exact":
         if text:
             rec["stdout"], rec["stderr"] = out["stdout"], out["stderr"]
@@ -336,17 +384,23 @@ def update_corpus(corpus: str, native: Path | None = None, jobs: int | None = No
         def one(case: dict):
             n1 = run_case(case, [str(native)])
             n2 = run_case(case, [str(native)], pert)
-            level = next((lv for lv in LEVELS if project(n1, lv, text) == project(n2, lv, text)), None)
-            return case["id"], n1, level
+            return case["id"], stable_record(n1, n2, text)
 
         results = _pmap(one, cases, jobs or default_jobs())
     new, problems = {}, []
-    for cid, n1, level in results:
-        if level is None:
-            problems.append(f"--- {cid}: exit code changes with a perturbed solver")
+    for cid, rec in results:
+        if rec is None:
+            problems.append(f"--- {cid}: exit code or verdict changes with a perturbed solver")
         else:
-            new[cid] = project(n1, level, text)
+            new[cid] = rec
     return new, problems
+
+
+def stable_record(n1: dict, n2: dict, text: bool) -> dict | None:
+    """The golden of a case from its normal (`n1`) and perturbed (`n2`) run: the finest level on which the
+    two agree. Every level includes the exit code and the verdict lines, so a verdict that depends on the
+    solver (VACUOUS in one run, INCONCLUSIVE in the other, both exit 3) gives None (not storable)."""
+    return next((project(n1, lv, text) for lv in LEVELS if project(n1, lv, text) == project(n2, lv, text)), None)
 
 
 def apply_update(corpus: str, new: dict, reason: str) -> dict:
@@ -379,17 +433,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.reason is not None and not args.update:
         ap.error("--reason only goes with --update")
     corpora = args.corpus or list(CORPORA)
-    rc = 0
-    for corpus in corpora:
-        if args.update:
-            new, problems = update_corpus(corpus, jobs=args.jobs)
-            if problems:
-                rc = 1
-                print("\n".join(problems))
-                print(f"[golden] {corpus}: NOT written ({len(problems)} unstable cases)")
-                continue
-            doc = apply_update(corpus, new, args.reason.strip())
-            entry = doc["updates"][-1]
+    if args.update:
+        # Run every selected corpus first and write only if all of them are storable, so that a refusal
+        # leaves every golden file as it was.
+        docs, problems = {}, []
+        for corpus in corpora:
+            new, probs = update_corpus(corpus, jobs=args.jobs)
+            problems += [f"{p} ({corpus})" for p in probs]
+            docs[corpus] = apply_update(corpus, new, args.reason.strip())
+        if problems:
+            print("\n".join(problems))
+            print(f"[golden] NOT written: {len(problems)} unstable case(s); no golden file was changed")
+            return 1
+        for corpus, doc in docs.items():
+            entry, new = doc["updates"][-1], doc["cases"]
             if not (entry["added"] or entry["removed"] or entry["changed"]):
                 print(f"[golden] {corpus}: unchanged ({len(new)} cases), not written")
                 continue
@@ -399,12 +456,14 @@ def main(argv: list[str] | None = None) -> int:
             levels = {lv: sum(1 for r in new.values() if r["level"] == lv) for lv in LEVELS}
             print(f"[golden] {corpus}: {len(new)} cases {levels}; written")
             dump_json(GOLDEN_DIR / f"{corpus}.golden.json", doc)
-        else:
-            problems = check_corpus(corpus, jobs=args.jobs)
-            print(f"[golden] {corpus}: {'OK' if not problems else f'{len(problems)} mismatches'}")
-            if problems:
-                rc = 1
-                print("\n".join(problems))
+        return 0
+    rc = 0
+    for corpus in corpora:
+        problems = check_corpus(corpus, jobs=args.jobs)
+        print(f"[golden] {corpus}: {'OK' if not problems else f'{len(problems)} mismatches'}")
+        if problems:
+            rc = 1
+            print("\n".join(problems))
     return rc
 
 

@@ -1602,6 +1602,19 @@ def _run_pipeline_full(
         return "ERROR", str(e), None, None
 
 
+def _require_verification_tools() -> None:
+    """Preflight of the gate: every tool the pipeline needs (CaDiCaL, `xiryu-kernel`, and the mandatory Rust
+    forge when the verification hooks are the real ones). A missing tool is one `[xiryu] ERROR` (exit 2)
+    before any case runs; without it, each case's pipeline would answer ERROR, which the gate reports as a
+    verdict mismatch against the oracle (exit 1)."""
+    runner.find_cadical()
+    runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+    if runner._forge_hooks_unpatched():
+        import rust_bridge
+
+        rust_bridge.active_forge_bin()
+
+
 def _semantics_of(
     ref_mod,
     text: str,
@@ -2929,8 +2942,7 @@ def _run_domain_gate_with_snapshot_impl(
     if not domain_dir.is_dir():
         raise XiryuError(f"domain {name!r} does not exist: {domain_dir}")
 
-    runner.find_cadical()
-    runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+    _require_verification_tools()
 
     report: dict[str, Any] = {
         "domain": name,
@@ -3511,8 +3523,7 @@ def check_domain_case(
     missing = _missing_required_files(domain_dir)
     if missing:
         raise XiryuError(f"domain {name!r} missing file(s): {', '.join(missing)}")
-    runner.find_cadical()
-    runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+    _require_verification_tools()
 
     try:
         ref_mod = _load_module(domain_dir / "reference.py", f"_domain_case_ref_{name}")
@@ -4807,8 +4818,7 @@ def _verify_specs_batch_parallel(
 
     try:
         if need_tools:
-            runner.find_cadical()
-            runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+            _require_verification_tools()
 
         # Reserve cores for concurrent reference processes so reference BFS is not starved on low-CPU hosts.
         valid_entries = [e for e in entries if e["fatal_err"] is None]

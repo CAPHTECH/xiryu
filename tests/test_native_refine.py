@@ -6,6 +6,7 @@ test_refine_maps.py runs against the native binary alone, with the expected valu
 down. Kept outside test_refine.py: the Phase 3 benchmark times that file alone.
 """
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -65,10 +66,15 @@ class NativeRefinementTest(unittest.TestCase):
                 "    sys.exit(1)\n"
                 f"sys.exit(subprocess.run([{real!r}, *sys.argv[1:]], input=data).returncode)\n"
             ))
+            want = "[xiryu] ERROR: refine: Liveness: no certified verdict (REJECTED): bad proof\n"
             p = _native(["--check-liveness", *files], env={"XIRYU_KERNEL": str(kernel)})
-            self.assertEqual(p.returncode, 2, p)
-            self.assertEqual(p.stdout, "")
-            self.assertEqual(p.stderr, "[xiryu] ERROR: refine: Liveness: no certified verdict (REJECTED): bad proof\n")
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (2, "", want), p)
+            # The same fail-closed contract for the Python entry point while it exists (refine.py handles a
+            # rejected liveness proof on its own path).
+            p = subprocess.run([sys.executable, str(cases.ROOT / "xiryu.py"), "refine", "--check-liveness", *files],
+                               cwd=cases.ROOT, env=dict(os.environ, XIRYU_KERNEL=str(kernel)), text=True,
+                               encoding="utf-8", capture_output=True, timeout=180)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (2, "", want), p)
 
     def test_exit_code_and_stdout(self):
         """Every CLI case of test_refine.py, with its own expected values, on the native binary."""

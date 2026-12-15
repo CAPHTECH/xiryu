@@ -42,7 +42,9 @@ class GoldenTest(unittest.TestCase):
         self.check("declarative")
 
     def test_every_corpus_has_a_test(self) -> None:
-        helpers = {"every_corpus_has_a_test", "normalization", "update_records_what_changed_and_why"}
+        helpers = {"every_corpus_has_a_test", "normalization", "update_records_what_changed_and_why",
+                   "a_solver_dependent_verdict_is_never_stored", "verdict_lines_by_command_family",
+                   "update_writes_nothing_unless_every_corpus_is_storable"}
         tested = {n[len("test_"):] for n in dir(self) if n.startswith("test_")} - helpers
         self.assertEqual(tested, set(regen.CORPORA))
 
@@ -70,6 +72,63 @@ class GoldenTest(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(err):  # refused before anything runs
             regen.main(["--update", "--corpus", corpus])
         self.assertIn("--update needs --reason", err.getvalue())
+
+    @staticmethod
+    def _run(rc: int, stdout: str, stderr: str = "") -> dict:
+        return {"rc": rc, "stdout": stdout, "stderr": stderr, "files": {}}
+
+    def test_a_solver_dependent_verdict_is_never_stored(self) -> None:
+        # VACUOUS and INCONCLUSIVE share exit code 3: equal exit codes must not make the case storable.
+        vac = self._run(3, "[xiryu] Result: VACUOUS\n[xiryu] Scope: a\n")
+        inc = self._run(3, "[xiryu] Result: INCONCLUSIVE\n  Step 0: x\n[xiryu] Scope: a\n")
+        for text in (True, False):
+            self.assertIsNone(regen.stable_record(vac, inc, text))
+        # The verdict is part of every level, so check mode also compares it at level `rc`.
+        stored = regen.stable_record(vac, self._run(3, "[xiryu] Result: VACUOUS\n[xiryu] Scope: b\n"), True)
+        self.assertEqual(stored, {"level": "rc", "rc": 3, "verdict": ["[xiryu] Result: VACUOUS"]})
+        self.assertNotEqual(regen.project(inc, "rc", True), stored)
+        # Only the witness may differ below `exact`: one trace vs another with the same verdict is `tagged`.
+        a = self._run(1, "[xiryu] Result: VIOLATION\n  Step 0: x=1\n")
+        b = self._run(1, "[xiryu] Result: VIOLATION\n  Step 0: x=2\n")
+        self.assertEqual(regen.stable_record(a, b, True)["level"], "tagged")
+        self.assertIsNone(regen.stable_record(a, self._run(1, "[xiryu] Result: VACUOUS\n"), True))
+
+    def test_verdict_lines_by_command_family(self) -> None:
+        out = ("=== a.xry ===\n[xiryu] Result: VIOLATION\n  Step 0: a\n[xiryu] Scope: x\n[xiryu] Summary: exit 1\n"
+               "[xiryu-tt] Result: VERIFIED\nQED [t]\nREFINES\nREFINEMENT VIOLATION: Init\n[structure] Result: FAIL\n"
+               "[trace] Result: CONFORMS\n[guard] Result: PASS\n[conformance] Result: CONFORMS\n"
+               "[meta] Base spec: VERIFIED (x)\n[meta] PASS (caught): 'a'\n[meta] Summary: total=1\n"
+               "[meta] FAIL: none\n[domain] Case 1: x\n[domain] Gate PASSED: wf\n[domain] Declarative gate FAILED: d\n")
+        self.assertEqual(regen.verdict_lines(out, ""), [
+            "[xiryu] Result: VIOLATION", "[xiryu] Summary: exit 1", "[xiryu-tt] Result: VERIFIED", "QED [t]", "REFINES",
+            "REFINEMENT VIOLATION: Init", "[structure] Result: FAIL", "[trace] Result: CONFORMS", "[guard] Result: PASS",
+            "[conformance] Result: CONFORMS", "[meta] Base spec: VERIFIED (x)", "[meta] Summary: total=1",
+            "[meta] FAIL: none", "[domain] Gate PASSED: wf", "[domain] Declarative gate FAILED: d"])
+        doc = '{"exit_code":1,"results":[{"spec":"a","status":"VIOLATION","trace":[{"status":9}]}]}'
+        self.assertEqual(regen.verdict_lines(doc, ""), [
+            "json:/exit_code=1", "json:/results[0]/status=\"VIOLATION\"", "json:/results[0]/trace[0]/status=9"])
+
+    def test_update_writes_nothing_unless_every_corpus_is_storable(self) -> None:
+        from unittest import mock
+
+        writes = []
+
+        def update(corpus, jobs=None):
+            cases = regen.load_golden(corpus)["cases"]
+            return ({**cases, "x#0": {"level": "rc", "rc": 0}}, [] if corpus == "maps" else ["--- y: unstable"])
+
+        out = io.StringIO()
+        with mock.patch.object(regen, "update_corpus", update), \
+                mock.patch.object(regen, "dump_json", lambda path, doc: writes.append(path)), \
+                contextlib.redirect_stdout(out):
+            rc = regen.main(["--update", "--reason", "r", "--corpus", "maps", "--corpus", "quantifiers"])
+        self.assertEqual((rc, writes), (1, []), out.getvalue())
+        self.assertIn("no golden file was changed", out.getvalue())
+        with mock.patch.object(regen, "update_corpus", lambda c, jobs=None: update("maps")), \
+                mock.patch.object(regen, "dump_json", lambda path, doc: writes.append(path)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            rc = regen.main(["--update", "--reason", "r", "--corpus", "maps", "--corpus", "quantifiers"])
+        self.assertEqual((rc, [p.name for p in writes]), (0, ["maps.golden.json", "quantifiers.golden.json"]))
 
 
 if __name__ == "__main__":

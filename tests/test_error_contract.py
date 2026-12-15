@@ -377,30 +377,43 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class DelegatedResourceExhaustionTest(ErrorAssertions):
-    """Issue #137: on the Python-delegated paths a `MemoryError` or `RecursionError` (the #136 inputs) is
-    `[xiryu] ERROR` and exit 2, never Python's exit 1. The error is raised through a patched function inside
-    the real command, so the test runs the same on every OS (no RLIMIT)."""
+class FailClosedCrashTest(ErrorAssertions):
+    """Issue #137: exit 1 comes only from a VIOLATION. Any exception on the xiryu.py paths (MemoryError /
+    RecursionError of #136, an internal error, a failure before dispatch or at import time) is one
+    `[xiryu] ERROR ...; no verdict` line and exit 2, and an aborted run leaves no verdict on stdout, even
+    when it fails after the verdict line was printed. Errors are raised through patched functions inside the
+    real command, so the tests run the same on every OS (no RLIMIT)."""
 
     DRIVER = (
         "import runpy, sys\n"
         "sys.path[:0] = [{forge!r}, {repo!r}]\n"
         "from unittest import mock\n"
         "import importlib\n"
-        "mod = importlib.import_module({module!r})\n"
+        "{pre}\n"
         "def boom(*a, **k):\n"
         "    raise {exc}('injected')\n"
-        "with mock.patch.object(mod, {attr!r}, boom):\n"
+        "with mock.patch.object(importlib.import_module({module!r}), {attr!r}, boom):\n"
         "    sys.argv = ['xiryu.py', *{argv!r}]\n"
         "    runpy.run_path({cli!r}, run_name='__main__')\n"
     )
 
-    def run_with(self, module: str, attr: str, exc: str, argv: list[str]) -> subprocess.CompletedProcess:
+    def run_with(self, module: str, attr: str, exc: str, argv: list[str], pre: str = "",
+                 env: dict | None = None) -> subprocess.CompletedProcess:
         code = self.DRIVER.format(forge=str(REPO / "xiryu-forge"), repo=str(REPO), module=module, attr=attr,
-                                  exc=exc, argv=argv, cli=str(CLI))
-        return subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, timeout=120)
+                                  exc=exc, argv=argv, cli=str(CLI), pre=pre)
+        return subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, timeout=120,
+                              env=env)
 
-    def test_memory_and_recursion_errors_exit_2(self):
+    def assert_aborted(self, p: subprocess.CompletedProcess, exc: str) -> None:
+        self.assert_error(p, exc)
+        self.assertIn("no verdict", p.stderr)
+        # Progress before the verdict (a `=== spec ===` header) may stay; no verdict line and no report may.
+        self.assertNotIn("Result:", p.stdout)
+        self.assertNotIn("Summary:", p.stdout)
+        self.assertNotIn("{", p.stdout)
+        self.assertEqual([ln for ln in p.stdout.splitlines() if not ln.startswith("=== ")], [], p.stdout)
+
+    def test_exceptions_in_commands_exit_2(self):
         with tempfile.TemporaryDirectory() as td:
             spec = Path(td) / "s.xry"
             spec.write_text(VIOLATING, encoding="utf-8")
@@ -409,14 +422,117 @@ class DelegatedResourceExhaustionTest(ErrorAssertions):
             cases = (
                 ("runner", "verify_text", ["check", "--json", str(spec)]),
                 ("runner", "verify_text", ["check", "--json-out", str(Path(td) / "o.json"), str(spec)]),
+                ("runner", "verify_text", ["check", str(spec)]),
                 ("bmc_compiler", "parse_resolved", ["trace", "check", str(spec), str(trace)]),
             )
             for module, attr, argv in cases:
-                for exc in ("MemoryError", "RecursionError"):
+                for exc in ("MemoryError", "RecursionError", "ValueError", "KeyError"):
                     with self.subTest(argv=argv[:2], exc=exc):
                         p = self.run_with(module, attr, exc, argv)
-                        self.assert_error(p)
-                        self.assertIn(exc, p.stderr)
+                        if argv[0] == "trace" and exc in ("ValueError", "KeyError"):
+                            # trace check reports an exception of the spec parser as a SPEC ERROR (exit 2).
+                            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                            self.assertEqual(p.stderr.strip().splitlines(),
+                                             [f"[xiryu] SPEC ERROR: malformed spec ({exc}: {'injected' if exc == 'ValueError' else repr('injected')})"])
+                            continue
+                        self.assert_error(p, exc)
+                        self.assertIn("no verdict", p.stderr)
+
+    def test_failure_after_the_verdict_line_leaves_no_verdict(self):
+        # The verdict is printed (human: `[xiryu] Result: VIOLATION`; JSON: the report), then formatting the
+        # counterexample or serializing the report fails.
+        with tempfile.TemporaryDirectory() as td:
+            spec = Path(td) / "s.xry"
+            spec.write_text(VIOLATING, encoding="utf-8")
+            cases = (
+                ("agent_output", "format_trace", ["check", str(spec)]),
+                ("agent_output", "format_trace", ["check", "--full-trace", str(spec), str(spec)]),
+                ("agent_output", "scope_line", ["check", str(spec)]),
+                ("agent_output", "dumps_compact", ["check", "--json", str(spec)]),
+                ("agent_output", "dumps_compact", ["check", "--json-out", str(Path(td) / "o.json"), str(spec)]),
+            )
+            for module, attr, argv in cases:
+                for exc in ("MemoryError", "ValueError"):
+                    with self.subTest(argv=argv[:3], attr=attr, exc=exc):
+                        self.assert_aborted(self.run_with(module, attr, exc, argv), exc)
+            # A trace that cannot be diff-compressed (DiffError) after the verdict line: one ERROR line, exit 2,
+            # and the verdict is dropped too.
+            for argv in (["check", str(spec)], ["check", "--json-out", str(Path(td) / "o.json"), str(spec)]):
+                with self.subTest(argv=argv[:2], exc="DiffError"):
+                    p = self.run_with("agent_output", "format_trace", "DiffError", argv,
+                                      pre="from agent_output import DiffError")
+                    self.assert_error(p, "injected")
+                    self.assertEqual(p.stdout, "")
+            # Unpatched, the same runs do print their verdict (so the checks above are not vacuous).
+            p = run(["check", str(spec)])
+            self.assertEqual((p.returncode, result_line(p.stdout)), (1, "VIOLATION"), p.stdout + p.stderr)
+
+    def test_failure_before_dispatch_and_at_import_time(self):
+        # Before `_dispatch`: argument parsing raises.
+        p = self.run_with("argparse", "ArgumentParser", "ValueError", ["check", SPEC])
+        self.assert_aborted(p, "ValueError")
+        # At import time (a broken or missing module): the excepthook backstop.
+        p = self.run_with("json", "dumps", "ValueError", ["check", SPEC], pre="sys.modules['config_extract'] = None")
+        self.assert_aborted(p, "ModuleNotFoundError: import of config_extract halted")
+
+    def test_unusable_tool_paths_and_temporary_directory(self):
+        # `~nouser/...` cannot be expanded: RuntimeError from expanduser used to escape as a traceback, exit 1.
+        for var, fragment in (("XIRYU_FORGE", "XIRYU_FORGE points to missing or non-executable binary: ~"),
+                              ("XIRYU_KERNEL", "kernel binary not built: ~")):
+            with self.subTest(var=var):
+                p = run(["check", SPEC], env=dict(os.environ, **{var: "~xiryu_nonexistent_user_137/bin"}))
+                self.assert_error(p, fragment)
+        # No usable temporary directory (`tempfile.gettempdir()` raises FileNotFoundError).
+        p = self.run_with("tempfile", "gettempdir", "FileNotFoundError", ["check", SPEC])
+        self.assert_error(p, "temporary file error")
+
+
+class VerdictLineFamiliesTest(unittest.TestCase):
+    """The stdout gate of xiryu.py holds output from the first verdict line on (Issue #137). One line of each
+    family of verdict lines the Python commands print must start holding; progress lines must not."""
+
+    VERDICTS = (
+        "[xiryu] Result: VIOLATION", "[xiryu] Summary: exit 1 VIOLATION: a.xry", "[xiryu-tt] Result: VERIFIED",
+        "QED [t]", "VERIFIED", "REJECTED", "[structure] Result: PASS", "[trace] Result: CONFORMS",
+        "[conformance] Result: CONFORMS", "[guard] Result: PASS", "[meta] Base spec: VERIFIED",
+        "[meta] PASS (caught): 'x'", "[meta] FAIL: no checks executed", "[meta] WARN (redundant): 'x'",
+        "[meta] UNDECIDED (x): 'y'", "[meta] REDUNDANT (allowed): 'x'", "REFINES", "REFINEMENT VIOLATION: Init",
+        "[domain] Gate PASSED: approval_flow", "[domain] Declarative gate FAILED: wf", "[domain] FAIL [tv] (d): r",
+        '{"schema":"xiryu-check/v1"}',
+    )
+    PROGRESS = ("=== a.xry ===", "[domain] Case 1: x seed=1 index=0 oracle=VERIFIED pipeline=VERIFIED",
+                "[meta] Reachability: all 2 action(s)", "[forge] Wrote: f.xry", "  [fault] F1: DETECTED")
+
+    def test_families(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("xiryu_cli_for_gate_test", CLI)
+        mod = importlib.util.module_from_spec(spec)
+        hook = sys.excepthook
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            sys.excepthook = hook  # loading xiryu.py installs its fail-closed hook; keep the test runner's
+        for line in self.VERDICTS:
+            with self.subTest(line=line):
+                self.assertTrue(mod._VERDICT_LINE.match(line))
+                out = io.StringIO()
+                gate = mod._VerdictGate(out)
+                gate.write("=== progress ===\n")
+                gate.write(line + "\n")
+                gate.write("Step 0: a\n")
+                self.assertEqual(out.getvalue(), "=== progress ===\n")  # the verdict is held ...
+                gate.discard()
+                self.assertEqual(out.getvalue(), "=== progress ===\n")  # ... and dropped on an abort
+        for line in self.PROGRESS:
+            with self.subTest(line=line):
+                self.assertIsNone(mod._VERDICT_LINE.match(line))
+        out = io.StringIO()
+        gate = mod._VerdictGate(out)
+        gate.write("[xiryu] Res")
+        gate.write("ult: VIOLATION\nStep 0: a\n[xiryu] Scope: x")
+        gate.release()
+        self.assertEqual(out.getvalue(), "[xiryu] Result: VIOLATION\nStep 0: a\n[xiryu] Scope: x")
 
 
 class MandatoryForgeTest(ErrorAssertions):
@@ -432,3 +548,9 @@ class MandatoryForgeTest(ErrorAssertions):
                     p = run(argv, env=env)
                     self.assert_error(p, "XIRYU_FORGE points to missing or non-executable binary")
                     self.assertNotIn("[xiryu] Result:", p.stdout)
+            # The Python DSFL gate preflights the forge like the kernel: without it every case's pipeline would
+            # answer ERROR, which the gate scores as a verdict mismatch (`[domain] FAIL`, exit 1).
+            p = run(["domain", "check", "approval_flow"], env=env)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertNotIn("[domain] FAIL", p.stdout)
+            self.assertIn("XIRYU_FORGE points to missing or non-executable binary", p.stderr)

@@ -465,7 +465,10 @@ def run_check_cli(
     if to_stdout:
         sys.stdout.write(payload)
     if pending_error is not None:
-        # Single spec: keep the one-line stderr error of the plain CLI (exit 2).
+        # Single spec: keep the one-line stderr error of the plain CLI (exit 2). With `--json` the document
+        # just written holds this error as the spec's result (no verdict), so xiryu.py keeps it on stdout.
+        if to_stdout:
+            pending_error.report_on_stdout = True
         raise pending_error
     return doc["exit_code"]
 

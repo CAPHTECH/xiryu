@@ -16,6 +16,9 @@
     "[xiryu] Result: VERIFIED",
     "[xiryu] Detail: VERIFIED UP TO 6 STEPS (BMC)",
     "[xiryu] Scope: bounded: runs of <= 6 steps from init (BMC, kernel-certified), not a proof beyond 6 steps; unmodeled: runs longer than 6 steps, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "examples#2": {
@@ -26,6 +29,9 @@
     "[xiryu] Result: VERIFIED",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction)",
     "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); unmodeled: anything not declared in the spec, rule/assume are assumed, not checked"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "examples#3": {
@@ -36,6 +42,9 @@
     "[xiryu] Result: VERIFIED",
     "[xiryu] Detail: VERIFIED UP TO 4 STEPS (BMC)",
     "[xiryu] Scope: bounded: runs of <= 4 steps from init (BMC, kernel-certified), not a proof beyond 4 steps; unmodeled: runs longer than 4 steps, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "examples#4": {
@@ -46,6 +55,9 @@
     "[xiryu] Result: VERIFIED",
     "[xiryu] Detail: VERIFIED UP TO 8 STEPS (BMC)",
     "[xiryu] Scope: bounded: runs of <= 8 steps from init (BMC, kernel-certified), not a proof beyond 8 steps; unmodeled: runs longer than 8 steps, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "examples#5": {
@@ -56,6 +68,9 @@
     "[xiryu] Result: VERIFIED",
     "[xiryu] Detail: VERIFIED UP TO 6 STEPS (BMC)",
     "[xiryu] Scope: bounded: runs of <= 6 steps from init (BMC, kernel-certified), not a proof beyond 6 steps; unmodeled: runs longer than 6 steps, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_examples.CheckExamplesTest.test_check_examples#0": {
@@ -66,6 +81,9 @@
     "[xiryu] Result: VERIFIED",
     "[xiryu] Detail: VERIFIED UP TO 0 STEPS (BMC)",
     "[xiryu] Scope: bounded: runs of <= 0 steps from init (BMC, kernel-certified), not a proof beyond 0 steps; unmodeled: runs longer than 0 steps, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_examples.CheckExamplesTest.test_check_examples#1": {
@@ -76,6 +94,9 @@
     "[xiryu] Result: VERIFIED",
     "[xiryu] Detail: VERIFIED UP TO 3 STEPS (BMC)",
     "[xiryu] Scope: bounded: runs of <= 3 steps from init (BMC, kernel-certified), not a proof beyond 3 steps; unmodeled: runs longer than 3 steps, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_examples.CheckExamplesTest.test_check_examples#2": {
@@ -86,6 +107,9 @@
     "[xiryu] Result: VERIFIED",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction)",
     "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); unmodeled: anything not declared in the spec, rule/assume are assumed, not checked"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_examples.CheckExamplesTest.test_check_examples#3": {
@@ -94,6 +118,9 @@
    "tagged": [
     "[xiryu] Result: VIOLATION",
     "[xiryu] Scope: one fair 4-step lasso in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_examples.CheckExamplesTest.test_check_examples#4": {
@@ -104,6 +131,9 @@
     "[xiryu] Result: VERIFIED",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction)",
     "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); unmodeled: anything not declared in the spec, rule/assume are assumed, not checked"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_examples.CheckExamplesTest.test_check_examples#5": {
@@ -114,6 +144,9 @@
     "[xiryu] Result: VERIFIED",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (complete LTL, steps=13)",
     "[xiryu] Scope: unbounded: every fair run (complete LTL, completeness bound 13, kernel-certified); unmodeled: finite (deadlocking) runs, anything not declared in the spec, rule/assume/fairness are assumed, not checked"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_examples.CheckExamplesTest.test_check_examples#6": {
@@ -124,6 +157,9 @@
     "[xiryu] Result: VERIFIED",
     "[xiryu] Detail: VERIFIED UP TO 2 STEPS (BMC)",
     "[xiryu] Scope: bounded: runs of <= 2 steps from init (BMC, kernel-certified), not a proof beyond 2 steps; unmodeled: runs longer than 2 steps, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_examples.CheckExamplesTest.test_check_examples#7": {
@@ -134,6 +170,9 @@
     "[xiryu] Result: VERIFIED",
     "[xiryu] Detail: VERIFIED UP TO 6 STEPS (BMC)",
     "[xiryu] Scope: bounded: runs of <= 6 steps from init (BMC, kernel-certified), not a proof beyond 6 steps; unmodeled: runs longer than 6 steps, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_examples.CheckExamplesTest.test_ltl_example_fixed_variant_verifies#0": {
@@ -144,6 +183,9 @@
     "[xiryu] Result: VERIFIED",
     "[xiryu] Detail: NO LASSO WITHIN 4 STEPS (bounded LTL)",
     "[xiryu] Scope: bounded: fair lassos of exactly 4 steps (bounded LTL, kernel-certified), not a proof for longer lassos; unmodeled: lassos longer than 4 steps, finite (deadlocking) runs, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_examples.CheckExamplesTest.test_meta_approval_all_mutants_caught#0": {
@@ -157,6 +199,9 @@
     "[meta] PASS (caught): 'approval.xry:18: trans approved -> next.approved'",
     "[meta] PASS (caught): 'approval.xry:20: trans next.never_submitted -> never_submitted'",
     "[meta] PASS (caught): 'approval.xry:21: trans next.never_submitted -> not submitted'"
+   ],
+   "verdict": [
+    "[meta] Base spec: VERIFIED"
    ]
   },
   "test_examples.InfraExamplesTest.test_infra_examples#0": {
@@ -168,6 +213,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (complete LTL, steps=8); cross-checked by explicit search (20 states); 1-step TV passed (18 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: unbounded: every fair run (complete LTL, completeness bound 8, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: finite (deadlocking) runs, anything not declared in the spec or not modeled by the DSFL, rule/assume/fairness are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_examples.InfraExamplesTest.test_infra_examples#1": {
@@ -178,6 +226,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (5 states); 1-step TV passed (9 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_examples.InfraExamplesTest.test_infra_examples#2": {
@@ -189,6 +240,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (7 states); 1-step TV passed (7 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_examples.InfraExamplesTest.test_infra_examples#3": {
@@ -200,6 +254,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (4 states); 1-step TV passed (7 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_examples.InfraExamplesTest.test_infra_examples#4": {
@@ -211,6 +268,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: VERIFIED UP TO 0 STEPS (BMC); cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: bounded: runs of <= 0 steps from init (BMC, kernel-certified), not a proof beyond 0 steps; evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: runs longer than 0 steps, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_examples.InfraExamplesTest.test_infra_examples#5": {
@@ -222,6 +282,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_examples.InfraExamplesTest.test_infra_examples#6": {
@@ -233,6 +296,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#0": {
@@ -251,6 +317,9 @@
     "[domain]   example cluster_always_recovers_violation: ok (VIOLATION; cross-checked by explicit search (3 states); 1-step TV passed (9 obligations kernel-checked in <T>s))",
     "[domain]   example cluster_queue_drains_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (complete LTL, steps=2); cross-checked by explicit search (2 states); 1-step TV passed (8 obligations kernel-checked in <T>s))",
     "[domain]   example cluster_queue_drains_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (7 obligations kernel-checked in <T>s))",
+    "[domain] Declarative gate PASSED: cluster (10/10 examples verified with 1-step DRAT TV)"
+   ],
+   "verdict": [
     "[domain] Declarative gate PASSED: cluster (10/10 examples verified with 1-step DRAT TV)"
    ]
   },
@@ -271,6 +340,9 @@
     "[domain]   example policy_require_healthy_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s))",
     "[domain]   example policy_spof_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s))",
     "[domain] Declarative gate PASSED: config_policy (10/10 examples verified with 1-step DRAT TV)"
+   ],
+   "verdict": [
+    "[domain] Declarative gate PASSED: config_policy (10/10 examples verified with 1-step DRAT TV)"
    ]
   },
   "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#2": {
@@ -286,6 +358,9 @@
     "[domain]   example constraint_crash_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
     "[domain]   example migration_stalled_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (5 obligations kernel-checked in <T>s))",
     "[domain] Declarative gate PASSED: db_migration (6/6 examples verified with 1-step DRAT TV)"
+   ],
+   "verdict": [
+    "[domain] Declarative gate PASSED: db_migration (6/6 examples verified with 1-step DRAT TV)"
    ]
   },
   "test_examples.ProveExamplesTest.test_prove_examples#0": {
@@ -294,6 +369,12 @@
    "sha256": "c4943a9a00b9e664231ff843d552e0abf60ab500e1a76ea0f1d5160726090cd3",
    "tagged": [
     "[xiryu-tt] Result: VERIFIED"
+   ],
+   "verdict": [
+    "[xiryu-tt] Result: VERIFIED",
+    "QED [add]",
+    "QED [add_zero_left]",
+    "QED [add_zero_right]"
    ]
   },
   "test_examples.ProveExamplesTest.test_prove_examples#1": {
@@ -302,6 +383,35 @@
    "sha256": "c3eac8f85fb19410ca739354ffbef447fb7797c079ad6679adfda5886e7159df",
    "tagged": [
     "[xiryu-tt] Result: VERIFIED"
+   ],
+   "verdict": [
+    "[xiryu-tt] Result: VERIFIED",
+    "QED [b2n]",
+    "QED [bnot]",
+    "QED [band]",
+    "QED [bor]",
+    "QED [bimp]",
+    "QED [biff]",
+    "QED [bxor]",
+    "QED [add]",
+    "QED [mul]",
+    "QED [le_nat]",
+    "QED [eq_nat]",
+    "QED [ne_nat]",
+    "QED [lt_nat]",
+    "QED [ge_nat]",
+    "QED [gt_nat]",
+    "QED [add_zero_r]",
+    "QED [add_succ_r]",
+    "QED [bnot_b2n_involutive]",
+    "QED [de_morgan_and]",
+    "QED [contrapositive]",
+    "QED [workflow_require_before_law]",
+    "QED [config_policy_auth_when_law]",
+    "QED [protocol_invariant_strengthening]",
+    "QED [quorum_overlap]",
+    "QED [replica_quorum_safe]",
+    "QED [retry_budget_monotone]"
    ]
   },
   "test_examples.ProveExamplesTest.test_prove_examples#2": {
@@ -310,6 +420,34 @@
    "sha256": "5b1d90008d8a539d6ecf6726c09451f5f058e78eb3c8ea381b98c767ba3083b2",
    "tagged": [
     "[xiryu-tt] Result: VERIFIED"
+   ],
+   "verdict": [
+    "[xiryu-tt] Result: VERIFIED",
+    "QED [eq_symm]",
+    "QED [eq_trans]",
+    "QED [cong_succ]",
+    "QED [add]",
+    "QED [add_zero_r]",
+    "QED [add_succ_r]",
+    "QED [add_assoc]",
+    "QED [add_comm]",
+    "QED [ledger_transfer_conservation]",
+    "QED [pred_nat]",
+    "QED [sub_nat]",
+    "QED [sub_add_cancel]",
+    "QED [ledger_debit_credit_conservation]",
+    "QED [le_nat]",
+    "QED [lt_nat]",
+    "QED [le_refl]",
+    "QED [lt_irrefl]",
+    "QED [epoch_step_strict]",
+    "QED [max_nat]",
+    "QED [max_zero_r]",
+    "QED [max_nat_idempotent]",
+    "QED [max_nat_comm]",
+    "QED [max_nat_assoc]",
+    "QED [le_max_left]",
+    "QED [le_max_right]"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_idempotent_saga_conservation_and_post_debit_refund_safety#0": {
@@ -319,6 +457,9 @@
    "tagged": [
     "[structure] Spec: <REPO>/examples/api/idempotent_saga_safe.dsl (domain: protocol, 1-step DRAT TV: PASS)",
     "[structure] conserve: CONSERVED: stock + reserved + sold (1-step inductive DRAT)",
+    "[structure] Result: PASS"
+   ],
+   "verdict": [
     "[structure] Result: PASS"
    ]
   },
@@ -331,13 +472,19 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (9 states); 1-step TV passed (29 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one fair 5-step lasso in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#0": {
    "level": "exact",
    "rc": 0,
    "sha256": "f2f4ac099302d716742bb184369378f6ccb92beb3f1d5754d45ba1d06535cf60",
-   "tagged": []
+   "tagged": [],
+   "verdict": [
+    "REFINES"
+   ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#1": {
    "level": "exact",
@@ -348,6 +495,10 @@
     "[meta] Base spec: VERIFIED (INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (4 states); 1-step TV passed (6 obligations kernel-checked in <T>s))",
     "[meta] Reachability: 4 state(s) explored; all 3 declared state(s) and 3 action(s) reachable",
     "[meta] PASS (caught): 'payment_v1_req.dsl:12: transition authorize: pending -> authorized when auth_cleared  [drop when]'",
+    "[meta] Summary: total=1 caught=1 assume_required=0 survived=0 redundant_allowed=0 vacuous=0 inconclusive=0 reachability_warnings=0"
+   ],
+   "verdict": [
+    "[meta] Base spec: VERIFIED (INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (4 states); 1-step TV passed (6 obligations kernel-checked in <T>s))",
     "[meta] Summary: total=1 caught=1 assume_required=0 survived=0 redundant_allowed=0 vacuous=0 inconclusive=0 reachability_warnings=0"
    ]
   },
@@ -364,6 +515,10 @@
     "[meta] PASS (caught): 'payment_v2_design.dsl:18: transition complete_authorization: gateway_retry -> auth_webhook_ok by gateway_webhook when risk_passed and gateway_authed  [drop guard conjunct: risk_passed]'",
     "[meta] PASS (caught): 'payment_v2_design.dsl:18: transition complete_authorization: gateway_retry -> auth_webhook_ok by gateway_webhook when risk_passed and gateway_authed  [drop guard conjunct: gateway_authed]'",
     "[meta] Summary: total=4 caught=4 assume_required=0 survived=0 redundant_allowed=0 vacuous=0 inconclusive=0 reachability_warnings=0"
+   ],
+   "verdict": [
+    "[meta] Base spec: VERIFIED (INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (23 states); 1-step TV passed (11 obligations kernel-checked in <T>s))",
+    "[meta] Summary: total=4 caught=4 assume_required=0 survived=0 redundant_allowed=0 vacuous=0 inconclusive=0 reachability_warnings=0"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#3": {
@@ -375,17 +530,26 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (11 states); 1-step TV passed (11 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one 4-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#4": {
    "level": "tagged",
    "rc": 1,
-   "tagged": []
+   "tagged": [],
+   "verdict": [
+    "REFINEMENT VIOLATION: Step(complete_authorization)"
+   ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#5": {
    "level": "tagged",
    "rc": 1,
-   "tagged": []
+   "tagged": [],
+   "verdict": [
+    "REFINEMENT VIOLATION: Step(enqueue_settlement)"
+   ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#0": {
    "level": "exact",
@@ -396,6 +560,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (53 states); 1-step TV passed (20 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#1": {
@@ -407,6 +574,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (10 states); 1-step TV passed (11 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#2": {
@@ -418,6 +588,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (9 states); 1-step TV passed (9 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#3": {
@@ -429,6 +602,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (complete LTL, steps=5); cross-checked by explicit search (9 states); 1-step TV passed (29 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: unbounded: every fair run (complete LTL, completeness bound 5, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: finite (deadlocking) runs, anything not declared in the spec or not modeled by the DSFL, rule/assume/fairness are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#4": {
@@ -440,6 +616,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (17 states); 1-step TV passed (11 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#5": {
@@ -451,6 +630,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (4 states); 1-step TV passed (6 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: unbounded: every reachable state (k-induction, k=3, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#6": {
@@ -462,6 +644,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (23 states); 1-step TV passed (11 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: unbounded: every reachable state (k-induction, k=7, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#7": {
@@ -473,6 +658,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (44 states); 1-step TV passed (10 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#8": {
@@ -484,6 +672,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (17 states); 1-step TV passed (13 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#9": {
@@ -495,6 +686,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (7 states); 1-step TV passed (9 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#0": {
@@ -505,6 +699,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (6 states); 1-step TV passed (8 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one 4-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#1": {
@@ -515,6 +712,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (9 states); 1-step TV passed (7 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one 4-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#2": {
@@ -525,6 +725,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (10 states); 1-step TV passed (7 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one 4-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#3": {
@@ -535,6 +738,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (11 states); 1-step TV passed (15 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one fair 4-step lasso in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#4": {
@@ -545,6 +751,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (5 states); 1-step TV passed (9 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#5": {
@@ -555,6 +764,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (10 states); 1-step TV passed (8 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one 5-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#6": {
@@ -565,6 +777,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (11 states); 1-step TV passed (7 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one 4-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#7": {
@@ -576,6 +791,9 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (7 states); 1-step TV passed (7 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one 4-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
    ]
   },
   "test_showcase_examples.UniversalDependentTypeProofsTest.test_universal_invariants_xrytt_all_theorems_qed#0": {
@@ -584,6 +802,34 @@
    "sha256": "5b1d90008d8a539d6ecf6726c09451f5f058e78eb3c8ea381b98c767ba3083b2",
    "tagged": [
     "[xiryu-tt] Result: VERIFIED"
+   ],
+   "verdict": [
+    "[xiryu-tt] Result: VERIFIED",
+    "QED [eq_symm]",
+    "QED [eq_trans]",
+    "QED [cong_succ]",
+    "QED [add]",
+    "QED [add_zero_r]",
+    "QED [add_succ_r]",
+    "QED [add_assoc]",
+    "QED [add_comm]",
+    "QED [ledger_transfer_conservation]",
+    "QED [pred_nat]",
+    "QED [sub_nat]",
+    "QED [sub_add_cancel]",
+    "QED [ledger_debit_credit_conservation]",
+    "QED [le_nat]",
+    "QED [lt_nat]",
+    "QED [le_refl]",
+    "QED [lt_irrefl]",
+    "QED [epoch_step_strict]",
+    "QED [max_nat]",
+    "QED [max_zero_r]",
+    "QED [max_nat_idempotent]",
+    "QED [max_nat_comm]",
+    "QED [max_nat_assoc]",
+    "QED [le_max_left]",
+    "QED [le_max_right]"
    ]
   },
   "test_showcase_examples.UniversalDependentTypeProofsTest.test_universal_invariants_xrytt_all_theorems_qed#1": {
@@ -592,6 +838,28 @@
    "sha256": "d06daedf15f1fe58bb824771bebc557a97ea4ffa6e746c76c81689e3b35f0a07",
    "tagged": [
     "[xiryu-tt] Result: VERIFIED"
+   ],
+   "verdict": [
+    "[xiryu-tt] Result: VERIFIED",
+    "QED [b2n]",
+    "QED [bnot]",
+    "QED [band]",
+    "QED [bor]",
+    "QED [bimp]",
+    "QED [biff]",
+    "QED [bxor]",
+    "QED [add]",
+    "QED [mul]",
+    "QED [le_nat]",
+    "QED [eq_nat]",
+    "QED [ne_nat]",
+    "QED [lt_nat]",
+    "QED [ge_nat]",
+    "QED [gt_nat]",
+    "QED [add_zero_r]",
+    "QED [add_succ_r]",
+    "QED [bnot_b2n_involutive]",
+    "QED [implies_thm]"
    ]
   },
   "test_showcase_examples.UniversalDependentTypeProofsTest.test_universal_invariants_xrytt_all_theorems_qed#2": {
@@ -600,6 +868,25 @@
    "sha256": "ab1a60a92f4d2a0f28d247e6d0f92ef69faba92368513f32c08bc5840f7253f0",
    "tagged": [
     "[xiryu-tt] Result: REJECTED"
+   ],
+   "verdict": [
+    "[xiryu-tt] Result: REJECTED",
+    "QED [eq_symm]",
+    "QED [eq_trans]",
+    "QED [cong_succ]",
+    "QED [add]",
+    "QED [add_zero_r]",
+    "QED [add_succ_r]",
+    "QED [add_assoc]",
+    "QED [add_comm]",
+    "QED [ledger_transfer_conservation]",
+    "QED [pred_nat]",
+    "QED [sub_nat]",
+    "QED [sub_add_cancel]",
+    "QED [ledger_debit_credit_conservation]",
+    "QED [le_nat]",
+    "QED [lt_nat]",
+    "QED [le_refl]"
    ]
   }
  },
@@ -611,6 +898,70 @@
    ],
    "changed": [],
    "reason": "Issue #137 Phase 1b: Rust is canonical; store the cases excluded in Phase 1a only because xiryu.py printed something else",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "examples#1",
+    "examples#2",
+    "examples#3",
+    "examples#4",
+    "examples#5",
+    "test_examples.CheckExamplesTest.test_check_examples#0",
+    "test_examples.CheckExamplesTest.test_check_examples#1",
+    "test_examples.CheckExamplesTest.test_check_examples#2",
+    "test_examples.CheckExamplesTest.test_check_examples#3",
+    "test_examples.CheckExamplesTest.test_check_examples#4",
+    "test_examples.CheckExamplesTest.test_check_examples#5",
+    "test_examples.CheckExamplesTest.test_check_examples#6",
+    "test_examples.CheckExamplesTest.test_check_examples#7",
+    "test_examples.CheckExamplesTest.test_ltl_example_fixed_variant_verifies#0",
+    "test_examples.CheckExamplesTest.test_meta_approval_all_mutants_caught#0",
+    "test_examples.InfraExamplesTest.test_infra_examples#0",
+    "test_examples.InfraExamplesTest.test_infra_examples#1",
+    "test_examples.InfraExamplesTest.test_infra_examples#2",
+    "test_examples.InfraExamplesTest.test_infra_examples#3",
+    "test_examples.InfraExamplesTest.test_infra_examples#4",
+    "test_examples.InfraExamplesTest.test_infra_examples#5",
+    "test_examples.InfraExamplesTest.test_infra_examples#6",
+    "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#0",
+    "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#1",
+    "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#2",
+    "test_examples.ProveExamplesTest.test_prove_examples#0",
+    "test_examples.ProveExamplesTest.test_prove_examples#1",
+    "test_examples.ProveExamplesTest.test_prove_examples#2",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_idempotent_saga_conservation_and_post_debit_refund_safety#0",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_idempotent_saga_conservation_and_post_debit_refund_safety#1",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#0",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#1",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#2",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#3",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#4",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#5",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#0",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#1",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#2",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#3",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#4",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#5",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#6",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#7",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#8",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#9",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#0",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#1",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#2",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#3",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#4",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#5",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#6",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#7",
+    "test_showcase_examples.UniversalDependentTypeProofsTest.test_universal_invariants_xrytt_all_theorems_qed#0",
+    "test_showcase_examples.UniversalDependentTypeProofsTest.test_universal_invariants_xrytt_all_theorems_qed#1",
+    "test_showcase_examples.UniversalDependentTypeProofsTest.test_universal_invariants_xrytt_all_theorems_qed#2"
+   ],
+   "reason": "Issue #137 P1b review: store the verdict lines of every case at every level; both solver runs must agree on them",
    "removed": []
   }
  ]

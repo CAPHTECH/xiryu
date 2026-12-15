@@ -857,7 +857,12 @@ jobs:
             tests/test_native_extract.py
             tests/test_native_messages.py
             tests/test_native_cli.py
+            tests/test_native_refine.py
             tests/test_golden.py
+            test_forge_robustness.RustForgeContractTest
+            test_forge_robustness.VerifyAndTVTest
+            test_forge_robustness.AstDagEncodingParityTest
+            test_forge_robustness.StaleForgeProtocolTest
             tests/test_examples.py
             tests/test_lazy_phases.py
             tests/test_missing_tools.py
