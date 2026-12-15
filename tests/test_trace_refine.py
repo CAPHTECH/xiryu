@@ -1469,5 +1469,202 @@ class ReviewRegression46Test(unittest.TestCase):
         self.assertTrue(set(res["diagnostic"]["explanation_sample"][0]) <= set(naming.var_display.values()))
 
 
+
+# ------------------------------------------------------------------ Issue #119: `map` / `set` specs
+# Hand enumeration of the unexpanded spec (independent of the product's tables): declarations are
+# numbered 0 (`locked`), 1 (`busy`); actions 0 (`lock`), 1 (`unlock`); keys alice=0, bob=1, carol=2.
+LOCKS_SPEC = (
+    "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\n"
+    "action lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\n"
+    "action unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\n"
+    "forbid locked[alice] and locked[bob]\n"
+)
+LOCKS_KEYS = ("alice", "bob", "carol")
+LOCKS_INTERNAL = {
+    **{f"lock({k})": f"@a0.{i}" for i, k in enumerate(LOCKS_KEYS)},
+    **{f"unlock({k})": f"@a1.{i}" for i, k in enumerate(LOCKS_KEYS)},
+}
+LOCKS_CELLS = {f"locked[{k}]": f"@0.{i}" for i, k in enumerate(LOCKS_KEYS)}
+
+
+def _locks_obs(keys=None, extra: str = "") -> str:
+    keys = [f"locked[{k}]" for k in LOCKS_KEYS] if keys is None else keys
+    rows = "".join(f"\"{name}\" = 'contains($.held, \"{name[7:-1]}\")'\n" for name in keys)
+    return f'schema = "xiryu-obs/v1"\n{extra}[map]\n{rows}busy = \'len($.held) > 0\'\n'
+
+
+def _locks_state(*held: str) -> dict:
+    """The expected abstract state (public names) of a snapshot holding `held`."""
+    return {**{f"locked[{k}]": k in held for k in LOCKS_KEYS}, "busy": bool(held)}
+
+
+# lock(alice); lock(bob) rejected (busy); unlock(alice); lock(bob)
+LOCKS_TRACE = {"steps": [
+    {"state": {"held": []}},
+    {"action": "lock(alice)", "state": {"held": ["alice"]}},
+    {"action": "lock(bob)", "outcome": "rejected", "state": {"held": ["alice"]}},
+    {"action": "unlock(alice)", "state": {"held": []}},
+    {"action": "lock(bob)", "state": {"held": ["bob"]}},
+]}
+
+
+class MapSpecTest(unittest.TestCase):
+    """`trace refine` on a `.xry` spec with a `map` (Issue #119): public names at the entrance (trace
+    actions, `[map]` keys) and at the exit (report), internal names in `steps[].internal`."""
+
+    def test_public_names_in_and_out_internal_names_for_attest(self):
+        rep = _run(LOCKS_SPEC, _locks_obs(), LOCKS_TRACE)
+        self.assertEqual((rep["status"], rep["exit_code"]), ("CONFORMS", 0))
+        steps = _one(rep)["steps"]
+        # Per public name: state values, executed step, explanation (public) and its internal name.
+        exp = [
+            (None, "applied", _locks_state(), [], None),
+            ("lock(alice)", "applied", _locks_state("alice"), ["lock(alice)"], "lock(alice)"),
+            ("lock(bob)", "rejected", _locks_state("alice"), ["<rejected>"], "<rejected>"),
+            ("unlock(alice)", "applied", _locks_state(), ["unlock(alice)"], "unlock(alice)"),
+            ("lock(bob)", "applied", _locks_state("bob"), ["lock(bob)"], "lock(bob)"),
+        ]
+        self.assertEqual(
+            [(s["action"], s["outcome"], s["observed"], s["explanations"], s["certain_label"]) for s in steps], exp)
+        self.assertEqual([s["abstract"] for s in steps], [e[2] for e in exp])
+        internal = lambda x: LOCKS_INTERNAL.get(x, x)  # noqa: E731
+        self.assertEqual(
+            [s["internal"] for s in steps],
+            [{"action": internal(a), "explanations": [internal(x) for x in ex], "certain_label": internal(c)}
+             for a, _o, _st, ex, c in exp],
+        )
+        cov = rep["coverage"]
+        self.assertEqual(cov["actions_covered"], ["lock(alice)", "lock(bob)", "unlock(alice)"])
+        self.assertEqual(cov["actions_uncovered"], ["lock(carol)", "unlock(bob)", "unlock(carol)"])
+        self.assertEqual(cov["actions_rejected"], ["lock(bob)"])
+        self.assertEqual(cov["actions_total"], 6)
+
+    def test_hidden_cell_and_obs_audit_use_public_names(self):
+        obs = _locks_obs(keys=["locked[alice]", "locked[bob]"], extra='hidden = ["locked[carol]"]\n')
+        rep = _run(LOCKS_SPEC, obs, LOCKS_TRACE)
+        self.assertEqual(rep["status"], "CONFORMS", rep)
+        self.assertEqual(rep["hidden"], ["locked[carol]"])
+        details = [f["detail"] for f in rep["obs_audit"]["findings"]]
+        self.assertIn("not observed (belief tracking): locked[carol]", details)
+        self.assertEqual(_one(rep)["steps"][4]["abstract"], _locks_state("bob"))
+
+    def test_unresolvable_names_are_errors(self):
+        bad_trace = copy.deepcopy(LOCKS_TRACE)
+        cases = {
+            "unknown key in trace": (_locks_obs(), "lock(dave)", "undeclared action 'lock(dave)'"),
+            "internal name in trace": (_locks_obs(), "@a0.0", "undeclared action '@a0.0'"),
+            "template name in trace": (_locks_obs(), "lock", "undeclared action 'lock'"),
+        }
+        for name, (obs, act, msg) in cases.items():
+            with self.subTest(name):
+                bad_trace["steps"][1]["action"] = act
+                with self.assertRaises(runner.XiryuError) as cm:
+                    _run(LOCKS_SPEC, obs, bad_trace)
+                self.assertIn(msg, str(cm.exception))
+        obs_cases = {
+            "unknown key in [map]": (_locks_obs(keys=["locked[alice]", "locked[bob]", "locked[dave]"]),
+                                     "undeclared abstract variable 'locked[dave]'"),
+            "internal name in [map]": (_locks_obs(keys=["locked[alice]", "locked[bob]"]) + "\"@0.2\" = 'true'\n",
+                                       "undeclared abstract variable '@0.2'"),
+            "unknown name in hidden": (_locks_obs(keys=["locked[alice]", "locked[bob]"], extra='hidden = ["locked[dave]"]\n'),
+                                       "`hidden` names undeclared abstract variable 'locked[dave]'"),
+            "cell neither mapped nor hidden": (_locks_obs(keys=["locked[alice]", "locked[bob]"]),
+                                               "neither mapped nor `hidden`: locked[carol]"),
+            "whole map in [map]": (_locks_obs() + "locked = '$.held'\n", "Issue #119 Phase 3"),
+            "whole map in hidden": (_locks_obs(keys=[], extra='hidden = ["locked"]\n'), "Issue #119 Phase 3"),
+        }
+        for name, (obs, msg) in obs_cases.items():
+            with self.subTest(name):
+                with self.assertRaises(tr.ObsError) as cm:
+                    _run(LOCKS_SPEC, obs, LOCKS_TRACE)
+                self.assertIn(msg, str(cm.exception))
+
+    def test_failure_diagnostics_use_public_names(self):
+        # lock(alice) observed as bob holding the lock.
+        trace = {"steps": [{"state": {"held": []}}, {"action": "lock(alice)", "state": {"held": ["bob"]}}]}
+        res = _one(_run(LOCKS_SPEC, _locks_obs(), trace))
+        self.assertEqual((res["status"], res["reason_code"]), ("REFINEMENT_VIOLATED", "EFFECT_MISMATCH"))
+        diag = res["diagnostic"]
+        self.assertEqual(diag["action"], "lock(alice)")
+        self.assertEqual(diag["observed"], _locks_state("bob"))
+        self.assertEqual(diag["diff"], {"locked[bob]": [False, True], "busy": [False, True]})
+        self.assertEqual(diag["prev_belief_sample"], [_locks_state()])
+        nm = diag["near_miss"]
+        self.assertEqual((nm["action"], nm["from"], nm["to"]), ("lock(alice)", _locks_state(), _locks_state("bob")))
+        self.assertEqual((nm["failing_effect"], nm["frame_violations"]), (["next.locked[alice]"], ["locked[bob]"]))
+        self.assertEqual(res["steps"][0]["internal"], {"action": None})
+        # A value outside the cell's type: the item names the cell by its public name.
+        spec = "mode bmc\nsteps 1\nmap st : alice | bob -> idle | busy = idle\nforbid false\n"
+        obs = 'schema = "xiryu-obs/v1"\n[map]\n"st[alice]" = \'$.a\'\n"st[bob]" = \'$.b\'\n'
+        res = _one(_run(spec, obs, {"steps": [{"state": {"a": "idle", "b": "weird"}}]}))
+        self.assertEqual((res["status"], res["reason_code"]), ("INVALID_TRACE", "MAP_NOT_TOTAL"))
+        self.assertEqual(res["diagnostic"]["item"], "map st[bob]")
+        self.assertTrue(res["diagnostic"]["detail"].startswith("map st[bob]: st[bob]: value 'weird'"), res["diagnostic"])
+
+    def test_forbid_text_uses_public_names(self):
+        spec = ("mode bmc\nsteps 2\nset m : a | b\naction put(k in m): not m[k] => next.m[k]\n"
+                "forbid m[a] and m[b]\n")
+        obs = 'schema = "xiryu-obs/v1"\n[map]\n"m[a]" = \'$.a\'\n"m[b]" = \'$.b\'\n'
+        trace = _steps({"a": False, "b": False}, {"a": True, "b": False}, {"a": True, "b": True},
+                       actions=["put(a)", "put(b)"])
+        res = _one(_run(spec, obs, trace, check_properties=True))
+        self.assertEqual((res["status"], res["reason_code"], res["failed_step"]), ("PROPERTY_VIOLATED", "FORBID_REACHED", 2))
+        self.assertIn("m[a] and m[b]", res["diagnostic"]["detail"])
+        self.assertNotIn("@", res["diagnostic"]["detail"])
+        self.assertEqual(res["diagnostic"]["explanation_sample"], [{"m[a]": True, "m[b]": True}])
+
+    def test_cli_text_json_and_json_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            dp = Path(d)
+            (dp / "s.xry").write_text(LOCKS_SPEC, encoding="utf-8")
+            (dp / "o.toml").write_text(_locks_obs(), encoding="utf-8")
+            (dp / "t.json").write_text(json.dumps(LOCKS_TRACE), encoding="utf-8")
+            args = [str(dp / "s.xry"), str(dp / "o.toml"), str(dp / "t.json")]
+            text = _cli(*args)
+            self.assertEqual(text.returncode, 0, text.stdout + text.stderr)
+            self.assertIn("uncovered: lock(carol), unlock(bob), unlock(carol)", text.stdout)
+            self.assertIn("actions rejected: lock(bob)", text.stdout)
+            self.assertNotIn("@", text.stdout)
+            out = dp / "r.json"
+            compact = _cli("--json", "--json-out", str(out), *args)
+            self.assertEqual(compact.returncode, 0, compact.stderr)
+            rep = json.loads(compact.stdout)
+            self.assertEqual(rep, json.loads(out.read_text(encoding="utf-8")))
+            # `@` appears only in the internal-name fields.
+            no_internal = json.dumps({**rep, "traces": [{**t, "steps": [{k: v for k, v in s.items() if k != "internal"}
+                                                                         for s in t["steps"]]} for t in rep["traces"]]})
+            self.assertNotIn("@", no_internal)
+            self.assertEqual([s["internal"]["action"] for s in _one(rep)["steps"]],
+                             [None, "@a0.0", "@a0.1", "@a1.0", "@a0.1"])
+            # Unknown public name in the trace: exit 2, no verdict.
+            bad = copy.deepcopy(LOCKS_TRACE)
+            bad["steps"][1]["action"] = "lock(dave)"
+            (dp / "bad.json").write_text(json.dumps(bad), encoding="utf-8")
+            proc = _cli(str(dp / "s.xry"), str(dp / "o.toml"), str(dp / "bad.json"))
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertIn("undeclared action 'lock(dave)'", proc.stderr)
+            # `--concurrent` does not support maps yet.
+            proc = _cli("--concurrent", *args)
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertIn("`xiryu trace refine --concurrent` does not support `map` / `set` declarations yet", proc.stderr)
+
+    def test_spec_without_maps_has_identical_internal_field(self):
+        steps = _one(_run(APPROVAL_SPEC, APPROVAL_OBS, GOOD))["steps"]
+        for s in steps:
+            self.assertEqual(s["internal"], {"action": s["action"], "explanations": s["explanations"],
+                                             "certain_label": s["certain_label"]})
+
+    @requires_cadical
+    @requires_kernel
+    def test_certificate_for_a_map_spec(self):
+        trace = {"steps": [{"state": {"held": []}}, {"action": "lock(alice)", "state": {"held": ["bob"]}}]}
+        with tempfile.TemporaryDirectory() as d:
+            res = _one(_run(LOCKS_SPEC, _locks_obs(), trace, certificate_dir=Path(d)))
+            self.assertEqual(res["certificate"]["status"], "KERNEL_ACCEPTED", res["certificate"])
+            cert = res["certificate"]
+            proc = subprocess.run([str(KERNEL_BIN), cert["cnf"], cert["drat"]], capture_output=True, timeout=60)
+            self.assertEqual(proc.returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,7 @@ specs while strictly preserving verification semantics (verifier parsers/compile
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import ntpath
 import os
 from pathlib import Path, PurePosixPath
@@ -84,6 +84,9 @@ _XRY_ANNOTATABLE: dict[str, str] = {
     "var": "var",
     "enum": "var",
     "int": "var",
+    # Issue #119: a `map` / `set` line is annotated like a variable; every cell inherits the block.
+    "map": "var",
+    "set": "var",
     "action": "action",
     "init": "init",
     "rule": "assume",
@@ -579,6 +582,14 @@ def read_xry_annotations(
 
     prop_counters: dict[str, int] = {"forbid": 0, "eventually": 0, "always_eventually": 0}
 
+    # Issue #119: what an annotated `map` / `set` line or indexed-action template stands for is read
+    # from the compiler's tables by source location (`MapInfo.file` / `line_no`, `action_origins`),
+    # never by parsing the declaration text again.
+    maps_at: dict[tuple[str | None, int], Any] = {(m.file, m.line_no): m for m in getattr(spec, "maps", ())}
+    templates_at: dict[tuple[str | None, int], tuple[str, list[str]]] = {}
+    for inst, origin in getattr(spec, "action_origins", {}).items():
+        templates_at.setdefault((origin[3], origin[2]), (origin[0], []))[1].append(inst)
+
     def walk(cur_text: str, cur_dir: Path | None, cur_file: str | None) -> None:
         pending: list[tuple[int, str]] = []
         for line_no, raw in enumerate(_split_file_lines(cur_text, cur_file), start=1):
@@ -628,12 +639,6 @@ def read_xry_annotations(
                 seen_done.add(target)
                 continue
 
-            if head in ("map", "set") and pending:
-                raise AnnotationError(
-                    cur_file,
-                    pending[0][0],
-                    f"`#:` annotations on `{head}` are not supported yet (Issue #119)",
-                )
             if head not in _XRY_ANNOTATABLE:
                 if pending:
                     raise AnnotationError(
@@ -652,14 +657,17 @@ def read_xry_annotations(
                 target_name = code[len(head):].strip().split()[0]
             elif head == "enum":
                 target_name = code[len(head):].strip().split("=", 1)[0].strip()
+            elif head in ("map", "set"):
+                mi = maps_at.get((cur_file, line_no))
+                if mi is None:  # fail closed: a map line the compiler's table does not know
+                    raise AnnotationError(cur_file, line_no, f"internal error: no `{head}` declared at this line")
+                target_name = mi.name
             elif head == "action":
-                target_name = code[len(head):].strip().split(":", 1)[0].strip()
-                if "(" in target_name and pending:
-                    raise AnnotationError(
-                        cur_file,
-                        pending[0][0],
-                        "`#:` annotations on indexed actions are not supported yet (Issue #119)",
-                    )
+                template = templates_at.get((cur_file, line_no))
+                if template is not None:  # `a(k in m)`: the template name from the origin table
+                    target_name = template[0]
+                else:
+                    target_name = code[len(head):].strip().split(":", 1)[0].strip()
             elif head in ("forbid", "invariant"):
                 prop_group = "forbid"
                 prop_index = prop_counters["forbid"]
@@ -711,7 +719,17 @@ def read_xry_annotations(
                 ext=ext,
             )
             by_loc[(cur_file, line_no)] = ann
-            if target_kind == "var" and target_name is not None:
+            if head in ("map", "set"):
+                # Issue #119: every cell (internal name) inherits the map's block; the map name
+                # itself is not a variable of the expanded spec.
+                for cell in maps_at[(cur_file, line_no)].cells:
+                    by_var[cell] = replace(ann, target_name=cell)
+            elif head == "action" and (cur_file, line_no) in templates_at:
+                # Issue #119: every instance of an indexed action (internal name) inherits the
+                # template's block (`label`, `ref`, `src`, `x.*` such as `x.conformance.role`).
+                for inst in templates_at[(cur_file, line_no)][1]:
+                    by_action[inst] = replace(ann, target_name=inst)
+            elif target_kind == "var" and target_name is not None:
                 by_var[target_name] = ann
             elif target_kind == "action" and target_name is not None:
                 by_action[target_name] = ann

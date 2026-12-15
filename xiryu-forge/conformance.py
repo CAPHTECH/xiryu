@@ -289,6 +289,11 @@ class _Model:
         self.roles = roles
         self.decls = {d.name: d for d in spec.decls}
         self.names = tuple(d.name for d in spec.decls)
+        # Issue #119: everything inside is internal (`@0.1`, `@a0.1`); the protocol and the report use
+        # public names (`m[alice]`, `lock(alice)`), converted once when sent / reported and once when
+        # received. Without maps both tables are the identity.
+        self.public = dict(spec.public_names)
+        self.to_internal = {self.pub(a.name): a.name for a in spec.actions}
         self.user_rules = tuple(spec.rules[structure_audit._domain_expr_count(spec):])
         self.actions = {a.name: a for a in spec.actions}
         self.budget_total = MAX_CHECKS
@@ -300,6 +305,12 @@ class _Model:
             self.writes[a.name] = tuple(n for n in self.names if n not in frame)
             user_eff = a.effect.items[0] if a.frame_vars and isinstance(a.effect, bc.AndNode) else a.effect
             self.reads[a.name] = _lit_vars(a.guard, nxt=False) | _lit_vars(user_eff, nxt=False)
+
+    def pub(self, name: str) -> str:
+        return self.public.get(name, name)
+
+    def pub_state(self, s: dict[str, Any] | None) -> dict[str, Any] | None:
+        return None if s is None else {self.pub(k): v for k, v in s.items()}
 
     def _tick(self, n: int = 1) -> None:
         self.budget[0] -= n
@@ -333,7 +344,7 @@ class _Model:
             total *= len(d)
         if total > MAX_SUCCESSOR_ENUM:
             raise _EnumTooLarge(
-                f"action `{act}` writes {len(written)} variables ({total} assignments > {MAX_SUCCESSOR_ENUM}); "
+                f"action `{self.pub(act)}` writes {len(written)} variables ({total} assignments > {MAX_SUCCESSOR_ENUM}); "
                 "parallel linearizability checking needs a smaller write set (no verdict)"
             )
         out = []
@@ -437,10 +448,21 @@ def _read_roles(spec: bc.Spec, spec_text: str, base_dir: Path | None, source_nam
             role = "input"
         if role not in ROLES:
             raise runner.XiryuError(
-                f"action `{a.name}`: `#: {ROLE_KEY}: {role}` must be one of {', '.join(ROLES)}"
+                f"action `{bc.public_name(spec, a.name)}`: `#: {ROLE_KEY}: {role}` must be one of {', '.join(ROLES)}"
             )
         roles[a.name] = role
     return roles
+
+
+def _parse_spec(spec_text: str, base_dir: Path | None, source_name: str | None) -> bc.Spec:
+    """Parse the `.xry` spec (maps and indexed actions included, Issue #119)."""
+    try:
+        resolved = bc.resolve_includes(spec_text, base_dir=base_dir, source_name=source_name)
+        return bc.parse_resolved(resolved)
+    except bc.XrySpecError:
+        raise
+    except (ValueError, IndexError, KeyError) as e:
+        raise bc.XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
 
 
 def _load(spec_arg: str) -> tuple[str, bc.Spec, Path | None, str | None]:
@@ -449,7 +471,7 @@ def _load(spec_arg: str) -> tuple[str, bc.Spec, Path | None, str | None]:
     spec_path = Path(spec_arg)
     spec_text = runner._read_input(spec_path)
     base_dir, source_name = runner.include_base(spec_path)
-    spec = tr._load_spec(spec_text, base_dir, source_name, "conformance")
+    spec = _parse_spec(spec_text, base_dir, source_name)
     return spec_text, spec, base_dir, source_name
 
 
@@ -500,6 +522,7 @@ class _Driver:
         try:
             image, ghost, rank = tr._project(self.m.obs, raw, None if first else ep.raw, None if first else ep.ghost, where)
         except tr._StepFailure as e:
+            # `e.detail` already names cells publicly (`ObsConfig.labels`) and shows raw JSON as is.
             raise _Violation("INVALID_TRACE", e.reason, f"{where}: {e.detail}") from None
         if rank is not None and rank < 0:
             raise _Violation("CONFORMANCE_VIOLATED", tr.REASON_RANK_NEGATIVE, f"{where}: rank = {rank} < 0 (RankNonNeg)",
@@ -519,7 +542,7 @@ class _Driver:
         msg = {
             "op": "handshake",
             "protocol": PROTOCOL,
-            "actions": [{"name": a, "role": self.m.roles[a]} for a in self.m.actions],
+            "actions": [{"name": self.m.pub(a), "role": self.m.roles[a]} for a in self.m.actions],
         }
         resp = self.child.request(msg, "handshake")
         _check_keys(resp, {"protocol", "env", "parallel"}, {"protocol"}, "handshake")
@@ -528,11 +551,14 @@ class _Driver:
         env = resp.get("env", [])
         if not isinstance(env, list) or not all(isinstance(x, str) for x in env):
             raise runner.XiryuError("implementation answer to handshake: `env` must be a list of action names")
-        bad = [x for x in env if self.m.roles.get(x) != "env"]
+        # Received names are public: resolved once here; one that does not resolve is a protocol violation.
+        env_int = [self.m.to_internal.get(x) for x in env]
+        bad = [x for x, a in zip(env, env_int) if a is None or self.m.roles.get(a) != "env"]
         if bad:
             raise runner.XiryuError(
                 f"implementation answer to handshake: `env` names {', '.join(bad)}, which are not env-role spec actions"
             )
+        env = env_int
         par = resp.get("parallel", False)
         if not isinstance(par, bool):
             raise runner.XiryuError("implementation answer to handshake: `parallel` must be a boolean")
@@ -551,7 +577,8 @@ class _Driver:
         self._advance(ep, resp["state"], ghost, rank, b0)
 
     def step(self, ep: _Episode, e_idx: int, t: int, act: str) -> None:
-        what = f"step `{act}` (episode {e_idx}, step {t})"
+        shown = self.m.pub(act)  # the name sent over the protocol and shown in the report
+        what = f"step `{shown}` (episode {e_idx}, step {t})"
         # Existential enabledness counts only tries where the spec could really fire `act`: guard true and
         # some successor satisfying effect / `trans` / `assume` in every belief state.
         certain = all(self.m.can_fire(act, s) for s in ep.belief)
@@ -559,12 +586,12 @@ class _Driver:
         st["attempted"] += 1
         if certain:
             st["attempted_enabled"] += 1
-        resp = self.child.request({"op": "step", "action": act}, what)
+        resp = self.child.request({"op": "step", "action": shown}, what)
         outcome, detail = _outcome(resp, what)
         _check_keys(resp, {"outcome", "state", "detail"}, set() if outcome == "error" else {"state"}, what)
         self.n_steps += 1
-        ep.log.append({"op": "step", "action": act, "outcome": outcome, "state": resp.get("state"), "detail": detail})
-        where = f"episode {e_idx} step {t} (`{act}` {outcome})"
+        ep.log.append({"op": "step", "action": shown, "outcome": outcome, "state": resp.get("state"), "detail": detail})
+        where = f"episode {e_idx} step {t} (`{shown}` {outcome})"
         if outcome == "error":
             raise _Violation("CONFORMANCE_VIOLATED", REASON_IMPLEMENTATION_ERROR,
                              f"{where}: the implementation reported an error" + (f": {_short(detail)}" if detail else ""),
@@ -582,7 +609,7 @@ class _Driver:
             enabled = [s for s in ep.belief if self.m.guard(act, s)]
             if not enabled:
                 raise _Violation("CONFORMANCE_VIOLATED", tr.REASON_GUARD_FALSE,
-                                 f"{where}: applied, but the spec guard of `{act}` is false in every belief state",
+                                 f"{where}: applied, but the spec guard of `{shown}` is false in every belief state",
                                  observed=image, belief=ep.belief)
             stutter_ok = self.m.obs.rank is None or (rank is not None and ep.rank is not None and rank < ep.rank)
             nb, blocked = [], False
@@ -603,12 +630,13 @@ class _Driver:
                                      f"{where}: abstract state unchanged but rank does not decrease ({ep.rank} -> {rank})",
                                      observed=image, belief=ep.belief)
                 raise _Violation("CONFORMANCE_VIOLATED", tr.REASON_EFFECT_MISMATCH,
-                                 f"{where}: the new state does not match `{act}` effect, auto-frame or `trans`",
+                                 f"{where}: the new state does not match `{shown}` effect, auto-frame or `trans`",
                                  observed=image, belief=ep.belief)
         self._advance(ep, resp["state"], ghost, rank, nb)
 
     def parallel(self, ep: _Episode, e_idx: int, t: int, acts: list[str]) -> list[str] | None:
-        what = f"parallel {' || '.join(acts)} (episode {e_idx}, step {t})"
+        shown = [self.m.pub(a) for a in acts]  # the names sent over the protocol and shown in the report
+        what = f"parallel {' || '.join(shown)} (episode {e_idx}, step {t})"
         # Existential enabledness counts parallel tries too, per action: an action counts as tried while
         # enabled if the spec can fire it in every belief state and still after every other fired action
         # (so a legitimate loss of a CONFLICT race, e.g. `book` after `close`, does not count).
@@ -619,7 +647,7 @@ class _Driver:
             after_others = [c for j, b in enumerate(acts) if j != i for s in pre for c in self.m.successors(b, s)]
             if all(self.m.can_fire(a, x) for x in pre + after_others):
                 st["attempted_enabled"] += 1
-        resp = self.child.request({"op": "parallel", "actions": acts}, what)
+        resp = self.child.request({"op": "parallel", "actions": shown}, what)
         if not isinstance(resp.get("results"), list) or len(resp["results"]) != len(acts):
             raise runner.XiryuError(f"implementation answer to {what}: `results` must be a list of {len(acts)} objects")
         outcomes, details = [], []
@@ -633,13 +661,13 @@ class _Driver:
         has_error = "error" in outcomes
         _check_keys(resp, {"results", "state"}, set() if has_error else {"state"}, what)
         self.n_parallel += 1
-        ep.log.append({"op": "parallel", "actions": acts, "outcomes": outcomes, "state": resp.get("state"),
+        ep.log.append({"op": "parallel", "actions": shown, "outcomes": outcomes, "state": resp.get("state"),
                        "details": details})
-        where = f"episode {e_idx} step {t} ({' || '.join(f'`{a}` {o}' for a, o in zip(acts, outcomes))})"
+        where = f"episode {e_idx} step {t} ({' || '.join(f'`{a}` {o}' for a, o in zip(shown, outcomes))})"
         if has_error:
             i = outcomes.index("error")
             raise _Violation("CONFORMANCE_VIOLATED", REASON_IMPLEMENTATION_ERROR,
-                             f"{where}: the implementation reported an error for `{acts[i]}`"
+                             f"{where}: the implementation reported an error for `{shown[i]}`"
                              + (f": {_short(details[i])}" if details[i] else ""), belief=ep.belief)
         image, ghost, rank, cands = self._observe(ep, resp["state"], where, first=False)
         cand_keys = {_key(c, self.m.names): c for c in cands}
@@ -666,7 +694,7 @@ class _Driver:
                              f"{where}: no serial order of the fired actions explains the outcomes and the final state",
                              observed=image, belief=ep.belief)
         self._advance(ep, resp["state"], ghost, rank, list(reach.values()))
-        ep.log[-1]["linearization"] = witness
+        ep.log[-1]["linearization"] = None if witness is None else [self.m.pub(a) for a in witness]
         return witness
 
 
@@ -764,10 +792,12 @@ def drive(
         raise runner.XiryuError("--timeout must be in (0, 3600] seconds")
     if not 0 <= parallel_rate <= 1:
         raise runner.XiryuError("--parallel-rate must be in [0, 1]")
-    spec = tr._load_spec(spec_text, base_dir, source_name, "conformance")
+    spec = _parse_spec(spec_text, base_dir, source_name)
     if not spec.actions:
         raise runner.XiryuError("conformance needs a spec with `action` declarations (the driver fires actions)")
     roles = _read_roles(spec, spec_text, base_dir, source_name)
+    # One rule for `obs.toml` names, shared with `trace refine`: with maps, cells are named publicly and
+    # projection messages carry public labels (`trace_refine._PublicNames`, `ObsConfig.labels`).
     obs = tr.load_obs(obs_text, spec, obs_name)
     model = _Model(spec, obs, roles)
 
@@ -781,7 +811,7 @@ def drive(
         "settings": {"episodes": episodes, "depth": depth, "seed": seed, "timeout_s": timeout,
                      "parallel_rate": parallel_rate, "check_init": bool(check_init),
                      "require_action_coverage": bool(require_action_coverage)},
-        "roles": dict(roles),
+        "roles": {model.pub(a): r for a, r in roles.items()},
     }
     rng = random.Random(seed)
     violation: dict[str, Any] | None = None
@@ -791,9 +821,9 @@ def drive(
         try:
             drv = _Driver(model, child, check_init=check_init)
             hs = drv.handshake()
-            report["handshake"] = hs
+            report["handshake"] = {"env": [model.pub(a) for a in hs["env"]], "parallel": hs["parallel"]}
             undriven = [a for a, r in roles.items() if r == "env" and a not in hs["env"]]
-            report["undriven_env"] = undriven
+            report["undriven_env"] = [model.pub(a) for a in undriven]
             drivable = [a.name for a in spec.actions if a.name not in undriven]
             if not drivable:
                 raise runner.XiryuError(
@@ -824,9 +854,10 @@ def drive(
                     "episode": e_idx,
                     "step": t,
                     "detail": v.detail,
-                    "observed": v.observed,
+                    "observed": model.pub_state(v.observed),
                     "prev_belief_size": len(v.belief) if v.belief is not None else None,
-                    "prev_belief_sample": tr._sample(v.belief) if v.belief is not None else None,
+                    "prev_belief_sample": ([model.pub_state(x) for x in tr._sample(v.belief)]
+                                           if v.belief is not None else None),
                     "log": ep.log,
                 }
             exit_code = child.close()
@@ -850,7 +881,7 @@ def drive(
                 "episode": None,
                 "step": None,
                 "detail": (
-                    f"action(s) {', '.join(never)} were tried while the spec guard held in every belief state but were "
+                    f"action(s) {', '.join(model.pub(a) for a in never)} were tried while the spec guard held in every belief state but were "
                     "never applied (existential enabledness; an implementation that rejects them always does not conform)"
                 ),
                 "observed": None,
@@ -877,9 +908,9 @@ def drive(
             "rejected": sum(s["rejected"] for s in drv.stats.values()),
         },
         "coverage": {
-            "actions": drv.stats,
-            "actions_never_applied": unapplied,
-            "parallel_pairs": pairs,
+            "actions": {model.pub(a): st for a, st in drv.stats.items()},
+            "actions_never_applied": [model.pub(a) for a in unapplied],
+            "parallel_pairs": [{**p, "pair": [model.pub(a) for a in p["pair"]]} for p in pairs],
             "counted_over": "every driven step until the first violation",
         },
         "violation": violation,
@@ -890,42 +921,48 @@ def drive(
 
 
 # ------------------------------------------------------------------ static contract export
-def _ast_json(node: Any) -> Any:
+def _ast_json(node: Any, pub: Any = lambda n: n) -> Any:
+    """The JSON AST of `node`; `pub` gives the public name of a variable or action (identity without maps)."""
     if isinstance(node, bc.BoolConst):
         return {"const": node.value}
     if isinstance(node, bc.LitNode):
         name, val = node.atom
-        lit: dict[str, Any] = {"var": name, "next": node.is_next}
+        lit: dict[str, Any] = {"var": pub(name), "next": node.is_next}
         if val is not None:
             lit["eq"] = val
         return lit if node.positive else {"not": lit}
     if isinstance(node, bc.ActionTaken):
-        lit = {"action_taken": node.name}
+        lit = {"action_taken": pub(node.name)}
         return lit if node.positive else {"not": lit}
     if isinstance(node, bc.NotNode):
-        return {"not": _ast_json(node.sub)}
+        return {"not": _ast_json(node.sub, pub)}
     if isinstance(node, bc.AndNode):
-        return {"and": [_ast_json(x) for x in node.items]}
+        return {"and": [_ast_json(x, pub) for x in node.items]}
     if isinstance(node, bc.OrNode):
-        return {"or": [_ast_json(x) for x in node.items]}
+        return {"or": [_ast_json(x, pub) for x in node.items]}
     if isinstance(node, bc.ImpNode):
-        return {"implies": [_ast_json(node.lhs), _ast_json(node.rhs)]}
+        return {"implies": [_ast_json(node.lhs, pub), _ast_json(node.rhs, pub)]}
     if isinstance(node, bc.IffNode):
-        j = {"iff": [_ast_json(node.lhs), _ast_json(node.rhs)]}
+        j = {"iff": [_ast_json(node.lhs, pub), _ast_json(node.rhs, pub)]}
         return {"not": j} if node.negated else j
     raise runner.XiryuError(f"cannot export expression node {type(node).__name__}")
 
 
-def _source_texts(spec_text: str, base_dir: Path | None, source_name: str | None) -> dict[str, list]:
-    """Directive texts in parse order (the order of Spec.inits / rules / transitions / forbids / actions)."""
-    out: dict[str, list] = {"init": [], "assume": [], "trans": [], "forbid": [], "action": {}}
+def _source_texts(spec_text: str, base_dir: Path | None, source_name: str | None) -> dict[str, Any]:
+    """Directive texts in parse order (the order of the `init` lines / rules / transitions / forbids);
+    action texts and every line by location `(file, line)`, which `Spec.actions`, `Spec.maps` and the
+    origin tables (`action_origins`, `init_origins`) refer to. Names, parameters and keys are never read
+    from the text: they come from the compiler's tables."""
+    out: dict[str, Any] = {"init": [], "assume": [], "trans": [], "forbid": [], "action": {}, "line": {}}
     for sl in bc.resolve_includes(spec_text, base_dir=base_dir, source_name=source_name):
         line = bc.strip_inline_comment(sl.text).strip()
         loc = {"file": sl.file, "line": sl.line_no}
+        out["line"][(sl.file, sl.line_no)] = (line, loc)
         if line.startswith("action "):
-            name, rest = line[7:].split(":", 1)
+            # The same split as the compiler (`_parse_resolved`): pre/post source text only.
+            _header, rest = line[7:].split(":", 1)
             guard, effect = rest.split("=>", 1)
-            out["action"][name.strip()] = (guard.strip(), effect.strip(), loc)
+            out["action"][(sl.file, sl.line_no)] = (guard.strip(), effect.strip(), loc)
         elif line.startswith(("rule ", "assume ")):
             out["assume"].append((line.split(" ", 1)[1].strip(), loc))
         elif line.startswith(("forbid ", "invariant ")):
@@ -938,19 +975,28 @@ def _source_texts(spec_text: str, base_dir: Path | None, source_name: str | None
     return out
 
 
+def _misaligned() -> runner.XiryuError:
+    return runner.XiryuError("internal error: directive texts do not line up with the parsed spec (no export)")
+
+
 def export_contracts(spec_text: str, *, base_dir: Path | None = None, source_name: str | None = None,
                      spec_label: str = "spec") -> dict[str, Any]:
-    spec = tr._load_spec(spec_text, base_dir, source_name, "conformance")
+    spec = _parse_spec(spec_text, base_dir, source_name)
     roles = _read_roles(spec, spec_text, base_dir, source_name)
     texts = _source_texts(spec_text, base_dir, source_name)
     user_rules = spec.rules[structure_audit._domain_expr_count(spec):]
-    if not (len(texts["init"]) == len(spec.inits) and len(texts["assume"]) == len(user_rules)
+    # Issue #119: `init` items are matched through `init_origins` (an `init` line, or the default of a
+    # `map` / `set` line), never by count alone; an instance through `action_origins` (its template line).
+    init_origins = list(spec.init_origins) if spec.init_origins else [None] * len(spec.inits)
+    if not (len(init_origins) == len(spec.inits)
+            and len(texts["init"]) == sum(o is None for o in init_origins) and len(texts["assume"]) == len(user_rules)
             and len(texts["trans"]) == len(spec.transitions) and len(texts["forbid"]) == len(spec.forbids)):
-        raise runner.XiryuError("internal error: directive texts do not line up with the parsed spec (no export)")
+        raise _misaligned()
     model = _Model(spec, None, roles)
+    pub = model.pub  # internal -> public, once, for every name written out
     variables = []
     for d in spec.decls:
-        v: dict[str, Any] = {"name": d.name, "type": d.kind}
+        v: dict[str, Any] = {"name": pub(d.name), "type": d.kind}
         if d.kind == "enum":
             v["values"] = list(d.values)
         elif d.kind == "int":
@@ -958,20 +1004,45 @@ def export_contracts(spec_text: str, *, base_dir: Path | None = None, source_nam
         variables.append(v)
 
     def item(text: str, loc: dict, ast: Any, **extra: Any) -> dict[str, Any]:
-        return {"text": text, **extra, **loc, "ast": _ast_json(ast)}
+        return {"text": text, **extra, **loc, "ast": _ast_json(ast, pub)}
+
+    maps_at = {(m.file, m.line_no): m.name for m in spec.maps}
+    inits = []
+    init_lines = iter(texts["init"])
+    for ast, origin in zip(spec.inits, init_origins):
+        if origin is None:
+            t, loc = next(init_lines)
+            inits.append(item(t, loc, ast))
+            continue
+        _kind, map_name, ln, fn = origin
+        decl = texts["line"].get((fn, ln))
+        if decl is None or maps_at.get((fn, ln)) != map_name:
+            raise _misaligned()
+        inits.append(item(decl[0], decl[1], ast, default_of=map_name))
 
     actions = []
     for a in spec.actions:
-        g_text, e_text, loc = texts["action"][a.name]
+        origin = spec.action_origins.get(a.name)
+        where = (a.file, a.line_no) if origin is None else (origin[3], origin[2])
+        src = texts["action"].get(where)
+        if src is None or where != (a.file, a.line_no):
+            raise _misaligned()
+        g_text, e_text, loc = src
+        extra: dict[str, Any] = {}
+        if origin is not None:
+            template, key, _ln, _fn, param = origin
+            # The pre/post texts are the template's; `binding` says what its parameter stands for.
+            extra = {"template": template, "binding": {param: key}}
         actions.append({
-            "name": a.name,
+            "name": pub(a.name),
             "role": roles[a.name],
+            **extra,
             **loc,
-            "pre": {"text": g_text, "ast": _ast_json(a.guard)},
-            "post": {"text": e_text, "ast": _ast_json(a.effect)},
-            "writes": list(model.writes[a.name]),
-            "reads": [n for n in model.names if n in model.reads[a.name]],
-            "frame": list(a.frame_vars),
+            "pre": {"text": g_text, "ast": _ast_json(a.guard, pub)},
+            "post": {"text": e_text, "ast": _ast_json(a.effect, pub)},
+            "writes": [pub(n) for n in model.writes[a.name]],
+            "reads": [pub(n) for n in model.names if n in model.reads[a.name]],
+            "frame": [pub(n) for n in a.frame_vars],
         })
     return {
         "schema": CONTRACTS_SCHEMA,
@@ -990,7 +1061,7 @@ def export_contracts(spec_text: str, *, base_dir: Path | None = None, source_nam
         "mode": spec.mode,
         "steps": spec.steps,
         "variables": variables,
-        "init": [item(t, loc, ast) for (t, loc), ast in zip(texts["init"], spec.inits)],
+        "init": inits,
         "assume": [item(t, loc, ast) for (t, loc), ast in zip(texts["assume"], user_rules)],
         "trans": [item(t, loc, ast) for (t, loc), ast in zip(texts["trans"], spec.transitions)],
         "forbid": [item(t, loc, ast, kind=kw) for (t, kw, loc), ast in zip(texts["forbid"], spec.forbids)],
