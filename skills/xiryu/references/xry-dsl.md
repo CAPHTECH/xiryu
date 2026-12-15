@@ -180,14 +180,20 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
 - **Names in outputs.** Traces, `--json`, `trace check` input and output, and error messages use
   `m[key]` and `a(key)`. (Internally each cell is `@<declaration>.<key>`, which cannot be written in a spec
   or a trace: `@0.1` in a spec is a SPEC ERROR, and in a `--from-cex` trace an ERROR, exit 2, like other trace input errors.)
-- **Property size.** One property may need at most 4,000,000 CNF clauses, estimated with every quantifier
-  expanded and before anything is expanded: each `init`, `forbid`, `invariant`, `eventually`,
-  `always_eventually` and fairness line, and each `structure --terminal` / `--monotone` expression and `refine`
-  mapping right-hand side. Over it is a SPEC ERROR (exit 2) naming the keyword and the line (`` `forbid` needs
-  more than 4000000 CNF clauses with every quantifier expanded, the limit for one property``). A `count` costs
-  its number of terms times the size of each copy: `count(k in m: m[k] == n) >= 7` over 14 keys of `0..54` is
-  3,991,417 clauses (accepted), over `0..55` 4,063,489 (rejected). Rules, `trans`, guards and effects come under
-  the per-transition estimate below instead. Native frontend only; the pure-Python forge has no such limit.
+- **Formula size (native frontend only; the pure-Python forge has neither limit).**
+  - While a formula is parsed, its quantifier copies may build at most 4,000,000 expression nodes in total, each
+    copy counted as it is built with its lowered atoms (an `int` equality is one implication per value), copies
+    that a `count` folds away included. Every formula (guards, effects, rules and `trans` too). Over it:
+    `` Quantifier copies in `forbid` build more than 4000000 expression nodes (...), the limit for one formula``.
+  - After a property is parsed and before its `count` terms are expanded, its CNF clauses are estimated with every
+    quantifier expanded, at most 4,000,000: `init`, `forbid`, `invariant`, `eventually`, `always_eventually`,
+    fairness, `structure --terminal` / `--monotone`, `refine --terminal`, and each `refine` mapping right-hand
+    side (an enum `case` mapping one condition at a time). Over it: `` `forbid` needs more than 4000000 CNF
+    clauses with every quantifier expanded, the limit for one property``. A `count` costs its number of terms
+    times the size of each copy: `count(k in m: m[k] == n) >= 7` over 14 keys of `0..54` is 3,991,417 (accepted),
+    over `0..55` 4,063,489 (rejected). The estimate is an upper bound before simplification, so a formula that
+    simplifies (`true or ...`) can still be rejected. Rules, `trans`, guards and effects come under the
+    per-transition estimate below instead.
 - **Size.** A map adds `|keys|` variables, and every action that does not write a cell adds its frame.
   A spec with a map is rejected with a SPEC ERROR (no CNF is built) when the estimated clauses of one
   transition exceed 250,000 (S value exclusivity + F frames + A action exclusivity + B formula bodies, with every

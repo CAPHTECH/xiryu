@@ -74,16 +74,25 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   every cell of `m`. The words are keywords only before `(name in name:`, so a `var count` still works. The
   250,000-clause estimate above is a separate limit; it counts the expanded formulas. For the expression nesting
   limit (100), a quantifier's `(` is one level and the keyword adds none.
-* One property may need at most 4,000,000 CNF clauses, estimated with every quantifier expanded and before
-  anything is expanded: each `init`, `forbid`, `invariant`, `eventually`, `always_eventually`, `fair`, `weak_fair`
-  and `strong_fair` line, and each expression given to `structure --terminal` / `--monotone` or on the right of a
-  `refine` mapping. Over it is a `SPEC ERROR` (exit 2) naming the keyword and the line, for example
-  ``s.xry:5: `forbid` needs more than 4000000 CNF clauses with every quantifier expanded, the limit for one
-  property``. Rules, `trans`, guards and effects are covered by the 250,000-clause estimate per transition instead.
-  The estimate grows with the number of `count` terms times the size of each copy, so
-  `count(k in m: m[k] == n) >= 7` over 14 keys of `0..54` (3,991,417 clauses) is accepted, and over `0..55`
-  (4,063,489) is rejected. This limit is enforced by the native frontend (`xiryu-forge-rs`); the pure-Python
-  forge does not have it.
+* Two size limits of the native frontend (`xiryu-forge-rs`; the pure-Python forge has neither) bound quantified
+  formulas (Issue #136). Both are `SPEC ERROR`s (exit 2) naming the keyword and the line.
+  * While a formula is parsed, the copies its quantifiers build may hold at most 4,000,000 expression nodes in
+    total. Each copy is counted as soon as it is built, with its lowered atoms (an `int` equality such as
+    `n == p` is one implication per value), so a formula is stopped before it fills memory; copies that a
+    `count` folds away (`count(...) >= 0`) are counted too. This applies to every formula, including guards,
+    effects, rules and `trans`: ``s.xry:6: Quantifier copies in `forbid` build more than 4000000 expression nodes
+    (copies that a `count` folds away included), the limit for one formula``.
+  * After a property is parsed, and before its `count` terms are expanded (they refer to the copies rather than
+    clone them), its CNF clauses are estimated with every quantifier expanded; the estimate may be at most
+    4,000,000. This applies to each `init`, `forbid`, `invariant`, `eventually`, `always_eventually`, `fair`,
+    `weak_fair` and `strong_fair` line, each `structure --terminal` / `--monotone` expression, each
+    `refine --terminal` expression, and each right-hand side of a `refine` mapping (an enum `case` mapping is
+    estimated one condition at a time): ``s.xry:5: `forbid` needs more than 4000000 CNF clauses with every
+    quantifier expanded, the limit for one property``. Rules, `trans`, guards and effects are estimated per
+    transition instead (250,000, above). The estimate grows with the number of `count` terms times the size of
+    each copy: `count(k in m: m[k] == n) >= 7` over 14 keys of `0..54` is 3,991,417 (accepted), over `0..55`
+    4,063,489 (rejected). It is an upper bound computed before simplification, not the clauses emitted, so a
+    formula that simplifies (`true or ...`) can still be rejected.
 * An `enum` or `int` may have at most 1024 values (`hi - lo + 1 <= 1024`); a wider one is a spec error, because
   the one-hot encoding grows quadratically (n(n-1)/2 clauses per declaration and step).
 * Names: letters, digits and `_`, not starting with a digit; `not`, `and`, `or`, `next`, `unchanged`, `havoc`, `true`, `false` are reserved (also as `enum` values).

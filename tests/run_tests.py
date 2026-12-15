@@ -72,6 +72,8 @@ SMOKE_TESTS = (
     "test_rust_forge_parity",
     "test_rust_sql_extract_parity",
     "test_rust_config_extract_parity",
+    # Native formula size limits (Issue #136)
+    "test_native_property_limit",
 )
 CPU0_PINNED_TESTS = frozenset({
     "test_domain_dsl.DomainSpeedAndMultiOutputTest.test_addr_b1_and_m2_regressions",

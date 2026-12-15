@@ -30,6 +30,16 @@ pub(crate) const MAX_CLAUSES_PER_TRANSITION: u64 = 250_000;
 /// over large lowered bodies exhausted memory. Calibrated on Linux: a property at about 3M clauses
 /// checks in about 0.3 GiB RSS and 1 s per step; the largest property in the test corpus is about 2M.
 pub(crate) const MAX_PROPERTY_CLAUSES: u64 = 4_000_000;
+/// Expression nodes the quantifier copies of one formula may build (`raw_nodes`, Issue #136): each copy
+/// is counted as it is built, also when a `count` later folds it away, so a lowered body (an `int`
+/// equality is one implication per value) cannot exhaust memory before an estimate runs.
+pub(crate) const MAX_QUANT_NODES: u64 = 4_000_000;
+
+/// Whether `msg` is one of the formula size limits of Issue #136 (`structure --monotone` reports it
+/// rather than the integer parser's error).
+pub(crate) fn is_formula_size_error(msg: &str) -> bool {
+    msg.contains("the limit for one property") || msg.contains("the limit for one formula")
+}
 // Quantifiers over a map's keys (Issue #119, Phase 1b; mirrors `bmc_compiler.py`).
 const QUANT_KWS: [&str; 3] = ["forall", "exists", "count"];
 /// Nested quantifiers: product of the key counts along one nesting chain.
@@ -530,6 +540,48 @@ enum RawBool {
     Shared(std::rc::Rc<RawBool>),
 }
 
+/// The copies of a `count` as `RawBool::Shared` (when there are several), so that the terms and both
+/// thresholds of `==` refer to them instead of cloning them. A single copy stays as it is: its
+/// negation must flip a literal as before.
+fn share(copies: Vec<RawBool>) -> Vec<RawBool> {
+    if copies.len() <= 1 {
+        return copies;
+    }
+    copies.into_iter().map(|b| RawBool::Shared(std::rc::Rc::new(b))).collect()
+}
+
+/// Nodes of `node` as allocated (`RawBool` and `BoolAst`); a `Shared` copy counts as one node, its
+/// body was counted where it was built (Issue #136, `MAX_QUANT_NODES`).
+fn raw_nodes(node: &RawBool) -> u64 {
+    enum R<'a> {
+        Raw(&'a RawBool),
+        Ast(&'a BoolAst),
+    }
+    let mut n = 0u64;
+    let mut stack = vec![R::Raw(node)];
+    while let Some(r) = stack.pop() {
+        n += 1;
+        match r {
+            R::Raw(RawBool::Ast(a)) => stack.push(R::Ast(a)),
+            R::Raw(RawBool::Havoc | RawBool::Shared(_)) => {}
+            R::Raw(RawBool::Not(sub)) => stack.push(R::Raw(sub)),
+            R::Raw(RawBool::And(items) | RawBool::Or(items)) => stack.extend(items.iter().map(R::Raw)),
+            R::Raw(RawBool::Imp(l, r) | RawBool::Iff { lhs: l, rhs: r, .. }) => {
+                stack.push(R::Raw(l));
+                stack.push(R::Raw(r));
+            }
+            R::Ast(BoolAst::Not(sub)) => stack.push(R::Ast(sub)),
+            R::Ast(BoolAst::And(items) | BoolAst::Or(items)) => stack.extend(items.iter().map(R::Ast)),
+            R::Ast(BoolAst::Imp(l, r) | BoolAst::Iff { lhs: l, rhs: r, .. }) => {
+                stack.push(R::Ast(l));
+                stack.push(R::Ast(r));
+            }
+            R::Ast(_) => {}
+        }
+    }
+    n
+}
+
 fn contains_havoc(node: &RawBool) -> bool {
     match node {
         RawBool::Havoc => true,
@@ -999,6 +1051,12 @@ struct ExprParser<'a> {
     quant_extra: i128,
     quant_work: i128,
     quant_seen: bool,
+    // Issue #136: nodes built by the enclosing parsers before this one started (`built_base`), by
+    // this parser's quantifier copies (`built`, nested ones included), and the nodes of the
+    // quantifier results this parser returned (`nested_nodes`, already counted as their copies).
+    built_base: u64,
+    built: u64,
+    nested_nodes: u64,
 }
 
 impl<'a> ExprParser<'a> {
@@ -1557,6 +1615,21 @@ impl<'a> ExprParser<'a> {
         Ok(RawBool::Havoc)
     }
 
+    /// `MAX_QUANT_NODES` for the whole formula: the enclosing parsers' copies and this parser's.
+    fn check_built(&self) -> Result<(), String> {
+        if self.built_base.saturating_add(self.built) > MAX_QUANT_NODES {
+            return Err(spec_err(
+                format!(
+                    "Quantifier copies in `{}` build more than {MAX_QUANT_NODES} expression nodes (copies that a \
+                     `count` folds away included), the limit for one formula; use smaller maps or split the formula",
+                    self.next_ctx
+                ),
+                Some(self.loc),
+            ));
+        }
+        Ok(())
+    }
+
     fn check_expansion(&self, n: i128) -> Result<(), String> {
         if n > MAX_QUANT_EXPANSION as i128 {
             return Err(spec_err(
@@ -1706,8 +1779,15 @@ impl<'a> ExprParser<'a> {
                 quant_extra: 0,
                 quant_work: 0,
                 quant_seen: false,
+                built_base: self.built_base.saturating_add(self.built),
+                built: 0,
+                nested_nodes: 0,
             };
             let node = sub.parse()?;
+            // The copy's own nodes (its nested quantifiers' copies were counted by `sub`).
+            let own = raw_nodes(&node).saturating_sub(sub.nested_nodes);
+            self.built = self.built.saturating_add(sub.built).saturating_add(own);
+            self.check_built()?;
             sizes.push(sub.tokens.len() as i128 + sub.quant_extra);
             works.push(sub.tokens.len() as i128 + sub.quant_work);
             self.check_expansion(works.iter().sum())?;
@@ -1733,6 +1813,7 @@ impl<'a> ExprParser<'a> {
         self.quant_seen = true;
         // The expression parsed so far (a prefix's work is never larger than the whole's).
         self.check_expansion(self.pos as i128 + self.quant_work)?;
+        self.nested_nodes = self.nested_nodes.saturating_add(raw_nodes(&node));
         Ok(node)
     }
 
@@ -1756,9 +1837,9 @@ impl<'a> ExprParser<'a> {
         // Checked before any copy is cloned.
         let size = self.at_least_size(ws, m)?;
         self.check_expansion(size)?;
-        // Every term refers to the same copies (not clones of them): a lowered body such as
+        // Every term refers to the same copies (`share`: not clones of them): a lowered body such as
         // `unchanged(m[k])` can be large, and the clause estimate must see it before it is expanded.
-        let shared: Vec<RawBool> = bs.iter().map(|b| RawBool::Shared(std::rc::Rc::new(b.clone()))).collect();
+        let shared = bs;
         let mut terms = Vec::with_capacity(comb_capped(bs.len(), m, MAX_COUNT_TERMS) as usize);
         let mut idx: Vec<usize> = (0..m).collect();
         loop {
@@ -1815,8 +1896,8 @@ impl<'a> ExprParser<'a> {
             return konst(cmp_int(op, 0, k));
         }
         match op {
-            ">=" => self.at_least(&rem, &rw, k),
-            ">" => self.at_least(&rem, &rw, k + 1),
+            ">=" => self.at_least(&share(rem), &rw, k),
+            ">" => self.at_least(&share(rem), &rw, k + 1),
             "<=" => {
                 if k < 0 {
                     konst(false)
@@ -1825,7 +1906,7 @@ impl<'a> ExprParser<'a> {
                 } else if k == 0 {
                     Ok((nots(rem), sum))
                 } else {
-                    let (node, size) = self.at_least(&rem, &rw, k + 1)?;
+                    let (node, size) = self.at_least(&share(rem), &rw, k + 1)?;
                     Ok((neg_raw(node), size))
                 }
             }
@@ -1844,6 +1925,7 @@ impl<'a> ExprParser<'a> {
                         both += if 1 < t && t < n { self.at_least_size(&rw, t as usize)? } else { sum };
                     }
                     self.check_expansion(both)?;
+                    let rem = share(rem);
                     let (lo, w_lo) = self.at_least(&rem, &rw, k)?;
                     let (hi, w_hi) = self.at_least(&rem, &rw, k + 1)?;
                     Ok((RawBool::And(vec![lo, neg_raw(hi)]), w_lo + w_hi))
@@ -2290,6 +2372,9 @@ impl<'a> StateExpr<'a> {
             quant_extra: 0,
             quant_work: 0,
             quant_seen: false,
+            built_base: 0,
+            built: 0,
+            nested_nodes: 0,
         };
         let expr = p.parse_int_expr()?;
         Ok((expr, p.peek().map(str::to_owned)))
@@ -2474,6 +2559,9 @@ fn parse_raw_with_next(
         quant_extra: 0,
         quant_work: 0,
         quant_seen: false,
+        built_base: 0,
+        built: 0,
+        nested_nodes: 0,
     };
     let raw = parser.parse()?;
     Ok((raw, parser.next_vars))
@@ -4798,6 +4886,43 @@ mod tests {
         // Rules and `trans` stay under the transition estimate (#128), not this limit.
         let rule = property_spec("bmc", 55, &format!("rule x or {BIG}\nforbid false"));
         assert!(err(&rule).contains("CNF clauses per transition"), "{rule}");
+    }
+
+    /// Codex review of eec40df: `count(i in s: forall(j in s: <eq>)) >= t` over 64 keys, `<eq>` being
+    /// `eqs` copies of `n == p` over `0..v` (each one implication per value).
+    fn nested_spec(v: usize, eqs: usize, t: usize) -> String {
+        let eq = vec!["n == p"; eqs].join(" and ");
+        format!("mode bmc\nsteps 1\nset s : 1..64\nint n 0..{v}\nint p 0..{v}\nforbid count(i in s: forall(j in s: {eq})) >= {t}\n")
+    }
+
+    fn over_node_limit(kw: &str, line: usize) -> String {
+        format!(
+            "line {line}: Quantifier copies in `{kw}` build more than 4000000 expression nodes (copies that a `count` \
+             folds away included), the limit for one formula; use smaller maps or split the formula"
+        )
+    }
+
+    #[test]
+    fn construction_limit_both_sides() {
+        assert_eq!(MAX_QUANT_NODES, 4_000_000);
+        // The review's input, and with 8 equalities folded to `true` by `>= 0`: rejected while the copies
+        // are built, before any estimate.
+        assert_eq!(err(&nested_spec(499, 4, 1)), over_node_limit("forbid", 6));
+        assert_eq!(err(&nested_spec(499, 8, 0)), over_node_limit("forbid", 6));
+        // The 4,096 copies of `n == p` over 0..194 fit (`>= 0` folds them away); over 0..195 they do not.
+        let ok = parse_xry_spec(&nested_spec(194, 1, 0)).unwrap();
+        assert!(matches!(ok.forbids[0], BoolAst::Const(true)));
+        assert_eq!(err(&nested_spec(195, 1, 0)), over_node_limit("forbid", 6));
+        // Every formula is bounded, also one under the transition estimate (an action guard).
+        let guard = nested_spec(195, 1, 0).replace("forbid count", "action a: count").replace(">= 0\n", ">= 0 => true\nforbid false\n");
+        assert_eq!(err(&guard), over_node_limit("action a guard", 6));
+    }
+
+    #[test]
+    fn count_copies_are_shared_by_both_thresholds() {
+        // `== k` builds `at least k and not at least k + 1` from the same copies (no clone per threshold).
+        let spec = parse_xry_spec(&bmc("set s : 0..3\nint n 0..3\nforbid count(i in s: s[i] and n == 2) == 2\n")).unwrap();
+        assert!(matches!(&spec.forbids[0], BoolAst::And(parts) if parts.len() == 2));
     }
 
     #[test]

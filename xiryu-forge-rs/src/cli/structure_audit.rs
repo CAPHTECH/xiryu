@@ -2020,7 +2020,10 @@ fn audit(o: Options) -> Result<(u8, Vec<String>)> {
                             Some(t) => t.iter().any(|t| t == "+" || t == "-"),
                             None => s.contains('+') || s.contains('-'),
                         };
-                        return Err(if arith { int_err } else { bool_err });
+                        // A formula size limit (Issue #136) is the answer for either reading.
+                        let size = matches!(&bool_err, Error::Cli(CliErr::Spec(e) | CliErr::Msg(e))
+                            if crate::xry_parser::is_formula_size_error(e));
+                        return Err(if arith && !size { int_err } else { bool_err });
                     }
                 }
             }
