@@ -623,13 +623,19 @@ def _resolve_map_tokens(tokens: list[str], decls: Mapping, maps: Mapping, bindin
     return out
 
 
+_SIGN_CONTEXT = frozenset({"(", ",", "==", "!=", "<", "<=", ">", ">=", "+", "-", "and", "or", "not", "!", "->", "<->"})
+
+
 def _expr_depth(tokens: list[str]) -> int:
-    """Nesting depth of an expression, from its tokens (Issue #126; the Rust parser computes the
-    same number). A parenthesized group, and the whole expression, has depth
-    1 + (its `->` and `<->` tokens) + the largest, over the operands that its own `and` / `or` /
-    `->` / `<->` separate, of (that operand's `not` / `+` / `-` tokens + its deepest group).
-    An unmatched `)` is ignored and an unclosed `(` ends with the expression. Iterative."""
-    # Per open group: [`->`/`<->` count, current operand's `not`/`+`/`-` count,
+    """Nesting depth of an expression, from its tokens (Issue #126; the Rust parsers compute the
+    same number with `xiryu_decl_ir::depth::expr_nesting_depth`). A parenthesized group, and the
+    whole expression, has depth 1 + (its `->` and `<->` tokens) + the largest, over the operands
+    that its own `and` / `or` / `->` / `<->` separate, of (that operand's `not` / `!` / `+` / `-`
+    tokens + its deepest group). A `-` that is the sign of an integer literal (directly before
+    digits, and at the start or after `(`, `,`, a comparison, `+`, `-`, `and`, `or`, `not`, `!`,
+    `->` or `<->`) does not count. An unmatched `)` is ignored and an unclosed `(` ends with the
+    expression. Iterative."""
+    # Per open group: [`->`/`<->` count, current operand's `not`/`!`/`+`/`-` count,
     # current operand's deepest group, deepest finished operand].
     stack = [[0, 0, 0, 0]]
 
@@ -637,7 +643,7 @@ def _expr_depth(tokens: list[str]) -> int:
         low, high, child, best = stack.pop()
         stack[-1][2] = max(stack[-1][2], 1 + low + max(best, high + child))
 
-    for tok in tokens:
+    for i, tok in enumerate(tokens):
         if tok == "(":
             stack.append([0, 0, 0, 0])
         elif tok == ")":
@@ -649,23 +655,27 @@ def _expr_depth(tokens: list[str]) -> int:
             group[1] = group[2] = 0
             if tok != "and" and tok != "or":
                 group[0] += 1
-        elif tok in ("not", "+", "-"):
-            stack[-1][1] += 1
+        elif tok in ("not", "!", "+", "-"):
+            nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+            sign = (tok == "-" and nxt.isascii() and nxt.isdigit()
+                    and (i == 0 or tokens[i - 1] in _SIGN_CONTEXT))
+            if not sign:
+                stack[-1][1] += 1
     while len(stack) > 1:
         end_group()
     low, high, child, best = stack[0]
     return 1 + low + max(best, high + child)
 
 
+def _expr_depth_message(depth: int) -> str:
+    return (f"Expression nesting depth {depth} exceeds the limit of {MAX_EXPR_DEPTH} "
+            "(each `(`, `not`, `->`, `<->`, `+` and `-` adds a level)")
+
+
 def _check_expr_depth(tokens: list[str], line_no: int | None, file: str | None) -> None:
     depth = _expr_depth(tokens)
     if depth > MAX_EXPR_DEPTH:
-        raise XryLimitError(str(_spec_error(
-            f"Expression nesting depth {depth} exceeds the limit of {MAX_EXPR_DEPTH} "
-            "(each `(`, `not`, `->`, `<->`, `+` and `-` adds a level)",
-            line_no,
-            file,
-        )))
+        raise XryLimitError(str(_spec_error(_expr_depth_message(depth), line_no, file)))
 
 
 class _ExprParser:

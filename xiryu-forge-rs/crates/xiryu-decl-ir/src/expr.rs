@@ -1105,7 +1105,23 @@ pub fn parse_expr(
         &[],
         fresh_bv_counter,
         all_existing_syms,
+        0,
     )
+}
+
+/// Issue #126 (`_ExprParser.__init__`): the `.xry` nesting limit on the tokens, before any
+/// recursion; `depth_base` is the depth of the expression calling a macro whose body these are.
+fn check_nesting(toks: &[Tok], depth_base: usize, ln: Option<usize>, file: Option<&str>) -> Result<usize, ExprErr> {
+    let nesting = depth_base + crate::depth::expr_nesting_depth(toks.iter().map(|t| t.text.as_str()));
+    if nesting > crate::depth::EXPR_NESTING_LIMIT {
+        // `bc.XryLimitError` in `_ExprParser.__init__`: a spec error ("SPEC ERROR", exit 2, as
+        // `XryLimitError` is an `XrySpecError`) that paren backtracking does not swallow.
+        return Err(ExprErr {
+            decl: spec_err(&crate::depth::nesting_message(nesting), ln, file),
+            fatal_backtrack: true,
+        });
+    }
+    Ok(nesting)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1121,8 +1137,10 @@ fn parse_expr_inner(
     macro_stack: &[String],
     fresh_bv_counter: &mut usize,
     all_existing_syms: &HashSet<String>,
+    depth_base: usize,
 ) -> Result<ExprResult, ExprErr> {
     let toks = tokenize_expr(raw, ln, file)?;
+    let nesting = check_nesting(&toks, depth_base, ln, file)?;
     let mut existing = all_existing_syms.clone();
     for t in &toks {
         if t.kind == TokKind::Ident {
@@ -1134,6 +1152,7 @@ fn parse_expr_inner(
         toks,
         pos: 0,
         depth: 0,
+        nesting,
         ln,
         file,
         where_ctx,
@@ -1159,11 +1178,14 @@ fn parse_expr_inner(
 
 /// An integer state expression in a command-line obligation (no next state or actor).
 pub fn parse_state_integer(raw: &str, env: &ParseExprEnv<'_>) -> Result<IntExpr, ExprErr> {
+    let toks = tokenize_expr(raw, None, None)?;
+    let nesting = check_nesting(&toks, 0, None, None)?;
     let mut p = ParserState {
         raw,
-        toks: tokenize_expr(raw, None, None)?,
+        toks,
         pos: 0,
         depth: 0,
+        nesting,
         ln: None,
         file: None,
         where_ctx: "state expression",
@@ -1203,6 +1225,8 @@ struct ParserState<'a, 'b> {
     toks: Vec<Tok>,
     pos: usize,
     depth: usize,
+    /// Nesting depth of these tokens plus that of the expressions calling this macro body.
+    nesting: usize,
     ln: Option<usize>,
     file: Option<&'a str>,
     where_ctx: &'a str,
@@ -2314,6 +2338,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                             &macro_stack,
                             self.fresh_bv_counter,
                             &self.existing_idents,
+                            0,
                         )
                         .map(|_| ())
                     },
@@ -2385,6 +2410,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     &nxt_stack,
                     self.fresh_bv_counter,
                     &self.existing_idents,
+                    self.nesting,
                 )?;
                 self.modified_xry.extend(sub_res.modified_xry);
                 self.next_containers.extend(sub_res.next_containers);

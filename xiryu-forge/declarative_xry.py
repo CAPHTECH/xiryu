@@ -37,10 +37,37 @@ def _int_to_xry(e: IntExpr, decl_by_domain: dict[str, VarDecl]) -> str:
         d = decl_by_domain[e.name]
         return f"next.{d.xry_name}" if e.is_next else d.xry_name
     if isinstance(e, INeg):
-        return f"-({_int_to_xry(e.sub, decl_by_domain)})"
+        # Signs and a `+` / `-` chain under them need no group of their own: `--(x)`, `-(x + 1)`
+        # (Issue #126: the `.xry` depth follows the source).
+        if isinstance(e.sub, INeg):
+            return f"-{_int_to_xry(e.sub, decl_by_domain)}"
+        return f"-({_int_chain(e.sub, decl_by_domain)})"
     if isinstance(e, IBin):
-        return f"({_int_to_xry(e.lhs, decl_by_domain)} {e.op} {_int_to_xry(e.rhs, decl_by_domain)})"
+        return f"({_int_chain(e, decl_by_domain)})"
     raise TypeError(f"unexpected IntExpr {e!r}")
+
+
+def _int_chain(e: IntExpr, decl_by_domain: dict[str, VarDecl]) -> str:
+    """`a + b - c` for a left-deep `+` / `-` chain, without parentheses around its left operands
+    (both associate to the left in `.xry`), so the `.xry` depth follows the source (Issue #126)."""
+    if isinstance(e, IBin):
+        return f"{_int_chain(e.lhs, decl_by_domain)} {e.op} {_int_to_xry(e.rhs, decl_by_domain)}"
+    return _int_to_xry(e, decl_by_domain)
+
+
+def _same_op_chain(e: BoolExpr, spec: DeclarativeSpec) -> str:
+    """A `not` / `->` / `<->` chain without parentheses around its nested same-operator parts:
+    `not not a`, `a -> b -> c` (right-associative), `a <-> b <-> c` (left-associative), as `.xry`
+    parses them; one group in all (Issue #126)."""
+    if isinstance(e, BNot):
+        return f"not {_same_op_chain(e.sub, spec) if isinstance(e.sub, BNot) else _expr_to_xry(e.sub, spec)}"
+    if isinstance(e, BImp):
+        rhs = _same_op_chain(e.rhs, spec) if isinstance(e.rhs, BImp) else _expr_to_xry(e.rhs, spec)
+        return f"{_expr_to_xry(e.lhs, spec)} -> {rhs}"
+    if isinstance(e, BIff):
+        lhs = _same_op_chain(e.lhs, spec) if isinstance(e.lhs, BIff) else _expr_to_xry(e.lhs, spec)
+        return f"{lhs} <-> {_expr_to_xry(e.rhs, spec)}"
+    raise TypeError(f"unexpected chain {e!r}")
 
 
 def _expr_to_xry(e: BoolExpr, spec: DeclarativeSpec) -> str:
@@ -87,12 +114,13 @@ def _expr_to_xry(e: BoolExpr, spec: DeclarativeSpec) -> str:
         joined = "(" + " or ".join(holders) + ")"
         return joined if e.positive else f"(not {joined})"
     if isinstance(e, IntCmp):
-        return f"({_int_to_xry(e.lhs, decls)} {e.op} {_int_to_xry(e.rhs, decls)})"
+        # A comparison is an atom in `.xry`: no group of its own (Issue #126).
+        return f"{_int_chain(e.lhs, decls)} {e.op} {_int_chain(e.rhs, decls)}"
     if isinstance(e, UnchangedExpr):
         xnames = ", ".join(decls[n].xry_name for n in e.names)
         return f"unchanged({xnames})"
-    if isinstance(e, BNot):
-        return f"(not {_expr_to_xry(e.sub, spec)})"
+    if isinstance(e, (BNot, BImp, BIff)):
+        return f"({_same_op_chain(e, spec)})"
     if isinstance(e, BAnd):
         if not e.items:
             return "true"
@@ -101,10 +129,6 @@ def _expr_to_xry(e: BoolExpr, spec: DeclarativeSpec) -> str:
         if not e.items:
             return "false"
         return "(" + " or ".join(_expr_to_xry(x, spec) for x in e.items) + ")"
-    if isinstance(e, BImp):
-        return f"({_expr_to_xry(e.lhs, spec)} -> {_expr_to_xry(e.rhs, spec)})"
-    if isinstance(e, BIff):
-        return f"({_expr_to_xry(e.lhs, spec)} <-> {_expr_to_xry(e.rhs, spec)})"
     raise TypeError(f"unexpected BoolExpr {e!r}")
 
 

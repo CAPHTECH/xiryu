@@ -517,9 +517,15 @@ class _ExprParser:
         macro_stack: tuple[str, ...] = (),
         alloc_fresh_bv: Any = None,
         expr_macro_overrides: dict[str, bool] | None = None,
+        depth_base: int = 0,
     ):
         self.raw = expr
         self.toks = _tokenize_expr(expr, ln, fn)
+        # Issue #126: the `.xry` nesting limit, on the tokens before any recursion. A macro body
+        # adds its depth to that of the expression calling it (`depth_base`).
+        self.nesting = depth_base + bc._expr_depth([t.text for t in self.toks])
+        if self.nesting > bc.MAX_EXPR_DEPTH:
+            raise bc.XryLimitError(str(_spec_err(bc._expr_depth_message(self.nesting), ln, fn)))
         self.pos = 0
         self.decl_by_domain = decl_by_domain
         self.allow_next = allow_next
@@ -569,6 +575,7 @@ class _ExprParser:
         *,
         stack: tuple[str, ...] | None = None,
         bound_vars_override: dict[str, tuple[str, int]] | None = None,
+        depth_base: int = 0,
     ) -> tuple[BoolExpr, set[str], set[str]]:
         sub = _ExprParser(
             expr_str,
@@ -596,6 +603,7 @@ class _ExprParser:
             macro_stack=self.macro_stack if stack is None else stack,
             alloc_fresh_bv=self.alloc_fresh_bv,
             expr_macro_overrides=self.expr_macro_overrides,
+            depth_base=depth_base,
         )
         ast, mods = sub.parse_full()
         return ast, mods, sub.next_containers
@@ -1288,6 +1296,7 @@ class _ExprParser:
                     f"{self.where} ({mname})",
                     stack=(*self.macro_stack, mname),
                     bound_vars_override=callee_bvs,
+                    depth_base=self.nesting,
                 )
                 self.modified_xry.update(sub_mods)
                 self.next_containers.update(sub_nc)

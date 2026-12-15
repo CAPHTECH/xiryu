@@ -18,6 +18,9 @@ from test_rust_xiryu_cli_parity import _find_native_xiryu, _run_py_backend, _run
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "xiryu-forge"))
 import bmc_compiler as bc  # noqa: E402
+import declarative_domain as dd  # noqa: E402
+import declarative_schema as ds  # noqa: E402
+import mutator  # noqa: E402
 
 LIMIT = bc.MAX_EXPR_DEPTH
 
@@ -42,6 +45,11 @@ EXPR_DEPTHS = [
     ("x <-> y -> z or not w", 4),
     ("(n - 1) + 1 == (n)", 4),
     ("not (a -> b) or c -> d", 5),
+    ("n >= -1", 1),
+    ("(-1) < n and n + -1 == 0", 2),
+    ("not -1 < n", 2),
+    ("- - 3 == n", 2),
+    ("x - 1 == n -1", 3),
 ]
 
 _H = "mode bmc\nsteps 2\nvar x\nvar y\nint n 0..3\n"
@@ -214,3 +222,165 @@ class DepthCliParityTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --- DSFL (declarative) expressions: the same measure at the DSFL entry, and the lowering ---
+
+# (DSFL expression, depth) on the DSFL tokenizer, where `!` is `not`; `xiryu-decl-ir/src/depth.rs`
+# (`dsfl_depths`) holds the same table.
+DSFL_DEPTHS = [
+    ("!a", 2),
+    ("! !a", 3),
+    ("not !a and !b", 3),
+    ("!(a)", 3),
+    ("forall(i in p: !i)", 3),
+    ("n + 1 > -1", 2),
+]
+
+# config_policy with ints and flags; the expression is `assume` on line 7.
+_DSFL_HEAD = "mode bmc\nsteps 0\nint n 0..4\nvar a\nvar b\nvar c\nassume "
+_DSFL_TAIL = "\nno_single_point_of_failure n\n"
+
+# (DSFL expression, lowered `rule` line): same-operator chains without inner parentheses, so the
+# `.xry` depth follows the source. `xiryu-decl-xry/src/lib.rs` (`DSFL_EMIT`) holds the same table.
+DSFL_EMIT = [
+    ("n + 1 - 2 + n == 1", "rule int_n + 1 - 2 + int_n == 1"),
+    ("n - (1 + 1) == -1", "rule int_n - (1 + 1) == -1"),
+    ("- - n == 0", "rule --(int_n) == 0"),
+    ("-(n + 1) < 0", "rule -(int_n + 1) < 0"),
+    ("not not a", "rule (not not var_a)"),
+    ("! !a", "rule (not not var_a)"),
+    ("not (a -> b)", "rule (not (var_a -> var_b))"),
+    ("a -> b -> c", "rule (var_a -> var_b -> var_c)"),
+    ("(a -> b) -> c", "rule ((var_a -> var_b) -> var_c)"),
+    ("a <-> b <-> c", "rule (var_a <-> var_b <-> var_c)"),
+    ("a <-> (b <-> c)", "rule (var_a <-> (var_b <-> var_c))"),
+    ("not (a and b) or c", "rule ((not (var_a and var_b)) or var_c)"),
+    ("n + 1 > 2 -> a", "rule (int_n + 1 > 2 -> var_a)"),
+]
+
+
+def _schema(name: str):
+    return dd.load_declarative_schema(dict(ds.list_declarative_templates())[name])
+
+
+def dsfl_sum(k: int) -> str:
+    """config_policy spec whose `assume` (line 4) adds `+ 0` k times: depth k + 1."""
+    return "mode bmc\nsteps 0\nint n 0..4\nassume n" + " + 0" * k + " == 1\nno_single_point_of_failure n\n"
+
+
+def dsfl_macro(k: int) -> str:
+    """db_migration spec whose `forbid` (line 9) puts k `not` before the `has_legacy_writer` macro:
+    depth k + 2 at the call, k + 4 with the macro body."""
+    return (
+        "mode bmc\nsteps 1\npool pods 1 {\n  healthy: bool = true\n  mode: enum(v1_legacy, v1_dual, v2_new) = v1_legacy\n}\n"
+        "var x\ninit not x\nforbid " + "not " * k + "has_legacy_writer(pods) and x\n"
+    )
+
+
+class DsflDepthTest(unittest.TestCase):
+    def test_table(self):
+        for expr, want in DSFL_DEPTHS:
+            with self.subTest(expr=expr):
+                self.assertEqual(bc._expr_depth([t.text for t in ds._tokenize_expr(expr, 1, None)]), want)
+
+    def test_entry_limit(self):
+        # Codex review of 9abbc71: 60000 additions were a RecursionError (Python) / SIGABRT (Rust).
+        schema = _schema("config_policy")
+        for k, depth in ((60_000, 60_001), (LIMIT, LIMIT + 1)):
+            with self.subTest(k=k):
+                with self.assertRaises(bc.XryLimitError) as cm:
+                    dd.parse_declarative_spec(schema, dsfl_sum(k), source_name="s.dsl")
+                self.assertEqual(str(cm.exception), f"s.dsl:4: {depth_message(depth)}")
+        # Just below: accepted, and the lowered `.xry` (one group) is within the limit too.
+        xry = dd.emit_xry(dd.parse_declarative_spec(schema, dsfl_sum(LIMIT - 1)))
+        self.assertIn("\nrule int_n" + " + 0" * (LIMIT - 1) + " == 1\n", xry)
+        bc.parse_spec(xry)
+
+    def test_macro_body_adds_the_callers_depth(self):
+        schema = _schema("db_migration")
+        xry = dd.emit_xry(dd.parse_declarative_spec(schema, dsfl_macro(LIMIT - 4)))
+        bc.parse_spec(xry)
+        # Over only with the body: the expanded depth. Over at the call already: before expanding.
+        for k, depth in ((LIMIT - 3, LIMIT + 1), (5000, 5002)):
+            with self.subTest(k=k):
+                with self.assertRaises(bc.XryLimitError) as cm:
+                    dd.parse_declarative_spec(schema, dsfl_macro(k), source_name="m.dsl")
+                self.assertEqual(str(cm.exception), f"m.dsl:9: {depth_message(depth)}")
+
+    def test_lowering_keeps_same_operator_chains_flat(self):
+        schema = _schema("config_policy")
+        for expr, want in DSFL_EMIT:
+            with self.subTest(expr=expr):
+                xry = dd.emit_xry(dd.parse_declarative_spec(schema, _DSFL_HEAD + expr + _DSFL_TAIL))
+                self.assertEqual([ln for ln in xry.splitlines() if ln.startswith("rule ")], [want])
+                bc.parse_spec(xry)
+
+
+class MetaMutantDepthTest(unittest.TestCase):
+    """Codex review of 9abbc71: the sign of a number does not count, so the boundary mutant
+    `n >= -1` of a depth-100 `n >= 0` stays at depth 100."""
+
+    EXPR = "(" * (LIMIT - 1) + "n >= 0" + ")" * (LIMIT - 1)
+
+    def test_boundary_mutant_parses(self):
+        muts = [m for _, m in mutator.strengthen_int_comparisons(self.EXPR, {"n": (-1, 0, 1)}, is_invariant=False)]
+        self.assertIn("(" * (LIMIT - 1) + "n >= -1" + ")" * (LIMIT - 1), muts)
+        for m in muts:
+            with self.subTest(m=m[LIMIT - 2:LIMIT + 8]):
+                bc.parse_spec("mode bmc\nsteps 1\nint n -1..1\ninit n == -1\ntrans unchanged(n)\nforbid " + m + "\n")
+
+
+@requires_cadical
+@requires_kernel
+class DsflDepthCliParityTest(DepthCliParityTest):
+    """`check --domain` on DSFL specs and `meta --check-properties` on the boundary mutant: the
+    three CLIs agree (stdout, stderr, exit code; kernel-check timings masked)."""
+
+    def three_way(self, args: list[str]) -> tuple[int, str, str]:
+        import re
+
+        def norm(r) -> tuple[int, str, str]:
+            mask = lambda t: re.sub(r"kernel-checked in [0-9.]+s", "kernel-checked in Xs", t)  # noqa: E731
+            return r.returncode, mask(r.stdout), mask(r.stderr)
+
+        got = norm(_run_rs(_find_native_xiryu(), args))
+        for backend in ("rust", "python"):
+            self.assertEqual(got, norm(_run_py_backend(args, backend)), f"native vs xiryu.py ({backend} forge) for {args!r}")
+        return got
+
+    test_check_both_sides_of_the_limit = None
+    test_issue_inputs = None
+    test_refine_structure_and_trace = None
+
+    def test_dsfl_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            for name, domain, text, line, depth in (
+                ("sum_60000", "config_policy", dsfl_sum(60_000), 4, 60_001),
+                ("sum_100", "config_policy", dsfl_sum(LIMIT), 4, LIMIT + 1),
+                ("macro_97", "db_migration", dsfl_macro(LIMIT - 3), 9, LIMIT + 1),
+            ):
+                with self.subTest(name=name):
+                    got = self.three_way(["check", "--domain", domain, self.write(td, f"{name}.dsl", text)])
+                    self.assertEqual(got, (2, "", f"[xiryu] SPEC ERROR: {name}.dsl:{line}: {depth_message(depth)}\n"))
+            for name, domain, text, rc in (
+                ("sum_99", "config_policy", dsfl_sum(LIMIT - 1), 1),
+                ("macro_96", "db_migration", dsfl_macro(LIMIT - 4), 0),
+            ):
+                with self.subTest(name=name):
+                    got = self.three_way(["check", "--domain", domain, self.write(td, f"{name}.dsl", text)])
+                    self.assertEqual(got[0], rc, got)
+                    self.assertNotIn("ERROR", got[1] + got[2])
+
+    def test_meta_boundary_mutant(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = self.write(
+                Path(tmp), "m.xry",
+                "mode bmc\nsteps 1\nint n -1..1\ninit n == -1\ntrans unchanged(n)\nforbid " + MetaMutantDepthTest.EXPR + "\n",
+            )
+            rc, out, err = self.three_way(["meta", "--check-properties", spec])
+            self.assertEqual(rc, 0, out + err)
+            self.assertIn("[meta] PASS (property non-trivial)", out + err)
+            self.assertNotIn("UNDECIDED", out + err)
+

@@ -14,7 +14,7 @@ const MAX_XRY_DEPTH: usize = 256;
 /// Largest nesting depth of one expression (`expr_depth`, Issue #126; `bmc_compiler.MAX_EXPR_DEPTH`),
 /// checked on the tokens before any recursive parsing. It also bounds the parser's own `depth`
 /// counter far below `MAX_XRY_DEPTH`, which is no longer reachable from an expression.
-pub(crate) const MAX_EXPR_DEPTH: usize = 100;
+pub(crate) const MAX_EXPR_DEPTH: usize = xiryu_decl_ir::depth::EXPR_NESTING_LIMIT;
 // Finite maps / sets (Issue #119, Phase 1; mirrors `bmc_compiler.py`). Map keys and int endpoints of
 // map declarations must fit in an i64.
 /// Value-exclusivity clauses of one map (|K| * C(|V|, 2)) may not exceed one 1024-value enum.
@@ -2053,65 +2053,16 @@ impl<'a> Scope<'a> {
         }
         let depth = expr_depth(&tokens);
         if depth > MAX_EXPR_DEPTH {
-            return Err(spec_err(
-                format!(
-                    "Expression nesting depth {depth} exceeds the limit of {MAX_EXPR_DEPTH} \
-                     (each `(`, `not`, `->`, `<->`, `+` and `-` adds a level)"
-                ),
-                Some(loc),
-            ));
+            return Err(spec_err(xiryu_decl_ir::depth::nesting_message(depth), Some(loc)));
         }
         Ok(tokens)
     }
 }
 
-/// Nesting depth of an expression, from its tokens (`bmc_compiler._expr_depth`, Issue #126). A
-/// parenthesized group, and the whole expression, has depth 1 + (its `->` and `<->` tokens) + the
-/// largest, over the operands that its own `and` / `or` / `->` / `<->` separate, of (that operand's
-/// `not` / `+` / `-` tokens + its deepest group). An unmatched `)` is ignored and an unclosed `(`
-/// ends with the expression. Iterative.
+/// Nesting depth of an expression, from its tokens (`bmc_compiler._expr_depth`, Issue #126; the
+/// rule is `xiryu_decl_ir::depth::expr_nesting_depth`, shared with the DSFL parser).
 pub(crate) fn expr_depth(tokens: &[String]) -> usize {
-    // Per open group: `->`/`<->` count, current operand's `not`/`+`/`-` count, current operand's
-    // deepest group, deepest finished operand.
-    #[derive(Default)]
-    struct Group {
-        low: usize,
-        high: usize,
-        child: usize,
-        best: usize,
-    }
-    fn close(g: &Group) -> usize {
-        1 + g.low + g.best.max(g.high + g.child)
-    }
-    fn end_group(stack: &mut Vec<Group>) {
-        if stack.len() > 1 {
-            let g = stack.pop().expect("len > 1");
-            let outer = stack.last_mut().expect("len >= 1");
-            outer.child = outer.child.max(close(&g));
-        }
-    }
-    let mut stack = vec![Group::default()];
-    for tok in tokens {
-        match tok.as_str() {
-            "(" => stack.push(Group::default()),
-            ")" => end_group(&mut stack),
-            "and" | "or" | "->" | "<->" => {
-                let g = stack.last_mut().expect("len >= 1");
-                g.best = g.best.max(g.high + g.child);
-                g.high = 0;
-                g.child = 0;
-                if tok == "->" || tok == "<->" {
-                    g.low += 1;
-                }
-            }
-            "not" | "+" | "-" => stack.last_mut().expect("len >= 1").high += 1,
-            _ => {}
-        }
-    }
-    while stack.len() > 1 {
-        end_group(&mut stack);
-    }
-    close(&stack[0])
+    xiryu_decl_ir::depth::expr_nesting_depth(tokens.iter().map(String::as_str))
 }
 
 fn parse_expr_with_next(
@@ -3670,6 +3621,11 @@ mod tests {
         ("x <-> y -> z or not w", 4),
         ("(n - 1) + 1 == (n)", 4),
         ("not (a -> b) or c -> d", 5),
+        ("n >= -1", 1),
+        ("(-1) < n and n + -1 == 0", 2),
+        ("not -1 < n", 2),
+        ("- - 3 == n", 2),
+        ("x - 1 == n -1", 3),
     ];
 
     #[test]
@@ -3714,10 +3670,7 @@ mod tests {
     }
 
     fn depth_message(depth: usize) -> String {
-        format!(
-            "Expression nesting depth {depth} exceeds the limit of {MAX_EXPR_DEPTH} \
-             (each `(`, `not`, `->`, `<->`, `+` and `-` adds a level)"
-        )
+        xiryu_decl_ir::depth::nesting_message(depth)
     }
 
     #[test]
