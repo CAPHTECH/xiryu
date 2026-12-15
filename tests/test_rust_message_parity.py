@@ -6,7 +6,9 @@ message, so that both frontends cannot drift together.
 """
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 import sys
 import tempfile
 import unicodedata
@@ -197,6 +199,71 @@ class StructureMessageParityTest(_ParityCase):
         # The spec is read first, as in xiryu.py.
         rs = _run_rs(self.native, ["structure", "--actions", ",", str(self.tmp / "missing.xry")])
         self.assertNotIn("--actions", rs.stderr)
+
+
+class CliWhitespaceParityTest(_ParityCase):
+    """CLI expressions use Python's `str.isspace()` / `str.strip()` (`\\x1c`..`\\x1f` are spaces)."""
+
+    SPEC = _bmc("var x\naction a: true => unchanged(x)\nforbid false\n")
+
+    def test_python_whitespace_in_cli_expressions(self) -> None:
+        spec = self.write("w.xry", self.SPEC)
+        deep = "not " * 99 + "not\x1fx"
+        for expr in ("not\x1fx", "\x1fx", "x\x1c", "\x1d", "x\x1e", "\u3000x", "not\u2028x", deep):
+            for flag in ("--monotone", "--terminal", "--conserve", "--symmetry"):
+                with self.subTest(flag=flag, expr=expr[:12]):
+                    self.same(["structure", spec, "--checks", "none", flag, expr])
+        maps = self.write("m.xry", _bmc("map m : a | b -> bool = false\nforbid false\n"
+                                        "action go(k in m): not m[k] => next.m[k]\n"))
+        self.same(["structure", maps, "--checks", "none", "--monotone", "m[\x1fa]"], rc=0)
+        files = [self.write(n, t) for n, t in (("d.xry", RefineMessageParityTest.DESIGN),
+                                               ("r.xry", RefineMessageParityTest.DESIGN), ("map.txt", "x := x\nb := b\n"))]
+        for expr in ("\x1f", "\x1fb"):
+            with self.subTest(refine_terminal=expr):
+                self.same(["refine", "--check-deadlock-free", "--terminal", expr, *files])
+
+
+class SourceLocationParityTest(_ParityCase):
+    """`SPEC ERROR` locations name the spec as xiryu.py does: `structure` by file name (the path as
+    given for a stream such as /dev/stdin), `refine` by the path as given, `check` / `meta` by
+    `line N` for a stream."""
+
+    BAD = _bmc("var x\nforbid y\n")
+
+    def run_both(self, args: list[str], stdin_path: Path | None, pipe: bool):
+        """Native == xiryu.py with stdin redirected from `stdin_path` (a file, or a pipe)."""
+        env = {k: v for k, v in os.environ.items() if k not in ("XIRYU_NO_RUST_FORGE", "XIRYU_REQUIRE_RUST_FORGE")}
+        out = []
+        for cmd in ([str(self.native)], [sys.executable, str(REPO / "xiryu.py")]):
+            with open(stdin_path if stdin_path and not pipe else os.devnull, "rb") as fh:
+                p = subprocess.run([*cmd, *args], cwd=str(self.tmp), env=env, capture_output=True, timeout=120,
+                                   stdin=None if pipe else fh,
+                                   input=stdin_path.read_bytes() if pipe else None)
+            out.append((p.returncode, p.stdout.decode("utf-8"), p.stderr.decode("utf-8")))
+        self.assertEqual(out[0], out[1], args)
+        return out[0]
+
+    def test_locations(self) -> None:
+        sub = self.tmp / "sub"
+        sub.mkdir()
+        bad = sub / "bad.xry"
+        bad.write_text(self.BAD, encoding="utf-8")
+        d = self.write("d.xry", RefineMessageParityTest.DESIGN)
+        m = self.write("map.txt", "x := x\nb := b\n")
+        msg = "Undeclared variable 'y' in 'y'"
+        for args, stdin, want in (
+            (["structure", "/dev/stdin"], bad, "/dev/stdin:4"),
+            (["structure", "./sub//bad.xry"], None, "bad.xry:4"),
+            (["check", "/dev/stdin"], bad, "line 4"),
+            (["meta", "/dev/stdin"], bad, "line 4"),
+            (["refine", "/dev/stdin", str(d), str(m)], bad, "/dev/stdin:4"),
+            (["refine", "./sub//bad.xry", str(d), str(m)], None, "sub/bad.xry:4"),
+            (["refine", str(d), "sub/../sub/bad.xry", str(m)], None, "sub/../sub/bad.xry:4"),
+        ):
+            for pipe in ((False, True) if stdin else (False,)):
+                with self.subTest(args=args, pipe=pipe):
+                    rc, _, err = self.run_both(args, stdin, pipe)
+                    self.assertEqual((rc, err), (2, f"[xiryu] SPEC ERROR: {want}: {msg}\n"))
 
 
 class SqlLexerParityTest(unittest.TestCase):

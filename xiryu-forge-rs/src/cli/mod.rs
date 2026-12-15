@@ -113,8 +113,11 @@ fn read_utf8_file(path: &Path) -> Result<String, CliErr> {
         .map_err(|_| CliErr::msg(format!("{} is not valid UTF-8", path.display())))
 }
 
+/// `runner.include_base`: (base dir, file name) for resolving `include`, or (None, None) when the
+/// spec does not come from an ordinary file. Decided from the path as typed: /dev/... and
+/// /proc/... count as streams even when they are redirected from a regular file.
 fn include_base_for_path(path: &Path) -> (Option<PathBuf>, Option<String>) {
-    if !path.is_file() {
+    if is_stream_path(path) || !path.is_file() {
         return (None, None);
     }
     let parent = path
@@ -129,9 +132,63 @@ fn include_base_for_path(path: &Path) -> (Option<PathBuf>, Option<String>) {
     (parent, Some(name))
 }
 
+/// `os.path.abspath(path)` starts with /dev or /proc (lexically, `..` resolved, no symlinks).
+fn is_stream_path(path: &Path) -> bool {
+    use std::path::Component;
+    let Ok(abs) = std::path::absolute(path) else {
+        return false;
+    };
+    let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
+    for c in abs.components() {
+        match c {
+            Component::Normal(x) => parts.push(x),
+            Component::ParentDir => {
+                parts.pop();
+            }
+            _ => {}
+        }
+    }
+    matches!(parts.first().and_then(|p| p.to_str()), Some("dev" | "proc")) && abs.has_root()
+}
+
+/// `str(Path(path))` in Python: `.` components dropped, `.` for an empty result.
+fn py_path_str(path: &Path) -> String {
+    let p: PathBuf = path
+        .components()
+        .filter(|c| !matches!(c, std::path::Component::CurDir))
+        .collect();
+    if p.as_os_str().is_empty() {
+        ".".to_owned()
+    } else {
+        p.to_string_lossy().into_owned()
+    }
+}
+
+/// The source label of a spec in `structure` messages (`structure_audit._load_spec_input`): the
+/// file name of an ordinary file, else the path as given (`/dev/stdin`).
+fn structure_source(path: &Path) -> (Option<PathBuf>, Option<String>) {
+    let (base, name) = include_base_for_path(path);
+    (base, Some(name.unwrap_or_else(|| py_path_str(path))))
+}
+
+/// `refine._load_spec_input`: messages name the spec by its path as given; `include` resolves
+/// against its directory.
+fn refine_source(path: &Path) -> (Option<PathBuf>, Option<String>) {
+    let p = PathBuf::from(py_path_str(path));
+    let parent = p
+        .parent()
+        .filter(|x| !x.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    (Some(parent), Some(py_path_str(path)))
+}
+
 fn parse_xry_file(path: &Path) -> Result<Spec, CliErr> {
+    parse_xry_file_as(path, include_base_for_path(path))
+}
+
+fn parse_xry_file_as(path: &Path, (base_dir, source_name): (Option<PathBuf>, Option<String>)) -> Result<Spec, CliErr> {
     let text = read_utf8_file(path)?;
-    let (base_dir, source_name) = include_base_for_path(path);
     let resolved = resolve_includes(
         &text,
         "include",

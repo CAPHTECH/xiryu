@@ -126,7 +126,7 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
     let mut i = 0usize;
     while i < n {
         let ch = expr[i..].chars().next().unwrap();
-        if ch.is_whitespace() {
+        if crate::py_text::py_isspace(ch) {
             i += ch.len_utf8();
             continue;
         }
@@ -154,7 +154,7 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
             let mut token: Option<String> = None;
             while i < n {
                 let c = expr[i..].chars().next().unwrap();
-                if c.is_whitespace()
+                if crate::py_text::py_isspace(c)
                     || matches!(c, '(' | ')' | ',' | '+' | '-' | '<' | '>' | '#')
                 {
                     break;
@@ -180,7 +180,7 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
                     // Map cell `m[k]` / `next.m[k]` (Issue #119): one token `m[k]`, spaces inside
                     // the brackets dropped. The key is resolved by `resolve_map_tokens`.
                     let close = expr[i..].find(']').map(|k| i + k);
-                    let key = close.map_or("", |c| expr[i + 1..c].trim());
+                    let key = close.map_or("", |c| crate::py_text::py_strip(&expr[i + 1..c]));
                     if close.is_none() || !is_map_key_token(key) {
                         let shown = match close {
                             Some(c) => &expr[start..=c],

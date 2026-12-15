@@ -442,6 +442,11 @@ pub fn py_isspace(ch: char) -> bool {
     ch.is_whitespace() || ('\x1c'..='\x1f').contains(&ch)
 }
 
+/// Python `s.strip()` (strips `str.isspace()` characters, `\x1c`..`\x1f` included).
+pub fn py_strip(s: &str) -> &str {
+    s.trim_matches(py_isspace)
+}
+
 /// A Python `int` as a sign and its ASCII decimal digits without leading zeros (empty for 0).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PyInt {

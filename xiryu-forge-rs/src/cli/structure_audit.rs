@@ -157,11 +157,11 @@ fn parse(args: &[String]) -> Result<Options> {
         return Err(format!("--max-states must be >= 1, got {max}").into());
     }
     opt.max = max as usize;
-    match checks.map(str::trim) {
+    match checks.map(crate::py_text::py_strip) {
         None => opt.checks = CHECKS.map(str::to_owned).into(),
         Some("none") => {}
         Some(raw) => {
-            for name in raw.split(',').map(str::trim) {
+            for name in raw.split(',').map(crate::py_text::py_strip) {
                 if !CHECKS.contains(&name) {
                     return Err(format!(
                         "unknown check '{name}' in --checks (expected subset of: {}, or `none`)",
@@ -222,7 +222,7 @@ fn pool_slot(s: &str) -> Option<(&str, crate::py_text::PyInt)> {
 
 /// `structure_audit._canonical_ref_key`: `re.sub(r"\[\s*(-?\d+)\s*\]", r"[\1]", text.strip())`.
 fn canonical_ref_key(text: &str) -> String {
-    let s = text.trim();
+    let s = crate::py_text::py_strip(text);
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find('[') {
@@ -311,7 +311,7 @@ impl Model {
                 tools::templates_dir_if_present().as_deref(),
             )
             .map_err(|e| CliErr::spec(e.message))?;
-            let (base, file) = super::include_base_for_path(path);
+            let (base, file) = super::structure_source(path);
             let decl = parse_declarative_spec(
                 &schema,
                 &super::read_utf8_file(path)?,
@@ -367,7 +367,7 @@ impl Model {
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             (spec, Some((decl, schema)), labels, names)
         } else {
-            let spec = super::parse_xry_file(path)?;
+            let spec = super::parse_xry_file_as(path, super::structure_source(path))?;
             // Exit (Issue #119): actions and witness states name instances and map cells publicly.
             let labels = spec
                 .actions
@@ -451,7 +451,7 @@ impl Model {
             let parts = split_top_level(entry).ok_or_else(|| {
                 format!("invalid --actions entry {}: unbalanced brackets", py_repr(entry))
             })?;
-            let parts: Vec<String> = parts.into_iter().map(|p| p.trim().to_owned()).collect();
+            let parts: Vec<String> = parts.into_iter().map(|p| crate::py_text::py_strip(p).to_owned()).collect();
             if parts.iter().any(String::is_empty) {
                 return Err(format!(
                     "invalid --actions entry {}: action names must be non-empty",
@@ -513,15 +513,15 @@ impl Model {
     }
     fn expr(&self, s: &str, int: bool, k: &str) -> Result<String> {
         match &self.domain {
-            Some((d, schema)) => Ok(to_xry_expr(d, schema, s.trim(), int).map_err(CliErr::spec)?),
+            Some((d, schema)) => Ok(to_xry_expr(d, schema, crate::py_text::py_strip(s), int).map_err(CliErr::spec)?),
             None => {
                 // `structure_audit._xry_cli_expr` (Issue #119): an internal name is refused as written.
                 if !self.spec.public_names.is_empty() {
-                    if let Some(name) = cnf::find_internal_name(s.trim()) {
+                    if let Some(name) = cnf::find_internal_name(crate::py_text::py_strip(s)) {
                         return Err(CliErr::spec(format!("{k}: '{name}' is an internal name and cannot be written in an expression; write a map cell as `m[key]`")).into());
                     }
                 }
-                Ok(s.trim().into())
+                Ok(crate::py_text::py_strip(s).into())
             }
         }
     }
@@ -529,7 +529,7 @@ impl Model {
     fn cli_tokens(&self, s: &str) -> Option<Vec<String>> {
         self.domain
             .is_none()
-            .then(|| crate::xry_parser::tokenize_cli_expr(s.trim()).unwrap_or_default())
+            .then(|| crate::xry_parser::tokenize_cli_expr(crate::py_text::py_strip(s)).unwrap_or_default())
     }
     /// Parser messages name map cells publicly (`structure_audit._xry_cli_expr`).
     fn public_err(&self, e: String) -> CliErr {
@@ -541,7 +541,7 @@ impl Model {
     }
     fn boolean(&self, s: &str, k: &str) -> Result<Ast> {
         // `structure_audit._parse_bool_cli_expr`.
-        if s.trim().is_empty() {
+        if crate::py_text::py_strip(s).is_empty() {
             return Err(CliErr::spec(format!("{k}: empty expression")).into());
         }
         Ok(StateExpr::new(&self.spec, k, None)
@@ -550,7 +550,7 @@ impl Model {
     }
     fn integer(&self, s: &str, k: &str) -> Result<IntAst> {
         // `structure_audit._parse_int_cli_expr`.
-        if s.trim().is_empty() {
+        if crate::py_text::py_strip(s).is_empty() {
             return Err(CliErr::spec(format!("{k}: empty integer expression")).into());
         }
         let x = self.expr(s, true, k)?;
@@ -1742,14 +1742,14 @@ impl Model {
     /// `structure_audit._parse_symmetry_cli_spec`: the same checks, in the same order.
     fn permutation(&self, sym_str: &str) -> Result<Vec<usize>> {
         let decls = &self.spec.decls;
-        let raw = sym_str.trim();
+        let raw = crate::py_text::py_strip(sym_str);
         if raw.is_empty() {
             return Err("--symmetry requires at least one `v:w` variable pair".into());
         }
         let split = split_top_level(raw).ok_or_else(|| {
             format!("invalid --symmetry spec {}: unbalanced brackets", py_repr(sym_str))
         })?;
-        let parts: Vec<&str> = split.into_iter().map(str::trim).collect();
+        let parts: Vec<&str> = split.into_iter().map(crate::py_text::py_strip).collect();
         if parts.iter().any(|p| p.is_empty()) {
             return Err(format!("invalid --symmetry spec {}: empty pair entry", py_repr(sym_str)).into());
         }
@@ -1912,7 +1912,7 @@ impl Model {
         ))
     }
     fn property(&self, expr: &str, prop: &Property) -> Result<(String, bool)> {
-        let name = printable(expr.trim());
+        let name = printable(crate::py_text::py_strip(expr));
         if let Property::Symmetry(perm) = prop {
             return self.symmetry(&name, perm);
         }
@@ -2004,7 +2004,7 @@ fn audit(o: Options) -> Result<(u8, Vec<String>)> {
         props.push((s, Property::Conserve(m.integer(s, "--conserve")?)))
     }
     for s in &o.monotones {
-        if s.trim().is_empty() {
+        if crate::py_text::py_strip(s).is_empty() {
             return Err(CliErr::spec("--monotone: empty expression").into());
         }
         // `structure_audit._parse_monotone_cli_expr`: a `.xry` spec decides from the tokens
