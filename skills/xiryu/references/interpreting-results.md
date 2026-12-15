@@ -1,6 +1,6 @@
 # Interpreting xiryu results
 
-Source of truth: `xiryu-forge/runner.py`, `bmc_compiler.py`, `mutator.py`, `structure_audit.py`, `xiryu.py`.
+Source of truth: `xiryu-forge/runner.py`, `bmc_compiler.py`, `structure_audit.py`, `xiryu.py` (delegated commands), and `xiryu-forge-rs/src/` (native: `xry_meta.rs` for `meta`, `refine.rs`, `structure.rs`).
 
 ## What each mode actually checks
 

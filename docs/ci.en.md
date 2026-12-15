@@ -59,7 +59,9 @@ no job runs a pure-Python forge.
 
 The nine declarative gates in `verify-gates` cover `workflow`, `state_machine`, `protocol`,
 `cluster`, `config_policy`, `db_migration`, `order_flow.toml`, `peterson_dsl.toml` and
-`approval_declarative.toml`. The two Python gates use bounded counts here. The Linux
+`approval_declarative.toml`; they run in the native binary (`xiryu-forge-rs/target/release/xiryu domain check`), as
+the declarative gate is native only (Issue #137 P2b). The two Python gates run through `python3 xiryu.py` and use
+bounded counts here. The Linux
 `full-suite` and macOS `dsl` jobs run both gates with their full default counts.
 
 The Linux `verify-suite` jobs each have 45 minutes and `full-suite` has 60 minutes.

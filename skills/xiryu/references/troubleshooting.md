@@ -70,6 +70,6 @@ read it, fix it, and apply the VERIFIED checklist. For offline testing use a fak
 # expect-exit: 0
 # expect-stdout: [xiryu] Result: VERIFIED
 printf 'mode bmc\nsteps 1\nvar a\ninit not a\ntrans next.a -> a\nforbid a\n' > my.xry
-python3 "$XIRYU_HOME/xiryu.py" forge "$XIRYU_HOME/examples/poc_approval/requirements.md" -o out.xry \
+"$XIRYU_HOME/xiryu-forge-rs/target/release/xiryu" forge "$XIRYU_HOME/examples/poc_approval/requirements.md" -o out.xry \
   --llm-cmd "sh -c 'cat >/dev/null; cat my.xry'"
 ```

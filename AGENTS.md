@@ -16,10 +16,13 @@ what the PR tier runs:
 PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py --smoke
 ```
 
-The Rust implementation is canonical (Issue #137): the verifying commands of `xiryu.py` (`check`, `meta`, `refine`,
-`structure`, `forge`, `prove --equiv` / `--implies`, `domain check` / `verify`, `guard`, and `domain extract` /
-`sql-extract`) need the built `xiryu-forge` and fail closed (`[xiryu] ERROR`, exit 2) without it; there is no
-pure-Python mode. `trace check` / `refine` / `attest`, `conformance` and `prove` of a `.xrytt` file do not use it. The native binary's output is pinned by the
+The Rust implementation is canonical (Issue #137). `meta`, `forge`, `prove`, `refine`, `domain init` / `extract` /
+`sql-extract` / `new` and the declarative gate run only in the native `xiryu` (`xiryu-forge-rs/target/release/xiryu`);
+`xiryu.py` hosts only what the native binary delegates (README cli-coverage table), and
+`tests/test_import_closure.py` fails on a `xiryu-forge/*.py` module that xiryu.py no longer reaches. The verifying
+commands of `xiryu.py` (`check` incl. `--json` and `--domain <Python DSFL>`, `structure --domain <Python DSFL>`,
+`domain check` / `verify` of a Python DSFL, `guard`) need the built `xiryu-forge` and fail closed (`[xiryu] ERROR`,
+exit 2) without it; there is no pure-Python mode. `trace check` / `refine` / `attest` and `conformance` do not use it. The native binary's output is pinned by the
 goldens in `tests/golden/` (a deliberate output change is recorded with `regen.py --update --reason`, see
 [tests/golden/README.md](tests/golden/README.md)).
 

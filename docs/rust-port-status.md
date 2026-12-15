@@ -1,5 +1,13 @@
 # Rust port status: Issue #1 roadmap vs. code and benchmarks
 
+> **Historical.** This audit describes the code at the commits named below. Since then (Issue #137) the Rust
+> frontend is canonical: P1b made the forge mandatory and removed both modes, so `XIRYU_NO_RUST_FORGE` and
+> `XIRYU_REQUIRE_RUST_FORGE` (used throughout this file) no longer exist, nor do the Python/Rust parity tests;
+> P2b deleted the Python implementations of `meta`, `forge`, `prove` (the `tt_bridge` synthesis), `refine`, the
+> declarative gate and `domain new` (`mutator.py`, `declarative_meta.py`, `forge.py`, `tt_bridge.py`, `refine.py`,
+> `declarative_gate.py`, `domain_forge.py`), so `python3 xiryu.py meta` / `refine` / ... below no longer run. The
+> current contract is the README section "Native `xiryu` vs `python3 xiryu.py`" and [ci.en.md](ci.en.md).
+
 Audit of [Issue #1](https://github.com/CAPHTECH/xiryu/issues/1) (staged Rust port of the Python
 `xiryu-forge` layer) against this branch (`main` @ `75c2a75` merged into the open PR stack
 #30 → #31 → #32 → #38) and against benchmarks run on one Linux machine.

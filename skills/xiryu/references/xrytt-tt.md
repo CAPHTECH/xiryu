@@ -1,9 +1,9 @@
 # `.xrytt` proofs with `xiryu-tt`
 
-Source of truth: `xiryu-kernel/src/bin/xiryu-tt.rs` and `xiryu-forge/tt_bridge.py`.
-Run standalone `.xrytt` files: `python3 "$XIRYU/xiryu.py" prove file.xrytt` (e.g. `examples/poc_theorem/add_zero.xrytt`, `examples/tt_universal/universal_invariants.xrytt`, `examples/poc_tt_bridge/macro_laws.xrytt`).
+Source of truth: `xiryu-kernel/src/bin/xiryu-tt.rs` and `xiryu-forge-rs/src/tt_bridge.rs`.
+Run standalone `.xrytt` files: `"$XIRYU/xiryu-forge-rs/target/release/xiryu" prove file.xrytt` (e.g. `examples/poc_theorem/add_zero.xrytt`, `examples/tt_universal/universal_invariants.xrytt`, `examples/poc_tt_bridge/macro_laws.xrytt`).
 Run boolean, bounded-`Nat` & declarative macro proof synthesis & certification:
-`python3 "$XIRYU/xiryu.py" prove (--equiv | --implies) "<lhs>" "<rhs>" [--nat-var NAME=LO..HI ...] [--domain DOMAIN_OR_TOML] [--name NAME] [-o OUT.xrytt]`.
+`"$XIRYU/xiryu-forge-rs/target/release/xiryu" prove (--equiv | --implies) "<lhs>" "<rhs>" [--nat-var NAME=LO..HI ...] [--domain DOMAIN_OR_TOML] [--name NAME] [-o OUT.xrytt]`.
 
 ## File format
 
@@ -40,7 +40,7 @@ other built-in types (no Bool, Sigma, Empty, inductive definitions).
 - Failure: `REJECTED [name]: Type mismatch: expected: ... actual: ...` (or `Unbound var: x`,
   `Expected Pi type in App ...`, `NatRec motive must ...`, `EqRec motive must ...`, `duplicate definition`,
   `Universe level overflow`, `Parse error: Expected ')'`), exit 1.
-  Only the first failing def causes `REJECTED`, and `xiryu.py prove` still prints earlier `QED [name]`
+  Only the first failing def causes `REJECTED`, and `xiryu prove` still prints earlier `QED [name]`
   lines before the `REJECTED` line.
   Terms in errors are pretty-printed in surface S-expression syntax (e.g. `(Eq Nat (App add m 0) m)`),
   with concrete `Nat` values displayed in decimal (`0`, `4`, `5` instead of `(Succ ...)`). On `Type mismatch`,
@@ -127,7 +127,7 @@ While `.xry` and declarative `.dsl` specs check finite-domain state transitions 
 
 ```bash
 XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
-python3 "$XIRYU/xiryu.py" prove "$XIRYU/examples/tt_universal/universal_invariants.xrytt"
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" prove "$XIRYU/examples/tt_universal/universal_invariants.xrytt"
 ```
 
 `examples/tt_universal/universal_invariants.xrytt` machine-checks three universal distributed/financial system families across all natural numbers (`Pi ... Nat`):
@@ -137,28 +137,28 @@ python3 "$XIRYU/xiryu.py" prove "$XIRYU/examples/tt_universal/universal_invarian
 
 ## Boolean, Bounded-`Nat` & Declarative Macro Proof Bridge (`prove --equiv` / `prove --implies`)
 
-`xiryu-forge/tt_bridge.py` connects `.xry` propositional formulas, bounded-`Nat` arithmetic (`--nat-var`), and declarative `.toml` DSFL macros directly to `xiryu-tt`:
+`xiryu-forge-rs/src/tt_bridge.rs` connects `.xry` propositional formulas, bounded-`Nat` arithmetic (`--nat-var`), and declarative `.toml` DSFL macros directly to `xiryu-tt`:
 
 ```bash
 XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
 # Propositional boolean equivalence / implication (exit 0: QED + VERIFIED)
-python3 "$XIRYU/xiryu.py" prove --equiv "not (a and b)" "not a or not b" --name de_morgan_and
-python3 "$XIRYU/xiryu.py" prove --implies "a and (a -> b)" "b" --name modus_ponens
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" prove --equiv "not (a and b)" "not a or not b" --name de_morgan_and
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" prove --implies "a and (a -> b)" "b" --name modus_ponens
 
 # Expand declarative DSFL [exprs.*] and propositional [properties.*] macros over boolean flags, and emit standalone .xrytt
 # (free identifiers in expanded macros are independent propositional boolean atoms; one-hot state_machine constraints are checked by `check --domain`)
-python3 "$XIRYU/xiryu.py" prove --equiv "require_before(paid, approved)" "forbid_flag(paid) when not approved" \
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" prove --equiv "require_before(paid, approved)" "forbid_flag(paid) when not approved" \
   --domain workflow --name workflow_require_before_law -o /tmp/law.xrytt
-python3 "$XIRYU/xiryu.py" prove /tmp/law.xrytt
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" prove /tmp/law.xrytt
 
 # Range-premised bounded-Nat arithmetic & int-macro proofs (--nat-var NAME=LO..HI, repeatable)
-python3 "$XIRYU/xiryu.py" prove --implies "2 * q1 > n and 2 * q2 > n" "q1 + q2 > n" \
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" prove --implies "2 * q1 > n and 2 * q2 > n" "q1 + q2 > n" \
   --nat-var n=1..5 --nat-var q1=0..5 --nat-var q2=0..5 --name quorum_overlap
-python3 "$XIRYU/xiryu.py" prove --equiv "no_single_point_of_failure(replicas) when prod" "not prod or replicas >= 2" \
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" prove --equiv "no_single_point_of_failure(replicas) when prod" "not prod or replicas >= 2" \
   --domain config_policy --nat-var replicas=0..5 --name replica_quorum_safe
 
 # Shipped multi-theorem bundle (prelude + inductive Nat lemmas + boolean, bounded-Nat & domain macro laws)
-python3 "$XIRYU/xiryu.py" prove "$XIRYU/examples/poc_tt_bridge/macro_laws.xrytt"
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" prove "$XIRYU/examples/poc_tt_bridge/macro_laws.xrytt"
 ```
 
 How it works and what is supported:

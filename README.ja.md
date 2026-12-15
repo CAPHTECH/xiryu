@@ -87,7 +87,7 @@ $ echo $?
 ### 必要な環境
 * 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（Apple Silicon、`arm64`）・ネイティブ Windows（`x86_64-pc-windows-msvc` — コアの `.xry`・宣言的 `.toml` DSFL・`tt_bridge`・上限付きのライブ Python DSFL に対応）。Windows で `apt install cadical`・`install.sh`・`fork` 並列の Python DSFL ゲート・HMAC ゲートキャッシュが必要な場合は、引き続き **WSL2（Ubuntu / Debian）** を推奨します
 * Windows x86_64 向け v0.3.3〜v0.3.5 アーカイブの Rust 製実行ファイル 4 本には、Microsoft Visual C++ ランタイムの `VCRUNTIME140.dll` が必要です。
-* Python 3.11+（標準ライブラリのみ・`pip` 依存なし）: `python3 xiryu.py`、ネイティブバイナリがそこへ委譲するコマンド、テストスイートにだけ必要です。リリースアーカイブのネイティブバイナリは Python を必要としません。`python3 xiryu.py` のうち、検証するコマンド（`check`（`--json`・`--domain` を含む）、`meta`、`refine`、`structure`、`forge`、`prove --equiv` / `--implies`、`domain check` / `verify`、`guard`）と `domain extract` / `sql-extract` は、Rust の `xiryu-forge` バイナリ（`xiryu-forge-rs/` でビルドしたもの、またはリリースアーカイブのもの）も必要とします。純 Python のフォールバックはありません（Issue #137）。`trace check` / `refine` / `attest`、`conformance`、`.xrytt` ファイルの `prove`、`domain list` / `init`、`--help` はフォージなしで動きます。
+* Python 3.11+（標準ライブラリのみ・`pip` 依存なし）: `python3 xiryu.py`、ネイティブバイナリがそこへ委譲するコマンド、テストスイートにだけ必要です。リリースアーカイブのネイティブバイナリは Python を必要としません。`python3 xiryu.py` が持つのは委譲されるコマンドだけです（Issue #137）。そのうち検証するコマンド（`check`（`--json`・`--domain` を含む）、`structure --domain <Python DSFL>`、`domain check` / `verify`、`guard`）は、Rust の `xiryu-forge` バイナリ（`xiryu-forge-rs/` でビルドしたもの、またはリリースアーカイブのもの）も必要とします。純 Python のフォールバックはありません。`trace check` / `refine` / `attest`、`conformance`、`domain list`、`--help` はフォージなしで動きます。
 * CaDiCaL SATソルバ — 単一リリースアーカイブ（`mise`・`install.sh --prebuilt`・`install.ps1`）には、固定リビジョンからビルドした `cadical`（MIT、`THIRD_PARTY_LICENSES` 参照）が `xiryu` と同じディレクトリに**同梱**されるため、別途の導入は不要です。それ以外の場合は macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`
   * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に実行中のネイティブ `xiryu` / `xiryu-forge` と同じディレクトリの `cadical`（`cadical.exe`。Python ランナーは解決済み `xiryu-kernel` と同じディレクトリ）から、最後に `PATH` 上の `cadical` から探します
     （例: `export XIRYU_CADICAL=/opt/cadical/bin/cadical`）。見つからない場合は1行のエラーを出して終了コード2で終了します。
@@ -146,7 +146,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 
 ## ネイティブ `xiryu` と `python3 xiryu.py`
 
-正となる実装は Rust です（Issue #137）。`python3 xiryu.py`（Python 3.11+、標準ライブラリのみ）はすべてのコマンドを受け付け、**委譲** の行を実行します。その検証の中核は Rust の `xiryu-forge` ワーカーで、検証するコマンドはこれを必須とします（trace 系・`conformance`・`.xrytt` ファイルの `prove` は純 Python とカーネルだけで動き、フォージを使いません。「必要な環境」を参照）。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（Unix では、子プロセスがシグナル N で終了した場合は `128 + N`）。チェックアウトは `XIRYU_HOME`（`install.sh` のラッパが設定）か、バイナリの上位ディレクトリにある `xiryu.py` から、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.11+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがってリリースアーカイブだけ（mise、`install.ps1`）で動くのはネイティブの行だけです。ネイティブの行ではネイティブバイナリが基準です。その終了コードと出力は `tests/golden/` のゴールデン（`tests/test_golden.py` が検査。[tests/golden/README.md](tests/golden/README.md) を参照）とネイティブ専用のテストで固定しています。`python3 xiryu.py` はゴールデンを記録した時点（Phase 1a）でそのコーパスについて同じ終了コードを返しましたが、現在はネイティブバイナリとは比較していません。既知の文言の違いは argparse の使い方エラーと `--help` の折り返し、`domain init` の `Next:` 行、`[meta] Domain:` のパスです。委譲の行は `xiryu.py` そのものです。
+正となる実装は Rust です（Issue #137）。`python3 xiryu.py`（Python 3.11+、標準ライブラリのみ）は **委譲** の行を実行する内部のホストで、それ以外のコマンドはありません。`meta`、`forge`、`prove`、`refine`、`domain init` / `extract` / `sql-extract` / `new` と宣言的 DSFL の受け入れゲート（`domain check <宣言的 DSFL>`）はネイティブバイナリだけで動きます。その検証の中核は Rust の `xiryu-forge` ワーカーで、検証するコマンドはこれを必須とします（trace 系・`conformance` は純 Python とカーネルだけで動き、フォージを使いません。「必要な環境」を参照）。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（Unix では、子プロセスがシグナル N で終了した場合は `128 + N`）。チェックアウトは `XIRYU_HOME`（`install.sh` のラッパが設定）か、バイナリの上位ディレクトリにある `xiryu.py` から、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.11+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがってリリースアーカイブだけ（mise、`install.ps1`）で動くのはネイティブの行だけです。ネイティブの行ではネイティブバイナリが基準です。その終了コードと出力は `tests/golden/` のゴールデン（`tests/test_golden.py` が検査。[tests/golden/README.md](tests/golden/README.md) を参照）とネイティブ専用のテストで固定しています。`python3 xiryu.py` はゴールデンを記録した時点（Phase 1a）でそのコーパスについて同じ終了コードを返しましたが、現在はネイティブバイナリとは比較していません。委譲の行は `xiryu.py` そのものです。
 
 <!-- cli-coverage:begin -->
 | コマンド | ネイティブ `xiryu` | 補足 |
@@ -154,9 +154,9 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `check` | ネイティブ | `.xry` と宣言的 DSFL（`--domain` に組み込みテンプレートまたは `.toml`） |
 | `check --domain <Python DSFL>` | 委譲 | `domain.toml` のない `domains/<name>/`: 同梱の `sql_migration`（`.sqlm`）・`approval_flow`（`.aflow`）と `domain new` で作った DSFL |
 | `check --json` / `check --json-out` | 委譲 | エージェント向け JSON レポート `xiryu-check/v1`（`--domain` 付きは `xiryu-domain-check/v1`）。出力するのは `xiryu.py` だけなので、両 CLI の JSON は同一（[docs/agent-output.en.md](docs/agent-output.en.md)） |
-| `meta` | ネイティブ | `--domain` は宣言的 DSFL のみ。Python DSFL はどちらの CLI でも終了コード 2 で拒否 |
+| `meta` | ネイティブ | `--domain` は宣言的 DSFL のみ。Python DSFL は終了コード 2 で拒否 |
 | `forge` | ネイティブ | |
-| `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ（どちらの CLI も） |
+| `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ |
 | `refine` | ネイティブ | `.xry` と宣言的 DSFL。ランキング関数・デッドロック・活性の検査を含む |
 | `structure` | ネイティブ | `.xry` と宣言的 DSFL |
 | `structure --domain <Python DSFL>` | 委譲 | Python DSFL の受け入れゲートと翻訳検証を実行 |
@@ -180,9 +180,9 @@ cd xiryu-kernel && cargo build --release && cd ..
 
 ネイティブ CLI は `trace check`、`trace refine`（`--concurrent` を含む）、`trace attest`、`conformance`、`guard` を引き続き `xiryu.py` に委譲します（#27・#35 を引き継いだ #79）。判定、終了コード、JSON、証明書の実装を一本化するためです。Python DSFL のゲート実行、キャッシュ検証、決定性プローブも Python で維持します（#54）。独立したコマンドの `refine` と `structure` は .xry と宣言的 DSFL をネイティブで処理します（#53）。
 
-`sql_migration` Python DSFL（`.sqlm`）は Python DSFL（`domains/sql_migration/`: `translator.py`・`reference.py`・1-step DRAT 翻訳検証）のまま維持し、宣言的 `.toml` へは落としません。Python なしで動かすには、別途の完全なコンパイラ移植が必要です。`tests/test_cli_coverage.py` がこの表を両 CLI と照合します: `xiryu.py --help` とネイティブ `--help` のサブコマンド、各行についてネイティブバイナリが本当に自分で実行するか `xiryu.py` に渡すか（引数と終了コードを記録するスタブ `xiryu.py` を使用）、チェックアウトがないときの終了コード 2 のメッセージ。
+`sql_migration` Python DSFL（`.sqlm`）は Python DSFL（`domains/sql_migration/`: `translator.py`・`reference.py`・1-step DRAT 翻訳検証）のまま維持し、宣言的 `.toml` へは落としません。Python なしで動かすには、別途の完全なコンパイラ移植が必要です。`tests/test_cli_coverage.py` がこの表を両 CLI と照合します: ネイティブ `--help`（と `xiryu.py trace --help`）のサブコマンド、各行についてネイティブバイナリが本当に自分で実行するか `xiryu.py` に渡すか（引数と終了コードを記録するスタブ `xiryu.py` を使用）、`xiryu.py --help` のサブコマンドが委譲の行から渡されるものとちょうど一致すること、チェックアウトがないときの終了コード 2 のメッセージ。
 
-両 CLI で、`--auto-steps` は次の引数が整数のときだけそれを `MAX` とします（`check --auto-steps spec.dsl` は `--auto-steps 32 spec.dsl` の意味）。ネイティブの行の `--help` は、チェックアウトの有無にかかわらず使い方を表示して終了コード 0 で終わります。ネイティブバイナリのヘルプ判定は、argparse（Python 3.12 以降）の次の規則に従います。`-h`・`--help`・`--help` の一意な省略形（`--he`）・短いオプションの連結の中の `-h`（`-hx`・`-vh`）は使い方を表示し、`--help=x` はエラー（終了コード 2）、`--` の後ろの `--help` は位置引数です。同じ行でそれより前に argparse のエラー（オプションの値の誤り・値の欠落・あいまいな省略形）があれば、そちらが優先されます。
+両 CLI で、`--auto-steps` は次の引数が整数のときだけそれを `MAX` とします（`check --auto-steps spec.dsl` は `--auto-steps 32 spec.dsl` の意味）。ネイティブの行の `--help` は、チェックアウトの有無にかかわらず使い方を表示して終了コード 0 で終わります。ネイティブバイナリのヘルプ判定は、argparse（Python 3.12 以降）の次の規則に従います（ネイティブで解析するすべてのコマンドについて、両 CLI がまだそのコマンドを持っていた時点の argparse から固定した `tests/golden/help_detection.json` で検査）。`-h`・`--help`・`--help` の一意な省略形（`--he`）・短いオプションの連結の中の `-h`（`-hx`・`-vh`）は使い方を表示し、`--help=x` はエラー（終了コード 2）、`--` の後ろの `--help` は位置引数です。同じ行でそれより前に argparse のエラー（オプションの値の誤り・値の欠落・あいまいな省略形）があれば、そちらが優先されます。
 
 ネイティブバイナリはヘルプの判定時に、Python 3.12 と同じく整数・浮動小数点数のオプションで Unicode 15.0 の十進数字を認識します（例 `meta --depth ٢ -h`）。ネイティブで解析するサブコマンドの前に未知のオプションがあっても、ヘルプは表示できます。たとえば `--bogus domain init out.toml -h` は `domain init` のヘルプを表示して終了コード 0 で終わります。`-h` を外すと終了コードは 2 になります。どちらの場合も `out.toml` は作成されません。サブコマンドの前の `--` は親コマンドのオプション解析だけを終了します。`-- check -h` は `check` のヘルプを表示し、`check -- -h` は `-h` をファイル名として扱います。
 
@@ -228,10 +228,10 @@ SARIF 2.1.0 を書き出し、[`action.yml`](action.yml) で GitHub Actions か�
 * **犀（`xiryu-kernel` & `xiryu-tt`）:** 外部依存のない Rust 製の検証カーネル（TCB）です。行数の上限は `xiryu-kernel/src/main.rs` が493行、`xiryu-kernel/src/bin/xiryu-tt.rs` が971行です。コメント、空行、単体テストを含め、Kani 専用の部分は別に集計します。形式的に検査しているのはどちらのカーネルも一部だけです。`xiryu-tt` については、アルゴリズムの Lean モデルの健全性と、そのモデルの無矛盾性を証明しています。モデルと Rust のコードの対応は形式化されていません（[xiryu 自身の検証](#xiryu-自身の検証chain-of-trust) を参照）。
 * **龍（`xiryu-forge`）:** 要件定義やドメイン仕様を**5つの言語サーフェス**で扱い、CNF/DRAT 検証義務や依存型の証明項へ変換する信頼しないフロントエンド層です。
   1. **Core `.xry`:** 状態遷移系の狭い腰（Narrow-Waist IR）であり、直接記述できる仕様言語（`bmc` / `induction` / `ltl` / `ltl_complete`）。
-  2. **宣言的 DSFL（`.toml` + `.dsl`）:** **標準推奨**の高水準ドメイン層（`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`、および単一 `.toml` による独自定義）。非循環の層状モジュール群（`declarative_schema` → `declarative_expr` → `declarative_parser` → `declarative_semantics` や `domain_tv` に一切依存しない **Path A** `declarative_xry` と、`build_semantics`・明示 BFS 探索および `declarative_xry.emit_xry` を遅延呼び出しして `domain_tv` で交差検証する統合オーケストレータ `verify_declarative_specs` を担う **Path B** `declarative_semantics` → `declarative_gate`、69 行のファサード `declarative_domain.py` から再エクスポート）で二重変換し、1 ステップ DRAT 翻訳検証（`domain_tv.py`）と明示探索で照合します。
+  2. **宣言的 DSFL（`.toml` + `.dsl`）:** **標準推奨**の高水準ドメイン層（`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`、および単一 `.toml` による独自定義）。非循環の層状モジュール群（`declarative_schema` → `declarative_expr` → `declarative_parser` → `declarative_semantics` や `domain_tv` に一切依存しない **Path A** `declarative_xry` と、`build_semantics`・明示 BFS 探索および `declarative_xry.emit_xry` を遅延呼び出しして `domain_tv` で交差検証する統合オーケストレータ `verify_declarative_specs` を担う **Path B** `declarative_semantics`、ファサード `declarative_domain.py` から再エクスポート。受け入れゲートはネイティブの `xiryu-forge-rs/src/decl.rs`）で二重変換し、1 ステップ DRAT 翻訳検証（`domain_tv.py`）と明示探索で照合します。
   3. **カスタム Python DSFL（`domain_engine.py`、同梱 `domains/approval_flow/`・`domains/sql_migration/`）:** `.toml` に収まらない自由構文（`.aflow` 権限・職務分掌ワークフローや、`domain sql-extract` で実 SQL `migrations/*.sql` から抽出可能な無停止 DB マイグレーション言語 `.sqlm`）向けの**基準実装／エスケープハッチ**。独立実装の `reference.py`（`evaluate()` + `semantics()`）と 1 ステップ DRAT 翻訳検証で保護します（通常の業務フローには Python 不要の宣言的 `workflow` / `.toml` DSFL を推奨）。
   4. **安全性詳細化（`map.txt` / `refine`）:** 2 つの `.xry` または宣言的 `.dsl`（`--domain` / `--design-domain` / `--req-domain`）間のスタッタリング模倣検査を DRAT + `xiryu-kernel` で証明します。
-  5. **依存型 `.xrytt`（`prove`）:** 無界の $\forall n \in \mathbb{N}$ 帰納法による単体証明（`examples/tt_universal/universal_invariants.xrytt`）に加え、ブール式・有界 `Nat` 算術・宣言的マクロ法則の同値／含意証明を自動合成して `xiryu-tt` で機械検証するブリッジ（`prove --equiv` / `--implies [--nat-var NAME=LO..HI ...] [--domain ...]`、`xiryu-forge/tt_bridge.py`、`examples/poc_tt_bridge/macro_laws.xrytt`）を備えます。
+  5. **依存型 `.xrytt`（`prove`）:** 無界の $\forall n \in \mathbb{N}$ 帰納法による単体証明（`examples/tt_universal/universal_invariants.xrytt`）に加え、ブール式・有界 `Nat` 算術・宣言的マクロ法則の同値／含意証明を自動合成して `xiryu-tt` で機械検証するブリッジ（`prove --equiv` / `--implies [--nat-var NAME=LO..HI ...] [--domain ...]`、`xiryu-forge-rs/src/tt_bridge.rs`、`examples/poc_tt_bridge/macro_laws.xrytt`）を備えます。
 
 生成と検証を分離する（**de Bruijn 基準** を AI に適用する）ことで、信頼できない AI の出力から数学的な確実性を引き出します。
 
@@ -246,86 +246,86 @@ SARIF 2.1.0 を書き出し、[`action.yml`](action.yml) で GitHub Actions か�
 | **k-帰納法（k-Induction）** | `xiryu-kernel` (DRAT) | 初期状態から**無限ステップ先まで**の安全性証明（`enum`・有界 `int` の算術 `+`/`-` と比較 `<`/`<=`/`>`/`>=`/`==`/`!=` 対応）。帰納ステップが失敗した場合は証明とも違反ともせず `INCONCLUSIVE` と報告 |
 | **線形時相論理（LTL）** | `xiryu-kernel` (DRAT) | 公平性（`fair`, `weak_fair`, `strong_fair`）付きの有界・**無界**活性検証（`eventually`, `always_eventually`）。`mode ltl` は遷移 $N$ 回以内の公平 Lasso を探索し、`mode ltl_complete` は直積グラフの単純パス完全性検査を DRAT 証明付きで行い無界の活性を証明する（`--auto-steps` で自動増加可） |
 | **アクションと複数ファイル分割** | `xiryu-forge` (Tseitin CNF) | 一般のブール式（`and`, `or`, `not`, `->`, `<->`, `()`, `true`, `false`）、`var ==/!= var`・`enum ==/!= enum`、有界整数算術・比較（範囲外定数との直接比較は両辺対称で `SPEC ERROR`）、`rule`/`assume`、`forbid`/`invariant`、`unchanged(...)` と正のトップレベル連言の `havoc(...)`、自動フレーム条件付きの `action name: guard => effect`、有限の `map`/`set`（定数キーのセル `m[k]`、添字付き action `action a(k in m)`、量化子 `forall` / `exists` / `count(k in m: ...) <op> c`。`check` / `trace check` / `meta` / `structure` / `refine` / `conformance` / `trace refine` / `trace attest` で利用可）、行末 `#` コメント（`include` 行では直前の空白が必須）、`include` によるモデル共有と複数 `.xry` の一括 `check` |
-| **メタ検証（Mutation Testing）** | `xiryu-forge/mutator.py` & `declarative_meta.py` | `.xry`（`rule`/`assume`/`trans`/`action`/公平性の欠損）および宣言的 `.dsl`（`meta --domain`: 到達可能性検査＋ガード・条件節・`apply` 効果・抽出設定のミューテーション、`# meta:allow-redundant` 対応）で検証の甘さや死んだ分岐を検知 |
+| **メタ検証（Mutation Testing）** | `xiryu-forge-rs/src/xry_meta.rs` & `decl_meta.rs` | `.xry`（`rule`/`assume`/`trans`/`action`/公平性の欠損）および宣言的 `.dsl`（`meta --domain`: 到達可能性検査＋ガード・条件節・`apply` 効果・抽出設定のミューテーション、`# meta:allow-redundant` 対応）で検証の甘さや死んだ分岐を検知 |
 | **数理的構造監査（Structural Auditor）** | `xiryu-forge-rs/src/cli/structure_audit.rs` / `xiryu-forge/structure_audit.py` + `xiryu-kernel` | 6 つの数理的構造特性を DRAT 証明付きで監査（`structure [--domain D] [--strict]`）: 1 状態ガード分割網羅性 `coverage`＋到達可能デッドロック検出（`--terminal`）、3 状態アクション内決定性 `determinism`＋対ごとの `DISJOINT`/`CONFLUENT OVERLAP`/`CONFLICT`、3 状態半束べき等性 `idempotence`（`stutter: {action}({action}(s)) == {action}(s)` vs `dedup-guarded` vs `mixed`）、5 状態 DRAT ダイヤモンド可換性 `commutativity`（`COMMUTES (diamond + universal enablement, DRAT-certified)`、`COMMUTES (diamond + universal enablement; vacuously empty 2-step composition, DRAT-certified)`、または `COMMUTES (DRAT diamond + reachable enablement)` vs 静的 `assume`/`rule` 充足状態全体〔到達不能状態を含む〕の順序依存有効化や BFS 打ち切り時の `DIAMOND-SAFE` vs `NON-COMMUTATIVE`）、非再帰 Tarjan `scc` と終端／非初期吸収 `TRAP SCC` 検出（`--max-states`）、および 1 ステップ帰納的 DRAT 保存量・単調性・対称性検証（`--conserve`, `--monotone`, `--symmetry`） |
-| **安全性詳細化（Refinement）** | `xiryu-forge-rs/src/cli/refine_cmd.rs` / `xiryu-forge/refine.py` + `xiryu-kernel` | `.xry` 同士・宣言的 `.dsl` 同士・混在仕様（`refine [--domain D] [--design-domain D1] [--req-domain D2]`）のスタッタリング安全性詳細化を、1 ステップ DRAT 翻訳検証＋DRAT 証明で検査 |
-| **依存型による定理証明 & 証明ブリッジ** | `xiryu-tt` + `tt_bridge.py` | `NatRec` / `EqRec` による無界 $\forall n \in \mathbb{N}$ の帰納的証明（`examples/tt_universal/universal_invariants.xrytt`）に加え、`prove --equiv` / `--implies [--nat-var NAME=LO..HI ...] [--domain D] [--name N] [-o OUT.xrytt]` で命題ブール式・明示的 `LO <= x <= HI` 範囲前提付き有界 `Nat` 算術（`0 <= LO <= HI <= 16`、$2^b \cdot \prod (hi_i - lo_i + 1) \le 256$、整数リテラル `0..64`、`+`、`*`、比較 `==`/`!=`/`<`/`<=`/`>`/`>=`、`type = "int"` マクロ引数、`Bool`/`Nat` の厳格な 2 ソート分離、`Nat` 減算 `-` はゼロ切り捨て不整合を防ぐため `exit 2` で拒否、`B_all` で `le_nat x HI`〔`LO > 0` のときは `le_nat LO x` も〕を前提とした `(Pi ... (Eq Nat (App bimp B_all ...) (Succ Zero)))` を `Nat` をクランプせず `NatRec` で証明し、標準出力に `Assumed Nat bounds (theorem premise): ...` を明示）・代数的マクロ法則を合成し `xiryu-tt` で検証（`examples/poc_tt_bridge/macro_laws.xrytt`） |
-| **宣言的 DSFL（`.toml`、標準推奨）** | `declarative_*.py`（`declarative_domain.py` ファサード）+ `declarative_templates/` | **標準推奨**の単一 TOML ドメイン言語（`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`、Python 不要）。層状 DAG（`declarative_schema` → `declarative_expr` → `declarative_parser` → `declarative_semantics`/`domain_tv` 非依存の Path A `declarative_xry` と Path B＋統合オーケストレータ `declarative_semantics` → `declarative_gate`）、α リネーム付き `[exprs.*]`/`[effects.*]`/`[properties.*]` マクロ、有界 `pool`、FIFO `queue`、欠落/重複対応 `bag`、`bmc`/`induction`/`ltl`/`ltl_complete`、1 ステップ DRAT 翻訳検証＋明示探索照合、および段階的 3 層 CIDR 公開判定（IPv4 の内部／非ユニキャスト 9 ブロックと IPv6 の 5 ブロックを除外し、RFC 5737 TEST-NET 等の文書用ブロックは外部 IP として計上。Terraform `for_each` ブラケットキー〔ドット入り `x["a.b"]` を含む〕を括弧認識で解析し、`after_unknown` な `vpc_security_group_ids` / SG / NSG 属性は全参照が追跡対象リソースを指すとき `configuration` 参照から解決、非対象／非リソース参照 `local.*`/`var.*`/`data.*`/`module.<m>.<output>`/`count.*`/`each.*` が混在する場合は `exit 2` でフェイルクローズ。`aws_*` 走査では明示的にアタッチされた SG を収集し〔`after_unknown` でない省略 `vpc_security_group_ids` から DB 側の暗黙 VPC `default` SG 結合は合成しない〕、`aws_memorydb_cluster` を含む対象 DB／データストア〔単体ルールの対象 DB ポート集合 `5432, 3306, 1433, 1521, 27017, 6379, 9042, 9200, 11211, 5984, 26257`、DB アタッチ時は安全側過大近似としてポート非依存で結合〕および計算／LB／ブローカー／ENI リソースにアタッチされた `aws_security_group`/`aws_default_security_group`〔ID・参照式・一意な SG `name` 解決対応〕の CIDR 和集合を全 3 層へ単調伝播: `public_db_exposed` → `has_public_ingress`, `broad_public_db_exposed` → `has_broad_public_ingress`, `external_db_exposed`。GCP `google_compute_firewall` は VPC `network` 名と `self_link` URL を正規化照合し、`source_ranges`/`source_tags`/`source_service_accounts` をすべて欠く `INGRESS` 許可ルールを `exit 2` で拒否。Azure NSG は `(resource_group_name, name)` で識別し、高優先度 `Deny` 遮蔽をモデル化せず個別サブネット／NIC の `Allow` ルールを安全側評価。不透明な AWS `prefix_list_id(s)`、未知・未解決・曖昧なアタッチ SG や単一対象 SG ルール／ENI アタッチ参照、重複・未解決・曖昧な Azure NSG 参照、未モデル化 Azure サービスタグは `exit 2` でフェイルクローズ）対応の Compose / Kubernetes（20 Kind 許可リスト＋`apiVersion` 検証付き `--ignore-kind`）/ Terraform 抽出 CLI（`xiryu domain extract`）に対応 |
+| **安全性詳細化（Refinement）** | `xiryu-forge-rs/src/cli/refine_cmd.rs` + `xiryu-kernel` | `.xry` 同士・宣言的 `.dsl` 同士・混在仕様（`refine [--domain D] [--design-domain D1] [--req-domain D2]`）のスタッタリング安全性詳細化を、1 ステップ DRAT 翻訳検証＋DRAT 証明で検査 |
+| **依存型による定理証明 & 証明ブリッジ** | `xiryu-tt` + `xiryu-forge-rs/src/tt_bridge.rs` | `NatRec` / `EqRec` による無界 $\forall n \in \mathbb{N}$ の帰納的証明（`examples/tt_universal/universal_invariants.xrytt`）に加え、`prove --equiv` / `--implies [--nat-var NAME=LO..HI ...] [--domain D] [--name N] [-o OUT.xrytt]` で命題ブール式・明示的 `LO <= x <= HI` 範囲前提付き有界 `Nat` 算術（`0 <= LO <= HI <= 16`、$2^b \cdot \prod (hi_i - lo_i + 1) \le 256$、整数リテラル `0..64`、`+`、`*`、比較 `==`/`!=`/`<`/`<=`/`>`/`>=`、`type = "int"` マクロ引数、`Bool`/`Nat` の厳格な 2 ソート分離、`Nat` 減算 `-` はゼロ切り捨て不整合を防ぐため `exit 2` で拒否、`B_all` で `le_nat x HI`〔`LO > 0` のときは `le_nat LO x` も〕を前提とした `(Pi ... (Eq Nat (App bimp B_all ...) (Succ Zero)))` を `Nat` をクランプせず `NatRec` で証明し、標準出力に `Assumed Nat bounds (theorem premise): ...` を明示）・代数的マクロ法則を合成し `xiryu-tt` で検証（`examples/poc_tt_bridge/macro_laws.xrytt`） |
+| **宣言的 DSFL（`.toml`、標準推奨）** | `declarative_*.py`（`declarative_domain.py` ファサード）+ `declarative_templates/` | **標準推奨**の単一 TOML ドメイン言語（`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`、Python 不要）。層状 DAG（`declarative_schema` → `declarative_expr` → `declarative_parser` → `declarative_semantics`/`domain_tv` 非依存の Path A `declarative_xry` と Path B＋統合オーケストレータ `declarative_semantics`。ゲートはネイティブ）、α リネーム付き `[exprs.*]`/`[effects.*]`/`[properties.*]` マクロ、有界 `pool`、FIFO `queue`、欠落/重複対応 `bag`、`bmc`/`induction`/`ltl`/`ltl_complete`、1 ステップ DRAT 翻訳検証＋明示探索照合、および段階的 3 層 CIDR 公開判定（IPv4 の内部／非ユニキャスト 9 ブロックと IPv6 の 5 ブロックを除外し、RFC 5737 TEST-NET 等の文書用ブロックは外部 IP として計上。Terraform `for_each` ブラケットキー〔ドット入り `x["a.b"]` を含む〕を括弧認識で解析し、`after_unknown` な `vpc_security_group_ids` / SG / NSG 属性は全参照が追跡対象リソースを指すとき `configuration` 参照から解決、非対象／非リソース参照 `local.*`/`var.*`/`data.*`/`module.<m>.<output>`/`count.*`/`each.*` が混在する場合は `exit 2` でフェイルクローズ。`aws_*` 走査では明示的にアタッチされた SG を収集し〔`after_unknown` でない省略 `vpc_security_group_ids` から DB 側の暗黙 VPC `default` SG 結合は合成しない〕、`aws_memorydb_cluster` を含む対象 DB／データストア〔単体ルールの対象 DB ポート集合 `5432, 3306, 1433, 1521, 27017, 6379, 9042, 9200, 11211, 5984, 26257`、DB アタッチ時は安全側過大近似としてポート非依存で結合〕および計算／LB／ブローカー／ENI リソースにアタッチされた `aws_security_group`/`aws_default_security_group`〔ID・参照式・一意な SG `name` 解決対応〕の CIDR 和集合を全 3 層へ単調伝播: `public_db_exposed` → `has_public_ingress`, `broad_public_db_exposed` → `has_broad_public_ingress`, `external_db_exposed`。GCP `google_compute_firewall` は VPC `network` 名と `self_link` URL を正規化照合し、`source_ranges`/`source_tags`/`source_service_accounts` をすべて欠く `INGRESS` 許可ルールを `exit 2` で拒否。Azure NSG は `(resource_group_name, name)` で識別し、高優先度 `Deny` 遮蔽をモデル化せず個別サブネット／NIC の `Allow` ルールを安全側評価。不透明な AWS `prefix_list_id(s)`、未知・未解決・曖昧なアタッチ SG や単一対象 SG ルール／ENI アタッチ参照、重複・未解決・曖昧な Azure NSG 参照、未モデル化 Azure サービスタグは `exit 2` でフェイルクローズ）対応の Compose / Kubernetes（20 Kind 許可リスト＋`apiVersion` 検証付き `--ignore-kind`）/ Terraform 抽出 CLI（`xiryu domain extract`）に対応 |
 | **カスタム Python DSFL & SQL マイグレーション検証** | `domain_engine.py` + `sql_extract.py` + `domains/<name>/` | 自由構文向け**基準実装／エスケープハッチ**（同梱 `domains/approval_flow/` `.aflow` および無停止 DB マイグレーション検証言語 `domains/sql_migration/` `.sqlm`＋PostgreSQL/MySQL の `migrations/*.sql` と `releases.toml`/`.json` を `.sqlm` へフェイルクローズ変換する `xiryu domain sql-extract`〔`ALTER TABLE` 内の `SERIAL`/`GENERATED`/非定数 `DEFAULT`/インライン `UNIQUE`/`PRIMARY KEY`、MySQL の `ADD CHECK` と `ADD FOREIGN KEY ... LOCK=NONE`、型変更、PG 同一トランザクション／同一文内の `NOT VALID`+`VALIDATE`/`CREATE INDEX`、空白なし MySQL `--` 等を拒否。`-- xiryu:` デプロイプラグマ、`releases` の `reads`/`writes` プロファイル、`BEGIN...COMMIT` 外の単文オートコミット仮定は信頼境界〕、いずれも `horizon` ステップまでの有界 BMC）。差分テスト（固定＋毎回新規シード）と `faults.py` 故障注入ゲート、独立実装 `reference.py`、仕様ごとの 1 ステップ DRAT 翻訳検証（`domain_tv.py`）、および `structure --domain` 構造・Tarjan SCC 監査（`domain check`＋1 ステップ DRAT TV＋`reference` 構文・意味検証でゲートし、`reference.evaluate()` の明示 BFS 探索は省略）に対応 |
 
 ---
 
 ## その他の例
 
-チェックアウトから実行します。どの行も `python3 xiryu.py` の代わりにネイティブ `xiryu` でも動きます（[上の表](#ネイティブ-xiryu-と-python3-xiryupy)の委譲の行は `xiryu.py` 経由で実行されます。mise で導入した場合など、バイナリがチェックアウトの中にないときは `XIRYU_HOME` にチェックアウトを設定してください）。
+チェックアウトから、ネイティブ `xiryu`（導入したもの、または `xiryu-forge-rs/target/release/xiryu`）で実行します。[上の表](#ネイティブ-xiryu-と-python3-xiryupy)の委譲の行は `xiryu.py` 経由で実行されます（mise で導入した場合など、バイナリがチェックアウトの中にないときは `XIRYU_HOME` にチェックアウトを設定してください）。`python3 xiryu.py` で動くのはその委譲の行だけです。
 
 ```bash
 # 静的RBAC検証                  -> VERIFIED, Detail: VERIFIED UP TO 0 STEPS (BMC), 終了コード 0
-python3 xiryu.py check examples/poc_rbac/policy.xry
+xiryu check examples/poc_rbac/policy.xry
 
 # 業務フローの有界モデル検査 (BMC) -> VERIFIED, Detail: VERIFIED UP TO 3 STEPS (BMC), 終了コード 0
-python3 xiryu.py check examples/poc_approval/approval.xry
+xiryu check examples/poc_approval/approval.xry
 
 # リトライ上限の無限ステップ安全証明 (k-Induction) -> VERIFIED, Detail: INFINITE-STEP VERIFIED (k-Induction), 終了コード 0
-python3 xiryu.py check examples/poc_retry/retry_limit.xry
+xiryu check examples/poc_retry/retry_limit.xry
 
 # 時相論理 (LTL) によるライブロック検出（意図的にバグを含む仕様） -> VIOLATION と Lasso 型トレース, 終了コード 1
-python3 xiryu.py check examples/poc_ltl/liveness_approval.xry
+xiryu check examples/poc_ltl/liveness_approval.xry
 
 # Peterson の相互排除安全性 & 無飢餓性（peterson_model.xry を include で共有して一括検査）
-python3 xiryu.py check examples/poc_peterson/peterson_safety.xry examples/poc_peterson/peterson_liveness.xry
+xiryu check examples/poc_peterson/peterson_safety.xry examples/poc_peterson/peterson_liveness.xry
 
 # INCONCLUSIVE / VACUOUS (fair_run) 時に steps を上限（既定 32）まで自動増加
-python3 xiryu.py check examples/poc_peterson/peterson_liveness.xry --auto-steps
+xiryu check examples/poc_peterson/peterson_liveness.xry --auto-steps
 
 # メタ検証（ルール欠損ミューテーションテスト; --depth N で induction の深い反例も探索）
-python3 xiryu.py meta --depth 6 examples/poc_approval/approval.xry
+xiryu meta --depth 6 examples/poc_approval/approval.xry
 
 # 依存型カーネルによる定理証明（無界 ∀n ∈ ℕ 帰納的証明＋ブール式・有界 Nat・マクロ法則の証明ブリッジ） -> VERIFIED (ALL THEOREMS QED), 終了コード 0
 # （`prove --domain` は展開後マクロの自由ブール識別子を独立な命題ブール原子として扱い代数的マクロ恒等式を証明。排他的 one-hot な `state_machine` 状態制約は `check --domain` で検証）
-python3 xiryu.py prove examples/poc_theorem/add_zero.xrytt
-python3 xiryu.py prove examples/tt_universal/universal_invariants.xrytt
-python3 xiryu.py prove examples/poc_tt_bridge/macro_laws.xrytt
-python3 xiryu.py prove --equiv "require_before(paid, approved)" "not paid or approved" --domain workflow --name req_before_law
-python3 xiryu.py prove --implies "2 * q1 > n and 2 * q2 > n" "q1 + q2 > n" --nat-var n=1..5 --nat-var q1=0..5 --nat-var q2=0..5 --name quorum_overlap
+xiryu prove examples/poc_theorem/add_zero.xrytt
+xiryu prove examples/tt_universal/universal_invariants.xrytt
+xiryu prove examples/poc_tt_bridge/macro_laws.xrytt
+xiryu prove --equiv "require_before(paid, approved)" "not paid or approved" --domain workflow --name req_before_law
+xiryu prove --implies "2 * q1 > n and 2 * q2 > n" "q1 + q2 > n" --nat-var n=1..5 --nat-var q1=0..5 --nat-var q2=0..5 --name quorum_overlap
 
 # 数理的構造監査（DRAT 証明付きの網羅性・決定性・べき等性・可換性・Tarjan SCC・保存量／単調性／対称性。宣言的 .toml と Python DSFL の両方に対応）
-python3 xiryu.py structure --domain protocol --conserve "stock + reserved + sold" examples/api/idempotent_saga_safe.dsl
-python3 xiryu.py structure --domain db_migration examples/db/expand_contract_safe.dsl
-python3 xiryu.py structure --domain sql_migration --monotone mig_pc examples/db/expand_contract_safe.sqlm
+xiryu structure --domain protocol --conserve "stock + reserved + sold" examples/api/idempotent_saga_safe.dsl
+xiryu structure --domain db_migration examples/db/expand_contract_safe.dsl
+xiryu structure --domain sql_migration --monotone mig_pc examples/db/expand_contract_safe.sqlm
 
 # 安全性の詳細化検査（.xry 同士、または --domain / --design-domain / --req-domain による宣言的 .dsl 対応）
-python3 xiryu.py refine examples/refine/design.xry examples/refine/requirements.xry examples/refine/map.txt
-python3 xiryu.py refine --design-domain workflow --req-domain state_machine examples/api/payment_v2_design.dsl examples/api/payment_v1_req.dsl examples/api/payment_v1_v2_map.txt
+xiryu refine examples/refine/design.xry examples/refine/requirements.xry examples/refine/map.txt
+xiryu refine --design-domain workflow --req-domain state_machine examples/api/payment_v2_design.dsl examples/api/payment_v1_req.dsl examples/api/payment_v1_v2_map.txt
 
 # 自然言語の要件定義書(.md)から .xry を自動生成して検証（実際の LLM を呼ぶ。終了コードは check と同じ）
-python3 xiryu.py forge examples/poc_approval/requirements.md -o out.xry --llm-cmd "claude -p"
+xiryu forge examples/poc_approval/requirements.md -o out.xry --llm-cmd "claude -p"
 
 # 宣言的 DSFL（標準推奨: .toml 1 ファイル・Python 不要・bmc/induction/ltl/ltl_complete 全対応）
-python3 xiryu.py domain init ./my_flow.toml --template workflow
-python3 xiryu.py domain check examples/declarative/peterson_dsl.toml
-python3 xiryu.py check --domain examples/declarative/peterson_dsl.toml --auto-steps 20 examples/declarative/peterson_liveness.dsl
-python3 xiryu.py domain check cluster && python3 xiryu.py domain check config_policy && python3 xiryu.py domain check db_migration
-python3 xiryu.py check --domain cluster examples/infra/rolling_deploy_safe.dsl examples/infra/outbox_network_safe.dsl
-python3 xiryu.py domain extract auto examples/infra/fixtures/k8s_deploy_safe.yml -o extracted.dsl
-python3 xiryu.py check --domain config_policy examples/infra/k8s_policy_safe.dsl
-python3 xiryu.py meta --domain config_policy examples/infra/k8s_policy_safe.dsl
-python3 xiryu.py domain new my_flow requirements.md --declarative --llm-cmd "claude -p"
+xiryu domain init ./my_flow.toml --template workflow
+xiryu domain check examples/declarative/peterson_dsl.toml
+xiryu check --domain examples/declarative/peterson_dsl.toml --auto-steps 20 examples/declarative/peterson_liveness.dsl
+xiryu domain check cluster && xiryu domain check config_policy && xiryu domain check db_migration
+xiryu check --domain cluster examples/infra/rolling_deploy_safe.dsl examples/infra/outbox_network_safe.dsl
+xiryu domain extract auto examples/infra/fixtures/k8s_deploy_safe.yml -o extracted.dsl
+xiryu check --domain config_policy examples/infra/k8s_policy_safe.dsl
+xiryu meta --domain config_policy examples/infra/k8s_policy_safe.dsl
+xiryu domain new my_flow requirements.md --declarative --llm-cmd "claude -p"
 
 # DB・API・モバイル・Web の実践ショーケーススイート
-python3 xiryu.py check --domain db_migration examples/db/expand_contract_safe.dsl
-python3 xiryu.py check --domain protocol examples/db/write_skew_isolation_safe.dsl examples/db/soft_delete_fk_safe.dsl
-python3 xiryu.py check --domain protocol examples/api/idempotent_saga_safe.dsl examples/mobile/offline_sync_safe.dsl examples/mobile/token_refresh_safe.dsl examples/web/checkout_race_safe.dsl
-python3 xiryu.py check --domain workflow examples/api/multitenant_bola_safe.dsl
+xiryu check --domain db_migration examples/db/expand_contract_safe.dsl
+xiryu check --domain protocol examples/db/write_skew_isolation_safe.dsl examples/db/soft_delete_fk_safe.dsl
+xiryu check --domain protocol examples/api/idempotent_saga_safe.dsl examples/mobile/offline_sync_safe.dsl examples/mobile/token_refresh_safe.dsl examples/web/checkout_race_safe.dsl
+xiryu check --domain workflow examples/api/multitenant_bola_safe.dsl
 
 # カスタム Python DSFL & 無停止 SQL マイグレーション抽出・検証（詳細は docs/domain-dsl.en.md・examples/README.md）
-python3 xiryu.py domain check sql_migration
-python3 xiryu.py check --domain sql_migration examples/db/expand_contract_safe.sqlm examples/db/soft_delete_fk_safe.sqlm
-python3 xiryu.py domain sql-extract examples/db/sql_pr_safe --releases examples/db/sql_pr_safe/releases.toml -o /tmp/pr_safe.sqlm
-python3 xiryu.py check --domain sql_migration /tmp/pr_safe.sqlm
-python3 xiryu.py domain check approval_flow
-python3 xiryu.py check --domain approval_flow examples/approval_flow/safe_workflow.aflow
-python3 xiryu.py domain new my_domain requirements.md --llm-cmd "claude -p"
+xiryu domain check sql_migration
+xiryu check --domain sql_migration examples/db/expand_contract_safe.sqlm examples/db/soft_delete_fk_safe.sqlm
+xiryu domain sql-extract examples/db/sql_pr_safe --releases examples/db/sql_pr_safe/releases.toml -o /tmp/pr_safe.sqlm
+xiryu check --domain sql_migration /tmp/pr_safe.sqlm
+xiryu domain check approval_flow
+xiryu check --domain approval_flow examples/approval_flow/safe_workflow.aflow
+xiryu domain new my_domain requirements.md --llm-cmd "claude -p"
 ```
 
 ## 結果と終了コード
@@ -366,7 +366,7 @@ python3 xiryu.py domain new my_domain requirements.md --llm-cmd "claude -p"
 
 標準入力から `.xry` を読むには、`/dev/stdin` が使える環境で `xiryu check /dev/stdin` または `python3 xiryu.py check /dev/stdin` にパイプで渡します。どちらの CLI でも `check -` は標準入力を読みません。
 
-入力ファイルはちょうど1回だけ読み、結果はその読んだバイト列についてのものです。`check`、`meta`、`prove` はパイプでも動きます（`... | python3 xiryu.py prove /dev/stdin`）。`meta` は同じスナップショットを検証し、そこからミュータントを作ります。`prove` は読んだバイト列の読み取り専用コピーを `xiryu-tt` に渡します。UNSAT の主張ごとに、ランナーはメモリ上に保持したコンパイル済み CNF のバイト列をカーネルの標準入力に渡します（`xiryu-kernel - proof.drat`）。渡すのは、そのバイナリが `--protocol` の問い合わせに正しく答えた後だけです（パスしか受け付けない旧カーネルは、代わりに `-` という名前のファイルを開いてしまいます）。式としてファイルを開き直すことはないので、ソルバの入力ファイルや他のファイルを書き換えても検証対象は変わりません。DRAT 証明は、ソルバの終了後にカーネルが読むファイルのままです。証明はもともと信頼しない入力で、書き換えられても拒否されるだけで、充足可能な CNF が通ることはありません。残る信頼の前提は次のとおりです。`xiryu-kernel/target/release/`（または `target/debug/`、`XIRYU_KERNEL`/`XIRYU_TT` 指定先）のカーネルと、CNF をコンパイルして渡すプログラムが改ざんされていないこと（Rust のフォージ。つまりネイティブ `xiryu`、または `python3 xiryu.py` が動かす `xiryu-forge` ワーカー。Python のランナー自身がそうするのは `trace refine --emit-certificate` の証明書だけです。CaDiCaL は同じユーザーで動き、隔離していません）。また `.xry` から CNF への変換（Rust のエンコーダ、信頼しない層）は検証されず、カーネルが受理した証明が示すのは「この CNF が UNSAT」であることだけです。`forge` は生成した仕様を、検証したテキストそのものの UTF-8 バイト列として `-o` に書きます。
+入力ファイルはちょうど1回だけ読み、結果はその読んだバイト列についてのものです。`check`、`meta`、`prove` はパイプでも動きます（`... | xiryu prove /dev/stdin`）。`meta` は同じスナップショットを検証し、そこからミュータントを作ります。`prove` は読んだバイト列の読み取り専用コピーを `xiryu-tt` に渡します。UNSAT の主張ごとに、ランナーはメモリ上に保持したコンパイル済み CNF のバイト列をカーネルの標準入力に渡します（`xiryu-kernel - proof.drat`）。渡すのは、そのバイナリが `--protocol` の問い合わせに正しく答えた後だけです（パスしか受け付けない旧カーネルは、代わりに `-` という名前のファイルを開いてしまいます）。式としてファイルを開き直すことはないので、ソルバの入力ファイルや他のファイルを書き換えても検証対象は変わりません。DRAT 証明は、ソルバの終了後にカーネルが読むファイルのままです。証明はもともと信頼しない入力で、書き換えられても拒否されるだけで、充足可能な CNF が通ることはありません。残る信頼の前提は次のとおりです。`xiryu-kernel/target/release/`（または `target/debug/`、`XIRYU_KERNEL`/`XIRYU_TT` 指定先）のカーネルと、CNF をコンパイルして渡すプログラムが改ざんされていないこと（Rust のフォージ。つまりネイティブ `xiryu`、または `python3 xiryu.py` が動かす `xiryu-forge` ワーカー。Python のランナー自身がそうするのは `trace refine --emit-certificate` の証明書だけです。CaDiCaL は同じユーザーで動き、隔離していません）。また `.xry` から CNF への変換（Rust のエンコーダ、信頼しない層）は検証されず、カーネルが受理した証明が示すのは「この CNF が UNSAT」であることだけです。`forge` は生成した仕様を、検証したテキストそのものの UTF-8 バイト列として `-o` に書きます。
 DSFL（`domains/<name>/`）についても、リポジトリ内の `.gate.json` 等は信頼しません。`domain verify` / `check --domain` は 1 つ以上の仕様ファイルを受け取って起動ごとに `PYTHONHASHSEED=0` を固定（CLI 起動時に未固定なら自動再起動）し 1 回だけ関門を扱い、`--no-cache` 指定時は毎回その場でライブに関門を実行します。既定では、ドメインの Python が純粋標準ライブラリ許可リスト（`__future__`, `re`, `difflib`, `dataclasses`, `collections`/`collections.abc`, `itertools`, `functools`, `math`, `string`, `typing`, `enum`, `heapq`, `bisect`, `copy`, `fractions`, `hashlib`, `json` の `loads`/`dumps`, シード明示の `random.Random(seed)` のみ。`open`/`os`/`pathlib`/`io`/`sys`/`time`/`datetime`/`id`/リフレクション等は禁止。モジュールは公開 API のうちモジュール以外の名前だけ使用可。偶発的な不純さを防ぐもので、意図的に難読化したアクセスは対象外）だけを使い（静的 AST と、関門およびキャッシュ利用時仕様検査の実行時 `sys.addaudithook` の両方で強制し、許可外やラッパースクリプト `#!`・シンボリックリンク・危険な権限・`PYTHONHASHSEED!=0`・不完全プローブがあれば stderr に `[domain] Gate cache skipped:` を出してキャッシュを使わず毎回ライブ実行します）、さらにライブ関門で基準となる 8 シード判定決定性検査（**Phase 1**: `PYTHONHASHSEED=0..7`、シードあたり 30 秒タイムアウト——不一致やタイムアウトは**関門を不合格**とする）およびキャッシュ利用可能かつ基準監査通過時のみ動くキャッシュ可否専用の拡張検査（**Phase 2**: `PYTHONHASHSEED=0..7` の 8 並列子プロセス×初期ロード 1 回＋fill-then-fragment ヒープ攪乱再ロード 3 回＝計 32 配置で、コア数によらない子あたり 3.0 秒 CPU 予算（基準ホスト換算。各子が自分のインタプリタの実測の遅さで予算を `1`〜`8` 倍に伸縮し、子の開始以降の CPU 時間はすべて使用量に数える。遅い・負荷の高いホストでのキャッシュ見送りを減らすが、`8` 倍を超える遅さや壁時計上限ではやはり見送る）とスケーリング壁時計上限のもと、全同梱例・全生成標本を対象に `translate()`・`evaluate()`・正規化 `semantics()` の判定を比較し、行並替後の `.xry` ハッシュに差があればコメントや行内順序など**あらゆる文字列差**で親側の SAT / Rust `explore()` 判定フォールバック比較へ進む〔親側比較も合計 2.0 秒の上限付き、欠損データは不一致扱いでフェイルクローズ〕。Phase 2 の不一致・子 3.0 秒 CPU 予算超過〔そのため標本 1 件あたりの処理が重いドメインはキャッシュされないが関門の合否は変わらない〕・壁時計タイムアウト・親 2.0 秒比較予算超過・未完了時はすべて関門を落とさず `[domain] Gate cache skipped:` のみに倒す。`faults.py`・`evaluate(mutant=...)`・位置ミュータント・CLI 専用出力差は対象外。ただし標本と有限配置に基づく検査であり完全ではなく、`poc_addr_set` では `3/45` 回（関門通過 `3/32` 回）、`poc_addr_repr` では `0/45` 回（関門通過 `0/22` 回）、`byp_*` では `1/48` 回のキャッシュ書込の実測あり。なお warm 実行でも毎回 2 実装＋TV の仕様ごと照合は走るため、見逃しの影響は揺れるドメインがキャッシュされることに限られる——ただし照合する両側が同じ向きに揺れる場合を除く）および同一入力 2 回反復の決定性検査に通り、有効期限（24 時間 TTL）内で、`domains/<name>/` 全通常ファイル・`xiryu-forge/` と `xiryu.py`・ネイティブ ELF/Mach-O の `xiryu-kernel` / `cadical` / Python バイナリおよび `ldd`/`otool` 解決共有ライブラリ・Python バージョン・関門設定・エンジン/ソルバ挙動に影響する選定環境変数（`XIRYU_CADICAL`, `PYTHON*`, `LD_*`, `DYLD_*`, `LC_ALL`, `LC_CTYPE`, `LANG`, `ASAN_OPTIONS`, `UBSAN_OPTIONS`, `TSAN_OPTIONS`, `MALLOC_OPTIONS`, `GLIBC_TUNABLES`。無関係な `TMPDIR`/`SHLVL`/`PWD`/`OLDPWD`/`_` 等は除外）のハッシュが一致していれば、リポジトリ外（`$XIRYU_CACHE_DIR` / `$XDG_CACHE_HOME/xiryu/gate_cache` / `~/.cache/xiryu/gate_cache`、ディレクトリ `0700`、秘密鍵 `hmac.key` `0600`）の HMAC-SHA256 認証済み関門キャッシュを再利用できます（キャッシュ利用時は stderr に `cached`・実行日時・`seed`/`fresh_seed` を表示し、新しいランダムな `fresh_seed` は毎回は回りません。秘密鍵なしの記録書き換えやハッシュ対象の改ざんは HMAC で拒否しますが、同一ユーザー権限の悪意あるドメインコードによる `hmac.key` 読取や Python フックを迂回する C 拡張は防げません）。シンボリックリンクがない限り、`--no-cache` 時も含めドメイン一式は起動時にメモリへ 1 度だけ読み込んだバイト列だけを使い（シンボリックリンクがある場合はキャッシュを使わず関門開始時に各ファイルから 1 度だけ読み込みます）。複数仕様を一括指定した場合（通常の `check` および `check --domain` / `domain verify`）、stderr には起動単位のメッセージ（関門の結果・スキップ理由・オプションエラーおよび `--auto-steps` 使用時の進行行 `[xiryu] steps=N ...`）を出し、stdout の各 `=== <path> ===` 見出しの直下にその仕様の判定または `[xiryu] SPEC ERROR:` / `[xiryu] ERROR:` を出したあと、末尾に `[xiryu] Summary: exit <code> <STATUS>: <path>` の 1 行要約を仕様ごとに出力します（全体の終了コードは各仕様の終了コードの最大値）。そして**仕様ごとの検査は毎回省略せず 2 通りに実行します**。ひとつは translator 経由の経路（`.xry` → CaDiCaL → `xiryu-kernel`）、もうひとつは別に書かれた状態探索の `reference.py` で、両者の判定が一致したときだけ結果を出力します（Detail に `cross-checked by independent reference: VERIFIED` と付きます）。食い違えば `DOMAIN MISMATCH: translator pipeline=..., reference=...` を出して終了コード 2 で拒否します。これに加えて**仕様ごとの 1 ステップ翻訳検証**を行います。translator が出した `.xry` と、`reference.py` が同じテキストを**自前の**構文解析器で読んで組み立てた記号的な意味とを、初期状態・前提（`assume`）・遷移ごと・違反状態・ホライズンの単位で比べ、同値であることを SAT と DRAT 証明（検査するのは変更していない `xiryu-kernel`）で示します。違いがあれば `DOMAIN MISMATCH: 1-step translation validation failed ...` とドメインの用語で書いた反例 `(s, s')` を出して終了コード 2 になります。これで状態数の壁はなくなりましたが、代わりに保証が弱まる場合があります。`reference.py` の探索が予算（`--reference-timeout` 既定 60 秒、`--reference-memory` 既定 2048 MiB）を超えても、翻訳検証に合格し、仕様が関門の確かめた大きさ（`domain.json` の `coverage`）以内なら結果を出します。ただし**弱い「2 実装の一致」による判定**として明示します（`[xiryu] Result: VERIFIED (2-implementation agreement; explicit reference skipped)`、`[xiryu] Assurance: translator+semantics (...)`）。この判定は translator と `semantics()` の一致だけに基づくので、AI が書いた 2 つのプログラムが同じ誤りをしていれば見抜けません。`--require-reference` を付けると、また仕様がその大きさを超えると、こうした判定は出さず `INCONCLUSIVE`（終了コード 3）になります。翻訳検証に合格していなければ結果は出さず（終了コード 2）、translator だけの判定を結果として出すことはありません。`VIOLATION` の場合は最短の違反ステップも一致する必要があり、反例として表示するのは `reference.py` 自身がたどった経路（ドメインの用語）です（未検証の `.xry` トレースは既定では非表示、`-v`/`--verbose` 指定時のみ表示）。`SPEC ERROR` 時は `<ファイル>:<行番号>:` と宣言済み候補の提示（`did you mean '...'?`）を出力します。ドメインモードで終了コード 0 / 1 になるのは、こうして照合済みの判定を表示したときだけです（どの水準かは `Assurance:` 行に出ます）。ドメインのコードが送出した例外や `SystemExit` / `KeyboardInterrupt` は終了コード 2 になり、関門のワーカーがドメインのコードに殺された場合（`os._exit` など）は関門の不合格になります。ただしサンドボックスはないので、CLI のプロセスそのものを終了・改変する悪意あるコード（`translate()` の中の `os._exit(0)` など）は対象外です。`--emit-xry` も判定を出したときだけ書き出します。つまりDSFL の `VERIFIED` は「この入力について、生成された `.xry` が `spec.md` を別に読んだ意味と 1 ステップ単位で同値だと証明された、または独立した探索の結果が一致した。範囲は言語の定めるとおり（`approval_flow` なら `horizon` ステップまで）」という意味です。カーネル以外に信頼しているのは、これまでどおりの `bmc_compiler` による多ステップ展開と、汎用の Side B CNF エンコーダおよび対応関係の検査（`xiryu-forge/domain_tv.py`）です。ライブ関門では、同梱例と生成したすべてのプログラム（言語の上限サイズのプログラムを含む）について、`reference.py` の `semantics()` が `evaluate()` と同じ判定・同じ最短違反ステップになること、translator の出力が翻訳検証に合格することも確かめます。ドメインの `domain.json` で翻訳検証を必須にでき（同梱の `approval_flow` は必須）、必須のドメインでは翻訳検証を逃れる変換は拒否します。残る危険は次のとおりです。translator と `reference.py` が `spec.md` を同じように読み違えている場合は、翻訳検証でも見抜けません。探索が予算を超えたときに判定が誤るのは translator と `semantics()` が同じ誤りをしたとき、つまり別々に書かれた 2 つの AI プログラムの相関した誤りのときで、関門が標本で行う `semantics()` と `evaluate()` の比較ではこれを排除できません（そのため判定に印を付けます）。補助状態変数が必要なドメインには翻訳検証が使えません。そして、どのドメインのコードも AI が書いた Python をローカルで実行します。`domain new` は `reference.py` を、`translator.py` を見せない別の LLM 呼び出しで生成します。関門通過は **translator が全入力で正しいことの形式証明ではなく**、「同梱例および固定＋新規シードの `generator.py` 出力に対する `reference.py` との不一致ゼロ、翻訳器非依存のコーパス十分性検査（`reference.py` の `SEMANTIC_MUTANTS` にある値・位置・文脈・境界の各意味要素で判定変化 3 件以上。ただし任意の組み合わせ誤りや未列挙要素までは保証しない）、および `faults.py`（ソース置換と `.xry` 出力変換）に列挙した故障の検出（失敗種別を `verdict_mismatch` / `corpus_insufficient` / `fault_missed` / `fault_maintenance` で分離）」だけを示します（独立性検査の正規表現重複検査等も発見的です）。`approval_flow` の `VERIFIED` は `horizon` ステップまでの有界検査であり、関門および `domain new`（生成直後に自動で関門を実行）は AI が書いた Python（`translator.py` / `reference.py` / `generator.py` / `faults.py`）をサンドボックスなしでローカル実行します（詳細は [docs/domain-dsl.en.md](docs/domain-dsl.en.md)）。
 
 ## テストの実行
@@ -396,7 +396,7 @@ cargo test
 
 GitHub Actions CI は段階に分かれています（ジョブ・手元で実行するコマンド・`main` が赤のときの手順は [docs/ci.en.md](docs/ci.en.md) が基準です）。定期実行はありません。
 
-* **プルリクエストと `main` への push**（`.github/workflows/ci.yml`）では軽い段階だけを実行します: `pr-light`（`xiryu-kernel` の `XIRYU_REQUIRE_CADICAL=1 cargo test`、`xiryu-forge-rs` の `cargo test --workspace`、Linux での `cargo build --release` 1 回、両モードでの Python スモークサブセット `python3 tests/run_tests.py --smoke`（`skipped=0`））、`verify-lean`（Lean の証明）、`verify-tcb`（`xiryu-tt` と Lean モデルの差分テスト。PR では `xiryu-kernel/`・`xiryu-proof/`・`.github/workflows/` を変更したとき、またはそのパス判定が失敗したときだけ）。`.github/workflows/guard-action.yml`（`guard` の composite action のスモークテスト）もプルリクエストごとに実行します。
+* **プルリクエストと `main` への push**（`.github/workflows/ci.yml`）では軽い段階だけを実行します: `pr-light`（`xiryu-kernel` の `XIRYU_REQUIRE_CADICAL=1 cargo test`、`xiryu-forge-rs` の `cargo test --workspace`、Linux での `cargo build --release` 1 回、Python スモークサブセット `python3 tests/run_tests.py --smoke`（`skipped=0`））、`verify-lean`（Lean の証明）、`verify-tcb`（`xiryu-tt` と Lean モデルの差分テスト。PR では `xiryu-kernel/`・`xiryu-proof/`・`.github/workflows/` を変更したとき、またはそのパス判定が失敗したときだけ）。`.github/workflows/guard-action.yml`（`guard` の composite action のスモークテスト）もプルリクエストごとに実行します。
 * **QA: Actions → CI → Run workflow** から、`main` または任意のブランチで全体の検証を手動起動します。
   Linux と macOS ではそれぞれ `python3 tests/run_tests.py --fast` を実行します（`skipped=0`。Rust フォージが必須なのでモードは1つです）。
   さらに、`test_domain_dsl.py` と `test_domain_tv.py` の全件、`approval_flow` と `sql_migration` の

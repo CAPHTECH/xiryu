@@ -60,3 +60,11 @@ required `xiryu.py`, with the Rust and with the pure-Python forge, to print the 
 Add the case to `<corpus>.cases.json` (ids must be unique; `posix_only: true` for cases that cannot
 run on Windows) and run `--update` for that corpus with the reason. Inputs over 4 KB are stored
 compressed (`z64`); see `encode_file` in `regen.py`.
+
+## `help_detection.json` (not a corpus)
+
+The help-detection outcomes of every command that the native binary parses itself (`{"argv", "exit",
+"usage"}` per line), frozen in Issue #137 P2b from the argparse parsers of `xiryu.py` at the commit
+before `meta`, `forge`, `prove`, `refine` and `domain init` / `extract` / `sql-extract` / `new` left it
+(both CLIs agreed on all of them then). `tests/test_cli_coverage.py` checks the native binary against it,
+and `xiryu.py` too for the commands it still hosts. `regen.py` does not read or write it.

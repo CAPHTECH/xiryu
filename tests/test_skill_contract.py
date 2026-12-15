@@ -207,12 +207,13 @@ def section1_rows(text: str) -> dict[str, str]:
     sec = text.split("## 1. Commands", 1)[1].split("\n## 2.", 1)[0]
     rows: dict[str, str] = {}
     for ln in sec.splitlines():
-        if not ln.startswith("| `python3"):
+        if not ln.startswith("| `"):
             continue
         first = re.split(r"(?<!\\)\|", ln.strip().strip("|"))[0]
-        m = re.match(r'\s*`python3 "\$XIRYU/xiryu.py" (trace check|[a-z]+)', first)
-        if m and m.group(1) in SECTION1_COMMANDS:
-            rows[m.group(1)] = rows.get(m.group(1), "") + first
+        # Native-only commands (Issue #137 P2b) must be spelled with the native binary, the rest with xiryu.py.
+        m = re.match(r'\s*`(python3 "\$XIRYU/xiryu.py"|"\$XIRYU/xiryu-forge-rs/target/release/xiryu") (trace check|[a-z]+)', first)
+        if m and m.group(2) in SECTION1_COMMANDS and (m.group(1).startswith('"')) == (m.group(2) in NATIVE_ONLY_OPTION_GROUPS):
+            rows[m.group(2)] = rows.get(m.group(2), "") + first
     return rows
 
 
@@ -445,7 +446,10 @@ class SkillContractTest(unittest.TestCase):
             ),
             "nonexistent refine flag": self.text.replace("[--check-liveness [--liveness-steps N]]",
                                                          "[--check-liveness [--liveness-steps N]] [--bogus]"),
-            "dropped forge row": self.text.replace('| `python3 "$XIRYU/xiryu.py" forge ', "| `forge ", 1),
+            "dropped forge row": self.text.replace('| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" forge ', "| `forge ", 1),
+            "forge row through xiryu.py": self.text.replace(
+                '| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" forge ', '| `python3 "$XIRYU/xiryu.py" forge ', 1
+            ),
         }
         for label, mutated in section1_mutations.items():
             with self.subTest(mutation=label):
