@@ -1,4 +1,4 @@
-//! Terraform plan JSON (`planned_values.root_module`) extractor (`config_extract.py` L1960-4727).
+//! Terraform plan JSON (`planned_values.root_module`) extractor.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -4043,4 +4043,24 @@ pub fn extract_terraform(
     let mut out = lines.join("\n");
     out.push('\n');
     Ok(out)
+}
+
+// Ported from the deleted Python-internal `_canonical_gcp_network` test (tests/test_config_extract.py,
+// TerraformExtractorTest, Issue #137 P2a).
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gcp_network_name_self_link_and_url_canonicalize() {
+        for net in [
+            "default",
+            "global/networks/default",
+            "projects/p/global/networks/default",
+            "https://www.googleapis.com/compute/v1/projects/p/global/networks/default",
+        ] {
+            let v = Val::Str(net.to_string());
+            assert_eq!(canonical_gcp_network(Some(&v)).unwrap(), "default", "{net}");
+        }
+    }
 }

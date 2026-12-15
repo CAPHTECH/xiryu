@@ -27,131 +27,6 @@ STATE_MACHINE_TOML = REPO / "xiryu-forge/declarative_templates/state_machine.tom
 
 
 class YamlSubsetParserTest(unittest.TestCase):
-    def test_empty_and_comments_only(self):
-        self.assertEqual(ce.parse_yaml_docs(""), [])
-        self.assertEqual(ce.parse_yaml_docs("   \n# comment\n\n  # another\n"), [])
-
-    def test_scalars_and_comments_preservation(self):
-        doc = ce.parse_yaml_docs(
-            textwrap.dedent(
-                """\
-                # leading comment
-                str_plain: nginx:1.25 # inline comment
-                str_hash_nospace: foo#bar
-                str_double: "hello # not comment \\"quoted\\"\\n"
-                str_single: 'it''s # also literal'
-                int_pos: 42
-                int_zero: 0
-                int_neg: -7
-                bool_t: true
-                bool_f: false
-                null_kw: null
-                null_tilde: ~
-                null_empty:
-                """
-            )
-        )
-        self.assertEqual(
-            doc,
-            [
-                {
-                    "str_plain": "nginx:1.25",
-                    "str_hash_nospace": "foo#bar",
-                    "str_double": 'hello # not comment "quoted"\n',
-                    "str_single": "it's # also literal",
-                    "int_pos": 42,
-                    "int_zero": 0,
-                    "int_neg": -7,
-                    "bool_t": True,
-                    "bool_f": False,
-                    "null_kw": None,
-                    "null_tilde": None,
-                    "null_empty": None,
-                }
-            ],
-        )
-
-    def test_nested_mappings_sequences_and_flow_collections(self):
-        yaml_text = textwrap.dedent(
-            """\
-            ---
-            name: demo
-            same_indent_seq:
-            - "80:80"
-            - "443:443"
-            indented_seq:
-              - name: web
-                ports:
-                - containerPort: 8080
-              - name: worker
-                env: {LOG_LEVEL: info, RETRIES: 3}
-            flow_list: [1, true, null, "a, b", [2, 3]]
-            multiline_flow: {
-              a: [10, 20],
-              b: "x: y"
-            }
-            nested_lists:
-              -
-                - alpha
-                - beta
-            ...
-            ---
-            second: doc
-            """
-        )
-        docs = ce.parse_yaml_docs(yaml_text)
-        self.assertEqual(len(docs), 2)
-        self.assertEqual(docs[0]["same_indent_seq"], ["80:80", "443:443"])
-        self.assertEqual(
-            docs[0]["indented_seq"],
-            [
-                {"name": "web", "ports": [{"containerPort": 8080}]},
-                {"name": "worker", "env": {"LOG_LEVEL": "info", "RETRIES": 3}},
-            ],
-        )
-        self.assertEqual(docs[0]["flow_list"], [1, True, None, "a, b", [2, 3]])
-        self.assertEqual(docs[0]["multiline_flow"], {"a": [10, 20], "b": "x: y"})
-        self.assertEqual(docs[0]["nested_lists"], [["alpha", "beta"]])
-        self.assertEqual(docs[1], {"second": "doc"})
-
-    def test_block_scalars(self):
-        docs = ce.parse_yaml_docs(
-            "script: |\n  echo hi\n  echo bye\nfolded: >-\n  one\n  two\n"
-        )
-        self.assertEqual(docs, [{"script": "echo hi\necho bye\n", "folded": "one two"}])
-
-    def test_quoted_special_tokens_allowed(self):
-        docs = ce.parse_yaml_docs(
-            'a: "&anchor"\nb: "*alias"\nc: "!tag"\n"<<": literal\n'
-        )
-        self.assertEqual(
-            docs,
-            [{"a": "&anchor", "b": "*alias", "c": "!tag", "<<": "literal"}],
-        )
-
-    def test_rejects_unsupported_yaml_constructs_with_line_numbers(self):
-        bad_cases = [
-            ("anchor in value", "a: 1\nbase: &anc\n  x: 2\n", "line 2"),
-            ("anchor on scalar", "x: &anc 42\n", "line 1"),
-            ("alias in value", "a: 1\nb: *anc\n", "line 2"),
-            ("alias in sequence", "items:\n  - ok\n  - *anc\n", "line 3"),
-            ("custom tag", "secret: !vault foo\n", "line 1"),
-            ("standard yaml tag", "num: !!str 123\n", "line 1"),
-            ("merge key block", "a: 1\n<<: *base\n", "line 2"),
-            ("merge key flow", "a: {<<: {x: 1}}\n", "line 1"),
-            ("tabs for indentation", "a:\n\tb: 1\n", "line 2"),
-            ("unclosed double quote", 'a: "hello\n', "line 1"),
-            ("unclosed flow list", "a: [1, 2\n", "line 1"),
-            ("trailing after doc end", "a: 1\n...\nb: 2\n", "line 3"),
-            ("duplicate mapping key", "a: 1\na: 2\n", "line 2"),
-            ("bad indentation", "a:\n    b: 1\n  c: 2\n", "line 3"),
-        ]
-        for label, payload, expected_line in bad_cases:
-            with self.subTest(label=label):
-                with self.assertRaises(XiryuError) as ctx:
-                    ce.parse_yaml_docs(payload)
-                self.assertIn(expected_line, str(ctx.exception))
-
     def test_blocker_b1_plain_scalar_brackets_do_not_swallow_keys(self):
         yml = textwrap.dedent(
             """\
@@ -170,145 +45,16 @@ class YamlSubsetParserTest(unittest.TestCase):
         self.assertIn("assume svc_db_public", out)
         self.assertIn("assume svc_worker_restart_always", out)
 
-        docs = ce.parse_yaml_docs(
-            textwrap.dedent(
-                """\
-                plain_bracket: echo [hello
-                plain_brace: echo {world
-                seq_plain:
-                  - echo [item
-                  - [1, 2
-                    ]
-                  - env: {
-                      K: "v ["
-                    }
-                """
-            )
-        )
-        self.assertEqual(
-            docs,
-            [
-                {
-                    "plain_bracket": "echo [hello",
-                    "plain_brace": "echo {world",
-                    "seq_plain": ["echo [item", [1, 2], {"env": {"K": "v ["}}],
-                }
-            ],
-        )
-
     def test_yaml_bom_apostrophes_and_ambiguous_colons(self):
         bom_yml = "\ufeffservices:\n  api:\n    command: don't fail # comment\n    deploy:\n      replicas: 2\n"
         out = ce.extract_compose(bom_yml)
         self.assertIn("assume cfg_api_replicas == 2", out)
 
-        docs = ce.parse_yaml_docs(
-            "\ufeff"
-            + textwrap.dedent(
-                """\
-                msg: don't stop # trailing comment
-                don't: 1
-                quoted_single: 'it''s # not a comment'
-                flow_items: [don't, won't, 'can''t # keep', 'x']
-                quoted_colon: "a: b: c"
-                single_colon: 'x: y: z'
-                block_colon: |
-                  echo a: b
-                """
-            )
-        )
-        self.assertEqual(
-            docs,
-            [
-                {
-                    "msg": "don't stop",
-                    "don't": 1,
-                    "quoted_single": "it's # not a comment",
-                    "flow_items": ["don't", "won't", "can't # keep", "x"],
-                    "quoted_colon": "a: b: c",
-                    "single_colon": "x: y: z",
-                    "block_colon": "echo a: b\n",
-                }
-            ],
-        )
-
-        for bad in (
-            "a: b: c\n",
-            "items:\n  - a: b: c\n",
-            "items: [a: b]\n",
-            "obj: {a: b: c}\n",
-        ):
-            with self.subTest(bad=bad):
-                with self.assertRaises(XiryuError):
-                    ce.parse_yaml_docs(bad)
-
-    def test_block_scalar_inside_sequence_mapping_items(self):
-        yaml_text = textwrap.dedent(
-            """\
-            items:
-              - name: first
-                script: |
-                  echo one
-                  echo two
-              - script: |
-                  echo alpha
-                  echo beta
-                name: second
-              - script: >-
-                  line1
-                  line2
-              - |
-                raw seq scalar
-              - empty: |
-              - tail: ok
-            """
-        )
-        docs = ce.parse_yaml_docs(yaml_text)
-        self.assertEqual(
-            docs,
-            [
-                {
-                    "items": [
-                        {"name": "first", "script": "echo one\necho two\n"},
-                        {"script": "echo alpha\necho beta\n", "name": "second"},
-                        {"script": "line1 line2"},
-                        "raw seq scalar\n",
-                        {"empty": ""},
-                        {"tail": "ok"},
-                    ]
-                }
-            ],
-        )
-        for bad in (
-            "items:\n  - script: |\n      ok\n    bad: &anc 1\n",
-            "items:\n  - script: |\n      ok\n    bad: a: b\n",
-        ):
-            with self.subTest(bad=bad):
-                with self.assertRaises(XiryuError):
-                    ce.parse_yaml_docs(bad)
-
 
 class IdentifierSanitizerTest(unittest.TestCase):
-    def test_sanitizes_and_avoids_reserved_keywords(self):
-        self.assertEqual(ce._dsl_ident("Web-API.v2"), "web_api_v2")
-        self.assertEqual(ce._dsl_ident("123app"), "n_123app")
-        self.assertEqual(ce._dsl_ident("---"), "item")
-        self.assertEqual(ce._dsl_ident("Web-API"), ce._dsl_ident("Web-API"))
-
-        for kw in (
-            "and", "or", "not", "true", "false", "next", "unchanged",
-            "state", "flags", "var", "int", "assume", "init", "pool",
-            "queue", "bag", "forall", "exists", "count", "enqueue",
-            "dequeue", "drop", "duplicate", "when", "set", "clear",
-        ):
-            ident = ce._dsl_ident(kw)
-            self.assertNotEqual(ident, kw)
-            self.assertRegex(ident, r"^[a-z_][a-z0-9_]*$")
-
     def test_rejects_control_chars_and_newlines_in_names(self):
         for bad_name in ("web\nassume false", "web\rassume false", "web\x00x", "web\t1"):
             with self.subTest(bad_name=bad_name):
-                with self.assertRaises(XiryuError):
-                    ce._dsl_ident(bad_name)
                 with self.assertRaises(XiryuError):
                     ce.extract_compose(json.dumps({"services": {bad_name: {"restart": "always"}}}))
                 with self.assertRaises(XiryuError):
@@ -353,8 +99,6 @@ class IdentifierSanitizerTest(unittest.TestCase):
                             }
                         )
                     )
-
-        self.assertEqual(ce._sanitize_comment("ok\nassume false\r\t!"), "ok assume false !")
 
 
 class ComposeExtractorTest(unittest.TestCase):
@@ -2397,10 +2141,6 @@ class TerraformExtractorTest(unittest.TestCase):
                 self.assertIn("assume not has_public_ingress", out)
 
         # Invalid CIDR strings must fail closed with XiryuError across extractors
-        self.assertFalse(ce._cidr_list_is_public(["10.0.0.0/8"]))
-        with self.assertRaises(XiryuError):
-            ce._cidr_list_is_public(["not-a-cidr"])
-
         invalid_cidr_plans = [
             (
                 "aws_sg",
@@ -2468,12 +2208,6 @@ class TerraformExtractorTest(unittest.TestCase):
                 plan = {"planned_values": {"root_module": {"resources": [resource]}}}
                 with self.assertRaises(ce.ConfigExtractError):
                     ce.extract_terraform(json.dumps(plan))
-
-        # Empty/non-string CIDRs in _cidr_list_is_public and CIDR fields never silently continue-skip
-        for bad_cidr_list in ([""], ["   "], [123], "0.0.0.0/0", ["10.0.0.0/8", ""]):
-            with self.subTest(bad_cidr_list=bad_cidr_list):
-                with self.assertRaises(ce.ConfigExtractError):
-                    ce._cidr_list_is_public(bad_cidr_list)
 
         # Azure NSG Inbound Allow rules with missing/empty/ASG-only sources or invalid direction/access fail closed
         for label, bad_az_rule in (
@@ -2563,81 +2297,6 @@ class TerraformExtractorTest(unittest.TestCase):
         self.assertIn("assume public_db_exposed", out_az_split)
 
     def test_graduated_broad_public_and_external_cidr_exposure(self):
-        # 1. Exact external routable address-space counting & CIDR predicates
-        private_cidrs = [
-            "0.0.0.0/8",
-            "10.0.0.0/8",
-            "100.64.0.0/10",
-            "127.0.0.0/8",
-            "169.254.0.0/16",
-            "172.16.0.0/12",
-            "192.168.0.0/16",
-            "224.0.0.0/4",
-            "240.0.0.0/4",
-            "::/128",
-            "::1/128",
-            "fc00::/7",
-            "fe80::/10",
-            "ff00::/8",
-        ]
-        for c in private_cidrs:
-            with self.subTest(internal_cidr=c):
-                self.assertFalse(ce._cidr_list_is_public([c]))
-                self.assertFalse(ce._cidr_list_is_broad_public([c]))
-                self.assertFalse(ce._cidr_list_is_external([c]))
-        self.assertFalse(ce._cidr_list_is_broad_public(private_cidrs))
-        self.assertFalse(ce._cidr_list_is_external(private_cidrs))
-        self.assertFalse(ce._cidr_list_is_external(["VirtualNetwork", "AzureLoadBalancer"]))
-
-        # Narrow external CIDRs (including TEST-NET documentation blocks like 203.0.113.10/32)
-        for narrow in (
-            ["203.0.113.10/32"],
-            ["203.0.113.0/24"],
-            ["192.0.2.5/32"],
-            ["198.51.100.42/32"],
-            ["8.8.8.8/32"],
-            ["1.0.0.0/9"],  # 2^23 external IPv4 < 2^24
-            ["2001:db8::1/128"],
-            ["2001:db8::/33"],  # 2^95 external IPv6 < 2^96
-            ["10.0.0.0/8", "203.0.113.10/32"],
-        ):
-            with self.subTest(narrow_external=narrow):
-                self.assertFalse(ce._cidr_list_is_public(narrow))
-                self.assertFalse(ce._cidr_list_is_broad_public(narrow))
-                self.assertTrue(ce._cidr_list_is_external(narrow))
-
-        v4_203, v6_203 = ce._count_external_addresses([ce._parse_cidr("203.0.113.10/32")], [])  # type: ignore[list-item]
-        self.assertEqual((v4_203, v6_203), (1, 0))
-
-        # Broad-public (non-full) CIDRs & unions
-        for broad_non_full in (
-            ["0.0.0.0/1"],
-            ["128.0.0.0/1"],
-            ["0.0.0.0/7"],  # 0.0.0.0/8 excluded -> exactly 2^24 external IPv4 in 1.0.0.0/8
-            ["1.0.0.0/8"],
-            ["1.0.0.0/9", "1.128.0.0/9"],
-            ["0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/2", "192.0.0.0/3", "224.0.0.0/4"],
-            ["::/1"],
-            ["2000::/3"],
-            ["2001:db8::/32"],
-        ):
-            with self.subTest(broad_non_full=broad_non_full):
-                self.assertFalse(ce._cidr_list_is_public(broad_non_full))
-                self.assertTrue(ce._cidr_list_is_broad_public(broad_non_full))
-                self.assertTrue(ce._cidr_list_is_external(broad_non_full))
-
-        # Wildcards & full-public
-        for full_src in (["*"], ["Internet"], ["Any"], ["0.0.0.0/0"], ["::/0"]):
-            with self.subTest(full_src=full_src):
-                self.assertTrue(ce._cidr_list_is_broad_public(full_src))
-                self.assertTrue(ce._cidr_list_is_external(full_src))
-        with self.assertRaises(ce.ConfigExtractError):
-            ce._cidr_list_is_broad_public(["*"], allow_wildcards=False)
-        with self.assertRaises(ce.ConfigExtractError):
-            ce._cidr_list_is_broad_public(["Any", "not-a-cidr"])
-        with self.assertRaises(ce.ConfigExtractError):
-            ce._cidr_list_is_external(["Any", "not-a-cidr"])
-
         # 2. Kubernetes NetworkPolicy broad vs narrow vs private ipBlocks
         def _k8s_np_with_cidrs(cidrs: list[str]) -> str:
             peers = [{"ipBlock": {"cidr": c}} for c in cidrs]
@@ -4134,14 +3793,6 @@ class TerraformExtractorTest(unittest.TestCase):
                     ce.extract_terraform(json.dumps(bad_eni_plan))
 
     def test_gcp_network_canonicalization_across_firewall_cloud_sql_and_compute(self):
-        for net_variant in (
-            "default",
-            "global/networks/default",
-            "projects/p/global/networks/default",
-            "https://www.googleapis.com/compute/v1/projects/p/global/networks/default",
-        ):
-            self.assertEqual(ce._canonical_gcp_network(net_variant), "default")
-
         # 1. Two `google_compute_firewall` rules on `"default"` vs full `self_link` URL union to `0.0.0.0/0`
         gcp_fw_selflink_plan = {
             "planned_values": {
@@ -4920,11 +4571,7 @@ class TerraformExtractorTest(unittest.TestCase):
                 self.assertIn("assume not has_public_ingress", out_fw_ok)
                 self.assertIn("assume not public_db_exposed", out_fw_ok)
 
-        # `aws_memorydb_cluster` + CouchDB (5984) & CockroachDB (26257) ports in `_DB_PORTS`
-        self.assertEqual(
-            ce._DB_PORTS,
-            frozenset({5432, 3306, 1433, 1521, 27017, 6379, 9042, 9200, 11211, 5984, 26257}),
-        )
+        # `aws_memorydb_cluster` + CouchDB (5984) & CockroachDB (26257) ports are DB ports
         for db_port in (5984, 26257):
             port_plan = {
                 "planned_values": {
@@ -6305,28 +5952,6 @@ class TerraformExtractorTest(unittest.TestCase):
             }
         }
         self.assertIn("assume has_public_ingress", ce.extract_terraform(json.dumps(aws_ext_case_sg_plan)))
-
-    def test_config_extract_ast_hygiene_no_dead_internal_symbols(self):
-        import ast
-
-        src = (REPO / "xiryu-forge/config_extract.py").read_text(encoding="utf-8")
-        tree = ast.parse(src)
-        loaded = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                if node.name != "extract_config":
-                    self.assertIn(node.name, loaded, f"dead top-level definition {node.name!r}")
-            elif isinstance(node, ast.Assign):
-                for t in node.targets:
-                    if isinstance(t, ast.Name):
-                        self.assertIn(t.id, loaded, f"dead global {t.id!r}")
-            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-                self.assertIn(node.target.id, loaded, f"dead annotated global {node.target.id!r}")
-            elif isinstance(node, (ast.Import, ast.ImportFrom)):
-                for alias in node.names:
-                    sym = alias.asname or alias.name
-                    if sym != "annotations":
-                        self.assertIn(sym, loaded, f"unused import {sym!r}")
 
 
 class TopLevelApiAndDslIntegrationTest(unittest.TestCase):

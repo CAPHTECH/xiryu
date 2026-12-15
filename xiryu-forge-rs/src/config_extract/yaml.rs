@@ -532,7 +532,7 @@ pub fn parse_json_no_dups(text: &str) -> Result<Val, JsonErr> {
 }
 
 // =========================================================================
-// Strict YAML-subset parser (matching config_extract.py L152-914)
+// Strict YAML-subset parser
 // =========================================================================
 
 #[derive(Debug, Clone)]
@@ -1680,4 +1680,119 @@ pub fn parse_yaml_docs(text: &str) -> Result<Vec<Val>, ConfigExtractError> {
         out.push(BlockYamlParser::new(doc_lines).parse_document()?);
     }
     Ok(out)
+}
+
+// Ported from the deleted Python-internal `parse_yaml_docs` tests (tests/test_config_extract.py,
+// YamlSubsetParserTest, Issue #137 P2a). Expected values are the Python `repr()` of the parse result that
+// the deleted Python parser produced and the Python test asserted; `Val::py_repr` renders the same form.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn docs_repr(text: &str) -> String {
+        match parse_yaml_docs(text) {
+            Ok(docs) => Val::List(docs).py_repr(),
+            Err(e) => panic!("unexpected YAML error for {text:?}: {e}"),
+        }
+    }
+
+    fn yaml_err(text: &str) -> String {
+        match parse_yaml_docs(text) {
+            Ok(docs) => panic!("expected a YAML error for {text:?}, got {}", Val::List(docs).py_repr()),
+            Err(e) => e.0,
+        }
+    }
+
+    #[test]
+    fn empty_and_comments_only() {
+        assert_eq!(
+            docs_repr(""),
+            "[]"
+        );
+        assert_eq!(
+            docs_repr("   \n# comment\n\n  # another\n"),
+            "[]"
+        );
+    }
+
+    #[test]
+    fn scalars_and_comments_preservation() {
+        assert_eq!(
+            docs_repr("# leading comment\nstr_plain: nginx:1.25 # inline comment\nstr_hash_nospace: foo#bar\nstr_double: \"hello # not comment \\\"quoted\\\"\\n\"\nstr_single: 'it''s # also literal'\nint_pos: 42\nint_zero: 0\nint_neg: -7\nbool_t: true\nbool_f: false\nnull_kw: null\nnull_tilde: ~\nnull_empty:\n"),
+            "[{'str_plain': 'nginx:1.25', 'str_hash_nospace': 'foo#bar', 'str_double': 'hello # not comment \"quoted\"\\n', 'str_single': \"it's # also literal\", 'int_pos': 42, 'int_zero': 0, 'int_neg': -7, 'bool_t': True, 'bool_f': False, 'null_kw': None, 'null_tilde': None, 'null_empty': None}]"
+        );
+    }
+
+    #[test]
+    fn nested_mappings_sequences_and_flow_collections() {
+        assert_eq!(
+            docs_repr("---\nname: demo\nsame_indent_seq:\n- \"80:80\"\n- \"443:443\"\nindented_seq:\n  - name: web\n    ports:\n    - containerPort: 8080\n  - name: worker\n    env: {LOG_LEVEL: info, RETRIES: 3}\nflow_list: [1, true, null, \"a, b\", [2, 3]]\nmultiline_flow: {\n  a: [10, 20],\n  b: \"x: y\"\n}\nnested_lists:\n  -\n    - alpha\n    - beta\n...\n---\nsecond: doc\n"),
+            "[{'name': 'demo', 'same_indent_seq': ['80:80', '443:443'], 'indented_seq': [{'name': 'web', 'ports': [{'containerPort': 8080}]}, {'name': 'worker', 'env': {'LOG_LEVEL': 'info', 'RETRIES': 3}}], 'flow_list': [1, True, None, 'a, b', [2, 3]], 'multiline_flow': {'a': [10, 20], 'b': 'x: y'}, 'nested_lists': [['alpha', 'beta']]}, {'second': 'doc'}]"
+        );
+    }
+
+    #[test]
+    fn block_scalars() {
+        assert_eq!(
+            docs_repr("script: |\n  echo hi\n  echo bye\nfolded: >-\n  one\n  two\n"),
+            "[{'script': 'echo hi\\necho bye\\n', 'folded': 'one two'}]"
+        );
+    }
+
+    #[test]
+    fn quoted_special_tokens_allowed() {
+        assert_eq!(
+            docs_repr("a: \"&anchor\"\nb: \"*alias\"\nc: \"!tag\"\n\"<<\": literal\n"),
+            "[{'a': '&anchor', 'b': '*alias', 'c': '!tag', '<<': 'literal'}]"
+        );
+    }
+
+    #[test]
+    fn rejects_unsupported_yaml_constructs_with_line_numbers() {
+        assert!(yaml_err("a: 1\nbase: &anc\n  x: 2\n").contains("line 2"));
+        assert!(yaml_err("x: &anc 42\n").contains("line 1"));
+        assert!(yaml_err("a: 1\nb: *anc\n").contains("line 2"));
+        assert!(yaml_err("items:\n  - ok\n  - *anc\n").contains("line 3"));
+        assert!(yaml_err("secret: !vault foo\n").contains("line 1"));
+        assert!(yaml_err("num: !!str 123\n").contains("line 1"));
+        assert!(yaml_err("a: 1\n<<: *base\n").contains("line 2"));
+        assert!(yaml_err("a: {<<: {x: 1}}\n").contains("line 1"));
+        assert!(yaml_err("a:\n\tb: 1\n").contains("line 2"));
+        assert!(yaml_err("a: \"hello\n").contains("line 1"));
+        assert!(yaml_err("a: [1, 2\n").contains("line 1"));
+        assert!(yaml_err("a: 1\n...\nb: 2\n").contains("line 3"));
+        assert!(yaml_err("a: 1\na: 2\n").contains("line 2"));
+        assert!(yaml_err("a:\n    b: 1\n  c: 2\n").contains("line 3"));
+    }
+
+    #[test]
+    fn plain_scalar_brackets_do_not_swallow_keys() {
+        assert_eq!(
+            docs_repr("plain_bracket: echo [hello\nplain_brace: echo {world\nseq_plain:\n  - echo [item\n  - [1, 2\n    ]\n  - env: {\n      K: \"v [\"\n    }\n"),
+            "[{'plain_bracket': 'echo [hello', 'plain_brace': 'echo {world', 'seq_plain': ['echo [item', [1, 2], {'env': {'K': 'v ['}}]}]"
+        );
+    }
+
+    #[test]
+    fn bom_apostrophes_and_ambiguous_colons() {
+        assert_eq!(
+            docs_repr("\u{feff}msg: don't stop # trailing comment\ndon't: 1\nquoted_single: 'it''s # not a comment'\nflow_items: [don't, won't, 'can''t # keep', 'x']\nquoted_colon: \"a: b: c\"\nsingle_colon: 'x: y: z'\nblock_colon: |\n  echo a: b\n"),
+            "[{'msg': \"don't stop\", \"don't\": 1, 'quoted_single': \"it's # not a comment\", 'flow_items': [\"don't\", \"won't\", \"can't # keep\", 'x'], 'quoted_colon': 'a: b: c', 'single_colon': 'x: y: z', 'block_colon': 'echo a: b\\n'}]"
+        );
+        yaml_err("a: b: c\n");
+        yaml_err("items:\n  - a: b: c\n");
+        yaml_err("items: [a: b]\n");
+        yaml_err("obj: {a: b: c}\n");
+    }
+
+    #[test]
+    fn block_scalar_inside_sequence_mapping_items() {
+        assert_eq!(
+            docs_repr("items:\n  - name: first\n    script: |\n      echo one\n      echo two\n  - script: |\n      echo alpha\n      echo beta\n    name: second\n  - script: >-\n      line1\n      line2\n  - |\n    raw seq scalar\n  - empty: |\n  - tail: ok\n"),
+            "[{'items': [{'name': 'first', 'script': 'echo one\\necho two\\n'}, {'script': 'echo alpha\\necho beta\\n', 'name': 'second'}, {'script': 'line1 line2'}, 'raw seq scalar\\n', {'empty': ''}, {'tail': 'ok'}]}]"
+        );
+        yaml_err("items:\n  - script: |\n      ok\n    bad: &anc 1\n");
+        yaml_err("items:\n  - script: |\n      ok\n    bad: a: b\n");
+    }
+
 }

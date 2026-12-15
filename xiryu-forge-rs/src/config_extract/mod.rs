@@ -1,5 +1,5 @@
 //! Infrastructure configuration extractors (`compose`, `k8s`, `terraform`) lowering to `.dsl`.
-//! Mirrors `xiryu-forge/config_extract.py` 1-to-1 with zero external dependencies.
+//! Canonical implementation (ported from the pure-Python `config_extract.py`, deleted in Issue #137 P2a); zero external dependencies.
 
 pub mod cidr;
 pub mod compose_k8s;
@@ -706,6 +706,60 @@ mod tests {
         assert_eq!(dsl_ident("Web-API.1").unwrap(), "web_api_1");
         assert_eq!(dsl_ident("---").unwrap(), "item");
         assert!(dsl_ident("bad\nname").is_err());
+    }
+
+    // Ported from the deleted Python-internal `_dsl_ident` / `_sanitize_comment` / `_DB_PORTS` tests
+    // (tests/test_config_extract.py, IdentifierSanitizerTest and TerraformExtractorTest, Issue #137 P2a).
+    #[test]
+    fn dsl_ident_python_cases_and_reserved_keywords() {
+        assert_eq!(dsl_ident("Web-API.v2").unwrap(), "web_api_v2");
+        assert_eq!(dsl_ident("123app").unwrap(), "n_123app");
+        assert_eq!(dsl_ident("---").unwrap(), "item");
+        assert_eq!(dsl_ident("Web-API").unwrap(), dsl_ident("Web-API").unwrap());
+        for kw in [
+            "and", "or", "not", "true", "false", "next", "unchanged", "state", "flags", "var", "int",
+            "assume", "init", "pool", "queue", "bag", "forall", "exists", "count", "enqueue",
+            "dequeue", "drop", "duplicate", "when", "set", "clear",
+        ] {
+            let ident = dsl_ident(kw).unwrap();
+            assert_ne!(ident, kw);
+            let b = ident.as_bytes();
+            assert!(b[0] == b'_' || b[0].is_ascii_lowercase(), "{ident}");
+            assert!(
+                b.iter().all(|c| *c == b'_' || c.is_ascii_lowercase() || c.is_ascii_digit()),
+                "{ident}"
+            );
+        }
+    }
+
+    #[test]
+    fn dsl_ident_rejects_control_chars_and_sanitize_comment_flattens_them() {
+        for bad in ["web\nassume false", "web\rassume false", "web\x00x", "web\t1"] {
+            assert!(dsl_ident(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(sanitize_comment("ok\nassume false\r\t!"), "ok assume false !");
+    }
+
+    #[test]
+    fn db_ports_match_the_documented_set() {
+        let mut ports = DB_PORTS.to_vec();
+        ports.sort_unstable();
+        let mut expected = vec![5432, 3306, 1433, 1521, 27017, 6379, 9042, 9200, 11211, 5984, 26257];
+        expected.sort_unstable();
+        assert_eq!(ports, expected);
+    }
+
+    // Python `_cidr_list_is_public("0.0.0.0/0")` (a string, not a list) failed closed; in Rust the list
+    // check sits in the callers, so the same input is checked through the Terraform extractor.
+    #[test]
+    fn non_list_cidr_field_fails_closed() {
+        let plan = r#"{"planned_values": {"root_module": {"resources": [{
+            "address": "aws_security_group.bad", "mode": "managed", "type": "aws_security_group",
+            "name": "bad", "values": {"ingress": [{"from_port": 443, "to_port": 443,
+            "protocol": "tcp", "cidr_blocks": "0.0.0.0/0"}]}}]}}}"#;
+        let err = extract_config_with_warnings(plan, "terraform", "plan.json", 4, false, &[])
+            .expect_err("a string `cidr_blocks` must fail closed");
+        assert!(err.0.contains("must be a list"), "{}", err.0);
     }
 
     #[test]
