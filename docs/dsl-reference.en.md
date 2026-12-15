@@ -44,8 +44,9 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
 * `action <name>(k in m): <guard> => <effect>` — An indexed action: one action per key of map/set `m`, shown as
   `name(key)`; inside it `m[k]` (and `n[k]` for a map with exactly the same keys) is that key's cell, and the automatic
   frame works per instance. One parameter; naming an indexed action in `fair` / `weak_fair` / `strong_fair` is a spec
-  error. A spec with a map is rejected before any CNF is built when one transition would need more than 250,000
-  clauses (the message shows the estimate's parts). `check`, `trace check`, `meta`, `structure`, `refine` and `conformance` support
+  error. A spec with a map is rejected before any CNF is built when the estimated clauses of one transition exceed
+  250,000 (the message shows the estimate's parts; the estimate is conservative and can exceed the clauses actually
+  emitted). `check`, `trace check`, `meta`, `structure`, `refine` and `conformance` support
   maps (`meta` mutates source lines: one `[guard -> true]` per indexed-action declaration, never a `map` / `set` line;
   `--check-reachability` reports each instance `name(key)`; `structure --actions` / `--symmetry` name instances and
   cells publicly, e.g. `lock(alice)`, `m[alice]`; `conformance` uses public names on the stdio protocol, in
