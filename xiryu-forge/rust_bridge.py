@@ -648,11 +648,20 @@ def _invoke_forge(
             raise
         if not raw_line:
             _WORKER = None
+            # Let a worker that ended by itself report its own exit code (exit 2: the memory cap of
+            # xiryu-forge-rs/src/mem_cap.rs) before `_close_proc_now` kills whatever is left.
+            try:
+                proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                pass
             _close_proc_now(proc, worker_tmpdir)
             rc_err = proc.returncode if proc.returncode is not None else -1
 
     if not raw_line:
-        raise ToolError(runner._abnormal("xiryu-forge", rc_err if rc_err is not None else -1, "persistent worker EOF"))
+        detail = "persistent worker EOF"
+        if rc_err == 2:
+            detail += " (exit 2: over the native memory limit XIRYU_MAX_MEMORY_MB, or a startup error)"
+        raise ToolError(runner._abnormal("xiryu-forge", rc_err if rc_err is not None else -1, detail))
 
     try:
         line_str = raw_line.decode("utf-8").strip()

@@ -35,8 +35,9 @@ pub(crate) const MAX_PROPERTY_CLAUSES: u64 = 4_000_000;
 /// where it is built: literals and connectives, lowered comparisons (an `int` equality is one
 /// implication per value), `unchanged(...)`, quantifier joins, `count` terms and their references to the
 /// shared copies, and the copies a `count` folds away. Parsing therefore stops before memory fills,
-/// however the nodes are spread over formulas and copies; past the budget only bookkeeping is allocated
-/// (tokens, spare vector capacity, one comparison's value table). A `StateExpr` (`structure` / `refine`
+/// however the nodes are spread over formulas and copies. The budget covers parsing only: the expansion
+/// of shared `count` copies, one-hot and frame constraints, map cells and the CNF are bounded per formula
+/// by the clause limits and in total by the process memory cap (`mem_cap`). A `StateExpr` (`structure` / `refine`
 /// options, a mapping file) has a budget of its own. Calibrated on Linux (release build): specs stopped at
 /// the budget peak at 136 to 413 MiB RSS over six input shapes (about 50 bytes per node at most); the
 /// largest spec of the `--fast` suite builds 29,795 nodes.
@@ -646,6 +647,15 @@ fn neg_raw(node: RawBool) -> RawBool {
     }
 }
 
+/// Nodes `neg_raw(node)` adds: a `Not`, unless it flips a literal or removes a negation.
+fn neg_adds(node: &RawBool) -> u64 {
+    match node {
+        RawBool::Ast(BoolAst::Const(_) | BoolAst::Lit { .. } | BoolAst::ActionTaken { .. } | BoolAst::Not(_))
+        | RawBool::Not(_) => 0,
+        _ => 1,
+    }
+}
+
 fn raw_to_bool_ast(node: RawBool) -> BoolAst {
     match node {
         RawBool::Ast(a) => a,
@@ -950,15 +960,17 @@ fn lower_int_cmp(
                     (true, false) => 1,
                     (false, false) => 0,
                 })?;
-                let ant = RawBool::Ast(BoolAst::Lit {
-                    positive: true,
-                    is_next: o_next,
-                    atom_idx: o_slot,
-                });
+                let ant = || {
+                    RawBool::Ast(BoolAst::Lit {
+                        positive: true,
+                        is_next: o_next,
+                        atom_idx: o_slot,
+                    })
+                };
                 if op == "==" {
                     if let Some(t_slot) = t_slot {
                         clauses.push(RawBool::Imp(
-                            Box::new(ant),
+                            Box::new(ant()),
                             Box::new(RawBool::Ast(BoolAst::Lit {
                                 positive: true,
                                 is_next: t_next,
@@ -974,7 +986,7 @@ fn lower_int_cmp(
                     }
                 } else if let Some(t_slot) = t_slot {
                     clauses.push(RawBool::Imp(
-                        Box::new(ant),
+                        Box::new(ant()),
                         Box::new(RawBool::Ast(BoolAst::Lit {
                             positive: false,
                             is_next: t_next,
@@ -1041,12 +1053,15 @@ fn lower_int_cmp(
                 sat.push(lvi);
             }
         }
-        let conseq = single_var_pred(last_var.0, last_d, &sat, charge)?;
-        if matches!(conseq, RawBool::Ast(BoolAst::Const(true))) {
+        // Every value of the last variable satisfies it: no clause (nothing is built).
+        if sat.len() == last_d.values.len() {
             continue;
         }
-        // The antecedent's literals, its conjunction, and the implication (or negation).
-        charge(prefix_vars.len() as u64 + 2)?;
+        // The antecedent's literals, their conjunction (two or more), and the implication or, when no
+        // value satisfies it, the negation (none when a single literal is flipped).
+        let lits = prefix_vars.len() as u64;
+        let falsified = sat.is_empty();
+        charge(lits + u64::from(lits > 1) + u64::from(!(falsified && lits == 1)))?;
         let ant_lits: Vec<RawBool> = prefix_vars
             .iter()
             .zip(combo.iter())
@@ -1059,13 +1074,14 @@ fn lower_int_cmp(
                 })
             })
             .collect();
-        if matches!(conseq, RawBool::Ast(BoolAst::Const(false))) {
+        if falsified {
             if ant_lits.len() == 1 {
                 parts.push(neg_raw(ant_lits.into_iter().next().unwrap()));
             } else {
                 parts.push(RawBool::Not(Box::new(RawBool::And(ant_lits))));
             }
         } else {
+            let conseq = single_var_pred(last_var.0, last_d, &sat, charge)?;
             let ant = if ant_lits.len() == 1 {
                 ant_lits.into_iter().next().unwrap()
             } else {
@@ -1275,10 +1291,11 @@ impl<'a> ExprParser<'a> {
             let sub_res = self.parse_unary();
             self.depth -= 1;
             let sub = sub_res?;
-            self.charge(1)?;
             if !self.havoc_vars.is_empty() && contains_havoc(&sub) {
+                self.charge(1)?;
                 return Ok(RawBool::Not(Box::new(sub)));
             }
+            self.charge(neg_adds(&sub))?;
             return Ok(neg_raw(sub));
         }
         self.parse_atom()
@@ -1962,9 +1979,9 @@ impl<'a> ExprParser<'a> {
             p.charge(1)?;
             Ok((RawBool::Ast(BoolAst::Const(b)), 1))
         };
-        // A negation per copy and their conjunction.
+        // The negations of the copies and their conjunction.
         let nots = |p: &Self, rem: Vec<RawBool>| -> Result<RawBool, String> {
-            p.charge(rem.len() as u64 + 1)?;
+            p.charge(rem.iter().map(neg_adds).sum::<u64>() + u64::from(rem.len() > 1))?;
             let mut v: Vec<RawBool> = rem.into_iter().map(neg_raw).collect();
             Ok(if v.len() == 1 { v.pop().unwrap() } else { RawBool::And(v) })
         };
@@ -1990,7 +2007,7 @@ impl<'a> ExprParser<'a> {
                 } else {
                     let rem = self.share(rem)?;
                     let (node, size) = self.at_least(rem, &rw, k + 1)?;
-                    self.charge(1)?;
+                    self.charge(neg_adds(&node))?;
                     Ok((neg_raw(node), size))
                 }
             }
@@ -2017,7 +2034,7 @@ impl<'a> ExprParser<'a> {
                     self.charge(rem.len() as u64)?;
                     let (lo, w_lo) = self.at_least(rem.clone(), &rw, k)?;
                     let (hi, w_hi) = self.at_least(rem, &rw, k + 1)?;
-                    self.charge(2)?;
+                    self.charge(1 + neg_adds(&hi))?;
                     Ok((RawBool::And(vec![lo, neg_raw(hi)]), w_lo + w_hi))
                 }
             }
@@ -2026,7 +2043,7 @@ impl<'a> ExprParser<'a> {
                     konst(self, true)
                 } else {
                     let (node, size) = self.desugar_count(rem, rw, "==", k)?;
-                    self.charge(1)?;
+                    self.charge(neg_adds(&node))?;
                     Ok((neg_raw(node), size))
                 }
             }
@@ -2155,7 +2172,7 @@ impl<'a> ExprParser<'a> {
                     self.next_vars.insert(rhs_name.clone());
                 }
                 // Two literals, their equivalence, and its negation for `!=`.
-                self.charge(4)?;
+                self.charge(3 + u64::from(op == "!="))?;
                 let l_lit = RawBool::Ast(BoolAst::Lit {
                     positive: true,
                     is_next,
@@ -2236,8 +2253,10 @@ impl<'a> ExprParser<'a> {
                     if rhs_is_next {
                         self.next_vars.insert(rhs_name.clone());
                     }
-                    // A conjunction of two literals per value, their disjunction, and its negation.
-                    self.charge(3 * decl.atom_slots.len() as u64 + 2)?;
+                    // A conjunction of two literals per value, their disjunction (two or more values), and its
+                    // negation for `!=`.
+                    let k = decl.atom_slots.len() as u64;
+                    self.charge(3 * k + u64::from(k > 1) + u64::from(op == "!="))?;
                     let pairs: Vec<RawBool> = decl
                         .atom_slots
                         .iter()
@@ -5055,6 +5074,37 @@ mod tests {
     }
 
     #[test]
+    fn node_budget_charges_exactly_the_nodes_built() {
+        // Without `count` (which folds and shares copies) and without constant consequences, the charged
+        // nodes are the nodes of the result: `ast_nodes` of the expanded formula.
+        let decls = "var x\nvar y\nenum e = a | b | c\nenum f = a | b | c\nint i 0..3\nint j 0..3\nint k 0..1\n\
+                     map m : 1..3 -> 0..2\n";
+        let forbids = [
+            "x == y", "x != y", "e == f", "e != f", "not x", "not (x and y)", "not not x", "x -> y", "x <-> y",
+            "e == a", "e != a", "i == j", "i != j", "i < j", "i + j == 3", "i + k == j", "not (i + k < j)",
+            "forall(q in m: m[q] == i)", "exists(q in m: m[q] != 1 or x)", "not exists(q in m: x and m[q] > 0)",
+        ];
+        for expr in forbids {
+            let spec = parse_xry_spec(&bmc(&format!("{decls}forbid {expr}\n"))).unwrap();
+            assert_eq!(LAST_NODES.with(std::cell::Cell::get), ast_nodes(&spec.forbids[0]), "{expr}");
+        }
+        for expr in ["unchanged(x, e, i)", "unchanged(m)", "next.x == x and next.i == i + 0", "next.e != e"] {
+            let spec = parse_xry_spec(&bmc(&format!("{decls}trans {expr}\nforbid false\n"))).unwrap();
+            let built = ast_nodes(&spec.transitions[0]) + 1; // + `forbid false`
+            assert_eq!(LAST_NODES.with(std::cell::Cell::get), built, "{expr}");
+        }
+        // Codex final review (finding 6): five formulas of 100 Boolean equalities in 4,096 copies are
+        // 6,165,125 nodes, under the budget, so the parse reaches the undeclared name on line 11.
+        let body = vec!["x == y"; 100].join(" and ");
+        let text = format!(
+            "mode bmc\nsteps 1\nset s : 1..64\nvar x\nvar y\n{}forbid missing\n",
+            format!("forbid count(i in s: forall(j in s: {body})) >= 0\n").repeat(5)
+        );
+        assert_eq!(err(&text), "line 11: Undeclared variable 'missing' in 'missing'");
+        assert_eq!(nodes_of(&text.replace("forbid missing\n", "")), 6_165_125);
+    }
+
+    #[test]
     fn node_budget_both_sides() {
         assert_eq!(MAX_SPEC_NODES, 8_000_000);
         // The budget is for the whole spec: three formulas of 2,400,385 nodes and 21 of 37,569 (each far under
@@ -5104,6 +5154,13 @@ mod tests {
             );
             assert_eq!(err(&text), over, "{kw}");
         }
+        // Codex final review (finding 7, documented): a rule (65) and a `trans` (451) are each within the room left by
+        // S = 249,502, but not together; their sum is compared after the last `trans`, so a later `trans` error
+        // comes first, and without it the estimate's error.
+        let mixed = "mode bmc\nsteps 1\nset s : 1..64\nint n 0..499\nint p 0..499\nrule forall(i in s: true)\n\
+                     trans forall(j in t: true)\ntrans missing\nset t : 1..450\nforbid false\n";
+        assert_eq!(err(mixed), "line 8: Undeclared variable 'missing' in 'missing'");
+        assert!(err(&mixed.replace("trans missing\n", "")).contains("S=249502 value exclusivity"));
         // Rules are still added after the `trans` lines (as `bmc_compiler.py`), so the stop points and messages of
         // specs that fit are unchanged: `map_estimate_small_limits_match_fixture` (limit 42 stops at the `trans`
         // with B = 20, not at the rule before it).

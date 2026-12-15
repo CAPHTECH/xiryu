@@ -208,7 +208,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `domain list`, `domain init`, `domain extract`, `domain sql-extract` | 完了 | | エラー | | | |
 <!-- exit-codes:end -->
 
-`trace check --expect-violation` は 0 と 1 を入れ替えます（`INVALID_TRACE` は 5 のまま）。コマンドライン引数の誤りはどのコマンドでも終了コード 2 です。Unix では、ネイティブバイナリは、委譲した `xiryu.py` がシグナル N で終了した場合に終了コード `128 + N` を返します。ネイティブプロセスに送られた SIGTERM・SIGINT・SIGHUP はその子プロセスに転送され、ネイティブプロセスも同じシグナルで終了するので、`kill -TERM <ネイティブの PID>` はシェル上で 143 になり、`xiryu.py` は残りません。Windows ではネイティブバイナリが子プロセスを Job Object（閉じると終了させる設定）に入れ、ネイティブプロセスの終了とともに子プロセスも終了させます。ただしこれはベストエフォートです。Job Object を作れない場合や子プロセスを割り当てられない場合（例: ネイティブプロセスがそれを許さない Job の中で動いている）は、子プロセスは Job Object なしで動き、ネイティブプロセスが `taskkill /F` などで強制終了されると残ることがあります。
+`trace check --expect-violation` は 0 と 1 を入れ替えます（`INVALID_TRACE` は 5 のまま）。コマンドライン引数の誤りはどのコマンドでも終了コード 2 です。ネイティブの `xiryu` と `xiryu-forge` はメモリ上限で止まり、異常終了しません。確保したヒープが `XIRYU_MAX_MEMORY_MB` MiB（既定 4096、`0` で上限なし）を超える確保は、判定を出す前に `[xiryu] ERROR: memory limit of 4096 MiB exceeded; no verdict` を出して終了コード 2 で終わります（カーネルと `xiryu-tt` には上限をかけません）。正当に大きな仕様では値を上げてください。多くの場合はそれより先に、[docs/dsl-reference.en.md](docs/dsl-reference.en.md) の構文解析時の上限で `SPEC ERROR` になります。Unix では、ネイティブバイナリは、委譲した `xiryu.py` がシグナル N で終了した場合に終了コード `128 + N` を返します。ネイティブプロセスに送られた SIGTERM・SIGINT・SIGHUP はその子プロセスに転送され、ネイティブプロセスも同じシグナルで終了するので、`kill -TERM <ネイティブの PID>` はシェル上で 143 になり、`xiryu.py` は残りません。Windows ではネイティブバイナリが子プロセスを Job Object（閉じると終了させる設定）に入れ、ネイティブプロセスの終了とともに子プロセスも終了させます。ただしこれはベストエフォートです。Job Object を作れない場合や子プロセスを割り当てられない場合（例: ネイティブプロセスがそれを許さない Job の中で動いている）は、子プロセスは Job Object なしで動き、ネイティブプロセスが `taskkill /F` などで強制終了されると残ることがあります。
 
 ## CI ガード: `xiryu guard` と GitHub Action
 
