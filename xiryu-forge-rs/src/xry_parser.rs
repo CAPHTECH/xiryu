@@ -4457,10 +4457,15 @@ mod tests {
 
     #[test]
     fn expr_depth_limit_admits_parse_cnf_and_drop_on_a_small_stack() {
-        // At the limit, parsing, CNF building and dropping the AST recurse at most a few hundred
-        // levels: they run on a 1 MiB thread (the main-thread stack on Windows), here unoptimized.
+        // At the limit, parsing, CNF building and dropping the AST recurse at most a few hundred levels.
+        // The product parses on the main thread of `xiryu` (8 MiB: the Linux and macOS default, and
+        // `/STACK:8388608` in .cargo/config.toml for Windows MSVC) or on the 64 MiB command thread of
+        // `xiryu-forge`. Measured for the deepest case here (`quant_forbid`): 239 KiB optimized, 1,069 KiB
+        // unoptimized. This guard keeps a margin of about 2x over those measurements, far below 8 MiB,
+        // so growth of the parser's frames shows up here first: 512 KiB optimized, 2 MiB unoptimized.
+        let stack = if cfg!(debug_assertions) { 2 << 20 } else { 512 << 10 };
         std::thread::Builder::new()
-            .stack_size(1 << 20)
+            .stack_size(stack)
             .spawn(|| {
                 for (name, text, _, cnf) in depth_specs(MAX_EXPR_DEPTH) {
                     let spec = parse_xry_spec(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
