@@ -22,7 +22,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import CLI, REPO, requires_cadical, requires_kernel, run_cli
+from helpers import CLI, REPO, requires_cadical, requires_kernel, run_cli, run_xiryu
 
 FORGE_DIR = REPO / "xiryu-forge"
 if str(FORGE_DIR) not in sys.path:
@@ -279,7 +279,7 @@ class ScopeContractUnitTest(unittest.TestCase):
         trace = json.dumps({"steps": [{"state": {"a": True}}, {"state": {"a": True}, "action": "step"}]})
         with tempfile.TemporaryDirectory() as tmp:
             sp, tp = _write(tmp, "s.xry", spec), _write(tmp, "t.json", trace)
-            proc = run_cli("trace", "check", "--no-check-init", "--json", sp, tp)
+            proc = run_xiryu("trace", "check", "--no-check-init", "--json", sp, tp)
             self.assertEqual(proc.returncode, 1, proc.stderr)
             doc = json.loads(proc.stdout)
             self.assertEqual((doc["status"], doc["check_init"]), ("PROPERTY_VIOLATED", False))
@@ -288,7 +288,7 @@ class ScopeContractUnitTest(unittest.TestCase):
             self.assertIn("not a proof", doc["scope"])
             self.assertTrue(doc["unmodeled"].startswith("whether the first state satisfies init"), doc["unmodeled"])
             # Same trace with init checked is rejected outright (not a run of the spec).
-            self.assertEqual(run_cli("trace", "check", "--json", sp, tp).returncode, 5)
+            self.assertEqual(run_xiryu("trace", "check", "--json", sp, tp).returncode, 5)
         for status in ("CONFORMS", "PROPERTY_VIOLATED"):
             with self.subTest(status=status):
                 checked, _ = ao.trace_scope_contract({"status": status, "steps": [1], "check_init": True})
@@ -377,7 +377,7 @@ class CheckCliContractTest(unittest.TestCase):
             reps = []
             for label, out in (("diff", diff.stdout), ("full", full.stdout)):
                 cex = _write(tmp, f"{label}.txt", out)
-                proc = run_cli("trace", "check", "--from-cex", "--json", spec, cex)
+                proc = run_xiryu("trace", "check", "--from-cex", "--json", spec, cex)
                 self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
                 reps.append(json.loads(proc.stdout))
             self.assertEqual(reps[0], reps[1])
@@ -389,7 +389,7 @@ class CheckCliContractTest(unittest.TestCase):
                 out = run_cli("check", rel).stdout
                 self.assertIn("Step 2: (no change)", out)
                 self.assertIn("---> Step 4 equals Step 1", out)
-                proc = run_cli("trace", "check", "--from-cex", rel, _write(tmp, "c.txt", out))
+                proc = run_xiryu("trace", "check", "--from-cex", rel, _write(tmp, "c.txt", out))
                 self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
                 self.assertIn("liveness=violated", proc.stdout)
         with tempfile.TemporaryDirectory() as tmp:
@@ -498,20 +498,20 @@ class CompactJsonTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             spec = _write(tmp, "multi.xry", MULTI_SPEC)
             cex = _write(tmp, "cex.txt", run_cli("check", spec).stdout)
-            proc = run_cli("trace", "check", "--from-cex", "--json", spec, cex)
+            proc = run_xiryu("trace", "check", "--from-cex", "--json", spec, cex)
             self.assertEqual(proc.returncode, 1, proc.stderr)
             doc = _assert_compact(self, proc.stdout)
             self.assertEqual(doc["schema"], trace_check.SCHEMA_VERSION)
             self.assertEqual(list(doc)[-2:], ["scope", "unmodeled"])
             self.assertIn("not a proof", doc["scope"])
             pretty = Path(tmp) / "p.json"
-            proc2 = run_cli("trace", "check", "--from-cex", "--json-out", str(pretty), spec, cex)
+            proc2 = run_xiryu("trace", "check", "--from-cex", "--json-out", str(pretty), spec, cex)
             self.assertTrue(proc2.stdout.startswith("[trace] Result: PROPERTY_VIOLATED"))
             text = pretty.read_text(encoding="utf-8")
             self.assertEqual(text, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
             # INVALID_TRACE (exit 5) also carries the contract
             broken = _write(tmp, "broken.txt", Path(cex).read_text(encoding="utf-8").replace("Step 3: st==done, !lock", "Step 3: st==done"))
-            proc3 = run_cli("trace", "check", "--from-cex", "--json", spec, broken)
+            proc3 = run_xiryu("trace", "check", "--from-cex", "--json", spec, broken)
             self.assertEqual(proc3.returncode, 5)
             doc3 = _assert_compact(self, proc3.stdout)
             self.assertTrue(doc3["scope"].startswith("not a proof"), doc3["scope"])
@@ -530,7 +530,7 @@ class Issue75CheckJsonTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             spec = _write(tmp, "bad_ann.xry", self.BAD_ANNOTATION)
             cex = _write(tmp, "cex.txt", run_cli("check", spec).stdout)
-            replay = run_cli("trace", "check", "--from-cex", spec, cex)
+            replay = run_xiryu("trace", "check", "--from-cex", spec, cex)
             self.assertEqual(replay.returncode, 2, replay.stderr)
             self.assertIn("ANNOTATION ERROR", replay.stderr)  # the premise: the fix loop stops here
             proc = run_cli("check", "--json", spec)
@@ -648,7 +648,7 @@ class CheckJsonOutArgparseErrorTest(unittest.TestCase):
             self.assertEqual(p.returncode, 2, p.stderr)
             self.assertEqual(spec.read_text(encoding="utf-8"), VERIFIED_BMC)
             stale = self._stale(root)
-            p = subprocess.run([sys.executable, str(CLI), "trace", "check", "--json-out", "st.json", "--bogus"],
+            p = subprocess.run([str(_native_xiryu()), "trace", "check", "--json-out", "st.json", "--bogus"],
                                cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=120)
             self.assertEqual(p.returncode, 2, p.stderr)
             self.assertTrue(stale.exists())

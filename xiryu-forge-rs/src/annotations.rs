@@ -503,7 +503,7 @@ fn nt_normpath(path: &str) -> String {
 }
 
 /// `posixpath.normpath(p)`.
-fn posix_normpath(path: &str) -> String {
+pub(crate) fn posix_normpath(path: &str) -> String {
     if path.is_empty() {
         return ".".to_owned();
     }

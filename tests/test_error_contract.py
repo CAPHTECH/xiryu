@@ -349,22 +349,20 @@ class DispatchFailClosedTest(unittest.TestCase):
 
 
 class TraceUnexpectedExceptionTest(unittest.TestCase):
-    """Issue #67: an unexpected exception in serial `trace refine`, `trace check` or `trace attest` is an ERROR
-    (exit 2, no verdict), not a traceback whose exit 1 reads as REFINEMENT_VIOLATED / PROPERTY_VIOLATED."""
+    """Issue #67: an unexpected exception in serial `trace refine` or `trace attest` is an ERROR (exit 2, no
+    verdict), not a traceback whose exit 1 reads as REFINEMENT_VIOLATED. (`trace check` is native since Issue #137
+    P4b: `test_native_trace_check_resource_limit_exits_2` below.)"""
 
     TR = EXAMPLES / "trace_refine"
     SA = EXAMPLES / "source_attest"
 
     def cases(self):
         import source_attest
-        import trace_check
         import trace_refine
 
         return (
             ("trace refine", ["trace", "refine", str(self.TR / "approval.xry"), str(self.TR / "obs.toml"),
                               str(self.TR / "good.json")], mock.patch.object(trace_refine, "check_traces")),
-            ("trace check", ["trace", "check", str(self.TR / "approval.xry"), str(self.TR / "good.json")],
-             mock.patch.object(trace_check, "check_trace")),
             ("trace attest", ["trace", "attest", str(self.SA / "order.xry"), str(self.SA / "obs.toml"),
                               str(self.SA / "trace.json"), "--lcov", str(self.SA / "mock.lcov")],
              mock.patch.object(source_attest, "attest")),
@@ -383,6 +381,31 @@ class TraceUnexpectedExceptionTest(unittest.TestCase):
                     self.assertEqual(len(err.splitlines()), 1, err)
                     self.assertTrue(err.startswith(f"[xiryu] ERROR: {name}: {label}"), err)
                     self.assertIn("no verdict", err)
+
+    def test_native_trace_check_resource_limit_exits_2(self):
+        """The native `trace check` (Issue #137 P4b) in the reduced form of the cases above: no function can be
+        patched in the binary, so the memory cap (`XIRYU_MAX_MEMORY_MB`, Issue #136) stands in for MemoryError.
+        The run is one `[xiryu] ERROR ...; no verdict` line, exit 2, nothing on stdout."""
+        from native_cli import native_xiryu
+
+        with tempfile.TemporaryDirectory() as td:
+            spec = Path(td) / "s.xry"
+            spec.write_text("mode bmc\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid x\n", encoding="utf-8")
+            trace = Path(td) / "t.json"
+            steps = ", ".join('{"state": {"x": false}}' for _ in range(50_000))
+            trace.write_text('{"steps": [' + steps + "]}", encoding="utf-8")
+            env = {**os.environ, "XIRYU_MAX_MEMORY_MB": "1"}
+            for argv in (["trace", "check", str(spec), str(trace)], ["trace", "check", "--json", str(spec), str(trace)]):
+                with self.subTest(argv=argv[:3]):
+                    p = subprocess.run([str(native_xiryu()), *argv], capture_output=True, text=True, encoding="utf-8",
+                                       env=env, timeout=120)
+                    self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+                    self.assertEqual(p.stderr, "[xiryu] ERROR: memory limit of 1 MiB exceeded; no verdict\n")
+            # Without the cap the same run has a verdict (the cap, not the input, stopped it).
+            p = subprocess.run([str(native_xiryu()), "trace", "check", str(spec), str(trace)], capture_output=True,
+                               text=True, encoding="utf-8", timeout=120)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("[trace] Result: CONFORMS", p.stdout)
 
     def test_reported_errors_pass_through(self):
         import runner
@@ -445,18 +468,11 @@ class FailClosedCrashTest(ErrorAssertions):
                 ("runner", "verify_text", ["check", "--json", str(spec)]),
                 ("runner", "verify_text", ["check", "--json-out", str(Path(td) / "o.json"), str(spec)]),
                 ("runner", "verify_text", ["check", str(spec)]),
-                ("bmc_compiler", "parse_resolved", ["trace", "check", str(spec), str(trace)]),
             )
             for module, attr, argv in cases:
                 for exc in ("MemoryError", "RecursionError", "ValueError", "KeyError"):
                     with self.subTest(argv=argv[:2], exc=exc):
                         p = self.run_with(module, attr, exc, argv)
-                        if argv[0] == "trace" and exc in ("ValueError", "KeyError"):
-                            # trace check reports an exception of the spec parser as a SPEC ERROR (exit 2).
-                            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-                            self.assertEqual(p.stderr.strip().splitlines(),
-                                             [f"[xiryu] SPEC ERROR: malformed spec ({exc}: {'injected' if exc == 'ValueError' else repr('injected')})"])
-                            continue
                         self.assert_error(p, exc)
                         self.assertIn("no verdict", p.stderr)
 

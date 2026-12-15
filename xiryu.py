@@ -1135,20 +1135,10 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.cmd == "trace":
         if args.trace_cmd == "check":
-            import trace_check
-
-            fmt = "jsonl" if args.jsonl else ("cex" if args.from_cex else "json")
-            sys.exit(
-                trace_check.run_trace_check_cli(
-                    args.spec,
-                    args.trace,
-                    fmt=fmt,
-                    json_out=args.json_out,
-                    expect_violation=bool(args.expect_violation),
-                    check_init=not bool(args.no_check_init),
-                    json_compact=bool(args.json_compact),
-                )
-            )
+            # Native since Issue #137 P4b: the `xiryu` binary runs `trace check` itself (also as `trace -- check`)
+            # and hands xiryu.py only the `trace` lines argparse rejects or answers with help, so the parser above
+            # keeps its usage text and this branch is reached only by running `python3 xiryu.py trace check`.
+            raise XiryuError("`trace check` runs in the native xiryu binary (xiryu-forge-rs); xiryu.py no longer runs it")
         elif args.trace_cmd == "refine":
             import trace_refine
 

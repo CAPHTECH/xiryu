@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import requires_cadical, requires_kernel, result_line, run_cli
+from helpers import requires_cadical, requires_kernel, result_line, run_cli, run_xiryu
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "xiryu-forge"))
 import bmc_compiler as bc  # noqa: E402
@@ -599,7 +599,7 @@ class EndToEndTest(unittest.TestCase):
             spec.write_text(bad)
             cex = Path(tmp) / "cex.txt"
             cex.write_text(run_cli("check", str(spec)).stdout)
-            r = run_cli("trace", "check", str(spec), "--from-cex", str(cex))
+            r = run_xiryu("trace", "check", str(spec), "--from-cex", str(cex))
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("PROPERTY_VIOLATED", r.stdout)
             rec = json.loads(run_cli("check", "--json", str(spec)).stdout)["results"][0]
@@ -613,7 +613,7 @@ class EndToEndTest(unittest.TestCase):
                      {"state": state("alice", "bob")}]
             tj = Path(tmp) / "t.json"
             tj.write_text(json.dumps({"steps": steps}))
-            r = run_cli("trace", "check", "--json", str(spec), str(tj))
+            r = run_xiryu("trace", "check", "--json", str(spec), str(tj))
             rep = json.loads(r.stdout)
             self.assertEqual(rep["status"], "PROPERTY_VIOLATED", r.stdout + r.stderr)
             self.assertEqual([s["action"] for s in rep["steps"]], [None, "lock(alice)", "lock(bob)"])
@@ -621,19 +621,19 @@ class EndToEndTest(unittest.TestCase):
             # A wrong explicit action: the diagnostic names the instance publicly.
             steps[2]["action"] = "lock(carol)"
             tj.write_text(json.dumps({"steps": steps}))
-            r = run_cli("trace", "check", str(spec), str(tj))
+            r = run_xiryu("trace", "check", str(spec), str(tj))
             self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
             self.assertIn("`lock(carol)` effect", r.stdout)
             # Internal names are not names of the spec, for states and actions alike.
             steps[2]["action"] = "@a0.2"
             tj.write_text(json.dumps({"steps": steps}))
-            r = run_cli("trace", "check", str(spec), str(tj))
+            r = run_xiryu("trace", "check", str(spec), str(tj))
             self.assertEqual(r.returncode, 2)
             self.assertIn("undeclared action '@a0.2'", r.stderr)
             del steps[2]["action"]
             steps[0]["state"]["@0.0"] = steps[0]["state"].pop("locked[alice]")
             tj.write_text(json.dumps({"steps": steps}))
-            r = run_cli("trace", "check", str(spec), str(tj))
+            r = run_xiryu("trace", "check", str(spec), str(tj))
             self.assertEqual(r.returncode, 2)
             self.assertIn("undeclared variable '@0.0'", r.stderr)
 
@@ -662,7 +662,7 @@ class EndToEndTest(unittest.TestCase):
             spec.write_text(bmc("set m : a\nforbid m[a]\n", 1))
             cex = Path(tmp) / "cex.txt"
             cex.write_text("Counterexample Trace:\nStep 0: @0.0\n")
-            r = run_cli("trace", "check", str(spec), "--from-cex", str(cex))
+            r = run_xiryu("trace", "check", str(spec), "--from-cex", str(cex))
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
             self.assertIn("[xiryu] ERROR: '@0.0' is an internal name", r.stdout + r.stderr)
             self.assertNotIn("m[a]", r.stdout + r.stderr)

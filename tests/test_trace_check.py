@@ -1,4 +1,7 @@
-"""Tests for pure-Python `.xry` trace conformance checker (`xiryu.py trace check`)."""
+"""Tests for the `.xry` trace conformance checker: `xiryu trace check` (native since Issue #137 P4b; the command
+line tests run the native binary) and the pure-Python `trace_check` module that `check --json` still replays
+counterexamples with (the in-process tests). tests/golden/trace.*.json pins the native output to what the Python
+implementation printed."""
 from __future__ import annotations
 
 import json
@@ -15,7 +18,8 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import CLI, REPO
+from helpers import REPO
+from native_cli import native_xiryu
 
 FORGE_DIR = REPO / "xiryu-forge"
 if str(FORGE_DIR) not in sys.path:
@@ -57,7 +61,7 @@ def _run_trace_cli(
             trace_arg = str(tp)
 
         return subprocess.run(
-            [sys.executable, str(CLI), "trace", "check", spec_arg, trace_arg, *extra_args],
+            [str(native_xiryu()), "trace", "check", spec_arg, trace_arg, *extra_args],
             cwd=str(REPO),
             input=stdin_bytes,
             capture_output=True,
@@ -915,7 +919,7 @@ class PrivateApiAndFaultInjectionTest(unittest.TestCase):
 
 
 class AnnotationIntegrationTest(unittest.TestCase):
-    """Acceptance tests for Issue #13: integrating `annotation_reader` into `xiryu.py trace check`."""
+    """Acceptance tests for Issue #13: integrating `annotation_reader` into `xiryu trace check`."""
 
     def test_included_property_annotations_appear_in_json_and_text_output(self):
         with tempfile.TemporaryDirectory() as tmp:

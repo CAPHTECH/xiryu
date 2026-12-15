@@ -35,7 +35,8 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import EXAMPLES, KERNEL_BIN, REPO, TT_BIN, cadical_path, requires_cadical, requires_kernel, run_cli
+from helpers import (EXAMPLES, KERNEL_BIN, REPO, TT_BIN, cadical_path, requires_cadical, requires_kernel, run_cli,
+                     run_xiryu)
 
 FORGE_DIR = REPO / "xiryu-forge"
 if str(FORGE_DIR) not in sys.path:
@@ -111,7 +112,8 @@ def xiryu_py_tree() -> set[str]:
 
 def cli_tree(native: Path) -> set[str]:
     """The subcommands of the `xiryu` CLI: the native `--help` / `domain --help`, and the `trace` subcommands from
-    `xiryu.py trace --help` (the native binary delegates `trace` whole and has no usage text for it)."""
+    `xiryu.py trace --help` (the native binary runs `trace check` itself but delegates the `trace` group's help and
+    usage errors, so it has no usage text for the group)."""
     def h(*a: str) -> str:
         if a == ("trace",):
             return run_cli("trace", "--help").stdout
@@ -134,13 +136,23 @@ def _argv_command(argv: list[str]) -> str:
     return " ".join(words[:2]) if words and words[0] in ("domain", "trace") else (words[0] if words else "")
 
 
+# Subcommands xiryu.py keeps only as usage text: the native binary runs them, but hands xiryu.py the lines of their
+# group that argparse answers with help or rejects (`xiryu trace --help` lists `check`), and xiryu.py refuses to run
+# them (exit 2; `test_usage_only_commands_do_not_run_in_xiryu_py`). Issue #137 P4b.
+PY_USAGE_ONLY = {"trace check"}
+
+
 def delegation_problems(rows: dict[str, str], probe_map: dict[str, "Probe"], py_tree: set[str]) -> list[str]:
     """`xiryu.py` hosts exactly what the delegated rows hand to it (Issue #137 P2b): each delegated row's argv names
-    a command of `xiryu.py --help`, and every command there is the target of a delegated row."""
+    a command of `xiryu.py --help`, and every command there but the usage-only ones is the target of a delegated
+    row; a usage-only command is documented native."""
     targets = {_argv_command(probe_map[c].delegated_argv or probe_map[c].argv)
                for c, m in rows.items() if m == "delegated" and c in probe_map}
+    native = {_argv_command(probe_map[c].argv) for c, m in rows.items() if m == "native" and c in probe_map}
     problems = [f"delegated target {t!r} is not a xiryu.py subcommand" for t in sorted(targets - py_tree)]
-    problems += [f"xiryu.py subcommand {t!r} is the target of no delegated row" for t in sorted(py_tree - targets)]
+    problems += [f"xiryu.py subcommand {t!r} is the target of no delegated row"
+                 for t in sorted(py_tree - targets - PY_USAGE_ONLY)]
+    problems += [f"usage-only xiryu.py subcommand {t!r} is not a native row" for t in sorted(PY_USAGE_ONLY - native)]
     return problems
 
 
@@ -249,6 +261,8 @@ sys.stderr.write({STUB_ERR!r})
 sys.exit({STUB_EXIT})
 """
 _SPEC = "mode bmc\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid x\n"
+# A trace of _SPEC that conforms (exit 0): the `trace check` probe's t.json (native since Issue #137 P4b).
+_TRACE_OK = '{"steps": [{"state": {"x": false}}, {"state": {"x": false}}]}\n'
 _DSL = "mode bmc\nhorizon 2\nstates a, b\ninitial a\nroles u\ntransition go: a -> b by u\nforbid state == b\n"
 
 
@@ -387,6 +401,7 @@ class CliCoverageContractTest(unittest.TestCase):
             work = t / "work"
             work.mkdir()
             (work / "s.xry").write_text(_SPEC, encoding="utf-8")
+            (work / "t.json").write_text(_TRACE_OK, encoding="utf-8")
             (work / "map.txt").write_text("x := x\n", encoding="utf-8")
             (work / "w.dsl").write_text(_DSL, encoding="utf-8")
             (work / "req.md").write_text("# Requirements\nA door opens and closes.\n", encoding="utf-8")
@@ -429,8 +444,9 @@ class CliCoverageContractTest(unittest.TestCase):
             shutil.copy2(self.native, solo)
             env = {k: v for k, v in os.environ.items() if k not in ("XIRYU_HOME", "XIRYU_PYTHON")}
             for argv, what in (
-                (["trace", "check", "a", "b"], "`xiryu trace`"),
                 (["trace", "refine", "a", "b", "c"], "`xiryu trace`"),
+                (["trace", "--help"], "`xiryu trace`"),
+                (["trace", "--jsonl", "check", "a", "b"], "`xiryu trace`"),
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
                 (["conformance", "a", "b", "--cmd", "c"], "`xiryu conformance`"),
                 (["guard", "k8s", "."], "`xiryu guard`"),
@@ -458,11 +474,24 @@ class CliCoverageContractTest(unittest.TestCase):
             home.mkdir()
             (home / "xiryu.py").write_text(_STUB, encoding="utf-8")
             no_py = {**env, "XIRYU_HOME": str(home), "PATH": str(t / "empty")}
-            p = self._run_native(["trace", "check", "a", "b"], env=no_py, cwd=t, exe=solo)
+            p = self._run_native(["trace", "refine", "a", "b", "c"], env=no_py, cwd=t, exe=solo)
             self.assertEqual(p.returncode, 2, p.stderr)
             self.assertIn("`xiryu trace` is not implemented in the native binary", p.stderr)
             self.assertIn("needs Python 3.11+", p.stderr)
             self.assertNotIn(STUB_MARK, p.stdout)
+            # `trace check` is native (Issue #137 P4b): it runs with neither a checkout nor Python, and the checkout's
+            # xiryu.py is not started when there is one.
+            (t / "s.xry").write_text(_SPEC, encoding="utf-8")
+            (t / "ok.json").write_text('{"steps": [{"state": {"x": false}}, {"state": {"x": false}}]}', encoding="utf-8")
+            (t / "bad.json").write_text('{"steps": [{"state": {"x": true}}]}', encoding="utf-8")
+            for run_env in (env, no_py):
+                for argv, code, status in ((["trace", "check", "s.xry", "ok.json"], 0, "CONFORMS"),
+                                           (["trace", "--", "check", "--json", "s.xry", "bad.json"], 5, "INVALID_TRACE")):
+                    with self.subTest(argv=argv, home="XIRYU_HOME" in run_env):
+                        p = self._run_native(argv, env=run_env, cwd=t, exe=solo)
+                        self.assertEqual((p.returncode, p.stderr), (code, ""), p.stdout)
+                        self.assertIn(status, p.stdout)
+                        self.assertNotIn(STUB_MARK, p.stdout)
 
     @unittest.skipIf(os.name == "nt", "non-UTF-8 argv bytes are a POSIX case")
     def test_non_utf8_argument_is_a_usage_error_not_a_panic(self):
@@ -490,7 +519,7 @@ class CliCoverageContractTest(unittest.TestCase):
                 ("INVALID_TRACE", [{"state": {"x": True}}]),
             ):
                 tr.write_text(json.dumps({"steps": steps}), encoding="utf-8")
-                proc = run_cli("trace", "check", "--json", str(spec), str(tr))
+                proc = run_xiryu("trace", "check", "--json", str(spec), str(tr))
                 self.assertEqual(json.loads(proc.stdout)["status"], status, proc.stdout)
                 observed["trace check"][status] = proc.returncode
             tdir = EXAMPLES / "trace_refine"
@@ -937,7 +966,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
 
             def start(preexec=default_dispositions):
                 pidfile.unlink(missing_ok=True)
-                proc = subprocess.Popen([str(self.native), "trace", "check", "m.xry", "-"], cwd=t, env=env,
+                proc = subprocess.Popen([str(self.native), "trace", "refine", "m.xry", "o.toml", "-"], cwd=t, env=env,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                         preexec_fn=preexec)
                 deadline = time.monotonic() + 30
@@ -997,7 +1026,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
             pidfile.unlink(missing_ok=True)
             sh = subprocess.Popen(
                 # `<&3`: an async command's stdin would otherwise be /dev/null and the stub would not block.
-                ["sh", "-c", f'exec 3<&0; "{self.native}" trace check m.xry - <&3 >/dev/null 2>&1 & n=$!; '
+                ["sh", "-c", f'exec 3<&0; "{self.native}" trace refine m.xry o.toml - <&3 >/dev/null 2>&1 & n=$!; '
                  f'while [ ! -s "{pidfile}" ]; do sleep 0.05; done; kill -TERM $n; wait $n; echo "status=$?"'],
                 cwd=t, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 preexec_fn=default_dispositions,
@@ -1059,7 +1088,7 @@ class CliCoverageValidatorTest(unittest.TestCase):
 
     def test_flipped_mode_is_caught_by_probe_check(self):
         rows = coverage(self.en)
-        self.assertEqual(rows["`trace check`"], "delegated")
+        self.assertEqual(rows["`trace refine`"], "delegated")
         probe_map = probes(Path("/w"), ["llm"])
         native_obs = (0, "ok\n", "")
         observed = {c: native_obs for c, m in rows.items() if m == "native"}
@@ -1069,11 +1098,33 @@ class CliCoverageValidatorTest(unittest.TestCase):
         )
         self.assertEqual(probe_problems(rows, observed, probe_map), [])
         # Extra or dropped output on a delegated command is caught.
-        code, out, err = observed["`trace check`"]
-        self.assertEqual(len(probe_problems(rows, dict(observed, **{"`trace check`": (code, out + "noise\n", err)}), probe_map)), 1)
-        self.assertEqual(len(probe_problems(rows, dict(observed, **{"`trace check`": (code, out, "")}), probe_map)), 1)
-        flipped = dict(rows, **{"`trace check`": "native", "`domain init`": "delegated"})
+        code, out, err = observed["`trace refine`"]
+        self.assertEqual(len(probe_problems(rows, dict(observed, **{"`trace refine`": (code, out + "noise\n", err)}), probe_map)), 1)
+        self.assertEqual(len(probe_problems(rows, dict(observed, **{"`trace refine`": (code, out, "")}), probe_map)), 1)
+        flipped = dict(rows, **{"`trace refine`": "native", "`domain init`": "delegated"})
         self.assertEqual(len(probe_problems(flipped, observed, probe_map)), 2)
+
+    def test_usage_only_commands_do_not_run_in_xiryu_py(self):
+        """`trace check` left xiryu.py in Issue #137 P4b: xiryu.py keeps its usage (for the delegated `xiryu trace`
+        help and usage errors) but refuses to run it, and its row must stay native."""
+        rows = coverage(self.en)
+        probe_map = probes(Path("/w"), ["llm"])
+        py_tree = xiryu_py_tree()
+        self.assertTrue(PY_USAGE_ONLY <= py_tree, py_tree)
+        self.assertEqual(delegation_problems(rows, probe_map, py_tree), [])
+        flipped = dict(rows, **{"`trace check`": "delegated"})
+        self.assertEqual(delegation_problems(flipped, probe_map, py_tree),
+                         ["usage-only xiryu.py subcommand 'trace check' is not a native row"])
+        self.assertEqual(delegation_problems(rows, probe_map, py_tree | {"trace frob"}),
+                         ["xiryu.py subcommand 'trace frob' is the target of no delegated row"])
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "s.xry").write_text(_SPEC, encoding="utf-8")
+            (Path(td) / "t.json").write_text('{"steps": [{"state": {"x": false}}]}', encoding="utf-8")
+            p = run_cli("trace", "check", str(Path(td) / "s.xry"), str(Path(td) / "t.json"))
+        self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+        self.assertEqual(p.stderr, "[xiryu] ERROR: `trace check` runs in the native xiryu binary (xiryu-forge-rs); "
+                                   "xiryu.py no longer runs it\n")
+        self.assertIn("{check,refine,attest}", run_cli("trace", "--help").stdout)
 
     def test_missing_row_and_ja_drift_are_caught(self):
         tree = {base_command(c) for c in coverage(self.en)}

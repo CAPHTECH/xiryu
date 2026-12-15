@@ -20,7 +20,9 @@ are the Python implementation's output:
 - the hand-written command lines of `CLI_CASES` (argument parsing, help, stdin, `--json-out PATH`, I/O errors).
 
 It needs the Python implementation (`xiryu-forge/trace_check.py`), so it is meant to be run while that is still
-what `xiryu trace check` runs. Cases already marked `excluded` keep that mark.
+what `xiryu trace check` runs. Cases already marked `excluded` keep that mark. Since Issue #137 P4b `xiryu trace
+check` is native and xiryu.py no longer runs it, so this script cannot record again; it is kept as the record of how
+the corpus was harvested (at ff30bfe).
 
 Usage: python3 tests/golden/record_trace_corpus.py
 """
