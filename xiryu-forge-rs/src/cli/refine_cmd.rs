@@ -1024,3 +1024,61 @@ fn run(args: &[String]) -> Result<Option<String>, CliErr> {
     println!("REFINES");
     Ok(None)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::xry_parser::parse_xry_spec;
+
+    // `replay` is the guard that turns a SAT model into a printed counterexample only if the concrete states really
+    // violate the named obligation (the Python `refine._replay` test was deleted in Issue #137 P2b).
+    const DESIGN: &str = "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n";
+    const REQ: &str = "mode bmc\nsteps 1\nvar y\ninit not y\naction up: not y => next.y\nforbid false\n";
+
+    fn request(map: &str) -> (RefineRequest, Mapping) {
+        let design = parse_xry_spec(DESIGN).unwrap();
+        let req = parse_xry_spec(REQ).unwrap();
+        let (m, preds) = mapping(&design, &req, "map.txt", map, None, None).unwrap();
+        let r = RefineRequest {
+            design,
+            req,
+            mapping_predicates: preds,
+            stop_on_first: true,
+            allow_ltl_req: false,
+            rank_non_neg: None,
+            rank_decreases: None,
+        };
+        (r, m)
+    }
+
+    fn st(x: bool) -> Vec<Val> {
+        vec![Val::Bool(x)]
+    }
+
+    #[test]
+    fn replay_prints_only_a_violation_that_replays() {
+        // `y := not x`: the design's initial state (x = false) maps to y = true, which the requirements' init
+        // forbids; `go` (false -> true) maps to y: true -> false, which no requirements action allows.
+        let (r, m) = request("y := not x\n");
+        let init = replay(&r, &m, "Init", &[st(false)]).unwrap();
+        assert!(init.starts_with("REFINEMENT VIOLATION: Init\n  s = "), "{init}");
+        let step = replay(&r, &m, "Step(go)", &[st(false), st(true)]).unwrap();
+        assert!(step.starts_with("REFINEMENT VIOLATION: Step(go)\n"), "{step}");
+
+        let no_replay = |name: &str| format!("refine: internal error: SAT model did not replay as a violation of {name}");
+        // Not an initial state of the design.
+        assert_eq!(replay(&r, &m, "Init", &[st(true)]), Err(no_replay("Init")));
+        // The design cannot take `go` from x = true.
+        assert_eq!(replay(&r, &m, "Step(go)", &[st(true), st(false)]), Err(no_replay("Step(go)")));
+        // Wrong trace length for the obligation.
+        assert_eq!(replay(&r, &m, "Init", &[st(false), st(true)]), Err(no_replay("Init")));
+        assert_eq!(replay(&r, &m, "Step(go)", &[st(false)]), Err(no_replay("Step(go)")));
+        // An obligation name it does not know.
+        assert_eq!(replay(&r, &m, "Bogus", &[st(false)]), Err(no_replay("Bogus")));
+
+        // `y := x` refines: the same models are no violation, so nothing may be printed.
+        let (r, m) = request("y := x\n");
+        assert_eq!(replay(&r, &m, "Init", &[st(false)]), Err(no_replay("Init")));
+        assert_eq!(replay(&r, &m, "Step(go)", &[st(false), st(true)]), Err(no_replay("Step(go)")));
+    }
+}

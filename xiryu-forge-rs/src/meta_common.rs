@@ -934,6 +934,57 @@ mod tests {
         assert!(!is_py_printable('\u{3000}'));
     }
 
+    /// The cases of the deleted Python `test_mutator_helpers_unit` (Issue #137 P2b), on the Rust helpers that
+    /// native `meta` uses: clamping to the domain, the comparisons that strengthen to nothing, the negated group and
+    /// split helpers, and every outcome of the non-triviality summary.
+    #[test]
+    fn mutator_helper_cases_from_the_python_suite() {
+        let mut dom = HashMap::new();
+        dom.insert("x".to_string(), (0, 5));
+        let s = |e: &str, inv: bool| strengthen_int_comparisons(e, &dom, inv);
+        let one = |label: &str, expr: &str| vec![(label.to_string(), expr.to_string())];
+        // A bound outside the domain is clamped to its edge before it is strengthened.
+        assert_eq!(s("x >= 7", false), one("x >= 7 -> x >= 5", "x >= 5"));
+        assert_eq!(s("x <= 7", true), one("x <= 7 -> x <= 4", "x <= 4"));
+        // Nothing stronger exists (or the comparison is under `not`): no mutant.
+        for (e, inv) in [("not (x >= 3)", false), ("x > 0", false), ("x < 5", false), ("x < 1", true), ("x > 4", true)] {
+            assert_eq!(s(e, inv), vec![], "{e} invariant={inv}");
+        }
+
+        assert_eq!(split_top_level_and("(a and b) and (c or d)"), vec!["(a and b)", "(c or d)"]);
+        assert_eq!(split_top_level_and("((a and b))"), vec!["a", "b"]);
+        assert_eq!(
+            split_top_level_imp("p and q -> (r and s)"),
+            Some(("p and q".to_string(), "(r and s)".to_string()))
+        );
+        assert_eq!(split_top_level_imp("not (p -> q)"), None);
+        assert!(has_allow_stronger("# meta:allow-stronger"));
+        assert!(!has_allow_stronger("# meta:allow-stronger2"));
+        assert_eq!(extract_negated_group("not_x and y"), None);
+
+        let o = |id: &str, kind: &str, status: &str, raw: &str, allow: bool| PropertyCheckOutcome {
+            prop_id: id.into(),
+            label: "l".into(),
+            kind: kind.into(),
+            status: status.into(),
+            raw_status: raw.into(),
+            allow_stronger: allow,
+        };
+        assert_eq!(summarize_property_non_triviality(&[]), (None, "not_checked"));
+        let waived = o("F1", "conjunct_split", "STRONGER_ALLOWED", "VERIFIED", true);
+        assert_eq!(summarize_property_non_triviality(&[&waived]), (None, "waived"));
+        let inconclusive = o("F1", "conjunct_split", "INCONCLUSIVE", "INCONCLUSIVE", false);
+        assert_eq!(summarize_property_non_triviality(&[&inconclusive]), (None, "inconclusive"));
+        let survived = o("F1", "conjunct_split", "STRENGTHENED_SURVIVED", "VERIFIED", false);
+        assert_eq!(summarize_property_non_triviality(&[&survived]), (Some(false), "vacuity_risk"));
+        let reachable = o("AE1", "antecedent_reachability", "REACHABLE", "VIOLATION", false);
+        let weakened = o("AE1", "trigger_weaken", "NON_TRIVIAL", "VIOLATION", false);
+        assert_eq!(summarize_property_non_triviality(&[&reachable, &weakened]), (Some(true), "non_trivial"));
+        // Precedence: a vacuity risk outranks inconclusive, which outranks waived.
+        assert_eq!(summarize_property_non_triviality(&[&waived, &inconclusive]), (None, "inconclusive"));
+        assert_eq!(summarize_property_non_triviality(&[&inconclusive, &survived]), (Some(false), "vacuity_risk"));
+    }
+
     #[test]
     fn make_worker_solver_cfg_propagates_parent_cancel() {
         let parent = Arc::new(AtomicBool::new(false));

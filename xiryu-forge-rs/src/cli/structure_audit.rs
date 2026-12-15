@@ -282,6 +282,20 @@ pub(super) fn cmd_structure(args: &[String]) -> ExitCode {
     }
 }
 
+/// The 1-step translation validation gate of `structure --domain <declarative DSFL>`: a kernel-rejected obligation
+/// is `REJECTED` (exit 4, like every other kernel rejection of `structure`); any other outcome but PASS (FAIL,
+/// NOT_APPLICABLE, ...) is an error (exit 2) and nothing is audited. `check --domain` gives exit 2 for a TV rejection;
+/// the difference predates Issue #137 P2c and is open (issue draft `issue-structure-tv-exit.md`).
+fn tv_gate(tv: crate::tv::TvOutput, path: &str) -> Result<()> {
+    if tv.rejected() {
+        return Err(Error::Rejected(tv.reason));
+    }
+    if tv.status != "PASS" {
+        return Err(format!("translation validation did not complete on {}: {}", path, tv.reason).into());
+    }
+    Ok(())
+}
+
 struct Model {
     spec: Spec,
     cfg: SolverConfig,
@@ -324,17 +338,7 @@ impl Model {
                 parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)).map_err(CliErr::spec)?;
             let sem = xiryu_decl_semantics::build_semantics(&decl)
                 .map_err(|e| CliErr::spec(e.message))?;
-            let tv = validate_translation(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?;
-            if tv.rejected() {
-                return Err(Error::Rejected(tv.reason));
-            }
-            if tv.status != "PASS" {
-                return Err(format!(
-                    "translation validation did not complete on {}: {}",
-                    o.path, tv.reason
-                )
-                .into());
-            }
+            tv_gate(validate_translation(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?, &o.path)?;
             // Exclude the implicit stutter only after TV. A stutter-only domain has no user transitions.
             let mut labels = Vec::new();
             let mut actions = Vec::new();
@@ -2099,9 +2103,53 @@ fn audit(o: Options) -> Result<(u8, Vec<String>)> {
 mod tests {
     use super::{canonical_ref_key, split_top_level};
 
+    /// The TV-failure branch (Issue #137 P2c; its Python test mocked `validate_translation`): the real declarative
+    /// lowering of a spec, then real `validate_translation` against a Path A `.xry` that lost its actions. The
+    /// correspondence check fails before any solver runs, so no solver or kernel is needed.
+    #[test]
+    fn declarative_tv_failure_is_an_error_and_audits_nothing() {
+        use super::*;
+        let tdir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../xiryu-forge/declarative_templates");
+        let schema = load_declarative_schema_from_source(
+            &tools::resolve_schema_source_arg("state_machine"),
+            None,
+            Some(tdir.as_path()),
+        )
+        .unwrap();
+        let decl = parse_declarative_spec(
+            &schema,
+            "states s0, s1\ninitial s0\ntransition go: s0 -> s1\nforbid false\n",
+            &ParseOptions::default(),
+        )
+        .unwrap();
+        let mut spec = parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)).unwrap();
+        let sem = sem_object_to_tv(&xiryu_decl_semantics::build_semantics(&decl).unwrap()).unwrap().0;
+        let cfg = SolverConfig {
+            cadical: "no-cadical".into(),
+            kernel: "no-kernel".into(),
+            threads: 1,
+            skip_protocol_check: true,
+            cancel: None,
+            parent_cancel: None,
+        };
+        spec.actions.clear();
+        let tv = validate_translation(&cfg, &sem, &spec).unwrap();
+        assert_eq!(tv.status, "FAIL");
+        let reason = tv.reason.clone();
+        match tv_gate(tv, "ok.dsl") {
+            // `CliErr::Msg` prints `[xiryu] ERROR: <msg>` and exits 2.
+            Err(Error::Cli(tools::CliErr::Msg(m))) => {
+                assert_eq!(m, format!("translation validation did not complete on ok.dsl: {reason}"))
+            }
+            Err(Error::Cli(e)) => panic!("not an ERROR (exit 2): {e:?}"),
+            Err(Error::Rejected(m)) => panic!("a TV FAIL must not be REJECTED: {m}"),
+            Ok(()) => panic!("a TV FAIL must stop the audit"),
+        }
+    }
+
     #[test]
     fn split_top_level_keeps_bracketed_commas() {
-        for raw in ["a", "a,b", " a , b ", "a,,b", ",", "", "a:b,c:d"] {
+        for raw in ["a", "a,b", " a , b ", "a,,b", ",", "", "a:b,c:d", "x y,z"] {
             assert_eq!(split_top_level(raw).unwrap(), raw.split(',').collect::<Vec<_>>());
         }
         assert_eq!(

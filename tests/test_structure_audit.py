@@ -180,7 +180,11 @@ class SoundnessGatesTest(unittest.TestCase):
         self.assertEqual(proc_silent.returncode, 4, proc_silent.stdout + proc_silent.stderr)
         self.assertEqual(result_line(proc_silent.stdout, STRUCTURE_RESULT_PREFIX), "REJECTED")
 
-        # 3. Bad DRAT during `--domain` check -> REJECTED (exit 4)
+        # 3. Bad DRAT during `--domain` check -> REJECTED (exit 4). The rejection hits the 1-step TV obligation `Init`,
+        # and `structure` reports it as REJECTED (exit 4) where `check --domain` gives ERROR (exit 2). The behaviour
+        # predates Issue #137 P2c (native and Python at 1a53109); it is pinned here as is until the issue drafted as
+        # `issue-structure-tv-exit.md` ("structure --domain exits 4 when the kernel rejects a 1-step TV obligation")
+        # decides the contract.
         spec_dsl = _write_file(
             self.tmp,
             "ok.dsl",
@@ -195,6 +199,7 @@ class SoundnessGatesTest(unittest.TestCase):
                          env={**os.environ, "XIRYU_KERNEL": str(rej_kernel)})
         self.assertEqual(proc_d.returncode, 4, proc_d.stdout + proc_d.stderr)
         self.assertEqual(result_line(proc_d.stdout, STRUCTURE_RESULT_PREFIX), "REJECTED")
+        self.assertIn("[structure] Detail: xiryu-kernel rejected the DRAT certificate of obligation Init\n", proc_d.stdout)
 
     def test_invalid_sat_model_from_solver_is_error_exit_2(self) -> None:
         spec_xry = _write_file(
