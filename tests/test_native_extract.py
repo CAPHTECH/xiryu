@@ -9,6 +9,7 @@ standalone forge commands agreeing with the native frontend, `-o`, and inputs a 
 carry (an undecodable file name, the JSON-vs-YAML parse report)."""
 from __future__ import annotations
 
+import ast
 import os
 import sys
 import tempfile
@@ -96,6 +97,54 @@ class NativeConfigExtractTest(unittest.TestCase):
         bad = run_exe(forge_bin(), ["config-extract", "bogus", src])
         self.assertEqual(bad.returncode, 2, bad.stdout + bad.stderr)
         self.assertIn("[xiryu] ERROR:", bad.stderr)
+
+
+class ExtractorWrapperShapeTest(unittest.TestCase):
+    """`sql_extract.py` / `config_extract.py` stay thin forge wrappers (Issue #137 P2a).
+
+    The pure-Python extractors were deleted; the Rust forge is the only implementation. This fails if a
+    helper, a constant or an inline fallback grows back: the top-level names must equal the allowlist, and
+    every function body must be `[docstring] import rust_bridge; return rust_bridge.<op>(...)`."""
+
+    ALLOWED = {
+        "sql_extract.py": {
+            "SqlExtractError", "SUPPORTED_DIALECTS", "SUPPORTED_POLICIES", "MAX_HORIZON",
+            "extract_sql_migration",
+        },
+        "config_extract.py": {
+            "ConfigExtractError", "SUPPORTED_FORMATS", "SAFE_IGNORABLE_K8S_KINDS", "detect_format",
+            "extract_compose", "extract_k8s", "extract_terraform", "extract_config",
+        },
+    }
+    ALLOWED_IMPORTS = {"__future__", "collections.abc", "pathlib", "runner"}
+
+    def test_only_constants_error_class_and_forge_wrappers(self) -> None:
+        for name, allowed in self.ALLOWED.items():
+            with self.subTest(module=name):
+                tree = ast.parse((REPO / "xiryu-forge" / name).read_text(encoding="utf-8"))
+                defined: set[str] = set()
+                for node in tree.body[1:]:  # [0] is the module docstring
+                    if isinstance(node, ast.ImportFrom):
+                        self.assertIn(node.module, self.ALLOWED_IMPORTS)
+                    elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                        target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+                        self.assertIsInstance(target, ast.Name)
+                        defined.add(target.id)
+                    elif isinstance(node, ast.ClassDef):
+                        self.assertEqual(len(node.body), 1, f"{node.name} must hold only its docstring")
+                        defined.add(node.name)
+                    elif isinstance(node, ast.FunctionDef):
+                        body = node.body[1:] if ast.get_docstring(node) else node.body
+                        self.assertEqual(len(body), 2, f"{node.name} must only delegate to rust_bridge")
+                        self.assertEqual(ast.unparse(body[0]), "import rust_bridge")
+                        ret = body[1]
+                        self.assertIsInstance(ret, ast.Return)
+                        self.assertIsInstance(ret.value, ast.Call)
+                        self.assertTrue(ast.unparse(ret.value.func).startswith("rust_bridge."), node.name)
+                        defined.add(node.name)
+                    else:
+                        self.fail(f"unexpected top-level statement in {name}: {ast.unparse(node)[:80]}")
+                self.assertEqual(defined, allowed)
 
 
 if __name__ == "__main__":

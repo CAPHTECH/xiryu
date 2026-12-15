@@ -1,5 +1,5 @@
 //! Fail-closed SQL migration extractor lowering PostgreSQL & MySQL DDL/DML to `.sqlm`.
-//! Mirrors `xiryu-forge/sql_extract.py` 1-to-1 with zero external dependencies.
+//! Canonical implementation (ported from the pure-Python `sql_extract.py`, deleted in Issue #137 P2a); zero external dependencies.
 
 pub mod extractor;
 pub mod lexer;
