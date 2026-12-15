@@ -142,7 +142,8 @@ class FrameTest(unittest.TestCase):
 
 
 class ErrorTest(unittest.TestCase):
-    BASE = "map m : a | b -> bool\nmap n : 0..1 -> bool\nenum e = idle | busy\nvar x\naction t: true => {}\nforbid x\n"
+    BASE = ("map m : a | b -> bool\nmap n : 0..1 -> bool\nenum e = idle | busy\nvar x\nint ni 0..3\n"
+            "action t: true => {}\nforbid x\n")
     CASES = {
         "forall(k in x: true)": "`forall(k in x: ...)` ranges over 'x', which is not a declared map or set",
         "forall(k in zz: true)": "`forall(k in zz: ...)` ranges over 'zz', which is not a declared map or set",
@@ -167,6 +168,7 @@ class ErrorTest(unittest.TestCase):
         "forall(k in m: )": "Empty expression",
         "forall(k in m m[k])": "Key 'k' in 'm[k]' is not a key of map 'm'",
         "x: y": "Unexpected character ':' in expression 'x: y'",
+        "ni == count(k in m: m[k])": "`count(...)` cannot be used in an integer expression",
     }
 
     def test_messages(self):
@@ -223,6 +225,58 @@ class ErrorTest(unittest.TestCase):
                                               spec.transitions, spec.rules, 10**12)
         self.assertFalse(exceeded)
         self.assertGreaterEqual(sum(c.values()), actual)
+
+
+class ReviewFindingsTest(unittest.TestCase):
+    """Codex review of 879f115: nested expansion size, quantifier depth, fairness over a quantifier."""
+
+    EXPANSION = "Quantifiers in `forbid` expand to more than 4000000 terms"
+
+    def test_nested_count_is_charged_for_its_nested_size(self):
+        # Sizes in tokens, by hand: count(j in s: s[j]) >= 6 over 12 keys is C(11, 5) * 12 = 5544 per copy of
+        # the outer body; the outer `>= m` term set holds C(11, m - 1) * 12 copies of it.
+        nested = bmc("set s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 6) >= {}\n", 1)
+        parse(nested.format(3))  # 55 * 12 * 5544 = 3,659,040
+        with self.assertRaisesRegex(bc.XrySpecError, self.EXPANSION):
+            parse(nested.format(4))  # 165 * 12 * 5544 = 10,977,120
+        with self.assertRaisesRegex(bc.XrySpecError, self.EXPANSION):
+            parse(nested.format(6))  # the review's case: 924 * 6 * 924 * 6 literal occurrences
+
+    def test_siblings_share_the_cap(self):
+        # count(k in w: w[k]) >= 2 over 316 keys is 315 * 316 = 99,540; 40 of them (+ 39 `and`) fit, 41 do not.
+        def spec(n):
+            return bmc("set w : 0..315\nforbid " + " and ".join(["count(k in w: w[k]) >= 2"] * n) + "\n", 1)
+
+        parse(spec(40))
+        with self.assertRaisesRegex(bc.XrySpecError, self.EXPANSION):
+            parse(spec(41))
+
+    @staticmethod
+    def nested(depth: int, tail: str = "") -> str:
+        return bmc("set s : a\nforbid " + "".join(f"forall(i{i} in s: " for i in range(depth)) + "s[a]"
+                   + ")" * depth + "\n" + tail, 1)
+
+    def test_quantifier_depth(self):
+        spec = parse(self.nested(16))
+        self.assertEqual(spec.forbids[0], bc.LitNode(True, False, ("@0.0", None)))
+        with self.assertRaises(bc.XrySpecError) as cm:
+            parse(self.nested(17))
+        self.assertEqual(str(cm.exception), "line 4: Quantifiers are nested more than 16 deep (at `forall(i16 in s: ...)`)")
+        with self.assertRaisesRegex(bc.XrySpecError, "nested more than 16 deep"):
+            parse(self.nested(150, "forbid missing\n"))
+
+    def test_fairness_over_a_quantifier_next_to_an_action_of_that_name(self):
+        base = ("mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\n"
+                "eventually m[a]\n")
+        for line in ("fair exists(j in m: m[j])", "fair exists (j in m: m[j])", "fair (exists(j in m: m[j]))",
+                     "weak_fair exists(j in m: m[j]) -> m[a]", "strong_fair exists(j in m: m[j]) -> m[b]"):
+            with self.subTest(line=line):
+                spec = parse(base + line + "\n")
+                self.assertEqual(len(spec.justices) + len(spec.compassions), 1)
+        for line in ("fair exists", "fair exists(a)", "fair exists(j in m m[j])", "weak_fair exists"):
+            with self.subTest(line=line), self.assertRaisesRegex(
+                    bc.XrySpecError, "on indexed action 'exists' is not supported yet"):
+                parse(base + line + "\n")
 
 
 class ContextualKeywordTest(unittest.TestCase):

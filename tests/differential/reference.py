@@ -121,10 +121,16 @@ AMBIGUITIES = {
     "Q3-quantifier-limits": "Nested quantifiers: product of key counts along a chain <= 4096. `count`: a threshold m "
                             "with 1 < m < n (n = non-constant copies, after constant copies are counted) and "
                             "C(n, m) > 50000 is a SPEC ERROR, as in DSFL (design 3.8). The per-expression "
-                            "expansion size cap of the product (4,000,000) is not modelled (never reached here).",
+                            "expansion size cap of the product (4,000,000, counted in the product's tokens) is "
+                            "not modelled (never reached by the generator).",
     "Q4-quantifier-frame": "The frame of an action is computed from every copy of every quantifier body (design 3.4 "
                            "rule 1): `count(k in m: next.m[k]) >= 0` frees every cell of m. `havoc` inside a "
                            "quantifier is a SPEC ERROR; `unchanged` is allowed where `next.` is.",
+    "Q5-constant-copies": "For the 50000-term limit, a `count` copy is constant when it is `true` / `false` under any "
+                          "number of `not`s, a one-key `forall` / `exists` of a constant copy, or a nested `count` "
+                          "whose comparison has the same outcome for every possible number of true copies. A "
+                          "`forall` / `exists` over two or more keys, or an and/or/->/<-> of constants, is not "
+                          "folded (counts as non-constant), as in the product's expansion.",
     "M12-fair-instance": "Phase 1: `fair lock(alice)` is not parsed as an instance name (rejected like any bad "
                          "fairness expression); naming the family `fair lock` is a SPEC ERROR.",
 }
@@ -990,12 +996,30 @@ MAX_QUANT_PRODUCT = 4096
 MAX_COUNT_TERMS = 50_000
 
 
+_CMP = {"==": lambda a, b: a == b, "!=": lambda a, b: a != b, "<": lambda a, b: a < b,
+        "<=": lambda a, b: a <= b, ">": lambda a, b: a > b, ">=": lambda a, b: a >= b}
+
+
 def _const_value(e):
-    """The value of a body that is a constant (`true`, `not false`, ...), else None."""
+    """The value of a copy that is a constant, else None (Q5): a truth value under any number of `not`s,
+    a one-key `forall` / `exists` of a constant, or a `count` whose comparison holds for every number
+    of true copies it can have (or for none)."""
     neg = False
     while isinstance(e, Not):
         neg, e = not neg, e.e
-    return (e.value != neg) if isinstance(e, BoolConst) else None
+    if isinstance(e, BoolConst):
+        return e.value != neg
+    if isinstance(e, QuantR):
+        if e.kind != "count":
+            v = _const_value(e.bodies[0]) if len(e.bodies) == 1 else None
+        else:
+            consts = [_const_value(b) for b in e.bodies]
+            lo = sum(1 for x in consts if x is True)
+            hi = lo + sum(1 for x in consts if x is None)
+            outcomes = {_CMP[e.op](x, e.c) for x in range(lo, hi + 1)}
+            v = outcomes.pop() if len(outcomes) == 1 else None
+        return None if v is None else v != neg
+    return None
 
 
 def _check_count_size(bodies: tuple, op: str, c: int) -> None:

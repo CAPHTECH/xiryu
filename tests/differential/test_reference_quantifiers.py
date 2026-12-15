@@ -84,6 +84,47 @@ class ReferenceSelfTest(unittest.TestCase):
             ref.parse_spec(HDR + "set s : 0..1023\nforbid forall(k in s: exists(j in s: s[k] and s[j]))\n")
 
 
+# Constant copies inside `count` (Q5): the 50000-term limit applies to the non-constant copies only.
+FOLDING = [
+    # The review's case: the inner count is always true, so the outer one has 20 constant copies.
+    "set s : 0..19\nforbid count(i in s: count(j in s: s[j]) >= 0) >= 10\n",
+    "set s : 0..19\nforbid count(i in s: not (count(j in s: s[j]) < 0)) == 10\n",
+    "set s : 0..19\nset u : a\nforbid count(i in s: forall(j in u: count(k in s: s[k]) <= 20)) != 10\n",
+    "set s : 0..19\nforbid count(i in s: count(j in s: s[j]) >= 0 or s[i]) >= 10\n",  # an `or`: not folded
+    "set s : 0..19\nset u : a | b\nforbid count(i in s: forall(j in u: true)) >= 10\n",  # two keys: not folded
+    "set s : 0..19\nforbid count(i in s: count(j in s: s[j]) == 3) >= 10\n",  # inner count not constant
+    "set s : 0..19\nforbid count(i in s: count(j in s: s[j]) >= 21) < 11\n",
+]
+
+
+class FoldingAcceptance(unittest.TestCase):
+    """The reference and the product accept / reject the same specs (no exploration: 2**20 states)."""
+
+    def test_reference_alone(self):
+        ref.parse_spec(HDR + FOLDING[0])
+        with self.assertRaises(ref.SpecError):
+            ref.parse_spec(HDR + FOLDING[3])
+
+    def test_same_acceptance_as_product(self):
+        bc = _product()
+        accepted = []
+        for body in FOLDING:
+            with self.subTest(body=body):
+                try:
+                    ref.parse_spec(HDR + body)
+                    want = True
+                except ref.SpecError:
+                    want = False
+                try:
+                    bc.parse_spec(HDR + body)
+                    got = True
+                except ValueError:
+                    got = False
+                self.assertEqual(got, want)
+                accepted.append(want)
+        self.assertEqual(accepted, [True, True, True, False, False, False, True])
+
+
 class Generator(unittest.TestCase):
     def test_quantified_specs_valid_and_probes_rejected(self):
         cats = collections.Counter()

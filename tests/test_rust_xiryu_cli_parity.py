@@ -849,6 +849,40 @@ class XryQuantifierCliParityTest(unittest.TestCase):
                 rs = self._assert_three_way(["check", p])
                 self.assertEqual((rs.returncode, rs.stdout), (2, ""))
 
+    def test_review_findings(self) -> None:
+        # Codex review of 879f115: nested expansion size, quantifier depth (just below / above / far above the
+        # limit), and fairness over a quantifier next to an indexed action named `exists`.
+        def nested(depth: int, tail: str = "") -> str:
+            return _map_bmc("set s : a\nforbid " + "".join(f"forall(i{i} in s: " for i in range(depth)) + "s[a]"
+                            + ")" * depth + "\n" + tail, 1)
+
+        fair = ("mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\n"
+                "{}\n")
+        cases = (
+            (_map_bmc("set s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 6) >= 6\n", 1), 2,
+             "expand to more than 4000000 terms"),
+            (_map_bmc("set s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 2) >= 2\n", 1), 1, None),
+            (nested(16), 1, None),
+            (nested(17), 2, "Quantifiers are nested more than 16 deep (at `forall(i16 in s: ...)`)"),
+            (nested(150, "forbid missing\n"), 2, "Quantifiers are nested more than 16 deep"),
+            (fair.format("fair exists(j in m: m[j])"), 1, None),
+            (fair.format("weak_fair exists(j in m: m[j]) -> m[a]"), 0, None),
+            (fair.format("strong_fair exists (j in m: m[j]) -> m[b]"), 1, None),
+            (fair.format("fair exists(a)"), 2, "`fair` on indexed action 'exists' is not supported yet"),
+            (_map_bmc("set m : a | b\nint ni 0..3\nforbid ni == count(k in m: m[k])\n", 1), 2,
+             "`count(...)` cannot be used in an integer expression"),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            for i, (text, rc, msg) in enumerate(cases):
+                p = Path(td) / f"r{i}.xry"
+                p.write_text(text, encoding="utf-8")
+                with self.subTest(case=i):
+                    rs = self._assert_three_way(["check", str(p)])
+                    self.assertEqual(rs.returncode, rc, rs.stdout + rs.stderr)
+                    if msg is not None:
+                        self.assertIn(msg, rs.stdout + rs.stderr)
+                    self.assertNotIn("Traceback", rs.stdout + rs.stderr)
+
     def test_structure(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "q.xry"

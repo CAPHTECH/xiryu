@@ -55,9 +55,14 @@ _QUANT_KWS = ("forall", "exists", "count")
 MAX_QUANT_PRODUCT = 4096
 # `count(...)`: terms of one combinatorial expansion, as DSFL (`declarative_expr._COUNT_AT_LEAST_MAX_TERMS`).
 MAX_COUNT_TERMS = 50_000
-# Tokens re-parsed for body copies plus cell references in `count` terms, per expression (checked
-# before each copy / expansion is built).
+# Size of an expression with every quantifier expanded, in tokens: a quantifier counts as the sizes
+# of its body copies (a `count` term as the sizes of the copies it selects), nested quantifiers
+# included. Checked before each copy and each `count` expansion is built.
 MAX_QUANT_EXPANSION = 4_000_000
+# Quantifiers nested inside one another (checked before the body is parsed). Nested quantifiers over
+# maps of two or more keys stop at 12 levels (2**12 = MAX_QUANT_PRODUCT); this bounds the rest
+# (single-key maps), well below the recursion either frontend can afford.
+MAX_QUANT_DEPTH = 16
 
 
 class XrySpecError(ValueError):
@@ -693,7 +698,7 @@ class _ExprParser:
                  next_ctx: str, line_no: int, file: str | None = None,
                  allow_havoc: bool = False, maps: Mapping | None = None, *,
                  bindings: Mapping | None = None, qvars: Mapping | None = None,
-                 quant_product: int = 1, quant_kw: str | None = None, expansion: list | None = None):
+                 quant_product: int = 1, quant_kw: str | None = None, quant_depth: int = 0):
         self.tokens = tokens
         self.pos = 0
         self.decls = decls
@@ -708,13 +713,15 @@ class _ExprParser:
         self.havoc_vars: set[str] = set()
         # Quantifiers (Issue #119, Phase 1b): the bound keys in scope (action parameter and enclosing
         # quantifiers, name -> (MapInfo, key index)), the enclosing quantifiers' variables (name ->
-        # keyword), the product of their key counts, the innermost keyword, and the expansion size of
-        # the whole expression (shared with nested parsers).
+        # keyword), the product of their key counts, the innermost keyword, and how many quantifiers
+        # enclose this parser. The expanded size of `tokens` is len(tokens) + quant_extra (each
+        # quantifier parsed here replaces its own tokens by its expanded size).
         self.bindings = bindings or {}
         self.qvars = qvars or {}
         self.quant_product = quant_product
         self.quant_kw = quant_kw
-        self.expansion = expansion if expansion is not None else [0]
+        self.quant_depth = quant_depth
+        self.quant_extra = 0
 
     def peek(self) -> str | None:
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
@@ -905,7 +912,8 @@ class _ExprParser:
         # Preserve legacy error for e.g. `n==x` when rhs is an undeclared identifier
         if isinstance(lhs, IntVar) and op in ("==", "!=") and self.peek() is not None:
             nxt = self.peek()
-            if nxt is not None and nxt not in _NON_VALUE_TOKENS and nxt != "(" and not (nxt.isascii() and nxt.isdigit()):
+            if (nxt is not None and nxt not in _NON_VALUE_TOKENS and nxt != "(" and not (nxt.isascii() and nxt.isdigit())
+                    and _quant_span_end(self.tokens, self.pos) is None):
                 _, rname = self._split_var_tok(nxt)
                 if rname not in self.decls:
                     val_tok = self.take()
@@ -1029,9 +1037,8 @@ class _ExprParser:
         self.next_vars.update(names)
         return HavocNode(tuple(names))
 
-    def _grow_expansion(self, n: int) -> None:
-        self.expansion[0] += n
-        if self.expansion[0] > MAX_QUANT_EXPANSION:
+    def _check_expansion(self, n: int) -> None:
+        if n > MAX_QUANT_EXPANSION:
             raise _spec_error(
                 f"Quantifiers in `{self.next_ctx}` expand to more than {MAX_QUANT_EXPANSION} terms; "
                 "use smaller maps or split the formula",
@@ -1044,6 +1051,7 @@ class _ExprParser:
         Phase 1b). The body is resolved and parsed once per key of `m` with `k` bound to that key,
         so the `next.` / `unchanged` / `havoc` sets are collected from every copy before `count`
         drops constant terms (design §3.4 rule 1)."""
+        first = self.pos
         kw = self.take()
         self.take("(")
         var = self.take()
@@ -1080,6 +1088,10 @@ class _ExprParser:
             raise _spec_error("Expected `)`, got end of line", self.line_no, self.file)
         body = self.tokens[start:close]
         self.pos = close + 1
+        if self.quant_depth >= MAX_QUANT_DEPTH:
+            raise _spec_error(
+                f"Quantifiers are nested more than {MAX_QUANT_DEPTH} deep (at `{shown}`)", self.line_no, self.file
+            )
         product = self.quant_product * len(mi.keys)
         if product > MAX_QUANT_PRODUCT:
             raise _spec_error(
@@ -1113,36 +1125,43 @@ class _ExprParser:
             if neg:
                 target = -target
         qvars = {**self.qvars, var: kw}
-        bodies = []
+        bodies, sizes = [], []
         for j in range(len(mi.keys)):
-            self._grow_expansion(len(body))
             bindings = {**self.bindings, var: (mi, j)}
             toks = _resolve_map_tokens(body, self.decls, self.maps, bindings, self.line_no, self.file, qvars)
             sub = _ExprParser(
                 toks, self.decls, self.allow_next, self.next_ctx, self.line_no, self.file,
                 allow_havoc=self.allow_havoc, maps=self.maps, bindings=bindings, qvars=qvars,
-                quant_product=product, quant_kw=kw, expansion=self.expansion,
+                quant_product=product, quant_kw=kw, quant_depth=self.quant_depth + 1,
             )
             bodies.append(sub.parse())
+            sizes.append(len(toks) + sub.quant_extra)
+            self._check_expansion(sum(sizes))
             self.next_vars |= sub.next_vars
             self.unchanged_vars |= sub.unchanged_vars
             self.havoc_vars |= sub.havoc_vars
         if kw == "forall":
-            return bodies[0] if len(bodies) == 1 else AndNode(tuple(bodies))
-        if kw == "exists":
-            return bodies[0] if len(bodies) == 1 else OrNode(tuple(bodies))
-        return self._desugar_count(bodies, op, target)
+            node, size = (bodies[0] if len(bodies) == 1 else AndNode(tuple(bodies))), sum(sizes)
+        elif kw == "exists":
+            node, size = (bodies[0] if len(bodies) == 1 else OrNode(tuple(bodies))), sum(sizes)
+        else:
+            node, size = self._desugar_count(bodies, sizes, op, target)
+        self._check_expansion(size)
+        self.quant_extra += size - (self.pos - first)
+        self._check_expansion(len(self.tokens) + self.quant_extra)
+        return node
 
-    def _at_least(self, bs: list, m: int):
-        """At least `m` of `bs` hold (`declarative_expr._at_least_bool`)."""
+    def _at_least(self, bs: list, ws: list, m: int):
+        """At least `m` of `bs` hold (`declarative_expr._at_least_bool`), and its expanded size (`ws`:
+        the sizes of `bs`)."""
         if m <= 0:
-            return BoolConst(True)
+            return BoolConst(True), 1
         if m > len(bs):
-            return BoolConst(False)
+            return BoolConst(False), 1
         if m == 1:
-            return bs[0] if len(bs) == 1 else OrNode(tuple(bs))
+            return (bs[0] if len(bs) == 1 else OrNode(tuple(bs))), sum(ws)
         if m == len(bs):
-            return bs[0] if len(bs) == 1 else AndNode(tuple(bs))
+            return (bs[0] if len(bs) == 1 else AndNode(tuple(bs))), sum(ws)
         n_terms = math.comb(len(bs), m)
         if n_terms > MAX_COUNT_TERMS:
             raise _spec_error(
@@ -1151,46 +1170,54 @@ class _ExprParser:
                 self.line_no,
                 self.file,
             )
-        self._grow_expansion(n_terms * m)
+        # Each of the C(n, m) terms holds m copies: every copy is in C(n - 1, m - 1) terms.
+        self._check_expansion(math.comb(len(bs) - 1, m - 1) * sum(ws))
         terms = [AndNode(tuple(bs[i] for i in comb)) for comb in itertools.combinations(range(len(bs)), m)]
-        return OrNode(tuple(terms))
+        return OrNode(tuple(terms)), math.comb(len(bs) - 1, m - 1) * sum(ws)
 
-    def _desugar_count(self, conds: list, op: str, target: int):
-        """`count(...) <op> target` over the body copies `conds` (`declarative_expr._desugar_count`):
-        constant copies are counted and dropped, the rest is expanded combinatorially."""
+    def _desugar_count(self, conds: list, ws: list, op: str, target: int):
+        """`count(...) <op> target` over the body copies `conds` of sizes `ws`
+        (`declarative_expr._desugar_count`), and its expanded size: constant copies are counted and
+        dropped, the rest is expanded combinatorially."""
         true_cnt = sum(1 for c in conds if isinstance(c, BoolConst) and c.value)
-        rem = [c for c in conds if not isinstance(c, BoolConst)]
+        kept = [(c, w) for c, w in zip(conds, ws) if not isinstance(c, BoolConst)]
+        rem = [c for c, _ in kept]
+        rw = [w for _, w in kept]
         k = target - true_cnt
         n = len(rem)
         if n == 0:
-            return BoolConst(_cmp_fn(op, 0, k))
+            return BoolConst(_cmp_fn(op, 0, k)), 1
         if op == ">=":
-            return self._at_least(rem, k)
+            return self._at_least(rem, rw, k)
         if op == ">":
-            return self._at_least(rem, k + 1)
+            return self._at_least(rem, rw, k + 1)
         if op == "<=":
             if k < 0:
-                return BoolConst(False)
+                return BoolConst(False), 1
             if k >= n:
-                return BoolConst(True)
+                return BoolConst(True), 1
             if k == 0:
                 nots = [_neg_ast(b) for b in rem]
-                return nots[0] if len(nots) == 1 else AndNode(tuple(nots))
-            return _neg_ast(self._at_least(rem, k + 1))
+                return (nots[0] if len(nots) == 1 else AndNode(tuple(nots))), sum(rw)
+            node, size = self._at_least(rem, rw, k + 1)
+            return _neg_ast(node), size
         if op == "<":
-            return self._desugar_count(rem, "<=", k - 1)
+            return self._desugar_count(rem, rw, "<=", k - 1)
         if op == "==":
             if k < 0 or k > n:
-                return BoolConst(False)
+                return BoolConst(False), 1
             if k == 0:
                 nots = [_neg_ast(b) for b in rem]
-                return nots[0] if len(nots) == 1 else AndNode(tuple(nots))
+                return (nots[0] if len(nots) == 1 else AndNode(tuple(nots))), sum(rw)
             if k == n:
-                return rem[0] if n == 1 else AndNode(tuple(rem))
-            return AndNode((self._at_least(rem, k), _neg_ast(self._at_least(rem, k + 1))))
+                return (rem[0] if n == 1 else AndNode(tuple(rem))), sum(rw)
+            lo, w_lo = self._at_least(rem, rw, k)
+            hi, w_hi = self._at_least(rem, rw, k + 1)
+            return AndNode((lo, _neg_ast(hi))), w_lo + w_hi
         if k < 0 or k > n:  # "!="
-            return BoolConst(True)
-        return _neg_ast(self._desugar_count(rem, "==", k))
+            return BoolConst(True), 1
+        node, size = self._desugar_count(rem, rw, "==", k)
+        return _neg_ast(node), size
 
     def _parse_lit(self):
         tok = self.take()
@@ -2065,6 +2092,15 @@ def _parse_resolved(resolved_lines: list[SourceLine], public_names: dict[str, st
 
     def reject_indexed_fairness(kw: str, arg: str, ln: int, fn: str | None) -> None:
         head = arg.split("(", 1)[0].strip()
+        if head in _QUANT_KWS:
+            # `fair exists(j in m: ...)` is a quantifier (the expression parser's contextual rule),
+            # even next to an indexed action named `exists`.
+            try:
+                toks = _tokenize_expr(arg, ln, fn)
+            except XrySpecError:
+                toks = []
+            if toks and _quant_span_end(toks, 0) is not None:
+                return
         if head in action_params:
             raise _spec_error(
                 f"`{kw}` on indexed action {head!r} is not supported yet; state a fairness condition "

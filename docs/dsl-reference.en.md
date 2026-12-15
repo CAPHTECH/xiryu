@@ -65,8 +65,8 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   50,000 terms). Spec errors: a binder that is a declared name, a key label of `m`, an enum value, a reserved word
   or already bound; `m` not a map or set; a bound variable used other than as a key (`k`, `m[k] == k`: comparing
   bound variables is Phase 1c); `count(...)` not written as `count(...) <op> <integer>`; `havoc(...)` inside a
-  quantifier; nested quantifiers over more than 4096 key combinations; more than 4,000,000 expanded terms in one
-  formula. Frames are collected from every copy before simplification, so `count(k in m: next.m[k]) >= 0` frees
+  quantifier; quantifiers nested more than 16 deep; nested quantifiers over more than 4096 key combinations; more
+  than 4,000,000 tokens in one formula with every quantifier (nested ones included) expanded. Frames are collected from every copy before simplification, so `count(k in m: next.m[k]) >= 0` frees
   every cell of `m`. The words are keywords only before `(name in name:`, so a `var count` still works. The clause
   estimate above counts the expanded formulas.
 * An `enum` or `int` may have at most 1024 values (`hi - lo + 1 <= 1024`); a wider one is a spec error, because

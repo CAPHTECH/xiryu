@@ -163,8 +163,9 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   - `count(...)` must be written `count(...) <op> <integer>`; `1 <= count(...)`, `count(...) + 1` or a comparison
     with a variable is an error. A threshold whose expansion needs more than 50,000 terms is an error (as in DSFL).
   - `havoc(...)` inside a quantifier is an error (write it outside).
-  - Nested quantifiers may range over at most 4096 key combinations, and the quantifiers of one formula may
-    expand to at most 4,000,000 terms.
+  - Quantifiers may be nested at most 16 deep, nested quantifiers may range over at most 4096 key
+    combinations, and one formula with every quantifier expanded (nested ones included; a `count` term counts
+    the copies it selects) may have at most 4,000,000 tokens.
   Frames are taken from every copy of the body before simplification: in `count(k in m: next.m[k]) >= 0` (always
   true) every cell of `m` is written, so none of them keeps its value. `forall`, `exists` and `count` are keywords
   only before `(name in name:`; a variable named `count` still works.
