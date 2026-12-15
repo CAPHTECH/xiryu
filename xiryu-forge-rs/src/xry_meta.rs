@@ -1226,6 +1226,26 @@ pub fn atomic_write_json_file(path: &Path, obj: &Json) -> Result<(), String> {
     })
 }
 
+/// Writes the `--json-out` report, then prints the meta log lines. The lines are built before anything
+/// is written, and the report goes first, so neither a report write error nor the memory cap
+/// (`mem_cap.rs`) can leave meta results on stdout next to an exit-2 error.
+pub fn write_report_then_logs(resp: &Json, json_out: Option<&Path>) -> Result<(), String> {
+    let mut text = String::new();
+    if let Some(arr) = resp.get("logs").and_then(Json::as_array) {
+        for line in arr.iter().filter_map(Json::as_str) {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    if let (Some(jp), Some(jrep)) = (json_out, resp.get("json_report")) {
+        if !matches!(jrep, Json::Null) {
+            atomic_write_json_file(jp, jrep)?;
+        }
+    }
+    print!("{text}");
+    Ok(())
+}
+
 pub fn run_meta_xry_cli(args: &[String]) -> ExitCode {
     let mut cadical = None;
     let mut kernel = None;
@@ -1388,20 +1408,9 @@ pub fn run_meta_xry_cli(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
 
-    if let Some(arr) = resp.get("logs").and_then(Json::as_array) {
-        for item in arr {
-            if let Some(line) = item.as_str() {
-                println!("{line}");
-            }
-        }
-    }
-    if let (Some(jp), Some(jrep)) = (json_out, resp.get("json_report")) {
-        if !matches!(jrep, Json::Null) {
-            if let Err(m) = atomic_write_json_file(&jp, jrep) {
-                eprintln!("[xiryu] ERROR: {m}");
-                return ExitCode::from(2);
-            }
-        }
+    if let Err(m) = write_report_then_logs(&resp, json_out.as_deref()) {
+        eprintln!("[xiryu] ERROR: {m}");
+        return ExitCode::from(2);
     }
     if resp.get("ok").and_then(Json::as_bool) == Some(true) {
         ExitCode::SUCCESS

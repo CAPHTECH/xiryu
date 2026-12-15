@@ -229,8 +229,13 @@ def _require_forge(bin_path: Path) -> str:
         raise ToolError(f"cannot run xiryu-forge ({bin_path}): {e.strerror or e}") from e
     key = (str(bin_path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
     if key not in _forge_protocol_ok:
-        code, out, _ = runner._run_tool([str(bin_path), "--protocol"], "xiryu-forge")
+        code, out, err = runner._run_tool([str(bin_path), "--protocol"], "xiryu-forge")
         if code != 0 or out != FORGE_PROTOCOL + "\n":
+            # A current binary that refuses to start (exit 2, e.g. an invalid XIRYU_MAX_MEMORY_MB) says
+            # why on stderr; rebuilding would not help, so show that instead of the stale-binary advice.
+            native = runner._last_line(err)
+            if code == 2 and not out and native.startswith("[xiryu] ERROR: "):
+                raise ToolError(f"xiryu-forge ({bin_path}) did not start: {native[len('[xiryu] ERROR: '):]}")
             got = runner._last_line(out) or "no protocol line"
             raise ToolError(
                 f"{STALE_FORGE_MSG} ({bin_path}: `--protocol` gave exit {code} and {got!r}, "

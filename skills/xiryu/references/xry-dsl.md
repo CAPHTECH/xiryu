@@ -202,7 +202,9 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
     per-transition estimate below instead.
   - Memory cap: the native `xiryu` / `xiryu-forge` binaries (not the kernel or `xiryu-tt`) stop at
     `XIRYU_MAX_MEMORY_MB` MiB of allocated heap (default 4096; `0` = no cap) with exit 2 and
-    `[xiryu] ERROR: memory limit of 4096 MiB exceeded; no verdict`. It catches what the estimates above do not
+    `[xiryu] ERROR: memory limit of 4096 MiB exceeded; no verdict` (or `out of memory (system allocator refused
+    N bytes)` when the system refuses first). The spec that hits it prints no verdict; in a multi-spec `check`
+    the earlier specs' results stay. It catches what the estimates above do not
     (many properties each under the limit, many `init` lines, repeated `structure` / `refine` expressions, large
     specs without maps). Raise it for a legitimately large spec; lower it to fail fast.
 - **Size.** A map adds `|keys|` variables, and every action that does not write a cell adds its frame.

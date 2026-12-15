@@ -2298,7 +2298,8 @@ pub fn run_decl_check_cli(args: &[String]) -> ExitCode {
     } else {
         ""
     };
-    println!("[xiryu] Result: {status}{suffix}");
+    // Built whole before it is written (see `cli::tools::print_check_result_opts`).
+    let mut text = format!("[xiryu] Result: {status}{suffix}\n");
     if status != "REJECTED" {
         let assurance_line = match assurance {
             "declarative_tv_explore" => {
@@ -2310,19 +2311,20 @@ pub fn run_decl_check_cli(args: &[String]) -> ExitCode {
             "none" => "none (not a verdict)",
             other => other,
         };
-        println!("[xiryu] Assurance: {assurance_line}");
+        text.push_str(&format!("[xiryu] Assurance: {assurance_line}\n"));
     }
     if let Some(wt) = resp.get("witness_title").and_then(Json::as_str) {
-        println!("{wt}");
+        text.push_str(&format!("{wt}\n"));
         if let Some(steps) = resp.get("reference_witness").and_then(Json::as_array) {
             for s in steps {
-                println!("  {}", s.to_json_string());
+                text.push_str(&format!("  {}\n", s.to_json_string()));
             }
         }
     }
     if !detail.is_empty() {
-        println!("[xiryu] Detail: {detail}");
+        text.push_str(&format!("[xiryu] Detail: {detail}\n"));
     }
+    print!("{text}");
 
     match status {
         "VERIFIED" => ExitCode::SUCCESS,

@@ -443,6 +443,9 @@ fn wait_child_cancellable_pred<F>(
 where
     F: Fn() -> bool,
 {
+    // A memory-cap exit (mem_cap.rs) kills the child while it is registered; the slot is cleared as soon
+    // as the child is reaped, and dropped before `child` (a parameter, so dropped after the locals).
+    let mut slot = crate::mem_cap::track_child(&child);
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let stdin_pipe = child.stdin.take();
@@ -473,6 +476,7 @@ where
             if is_cancelled() {
                 let _ = child.kill();
                 let _ = child.wait();
+                slot.clear();
                 return (
                     None,
                     h_out.join().unwrap_or_default(),
@@ -481,7 +485,10 @@ where
                 );
             }
             match child.try_wait() {
-                Ok(Some(st)) => break Some(st),
+                Ok(Some(st)) => {
+                    slot.clear();
+                    break Some(st);
+                }
                 Ok(None) => {
                     if started.elapsed() < FAST_POLL_WINDOW {
                         std::thread::sleep(FAST_POLL_INTERVAL);
@@ -493,6 +500,7 @@ where
                 Err(e) => {
                     let _ = child.kill();
                     let _ = child.wait();
+                    slot.clear();
                     let _ = h_out.join();
                     let _ = h_err.join();
                     return (
@@ -687,12 +695,18 @@ mod tests {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
+        let pid = child.id() as usize;
         let polls = std::cell::Cell::new(0);
         let result = wait_child_cancellable_pred("fixture", child, None, || {
+            // The child is registered for the memory-cap exit while it runs.
+            if polls.get() < 8 {
+                assert!(crate::mem_cap::is_tracked(pid));
+            }
             polls.set(polls.get() + 1);
             polls.get() >= 8
         });
         assert!(matches!(result, Err(SolveError::Tool(m)) if m == "fixture cancelled"));
+        assert!(!crate::mem_cap::is_tracked(pid));
     }
 
     #[test]

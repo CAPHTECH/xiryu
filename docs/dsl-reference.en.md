@@ -107,9 +107,16 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
     4,063,489 (rejected). It is an upper bound computed before simplification, not the clauses emitted, so a
     formula that simplifies (`true or ...`) can still be rejected.
   * The memory cap: the native `xiryu` and `xiryu-forge` binaries (not the kernel, not `xiryu-tt`) count the bytes
-    they have allocated, and an allocation over `XIRYU_MAX_MEMORY_MB` MiB (default 4096; `0` turns the cap off),
-    or one the system refuses, ends the run at once with exit 2 and
-    `[xiryu] ERROR: memory limit of 4096 MiB exceeded; no verdict` (no verdict is printed). It is the backstop for
+    they have allocated, and an allocation over `XIRYU_MAX_MEMORY_MB` MiB (default 4096; `0` turns the cap off)
+    ends the run at once with exit 2 and `[xiryu] ERROR: memory limit of 4096 MiB exceeded; no verdict`; one the
+    system refuses below the cap ends it with
+    `[xiryu] ERROR: out of memory (system allocator refused N bytes); no verdict`. The result of a command is
+    written only once its whole output is built, so the spec that hits the cap prints no verdict; in a multi-spec
+    `check`, the results of the specs before it stay on stdout (as for a per-spec SPEC ERROR) and that spec shows
+    only its `=== spec ===` header, with no `Summary`. On that exit, nothing is allocated and no destructor runs:
+    the solver processes it started (CaDiCaL, `xiryu-kernel`, `xiryu-tt`) are killed, its `xiryu-rs-<pid>-*`
+    temporary directories are left behind (the Python bridge sweeps those of its worker), and the stderr line is
+    one best-effort write that a full, unread pipe can drop. It is the backstop for
     whatever the parse-time limits do not estimate, such as many properties that each fit the clause limit, many
     `init` lines, repeated `structure` / `refine` expressions, and large specs without maps. The count is of
     requested heap bytes, so the resident size is somewhat larger. The Python bridge reports a `xiryu-forge`

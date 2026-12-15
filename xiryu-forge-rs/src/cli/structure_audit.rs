@@ -267,10 +267,12 @@ pub(super) fn cmd_structure(args: &[String]) -> ExitCode {
         }
         Err(Error::Cli(e)) => e.print_and_exit(),
         Err(Error::Rejected(msg)) => {
-            println!("[structure] Result: REJECTED");
+            // Built whole before it is written (see `tools::print_check_result_opts`).
+            let mut text = String::from("[structure] Result: REJECTED\n");
             if !msg.is_empty() {
-                println!("[structure] Detail: {}", tools::one_line(&msg))
+                text.push_str(&format!("[structure] Detail: {}\n", tools::one_line(&msg)));
             }
+            print!("{text}");
             ExitCode::from(4)
         }
     }

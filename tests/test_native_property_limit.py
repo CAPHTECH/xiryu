@@ -6,16 +6,19 @@ transition estimate (#128) checked as each rule and `trans` is parsed. Behind th
 (xiryu-forge-rs/src/mem_cap.rs, `XIRYU_MAX_MEMORY_MB`) ends any other oversized run with exit 2 and
 `[xiryu] ERROR: memory limit of N MiB exceeded; no verdict` instead of an abort (exit 134).
 
-Every run sets the cap through the environment (no RLIMIT), so the tests behave the same on Linux, macOS and
-Windows, and none is skipped.
+Every run sets the cap through the environment, so the tests behave the same on Linux, macOS and Windows, and none
+is skipped. The one exception is the system-refusal test, which adds an address-space limit (RLIMIT_AS) on Linux and
+runs a reduced form elsewhere.
 """
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
+from helpers import make_python_exe
 from test_cli_coverage import find_native_xiryu
 
 LIMIT = "needs more than 4000000 CNF clauses with every quantifier expanded, the limit for one property"
@@ -30,15 +33,19 @@ LOW_CAP_MB = 512
 OVER_CAP = f"[xiryu] ERROR: memory limit of {LOW_CAP_MB} MiB exceeded; no verdict"
 
 
-def run_native(args: list[str], cwd: Path, cap_mb: int | None = SPEC_CAP_MB) -> subprocess.CompletedProcess[str]:
-    """`cap_mb=None` runs with the default cap (the variable unset)."""
-    env = dict(os.environ)
+def cap_env(cap_mb: int | None, **extra: str) -> dict[str, str]:
+    """`cap_mb=None` leaves the default cap (the variable unset)."""
+    env = dict(os.environ, **extra)
     env.pop("XIRYU_MAX_MEMORY_MB", None)
     if cap_mb is not None:
         env["XIRYU_MAX_MEMORY_MB"] = str(cap_mb)
+    return env
+
+
+def run_native(args: list[str], cwd: Path, cap_mb: int | None = SPEC_CAP_MB, **kw) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [str(find_native_xiryu()), *args], cwd=str(cwd), env=env, capture_output=True, text=True,
-        encoding="utf-8", timeout=600,
+        [str(find_native_xiryu()), *args], cwd=str(cwd), env=cap_env(cap_mb), capture_output=True, text=True,
+        encoding="utf-8", timeout=600, **kw,
     )
 
 
@@ -249,6 +256,218 @@ class NativeMemoryCapTest(unittest.TestCase):
             r = subprocess.run([str(find_native_xiryu()), "--version"], cwd=td, env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("[xiryu] ERROR: XIRYU_MAX_MEMORY_MB must be a whole number of MiB", r.stderr)
+
+def over_cap(cap_mb: int) -> str:
+    return f"[xiryu] ERROR: memory limit of {cap_mb} MiB exceeded; no verdict"
+
+
+# A 30-step counterexample over 1,000 booleans with 200-character names: verification stays under 6 MiB, and
+# formatting the trace (6 MB of text) needs about 14 MiB, so a cap of 10 MiB is reached while the trace is
+# formatted (measured on Linux).
+NAMES = [f"x{i}_{'a' * 200}" for i in range(1000)]
+LONG_TRACE = ("mode bmc\nsteps 30\nint c 0..30\n" + "".join(f"var {v}\n" for v in NAMES)
+              + "init c == 0\ntrans next.c == c + 1\n" + "".join(f"trans next.{v} != {v}\n" for v in NAMES)
+              + "forbid c == 29\n")
+FORMAT_CAP_MB = 10
+
+# A fake CaDiCaL: records the pid of the process xiryu started (on Windows the `.cmd` wrapper's cmd.exe) and its own,
+# writes 64 MiB to stdout (more than the reader may buffer under a 32 MiB cap), then sleeps; it never exits by itself
+# within the test.
+SLOW_SOLVER = """
+import os, sys, time
+direct = os.getppid() if sys.platform == "win32" else os.getpid()
+with open(os.environ["FAKE_SOLVER_PIDS"], "a", encoding="utf-8") as f:
+    f.write(f"{direct} {os.getpid()}\\n")
+chunk = b"c " * (1 << 19)
+try:
+    for _ in range(64):
+        sys.stdout.buffer.write(chunk)
+        sys.stdout.buffer.flush()
+except OSError:
+    pass
+time.sleep(60)
+os._exit(0)
+"""
+
+
+def process_alive(pid: int) -> bool:
+    """True while `pid` runs (a zombie counts as ended)."""
+    if sys.platform == "win32":
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(k32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    if sys.platform.startswith("linux"):
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            return False
+        return stat.rsplit(")", 1)[1].split()[0] != "Z"
+    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    state = r.stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+class NativeMemoryCapExitTest(unittest.TestCase):
+    """Codex review of f1ac24a: what the cap exit leaves behind. No verdict line before the memory error (finding 1),
+    no solver child still running (2), a readable startup error through the Python bridge (5), no hang on a full
+    stderr pipe (6), and a distinct message when the system allocator refuses memory below the cap (7)."""
+
+    def test_trace_formatting_over_the_cap_prints_no_verdict(self):
+        r = run_in(["check", "t.xry"], {"t.xry": LONG_TRACE}, 64)
+        self.assertEqual(r.returncode, 1, r.stderr[-2000:])
+        self.assertTrue(r.stdout.startswith("[xiryu] Result: VIOLATION\nCounterexample Trace:"), r.stdout[:200])
+        # The verdict is known before the trace is formatted, but it is written only with the whole output.
+        r = run_in(["check", "t.xry"], {"t.xry": LONG_TRACE}, FORMAT_CAP_MB)
+        self.assertEqual(r.returncode, 2, r.stderr[-2000:])
+        self.assertEqual(r.stderr, over_cap(FORMAT_CAP_MB) + "\n")
+        self.assertEqual(r.stdout, "")
+        # Several specs: the results of the specs before the one over the cap stay; that one has only its header.
+        small = "mode bmc\nsteps 1\nvar b\nforbid b\n"
+        r = run_in(["check", "a.xry", "t.xry", "z.xry"], {"a.xry": small, "t.xry": LONG_TRACE, "z.xry": small},
+                   FORMAT_CAP_MB)
+        self.assertEqual(r.returncode, 2, r.stderr[-2000:])
+        self.assertEqual(r.stderr, over_cap(FORMAT_CAP_MB) + "\n")
+        self.assertTrue(r.stdout.startswith("=== a.xry ===\n[xiryu] Result: VIOLATION\n"), r.stdout[:500])
+        self.assertTrue(r.stdout.endswith("\n=== t.xry ===\n"), r.stdout[-500:])
+        self.assertEqual(r.stdout.count("Result:"), 1, r.stdout[:500])
+
+    def assert_solver_children_ended(self, pid_file: Path) -> None:
+        pids = [tuple(map(int, line.split())) for line in pid_file.read_text(encoding="utf-8").splitlines()]
+        self.assertTrue(pids, "the fake solver never ran")
+        try:
+            deadline = time.monotonic() + 10
+            while any(process_alive(direct) for direct, _ in pids) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual([d for d, _ in pids if process_alive(d)], [], "solver child still running after exit 2")
+        finally:
+            for _, own in pids:  # on Windows, the Python process behind the killed cmd.exe
+                if process_alive(own):
+                    try:
+                        os.kill(own, 9 if sys.platform != "win32" else 15)
+                    except OSError:
+                        pass
+
+    def test_solver_child_is_killed_on_cap_exit(self):
+        # The cap trips while the reader buffers the solver's output; the solver child is killed before the exit.
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            solver = make_python_exe(tdp, "slow_cadical", SLOW_SOLVER)
+            pid_file = tdp / "pids.txt"
+            (tdp / "s.xry").write_text("mode bmc\nsteps 1\nvar b\nforbid b\n", encoding="utf-8")
+            env = cap_env(32, XIRYU_CADICAL=str(solver), FAKE_SOLVER_PIDS=str(pid_file))
+            r = subprocess.run([str(find_native_xiryu()), "check", "s.xry"], cwd=td, env=env, capture_output=True,
+                               text=True, encoding="utf-8", timeout=120)
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr[-2000:])
+            self.assertEqual(r.stderr, over_cap(32) + "\n")
+            self.assertEqual(r.stdout, "")
+            self.assert_solver_children_ended(pid_file)
+
+    def test_python_bridge_needs_no_tree_kill_for_solver_children(self):
+        # Through `xiryu.py` the solver runs under the `xiryu-forge serve` worker. The bridge reaps the worker and
+        # sweeps its temp dirs, but skips the process-group kill for a worker that has already exited; the worker
+        # killed its solver child itself.
+        repo = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            solver = make_python_exe(tdp, "slow_cadical", SLOW_SOLVER)
+            pid_file = tdp / "pids.txt"
+            (tdp / "s.xry").write_text("mode bmc\nsteps 1\nvar b\nforbid b\n", encoding="utf-8")
+            env = cap_env(32, XIRYU_CADICAL=str(solver), FAKE_SOLVER_PIDS=str(pid_file), XIRYU_REQUIRE_RUST_FORGE="1")
+            env.pop("XIRYU_NO_RUST_FORGE", None)
+            r = subprocess.run([sys.executable, str(repo / "xiryu.py"), "check", "s.xry"], cwd=td, env=env,
+                               capture_output=True, text=True, encoding="utf-8", timeout=120)
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr[-2000:])
+            self.assertIn("[xiryu] ERROR: xiryu-forge exited with unexpected code 2: persistent worker EOF", r.stderr)
+            self.assertNotIn("Result:", r.stdout)
+            self.assert_solver_children_ended(pid_file)
+
+    def test_invalid_cap_through_the_python_bridge(self):
+        # Finding 5: the bridge shows why the worker did not start, not the stale-binary advice.
+        repo = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "s.xry").write_text("mode bmc\nsteps 1\nvar b\nforbid b\n", encoding="utf-8")
+            env = dict(os.environ, XIRYU_MAX_MEMORY_MB="lots", XIRYU_REQUIRE_RUST_FORGE="1")
+            env.pop("XIRYU_NO_RUST_FORGE", None)
+            r = subprocess.run([sys.executable, str(repo / "xiryu.py"), "check", "s.xry"], cwd=td, env=env,
+                               capture_output=True, text=True, encoding="utf-8", timeout=120)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertRegex(r.stderr, r"\[xiryu\] ERROR: xiryu-forge \(.+\) did not start: XIRYU_MAX_MEMORY_MB must be a "
+                                   r"whole number of MiB \(0 for no limit\), got \"lots\"\n")
+        self.assertNotIn("stale", r.stderr)
+        self.assertEqual(r.stdout, "")
+
+    def test_full_stderr_pipe_does_not_hold_the_exit(self):
+        # Finding 6: a parent that stopped reading a full stderr pipe. The message is written in one non-blocking
+        # attempt (it is lost here) and the process still exits 2. Building a full pipe needs a non-blocking write
+        # end (`os.set_blocking` on a pipe: POSIX, and Windows from Python 3.12); elsewhere the reduced form checks
+        # the message on a pipe that is read.
+        r_fd, w_fd = os.pipe()
+        try:
+            try:
+                os.set_blocking(w_fd, False)
+            except OSError:
+                full = False
+            else:
+                full = True
+                filler = b"x" * 4096
+                try:
+                    while True:
+                        os.write(w_fd, filler)
+                except (BlockingIOError, OSError):
+                    pass
+                os.set_blocking(w_fd, True)
+            with tempfile.TemporaryDirectory() as td:
+                (Path(td) / "t.xry").write_text(LONG_TRACE, encoding="utf-8")
+                if full:
+                    p = subprocess.Popen([str(find_native_xiryu()), "check", "t.xry"], cwd=td, env=cap_env(1),
+                                         stdout=subprocess.PIPE, stderr=w_fd, stdin=subprocess.DEVNULL)
+                    try:
+                        out, _ = p.communicate(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        p.kill()
+                        p.communicate()
+                        self.fail("the cap exit blocked on the full stderr pipe")
+                    self.assertEqual(p.returncode, 2)
+                    self.assertEqual(out, b"")
+                else:
+                    r = run_native(["check", "t.xry"], Path(td), 1)
+                    self.assertEqual(r.returncode, 2, r.stdout)
+                    self.assertEqual(r.stderr, over_cap(1) + "\n")
+        finally:
+            os.close(r_fd)
+            os.close(w_fd)
+
+    def test_system_refusal_is_not_reported_as_the_cap(self):
+        # Finding 7: under an address-space limit (Linux RLIMIT_AS) the system allocator refuses memory far below
+        # the cap; the message says so. RLIMIT_AS is enforced only on Linux; elsewhere the reduced form runs the same
+        # spec with the cap off (`0`) to its verdict, and the message text is covered by the Rust unit test
+        # `mem_cap::tests::messages_name_the_cause` on every platform.
+        text = "mode bmc\nsteps 1\nvar b\nforbid b\n" + ("# " + "x" * 98 + "\n") * 400_000
+        refused = r"\[xiryu\] ERROR: out of memory \(system allocator refused [0-9]+ bytes\); no verdict\n"
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "p.xry").write_text(text, encoding="utf-8")
+            if sys.platform.startswith("linux"):
+                import resource
+
+                def limit_address_space() -> None:
+                    resource.setrlimit(resource.RLIMIT_AS, (128 << 20, 128 << 20))
+
+                for cap in (None, 0):
+                    with self.subTest(cap=cap):
+                        r = run_native(["check", "p.xry"], Path(td), cap, preexec_fn=limit_address_space)
+                        self.assertEqual(r.returncode, 2, r.stdout + r.stderr[-2000:])
+                        self.assertRegex(r.stderr, "^" + refused + "$")
+                        self.assertEqual(r.stdout, "")
+            r = run_native(["check", "p.xry"], Path(td), 0)
+            self.assertEqual(r.returncode, 1, r.stderr[-2000:])
+            self.assertIn("[xiryu] Result: VIOLATION", r.stdout)
 
 
 if __name__ == "__main__":

@@ -2752,6 +2752,14 @@ fn check_property_cost(raw: &RawBool, ctx: &str, loc: Loc<'_>) -> Result<(), Str
     Ok(())
 }
 
+/// Nodes `neg_bool_ast(node)` adds: a `Not`, unless it flips a literal or removes a negation.
+fn neg_ast_adds(node: &BoolAst) -> u64 {
+    match node {
+        BoolAst::Const(_) | BoolAst::Lit { .. } | BoolAst::ActionTaken { .. } | BoolAst::Not(_) => 0,
+        _ => 1,
+    }
+}
+
 fn neg_bool_ast(node: BoolAst) -> BoolAst {
     match node {
         BoolAst::Const(b) => BoolAst::Const(!b),
@@ -4103,6 +4111,7 @@ fn parse_resolved_inner(
         reject_indexed_fairness("fair", arg, *loc)?;
         if is_name(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
+                node_budget.charge(1, "fair", *loc)?;
                 justices.push(Deferred::Ast(BoolAst::ActionTaken {
                     positive: true,
                     name: arg.clone(),
@@ -4118,7 +4127,9 @@ fn parse_resolved_inner(
         reject_indexed_fairness("weak_fair", arg, *loc)?;
         if is_name(arg) && !is_reserved(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
-                node_budget.charge(ast_nodes(&actions[ai].guard), "weak_fair", *loc)?;
+                // The guard clone, the `Not` its negation may add, the `Or` and the `ActionTaken`.
+                let guard_nodes = ast_nodes(&actions[ai].guard);
+                node_budget.charge(guard_nodes + neg_ast_adds(&actions[ai].guard) + 2, "weak_fair", *loc)?;
                 let guard = actions[ai].guard.clone();
                 justices.push(Deferred::Ast(BoolAst::Or(vec![
                     neg_bool_ast(guard),
@@ -4148,6 +4159,8 @@ fn parse_resolved_inner(
                 Some(*loc),
             ));
         };
+        // The implication was charged and becomes the `Or`; the negation of `<enabled>` may add a `Not`.
+        node_budget.charge(neg_adds(&lhs), "weak_fair", *loc)?;
         justices.push(Deferred::OrNeg(lhs, rhs));
     }
 
@@ -4155,7 +4168,8 @@ fn parse_resolved_inner(
         reject_indexed_fairness("strong_fair", arg, *loc)?;
         if is_name(arg) && !is_reserved(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
-                node_budget.charge(ast_nodes(&actions[ai].guard), "strong_fair", *loc)?;
+                // The guard clone and the `ActionTaken`.
+                node_budget.charge(ast_nodes(&actions[ai].guard) + 1, "strong_fair", *loc)?;
                 let guard = actions[ai].guard.clone();
                 compassions.push((
                     Deferred::Ast(guard),
@@ -5068,9 +5082,31 @@ mod tests {
         let nested = "mode bmc\nsteps 1\nset s : 1..160\nset t : 1..12\nint n 0..415\nint p 0..415\n\
                       forbid count(i in s: count(j in t: n == p) >= 6) >= 0\n";
         assert_eq!(nodes_of(nested), 160 * (12 * 1249 + 12 + 924 * 7 + 1) + 160 + 1);
-        // A guard cloned for `weak_fair a` is charged again.
+        // Fairness on an action name: the guard clone (13 nodes for `n == p`) and the wrappers built
+        // around it are charged exactly: `fair a` is one `ActionTaken`; `weak_fair a` adds the `Not` of
+        // the compound guard, the `Or` and the `ActionTaken`; `strong_fair a` adds the `ActionTaken`.
         let fair = "mode ltl\nsteps 1\nint n 0..3\nint p 0..3\naction a: n == p => true\neventually true\n";
-        assert_eq!(nodes_of(&format!("{fair}weak_fair a\n")) - nodes_of(fair), 13);
+        let base = nodes_of(fair);
+        for (decl, added) in [("fair a", 1), ("weak_fair a", 13 + 3), ("strong_fair a", 13 + 1)] {
+            let text = format!("{fair}{decl}\n");
+            assert_eq!(nodes_of(&text) - base, added, "{decl}");
+            let spec = parse_xry_spec(&text).unwrap();
+            let built: u64 = spec.justices.iter().map(ast_nodes).sum::<u64>()
+                + spec.compassions.iter().map(|(g, t)| ast_nodes(g) + ast_nodes(t)).sum::<u64>();
+            assert_eq!(built, added, "{decl}");
+        }
+        // The `<enabled> -> <taken>` forms: the implication is charged as parsed; `weak_fair` turns it
+        // into an `Or` and negates `<enabled>` (one more `Not` here), `strong_fair` drops it.
+        for (decl, dropped) in [("weak_fair n == p -> n != p", 0), ("strong_fair n == p -> n != p", 1)] {
+            let text = format!("{fair}{decl}\n");
+            let spec = parse_xry_spec(&text).unwrap();
+            let built: u64 = spec.justices.iter().map(ast_nodes).sum::<u64>()
+                + spec.compassions.iter().map(|(g, t)| ast_nodes(g) + ast_nodes(t)).sum::<u64>();
+            assert_eq!(nodes_of(&text) - base, built + dropped, "{decl}");
+        }
+        // A literal guard is negated in place: no `Not`.
+        let lit = "mode ltl\nsteps 1\nvar b\naction a: b => true\neventually true\n";
+        assert_eq!(nodes_of(&format!("{lit}weak_fair a\n")) - nodes_of(lit), 1 + 2);
     }
 
     #[test]
