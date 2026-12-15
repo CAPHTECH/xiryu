@@ -1470,7 +1470,7 @@ mod tests {
                    action set(k in m): true => next.m[k]\nforbid false\n";
         let out = run_xry_text_with_depth(&cfg, big, None).expect("no solver call");
         assert!(out.status.starts_with("SPEC ERROR: "), "{}", out.status);
-        assert!(out.status.contains("more than 4000000 CNF clauses"), "{}", out.status);
+        assert!(out.status.contains("more than 250000 CNF clauses"), "{}", out.status);
         assert!(!out.status.contains('@'), "{}", out.status);
         assert!(out.trace.is_none() && out.parsed_spec.is_none());
     }

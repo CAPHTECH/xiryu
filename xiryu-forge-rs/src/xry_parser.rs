@@ -11,6 +11,10 @@ use crate::cnf::{
 const MAX_DOMAIN_VALUES: usize = 1024;
 const MAX_INT_CMP_PRODUCT: usize = 4096;
 const MAX_XRY_DEPTH: usize = 256;
+/// Largest nesting depth of one expression (`expr_depth`, Issue #126; `bmc_compiler.MAX_EXPR_DEPTH`),
+/// checked on the tokens before any recursive parsing. It also bounds the parser's own `depth`
+/// counter far below `MAX_XRY_DEPTH`, which is no longer reachable from an expression.
+pub(crate) const MAX_EXPR_DEPTH: usize = xiryu_decl_ir::depth::EXPR_NESTING_LIMIT;
 // Finite maps / sets (Issue #119, Phase 1; mirrors `bmc_compiler.py`). Map keys and int endpoints of
 // map declarations must fit in an i64.
 /// Value-exclusivity clauses of one map (|K| * C(|V|, 2)) may not exceed one 1024-value enum.
@@ -18,7 +22,8 @@ const MAX_MAP_EXCLUSIVITY: u128 = (MAX_DOMAIN_VALUES as u128) * (MAX_DOMAIN_VALU
 /// Indexed-action instances in total.
 const MAX_ACTION_INSTANCES: usize = 4096;
 /// Estimated clauses per transition (S + F + A + B); only specs that declare a map or set are checked.
-pub(crate) const MAX_CLAUSES_PER_TRANSITION: u64 = 4_000_000;
+/// Calibrated in #128 (design §6): a spec at the limit, steps 2, checks in about 3 minutes.
+pub(crate) const MAX_CLAUSES_PER_TRANSITION: u64 = 250_000;
 // Quantifiers over a map's keys (Issue #119, Phase 1b; mirrors `bmc_compiler.py`).
 const QUANT_KWS: [&str; 3] = ["forall", "exists", "count"];
 /// Nested quantifiers: product of the key counts along one nesting chain.
@@ -2487,14 +2492,25 @@ struct Scope<'a> {
 }
 
 impl<'a> Scope<'a> {
-    /// Tokens of `expr` with every `m[k]` replaced by its cell (`_parse_expr_with_next`).
+    /// Tokens of `expr` with every `m[k]` replaced by its cell (`_parse_expr_with_next`), checked
+    /// against `MAX_EXPR_DEPTH` (`_ExprParser.__init__`): every `ExprParser` is built from these.
     fn tokens(&self, expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
-        let tokens = tokenize_expr(expr, loc)?;
+        let mut tokens = tokenize_expr(expr, loc)?;
         if tokens.iter().any(|t| t.ends_with(']')) {
-            return resolve_map_tokens(tokens, self.decl_by_name, self.maps, &bound_of(self.binding), &[], loc);
+            tokens = resolve_map_tokens(tokens, self.decl_by_name, self.maps, &bound_of(self.binding), &[], loc)?;
+        }
+        let depth = expr_depth(&tokens);
+        if depth > MAX_EXPR_DEPTH {
+            return Err(spec_err(xiryu_decl_ir::depth::nesting_message(depth), Some(loc)));
         }
         Ok(tokens)
     }
+}
+
+/// Nesting depth of an expression, from its tokens (`bmc_compiler._expr_depth`, Issue #126; the
+/// rule is `xiryu_decl_ir::depth::expr_nesting_depth`, shared with the DSFL parser).
+pub(crate) fn expr_depth(tokens: &[String]) -> usize {
+    xiryu_decl_ir::depth::expr_nesting_depth(tokens.iter().map(String::as_str))
 }
 
 fn parse_expr_with_next(
@@ -4044,6 +4060,151 @@ mod tests {
         assert!(parse_xry_spec(&format!("mode bmc\nsteps 1\nvar a\nforbid {deep}\n")).is_err());
     }
 
+    // ---- Expression nesting limit (Issue #126); mirrors tests/test_expr_depth.py.
+
+    /// (expression, depth); `EXPR_DEPTHS` in tests/test_expr_depth.py holds the same table.
+    const EXPR_DEPTHS: &[(&str, usize)] = &[
+        ("x", 1),
+        ("(x)", 2),
+        ("x -> x -> x", 3),
+        ("not not x", 3),
+        ("not a and not b and not c", 2),
+        ("((x -> x -> x) <-> a) <-> a", 7),
+        ("n + n + 1 > 2 and m + 1 > 2", 3),
+        ("((x", 3),
+        ("x))", 1),
+        (") (x", 2),
+        ("not (not (x))", 5),
+        ("a <-> (b", 3),
+        ("(a) and ((b) or (c))", 3),
+        ("- - n == 0", 3),
+        ("unchanged(a, b) and havoc(c)", 2),
+        ("m[k] -> next.m[-1] == 2", 2),
+        ("x <-> y -> z or not w", 4),
+        ("(n - 1) + 1 == (n)", 4),
+        ("not (a -> b) or c -> d", 5),
+        ("n >= -1", 1),
+        ("(-1) < n and n + -1 == 0", 2),
+        ("not -1 < n", 2),
+        ("- - 3 == n", 2),
+        ("x - 1 == n -1", 3),
+        // Quantifiers (#119 Phase 1b): the header's `(` is the only level; the keyword adds none.
+        ("forall(k in m: x)", 2),
+        ("count(k in m: m[k] and not x) >= 1", 3),
+        ("not exists(k in m: forall(j in m: x -> y))", 5),
+        ("count(k in m: (x)) >= -1", 3),
+        ("forall(k in m: count(j in m: m[j]) == 2) <-> x", 4),
+        ("exists(k in m: not m[k]) and (forall(j in m: m[j]))", 3),
+        ("forall(k in m: x", 2),
+    ];
+
+    #[test]
+    fn expr_depth_matches_bmc_compiler() {
+        let loc = Loc { file: None, line_no: 1 };
+        for (expr, want) in EXPR_DEPTHS {
+            assert_eq!(expr_depth(&tokenize_expr(expr, loc).unwrap()), *want, "{expr}");
+        }
+    }
+
+    /// `depth_specs` of tests/test_expr_depth.py: (name, text, line of the deepest expression, build CNF).
+    fn depth_specs(d: usize) -> Vec<(&'static str, String, usize, bool)> {
+        let h = "mode bmc\nsteps 2\nvar x\nvar y\nint n 0..3\n";
+        let p = d - 1;
+        let q = if d % 2 == 1 { (d - 1) / 2 } else { (d - 2) / 2 };
+        let inner = format!("{}true{}", "not (".repeat(q), ")".repeat(q));
+        let not_parens = if d % 2 == 1 { inner } else { format!("({inner})") };
+        vec![
+            ("paren_forbid", format!("{h}forbid {}x and n == 3{}\n", "(".repeat(p), ")".repeat(p)), 6, true),
+            ("not_init", format!("{h}init {}x\nforbid false\n", "not ".repeat(p)), 6, true),
+            ("imp_trans", format!("{h}trans {}not next.x\nforbid false\n", "next.x -> ".repeat(p - 1)), 6, true),
+            ("int_paren_assume", format!("{h}assume {}n{} == 0\nforbid false\n", "(".repeat(p), ")".repeat(p)), 6, true),
+            ("neg_forbid", format!("{h}forbid n == {}n\n", "- ".repeat(p)), 6, true),
+            ("plus_effect", format!("{h}action go: true => next.n == n{} and havoc(x)\nforbid false\n", " + 0".repeat(p)), 6, true),
+            ("not_paren_guard", format!("{h}action go: {not_parens} => unchanged(x)\nforbid false\n"), 6, true),
+            (
+                "map_effect",
+                format!(
+                    "mode bmc\nsteps 2\nmap m : a | b -> bool\naction go(k in m): true => {}not next.m[k]\nforbid false\n",
+                    "next.m[k] -> ".repeat(p - 1)
+                ),
+                4,
+                true,
+            ),
+            (
+                "havoc_iff_effect",
+                format!("{h}action go: true => havoc(y) and ({})\nforbid false\n", vec!["next.x"; d - 1].join(" <-> ")),
+                6,
+                false,
+            ),
+            (
+                "quant_forbid",
+                format!(
+                    "{h}set s : a\nset t : a | b\nforbid {}count(j in t: {}t[j] and x{}) >= 1{}\n",
+                    (0..15).map(|i| format!("forall(i{i} in s: ")).collect::<String>(),
+                    "(".repeat(d - 17),
+                    ")".repeat(d - 17),
+                    ")".repeat(15)
+                ),
+                8,
+                true,
+            ),
+            (
+                "quant_effect",
+                format!(
+                    "mode bmc\nsteps 2\nset m : a | b\naction go(k in m): true => next.m[k] and {}{}m[j2]{}{}\nforbid false\n",
+                    (0..3).map(|i| format!("exists(j{i} in m: ")).collect::<String>(),
+                    "(".repeat(d - 4),
+                    ")".repeat(d - 4),
+                    ")".repeat(3)
+                ),
+                4,
+                true,
+            ),
+        ]
+    }
+
+    fn depth_message(depth: usize) -> String {
+        xiryu_decl_ir::depth::nesting_message(depth)
+    }
+
+    #[test]
+    fn expr_depth_limit_both_sides_and_issue_inputs() {
+        for (name, text, line, _) in depth_specs(MAX_EXPR_DEPTH + 1) {
+            assert_eq!(err(&text), format!("line {line}: {}", depth_message(MAX_EXPR_DEPTH + 1)), "{name}");
+        }
+        let h = "mode bmc\nsteps 2\nvar x\nvar y\nint n 0..3\n";
+        let issue = [
+            (format!("{h}forbid {}\n", vec!["x"; 1050].join(" -> ")), 1050),
+            (format!("{h}action go: true => havoc(y) and ({})\nforbid false\n", vec!["next.x"; 1050].join(" <-> ")), 1051),
+            (format!("{h}action go: true => {}\nforbid false\n", vec!["next.x"; 100_000].join(" <-> ")), 100_000),
+        ];
+        for (text, depth) in issue {
+            assert_eq!(err(&text), format!("line 6: {}", depth_message(depth)));
+        }
+    }
+
+    #[test]
+    fn expr_depth_limit_admits_parse_cnf_and_drop_on_a_small_stack() {
+        // At the limit, parsing, CNF building and dropping the AST recurse at most a few hundred
+        // levels: they run on a 1 MiB thread (the main-thread stack on Windows), here unoptimized.
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(|| {
+                for (name, text, _, cnf) in depth_specs(MAX_EXPR_DEPTH) {
+                    let spec = parse_xry_spec(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
+                    if cnf {
+                        crate::cnf::sanity_cnf(&spec).unwrap();
+                        crate::cnf::build_safety(&spec, 2, true, false).unwrap();
+                        crate::cnf::build_safety(&spec, 2, false, true).unwrap();
+                    }
+                    drop(spec);
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     // ---- Finite maps / sets (Issue #119): mirrors tests/test_xry_maps.py; messages are the
     // exact `bmc_compiler.py` texts (the CLI parity test compares them end to end).
 
@@ -4277,8 +4438,16 @@ mod tests {
         for (body, msg) in cases {
             assert_eq!(err(&bmc(&format!("{body}forbid false\n"))), *msg, "{body}");
         }
-        // 1024 values x 1 key is exactly the per-map limit (one 1024-value enum).
-        assert!(parse_xry_spec(&bmc("map m : 0..0 -> 0..1023\nforbid false\n")).is_ok());
+        // 1024 values x 1 key is exactly the per-map limit (one 1024-value enum): it passes the per-map
+        // check (shown with the clause limit lifted), and since #128 the clause limit then rejects it on S.
+        let one = bmc("map m : 0..0 -> 0..1023\nforbid false\n");
+        assert!(parse_xry_resolved_with_limit(&lines(&one), u64::MAX / 4).is_ok());
+        assert_eq!(
+            err(&one),
+            "the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted \
+             before stopping: S=523777 value exclusivity, F=0 frames, A=0 action exclusivity, B=0 \
+             guards/effects/trans/rules)"
+        );
     }
 
     #[test]
@@ -4484,7 +4653,7 @@ mod tests {
         };
         assert_eq!(
             err(&many(5)),
-            "the spec needs more than 4000000 CNF clauses per transition, the limit for specs with maps (counted \
+            "the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted \
              before stopping: S=0 value exclusivity, F=0 frames, A=13104641 action exclusivity, B=0 \
              guards/effects/trans/rules)"
         );
@@ -4540,16 +4709,49 @@ mod tests {
     }
 
     #[test]
-    fn map_estimate_real_limit_rejects_the_design_example() {
-        // 1024-cell map updated by 1024 instances plus an untouched 1024-cell map (design §8).
+    fn map_estimate_small_limits_match_fixture() {
+        // Shared with tests/test_xry_maps.py (`test_small_limits_match_the_shared_fixture`): both frontends
+        // accept exactly at the estimate (157), reject one below it, and stop at the same part.
+        let fixture = parse_json(include_str!("../../tests/fixtures/map_clause_budget_limits.json")).unwrap();
+        let spec = fixture.get("spec").and_then(crate::json::Json::as_str).unwrap();
+        let cases = fixture.get("cases").and_then(crate::json::Json::as_array).unwrap();
+        assert_eq!(cases.len(), 8);
+        for case in cases {
+            let case = case.as_array().unwrap();
+            let limit = case[0].as_i64().unwrap() as u64;
+            let got = parse_xry_resolved_with_limit(&lines(spec), limit);
+            match case[1].as_str() {
+                None => assert!(got.is_ok(), "limit {limit}: {:?}", got.err()),
+                Some(want) => assert_eq!(got.unwrap_err(), want, "limit {limit}"),
+            }
+        }
+    }
+
+    #[test]
+    fn map_estimate_real_limit_both_sides() {
+        // Fault 9 at the real limit (250,000, #128); the same sizes and message as
+        // `test_real_limit_both_sides` in tests/test_xry_maps.py. Without F, A + B is about 33,000.
+        assert_eq!(MAX_CLAUSES_PER_TRANSITION, 250_000);
+        assert!(lower_bound(256, 0) + 2 * 256 < 250_000 && lower_bound(256, 256) > 250_000);
+        assert!(parse_xry_spec(&estimate_spec(256, 0)).is_ok());
         assert_eq!(
-            err(&estimate_spec(1024, 1024)),
-            "the spec needs more than 4000000 CNF clauses per transition, the limit for specs with maps (counted \
-             before stopping: S=0 value exclusivity, F=3475806 frames, A=523777 action exclusivity, B=1696 \
+            err(&estimate_spec(256, 256)),
+            "the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted \
+             before stopping: S=0 value exclusivity, F=217686 frames, A=32641 action exclusivity, B=424 \
              guards/effects/trans/rules)"
         );
-        assert!(lower_bound(1024, 1024) > 4_000_000 && lower_bound(1024, 0) < 4_000_000);
-        assert!(parse_xry_spec(&estimate_spec(1024, 0)).is_ok());
+    }
+
+    #[test]
+    fn map_estimate_real_limit_rejects_the_design_example() {
+        // 1024-cell map updated by 1024 instances plus an untouched 1024-cell map (design §8): since #128
+        // action exclusivity alone is over the limit, before any instance is parsed.
+        assert_eq!(
+            err(&estimate_spec(1024, 1024)),
+            "the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted \
+             before stopping: S=0 value exclusivity, F=0 frames, A=523777 action exclusivity, B=0 \
+             guards/effects/trans/rules)"
+        );
     }
 
     #[test]
@@ -4598,10 +4800,15 @@ mod tests {
 
     #[test]
     fn map_deep_formula_is_a_spec_error_not_a_crash() {
-        let chain = vec!["next.m[a]"; 1050].join(" <-> ");
-        let text = format!("mode bmc\nsteps 1\nset m : a\naction a: true => {chain}\nforbid false\n");
-        let e = err(&text);
-        assert!(e.contains("A=1 action exclusivity, B=4000000 "), "{e}");
+        // At the nesting limit (Issue #126) the estimate still saturates; deeper is a depth error.
+        let text = |n: usize| {
+            let chain = vec!["next.m[a]"; n].join(" <-> ");
+            format!("mode bmc\nsteps 1\nset m : a\naction a: true => {chain}\nforbid false\n")
+        };
+        let e = err(&text(MAX_EXPR_DEPTH));
+        assert!(e.contains("A=1 action exclusivity, B=250000 "), "{e}");
+        let e = err(&text(1050));
+        assert!(e.starts_with("line 4: Expression nesting depth 1050 exceeds the limit of 100 "), "{e}");
         // Each node saturates at budget + 1; the rules are those of `_ast_cost`.
         let lit = || BoolAst::Lit { positive: true, is_next: false, atom_idx: 0 };
         let mut deep = lit();

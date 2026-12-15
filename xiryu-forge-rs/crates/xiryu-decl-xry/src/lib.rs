@@ -63,10 +63,45 @@ pub fn int_to_xry(e: &IntExpr, spec: &DeclarativeSpec) -> String {
                 d.xry_name.clone()
             }
         }
-        IntExpr::Neg(sub) => format!("-({})", int_to_xry(sub, spec)),
-        IntExpr::Bin { op, lhs, rhs } => {
-            format!("({} {op} {})", int_to_xry(lhs, spec), int_to_xry(rhs, spec))
+        // Signs and a `+` / `-` chain under them need no group of their own (`_int_to_xry`).
+        IntExpr::Neg(sub) if matches!(**sub, IntExpr::Neg(_)) => format!("-{}", int_to_xry(sub, spec)),
+        IntExpr::Neg(sub) => format!("-({})", int_chain(sub, spec)),
+        IntExpr::Bin { .. } => format!("({})", int_chain(e, spec)),
+    }
+}
+
+/// `a + b - c` for a left-deep `+` / `-` chain, without parentheses around its left operands
+/// (`_int_chain`; both associate to the left in `.xry`).
+fn int_chain(e: &IntExpr, spec: &DeclarativeSpec) -> String {
+    match e {
+        IntExpr::Bin { op, lhs, rhs } => format!("{} {op} {}", int_chain(lhs, spec), int_to_xry(rhs, spec)),
+        _ => int_to_xry(e, spec),
+    }
+}
+
+/// A `not` / `->` / `<->` chain without parentheses around its nested same-operator parts
+/// (`_same_op_chain`): `not not a`, `a -> b -> c`, `a <-> b <-> c`; one group in all.
+fn same_op_chain(e: &BoolExpr, spec: &DeclarativeSpec) -> String {
+    match e {
+        BoolExpr::Not(sub) => match **sub {
+            BoolExpr::Not(_) => format!("not {}", same_op_chain(sub, spec)),
+            _ => format!("not {}", expr_to_xry(sub, spec)),
+        },
+        BoolExpr::Imp(lhs, rhs) => {
+            let r = match **rhs {
+                BoolExpr::Imp(..) => same_op_chain(rhs, spec),
+                _ => expr_to_xry(rhs, spec),
+            };
+            format!("{} -> {r}", expr_to_xry(lhs, spec))
         }
+        BoolExpr::Iff(lhs, rhs) => {
+            let l = match **lhs {
+                BoolExpr::Iff(..) => same_op_chain(lhs, spec),
+                _ => expr_to_xry(lhs, spec),
+            };
+            format!("{l} <-> {}", expr_to_xry(rhs, spec))
+        }
+        _ => unreachable!("same_op_chain on a non-chain node"),
     }
 }
 
@@ -204,7 +239,8 @@ pub fn expr_to_xry(e: &BoolExpr, spec: &DeclarativeSpec) -> String {
             unreachable!("ActorEqSlot must be substituted before emit_xry")
         }
         BoolExpr::IntCmp { op, lhs, rhs } => {
-            format!("({} {op} {})", int_to_xry(lhs, spec), int_to_xry(rhs, spec))
+            // A comparison is an atom in `.xry`: no group of its own.
+            format!("{} {op} {}", int_chain(lhs, spec), int_chain(rhs, spec))
         }
         BoolExpr::Unchanged(names) => {
             let xnames: Vec<&str> = names
@@ -213,7 +249,7 @@ pub fn expr_to_xry(e: &BoolExpr, spec: &DeclarativeSpec) -> String {
                 .collect();
             format!("unchanged({})", xnames.join(", "))
         }
-        BoolExpr::Not(sub) => format!("(not {})", expr_to_xry(sub, spec)),
+        BoolExpr::Not(_) | BoolExpr::Imp(..) | BoolExpr::Iff(..) => format!("({})", same_op_chain(e, spec)),
         BoolExpr::And(items) => {
             if items.is_empty() {
                 "true".to_string()
@@ -229,12 +265,6 @@ pub fn expr_to_xry(e: &BoolExpr, spec: &DeclarativeSpec) -> String {
                 let parts: Vec<String> = items.iter().map(|x| expr_to_xry(x, spec)).collect();
                 format!("({})", parts.join(" or "))
             }
-        }
-        BoolExpr::Imp(lhs, rhs) => {
-            format!("({} -> {})", expr_to_xry(lhs, spec), expr_to_xry(rhs, spec))
-        }
-        BoolExpr::Iff(lhs, rhs) => {
-            format!("({} <-> {})", expr_to_xry(lhs, spec), expr_to_xry(rhs, spec))
         }
     }
 }
@@ -418,6 +448,86 @@ mod tests {
                 assert!(xry.contains(&format!("mode {}", decl_spec.mode)), "{sname}: missing mode");
                 assert!(xry.ends_with('\n'), "{sname}: missing trailing newline");
             }
+        }
+    }
+
+    fn builtin(name: &str) -> xiryu_decl_ir::ast::DeclarativeSchema {
+        let tdir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../xiryu-forge/declarative_templates");
+        load_declarative_schema_from_source(name, None, Some(&tdir)).unwrap()
+    }
+
+    fn parse_err(schema: &xiryu_decl_ir::ast::DeclarativeSchema, text: &str, source: &str) -> String {
+        let opts = ParseOptions { source_name: Some(source), ..Default::default() };
+        match parse_declarative_spec(schema, text, &opts) {
+            Ok(_) => panic!("{source}: expected an error"),
+            Err(e) => {
+                assert!(matches!(e.kind, xiryu_decl_ir::ast::DeclErrorKind::Spec), "{source}: {e}");
+                e.message
+            }
+        }
+    }
+
+    fn emit(schema: &xiryu_decl_ir::ast::DeclarativeSchema, text: &str) -> String {
+        emit_xry(&parse_declarative_spec(schema, text, &ParseOptions::default()).unwrap())
+    }
+
+    /// `dsfl_sum` / `dsfl_macro` of tests/test_expr_depth.py.
+    fn dsfl_sum(k: usize) -> String {
+        format!("mode bmc\nsteps 0\nint n 0..4\nassume n{} == 1\nno_single_point_of_failure n\n", " + 0".repeat(k))
+    }
+
+    fn dsfl_macro(k: usize) -> String {
+        format!(
+            "mode bmc\nsteps 1\npool pods 1 {{\n  healthy: bool = true\n  mode: enum(v1_legacy, v1_dual, v2_new) = v1_legacy\n}}\n\
+             var x\ninit not x\nforbid {}has_legacy_writer(pods) and x\n",
+            "not ".repeat(k)
+        )
+    }
+
+    /// Issue #126 (Codex review of 9abbc71): the DSFL entry check, before any recursion
+    /// (`DsflDepthTest.test_entry_limit` / `test_macro_body_adds_the_callers_depth`).
+    #[test]
+    fn dsfl_nesting_limit_at_the_entry_and_through_macros() {
+        use xiryu_decl_ir::depth::{nesting_message, EXPR_NESTING_LIMIT as L};
+        let cp = builtin("config_policy");
+        for (k, depth) in [(60_000, 60_001), (L, L + 1)] {
+            assert_eq!(parse_err(&cp, &dsfl_sum(k), "s.dsl"), format!("s.dsl:4: {}", nesting_message(depth)));
+        }
+        let xry = emit(&cp, &dsfl_sum(L - 1));
+        assert!(xry.contains(&format!("\nrule int_n{} == 1\n", " + 0".repeat(L - 1))), "{xry}");
+        let db = builtin("db_migration");
+        emit(&db, &dsfl_macro(L - 4));
+        for (k, depth) in [(L - 3, L + 1), (5000, 5002)] {
+            assert_eq!(parse_err(&db, &dsfl_macro(k), "m.dsl"), format!("m.dsl:9: {}", nesting_message(depth)));
+        }
+    }
+
+    /// `DSFL_EMIT` in tests/test_expr_depth.py: same-operator chains are lowered without inner
+    /// parentheses, so the `.xry` depth follows the source.
+    const DSFL_EMIT: &[(&str, &str)] = &[
+        ("n + 1 - 2 + n == 1", "rule int_n + 1 - 2 + int_n == 1"),
+        ("n - (1 + 1) == -1", "rule int_n - (1 + 1) == -1"),
+        ("- - n == 0", "rule --(int_n) == 0"),
+        ("-(n + 1) < 0", "rule -(int_n + 1) < 0"),
+        ("not not a", "rule (not not var_a)"),
+        ("! !a", "rule (not not var_a)"),
+        ("not (a -> b)", "rule (not (var_a -> var_b))"),
+        ("a -> b -> c", "rule (var_a -> var_b -> var_c)"),
+        ("(a -> b) -> c", "rule ((var_a -> var_b) -> var_c)"),
+        ("a <-> b <-> c", "rule (var_a <-> var_b <-> var_c)"),
+        ("a <-> (b <-> c)", "rule (var_a <-> (var_b <-> var_c))"),
+        ("not (a and b) or c", "rule ((not (var_a and var_b)) or var_c)"),
+        ("n + 1 > 2 -> a", "rule (int_n + 1 > 2 -> var_a)"),
+    ];
+
+    #[test]
+    fn lowering_keeps_same_operator_chains_flat() {
+        let cp = builtin("config_policy");
+        for (expr, want) in DSFL_EMIT {
+            let text = format!("mode bmc\nsteps 0\nint n 0..4\nvar a\nvar b\nvar c\nassume {expr}\nno_single_point_of_failure n\n");
+            let xry = emit(&cp, &text);
+            let rules: Vec<&str> = xry.lines().filter(|l| l.starts_with("rule ")).collect();
+            assert_eq!(rules, vec![*want], "{expr}");
         }
     }
 }

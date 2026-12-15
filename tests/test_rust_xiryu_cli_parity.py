@@ -487,13 +487,15 @@ _MAP_ERROR_BODIES = (
     "map m : 0..1023 -> bool\n" + "".join(f"action a{i}(k in m): true => true\n" for i in range(5)),
     # size estimate (design §6): 1024 instances plus an untouched 1024-cell map; action exclusivity
     "map m : 0..1023 -> bool\nmap u : 0..1023 -> bool\naction set(k in m): not m[k] => next.m[k]\n",
+    # ... and at the real limit (250,000, #128): 256 instances plus an untouched 256-cell map cross it through F
+    "map m : 0..255 -> bool\nmap u : 0..255 -> bool\naction set(k in m): not m[k] => next.m[k]\n",
     "map m : 0..1023 -> 0..1\nmap n : 0..1023 -> 0..1\naction a(k in m): m[k] == 0 => next.m[k] == 1\n"
     "action b(k in m): m[k] == 1 => next.m[k] == 0\naction c(k in n): n[k] == 1 => next.n[k] == 0\n",
-    # Review fixes (3cab8ec): S over the limit before one-hot is built; a 1050-deep `<->` chain
-    # (iterative cost, saturated); internal names written in a spec (maps or not, and as an
+    # Review fixes (3cab8ec): S over the limit before one-hot is built; a `<->` chain at the
+    # nesting limit (Issue #126; iterative cost, saturated); internal names written in a spec (maps or not, and as an
     # action name); a non-ASCII head before `[`; unbounded integer keys and range endpoints.
     "".join(f"map m{i} : a -> 0..1023\n" for i in range(8)),
-    "set m : a\naction a: true => " + " <-> ".join(["next.m[a]"] * 1050) + "\n",
+    "set m : a\naction a: true => " + " <-> ".join(["next.m[a]"] * 100) + "\n",
     "set m : a\nforbid @0.0\n", "var x\nforbid @0.0\n", "set m : a\naction @a0.0: true => true\n",
     "var x\nforbid x # @0.0 in a comment is fine\nbogus @a12.34 here\n",
     "set m : 0..1\nforbid é[0]\n", "set m : 0..1\nforbid aé[0]\n", "var a\nforbid aα\n",
@@ -591,8 +593,9 @@ class XryMapsCliParityTest(unittest.TestCase):
                     self.assertIn("is an internal name and cannot be written in a spec", line)
             self.assertIn("'@a0.0' is an internal name", rs.stdout)
             self.assertIn("S=4190216 value exclusivity", rs.stdout)
-            self.assertIn("A=1 action exclusivity, B=4000000 ", rs.stdout)
-            self.assertIn("F=3475806 frames, A=523777 action exclusivity, B=1696 ", rs.stdout)
+            self.assertIn("A=1 action exclusivity, B=250000 ", rs.stdout)
+            self.assertIn("F=0 frames, A=523777 action exclusivity, B=0 ", rs.stdout)
+            self.assertIn("F=217686 frames, A=32641 action exclusivity, B=424 ", rs.stdout)
             for p in (paths[0], paths[21], paths[-1]):
                 rs = self._assert_three_way(["check", p])
                 self.assertEqual(rs.returncode, 2)
@@ -864,7 +867,7 @@ class XryQuantifierCliParityTest(unittest.TestCase):
             (_map_bmc("set s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 2) >= 2\n", 1), 1, None),
             (nested(16), 1, None),
             (nested(17), 2, "Quantifiers are nested more than 16 deep (at `forall(i16 in s: ...)`)"),
-            (nested(150, "forbid missing\n"), 2, "Quantifiers are nested more than 16 deep"),
+            (nested(150, "forbid missing\n"), 2, "Expression nesting depth 151 exceeds the limit of 100"),
             (fair.format("fair exists(j in m: m[j])"), 1, None),
             (fair.format("weak_fair exists(j in m: m[j]) -> m[a]"), 0, None),
             (fair.format("strong_fair exists (j in m: m[j]) -> m[b]"), 1, None),
@@ -893,8 +896,8 @@ class XryQuantifierCliParityTest(unittest.TestCase):
         for first in (False, True):
             cases.append((tq.order_spec(0, first) + "forbid missing\n", "6: Undeclared variable 'missing'"))
             cases.append((tq.order_spec(1, first) + "forbid missing\n", "5: Quantifiers in `forbid` expand"))
-        cases.append((_map_bmc("set s : 0..99\nset t : a | b\nforbid count(u in t: count(i in s: " + "not " * 203
-                               + "s[i]) >= 2) >= 0\n", 1), "5: Quantifiers in `forbid` expand"))
+        cases.append((_map_bmc("set s : 0..99\nset t : a | b\nforbid count(u in t: count(i in s: not s[i]"
+                               + " and s[i]" * 101 + ") >= 2) >= 0\n", 1), "5: Quantifiers in `forbid` expand"))
         with tempfile.TemporaryDirectory() as td:
             for i, (text, msg) in enumerate(cases):
                 p = Path(td) / f"o{i}.xry"

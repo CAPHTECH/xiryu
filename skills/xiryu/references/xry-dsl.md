@@ -53,6 +53,7 @@ General boolean and bounded-integer expressions are parsed with standard precede
   `x + y != 2`, `c - 1 >= 0`). Direct bare-variable comparisons (`c == 5`, `5 == c`, `c < 5`, `-1 <= c`, `(c) > 5`) against a constant outside `c`'s `lo..hi` domain raise `SPEC ERROR` symmetrically on LHS or RHS.
 - `unchanged(v1, v2, ...)` enforces `v <-> next.v` for each listed variable (only allowed in `trans`, `action` effects, and fairness).
 - `havoc(v1, v2, ...)` (strictly allowed **only** in positive top-level conjunction position of an `action` `<effect>` — i.e. `havoc(x)` or `<effect> and havoc(x)`, including parenthesized top-level conjuncts — with variable names without `next.`) evaluates to `true` and marks each listed `var`/`enum`/`int` variable as modified so auto-framing leaves `next.v_i` unconstrained within its declared domain. Negated or nested forms — including double negation `not not havoc(x)` as well as `not havoc(x)`, `a or havoc(x)`, or `havoc(x) -> b` — raise `SPEC ERROR`, as does combining `unchanged(v)` and `havoc(v)` in the same action.
+- Nesting limit: an expression may be nested at most 100 levels deep; deeper is a `SPEC ERROR` (exit 2) in both CLIs, measured on the tokens after `m[k]` resolution and before parsing. Depth of a group (and of the whole expression) = 1 + its `->`/`<->` tokens + max over the parts its own `and`/`or`/`->`/`<->` separate of (the part's `not`/`+`/`-` tokens + its deepest group); the sign of a number (`n >= -1`) does not count; an unmatched `)` is ignored, an unclosed `(` counts to the end. `a -> b -> c` is 3, `not not x` 3, `((x))` 3, `a and b and ... and z` 1. To reduce depth: `a -> b -> ... -> z` equals `a and b and ... -> z`; a top-level `and` of `init`/`rule`/`assume`/`trans` may be split into same-keyword lines (conjoined) — not `forbid`/`invariant` lines, which are separate properties.
 - Several lines with the same keyword (`init`, `rule`, `assume`, `trans`) are conjoined.
 - `meta --depth N`: in `induction` mode, when a mutant returns `INCONCLUSIVE`, checks BMC base cases up to depth `N` so deeper counterexamples are caught (`PASS (caught)`).
 - **Mathematical structural audit (`structure`):** `python3 "$XIRYU/xiryu.py" structure [--domain D] [--checks LIST] [--terminal EXPR] [--conserve INT_EXPR] [--monotone EXPR] [--symmetry V1:W1,...] [--actions ACT1,ACT2,...] [--max-states N] [--strict] <spec>` DRAT-certifies guard partition `coverage` + reachable deadlocks over expanded BFS states, action `determinism` & pairwise conflicts, `idempotence` (`stutter` vs `dedup-guarded`), 5-state DRAT diamond `commutativity` (`COMMUTES (diamond + universal enablement, DRAT-certified)` or `COMMUTES (DRAT diamond + reachable enablement)` vs `DIAMOND-SAFE` — incl. on truncated BFS — vs `NON-COMMUTATIVE`), iterative Tarjan `scc` traps (terminal / non-initial absorbing `TRAP SCC`), and 1-step inductive DRAT `--conserve`, `--monotone`, and `--symmetry` obligations (`--strict` exits `1` on any defect, skip, or BFS truncation across `coverage`/`commutativity`/`scc`; exits `0` `PASS`, `1` `FAIL`, `2` `SPEC ERROR`/`ERROR`, `3` `VACUOUS`, `4` `REJECTED`; see `interpreting-results.md`).
@@ -164,12 +165,13 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
     with a variable is an error. A threshold whose expansion needs more than 50,000 terms is an error (as in DSFL).
   - `havoc(...)` inside a quantifier is an error (write it outside).
   - Quantifiers may be nested at most 16 deep, and nested quantifiers may range over at most 4096 key
-    combinations.
+    combinations. For the expression nesting limit (100), a quantifier's `(` is one level; the keyword adds none.
   - The expansion work of one formula is limited to 4,000,000 tokens. The body copies of each quantifier
     and the terms of each `count` (a term counts the copies it selects) are counted as they are built, nested
     quantifiers included, before a `count` whose result is constant is folded away; so a formula whose final
     value is constant can still be rejected. The whole formula with every quantifier expanded must fit too,
-    whatever the order of its parts.
+    whatever the order of its parts. This cap is separate from the 250,000-clause estimate per transition
+    (see Size below), which also counts guards, effects, `trans` and rules with their quantifiers expanded.
   Frames are taken from every copy of the body before simplification: in `count(k in m: next.m[k]) >= 0` (always
   true) every cell of `m` is written, so none of them keeps its value. `forall`, `exists` and `count` are keywords
   only before `(name in name:`; a variable named `count` still works.
@@ -177,10 +179,14 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   `m[key]` and `a(key)`. (Internally each cell is `@<declaration>.<key>`, which cannot be written in a spec
   or a trace: `@0.1` in a spec is a SPEC ERROR, and in a `--from-cex` trace an ERROR, exit 2, like other trace input errors.)
 - **Size.** A map adds `|keys|` variables, and every action that does not write a cell adds its frame.
-  A spec with a map is rejected with a SPEC ERROR (no CNF is built) when the clauses of one transition
-  would exceed 4,000,000 (S value exclusivity + F frames + A action exclusivity + B formula bodies, with every
+  A spec with a map is rejected with a SPEC ERROR (no CNF is built) when the estimated clauses of one
+  transition exceed 250,000 (S value exclusivity + F frames + A action exclusivity + B formula bodies, with every
   quantifier expanded; the
   count stops at the first part that crosses the limit and shows the parts counted so far), and one map may not need more than 523,776 value-exclusivity clauses (keys × C(values, 2)).
+  The estimate is conservative, so it can be larger than the clauses actually emitted (for example, 706 actions
+  `true => next.m[a]` are estimated at 250,278 clauses, while 249,572 are emitted, because a `true`
+  guard emits no clause). In a spec with a map, the estimate's action-exclusivity part alone (C(n, 2) + 1 for
+  n actions) allows at most 707 actions in total, counting each indexed-action instance.
 - **Annotations.** A `#:` block on a `map` / `set` line applies to every cell, and one on an indexed action
   `action a(k in m)` to every instance `a(key)`: `label`, `ref`, `src` and `x.*` keys (such as
   `x.conformance.role`) are inherited. `id` is not allowed there (as on any named declaration), so cells and

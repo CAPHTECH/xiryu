@@ -263,7 +263,8 @@ class ReviewFindingsTest(unittest.TestCase):
         with self.assertRaises(bc.XrySpecError) as cm:
             parse(self.nested(17))
         self.assertEqual(str(cm.exception), "line 4: Quantifiers are nested more than 16 deep (at `forall(i16 in s: ...)`)")
-        with self.assertRaisesRegex(bc.XrySpecError, "nested more than 16 deep"):
+        # 150 levels: the expression-depth limit (#126) rejects it first, before any recursion.
+        with self.assertRaisesRegex(bc.XryLimitError, "Expression nesting depth 151 exceeds the limit of 100"):
             parse(self.nested(150, "forbid missing\n"))
 
     def test_fairness_over_a_quantifier_next_to_an_action_of_that_name(self):
@@ -293,7 +294,8 @@ def order_spec(extra: int, quant_first: bool) -> str:
     """Codex review 2: an expression of exactly 4,000,000 expanded tokens (+ `extra`), in two orders.
     count(j in w: ...) >= 2 over 100 keys of 404-token bodies is 99 * 100 * 404 = 3,999,600; 199 `and true`
     add 398; `and forall(i in s: true)` adds 2. extra=1 turns one `true` into `not true`."""
-    big = "count(j in w: " + "not " * 201 + "w[j] and " + "not " * 200 + "w[j]) >= 2"
+    # A flat `and` chain keeps the expression depth (#126) small: 2 + 201 * 2 = 404 tokens per body.
+    big = "count(j in w: not w[j]" + " and w[j]" * 201 + ") >= 2"
     tail = " and true" * (199 - extra) + " and not true" * extra
     q = "forall(i in s: true)"
     expr = (q + " and " + big + tail) if quant_first else (big + tail + " and " + q)
@@ -315,10 +317,10 @@ class ReviewRound2Test(unittest.TestCase):
     def test_copies_are_charged_before_a_constant_count_is_folded(self):
         # Design choice (a): the cap bounds the expansion work. Each inner count is 99 * 100 * 204 = 2,019,600;
         # its two copies exceed the cap although `>= 0` makes the result constant.
-        spec = bmc("set s : 0..99\nset t : a | b\nforbid count(u in t: count(i in s: {}s[i]) >= 2) >= 0\n", 1)
+        spec = bmc("set s : 0..99\nset t : a | b\nforbid count(u in t: count(i in s: {}) >= 2) >= 0\n", 1)
         with self.assertRaisesRegex(bc.XrySpecError, self.EXPANSION):
-            parse(spec.format("not " * 203))
-        self.assertEqual(parse(spec.format("not " * 100)).forbids[0], bc.BoolConst(True))
+            parse(spec.format("not s[i]" + " and s[i]" * 101))  # 204 tokens
+        self.assertEqual(parse(spec.format("s[i]" + " and s[i]" * 50)).forbids[0], bc.BoolConst(True))
 
     def test_equality_checks_both_thresholds_before_building(self):
         # == 6 of 12 copies of 400 tokens: at least 6 and at least 7 are 462 * 12 * 400 = 2,217,600 each.
@@ -329,13 +331,23 @@ class ReviewRound2Test(unittest.TestCase):
             calls.append(m)
             return orig(self, bs, ws, m)
 
-        spec = bmc("set s : 0..11\nforbid count(i in s: " + "not " * 399 + "s[i]) == 6\n", 1)
+        spec = bmc("set s : 0..11\nforbid count(i in s: not s[i]" + " and s[i]" * 199 + ") == 6\n", 1)  # 400 tokens
         with mock.patch.object(bc._ExprParser, "_at_least", spy):
             with self.assertRaisesRegex(bc.XrySpecError, self.EXPANSION):
                 parse(spec)
             self.assertEqual(calls, [])
             parse(spec.replace("== 6", "== 1"))  # 12 * 400 + 11 * 12 * 400 fits
             self.assertEqual(calls, [1, 2])
+
+    def test_clause_estimate_counts_quantified_formulas_at_its_own_limit(self):
+        # Separate from the 4,000,000-token expansion cap: with #128's 250,000-clause estimate, one action
+        # `count == 7 => count == 8` over 16 keys (well under the expansion cap) is over the estimate, in B.
+        self.assertEqual(bc.MAX_CLAUSES_PER_TRANSITION, 250_000)
+        text = bmc("set m : 0..{}\naction a: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\n"
+                   "forbid false\n", 1)
+        with self.assertRaisesRegex(bc.XrySpecError, r"more than 250000 CNF clauses per transition.*B=\d+"):
+            parse(text.format(15))
+        parse(text.format(13))
 
     @_until_expr_depth_limit
     def test_deep_parentheses_inside_quantifiers_are_a_spec_error(self):

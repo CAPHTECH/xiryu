@@ -1,0 +1,14 @@
+{
+ "_comment": "Clause-budget stop points of one spec at small limits (Issue #128). Read by tests/test_xry_maps.py and by xry_parser.rs (map_estimate_small_limits_match_fixture), so both frontends must accept the same limits and reject the others with the same message. Estimate of the spec: S=19 F=18 A=4 B=116 (157); additions in order: S 19, A 4, B trans 20, B rule 3, then per instance F 6, B guard 12, B effect 19.",
+ "spec": "mode bmc\nsteps 2\nmap m : a | b | c -> p | q | r\nvar f\nint n 0..3\naction t(k in m): m[k] == p or (f <-> (n >= 2)) => next.m[k] == q and (next.f <-> not f) and next.n + 1 == n\ntrans (f <-> m[a] == r) -> unchanged(n)\nrule n != 3 or not f\nforbid false\n",
+ "cases": [
+  [157, null],
+  [156, "the spec needs more than 156 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=19 value exclusivity, F=18 frames, A=4 action exclusivity, B=116 guards/effects/trans/rules)"],
+  [125, "the spec needs more than 125 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=19 value exclusivity, F=18 frames, A=4 action exclusivity, B=85 guards/effects/trans/rules)"],
+  [51, "the spec needs more than 51 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=19 value exclusivity, F=6 frames, A=4 action exclusivity, B=23 guards/effects/trans/rules)"],
+  [45, "the spec needs more than 45 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=19 value exclusivity, F=0 frames, A=4 action exclusivity, B=23 guards/effects/trans/rules)"],
+  [42, "the spec needs more than 42 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=19 value exclusivity, F=0 frames, A=4 action exclusivity, B=20 guards/effects/trans/rules)"],
+  [22, "the spec needs more than 22 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=19 value exclusivity, F=0 frames, A=4 action exclusivity, B=0 guards/effects/trans/rules)"],
+  [18, "the spec needs more than 18 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=19 value exclusivity, F=0 frames, A=0 action exclusivity, B=0 guards/effects/trans/rules)"]
+ ]
+}
