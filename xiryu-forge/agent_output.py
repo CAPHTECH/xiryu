@@ -396,6 +396,13 @@ def check_document(records: list[dict]) -> dict:
     }
 
 
+def _stdout_hook(name: str) -> None:
+    """`commit_unit` / `abort_unit` of xiryu.py's stdout gate (Issue #137), when stdout is that gate."""
+    hook = getattr(sys.stdout, name, None)
+    if callable(hook):
+        hook()
+
+
 def run_check_cli(
     specs: list[Path],
     *,
@@ -424,6 +431,8 @@ def run_check_cli(
         check_json_out_writable(file_out)
 
     for spec_path in specs:
+        if multi and human:
+            _stdout_hook("commit_unit")  # the previous spec's outcome is final
         label = _printable(str(spec_path))
         if multi and human:
             print(f"=== {label} ===")
@@ -439,12 +448,14 @@ def run_check_cli(
         except XrySpecError as e:
             rec = error_record(label, "SPEC ERROR", one_line(e))
             if human and multi:
+                _stdout_hook("abort_unit")  # this spec has no verdict: nothing it printed stays
                 print(f"[xiryu] SPEC ERROR: {one_line(e)}")
             elif not multi:
                 pending_error = e
         except runner.XiryuError as e:
             rec = error_record(label, "ERROR", one_line(e))
             if human and multi:
+                _stdout_hook("abort_unit")
                 print(f"[xiryu] ERROR: {one_line(e)}")
             elif not multi:
                 pending_error = e

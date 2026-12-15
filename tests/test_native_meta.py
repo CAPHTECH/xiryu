@@ -207,9 +207,12 @@ class NativeMetaReportTest(unittest.TestCase):
 
 class SagaMetaReportTest(unittest.TestCase):
     """`meta --domain protocol --check-properties --traceability --json-out` on the idempotent saga (was compared
-    between the Python and the Rust meta in test_rust_meta_parity; its goldens hold only the exit code because the
-    traceability witnesses depend on the solver). Pinned here: the report is written and parses, and everything in
-    it that is not a solver witness (`violated_properties`, `protecting_constraints`; both moved under a
+    between the Python and the Rust meta in test_rust_meta_parity). Its goldens are stored at level `rc`, because the
+    traceability witnesses depend on the solver; their verdict holds the base verdict, the summary, every mutant's
+    classification line (`[meta] VACUOUS (...): 'label'`, ...) and the `status` of every labelled row of the JSON
+    report, so a swap of two mutants' classifications under a perturbed solver is refused (tests/golden/regen.py,
+    `_META_CLASS` and `json_verdicts`). Pinned here as well: the report is written and parses, and everything in it
+    that is not a solver witness (`violated_properties`, `protecting_constraints`; both moved under a
     `--phase=0 --lucky=0` CaDiCaL) is exact."""
 
     STABLE_SHA256 = "7dd839888102e72b4adc65c6b0e3e61ac068b311e31764b13632d7eb61fe7136"

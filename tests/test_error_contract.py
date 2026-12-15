@@ -467,6 +467,60 @@ class FailClosedCrashTest(ErrorAssertions):
             p = run(["check", str(spec)])
             self.assertEqual((p.returncode, result_line(p.stdout)), (1, "VIOLATION"), p.stdout + p.stderr)
 
+    def test_multi_spec_trace_format_failure_prints_no_verdict_for_that_spec(self):
+        # Codex review of a0d6749: `check a b` printed `[xiryu] Result: VIOLATION` and then, when the trace could
+        # not be formatted, `[xiryu] ERROR` for the same spec. Every spec's result is formatted before it is
+        # printed: a failed spec has its ERROR line only, and the run goes on with the next spec.
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "bad.xry"
+            bad.write_text(VIOLATING, encoding="utf-8")
+            good = Path(td) / "good.xry"
+            good.write_text("mode bmc\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid x\n", encoding="utf-8")
+            # `--json-out` builds the JSON record (which replays the trace) first: there the failure aborts the run
+            # (exit 2, no verdict at all), as for one spec.
+            jargv = ["check", "--json-out", str(Path(td) / "o.json"), str(bad), str(good), str(bad)]
+            p = self.run_with("agent_output", "format_trace", "DiffError", jargv, pre="from agent_output import DiffError")
+            self.assert_aborted(p, "DiffError: injected")
+            for argv in (["check", str(bad), str(good), str(bad)],):
+                with self.subTest(argv=argv[:2]):
+                    p = self.run_with("agent_output", "format_trace", "DiffError", argv,
+                                      pre="from agent_output import DiffError")
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                    self.assertNotIn("Traceback", p.stderr)
+                    out = p.stdout.splitlines()
+                    blocks: dict[int, list[str]] = {}
+                    for ln in out:
+                        if ln.startswith("=== "):
+                            blocks[len(blocks)] = []
+                        elif not ln.startswith("[xiryu] Summary:"):
+                            blocks[len(blocks) - 1].append(ln)
+                    self.assertEqual(len(blocks), 3, p.stdout)
+                    for i in (0, 2):  # the violating spec: its ERROR line, and no verdict line at all
+                        self.assertEqual(blocks[i], ["[xiryu] ERROR: injected"], p.stdout)
+                    self.assertEqual(blocks[1][0], "[xiryu] Result: VERIFIED", p.stdout)  # the next spec still runs
+                    summary = [ln for ln in out if ln.startswith("[xiryu] Summary:")]
+                    self.assertEqual([ln.split(":", 2)[1].strip() for ln in summary],
+                                     ["exit 2 ERROR", "exit 0 VERIFIED", "exit 2 ERROR"], p.stdout)
+                    self.assertEqual(sum("[xiryu] Result:" in ln for ln in out), 1, p.stdout)
+        # Without the stdout gate (which also drops what a failed spec held): the result printers themselves
+        # print nothing when the trace cannot be formatted.
+        sys.path.insert(0, str(REPO / "xiryu-forge"))
+        try:
+            import agent_output
+            import runner
+        finally:
+            sys.path.remove(str(REPO / "xiryu-forge"))
+
+        def boom(*_a, **_k):
+            raise agent_output.DiffError("injected")
+
+        res = runner.VerifyResult(status="VIOLATION", trace=[{"a": True}], steps=1)
+        out = io.StringIO()
+        with mock.patch.object(agent_output, "format_trace", boom), contextlib.redirect_stdout(out):
+            with self.assertRaisesRegex(runner.XiryuError, "injected"):
+                runner.print_check_result(res)
+        self.assertEqual(out.getvalue(), "")
+
     def test_failure_before_dispatch_and_at_import_time(self):
         # Before `_dispatch`: argument parsing raises.
         p = self.run_with("argparse", "ArgumentParser", "ValueError", ["check", SPEC])
@@ -475,13 +529,51 @@ class FailClosedCrashTest(ErrorAssertions):
         p = self.run_with("json", "dumps", "ValueError", ["check", SPEC], pre="sys.modules['config_extract'] = None")
         self.assert_aborted(p, "ModuleNotFoundError: import of config_extract halted")
 
+    def test_import_time_exception_whose_str_raises_exits_2(self):
+        # Codex review of a0d6749: the excepthook formatted `str(exc)` before its `try/finally`; an exception whose
+        # `__str__` raises made Python report "Error in sys.excepthook" and exit 1. Formatting is now guarded.
+        pre = ("class Unprintable(Exception):\n"
+               "    def __str__(self):\n"
+               "        raise RuntimeError('no str')\n"
+               "class _Finder:\n"
+               "    def find_spec(self, name, path=None, target=None):\n"
+               "        if name == 'config_extract':\n"
+               "            raise Unprintable()\n"
+               "        return None\n"
+               "sys.meta_path.insert(0, _Finder())\n"
+               "sys.modules.pop('config_extract', None)")
+        p = self.run_with("json", "dumps", "ValueError", ["check", SPEC], pre=pre)
+        self.assert_error(p, "Unprintable")
+        self.assertIn("could not be formatted", p.stderr)
+        self.assertNotIn("sys.excepthook", p.stderr)
+        # A `__str__` that raises inside a command (caught by `main()`, not the hook) is exit 2 as well.
+        pre2 = ("import runner\n"
+                "class Unprintable(Exception):\n"
+                "    def __str__(self):\n"
+                "        raise RuntimeError('no str')\n")
+        p = self.run_with("runner", "verify_text", "Unprintable", ["check", SPEC], pre=pre2)
+        self.assert_error(p, "Unprintable")
+
     def test_unusable_tool_paths_and_temporary_directory(self):
         # `~nouser/...` cannot be expanded: RuntimeError from expanduser used to escape as a traceback, exit 1.
-        for var, fragment in (("XIRYU_FORGE", "XIRYU_FORGE points to missing or non-executable binary: ~"),
-                              ("XIRYU_KERNEL", "kernel binary not built: ~")):
+        # It is a configuration error that names the variable (never a path relative to the working directory).
+        for var in ("XIRYU_FORGE", "XIRYU_KERNEL"):
+            fragment = f"{var}='~xiryu_nonexistent_user_137/bin': cannot expand its `~user` prefix"
             with self.subTest(var=var):
                 p = run(["check", SPEC], env=dict(os.environ, **{var: "~xiryu_nonexistent_user_137/bin"}))
                 self.assert_error(p, fragment)
+        # The same for the DSFL gate cache directory (it was used as given: `~user/c` became `./~user/c`).
+        sys.path.insert(0, str(REPO / "xiryu-forge"))
+        try:
+            import domain_engine
+            from runner import XiryuError
+        finally:
+            sys.path.remove(str(REPO / "xiryu-forge"))
+        with mock.patch.dict(os.environ, {"XIRYU_CACHE_DIR": "~xiryu_nonexistent_user_137/c"}):
+            with self.assertRaisesRegex(XiryuError, r"XIRYU_CACHE_DIR='~xiryu_nonexistent_user_137/c': cannot expand"):
+                domain_engine._resolve_gate_cache_dir()
+        with mock.patch.dict(os.environ, {"XIRYU_CACHE_DIR": "~/c"}):
+            self.assertEqual(domain_engine._resolve_gate_cache_dir(), Path.home() / "c")
         # No usable temporary directory (`tempfile.gettempdir()` raises FileNotFoundError).
         p = self.run_with("tempfile", "gettempdir", "FileNotFoundError", ["check", SPEC])
         self.assert_error(p, "temporary file error")
@@ -499,11 +591,19 @@ class VerdictLineFamiliesTest(unittest.TestCase):
         "[meta] UNDECIDED (x): 'y'", "[meta] REDUNDANT (allowed): 'x'", "REFINES", "REFINEMENT VIOLATION: Init",
         "[domain] Gate PASSED: approval_flow", "[domain] Declarative gate FAILED: wf", "[domain] FAIL [tv] (d): r",
         '{"schema":"xiryu-check/v1"}',
+        # Codex review of a0d6749: the domain case verdicts were not held.
+        "[domain] Case MATCH: x seed=1 index=0 oracle=VERIFIED pipeline=VERIFIED",
+        "[domain] Case MISMATCH: x seed=1 index=0 oracle=VERIFIED pipeline=VIOLATION",
+        "[domain] CASE MISMATCH seed=1 index=0: ORACLE ERROR: boom", "[domain]   FAIL: example e: expected VERIFIED",
+        "[meta]   STRONGER (allowed): 'x'", "[meta] INCONCLUSIVE (mutant -> UNKNOWN): 'x'",
+        "[structure] monotone: VIOLATION (monotone): x",
     )
-    PROGRESS = ("=== a.xry ===", "[domain] Case 1: x seed=1 index=0 oracle=VERIFIED pipeline=VERIFIED",
-                "[meta] Reachability: all 2 action(s)", "[forge] Wrote: f.xry", "  [fault] F1: DETECTED")
+    PROGRESS = ("=== a.xry ===", "[domain] Examples: valid=3", "[domain] Checking declarative DSFL 'wf' (wf.toml)...",
+                "[meta] Reachability: all 2 action(s)", "[meta] Domain: wf (wf.toml)", "[forge] Wrote: f.xry",
+                "  [fault] F1: DETECTED", "[xiryu] steps=3")
 
-    def test_families(self):
+    @staticmethod
+    def load_cli():
         import importlib.util
 
         spec = importlib.util.spec_from_file_location("xiryu_cli_for_gate_test", CLI)
@@ -513,6 +613,110 @@ class VerdictLineFamiliesTest(unittest.TestCase):
             spec.loader.exec_module(mod)
         finally:
             sys.excepthook = hook  # loading xiryu.py installs its fail-closed hook; keep the test runner's
+        return mod
+
+    def test_every_tagged_line_literal_is_classified(self):
+        """Every `[tag] ...` string literal in xiryu.py and xiryu-forge/*.py is exactly one of: a verdict line
+        (matched by the gate, or the start of one of the listed verdict examples, `f"[domain] Case {tag}: ..."`),
+        a non-verdict (`NON_VERDICT_PREFIXES`), or a computed-text line counted in `DYNAMIC_LINE_SITES`. A new
+        verdict line must therefore be added to `VERDICT_LINES` (or classified) before this test passes."""
+        import ast
+        import re
+
+        mod = self.load_cli()
+        examples = [e for _p, e, _w in mod.VERDICT_LINES]
+        files = [CLI, *sorted((REPO / "xiryu-forge").glob("*.py"))]
+        dynamic: dict[str, int] = {}
+        unclassified, ambiguous = [], []
+        # Bracketed text that never starts an output line: `[key]` of a map and `[map] ` inside messages, the
+        # `[a-z]` character classes of regular expressions.
+        fragments = ("[key]`", "[map] ", "[a-z]")
+        for f in files:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+            parts = {id(v) for n in ast.walk(tree) if isinstance(n, ast.JoinedStr) for v in n.values}
+            for node in ast.walk(tree):
+                if id(node) in parts:  # a piece of an f-string: the f-string itself is read below
+                    continue
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    head, computed = node.value, False
+                elif isinstance(node, ast.JoinedStr):
+                    head, computed = "", False
+                    for v in node.values:
+                        if isinstance(v, ast.Constant):
+                            head += v.value
+                        else:
+                            computed = True
+                            break
+                else:
+                    continue
+                if "\n" in head:  # the first line is all literal text (a TOML template's `[domain]` section)
+                    head, computed = head.split("\n")[0], False
+                m = re.match(r"\[[a-z][a-z-]*\]", head)
+                if m is None or (head == m.group(0) and not computed) or head.startswith(fragments):
+                    continue  # not a tagged line (`[domain]` alone is a TOML section of a template)
+                if computed and not head[m.end():].strip():
+                    dynamic[f.name] = dynamic.get(f.name, 0) + 1
+                    continue
+                verdict = bool(mod._VERDICT_LINE.match(head)) or (
+                    computed and any(e.startswith(head) for e in examples))
+                non_verdict = head.startswith(mod.NON_VERDICT_PREFIXES)
+                if verdict == non_verdict:
+                    (ambiguous if verdict else unclassified).append(f"{f.name}:{node.lineno}: {head!r}")
+        self.assertEqual(unclassified, [], "tagged lines that are neither a verdict nor a listed non-verdict")
+        self.assertEqual(ambiguous, [], "tagged lines classified as both")
+        self.assertEqual(dynamic, mod.DYNAMIC_LINE_SITES)
+        # The scan does see the verdict emitters (it is not vacuous): one literal of each kind is found.
+        for line in ("[xiryu] Result: ", "[domain] Case ", "[domain] CASE MISMATCH seed=", "[domain] Gate PASSED: "):
+            self.assertTrue(any(line in f.read_text(encoding="utf-8") for f in files), line)
+        for example in examples:
+            self.assertTrue(mod._VERDICT_LINE.match(example), example)
+
+    def test_multi_spec_output_is_held_per_spec(self):
+        # Codex review of a0d6749: the gate held everything from the first verdict line to the end of the run, so
+        # a long multi-spec run kept all of its output in memory. A spec boundary (`commit_unit`) writes the
+        # previous spec's output; an abort still drops what the spec in progress held.
+        mod = self.load_cli()
+        out = io.StringIO()
+        gate = mod._VerdictGate(out)
+        gate.write("=== a ===\n[xiryu] Result: VIOLATION\nStep 0: a\n")
+        self.assertEqual(out.getvalue(), "=== a ===\n")
+        gate.commit_unit()
+        self.assertEqual(out.getvalue(), "=== a ===\n[xiryu] Result: VIOLATION\nStep 0: a\n")
+        self.assertIsNone(gate._held)  # nothing is held across the boundary
+        gate.write("=== b ===\n[xiryu] Result: VIOLATION\nStep 0: b\n")
+        gate.abort_unit()  # spec b failed while its trace was formatted
+        gate.write("[xiryu] ERROR: x\n")
+        self.assertEqual(out.getvalue(), "=== a ===\n[xiryu] Result: VIOLATION\nStep 0: a\n=== b ===\n[xiryu] ERROR: x\n")
+        gate.write("[xiryu] Summary: exit 1 VIOLATION: a\n")
+        gate.discard()  # an abort after the last spec: the summary goes, the finished specs stay
+        self.assertNotIn("Summary", out.getvalue())
+        # Through the CLI: in a 3-spec run, what is held when spec 3 starts is spec 3's output only.
+        with tempfile.TemporaryDirectory() as td:
+            spec = Path(td) / "s.xry"
+            spec.write_text(VIOLATING, encoding="utf-8")
+            probe = (
+                "import runpy, sys\n"
+                f"sys.path[:0] = [{str(REPO / 'xiryu-forge')!r}, {str(REPO)!r}]\n"
+                "import runner\n"
+                "real = runner.run_pipeline\n"
+                "calls = []\n"
+                "def probe(*a, **k):\n"
+                "    calls.append(1)\n"
+                "    if len(calls) == 3:\n"
+                "        held = getattr(sys.stdout, '_held', 'none')\n"
+                "        sys.stderr.write(f'HELD={held!r}\\n')\n"
+                "    return real(*a, **k)\n"
+                "runner.run_pipeline = probe\n"
+                f"sys.argv = ['xiryu.py', 'check', {str(spec)!r}, {str(spec)!r}, {str(spec)!r}]\n"
+                f"runpy.run_path({str(CLI)!r}, run_name='__main__')\n"
+            )
+            p = subprocess.run([sys.executable, "-c", probe], cwd=REPO, capture_output=True, text=True, timeout=120)
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertIn("HELD=None", p.stderr)
+            self.assertEqual(p.stdout.count("[xiryu] Result: VIOLATION"), 3, p.stdout)
+
+    def test_families(self):
+        mod = self.load_cli()
         for line in self.VERDICTS:
             with self.subTest(line=line):
                 self.assertTrue(mod._VERDICT_LINE.match(line))

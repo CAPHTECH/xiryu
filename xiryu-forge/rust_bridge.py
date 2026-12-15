@@ -199,7 +199,7 @@ def resolve_forge_bin() -> Path:
     """Resolve `xiryu-forge` binary: XIRYU_FORGE > newer executable of release/debug > release."""
     env_val = os.environ.get("XIRYU_FORGE", "").strip()
     if env_val:
-        return runner.env_path(env_val)
+        return runner.env_path(env_val, "XIRYU_FORGE")
     release_bin = _REPO_ROOT / f"xiryu-forge-rs/target/release/xiryu-forge{_EXE}"
     debug_bin = _REPO_ROOT / f"xiryu-forge-rs/target/debug/xiryu-forge{_EXE}"
     rel_ok = release_bin.is_file() and os.access(release_bin, os.X_OK)
@@ -244,6 +244,7 @@ def active_forge_bin() -> Path:
     `ToolNotFoundError` and a stale one `ToolError` (both `[xiryu] ERROR`, exit 2)."""
     explicit = os.environ.get("XIRYU_FORGE", "").strip()
     bin_path = resolve_forge_bin()
+    runner.check_env_path(bin_path)
     if bin_path.is_file() and os.access(bin_path, os.X_OK):
         _require_forge(bin_path)
         return bin_path

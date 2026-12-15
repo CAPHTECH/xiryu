@@ -201,7 +201,12 @@
     "[meta] PASS (caught): 'approval.xry:21: trans next.never_submitted -> not submitted'"
    ],
    "verdict": [
-    "[meta] Base spec: VERIFIED"
+    "[meta] Base spec: VERIFIED",
+    "[meta] PASS (caught): 'approval.xry:16: trans next.approved -> submitted or approved'",
+    "[meta] PASS (caught): 'approval.xry:17: trans next.paid -> approved'",
+    "[meta] PASS (caught): 'approval.xry:18: trans approved -> next.approved'",
+    "[meta] PASS (caught): 'approval.xry:20: trans next.never_submitted -> never_submitted'",
+    "[meta] PASS (caught): 'approval.xry:21: trans next.never_submitted -> not submitted'"
    ]
   },
   "test_examples.InfraExamplesTest.test_infra_examples#0": {
@@ -499,6 +504,7 @@
    ],
    "verdict": [
     "[meta] Base spec: VERIFIED (INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (4 states); 1-step TV passed (6 obligations kernel-checked in <T>s))",
+    "[meta] PASS (caught): 'payment_v1_req.dsl:12: transition authorize: pending -> authorized when auth_cleared  [drop when]'",
     "[meta] Summary: total=1 caught=1 assume_required=0 survived=0 redundant_allowed=0 vacuous=0 inconclusive=0 reachability_warnings=0"
    ]
   },
@@ -518,6 +524,10 @@
    ],
    "verdict": [
     "[meta] Base spec: VERIFIED (INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (23 states); 1-step TV passed (11 obligations kernel-checked in <T>s))",
+    "[meta] PASS (caught): 'payment_v2_design.dsl:16: transition retry_gateway_timeout: gateway_retry -> gateway_retry by gateway_webhook when auth_retries < 2 inc auth_retries  [drop when]'",
+    "[meta] PASS (caught): 'payment_v2_design.dsl:18: transition complete_authorization: gateway_retry -> auth_webhook_ok by gateway_webhook when risk_passed and gateway_authed  [drop when]'",
+    "[meta] PASS (caught): 'payment_v2_design.dsl:18: transition complete_authorization: gateway_retry -> auth_webhook_ok by gateway_webhook when risk_passed and gateway_authed  [drop guard conjunct: risk_passed]'",
+    "[meta] PASS (caught): 'payment_v2_design.dsl:18: transition complete_authorization: gateway_retry -> auth_webhook_ok by gateway_webhook when risk_passed and gateway_authed  [drop guard conjunct: gateway_authed]'",
     "[meta] Summary: total=4 caught=4 assume_required=0 survived=0 redundant_allowed=0 vacuous=0 inconclusive=0 reachability_warnings=0"
    ]
   },
@@ -962,6 +972,16 @@
     "test_showcase_examples.UniversalDependentTypeProofsTest.test_universal_invariants_xrytt_all_theorems_qed#2"
    ],
    "reason": "Issue #137 P1b review: store the verdict lines of every case at every level; both solver runs must agree on them",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "test_examples.CheckExamplesTest.test_meta_approval_all_mutants_caught#0",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#1",
+    "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#2"
+   ],
+   "reason": "Issue #137 P1b REVISE 2 (Codex review of a0d6749): each meta mutant's classification (printed lines and the status of every labelled row of a written JSON report) is part of the verdict; OS errors keep their class (<OS-ERROR:ENOENT>)",
    "removed": []
   }
  ]

@@ -9,9 +9,11 @@ stored golden. A missing binary fails the test; nothing is skipped.
   (case id -> reason) of cases that are never run.
 - `<corpus>.golden.json`: what the native binary printed, per case, at level `exact`, `tagged`
   or `rc` (see the docstring of `regen.py` for the levels and the normalization), always with the
-  run's verdict lines (`verdict`: `[xiryu] Result:`, `[structure] Result:`, `[meta] Summary:`, `REFINES`,
-  `[domain] ... gate PASSED`, the `status` / `exit_code` fields of a `--json` document, ...; see
-  `verdict_lines` in `regen.py`), and an `updates` list recording every deliberate change.
+  run's verdict lines (`verdict`: `[xiryu] Result:`, `[structure] Result:`, `[meta] Summary:`, each meta
+  mutant's classification `[meta] VACUOUS (...): 'label'`, `REFINES`, `[domain] ... gate PASSED`, the
+  `status` / `exit_code` fields of a `--json` document and of every `.json` file the command writes, a
+  labelled row named by its label, ...; see `verdict_lines` and `json_verdicts` in `regen.py`), and an
+  `updates` list recording every deliberate change.
 
 ## Checking
 
@@ -32,15 +34,21 @@ agree, and prints every case it adds, removes or changes. It writes the corpus o
 something changed, and appends `{"reason", "added", "removed", "changed"}` to the file's `updates`
 list, so the reason is reviewed together with the diff. It refuses (exit 1, no file written, for
 any of the selected corpora) if a case's exit code or verdict lines depend on the solver: only the
-witness (trace, counterexample details) may differ between the runs, never the verdict, so
-VACUOUS in one run and INCONCLUSIVE in the other (both exit 3) is refused. `--update` without
+witness (trace, counterexample details, which property a meta counterexample happened to violate, the
+solver's detail of an INCONCLUSIVE mutant) may differ between the runs, never the verdict, so
+VACUOUS in one run and INCONCLUSIVE in the other (both exit 3) is refused, and so is mutant A
+VACUOUS / B INCONCLUSIVE in one run and the other way round in another (same counts, same exit code). `--update` without
 `--reason` is refused.
 
 `python3 tests/golden/regen.py --perturb` runs check mode with a fourth configuration that
 `--update` never uses (`CHECK_PERTURBATION`); it is how a change to the levels is checked against a
 solver that searches differently from all of them. Outputs are normalized for the OS (`normalize`:
-CRLF, the temporary directory and the checkout in every spelling, JSON-escaped Windows paths, and the
-OS error text, `<OS-ERROR>`), so the same goldens hold on Linux, macOS and Windows.
+CRLF, the temporary directory and the checkout in every spelling; on Windows, backslashes in paths
+only (`<TMP>` / `<REPO>` paths, drive and UNC paths, the relative paths of the case's argv), so a JSON
+value `a\\b` stays distinct from `a/b`; and the OS error text, which keeps its class:
+`<OS-ERROR:ENOENT>`, `<OS-ERROR:EACCES>`, ...), so the same goldens hold on Linux, macOS and Windows.
+Windows reports reading a directory as "Access is denied." (EACCES) where POSIX says EISDIR: a case
+that reads a directory is `posix_only`.
 
 Review rule: a golden diff in a pull request is a behaviour change. Each changed case must be
 explained by the `reason`; an unexplained change is a regression, not something to regenerate.

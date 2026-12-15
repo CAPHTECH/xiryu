@@ -45,7 +45,8 @@ class GoldenTest(unittest.TestCase):
         helpers = {"every_corpus_has_a_test", "normalization", "update_records_what_changed_and_why",
                    "a_solver_dependent_verdict_is_never_stored", "verdict_lines_by_command_family",
                    "update_writes_nothing_unless_every_corpus_is_storable", "windows_normalization",
-                   "stable_level"}
+                   "stable_level", "a_swapped_meta_classification_is_never_stored", "os_errors_keep_their_class",
+                   "windows_backslashes_only_in_paths"}
         tested = {n[len("test_"):] for n in dir(self) if n.startswith("test_")} - helpers
         self.assertEqual(tested, set(regen.CORPORA))
 
@@ -103,11 +104,57 @@ class GoldenTest(unittest.TestCase):
         self.assertEqual(regen.verdict_lines(out, ""), [
             "[xiryu] Result: VIOLATION", "[xiryu] Summary: exit 1", "[xiryu-tt] Result: VERIFIED", "QED [t]", "REFINES",
             "REFINEMENT VIOLATION: Init", "[structure] Result: FAIL", "[trace] Result: CONFORMS", "[guard] Result: PASS",
-            "[conformance] Result: CONFORMS", "[meta] Base spec: VERIFIED (x)", "[meta] Summary: total=1",
+            "[conformance] Result: CONFORMS", "[meta] Base spec: VERIFIED (x)", "[meta] PASS (caught): 'a'",
+            "[meta] Summary: total=1",
             "[meta] FAIL: none", "[domain] Gate PASSED: wf", "[domain] Declarative gate FAILED: d"])
         doc = '{"exit_code":1,"results":[{"spec":"a","status":"VIOLATION","trace":[{"status":9}]}]}'
         self.assertEqual(regen.verdict_lines(doc, ""), [
             "json:/exit_code=1", "json:/results[0]/status=\"VIOLATION\"", "json:/results[0]/trace[0]/status=9"])
+
+    # Lines as the native `meta` prints them (xiryu-forge-rs/src/decl_meta.rs), for the A/B swap below.
+    META = ("[meta] Base spec: VERIFIED (x)\n[meta] PASS (caught): 'c'\n"
+            "[meta] VACUOUS (not counted as caught): 'A'\n"
+            "[meta] INCONCLUSIVE (mutant -> UNKNOWN; not counted as caught{detail}): 'B'\n"
+            "[meta] Traceability (Constraint -> Witnessed Violated Requirements):\n[meta]   c  ->  {witness}\n"
+            "[meta] Summary: total=3 caught=1 vacuous=1 inconclusive=1\n")
+    META_JSON = '{{"status":"FAIL","weakening":[{{"label":"A","status":"{a}","violated_properties":[{w}]}},' \
+                '{{"label":"B","status":"{b}","violated_properties":[]}}]}}'
+
+    def _meta_run(self, a: str, b: str, detail: str = "", witness: str = "AE1") -> dict:
+        lines = self.META.format(detail=detail, witness=witness)
+        if a != "VACUOUS":  # A and B swapped: the same counts, the same exit code
+            lines = (lines.replace("[meta] VACUOUS (not counted as caught): 'A'", "[meta] VACUOUS (not counted as caught): 'B'")
+                     .replace("caught{0}): 'B'".format(detail), "caught{0}): 'A'".format(detail)))
+        doc = self.META_JSON.format(a=a, b=b, w='"' + witness + '"')
+        return {"rc": 1, "stdout": lines, "stderr": "", "files": {"rs.json": regen.sha256(doc)},
+                "file_verdicts": regen.json_verdicts(doc, "file:rs.json:")}
+
+    def test_a_swapped_meta_classification_is_never_stored(self) -> None:
+        # Codex review of a0d6749: mutant A VACUOUS / B INCONCLUSIVE in one run and the other way round under a
+        # perturbed solver, with the same summary counts and exit code, was stored at level `rc` and matched
+        # the stored golden. Each mutant's classification is now part of the verdict, in the printed lines
+        # and in the JSON report the command writes.
+        normal = self._meta_run("VACUOUS", "INCONCLUSIVE")
+        swapped = self._meta_run("INCONCLUSIVE", "VACUOUS")
+        self.assertNotEqual(normal["stdout"], swapped["stdout"])
+        for text in (True, False):
+            with self.subTest(text=text):
+                self.assertIsNone(regen.stable_record(normal, [normal, swapped, normal], text))
+                stored = regen.stable_record(normal, [normal, normal, normal], text)
+                self.assertNotEqual(regen.project(swapped, stored["level"], text), stored)  # check mode rejects it
+        # Only the JSON report swapped (the printed lines agree): still refused.
+        json_only = {**normal, "file_verdicts": swapped["file_verdicts"], "files": swapped["files"]}
+        self.assertIsNone(regen.stable_record(normal, [json_only], True))
+        # What may differ between solver runs: the witness (which property a counterexample violated) and the
+        # solver's detail of an INCONCLUSIVE mutant. Those runs are stored, below `exact`, with every
+        # classification in the verdict.
+        other = self._meta_run("VACUOUS", "INCONCLUSIVE", detail="; solver gave up after 3 restarts", witness="AE2")
+        rec = regen.stable_record(normal, [other], True)
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["level"], "rc")
+        self.assertIn("[meta] VACUOUS (not counted as caught): 'A'", rec["verdict"])
+        self.assertIn("[meta] INCONCLUSIVE (mutant -> UNKNOWN; not counted as caught): 'B'", rec["verdict"])
+        self.assertIn('file:rs.json:/weakening[0:"A"]/status="VACUOUS"', rec["verdict"])
 
     def test_update_writes_nothing_unless_every_corpus_is_storable(self) -> None:
         from unittest import mock
@@ -142,16 +189,63 @@ class GoldenTest(unittest.TestCase):
             ('{"spec":"examples\\\\declarative\\\\order_starvation.dsl","detail":"a\\nb"}',
              '{"spec":"examples/declarative/order_starvation.dsl","detail":"a\\nb"}'),
             (f"[xiryu] ERROR: cannot read {tmp}\\none.xry: The system cannot find the file specified.\r\n",
-             "[xiryu] ERROR: cannot read <TMP>/none.xry: <OS-ERROR>\n"),
+             "[xiryu] ERROR: cannot read <TMP>/none.xry: <OS-ERROR:ENOENT>\n"),
         ):
-            self.assertEqual(regen.normalize(got, tmp, nt=True), want)
-        # The same error as stored from Linux / macOS (with Rust's suffix or without).
-        for text in ("cannot include 'm.xry': No such file or directory",
-                     "cannot include 'm.xry': No such file or directory (os error 2)",
-                     "cannot include 'm.xry': The system cannot find the file specified."):
-            self.assertEqual(regen.normalize(text, None, nt=False), "cannot include 'm.xry': <OS-ERROR>")
+            # The relative path is one the case's argv names (`case_paths`).
+            self.assertEqual(regen.normalize(got, tmp, nt=True, paths=["examples/declarative/order_starvation.dsl"]),
+                             want)
+        self.assertEqual(regen.case_paths({"args": ["check", "--json", "examples/declarative/order_starvation.dsl",
+                                                    "{TMP}/a.xry", "-o", "out.json"]}),
+                         ["examples/declarative/order_starvation.dsl"])
+        # The same error as stored from Linux / macOS (with Rust's suffix or without) and on Windows.
+        for text, nt in (("cannot include 'm.xry': No such file or directory", False),
+                         ("cannot include 'm.xry': No such file or directory (os error 2)", False),
+                         ("cannot include 'm.xry': The system cannot find the file specified.", True),
+                         ("cannot include 'm.xry': The system cannot find the file specified. (os error 2)", True),
+                         ("cannot include 'm.xry': The system cannot find the path specified. (os error 3)", True)):
+            with self.subTest(text=text):
+                self.assertEqual(regen.normalize(text, None, nt=nt), "cannot include 'm.xry': <OS-ERROR:ENOENT>")
         # Only after `: ` and at the end of the message: other text is left alone.
         self.assertEqual(regen.normalize("Permission denied by policy", None), "Permission denied by policy")
+
+    def test_os_errors_keep_their_class(self) -> None:
+        # Codex review of a0d6749: ENOENT, EACCES and EISDIR all became `<OS-ERROR>`, so a golden of "file not
+        # found" also accepted "permission denied". The class is kept; only its spelling is not.
+        posix = {"No such file or directory (os error 2)": "ENOENT", "Permission denied (os error 13)": "EACCES",
+                 "Is a directory (os error 21)": "EISDIR", "Not a directory (os error 20)": "ENOTDIR",
+                 "File exists (os error 17)": "EEXIST"}
+        windows = {"The system cannot find the file specified. (os error 2)": "ENOENT",
+                   "Access is denied. (os error 5)": "EACCES", "The directory name is invalid. (os error 267)": "ENOTDIR",
+                   "Cannot create a file when that file already exists. (os error 183)": "EEXIST"}
+        seen = set()
+        for table, nt in ((posix, False), (windows, True)):
+            for text, cls in table.items():
+                with self.subTest(text=text):
+                    got = regen.normalize(f"cannot read <TMP>/missing.xry: {text}", None, nt=nt)
+                    self.assertEqual(got, f"cannot read <TMP>/missing.xry: <OS-ERROR:{cls}>")
+                    seen.add(got)
+        self.assertEqual(len(seen), 5)  # ENOENT / EACCES / EISDIR / ENOTDIR / EEXIST: distinct; the spellings collapse
+        a = regen.normalize("x: No such file or directory (os error 2)", None, nt=False)
+        self.assertNotEqual(a, regen.normalize("x: Permission denied (os error 13)", None, nt=False))
+        self.assertEqual(a, regen.normalize("x: The system cannot find the file specified. (os error 2)", None, nt=True))
+        # A text this table does not know is classified by its `os error N` (Windows codes with the Windows rules).
+        self.assertEqual(regen.normalize("x: The pipe is busy. (os error 32)", None, nt=True), "x: <OS-ERROR:EBUSY>")
+        self.assertEqual(regen.normalize("x: Odd text (os error 99999)", None, nt=True), "x: Odd text (os error 99999)")
+
+    def test_windows_backslashes_only_in_paths(self) -> None:
+        # Codex review of a0d6749: every JSON-escaped backslash between word characters became `/`, so a value
+        # `a\\b` (not a path) matched `a/b`. Only paths are rewritten: `<TMP>` / `<REPO>` paths, drive and UNC
+        # paths, and the relative paths of the case's argv.
+        backslash, slash = '{"name":"a\\\\b"}', '{"name":"a/b"}'
+        self.assertEqual(regen.normalize(backslash, None, nt=True), backslash)
+        self.assertNotEqual(regen.normalize(backslash, None, nt=True, paths=["x/y.dsl"]),
+                            regen.normalize(slash, None, nt=True, paths=["x/y.dsl"]))
+        self.assertEqual(regen.normalize('{"n":"\\\\b"}', None, nt=True), '{"n":"\\\\b"}')  # starts with `\`
+        for got, want in (('{"p":"C:\\\\x\\\\y.xry"}', '{"p":"C:/x/y.xry"}'), ("C:\\x\\y.xry: bad", "C:/x/y.xry: bad"),
+                          ("\\\\srv\\share\\a.xry", "//srv/share/a.xry"),
+                          ('{"p":"\\\\\\\\srv\\\\share\\\\a"}', '{"p":"//srv/share/a"}')):
+            with self.subTest(got=got):
+                self.assertEqual(regen.normalize(got, None, nt=True), want)
 
     def test_stable_level(self) -> None:
         run = lambda rc, out: {"rc": rc, "stdout": out, "stderr": "", "files": {}}  # noqa: E731
