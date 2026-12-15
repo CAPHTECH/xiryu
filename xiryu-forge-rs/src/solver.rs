@@ -4,7 +4,9 @@
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+
+use crate::mem_cap::{SpawnTracked as _, TrackedChild};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -188,6 +190,15 @@ fn stale_kernel_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// `cmd.output()` with stdin closed, through [`TrackedChild`] (so a cap exit kills the probe too).
+fn probe_output(tool_name: &str, cmd: &mut Command) -> Result<std::process::Output, String> {
+    let child = TrackedChild::spawn(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))
+        .map_err(|e| e.to_string())?;
+    let (status, stdout, stderr) =
+        wait_child_cancellable_pred(tool_name, child, None, || false).map_err(|e| e.message().to_string())?;
+    Ok(std::process::Output { status, stdout, stderr })
+}
+
 /// Checks `xiryu-tt --protocol` before any proof certificate is handed to it.
 pub fn verify_tt_protocol(tt_bin: &Path) -> Result<(), TtRunErr> {
     if !is_executable_file(tt_bin) {
@@ -196,10 +207,7 @@ pub fn verify_tt_protocol(tt_bin: &Path) -> Result<(), TtRunErr> {
             tt_bin.display()
         )));
     }
-    let out = Command::new(tt_bin)
-        .arg("--protocol")
-        .stdin(Stdio::null())
-        .output()
+    let out = probe_output("xiryu-tt", Command::new(tt_bin).arg("--protocol"))
         .map_err(|e| TtRunErr::Tool(format!("cannot run xiryu-tt ({}): {e}", tt_bin.display())))?;
     let stdout = String::from_utf8(out.stdout).map_err(|_| {
         TtRunErr::Tool(format!(
@@ -260,13 +268,14 @@ pub fn run_tt_proof_text(
         .and_then(|_| file.flush())
         .map_err(|e| TtRunErr::Tool(format!("temporary file error: {e}")))?;
 
-    let child = Command::new(tt_bin)
-        .arg(&snap)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| TtRunErr::Tool(format!("cannot run xiryu-tt ({}): {e}", tt_bin.display())))?;
+    let child = TrackedChild::spawn(
+        Command::new(tt_bin)
+            .arg(&snap)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(|e| TtRunErr::Tool(format!("cannot run xiryu-tt ({}): {e}", tt_bin.display())))?;
 
     let (status, out_b, err_b) =
         wait_child_cancellable_pred("xiryu-tt", child, None, cancelled)
@@ -320,10 +329,7 @@ pub fn verify_kernel_protocol(kernel: &Path) -> Result<(), SolveError> {
             kernel.display()
         )));
     }
-    let out = Command::new(kernel)
-        .arg("--protocol")
-        .stdin(Stdio::null())
-        .output()
+    let out = probe_output("xiryu-kernel", Command::new(kernel).arg("--protocol"))
         .map_err(|e| SolveError::Tool(format!("cannot run xiryu-kernel ({}): {e}", kernel.display())))?;
     let stdout = String::from_utf8(out.stdout).map_err(|_| {
         SolveError::Tool(format!(
@@ -436,21 +442,20 @@ fn read_pipe_bytes(pipe: Option<impl std::io::Read>) -> Vec<u8> {
 
 fn wait_child_cancellable_pred<F>(
     tool_name: &str,
-    mut child: Child,
+    mut child: TrackedChild,
     stdin_bytes: Option<&[u8]>,
     is_cancelled: F,
 ) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), SolveError>
 where
     F: Fn() -> bool,
 {
-    // A memory-cap exit (mem_cap.rs) kills the child while it is registered; the slot is cleared as soon
-    // as the child is reaped, and dropped before `child` (a parameter, so dropped after the locals).
-    let mut slot = crate::mem_cap::track_child(&child);
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
-    let stdin_pipe = child.stdin.take();
+    // The child is registered for the memory-cap exit (mem_cap.rs) from `spawn` on. Its exit is observed
+    // without reaping it; `TrackedChild::wait` frees the registry slot and only then reaps.
+    let stdout_pipe = child.child_mut().stdout.take();
+    let stderr_pipe = child.child_mut().stderr.take();
+    let stdin_pipe = child.child_mut().stdin.take();
 
-    let (status, out_res, err_res, stdin_err) = std::thread::scope(|s| {
+    let (exited, out_res, err_res, stdin_err) = std::thread::scope(|s| {
         let h_in = stdin_pipe.map(|mut w| {
             s.spawn(move || -> std::io::Result<()> {
                 if let Some(bytes) = stdin_bytes {
@@ -472,24 +477,19 @@ where
         // off to the same 5 ms cancellation interval for long-running children.
         let started = Instant::now();
         let mut delay = Duration::from_micros(200);
-        let st = loop {
+        loop {
             if is_cancelled() {
                 let _ = child.kill();
-                let _ = child.wait();
-                slot.clear();
                 return (
-                    None,
+                    false,
                     h_out.join().unwrap_or_default(),
                     h_err.join().unwrap_or_default(),
                     Ok(()),
                 );
             }
-            match child.try_wait() {
-                Ok(Some(st)) => {
-                    slot.clear();
-                    break Some(st);
-                }
-                Ok(None) => {
+            match child.has_exited() {
+                Ok(true) => break,
+                Ok(false) => {
                     if started.elapsed() < FAST_POLL_WINDOW {
                         std::thread::sleep(FAST_POLL_INTERVAL);
                     } else {
@@ -499,19 +499,17 @@ where
                 }
                 Err(e) => {
                     let _ = child.kill();
-                    let _ = child.wait();
-                    slot.clear();
                     let _ = h_out.join();
                     let _ = h_err.join();
                     return (
-                        None,
+                        false,
                         Vec::new(),
                         Vec::new(),
                         Err(format!("failed waiting on {tool_name}: {e}")),
                     );
                 }
             }
-        };
+        }
         let stdin_status = match h_in {
             Some(h) => match h.join() {
                 Ok(Ok(())) => Ok(()),
@@ -522,8 +520,10 @@ where
         };
         let out_b = h_out.join().unwrap_or_default();
         let err_b = h_err.join().unwrap_or_default();
-        (st, out_b, err_b, stdin_status)
+        (true, out_b, err_b, stdin_status)
     });
+    // Reap (a killed child ends at once); the slot is freed first.
+    let status = child.wait();
 
     if is_cancelled() {
         return Err(SolveError::Tool(format!("{tool_name} cancelled")));
@@ -532,14 +532,15 @@ where
         return Err(SolveError::Tool(msg));
     }
     match status {
-        Some(st) => Ok((st, out_res, err_res)),
-        None => Err(SolveError::Tool(format!("{tool_name} interrupted"))),
+        Ok(st) if exited => Ok((st, out_res, err_res)),
+        Ok(_) => Err(SolveError::Tool(format!("{tool_name} interrupted"))),
+        Err(e) => Err(SolveError::Tool(format!("failed waiting on {tool_name}: {e}"))),
     }
 }
 
 fn wait_child_cancellable(
     tool_name: &str,
-    child: Child,
+    child: TrackedChild,
     stdin_bytes: Option<&[u8]>,
     cfg: &SolverConfig,
 ) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), SolveError> {
@@ -567,7 +568,7 @@ pub fn solve_and_certify(cfg: &SolverConfig, compiled: &CompiledCnf) -> Result<S
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn_tracked()
         .map_err(|e| {
             SolveError::Solver(format!(
                 "cannot run CaDiCaL ({}): {e}",
@@ -610,7 +611,7 @@ pub fn solve_and_certify(cfg: &SolverConfig, compiled: &CompiledCnf) -> Result<S
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
-                .spawn()
+                .spawn_tracked()
                 .map_err(|e| {
                     SolveError::Tool(format!(
                         "cannot run xiryu-kernel ({}): {e}",
@@ -693,9 +694,9 @@ mod tests {
             .arg("10")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()
+            .spawn_tracked()
             .unwrap();
-        let pid = child.id() as usize;
+        let pid = child.key().unwrap();
         let polls = std::cell::Cell::new(0);
         let result = wait_child_cancellable_pred("fixture", child, None, || {
             // The child is registered for the memory-cap exit while it runs.

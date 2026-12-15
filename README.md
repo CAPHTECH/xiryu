@@ -288,8 +288,10 @@ command. The native `xiryu` and `xiryu-forge` binaries stop at a memory cap inst
 capped. A command prints its result only once the whole output (trace, scope line, `--json-out` report) is built,
 so the spec that hits the cap prints no verdict; with several specs in one `check`, the results of the specs before
 it stay on stdout, as they do for a per-spec SPEC ERROR, and the spec that hit the cap shows only its `=== spec ===`
-header (there is no `Summary`). Solver processes it started are killed; its temporary directories are left in the
-temp directory. Raise the cap for a legitimately large spec; see
+header (there is no `Summary`). The solver processes it started directly (CaDiCaL, `xiryu-kernel`, `xiryu-tt`) are
+killed; processes those start (for example behind a wrapper script set as `XIRYU_CADICAL`) are not, nor is a solver
+caught in the instant between its start and its registration. Its temporary directories are left in the temp
+directory. Raise the cap for a legitimately large spec; see
 [docs/dsl-reference.en.md](docs/dsl-reference.en.md) for the parse-time limits that usually stop such specs first. On Unix, the native binary reports a delegated `xiryu.py` that was killed by signal N as exit `128 + N`;
 SIGTERM / SIGINT / SIGHUP sent to the native process are forwarded to that child, and the native process then ends
 by the same signal, so `kill -TERM <native PID>` shows 143 in a shell and leaves no `xiryu.py` behind. On Windows the native binary puts the child in a Job Object (kill on close), so the child ends with the native process; this is best effort: if the job cannot be created or the child cannot be assigned to it (for example, the native process already runs in a job that does not allow it), the child still runs without it and can outlive a native process that is killed, e.g. by `taskkill /F`.

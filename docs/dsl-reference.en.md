@@ -114,7 +114,10 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
     written only once its whole output is built, so the spec that hits the cap prints no verdict; in a multi-spec
     `check`, the results of the specs before it stay on stdout (as for a per-spec SPEC ERROR) and that spec shows
     only its `=== spec ===` header, with no `Summary`. On that exit, nothing is allocated and no destructor runs:
-    the solver processes it started (CaDiCaL, `xiryu-kernel`, `xiryu-tt`) are killed, its `xiryu-rs-<pid>-*`
+    the solver processes it started directly (CaDiCaL, `xiryu-kernel`, `xiryu-tt`, including their `--protocol`
+    probes) are killed, but not processes they start (such as the program behind a wrapper script set as
+    `XIRYU_CADICAL`), nor one caught between its start and its registration, nor one started while 1,024
+    solvers are already registered; its `xiryu-rs-<pid>-*`
     temporary directories are left behind (the Python bridge sweeps those of its worker), and the stderr line is
     one best-effort write that a full, unread pipe can drop. It is the backstop for
     whatever the parse-time limits do not estimate, such as many properties that each fit the clause limit, many

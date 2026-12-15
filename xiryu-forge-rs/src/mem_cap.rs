@@ -10,8 +10,11 @@
 //! `xiryu-tt` (the TCB) do not use it.
 //!
 //! On that exit nothing is allocated and no destructor or exit handler runs:
-//! * tracked solver children (CaDiCaL, `xiryu-kernel`, `xiryu-tt`; see [`track_child`]) are killed
-//!   first, so none keeps running after the exit;
+//! * solver children started through [`TrackedChild`] (CaDiCaL, `xiryu-kernel`, `xiryu-tt` and their
+//!   `--protocol` probes) are killed first. Not covered: processes those children start (a wrapper
+//!   script's real solver), a child between `spawn` and its registration, and children beyond
+//!   `MAX_CHILDREN`;
+//! * only the first thread over the cap runs this exit; any other thread entering it parks;
 //! * temporary directories (`xiryu-rs-<pid>-*` under the temp dir) are left behind: removing them would
 //!   allocate. The Python bridge sweeps those of its `xiryu-forge serve` worker; a standalone `xiryu`
 //!   run leaves them for the system's temp cleanup;
@@ -24,7 +27,7 @@
 //! allocator, not the resident set: the allocator's own overhead and the stacks are not included.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::{AcqRel, Acquire, Relaxed}};
 
 /// Default cap in MiB. Measured on Linux, the native processes of `run_tests.py --fast` peak at 381 MiB
 /// (the parse-time limit tests; 142 MiB for any other test), and the whole suite also passes with a cap of
@@ -70,56 +73,136 @@ fn release(n: usize) {
     LIVE.fetch_sub(n, Relaxed);
 }
 
-/// Most child processes tracked at once (one per solver thread is the usual load); a child spawned while
-/// every slot is taken is not tracked, and outlives a cap exit as before.
+/// Most child processes tracked at once (one per solver thread is the usual load). A child spawned while
+/// every slot is taken is not tracked: it still runs and is waited for normally, but a cap exit does not
+/// kill it.
 const MAX_CHILDREN: usize = 1024;
 
-/// Live solver children (CaDiCaL, `xiryu-kernel`, `xiryu-tt`): the pid on Unix, the process handle on
-/// Windows; 0 marks a free slot. Static and lock-free, so the cap exit can read it without allocating.
+/// A slot the cap exit has claimed: its child is being killed, and the slot is never released again.
+const KILLING: usize = usize::MAX;
+
+/// Live children started through [`TrackedChild`] (CaDiCaL, `xiryu-kernel`, `xiryu-tt`): the pid on Unix,
+/// the process handle on Windows; 0 marks a free slot, [`KILLING`] a slot the cap exit owns. Static and
+/// lock-free, so the cap exit reads it without allocating.
+///
+/// The slot owns the right to signal its child. The cap exit kills a child only after it swapped the id
+/// for `KILLING`; a waiter frees the slot (id to 0) only after observing the exit *without* reaping it,
+/// and reaps (Unix) or closes the handle (Windows) only after that swap succeeded. So a pid or handle in
+/// a slot is never reused while it is there, and the cap exit never signals a reused one. A waiter that
+/// finds `KILLING` parks: the process is ending.
 static CHILDREN: [AtomicUsize; MAX_CHILDREN] = [const { AtomicUsize::new(0) }; MAX_CHILDREN];
 
-/// Registration of one child in `CHILDREN`; [`ChildSlot::clear`] (or drop) removes it. Clear it as soon
-/// as the child has been reaped, before its pid can be reused, and on Windows before the `Child` (which
-/// owns the handle) is dropped.
-pub struct ChildSlot(Option<usize>);
+/// Set by the first thread that enters the cap exit; any other thread entering it parks.
+static EXITING: AtomicBool = AtomicBool::new(false);
 
-impl ChildSlot {
-    pub fn clear(&mut self) {
-        if let Some(i) = self.0.take() {
-            CHILDREN[i].store(0, Relaxed);
-        }
+fn track_key(key: usize) -> Option<usize> {
+    if key == 0 || key == KILLING {
+        return None;
+    }
+    CHILDREN
+        .iter()
+        .position(|slot| slot.compare_exchange(0, key, AcqRel, Relaxed).is_ok())
+}
+
+/// The cap exit's side: claim `slot` (seen holding `key`) for the kill. Only the claimant may signal.
+fn claim(slot: &AtomicUsize, key: usize) -> bool {
+    key != 0 && key != KILLING && slot.compare_exchange(key, KILLING, AcqRel, Relaxed).is_ok()
+}
+
+/// The waiter's side: free `slot` holding `key`. `false` means the cap exit has claimed it.
+fn free(slot: &AtomicUsize, key: usize) -> bool {
+    slot.compare_exchange(key, 0, AcqRel, Relaxed).is_ok()
+}
+
+/// Whether this thread is the first to enter the cap exit.
+fn first_to_exit(flag: &AtomicBool) -> bool {
+    !flag.swap(true, AcqRel)
+}
+
+/// Blocks this thread for good, without allocating (the process is ending on another thread).
+pub fn park_forever() -> ! {
+    loop {
+        os::sleep_long();
     }
 }
 
-impl Drop for ChildSlot {
+/// A child process that a cap exit kills (`SIGKILL` on Unix, `TerminateProcess` on Windows) instead of
+/// leaving it running. Only that process is killed, not processes it starts (a wrapper script's children
+/// survive). It is registered right after `spawn` returns; a cap exit inside `spawn` itself is not covered.
+pub struct TrackedChild {
+    child: std::process::Child,
+    slot: Option<(usize, usize)>,
+}
+
+impl TrackedChild {
+    pub fn spawn(cmd: &mut std::process::Command) -> std::io::Result<TrackedChild> {
+        let child = cmd.spawn()?;
+        #[cfg(windows)]
+        let key = {
+            use std::os::windows::io::AsRawHandle;
+            child.as_raw_handle() as usize
+        };
+        #[cfg(not(windows))]
+        let key = child.id() as usize;
+        let slot = track_key(key).map(|i| (i, key));
+        Ok(TrackedChild { child, slot })
+    }
+
+    pub fn child_mut(&mut self) -> &mut std::process::Child {
+        &mut self.child
+    }
+
+    /// The registered id (pid or handle), for tests.
+    pub fn key(&self) -> Option<usize> {
+        self.slot.map(|(_, k)| k)
+    }
+
+    /// Whether the child has exited, without reaping it (its pid stays reserved).
+    pub fn has_exited(&mut self) -> std::io::Result<bool> {
+        os::has_exited(&mut self.child)
+    }
+
+    /// Kills the child (it is not reaped yet, so the pid is still its own).
+    pub fn kill(&mut self) -> std::io::Result<()> {
+        self.child.kill()
+    }
+
+    /// Frees the slot, parking for good if the cap exit has claimed it; then reaping is safe.
+    fn release(&mut self) {
+        if let Some((i, key)) = self.slot.take() {
+            if !free(&CHILDREN[i], key) {
+                park_forever();
+            }
+        }
+    }
+
+    /// Waits for the child (after [`has_exited`](Self::has_exited) said so, this returns at once), freeing
+    /// the slot first.
+    pub fn wait(mut self) -> std::io::Result<std::process::ExitStatus> {
+        while !self.has_exited()? {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        self.release();
+        self.child.wait()
+    }
+}
+
+/// `cmd.spawn_tracked()`: [`TrackedChild::spawn`] in builder position.
+pub trait SpawnTracked {
+    fn spawn_tracked(&mut self) -> std::io::Result<TrackedChild>;
+}
+
+impl SpawnTracked for std::process::Command {
+    fn spawn_tracked(&mut self) -> std::io::Result<TrackedChild> {
+        TrackedChild::spawn(self)
+    }
+}
+
+impl Drop for TrackedChild {
     fn drop(&mut self) {
-        self.clear();
+        // Free the slot before `Child` closes the Windows handle (on Unix the child is not reaped here).
+        self.release();
     }
-}
-
-/// Tracks `child` so that a cap exit kills it (`SIGKILL` on Unix, `TerminateProcess` on Windows)
-/// instead of leaving it running. Only the child itself is killed, not processes it started.
-pub fn track_child(child: &std::process::Child) -> ChildSlot {
-    #[cfg(windows)]
-    let key = {
-        use std::os::windows::io::AsRawHandle;
-        child.as_raw_handle() as usize
-    };
-    #[cfg(not(windows))]
-    let key = child.id() as usize;
-    track_key(key)
-}
-
-fn track_key(key: usize) -> ChildSlot {
-    if key == 0 {
-        return ChildSlot(None);
-    }
-    for (i, slot) in CHILDREN.iter().enumerate() {
-        if slot.compare_exchange(0, key, Relaxed, Relaxed).is_ok() {
-            return ChildSlot(Some(i));
-        }
-    }
-    ChildSlot(None)
 }
 
 /// Whether `key` (a pid on Unix, a handle on Windows) is tracked (for tests).
@@ -176,9 +259,14 @@ pub fn message(buf: &mut [u8; MESSAGE_CAP], refused: Option<usize>, cap_mb: usiz
 /// or DLL detach routines (another thread may hold the allocator's, stdout's or a loader lock).
 #[cold]
 fn exceeded(refused: Option<usize>) -> ! {
+    // One exit path at a time: a second thread over the cap would race the first one's stderr flag
+    // restore (a parent could keep a non-blocking pipe) and its kills.
+    if !first_to_exit(&EXITING) {
+        park_forever();
+    }
     for slot in &CHILDREN {
-        let key = slot.load(Relaxed);
-        if key != 0 {
+        let key = slot.load(Acquire);
+        if claim(slot, key) {
             os::kill_child(key);
         }
     }
@@ -196,6 +284,54 @@ mod os {
         fn kill(pid: i32, sig: i32) -> i32;
         fn isatty(fd: i32) -> i32;
         fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+        fn pause() -> i32;
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
+        fn waitid(idtype: u32, id: u32, infop: *mut std::ffi::c_void, options: i32) -> i32;
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
+    mod wait {
+        pub(super) const P_PID: u32 = 1;
+        pub(super) const WNOHANG: i32 = 1;
+        pub(super) const WEXITED: i32 = 4;
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        pub(super) const WNOWAIT: i32 = 0x0100_0000;
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        pub(super) const WNOWAIT: i32 = 0x20;
+    }
+
+    /// `waitid(P_PID, pid, WEXITED | WNOHANG | WNOWAIT)`: reports an exit and leaves the child unreaped
+    /// (`siginfo_t.si_signo`, its first field, stays 0 while the child runs).
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
+    pub(super) fn has_exited(child: &mut std::process::Child) -> std::io::Result<bool> {
+        use wait::*;
+        loop {
+            let mut info = [0u64; 16]; // >= sizeof(siginfo_t): 128 on Linux, 104 on Apple
+            // SAFETY: `info` is a zeroed buffer large and aligned enough for `siginfo_t`.
+            let r = unsafe { waitid(P_PID, child.id(), info.as_mut_ptr().cast(), WEXITED | WNOHANG | WNOWAIT) };
+            if r == 0 {
+                // SAFETY: `si_signo` is the first `int` of `siginfo_t`.
+                return Ok(unsafe { *info.as_ptr().cast::<i32>() } != 0);
+            }
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                return Err(e);
+            }
+        }
+    }
+
+    /// Other Unix systems: `try_wait` reaps, so the slot is freed just after the pid is released (the
+    /// cap exit could then signal a reused pid in that window).
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios")))]
+    pub(super) fn has_exited(child: &mut std::process::Child) -> std::io::Result<bool> {
+        child.try_wait().map(|s| s.is_some())
+    }
+
+    pub(super) fn sleep_long() {
+        // SAFETY: plain syscall; returns only on a signal.
+        unsafe {
+            pause();
+        }
     }
 
     /// `SIGKILL` is 9 on every Unix.
@@ -251,7 +387,8 @@ mod os {
     const O_NONBLOCK: Option<i32> = None;
 
     pub(super) fn kill_child(pid: usize) {
-        // SAFETY: a plain syscall; a pid that is already gone makes it fail harmlessly.
+        // SAFETY: a plain syscall. The claimed slot keeps the child unreaped (its owner never reaps it after
+        // the claim), so the pid is still that child's, at worst a zombie.
         unsafe {
             kill(pid as i32, SIGKILL);
         }
@@ -291,40 +428,74 @@ mod os {
 
     const STD_ERROR_HANDLE: u32 = -12i32 as u32;
     const FILE_TYPE_PIPE: u32 = 3;
-    const PIPE_WAIT: u32 = 0;
     const PIPE_NOWAIT: u32 = 1;
+    const PIPE_READMODE_MESSAGE: u32 = 2;
+    const INFINITE: u32 = u32::MAX;
 
     #[link(name = "kernel32")]
     extern "system" {
         fn GetStdHandle(n: u32) -> *mut c_void;
         fn GetFileType(h: *mut c_void) -> u32;
+        fn GetNamedPipeHandleStateW(
+            h: *mut c_void,
+            state: *mut u32,
+            instances: *mut u32,
+            max_collection: *mut u32,
+            timeout: *mut u32,
+            user: *mut u16,
+            user_len: u32,
+        ) -> i32;
         fn SetNamedPipeHandleState(h: *mut c_void, mode: *const u32, max: *const u32, timeout: *const u32) -> i32;
         fn WriteFile(h: *mut c_void, buf: *const u8, n: u32, written: *mut u32, overlapped: *mut c_void) -> i32;
         fn GetCurrentProcess() -> *mut c_void;
         fn TerminateProcess(h: *mut c_void, code: u32) -> i32;
+        fn Sleep(ms: u32);
     }
 
     pub(super) fn kill_child(handle: usize) {
-        // SAFETY: the handle belongs to a live `Child` (cleared from the registry before it is closed);
+        // SAFETY: the claimed slot keeps the handle open (its owner never closes it after the claim);
         // terminating a process that has already exited fails harmlessly.
         unsafe {
             TerminateProcess(handle as *mut c_void, 1);
         }
     }
 
-    /// One write attempt. A pipe is switched to `PIPE_NOWAIT` for that attempt (and back), so a reader
-    /// that stopped draining a full pipe cannot hold the exit; the message is then lost. If the switch is
-    /// refused, the write blocks as before.
+    /// `try_wait` on Windows only queries the process handle; the handle stays open until `Child` drops.
+    pub(super) fn has_exited(child: &mut std::process::Child) -> std::io::Result<bool> {
+        child.try_wait().map(|s| s.is_some())
+    }
+
+    pub(super) fn sleep_long() {
+        // SAFETY: plain Win32 call.
+        unsafe { Sleep(INFINITE) }
+    }
+
+    /// One write attempt. On a pipe, the write is made in `PIPE_NOWAIT` mode, so a reader that stopped
+    /// draining a full pipe cannot hold the exit (the message is then lost): the original state is read,
+    /// the wait mode switched (the read mode kept), and the original state restored after the write. If
+    /// the state cannot be read or switched, nothing is written rather than risk blocking.
     pub(super) fn write_stderr(bytes: &[u8]) {
         // SAFETY: plain Win32 calls on a valid buffer; a missing handle makes the calls fail harmlessly.
         unsafe {
             let h = GetStdHandle(STD_ERROR_HANDLE);
-            let nowait = GetFileType(h) == FILE_TYPE_PIPE
-                && SetNamedPipeHandleState(h, &PIPE_NOWAIT, std::ptr::null(), std::ptr::null()) != 0;
             let mut written = 0u32;
+            if GetFileType(h) != FILE_TYPE_PIPE {
+                WriteFile(h, bytes.as_ptr(), bytes.len() as u32, &mut written, std::ptr::null_mut());
+                return;
+            }
+            let null = std::ptr::null_mut();
+            let mut state = 0u32;
+            if GetNamedPipeHandleStateW(h, &mut state, null, null, null, std::ptr::null_mut(), 0) == 0 {
+                return;
+            }
+            let original = state & (PIPE_READMODE_MESSAGE | PIPE_NOWAIT);
+            let nowait = (original & PIPE_READMODE_MESSAGE) | PIPE_NOWAIT;
+            if original != nowait && SetNamedPipeHandleState(h, &nowait, std::ptr::null(), std::ptr::null()) == 0 {
+                return;
+            }
             WriteFile(h, bytes.as_ptr(), bytes.len() as u32, &mut written, std::ptr::null_mut());
-            if nowait {
-                SetNamedPipeHandleState(h, &PIPE_WAIT, std::ptr::null(), std::ptr::null());
+            if original != nowait {
+                SetNamedPipeHandleState(h, &original, std::ptr::null(), std::ptr::null());
             }
         }
     }
@@ -347,6 +518,14 @@ mod os {
 #[cfg(not(any(unix, windows)))]
 mod os {
     pub(super) fn kill_child(_: usize) {}
+
+    pub(super) fn has_exited(child: &mut std::process::Child) -> std::io::Result<bool> {
+        child.try_wait().map(|s| s.is_some())
+    }
+
+    pub(super) fn sleep_long() {
+        std::hint::spin_loop();
+    }
 
     pub(super) fn write_stderr(_: &[u8]) {}
 
@@ -418,18 +597,58 @@ mod tests {
     }
 
     #[test]
-    fn child_slots_are_freed_on_clear_and_drop() {
-        let key = usize::MAX - 7;
-        let mut slot = track_key(key);
+    fn the_slot_owns_the_kill_right() {
+        let key = 4_000_123;
+        let slot = AtomicUsize::new(key);
+        // The cap exit read the id, then the waiter saw the exit and freed the slot (about to reap): the
+        // cap exit must not signal that id any more.
+        let seen = slot.load(Acquire);
+        assert!(free(&slot, key));
+        assert!(!claim(&slot, seen));
+        assert_eq!(slot.load(Acquire), 0);
+        // The cap exit claimed first: the waiter cannot free the slot, so it never reaps (it parks).
+        slot.store(key, Relaxed);
+        assert!(claim(&slot, key));
+        assert_eq!(slot.load(Acquire), KILLING);
+        assert!(!free(&slot, key));
+        assert!(!claim(&slot, KILLING));
+        assert!(!claim(&AtomicUsize::new(0), 0));
+        // Registration takes a free slot and refuses the sentinel values.
+        let i = track_key(key).unwrap();
         assert!(is_tracked(key));
-        slot.clear();
+        assert!(free(&CHILDREN[i], key));
         assert!(!is_tracked(key));
-        slot.clear();
-        {
-            let _slot = track_key(key);
-            assert!(is_tracked(key));
+        assert_eq!(track_key(0), None);
+        assert_eq!(track_key(KILLING), None);
+    }
+
+    #[test]
+    fn only_the_first_thread_runs_the_exit() {
+        let flag = AtomicBool::new(false);
+        assert!(first_to_exit(&flag));
+        assert!(!first_to_exit(&flag));
+        assert!(!first_to_exit(&flag));
+    }
+
+    #[test]
+    fn a_tracked_child_stays_unreaped_until_its_slot_is_freed() {
+        let exe = std::env::current_exe().unwrap();
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg("--list").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        let mut child = TrackedChild::spawn(&mut cmd).unwrap();
+        let key = child.key().unwrap();
+        assert!(is_tracked(key));
+        while !child.has_exited().unwrap() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        // Exited, still registered, and (on Linux) still a zombie: the pid cannot have been reused.
+        assert!(is_tracked(key));
+        #[cfg(target_os = "linux")]
+        assert!(std::path::Path::new(&format!("/proc/{key}")).exists());
+        assert!(child.has_exited().unwrap());
+        assert!(child.wait().unwrap().success());
         assert!(!is_tracked(key));
-        assert!(track_key(0).0.is_none());
+        #[cfg(target_os = "linux")]
+        assert!(!std::path::Path::new(&format!("/proc/{key}")).exists());
     }
 }
