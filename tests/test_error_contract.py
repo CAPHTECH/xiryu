@@ -375,3 +375,60 @@ class TraceUnexpectedExceptionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DelegatedResourceExhaustionTest(ErrorAssertions):
+    """Issue #137: on the Python-delegated paths a `MemoryError` or `RecursionError` (the #136 inputs) is
+    `[xiryu] ERROR` and exit 2, never Python's exit 1. The error is raised through a patched function inside
+    the real command, so the test runs the same on every OS (no RLIMIT)."""
+
+    DRIVER = (
+        "import runpy, sys\n"
+        "sys.path[:0] = [{forge!r}, {repo!r}]\n"
+        "from unittest import mock\n"
+        "import importlib\n"
+        "mod = importlib.import_module({module!r})\n"
+        "def boom(*a, **k):\n"
+        "    raise {exc}('injected')\n"
+        "with mock.patch.object(mod, {attr!r}, boom):\n"
+        "    sys.argv = ['xiryu.py', *{argv!r}]\n"
+        "    runpy.run_path({cli!r}, run_name='__main__')\n"
+    )
+
+    def run_with(self, module: str, attr: str, exc: str, argv: list[str]) -> subprocess.CompletedProcess:
+        code = self.DRIVER.format(forge=str(REPO / "xiryu-forge"), repo=str(REPO), module=module, attr=attr,
+                                  exc=exc, argv=argv, cli=str(CLI))
+        return subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, timeout=120)
+
+    def test_memory_and_recursion_errors_exit_2(self):
+        with tempfile.TemporaryDirectory() as td:
+            spec = Path(td) / "s.xry"
+            spec.write_text(VIOLATING, encoding="utf-8")
+            trace = Path(td) / "t.json"
+            trace.write_text('{"steps": []}', encoding="utf-8")
+            cases = (
+                ("runner", "verify_text", ["check", "--json", str(spec)]),
+                ("runner", "verify_text", ["check", "--json-out", str(Path(td) / "o.json"), str(spec)]),
+                ("bmc_compiler", "parse_resolved", ["trace", "check", str(spec), str(trace)]),
+            )
+            for module, attr, argv in cases:
+                for exc in ("MemoryError", "RecursionError"):
+                    with self.subTest(argv=argv[:2], exc=exc):
+                        p = self.run_with(module, attr, exc, argv)
+                        self.assert_error(p)
+                        self.assertIn(exc, p.stderr)
+
+
+class MandatoryForgeTest(ErrorAssertions):
+    """Issue #137: the Rust forge is mandatory. A missing `xiryu-forge` is `[xiryu] ERROR` and exit 2 (one line,
+    no verdict), never a pure-Python fallback, on the plain and the delegated (`--json`) paths."""
+
+    def test_missing_forge_is_an_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            missing = Path(td) / "no-such-xiryu-forge"
+            env = dict(os.environ, XIRYU_FORGE=str(missing))
+            for argv in (["check", SPEC], ["check", "--json-out", str(Path(td) / "o.json"), SPEC]):
+                with self.subTest(argv=argv[:2]):
+                    p = run(argv, env=env)
+                    self.assert_error(p, "XIRYU_FORGE points to missing or non-executable binary")
+                    self.assertNotIn("[xiryu] Result:", p.stdout)

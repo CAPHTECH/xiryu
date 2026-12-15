@@ -7,11 +7,10 @@ Architecture & trust boundary:
   witnesses via `_eval_a`/`eval_b`, while relying on `xiryu-forge` (verified by spy-kernel &
   selective-rejection tests) to invoke `xiryu-kernel` for every UNSAT obligation; Python cannot
   cryptographically prove from outside `xiryu-forge` that `xiryu-kernel` ran on each sub-call.
-- `XIRYU_NO_RUST_FORGE=1` disables this bridge for pure-Python A/B parity & benchmark runs.
-- `XIRYU_REQUIRE_RUST_FORGE=1` fails closed (`ToolNotFoundError` / `ToolError`) if the Rust
-  binary is unavailable (enforced in CI).
-- Note: invalid `XIRYU_FORGE_THREADS` fails closed with `ToolError` whenever the Rust backend
-  is active (even without `XIRYU_REQUIRE_RUST_FORGE=1`), whereas pure-Python mode ignores it.
+- The Rust forge is mandatory (Issue #137): a missing, stale or unusable `xiryu-forge` binary is a
+  `ToolNotFoundError` / `ToolError` (`[xiryu] ERROR`, exit 2), never a pure-Python fallback, and an
+  input the bridge cannot serialize is a `ToolError` too.
+- Invalid `XIRYU_FORGE_THREADS` fails closed with `ToolError`.
 """
 from __future__ import annotations
 
@@ -193,7 +192,7 @@ if hasattr(os, "register_at_fork"):
 
 
 class _CannotSerialize(Exception):
-    """Internal signal to fall back to Python for edge-case ASTs not representable cleanly."""
+    """An AST the bridge cannot represent; the callers turn it into a `ToolError` (no fallback)."""
 
 
 def resolve_forge_bin() -> Path:
@@ -240,10 +239,9 @@ def _require_forge(bin_path: Path) -> str:
     return str(bin_path)
 
 
-def active_forge_bin() -> Path | None:
-    """Return verified `xiryu-forge` binary Path, None if disabled/absent when optional."""
-    if os.environ.get("XIRYU_NO_RUST_FORGE", "").strip() == "1":
-        return None
+def active_forge_bin() -> Path:
+    """Return the verified `xiryu-forge` binary. The forge is mandatory: a missing binary raises
+    `ToolNotFoundError` and a stale one `ToolError` (both `[xiryu] ERROR`, exit 2)."""
     explicit = os.environ.get("XIRYU_FORGE", "").strip()
     bin_path = resolve_forge_bin()
     if bin_path.is_file() and os.access(bin_path, os.X_OK):
@@ -251,12 +249,9 @@ def active_forge_bin() -> Path | None:
         return bin_path
     if explicit:
         raise ToolNotFoundError(f"XIRYU_FORGE points to missing or non-executable binary: {bin_path}")
-    if os.environ.get("XIRYU_REQUIRE_RUST_FORGE", "").strip() == "1":
-        raise ToolNotFoundError(
-            f"XIRYU_REQUIRE_RUST_FORGE=1 but xiryu-forge binary not built: {bin_path} "
-            "(run `cd xiryu-forge-rs && cargo build --release`)"
-        )
-    return None
+    raise ToolNotFoundError(
+        f"xiryu-forge binary not built: {bin_path} (run `cd xiryu-forge-rs && cargo build --release`)"
+    )
 
 
 def _default_threads() -> int:
@@ -554,13 +549,6 @@ def serialize_semantics(sem: Any) -> dict[str, Any]:
     return out
 
 
-def _require_rust_requested() -> bool:
-    return (
-        os.environ.get("XIRYU_REQUIRE_RUST_FORGE", "").strip() == "1"
-        or bool(os.environ.get("XIRYU_FORGE", "").strip())
-    )
-
-
 def _invoke_forge(
     subcmd: str,
     payload: dict[str, Any],
@@ -709,13 +697,11 @@ def verify_spec_rust(
     *,
     forge_bin_path: Path | None = None,
 ) -> VerifyResult | None:
-    """Run `verify-spec` via `xiryu-forge`; returns None if serialization must fall back."""
+    """Run `verify-spec` via `xiryu-forge` (a spec it cannot serialize is a `ToolError`)."""
     try:
         spec_json = serialize_spec(spec)
     except _CannotSerialize as e:
-        if _require_rust_requested():
-            raise ToolError(f"xiryu-forge cannot serialize spec ({e})") from e
-        return None
+        raise ToolError(f"xiryu-forge cannot serialize spec ({e})") from e
     data = _invoke_forge(
         "verify-spec",
         spec_json,
@@ -745,15 +731,13 @@ def validate_translation_rust(
     *,
     forge_bin_path: Path | None = None,
 ) -> Any | None:
-    """Run `tv` via `xiryu-forge`; returns TVResult or None to fall back on edge serialization."""
+    """Run `tv` via `xiryu-forge`; returns a TVResult (an input it cannot serialize is a `ToolError`)."""
     import domain_tv
 
     try:
         payload = {"semantics": serialize_semantics(sem), "spec": serialize_spec(spec)}
     except _CannotSerialize as e:
-        if _require_rust_requested():
-            raise ToolError(f"xiryu-forge cannot serialize TV input ({e})") from e
-        return None
+        raise ToolError(f"xiryu-forge cannot serialize TV input ({e})") from e
     data = _invoke_forge(
         "tv",
         payload,
@@ -928,9 +912,7 @@ def explore_rust(
     try:
         sem_json = serialize_semantics(sem)
     except _CannotSerialize as e:
-        if _require_rust_requested():
-            raise ToolError(f"xiryu-forge cannot serialize semantics ({e})") from e
-        return None
+        raise ToolError(f"xiryu-forge cannot serialize semantics ({e})") from e
     data = _invoke_forge(
         "explore",
         {
@@ -961,8 +943,7 @@ def refine_obligations_rust(
     """Run `refine` obligations via `xiryu-forge` and yield `refine.Result` objects.
 
     Raises `refine.VacuousDesign` on vacuous design after yielding `DRuleInit`.
-    Falls back (returns normally without yielding) ONLY on `_CannotSerialize` when
-    neither `XIRYU_REQUIRE_RUST_FORGE=1` nor `XIRYU_FORGE` is set.
+    An input the bridge cannot serialize raises `ToolError` (no pure-Python fallback).
     """
     import refine
 
@@ -990,9 +971,7 @@ def refine_obligations_rust(
             else None
         )
     except _CannotSerialize as e:
-        if _require_rust_requested():
-            raise ToolError(f"xiryu-forge cannot serialize refine input ({e})") from e
-        return None
+        raise ToolError(f"xiryu-forge cannot serialize refine input ({e})") from e
 
     cadical = runner.find_cadical()
     kernel = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
@@ -1252,9 +1231,7 @@ def structure_bfs_rust(
         sem_json = serialize_semantics(sem)
         term_json = _bexpr_to_json(terminal_bexpr)
     except _CannotSerialize as e:
-        if _require_rust_requested():
-            raise ToolError(f"xiryu-forge cannot serialize structure BFS input ({e})") from e
-        return None
+        raise ToolError(f"xiryu-forge cannot serialize structure BFS input ({e})") from e
 
     fb_indices: list[int] = []
     for v in sem.vars:

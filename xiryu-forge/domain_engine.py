@@ -5137,8 +5137,6 @@ _ENV_FINGERPRINT_KEYS = frozenset(
     {
         "XIRYU_CADICAL",
         "XIRYU_FORGE",
-        "XIRYU_NO_RUST_FORGE",
-        "XIRYU_REQUIRE_RUST_FORGE",
         "LC_ALL",
         "LC_CTYPE",
         "LANG",

@@ -509,10 +509,9 @@ class InterruptTest(unittest.TestCase):
 
         exes = [("xiryu.py", [sys.executable, str(CLI)])]
         native = self._native()
-        if native is not None:
-            exes.append(("native", [str(native)]))
-        elif os.environ.get("XIRYU_REQUIRE_RUST_FORGE") == "1":
+        if native is None:
             self.fail("native xiryu binary not built")
+        exes.append(("native", [str(native)]))
 
         def default_dispositions():
             # Do not inherit the test runner's ignored SIGINT (background job, CI wrappers).

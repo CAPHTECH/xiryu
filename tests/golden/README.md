@@ -1,0 +1,42 @@
+# Goldens of the native `xiryu` binary
+
+Issue #137. The Rust implementation is canonical, and these files are its regression net:
+`tests/test_golden.py` (part of `python3 tests/run_tests.py --fast`) runs every case through the
+native binary (`xiryu-forge-rs/target/release/xiryu`) and compares the exit code and output with the
+stored golden. A missing binary fails the test; nothing is skipped.
+
+- `<corpus>.cases.json`: the inputs (argv, files, stdin, working directory) and an `excluded` map
+  (case id -> reason) of cases that are never run.
+- `<corpus>.golden.json`: what the native binary printed, per case, at level `exact`, `tagged`
+  or `rc` (see the docstring of `regen.py` for the levels and the normalization), and an `updates`
+  list recording every deliberate change.
+
+## Checking
+
+    python3 tests/golden/regen.py                  # all corpora; exit 1 and a diff per mismatch
+    python3 tests/golden/regen.py --corpus messages
+
+## Changing a golden (deliberate output changes only)
+
+When a change to the native binary changes what it prints on purpose (a reworded message, a new
+line, a different exit code), record it in the same pull request:
+
+    python3 tests/golden/regen.py --corpus messages --update --reason "Issue #N: <what changes and why>"
+
+`--update` (POSIX only) runs each case twice natively, with the normal CaDiCaL and with one that
+searches differently (`--phase=0 --lucky=0`), stores each case at the finest level on which the two
+runs agree, and prints every case it adds, removes or changes. It writes the corpus only if
+something changed, and appends `{"reason", "added", "removed", "changed"}` to the file's `updates`
+list, so the reason is reviewed together with the diff. It refuses (exit 1, nothing written) if a
+case's exit code depends on the solver. `--update` without `--reason` is refused.
+
+Review rule: a golden diff in a pull request is a behaviour change. Each changed case must be
+explained by the `reason`; an unexplained change is a regression, not something to regenerate.
+There is no second implementation to compare with any more (until Phase 1b `--harvest` also
+required `xiryu.py`, with the Rust and with the pure-Python forge, to print the same thing).
+
+## Adding cases
+
+Add the case to `<corpus>.cases.json` (ids must be unique; `posix_only: true` for cases that cannot
+run on Windows) and run `--update` for that corpus with the reason. Inputs over 4 KB are stored
+compressed (`z64`); see `encode_file` in `regen.py`.

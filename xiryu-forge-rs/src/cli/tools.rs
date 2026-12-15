@@ -193,13 +193,13 @@ fn standalone_sibling_kernel(bin_name: &str) -> Option<PathBuf> {
     is_executable_file(&sib).then_some(sib)
 }
 
-/// Whether `runner._resolve_default_kernel` of the checkout at `root` finds a build of `bin_name`
-/// (an executable `xiryu-kernel/target/release/<bin>` or `xiryu-kernel/target/debug/<bin>`).
-fn checkout_has_kernel_build(root: &Path, bin_name: &str) -> bool {
+/// Whether the checkout at `root` has an executable `<target_dir>/{release,debug}/<bin>` (what
+/// `runner._resolve_default_kernel` / `rust_bridge.resolve_forge_bin` look for).
+fn checkout_has_build(root: &Path, target_dir: &str, bin_name: &str) -> bool {
     let exe_name = format!("{bin_name}{}", env::consts::EXE_SUFFIX);
     ["release", "debug"]
         .iter()
-        .any(|prof| is_executable_file(&root.join("xiryu-kernel/target").join(prof).join(&exe_name)))
+        .any(|prof| is_executable_file(&root.join(target_dir).join(prof).join(&exe_name)))
 }
 
 pub fn find_kernel(env_var: &str, bin_name: &str) -> Result<PathBuf, CliErr> {
@@ -1043,8 +1043,13 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
     // kernel build: a plain clone in XIRYU_HOME has no `xiryu-kernel/target/`, so the delegated run
     // could not find any kernel. A checkout that has a build keeps using it (the env vars would take
     // precedence over `runner._resolve_default_kernel`), and a user-set value is never replaced.
-    for (var, bin_name) in [("XIRYU_KERNEL", "xiryu-kernel"), ("XIRYU_TT", "xiryu-tt")] {
-        if env::var_os(var).filter(|s| !s.is_empty()).is_none() && !checkout_has_kernel_build(&repo_root, bin_name) {
+    // The forge too (Issue #137): xiryu.py needs `xiryu-forge` (there is no pure-Python fallback any more).
+    for (var, target_dir, bin_name) in [
+        ("XIRYU_KERNEL", "xiryu-kernel/target", "xiryu-kernel"),
+        ("XIRYU_TT", "xiryu-kernel/target", "xiryu-tt"),
+        ("XIRYU_FORGE", "xiryu-forge-rs/target", "xiryu-forge"),
+    ] {
+        if env::var_os(var).filter(|s| !s.is_empty()).is_none() && !checkout_has_build(&repo_root, target_dir, bin_name) {
             if let Some(sib) = standalone_sibling_kernel(bin_name) {
                 cmd.env(var, sib);
             }

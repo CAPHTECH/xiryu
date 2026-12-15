@@ -107,7 +107,7 @@ exit codes.
 ### Requirements
 * OS: Linux (`x86_64` / `aarch64`), macOS on Apple Silicon (`arm64`), or native Windows (`x86_64-pc-windows-msvc` — core `.xry`, declarative `.toml` DSFLs, `tt_bridge`, and bounded live Python DSFLs supported; on Windows, **WSL2 (Ubuntu/Debian)** remains recommended if you need `apt install cadical`, `install.sh`, `fork`-parallel Python DSFL gates, or HMAC gate caching)
 * On Windows, the four Rust executables in the v0.3.3 to v0.3.5 x86_64 archives require `VCRUNTIME140.dll` (Microsoft Visual C++ runtime).
-* Python 3.11+ (standard library only; no `pip` dependencies): only for `python3 xiryu.py`, for the commands the native binary delegates to it, and for the test suite. The native binary from the release archive needs no Python.
+* Python 3.11+ (standard library only; no `pip` dependencies): only for `python3 xiryu.py`, for the commands the native binary delegates to it, and for the test suite. The native binary from the release archive needs no Python. `python3 xiryu.py` also needs the Rust `xiryu-forge` binary (built in `xiryu-forge-rs/`, or the one in the release archive): there is no pure-Python fallback (Issue #137).
 * CaDiCaL SAT solver — **bundled** in the single release archive (`mise`, `install.sh --prebuilt`, `install.ps1`): `cadical` (pinned revision, MIT, see `THIRD_PARTY_LICENSES`) ships next to `xiryu`, so nothing else to install. Otherwise: `brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu, or `cadical.exe` on Windows
   * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` (`cadical.exe`) in the same directory as the running native `xiryu` / `xiryu-forge` binary (the Python runner: next to the resolved `xiryu-kernel`), then for `cadical` on `PATH`
     (e.g. `export XIRYU_CADICAL=/opt/cadical/bin/cadical`). If it is not found, xiryu prints a one-line error and exits with code 2.
@@ -177,7 +177,8 @@ cd xiryu
 cd xiryu-kernel && cargo build --release && cd ..
 ```
 
-`python3 xiryu.py` resolves kernels via `XIRYU_KERNEL` / `XIRYU_TT`, then whichever executable of `xiryu-kernel/target/release/` and `xiryu-kernel/target/debug/` (of the checkout containing `xiryu.py`) is newer (preferring `release` when both match); if neither is built, it prints a one-line `[xiryu] ERROR` and exits with code 2. The native `xiryu` binary uses `XIRYU_KERNEL` / `XIRYU_TT`, then the kernel next to itself when it is not a checkout build (the release-archive layout), then the newer `release` / `debug` build of the checkout (`XIRYU_HOME`, or the nearest directory above the binary that contains `xiryu.py`), then the kernel next to itself, then `PATH`. When it delegates a command to `xiryu.py` and that checkout has no kernel build of its own, it passes the kernels next to itself as `XIRYU_KERNEL` / `XIRYU_TT` (a value you set is kept).
+`python3 xiryu.py` resolves kernels via `XIRYU_KERNEL` / `XIRYU_TT`, then whichever executable of `xiryu-kernel/target/release/` and `xiryu-kernel/target/debug/` (of the checkout containing `xiryu.py`) is newer (preferring `release` when both match); if neither is built, it prints a one-line `[xiryu] ERROR` and exits with code 2. The native `xiryu` binary uses `XIRYU_KERNEL` / `XIRYU_TT`, then the kernel next to itself when it is not a checkout build (the release-archive layout), then the newer `release` / `debug` build of the checkout (`XIRYU_HOME`, or the nearest directory above the binary that contains `xiryu.py`), then the kernel next to itself, then `PATH`. When it delegates a command to `xiryu.py` and that checkout has no kernel build of its own, it passes the kernels next to itself as `XIRYU_KERNEL` / `XIRYU_TT` (a value you set is kept), and likewise the `xiryu-forge` next to itself as `XIRYU_FORGE`.
+`python3 xiryu.py` resolves the Rust forge via `XIRYU_FORGE`, then the newer of `xiryu-forge-rs/target/release/xiryu-forge` and `xiryu-forge-rs/target/debug/xiryu-forge`; the forge is mandatory, so a missing, stale or unusable one is a one-line `[xiryu] ERROR` with exit 2 (there is no pure-Python fallback).
 Rebuild after every source update: before it gives a kernel any certificate or proof, each run asks it once for its
 protocol (`xiryu-kernel --protocol` must print exactly `xiryu-kernel protocol 2`, `xiryu-tt --protocol` exactly
 `xiryu-tt protocol 2`, exit 0). A binary built from older sources answers differently (the path-only kernel prints its
@@ -188,16 +189,20 @@ usage), and xiryu stops with `[xiryu] ERROR: kernel binary is stale or incompati
 
 ## Native `xiryu` vs `python3 xiryu.py`
 
-`python3 xiryu.py` (Python 3.11+, standard library only) implements every command. The native `xiryu` binary (Rust)
-runs the **native** rows itself and re-runs the **delegated** rows as `python3 xiryu.py <same arguments>`, passing
+The Rust implementation is canonical (Issue #137). `python3 xiryu.py` (Python 3.11+, standard library only) accepts
+every command and hosts the **delegated** rows; its verification core is the Rust `xiryu-forge` worker, which it requires.
+The native `xiryu` binary (Rust) runs the **native** rows itself and re-runs the **delegated** rows as `python3 xiryu.py <same arguments>`, passing
 stdout, stderr and the exit code through unchanged (on Unix, a child killed by signal N gives `128 + N`). It finds the checkout
 through `XIRYU_HOME` (set by the `install.sh` wrapper) or a directory above the binary that contains `xiryu.py`, and
 Python through `XIRYU_PYTHON` or `python3` / `python` (3.11+) on `PATH`. Without them a delegated command prints one
 line `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu.py, which needs ...` and
 exits 2, and a Python DSFL name such as `sql_migration` gives `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu
 checkout found: ...)` (exit 2). So the release archive alone (mise, `install.ps1`) runs only the native rows.
-Native rows are meant to give the same verdicts, exit codes and output as `xiryu.py` and are differential-tested
-against it in `tests/test_rust_*_parity.py` (on the cases those tests cover); delegated rows are `xiryu.py` itself.
+For the native rows the native binary is the reference: its exit codes and output are pinned by the goldens in
+`tests/golden/` (checked by `tests/test_golden.py`; see [tests/golden/README.md](tests/golden/README.md)) and by native-only
+tests. `python3 xiryu.py` gave the same exit codes on the golden corpus when it was recorded (Phase 1a) but is no longer
+compared with the native binary; known differences in wording are argparse usage errors and `--help` wrapping, the `Next:` line of
+`domain init`, and the path in `[meta] Domain:`. Delegated rows are `xiryu.py` itself.
 
 <!-- cli-coverage:begin -->
 | Command | Native `xiryu` | Notes |
@@ -481,15 +486,14 @@ GitHub Actions CI is tiered ([docs/ci.en.md](docs/ci.en.md) is the reference: jo
   `xiryu-proof/` or `.github/workflows/`, or when that path filter fails). `.github/workflows/guard-action.yml` (a smoke
   test of the `guard` composite action) also runs on every pull request.
 * **QA: Actions → CI → Run workflow** starts the complete checks manually on `main` or a branch.
-  Linux and macOS each run `python3 tests/run_tests.py --fast` once per mode (`skipped=0`).
-  The Rust-required runs also cover all tests in `test_domain_dsl.py` and `test_domain_tv.py`,
+  Linux and macOS each run `python3 tests/run_tests.py --fast` (`skipped=0`; one mode: the Rust forge is
+  mandatory). The runs also cover all tests in `test_domain_dsl.py` and `test_domain_tv.py`,
   the full `approval_flow` and `sql_migration` gates, and `tests/differential`.
-  * Linux splits the two fast runs between the `verify-suite` jobs. The Rust job also checks dependencies
-    and runs the Rust tests. `full-suite` runs the two remaining test modules, full gates and differential tests.
+  * On Linux, `verify-suite` runs the fast suite, checks dependencies and runs the Rust tests.
+    `full-suite` runs the two remaining test modules, full gates and differential tests.
     `verify-gates` checks all 11 DSFL gates (nine declarative and two bounded Python gates).
   * On Apple Silicon, three `full-suite-macos` jobs can run in parallel. One runs the DSL tests and full gates,
-    one runs Rust-required fast tests and differential tests, and one runs translation validation, the
-    pure-Python fast tests and Rust tests.
+    one runs the fast tests and differential tests, and one runs translation validation and Rust tests.
   * QA also runs the Lean proofs, the `xiryu-tt` differential test and native Windows checks
     (`verify-windows` and `full-suite-windows`).
 * **Every push to `main`** also runs `.github/workflows/release.yml`: the 4-platform release build with its archive
@@ -580,12 +584,9 @@ that needs RAT would be `REJECTED`), not soundness. CaDiCaL's proofs for xiryu's
 
 ### Encoder Trust Boundary & Differential Testing
 
-`xiryu-kernel` guarantees that a **compiled CNF** is UNSAT; it does not check that `.xry` was translated faithfully by the untrusted Python compiler (`xiryu-forge/bmc_compiler.py`). To test the encoder itself against an independent explicit-state oracle (`tests/differential/reference.py`, with Tarjan/Emerson-Lei fair-SCC checking):
+`xiryu-kernel` guarantees that a **compiled CNF** is UNSAT; it does not check that `.xry` was translated faithfully by the untrusted compiler. The canonical encoder is the Rust forge (`xiryu-forge-rs/`, run by the native binary and, as the `xiryu-forge` worker, by `xiryu.py`); `xiryu-forge/bmc_compiler.py` still parses `.xry` for `xiryu.py` and is the encoder that `tests/differential/calibrate.py` mutates. To test the encoder against an independent explicit-state oracle (`tests/differential/reference.py`, with Tarjan/Emerson-Lei fair-SCC checking; the harness parses with `bmc_compiler.py` and encodes and solves with the Rust forge):
 
 ```bash
-# Built-in pure-Python CDCL differential tests (runs even without CaDiCaL)
-python3 -m unittest tests/test_encoder_differential.py -v
-
 # Differential-check a single .xry spec against the explicit-state oracle (requires CaDiCaL)
 python3 tests/differential/run_diff.py --spec examples/poc_peterson/peterson_safety.xry
 

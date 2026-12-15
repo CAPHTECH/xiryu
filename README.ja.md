@@ -87,7 +87,7 @@ $ echo $?
 ### 必要な環境
 * 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（Apple Silicon、`arm64`）・ネイティブ Windows（`x86_64-pc-windows-msvc` — コアの `.xry`・宣言的 `.toml` DSFL・`tt_bridge`・上限付きのライブ Python DSFL に対応）。Windows で `apt install cadical`・`install.sh`・`fork` 並列の Python DSFL ゲート・HMAC ゲートキャッシュが必要な場合は、引き続き **WSL2（Ubuntu / Debian）** を推奨します
 * Windows x86_64 向け v0.3.3〜v0.3.5 アーカイブの Rust 製実行ファイル 4 本には、Microsoft Visual C++ ランタイムの `VCRUNTIME140.dll` が必要です。
-* Python 3.11+（標準ライブラリのみ・`pip` 依存なし）: `python3 xiryu.py`、ネイティブバイナリがそこへ委譲するコマンド、テストスイートにだけ必要です。リリースアーカイブのネイティブバイナリは Python を必要としません。
+* Python 3.11+（標準ライブラリのみ・`pip` 依存なし）: `python3 xiryu.py`、ネイティブバイナリがそこへ委譲するコマンド、テストスイートにだけ必要です。リリースアーカイブのネイティブバイナリは Python を必要としません。`python3 xiryu.py` は Rust の `xiryu-forge` バイナリ（`xiryu-forge-rs/` でビルドしたもの、またはリリースアーカイブのもの）も必要とします。純 Python のフォールバックはありません（Issue #137）。
 * CaDiCaL SATソルバ — 単一リリースアーカイブ（`mise`・`install.sh --prebuilt`・`install.ps1`）には、固定リビジョンからビルドした `cadical`（MIT、`THIRD_PARTY_LICENSES` 参照）が `xiryu` と同じディレクトリに**同梱**されるため、別途の導入は不要です。それ以外の場合は macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`
   * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に実行中のネイティブ `xiryu` / `xiryu-forge` と同じディレクトリの `cadical`（`cadical.exe`。Python ランナーは解決済み `xiryu-kernel` と同じディレクトリ）から、最後に `PATH` 上の `cadical` から探します
     （例: `export XIRYU_CADICAL=/opt/cadical/bin/cadical`）。見つからない場合は1行のエラーを出して終了コード2で終了します。
@@ -135,7 +135,8 @@ cd xiryu
 cd xiryu-kernel && cargo build --release && cd ..
 ```
 
-`python3 xiryu.py` は環境変数 `XIRYU_KERNEL` / `XIRYU_TT` を最優先し、未指定時は（`xiryu.py` があるチェックアウトの）`xiryu-kernel/target/release/` と `xiryu-kernel/target/debug/` のうち新しい実行可能バイナリ（同時刻なら `release` 優先）を自動選択します。どちらも未ビルドの場合は1行の `[xiryu] ERROR` を出して終了コード2で終了します。ネイティブ `xiryu` バイナリは `XIRYU_KERNEL` / `XIRYU_TT`、次に（チェックアウトのビルドでない場合、つまりリリースアーカイブの配置なら）自分と同じディレクトリのカーネル、次にチェックアウト（`XIRYU_HOME`、または `xiryu.py` を含む、バイナリの最も近い上位ディレクトリ）の `release` / `debug` のうち新しいビルド、次に自分と同じディレクトリのカーネル、最後に `PATH` の順に探します。`xiryu.py` に委譲するとき、そのチェックアウトにカーネルのビルドがなければ、自分と同じディレクトリのカーネルを `XIRYU_KERNEL` / `XIRYU_TT` として渡します（利用者が設定した値はそのまま）。
+`python3 xiryu.py` は環境変数 `XIRYU_KERNEL` / `XIRYU_TT` を最優先し、未指定時は（`xiryu.py` があるチェックアウトの）`xiryu-kernel/target/release/` と `xiryu-kernel/target/debug/` のうち新しい実行可能バイナリ（同時刻なら `release` 優先）を自動選択します。どちらも未ビルドの場合は1行の `[xiryu] ERROR` を出して終了コード2で終了します。ネイティブ `xiryu` バイナリは `XIRYU_KERNEL` / `XIRYU_TT`、次に（チェックアウトのビルドでない場合、つまりリリースアーカイブの配置なら）自分と同じディレクトリのカーネル、次にチェックアウト（`XIRYU_HOME`、または `xiryu.py` を含む、バイナリの最も近い上位ディレクトリ）の `release` / `debug` のうち新しいビルド、次に自分と同じディレクトリのカーネル、最後に `PATH` の順に探します。`xiryu.py` に委譲するとき、そのチェックアウトにカーネルのビルドがなければ、自分と同じディレクトリのカーネルを `XIRYU_KERNEL` / `XIRYU_TT` として渡します（利用者が設定した値はそのまま）。同じディレクトリの `xiryu-forge` も同様に `XIRYU_FORGE` として渡します。
+`python3 xiryu.py` は Rust フォージを `XIRYU_FORGE`、次に `xiryu-forge-rs/target/release/xiryu-forge` と `xiryu-forge-rs/target/debug/xiryu-forge` のうち新しいほうから探します。フォージは必須なので、見つからない・古い・使えない場合は1行の `[xiryu] ERROR` を出して終了コード2で終了します（純 Python のフォールバックはありません）。
 ソースを更新したら、そのたびにビルドし直してください。xiryu は各カーネルに証明書や証明を渡す前に、実行ごとに1回プロトコルを問い合わせます
 （`xiryu-kernel --protocol` はちょうど `xiryu-kernel protocol 2`、`xiryu-tt --protocol` はちょうど `xiryu-tt protocol 2` を出力し、終了コード0）。
 古いソースからビルドしたバイナリは別の応答をします（パスしか受け付けない旧カーネルは使い方を表示します）。その場合 xiryu は結果を読まずに
@@ -145,7 +146,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 
 ## ネイティブ `xiryu` と `python3 xiryu.py`
 
-`python3 xiryu.py`（Python 3.11+、標準ライブラリのみ）はすべてのコマンドを実装しています。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（Unix では、子プロセスがシグナル N で終了した場合は `128 + N`）。チェックアウトは `XIRYU_HOME`（`install.sh` のラッパが設定）か、バイナリの上位ディレクトリにある `xiryu.py` から、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.11+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがってリリースアーカイブだけ（mise、`install.ps1`）で動くのはネイティブの行だけです。ネイティブの行は `xiryu.py` と同じ判定・終了コード・出力を返すことを目標にしており、`tests/test_rust_*_parity.py` で `xiryu.py` との差分テストをしています（それらのテストが扱うケースについて）。委譲の行は `xiryu.py` そのものです。
+正となる実装は Rust です（Issue #137）。`python3 xiryu.py`（Python 3.11+、標準ライブラリのみ）はすべてのコマンドを受け付け、**委譲** の行を実行します。その検証の中核は Rust の `xiryu-forge` ワーカーで、これを必須とします。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（Unix では、子プロセスがシグナル N で終了した場合は `128 + N`）。チェックアウトは `XIRYU_HOME`（`install.sh` のラッパが設定）か、バイナリの上位ディレクトリにある `xiryu.py` から、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.11+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがってリリースアーカイブだけ（mise、`install.ps1`）で動くのはネイティブの行だけです。ネイティブの行ではネイティブバイナリが基準です。その終了コードと出力は `tests/golden/` のゴールデン（`tests/test_golden.py` が検査。[tests/golden/README.md](tests/golden/README.md) を参照）とネイティブ専用のテストで固定しています。`python3 xiryu.py` はゴールデンを記録した時点（Phase 1a）でそのコーパスについて同じ終了コードを返しましたが、現在はネイティブバイナリとは比較していません。既知の文言の違いは argparse の使い方エラーと `--help` の折り返し、`domain init` の `Next:` 行、`[meta] Domain:` のパスです。委譲の行は `xiryu.py` そのものです。
 
 <!-- cli-coverage:begin -->
 | コマンド | ネイティブ `xiryu` | 補足 |
@@ -397,15 +398,14 @@ GitHub Actions CI は段階に分かれています（ジョブ・手元で実�
 
 * **プルリクエストと `main` への push**（`.github/workflows/ci.yml`）では軽い段階だけを実行します: `pr-light`（`xiryu-kernel` の `XIRYU_REQUIRE_CADICAL=1 cargo test`、`xiryu-forge-rs` の `cargo test --workspace`、Linux での `cargo build --release` 1 回、両モードでの Python スモークサブセット `python3 tests/run_tests.py --smoke`（`skipped=0`））、`verify-lean`（Lean の証明）、`verify-tcb`（`xiryu-tt` と Lean モデルの差分テスト。PR では `xiryu-kernel/`・`xiryu-proof/`・`.github/workflows/` を変更したとき、またはそのパス判定が失敗したときだけ）。`.github/workflows/guard-action.yml`（`guard` の composite action のスモークテスト）もプルリクエストごとに実行します。
 * **QA: Actions → CI → Run workflow** から、`main` または任意のブランチで全体の検証を手動起動します。
-  Linux と macOS ではそれぞれ、両モードで `python3 tests/run_tests.py --fast` を1回ずつ実行します（`skipped=0`）。
-  Rust 必須モードではさらに、`test_domain_dsl.py` と `test_domain_tv.py` の全件、`approval_flow` と `sql_migration` の
+  Linux と macOS ではそれぞれ `python3 tests/run_tests.py --fast` を実行します（`skipped=0`。Rust フォージが必須なのでモードは1つです）。
+  さらに、`test_domain_dsl.py` と `test_domain_tv.py` の全件、`approval_flow` と `sql_migration` の
   フルゲート、`tests/differential` を実行します。
-  * Linux では2つの `verify-suite` ジョブが `--fast` をモード別に担当し、Rust 側で依存関係の検査と Rust テストも行います。
+  * Linux では `verify-suite` が `--fast`、依存関係の検査と Rust テストを担当します。
     `full-suite` は残り2モジュールの全件、フルゲート、差分テストを担当します。
     `verify-gates` は DSFL ゲート全11件（宣言的9件と件数を制限した Python 2件）を検査します。
   * Apple Silicon 搭載 Mac では `full-suite-macos` の3ジョブを並列実行できます。
-    それぞれ、DSL テストとフルゲート、Rust 必須モードの `--fast` と差分テスト、
-    翻訳検証と純 Python モードの `--fast` と Rust テストを担当します。
+    それぞれ、DSL テストとフルゲート、`--fast` と差分テスト、翻訳検証と Rust テストを担当します。
   * Lean の証明、`xiryu-tt` の差分テスト、ネイティブ Windows の検査（`verify-windows` と `full-suite-windows`）も実行します。
 * **`main` への push ごと**に `.github/workflows/release.yml` の 4 プラットフォームのリリースビルドとアーカイブ検査も実行します（ビルドのみ。公開には `v*` タグが必要）。
 * プルリクエストのブランチでのリリースビルドは、手動で起動したとき（**Actions → Release → Run workflow**、タグは空のまま。4 つのビルドを実行し、何も公開しません）だけ実行します。
@@ -491,12 +491,9 @@ CI で [tests/test_tcb_budget.py](tests/test_tcb_budget.py) を実行し、カ�
 
 ### エンコーダの信頼境界と差分テスト（Differential Testing）
 
-`xiryu-kernel` が保証するのは「渡された CNF が UNSAT である」ことまでであり、信頼しない Python コンパイラ（`xiryu-forge/bmc_compiler.py`）が `.xry` を正しく翻訳したかは保証しません。エンコーダ自体の正しさを独立した明示状態オラクル（`tests/differential/reference.py`、Tarjan/Emerson-Lei 公平 SCC 検査付き）と突き合わせて検証できます。
+`xiryu-kernel` が保証するのは「渡された CNF が UNSAT である」ことまでであり、信頼しないコンパイラが `.xry` を正しく翻訳したかは保証しません。正となるエンコーダは Rust フォージ（`xiryu-forge-rs/`。ネイティブバイナリが実行し、`xiryu.py` も `xiryu-forge` ワーカーとして使う）です。`xiryu-forge/bmc_compiler.py` は `xiryu.py` 用の `.xry` パーサとして残り、`tests/differential/calibrate.py` が変異させるエンコーダでもあります。エンコーダの正しさを独立した明示状態オラクル（`tests/differential/reference.py`、Tarjan/Emerson-Lei 公平 SCC 検査付き）と突き合わせて検証できます（ハーネスは `bmc_compiler.py` で構文解析し、Rust フォージで符号化・求解します）。
 
 ```bash
-# CaDiCaL なしでも動く Pure-Python CDCL 差分テスト
-python3 -m unittest tests/test_encoder_differential.py -v
-
 # 単一の .xry 仕様を明示状態オラクルと差分検証（CaDiCaL が必要）
 python3 tests/differential/run_diff.py --spec examples/poc_peterson/peterson_safety.xry
 

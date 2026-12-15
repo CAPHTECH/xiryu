@@ -235,6 +235,25 @@
     "[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
    ]
   },
+  "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#0": {
+   "level": "exact",
+   "rc": 0,
+   "sha256": "365d7087448ffb72a9edb51e8cb8a698ba37b705ef848dbe0f86ba93821e4604",
+   "tagged": [
+    "[domain] Checking declarative DSFL 'cluster' (<REPO>/xiryu-forge/declarative_templates/cluster.toml)...",
+    "[domain]   example cluster_quorum_rolling_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (13 states); 1-step TV passed (15 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_quorum_violation: ok (VIOLATION; cross-checked by explicit search (5 states); 1-step TV passed (6 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_single_leader_violation: ok (VIOLATION; cross-checked by explicit search (5 states); 1-step TV passed (6 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_total_outage_violation: ok (VIOLATION; cross-checked by explicit search (4 states); 1-step TV passed (5 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_outbox_no_data_loss_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (7 states); 1-step TV passed (7 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_no_data_loss_violation: ok (VIOLATION; cross-checked by explicit search (4 states); 1-step TV passed (7 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_always_recovers_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (complete LTL, steps=2); cross-checked by explicit search (3 states); 1-step TV passed (11 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_always_recovers_violation: ok (VIOLATION; cross-checked by explicit search (3 states); 1-step TV passed (9 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_queue_drains_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (complete LTL, steps=2); cross-checked by explicit search (2 states); 1-step TV passed (8 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_queue_drains_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (7 obligations kernel-checked in <T>s))",
+    "[domain] Declarative gate PASSED: cluster (10/10 examples verified with 1-step DRAT TV)"
+   ]
+  },
   "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#1": {
    "level": "exact",
    "rc": 0,
@@ -584,5 +603,15 @@
    ]
   }
  },
- "corpus": "examples"
+ "corpus": "examples",
+ "updates": [
+  {
+   "added": [
+    "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#0"
+   ],
+   "changed": [],
+   "reason": "Issue #137 Phase 1b: Rust is canonical; store the cases excluded in Phase 1a only because xiryu.py printed something else",
+   "removed": []
+  }
+ ]
 }

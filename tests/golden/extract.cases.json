@@ -2633,8 +2633,6 @@
   }
  ],
  "corpus": "extract",
- "excluded": {
-  "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#20": "native and xiryu.py disagree: an invalid --dialect choice is a one-line '[xiryu] ERROR' natively and an argparse usage error (format of the running Python) in xiryu.py; found by the P1a harvest, not compared by the parity tests (they call the extractor in process)"
- },
- "source": "tests/golden/record_corpus.py from test_rust_sql_extract_parity, test_rust_config_extract_parity"
+ "excluded": {},
+ "source": "recorded in Phase 1a (by tests/golden/record_corpus.py, removed in Phase 1b) from test_rust_sql_extract_parity, test_rust_config_extract_parity"
 }

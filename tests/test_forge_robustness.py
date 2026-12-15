@@ -1,8 +1,15 @@
-"""Differential parity and contract tests between Python `xiryu-forge` and Rust `xiryu-forge-rs`."""
+"""The Rust forge (`xiryu-forge`) through the Python bridge and the native `xiryu` binary: contracts,
+pinned results and robustness (Issue #137 Phase 1b).
+
+Until Phase 1b these tests compared the pure-Python forge with the Rust one. The forge is now
+mandatory, so each comparison is replaced by the value both sides agreed on, written down here, and the
+robustness tests (fake, spy, lying or stale kernels and forges; worker crashes; signals; RLIMIT; deep
+payloads) run against the Rust forge only. A missing forge binary fails these tests; nothing skips."""
 from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -20,7 +27,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import CLI, EXAMPLES, REPO, make_python_exe, requires_cadical, requires_kernel, run_cli  # noqa: E402
+from helpers import CLI, EXAMPLES, REPO, make_python_exe, requires_cadical, requires_kernel, result_line, run_cli  # noqa: E402
 
 import bmc_compiler as bc  # noqa: E402
 import declarative_domain as dd  # noqa: E402
@@ -33,40 +40,532 @@ import structure_audit  # noqa: E402
 from runner import ToolError, ToolNotFoundError, XiryuError, verify_text  # noqa: E402
 
 
-def _has_rust_forge() -> bool:
-    p = rust_bridge.resolve_forge_bin()
-    return p.is_file() and os.access(p, os.X_OK)
+_STATE = re.compile(r"\{[^{}]*\}")
+_REACH = re.compile(r"\[(reachable|unreachable from init|reachability unknown[^\]]*)\]")
 
 
-requires_rust_forge = unittest.skipUnless(
-    _has_rust_forge(),
-    "xiryu-forge not built (cd xiryu-forge-rs && cargo build --release)",
-)
+def _mask_model(line: str) -> str:
+    """Mask what is the solver's model in a structure line: the witness / component states and whether the
+    witness happened to be reachable (seen to change under a `--phase=0` CaDiCaL). The rest stays exact."""
+    return _REACH.sub("[<R>]", _STATE.sub("{<S>}", line))
+
+
+def requires_rust_forge(obj):
+    """The forge is mandatory (Issue #137): a missing binary is an error in the test, not a skip."""
+    return obj
 
 
 @contextmanager
 def _backend(mode: str):
-    """Force 'python' (`XIRYU_NO_RUST_FORGE=1`) or 'rust' (`XIRYU_REQUIRE_RUST_FORGE=1`)."""
-    old_no = os.environ.get("XIRYU_NO_RUST_FORGE")
-    old_req = os.environ.get("XIRYU_REQUIRE_RUST_FORGE")
-    try:
-        if mode == "python":
-            os.environ["XIRYU_NO_RUST_FORGE"] = "1"
-            os.environ.pop("XIRYU_REQUIRE_RUST_FORGE", None)
-        else:
-            os.environ.pop("XIRYU_NO_RUST_FORGE", None)
-            os.environ["XIRYU_REQUIRE_RUST_FORGE"] = "1"
-        yield
-    finally:
-        if old_no is None:
-            os.environ.pop("XIRYU_NO_RUST_FORGE", None)
-        else:
-            os.environ["XIRYU_NO_RUST_FORGE"] = old_no
-        if old_req is None:
-            os.environ.pop("XIRYU_REQUIRE_RUST_FORGE", None)
-        else:
-            os.environ["XIRYU_REQUIRE_RUST_FORGE"] = old_req
+    """The Rust forge is the only backend; kept so the robustness tests read as before."""
+    assert mode == "rust", mode
+    yield
 
+
+def _native_xiryu() -> Path:
+    exe = ".exe" if sys.platform == "win32" else ""
+    for profile in ("release", "debug"):
+        p = REPO / "xiryu-forge-rs" / "target" / profile / f"xiryu{exe}"
+        if p.is_file() and os.access(p, os.X_OK):
+            return p
+    raise AssertionError("native xiryu binary not built (cd xiryu-forge-rs && cargo build --release)")
+
+
+def run_native(*args: str, env: dict | None = None, cwd: Path = REPO) -> subprocess.CompletedProcess:
+    return subprocess.run([str(_native_xiryu()), *args], cwd=cwd, env=env if env is not None else os.environ.copy(),
+                          capture_output=True, text=True, encoding="utf-8", timeout=120)
+
+
+# ---- pinned results (what the Python and the Rust forge both gave before Phase 1b)
+# Values that are the solver's model (counterexample values, lasso loop starts, witness states) are
+# masked where they are compared: they moved under a `--phase=0 --lucky=0` CaDiCaL, the rest did not.
+EXPECTED_NATIVE_CHECK = {'bmc_verified': [0, 'VERIFIED', 'VERIFIED UP TO 3 STEPS (BMC)', 0, False],
+ 'bmc_shortest_violation': [1, 'VIOLATION', None, 4, False],
+ 'vacuous_init': [3,
+                  'VACUOUS',
+                  'init + rule constraints are contradictory (no initial state exists; kernel-certified: VERIFIED '
+                  '(UNSAT)), so VERIFIED would be meaningless',
+                  0,
+                  False],
+ 'induction_verified': [0, 'VERIFIED', 'INFINITE-STEP VERIFIED (k-Induction)', 0, False],
+ 'induction_inconclusive': [3,
+                            'INCONCLUSIVE',
+                            'k-induction step failed (k=2): no violation within 1 steps from init '
+                            '(kernel-certified), but no unbounded proof either. The trace above is a counterexample '
+                            'to induction (CTI) and may start from an unreachable state. Add a helper `forbid` that '
+                            'excludes its Step 0, or increase `steps`.',
+                            3,
+                            False],
+ 'ltl_complete_verified': [0, 'VERIFIED', 'INFINITE-STEP VERIFIED (complete LTL, steps=13)', 0, False],
+ 'ltl_violation_lasso': [1, 'VIOLATION', None, 5, True],
+ 'ltl_vacuous_fair_run': [3,
+                          'VACUOUS',
+                          'no fair infinite run (lasso) with 2 transitions exists from init (kernel-certified: '
+                          'VERIFIED (UNSAT)), so nothing was checked against the property and VERIFIED would be '
+                          'meaningless. Causes: fairness that cannot hold on any loop, every run deadlocks, or '
+                          '`steps` too small for a fair loop. Check fair/weak_fair/strong_fair, rule and deadlocks, '
+                          'or increase `steps`.',
+                          0,
+                          False]}
+EXPECTED_MAP_VERIFY = {'bmc_violation': ('VIOLATION', 'bmc', ''),
+ 'induction_cti': ('INCONCLUSIVE',
+                   'inductive_step',
+                   'k-induction step failed (k=2): no violation within 1 steps from init (kernel-certified), but no '
+                   'unbounded proof either. The trace above is a counterexample to induction (CTI) and may start '
+                   'from an unreachable state. Add a helper `forbid` that excludes its Step 0, or increase `steps`.'),
+ 'ltl_lasso': ('VIOLATION', 'ltl_lasso', '')}
+EXPECTED_MAP_PUBLIC_TRACE = {'bmc_violation': [['g', 'n[-1]', 'n[0]', 'n[1]', 's[0]', 's[1]', 's[2]', 'st[a]', 'st[b]'],
+                   ['g', 'n[-1]', 'n[0]', 'n[1]', 's[0]', 's[1]', 's[2]', 'st[a]', 'st[b]'],
+                   ['g', 'n[-1]', 'n[0]', 'n[1]', 's[0]', 's[1]', 's[2]', 'st[a]', 'st[b]'],
+                   ['g', 'n[-1]', 'n[0]', 'n[1]', 's[0]', 's[1]', 's[2]', 'st[a]', 'st[b]']],
+ 'induction_cti': [['e[a]', 'e[b]', 'm[a]', 'm[b]', 'm[c]'],
+                   ['e[a]', 'e[b]', 'm[a]', 'm[b]', 'm[c]'],
+                   ['e[a]', 'e[b]', 'm[a]', 'm[b]', 'm[c]']],
+ 'ltl_lasso': [['m[a]', 'm[b]'], ['m[a]', 'm[b]'], ['m[a]', 'm[b]'], ['m[a]', 'm[b]']]}
+EXPECTED_EXPLORE = {'bmc': ('VERIFIED', None, 42), 'induction': ('VIOLATION', 4, 43), 'ltl': ('VERIFIED', None, 4)}
+EXPECTED_PACKED = {'aflow viol / explore': ('VIOLATION', 12, 1525),
+ 'aflow viol / explore_induction': ('VIOLATION', 12, 1525),
+ 'aflow viol / explore_ltl': ('VERIFIED', None, 3600),
+ 'aflow safe / explore': ('VERIFIED', None, 1760),
+ 'aflow safe / explore_induction': ('VERIFIED', None, 3520),
+ 'aflow safe / explore_ltl': ('VERIFIED', None, 3520),
+ '64 bools (packed) / explore': ('VIOLATION', 2, 6),
+ '64 bools (packed) / explore_induction': ('VIOLATION', 2, 6),
+ '64 bools (packed) / explore_ltl': ('VACUOUS', None, 8),
+ '65 bools (Vec fallback) / explore': ('VIOLATION', 2, 6),
+ '65 bools (Vec fallback) / explore_induction': ('VIOLATION', 2, 6),
+ '65 bools (Vec fallback) / explore_ltl': ('VACUOUS', None, 8)}
+EXPECTED_REFINE = {'pass / stop=False': ([['DRuleInit', True],
+                        ['DRuleStep(send)', True],
+                        ['DRuleStep(manager_pass)', True],
+                        ['DRuleStep(send_back)', True],
+                        ['DRuleStep(finance_pass)', True],
+                        ['DRuleStep(pay)', True],
+                        ['MapTotal', True],
+                        ['Init', True],
+                        ['Rule', True],
+                        ['Step(send)', True],
+                        ['Step(manager_pass)', True],
+                        ['Step(send_back)', True],
+                        ['Step(finance_pass)', True],
+                        ['Step(pay)', True]],
+                       False),
+ 'pass / stop=True': ([['DRuleInit', True],
+                       ['DRuleStep(send)', True],
+                       ['DRuleStep(manager_pass)', True],
+                       ['DRuleStep(send_back)', True],
+                       ['DRuleStep(finance_pass)', True],
+                       ['DRuleStep(pay)', True],
+                       ['MapTotal', True],
+                       ['Init', True],
+                       ['Rule', True],
+                       ['Step(send)', True],
+                       ['Step(manager_pass)', True],
+                       ['Step(send_back)', True],
+                       ['Step(finance_pass)', True],
+                       ['Step(pay)', True]],
+                      False),
+ 'weaken pay guard / stop=False': ([['DRuleInit', True],
+                                    ['DRuleStep(send)', True],
+                                    ['DRuleStep(manager_pass)', True],
+                                    ['DRuleStep(send_back)', True],
+                                    ['DRuleStep(finance_pass)', True],
+                                    ['DRuleStep(pay)', True],
+                                    ['MapTotal', True],
+                                    ['Init', True],
+                                    ['Rule', True],
+                                    ['Step(send)', True],
+                                    ['Step(manager_pass)', True],
+                                    ['Step(send_back)', True],
+                                    ['Step(finance_pass)', True],
+                                    ['Step(pay)', False]],
+                                   False),
+ 'weaken pay guard / stop=True': ([['DRuleInit', True],
+                                   ['DRuleStep(send)', True],
+                                   ['DRuleStep(manager_pass)', True],
+                                   ['DRuleStep(send_back)', True],
+                                   ['DRuleStep(finance_pass)', True],
+                                   ['DRuleStep(pay)', True],
+                                   ['MapTotal', True],
+                                   ['Init', True],
+                                   ['Rule', True],
+                                   ['Step(send)', True],
+                                   ['Step(manager_pass)', True],
+                                   ['Step(send_back)', True],
+                                   ['Step(finance_pass)', True],
+                                   ['Step(pay)', False]],
+                                  False),
+ 'drop rule / stop=False': ([['DRuleInit', True],
+                             ['DRuleStep(send)', True],
+                             ['DRuleStep(manager_pass)', True],
+                             ['DRuleStep(send_back)', True],
+                             ['DRuleStep(finance_pass)', True],
+                             ['DRuleStep(pay)', True],
+                             ['MapTotal', True],
+                             ['Init', True],
+                             ['Rule', False],
+                             ['Step(send)', True],
+                             ['Step(manager_pass)', True],
+                             ['Step(send_back)', True],
+                             ['Step(finance_pass)', True],
+                             ['Step(pay)', True]],
+                            False),
+ 'drop rule / stop=True': ([['DRuleInit', True],
+                            ['DRuleStep(send)', True],
+                            ['DRuleStep(manager_pass)', True],
+                            ['DRuleStep(send_back)', True],
+                            ['DRuleStep(finance_pass)', True],
+                            ['DRuleStep(pay)', True],
+                            ['MapTotal', True],
+                            ['Init', True],
+                            ['Rule', False]],
+                           False),
+ 'enum gap / stop=False': ([['DRuleInit', True],
+                            ['DRuleStep(send)', True],
+                            ['DRuleStep(manager_pass)', True],
+                            ['DRuleStep(send_back)', True],
+                            ['DRuleStep(finance_pass)', True],
+                            ['DRuleStep(pay)', True],
+                            ['MapTotal', False]],
+                           False),
+ 'enum gap / stop=True': ([['DRuleInit', True],
+                           ['DRuleStep(send)', True],
+                           ['DRuleStep(manager_pass)', True],
+                           ['DRuleStep(send_back)', True],
+                           ['DRuleStep(finance_pass)', True],
+                           ['DRuleStep(pay)', True],
+                           ['MapTotal', False]],
+                          False),
+ 'bad drule init / stop=False': ([['DRuleInit', False]], False),
+ 'bad drule init / stop=True': ([['DRuleInit', False]], False),
+ 'vacuous design / stop=False': ([['DRuleInit', True]], True),
+ 'vacuous design / stop=True': ([['DRuleInit', True]], True)}
+EXPECTED_STRUCTURE = {0: ['FAIL',
+     1,
+     ['[structure] Spec: /home/rizumita/workspace/xiryu-p1/examples/declarative/peterson_safety.dsl (domain: '
+      'peterson_dsl, 1-step DRAT TV: PASS)',
+      '[structure] coverage: COVERED (1-state DRAT-certified); 0 reachable deadlocks (10 state(s) explored)',
+      '[structure] determinism: CONFLICTS/NON-DETERMINISM FOUND (0 non-deterministic, 9 conflict(s)) (actions=6, '
+      'disjoint=6, confluent_overlap=0, conflicts=9)',
+      '  action p0_req: DETERMINISTIC (DRAT-certified)',
+      '  action p0_enter: DETERMINISTIC (DRAT-certified)',
+      '  action p0_exit: DETERMINISTIC (DRAT-certified)',
+      '  action p1_req: DETERMINISTIC (DRAT-certified)',
+      '  action p1_enter: DETERMINISTIC (DRAT-certified)',
+      '  action p1_exit: DETERMINISTIC (DRAT-certified)',
+      '  pair (p0_req, p0_enter): DISJOINT (DRAT-certified)',
+      '  pair (p0_req, p0_exit): DISJOINT (DRAT-certified)',
+      '  pair (p0_req, p1_req): CONFLICT (witness s0 [<R>] = {<S>}: p0_req -> {<S>}, p1_req -> {<S>})',
+      '  pair (p0_req, p1_enter): CONFLICT (witness s0 [<R>] = {<S>}: p0_req -> {<S>}, p1_enter -> {<S>})',
+      '  pair (p0_req, p1_exit): CONFLICT (witness s0 [<R>] = {<S>}: p0_req -> {<S>}, p1_exit -> {<S>})',
+      '  pair (p0_enter, p0_exit): DISJOINT (DRAT-certified)',
+      '  pair (p0_enter, p1_req): CONFLICT (witness s0 [<R>] = {<S>}: p0_enter -> {<S>}, p1_req -> {<S>})',
+      '  pair (p0_enter, p1_enter): CONFLICT (witness s0 [<R>] = {<S>}: p0_enter -> {<S>}, p1_enter -> {<S>})',
+      '  pair (p0_enter, p1_exit): CONFLICT (witness s0 [<R>] = {<S>}: p0_enter -> {<S>}, p1_exit -> {<S>})',
+      '  pair (p0_exit, p1_req): CONFLICT (witness s0 [<R>] = {<S>}: p0_exit -> {<S>}, p1_req -> {<S>})',
+      '  pair (p0_exit, p1_enter): CONFLICT (witness s0 [<R>] = {<S>}: p0_exit -> {<S>}, p1_enter -> {<S>})',
+      '  pair (p0_exit, p1_exit): CONFLICT (witness s0 [<R>] = {<S>}: p0_exit -> {<S>}, p1_exit -> {<S>})',
+      '  pair (p1_req, p1_enter): DISJOINT (DRAT-certified)',
+      '  pair (p1_req, p1_exit): DISJOINT (DRAT-certified)',
+      '  pair (p1_enter, p1_exit): DISJOINT (DRAT-certified)',
+      '[structure] idempotence: ALL IDEMPOTENT (stutter=0, dedup_guarded=6, non_idempotent=0)',
+      '  action p0_req: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '  action p0_enter: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '  action p0_exit: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '  action p1_req: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '  action p1_enter: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '  action p1_exit: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '[structure] commutativity: 1 NON-COMMUTATIVE (commutes=4, diamond_safe=10, non_commutative=1)',
+      '  pair (p0_req, p0_enter): DIAMOND-SAFE (order-dependent enablement: p0_req;p0_enter enabled while '
+      'p0_enter;p0_req blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '  pair (p0_req, p0_exit): DIAMOND-SAFE (order-dependent enablement: p0_exit;p0_req enabled while '
+      'p0_req;p0_exit blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '  pair (p0_req, p1_req): NON-COMMUTATIVE (divergent state: witness s0 [<R>] = {<S>}: p0_req;p1_req -> {<S>} '
+      '-> {<S>} vs p1_req;p0_req -> {<S>} -> {<S>})',
+      '  pair (p0_req, p1_enter): DIAMOND-SAFE (order-dependent enablement: p0_req;p1_enter enabled while '
+      'p1_enter;p0_req blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '  pair (p0_req, p1_exit): COMMUTES (diamond + universal enablement, DRAT-certified)',
+      '  pair (p0_enter, p0_exit): DIAMOND-SAFE (order-dependent enablement: p0_enter;p0_exit enabled while '
+      'p0_exit;p0_enter blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '  pair (p0_enter, p1_req): DIAMOND-SAFE (order-dependent enablement: p1_req;p0_enter enabled while '
+      'p0_enter;p1_req blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '  pair (p0_enter, p1_enter): COMMUTES (diamond + universal enablement, DRAT-certified)',
+      '  pair (p0_enter, p1_exit): DIAMOND-SAFE (order-dependent enablement: p1_exit;p0_enter enabled while '
+      'p0_enter;p1_exit blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '  pair (p0_exit, p1_req): COMMUTES (diamond + universal enablement, DRAT-certified)',
+      '  pair (p0_exit, p1_enter): DIAMOND-SAFE (order-dependent enablement: p0_exit;p1_enter enabled while '
+      'p1_enter;p0_exit blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '  pair (p0_exit, p1_exit): COMMUTES (diamond + universal enablement, DRAT-certified)',
+      '  pair (p1_req, p1_enter): DIAMOND-SAFE (order-dependent enablement: p1_req;p1_enter enabled while '
+      'p1_enter;p1_req blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '  pair (p1_req, p1_exit): DIAMOND-SAFE (order-dependent enablement: p1_exit;p1_req enabled while '
+      'p1_req;p1_exit blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '  pair (p1_enter, p1_exit): DIAMOND-SAFE (order-dependent enablement: p1_enter;p1_exit enabled while '
+      'p1_exit;p1_enter blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '[structure] scc: reachable_states=10, scc_count=1, bottom_sccs=1, deadlocks=0, trap_sccs=0',
+      '  absorbing ergodic bottom SCC (10 states, contains initial states)',
+      "[structure] symmetry: ASYMMETRIC: pc0:pc1,flag0:flag1 (component Trans: s = {<S>} -> s' = {<S>}, sigma(s) = "
+      "{<S>} -> sigma(s') = {<S>})",
+      '[structure] Result: FAIL']],
+ 1: ['FAIL',
+     1,
+     ['[structure] Spec: <TMP>/multi.xry',
+      '[structure] coverage: COVERED (1-state DRAT-certified); 0 reachable deadlocks (5 state(s) explored)',
+      '[structure] determinism: CONFLICTS/NON-DETERMINISM FOUND (0 non-deterministic, 1 conflict(s)) (actions=4, '
+      'disjoint=5, confluent_overlap=0, conflicts=1)',
+      '  action step_a: DETERMINISTIC (DRAT-certified)',
+      '  action step_b: DETERMINISTIC (DRAT-certified)',
+      '  action loop1: DETERMINISTIC (DRAT-certified)',
+      '  action loop2: DETERMINISTIC (DRAT-certified)',
+      '  pair (step_a, step_b): CONFLICT (witness s0 [<R>] = {<S>}: step_a -> {<S>}, step_b -> {<S>})',
+      '  pair (step_a, loop1): DISJOINT (DRAT-certified)',
+      '  pair (step_a, loop2): DISJOINT (DRAT-certified)',
+      '  pair (step_b, loop1): DISJOINT (DRAT-certified)',
+      '  pair (step_b, loop2): DISJOINT (DRAT-certified)',
+      '  pair (loop1, loop2): DISJOINT (DRAT-certified)',
+      '[structure] idempotence: ALL IDEMPOTENT (stutter=0, dedup_guarded=4, non_idempotent=0)',
+      '  action step_a: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '  action step_b: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '  action loop1: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '  action loop2: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '[structure] commutativity: DIAMOND-SAFE (order-dependent enablement) (commutes=3, diamond_safe=3, '
+      'non_commutative=0)',
+      '  pair (step_a, step_b): COMMUTES (diamond + universal enablement; vacuously empty 2-step composition, '
+      'DRAT-certified)',
+      '  pair (step_a, loop1): DIAMOND-SAFE (order-dependent enablement: step_a;loop1 enabled while loop1;step_a '
+      'blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '  pair (step_a, loop2): COMMUTES (diamond + universal enablement; vacuously empty 2-step composition, '
+      'DRAT-certified)',
+      '  pair (step_b, loop1): DIAMOND-SAFE (order-dependent enablement: step_b;loop1 enabled while loop1;step_b '
+      'blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '  pair (step_b, loop2): COMMUTES (diamond + universal enablement; vacuously empty 2-step composition, '
+      'DRAT-certified)',
+      '  pair (loop1, loop2): DIAMOND-SAFE (order-dependent enablement: loop1;loop2 enabled while loop2;loop1 '
+      'blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '[structure] scc: reachable_states=5, scc_count=3, bottom_sccs=2, deadlocks=0, trap_sccs=2',
+      '  TRAP SCC (2-state absorbing livelock cycle): [{<S>}, {<S>}]',
+      '  TRAP SCC (2-state absorbing livelock cycle): [{<S>}, {<S>}]',
+      '[structure] conserve: VIOLATION (conserve): c (action step_a: 0 -> 1; s0 = {<S>}, s1 = {<S>})',
+      '[structure] monotone: MONOTONE (>=): c (1-step inductive DRAT)',
+      '[structure] Result: FAIL']],
+ 2: ['FAIL',
+     1,
+     ['[structure] Spec: <TMP>/multi.xry',
+      '[structure] coverage: COVERED (1-state DRAT-certified); deadlock search TRUNCATED at --max-states=2 (0 '
+      'deadlocks in explored prefix; incomplete)',
+      '[structure] determinism: CONFLICTS/NON-DETERMINISM FOUND (0 non-deterministic, 1 conflict(s)) (actions=4, '
+      'disjoint=5, confluent_overlap=0, conflicts=1)',
+      '  action step_a: DETERMINISTIC (DRAT-certified)',
+      '  action step_b: DETERMINISTIC (DRAT-certified)',
+      '  action loop1: DETERMINISTIC (DRAT-certified)',
+      '  action loop2: DETERMINISTIC (DRAT-certified)',
+      '  pair (step_a, step_b): CONFLICT (witness s0 [<R>] = {<S>}: step_a -> {<S>}, step_b -> {<S>})',
+      '  pair (step_a, loop1): DISJOINT (DRAT-certified)',
+      '  pair (step_a, loop2): DISJOINT (DRAT-certified)',
+      '  pair (step_b, loop1): DISJOINT (DRAT-certified)',
+      '  pair (step_b, loop2): DISJOINT (DRAT-certified)',
+      '  pair (loop1, loop2): DISJOINT (DRAT-certified)',
+      '[structure] idempotence: ALL IDEMPOTENT (stutter=0, dedup_guarded=4, non_idempotent=0)',
+      '  action step_a: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '  action step_b: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '  action loop1: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '  action loop2: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '[structure] commutativity: DIAMOND-SAFE (order-dependent enablement) (commutes=3, diamond_safe=3, '
+      'non_commutative=0)',
+      '  pair (step_a, step_b): COMMUTES (diamond + universal enablement; vacuously empty 2-step composition, '
+      'DRAT-certified)',
+      '  pair (step_a, loop1): DIAMOND-SAFE (order-dependent enablement: step_a;loop1 enabled while loop1;step_a '
+      'blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '  pair (step_a, loop2): COMMUTES (diamond + universal enablement; vacuously empty 2-step composition, '
+      'DRAT-certified)',
+      '  pair (step_b, loop1): DIAMOND-SAFE (order-dependent enablement: step_b;loop1 enabled while loop1;step_b '
+      'blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '  pair (step_b, loop2): COMMUTES (diamond + universal enablement; vacuously empty 2-step composition, '
+      'DRAT-certified)',
+      '  pair (loop1, loop2): DIAMOND-SAFE (order-dependent enablement: loop1;loop2 enabled while loop2;loop1 '
+      'blocked at witness s0 [<R>] = {<S>}; never diverges when both run, DRAT-certified)',
+      '[structure] scc: reachable_states=2 (TRUNCATED at --max-states=2), partial_scc_count=2, deadlocks_in_prefix=0 '
+      '(incomplete)',
+      '[structure] Result: FAIL']],
+ 3: ['PASS',
+     0,
+     ['[structure] Spec: <TMP>/nd_dl.xry',
+      '[structure] coverage: HOLE (witness s0 [<R>] = {<S>}); REACHABLE DEADLOCK (1 state(s); first witness = {<S>})',
+      '[structure] determinism: CONFLICTS/NON-DETERMINISM FOUND (0 non-deterministic, 1 conflict(s)) (actions=2, '
+      'disjoint=0, confluent_overlap=0, conflicts=1)',
+      '  action nd_a: DETERMINISTIC (DRAT-certified)',
+      '  action set_b: DETERMINISTIC (DRAT-certified)',
+      '  pair (nd_a, set_b): CONFLICT (witness s0 [<R>] = {<S>}: nd_a -> {<S>}, set_b -> {<S>})',
+      '[structure] idempotence: ALL IDEMPOTENT (stutter=0, dedup_guarded=2, non_idempotent=0)',
+      '  action nd_a: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '  action set_b: IDEMPOTENT (dedup-guarded: repeat disabled after first apply, DRAT-certified)',
+      '[structure] commutativity: ALL COMMUTE (commutes=1, diamond_safe=0, non_commutative=0)',
+      '  pair (nd_a, set_b): COMMUTES (diamond + universal enablement, DRAT-certified)',
+      '[structure] scc: reachable_states=4, scc_count=4, bottom_sccs=1, deadlocks=1, trap_sccs=1',
+      '  DEADLOCK state: {<S>}',
+      '  TRAP SCC (1-state non-terminal deadlock): [{<S>}]',
+      '[structure] Result: PASS']]}
+EXPECTED_REFINE_PHASES = {'rank_conv / stop=False': [['DRuleInit', True, None, False],
+                            ['DRuleStep(dec)', True, None, False],
+                            ['DRuleStep(finish)', True, None, False],
+                            ['MapTotal', True, None, False],
+                            ['Init', True, None, False],
+                            ['Rule', True, None, False],
+                            ['Step(dec)', True, None, False],
+                            ['Step(finish)', True, None, False],
+                            ['RankNonNeg', True, None, False],
+                            ['StutterDecreases(dec)', True, None, False],
+                            ['StutterDecreases(finish)', True, None, False],
+                            ['DeadlockFree', False, None, False]],
+ 'rank_conv / stop=True': [['DRuleInit', True, None, False],
+                           ['DRuleStep(dec)', True, None, False],
+                           ['DRuleStep(finish)', True, None, False],
+                           ['MapTotal', True, None, False],
+                           ['Init', True, None, False],
+                           ['Rule', True, None, False],
+                           ['Step(dec)', True, None, False],
+                           ['Step(finish)', True, None, False],
+                           ['RankNonNeg', True, None, False],
+                           ['StutterDecreases(dec)', True, None, False],
+                           ['StutterDecreases(finish)', True, None, False],
+                           ['DeadlockFree', False, None, False]],
+ 'rank_spin / stop=False': [['DRuleInit', True, None, False],
+                            ['DRuleStep(dec)', True, None, False],
+                            ['DRuleStep(finish)', True, None, False],
+                            ['MapTotal', True, None, False],
+                            ['Init', True, None, False],
+                            ['Rule', True, None, False],
+                            ['Step(dec)', True, None, False],
+                            ['Step(finish)', True, None, False],
+                            ['RankNonNeg', True, None, False],
+                            ['StutterDecreases(dec)', False, '<model>', False],
+                            ['StutterDecreases(finish)', True, None, False]],
+ 'rank_spin / stop=True': [['DRuleInit', True, None, False],
+                           ['DRuleStep(dec)', True, None, False],
+                           ['DRuleStep(finish)', True, None, False],
+                           ['MapTotal', True, None, False],
+                           ['Init', True, None, False],
+                           ['Rule', True, None, False],
+                           ['Step(dec)', True, None, False],
+                           ['Step(finish)', True, None, False],
+                           ['RankNonNeg', True, None, False],
+                           ['StutterDecreases(dec)', False, '<model>', False]],
+ 'rank_neg / stop=False': [['DRuleInit', True, None, False],
+                           ['DRuleStep(dec)', True, None, False],
+                           ['DRuleStep(finish)', True, None, False],
+                           ['MapTotal', True, None, False],
+                           ['Init', True, None, False],
+                           ['Rule', True, None, False],
+                           ['Step(dec)', True, None, False],
+                           ['Step(finish)', True, None, False],
+                           ['RankNonNeg', False, '<model>', False],
+                           ['StutterDecreases(dec)', True, None, False],
+                           ['StutterDecreases(finish)', True, None, False]],
+ 'rank_neg / stop=True': [['DRuleInit', True, None, False],
+                          ['DRuleStep(dec)', True, None, False],
+                          ['DRuleStep(finish)', True, None, False],
+                          ['MapTotal', True, None, False],
+                          ['Init', True, None, False],
+                          ['Rule', True, None, False],
+                          ['Step(dec)', True, None, False],
+                          ['Step(finish)', True, None, False],
+                          ['RankNonNeg', False, '<model>', False]],
+ 'rank_multivar / stop=False': [['DRuleInit', True, None, False],
+                                ['DRuleStep(dec_a)', True, None, False],
+                                ['DRuleStep(dec_b)', True, None, False],
+                                ['DRuleStep(finish)', True, None, False],
+                                ['MapTotal', True, None, False],
+                                ['Init', True, None, False],
+                                ['Rule', True, None, False],
+                                ['Step(dec_a)', True, None, False],
+                                ['Step(dec_b)', True, None, False],
+                                ['Step(finish)', True, None, False],
+                                ['RankNonNeg', True, None, False],
+                                ['StutterDecreases(dec_a)', True, None, False],
+                                ['StutterDecreases(dec_b)', True, None, False],
+                                ['StutterDecreases(finish)', True, None, False],
+                                ['DeadlockFree', True, None, False]],
+ 'rank_multivar / stop=True': [['DRuleInit', True, None, False],
+                               ['DRuleStep(dec_a)', True, None, False],
+                               ['DRuleStep(dec_b)', True, None, False],
+                               ['DRuleStep(finish)', True, None, False],
+                               ['MapTotal', True, None, False],
+                               ['Init', True, None, False],
+                               ['Rule', True, None, False],
+                               ['Step(dec_a)', True, None, False],
+                               ['Step(dec_b)', True, None, False],
+                               ['Step(finish)', True, None, False],
+                               ['RankNonNeg', True, None, False],
+                               ['StutterDecreases(dec_a)', True, None, False],
+                               ['StutterDecreases(dec_b)', True, None, False],
+                               ['StutterDecreases(finish)', True, None, False],
+                               ['DeadlockFree', True, None, False]],
+ 'liveness_ok / stop=False': [['DRuleInit', True, None, False],
+                              ['DRuleStep(spin)', True, None, False],
+                              ['DRuleStep(go)', True, None, False],
+                              ['DRuleStep(done_stay)', True, None, False],
+                              ['MapTotal', True, None, False],
+                              ['Init', True, None, False],
+                              ['Rule', True, None, False],
+                              ['Step(spin)', True, None, False],
+                              ['Step(go)', True, None, False],
+                              ['Step(done_stay)', True, None, False],
+                              ['DeadlockFree', True, None, False],
+                              ['Liveness', True, None, False]],
+ 'liveness_ok / stop=True': [['DRuleInit', True, None, False],
+                             ['DRuleStep(spin)', True, None, False],
+                             ['DRuleStep(go)', True, None, False],
+                             ['DRuleStep(done_stay)', True, None, False],
+                             ['MapTotal', True, None, False],
+                             ['Init', True, None, False],
+                             ['Rule', True, None, False],
+                             ['Step(spin)', True, None, False],
+                             ['Step(go)', True, None, False],
+                             ['Step(done_stay)', True, None, False],
+                             ['DeadlockFree', True, None, False],
+                             ['Liveness', True, None, False]],
+ 'liveness_bad / stop=False': [['DRuleInit', True, None, False],
+                               ['DRuleStep(spin)', True, None, False],
+                               ['DRuleStep(go)', True, None, False],
+                               ['DRuleStep(done_stay)', True, None, False],
+                               ['MapTotal', True, None, False],
+                               ['Init', True, None, False],
+                               ['Rule', True, None, False],
+                               ['Step(spin)', True, None, False],
+                               ['Step(go)', True, None, False],
+                               ['Step(done_stay)', True, None, False],
+                               ['DeadlockFree', True, None, False],
+                               ['Liveness', False, None, True]],
+ 'liveness_bad / stop=True': [['DRuleInit', True, None, False],
+                              ['DRuleStep(spin)', True, None, False],
+                              ['DRuleStep(go)', True, None, False],
+                              ['DRuleStep(done_stay)', True, None, False],
+                              ['MapTotal', True, None, False],
+                              ['Init', True, None, False],
+                              ['Rule', True, None, False],
+                              ['Step(spin)', True, None, False],
+                              ['Step(go)', True, None, False],
+                              ['Step(done_stay)', True, None, False],
+                              ['DeadlockFree', True, None, False],
+                              ['Liveness', False, None, True]]}
+EXPECTED_TV_OBLIGATIONS = ['Init',
+ 'Assume',
+ 'Trans(p0_req)',
+ 'Trans(p0_enter)',
+ 'Trans(p0_exit)',
+ 'Trans(p1_req)',
+ 'Trans(p1_enter)',
+ 'Trans(p1_exit)',
+ 'Trans(p0_stay)',
+ 'Trans(p1_stay)',
+ 'AlwaysEventually(0).trigger',
+ 'AlwaysEventually(0).goal',
+ 'AlwaysEventually(1).trigger',
+ 'AlwaysEventually(1).goal',
+ 'Justice(0)',
+ 'Justice(1)',
+ 'Justice(2)',
+ 'Justice(3)']
 
 @requires_rust_forge
 class RustForgeContractTest(unittest.TestCase):
@@ -76,21 +575,13 @@ class RustForgeContractTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(proc.stdout, rust_bridge.FORGE_PROTOCOL + "\n")
 
-        old_req = os.environ.get("XIRYU_REQUIRE_RUST_FORGE")
-        old_no = os.environ.get("XIRYU_NO_RUST_FORGE")
         old_forge = os.environ.get("XIRYU_FORGE")
         try:
-            os.environ.pop("XIRYU_NO_RUST_FORGE", None)
-            os.environ["XIRYU_REQUIRE_RUST_FORGE"] = "1"
             os.environ["XIRYU_FORGE"] = str(Path(tempfile.gettempdir()) / "nonexistent-xiryu-forge-bin")
             with self.assertRaises(ToolNotFoundError):
                 rust_bridge.active_forge_bin()
         finally:
-            for k, v in (
-                ("XIRYU_REQUIRE_RUST_FORGE", old_req),
-                ("XIRYU_NO_RUST_FORGE", old_no),
-                ("XIRYU_FORGE", old_forge),
-            ):
+            for k, v in (("XIRYU_FORGE", old_forge),):
                 if v is None:
                     os.environ.pop(k, None)
                 else:
@@ -100,7 +591,7 @@ class RustForgeContractTest(unittest.TestCase):
 @requires_cadical
 @requires_kernel
 @requires_rust_forge
-class VerifyAndTVParityTest(unittest.TestCase):
+class VerifyAndTVTest(unittest.TestCase):
     def test_kernel_confirmation_for_core_structure_and_translation_validation(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             kernel = make_python_exe(
@@ -115,8 +606,8 @@ class VerifyAndTVParityTest(unittest.TestCase):
             )
             spec = Path(td) / "safe.xry"
             spec.write_text("mode bmc\nsteps 1\nvar a\ninit not a\naction stay: true => (next.a <-> a)\nforbid a\n", encoding="utf-8")
-            for mode in ("python", "rust"):
-                with _backend(mode):
+            for mode in ("native",):
+                if True:
                     for output, code, accepted in (
                         ("VERIFIED\n", 0, True),
                         ("log\n  VERIFIED (UNSAT)  \r\nend\n", 0, True),
@@ -126,7 +617,7 @@ class VerifyAndTVParityTest(unittest.TestCase):
                     ):
                         env = dict(os.environ, XIRYU_KERNEL=str(kernel), KERNEL_OUTPUT=output, KERNEL_EXIT=str(code))
                         with self.subTest(mode=mode, output=output, code=code, command="structure"):
-                            p = run_cli("structure", str(spec), "--checks", "determinism", env=env)
+                            p = run_native("structure", str(spec), "--checks", "determinism", env=env)
                             self.assertEqual(p.returncode, 0 if accepted else 4, p.stdout + p.stderr)
                             self.assertIn("Result: PASS" if accepted else "Result: REJECTED", p.stdout)
                         for args, rejected in (
@@ -134,7 +625,7 @@ class VerifyAndTVParityTest(unittest.TestCase):
                             (["--domain", "cluster", "examples/infra/rolling_deploy_safe.dsl"], 2),
                         ):
                             with self.subTest(mode=mode, output=output, code=code, args=args):
-                                p = run_cli("check", *args, env=env)
+                                p = run_native("check", *args, env=env)
                                 self.assertEqual(p.returncode, 0 if accepted else rejected, p.stdout + p.stderr)
                                 self.assertEqual("Result: VERIFIED" in p.stdout, accepted, p.stdout + p.stderr)
                                 if not accepted and rejected == 4:
@@ -142,13 +633,12 @@ class VerifyAndTVParityTest(unittest.TestCase):
                                 if not accepted and rejected == 2:
                                     self.assertIn("Init", p.stdout + p.stderr)
 
-    def test_verify_spec_parity_across_all_modes_and_outcomes(self) -> None:
+    def test_native_check_across_all_modes_and_outcomes(self) -> None:
+        """Was the Python/Rust `verify_spec` parity: the native `xiryu check` result (exit code, Result and
+        Detail lines, trace length and loop start) on each mode and
+        outcome, as both backends gave it."""
         cases = [
-            (
-                "bmc_verified",
-                "mode bmc\nsteps 3\nvar a\ninit not a\ntrans next.a == a\nforbid a\n",
-                None,
-            ),
+            ("bmc_verified", "mode bmc\nsteps 3\nvar a\ninit not a\ntrans next.a == a\nforbid a\n"),
             (
                 "bmc_shortest_violation",
                 "mode bmc\nsteps 4\nenum s = idle | step1 | step2 | bad\n"
@@ -156,60 +646,35 @@ class VerifyAndTVParityTest(unittest.TestCase):
                 "trans (s == idle -> next.s == step1) and (s == step1 -> next.s == step2) "
                 "and (s == step2 -> next.s == bad) and (s == bad -> next.s == bad)\n"
                 "forbid s == bad\n",
-                None,
             ),
-            (
-                "vacuous_init",
-                "mode bmc\nsteps 2\nvar a\ninit a\nrule not a\ntrans next.a == a\nforbid a\n",
-                None,
-            ),
-            (
-                "induction_verified",
-                Path(EXAMPLES / "poc_retry" / "retry_limit.xry").read_text(encoding="utf-8"),
-                EXAMPLES / "poc_retry",
-            ),
+            ("vacuous_init", "mode bmc\nsteps 2\nvar a\ninit a\nrule not a\ntrans next.a == a\nforbid a\n"),
+            ("induction_verified", EXAMPLES / "poc_retry" / "retry_limit.xry"),
             (
                 "induction_inconclusive",
                 "mode induction\nsteps 1\nvar lock\nvar bad_flag\ninit not lock and not bad_flag\n"
                 "trans (not lock -> next.lock and next.bad_flag == bad_flag) and (lock -> next.lock and next.bad_flag)\n"
                 "forbid bad_flag\n",
-                None,
             ),
-            (
-                "ltl_complete_verified",
-                Path(EXAMPLES / "poc_peterson" / "peterson_liveness.xry").read_text(encoding="utf-8"),
-                EXAMPLES / "poc_peterson",
-            ),
-            (
-                "ltl_violation_lasso",
-                Path(EXAMPLES / "poc_ltl" / "liveness_approval.xry").read_text(encoding="utf-8"),
-                EXAMPLES / "poc_ltl",
-            ),
-            (
-                "ltl_vacuous_fair_run",
-                "mode ltl\nsteps 2\nvar a\ninit not a\ntrans not next.a\nfair a\neventually a\n",
-                None,
-            ),
+            ("ltl_complete_verified", EXAMPLES / "poc_peterson" / "peterson_liveness.xry"),
+            ("ltl_violation_lasso", EXAMPLES / "poc_ltl" / "liveness_approval.xry"),
+            ("ltl_vacuous_fair_run", "mode ltl\nsteps 2\nvar a\ninit not a\ntrans not next.a\nfair a\neventually a\n"),
         ]
-        for label, text, base_dir in cases:
-            with self.subTest(case=label):
-                with _backend("python"):
-                    py_res = verify_text(text, base_dir=base_dir)
-                seq_before = rust_bridge._REQ_SEQ
-                with _backend("rust"):
-                    rs_res = verify_text(text, base_dir=base_dir)
-                self.assertGreater(rust_bridge._REQ_SEQ, seq_before)
-                self.assertEqual(rs_res.status, py_res.status)
-                self.assertEqual(rs_res.mode, py_res.mode)
-                self.assertEqual(rs_res.phase, py_res.phase)
-                self.assertEqual(rs_res.loop_start, py_res.loop_start)
-                if py_res.trace is None:
-                    self.assertIsNone(rs_res.trace)
-                else:
-                    self.assertIsNotNone(rs_res.trace)
-                    self.assertEqual(len(rs_res.trace), len(py_res.trace))
-                if py_res.status in ("VERIFIED", "INCONCLUSIVE"):
-                    self.assertEqual(rs_res.detail, py_res.detail)
+        with tempfile.TemporaryDirectory() as td:
+            for label, spec in cases:
+                with self.subTest(case=label):
+                    if isinstance(spec, str):
+                        path = Path(td) / f"{label}.xry"
+                        path.write_text(spec, encoding="utf-8")
+                    else:
+                        path = spec
+                    p = run_native("check", "--full-trace", str(path))
+                    lines = p.stdout.splitlines()
+                    steps = [ln.strip() for ln in lines if ln.lstrip().removeprefix("[LOOP START]").lstrip().startswith("Step ")]
+                    loop = next((i for i, ln in enumerate(steps) if ln.startswith("[LOOP START]")), None)
+                    # The loop start of a lasso is the solver's choice (seen to move under `--phase=0`), its presence is not.
+                    got = [p.returncode, result_line(p.stdout), result_line(p.stdout, "[xiryu] Detail: "), len(steps),
+                           loop is not None]
+                    self.assertEqual(got, EXPECTED_NATIVE_CHECK[label], p.stdout + p.stderr)
 
     def test_map_specs_cross_the_protocol_with_internal_names(self) -> None:
         """Issue #119: decl / action names of map specs are internal (`@1.2`, `@a3.0`); the worker accepts them
@@ -231,26 +696,20 @@ class VerifyAndTVParityTest(unittest.TestCase):
         }
         for label, text in cases.items():
             with self.subTest(case=label):
-                with _backend("python"):
-                    py_res = verify_text(text)
                 seq_before = rust_bridge._REQ_SEQ
-                with _backend("rust"):
-                    rs_res = verify_text(text)
+                rs_res = verify_text(text)
                 self.assertGreater(rust_bridge._REQ_SEQ, seq_before)
-                self.assertEqual(
-                    (rs_res.status, rs_res.phase, rs_res.loop_start, rs_res.detail),
-                    (py_res.status, py_res.phase, py_res.loop_start, py_res.detail),
-                )
+                self.assertEqual((rs_res.status, rs_res.phase, rs_res.detail), EXPECTED_MAP_VERIFY[label])
                 self.assertIn(rs_res.status, ("VIOLATION", "INCONCLUSIVE"))
                 spec = bc.parse_spec(text)
                 internal = [d.name for d in spec.decls]
                 self.assertTrue(any(n.startswith("@") for n in internal))
                 self.assertEqual([list(st) for st in rs_res.trace], [internal] * len(rs_res.trace))
-                self.assertEqual(rs_res.trace, py_res.trace)
-                self.assertEqual(rs_res.public_trace(), py_res.public_trace())
+                # The values are the solver's model; the public names and the trace length are not.
+                self.assertEqual([sorted(st) for st in rs_res.public_trace()], EXPECTED_MAP_PUBLIC_TRACE[label])
                 self.assertFalse(any(k.startswith("@") for st in rs_res.public_trace() for k in st))
 
-    def test_tv_parity_pass_fail_and_ltl_fairness(self) -> None:
+    def test_tv_pass_fail_and_ltl_fairness(self) -> None:
         # 1. Declarative LTL complete spec (Peterson) TV PASS
         schema = dd.load_declarative_schema(EXAMPLES / "declarative" / "peterson_dsl.toml")
         dsl_text = (EXAMPLES / "declarative" / "peterson_liveness.dsl").read_text(encoding="utf-8")
@@ -264,27 +723,19 @@ class VerifyAndTVParityTest(unittest.TestCase):
         sem = domain_tv.parse_semantics(json.loads(json.dumps(dd.build_semantics(decl))))
         spec = bc.parse_spec(xry_text)
 
-        with _backend("python"):
-            py_tv = domain_tv.validate_translation(sem, spec)
-        with _backend("rust"):
-            rs_tv = domain_tv.validate_translation(sem, spec)
-        self.assertEqual(py_tv.status, domain_tv.TV_PASS)
+        rs_tv = domain_tv.validate_translation(sem, spec)
         self.assertEqual(rs_tv.status, domain_tv.TV_PASS)
-        self.assertEqual([o.name for o in rs_tv.obligations], [o.name for o in py_tv.obligations])
+        self.assertEqual([o.name for o in rs_tv.obligations], EXPECTED_TV_OBLIGATIONS)
 
         # 2. Intentional mismatch -> TV FAIL with valid witness on both backends
         bad_spec = bc.parse_spec(xry_text.replace("turn == 0", "turn == 1", 1))
-        with _backend("python"):
-            py_fail = domain_tv.validate_translation(sem, bad_spec)
-        with _backend("rust"):
-            rs_fail = domain_tv.validate_translation(sem, bad_spec)
-        self.assertEqual(py_fail.status, domain_tv.TV_FAIL)
+        rs_fail = domain_tv.validate_translation(sem, bad_spec)
         self.assertEqual(rs_fail.status, domain_tv.TV_FAIL)
         self.assertIn("sides differ", rs_fail.reason)
 
 
 @requires_rust_forge
-class ExplicitExploreParityTest(unittest.TestCase):
+class ExplicitExploreTest(unittest.TestCase):
     def test_explore_bmc_induction_ltl_and_budgets(self) -> None:
         # 1. Safety BFS + Induction BFS + ExploreBudget
         vars_ = [{"name": f"f{i}", "kind": "bool"} for i in range(6)] + [
@@ -315,18 +766,14 @@ class ExplicitExploreParityTest(unittest.TestCase):
             "bad": ["and", ["cur", "f0", True], ["cur", "f1", True], ["cur", "f2", True], ["cur", "f3", True]],
             "transitions": trans,
         })
-        with _backend("python"):
-            py_bmc = domain_tv.explore(sem_safe)
-            py_ind = domain_tv.explore_induction(sem_safe)
-        with _backend("rust"):
-            rs_bmc = domain_tv.explore(sem_safe)
-            rs_ind = domain_tv.explore_induction(sem_safe)
-        self.assertEqual((rs_bmc.status, rs_bmc.depth, rs_bmc.states), (py_bmc.status, py_bmc.depth, py_bmc.states))
-        self.assertEqual((rs_ind.status, rs_ind.depth), (py_ind.status, py_ind.depth))
+        rs_bmc = domain_tv.explore(sem_safe)
+        rs_ind = domain_tv.explore_induction(sem_safe)
+        self.assertEqual((rs_bmc.status, rs_bmc.depth, rs_bmc.states), EXPECTED_EXPLORE["bmc"])
+        self.assertEqual((rs_ind.status, rs_ind.depth, rs_ind.states), EXPECTED_EXPLORE["induction"])
         self.assertEqual(rs_bmc.status, "VERIFIED")
         self.assertEqual((rs_ind.status, rs_ind.depth), ("VIOLATION", 4))
 
-        # State cap budget & expired deadline parity
+        # State cap budget & expired deadline
         with _backend("rust"):
             with self.assertRaises(domain_tv.ExploreBudget):
                 domain_tv.explore(sem_safe, max_states=5)
@@ -367,14 +814,11 @@ class ExplicitExploreParityTest(unittest.TestCase):
             "justices": [["or", ["cur", "phase", "done"], ["action", "ask"]]],
             "compassions": [[["cur", "grant", True], ["action", "finish"]]],
         })
-        with _backend("python"):
-            py_ltl = domain_tv.explore_ltl(sem_ltl)
-        with _backend("rust"):
-            rs_ltl = domain_tv.explore_ltl(sem_ltl)
-        self.assertEqual((rs_ltl.status, rs_ltl.depth, rs_ltl.states), (py_ltl.status, py_ltl.depth, py_ltl.states))
+        rs_ltl = domain_tv.explore_ltl(sem_ltl)
+        self.assertEqual((rs_ltl.status, rs_ltl.depth, rs_ltl.states), EXPECTED_EXPLORE["ltl"])
         self.assertEqual(rs_ltl.status, "VERIFIED")
 
-    def test_packed_states_match_python_on_aflow_and_past_64_bits(self) -> None:
+    def test_packed_states_on_aflow_and_past_64_bits(self) -> None:
         # Issue #52: Rust packs a state into one u64 when the value fields fit and keeps
         # Vec<usize> otherwise. Both readings must give Python's verdict, depth and state count
         # (the count at a violation depends on the successor order), on both sides of 64 bits.
@@ -423,38 +867,19 @@ class ExplicitExploreParityTest(unittest.TestCase):
         got: dict[tuple[str, str], tuple] = {}
         for label, sem in cases:
             for fn in (domain_tv.explore, domain_tv.explore_induction, domain_tv.explore_ltl):
-                with _backend("python"):
-                    py = fn(sem)
-                with _backend("rust"):
-                    rs = fn(sem)
+                rs = fn(sem)
                 key = (label, fn.__name__)
                 got[key] = (rs.status, rs.depth, rs.states)
-                self.assertEqual(got[key], (py.status, py.depth, py.states), key)
-        # The cases reach what they are meant to reach (so the parity above is not vacuous).
+                self.assertEqual(got[key], EXPECTED_PACKED[f"{label} / {fn.__name__}"], key)
+        # The cases reach what they are meant to reach (so the pins above are not vacuous).
         self.assertEqual(got[("aflow viol", "explore")][:2], ("VIOLATION", 12))
         self.assertEqual(got[("aflow safe", "explore_induction")][0], "VERIFIED")
         self.assertEqual(got[("64 bools (packed)", "explore")][:2], ("VIOLATION", 2))
         self.assertEqual(got[("65 bools (Vec fallback)", "explore")][:2], ("VIOLATION", 2))
 
-    def test_gate_fingerprint_tracks_rust_forge_backend(self) -> None:
-        files = domain_engine._read_domain_tree(REPO / "domains" / "approval_flow")
-        cad = runner.find_cadical()
-        kern = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
-        with _backend("python"):
-            fp_py, err_py = domain_engine._compute_gate_fingerprint("approval_flow", files, 75, 25, 2026, kern, cad)
-        with _backend("rust"):
-            fp_rs, err_rs = domain_engine._compute_gate_fingerprint("approval_flow", files, 75, 25, 2026, kern, cad)
-        self.assertIsNotNone(fp_py, err_py)
-        self.assertIsNotNone(fp_rs, err_rs)
-        self.assertNotEqual(fp_py, fp_rs)
-
     def test_explicit_missing_xiryu_forge_fails_closed(self) -> None:
         old_forge = os.environ.get("XIRYU_FORGE")
-        old_no = os.environ.get("XIRYU_NO_RUST_FORGE")
-        old_req = os.environ.get("XIRYU_REQUIRE_RUST_FORGE")
         try:
-            os.environ.pop("XIRYU_NO_RUST_FORGE", None)
-            os.environ.pop("XIRYU_REQUIRE_RUST_FORGE", None)
             os.environ["XIRYU_FORGE"] = "/tmp/nonexistent-xiryu-forge-binary-check"
             with self.assertRaises(ToolNotFoundError):
                 rust_bridge.active_forge_bin()
@@ -463,14 +888,6 @@ class ExplicitExploreParityTest(unittest.TestCase):
                 os.environ.pop("XIRYU_FORGE", None)
             else:
                 os.environ["XIRYU_FORGE"] = old_forge
-            if old_no is None:
-                os.environ.pop("XIRYU_NO_RUST_FORGE", None)
-            else:
-                os.environ["XIRYU_NO_RUST_FORGE"] = old_no
-            if old_req is None:
-                os.environ.pop("XIRYU_REQUIRE_RUST_FORGE", None)
-            else:
-                os.environ["XIRYU_REQUIRE_RUST_FORGE"] = old_req
 
     @requires_rust_forge
     def test_gate_fingerprint_tracks_binary_change_and_refuses_wrapper(self) -> None:
@@ -799,7 +1216,6 @@ class ExplicitExploreParityTest(unittest.TestCase):
                 **os.environ,
                 "TMPDIR": str(iso_tmp),
                 "XIRYU_CADICAL": str(slow_cad),
-                "XIRYU_REQUIRE_RUST_FORGE": "1",
             }
             p = subprocess.Popen(
                 [sys.executable, str(REPO / "xiryu.py"), "check", str(spec_p)],
@@ -846,11 +1262,11 @@ class ExplicitExploreParityTest(unittest.TestCase):
                 os.environ["XIRYU_FORGE_THREADS"] = old_th
 
 
-class Phase3RefineAndStructureParityTest(unittest.TestCase):
+class Phase3RefineAndStructureTest(unittest.TestCase):
     @requires_kernel
     @requires_cadical
     @requires_rust_forge
-    def test_refine_parity_faults_vacuous_and_stop_on_first(self) -> None:
+    def test_refine_faults_vacuous_and_stop_on_first(self) -> None:
         ref_dir = EXAMPLES / "refine"
         base_d = (ref_dir / "design.xry").read_text(encoding="utf-8")
         base_r = (ref_dir / "requirements.xry").read_text(encoding="utf-8")
@@ -906,11 +1322,8 @@ class Phase3RefineAndStructureParityTest(unittest.TestCase):
         for name, d_txt, r_txt, m_txt in cases:
             for stop in (False, True):
                 with self.subTest(case=name, stop_on_first=stop):
-                    with _backend("python"):
-                        py_out = _collect(d_txt, r_txt, m_txt, stop)
-                    with _backend("rust"):
-                        rs_out = _collect(d_txt, r_txt, m_txt, stop)
-                    self.assertEqual(rs_out, py_out)
+                    rows, vac = _collect(d_txt, r_txt, m_txt, stop)
+                    self.assertEqual(([list(r) for r in rows], vac), EXPECTED_REFINE[f"{name} / stop={stop}"])
 
     @requires_kernel
     @requires_cadical
@@ -1006,7 +1419,7 @@ class Phase3RefineAndStructureParityTest(unittest.TestCase):
     @requires_kernel
     @requires_cadical
     @requires_rust_forge
-    def test_structure_exact_line_parity_and_truncation(self) -> None:
+    def test_structure_exact_lines_and_truncation(self) -> None:
         multi_spec = (
             "mode bmc\n"
             "steps 1\n"
@@ -1021,7 +1434,7 @@ class Phase3RefineAndStructureParityTest(unittest.TestCase):
             "action loop2: st==s2 => (next.a <-> a) and (next.b <-> b) and next.st==s1 and next.c==c\n"
             "forbid false\n"
         )
-        # Non-deterministic + deadlock + rel_eq divergent spec for Rust/Python parity of Minor 3 paths.
+        # Non-deterministic + deadlock + rel_eq divergent spec (Minor 3 paths).
         nondet_dl_spec = (
             "mode bmc\n"
             "steps 1\n"
@@ -1044,15 +1457,11 @@ class Phase3RefineAndStructureParityTest(unittest.TestCase):
                 (sp, {"max_states": 2, "strict": True}),
                 (nd_p, {"max_states": 500}),
             ]
-            for path, kw in queries:
+            for i, (path, kw) in enumerate(queries):
                 with self.subTest(path=path.name, kw=kw):
-                    with _backend("python"):
-                        py_res = structure_audit.audit_structure(path, **kw)
-                    with _backend("rust"):
-                        rs_res = structure_audit.audit_structure(path, **kw)
-                    self.assertEqual(rs_res.status, py_res.status)
-                    self.assertEqual(rs_res.exit_code, py_res.exit_code)
-                    self.assertEqual(rs_res.lines, py_res.lines)
+                    rs_res = structure_audit.audit_structure(path, **kw)
+                    got = [rs_res.status, rs_res.exit_code, [_mask_model(ln.replace(td, "<TMP>")) for ln in rs_res.lines]]
+                    self.assertEqual(got, EXPECTED_STRUCTURE[i])
 
     @requires_kernel
     @requires_cadical
@@ -1284,9 +1693,9 @@ class Phase3RefineAndStructureParityTest(unittest.TestCase):
     @requires_kernel
     @requires_cadical
     @requires_rust_forge
-    def test_refine_phase1_phase2_phase3_rust_parity_and_spy_kernel(self) -> None:
+    def test_refine_phase1_phase2_phase3_and_spy_kernel(self) -> None:
         # Phase 2 ranking (pass, fail RankNonNeg, fail StutterDecreases, multi-var rank decomposition),
-        # Phase 1 DeadlockFree, and Phase 3 Liveness parity between Python and Rust backends.
+        # Phase 1 DeadlockFree, and Phase 3 Liveness, with pinned results.
         req_rank_txt = "var q\ninit q\nforbid false\n"
         d_conv_txt = (
             "var q\nint k 0..2\ninit q and k==2\n"
@@ -1348,17 +1757,16 @@ class Phase3RefineAndStructureParityTest(unittest.TestCase):
                 terminal_expr=term_ast,
                 check_liveness=opts["check_liveness"],
             ):
-                out.append((res.name, res.design is None, res.ranks, res.loop_start is not None))
+                # The ranks of a failed obligation are its counterexample (the solver's model): pin only that there are some.
+                ranks = res.ranks if res.design is None or res.ranks is None else "<model>"
+                out.append((res.name, res.design is None, ranks, res.loop_start is not None))
             return out
 
         for name, d_txt, r_txt, m_txt, opts in cases:
             for stop in (False, True):
                 with self.subTest(case=name, stop_on_first=stop):
-                    with _backend("python"):
-                        py_out = _eval(d_txt, r_txt, m_txt, opts, stop)
-                    with _backend("rust"):
-                        rs_out = _eval(d_txt, r_txt, m_txt, opts, stop)
-                    self.assertEqual(rs_out, py_out)
+                    out = _eval(d_txt, r_txt, m_txt, opts, stop)
+                    self.assertEqual([list(r) for r in out], EXPECTED_REFINE_PHASES[f"{name} / stop={stop}"])
 
         # Spy kernel verifies StutterDecreases + RankNonNeg DRAT proofs go through xiryu-kernel in Rust mode,
         # and selective rejection on the RankNonNeg call fails closed with ToolError.
@@ -1670,9 +2078,9 @@ class StaleForgeProtocolTest(unittest.TestCase):
             )
             self.assertEqual(rust_bridge.FORGE_PROTOCOL, "xiryu-forge protocol 9")
             spec = str(EXAMPLES / "poc_approval" / "approval.xry")
-            for extra in ({"XIRYU_REQUIRE_RUST_FORGE": "1"}, {}):
+            for extra in ({},):
                 with self.subTest(env=extra):
-                    env = {k: v for k, v in os.environ.items() if k not in ("XIRYU_NO_RUST_FORGE", "XIRYU_REQUIRE_RUST_FORGE")}
+                    env = dict(os.environ)
                     env.update(extra, XIRYU_FORGE=str(fake))
                     proc = run_cli("check", spec, env=env)
                     self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
@@ -1680,9 +2088,8 @@ class StaleForgeProtocolTest(unittest.TestCase):
                     self.assertEqual(proc.stderr.strip().splitlines(), [want])
             self.assertFalse(used.exists(), "the stale forge must never receive a request")
 
-            old = {k: os.environ.get(k) for k in ("XIRYU_FORGE", "XIRYU_NO_RUST_FORGE")}
+            old = {k: os.environ.get(k) for k in ("XIRYU_FORGE",)}
             try:
-                os.environ.pop("XIRYU_NO_RUST_FORGE", None)
                 os.environ["XIRYU_FORGE"] = str(fake)
                 with self.assertRaises(ToolError) as cm:
                     rust_bridge.active_forge_bin()

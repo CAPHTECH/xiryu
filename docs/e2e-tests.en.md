@@ -54,6 +54,8 @@ passes the kernels next to it to the fallback as `XIRYU_KERNEL` / `XIRYU_TT`, as
 checkout in `XIRYU_HOME` has no build of that kernel of its own (an executable
 `xiryu-kernel/target/release/<bin>` or `target/debug/<bin>`, where `runner._resolve_default_kernel`
 looks). A checkout with a build keeps using its own kernels, since the variables would take precedence.
+Since Issue #137 the Rust forge is mandatory in `xiryu.py`, so the native binary passes the `xiryu-forge`
+next to it as `XIRYU_FORGE` under the same rule (checkout build looked for in `xiryu-forge-rs/target/`).
 
 **Where it runs.** In `release.yml`, the smoke step runs it after `package_release.py smoke` on
 `linux-x86_64`, `linux-aarch64`, `darwin-aarch64` and `windows-x86_64`. The `--fast` suite runs it through
@@ -84,20 +86,20 @@ Start **Actions → CI → Run workflow** (`workflow_dispatch`) for manual QA. T
 each also builds the pinned arm64 CaDiCaL with `sh packaging/build_cadical.sh darwin "$RUNNER_TEMP/xiryu-tools/cadical"`.
 A failed job leaves the other two running. Each has a 240-minute limit.
 
-| `matrix.part` | Rust-required selection | Additional checks |
+| `matrix.part` | Selection | Additional checks |
 |---|---|---|
 | `dsl` | `-p test_domain_dsl.py` | Full `domain check approval_flow` and `domain check sql_migration` |
 | `fast` | `--fast` | `python3 -m unittest discover -s tests/differential -v` |
-| `tv` | `-p test_domain_tv.py` | Pure-Python `--fast`, kernel tests and `cargo test --workspace` for Forge |
+| `tv` | `-p test_domain_tv.py` | Kernel tests and `cargo test --workspace` for Forge |
 
-Each Rust-required selection uses `XIRYU_REQUIRE_RUST_FORGE=1 python3 tests/run_tests.py -v --top-slow 25`
-with the argument shown. Its step summary records elapsed time, up to 25 slowest tests and any
-failures, errors or skips. The pure-Python run uses `XIRYU_NO_RUST_FORGE=1`. All four selections
-require `skipped=0`.
+Each selection uses `python3 tests/run_tests.py -v --top-slow 25` with the argument shown (the Rust
+forge is mandatory since Issue #137; there is no pure-Python run any more). Its step summary records
+elapsed time, up to 25 slowest tests and any failures, errors or skips. All three selections require
+`skipped=0`.
 
-The three Rust-required selections together cover the full discovery list exactly once.
+The three selections together cover the full discovery list exactly once.
 [`tests/run_tests.py`](../tests/run_tests.py) excludes only `HEAVY_MODULES`
-(`test_domain_dsl` and `test_domain_tv`) from `--fast`, so both modes cover all fast tests (#56).
+(`test_domain_dsl` and `test_domain_tv`) from `--fast`, so the `fast` selection covers all fast tests (#56).
 At `8b55f7f`, local discovery found 925 fast tests among 1,022 total. These counts are historical.
 
 In [QA run 49065934281](https://github.com/CAPHTECH/xiryu/actions/runs/49065934281), `fast` took

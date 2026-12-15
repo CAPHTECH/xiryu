@@ -2,7 +2,7 @@
 
 Inputs name map cells `m[key]`; outputs name cells `m[key]` and action instances `a(key)`.
 Every expected value below is written by hand from the unexpanded specs (no product tables).
-`test_rust_refine_parity.py` runs these classes against the native binary as well.
+`test_native_refine.py` runs these classes against the native binary as well.
 """
 import json
 import os

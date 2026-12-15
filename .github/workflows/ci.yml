@@ -114,20 +114,9 @@ jobs:
           test "$(xiryu-forge-rs/target/release/xiryu-forge --protocol)" = "xiryu-forge protocol 9"
           xiryu-forge-rs/target/release/xiryu --version
 
-      - name: Python smoke subset (XIRYU_REQUIRE_RUST_FORGE=1)
+      - name: Python smoke subset
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_REQUIRE_RUST_FORGE: "1"
-        run: |
-          set -euo pipefail
-          out="$(mktemp)"
-          python3 tests/run_tests.py --smoke | tee "$out"
-          grep -Fq "skipped=0" "$out"
-
-      - name: Python smoke subset (XIRYU_NO_RUST_FORGE=1)
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_NO_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"
@@ -193,15 +182,11 @@ jobs:
           python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000 --extract-rust-tests xiryu-kernel/tests/tt_cli/bounded.rs
 
   verify-suite:
-    name: Fast Unittest Suite (${{ matrix.mode }})
+    name: Fast Unittest Suite
     # QA tier: Actions → CI → Run workflow only.
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [rust, python]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -229,7 +214,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y cadical
 
       - name: Check workspace dependencies and test Rust kernels
-        if: matrix.mode == 'rust'
         run: |
           set -euo pipefail
           cargo metadata --manifest-path xiryu-kernel/Cargo.toml --format-version 1 | python3 -c 'import json,sys; m=json.load(sys.stdin); k=next(p for p in m["packages"] if p["name"]=="xiryu-kernel"); assert k["dependencies"]==[], k["dependencies"]'
@@ -237,13 +221,11 @@ jobs:
           cd xiryu-kernel
           XIRYU_REQUIRE_CADICAL=1 cargo test
 
-      # Both modes exercise the release binaries, including native CLI comparisons.
       - name: Build Rust kernels
         working-directory: xiryu-kernel
         run: cargo build --release
 
       - name: Test xiryu-forge
-        if: matrix.mode == 'rust'
         working-directory: xiryu-forge-rs
         run: cargo test --workspace
 
@@ -260,21 +242,8 @@ jobs:
           test -x xiryu-forge-rs/target/release/xiryu-forge
 
       - name: Run fast unittest suite
-        if: matrix.mode == 'rust'
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_REQUIRE_RUST_FORGE: "1"
-        run: |
-          set -euo pipefail
-          out="$(mktemp)"
-          python3 tests/run_tests.py --fast | tee "$out"
-          grep -Fq "skipped=0" "$out"
-
-      - name: Run pure-Python fallback suite (XIRYU_NO_RUST_FORGE=1)
-        if: matrix.mode == 'python'
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_NO_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"
@@ -332,7 +301,6 @@ jobs:
       - name: Run all 11 DSFL domain gates
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           for gate in \
@@ -439,7 +407,6 @@ jobs:
       - name: Run all domain DSL tests
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"
@@ -449,7 +416,6 @@ jobs:
       - name: Run all domain TV tests
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"
@@ -459,7 +425,6 @@ jobs:
       - name: Run full Python DSFL domain gates
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           python3 xiryu.py domain check approval_flow
@@ -468,7 +433,6 @@ jobs:
       - name: Run differential test suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"
@@ -550,10 +514,9 @@ jobs:
           test -x xiryu-kernel/target/release/xiryu-tt
           test -x xiryu-forge-rs/target/release/xiryu-forge
 
-      - name: Run Rust-required tests (${{ matrix.part }})
+      - name: Run tests (${{ matrix.part }})
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"
@@ -573,7 +536,6 @@ jobs:
         if: matrix.part == 'dsl'
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           python3 xiryu.py domain check approval_flow
@@ -583,23 +545,11 @@ jobs:
         if: matrix.part == 'fast'
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"
           python3 -m unittest discover -s tests/differential -v 2>&1 | tee "$out"
           ! grep -Fq "skipped=" "$out"
-
-      - name: Run pure-Python fallback suite (XIRYU_NO_RUST_FORGE=1)
-        if: matrix.part == 'tv'
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_NO_RUST_FORGE: "1"
-        run: |
-          set -euo pipefail
-          out="$(mktemp)"
-          python3 tests/run_tests.py --fast | tee "$out"
-          grep -Fq "skipped=0" "$out"
 
   verify-windows:
     name: Native Windows Smoke (x86_64-pc-windows-msvc)
@@ -768,7 +718,6 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           PYTHONPATH: tests
-          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           out="$(mktemp)"
@@ -776,9 +725,9 @@ jobs:
             tests/test_cross_platform.py \
             tests/test_prove.py \
             tests/test_tt_bridge.py \
-            tests/test_rust_sql_extract_parity.py \
-            tests/test_rust_config_extract_parity.py \
-            tests/test_rust_xiryu_cli_parity.py \
+            tests/test_native_extract.py \
+            tests/test_native_cli.py \
+            tests/test_golden.py \
             tests/test_lazy_phases.py \
             tests/test_trace.py \
             tests/test_trace_check.py \
@@ -798,15 +747,11 @@ jobs:
           python xiryu.py domain check state_machine
 
   full-suite-windows:
-    name: Full Windows Test Suite (${{ matrix.mode }})
+    name: Full Windows Test Suite
     # QA tier: Actions → CI → Run workflow only (not on PRs or pushes to main; no scheduled runs).
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [rust, python]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -888,7 +833,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
 
-      - name: Run full portable Python suites on Windows (${{ matrix.mode }})
+      - name: Run full portable Python suites on Windows
         shell: bash
         run: |
           set -euo pipefail
@@ -904,46 +849,40 @@ jobs:
             tests/test_declarative_meta.py
             tests/test_declarative_pools_containers.py
             tests/test_declarative_dsfl.py
-            tests/test_rust_declarative_parity.py
-            tests/test_rust_meta_parity.py
+            tests/test_native_declarative.py
+            tests/test_native_meta.py
             tests/test_infra_e2e.py
             tests/test_config_extract.py
             tests/test_sql_extract.py
-            tests/test_rust_sql_extract_parity.py
-            tests/test_rust_config_extract_parity.py
-            tests/test_rust_xiryu_cli_parity.py
+            tests/test_native_extract.py
+            tests/test_native_messages.py
+            tests/test_native_cli.py
+            tests/test_golden.py
             tests/test_examples.py
             tests/test_lazy_phases.py
             tests/test_missing_tools.py
             tests/test_mutator.py
             tests/test_prove.py
             tests/test_tt_bridge.py
-            tests/test_rust_tt_bridge_parity.py
+            tests/test_native_tt_bridge.py
             tests/test_refine.py
             tests/test_trace.py
             tests/test_xry_unification.py
-            tests/test_encoder_differential.py
+            tests/test_native_encoder.py
             tests/test_domain_tv.py
           )
-          mode="${{ matrix.mode }}"
-          echo "=== Windows unittest suite: mode=$mode ==="
+          echo "=== Windows unittest suite ==="
           out="$(mktemp)"
-          if [ "$mode" = "rust" ]; then
-            XIRYU_REQUIRE_RUST_FORGE=1 XIRYU_NO_RUST_FORGE= python -m unittest -v "${PORTABLE_TESTS[@]}" 2>&1 | tee "$out"
-          else
-            XIRYU_REQUIRE_RUST_FORGE= XIRYU_NO_RUST_FORGE=1 python -m unittest -v "${PORTABLE_TESTS[@]}" 2>&1 | tee "$out"
-          fi
+          python -m unittest -v "${PORTABLE_TESTS[@]}" 2>&1 | tee "$out"
           if grep -q "skipped=" "$out"; then
-            echo "ERROR: skipped tests detected in mode=$mode" >&2
+            echo "ERROR: skipped tests detected in the Windows suite" >&2
             exit 1
           fi
 
       - name: Run declarative and bounded Python DSFL gates on Windows
-        if: matrix.mode == 'rust'
         shell: bash
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          XIRYU_REQUIRE_RUST_FORGE: "1"
         run: |
           set -euo pipefail
           for gate in \

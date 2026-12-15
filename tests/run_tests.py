@@ -68,10 +68,10 @@ SMOKE_TESTS = (
     "test_declarative_macros",
     "test_declarative_ergonomics",
     "test_declarative_pools_containers",
-    # Native forge parity (fast cases)
-    "test_rust_forge_parity",
-    "test_rust_sql_extract_parity",
-    "test_rust_config_extract_parity",
+    # Rust forge contracts and native-only tests (fast cases; were the Python/Rust parity tests)
+    "test_forge_robustness",
+    "test_native_extract",
+    "test_golden.GoldenTest.test_extract",
 )
 CPU0_PINNED_TESTS = frozenset({
     "test_domain_dsl.DomainSpeedAndMultiOutputTest.test_addr_b1_and_m2_regressions",
@@ -85,7 +85,6 @@ CLASS_PRIORITY = {
     "test_sql_migration_domain.SqlMigrationLiveGateAndCliTest": 5,
     "test_sql_extract.SqlExtractCliAndSqlmCompatibilityTest": 6,
     "test_refine.DifferentialRefine": 7,
-    "test_encoder_differential.RandomizedDifferentialTest": 8,
 }
 SQL_MIGRATION_PREWARM_MODULES = frozenset({
     "test_sql_migration_domain",
@@ -99,8 +98,7 @@ MODULE_PRIORITY = {
     "test_structure_audit": 12,
     "test_declarative_dsfl": 13,
     "test_refine": 14,
-    "test_encoder_differential": 15,
-    "test_examples": 16,
+    "test_examples": 15,
 }
 
 

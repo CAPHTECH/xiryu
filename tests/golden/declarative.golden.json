@@ -56,6 +56,20 @@
     "[xiryu] Scope: one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
    ]
   },
+  "declarative.approval_declarative#4:vacuous_assume": {
+   "files": {
+    "out.xry": "2af3971f9c7d1db81766820ac2ab1a5d6d237d8c45db11ceec9f77d333868f32"
+   },
+   "level": "exact",
+   "rc": 3,
+   "sha256": "5ab890f7a61b055c5c3cb01c57e3c8638667b541a77059d0f92cc49b728725d2",
+   "tagged": [
+    "[xiryu] Result: VACUOUS",
+    "[xiryu] Assurance: none (not a verdict)",
+    "[xiryu] Detail: init + rule constraints are contradictory (no initial state exists; kernel-certified: VERIFIED (UNSAT)), so VERIFIED would be meaningless; cross-checked by explicit search (0 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: not a proof (nothing checked): init + rule/assume admit no initial state; unmodeled: everything: the properties were never evaluated"
+   ]
+  },
   "declarative.approval_declarative#4:vacuous_assume#no-emit": {
    "level": "exact",
    "rc": 3,
@@ -157,6 +171,20 @@
     "[xiryu] Scope: one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
    ]
   },
+  "declarative.cluster#6:cluster_always_recovers_verified": {
+   "files": {
+    "out.xry": "e4a90b3267cf57631741ae309ed8997ae9343eba41fda86fb94953ef655edeca"
+   },
+   "level": "exact",
+   "rc": 3,
+   "sha256": "8773af30d8a831f720a32d8bbe19997671186cac4067465c04597c7c74e3c37e",
+   "tagged": [
+    "[xiryu] Result: INCONCLUSIVE",
+    "[xiryu] Assurance: none (not a verdict)",
+    "[xiryu] Detail: no fair lasso within 1 steps (kernel-certified), but a simple product path of length 1 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.; explicit search ran (3 states, reported VERIFIED); 1-step TV passed (11 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: not a proof (bounded only): no fair lasso of 1 steps (kernel-certified), completeness bound not reached; unmodeled: fair runs needing more than 1 steps, anything not declared in the spec or not modeled by the DSFL"
+   ]
+  },
   "declarative.cluster#6:cluster_always_recovers_verified#no-emit": {
    "level": "exact",
    "rc": 3,
@@ -165,6 +193,20 @@
     "[xiryu] Result: INCONCLUSIVE",
     "[xiryu] Assurance: none (not a verdict)",
     "[xiryu] Detail: no fair lasso within 1 steps (kernel-certified), but a simple product path of length 1 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.; explicit search ran (3 states, reported VERIFIED); 1-step TV passed (11 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: not a proof (bounded only): no fair lasso of 1 steps (kernel-certified), completeness bound not reached; unmodeled: fair runs needing more than 1 steps, anything not declared in the spec or not modeled by the DSFL"
+   ]
+  },
+  "declarative.cluster#7:cluster_always_recovers_violation": {
+   "files": {
+    "out.xry": "b5c068875796b8c28c6c7d86e1636e711f5fed38a27672864aef23c0cb20f27b"
+   },
+   "level": "exact",
+   "rc": 3,
+   "sha256": "68587464cff31a02139d26c5395045e4fa40af8774138cbc4ee55cbcc4fbb0e1",
+   "tagged": [
+    "[xiryu] Result: INCONCLUSIVE",
+    "[xiryu] Assurance: none (not a verdict)",
+    "[xiryu] Detail: no fair lasso within 1 steps (kernel-certified), but a simple product path of length 1 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.; explicit search ran (3 states, reported VIOLATION); 1-step TV passed (9 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: not a proof (bounded only): no fair lasso of 1 steps (kernel-certified), completeness bound not reached; unmodeled: fair runs needing more than 1 steps, anything not declared in the spec or not modeled by the DSFL"
    ]
   },
@@ -179,6 +221,20 @@
     "[xiryu] Scope: not a proof (bounded only): no fair lasso of 1 steps (kernel-certified), completeness bound not reached; unmodeled: fair runs needing more than 1 steps, anything not declared in the spec or not modeled by the DSFL"
    ]
   },
+  "declarative.cluster#8:cluster_queue_drains_verified": {
+   "files": {
+    "out.xry": "151f48893808b6d9575e896bcf19720cd0edea9a52e8c35915877265a4e003d8"
+   },
+   "level": "exact",
+   "rc": 3,
+   "sha256": "13280bcee161665afa13bfa3e90afeafaef0b9a6f40356863cc01b124e9d6395",
+   "tagged": [
+    "[xiryu] Result: INCONCLUSIVE",
+    "[xiryu] Assurance: none (not a verdict)",
+    "[xiryu] Detail: no fair lasso within 1 steps (kernel-certified), but a simple product path of length 1 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.; explicit search ran (2 states, reported VERIFIED); 1-step TV passed (8 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: not a proof (bounded only): no fair lasso of 1 steps (kernel-certified), completeness bound not reached; unmodeled: fair runs needing more than 1 steps, anything not declared in the spec or not modeled by the DSFL"
+   ]
+  },
   "declarative.cluster#8:cluster_queue_drains_verified#no-emit": {
    "level": "exact",
    "rc": 3,
@@ -187,6 +243,20 @@
     "[xiryu] Result: INCONCLUSIVE",
     "[xiryu] Assurance: none (not a verdict)",
     "[xiryu] Detail: no fair lasso within 1 steps (kernel-certified), but a simple product path of length 1 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.; explicit search ran (2 states, reported VERIFIED); 1-step TV passed (8 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: not a proof (bounded only): no fair lasso of 1 steps (kernel-certified), completeness bound not reached; unmodeled: fair runs needing more than 1 steps, anything not declared in the spec or not modeled by the DSFL"
+   ]
+  },
+  "declarative.cluster#9:cluster_queue_drains_violation": {
+   "files": {
+    "out.xry": "3eeee68a181e1dfbd2d5dabf13c680a9134e48569ee5338f94de4bfa0edaa23b"
+   },
+   "level": "exact",
+   "rc": 3,
+   "sha256": "38f4f8e11c326ae63795bf1919c4c8821695411b3fa83c484bb16dde5642a061",
+   "tagged": [
+    "[xiryu] Result: INCONCLUSIVE",
+    "[xiryu] Assurance: none (not a verdict)",
+    "[xiryu] Detail: no fair lasso within 1 steps (kernel-certified), but a simple product path of length 1 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.; explicit search ran (2 states, reported VIOLATION); 1-step TV passed (7 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: not a proof (bounded only): no fair lasso of 1 steps (kernel-certified), completeness bound not reached; unmodeled: fair runs needing more than 1 steps, anything not declared in the spec or not modeled by the DSFL"
    ]
   },
@@ -199,6 +269,25 @@
     "[xiryu] Assurance: none (not a verdict)",
     "[xiryu] Detail: no fair lasso within 1 steps (kernel-certified), but a simple product path of length 1 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.; explicit search ran (2 states, reported VIOLATION); 1-step TV passed (7 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: not a proof (bounded only): no fair lasso of 1 steps (kernel-certified), completeness bound not reached; unmodeled: fair runs needing more than 1 steps, anything not declared in the spec or not modeled by the DSFL"
+   ]
+  },
+  "declarative.cluster#gate": {
+   "level": "exact",
+   "rc": 0,
+   "sha256": "365d7087448ffb72a9edb51e8cb8a698ba37b705ef848dbe0f86ba93821e4604",
+   "tagged": [
+    "[domain] Checking declarative DSFL 'cluster' (<REPO>/xiryu-forge/declarative_templates/cluster.toml)...",
+    "[domain]   example cluster_quorum_rolling_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (13 states); 1-step TV passed (15 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_quorum_violation: ok (VIOLATION; cross-checked by explicit search (5 states); 1-step TV passed (6 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_single_leader_violation: ok (VIOLATION; cross-checked by explicit search (5 states); 1-step TV passed (6 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_total_outage_violation: ok (VIOLATION; cross-checked by explicit search (4 states); 1-step TV passed (5 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_outbox_no_data_loss_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (7 states); 1-step TV passed (7 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_no_data_loss_violation: ok (VIOLATION; cross-checked by explicit search (4 states); 1-step TV passed (7 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_always_recovers_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (complete LTL, steps=2); cross-checked by explicit search (3 states); 1-step TV passed (11 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_always_recovers_violation: ok (VIOLATION; cross-checked by explicit search (3 states); 1-step TV passed (9 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_queue_drains_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (complete LTL, steps=2); cross-checked by explicit search (2 states); 1-step TV passed (8 obligations kernel-checked in <T>s))",
+    "[domain]   example cluster_queue_drains_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (7 obligations kernel-checked in <T>s))",
+    "[domain] Declarative gate PASSED: cluster (10/10 examples verified with 1-step DRAT TV)"
    ]
   },
   "declarative.config_policy#0:policy_static_all_verified": {
@@ -501,6 +590,20 @@
     "[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
    ]
   },
+  "declarative.order_flow#3:order_liveness_ok": {
+   "files": {
+    "out.xry": "d30feb523954cca9738f683ec6be8741cbc7daae941490402147189999984b7d"
+   },
+   "level": "exact",
+   "rc": 3,
+   "sha256": "1e0528337084be5205cec8202647f5a303b82bf67bb0a3312b734b5960fc92e6",
+   "tagged": [
+    "[xiryu] Result: VACUOUS",
+    "[xiryu] Assurance: none (not a verdict)",
+    "[xiryu] Detail: no fair infinite run (lasso) with 1 transitions exists from init (kernel-certified: VERIFIED (UNSAT)), so nothing was checked against the property and VERIFIED would be meaningless. Causes: fairness that cannot hold on any loop, every run deadlocks, or `steps` too small for a fair loop. Check fair/weak_fair/strong_fair, rule and deadlocks, or increase `steps`.; no fair lasso of exact length 1 (explicit search ran over 3 states and found fair cycles at another period; 1-step TV passed; 8 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: not a proof (nothing checked): no fair infinite run of 1 steps exists; unmodeled: everything: the properties were never evaluated"
+   ]
+  },
   "declarative.order_flow#3:order_liveness_ok#no-emit": {
    "level": "exact",
    "rc": 3,
@@ -524,6 +627,20 @@
     "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
     "[xiryu] Detail: cross-checked by explicit search (3 states); 1-step TV passed (9 obligations kernel-checked in <T>s)",
     "[xiryu] Scope: one fair 3-step lasso in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.order_flow#gate": {
+   "level": "exact",
+   "rc": 0,
+   "sha256": "3eeff4197e1069355e9066c95e79d51c107d818deddea2b94019b44ff3911b8c",
+   "tagged": [
+    "[domain] Checking declarative DSFL 'order_flow' (<REPO>/examples/declarative/order_flow.toml)...",
+    "[domain]   example order_safe_bmc: ok (VERIFIED; VERIFIED UP TO 5 STEPS (BMC); cross-checked by explicit search (4 states); 1-step TV passed (6 obligations kernel-checked in <T>s))",
+    "[domain]   example order_negative_balance_violation: ok (VIOLATION; cross-checked by explicit search (3 states); 1-step TV passed (5 obligations kernel-checked in <T>s))",
+    "[domain]   example order_unsafe_bmc: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example order_liveness_ok: ok (VERIFIED; INFINITE-STEP VERIFIED (complete LTL, steps=3); cross-checked by explicit search (3 states); 1-step TV passed (8 obligations kernel-checked in <T>s))",
+    "[domain]   example order_starvation_lasso: ok (VIOLATION; cross-checked by explicit search (3 states); 1-step TV passed (9 obligations kernel-checked in <T>s))",
+    "[domain] Declarative gate PASSED: order_flow (5/5 examples verified with 1-step DRAT TV)"
    ]
   },
   "declarative.peterson_dsl#0:peterson_mutex_induction": {
@@ -562,6 +679,19 @@
    "sha256": "15a1571d9c877e8341887d5cbfaa7d467c1b365609bcc9bde72f0fea90af4e3a",
    "tagged": [
     "[xiryu] SPEC ERROR: spec.dsl:4: cannot include 'peterson_model.dsl': No such file or directory"
+   ]
+  },
+  "declarative.peterson_dsl#gate": {
+   "level": "exact",
+   "rc": 0,
+   "sha256": "793bc779d76c01978cf21d8f55d577771e5661a02a431bbcce5d7afe0b05b083",
+   "tagged": [
+    "[domain] Checking declarative DSFL 'peterson_dsl' (<REPO>/examples/declarative/peterson_dsl.toml)...",
+    "[domain]   example peterson_mutex_induction: ok (VERIFIED; INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (10 states); 1-step TV passed (9 obligations kernel-checked in <T>s))",
+    "[domain]   example peterson_mutex_violation: ok (VIOLATION; cross-checked by explicit search (4 states); 1-step TV passed (5 obligations kernel-checked in <T>s))",
+    "[domain]   example peterson_starvation_freedom: ok (VERIFIED; INFINITE-STEP VERIFIED (complete LTL, steps=13); cross-checked by explicit search (10 states); 1-step TV passed (18 obligations kernel-checked in <T>s))",
+    "[domain]   example peterson_unfair_starvation: ok (VIOLATION; cross-checked by explicit search (10 states); 1-step TV passed (14 obligations kernel-checked in <T>s))",
+    "[domain] Declarative gate PASSED: peterson_dsl (4/4 examples verified with 1-step DRAT TV)"
    ]
   },
   "declarative.protocol#0:proto_induction_verified": {
@@ -847,5 +977,23 @@
    ]
   }
  },
- "corpus": "declarative"
+ "corpus": "declarative",
+ "updates": [
+  {
+   "added": [
+    "declarative.approval_declarative#4:vacuous_assume",
+    "declarative.cluster#6:cluster_always_recovers_verified",
+    "declarative.cluster#7:cluster_always_recovers_violation",
+    "declarative.cluster#8:cluster_queue_drains_verified",
+    "declarative.cluster#9:cluster_queue_drains_violation",
+    "declarative.cluster#gate",
+    "declarative.order_flow#3:order_liveness_ok",
+    "declarative.order_flow#gate",
+    "declarative.peterson_dsl#gate"
+   ],
+   "changed": [],
+   "reason": "Issue #137 Phase 1b: Rust is canonical; store the cases excluded in Phase 1a only because xiryu.py printed something else",
+   "removed": []
+  }
+ ]
 }

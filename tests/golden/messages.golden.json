@@ -1234,7 +1234,19 @@
    "stderr": "",
    "stdout": "[meta] Domain: config_policy (<REPO>/xiryu-forge/declarative_templates/config_policy.toml)\n[meta] Base spec: VERIFIED (INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (4 states); 1-step TV passed (9 obligations kernel-checked in <T>s))\n[meta] Reachability: skipped (--no-reachability)\n[meta] ASSUME-REQUIRED (review: removing 'assume' exposes VIOLATION \u2014 verify assumption holds in reality): 'cfg.dsl:8: assume cfg_web_replicas == 3  [remove assume]'\n[meta] WARN (survived -> VERIFIED): 'cfg.dsl:8: assume cfg_web_replicas == 3  [degrade cfg_web_replicas: 3 -> 2]'\n[meta] INCONCLUSIVE (mutant -> INCONCLUSIVE; not counted as caught; explicit search saw violation at depth 2; try --depth 2): 'cfg.dsl:10: action drain_pod(p in pods): p.healthy and count(m in pods: m.healthy) > 2 => not next(p.healthy)  [guard -> true]'\n[meta] WARN (survived -> VERIFIED): 'cfg.dsl:10: action drain_pod(p in pods): p.healthy and count(m in pods: m.healthy) > 2 => not next(p.healthy)  [drop guard conjunct: p.healthy]'\n[meta] INCONCLUSIVE (mutant -> INCONCLUSIVE; not counted as caught; explicit search saw violation at depth 2; try --depth 2): 'cfg.dsl:10: action drain_pod(p in pods): p.healthy and count(m in pods: m.healthy) > 2 => not next(p.healthy)  [drop guard conjunct: count(m in pods: m.healthy) > 2]'\n[meta] WARN (survived -> VERIFIED): 'cfg.dsl:11: action start_pod(p in pods): not p.healthy => next(p.healthy)  [guard -> true]'\n[meta] Summary: total=6 caught=0 assume_required=1 survived=3 redundant_allowed=0 vacuous=0 inconclusive=2 reachability_warnings=0\n"
   },
+  "test_rust_meta_parity.RustDeclMetaParityTest.test_existing_peterson_examples#0": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[meta] Domain: peterson_dsl (<REPO>/examples/declarative/peterson_dsl.toml)\n[meta] Base spec: INCONCLUSIVE (no fair lasso within 1 steps (kernel-certified), but a simple product path of length 1 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.; explicit search ran (10 states, reported VERIFIED); 1-step TV passed (18 obligations kernel-checked in <T>s))\n[meta] FAIL: Base spec must be VERIFIED before meta-check.\n"
+  },
   "test_rust_meta_parity.RustDeclMetaParityTest.test_existing_peterson_examples#0#abs-domain": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[meta] Domain: peterson_dsl (<REPO>/examples/declarative/peterson_dsl.toml)\n[meta] Base spec: INCONCLUSIVE (no fair lasso within 1 steps (kernel-certified), but a simple product path of length 1 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.; explicit search ran (10 states, reported VERIFIED); 1-step TV passed (18 obligations kernel-checked in <T>s))\n[meta] FAIL: Base spec must be VERIFIED before meta-check.\n"
+  },
+  "test_rust_meta_parity.RustDeclMetaParityTest.test_existing_peterson_examples#1": {
    "level": "exact",
    "rc": 3,
    "stderr": "",
@@ -1246,9 +1258,27 @@
    "stderr": "",
    "stdout": "[meta] Domain: peterson_dsl (<REPO>/examples/declarative/peterson_dsl.toml)\n[meta] Base spec: INCONCLUSIVE (no fair lasso within 1 steps (kernel-certified), but a simple product path of length 1 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.; explicit search ran (10 states, reported VERIFIED); 1-step TV passed (18 obligations kernel-checked in <T>s))\n[meta] FAIL: Base spec must be VERIFIED before meta-check.\n"
   },
+  "test_rust_meta_parity.RustDeclMetaParityTest.test_existing_peterson_examples#2": {
+   "files": {
+    "py.json": "068a0e7414085054085257bdb2da6967767453b1d26ff2e4d96a6bca33c9c827"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[meta] Domain: peterson_dsl (<REPO>/examples/declarative/peterson_dsl.toml)\n[meta] Base spec: VERIFIED (INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (10 states); 1-step TV passed (9 obligations kernel-checked in <T>s))\n[meta] Reachability: 10 state(s) explored; all 0 declared state(s) and 6 action(s) reachable\n[meta] WARN (survived -> VERIFIED): 'peterson_model.dsl:11: action p0_req:   pc0==idle => next.pc0==wait and next.flag0 and next.turn==1  [guard -> true]'\n[meta] PASS (caught): 'peterson_model.dsl:12: action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit  [guard -> true]'\n[meta] PASS (caught): 'peterson_model.dsl:12: action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit  [drop guard conjunct: pc0==wait]'\n[meta] INCONCLUSIVE (mutant -> INCONCLUSIVE; not counted as caught; explicit search saw violation at depth 3; try --depth 3): 'peterson_model.dsl:12: action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit  [drop guard conjunct: (not flag1 or turn==0)]'\n[meta] WARN (survived -> VERIFIED): 'peterson_model.dsl:13: action p0_exit:  pc0==crit => next.pc0==idle and not next.flag0  [guard -> true]'\n[meta] WARN (survived -> VERIFIED): 'peterson_model.dsl:15: action p1_req:   pc1==idle => next.pc1==wait and next.flag1 and next.turn==0  [guard -> true]'\n[meta] PASS (caught): 'peterson_model.dsl:16: action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit  [guard -> true]'\n[meta] PASS (caught): 'peterson_model.dsl:16: action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit  [drop guard conjunct: pc1==wait]'\n[meta] INCONCLUSIVE (mutant -> INCONCLUSIVE; not counted as caught; explicit search saw violation at depth 3; try --depth 3): 'peterson_model.dsl:16: action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit  [drop guard conjunct: (not flag0 or turn==1)]'\n[meta] WARN (survived -> VERIFIED): 'peterson_model.dsl:17: action p1_exit:  pc1==crit => next.pc1==idle and not next.flag1  [guard -> true]'\n[meta] Summary: total=10 caught=4 assume_required=0 survived=4 redundant_allowed=0 vacuous=0 inconclusive=2 reachability_warnings=0\n[meta] Property strengthening:\n[meta]   PASS (property non-trivial): 'F2 (invariant not (pc0==idle and flag0)) [strengthen conjunct: invariant not (pc0==idle)]'\n[meta]   PASS (property non-trivial): 'F2 (invariant not (pc0==idle and flag0)) [strengthen conjunct: invariant not (flag0)]'\n[meta]   PASS (property non-trivial): 'F3 (invariant not (pc0!=idle and not flag0)) [strengthen conjunct: invariant not (pc0!=idle)]'\n[meta]   PASS (property non-trivial): 'F3 (invariant not (pc0!=idle and not flag0)) [strengthen conjunct: invariant not (not flag0)]'\n[meta]   PASS (property non-trivial): 'F4 (invariant not (pc1==idle and flag1)) [strengthen conjunct: invariant not (pc1==idle)]'\n[meta]   PASS (property non-trivial): 'F4 (invariant not (pc1==idle and flag1)) [strengthen conjunct: invariant not (flag1)]'\n[meta]   PASS (property non-trivial): 'F5 (invariant not (pc1!=idle and not flag1)) [strengthen conjunct: invariant not (pc1!=idle)]'\n[meta]   PASS (property non-trivial): 'F5 (invariant not (pc1!=idle and not flag1)) [strengthen conjunct: invariant not (not flag1)]'\n[meta]   WARN (strengthened -> INCONCLUSIVE): 'F6 (invariant not (pc0==crit and pc1==wait and turn==1)) [strengthen conjunct: invariant not (pc0==crit)]'\n[meta]   PASS (property non-trivial): 'F6 (invariant not (pc0==crit and pc1==wait and turn==1)) [strengthen conjunct: invariant not (pc1==wait)]'\n[meta]   PASS (property non-trivial): 'F6 (invariant not (pc0==crit and pc1==wait and turn==1)) [strengthen conjunct: invariant not (turn==1)]'\n[meta]   WARN (strengthened -> INCONCLUSIVE): 'F7 (invariant not (pc1==crit and pc0==wait and turn==0)) [strengthen conjunct: invariant not (pc1==crit)]'\n[meta]   PASS (property non-trivial): 'F7 (invariant not (pc1==crit and pc0==wait and turn==0)) [strengthen conjunct: invariant not (pc0==wait)]'\n[meta]   PASS (property non-trivial): 'F7 (invariant not (pc1==crit and pc0==wait and turn==0)) [strengthen conjunct: invariant not (turn==0)]'\n[meta] Traceability (Constraint -> Witnessed Violated Requirements):\n[meta]   peterson_model.dsl:12: action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit  [guard -> true]  ->  F3\n[meta]   peterson_model.dsl:12: action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit  [drop guard conjunct: pc0==wait]  ->  F3\n[meta]   peterson_model.dsl:16: action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit  [guard -> true]  ->  F5\n[meta]   peterson_model.dsl:16: action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit  [drop guard conjunct: pc1==wait]  ->  F5\n[meta] Traceability (Requirement -> Witnessed Protecting Constraints & Non-Triviality):\n[meta]   F1 (forbid: critical_exclusion pc0 pc1): non_trivial=not checked; protected_by=[(none)]\n[meta]   F2 (forbid: invariant not (pc0==idle and flag0)): non_trivial=NON-TRIVIAL; protected_by=[(none)]\n[meta]   F3 (forbid: invariant not (pc0!=idle and not flag0)): non_trivial=NON-TRIVIAL; protected_by=[peterson_model.dsl:12: action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit  [guard -> true], peterson_model.dsl:12: action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit  [drop guard conjunct: pc0==wait]]\n[meta]   F4 (forbid: invariant not (pc1==idle and flag1)): non_trivial=NON-TRIVIAL; protected_by=[(none)]\n[meta]   F5 (forbid: invariant not (pc1!=idle and not flag1)): non_trivial=NON-TRIVIAL; protected_by=[peterson_model.dsl:16: action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit  [guard -> true], peterson_model.dsl:16: action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit  [drop guard conjunct: pc1==wait]]\n[meta]   F6 (forbid: invariant not (pc0==crit and pc1==wait and turn==1)): non_trivial=INCONCLUSIVE; protected_by=[(none)]\n[meta]   F7 (forbid: invariant not (pc1==crit and pc0==wait and turn==0)): non_trivial=INCONCLUSIVE; protected_by=[(none)]\n"
+  },
   "test_rust_meta_parity.RustDeclMetaParityTest.test_existing_peterson_examples#2#abs-domain": {
    "files": {
     "py.json": "068a0e7414085054085257bdb2da6967767453b1d26ff2e4d96a6bca33c9c827"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[meta] Domain: peterson_dsl (<REPO>/examples/declarative/peterson_dsl.toml)\n[meta] Base spec: VERIFIED (INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (10 states); 1-step TV passed (9 obligations kernel-checked in <T>s))\n[meta] Reachability: 10 state(s) explored; all 0 declared state(s) and 6 action(s) reachable\n[meta] WARN (survived -> VERIFIED): 'peterson_model.dsl:11: action p0_req:   pc0==idle => next.pc0==wait and next.flag0 and next.turn==1  [guard -> true]'\n[meta] PASS (caught): 'peterson_model.dsl:12: action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit  [guard -> true]'\n[meta] PASS (caught): 'peterson_model.dsl:12: action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit  [drop guard conjunct: pc0==wait]'\n[meta] INCONCLUSIVE (mutant -> INCONCLUSIVE; not counted as caught; explicit search saw violation at depth 3; try --depth 3): 'peterson_model.dsl:12: action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit  [drop guard conjunct: (not flag1 or turn==0)]'\n[meta] WARN (survived -> VERIFIED): 'peterson_model.dsl:13: action p0_exit:  pc0==crit => next.pc0==idle and not next.flag0  [guard -> true]'\n[meta] WARN (survived -> VERIFIED): 'peterson_model.dsl:15: action p1_req:   pc1==idle => next.pc1==wait and next.flag1 and next.turn==0  [guard -> true]'\n[meta] PASS (caught): 'peterson_model.dsl:16: action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit  [guard -> true]'\n[meta] PASS (caught): 'peterson_model.dsl:16: action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit  [drop guard conjunct: pc1==wait]'\n[meta] INCONCLUSIVE (mutant -> INCONCLUSIVE; not counted as caught; explicit search saw violation at depth 3; try --depth 3): 'peterson_model.dsl:16: action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit  [drop guard conjunct: (not flag0 or turn==1)]'\n[meta] WARN (survived -> VERIFIED): 'peterson_model.dsl:17: action p1_exit:  pc1==crit => next.pc1==idle and not next.flag1  [guard -> true]'\n[meta] Summary: total=10 caught=4 assume_required=0 survived=4 redundant_allowed=0 vacuous=0 inconclusive=2 reachability_warnings=0\n[meta] Property strengthening:\n[meta]   PASS (property non-trivial): 'F2 (invariant not (pc0==idle and flag0)) [strengthen conjunct: invariant not (pc0==idle)]'\n[meta]   PASS (property non-trivial): 'F2 (invariant not (pc0==idle and flag0)) [strengthen conjunct: invariant not (flag0)]'\n[meta]   PASS (property non-trivial): 'F3 (invariant not (pc0!=idle and not flag0)) [strengthen conjunct: invariant not (pc0!=idle)]'\n[meta]   PASS (property non-trivial): 'F3 (invariant not (pc0!=idle and not flag0)) [strengthen conjunct: invariant not (not flag0)]'\n[meta]   PASS (property non-trivial): 'F4 (invariant not (pc1==idle and flag1)) [strengthen conjunct: invariant not (pc1==idle)]'\n[meta]   PASS (property non-trivial): 'F4 (invariant not (pc1==idle and flag1)) [strengthen conjunct: invariant not (flag1)]'\n[meta]   PASS (property non-trivial): 'F5 (invariant not (pc1!=idle and not flag1)) [strengthen conjunct: invariant not (pc1!=idle)]'\n[meta]   PASS (property non-trivial): 'F5 (invariant not (pc1!=idle and not flag1)) [strengthen conjunct: invariant not (not flag1)]'\n[meta]   WARN (strengthened -> INCONCLUSIVE): 'F6 (invariant not (pc0==crit and pc1==wait and turn==1)) [strengthen conjunct: invariant not (pc0==crit)]'\n[meta]   PASS (property non-trivial): 'F6 (invariant not (pc0==crit and pc1==wait and turn==1)) [strengthen conjunct: invariant not (pc1==wait)]'\n[meta]   PASS (property non-trivial): 'F6 (invariant not (pc0==crit and pc1==wait and turn==1)) [strengthen conjunct: invariant not (turn==1)]'\n[meta]   WARN (strengthened -> INCONCLUSIVE): 'F7 (invariant not (pc1==crit and pc0==wait and turn==0)) [strengthen conjunct: invariant not (pc1==crit)]'\n[meta]   PASS (property non-trivial): 'F7 (invariant not (pc1==crit and pc0==wait and turn==0)) [strengthen conjunct: invariant not (pc0==wait)]'\n[meta]   PASS (property non-trivial): 'F7 (invariant not (pc1==crit and pc0==wait and turn==0)) [strengthen conjunct: invariant not (turn==0)]'\n[meta] Traceability (Constraint -> Witnessed Violated Requirements):\n[meta]   peterson_model.dsl:12: action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit  [guard -> true]  ->  F3\n[meta]   peterson_model.dsl:12: action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit  [drop guard conjunct: pc0==wait]  ->  F3\n[meta]   peterson_model.dsl:16: action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit  [guard -> true]  ->  F5\n[meta]   peterson_model.dsl:16: action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit  [drop guard conjunct: pc1==wait]  ->  F5\n[meta] Traceability (Requirement -> Witnessed Protecting Constraints & Non-Triviality):\n[meta]   F1 (forbid: critical_exclusion pc0 pc1): non_trivial=not checked; protected_by=[(none)]\n[meta]   F2 (forbid: invariant not (pc0==idle and flag0)): non_trivial=NON-TRIVIAL; protected_by=[(none)]\n[meta]   F3 (forbid: invariant not (pc0!=idle and not flag0)): non_trivial=NON-TRIVIAL; protected_by=[peterson_model.dsl:12: action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit  [guard -> true], peterson_model.dsl:12: action p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit  [drop guard conjunct: pc0==wait]]\n[meta]   F4 (forbid: invariant not (pc1==idle and flag1)): non_trivial=NON-TRIVIAL; protected_by=[(none)]\n[meta]   F5 (forbid: invariant not (pc1!=idle and not flag1)): non_trivial=NON-TRIVIAL; protected_by=[peterson_model.dsl:16: action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit  [guard -> true], peterson_model.dsl:16: action p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit  [drop guard conjunct: pc1==wait]]\n[meta]   F6 (forbid: invariant not (pc0==crit and pc1==wait and turn==1)): non_trivial=INCONCLUSIVE; protected_by=[(none)]\n[meta]   F7 (forbid: invariant not (pc1==crit and pc0==wait and turn==0)): non_trivial=INCONCLUSIVE; protected_by=[(none)]\n"
+  },
+  "test_rust_meta_parity.RustDeclMetaParityTest.test_existing_peterson_examples#3": {
+   "files": {
+    "rs.json": "068a0e7414085054085257bdb2da6967767453b1d26ff2e4d96a6bca33c9c827"
    },
    "level": "exact",
    "rc": 1,
@@ -2106,10 +2136,34 @@
    "stderr": "",
    "stdout": "REFINES\n"
   },
+  "test_rust_refine_parity.NativeRefinementTest.test_exit_code_and_stdout#38": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: refine supports declarative .toml DSFLs: domain \"approval_flow\" is not a declarative domain (missing domain.toml)\n",
+   "stdout": ""
+  },
+  "test_rust_refine_parity.NativeRefinementTest.test_exit_code_and_stdout#39": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: refine supports declarative .toml DSFLs: domain \"approval_flow\" is not a declarative domain (missing domain.toml)\n",
+   "stdout": ""
+  },
   "test_rust_refine_parity.NativeRefinementTest.test_exit_code_and_stdout#4": {
    "level": "tagged",
    "rc": 1,
    "tagged": []
+  },
+  "test_rust_refine_parity.NativeRefinementTest.test_exit_code_and_stdout#40": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: refine supports declarative .toml DSFLs: domain \"approval_flow\" is not a declarative domain (missing domain.toml)\n",
+   "stdout": ""
+  },
+  "test_rust_refine_parity.NativeRefinementTest.test_exit_code_and_stdout#41": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: refine supports declarative .toml DSFLs: unknown domain \"nonexistent_domain_xyz\" (not a `.toml` file or declarative template; declarative `.toml` DSFLs only)\n",
+   "stdout": ""
   },
   "test_rust_refine_parity.NativeRefinementTest.test_exit_code_and_stdout#42": {
    "level": "exact",
@@ -2327,11 +2381,29 @@
    "stderr": "",
    "stdout": "usage: xiryu refine [-h] [--domain DOMAIN_OR_TOML]\n                    [--design-domain DOMAIN_OR_TOML]\n                    [--req-domain DOMAIN_OR_TOML] [--check-deadlock-free]\n                    [--terminal EXPR] [--max-states N] [--check-liveness]\n                    [--liveness-steps N]\n                    design requirements mapping\n\npositional arguments:\n  design\n  requirements\n  mapping\n\noptions:\n  -h, --help            show this help message and exit\n  --domain DOMAIN_OR_TOML\n                        Declarative .toml DSFL for both <design> and\n                        <requirement>\n  --design-domain DOMAIN_OR_TOML\n                        Declarative .toml DSFL for <design> (overrides\n                        --domain)\n  --req-domain DOMAIN_OR_TOML\n                        Declarative .toml DSFL for <requirement> (overrides\n                        --domain)\n  --check-deadlock-free, --check-enabledness\n                        Verify every legal non-terminal design state has a\n                        valid successor (DRAT-certified CEGAR)\n  --terminal EXPR       With --check-deadlock-free, predicate of intentional\n                        terminal design states (repeatable, disjoined)\n  --max-states N        Maximum CEGAR blocking iterations for --check-\n                        deadlock-free (default: 50000)\n  --check-liveness      Verify pullback LTL (eventually / always_eventually)\n                        liveness via ltl_complete\n  --liveness-steps N    Maximum unrolling steps for --check-liveness pullback\n                        LTL check\n"
   },
+  "test_rust_refine_parity.NativeRefinementTest.test_options_and_help#2": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: argument --domain: expected one argument\n",
+   "stdout": ""
+  },
+  "test_rust_refine_parity.NativeRefinementTest.test_options_and_help#3": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: argument --max-states: invalid int value: \"bad\"\n",
+   "stdout": ""
+  },
   "test_rust_refine_parity.NativeRefinementTest.test_options_and_help#4": {
    "level": "exact",
    "rc": 0,
    "stderr": "",
    "stdout": "REFINES\n"
+  },
+  "test_rust_refine_parity.NativeRefinementTest.test_options_and_help#5": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: argument --max-states: invalid int value: \"1__0\"\n",
+   "stdout": ""
   },
   "test_rust_tt_bridge_parity.RustTtBridgeParityTest.test_bounded_nat_arithmetic_and_counterexample#0": {
    "files": {
@@ -2705,6 +2777,12 @@
    "stderr": "",
    "stdout": "[meta] Base spec: VERIFIED\n[meta] PASS (caught): 'policy.xry:8: rule not (is_guest and is_admin)'\n[meta] PASS (caught): 'policy.xry:9: rule can_delete_db -> is_admin'\n"
   },
+  "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_domain_help_explains_cache#0": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "usage: xiryu domain verify [-h] [--emit-xry PATH] [--auto-steps [MAX]] [-v] [--no-cache] [--full-trace] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] name spec [spec ...]\n"
+  },
   "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_prove_extract_sql_extract_and_init_parity#0": {
    "level": "exact",
    "rc": 0,
@@ -2765,6 +2843,42 @@
    "stderr": "[xiryu] ERROR: xiryu-tt stopped without a verdict (exit 2): ERROR: no definitions to check (no verdict)\n",
    "stdout": ""
   },
+  "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_prove_extract_sql_extract_and_init_parity#6": {
+   "files": {
+    "rs_workflow.toml": "489499d822b95818400075e8f7d89a320a03d343ea598a9e30eaf69ba58aa8b4"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[domain-init] Wrote starter declarative DSFL to <TMP>/rs_workflow.toml\n[domain-init] Next: xiryu domain check <TMP>/rs_workflow.toml\n"
+  },
+  "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_prove_extract_sql_extract_and_init_parity#7": {
+   "files": {
+    "rs_state_machine.toml": "3dff1ced885344b1865ae3213d21185ad9980193a415122c675a9dbca057f91c"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[domain-init] Wrote starter declarative DSFL to <TMP>/rs_state_machine.toml\n[domain-init] Next: xiryu domain check <TMP>/rs_state_machine.toml\n"
+  },
+  "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_prove_extract_sql_extract_and_init_parity#8": {
+   "files": {
+    "rs_protocol.toml": "fb920c77050d245aa98546531c16ba6eb69a2d8efff71a9aa03f5890d82f593c"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[domain-init] Wrote starter declarative DSFL to <TMP>/rs_protocol.toml\n[domain-init] Next: xiryu domain check <TMP>/rs_protocol.toml\n"
+  },
+  "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_prove_extract_sql_extract_and_init_parity#9": {
+   "files": {
+    "rs_db_migration.toml": "b21df9e68f72864ee76c4573a6d33c0f0eb2ef85f04ce09e1076aa8c6fc07f84"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[domain-init] Wrote starter declarative DSFL to <TMP>/rs_db_migration.toml\n[domain-init] Next: xiryu domain check <TMP>/rs_db_migration.toml\n"
+  },
   "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_version_and_core_check_modes_and_auto_steps_parity#0": {
    "level": "exact",
    "rc": 0,
@@ -2814,5 +2928,30 @@
    "stdout": "=== <TMP>/ver.xry ===\n[xiryu] Result: VERIFIED\n[xiryu] Detail: VERIFIED UP TO 2 STEPS (BMC)\n[xiryu] Scope: bounded: runs of <= 2 steps from init (BMC, kernel-certified), not a proof beyond 2 steps; unmodeled: runs longer than 2 steps, anything not declared in the spec\n=== <TMP>/viol.xry ===\n[xiryu] Result: VIOLATION\nCounterexample Trace: [diff: Step 0 is the full state, later steps list only changed variables, !v = v became false; --full-trace for full states]\n               Step 0: (none)\n               Step 1: a\n[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n=== <TMP>/bad.xry ===\n[xiryu] SPEC ERROR: bad.xry:1: Unknown mode 'bogus' (expected one of: bmc, induction, ltl, ltl_complete)\n[xiryu] Summary: exit 0 VERIFIED: <TMP>/ver.xry\n[xiryu] Summary: exit 1 VIOLATION: <TMP>/viol.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/bad.xry\n"
   }
  },
- "corpus": "messages"
+ "corpus": "messages",
+ "updates": [
+  {
+   "added": [
+    "test_rust_meta_parity.RustDeclMetaParityTest.test_existing_peterson_examples#0",
+    "test_rust_meta_parity.RustDeclMetaParityTest.test_existing_peterson_examples#1",
+    "test_rust_meta_parity.RustDeclMetaParityTest.test_existing_peterson_examples#2",
+    "test_rust_meta_parity.RustDeclMetaParityTest.test_existing_peterson_examples#3",
+    "test_rust_refine_parity.NativeRefinementTest.test_exit_code_and_stdout#38",
+    "test_rust_refine_parity.NativeRefinementTest.test_exit_code_and_stdout#39",
+    "test_rust_refine_parity.NativeRefinementTest.test_exit_code_and_stdout#40",
+    "test_rust_refine_parity.NativeRefinementTest.test_exit_code_and_stdout#41",
+    "test_rust_refine_parity.NativeRefinementTest.test_options_and_help#2",
+    "test_rust_refine_parity.NativeRefinementTest.test_options_and_help#3",
+    "test_rust_refine_parity.NativeRefinementTest.test_options_and_help#5",
+    "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_domain_help_explains_cache#0",
+    "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_prove_extract_sql_extract_and_init_parity#6",
+    "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_prove_extract_sql_extract_and_init_parity#7",
+    "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_prove_extract_sql_extract_and_init_parity#8",
+    "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_prove_extract_sql_extract_and_init_parity#9"
+   ],
+   "changed": [],
+   "reason": "Issue #137 Phase 1b: Rust is canonical; store the cases excluded in Phase 1a only because xiryu.py printed something else",
+   "removed": []
+  }
+ ]
 }

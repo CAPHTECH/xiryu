@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Golden outputs of the native `xiryu` binary (Issue #137, Phase 1a).
+"""Golden outputs of the native `xiryu` binary (Issue #137, Phases 1a and 1b).
 
-The goldens freeze what the native binary prints today, while `xiryu.py` (with the Rust forge and
-with the pure-Python forge) still agrees with it, so that later phases can delete the Python
-implementation and keep a regression net that does not need a second implementation.
+The goldens froze what the native binary printed in Phase 1a, when `xiryu.py` (with the Rust forge
+and with the pure-Python forge) still agreed with it byte for byte. The Rust implementation is now
+canonical (Phase 1b): there is no second implementation to compare against, so a golden changes
+only through a deliberate, reviewed `--update` (see tests/golden/README.md).
 
 Files (all under tests/golden/):
 - `<corpus>.cases.json`: the inputs. Each case is an argv for the native binary, the files it
@@ -11,15 +12,15 @@ Files (all under tests/golden/):
   argv are written `{TMP}` (that directory) or `{REPO}` (the checkout).
 - `<corpus>.golden.json`: what the native binary printed, per case.
 
-What a golden holds depends on how stable the output is. At harvest each case is run twice
+What a golden holds depends on how stable the output is. At `--update` each case is run twice
 natively: once with the normal CaDiCaL and once with a CaDiCaL that searches differently
 (`--phase=0 --lucky=0`, which gives other models). The level stored is the finest one on which
-the two runs agree:
+the two runs agree (the same at `--update`):
 - `exact`: exit code, stdout and stderr (normalized, see `normalize`);
 - `tagged`: exit code and the lines that start with `[` (`[xiryu] Result: ...`, `[structure] ...`):
   the verdict and summary lines without a solver-chosen counterexample trace;
 - `rc`: exit code only.
-A case whose exit code changes between the two runs is not stored (it is listed at harvest).
+A case whose exit code changes between the two runs is not stored (it is listed by `--update`).
 
 Corpora marked `text` store stdout/stderr verbatim; the others ("broad" corpora) store the tagged
 lines verbatim and a SHA-256 of the full normalized output (when the level is `exact`). Files the
@@ -34,14 +35,14 @@ Normalization (also applied in check mode, so it is the same on every OS):
 
 Usage:
     python3 tests/golden/regen.py                 # check mode (what tests/test_golden.py runs)
-    python3 tests/golden/regen.py --harvest       # rewrite the goldens; refuses on any disagreement
-    python3 tests/golden/regen.py --corpus messages --harvest
-Harvest runs every case natively (twice) and through `xiryu.py` with `XIRYU_REQUIRE_RUST_FORGE=1`
-and with `XIRYU_NO_RUST_FORGE=1`, and writes a golden only if all three print the same normalized
-exit code, stdout and stderr (and files written). If any case differs, nothing is written for that
-corpus: the disagreements are listed and the command exits 1. A disagreement is resolved by fixing
-the implementation or by moving the case to the `excluded` map of `<corpus>.cases.json` with the
-reason; excluded cases are never run. Harvest needs a POSIX system (the perturbed-solver wrapper is a shell script).
+    python3 tests/golden/regen.py --corpus messages --update --reason "Issue #N: <why the output changes>"
+`--update` runs every case of the corpus natively (twice, as above), lists every case whose stored
+golden changes (added, removed, changed) and rewrites `<corpus>.golden.json`, appending
+`{"reason", "added", "removed", "changed"}` to its `updates` list so that the reason is reviewed
+together with the diff. It refuses (writes nothing for that corpus, exit 1) if a case's exit code
+changes under the perturbed solver. A case that cannot be stored is moved to the `excluded` map of
+`<corpus>.cases.json` with the reason; excluded cases are never run. `--update` needs a POSIX system
+(the perturbed-solver wrapper is a shell script).
 """
 from __future__ import annotations
 
@@ -77,7 +78,6 @@ CORPORA = {
 LEVELS = ("exact", "tagged", "rc")
 TIMEOUT = 300
 _TIMING = re.compile(r"\b\d+\.\d+s\b")
-_FORGE_ENV = ("XIRYU_NO_RUST_FORGE", "XIRYU_REQUIRE_RUST_FORGE")
 _INPUT_MTIME = 1_000_000_000  # inputs are dated 2001; any file with another mtime was written by the command
 
 
@@ -174,15 +174,14 @@ def _snapshot(tmp: Path) -> dict[str, bytes]:
     return out
 
 
-def run_case(case: dict, cmd: list[str], env_extra: dict[str, str] | None = None,
-             drop_env: tuple[str, ...] = ()) -> dict:
+def run_case(case: dict, cmd: list[str], env_extra: dict[str, str] | None = None) -> dict:
     """Run `cmd + argv` for `case` in a fresh directory. Returns rc, normalized stdout/stderr and
     the normalized text of every file the command created or changed."""
     with tempfile.TemporaryDirectory(prefix="xiryu-golden-") as td, \
             tempfile.TemporaryDirectory(prefix="xiryu-golden-cache-") as cache:
         tmp = Path(td)
         _write_inputs(case, tmp)
-        env = {k: v for k, v in os.environ.items() if k not in drop_env}
+        env = dict(os.environ)
         env["XIRYU_CACHE_DIR"] = cache
         env.update(env_extra or {})
         cwd = Path(_subst(case.get("cwd", "{TMP}"), tmp))
@@ -305,7 +304,7 @@ def check_corpus(corpus: str, native: Path | None = None, jobs: int | None = Non
     return problems
 
 
-# --------------------------------------------------------------------------- harvest mode
+# --------------------------------------------------------------------------- update mode
 
 _PERTURB = """#!/bin/sh
 for a in "$@"; do case "$a" in --version|--build|-h|--help) exec "{real}" "$@";; esac; done
@@ -316,73 +315,89 @@ exec "{real}" --phase=0 --lucky=0 "$@"
 def _perturbed_cadical(workdir: Path) -> Path:
     real = os.environ.get("XIRYU_CADICAL") or shutil.which("cadical")
     if not real:
-        raise FileNotFoundError("harvest needs CaDiCaL (XIRYU_CADICAL or `cadical` on PATH)")
+        raise FileNotFoundError("--update needs CaDiCaL (XIRYU_CADICAL or `cadical` on PATH)")
     wrapper = workdir / "cadical"
     wrapper.write_text(_PERTURB.format(real=os.path.abspath(real)), encoding="utf-8")
     wrapper.chmod(0o755)
     return wrapper
 
 
-def _full(out: dict) -> tuple:
-    return out["rc"], out["stdout"], out["stderr"], out["files"]
-
-
-def harvest_corpus(corpus: str, native: Path | None = None, jobs: int | None = None) -> tuple[dict, list[str]]:
-    """Returns (golden document, disagreements). The golden holds only cases on which native,
-    xiryu.py (Rust forge) and xiryu.py (pure-Python forge) agree byte for byte (normalized)."""
+def update_corpus(corpus: str, native: Path | None = None, jobs: int | None = None) -> tuple[dict, list[str]]:
+    """Returns (new golden cases, problems): every case of `corpus` run natively with the normal and the
+    perturbed CaDiCaL, stored at the finest level on which the two runs agree."""
     if os.name == "nt":
-        raise SystemExit("harvest runs on POSIX only (see the module docstring)")
+        raise SystemExit("--update runs on POSIX only (see the module docstring)")
     native = native or find_native_xiryu()
     text = CORPORA[corpus]
     cases = load_cases(corpus)
-    py = [sys.executable, str(XIRYU_PY)]
     with tempfile.TemporaryDirectory(prefix="xiryu-golden-perturb-") as wd:
         pert = {"XIRYU_CADICAL": str(_perturbed_cadical(Path(wd)))}
 
         def one(case: dict):
             n1 = run_case(case, [str(native)])
             n2 = run_case(case, [str(native)], pert)
-            prs = run_case(case, py, {"XIRYU_REQUIRE_RUST_FORGE": "1"}, drop_env=_FORGE_ENV)
-            ppy = run_case(case, py, {"XIRYU_NO_RUST_FORGE": "1"}, drop_env=_FORGE_ENV)
-            disagree = []
-            for name, other in (("xiryu.py (Rust forge)", prs), ("xiryu.py (Python forge)", ppy)):
-                if _full(other) != _full(n1):
-                    disagree.append(_describe(f"{case['id']}: native vs {name}", project(n1, "exact", True),
-                                              project(other, "exact", True), ("native", "xiryu.py")))
             level = next((lv for lv in LEVELS if project(n1, lv, text) == project(n2, lv, text)), None)
-            return case["id"], n1, level, disagree
+            return case["id"], n1, level
 
         results = _pmap(one, cases, jobs or default_jobs())
-    doc = {"corpus": corpus, "cases": {}}
-    problems = []
-    for cid, n1, level, disagree in results:
-        if disagree:
-            problems += disagree
-        elif level is None:
+    new, problems = {}, []
+    for cid, n1, level in results:
+        if level is None:
             problems.append(f"--- {cid}: exit code changes with a perturbed solver")
         else:
-            doc["cases"][cid] = project(n1, level, text)
-    return doc, problems
+            new[cid] = project(n1, level, text)
+    return new, problems
+
+
+def apply_update(corpus: str, new: dict, reason: str) -> dict:
+    """The golden document for `corpus` with its cases replaced by `new` and the change recorded."""
+    try:
+        doc = load_golden(corpus)
+    except FileNotFoundError:
+        doc = {"corpus": corpus, "cases": {}}
+    old = doc.get("cases", {})
+    entry = {
+        "reason": reason,
+        "added": sorted(set(new) - set(old)),
+        "removed": sorted(set(old) - set(new)),
+        "changed": sorted(cid for cid in set(new) & set(old) if new[cid] != old[cid]),
+    }
+    out = {"corpus": corpus, "cases": new, "updates": [*doc.get("updates", []), entry]}
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--harvest", action="store_true", help="rewrite the goldens (refuses on any disagreement)")
+    ap.add_argument("--update", action="store_true",
+                    help="rewrite the goldens from the native binary (needs --reason; see tests/golden/README.md)")
+    ap.add_argument("--reason", default=None, help="why the output changes (recorded in the golden file)")
     ap.add_argument("--corpus", action="append", choices=sorted(CORPORA), help="limit to these corpora")
     ap.add_argument("-j", "--jobs", type=int, default=None)
     args = ap.parse_args(argv)
+    if args.update and not (args.reason or "").strip():
+        ap.error("--update needs --reason \"...\" (why the native output changes)")
+    if args.reason is not None and not args.update:
+        ap.error("--reason only goes with --update")
     corpora = args.corpus or list(CORPORA)
     rc = 0
     for corpus in corpora:
-        if args.harvest:
-            doc, problems = harvest_corpus(corpus, jobs=args.jobs)
-            levels = {lv: sum(1 for r in doc["cases"].values() if r["level"] == lv) for lv in LEVELS}
-            print(f"[golden] {corpus}: {len(doc['cases'])} cases {levels}")
+        if args.update:
+            new, problems = update_corpus(corpus, jobs=args.jobs)
             if problems:
                 rc = 1
                 print("\n".join(problems))
-                print(f"[golden] {corpus}: NOT written ({len(problems)} disagreements)")
+                print(f"[golden] {corpus}: NOT written ({len(problems)} unstable cases)")
                 continue
+            doc = apply_update(corpus, new, args.reason.strip())
+            entry = doc["updates"][-1]
+            if not (entry["added"] or entry["removed"] or entry["changed"]):
+                print(f"[golden] {corpus}: unchanged ({len(new)} cases), not written")
+                continue
+            for key in ("added", "removed", "changed"):
+                for cid in entry[key]:
+                    print(f"[golden] {corpus}: {key} {cid}")
+            levels = {lv: sum(1 for r in new.values() if r["level"] == lv) for lv in LEVELS}
+            print(f"[golden] {corpus}: {len(new)} cases {levels}; written")
             dump_json(GOLDEN_DIR / f"{corpus}.golden.json", doc)
         else:
             problems = check_corpus(corpus, jobs=args.jobs)

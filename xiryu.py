@@ -972,6 +972,13 @@ def main() -> None:
     except XiryuError as e:
         print(f"[xiryu] ERROR: {_one_line(e)}", file=sys.stderr)
         sys.exit(2)
+    except (MemoryError, RecursionError) as e:
+        # Fail closed (Issue #137): running out of memory or recursion depth anywhere in a command
+        # (`check --json`, `trace`, `conformance`, ...) is no verdict, so exit 2, never Python's exit 1.
+        detail = _one_line(e)
+        print(f"[xiryu] ERROR: aborted ({type(e).__name__}{': ' + detail if detail else ''}); no verdict",
+              file=sys.stderr, flush=True)
+        sys.exit(2)
 
 
 # A second SIGINT this soon after the first is taken as the same interrupt delivered twice: Ctrl-C reaches the

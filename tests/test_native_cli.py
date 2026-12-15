@@ -1,6 +1,13 @@
-"""Differential A/B parity & zero-Python standalone tests for the unified `xiryu` Rust CLI."""
+"""The unified native `xiryu` CLI: zero-Python standalone runs, the untrusted-cwd boundary, and `.xry`
+maps / quantifiers / structure / generation results with their expected values written down.
+
+Until Issue #137 Phase 1b these tests compared the native binary with `xiryu.py` (with and without the
+Rust forge) byte for byte. Rust is canonical now: the byte-exact outputs of those runs are the goldens
+in `tests/golden/` (corpora messages, maps, quantifiers), and this file keeps every assertion that
+pins a value (exit codes, messages, refusal sets, generated files) against the native binary alone."""
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -39,10 +46,9 @@ def _find_native_xiryu() -> Path:
 
 def _run_raw(cmd: list[str], *, stdin_text: str | None, cwd: Path, env: dict[str, str], timeout: int,
              preexec_fn=None) -> subprocess.CompletedProcess[str]:
-    """Run `cmd` and decode its output as UTF-8 without translating newlines, so that a parity
-    comparison sees every byte (`text=True` would read `\r\n` as `\n`). On Windows, Python's text
-    stdout writes `\r\n` where the native binary writes `\n` (a platform convention, not a message
-    difference), so there the output is read as `text=True` reads it."""
+    """Run `cmd` and decode its output as UTF-8 without translating newlines, so that a comparison
+    sees every byte (`text=True` would read `\r\n` as `\n`). On Windows the output is read as
+    `text=True` reads it (a platform convention, not a message difference)."""
     p = subprocess.run(
         cmd,
         cwd=str(cwd),
@@ -56,12 +62,6 @@ def _run_raw(cmd: list[str], *, stdin_text: str | None, cwd: Path, env: dict[str
     if os.name == "nt":
         out, err = (x.replace("\r\n", "\n").replace("\r", "\n") for x in (out, err))
     return subprocess.CompletedProcess(p.args, p.returncode, out, err)
-
-
-def _run_py(args: list[str], *, stdin_text: str | None = None, cwd: Path = REPO) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "XIRYU_REQUIRE_RUST_FORGE": "1"}
-    env.pop("XIRYU_NO_RUST_FORGE", None)
-    return _run_raw([sys.executable, str(XIRYU_PY), *args], stdin_text=stdin_text, cwd=cwd, env=env, timeout=60)
 
 
 def _run_rs(
@@ -78,167 +78,55 @@ def _run_rs(
                     preexec_fn=preexec_fn)
 
 
-class RustXiryuCliParityTest(unittest.TestCase):
-    def _assert_cli_parity(
-        self,
-        args: list[str],
-        *,
-        stdin_text: str | None = None,
-        exact_stdout: bool = True,
-    ) -> tuple[subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]]:
-        rs_bin = _find_native_xiryu()
-        py = _run_py(args, stdin_text=stdin_text)
-        rs = _run_rs(rs_bin, args, stdin_text=stdin_text)
-        self.assertEqual(
-            rs.returncode,
-            py.returncode,
-            f"exit mismatch for {args!r}\nPY stdout:\n{py.stdout}\nPY stderr:\n{py.stderr}\nRS stdout:\n{rs.stdout}\nRS stderr:\n{rs.stderr}",
-        )
-        if exact_stdout:
-            self.assertEqual(rs.stdout, py.stdout, f"stdout mismatch for {args!r}")
-        return py, rs
+_INIT_HEADERS = {  # `domain init --template T --name dom_T`: the generated TOML starts with these lines
+    t: f'[domain]\nname = "dom_{t}"\nextends = "{t}"\n' for t in ("workflow", "state_machine", "protocol", "db_migration")
+}
+_INIT_SHA256 = {  # sha256 of each whole generated file (the native output as of Issue #137 P1b)
+    'workflow': '489499d822b95818400075e8f7d89a320a03d343ea598a9e30eaf69ba58aa8b4',
+    'state_machine': '3dff1ced885344b1865ae3213d21185ad9980193a415122c675a9dbca057f91c',
+    'protocol': 'fb920c77050d245aa98546531c16ba6eb69a2d8efff71a9aa03f5890d82f593c',
+    'db_migration': 'b21df9e68f72864ee76c4573a6d33c0f0eb2ef85f04ce09e1076aa8c6fc07f84',
+}
 
-    def test_version_and_core_check_modes_and_auto_steps_parity(self) -> None:
-        self._assert_cli_parity(["--version"])
-        with tempfile.TemporaryDirectory() as td:
-            td_path = Path(td)
-            ver_xry = td_path / "ver.xry"
-            ver_xry.write_text("mode bmc\nsteps 2\nvar a\ninit not a\ntrans not next.a\nforbid a\n", encoding="utf-8")
-            viol_xry = td_path / "viol.xry"
-            viol_xry.write_text("mode bmc\nsteps 2\nvar a\ninit not a\ntrans next.a\nforbid a\n", encoding="utf-8")
-            inc_xry = td_path / "inc.xry"
-            inc_xry.write_text(
-                "mode induction\nsteps 1\nvar a\nvar b\ninit not a and not b\ntrans next.a == a and next.b == b\nforbid a and not b\n",
-                encoding="utf-8",
-            )
-            vac_xry = td_path / "vac.xry"
-            vac_xry.write_text("mode bmc\nsteps 1\nvar a\ninit a\nrule not a\nforbid a\n", encoding="utf-8")
-            bad_xry = td_path / "bad.xry"
-            bad_xry.write_text("mode bogus\nsteps 1\nvar a\n", encoding="utf-8")
+# `domain new tdom --declarative` with the mock LLM below writes exactly this file.
+_DOMAIN_NEW_TOML = (
+    '[domain]\n'
+    'name = "tdom"\n'
+    'extends = "state_machine"\n'
+    '[[examples]]\n'
+    'name = "ok"\n'
+    'expect = "VERIFIED"\n'
+    'spec = "mode induction\\nsteps 1\\nstates s0, s1\\ninitial s0\\nforbid state == s1"\n'
+    '[[examples]]\n'
+    'name = "bad"\n'
+    'expect = "VIOLATION"\n'
+    'spec = "mode bmc\\nsteps 2\\nstates s0, s1\\ninitial s0\\ntransition go: s0 -> s1\\nforbid state == s1"\n'
+)
 
-            for p in (ver_xry, viol_xry, inc_xry, vac_xry, bad_xry):
-                self._assert_cli_parity(["check", str(p)])
 
-            self._assert_cli_parity(["check", "--auto-steps", "3", str(inc_xry)])
-            self._assert_cli_parity(["check", str(ver_xry), str(viol_xry), str(bad_xry)])
+class NativeCliTest(unittest.TestCase):
+    """Generation commands whose output files were compared with xiryu.py's (not in the goldens: their argv
+    names this Python, or their stdout differs by design), and the standalone / untrusted-cwd boundary."""
 
-    def test_declarative_check_verify_gate_and_meta_parity(self) -> None:
+    def test_domain_init_templates(self) -> None:
         rs_bin = _find_native_xiryu()
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
-            safe_dsl = td_path / "safe.dsl"
-            safe_dsl.write_text(
-                textwrap.dedent(
-                    """\
-                    mode bmc
-                    horizon 4
-                    states draft, reviewed, done
-                    initial draft
-                    roles author, reviewer
-                    flags approved
-                    transition approve: draft -> reviewed by reviewer set approved
-                    transition finish: reviewed -> done by author when approved
-                    forbid state == done and not approved
-                    """
-                ),
-                encoding="utf-8",
-            )
-            unsafe_dsl = td_path / "unsafe.dsl"
-            unsafe_dsl.write_text(
-                textwrap.dedent(
-                    """\
-                    mode bmc
-                    horizon 3
-                    states draft, done
-                    initial draft
-                    roles author
-                    flags approved
-                    transition skip: draft -> done by author
-                    forbid state == done and not approved
-                    """
-                ),
-                encoding="utf-8",
-            )
-            out_xry_py = td_path / "py.xry"
-            out_xry_rs = td_path / "rs.xry"
-            py_chk = _run_py(["check", "--domain", "workflow", "--emit-xry", str(out_xry_py), str(safe_dsl)])
-            rs_chk = _run_rs(rs_bin, ["check", "--domain", "workflow", "--emit-xry", str(out_xry_rs), str(safe_dsl)])
-            self.assertEqual(rs_chk.returncode, 0, rs_chk.stderr)
-            self.assertEqual(rs_chk.returncode, py_chk.returncode)
-            norm = lambda s: re.sub(r"\bin \d+\.\d+s\b", "in TIME", s)
-            self.assertEqual(norm(rs_chk.stdout), norm(py_chk.stdout))
-            self.assertEqual(out_xry_rs.read_text(encoding="utf-8"), out_xry_py.read_text(encoding="utf-8"))
+            for tmpl in _INIT_HEADERS:
+                with self.subTest(template=tmpl):
+                    out = td_path / f"{tmpl}.toml"
+                    p = _run_rs(rs_bin, ["domain", "init", str(out), "--template", tmpl, "--name", f"dom_{tmpl}"])
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    self.assertIn(f"[domain-init] Next: xiryu domain check {out}", p.stdout.splitlines())
+                    data = out.read_bytes()
+                    self.assertTrue(data.decode("utf-8").startswith(_INIT_HEADERS[tmpl]), data[:200])
+                    self.assertEqual(hashlib.sha256(data).hexdigest(), _INIT_SHA256[tmpl])
+                    gate = _run_rs(rs_bin, ["domain", "check", str(out)])
+                    self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+            again = _run_rs(rs_bin, ["domain", "init", str(td_path / "workflow.toml")])
+            self.assertEqual(again.returncode, 2, again.stdout + again.stderr)
 
-            py_v, rs_v = self._assert_cli_parity(
-                ["domain", "verify", "workflow", str(safe_dsl), str(unsafe_dsl)],
-                exact_stdout=False,
-            )
-            self.assertEqual(norm(rs_v.stdout), norm(py_v.stdout))
-            self._assert_cli_parity(["domain", "check", "state_machine"], exact_stdout=False)
-            self._assert_cli_parity(["meta", "--domain", "workflow", "--strict", str(safe_dsl)], exact_stdout=False)
-            self._assert_cli_parity(
-                ["meta", str(REPO / "examples/poc_rbac/policy.xry")],
-                exact_stdout=False,
-            )
-
-    def test_domain_help_explains_cache(self) -> None:
-        p = _run_py(["domain", "--help"])
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("cached", p.stdout)
-        p = _run_py(["domain", "verify", "--help"])
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("--no-cache", p.stdout)
-        self.assertNotIn("live gate summary", p.stdout)
-
-    def test_prove_extract_sql_extract_and_init_parity(self) -> None:
-        rs_bin = _find_native_xiryu()
-        self._assert_cli_parity(["prove", "--equiv", "p -> q", "not p or q"])
-        self._assert_cli_parity(["prove", "--implies", "p", "q"])
-        self._assert_cli_parity(["prove", str(REPO / "tests/fixtures/tt_true_equation.xrytt")])
-        self._assert_cli_parity(["prove", str(REPO / "tests/fixtures/tt_false_equation.xrytt")])
-        # #74: a proof with no definition is ERROR (exit 2, no verdict) in both CLIs
-        with tempfile.TemporaryDirectory() as td:
-            empty = Path(td) / "empty.xrytt"
-            empty.write_text("; no theorem\n", encoding="utf-8")
-            py, rs = self._assert_cli_parity(["prove", str(empty)])
-            self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
-            self.assertEqual(rs.stdout, "")
-            self.assertEqual(rs.stderr, py.stderr)
-            self.assertIn("no definitions to check (no verdict)", rs.stderr)
-        if sys.platform != "win32":
-            py, rs = self._assert_cli_parity(["prove", "/dev/stdin"], stdin_text="")
-            self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
-            self.assertEqual(rs.stderr, py.stderr)
-
-        # domain init across all 4 starter templates + overwrite failure
-        with tempfile.TemporaryDirectory() as td:
-            td_path = Path(td)
-            for tmpl in ("workflow", "state_machine", "protocol", "db_migration"):
-                py_out = td_path / f"py_{tmpl}.toml"
-                rs_out = td_path / f"rs_{tmpl}.toml"
-                p1 = _run_py(["domain", "init", str(py_out), "--template", tmpl, "--name", f"dom_{tmpl}"])
-                p2 = _run_rs(rs_bin, ["domain", "init", str(rs_out), "--template", tmpl, "--name", f"dom_{tmpl}"])
-                self.assertEqual(p1.returncode, 0, p1.stderr)
-                self.assertEqual(p2.returncode, 0, p2.stderr)
-                self.assertIn(f"[domain-init] Next: python3 xiryu.py domain check {py_out}", p1.stdout.splitlines())
-                self.assertIn(f"[domain-init] Next: xiryu domain check {rs_out}", p2.stdout.splitlines())
-                self.assertEqual(rs_out.read_text(encoding="utf-8"), py_out.read_text(encoding="utf-8"))
-            self._assert_cli_parity(["domain", "init", str(td_path / "rs_workflow.toml")], exact_stdout=False)
-
-        # domain extract + domain sql-extract (file + stdin)
-        k8s_manifest = (REPO / "examples/infra/fixtures/k8s_deploy_safe.yml").read_text(encoding="utf-8") + "\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm1\n"
-        py_ext, rs_ext = self._assert_cli_parity(
-            ["domain", "extract", "auto", "-", "--emit-pools", "--ignore-kind", "ConfigMap"],
-            stdin_text=k8s_manifest,
-        )
-        self.assertEqual(rs_ext.stderr, py_ext.stderr)
-        self._assert_cli_parity(["domain", "extract", "auto", str(REPO / "examples/infra/fixtures/tf_plan_unsafe.json")])
-        self._assert_cli_parity(
-            ["domain", "sql-extract", "--dialect", "postgres", "-"],
-            stdin_text="CREATE TABLE items (id INT PRIMARY KEY, body TEXT NOT NULL);\n",
-        )
-
-    def test_forge_and_domain_new_declarative_parity(self) -> None:
+    def test_forge_and_domain_new_declarative(self) -> None:
         rs_bin = _find_native_xiryu()
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
@@ -251,13 +139,12 @@ class RustXiryuCliParityTest(unittest.TestCase):
                 encoding="utf-8",
             )
             llm_cmd = f'"{sys.executable}" "{llm_xry}"'
-            py_xry = td_path / "py_gen.xry"
             rs_xry = td_path / "rs_gen.xry"
-            p1 = _run_py(["forge", str(req), "-o", str(py_xry), "--llm-cmd", llm_cmd])
             p2 = _run_rs(rs_bin, ["forge", str(req), "-o", str(rs_xry), "--llm-cmd", llm_cmd])
-            self.assertEqual(p1.returncode, 0, p1.stderr)
             self.assertEqual(p2.returncode, 0, p2.stderr)
-            self.assertEqual(rs_xry.read_text(encoding="utf-8"), py_xry.read_text(encoding="utf-8"))
+            self.assertEqual(rs_xry.read_text(encoding="utf-8"),
+                             "mode bmc\nsteps 1\nvar a\ninit not a\ntrans not next.a\nforbid a\n")
+            self.assertIn("[xiryu] Result: VERIFIED", p2.stdout)
 
             llm_toml = td_path / "mock_toml.py"
             llm_toml.write_text(
@@ -279,14 +166,11 @@ class RustXiryuCliParityTest(unittest.TestCase):
                 "])\nprint(toml)\n",
                 encoding="utf-8",
             )
-            dom_py = td_path / "py_dom.toml"
             dom_rs = td_path / "rs_dom.toml"
             cmd2 = f'"{sys.executable}" "{llm_toml}"'
-            d1 = _run_py(["domain", "new", "tdom", str(req), "--declarative", "-o", str(dom_py), "--llm-cmd", cmd2])
             d2 = _run_rs(rs_bin, ["domain", "new", "tdom", str(req), "--declarative", "-o", str(dom_rs), "--llm-cmd", cmd2])
-            self.assertEqual(d1.returncode, 0, d1.stdout + d1.stderr)
             self.assertEqual(d2.returncode, 0, d2.stdout + d2.stderr)
-            self.assertEqual(dom_rs.read_text(encoding="utf-8"), dom_py.read_text(encoding="utf-8"))
+            self.assertEqual(dom_rs.read_text(encoding="utf-8"), _DOMAIN_NEW_TOML)
 
     def test_standalone_binary_runs_with_zero_python(self) -> None:
         rs_bin = _find_native_xiryu()
@@ -416,13 +300,29 @@ class RustXiryuCliParityTest(unittest.TestCase):
 
 
 
+class XiryuPyDomainHelpTest(unittest.TestCase):
+    """`python3 xiryu.py domain --help` explains the gate cache (xiryu.py's help only; the native help is
+    shorter, golden corpus `messages`)."""
+
+    def test_domain_help_explains_cache(self) -> None:
+        run = lambda *a: _run_raw([sys.executable, str(XIRYU_PY), *a], stdin_text=None, cwd=REPO,  # noqa: E731
+                                  env=dict(os.environ), timeout=60)
+        p = run("domain", "--help")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("cached", p.stdout)
+        p = run("domain", "verify", "--help")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("--no-cache", p.stdout)
+        self.assertNotIn("live gate summary", p.stdout)
+
+
 def _map_bmc(body: str, steps: int = 2) -> str:
     return f"mode bmc\nsteps {steps}\n{body}"
 
 
 # Issue #119 (finite maps / sets): specs with every verdict, and every SPEC ERROR class of
 # tests/test_xry_maps.py (declarations, key ranges at the i64 / width boundaries, reads, indexed
-# actions, fairness, the size estimate). Python (`bmc_compiler.py`) is the specification.
+# actions, fairness, the size estimate).
 _MAP_VERDICT_SPECS = {
     "verified": (
         "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\n"
@@ -508,8 +408,7 @@ _MAP_ERROR_BODIES = (
     "map m : a -> 0..2 = " + "9" * 40 + "\n",
 )
 # Reference commit 481f10f (feat/issue119-phase1): no spaces around `..` in map ranges, and an enum value
-# that is also a map name is ambiguous. Compared three-way once this tree's bmc_compiler.py has that
-# commit; until then the native output is pinned to the texts that commit prints.
+# that is also a map name is ambiguous. The native output is pinned to the texts that commit prints.
 _MAP_481F10F_CASES = (
     ("map m : 0 .. 3 -> bool\nforbid false\n", "line 3: Invalid key range '0 .. 3' in 'map m : 0 .. 3 -> bool'"),
     ("map m : 0..1 -> 0.. 1\nforbid false\n", "line 3: Invalid value range '0.. 1' in 'map m : 0..1 -> 0.. 1'"),
@@ -518,12 +417,6 @@ _MAP_481F10F_CASES = (
         "line 5: Ambiguous identifier 'm' in 's[a]==m': matches both an enum value of 's[a]' and declared map 'm'",
     ),
 )
-
-
-def _python_has_481f10f() -> bool:
-    import bmc_compiler
-
-    return bmc_compiler._MAP_RANGE_RE.pattern == r"(-?\d+)\.\.(-?\d+)"
 
 
 _MAP_FAIRNESS_BASE = "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\n"
@@ -535,27 +428,16 @@ def _map_error_specs() -> list[str]:
     return specs
 
 
-def _run_py_backend(args: list[str], backend: str, preexec_fn=None) -> subprocess.CompletedProcess[str]:
-    env = dict(os.environ)
-    env.pop("XIRYU_NO_RUST_FORGE", None)
-    env.pop("XIRYU_REQUIRE_RUST_FORGE", None)
-    env["XIRYU_REQUIRE_RUST_FORGE" if backend == "rust" else "XIRYU_NO_RUST_FORGE"] = "1"
-    return _run_raw([sys.executable, str(XIRYU_PY), *args], stdin_text=None, cwd=REPO, env=env, timeout=120,
-                    preexec_fn=preexec_fn)
+def _native(args: list[str], preexec_fn=None) -> subprocess.CompletedProcess[str]:
+    return _run_rs(_find_native_xiryu(), args, preexec_fn=preexec_fn)
 
 
-class XryMapsCliParityTest(unittest.TestCase):
-    """Issue #119: `xiryu check` on map specs is byte-identical (stdout, stderr, exit code) between the native
-    binary, xiryu.py with the Rust forge, and xiryu.py without it; traces show public names (`m[k]`)."""
+class XryMapsCliTest(unittest.TestCase):
+    """Issue #119: `xiryu check` on map specs: verdicts, public names in traces (`m[k]`), every SPEC ERROR.
+    The byte-exact outputs are golden corpus `maps`."""
 
-    def _assert_three_way(self, args: list[str]) -> subprocess.CompletedProcess[str]:
-        rs = _run_rs(_find_native_xiryu(), args)
-        for backend in ("rust", "python"):
-            py = _run_py_backend(args, backend)
-            got = (rs.returncode, rs.stdout, rs.stderr)
-            want = (py.returncode, py.stdout, py.stderr)
-            self.assertEqual(got, want, f"native vs xiryu.py ({backend} forge) for {args!r}")
-        return rs
+    def _native_run(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        return _native(args)
 
     def test_verdicts_and_public_traces(self) -> None:
         expect = {"verified": 0, "violation": 1, "vacuous": 3, "cti": 3, "lasso": 1, "edge_keys": 1, "long_key": 1}
@@ -565,20 +447,20 @@ class XryMapsCliParityTest(unittest.TestCase):
                 p.write_text(text, encoding="utf-8")
                 for extra in ([], ["--full-trace"]):
                     with self.subTest(spec=name, extra=extra):
-                        rs = self._assert_three_way(["check", *extra, str(p)])
+                        rs = self._native_run(["check", *extra, str(p)])
                         self.assertEqual(rs.returncode, expect[name], rs.stdout + rs.stderr)
                         self.assertNotIn("@", rs.stdout + rs.stderr)
-            out = self._assert_three_way(["check", str(Path(td) / "violation.xry")]).stdout
+            out = self._native_run(["check", str(Path(td) / "violation.xry")]).stdout
             self.assertIn("Step 0: st[a]==idle, st[b]==idle, n[-1]==0, n[0]==0, n[1]==0, s[1]", out)
-            self.assertIn("Counterexample-to-Induction", self._assert_three_way(["check", str(Path(td) / "cti.xry")]).stdout)
-            self.assertIn("[LOOP START]", self._assert_three_way(["check", str(Path(td) / "lasso.xry")]).stdout)
-            self.assertIn("m[9223372036854775807]", self._assert_three_way(["check", str(Path(td) / "edge_keys.xry")]).stdout)
+            self.assertIn("Counterexample-to-Induction", self._native_run(["check", str(Path(td) / "cti.xry")]).stdout)
+            self.assertIn("[LOOP START]", self._native_run(["check", str(Path(td) / "lasso.xry")]).stdout)
+            self.assertIn("m[9223372036854775807]", self._native_run(["check", str(Path(td) / "edge_keys.xry")]).stdout)
             # `check --json` is produced by xiryu.py for both CLIs; its trace uses public names too.
-            rs = self._assert_three_way(["check", "--json", str(Path(td) / "violation.xry")])
+            rs = self._native_run(["check", "--json", str(Path(td) / "violation.xry")])
             self.assertIn('"st[a]"', rs.stdout)
             self.assertNotIn("@", rs.stdout)
 
-    def test_every_spec_error_is_identical(self) -> None:
+    def test_every_spec_error(self) -> None:
         specs = _map_error_specs()
         with tempfile.TemporaryDirectory() as td:
             paths = []
@@ -587,7 +469,7 @@ class XryMapsCliParityTest(unittest.TestCase):
                 p.write_text(text, encoding="utf-8")
                 paths.append(str(p))
             # One multi-spec run carries every message (stdout); single-spec runs pin the stream and exit code.
-            rs = self._assert_three_way(["check", *paths])
+            rs = self._native_run(["check", *paths])
             self.assertEqual(rs.returncode, 2)
             self.assertEqual(rs.stdout.count("[xiryu] SPEC ERROR: "), len(specs), rs.stdout)
             # Internal names appear only where the spec itself wrote one (reported as written).
@@ -600,31 +482,26 @@ class XryMapsCliParityTest(unittest.TestCase):
             self.assertIn("F=0 frames, A=523777 action exclusivity, B=0 ", rs.stdout)
             self.assertIn("F=217686 frames, A=32641 action exclusivity, B=424 ", rs.stdout)
             for p in (paths[0], paths[21], paths[-1]):
-                rs = self._assert_three_way(["check", p])
+                rs = self._native_run(["check", p])
                 self.assertEqual(rs.returncode, 2)
                 self.assertEqual(rs.stdout, "")
                 self.assertTrue(rs.stderr.startswith("[xiryu] SPEC ERROR: "), rs.stderr)
 
     def test_range_spacing_and_map_name_ambiguity(self) -> None:
-        three_way = _python_has_481f10f()
         with tempfile.TemporaryDirectory() as td:
             for i, (body, msg) in enumerate(_MAP_481F10F_CASES):
                 p = Path(td) / f"r{i}.xry"
                 p.write_text(_map_bmc(body), encoding="utf-8")
-                with self.subTest(body=body, three_way=three_way):
-                    if three_way:
-                        rs = self._assert_three_way(["check", str(p)])
-                    else:
-                        rs = _run_rs(_find_native_xiryu(), ["check", str(p)])
+                with self.subTest(body=body):
+                    rs = _native(["check", str(p)])
                     self.assertEqual((rs.returncode, rs.stdout), (2, ""))
                     self.assertEqual(rs.stderr, f"[xiryu] SPEC ERROR: {p.name}:{msg[len('line '):]}\n")
 
 
 
 class DomainNewNameWarningTest(unittest.TestCase):
-    """Issue #75: `domain new NAME --declarative` warns (identically in xiryu.py and the native binary) when the
-    generated TOML declares another `[domain] name` than NAME, since the gate reports that name; no warning when
-    they agree."""
+    """Issue #75: `domain new NAME --declarative` warns when the generated TOML declares another `[domain] name`
+    than NAME, since the gate reports that name; no warning when they agree."""
 
     def test_generated_name_mismatch_is_warned(self) -> None:
         rs_bin = _find_native_xiryu()
@@ -638,8 +515,7 @@ class DomainNewNameWarningTest(unittest.TestCase):
                            encoding="utf-8")
             llm_cmd = f'"{sys.executable}" "{llm}"'
             for name, warned in (("my_flow2", True), ("workflow", False)):
-                outs = {}
-                for impl, exe in (("python", [sys.executable, str(XIRYU_PY)]), ("native", [str(rs_bin)])):
+                for impl, exe in (("native", [str(rs_bin)]),):
                     dest = t / f"{impl}-{name}.toml"
                     p = subprocess.run(
                         [*exe, "domain", "new", name, str(req), "--declarative", "-o", str(dest), "--llm-cmd", llm_cmd],
@@ -656,15 +532,12 @@ class DomainNewNameWarningTest(unittest.TestCase):
                             ])
                         else:
                             self.assertEqual(warn, [])
-                    outs[impl] = [ln.replace(str(t / f"{impl}-"), "<dest>-") for ln in warn]
-                self.assertEqual(outs["python"], outs["native"])
 
 
-class StructureMapsCliParityTest(unittest.TestCase):
-    """Issue #119: `xiryu structure` on map / set / indexed-action specs is byte-identical (stdout, stderr,
-    exit code) between the native binary, xiryu.py with the Rust forge and xiryu.py without it, for every
-    check, --actions / --symmetry by public name, and every refusal (unresolvable or internal names,
-    unbalanced brackets)."""
+class StructureMapsCliTest(unittest.TestCase):
+    """Issue #119: `xiryu structure` on map / set / indexed-action specs, for every check, --actions /
+    --symmetry by public name, and every refusal (unresolvable or internal names, unbalanced brackets).
+    The byte-exact outputs are golden corpus `maps`."""
 
     SPECS = {
         "locks": _MAP_VERDICT_SPECS["verified"],
@@ -723,17 +596,10 @@ class StructureMapsCliParityTest(unittest.TestCase):
         ["--actions", "inc(-01)"], ["--checks", "none", "--symmetry", "c[-01]:c[1]"],
     )
 
-    def _three_way(self, args: list[str]) -> subprocess.CompletedProcess[str]:
-        rs = _run_rs(_find_native_xiryu(), args)
-        for backend in ("rust", "python"):
-            py = _run_py_backend(args, backend)
-            self.assertEqual(
-                (rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr),
-                f"native vs xiryu.py ({backend} forge) for {args!r}",
-            )
-        return rs
+    def _native_run(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        return _native(args)
 
-    def test_structure_on_map_specs_is_identical(self) -> None:
+    def test_structure_on_map_specs(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             paths = {}
             for name, text in self.SPECS.items():
@@ -744,7 +610,7 @@ class StructureMapsCliParityTest(unittest.TestCase):
                                    ("next", self.NEXT_ARGS)):
                 for args in arg_list:
                     with self.subTest(spec=name, args=args):
-                        rs = self._three_way(["structure", str(paths[name]), *args])
+                        rs = self._native_run(["structure", str(paths[name]), *args])
                         codes[(name, tuple(args))] = rs.returncode
                         if rs.returncode == 2:
                             self.assertEqual(rs.stdout, "")
@@ -759,7 +625,7 @@ class StructureMapsCliParityTest(unittest.TestCase):
                              | {("next", tuple(a)) for a in self.NEXT_ARGS[4:]})
 
 
-# Issue #119 Phase 1b: quantifiers `forall` / `exists` / `count` over map keys. Python is the specification.
+# Issue #119 Phase 1b: quantifiers `forall` / `exists` / `count` over map keys.
 _QUANT_VERDICT_SPECS = {
     # Design §3.4 example: every cell is free, so the forbid is violable in one step.
     "review": _map_bmc("map m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n", 1),
@@ -814,11 +680,11 @@ _QUANT_ERROR_BODIES = (
 )
 
 
-class XryQuantifierCliParityTest(unittest.TestCase):
-    """Issue #119 Phase 1b: `xiryu check` and `xiryu structure` on quantified specs are byte-identical between the
-    native binary, xiryu.py with the Rust forge, and xiryu.py without it (verdicts, traces, every SPEC ERROR)."""
+class XryQuantifierCliTest(unittest.TestCase):
+    """Issue #119 Phase 1b: `xiryu check` and `xiryu structure` on quantified specs (verdicts, traces, every SPEC
+    ERROR). The byte-exact outputs are golden corpus `quantifiers`."""
 
-    _assert_three_way = XryMapsCliParityTest._assert_three_way
+    _native_run = XryMapsCliTest._native_run
 
     def test_verdicts_and_traces(self) -> None:
         expect = {"review": 1, "verified": 0, "violation": 1, "cti": 3, "lasso": 1, "nested": 1}
@@ -828,11 +694,11 @@ class XryQuantifierCliParityTest(unittest.TestCase):
                 p.write_text(text, encoding="utf-8")
                 for extra in ([], ["--full-trace"], ["--json"]):
                     with self.subTest(spec=name, extra=extra):
-                        rs = self._assert_three_way(["check", *extra, str(p)])
+                        rs = self._native_run(["check", *extra, str(p)])
                         self.assertEqual(rs.returncode, expect[name], rs.stdout + rs.stderr)
                         self.assertNotIn("@", rs.stdout + rs.stderr)
 
-    def test_every_spec_error_is_identical(self) -> None:
+    def test_every_spec_error(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             paths = []
             for i, body in enumerate(_QUANT_ERROR_BODIES):
@@ -840,7 +706,7 @@ class XryQuantifierCliParityTest(unittest.TestCase):
                 p = Path(td) / f"q{i:02d}.xry"
                 p.write_text(text, encoding="utf-8")
                 paths.append(str(p))
-            rs = self._assert_three_way(["check", *paths])
+            rs = self._native_run(["check", *paths])
             self.assertEqual(rs.returncode, 2)
             self.assertEqual(rs.stdout.count("[xiryu] SPEC ERROR: "), len(paths), rs.stdout)
             self.assertNotIn("@", rs.stdout)
@@ -852,7 +718,7 @@ class XryQuantifierCliParityTest(unittest.TestCase):
                         "CNF clauses per transition", "'c[a]==7'"):
                 self.assertIn(msg, rs.stdout)
             for p in (paths[0], paths[-1]):
-                rs = self._assert_three_way(["check", p])
+                rs = self._native_run(["check", p])
                 self.assertEqual((rs.returncode, rs.stdout), (2, ""))
 
     def test_review_findings(self) -> None:
@@ -883,7 +749,7 @@ class XryQuantifierCliParityTest(unittest.TestCase):
                 p = Path(td) / f"r{i}.xry"
                 p.write_text(text, encoding="utf-8")
                 with self.subTest(case=i):
-                    rs = self._assert_three_way(["check", str(p)])
+                    rs = self._native_run(["check", str(p)])
                     self.assertEqual(rs.returncode, rc, rs.stdout + rs.stderr)
                     if msg is not None:
                         self.assertIn(msg, rs.stdout + rs.stderr)
@@ -906,12 +772,12 @@ class XryQuantifierCliParityTest(unittest.TestCase):
                 p = Path(td) / f"o{i}.xry"
                 p.write_text(text, encoding="utf-8")
                 with self.subTest(case=i):
-                    rs = self._assert_three_way(["check", str(p)])
+                    rs = self._native_run(["check", str(p)])
                     self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
                     self.assertIn(msg, rs.stdout + rs.stderr)
 
     def test_review_round3_under_a_memory_limit(self) -> None:
-        # Codex review of 1b01e89, every frontend limited to 1 GiB of address space (Linux):
+        # Codex review of 1b01e89, the native binary limited to 1 GiB of address space (Linux):
         # - `count` terms share their copies: each lowered `unchanged(...)` body copied into all 48,620 terms
         #   aborted the native binary before the clause estimate rejected the action;
         # - a `forbid` with such a count (no estimate) is expanded only after every line is checked;
@@ -951,13 +817,11 @@ class XryQuantifierCliParityTest(unittest.TestCase):
                 p = Path(td) / f"r{i}.xry"
                 p.write_text(text, encoding="utf-8")
                 with self.subTest(case=i):
-                    rs = _run_rs(_find_native_xiryu(), ["check", str(p)], preexec_fn=limit)
+                    rs = _native(["check", str(p)], preexec_fn=limit)
                     self.assertEqual(rs.returncode, 2, rs.stdout + rs.stderr)
                     self.assertIn(msg, rs.stdout + rs.stderr)
-                    for backend in ("rust", "python"):
-                        py = _run_py_backend(["check", str(p)], backend, preexec_fn=limit)
-                        self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr),
-                                         backend)
+                    self.assertTrue(rs.stdout.startswith("[xiryu] SPEC ERROR: ") or rs.stderr.startswith("[xiryu] SPEC ERROR: "),
+                                    rs.stdout + rs.stderr)
 
     def test_characters_around_binders(self) -> None:
         # #127 tokenizer (ASCII names, Python's isspace, `printable` quoting) with quantifiers: the same message,
@@ -990,7 +854,7 @@ class XryQuantifierCliParityTest(unittest.TestCase):
                 p = Path(td) / f"c{i}.xry"
                 p.write_text(_map_bmc("set s : a | b\nvar x\nforbid " + expr + "\n", 1), encoding="utf-8")
                 with self.subTest(row=i, expr=expr[-40:]):
-                    rs = self._assert_three_way(["check", str(p)])
+                    rs = self._native_run(["check", str(p)])
                     if msg is None:
                         self.assertEqual(rs.returncode, 1, rs.stdout + rs.stderr)
                     else:
@@ -998,16 +862,15 @@ class XryQuantifierCliParityTest(unittest.TestCase):
                         self.assertIn(f"c{i}.xry:5: {msg}", rs.stdout + rs.stderr)
 
     def test_deep_parentheses_inside_quantifiers(self) -> None:
-        # 16 quantifiers with 10 parentheses each: exit 2 with no traceback in every frontend once the
-        # expression-depth limit of #126 is merged (expected to fail until then; see test_xry_quantifiers).
+        # 16 quantifiers with 10 parentheses each: exit 2 with no traceback once the expression-depth limit of
+        # #126 is merged (expected to fail until then; see test_xry_quantifiers).
         import test_xry_quantifiers as tq
 
         expr = "".join(f"forall(i{i} in s: " + "(" * 10 for i in range(16)) + "s[a]" + ")" * (11 * 16)
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "deep.xry"
             p.write_text(_map_bmc("set s : a\nforbid " + expr + "\n", 1), encoding="utf-8")
-            outs = [_run_rs(_find_native_xiryu(), ["check", str(p)])]
-            outs += [_run_py_backend(["check", str(p)], b) for b in ("rust", "python")]
+            outs = [_native(["check", str(p)])]
 
         def check() -> None:
             for r in outs:
@@ -1031,7 +894,7 @@ class XryQuantifierCliParityTest(unittest.TestCase):
                          ["--checks", "none", "--conserve", "count(j in locked: locked[j]) + 1"],
                          ["--checks", "none", "--terminal", "forall(j in locked: k)"]):
                 with self.subTest(args=args):
-                    rs = self._assert_three_way(["structure", str(p), *args])
+                    rs = self._native_run(["structure", str(p), *args])
                     self.assertNotIn("@", rs.stdout + rs.stderr)
                     self.assertEqual(rs.returncode == 2, bool(args) and args[-1].endswith(("+ 1", ": k)")),
                                      rs.stdout + rs.stderr)

@@ -1,12 +1,14 @@
-"""The native `xiryu` binary still prints its goldens (tests/golden/, Issue #137 Phase 1a).
+"""The native `xiryu` binary still prints its goldens (tests/golden/, Issue #137 Phases 1a and 1b).
 
 Each corpus runs every case through the native binary and compares exit code and output with the
-stored golden at the level the golden was harvested at (see tests/golden/regen.py). A missing
-native binary fails the test; it is never skipped. Regenerate with
-`python3 tests/golden/regen.py --harvest` (it refuses while xiryu.py and the native binary disagree).
+stored golden at the level it was stored at (see tests/golden/regen.py). A missing native binary
+fails the test; it is never skipped. A deliberate output change is recorded with
+`python3 tests/golden/regen.py --corpus <c> --update --reason "..."` (tests/golden/README.md).
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
 import unittest
 from pathlib import Path
@@ -40,7 +42,7 @@ class GoldenTest(unittest.TestCase):
         self.check("declarative")
 
     def test_every_corpus_has_a_test(self) -> None:
-        helpers = {"every_corpus_has_a_test", "normalization"}
+        helpers = {"every_corpus_has_a_test", "normalization", "update_records_what_changed_and_why"}
         tested = {n[len("test_"):] for n in dir(self) if n.startswith("test_")} - helpers
         self.assertEqual(tested, set(regen.CORPORA))
 
@@ -50,6 +52,24 @@ class GoldenTest(unittest.TestCase):
         self.assertEqual(regen.normalize(f"{regen.REPO}/examples/a.xry", None), "<REPO>/examples/a.xry")
         self.assertEqual(regen.tagged_lines("[xiryu] Result: VIOLATION\n  Step 0: a\n[xiryu] Scope: x\n"),
                          ["[xiryu] Result: VIOLATION", "[xiryu] Scope: x"])
+
+    def test_update_records_what_changed_and_why(self) -> None:
+        corpus = "maps"
+        old = regen.load_golden(corpus)["cases"]
+        keep, change, drop = sorted(old)[:3]
+        new = {k: v for k, v in old.items() if k != drop}
+        new[change] = {**old[change], "rc": old[change]["rc"] + 1}
+        new["new#0"] = {"level": "rc", "rc": 0}
+        doc = regen.apply_update(corpus, new, "why")
+        self.assertEqual(doc["cases"], new)
+        self.assertEqual(doc["updates"][-1], {"reason": "why", "added": ["new#0"], "removed": [drop], "changed": [change]})
+        self.assertNotIn(keep, doc["updates"][-1]["changed"])
+        self.assertEqual(regen.apply_update(corpus, old, "none")["updates"][-1],
+                         {"reason": "none", "added": [], "removed": [], "changed": []})
+        err = io.StringIO()
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(err):  # refused before anything runs
+            regen.main(["--update", "--corpus", corpus])
+        self.assertIn("--update needs --reason", err.getvalue())
 
 
 if __name__ == "__main__":
