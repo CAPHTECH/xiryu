@@ -84,6 +84,7 @@ CORPORA = {
     "extract": True,
     "examples": False,
     "declarative": False,
+    "trace": True,
 }
 LEVELS = ("exact", "tagged", "rc")
 TIMEOUT = 300

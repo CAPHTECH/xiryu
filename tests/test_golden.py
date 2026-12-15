@@ -41,6 +41,9 @@ class GoldenTest(unittest.TestCase):
     def test_declarative(self) -> None:
         self.check("declarative")
 
+    def test_trace(self) -> None:
+        self.check("trace")
+
     def test_every_corpus_has_a_test(self) -> None:
         helpers = {"every_corpus_has_a_test", "normalization", "update_records_what_changed_and_why",
                    "a_solver_dependent_verdict_is_never_stored", "verdict_lines_by_command_family",
