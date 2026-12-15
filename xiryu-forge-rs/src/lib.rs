@@ -15,6 +15,7 @@ pub mod refine;
 pub mod solver;
 pub mod sql_extract;
 pub mod structure;
+pub mod trace_check;
 pub mod trace_input;
 pub mod trace_json;
 pub mod tt_bridge;
