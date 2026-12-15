@@ -917,14 +917,16 @@ class XryQuantifierCliParityTest(unittest.TestCase):
         # - a `forbid` with such a count (no estimate) is expanded only after every line is checked;
         # - folded nested counts are charged their work for the whole formula (17 keys over the cap, 16 within);
         # - error precedence: the depth error comes before a bad key inside a quantifier body, after one outside.
-        if not sys.platform.startswith("linux"):
-            self.skipTest("the address-space limit is applied on Linux only")
-        import resource
-
+        # The limit makes a regression fail fast; it is applied on Linux only (macOS does not enforce RLIMIT_AS and
+        # Windows has no preexec_fn), and the cases run unlimited elsewhere so that no platform skips them.
         import test_xry_quantifiers as tq
 
-        def limit() -> None:
-            resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+        limit = None
+        if sys.platform.startswith("linux"):
+            import resource
+
+            def limit() -> None:
+                resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
 
         big = "map m : 1..18 -> 0..159\n"
         cases = [
