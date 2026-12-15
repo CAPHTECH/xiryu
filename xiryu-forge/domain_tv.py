@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import bmc_compiler as bc
+import py_text
 import runner
 from runner import XiryuError
 
@@ -114,9 +115,7 @@ def printable(x: str) -> str:
     """`x` with every non-printable character (control characters, newlines, bidi/format
     characters, line/paragraph separators, ...) replaced by a visible escape, so that text from
     untrusted domain code cannot forge or hide lines in the CLI output."""
-    if x.isprintable():
-        return x
-    return "".join(ch if ch.isprintable() else f"\\u{{{ord(ch):x}}}" for ch in x)
+    return py_text.printable(x)  # pinned Unicode properties (Issue #127): same bytes on every Python
 
 
 def _plain_label(x: Any, default: str) -> str:

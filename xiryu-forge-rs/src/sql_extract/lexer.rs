@@ -625,12 +625,12 @@ pub fn tokenize_sql(text: &str, filename: &str, dialect: &str) -> Result<Vec<Tok
             continue;
         }
 
-        // Unquoted word / identifier
-        if ch.is_alphabetic() || ch == '_' {
+        // Unquoted word / identifier: Python `str.isalpha()` / `str.isalnum()` (Issue #127).
+        if crate::py_text::py_isalpha(ch) || ch == '_' {
             let mut j = i + ch_len;
             while j < n {
                 let nc = text[j..].chars().next().unwrap();
-                if nc.is_alphanumeric() || nc == '_' || nc == '$' {
+                if crate::py_text::py_isalnum(nc) || nc == '_' || nc == '$' {
                     j += nc.len_utf8();
                 } else {
                     break;

@@ -52,8 +52,8 @@ pub fn render_starter_toml(template: &str, dom_name: &str) -> Result<String, Cli
     let valid = ["db_migration", "protocol", "state_machine", "workflow"];
     if !valid.contains(&template) {
         return Err(CliErr::msg(format!(
-            "unknown template {:?} (available: {})",
-            template,
+            "unknown template {} (available: {})",
+            crate::py_text::py_repr(template),
             valid.join(", ")
         )));
     }

@@ -206,12 +206,17 @@ pub fn resolve_includes(
             if seen_done.contains(&target) {
                 continue;
             }
-            let inc_text = std::fs::read_to_string(&target).map_err(|e| {
+            // Python's message: `cannot include {arg!r}: {e.strerror}` / `not UTF-8 text ({reason})`.
+            let cannot = |why: String| {
                 spec_err(
-                    &format!("cannot {include_kw} {arg:?}: {e}"),
+                    &format!("cannot {include_kw} {}: {why}", crate::py_text::py_repr(arg)),
                     Some(sl.line_no),
                     cur_file,
                 )
+            };
+            let inc_bytes = std::fs::read(&target).map_err(|e| cannot(crate::py_text::py_strerror(&e)))?;
+            let inc_text = String::from_utf8(inc_bytes).map_err(|e| {
+                cannot(format!("not UTF-8 text ({})", crate::py_text::py_utf8_reason(e.as_bytes(), &e.utf8_error())))
             })?;
             let disp = root_base.map_or_else(|| target.display().to_string(), |rb| relpath_display(&target, rb));
             let inc_dir = target.parent().map(Path::to_path_buf);

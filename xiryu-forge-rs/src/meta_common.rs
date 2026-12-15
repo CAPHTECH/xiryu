@@ -11,9 +11,9 @@ use crate::solver::{SolveError, SolverConfig};
 use crate::verify::verify_spec;
 
 /// Sanitize untrusted strings so control/non-printable Unicode characters cannot forge CLI lines.
-/// Matches `domain_tv.printable`.
+/// Matches `domain_tv.printable` (`py_text.printable`).
 pub fn printable(s: &str) -> String {
-    if s.chars().all(|c| !c.is_control()) && is_all_py_printable(s) {
+    if is_all_py_printable(s) {
         return s.to_string();
     }
     let mut out = String::with_capacity(s.len());
@@ -21,7 +21,7 @@ pub fn printable(s: &str) -> String {
         if is_py_printable(ch) {
             out.push(ch);
         } else {
-            out.push_str(&format!("\\u{{{:x}}}", ch as u32));
+            out.push_str(&crate::py_text::escape(ch));
         }
     }
     out
@@ -31,31 +31,7 @@ fn is_all_py_printable(s: &str) -> bool {
     s.chars().all(is_py_printable)
 }
 
-/// Approximate Python `str.isprintable()` cleanly without external crates:
-/// rejects C0/C1 controls, U+2028/U+2029 separators, and Unicode bidi/format/surrogate codepoints.
-pub fn is_py_printable(ch: char) -> bool {
-    if ch == ' ' {
-        return true;
-    }
-    if ch.is_control() || ch.is_whitespace() {
-        return false;
-    }
-    let cp = ch as u32;
-    if matches!(
-        cp,
-        0x00AD
-            | 0x061C
-            | 0x180E
-            | 0x200B..=0x200F
-            | 0x2028..=0x202F
-            | 0x2060..=0x206F
-            | 0xFEFF
-            | 0xFFF9..=0xFFFB
-    ) {
-        return false;
-    }
-    true
-}
+pub use crate::py_text::is_py_printable;
 
 fn has_directive_tag(text: &str, needle: &str, allow_trailing_colon: bool) -> bool {
     let text = text.split("#:").next().unwrap_or(text);

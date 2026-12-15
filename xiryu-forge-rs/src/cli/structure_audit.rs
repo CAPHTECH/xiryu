@@ -127,22 +127,8 @@ fn parse(args: &[String]) -> Result<Options> {
                         "--domain" => opt.domain = Some(val.to_owned()),
                         "--checks" => checks = Some(val),
                         "--terminal" => opt.terminals.push(val.to_owned()),
-                        "--actions" => match split_top_level(val) {
-                            None => {
-                                leftover = Some(format!(
-                                    "invalid --actions entry {}: unbalanced brackets",
-                                    py_repr(val)
-                                ))
-                            }
-                            Some(parts) => {
-                                for a in parts.into_iter().map(str::trim) {
-                                    if a.is_empty() {
-                                        leftover = Some(format!("invalid --actions entry '{val}': action names must be non-empty"));
-                                    }
-                                    opt.actions.push(a.to_owned())
-                                }
-                            }
-                        },
+                        // Checked after the spec loads, entry by entry (`_resolve_action_filter`).
+                        "--actions" => opt.actions.push(val.to_owned()),
                         "--conserve" => opt.conserves.push(val.to_owned()),
                         "--monotone" => opt.monotones.push(val.to_owned()),
                         _ => opt.symmetries.push(val.to_owned()),
@@ -158,24 +144,16 @@ fn parse(args: &[String]) -> Result<Options> {
         return Err(message.into());
     }
     let file = path.ok_or("the following arguments are required: spec")?;
-    let path: std::path::PathBuf = Path::new(file)
-        .components()
-        .filter(|c| !matches!(c, std::path::Component::CurDir))
-        .collect();
-    opt.path = if path.as_os_str().is_empty() {
-        ".".into()
-    } else {
-        path.to_string_lossy().into_owned()
-    };
+    opt.path = super::py_path_str(Path::new(file)); // `Path(args.spec)`
     if max < 1 {
         return Err(format!("--max-states must be >= 1, got {max}").into());
     }
     opt.max = max as usize;
-    match checks.map(str::trim) {
+    match checks.map(crate::py_text::py_strip) {
         None => opt.checks = CHECKS.map(str::to_owned).into(),
         Some("none") => {}
         Some(raw) => {
-            for name in raw.split(',').map(str::trim) {
+            for name in raw.split(',').map(crate::py_text::py_strip) {
                 if !CHECKS.contains(&name) {
                     return Err(format!(
                         "unknown check '{name}' in --checks (expected subset of: {}, or `none`)",
@@ -222,24 +200,36 @@ fn split_top_level(raw: &str) -> Option<Vec<&str>> {
     Some(parts)
 }
 
+/// `pool_slot_re` of `structure_audit._parse_symmetry_cli_spec`
+/// (`^([A-Za-z_][A-Za-z0-9_]*)\[\s*(-?\d+)\s*\]$`): the pool name and the index.
+fn pool_slot(s: &str) -> Option<(&str, crate::py_text::PyInt)> {
+    let (name, rest) = s.split_once('[')?;
+    let inner = rest.strip_suffix(']')?;
+    let ws = crate::py_text::py_isspace;
+    let idx = crate::py_text::py_int_fullmatch(inner.trim_start_matches(ws).trim_end_matches(ws))?;
+    let ok = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    ok.then_some((name, idx))
+}
+
 /// `structure_audit._canonical_ref_key`: `re.sub(r"\[\s*(-?\d+)\s*\]", r"[\1]", text.strip())`.
 fn canonical_ref_key(text: &str) -> String {
-    let s = text.trim();
+    let s = crate::py_text::py_strip(text);
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find('[') {
         out.push_str(&rest[..=i]);
         rest = &rest[i + 1..];
-        let t = rest.trim_start();
+        let t = rest.trim_start_matches(crate::py_text::py_isspace);
         let digits = t.strip_prefix('-').unwrap_or(t);
         let n = digits
-            .find(|c: char| !c.is_ascii_digit())
+            .find(|c: char| crate::py_text::py_decimal(c).is_none())
             .unwrap_or(digits.len());
         if n == 0 {
             continue;
         }
         let number = &t[..t.len() - digits.len() + n];
-        if let Some(after) = digits[n..].trim_start().strip_prefix(']') {
+        if let Some(after) = digits[n..].trim_start_matches(crate::py_text::py_isspace).strip_prefix(']') {
             out.push_str(number);
             out.push(']');
             rest = after;
@@ -313,7 +303,7 @@ impl Model {
                 tools::templates_dir_if_present().as_deref(),
             )
             .map_err(|e| CliErr::spec(e.message))?;
-            let (base, file) = super::include_base_for_path(path);
+            let (base, file) = super::structure_source(path);
             let decl = parse_declarative_spec(
                 &schema,
                 &super::read_utf8_file(path)?,
@@ -369,7 +359,7 @@ impl Model {
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             (spec, Some((decl, schema)), labels, names)
         } else {
-            let spec = super::parse_xry_file(path)?;
+            let spec = super::parse_xry_file_as(path, super::structure_source(path))?;
             // Exit (Issue #119): actions and witness states name instances and map cells publicly.
             let labels = spec
                 .actions
@@ -447,10 +437,26 @@ impl Model {
         if o.actions.is_empty() {
             return Ok((0..self.spec.actions.len().max(1)).collect());
         }
+        // `structure_audit._resolve_action_filter`: the first malformed entry is reported.
+        let mut requested = Vec::new();
+        for entry in &o.actions {
+            let parts = split_top_level(entry).ok_or_else(|| {
+                format!("invalid --actions entry {}: unbalanced brackets", py_repr(entry))
+            })?;
+            let parts: Vec<String> = parts.into_iter().map(|p| crate::py_text::py_strip(p).to_owned()).collect();
+            if parts.iter().any(String::is_empty) {
+                return Err(format!(
+                    "invalid --actions entry {}: action names must be non-empty",
+                    py_repr(entry)
+                )
+                .into());
+            }
+            requested.extend(parts);
+        }
         if self.spec.actions.is_empty() {
             return Err(format!(
                 "unknown action {} in --actions (spec has no named actions)",
-                py_repr(&o.actions[0])
+                py_repr(&requested[0])
             )
             .into());
         }
@@ -462,7 +468,7 @@ impl Model {
             .map(|(k, v)| (v.as_str(), k.as_str()))
             .collect();
         let mut out = Vec::new();
-        for r in &o.actions {
+        for r in &requested {
             let name = (!pub_names.contains_key(r))
                 .then(|| *to_internal.get(r.as_str()).unwrap_or(&r.as_str()));
             let mut found = false;
@@ -499,22 +505,23 @@ impl Model {
     }
     fn expr(&self, s: &str, int: bool, k: &str) -> Result<String> {
         match &self.domain {
-            Some((d, schema)) => Ok(to_xry_expr(d, schema, s.trim(), int).map_err(CliErr::spec)?),
+            Some((d, schema)) => Ok(to_xry_expr(d, schema, crate::py_text::py_strip(s), int).map_err(CliErr::spec)?),
             None => {
                 // `structure_audit._xry_cli_expr` (Issue #119): an internal name is refused as written.
                 if !self.spec.public_names.is_empty() {
-                    if let Some(name) = cnf::find_internal_name(s.trim()) {
+                    if let Some(name) = cnf::find_internal_name(crate::py_text::py_strip(s)) {
                         return Err(CliErr::spec(format!("{k}: '{name}' is an internal name and cannot be written in an expression; write a map cell as `m[key]`")).into());
                     }
                 }
-                Ok(s.trim().into())
+                Ok(crate::py_text::py_strip(s).into())
             }
         }
     }
-    /// The tokens of `s` on a `.xry` spec with maps (`structure_audit._cli_tokens`); None otherwise.
-    fn map_tokens(&self, s: &str) -> Option<Vec<String>> {
-        (self.domain.is_none() && !self.spec.public_names.is_empty())
-            .then(|| crate::xry_parser::tokenize_cli_expr(s.trim()).unwrap_or_default())
+    /// The tokens of `s` on a `.xry` spec (`structure_audit._cli_tokens`); None on a `--domain` spec.
+    fn cli_tokens(&self, s: &str) -> Option<Vec<String>> {
+        self.domain
+            .is_none()
+            .then(|| crate::xry_parser::tokenize_cli_expr(crate::py_text::py_strip(s)).unwrap_or_default())
     }
     /// Parser messages name map cells publicly (`structure_audit._xry_cli_expr`).
     fn public_err(&self, e: String) -> CliErr {
@@ -525,14 +532,37 @@ impl Model {
         })
     }
     fn boolean(&self, s: &str, k: &str) -> Result<Ast> {
+        // `structure_audit._parse_bool_cli_expr`.
+        if crate::py_text::py_strip(s).is_empty() {
+            return Err(CliErr::spec(format!("{k}: empty expression")).into());
+        }
         Ok(StateExpr::new(&self.spec, k, None)
             .boolean(&self.expr(s, false, k)?, 1)
             .map_err(|e| self.public_err(e))?)
     }
     fn integer(&self, s: &str, k: &str) -> Result<IntAst> {
-        Ok(StateExpr::new(&self.spec, k, None)
-            .integer(&self.expr(s, true, k)?, 1)
-            .map_err(|e| self.public_err(e))?)
+        // `structure_audit._parse_int_cli_expr`.
+        if crate::py_text::py_strip(s).is_empty() {
+            return Err(CliErr::spec(format!("{k}: empty integer expression")).into());
+        }
+        let x = self.expr(s, true, k)?;
+        let p = StateExpr::new(&self.spec, k, None);
+        if self.domain.is_some() {
+            return Ok(p.integer(&x, 1).map_err(|e| self.public_err(e))?);
+        }
+        if crate::xry_parser::tokenize_cli_expr(&x).is_ok_and(|t| t.is_empty()) {
+            return Err(CliErr::spec(format!("{k}: empty integer expression")).into());
+        }
+        match p.integer_prefix(&x, 1).map_err(|e| self.public_err(e))? {
+            (e, None) => Ok(e),
+            (_, Some(t)) => Err(self
+                .public_err(format!(
+                    "{k}: unexpected trailing token {} in integer expression {}",
+                    py_repr(&t),
+                    py_repr(s)
+                ))
+                .into()),
+        }
     }
     fn action_expr(&self, i: usize) -> Ast {
         let mut terms = self.spec.transitions.clone();
@@ -1701,57 +1731,90 @@ enum Property {
     Symmetry(Vec<usize>),
 }
 impl Model {
-    fn permutation(&self, raw: &str) -> Result<Vec<usize>> {
+    /// `structure_audit._parse_symmetry_cli_spec`: the same checks, in the same order.
+    fn permutation(&self, sym_str: &str) -> Result<Vec<usize>> {
         let decls = &self.spec.decls;
-        let mut swap: Vec<usize> = (0..decls.len()).collect();
-        let mut used = HashSet::new();
-        let mut names = vec![];
-        let pairs = split_top_level(raw.trim()).ok_or_else(|| {
-            format!(
-                "invalid --symmetry spec {}: unbalanced brackets",
-                py_repr(raw)
-            )
+        let raw = crate::py_text::py_strip(sym_str);
+        if raw.is_empty() {
+            return Err("--symmetry requires at least one `v:w` variable pair".into());
+        }
+        let split = split_top_level(raw).ok_or_else(|| {
+            format!("invalid --symmetry spec {}: unbalanced brackets", py_repr(sym_str))
         })?;
-        for pair in pairs {
-            let (l, r) = pair.split_once(':').ok_or("expected v:w in --symmetry")?;
+        let parts: Vec<&str> = split.into_iter().map(crate::py_text::py_strip).collect();
+        if parts.iter().any(|p| p.is_empty()) {
+            return Err(format!("invalid --symmetry spec {}: empty pair entry", py_repr(sym_str)).into());
+        }
+        let lookup = |s: &str| self.names.iter().position(|n| n == s);
+        let distinct = |part: &str| format!("--symmetry requires distinct variables (`v != w`), got {}", py_repr(part));
+        let disjoint = || {
+            format!(
+                "--symmetry variables must be pairwise disjoint (involution), duplicate in {}",
+                py_repr(sym_str)
+            )
+        };
+        let mut seen = HashSet::new();
+        let mut pairs = vec![];
+        for part in parts {
+            if part.matches(':').count() != 1 {
+                return Err(format!("invalid --symmetry pair {}: expected `v:w`", py_repr(part)).into());
+            }
+            let (l, r) = part.split_once(':').unwrap_or_default();
             let (l, r) = (canonical_ref_key(l), canonical_ref_key(r));
-            if let Some((d, _)) = &self.domain {
-                if let Some((pool, idx)) = l.strip_suffix(']').and_then(|s| s.split_once('[')) {
-                    if let Some(p) = d.pools.get(pool) {
-                        let j = r
-                            .strip_prefix(&format!("{pool}["))
-                            .and_then(|s| s.strip_suffix(']'))
-                            .ok_or("expected same pool in --symmetry")?;
-                        let index = |s: &str| {
-                            s.trim()
-                                .parse::<usize>()
-                                .ok()
-                                .filter(|&i| i < p.size)
-                                .ok_or("invalid --symmetry pool index")
-                        };
-                        let (i, j) = (index(idx)?, index(j)?);
-                        for f in &p.fields {
-                            names.push((
-                                format!("{pool}[{i}].{}", f.name),
-                                format!("{pool}[{j}].{}", f.name),
-                            ))
-                        }
-                        continue;
+            if l.is_empty() || r.is_empty() {
+                return Err(format!("invalid --symmetry pair {}: expected non-empty `v:w`", py_repr(part)).into());
+            }
+            // Whole pool-slot shorthand `pool[i]:pool[j]` when `--domain` has pools.
+            if let (Some((d, _)), Some((pl, il)), Some((pr, ir))) = (&self.domain, pool_slot(&l), pool_slot(&r)) {
+                if let Some(pool) = d.pools.get(pl) {
+                    if !d.pools.contains_key(pr) || pl != pr {
+                        return Err(format!(
+                            "--symmetry pool slot pair {} must reference the same declared pool",
+                            py_repr(part)
+                        )
+                        .into());
                     }
+                    let size = pool.size as i128;
+                    let index = |x: &crate::py_text::PyInt| {
+                        let v: Option<i128> = if x.digits.len() > 30 {
+                            None
+                        } else {
+                            x.digits.parse::<i128>().ok().or(Some(0)).map(|m| if x.neg { -m } else { m })
+                        };
+                        v.filter(|&v| (0..size).contains(&v))
+                    };
+                    let (Some(il), Some(ir)) = (index(&il), index(&ir)) else {
+                        return Err(format!(
+                            "--symmetry pool index out of range 0..{} in {}",
+                            size - 1,
+                            py_repr(part)
+                        )
+                        .into());
+                    };
+                    if il == ir {
+                        return Err(distinct(part).into());
+                    }
+                    for f in &pool.fields {
+                        let i = lookup(&format!("{pl}[{il}].{}", f.name)).ok_or("missing translated variable")?;
+                        let j = lookup(&format!("{pr}[{ir}].{}", f.name)).ok_or("missing translated variable")?;
+                        if seen.contains(&i) || seen.contains(&j) {
+                            return Err(disjoint().into());
+                        }
+                        seen.extend([i, j]);
+                        pairs.push((i, j));
+                    }
+                    continue;
                 }
             }
-            names.push((l, r))
-        }
-        for (l, r) in names {
-            let lookup = |s: &str| {
-                self.names
-                    .iter()
-                    .position(|n| n == s)
-                    .ok_or_else(|| format!("--symmetry: unknown state variable '{s}'"))
-            };
-            let (i, j) = (lookup(&l)?, lookup(&r)?);
-            if i == j || !used.insert(i) || !used.insert(j) {
-                return Err("--symmetry requires distinct, pairwise disjoint variables".into());
+            let i = lookup(&l)
+                .ok_or_else(|| format!("--symmetry: unknown state variable {}", py_repr(&l)))?;
+            let j = lookup(&r)
+                .ok_or_else(|| format!("--symmetry: unknown state variable {}", py_repr(&r)))?;
+            if i == j {
+                return Err(distinct(part).into());
+            }
+            if seen.contains(&i) || seen.contains(&j) {
+                return Err(disjoint().into());
             }
             let (a, b) = (&decls[i], &decls[j]);
             let tag = |i: usize| {
@@ -1769,8 +1832,19 @@ impl Model {
                 || a.values.len() != b.values.len()
                 || !a.values.iter().all(|x| b.values.contains(x))
             {
-                return Err("--symmetry pair has incompatible kinds/domains".into());
+                return Err(format!(
+                    "--symmetry pair {} has incompatible kinds/domains ({} vs {})",
+                    py_repr(part),
+                    py_repr(&l),
+                    py_repr(&r)
+                )
+                .into());
             }
+            seen.extend([i, j]);
+            pairs.push((i, j));
+        }
+        let mut swap: Vec<usize> = (0..decls.len()).collect();
+        for (i, j) in pairs {
             swap.swap(i, j)
         }
         Ok(swap)
@@ -1830,7 +1904,7 @@ impl Model {
         ))
     }
     fn property(&self, expr: &str, prop: &Property) -> Result<(String, bool)> {
-        let name = printable(expr.trim());
+        let name = printable(crate::py_text::py_strip(expr));
         if let Property::Symmetry(perm) = prop {
             return self.symmetry(&name, perm);
         }
@@ -1922,28 +1996,34 @@ fn audit(o: Options) -> Result<(u8, Vec<String>)> {
         props.push((s, Property::Conserve(m.integer(s, "--conserve")?)))
     }
     for s in &o.monotones {
-        let prop = match m.integer(s, "--monotone") {
+        if crate::py_text::py_strip(s).is_empty() {
+            return Err(CliErr::spec("--monotone: empty expression").into());
+        }
+        // `structure_audit._parse_monotone_cli_expr`: a `.xry` spec decides from the tokens
+        // (Issues #119, #127); a `--domain` spec from the message / text (c445bb9).
+        let toks = m.cli_tokens(s);
+        // Python hands the stripped text to its integer parser (its messages quote it so).
+        let prop = match m.integer(crate::py_text::py_strip(s), "--monotone") {
             Ok(e) => Property::Increase(e),
-            Err(int_err) => match m.map_tokens(s) {
-                // `structure_audit._parse_monotone_cli_expr` on a `.xry` spec with maps (Issue #119):
-                // decided from the tokens, never from the message text.
-                Some(toks) => {
-                    if toks.iter().any(|t| t.starts_with("next.")) {
-                        return Err(int_err);
-                    }
-                    match m.boolean(s, "--monotone") {
-                        Ok(b) => Property::Latch(b),
-                        Err(bool_err) => {
-                            return Err(if toks.iter().any(|t| t == "+" || t == "-") {
-                                int_err
-                            } else {
-                                bool_err
-                            })
-                        }
+            Err(int_err) => {
+                let next = match &toks {
+                    Some(t) => t.iter().any(|t| t.starts_with("next.")),
+                    None => matches!(&int_err, Error::Cli(CliErr::Spec(e) | CliErr::Msg(e)) if e.contains("next")),
+                };
+                if next {
+                    return Err(int_err);
+                }
+                match m.boolean(s, "--monotone") {
+                    Ok(b) => Property::Latch(b),
+                    Err(bool_err) => {
+                        let arith = match &toks {
+                            Some(t) => t.iter().any(|t| t == "+" || t == "-"),
+                            None => s.contains('+') || s.contains('-'),
+                        };
+                        return Err(if arith { int_err } else { bool_err });
                     }
                 }
-                None => Property::Latch(m.boolean(s, "--monotone")?),
-            },
+            }
         };
         props.push((s, prop));
     }

@@ -15,6 +15,21 @@ use crate::cnf::{
     MAX_AST_EXPANDED_BYTES,
 };
 use crate::json::Json;
+
+/// `sorted(map(str, values))[:12]` as Python prints it (`domain_tv` messages).
+fn py_sorted_values(values: &[Val]) -> String {
+    let mut v: Vec<String> = values
+        .iter()
+        .map(|x| match x {
+            Val::Bool(b) => if *b { "True" } else { "False" }.to_owned(),
+            Val::Enum(s) => s.clone(),
+            Val::Int(i) => i.to_string(),
+        })
+        .collect();
+    v.sort();
+    v.truncate(12);
+    crate::config_extract::py_repr_list(&v)
+}
 use crate::solver::{solve_and_certify, verify_kernel_protocol, SolveError, SolveOutcome, SolverConfig};
 
 #[derive(Debug, Clone)]
@@ -1006,8 +1021,8 @@ pub fn check_correspondence(sem: &BSemantics, spec: &Spec) -> Option<TvOutput> {
             return Some(tv_fail_empty(
                 "FAIL",
                 format!(
-                    "state variable {:?} is {} in the .xry but {} in the domain semantics",
-                    v.name,
+                    "state variable {} is {} in the .xry but {} in the domain semantics",
+                    crate::py_text::py_repr(&v.name),
                     kind_name(d.kind),
                     kind_name(v.kind)
                 ),
@@ -1020,8 +1035,10 @@ pub fn check_correspondence(sem: &BSemantics, spec: &Spec) -> Option<TvOutput> {
                 return Some(tv_fail_empty(
                     "FAIL",
                     format!(
-                        "state variable {:?} has domain {:?} in the .xry but {:?} in the domain semantics",
-                        v.name, d.values, v.values
+                        "state variable {} has domain {} in the .xry but {} in the domain semantics",
+                        crate::py_text::py_repr(&v.name),
+                        py_sorted_values(&d.values),
+                        py_sorted_values(&v.values)
                     ),
                 ));
             }

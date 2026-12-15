@@ -37,19 +37,29 @@ def _find_native_xiryu() -> Path:
     )
 
 
+def _run_raw(cmd: list[str], *, stdin_text: str | None, cwd: Path, env: dict[str, str], timeout: int) -> subprocess.CompletedProcess[str]:
+    """Run `cmd` and decode its output as UTF-8 without translating newlines, so that a parity
+    comparison sees every byte (`text=True` would read `\r\n` as `\n`). On Windows, Python's text
+    stdout writes `\r\n` where the native binary writes `\n` (a platform convention, not a message
+    difference), so there the output is read as `text=True` reads it."""
+    p = subprocess.run(
+        cmd,
+        cwd=str(cwd),
+        env=env,
+        input=None if stdin_text is None else stdin_text.encode("utf-8"),
+        capture_output=True,
+        timeout=timeout,
+    )
+    out, err = p.stdout.decode("utf-8"), p.stderr.decode("utf-8")
+    if os.name == "nt":
+        out, err = (x.replace("\r\n", "\n").replace("\r", "\n") for x in (out, err))
+    return subprocess.CompletedProcess(p.args, p.returncode, out, err)
+
+
 def _run_py(args: list[str], *, stdin_text: str | None = None, cwd: Path = REPO) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "XIRYU_REQUIRE_RUST_FORGE": "1"}
     env.pop("XIRYU_NO_RUST_FORGE", None)
-    return subprocess.run(
-        [sys.executable, str(XIRYU_PY), *args],
-        cwd=str(cwd),
-        env=env,
-        input=stdin_text,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=60,
-    )
+    return _run_raw([sys.executable, str(XIRYU_PY), *args], stdin_text=stdin_text, cwd=cwd, env=env, timeout=60)
 
 
 def _run_rs(
@@ -61,16 +71,7 @@ def _run_rs(
     env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     run_env = dict(os.environ) if env is None else env
-    return subprocess.run(
-        [str(bin_path), *args],
-        cwd=str(cwd),
-        env=run_env,
-        input=stdin_text,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=60,
-    )
+    return _run_raw([str(bin_path), *args], stdin_text=stdin_text, cwd=cwd, env=run_env, timeout=60)
 
 
 class RustXiryuCliParityTest(unittest.TestCase):
@@ -535,10 +536,7 @@ def _run_py_backend(args: list[str], backend: str) -> subprocess.CompletedProces
     env.pop("XIRYU_NO_RUST_FORGE", None)
     env.pop("XIRYU_REQUIRE_RUST_FORGE", None)
     env["XIRYU_REQUIRE_RUST_FORGE" if backend == "rust" else "XIRYU_NO_RUST_FORGE"] = "1"
-    return subprocess.run(
-        [sys.executable, str(XIRYU_PY), *args], cwd=str(REPO), env=env, capture_output=True, text=True,
-        encoding="utf-8", timeout=120,
-    )
+    return _run_raw([sys.executable, str(XIRYU_PY), *args], stdin_text=None, cwd=REPO, env=env, timeout=120)
 
 
 class XryMapsCliParityTest(unittest.TestCase):

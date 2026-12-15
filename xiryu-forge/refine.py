@@ -281,7 +281,9 @@ def _parse_mapping(
                 raise ep._err(f"unexpected trailing token {ep.toks[ep.pos].text!r}")
             rhs_expr = dd._int_to_xry(int_ast, design_decl.decl_by_domain)
         tokens = bc._tokenize_expr(rhs_expr, line_no, source)
-        if design_maps and any(t.endswith("]") for t in tokens):
+        # Resolve `m[k]` tokens even when the design has no maps, as boolean right sides do: `x[a]`
+        # on a plain `x` is "not a map" rather than an unsupported token (Issue #127).
+        if any(t.endswith("]") for t in tokens):
             tokens = bc._resolve_map_tokens(tokens, ddecls, design_maps, {}, line_no, source)
         parser = bc._ExprParser(tokens, ddecls, False, "mapping", line_no, source, maps=design_maps)
         expr_node = parser.parse_int_expr()
