@@ -14,7 +14,6 @@ import agent_output
 import annotation_reader
 import bmc_compiler as bc
 import domain_tv
-import mutator
 import runner
 import structure_audit
 
@@ -33,6 +32,66 @@ _CEX_LASSO_RE = re.compile(
     r"Steps (0|[1-9]\d*)\.\.(0|[1-9]\d*) repeat forever \(Liveness violated\)\s*$"
 )
 _INT_LITERAL_RE = re.compile(r"^(?:0|-?[1-9]\d*)$")
+
+
+# The `.xry` property list in `bc.Spec` order (moved from the removed `mutator.py`, Issue #137 P2b): property
+# ids F<n> / E<n> / AE<n> and labels as `meta` prints them, used for `violated` attribution.
+_ALLOW_STRONGER_RE = re.compile(r"(?<![A-Za-z0-9_:-])meta:allow-stronger(?![A-Za-z0-9_-])")
+
+
+@dataclass(frozen=True)
+class PropertyEntry:
+    id: str
+    kind: str  # "forbid" | "eventually" | "always_eventually"
+    index: int
+    label: str
+    allow_stronger: bool = False
+
+
+def has_allow_stronger(text: str) -> bool:
+    text = text.split("#:", 1)[0]
+    return bool(_ALLOW_STRONGER_RE.search(text))
+
+
+def _extract_xry_properties(resolved_lines: list[bc.SourceLine]) -> list[tuple[int, PropertyEntry, str, bool]]:
+    """Return `[(line_idx, PropertyEntry, body_expr, is_invariant), ...]` in exact `compiler.Spec` order."""
+    forbids: list[tuple[int, str, str, bool, bool]] = []
+    ev_list: list[tuple[int, str, str, bool]] = []
+    ae_list: list[tuple[int, str, str, bool]] = []
+    pending_stronger = False
+
+    for idx, sl in enumerate(resolved_lines):
+        raw = sl.text
+        hash_idx = raw.find("#")
+        comment_part = raw[hash_idx:] if hash_idx >= 0 else ""
+        stripped = (raw[:hash_idx] if hash_idx >= 0 else raw).strip()
+        if not stripped and not comment_part:
+            pending_stronger = False
+            continue
+        if not stripped:
+            pending_stronger = pending_stronger or has_allow_stronger(comment_part)
+            continue
+        allow_s = pending_stronger or has_allow_stronger(comment_part)
+        pending_stronger = False
+        loc = f"{sl.file}:{sl.line_no}: " if sl.file is not None else ""
+        if stripped.startswith("forbid "):
+            forbids.append((idx, loc, stripped[len("forbid ") :].strip(), False, allow_s))
+        elif stripped.startswith("invariant "):
+            forbids.append((idx, loc, stripped[len("invariant ") :].strip(), True, allow_s))
+        elif stripped.startswith("eventually "):
+            ev_list.append((idx, loc, stripped[len("eventually ") :].strip(), allow_s))
+        elif stripped.startswith("always_eventually "):
+            ae_list.append((idx, loc, stripped[len("always_eventually ") :].strip(), allow_s))
+
+    entries: list[tuple[int, PropertyEntry, str, bool]] = []
+    for f_i, (idx, _loc, body, is_inv, allow_s) in enumerate(forbids):
+        kw = "invariant" if is_inv else "forbid"
+        entries.append((idx, PropertyEntry(f"F{f_i + 1}", "forbid", f_i, f"{kw} {body}", allow_s), body, is_inv))
+    for e_i, (idx, _loc, body, allow_s) in enumerate(ev_list):
+        entries.append((idx, PropertyEntry(f"E{e_i + 1}", "eventually", e_i, f"eventually {body}", allow_s), body, False))
+    for a_i, (idx, _loc, body, allow_s) in enumerate(ae_list):
+        entries.append((idx, PropertyEntry(f"AE{a_i + 1}", "always_eventually", a_i, f"always_eventually {body}", allow_s), body, False))
+    return entries
 
 REASON_ASSUME_VIOLATED = "ASSUME_VIOLATED"
 REASON_INIT_VIOLATED = "INIT_VIOLATED"
@@ -1039,7 +1098,7 @@ def _assign_fair_actions(
 def _prop_json_item(
     resolved_lines: list[bc.SourceLine],
     line_idx: int,
-    entry: mutator.PropertyEntry,
+    entry: PropertyEntry,
     body_expr: str,
     is_inv: bool,
     witness_trigger_step: int | None = None,
@@ -1065,7 +1124,7 @@ def _prop_json_item(
 def _check_safety_properties(
     spec: bc.Spec,
     states: list[dict[str, Any]],
-    prop_meta: list[tuple[int, mutator.PropertyEntry, str, bool]],
+    prop_meta: list[tuple[int, PropertyEntry, str, bool]],
     resolved_lines: list[bc.SourceLine],
     annotations: annotation_reader.SpecAnnotations | None = None,
 ) -> tuple[int | None, list[dict[str, Any]]]:
@@ -1095,7 +1154,7 @@ def _check_liveness_properties(
     spec: bc.Spec,
     states: list[dict[str, Any]],
     loop_start: int,
-    prop_meta: list[tuple[int, mutator.PropertyEntry, str, bool]],
+    prop_meta: list[tuple[int, PropertyEntry, str, bool]],
     resolved_lines: list[bc.SourceLine],
     annotations: annotation_reader.SpecAnnotations | None = None,
 ) -> list[dict[str, Any]]:
@@ -1246,7 +1305,7 @@ def _check_trace(
     expect_violation: bool,
     check_init: bool,
 ) -> dict[str, Any]:
-    prop_meta = mutator._extract_xry_properties(resolved_lines)
+    prop_meta = _extract_xry_properties(resolved_lines)
     annotations = annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
 
     if fmt == "json":

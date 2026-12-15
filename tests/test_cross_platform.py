@@ -13,7 +13,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import REPO, requires_tt
+from helpers import REPO, requires_tt, run_xiryu
 
 import domain_engine
 import runner
@@ -206,13 +206,15 @@ class CrossPlatformUnitTest(unittest.TestCase):
             )
 
     @requires_tt
-    def test_run_tt_proof_leaves_no_readonly_tempdir_leak(self) -> None:
+    def test_prove_leaves_no_readonly_tempdir_leak(self) -> None:
+        # `prove` is native only (Issue #137 P2b; was `runner.run_tt_proof`): its temporary files go too.
         xrytt = REPO / "examples/poc_theorem/add_zero.xrytt"
         with tempfile.TemporaryDirectory() as iso_tmp:
-            with mock.patch.object(tempfile, "tempdir", iso_tmp):
-                res = runner.run_tt_proof(xrytt)
-                self.assertEqual(res.status, "VERIFIED")
-                self.assertEqual(list(Path(iso_tmp).iterdir()), [])
+            env = {**os.environ, "TMPDIR": iso_tmp, "TMP": iso_tmp, "TEMP": iso_tmp}
+            proc = run_xiryu("prove", str(xrytt), env=env)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("[xiryu-tt] Result: VERIFIED", proc.stdout)
+            self.assertEqual(list(Path(iso_tmp).iterdir()), [])
 
     def test_approval_flow_accepts_crlf_and_rejects_bare_cr(self) -> None:
         approval_dir = REPO / "domains" / "approval_flow"

@@ -18,6 +18,14 @@ from helpers import requires_cadical, requires_kernel
 import bmc_compiler as bc
 import declarative_domain as dd
 import domain_tv
+from test_native_declarative import native_gate
+
+
+def _native_gate(schema_path):
+    """`(passed, report)` of the declarative gate, from the native `xiryu domain check` (Issue #137 P2b: the gate
+    is native only; `report` has the keys the Python report had, see `test_native_declarative.native_gate`)."""
+    report = native_gate(schema_path)
+    return report["passed"], report
 
 
 def _write_schema(td: Path, body: str, name: str = "test_dom.toml") -> Path:
@@ -392,7 +400,7 @@ unique_leader nodes
 \"\"\"
 """,
             )
-            passed, report = dd.run_declarative_gate(sp)
+            passed, report = _native_gate(sp)
             self.assertTrue(passed, report)
 
 

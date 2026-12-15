@@ -2,19 +2,18 @@
 `xiryu-tt` trust boundary (fake, lying or untrusted kernels).
 
 Until Issue #137 Phase 1b these tests compared the Rust bridge with the pure-Python one. Rust is canonical
-now: each `prove` case runs the native `xiryu` and the standalone `xiryu-forge tt-prove` (which xiryu.py
-uses), pins the exit code and requires both entry points to agree byte for byte; the native outputs and
-the written `.xrytt` files are golden corpus `messages`."""
+now: each `prove` case runs the native `xiryu` and the standalone `xiryu-forge tt-prove`, pins the exit code and
+requires both entry points to agree byte for byte; the native outputs and the written `.xrytt` files are golden
+corpus `messages`. Since Phase 2b `prove` is native only (xiryu.py and its `tt_bridge` are gone), so the fake
+`xiryu-tt` cases drive the native binary through `XIRYU_TT`."""
 from __future__ import annotations
 
-import hashlib
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
@@ -24,9 +23,11 @@ from helpers import REPO, make_python_exe, requires_tt
 
 import runner
 import rust_bridge
-import tt_bridge
 
-XIRYU_PY = str(REPO / "xiryu.py")
+# The definitions of the `.xrytt` prelude every synthesized proof starts with: `xiryu-tt` must print `QED [<name>]`
+# for each, then for the theorem (Rust `tt_bridge::PRELUDE_DEF_NAMES`).
+PRELUDE_DEF_NAMES = ("b2n", "bnot", "band", "bor", "bimp", "biff", "bxor", "add", "mul", "le_nat", "eq_nat",
+                     "ne_nat", "lt_nat", "ge_nat", "gt_nat", "add_zero_r", "add_succ_r", "bnot_b2n_involutive")
 
 
 def _native_xiryu() -> Path:
@@ -38,26 +39,16 @@ def _native_xiryu() -> Path:
     raise AssertionError("native xiryu binary not built (cd xiryu-forge-rs && cargo build --release)")
 
 
-def _run_xiryu(args: list[str]) -> subprocess.CompletedProcess[str]:
+def _run_xiryu(args: list[str], env: dict | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [str(_native_xiryu()), *args],
         cwd=str(REPO),
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",
         timeout=60,
     )
-
-
-# `tt_bridge.synthesize_bundle` on the three theorems of `test_bundle_api_and_fake_tt_rejection`: the bundle
-# text (deterministic: no solver) and the kernel's verdict, as the Python and the Rust bridge both gave them.
-_BUNDLE_SHA256 = "21b5650ae9f75020c56faecf131ec3a00788042d1019246ed30beef37a9a2b1c"
-_BUNDLE_DETAIL = "\n".join(
-    [f"QED [{d}]" for d in ("b2n", "bnot", "band", "bor", "bimp", "biff", "bxor", "add", "mul", "le_nat", "eq_nat",
-                            "ne_nat", "lt_nat", "ge_nat", "gt_nat", "add_zero_r", "add_succ_r", "bnot_b2n_involutive",
-                            "b1", "b2", "b3")]
-    + ["VERIFIED (ALL THEOREMS QED)"]
-)
 
 
 def _find_forge_and_tt() -> tuple[str, str]:
@@ -257,85 +248,47 @@ class NativeTtBridgeTest(unittest.TestCase):
             with self.subTest(args=args):
                 self._assert_cli_parity(lambda _out, a=args: list(a), expected_rc=2)
 
-    def test_bundle_api_and_fake_tt_rejection(self) -> None:
-        specs = (
-            tt_bridge.TheoremSpec("b1", "equiv", "not (a and b)", "not a or not b"),
-            tt_bridge.TheoremSpec(
-                "b2",
-                "implies",
-                "x < 2 and ok",
-                "x <= 1",
-                nat_vars=(tt_bridge.NatVarSpec("x", 0, 3),),
-            ),
-            tt_bridge.TheoremSpec(
-                "b3",
-                "equiv",
-                "require_before flag:paid approved",
-                "not (paid and not approved)",
-                domain="workflow",
-            ),
+    def _fake_tt(self, tmpdir: str, stem: str, body: str) -> dict:
+        tt = make_python_exe(
+            Path(tmpdir), stem,
+            "if len(sys.argv) > 1 and sys.argv[1] == '--protocol':\n"
+            "    print('xiryu-tt protocol 2'); sys.exit(0)\n" + body,
         )
-        rs_txt, rs_res = tt_bridge.synthesize_bundle(specs)
-        self.assertEqual(hashlib.sha256(rs_txt.encode("utf-8")).hexdigest(), _BUNDLE_SHA256)
-        self.assertEqual((rs_res.status, rs_res.detail), ("VERIFIED", _BUNDLE_DETAIL))
+        return {**os.environ, "XIRYU_TT": str(tt)}
 
+    def test_fake_tt_rejection(self) -> None:
+        """A kernel that answers only the final banner, without the QED lines of the prelude and the theorem, is an
+        ERROR (exit 2) that names the missing QED lines, never VERIFIED."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            fake_tt = make_python_exe(
-                Path(tmpdir),
-                "fake_tt",
-                "if len(sys.argv) > 1 and sys.argv[1] == '--protocol':\n"
-                "    print('xiryu-tt protocol 2'); sys.exit(0)\n"
-                "print('VERIFIED (ALL THEOREMS QED)'); sys.exit(0)\n",
-            )
-            with mock.patch.object(tt_bridge.runner, "TT_BIN", fake_tt):
-                with self.assertRaises(tt_bridge.XiryuError) as ctx:
-                    tt_bridge.synthesize_proof("equiv", "true", "true")
-                self.assertIn("QED [", str(ctx.exception))
+            env = self._fake_tt(tmpdir, "fake_tt", "print('VERIFIED (ALL THEOREMS QED)'); sys.exit(0)\n")
+            proc = _run_xiryu(["prove", "--equiv", "true", "true"], env=env)
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertEqual(proc.stdout, "")
+            self.assertIn("QED [", proc.stderr)
+            self.assertIn("[xiryu] ERROR: xiryu-tt exited 0 without expected QED certification lines", proc.stderr)
 
     def test_fake_tt_qed_and_exit_code_faults(self) -> None:
-        prelude_qeds = "".join(f"print('QED [{d}]')\n" for d in sorted(tt_bridge.PRELUDE_DEF_NAMES))
-        proto_hdr = (
-            "if len(sys.argv) > 1 and sys.argv[1] == '--protocol':\n"
-            "    print('xiryu-tt protocol 2'); sys.exit(0)\n"
-        )
+        prelude_qeds = "".join(f"print('QED [{d}]')\n" for d in sorted(PRELUDE_DEF_NAMES))
         with tempfile.TemporaryDirectory() as tmpdir:
-            t1_tt = make_python_exe(
-                Path(tmpdir),
-                "fake_t1",
-                proto_hdr
-                + prelude_qeds
-                + "print('QED [wrong_theorem]')\nprint('VERIFIED (ALL THEOREMS QED)')\nsys.exit(0)\n",
-            )
-            t8_tt = make_python_exe(
-                Path(tmpdir),
-                "fake_t8",
-                proto_hdr
-                + prelude_qeds
-                + "print('QED [b1]')\nprint('QED [equiv_thm]')\nprint('VERIFIED (ALL THEOREMS QED)')\nsys.exit(1)\n",
-            )
-            e3_tt = make_python_exe(
-                Path(tmpdir),
-                "fake_e3",
-                proto_hdr + "sys.stderr.write('boom\\n'); sys.exit(3)\n",
-            )
-
-            bundle_specs = (tt_bridge.TheoremSpec("b1", "equiv", "true", "true"),)
-            for _ in (0,):
-                with self.subTest():
-                    if True:
-                        with mock.patch.object(tt_bridge.runner, "TT_BIN", t1_tt):
-                            with self.assertRaises(tt_bridge.XiryuError):
-                                tt_bridge.synthesize_proof("equiv", "true", "true")
-                            with self.assertRaises(tt_bridge.XiryuError):
-                                tt_bridge.synthesize_bundle(bundle_specs)
-                        with mock.patch.object(tt_bridge.runner, "TT_BIN", t8_tt):
-                            res = tt_bridge.synthesize_proof("equiv", "true", "true")
-                            self.assertEqual(res.status, "REJECTED")
-                            with self.assertRaises(tt_bridge.XiryuError):
-                                tt_bridge.synthesize_bundle(bundle_specs)
-                        with mock.patch.object(tt_bridge.runner, "TT_BIN", e3_tt):
-                            with self.assertRaises(tt_bridge.runner.ToolError):
-                                tt_bridge.synthesize_proof("equiv", "true", "true")
+            # Every prelude QED, but the wrong theorem: ERROR.
+            t1 = self._fake_tt(tmpdir, "fake_t1", prelude_qeds
+                               + "print('QED [wrong_theorem]')\nprint('VERIFIED (ALL THEOREMS QED)')\nsys.exit(0)\n")
+            p1 = _run_xiryu(["prove", "--equiv", "true", "true"], env=t1)
+            self.assertEqual(p1.returncode, 2, p1.stdout + p1.stderr)
+            self.assertNotIn("Result: VERIFIED", p1.stdout)
+            self.assertIn("[xiryu] ERROR:", p1.stderr)
+            # Exit 1 is the kernel's rejection, whatever QED lines it printed: REJECTED (exit 1).
+            t8 = self._fake_tt(tmpdir, "fake_t8", prelude_qeds
+                               + "print('QED [b1]')\nprint('QED [equiv_thm]')\nprint('VERIFIED (ALL THEOREMS QED)')\n"
+                               "sys.exit(1)\n")
+            p8 = _run_xiryu(["prove", "--equiv", "true", "true"], env=t8)
+            self.assertEqual(p8.returncode, 1, p8.stdout + p8.stderr)
+            self.assertIn("[xiryu-tt] Result: REJECTED", p8.stdout)
+            # Any other exit code: a tool error, no verdict (exit 2).
+            e3 = self._fake_tt(tmpdir, "fake_e3", "sys.stderr.write('boom\\n'); sys.exit(3)\n")
+            p3 = _run_xiryu(["prove", "--equiv", "true", "true"], env=e3)
+            self.assertEqual((p3.returncode, p3.stdout), (2, ""), p3.stderr)
+            self.assertEqual(p3.stderr, "[xiryu] ERROR: xiryu-tt exited with unexpected code 3: boom; no verdict\n")
 
     def test_m1_cli_untrusted_cwd_and_explicit_env_and_unicode_and_whitespace(self) -> None:
         # M1: CLI must never pick up an untrusted <cwd>/xiryu-kernel/target/release/xiryu-tt
@@ -345,7 +298,7 @@ class NativeTtBridgeTest(unittest.TestCase):
             fake_dir = cwd_dir / "xiryu-kernel" / "target" / "release"
             fake_dir.mkdir(parents=True)
             fake_tt = fake_dir / ("xiryu-tt.exe" if sys.platform == "win32" else "xiryu-tt")
-            prelude_qeds = "".join(f"echo 'QED [{d}]'\n" for d in sorted(tt_bridge.PRELUDE_DEF_NAMES))
+            prelude_qeds = "".join(f"echo 'QED [{d}]'\n" for d in sorted(PRELUDE_DEF_NAMES))
             fake_tt.write_text(
                 "#!/bin/sh\nif [ \"$1\" = \"--protocol\" ]; then\n"
                 "  echo 'xiryu-tt protocol 2'\n  exit 0\nfi\n"
@@ -411,20 +364,15 @@ class NativeTtBridgeTest(unittest.TestCase):
             expected_rc=0,
         )
 
-        # A bare string bound is rejected; a huge int bound raises XiryuError cleanly (no ToolError / req_id mismatch)
-        bare_str_nv = (tt_bridge.NatVarSpec("n", 0, "3"),)  # type: ignore[arg-type]
-        with self.assertRaises(tt_bridge.XiryuError) as bare_err:
-            tt_bridge.synthesize_proof("equiv", "true", "true", nat_vars=bare_str_nv)
-        self.assertEqual(str(bare_err.exception), "invalid --nat-var 'n': bounds must be non-negative integers in 0..16")
-        huge_nv = (tt_bridge.NatVarSpec("n", 0, 10**30),)
-        with self.assertRaises(tt_bridge.XiryuError) as rs_err:
-            tt_bridge.synthesize_proof("equiv", "true", "true", nat_vars=huge_nv)
+        # A bound beyond u64 is a usage error (exit 2), not a crash. The native message names the saturated u64 value,
+        # not the typed digits (the removed Python API named them).
+        big = "1000000000000000000000000000000"
+        proc = _run_xiryu(["prove", "--nat-var", f"n=0..{big}", "--equiv", "true", "true"])
+        self.assertEqual((proc.returncode, proc.stdout), (2, ""), proc.stderr)
         self.assertEqual(
-            str(rs_err.exception),
-            "invalid --nat-var 'n=0..1000000000000000000000000000000': upper bound "
-            "1000000000000000000000000000000 exceeds maximum (16)",
+            proc.stderr,
+            f"[xiryu] ERROR: invalid --nat-var 'n=0..{big}': upper bound 18446744073709551615 exceeds maximum (16)\n",
         )
-
 
 if __name__ == "__main__":
     unittest.main()

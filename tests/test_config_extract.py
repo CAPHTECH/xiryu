@@ -14,7 +14,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import REPO, run_cli
+from helpers import REPO, run_xiryu
 
 import config_extract as ce
 import declarative_domain as dd
@@ -1485,7 +1485,7 @@ class K8sExtractorTest(unittest.TestCase):
                 ["domain", "extract", "k8s", str(gw_file), "--ignore-kind", "Gateway"],
                 ["domain", "extract", "k8s", str(gw_file), "--ignore-kind", "HTTPRoute"],
             ):
-                proc = run_cli(*attempt)
+                proc = run_xiryu(*attempt)
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertIn("[xiryu] ERROR:", proc.stderr)
 
@@ -1497,7 +1497,7 @@ class K8sExtractorTest(unittest.TestCase):
                 + "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c2\n",
                 encoding="utf-8",
             )
-            proc_ok = run_cli("domain", "extract", "k8s", str(cm_manifest), "--ignore-kind", "ConfigMap,Secret")
+            proc_ok = run_xiryu("domain", "extract", "k8s", str(cm_manifest), "--ignore-kind", "ConfigMap,Secret")
             self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
             self.assertIn(
                 "[extract] WARNING: ignored 3 Kubernetes resource(s) via --ignore-kind (ConfigMap: 2, Secret: 1)",
@@ -1515,7 +1515,7 @@ class K8sExtractorTest(unittest.TestCase):
                 ["domain", "extract", "k8s", str(cm_manifest), "--ignore-kind", "Issuer"],
                 ["domain", "extract", "k8s", str(spoof_cm), "--ignore-kind", "ConfigMap"],
             ):
-                proc_bad = run_cli(*bad_cli)
+                proc_bad = run_xiryu(*bad_cli)
                 self.assertEqual(proc_bad.returncode, 2, proc_bad.stdout + proc_bad.stderr)
                 self.assertIn("[xiryu] ERROR:", proc_bad.stderr)
 
@@ -3408,7 +3408,7 @@ class TerraformExtractorTest(unittest.TestCase):
                     self.assertIn("opaque", str(ctx.exception).lower())
                     plan_path = td_p / f"{label}.json"
                     plan_path.write_text(payload, encoding="utf-8")
-                    proc = run_cli("domain", "extract", "terraform", str(plan_path))
+                    proc = run_xiryu("domain", "extract", "terraform", str(plan_path))
                     self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                     self.assertNotIn("Traceback", proc.stderr)
 
@@ -3871,7 +3871,7 @@ class TerraformExtractorTest(unittest.TestCase):
                         ce.extract_terraform(payload)
                     p_file = td_p / f"{label}.json"
                     p_file.write_text(payload, encoding="utf-8")
-                    proc = run_cli("domain", "extract", "terraform", str(p_file))
+                    proc = run_xiryu("domain", "extract", "terraform", str(p_file))
                     self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                     self.assertNotIn("Traceback", proc.stderr)
 
@@ -4873,7 +4873,7 @@ class TerraformExtractorTest(unittest.TestCase):
                         ce.extract_terraform(payload)
                     p_file = td_p / f"{label}.json"
                     p_file.write_text(payload, encoding="utf-8")
-                    proc = run_cli("domain", "extract", "terraform", str(p_file))
+                    proc = run_xiryu("domain", "extract", "terraform", str(p_file))
                     self.assertEqual(proc.returncode, 2, f"{label}: {proc.stdout}\n{proc.stderr}")
                     self.assertNotIn("Traceback", proc.stderr)
 
@@ -5206,7 +5206,7 @@ class TerraformExtractorTest(unittest.TestCase):
                         ce.extract_terraform(payload)
                     p_file = td_p / f"{label}.json"
                     p_file.write_text(payload, encoding="utf-8")
-                    proc = run_cli("domain", "extract", "terraform", str(p_file))
+                    proc = run_xiryu("domain", "extract", "terraform", str(p_file))
                     self.assertEqual(proc.returncode, 2, f"{label}: {proc.stdout}\n{proc.stderr}")
                     self.assertNotIn("Traceback", proc.stderr)
 
@@ -5515,7 +5515,7 @@ class TerraformExtractorTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p_assoc = Path(td) / "az_assoc_noid_cfg.json"
             p_assoc.write_text(json.dumps(az_assoc_noid_cfg), encoding="utf-8")
-            proc_assoc = run_cli("domain", "extract", "terraform", str(p_assoc))
+            proc_assoc = run_xiryu("domain", "extract", "terraform", str(p_assoc))
             self.assertEqual(proc_assoc.returncode, 0, proc_assoc.stderr)
             self.assertIn("assume has_public_ingress", proc_assoc.stdout)
             self.assertIn("assume public_db_exposed", proc_assoc.stdout)
@@ -6099,7 +6099,7 @@ class TerraformExtractorTest(unittest.TestCase):
                         ce.extract_terraform(payload)
                     p_file = td_p / f"{label}.json"
                     p_file.write_text(payload, encoding="utf-8")
-                    proc = run_cli("domain", "extract", "terraform", str(p_file))
+                    proc = run_xiryu("domain", "extract", "terraform", str(p_file))
                     self.assertEqual(proc.returncode, 2, f"{label}: {proc.stdout}\n{proc.stderr}")
                     self.assertNotIn("Traceback", proc.stderr)
 

@@ -9,6 +9,7 @@ the byte-exact outputs it shared with xiryu.py are golden corpus `messages`).
 """
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -21,7 +22,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "xiryu-forge"))
 import bmc_compiler as bc  # noqa: E402
 import declarative_domain as dd  # noqa: E402
 import declarative_schema as ds  # noqa: E402
-import mutator  # noqa: E402
 
 LIMIT = bc.MAX_EXPR_DEPTH
 
@@ -335,18 +335,28 @@ class DsflDepthTest(unittest.TestCase):
                 bc.parse_spec(xry)
 
 
+@requires_cadical
+@requires_kernel
 class MetaMutantDepthTest(unittest.TestCase):
     """Codex review of 9abbc71: the sign of a number does not count, so the boundary mutant
-    `n >= -1` of a depth-100 `n >= 0` stays at depth 100."""
+    `n >= -1` of a depth-100 `n >= 0` stays at depth 100. Native `meta` (the Python mutator is gone, Issue #137
+    P2b): the int-boundary mutant `n >= 0 -> n >= -1` is generated and verified (NON_TRIVIAL), not a SPEC ERROR."""
 
     EXPR = "(" * (LIMIT - 1) + "n >= 0" + ")" * (LIMIT - 1)
 
     def test_boundary_mutant_parses(self):
-        muts = [m for _, m in mutator.strengthen_int_comparisons(self.EXPR, {"n": (-1, 0, 1)}, is_invariant=False)]
-        self.assertIn("(" * (LIMIT - 1) + "n >= -1" + ")" * (LIMIT - 1), muts)
-        for m in muts:
-            with self.subTest(m=m[LIMIT - 2:LIMIT + 8]):
-                bc.parse_spec("mode bmc\nsteps 1\nint n -1..1\ninit n == -1\ntrans unchanged(n)\nforbid " + m + "\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            spec = DepthCliTest.write(
+                td, "m.xry", "mode bmc\nsteps 1\nint n -1..1\ninit n == -1\ntrans unchanged(n)\nforbid " + self.EXPR + "\n"
+            )
+            rs = _run_rs(_find_native_xiryu(), ["meta", "--check-properties", "--json-out", str(td / "r.json"), spec])
+            self.assertEqual(rs.returncode, 0, rs.stdout + rs.stderr)
+            rows = json.loads((td / "r.json").read_text(encoding="utf-8"))["property_strengthening"]
+        boundary = [r for r in rows if r["kind"] == "int_boundary"]
+        self.assertEqual(len(boundary), 1, rows)
+        self.assertTrue(boundary[0]["label"].endswith("[n >= 0 -> n >= -1]"), boundary[0]["label"])
+        self.assertEqual(boundary[0]["status"], "NON_TRIVIAL", boundary[0])
 
 
 @requires_cadical

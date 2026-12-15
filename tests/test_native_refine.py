@@ -1,17 +1,14 @@
-"""The refinement CLI corpus against the standalone native `xiryu refine` (Issue #137 Phase 1b).
+"""Native `xiryu refine` option spellings and fail-closed liveness (Issue #137 Phase 1b).
 
 Until Phase 1b this file compared the native binary with `xiryu.py refine` byte for byte; the byte-exact
-outputs of those runs are golden corpus `messages`. Here every case of test_refine.py and
-test_refine_maps.py runs against the native binary alone, with the expected values those tests write
-down. Kept outside test_refine.py: the Phase 3 benchmark times that file alone.
+outputs of those runs are golden corpus `messages`. Since Phase 2b `refine` is native only, and
+test_refine.py / test_refine_maps.py run every CLI case against the native binary themselves.
+Kept outside test_refine.py: the Phase 3 benchmark times that file alone.
 """
 import os
-import subprocess
-import sys
 import tempfile
 from pathlib import Path
 import unittest
-from unittest.mock import patch
 
 import test_refine as cases
 import runner
@@ -69,55 +66,6 @@ class NativeRefinementTest(unittest.TestCase):
             want = "[xiryu] ERROR: refine: Liveness: no certified verdict (REJECTED): bad proof\n"
             p = _native(["--check-liveness", *files], env={"XIRYU_KERNEL": str(kernel)})
             self.assertEqual((p.returncode, p.stdout, p.stderr), (2, "", want), p)
-            # The same fail-closed contract for the Python entry point while it exists (refine.py handles a
-            # rejected liveness proof on its own path).
-            p = subprocess.run([sys.executable, str(cases.ROOT / "xiryu.py"), "refine", "--check-liveness", *files],
-                               cwd=cases.ROOT, env=dict(os.environ, XIRYU_KERNEL=str(kernel)), text=True,
-                               encoding="utf-8", capture_output=True, timeout=180)
-            self.assertEqual((p.returncode, p.stdout, p.stderr), (2, "", want), p)
-
-    def test_exit_code_and_stdout(self):
-        """Every CLI case of test_refine.py, with its own expected values, on the native binary."""
-        observed = set()
-
-        def native(args):
-            p = _native(args)
-            observed.add(p.returncode)
-            return p
-
-        with patch.object(cases, "_run_refine", native):
-            for cls in (cases.RefineCLI, cases.DeclarativeRefineTest, cases.Phase1DeadlockFreeTest,
-                        cases.Phase2RankingTest, cases.Phase3LivenessTest):
-                for test in unittest.defaultTestLoader.loadTestsFromTestCase(cls):
-                    # The finite-state oracles exercise the Python API without invoking either CLI.
-                    if "finite_state" in test.id() or "tarjan_fair_scc" in test.id():
-                        continue
-                    with self.subTest(case=test.id()):
-                        test.debug()
-        self.assertEqual(observed, {0, 1, 2})
-
-
-class NativeRefineMapsTest(unittest.TestCase):
-    """Issue #119 PR-B: every case of test_refine_maps (refine with `.xry` maps), with its own expected
-    values, on the native binary."""
-
-    def test_exit_code_stdout_and_stderr(self):
-        import test_refine_maps as maps
-
-        observed = set()
-
-        def native(args, env=None):
-            p = _native(args, env=env, timeout=300)
-            observed.add(p.returncode)
-            return p
-
-        with patch.object(maps, "_run_refine", native):
-            for cls in (maps.RefineMapsHoldTest, maps.RefineMapsViolationTest, maps.RefineMapsErrorTest,
-                        maps.RefineNoMapRegressionTest, maps.RefineQuantifierTest):
-                for test in unittest.defaultTestLoader.loadTestsFromTestCase(cls):
-                    with self.subTest(case=test.id()):
-                        test.debug()
-        self.assertEqual(observed, {0, 1, 2})
 
 
 if __name__ == "__main__":

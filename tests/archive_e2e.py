@@ -408,9 +408,9 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: li
     # (the forge too: xiryu.py has no pure-Python forge since Issue #137).
     ref_env = dict(env, XIRYU_KERNEL=str(dist / f"xiryu-kernel{exe}"), XIRYU_TT=str(dist / f"xiryu-tt{exe}"),
                    XIRYU_CADICAL=str(dist / f"cadical{exe}"), XIRYU_FORGE=str(dist / f"xiryu-forge{exe}"))
-    # Retain the real archive-vs-Python comparison after these commands moved to phase A.
+    # Retain the real archive-vs-Python comparison after these commands moved to phase A (`refine` left xiryu.py in
+    # Issue #137 P2b; its native case stays in phase A).
     parity = {
-        "`refine`": [Case(["refine", "design.xry", "requirements.xry", "map.txt"], 0, ("REFINES",), compare=True)],
         "`structure`": [Case(["structure", "approval.xry"], 0, ("[structure] Result: PASS",), compare=True)],
     }
     for label in [*explicit, *parity]:

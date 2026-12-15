@@ -15,11 +15,19 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import requires_cadical, requires_kernel, result_line, run_cli
+from helpers import requires_cadical, requires_kernel, result_line, run_xiryu
 
 import bmc_compiler as bc
 import declarative_domain as dd
 import domain_tv
+from test_native_declarative import native_gate
+
+
+def _native_gate(schema_path):
+    """`(passed, report)` of the declarative gate, from the native `xiryu domain check` (Issue #137 P2b: the gate
+    is native only; `report` has the keys the Python report had, see `test_native_declarative.native_gate`)."""
+    report = native_gate(schema_path)
+    return report["passed"], report
 
 
 def _write_schema(td: Path, body: str, name: str = "dom.toml") -> Path:
@@ -370,7 +378,7 @@ never state == done and not authed
                 sp_good.read_text(encoding="utf-8").replace('type = "var"', 'type = "flag"'),
                 encoding="utf-8",
             )
-            passed, report = dd.run_declarative_gate(sp_good)
+            passed, report = _native_gate(sp_good)
             self.assertTrue(passed, report)
             self.assertEqual(report["examples_passed"], 2)
 
@@ -429,7 +437,7 @@ never state == b
 """,
                 "dead_assume.toml",
             )
-            passed_a, rep_a = dd.run_declarative_gate(sp_dead_assume)
+            passed_a, rep_a = _native_gate(sp_dead_assume)
             self.assertFalse(passed_a)
             self.assertTrue(any("vacuous/dead" in f for f in rep_a["failures"]), rep_a)
 
@@ -474,7 +482,7 @@ never state == b
 """,
                 "dead_init.toml",
             )
-            passed_i, rep_i = dd.run_declarative_gate(sp_dead_init)
+            passed_i, rep_i = _native_gate(sp_dead_init)
             self.assertFalse(passed_i)
             self.assertTrue(any("vacuous/dead" in f for f in rep_i["failures"]), rep_i)
 
@@ -519,7 +527,7 @@ never state == b
 """,
                 "assume_no_ver.toml",
             )
-            passed_nv, rep_nv = dd.run_declarative_gate(sp_no_ver)
+            passed_nv, rep_nv = _native_gate(sp_no_ver)
             self.assertFalse(passed_nv)
             self.assertTrue(any("no VERIFIED example" in f for f in rep_nv["failures"]), rep_nv)
 
@@ -572,7 +580,7 @@ never state == b
 """,
                 "freeze_assume.toml",
             )
-            passed_fa, rep_fa = dd.run_declarative_gate(sp_freeze_assume)
+            passed_fa, rep_fa = _native_gate(sp_freeze_assume)
             self.assertFalse(passed_fa, rep_fa)
             self.assertTrue(
                 any("freezes all transitions (possible violation masking)" in f for f in rep_fa["failures"]),
@@ -624,7 +632,7 @@ never state == b
 """,
                 "freeze_init.toml",
             )
-            passed_fi, rep_fi = dd.run_declarative_gate(sp_freeze_init)
+            passed_fi, rep_fi = _native_gate(sp_freeze_init)
             self.assertFalse(passed_fi, rep_fi)
             self.assertTrue(
                 any("freezes all transitions (possible violation masking)" in f for f in rep_fi["failures"]),
@@ -788,11 +796,11 @@ class RuleDirectiveAndFlagsInitFalseTest(unittest.TestCase):
             self.assertEqual(res_ind.assurance, "declarative_tv_explore")
 
     def test_builtin_cluster_and_workflow_gates_unaffected(self):
-        p_cluster = run_cli("domain", "check", "cluster")
+        p_cluster = run_xiryu("domain", "check", "cluster")
         self.assertEqual(p_cluster.returncode, 0, p_cluster.stdout + p_cluster.stderr)
         self.assertIn("Declarative gate PASSED: cluster", p_cluster.stdout)
 
-        p_wf = run_cli("domain", "check", "workflow")
+        p_wf = run_xiryu("domain", "check", "workflow")
         self.assertEqual(p_wf.returncode, 0, p_wf.stdout + p_wf.stderr)
         self.assertIn("Declarative gate PASSED: workflow", p_wf.stdout)
 

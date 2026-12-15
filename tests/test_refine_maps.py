@@ -2,7 +2,7 @@
 
 Inputs name map cells `m[key]`; outputs name cells `m[key]` and action instances `a(key)`.
 Every expected value below is written by hand from the unexpanded specs (no product tables).
-`test_native_refine.py` runs these classes against the native binary as well.
+They run against the native `xiryu refine` (the only implementation since Issue #137 P2b).
 """
 import json
 import os
@@ -13,9 +13,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import xiryu  # noqa: F401  (sets the module path for the forge)
+from helpers import make_python_exe  # also puts xiryu-forge/ on sys.path
+from native_cli import native_xiryu
 import runner
-from helpers import make_python_exe
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples/refine"
@@ -23,8 +23,9 @@ INTERNAL = re.compile(r"@a?[0-9]+\.[0-9]+")
 
 
 def _run_refine(args, env=None):
+    """The native `xiryu refine` (Issue #137 P2b: `refine` is native only)."""
     return subprocess.run(
-        [sys.executable, str(ROOT / "xiryu.py"), "refine", *map(str, args)],
+        [str(native_xiryu()), "refine", *map(str, args)],
         cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=False, timeout=300,
         env=None if env is None else {**os.environ, **env},
     )

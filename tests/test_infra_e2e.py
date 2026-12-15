@@ -12,14 +12,14 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import EXAMPLES, REPO, requires_cadical, requires_kernel, result_line, run_cli
+from helpers import EXAMPLES, REPO, requires_cadical, requires_kernel, result_line, run_cli, run_xiryu
 
 INFRA_DIR = EXAMPLES / "infra"
 FIXTURES_DIR = INFRA_DIR / "fixtures"
 
 
 class DomainExtractCLITest(unittest.TestCase):
-    """CLI tests for `xiryu.py domain extract` (stdout, -o, --emit-pools, --max-replicas, errors)."""
+    """CLI tests for the native `xiryu domain extract` (stdout, -o, --emit-pools, --max-replicas, errors)."""
 
     def test_domain_list_shows_cluster_and_config_policy(self):
         proc = run_cli("domain", "list")
@@ -37,19 +37,19 @@ class DomainExtractCLITest(unittest.TestCase):
                 ("terraform", "tf_plan_unsafe.json", "assume public_db_exposed"),
             ):
                 with self.subTest(fmt=fmt, fixture=fname):
-                    p_stdout = run_cli("domain", "extract", fmt, str(FIXTURES_DIR / fname))
+                    p_stdout = run_xiryu("domain", "extract", fmt, str(FIXTURES_DIR / fname))
                     self.assertEqual(p_stdout.returncode, 0, p_stdout.stdout + p_stdout.stderr)
                     self.assertIn(expected_substr, p_stdout.stdout)
 
                     out_file = td_p / "nested" / f"{fname}.dsl"
-                    p_out = run_cli("domain", "extract", fmt, str(FIXTURES_DIR / fname), "-o", str(out_file))
+                    p_out = run_xiryu("domain", "extract", fmt, str(FIXTURES_DIR / fname), "-o", str(out_file))
                     self.assertEqual(p_out.returncode, 0, p_out.stdout + p_out.stderr)
                     self.assertIn("[domain-extract] Wrote", p_out.stdout)
                     self.assertTrue(out_file.is_file())
                     self.assertEqual(out_file.read_text(encoding="utf-8"), p_stdout.stdout)
 
     def test_extract_emit_pools_max_replicas_and_stdin(self):
-        p_pool = run_cli(
+        p_pool = run_xiryu(
             "domain",
             "extract",
             "compose",
@@ -65,13 +65,7 @@ class DomainExtractCLITest(unittest.TestCase):
 
         # Stdin (`-`) with explicit format
         tf_text = (FIXTURES_DIR / "tf_plan_safe.json").read_text(encoding="utf-8")
-        p_stdin = subprocess.run(
-            [sys.executable, str(REPO / "xiryu.py"), "domain", "extract", "auto", "-"],
-            input=tf_text,
-            capture_output=True,
-            text=True,
-            cwd=REPO,
-        )
+        p_stdin = run_xiryu("domain", "extract", "auto", "-", input=tf_text)
         self.assertEqual(p_stdin.returncode, 0, p_stdin.stdout + p_stdin.stderr)
         self.assertIn("assume not public_db_exposed", p_stdin.stdout)
 
@@ -94,7 +88,7 @@ class DomainExtractCLITest(unittest.TestCase):
             ]
             for label, argv in cases:
                 with self.subTest(label=label):
-                    proc = run_cli(*argv)
+                    proc = run_xiryu(*argv)
                     self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                     self.assertNotIn("Traceback", proc.stderr)
 
@@ -132,11 +126,11 @@ class DomainExtractCLITest(unittest.TestCase):
             )
 
             # Default fails closed
-            p_default = run_cli("domain", "extract", "k8s", str(manifest))
+            p_default = run_xiryu("domain", "extract", "k8s", str(manifest))
             self.assertEqual(p_default.returncode, 2, p_default.stdout + p_default.stderr)
 
             # Repeatable & comma-separated --ignore-kind succeed with header warning
-            p_rep = run_cli(
+            p_rep = run_xiryu(
                 "domain", "extract", "k8s", str(manifest),
                 "--ignore-kind", "ConfigMap", "--ignore-kind", "Namespace",
             )
@@ -144,7 +138,7 @@ class DomainExtractCLITest(unittest.TestCase):
             self.assertIn("# WARNING: ignored unmodeled K8s kinds (opt-in): ConfigMap, Namespace", p_rep.stdout)
             self.assertIn("assume cfg_web_replicas == 2", p_rep.stdout)
 
-            p_csv = run_cli("domain", "extract", "auto", str(manifest), "--ignore-kind", "ConfigMap,Namespace")
+            p_csv = run_xiryu("domain", "extract", "auto", str(manifest), "--ignore-kind", "ConfigMap,Namespace")
             self.assertEqual(p_csv.returncode, 0, p_csv.stdout + p_csv.stderr)
             self.assertEqual(p_csv.stdout, p_rep.stdout)
 
@@ -161,7 +155,7 @@ class DomainExtractCLITest(unittest.TestCase):
                 ("auto-detected tf", ["domain", "extract", "auto", str(FIXTURES_DIR / "tf_plan_safe.json"), "--ignore-kind", "ConfigMap"]),
             ):
                 with self.subTest(label=label):
-                    proc = run_cli(*argv)
+                    proc = run_xiryu(*argv)
                     self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                     self.assertNotIn("Traceback", proc.stderr)
 
@@ -196,7 +190,7 @@ class DomainExtractCLITest(unittest.TestCase):
                 }),
                 encoding="utf-8",
             )
-            p_az = run_cli("domain", "extract", "terraform", str(az_any))
+            p_az = run_xiryu("domain", "extract", "terraform", str(az_any))
             self.assertEqual(p_az.returncode, 0, p_az.stdout + p_az.stderr)
             self.assertIn("assume has_public_ingress", p_az.stdout)
 
@@ -219,7 +213,7 @@ class DomainExtractCLITest(unittest.TestCase):
                 }),
                 encoding="utf-8",
             )
-            p_bad = run_cli("domain", "extract", "terraform", str(bad_cidr))
+            p_bad = run_xiryu("domain", "extract", "terraform", str(bad_cidr))
             self.assertEqual(p_bad.returncode, 2, p_bad.stdout + p_bad.stderr)
             self.assertNotIn("Traceback", p_bad.stderr)
 
@@ -232,7 +226,7 @@ class InfraTemplatesAndE2EPipelineTest(unittest.TestCase):
     def test_domain_check_builtin_templates(self):
         for tmpl in ("cluster", "config_policy"):
             with self.subTest(template=tmpl):
-                proc = run_cli("domain", "check", tmpl)
+                proc = run_xiryu("domain", "check", tmpl)
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 self.assertIn(f"Declarative gate PASSED: {tmpl}", proc.stdout)
 
@@ -310,7 +304,7 @@ class InfraTemplatesAndE2EPipelineTest(unittest.TestCase):
                         extract_args = ["domain", "extract", "auto", str(FIXTURES_DIR / fx), "-o", str(inc_path)]
                         if use_pools:
                             extract_args.append("--emit-pools")
-                        p_ext = run_cli(*extract_args)
+                        p_ext = run_xiryu(*extract_args)
                         self.assertEqual(p_ext.returncode, 0, p_ext.stdout + p_ext.stderr)
 
                         spec_path = td_p / f"{name}_{kind}_policy.dsl"
@@ -376,7 +370,7 @@ class InfraTemplatesAndE2EPipelineTest(unittest.TestCase):
                 encoding="utf-8",
             )
             tf_broad_dsl = td_p / "tf_broad.dsl"
-            p_ext1 = run_cli("domain", "extract", "terraform", str(tf_broad), "-o", str(tf_broad_dsl))
+            p_ext1 = run_xiryu("domain", "extract", "terraform", str(tf_broad), "-o", str(tf_broad_dsl))
             self.assertEqual(p_ext1.returncode, 0, p_ext1.stdout + p_ext1.stderr)
 
             # Legacy full-space policy passes on 0.0.0.0/1, graduated broad policy catches it
@@ -428,7 +422,7 @@ class InfraTemplatesAndE2EPipelineTest(unittest.TestCase):
                 encoding="utf-8",
             )
             tf_narrow_dsl = td_p / "tf_narrow.dsl"
-            p_ext2 = run_cli("domain", "extract", "terraform", str(tf_narrow), "-o", str(tf_narrow_dsl))
+            p_ext2 = run_xiryu("domain", "extract", "terraform", str(tf_narrow), "-o", str(tf_narrow_dsl))
             self.assertEqual(p_ext2.returncode, 0, p_ext2.stdout + p_ext2.stderr)
 
             pol_narrow_broad = td_p / "pol_narrow_broad.dsl"
@@ -468,7 +462,7 @@ class InfraTemplatesAndE2EPipelineTest(unittest.TestCase):
                 encoding="utf-8",
             )
             k8s_exc_dsl = td_p / "k8s_exc.dsl"
-            p_ext3 = run_cli("domain", "extract", "k8s", str(k8s_exc), "-o", str(k8s_exc_dsl))
+            p_ext3 = run_xiryu("domain", "extract", "k8s", str(k8s_exc), "-o", str(k8s_exc_dsl))
             self.assertEqual(p_ext3.returncode, 0, p_ext3.stdout + p_ext3.stderr)
 
             pol_k8s_broad = td_p / "pol_k8s_broad.dsl"

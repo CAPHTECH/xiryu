@@ -17,7 +17,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import REPO, make_python_exe, requires_cadical, requires_kernel, result_line, run_cli
+from helpers import REPO, make_python_exe, requires_cadical, requires_kernel, result_line, run_cli, run_xiryu
 
 import bmc_compiler as bc
 import declarative_domain as dd
@@ -277,7 +277,7 @@ class DeclarativeCLIE2ETest(unittest.TestCase):
 
     def test_approval_declarative_and_require_reference_budget(self):
         schema = DECL_EX / "approval_declarative.toml"
-        p_chk = run_cli("domain", "check", str(schema))
+        p_chk = run_xiryu("domain", "check", str(schema))
         self.assertEqual(p_chk.returncode, 0, p_chk.stdout + p_chk.stderr)
         self.assertIn("Declarative gate PASSED: approval_declarative", p_chk.stdout)
 
@@ -314,9 +314,9 @@ separate req_by rev_by
         with tempfile.TemporaryDirectory() as td:
             for tmpl in ("workflow", "state_machine", "protocol", "db_migration"):
                 out_p = Path(td) / f"{tmpl}_custom.toml"
-                p_init = run_cli("domain", "init", str(out_p), "--template", tmpl)
+                p_init = run_xiryu("domain", "init", str(out_p), "--template", tmpl)
                 self.assertEqual(p_init.returncode, 0, p_init.stdout + p_init.stderr)
-                p_chk = run_cli("domain", "check", str(out_p))
+                p_chk = run_xiryu("domain", "check", str(out_p))
                 self.assertEqual(p_chk.returncode, 0, f"{tmpl}: {p_chk.stdout}\n{p_chk.stderr}")
                 self.assertIn("Declarative gate PASSED", p_chk.stdout)
 
@@ -340,7 +340,7 @@ separate req_by rev_by
                 "=== END ===''')\n",
             )
             out_decl = Path(td) / "door.toml"
-            p_new = run_cli(
+            p_new = run_xiryu(
                 "domain", "new", "door_dsl", str(req),
                 "--declarative", "--out", str(out_decl), "--llm-cmd", f'"{mock_llm}"',
             )
@@ -455,16 +455,16 @@ separate req_by rev_by
 
             req_p = td_p / "r.md"
             req_p.write_text("req\n", encoding="utf-8")
-            p_bad_new1 = run_cli("domain", "new", "BadName", str(req_p), "--declarative")
+            p_bad_new1 = run_xiryu("domain", "new", "BadName", str(req_p), "--declarative")
             self.assertEqual(p_bad_new1.returncode, 2)
-            p_bad_new2 = run_cli("domain", "new", "good_name", str(req_p), "--declarative", "--count", "50")
+            p_bad_new2 = run_xiryu("domain", "new", "good_name", str(req_p), "--declarative", "--count", "50")
             self.assertEqual(p_bad_new2.returncode, 2)
             self.assertIn("--count", p_bad_new2.stderr)
 
             # M2: Strict gate fails on 0 examples, missing VIOLATION, unused macro, dead always-false macro
             s_empty = td_p / "empty.toml"
             s_empty.write_text('[domain]\nname = "empty"\nextends = "state_machine"\n', encoding="utf-8")
-            self.assertEqual(run_cli("domain", "check", str(s_empty)).returncode, 1)
+            self.assertEqual(run_xiryu("domain", "check", str(s_empty)).returncode, 1)
 
             s_dead = td_p / "dead_macro.toml"
             s_dead.write_text(
@@ -476,7 +476,7 @@ separate req_by rev_by
                 'spec = """\nmode bmc\nsteps 2\nstates s0, s1\ninitial s0\nflags fl\ntransition go: s0 -> s1 set fl\ndead_prop fl\nnever state == s1\n"""\n',
                 encoding="utf-8",
             )
-            p_dead = run_cli("domain", "check", str(s_dead))
+            p_dead = run_xiryu("domain", "check", str(s_dead))
             self.assertEqual(p_dead.returncode, 1, p_dead.stdout)
             self.assertIn("vacuous/dead", p_dead.stdout)
 
@@ -509,7 +509,7 @@ separate req_by rev_by
                 'spec = """\nmode bmc\nsteps 2\nstates a, b\ninitial a\ncounter c 3\ntransition g: a -> b when (c) == 99\nnever state == b\n"""\n',
                 encoding="utf-8",
             )
-            p_df = run_cli("domain", "check", str(s_def_forbid))
+            p_df = run_xiryu("domain", "check", str(s_def_forbid))
             self.assertEqual(p_df.returncode, 0, p_df.stdout + p_df.stderr)
 
             # Minors 2, 4, 5 direct parser checks
@@ -615,9 +615,12 @@ class DeclarativeModuleBoundariesTest(unittest.TestCase):
             "declarative_parser": 2,
             "declarative_xry": 3,
             "declarative_semantics": 3,
-            "declarative_gate": 4,
             "declarative_domain": 5,
         }
+        # The gate / init / forge layer (`declarative_gate`, rank 4) is native only since Issue #137 P2b.
+        self.assertFalse((self.FORGE_DIR / "declarative_gate.py").exists(), "declarative_gate.py is native only now")
+        split = {p.stem for p in self.FORGE_DIR.glob("declarative_*.py")}
+        self.assertEqual(split, set(layer_rank), "every declarative_*.py module has a rank in the DAG")
         for mod_name, rank in layer_rank.items():
             mod_path = self.FORGE_DIR / f"{mod_name}.py"
             self.assertTrue(mod_path.is_file(), f"missing split module {mod_path}")
@@ -704,9 +707,6 @@ class DeclarativeModuleBoundariesTest(unittest.TestCase):
             "build_semantics",
             "explore_reachability",
             "verify_declarative_specs",
-            "run_declarative_gate",
-            "init_declarative_domain",
-            "forge_declarative_domain",
             "XiryuError",
             "_CLAUSE_KEYWORDS",
             "_QUEUE_CLAUSE_KEYWORDS",
@@ -723,6 +723,11 @@ class DeclarativeModuleBoundariesTest(unittest.TestCase):
         )
         for sym in expected_symbols:
             self.assertTrue(hasattr(dd, sym), f"declarative_domain facade missing symbol {sym!r}")
+        # The gate, `domain init` and `domain new --declarative` are native only (Issue #137 P2b).
+        for sym in ("run_declarative_gate", "init_declarative_domain", "forge_declarative_domain"):
+            self.assertFalse(hasattr(dd, sym), f"declarative_domain facade still exports {sym!r}")
+        self.assertEqual(sorted(dd.__all__), sorted(set(dd.__all__)))
+        self.assertTrue(all(hasattr(dd, sym) for sym in dd.__all__))
 
     def test_resolve_declarative_schema_helper(self):
         wf = dd.resolve_declarative_schema("workflow")

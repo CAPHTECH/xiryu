@@ -16,7 +16,8 @@ if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
 import helpers  # noqa: F401 — ensures `xiryu-forge` is on sys.path
-from helpers import CLI, EXAMPLES, REPO, requires_cadical, requires_kernel, run_cli
+from helpers import CLI, EXAMPLES, REPO, requires_cadical, requires_kernel, run_xiryu
+from native_cli import native_xiryu
 
 import domain_engine
 import domain_tv
@@ -1529,7 +1530,7 @@ class FailClosedRejectionTest(unittest.TestCase):
                 )
         # Stdin via CLI subprocess with raw bare `\r` bytes also fails closed exit 2
         p_cr = subprocess.run(
-            [sys.executable, str(CLI), "domain", "sql-extract", "-", "--dialect", "mysql"],
+            [str(native_xiryu()), "domain", "sql-extract", "-", "--dialect", "mysql"],
             input=b"CREATE TABLE users (id BIGINT PRIMARY KEY);\n-- add\rALTER TABLE users ADD COLUMN n INT;\n",
             cwd=REPO,
             capture_output=True,
@@ -1627,8 +1628,7 @@ class SqlExtractCliAndSqlmCompatibilityTest(unittest.TestCase):
         # 1. Stdin (`-`) -> stdout
         p_stdin = subprocess.run(
             [
-                sys.executable,
-                str(CLI),
+                str(native_xiryu()),
                 "domain",
                 "sql-extract",
                 "-",
@@ -1655,7 +1655,7 @@ class SqlExtractCliAndSqlmCompatibilityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out_p = Path(td) / "sub" / "extracted.sqlm"
             pr_safe = EXAMPLES / "db" / "sql_pr_safe"
-            p_dir = run_cli(
+            p_dir = run_xiryu(
                 "domain",
                 "sql-extract",
                 str(pr_safe),
@@ -1673,7 +1673,7 @@ class SqlExtractCliAndSqlmCompatibilityTest(unittest.TestCase):
             # 3. Unsupported SQL (`DROP TABLE`) exits 2 with `[xiryu] ERROR:` and zero traceback
             bad_sql = Path(td) / "bad.sql"
             bad_sql.write_text("CREATE TABLE t (id INT PRIMARY KEY);\nDROP TABLE t;\n", encoding="utf-8")
-            p_bad = run_cli("domain", "sql-extract", str(bad_sql))
+            p_bad = run_xiryu("domain", "sql-extract", str(bad_sql))
             self.assertEqual(p_bad.returncode, 2, p_bad.stdout + p_bad.stderr)
             self.assertIn("[xiryu] ERROR:", p_bad.stderr)
             self.assertNotIn("Traceback", p_bad.stderr)

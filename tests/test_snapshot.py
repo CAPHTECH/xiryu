@@ -6,31 +6,36 @@
   that the solver (or anything else) could rewrite.
 """
 import contextlib
+import errno
 import io
 import os
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import CLI, FIXTURES, REPO, cadical_path, requires_cadical, requires_kernel, requires_tt, result_line
+from helpers import CLI, FIXTURES, REPO, cadical_path, requires_cadical, requires_kernel, requires_tt, result_line, run_xiryu
+from native_cli import native_xiryu
 
 VIOLATING = "mode bmc\nsteps 1\nvar a\ninit a\nforbid a\n"
 VERIFIED = "mode bmc\nsteps 2\nvar a\nvar b\ninit not a\ninit not b\ntrans next.a -> a\ntrans next.b -> a\nforbid b\n"
 
 
-def pipe_cli(*args: str, data: bytes, env: dict | None = None) -> subprocess.CompletedProcess:
-    """Run `cat <tmpfile> | xiryu.py <args>` so the input really is a pipe."""
+def pipe_cli(*args: str, data: bytes, env: dict | None = None, native: bool = False) -> subprocess.CompletedProcess:
+    """Run `cat <tmpfile> | xiryu.py <args>` (or the native `xiryu` with `native=True`: `prove` and `meta` are native
+    only since Issue #137 P2b) so the input really is a pipe."""
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "input"
         src.write_bytes(data)
         with open(src, "rb") as fh:
             cat = subprocess.Popen(["cat"], stdin=fh, stdout=subprocess.PIPE)
             proc = subprocess.run(
-                [sys.executable, str(CLI), *args],
+                [str(native_xiryu()), *args] if native else [sys.executable, str(CLI), *args],
                 cwd=REPO, stdin=cat.stdout, capture_output=True, text=True, timeout=120,
                 env=env if env is not None else os.environ.copy(),
             )
@@ -42,20 +47,20 @@ def pipe_cli(*args: str, data: bytes, env: dict | None = None) -> subprocess.Com
 @requires_tt
 class ProvePipeTest(unittest.TestCase):
     def test_false_equation_via_pipe_is_rejected(self):
-        proc = pipe_cli("prove", "/dev/stdin", data=(FIXTURES / "tt_false_equation.xrytt").read_bytes())
+        proc = pipe_cli("prove", "/dev/stdin", data=(FIXTURES / "tt_false_equation.xrytt").read_bytes(), native=True)
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "REJECTED")
         self.assertIn("REJECTED [one_plus_zero_is_zero]: Type mismatch", proc.stdout)
         self.assertNotIn("ALL THEOREMS QED", proc.stdout)
 
     def test_true_equation_via_pipe_is_verified(self):
-        proc = pipe_cli("prove", "/dev/stdin", data=(FIXTURES / "tt_true_equation.xrytt").read_bytes())
+        proc = pipe_cli("prove", "/dev/stdin", data=(FIXTURES / "tt_true_equation.xrytt").read_bytes(), native=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
         self.assertIn("QED [one_plus_zero_is_one]", proc.stdout)
 
     def test_non_utf8_proof_is_error(self):
-        proc = pipe_cli("prove", "/dev/stdin", data=b"(def a \xff)\n")
+        proc = pipe_cli("prove", "/dev/stdin", data=b"(def a \xff)\n", native=True)
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
         self.assertTrue(proc.stderr.startswith("[xiryu] ERROR: cannot read /dev/stdin: not UTF-8"), proc.stderr)
 
@@ -69,7 +74,7 @@ class CheckMetaPipeTest(unittest.TestCase):
         self.assertEqual(result_line(proc.stdout), "VIOLATION")
 
     def test_meta_via_pipe(self):
-        proc = pipe_cli("meta", "/dev/stdin", data=VERIFIED.encode())
+        proc = pipe_cli("meta", "/dev/stdin", data=VERIFIED.encode(), native=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("[meta] Base spec: VERIFIED", proc.stdout)
         self.assertEqual(proc.stdout.count("[meta] PASS (caught):"), 2, proc.stdout)
@@ -80,26 +85,60 @@ class CheckMetaPipeTest(unittest.TestCase):
 class MetaSingleSnapshotTest(unittest.TestCase):
     def test_successive_reads_differ(self):
         """First read: a violating spec; any later read: a verified one. meta must judge the
-        first snapshot (base VIOLATION -> fail) and must not read the file again."""
-        import mutator
+        first snapshot (base VIOLATION -> fail) and must not read the file again. The spec is a FIFO whose writer
+        serves the violating text to the first open and the verified text to every later one (native `meta`; the
+        Python mutator this patched in-process is gone, Issue #137 P2b)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fifo = Path(tmp) / "spec.xry"
+            os.mkfifo(fifo)
+            opens: list[int] = []
+            stop = threading.Event()
 
-        reads = []
+            def writer() -> None:
+                # First open: the violating text. A FIFO only ends (EOF) when no writer is left, so a later open is
+                # served only once the first reader is gone (no reader: opening for writing fails with ENXIO) and a
+                # reader is back, else the first read would see both texts. (A re-open within the ~2 ms poll gets
+                # an empty text instead, which `meta` cannot report as the VIOLATION this test expects either.)
+                try:
+                    with open(fifo, "wb") as fh:  # blocks until a reader opens the FIFO
+                        if stop.is_set():
+                            return
+                        opens.append(1)
+                        fh.write(VIOLATING.encode())
+                except BrokenPipeError:
+                    return
+                gone = False
+                while not stop.is_set():
+                    try:
+                        fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+                    except OSError as e:
+                        if e.errno != errno.ENXIO:
+                            raise
+                        gone = True
+                        time.sleep(0.002)
+                        continue
+                    try:
+                        if gone:
+                            opens.append(1)
+                            os.write(fd, VERIFIED.encode())
+                            gone = False
+                    finally:
+                        os.close(fd)
+                    time.sleep(0.002)
 
-        def fake_read_bytes(self):
-            reads.append(str(self))
-            return (VIOLATING if len(reads) == 1 else VERIFIED).encode()
-
-        def fake_read_text(self, *a, **k):
-            return fake_read_bytes(self).decode()
-
-        out = io.StringIO()
-        with mock.patch.object(Path, "read_bytes", fake_read_bytes), \
-             mock.patch.object(Path, "read_text", fake_read_text), \
-             contextlib.redirect_stdout(out):
-            ok = mutator.run_meta_verification(Path("/nonexistent/spec.xry"))
-        self.assertFalse(ok, out.getvalue())
-        self.assertIn("[meta] Base spec: VIOLATION", out.getvalue())
-        self.assertEqual(reads, ["/nonexistent/spec.xry"])
+            t = threading.Thread(target=writer, daemon=True)
+            t.start()
+            try:
+                proc = run_xiryu("meta", str(fifo))
+            finally:
+                stop.set()
+                fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)  # releases a writer blocked in open()
+                os.close(fd)
+                t.join(timeout=30)
+            self.assertFalse(t.is_alive())
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("[meta] Base spec: VIOLATION", proc.stdout)
+        self.assertEqual(len(opens), 1)
 
 
 def make_solver(tmp: Path, body: str) -> str:

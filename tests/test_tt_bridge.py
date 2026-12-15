@@ -1,21 +1,22 @@
-"""Tests for `xiryu-forge/tt_bridge.py` and `xiryu.py prove --equiv / --implies`."""
+"""`xiryu prove --equiv / --implies` (the Rust `tt_bridge`, native only since Issue #137 P2b removed
+`xiryu-forge/tt_bridge.py` and `prove` from xiryu.py)."""
 from __future__ import annotations
 
 import os
 import sys
 import tempfile
 import unittest
-from unittest import mock
 from pathlib import Path
 
 _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import EXAMPLES, make_python_exe, requires_tt, result_line, run_cli, speaks_protocol
+from helpers import EXAMPLES, make_python_exe, requires_tt, result_line, run_xiryu
 
-import xiryu  # adds xiryu-forge to sys.path
-import tt_bridge
+# The `.xrytt` prelude every synthesized proof starts with (Rust `tt_bridge::PRELUDE_DEF_NAMES`).
+PRELUDE_DEF_NAMES = ("b2n", "bnot", "band", "bor", "bimp", "biff", "bxor", "add", "mul", "le_nat", "eq_nat",
+                     "ne_nat", "lt_nat", "ge_nat", "gt_nat", "add_zero_r", "add_succ_r", "bnot_b2n_involutive")
 
 
 CUSTOM_MACRO_TOML = """\
@@ -60,11 +61,18 @@ expr = "state == {s}"
 @requires_tt
 class TTBridgeProofTest(unittest.TestCase):
     def test_prelude_standalone_verified_by_kernel(self):
-        res = tt_bridge.verify_xrytt_text(tt_bridge.PRELUDE_XRYTT)
-        self.assertEqual(res.status, "VERIFIED", res.detail)
-        for name in tt_bridge.PRELUDE_DEF_NAMES:
-            self.assertIn(f"QED [{name}]", res.detail)
-        self.assertIn("VERIFIED (ALL THEOREMS QED)", res.detail)
+        # The written proof (prelude + theorem) re-checked on its own: the kernel certifies every prelude definition.
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "trivial.xrytt"
+            proc = run_xiryu("prove", "--equiv", "true", "true", "--name", "trivial", "-o", str(out))
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            res = run_xiryu("prove", str(out))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(result_line(res.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+        for name in PRELUDE_DEF_NAMES:
+            self.assertIn(f"QED [{name}]", res.stdout)
+        self.assertIn("QED [trivial]", res.stdout)
+        self.assertIn("VERIFIED (ALL THEOREMS QED)", res.stdout)
 
     def test_de_morgan_contrapositive_and_operators_cli(self):
         cases = [
@@ -81,7 +89,7 @@ class TTBridgeProofTest(unittest.TestCase):
         ]
         for thm_name, lhs, rhs in cases:
             with self.subTest(theorem=thm_name):
-                proc = run_cli("prove", "--equiv", lhs, rhs, "--name", thm_name)
+                proc = run_xiryu("prove", "--equiv", lhs, rhs, "--name", thm_name)
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
                 self.assertNotIn("Assumed Nat bounds", proc.stdout)
@@ -91,7 +99,7 @@ class TTBridgeProofTest(unittest.TestCase):
     def test_implies_and_standalone_output_recheck(self):
         with tempfile.TemporaryDirectory() as td:
             out_file = Path(td) / "sub" / "imp_proof.xrytt"
-            proc = run_cli(
+            proc = run_xiryu(
                 "prove",
                 "--implies",
                 "a and (a -> b)",
@@ -110,8 +118,8 @@ class TTBridgeProofTest(unittest.TestCase):
             self.assertIn("NatRec", content)
             self.assertIn("Refl Nat", content)
 
-            # Standalone `xiryu.py prove OUT.xrytt` must also verify cleanly!
-            recheck = run_cli("prove", str(out_file))
+            # Standalone `xiryu prove OUT.xrytt` must also verify cleanly!
+            recheck = run_xiryu("prove", str(out_file))
             self.assertEqual(recheck.returncode, 0, recheck.stdout + recheck.stderr)
             self.assertEqual(result_line(recheck.stdout, "[xiryu-tt] Result: "), "VERIFIED")
             self.assertIn("QED [modus_ponens]", recheck.stdout)
@@ -119,7 +127,7 @@ class TTBridgeProofTest(unittest.TestCase):
 
     def test_dsfl_expr_and_property_macros_via_domain(self):
         # Built-in `workflow` & `config_policy` & `protocol` property macros (both call and statement syntax)
-        proc_wf = run_cli(
+        proc_wf = run_xiryu(
             "prove",
             "--domain",
             "workflow",
@@ -132,7 +140,7 @@ class TTBridgeProofTest(unittest.TestCase):
         self.assertEqual(proc_wf.returncode, 0, proc_wf.stdout + proc_wf.stderr)
         self.assertIn("QED [wf_macro_eq]", proc_wf.stdout)
 
-        proc_cp = run_cli(
+        proc_cp = run_xiryu(
             "prove",
             "--domain",
             "config_policy",
@@ -145,7 +153,7 @@ class TTBridgeProofTest(unittest.TestCase):
         self.assertEqual(proc_cp.returncode, 0, proc_cp.stdout + proc_cp.stderr)
         self.assertIn("QED [cp_auth_eq]", proc_cp.stdout)
 
-        proc_proto = run_cli(
+        proc_proto = run_xiryu(
             "prove",
             "--domain",
             "protocol",
@@ -164,7 +172,7 @@ class TTBridgeProofTest(unittest.TestCase):
             sp.write_text(CUSTOM_MACRO_TOML, encoding="utf-8")
             out_xrytt = Path(td) / "custom_macros.xrytt"
 
-            proc1 = run_cli(
+            proc1 = run_xiryu(
                 "prove",
                 "--domain",
                 str(sp),
@@ -178,9 +186,9 @@ class TTBridgeProofTest(unittest.TestCase):
             )
             self.assertEqual(proc1.returncode, 0, proc1.stdout + proc1.stderr)
             self.assertIn("QED [expr_macro_demorgan]", proc1.stdout)
-            self.assertEqual(run_cli("prove", str(out_xrytt)).returncode, 0)
+            self.assertEqual(run_xiryu("prove", str(out_xrytt)).returncode, 0)
 
-            proc2 = run_cli(
+            proc2 = run_xiryu(
                 "prove",
                 "--domain",
                 str(sp),
@@ -194,7 +202,7 @@ class TTBridgeProofTest(unittest.TestCase):
             self.assertIn("QED [prop_and_assume_eq]", proc2.stdout)
 
             # `distinct_pair` binds `x` and `y` via `type = "flag"` so `{x} != {y}` is statically Bool
-            proc3 = run_cli(
+            proc3 = run_xiryu(
                 "prove",
                 "--domain",
                 str(sp),
@@ -208,7 +216,7 @@ class TTBridgeProofTest(unittest.TestCase):
             self.assertIn("QED [distinct_pair_xor]", proc3.stdout)
 
             # `never_state(draft)` (`type = "state"` macro) must fail with exit 2
-            proc_bad_state_macro = run_cli(
+            proc_bad_state_macro = run_xiryu(
                 "prove",
                 "--domain",
                 str(sp),
@@ -222,7 +230,7 @@ class TTBridgeProofTest(unittest.TestCase):
     def test_counterexample_rejected_exit_1_and_does_not_write_out(self):
         with tempfile.TemporaryDirectory() as td:
             out_eq = Path(td) / "should_not_exist.xrytt"
-            proc_eq = run_cli(
+            proc_eq = run_xiryu(
                 "prove",
                 "--equiv",
                 "x and y",
@@ -235,7 +243,7 @@ class TTBridgeProofTest(unittest.TestCase):
             self.assertIn("Counterexample: x=false, y=true: lhs=false, rhs=true", proc_eq.stdout)
             self.assertFalse(out_eq.exists())
 
-            proc_imp = run_cli(
+            proc_imp = run_xiryu(
                 "prove",
                 "--implies",
                 "x or y",
@@ -247,7 +255,7 @@ class TTBridgeProofTest(unittest.TestCase):
 
     def test_parameter_cap_and_non_boolean_and_cli_errors_exit_2(self):
         # > 6 free boolean parameters -> ERROR exit 2
-        proc_cap = run_cli(
+        proc_cap = run_xiryu(
             "prove",
             "--equiv",
             "v1 and v2 and v3 and v4",
@@ -274,7 +282,7 @@ class TTBridgeProofTest(unittest.TestCase):
         ]
         for lhs, rhs in bad_exprs:
             with self.subTest(lhs=lhs):
-                proc = run_cli("prove", "--equiv", lhs, rhs)
+                proc = run_xiryu("prove", "--equiv", lhs, rhs)
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertEqual(proc.stdout, "")
                 self.assertIn("[xiryu] ERROR:", proc.stderr)
@@ -282,7 +290,7 @@ class TTBridgeProofTest(unittest.TestCase):
         # Ambiguous `!=` / `==` under `--implies` (both with and without `--domain state_machine`) -> exit 2
         for extra in ((), ("--domain", "state_machine")):
             with self.subTest(extra=extra):
-                proc_imp_amb = run_cli(
+                proc_imp_amb = run_xiryu(
                     "prove",
                     *extra,
                     "--implies",
@@ -303,12 +311,12 @@ class TTBridgeProofTest(unittest.TestCase):
             ("state_machine", "never(state == draft)"),
         ):
             with self.subTest(domain=dom, expr=expr):
-                proc = run_cli("prove", "--domain", dom, "--equiv", expr, "true")
+                proc = run_xiryu("prove", "--domain", dom, "--equiv", expr, "true")
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertIn("[xiryu] ERROR:", proc.stderr)
 
         # Python DSFL passed to `prove --domain` -> ERROR exit 2
-        proc_py = run_cli("prove", "--domain", "approval_flow", "--equiv", "a", "a")
+        proc_py = run_xiryu("prove", "--domain", "approval_flow", "--equiv", "a", "a")
         self.assertEqual(proc_py.returncode, 2, proc_py.stdout + proc_py.stderr)
         self.assertIn("declarative .toml DSFLs", proc_py.stderr)
 
@@ -322,7 +330,7 @@ class TTBridgeProofTest(unittest.TestCase):
             ("prove", "--equiv", "a", "a", "--name", "add"),  # collides with prelude `add`
         ):
             with self.subTest(args=bad_args):
-                proc = run_cli(*bad_args)
+                proc = run_xiryu(*bad_args)
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertIn("[xiryu] ERROR:", proc.stderr)
 
@@ -335,7 +343,7 @@ class TTBridgeProofTest(unittest.TestCase):
             "(require_before(review, ok) or true) and "
             "(paid == draft or draft == review or paid == review)"
         )
-        proc_repro = run_cli("prove", "--equiv", repro_lhs, "true", "--domain", "workflow")
+        proc_repro = run_xiryu("prove", "--equiv", repro_lhs, "true", "--domain", "workflow")
         self.assertEqual(proc_repro.returncode, 2, proc_repro.stdout + proc_repro.stderr)
         self.assertEqual(proc_repro.stdout, "")
         self.assertIn("[xiryu] ERROR:", proc_repro.stderr)
@@ -353,7 +361,7 @@ class TTBridgeProofTest(unittest.TestCase):
             ),
         ):
             with self.subTest(case=label):
-                proc_bad = run_cli(*args)
+                proc_bad = run_xiryu(*args)
                 self.assertEqual(proc_bad.returncode, 2, proc_bad.stdout + proc_bad.stderr)
                 self.assertEqual(proc_bad.stdout, "")
                 self.assertIn("[xiryu] ERROR:", proc_bad.stderr)
@@ -365,11 +373,11 @@ class TTBridgeProofTest(unittest.TestCase):
             "(require_before(flag:review, ok) or true) and "
             "(paid == draft or draft == review or paid == review)"
         )
-        proc_flag = run_cli("prove", "--equiv", flag_lhs, "true", "--domain", "workflow")
+        proc_flag = run_xiryu("prove", "--equiv", flag_lhs, "true", "--domain", "workflow")
         self.assertEqual(proc_flag.returncode, 0, proc_flag.stdout + proc_flag.stderr)
         self.assertEqual(result_line(proc_flag.stdout, "[xiryu-tt] Result: "), "VERIFIED")
 
-        proc_flag_pair = run_cli(
+        proc_flag_pair = run_xiryu(
             "prove",
             "--equiv",
             "require_before(flag:paid, flag:ok) and (paid == paid)",
@@ -381,7 +389,7 @@ class TTBridgeProofTest(unittest.TestCase):
         self.assertEqual(result_line(proc_flag_pair.stdout, "[xiryu-tt] Result: "), "VERIFIED")
 
         # Standard workflow macro proof without `==`/`!=` on unprefixed `state_or_flag` still exits 0.
-        proc_std = run_cli(
+        proc_std = run_xiryu(
             "prove",
             "--equiv",
             "require_before(paid, approved)",
@@ -401,14 +409,14 @@ class TTBridgeProofTest(unittest.TestCase):
             "not (true == false == false)",
         ):
             with self.subTest(expr=bad_cmp):
-                proc = run_cli("prove", "--equiv", bad_cmp, "true")
+                proc = run_xiryu("prove", "--equiv", bad_cmp, "true")
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertEqual(proc.stdout, "")
                 self.assertIn("[xiryu] ERROR:", proc.stderr)
                 self.assertIn("chained", proc.stderr)
 
         # Unchained `==` with `not` on RHS (`(a and b) == not (not a or not b)`) remains valid (exit 0).
-        proc_ok = run_cli("prove", "--equiv", "(a and b) == not (not a or not b)", "true")
+        proc_ok = run_xiryu("prove", "--equiv", "(a and b) == not (not a or not b)", "true")
         self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
         self.assertEqual(result_line(proc_ok.stdout, "[xiryu-tt] Result: "), "VERIFIED")
 
@@ -424,7 +432,7 @@ class TTBridgeProofTest(unittest.TestCase):
         ]
         for label, lhs, rhs in ok_cases:
             with self.subTest(case=label):
-                ok_proc = run_cli("prove", "--equiv", lhs, rhs)
+                ok_proc = run_xiryu("prove", "--equiv", lhs, rhs)
                 self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout + ok_proc.stderr)
                 self.assertEqual(result_line(ok_proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
 
@@ -437,7 +445,7 @@ class TTBridgeProofTest(unittest.TestCase):
             ("deep_alt_ops", "a and (b or " * 36 + "a" + ")" * 36),
         ):
             with self.subTest(case=label):
-                proc = run_cli("prove", "--equiv", deep, "a")
+                proc = run_xiryu("prove", "--equiv", deep, "a")
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertEqual(proc.stdout, "")
                 self.assertNotIn("Traceback", proc.stderr)
@@ -446,7 +454,7 @@ class TTBridgeProofTest(unittest.TestCase):
 
         # Total AST node cap (`MAX_AST_NODES = 4096`) also exits 2 cleanly without traceback
         huge_flat = " and ".join("a" for _ in range(2100))
-        proc_huge = run_cli("prove", "--equiv", huge_flat, "a")
+        proc_huge = run_xiryu("prove", "--equiv", huge_flat, "a")
         self.assertEqual(proc_huge.returncode, 2, proc_huge.stdout + proc_huge.stderr)
         self.assertEqual(proc_huge.stdout, "")
         self.assertNotIn("Traceback", proc_huge.stderr)
@@ -466,14 +474,14 @@ class TTBridgeProofTest(unittest.TestCase):
         ]
         for label, args in bad_cli_cases:
             with self.subTest(case=label):
-                proc = run_cli(*args)
+                proc = run_xiryu(*args)
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertEqual(proc.stdout, "")
                 self.assertIn("[xiryu] ERROR:", proc.stderr)
 
     def test_fake_tt_exit_0_without_expected_qed_lines_raises_error(self):
         with tempfile.TemporaryDirectory() as td:
-            qeds = "\n".join(f'print("QED [{n}]")' for n in (*tt_bridge.PRELUDE_DEF_NAMES, "equiv_thm"))
+            qeds = "\n".join(f'print("QED [{n}]")' for n in (*PRELUDE_DEF_NAMES, "equiv_thm"))
             for label, body in (
                 ("garbage_stdout", 'print("garbage")\nsys.exit(0)\n'),
                 ("missing_thm_qed", 'print("VERIFIED (ALL THEOREMS QED)")\nsys.exit(0)\n'),
@@ -487,18 +495,14 @@ class TTBridgeProofTest(unittest.TestCase):
                         + body
                     )
                     fake_tt = make_python_exe(Path(td), f"fake_tt_{label}", py_body)
-                    with mock.patch.object(tt_bridge.runner, "TT_BIN", fake_tt):
-                        with self.assertRaises(tt_bridge.XiryuError):
-                            tt_bridge.synthesize_proof("equiv", "a and b", "b and a")
-                        with self.assertRaises(tt_bridge.XiryuError):
-                            tt_bridge.verify_xrytt_text(tt_bridge.PRELUDE_XRYTT)
-                        with self.assertRaises(tt_bridge.XiryuError):
-                            tt_bridge.synthesize_bundle(
-                                [tt_bridge.TheoremSpec("equiv_thm", "equiv", "a and b", "b and a")]
-                            )
+                    proc = run_xiryu("prove", "--equiv", "a and b", "b and a",
+                                   env={**os.environ, "XIRYU_TT": str(fake_tt)})
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertIsNone(result_line(proc.stdout, "[xiryu-tt] Result: "), proc.stdout)
+                    self.assertIn("[xiryu] ERROR:", proc.stderr)
 
     def test_existing_prove_xrytt_regression(self):
-        proc = run_cli("prove", "examples/poc_theorem/add_zero.xrytt")
+        proc = run_xiryu("prove", "examples/poc_theorem/add_zero.xrytt")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
         self.assertIn("QED [add_zero_right]", proc.stdout)
@@ -507,7 +511,7 @@ class TTBridgeProofTest(unittest.TestCase):
     def test_bounded_nat_quorum_overlap_and_unclamped_refl_soundness(self):
         with tempfile.TemporaryDirectory() as td:
             out_q = Path(td) / "quorum_overlap.xrytt"
-            proc = run_cli(
+            proc = run_xiryu(
                 "prove",
                 "--nat-var",
                 "n=1..5",
@@ -543,37 +547,50 @@ class TTBridgeProofTest(unittest.TestCase):
             self.assertIn("(App le_nat q2 5)", text)
 
             # Standalone kernel recheck of emitted `.xrytt`
-            recheck = run_cli("prove", str(out_q))
+            recheck = run_xiryu("prove", str(out_q))
             self.assertEqual(recheck.returncode, 0, recheck.stdout + recheck.stderr)
             self.assertEqual(result_line(recheck.stdout, "[xiryu-tt] Result: "), "VERIFIED")
             self.assertIn("QED [quorum_overlap]", recheck.stdout)
 
         # Verify EVERY `(Refl Nat (Succ Zero))` leaf (< lo, in [lo, hi], and symbolic > hi tail)
         # in a synthesized unclamped bounded-Nat + Bool proof is checked by `xiryu-tt`.
-        res = tt_bridge.synthesize_proof(
-            "implies",
-            "active and x >= 1",
-            "x + 1 >= 2 and x <= 2",
-            name="bounded_leaf_soundness",
-            nat_vars=("x=1..2",),
-        )
-        self.assertEqual(res.status, "VERIFIED", res.detail)
-        self.assertIn("Assumed Nat bounds (theorem premise): x in 1..2", res.detail)
-        thm_start = res.xrytt_text.index("(def bounded_leaf_soundness")
-        prefix = res.xrytt_text[:thm_start]
-        thm_body = res.xrytt_text[thm_start:]
-        needle = "(Refl Nat (Succ Zero))"
-        pos = 0
-        mutated_leaves = 0
-        while True:
-            idx = thm_body.find(needle, pos)
-            if idx == -1:
-                break
-            mutated_leaves += 1
-            mutated = prefix + thm_body[:idx] + "(Refl Nat Zero)" + thm_body[idx + len(needle) :]
-            bad_res = tt_bridge.verify_xrytt_text(mutated)
-            self.assertEqual(bad_res.status, "REJECTED", f"leaf #{mutated_leaves} was not rejected")
-            pos = idx + len(needle)
+        with tempfile.TemporaryDirectory() as td:
+            out_leaf = Path(td) / "leaf.xrytt"
+            res = run_xiryu(
+                "prove",
+                "--implies",
+                "active and x >= 1",
+                "x + 1 >= 2 and x <= 2",
+                "--name",
+                "bounded_leaf_soundness",
+                "--nat-var",
+                "x=1..2",
+                "-o",
+                str(out_leaf),
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(result_line(res.stdout, "[xiryu-tt] Result: "), "VERIFIED")
+            self.assertIn("Assumed Nat bounds (theorem premise): x in 1..2", res.stdout)
+            xrytt_text = out_leaf.read_text(encoding="utf-8")
+            thm_start = xrytt_text.index("(def bounded_leaf_soundness")
+            prefix = xrytt_text[:thm_start]
+            thm_body = xrytt_text[thm_start:]
+            needle = "(Refl Nat (Succ Zero))"
+            pos = 0
+            mutated_leaves = 0
+            bad_path = Path(td) / "mutated.xrytt"
+            while True:
+                idx = thm_body.find(needle, pos)
+                if idx == -1:
+                    break
+                mutated_leaves += 1
+                bad_path.write_text(prefix + thm_body[:idx] + "(Refl Nat Zero)" + thm_body[idx + len(needle) :],
+                                    encoding="utf-8")
+                bad_res = run_xiryu("prove", str(bad_path))
+                self.assertEqual(result_line(bad_res.stdout, "[xiryu-tt] Result: "), "REJECTED",
+                                 f"leaf #{mutated_leaves} was not rejected")
+                self.assertEqual(bad_res.returncode, 1)
+                pos = idx + len(needle)
         # x=0 (< lo) -> 1 leaf; x=1 (active=0,1) -> 2 leaves; x=2 (active=0,1) -> 2 leaves; x>=3 tail -> 1 leaf
         self.assertEqual(mutated_leaves, 6)
 
@@ -644,7 +661,7 @@ class TTBridgeProofTest(unittest.TestCase):
                 if dom is not None:
                     cli_args.extend(["--domain", dom])
                 cli_args.extend([f"--{kind}", lhs, rhs, "--name", thm_name])
-                proc = run_cli(*cli_args)
+                proc = run_xiryu(*cli_args)
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
                 expected_bounds = ", ".join(nv.replace("=", " in ") for nv in nat_vars)
@@ -656,7 +673,7 @@ class TTBridgeProofTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out_bad = Path(td) / "bad_quorum.xrytt"
             # Weakening `>` to `>=` (`2 * q1 >= n and 2 * q2 >= n`) fails at even n (e.g. n=4, q1=2, q2=2)
-            proc = run_cli(
+            proc = run_xiryu(
                 "prove",
                 "--nat-var",
                 "n=4..5",
@@ -680,7 +697,7 @@ class TTBridgeProofTest(unittest.TestCase):
             self.assertFalse(out_bad.exists())
 
             # Mixed Nat + Bool counterexample includes both integer and boolean assignments
-            proc_mix = run_cli(
+            proc_mix = run_xiryu(
                 "prove",
                 "--nat-var",
                 "r=1..3",
@@ -702,7 +719,7 @@ class TTBridgeProofTest(unittest.TestCase):
             ("sub_in_parens", "(n - 0) == n"),
         ):
             with self.subTest(sub_case=label):
-                proc = run_cli("prove", "--nat-var", "n=0..3", "--equiv", expr, "true")
+                proc = run_xiryu("prove", "--nat-var", "n=0..3", "--equiv", expr, "true")
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertEqual(proc.stdout, "")
                 self.assertIn("[xiryu] ERROR:", proc.stderr)
@@ -750,7 +767,7 @@ class TTBridgeProofTest(unittest.TestCase):
         ]
         for label, extra in bad_formulas:
             with self.subTest(sort_case=label):
-                proc = run_cli("prove", *extra)
+                proc = run_xiryu("prove", *extra)
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertEqual(proc.stdout, "")
                 self.assertNotIn("Traceback", proc.stderr)
@@ -796,7 +813,7 @@ class TTBridgeProofTest(unittest.TestCase):
         ]
         for label, args in bad_cli:
             with self.subTest(cli_case=label):
-                proc = run_cli(*args)
+                proc = run_xiryu(*args)
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertEqual(proc.stdout, "")
                 self.assertNotIn("Traceback", proc.stderr)
@@ -808,10 +825,6 @@ class TTBridgeProofTest(unittest.TestCase):
         repo_root = Path(__file__).resolve().parent.parent
         public_exports = {
             "xiryu.py": set(),
-            "xiryu-forge/tt_bridge.py": {
-                "synthesize_bundle",
-                "run_prove_bridge_cli",
-            },
         }
         for rel, allowed_top in public_exports.items():
             src = (repo_root / rel).read_text(encoding="utf-8")

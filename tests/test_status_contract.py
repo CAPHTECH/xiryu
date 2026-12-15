@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import CLI, KERNEL_BIN, requires_cadical, requires_kernel, result_line, run_cli, speaks_protocol
+from helpers import CLI, KERNEL_BIN, requires_cadical, requires_kernel, result_line, run_cli, run_xiryu, speaks_protocol
 
 CTI_TITLE = "Counterexample-to-Induction (CTI) Trace (Step 0 may be unreachable):"
 
@@ -100,7 +100,7 @@ class SpecErrorTest(unittest.TestCase):
 
     def test_meta_spec_error(self):
         with tempfile.TemporaryDirectory() as tmp:
-            proc = run_cli("meta", write(tmp, "var a\nforbid b\n"))
+            proc = run_xiryu("meta", write(tmp, "var a\nforbid b\n"))  # native only (Issue #137 P2b)
         self.assert_spec_error(proc, "Undeclared variable 'b'")
         self.assertNotIn("[meta]", proc.stdout)
 
@@ -108,7 +108,8 @@ class SpecErrorTest(unittest.TestCase):
         for cmd, name in (("check", "nope.xry"), ("meta", "nope.xry"), ("prove", "nope.xrytt")):
             with self.subTest(cmd=cmd):
                 with tempfile.TemporaryDirectory() as tmp:
-                    proc = run_cli(cmd, str(Path(tmp) / name))
+                    # meta / prove are native only (Issue #137 P2b); check stays on its delegated host xiryu.py.
+                    proc = (run_cli if cmd == "check" else run_xiryu)(cmd, str(Path(tmp) / name))
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertNotIn("Traceback", proc.stderr)
                 lines = proc.stderr.strip().splitlines()
@@ -239,7 +240,7 @@ class RejectedExitCodeTest(unittest.TestCase):
 class MetaStatusTest(unittest.TestCase):
     def meta(self, text):
         with tempfile.TemporaryDirectory() as tmp:
-            return run_cli("meta", write(tmp, text))
+            return run_xiryu("meta", write(tmp, text))  # native only (Issue #137 P2b)
 
     def test_inconclusive_mutants_are_not_caught(self):
         proc = self.meta(META_UNDECIDED_SPEC)

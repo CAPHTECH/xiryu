@@ -25,12 +25,12 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import KERNEL_BIN, REPO, cadical_path, requires_cadical, requires_kernel, result_line, run_cli, speaks_protocol
+from helpers import KERNEL_BIN, REPO, TT_BIN, cadical_path, requires_cadical, requires_kernel, result_line, run_cli, run_xiryu, speaks_protocol
 
 import domain_engine
-import domain_forge
 import domain_tv
 import runner
+import rust_bridge
 from bmc_compiler import XrySpecError
 from runner import XiryuError
 
@@ -91,6 +91,41 @@ def _split_bundle(bundle: str) -> tuple[str, str, str]:
 def _strip_bundle_file(section: str) -> str:
     body = section.split("===\n", 1)[1]
     return body[: body.rindex("=== END ===")]
+
+
+def _bundle_files(bundle: str) -> dict[str, str]:
+    """The files of a well-formed `=== FILE: p === ... === END ===` fixture bundle (test fixture writer only;
+    the product's bundle parser is the native `xiryu domain new`, Issue #137 P2b)."""
+    files = {}
+    for section in bundle.split("=== FILE: ")[1:]:
+        rel, rest = section.split(" ===\n", 1)
+        files[rel] = rest[: rest.rindex("=== END ===")]
+    return files
+
+
+def _native_domain_new(home: Path, name: str, req: Path, llm_cmd: str, *extra: str) -> subprocess.CompletedProcess:
+    """The native `xiryu domain new NAME REQ --llm-cmd LLM` against `home`, a scratch xiryu checkout (copies
+    of xiryu.py and xiryu-forge/, an empty domains/) made by `_native_home`: the native command writes the
+    domain under the checkout's domains/ and delegates its acceptance gate to that checkout's xiryu.py, so
+    the repository's own domains/ is never touched."""
+    env = {
+        **os.environ,
+        "XIRYU_HOME": str(home),
+        "XIRYU_KERNEL": str(KERNEL_BIN),
+        "XIRYU_TT": str(TT_BIN),
+        "XIRYU_FORGE": str(rust_bridge.resolve_forge_bin()),
+        "XIRYU_CADICAL": cadical_path() or "",
+    }
+    return run_xiryu("domain", "new", name, str(req), "--llm-cmd", llm_cmd, *extra, env=env, timeout=600)
+
+
+def _native_home(tmp: Path) -> Path:
+    home = tmp / "xiryu_home"
+    home.mkdir()
+    shutil.copy2(REPO / "xiryu.py", home / "xiryu.py")
+    shutil.copytree(REPO / "xiryu-forge", home / "xiryu-forge", ignore=shutil.ignore_patterns("__pycache__"))
+    (home / "domains").mkdir()
+    return home
 
 
 def _mini_domain_llm(tmp: Path, translator_bug: bool = False) -> str:
@@ -323,20 +358,29 @@ class DomainGateUnitTest(unittest.TestCase):
             self.assertTrue(any("heuristic" in e and "regex" in e for e in errs3), errs3)
 
     def test_bundle_parser_and_forge_error_contracts(self):
-        with self.assertRaises(XiryuError):
-            domain_forge.parse_domain_bundle("no file markers here")
-        with self.assertRaises(XiryuError):
-            domain_forge.parse_domain_bundle("=== FILE: ../escape.py ===\nx\n=== END ===\n")
-        with self.assertRaises(XiryuError):
-            domain_forge.parse_domain_bundle("=== FILE: spec.md ===\nhi\n=== END ===\n")
-
+        # Through the native `xiryu domain new` (the Python `domain_forge` is removed, Issue #137 P2b): a bad
+        # LLM bundle or a failing LLM command is an error (exit 2) and writes no domain.
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
+            home = _native_home(tmp)
             req = tmp / "req.md"
             req.write_text("# req\n", encoding="utf-8")
-            llm_fail = _make_fake_llm(tmp, _mini_domain_bundle(), exit_code=2)
-            with self.assertRaises(XiryuError):
-                domain_forge.forge_domain("mini_fail", req, llm_fail, count=50, domains_dir=tmp / "doms")
+            for label, bundle, exit_code in (
+                ("no file markers", "no file markers here", 0),
+                ("path traversal", "=== FILE: ../escape.py ===\nx\n=== END ===\n", 0),
+                ("missing required files", "=== FILE: spec.md ===\nhi\n=== END ===\n", 0),
+                ("llm command fails", _mini_domain_bundle(), 2),
+            ):
+                with self.subTest(label=label):
+                    llm_dir = tmp / label.replace(" ", "_")
+                    llm_dir.mkdir()
+                    llm = _make_fake_llm(llm_dir, bundle, exit_code=exit_code)
+                    proc = _native_domain_new(home, "mini_fail", req, llm, "--count", "50")
+                    self.assertEqual((proc.returncode, proc.stdout.count("[domain-forge] Wrote")), (2, 0),
+                                     proc.stdout + proc.stderr)
+                    self.assertIn("[xiryu] ERROR:", proc.stderr)
+                    self.assertNotIn("Traceback", proc.stderr)
+                    self.assertFalse((home / "domains" / "mini_fail").exists())
 
     def test_cli_refuses_missing_domain_and_bad_flags(self):
         proc = run_cli("domain", "verify", "no_such_domain", str(EX_DIR / "safe_workflow.aflow"))
@@ -730,20 +774,20 @@ class DomainGateIntegrationTest(unittest.TestCase):
                 self.assertNotIn("pattern matched", reason, bname)
 
     def test_domain_new_prints_warning_runs_gate_and_enforces_result(self):
+        # Through the native `xiryu domain new` (the Python `domain_forge` is removed, Issue #137 P2b), whose
+        # acceptance gate is delegated to xiryu.py `domain check`.
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
-            domains = tmp / "domains"
+            home = _native_home(tmp)
+            domains = home / "domains"
             req = tmp / "requirements.md"
             req.write_text("# Threshold domain\nEnsure val <= limit.\n", encoding="utf-8")
 
             good_llm = _mini_domain_llm(tmp, translator_bug=False)
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                rc = domain_forge.forge_domain(
-                    "mini_ok", req, good_llm, count=50, seed=7, fresh_count=25, domains_dir=domains
-                )
-            self.assertEqual(rc, 0, buf.getvalue())
-            self.assertIn("without sandboxing", buf.getvalue())
+            proc = _native_domain_new(home, "mini_ok", req, good_llm,
+                                      "--count", "50", "--seed", "7", "--fresh-count", "25")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("without sandboxing", proc.stdout)
             # reference.py comes from a SEPARATE invocation whose prompt has spec.md + requirements
             # but never translator.py (and faults.py, which quotes translator code); the translator
             # invocation runs first, so it cannot have seen reference.py.
@@ -780,33 +824,28 @@ class DomainGateIntegrationTest(unittest.TestCase):
             one_call_dir = tmp / "one_call"
             one_call_dir.mkdir()
             one_call = _make_fake_llm_seq(one_call_dir, [_mini_domain_bundle(False), ref_bundle])
-            with self.assertRaises(XiryuError) as cm_one:
-                with contextlib.redirect_stdout(io.StringIO()):
-                    domain_forge.forge_domain("mini_one", req, one_call, count=50, domains_dir=domains)
-            self.assertIn("reference.py", str(cm_one.exception))
+            proc_one = _native_domain_new(home, "mini_one", req, one_call, "--count", "50")
+            self.assertEqual(proc_one.returncode, 2, proc_one.stdout + proc_one.stderr)
+            self.assertIn("reference.py", proc_one.stderr)
             # The reference invocation may return only reference.py.
             extra_dir = tmp / "extra_ref"
             extra_dir.mkdir()
             extra = _make_fake_llm_seq(
                 extra_dir, [trans_bundle, ref_bundle + "=== FILE: translator.py ===\nx = 1\n=== END ===\n"]
             )
-            with self.assertRaises(XiryuError) as cm_extra:
-                with contextlib.redirect_stdout(io.StringIO()):
-                    domain_forge.forge_domain("mini_extra", req, extra, count=50, domains_dir=domains)
-            self.assertIn("only contain reference.py", str(cm_extra.exception))
+            proc_extra = _native_domain_new(home, "mini_extra", req, extra, "--count", "50")
+            self.assertEqual(proc_extra.returncode, 2, proc_extra.stdout + proc_extra.stderr)
+            self.assertIn("only contain reference.py", proc_extra.stderr)
             self.assertFalse((domains / "mini_one").exists())
             self.assertFalse((domains / "mini_extra").exists())
 
             bad_dir = tmp / "bad_llm"
             bad_dir.mkdir()
             bad_llm = _mini_domain_llm(bad_dir, translator_bug=True)
-            buf_bad = io.StringIO()
-            with contextlib.redirect_stdout(buf_bad):
-                rc_bad = domain_forge.forge_domain(
-                    "mini_bad", req, bad_llm, count=50, seed=7, fresh_count=25, domains_dir=domains
-                )
-            self.assertEqual(rc_bad, 1, buf_bad.getvalue())
-            self.assertIn("without sandboxing", buf_bad.getvalue())
+            proc_bad = _native_domain_new(home, "mini_bad", req, bad_llm,
+                                          "--count", "50", "--seed", "7", "--fresh-count", "25")
+            self.assertEqual(proc_bad.returncode, 1, proc_bad.stdout + proc_bad.stderr)
+            self.assertIn("without sandboxing", proc_bad.stdout)
             with self.assertRaises(XiryuError):
                 domain_engine.verify_domain_spec(
                     "mini_bad",
@@ -1670,7 +1709,7 @@ class DomainUsabilityTest(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as td:
             domains = Path(td)
-            for rel_p, content in domain_forge.parse_domain_bundle(_mini_domain_bundle(False)).items():
+            for rel_p, content in _bundle_files(_mini_domain_bundle(False)).items():
                 dst = domains / "dup_dom" / rel_p
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_text(content, encoding="utf-8")

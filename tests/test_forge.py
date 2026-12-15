@@ -1,11 +1,11 @@
-"""`forge` with a fake LLM command (a local script). Never calls a real LLM or the network."""
+"""`forge` (native `xiryu`; Issue #137 P2b removed it from xiryu.py) with a fake LLM command (a local script). Never calls a real LLM or the network."""
 import os
 import stat
 import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import EXAMPLES, requires_cadical, requires_kernel, result_line, run_cli
+from helpers import EXAMPLES, requires_cadical, requires_kernel, result_line, run_cli, run_xiryu
 
 REQ = str(EXAMPLES / "poc_approval/requirements.md")
 
@@ -53,7 +53,7 @@ class ForgeTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def forge(self, llm: str):
-        return run_cli("forge", REQ, "-o", str(self.out), "--llm-cmd", llm)
+        return run_xiryu("forge", REQ, "-o", str(self.out), "--llm-cmd", llm)
 
     @requires_cadical
     @requires_kernel
@@ -135,12 +135,12 @@ class ForgeTest(unittest.TestCase):
                 if self.out.exists():
                     self.out.unlink()
                 env = {**os.environ, **extra}
-                proc = run_cli("forge", REQ, "-o", str(self.out), "--llm-cmd",
+                proc = run_xiryu("forge", REQ, "-o", str(self.out), "--llm-cmd",
                                self.raw_llm(spec.encode("utf-8")), env=env)
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 self.assertEqual(result_line(proc.stdout), "VERIFIED")
                 self.assertEqual(self.out.read_bytes(), spec.encode("utf-8"))
-                again = run_cli("check", str(self.out), env=env)
+                again = run_xiryu("check", str(self.out), env=env)
                 self.assertEqual((again.returncode, result_line(again.stdout)), (0, "VERIFIED"),
                                  again.stdout + again.stderr)
 
@@ -189,7 +189,7 @@ class NonUtf8DefaultEncodingTest(unittest.TestCase):
             script = t / "llm.sh"
             script.write_text(f"#!/bin/sh\ncat > /dev/null\ncat '{t}/out.bin'\n", encoding="utf-8")
             script.chmod(0o755)
-            proc = run_cli("forge", REQ, "-o", str(t / "g.xry"), "--llm-cmd", str(script),
+            proc = run_xiryu("forge", REQ, "-o", str(t / "g.xry"), "--llm-cmd", str(script),
                            env={**os.environ, **ASCII_LOCALE})
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)

@@ -1,5 +1,5 @@
 """Tests for reusable `[exprs.<name>]` expression macros, `[effects.<name>]` + `apply`
-compound effect macros, and `run_declarative_gate` macro coverage checks.
+compound effect macros, and the declarative gate's macro coverage checks (native `xiryu domain check`).
 """
 from __future__ import annotations
 
@@ -17,6 +17,14 @@ from helpers import requires_cadical, requires_kernel
 import bmc_compiler as bc
 import declarative_domain as dd
 import domain_tv
+from test_native_declarative import native_gate
+
+
+def _native_gate(schema_path):
+    """`(passed, report)` of the declarative gate, from the native `xiryu domain check` (Issue #137 P2b: the gate
+    is native only; `report` has the keys the Python report had, see `test_native_declarative.native_gate`)."""
+    report = native_gate(schema_path)
+    return report["passed"], report
 
 
 def _write_schema(td: Path, body: str, name: str = "dom.toml") -> Path:
@@ -474,7 +482,7 @@ must_have_both paid sig_rev sig_auth
 \"\"\"
 """,
             )
-            passed, report = dd.run_declarative_gate(sp)
+            passed, report = _native_gate(sp)
             self.assertTrue(passed, report)
             self.assertEqual(report["examples_passed"], 2)
 
@@ -573,7 +581,7 @@ always_recovers exists(i in nodes: node_draining(i)) -> all_recovered(nodes)
 \"\"\"
 """,
             )
-            passed, report = dd.run_declarative_gate(sp)
+            passed, report = _native_gate(sp)
             self.assertTrue(passed, report)
             self.assertEqual(report["examples_passed"], 4)
 
@@ -666,7 +674,7 @@ spec = "mode bmc\\nsteps 1\\nstates a, b\\ninitial a\\ntransition t: a -> b\\nne
 """,
                 "unused_expr.toml",
             )
-            p_ue, r_ue = dd.run_declarative_gate(sp_unused_expr)
+            p_ue, r_ue = _native_gate(sp_unused_expr)
             self.assertFalse(p_ue)
             self.assertTrue(any("expression macro 'never_called'" in f for f in r_ue["failures"]), r_ue)
 
@@ -698,7 +706,7 @@ spec = "mode bmc\\nsteps 1\\nstates a, b\\ninitial a\\ntransition t: a -> b appl
 """,
                 "unused_eff.toml",
             )
-            p_uf, r_uf = dd.run_declarative_gate(sp_unused_eff)
+            p_uf, r_uf = _native_gate(sp_unused_eff)
             self.assertFalse(p_uf)
             self.assertTrue(any("effect macro 'never_applied'" in f for f in r_uf["failures"]), r_uf)
 
@@ -822,7 +830,7 @@ forbid not either_flag(f1, f2) and f3
 \"\"\"
 """,
             )
-            passed, report = dd.run_declarative_gate(sp)
+            passed, report = _native_gate(sp)
             self.assertTrue(passed, report)
             self.assertEqual(report["examples_passed"], 4)
 
@@ -1161,7 +1169,7 @@ forbid nodes[0].busy
 """,
                 "vac.toml",
             )
-            p_vac, r_vac = dd.run_declarative_gate(vac_p)
+            p_vac, r_vac = _native_gate(vac_p)
             self.assertFalse(p_vac)
 
             # 2. Tautological expr macro (`{f} or not {f}`), contradictory expr macro (`{f} and not {f}`),
@@ -1214,7 +1222,7 @@ never state == s1 and taut_expr(a)
 """,
                 "taut_dead.toml",
             )
-            p_td, r_td = dd.run_declarative_gate(taut_dead_p)
+            p_td, r_td = _native_gate(taut_dead_p)
             self.assertFalse(p_td, r_td)
             self.assertIn("expr macro 'taut_expr' is vacuous/non-load-bearing on [[examples]]", r_td["failures"])
             self.assertIn("expr macro 'contra_expr' is vacuous/non-load-bearing on [[examples]]", r_td["failures"])

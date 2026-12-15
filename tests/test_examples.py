@@ -11,6 +11,7 @@ from helpers import (
     requires_tt,
     result_line,
     run_cli,
+    run_xiryu,
 )
 
 # relative path -> (status, detail line or None, exit code)
@@ -248,7 +249,7 @@ class CheckExamplesTest(unittest.TestCase):
                     self.assertIn("Counterexample Trace:", proc.stdout)
 
     def test_meta_approval_all_mutants_caught(self):
-        proc = run_cli("meta", "examples/poc_approval/approval.xry")
+        proc = run_xiryu("meta", "examples/poc_approval/approval.xry")  # native only (Issue #137 P2b)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("[meta] Base spec: VERIFIED", proc.stdout)
         self.assertEqual(proc.stdout.count("[meta] PASS (caught):"), 5, proc.stdout)
@@ -279,7 +280,7 @@ class ProveExamplesTest(unittest.TestCase):
     def test_prove_examples(self):
         for rel, qeds in PROVE_EXPECTED.items():
             with self.subTest(example=rel):
-                proc = run_cli("prove", f"examples/{rel}")
+                proc = run_xiryu("prove", f"examples/{rel}")  # native only (Issue #137 P2b)
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 self.assertEqual(result_line(proc.stdout, "[xiryu-tt] Result: "), "VERIFIED")
                 for q in qeds:
@@ -306,7 +307,7 @@ class InfraExamplesTest(unittest.TestCase):
     def test_infra_templates_pass_domain_check(self):
         for tmpl in INFRA_TEMPLATES:
             with self.subTest(template=tmpl):
-                proc = run_cli("domain", "check", tmpl)
+                proc = run_xiryu("domain", "check", tmpl)  # the declarative gate is native only (Issue #137 P2b)
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 self.assertIn(f"Declarative gate PASSED: {tmpl}", proc.stdout)
 

@@ -14,7 +14,6 @@ from runner import XiryuError
 
 DOMAINS_DIR = Path(__file__).resolve().parent.parent / "domains"
 TEMPLATES_DIR = Path(__file__).resolve().parent / "declarative_templates"
-FORGE_DECLARATIVE_PROMPT_PATH = Path(__file__).resolve().parent / "prompts/domain_declarative_system.md"
 
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _DOMAIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")

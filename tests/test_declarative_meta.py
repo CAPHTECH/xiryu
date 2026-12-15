@@ -1,23 +1,19 @@
-"""Tests for `xiryu meta --domain` (`xiryu-forge/declarative_meta.py`)."""
+"""Tests for native `xiryu meta --domain` (Issue #137 P2b: `xiryu-forge/declarative_meta.py` is gone; the cases run the
+native binary with the assertions they had on `xiryu.py meta`)."""
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
-
-from helpers import REPO, requires_cadical, requires_kernel, run_cli
+from helpers import KERNEL_BIN, REPO, cadical_path, requires_cadical, requires_kernel, run_xiryu
 
 if str(REPO / "xiryu-forge") not in sys.path:
     sys.path.insert(0, str(REPO / "xiryu-forge"))
 
-import bmc_compiler as bc
-import declarative_domain
-import declarative_meta
+import declarative_schema
+import rust_bridge
 
 
 @requires_cadical
@@ -38,26 +34,28 @@ class DeclarativeMetaTest(unittest.TestCase):
                 p.write_text(content, encoding="utf-8")
             spec_path = tmp_path / "spec.dsl"
             spec_path.write_text(spec_text, encoding="utf-8")
-            proc = run_cli("meta", "--domain", domain, *extra_args, str(spec_path))
+            proc = run_xiryu("meta", "--domain", domain, *extra_args, str(spec_path))
             # Mutator must never modify user files on disk.
             self.assertEqual(spec_path.read_text(encoding="utf-8"), spec_text)
         return proc
 
     def test_python_domain_and_flag_validation_errors(self):
-        proc_py = run_cli("meta", "--domain", "approval_flow", "domains/approval_flow/examples/safe.dsl")
+        # An existing spec: the native binary reads the spec before it looks at the domain (a missing file is
+        # "cannot read", exit 2, first), xiryu.py rejected the domain first.
+        proc_py = run_xiryu("meta", "--domain", "approval_flow", "domains/approval_flow/examples/safe_workflow.aflow")
         self.assertEqual(proc_py.returncode, 2, proc_py.stdout + proc_py.stderr)
         self.assertIn("declarative .toml DSFLs only", proc_py.stderr)
 
-        proc_unknown = run_cli("meta", "--domain", "no_such_domain_xyz", "examples/infra/k8s_policy_safe.dsl")
+        proc_unknown = run_xiryu("meta", "--domain", "no_such_domain_xyz", "examples/infra/k8s_policy_safe.dsl")
         self.assertEqual(proc_unknown.returncode, 2, proc_unknown.stdout + proc_unknown.stderr)
         self.assertIn("unknown domain", proc_unknown.stderr)
 
-        proc_strict_no_dom = run_cli("meta", "--strict", "examples/poc_approval/approval.xry")
+        proc_strict_no_dom = run_xiryu("meta", "--strict", "examples/poc_approval/approval.xry")
         self.assertEqual(proc_strict_no_dom.returncode, 2, proc_strict_no_dom.stdout + proc_strict_no_dom.stderr)
         self.assertIn("require --domain", proc_strict_no_dom.stderr)
 
     def test_base_gate_rejects_violation_vacuous_and_spec_error(self):
-        proc_viol = run_cli("meta", "--domain", "config_policy", "examples/infra/k8s_policy_unsafe.dsl")
+        proc_viol = run_xiryu("meta", "--domain", "config_policy", "examples/infra/k8s_policy_unsafe.dsl")
         self.assertEqual(proc_viol.returncode, 1, proc_viol.stdout + proc_viol.stderr)
         self.assertIn("[meta] Base spec: VIOLATION", proc_viol.stdout)
         self.assertIn("[meta] FAIL: Base spec must be VERIFIED", proc_viol.stdout)
@@ -277,7 +275,7 @@ forbid_flag has_public_ingress
         self.assertIn("redundant_allowed=2", proc_inc.stdout)
 
     def test_bound_escalation_and_verify_mutants_tv(self):
-        proc_no_depth = run_cli(
+        proc_no_depth = run_xiryu(
             "meta",
             "--domain",
             "examples/declarative/peterson_dsl.toml",
@@ -288,7 +286,7 @@ forbid_flag has_public_ingress
         self.assertIn("inconclusive=2", proc_no_depth.stdout)
         self.assertIn("try --depth 3", proc_no_depth.stdout)
 
-        proc_depth = run_cli(
+        proc_depth = run_xiryu(
             "meta",
             "--domain",
             "examples/declarative/peterson_dsl.toml",
@@ -305,19 +303,19 @@ forbid_flag has_public_ingress
         self.assertIn("inconclusive=0", proc_depth.stdout)
 
     def test_shipped_infra_examples_under_meta_domain(self):
-        proc_outbox = run_cli("meta", "--domain", "cluster", "examples/infra/outbox_network_safe.dsl")
+        proc_outbox = run_xiryu("meta", "--domain", "cluster", "examples/infra/outbox_network_safe.dsl")
         self.assertEqual(proc_outbox.returncode, 1, proc_outbox.stdout + proc_outbox.stderr)
         self.assertIn("[meta] Base spec: VERIFIED", proc_outbox.stdout)
         self.assertIn("[meta] Summary: total=8", proc_outbox.stdout)
 
-        proc_rolling = run_cli("meta", "--domain", "cluster", "examples/infra/rolling_deploy_safe.dsl")
+        proc_rolling = run_xiryu("meta", "--domain", "cluster", "examples/infra/rolling_deploy_safe.dsl")
         self.assertEqual(proc_rolling.returncode, 1, proc_rolling.stdout + proc_rolling.stderr)
         self.assertIn("[meta] Base spec: VERIFIED", proc_rolling.stdout)
         # Pool action `begin_upgrade(n in nodes)` must mutate as 1 logical unit, not 3x.
         self.assertIn("[meta] Summary: total=8", proc_rolling.stdout)
         self.assertIn("caught=1", proc_rolling.stdout)
 
-        proc_k8s = run_cli(
+        proc_k8s = run_xiryu(
             "meta", "--domain", "config_policy", "--verify-mutants-tv", "examples/infra/k8s_policy_safe.dsl"
         )
         self.assertEqual(proc_k8s.returncode, 1, proc_k8s.stdout + proc_k8s.stderr)
@@ -327,70 +325,10 @@ forbid_flag has_public_ingress
         self.assertIn("survived=8", proc_k8s.stdout)
 
     def test_non_domain_xry_meta_untouched(self):
-        proc = run_cli("meta", "examples/poc_approval/approval.xry")
+        proc = run_xiryu("meta", "examples/poc_approval/approval.xry")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("[meta] Base spec: VERIFIED", proc.stdout)
         self.assertEqual(proc.stdout.count("[meta] PASS (caught):"), 5)
-
-    def test_generate_mutants_handles_rule_and_assume_macro(self):
-        # Directly exercise `generate_mutants` with `rule` and `kind="assume"` macro schemas
-        # so mutation generation stays covered across schema shapes.
-        base_schema = declarative_domain.load_declarative_schema(
-            declarative_domain.TEMPLATES_DIR / "config_policy.toml"
-        )
-        assume_macro = declarative_domain.PropertyMacro(
-            name="assume_safe_flag",
-            kind="assume",
-            params=(declarative_domain.PropertyParam("f", "flag"),),
-            optional_when=False,
-            distinct_params=(),
-            expr="{f}",
-        )
-        kw = dict(base_schema.keywords)
-        kw["rule"] = "rule"
-        s2c = dict(base_schema.surface_to_canonical)
-        s2c["rule"] = "rule"
-        props = dict(base_schema.properties)
-        props["assume_safe_flag"] = assume_macro
-        synth_schema = declarative_domain.DeclarativeSchema(
-            path=base_schema.path,
-            name=base_schema.name,
-            description=base_schema.description,
-            default_mode=base_schema.default_mode,
-            allowed_modes=base_schema.allowed_modes,
-            default_steps=base_schema.default_steps,
-            limits=base_schema.limits,
-            features=base_schema.features,
-            keywords=kw,
-            surface_to_canonical=s2c,
-            properties=props,
-            own_properties=base_schema.own_properties,
-            defaults_assumes=base_schema.defaults_assumes,
-            defaults_forbids=base_schema.defaults_forbids,
-            defaults_fair=base_schema.defaults_fair,
-            examples=base_schema.examples,
-        )
-        text = """mode bmc
-steps 0
-var has_tls
-rule has_tls
-assume_safe_flag has_tls
-forbid not has_tls
-"""
-        lines = [
-            bc.SourceLine("spec.dsl", i + 1, ln)
-            for i, ln in enumerate(text.strip().splitlines())
-        ]
-        # Parse using `assume` in place of `rule`/macro just to build `decl_spec.decl_by_domain`.
-        base_text = "mode bmc\nsteps 0\nvar has_tls\nassume has_tls\nforbid not has_tls\n"
-        decl_spec = declarative_domain.parse_declarative_spec(base_schema, base_text)
-        mutants = declarative_meta.generate_mutants(
-            synth_schema, decl_spec, lines, root_source_name="spec.dsl"
-        )
-        kinds = {m.kind for m in mutants}
-        self.assertIn("remove_rule", kinds)
-        self.assertIn("degrade_config_bool", kinds)
-        self.assertIn("remove_assume_macro", kinds)
 
     def test_assume_required_classification_and_exit_parity_end_to_end(self):
         with tempfile.TemporaryDirectory() as td:
@@ -431,7 +369,7 @@ never (state == s1 and not (a and b and c and gate))
 """,
                 encoding="utf-8",
             )
-            proc = run_cli("meta", "--domain", str(schema_p), str(spec_p))
+            proc = run_xiryu("meta", "--domain", str(schema_p), str(spec_p))
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertIn("ASSUME-REQUIRED (review: removing 'assume' exposes VIOLATION", proc.stdout)
             self.assertIn("ASSUME-REQUIRED (review: removing 'rule' exposes VIOLATION", proc.stdout)
@@ -440,7 +378,7 @@ never (state == s1 and not (a and b and c and gate))
             self.assertIn("caught=1 assume_required=3 survived=0", proc.stdout)
             self.assertEqual(proc.stdout.count("[meta] PASS (caught):"), 1)
 
-            proc_strict = run_cli("meta", "--domain", str(schema_p), "--strict", str(spec_p))
+            proc_strict = run_xiryu("meta", "--domain", str(schema_p), "--strict", str(spec_p))
             self.assertEqual(proc_strict.returncode, 0, proc_strict.stdout + proc_strict.stderr)
 
     def test_targeted_allow_redundant_vs_allow_redundant_all(self):
@@ -489,20 +427,34 @@ forbid_state s3 when not ok
 """,
                 encoding="utf-8",
             )
-            with mock.patch.object(declarative_meta, "DEFAULT_REACHABILITY_MAX_STATES", 2):
-                out_def = io.StringIO()
-                with contextlib.redirect_stdout(out_def):
-                    rc_def = declarative_meta.run_declarative_meta(spec_p, "workflow", strict=False)
-                self.assertEqual(rc_def, 0, out_def.getvalue())
-                self.assertIn("explicit budget exceeded", out_def.getvalue())
-                self.assertIn("reachability_over_budget=1", out_def.getvalue())
+            # The native CLI always uses the default explicit budget; the forge's `decl-meta` op (the code `xiryu meta
+            # --domain` runs) takes it as `reachability_max_states`, so the budget of 2 is set there.
+            def decl_meta(strict: bool) -> tuple[int, str]:
+                data = rust_bridge._invoke_forge(
+                    "decl-meta",
+                    {
+                        "schema_source": "workflow", "schema_display_path": "workflow",
+                        "spec_text": spec_p.read_text(encoding="utf-8"), "base_dir": str(spec_p.parent),
+                        "source_name": str(spec_p), "templates_dir": str(declarative_schema.TEMPLATES_DIR),
+                        "depth": None, "auto_steps": None, "jobs": None, "strict": strict,
+                        "verify_mutants_tv": False, "no_reachability": False, "check_properties": False,
+                        "traceability": False, "include_json_report": False, "check_liveness_support": False,
+                        "check_reachability": False, "reachability_max_states": 2, "reachability_timeout_s": 30.0,
+                        "mutant_timeout_s": 60.0,
+                    },
+                    cadical_path=cadical_path(), kernel_path=str(KERNEL_BIN), threads=1, kernel_protocol_verified=False,
+                )
+                return int(data["exit_code"]), "\n".join(data.get("logs", ()))
 
-                out_strict = io.StringIO()
-                with contextlib.redirect_stdout(out_strict):
-                    rc_strict = declarative_meta.run_declarative_meta(spec_p, "workflow", strict=True)
-                self.assertEqual(rc_strict, 1, out_strict.getvalue())
-                self.assertIn("FAIL: Reachability truncated", out_strict.getvalue())
-                self.assertIn("reachability_over_budget=1", out_strict.getvalue())
+            rc_def, out_def = decl_meta(strict=False)
+            self.assertEqual(rc_def, 0, out_def)
+            self.assertIn("explicit budget exceeded", out_def)
+            self.assertIn("reachability_over_budget=1", out_def)
+
+            rc_strict, out_strict = decl_meta(strict=True)
+            self.assertEqual(rc_strict, 1, out_strict)
+            self.assertIn("FAIL: Reachability truncated", out_strict)
+            self.assertIn("reachability_over_budget=1", out_strict)
 
     def test_dynamic_keywords_renamed_end_to_end(self):
         with tempfile.TemporaryDirectory() as td:
@@ -556,7 +508,7 @@ eventually_state s1
 """,
                 encoding="utf-8",
             )
-            proc = run_cli("meta", "--domain", str(schema_p), "--auto-steps", "5", str(spec_p))
+            proc = run_xiryu("meta", "--domain", str(schema_p), "--auto-steps", "5", str(spec_p))
             out = proc.stdout
             self.assertIn("[meta] Base spec: VERIFIED", out, out + proc.stderr)
             self.assertIn("ASSUME-REQUIRED (review: removing 'fact' exposes VIOLATION", out)
@@ -676,7 +628,7 @@ never state == s2 and (not ready or not done)
 """,
                 encoding="utf-8",
             )
-            proc_clean = run_cli("meta", "--domain", str(schema_p), "--strict", "--verify-mutants-tv", str(clean_spec))
+            proc_clean = run_xiryu("meta", "--domain", str(schema_p), "--strict", "--verify-mutants-tv", str(clean_spec))
             self.assertEqual(proc_clean.returncode, 0, proc_clean.stdout + proc_clean.stderr)
             self.assertIn("[drop apply: mark_flag(ready)]", proc_clean.stdout)
             self.assertIn("[drop apply: guarded_mark(go_flag, done)]", proc_clean.stdout)
@@ -699,7 +651,7 @@ never state == s2 and (not ready or not done)
 """,
                 encoding="utf-8",
             )
-            proc_red = run_cli("meta", "--domain", str(schema_p), str(red_spec))
+            proc_red = run_xiryu("meta", "--domain", str(schema_p), str(red_spec))
             self.assertEqual(proc_red.returncode, 1, proc_red.stdout + proc_red.stderr)
             self.assertIn("[drop apply: mark_flag(unused)]", proc_red.stdout)
             self.assertIn("[drop apply guard conjunct: extra]", proc_red.stdout)
@@ -800,7 +752,7 @@ leads_to t1 and t2 -> done
                 vac_dsl.replace("never state == paid and not approved", "never state == paid and not approved # meta:allow-stronger: impossible"),
                 encoding="utf-8",
             )
-            pw = run_cli("meta", "--domain", "state_machine", "--check-properties", "--no-reachability", "--strict", "--json-out", str(jp_w), str(sp_w))
+            pw = run_xiryu("meta", "--domain", "state_machine", "--check-properties", "--no-reachability", "--strict", "--json-out", str(jp_w), str(sp_w))
             self.assertEqual(pw.returncode, 0, pw.stdout + pw.stderr)
             wdata = json.loads(jp_w.read_text(encoding="utf-8"))
             self.assertEqual(wdata["properties"][0]["non_trivial_status"], "waived")
@@ -834,7 +786,7 @@ never state == s2
             sp = Path(td) / "spec.dsl"
             jp = Path(td) / "meta.json"
             sp.write_text(dsl, encoding="utf-8")
-            proc = run_cli(
+            proc = run_xiryu(
                 "meta", "--domain", "state_machine", "--check-properties",
                 "--no-reachability", "--traceability", "--traceability-json", str(jp), "--strict", str(sp),
             )

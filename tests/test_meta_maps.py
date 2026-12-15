@@ -6,20 +6,17 @@ declaration, none on a `map` / `set` line. Action reachability is checked per in
 in the output is public (`m[key]`, `a(key)`). The expected values below are enumerated by hand from
 the unexpanded specs, not taken from the product's tables.
 
-These tests go through `xiryu.py` and the Rust forge; tests/golden (corpus `messages`) pins the native output.
+These tests run the native `xiryu meta` (Issue #137 P2b removed it from `xiryu.py`); tests/golden (corpus `messages`)
+pins its output byte for byte. The probe Spec of the antecedent check keeping the map tables is observed end to end
+(`test_state_fairness_line_is_mutated_and_matters`: AE1's antecedent `req[a]` REACHABLE); an over-estimate mutant
+being a SPEC ERROR status is xiryu-forge-rs/src/xry_meta.rs `over_estimate_mutant_is_a_spec_error_status`.
 """
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import requires_cadical, requires_kernel, run_cli
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "xiryu-forge"))
-import bmc_compiler as bc  # noqa: E402
-import mutator  # noqa: E402
-import runner  # noqa: E402
+from helpers import requires_cadical, requires_kernel, run_xiryu
 
 # Line numbers are 1-based and written next to each line, so the expectations can be read off the text.
 LOCKS = (
@@ -80,7 +77,7 @@ def _meta(spec_name: str, text: str, *flags: str):
         spec = Path(tmp) / spec_name
         spec.write_text(text, encoding="utf-8")
         out = Path(tmp) / "meta.json"
-        r = run_cli("meta", *flags, "--json-out", str(out), str(spec))
+        r = run_xiryu("meta", *flags, "--json-out", str(out), str(spec))
         report = json.loads(out.read_text(encoding="utf-8")) if out.is_file() else None
         return r, report
 
@@ -147,50 +144,6 @@ class MetaMapsTest(unittest.TestCase):
         self.assertIn("more than 250000 CNF clauses", r.stdout + r.stderr)
         self.assertNotIn("@", r.stdout + r.stderr)
         self.assertIsNone(rep)
-
-
-class DerivedSpecTest(unittest.TestCase):
-    """The probe Spec of `check_antecedent_reachability` keeps the tables of the spec it was derived from."""
-
-    def test_antecedent_probe_inherits_tables(self):
-        base = bc.parse_spec(REQ)
-        trig, _goal = base.always_eventuallies[0]
-        seen = []
-
-        class _Stop(Exception):
-            pass
-
-        def capture(spec):
-            seen.append(spec)
-            raise _Stop
-
-        saved = runner.verify_spec
-        runner.verify_spec = capture
-        try:
-            with self.assertRaises(_Stop):
-                mutator.check_antecedent_reachability(base, trig)
-        finally:
-            runner.verify_spec = saved
-        (probe,) = seen
-        self.assertEqual(sorted(probe.public_names.values()),
-                         sorted(["req[a]", "req[b]", "raise(a)", "raise(b)", "serve(a)", "serve(b)"]))
-        self.assertEqual(probe.public_names, base.public_names)
-        self.assertEqual(probe.maps, base.maps)
-        self.assertEqual(probe.action_origins, base.action_origins)
-        self.assertEqual(probe.init_origins, base.init_origins)
-        self.assertEqual(probe.forbids, [trig])
-
-
-class MutantSizeEstimateTest(unittest.TestCase):
-    """A mutant over the size estimate is a SPEC ERROR status (classified UNDECIDED by meta), in public names."""
-
-    def test_over_estimate_mutant_is_a_spec_error_status(self):
-        big = "mode bmc\nsteps 1\nmap m : 0..1023 -> bool\nmap u : 0..1023 -> bool\naction set(k in m): true => next.m[k]\nforbid false\n"
-        status, trace, loop = mutator._run_xry_text_with_depth(big, None)
-        self.assertTrue(status.startswith("SPEC ERROR: "), status)
-        self.assertIn("more than 250000 CNF clauses", status)
-        self.assertNotIn("@", status)
-        self.assertEqual((trace, loop), (None, None))
 
 
 if __name__ == "__main__":

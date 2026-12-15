@@ -2,17 +2,17 @@
 in README.md / README.ja.md match the two CLIs.
 
 Checked blocks (each exactly once per README):
-* `<!-- cli-coverage:begin -->` table: every `xiryu.py` subcommand (from its `--help`) is listed, the
-  native `--help` lists the same subcommands, and for every row the native binary really runs the
-  command itself (**native**) or re-runs it as `python3 xiryu.py <same argv>` (**delegated**), observed
-  with a stub `xiryu.py` in `XIRYU_HOME` that records its argv and exit code. Without a checkout,
-  delegated commands and Python DSFL names fail with exit 2 and a message naming the cause.
+* `<!-- cli-coverage:begin -->` table: every subcommand of the native `--help` (with the `trace` subcommands of
+  `xiryu.py --help`) is listed, and for every row the native binary really runs the command itself (**native**)
+  or re-runs it as `python3 xiryu.py <same argv>` (**delegated**), observed with a stub `xiryu.py` in
+  `XIRYU_HOME` that records its argv and exit code. `xiryu.py` hosts exactly the commands the delegated rows hand
+  to it (Issue #137 P2b removed the native-only ones). Without a checkout, delegated commands and Python DSFL
+  names fail with exit 2 and a message naming the cause.
 * `<!-- exit-codes:begin -->` table: every command of the coverage table has a row; the `check` row
   matches `runner.CHECK_EXIT_CODES`; live `check` / `trace check` / `trace refine` / `trace attest` runs land in the
   documented column.
-* `<!-- readme-demo:begin -->` block: every `$ xiryu ...` command is run (native binary and
-  `python3 xiryu.py`) in a copy of `examples/infra/`, and stdout and the exit code must equal the
-  README (timings `in N.NNs` normalized).
+* `<!-- readme-demo:begin -->` block: every `$ xiryu ...` command is run (native binary) in a copy of
+  `examples/infra/`, and stdout and the exit code must equal the README (timings `in N.NNs` normalized).
 README.ja.md must have the same rows, classifications, statuses and demo blocks.
 Validators return problem lists, so a fault-injected README is shown to be rejected.
 """
@@ -97,9 +97,7 @@ def _choices(help_text: str) -> list[str]:
     return m.group(1).split(",") if m else []
 
 
-def xiryu_py_tree() -> set[str]:
-    def h(*a: str) -> str:
-        return run_cli(*a, "--help").stdout
+def _tree(h) -> set[str]:
     tree: set[str] = set()
     for top in _choices(h()):
         sub = _choices(h(top)) if top in ("domain", "trace") else []
@@ -107,12 +105,42 @@ def xiryu_py_tree() -> set[str]:
     return tree
 
 
-def coverage_problems(text: str, py_tree: set[str]) -> list[str]:
+def xiryu_py_tree() -> set[str]:
+    return _tree(lambda *a: run_cli(*a, "--help").stdout)
+
+
+def cli_tree(native: Path) -> set[str]:
+    """The subcommands of the `xiryu` CLI: the native `--help` / `domain --help`, and the `trace` subcommands from
+    `xiryu.py trace --help` (the native binary delegates `trace` whole and has no usage text for it)."""
+    def h(*a: str) -> str:
+        if a == ("trace",):
+            return run_cli("trace", "--help").stdout
+        return subprocess.run([str(native), *a, "--help"], capture_output=True, text=True, encoding="utf-8",
+                              timeout=60).stdout
+    return _tree(h)
+
+
+def coverage_problems(text: str, tree: set[str]) -> list[str]:
     rows = coverage(text)
     problems = [f"row {c}: mode {m}" for c, m in rows.items() if m not in ("native", "delegated")]
     listed = {base_command(c) for c in rows}
-    if listed != py_tree:
-        problems.append(f"table commands {sorted(listed)} != xiryu.py subcommands {sorted(py_tree)}")
+    if listed != tree:
+        problems.append(f"table commands {sorted(listed)} != CLI subcommands {sorted(tree)}")
+    return problems
+
+
+def _argv_command(argv: list[str]) -> str:
+    words = [w for w in argv if not w.startswith("-")]
+    return " ".join(words[:2]) if words and words[0] in ("domain", "trace") else (words[0] if words else "")
+
+
+def delegation_problems(rows: dict[str, str], probe_map: dict[str, "Probe"], py_tree: set[str]) -> list[str]:
+    """`xiryu.py` hosts exactly what the delegated rows hand to it (Issue #137 P2b): each delegated row's argv names
+    a command of `xiryu.py --help`, and every command there is the target of a delegated row."""
+    targets = {_argv_command(probe_map[c].delegated_argv or probe_map[c].argv)
+               for c, m in rows.items() if m == "delegated" and c in probe_map}
+    problems = [f"delegated target {t!r} is not a xiryu.py subcommand" for t in sorted(targets - py_tree)]
+    problems += [f"xiryu.py subcommand {t!r} is the target of no delegated row" for t in sorted(py_tree - targets)]
     return problems
 
 
@@ -328,6 +356,7 @@ class CliCoverageContractTest(unittest.TestCase):
         cls.ja = README_JA.read_text(encoding="utf-8")
         cls.native = find_native_xiryu()
         cls.py_tree = xiryu_py_tree()
+        cls.tree = cli_tree(cls.native)
 
     def _run_native(self, argv, *, env=None, cwd=REPO, stdin=None, exe=None):
         run_env = dict(os.environ) if env is None else env
@@ -337,15 +366,18 @@ class CliCoverageContractTest(unittest.TestCase):
             capture_output=True, text=True, encoding="utf-8", timeout=300,
         )
 
-    def test_table_lists_every_xiryu_py_subcommand(self):
-        self.assertIn("trace refine", self.py_tree)
-        self.assertEqual(coverage_problems(self.en, self.py_tree), [])
+    def test_table_lists_every_subcommand(self):
+        self.assertIn("trace refine", self.tree)
+        self.assertIn("domain init", self.tree)
+        self.assertEqual(coverage_problems(self.en, self.tree), [])
 
-    def test_native_help_lists_the_same_subcommands(self):
-        top = _choices(self._run_native(["--help"]).stdout)
-        dom = _choices(self._run_native(["domain", "--help"]).stdout)
-        self.assertEqual(top, _choices(run_cli("--help").stdout))
-        self.assertEqual(dom, _choices(run_cli("domain", "--help").stdout))
+    def test_xiryu_py_hosts_exactly_the_delegated_commands(self):
+        """Issue #137 P2b: the native-only commands are gone from xiryu.py; what is left is what the native binary
+        delegates (the gate of `domain new` included: it hands over `domain check <name>`)."""
+        for gone in ("meta", "forge", "prove", "refine", "domain init", "domain extract", "domain sql-extract",
+                     "domain new"):
+            self.assertNotIn(gone, self.py_tree)
+        self.assertEqual(delegation_problems(coverage(self.en), probes(Path("/w"), ["llm"]), self.py_tree), [])
 
     def test_readme_ja_matches(self):
         self.assertEqual(ja_problems(self.en, self.ja), [])
@@ -501,7 +533,7 @@ class CliCoverageContractTest(unittest.TestCase):
     def test_readme_demo_runs_as_shown(self):
         steps = demo_steps(self.en)
         self.assertGreaterEqual(len(steps), 4)
-        for label, prefix in (("native", [str(self.native)]), ("xiryu.py", [sys.executable, str(REPO / "xiryu.py")])):
+        for label, prefix in (("native", [str(self.native)]),):
             with self.subTest(cli=label), tempfile.TemporaryDirectory() as td:
                 cwd = Path(td)
                 shutil.copytree(EXAMPLES / "infra", cwd / "examples" / "infra")
@@ -582,67 +614,23 @@ _HELP_CASES = (
 )
 
 
-def _xiryu_py_parsers() -> dict[tuple[str, ...], object]:
-    """The argparse parsers xiryu.py's `main()` builds for the natively parsed commands (nothing is run)."""
-    import argparse
-    import importlib.util
-    from unittest import mock
-
-    class Built(BaseException):  # not an Exception: xiryu.py's main() turns those into exit 2 (Issue #137)
-        pass
-
-    def stop(self, *args, **kwargs):
-        raise Built(self)
-
-    spec = importlib.util.spec_from_file_location("xiryu_cli_parsers", REPO / "xiryu.py")
-    mod = importlib.util.module_from_spec(spec)
-    top = None
-    with (
-        mock.patch.dict(os.environ),
-        mock.patch.object(sys, "path", sys.path.copy()),
-        mock.patch.object(sys, "stdout"),
-        mock.patch.object(sys, "stderr"),
-        mock.patch.object(sys, "argv", ["xiryu.py", "check"]),
-        mock.patch.object(argparse.ArgumentParser, "parse_args", stop),
-    ):
-        spec.loader.exec_module(mod)
-        try:
-            mod.main()
-        except Built as b:
-            top = b.args[0]
-    assert top is not None, "xiryu.py main() did not reach parse_args"
-
-    def subs(p):
-        return next(a.choices for a in p._actions if isinstance(a, argparse._SubParsersAction))
-
-    out = {(name,): subs(top)[name] for name in ("check", "meta", "forge", "prove", "refine", "structure")}
-    for name, p in subs(subs(top)["domain"]).items():
-        out[("domain", name)] = p
-    return out
+# Issue #59 / #137 P2b: help requests as argparse reads them. The cases (the tails above on every natively parsed
+# command, `_HELP_CASES`, and per option of the xiryu.py parsers: the option with a help request as its missing
+# value, with a bad value in the token, and its shortest unique prefix) and their outcomes (exit code, usage printed)
+# were frozen from xiryu.py's argparse, the reference, at 1a53109, when native and xiryu.py agreed on every one
+# (`HELP_GOLDEN`). The native-only commands left xiryu.py in P2b, so the native binary is now checked against the
+# frozen outcomes, and xiryu.py against them for the commands it still hosts.
+HELP_GOLDEN = REPO / "tests" / "golden" / "help_detection.json"
+_PY_GONE = ("meta", "forge", "prove", "refine", "domain init", "domain extract", "domain sql-extract", "domain new")
 
 
-def _option_cases(parsers) -> list[list[str]]:
-    """Per option of xiryu.py (so an option the native table lacks or types differently shows up): the option with a
-    help request as its missing value, with a bad value written into the token (flags, int / float / choice options,
-    `nargs=2`), and its shortest unique prefix, each before a help request."""
-    cases = []
-    for words, p in parsers.items():
-        longs = [s for a in p._actions for s in a.option_strings if s.startswith("--")]
-        for a in p._actions:
-            if not a.option_strings or a.option_strings == ["-h", "--help"]:
-                continue
-            typed = a.nargs in (0, 2) or a.type in (int, float) or a.choices is not None
-            for s in a.option_strings:
-                if typed:  # `--x=zz` is an argparse error only for these; a plain value would just be read
-                    cases.append([*words, s + "=zz", "--help"])
-                if a.nargs != 0:
-                    cases.append([*words, s, "--help"])
-                if s.startswith("--"):
-                    for k in range(3, len(s)):
-                        if [o for o in longs if o.startswith(s[:k])] == [s]:
-                            cases.append([*words, s[:k], "--help"])
-                            break
-    return cases
+def _py_hosts(argv: list[str]) -> bool:
+    """False if the line names a command xiryu.py no longer has (its outcome there is an invalid-choice error)."""
+    words = [w for w in argv if not w.startswith("-")]
+    cmd = " ".join(words[:2]) if words[:1] == ["domain"] else (words[0] if words else "")
+    return cmd not in _PY_GONE
+
+
 # Blocks until stdin closes, after recording its PID (for the signal-forwarding test).
 _BLOCKING_STUB = """import os, sys
 with open(os.environ["XIRYU_STUB_PIDFILE"], "w") as f:
@@ -688,6 +676,8 @@ class CliArgumentAlignmentTest(unittest.TestCase):
                     with self.subTest(exe=str(exe), argv=argv):
                         if exe != "py" and "--auto" in argv:
                             continue  # argparse prefix abbreviation; the native binary takes exact names only
+                        if exe == "py" and not _py_hosts(argv):
+                            continue  # `meta` is native only (Issue #137 P2b)
                         p = self._run(exe, argv, cwd=td)
                         q = self._run(exe, explicit, cwd=td)
                         self.assertNotIn("invalid int value", p.stderr)
@@ -713,7 +703,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
         self.assertEqual(n(["check", "a.xry", "--auto-steps"]), ["check", "a.xry", "--auto-steps"])
         self.assertEqual(n(["check", "--auto-steps=x", "a.xry"]), ["check", "--auto-steps=x", "a.xry"])
         self.assertEqual(n(["check", "--", "--auto-steps", "a"]), ["check", "--", "--auto-steps", "a"])
-        self.assertEqual(n(["meta", "--auto-steps", "a.dsl"]), ["meta", "--auto-steps", "32", "a.dsl"])
+        self.assertEqual(n(["meta", "--auto-steps", "a.dsl"]), ["meta", "--auto-steps", "a.dsl"])  # native only (P2b)
         self.assertEqual(n(["domain", "verify", "--auto-steps", "wf", "a"]), ["domain", "verify", "--auto-steps", "32", "wf", "a"])
         # Integers that argparse accepted before keep working as MAX (wider than the native i64 parse).
         self.assertEqual(n(["check", "--auto-steps", "1_0", "a"]), ["check", "--auto-steps", "1_0", "a"])
@@ -732,7 +722,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
             shutil.copy2(self.native, solo)
             env = {k: v for k, v in os.environ.items() if k not in ("XIRYU_HOME", "XIRYU_PYTHON")}
             for argv in _NATIVE_HELP:
-                for exe in (solo, "py"):
+                for exe in (solo, "py") if _py_hosts(argv) else (solo,):
                     with self.subTest(exe=str(exe), argv=argv):
                         p = self._run(exe, [*argv, "--help"], cwd=t, env=env)
                         self.assertEqual(p.returncode, 0, p.stderr)
@@ -813,29 +803,31 @@ class CliArgumentAlignmentTest(unittest.TestCase):
         self.assertEqual(p.stdout, "")
 
     def test_unknown_options_only_allow_subcommand_help(self):
-        for exe in (self.native, "py"):
-            with self.subTest(exe=str(exe)), tempfile.TemporaryDirectory() as td:
-                for argv in (["--bogus", "domain", "init"], ["domain", "--bogus", "init"]):
+        # `domain init` is native only (Issue #137 P2b); xiryu.py is checked on the same lines with `domain check`.
+        for exe, sub in ((self.native, "init"), (self.native, "check"), ("py", "check")):
+            with self.subTest(exe=str(exe), sub=sub), tempfile.TemporaryDirectory() as td:
+                for argv in (["--bogus", "domain", sub], ["domain", "--bogus", sub]):
                     for tail, code in ((["out.toml", "-h"], 0), (["out.toml"], 2), (["out.toml", "--help=x"], 2)):
                         p = self._run(exe, [*argv, *tail], cwd=td)
                         self.assertEqual(p.returncode, code, p.stdout + p.stderr)
                         if code == 0:
-                            self.assertTrue(p.stdout.startswith("usage: xiryu domain init "), p.stdout)
+                            self.assertTrue(p.stdout.startswith(f"usage: xiryu domain {sub} "), p.stdout)
                         self.assertEqual(list(Path(td).iterdir()), [])
 
     def test_help_detection_matches_argparse(self):
-        """Issue #59: for every command the native binary parses itself, a line with a help request ends as in
-        xiryu.py (argparse): the same exit code, and the usage printed or not. `--help=x` is an error (exit 2),
-        `--he` / `-hx` / `-vh` are help requests, a `--help` after `--` is a positional, and help wins over an unknown
-        option or a surplus positional but not over an earlier bad value (table above, plus generated cases for every
-        option of xiryu.py). Each run gets an empty working directory (`domain init -- --help` writes `./--help`)."""
+        """Issue #59: for every command the native binary parses itself, a line with a help request ends as argparse
+        ends it: the same exit code, and the usage printed or not. `--help=x` is an error (exit 2), `--he` / `-hx` /
+        `-vh` are help requests, a `--help` after `--` is a positional, and help wins over an unknown option or a
+        surplus positional but not over an earlier bad value. The outcomes are the frozen argparse ones
+        (`HELP_GOLDEN`); xiryu.py must still give them for the commands it hosts. Each run gets an empty working
+        directory (`domain init -- --help` writes `./--help`)."""
         from concurrent.futures import ThreadPoolExecutor
 
-        parsers = _xiryu_py_parsers()
-        prefixes = [[], ["domain"], ["domain", "list"], *[list(w) for w in parsers]]
-        cases = [[*w, *t] for w in prefixes for t in _HELP_TAILS] + [list(c) for c in _HELP_CASES]
-        cases += [["--bogus", *w, "-h"] for w in prefixes if w]
-        cases += _option_cases(parsers)
+        rows = json.loads(HELP_GOLDEN.read_text(encoding="utf-8"))
+        cases = [r["argv"] for r in rows]
+        want = [(r["exit"], r["usage"]) for r in rows]
+        self.assertEqual(len({json.dumps(c) for c in cases}), len(cases))
+        self.assertGreater(len(cases), 400)
         env = dict(os.environ)
         env.setdefault("XIRYU_CADICAL", cadical_path() or "")
         env["PYTHONHASHSEED"] = "0"  # spares xiryu.py's re-exec for domain commands; argument parsing is the same
@@ -848,12 +840,16 @@ class CliArgumentAlignmentTest(unittest.TestCase):
                 return p.returncode, p.stdout.startswith("usage:")
 
         with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
-            got = list(pool.map(lambda c: (outcome(self.native, c), outcome("py", c)), cases))
-        mismatches = [f"{' '.join(c)}: native={n} xiryu.py={p}" for c, (n, p) in zip(cases, got) if n != p]
+            got = list(pool.map(lambda c: (outcome(self.native, c), outcome("py", c) if _py_hosts(c) else None), cases))
+        mismatches = [f"{' '.join(c)}: native={n} want={w}" for c, w, (n, _p) in zip(cases, want, got) if n != w]
+        mismatches += [f"{' '.join(c)}: xiryu.py={p} want={w}" for c, w, (_n, p) in zip(cases, want, got)
+                       if p is not None and p != w]
         self.assertEqual(mismatches, [])
-        # The table exercises both outcomes (guards against a harness that sees only exit 2, e.g. a missing binary).
-        self.assertIn((0, True), [p for _, p in got])
-        self.assertIn((2, False), [p for _, p in got])
+        # The table exercises both outcomes (guards against a harness that sees only exit 2, e.g. a missing binary),
+        # and xiryu.py is still compared on a good part of it.
+        self.assertIn((0, True), [n for n, _ in got])
+        self.assertIn((2, False), [n for n, _ in got])
+        self.assertGreater(sum(p is not None for _, p in got), 150)
 
     def test_docs_state_the_windows_job_object_is_best_effort(self):
         """`win_job::kill_child_with_parent` lets the child run untied when the Job Object cannot be set up, so the

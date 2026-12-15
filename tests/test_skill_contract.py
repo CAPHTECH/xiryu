@@ -25,7 +25,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import REPO, requires_cadical, requires_kernel, run_cli
+from helpers import REPO, requires_cadical, requires_kernel, run_cli, run_xiryu
 
 FORGE_DIR = REPO / "xiryu-forge"
 if str(FORGE_DIR) not in sys.path:
@@ -170,6 +170,18 @@ def flag_problems(block: str, help_texts: dict[str, str]) -> list[str]:
 
 # Section 1 ("## 1. Commands") says each row lists every flag of its command (Issue #76).
 SECTION1_COMMANDS = ("check", "meta", "structure", "refine", "prove", "forge", "trace check")
+# The option groups of the argparse parsers of the commands that left xiryu.py in Issue #137 P2b (native only), frozen
+# from xiryu.py at 1a53109 (`<cmd> --help`, one tuple per action). The native binary prints only a usage line for them;
+# `native_usage_problems` checks that each group still has a spelling in it.
+NATIVE_ONLY_OPTION_GROUPS = {
+    "meta": [("--domain",), ("--depth",), ("--auto-steps",), ("--jobs",), ("--strict",), ("--verify-mutants-tv",),
+             ("--no-reachability",), ("--check-properties", "--strengthen-properties"), ("--traceability",),
+             ("--json-out", "--traceability-json"), ("--check-liveness-support",), ("--check-reachability",)],
+    "prove": [("--equiv",), ("--implies",), ("--domain",), ("--name",), ("--nat-var",), ("-o", "--out")],
+    "forge": [("-o", "--out"), ("--llm-cmd",)],
+    "refine": [("--domain",), ("--design-domain",), ("--req-domain",), ("--check-deadlock-free", "--check-enabledness"),
+               ("--terminal",), ("--max-states",), ("--check-liveness",), ("--liveness-steps",)],
+}
 _FLAG = re.compile(r"(?<![\w-])(--?[A-Za-z][\w-]*)")
 
 
@@ -204,6 +216,19 @@ def section1_rows(text: str) -> dict[str, str]:
     return rows
 
 
+def native_usage_problems(help_texts: dict[str, str]) -> list[str]:
+    """Each frozen option group of a native-only command has a spelling in the native `usage:` line."""
+    problems = []
+    for cmd, groups in NATIVE_ONLY_OPTION_GROUPS.items():
+        usage = set(_FLAG.findall(help_texts[cmd].split("\n\n", 1)[0]))
+        if not usage:
+            problems.append(f"native `{cmd} --help` has no usage line")
+        for g in groups:
+            if not usage & set(g):
+                problems.append(f"native `{cmd} --help` usage lacks {' / '.join(g)}")
+    return problems
+
+
 def section1_flag_problems(text: str, help_texts: dict[str, str]) -> list[str]:
     """Every documented flag exists, and every flag of the parser is documented (one of its spellings)."""
     problems = []
@@ -213,7 +238,7 @@ def section1_flag_problems(text: str, help_texts: dict[str, str]) -> list[str]:
             problems.append(f"section 1 has no row for `{cmd}`")
             continue
         documented = set(_FLAG.findall(rows[cmd]))
-        groups = help_option_groups(help_texts[cmd])
+        groups = NATIVE_ONLY_OPTION_GROUPS.get(cmd) or help_option_groups(help_texts[cmd])
         if not groups:
             problems.append(f"`{cmd} --help` lists no option")
         known = {o for g in groups for o in g}
@@ -317,7 +342,8 @@ class SkillContractTest(unittest.TestCase):
             "guard": run_cli("guard", "--help").stdout,
         }
         wide = {**os.environ, "COLUMNS": "1000"}
-        cls.help_section1 = {cmd: run_cli(*cmd.split(), "--help", env=wide).stdout for cmd in SECTION1_COMMANDS}
+        cls.help_section1 = {cmd: (run_xiryu if cmd in NATIVE_ONLY_OPTION_GROUPS else run_cli)(
+            *cmd.split(), "--help", env=wide).stdout for cmd in SECTION1_COMMANDS}
 
     @classmethod
     def tearDownClass(cls):
@@ -336,6 +362,10 @@ class SkillContractTest(unittest.TestCase):
 
     def test_section1_flags_match_parsers(self):
         self.assertEqual(section1_flag_problems(self.text, self.help_section1), [])
+        self.assertEqual(native_usage_problems(self.help_section1), [])
+        # A dropped option in the native usage line is caught.
+        broken = dict(self.help_section1, meta=self.help_section1["meta"].replace("[--jobs N] ", ""))
+        self.assertEqual(native_usage_problems(broken), ["native `meta --help` usage lacks --jobs"])
 
     def test_examples_run_as_documented(self):
         blocks = example_blocks(self.block)

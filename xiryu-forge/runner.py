@@ -573,34 +573,6 @@ def run_pipeline(xry_path: Path, auto_steps: int | None = None) -> VerifyResult:
     return verify_text(text, base_dir=base_dir, source_name=source_name, auto_steps=auto_steps)
 
 
-def run_tt_proof(xrytt_path: Path) -> VerifyResult:
-    """Read the proof once and give xiryu-tt a private read-only snapshot of exactly those
-    bytes. (xiryu-tt opening the path itself would re-read it: a pipe such as /dev/stdin
-    would then be at EOF, and a file replaced in between would be checked instead.)"""
-    data = _read_input_bytes(xrytt_path)  # unreadable file: ERROR (exit 2), not a REJECTED proof
-    tt = _require_kernel(TT_BIN, "xiryu-tt")
-    with _private_dir() as tmp:
-        snap = tmp / "proof.xrytt"
-        snap.write_bytes(data)
-        snap.chmod(0o444)
-        try:
-            code, out, err = _run_tool([tt, str(snap)], "xiryu-tt")
-        finally:
-            try:
-                snap.chmod(0o600)
-            except OSError:
-                pass
-    if code == 0:
-        return VerifyResult(status="VERIFIED", mode="tt", detail=out.strip())
-    if code == 1:  # parse error, ill-typed or duplicate definition
-        parts = [p for p in (out.strip(), err.strip()) if p]
-        return VerifyResult(status="REJECTED", mode="tt", detail="\n".join(parts))
-    if code == 2:  # usage / IO / internal error (e.g. fresh-name counter overflow): no verdict
-        last = _last_line(err)
-        raise ToolError("xiryu-tt stopped without a verdict (exit 2)" + (f": {last}" if last else ""))
-    raise ToolError(_abnormal("xiryu-tt", code, err))
-
-
 CTI_TITLE = "Counterexample-to-Induction (CTI) Trace (Step 0 may be unreachable):"
 COMPLETENESS_TITLE = "Simple Product Path Witness (completeness bound not yet reached):"
 
