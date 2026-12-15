@@ -24,6 +24,12 @@ const MAX_ACTION_INSTANCES: usize = 4096;
 /// Estimated clauses per transition (S + F + A + B); only specs that declare a map or set are checked.
 /// Calibrated in #128 (design §6): a spec at the limit, steps 2, checks in about 3 minutes.
 pub(crate) const MAX_CLAUSES_PER_TRANSITION: u64 = 250_000;
+/// Estimated clauses (`raw_cost`, every quantifier expanded) of one property: `init`, `forbid`,
+/// `invariant`, `eventually`, `always_eventually`, fairness, and the expressions of `structure` and
+/// `refine` options (Issue #136). These are outside the transition estimate; without a bound a `count`
+/// over large lowered bodies exhausted memory. Calibrated on Linux: a property at about 3M clauses
+/// checks in about 0.3 GiB RSS and 1 s per step; the largest property in the test corpus is about 2M.
+pub(crate) const MAX_PROPERTY_CLAUSES: u64 = 4_000_000;
 // Quantifiers over a map's keys (Issue #119, Phase 1b; mirrors `bmc_compiler.py`).
 const QUANT_KWS: [&str; 3] = ["forall", "exists", "count"];
 /// Nested quantifiers: product of the key counts along one nesting chain.
@@ -2219,16 +2225,12 @@ impl<'a> StateExpr<'a> {
         }
     }
     pub(crate) fn boolean(&self, s: &str, line_no: usize) -> Result<BoolAst, String> {
-        parse_expr(
-            s,
-            self.scope(),
-            false,
-            self.context,
-            Loc {
-                file: self.file,
-                line_no,
-            },
-        )
+        let loc = Loc {
+            file: self.file,
+            line_no,
+        };
+        let raw = parse_property(s, self.scope(), false, self.context, loc)?;
+        Ok(raw_to_bool_ast(raw))
     }
     /// The internal name of the map cell `m[k]` written alone (a refinement-mapping left side),
     /// resolved with the spec's own key rules (`m[007]` is `m[7]` for integer keys); `None` if `s`
@@ -2439,19 +2441,7 @@ pub(crate) fn expr_depth(tokens: &[String]) -> usize {
     xiryu_decl_ir::depth::expr_nesting_depth(tokens.iter().map(String::as_str))
 }
 
-fn parse_expr_with_next(
-    expr: &str,
-    scope: Scope<'_>,
-    allow_next: bool,
-    next_ctx: &str,
-    loc: Loc<'_>,
-    allow_havoc: bool,
-) -> Result<(BoolAst, HashSet<String>), String> {
-    let (raw, next_vars) = parse_raw_with_next(expr, scope, allow_next, next_ctx, loc, allow_havoc)?;
-    Ok((raw_to_bool_ast(raw), next_vars))
-}
-
-/// `parse_expr_with_next` before `raw_to_bool_ast`: an expression in the clause estimate is
+/// An expression before `raw_to_bool_ast`: an expression in the clause estimate is
 /// expanded only after the estimate accepts it (`ClauseBudget::add_raw`).
 fn parse_raw_with_next(
     expr: &str,
@@ -2525,7 +2515,7 @@ fn split_imp(raw: RawBool) -> Option<(RawBool, RawBool)> {
     }
 }
 
-/// `parse_expr` with the expansion deferred (`Deferred`).
+/// A boolean expression with the expansion deferred (`Deferred`).
 fn parse_deferred(
     expr: &str,
     scope: Scope<'_>,
@@ -2536,14 +2526,31 @@ fn parse_deferred(
     Ok(parse_raw_with_next(expr, scope, allow_next, next_ctx, loc, false)?.0)
 }
 
-fn parse_expr(
+/// `parse_deferred` of a property, checked against `MAX_PROPERTY_CLAUSES` before it is expanded.
+fn parse_property(
     expr: &str,
     scope: Scope<'_>,
     allow_next: bool,
     next_ctx: &str,
     loc: Loc<'_>,
-) -> Result<BoolAst, String> {
-    Ok(parse_expr_with_next(expr, scope, allow_next, next_ctx, loc, false)?.0)
+) -> Result<RawBool, String> {
+    let raw = parse_deferred(expr, scope, allow_next, next_ctx, loc)?;
+    check_property_cost(&raw, next_ctx, loc)?;
+    Ok(raw)
+}
+
+/// A property whose estimate (`raw_cost`) is over `MAX_PROPERTY_CLAUSES` is a SPEC ERROR (Issue #136).
+fn check_property_cost(raw: &RawBool, ctx: &str, loc: Loc<'_>) -> Result<(), String> {
+    if raw_cost(raw, MAX_PROPERTY_CLAUSES) > MAX_PROPERTY_CLAUSES {
+        return Err(spec_err(
+            format!(
+                "`{ctx}` needs more than {MAX_PROPERTY_CLAUSES} CNF clauses with every quantifier expanded, the \
+                 limit for one property; use smaller maps or split the formula"
+            ),
+            Some(loc),
+        ));
+    }
+    Ok(())
 }
 
 fn neg_bool_ast(node: BoolAst) -> BoolAst {
@@ -3688,7 +3695,7 @@ fn parse_resolved_inner(
     };
     let mut inits = Vec::with_capacity(init_raw.len());
     for (loc, e) in &init_raw {
-        inits.push(Deferred::Raw(parse_deferred(e, scope, false, "init", *loc)?));
+        inits.push(Deferred::Raw(parse_property(e, scope, false, "init", *loc)?));
     }
     let mut init_origins: Vec<Option<InitOrigin>> = vec![None; inits.len()];
     for (mi_idx, default, dline, loc) in &map_defaults {
@@ -3721,16 +3728,16 @@ fn parse_resolved_inner(
     let transitions: Vec<BoolAst> = trans_rawbool.into_iter().map(raw_to_bool_ast).collect();
     let mut forbids = Vec::with_capacity(safety_raw.len());
     for (loc, kw, e) in &safety_raw {
-        let raw = parse_deferred(e, scope, false, kw, *loc)?;
+        let raw = parse_property(e, scope, false, kw, *loc)?;
         forbids.push(if *kw == "forbid" { Deferred::Raw(raw) } else { Deferred::Neg(raw) });
     }
     let mut eventuallies = Vec::with_capacity(ev_raw.len());
     for (loc, e) in &ev_raw {
-        eventuallies.push(Deferred::Raw(parse_deferred(e, scope, false, "eventually", *loc)?));
+        eventuallies.push(Deferred::Raw(parse_property(e, scope, false, "eventually", *loc)?));
     }
     let mut always_eventuallies = Vec::with_capacity(ae_raw.len());
     for (loc, e) in &ae_raw {
-        let raw = parse_deferred(e, scope, false, "always_eventually", *loc)?;
+        let raw = parse_property(e, scope, false, "always_eventually", *loc)?;
         let Some((lhs, rhs)) = split_imp(raw) else {
             return Err(spec_err(
                 format!("`always_eventually` needs the form `<trig> -> <goal>`: {}", py_repr(e)),
@@ -3875,7 +3882,7 @@ fn parse_resolved_inner(
                 continue;
             }
         }
-        justices.push(Deferred::Raw(parse_deferred(arg, scope, true, "fair", *loc)?));
+        justices.push(Deferred::Raw(parse_property(arg, scope, true, "fair", *loc)?));
     }
 
     for (loc, arg) in &wf_raw {
@@ -3904,7 +3911,7 @@ fn parse_resolved_inner(
                 Some(*loc),
             ));
         }
-        let raw = parse_deferred(arg, scope, true, "weak_fair", *loc)?;
+        let raw = parse_property(arg, scope, true, "weak_fair", *loc)?;
         let Some((lhs, rhs)) = split_imp(raw) else {
             return Err(spec_err(
                 "`weak_fair` needs an action name or `<enabled> -> <taken>`",
@@ -3940,7 +3947,7 @@ fn parse_resolved_inner(
                 Some(*loc),
             ));
         }
-        let raw = parse_deferred(arg, scope, true, "strong_fair", *loc)?;
+        let raw = parse_property(arg, scope, true, "strong_fair", *loc)?;
         let Some((lhs, rhs)) = split_imp(raw) else {
             return Err(spec_err(
                 "`strong_fair` needs an action name or `<enabled> -> <taken>`",
@@ -4744,6 +4751,62 @@ mod tests {
                 Some(want) => assert_eq!(got.unwrap_err(), want, "limit {limit}"),
             }
         }
+    }
+
+    /// Issue #136: `count(k in m: m[k] == n) >= 7` over 14 keys of 0..v has `raw_cost`
+    /// 99,529 + 72,072 * v: 3,991,417 for v = 54 (accepted) and 4,063,489 for v = 55 (rejected).
+    fn property_spec(mode: &str, v: usize, line: &str) -> String {
+        format!("mode {mode}\nsteps 1\nmap m : 1..14 -> 0..{v}\nint n 0..{v}\nvar x\n{line}\n")
+    }
+
+    const BIG: &str = "count(k in m: m[k] == n) >= 7";
+
+    fn over_property_limit(kw: &str, line: usize) -> String {
+        format!(
+            "line {line}: `{kw}` needs more than 4000000 CNF clauses with every quantifier expanded, the limit for \
+             one property; use smaller maps or split the formula"
+        )
+    }
+
+    #[test]
+    fn property_limit_both_sides() {
+        assert_eq!(MAX_PROPERTY_CLAUSES, 4_000_000);
+        let forbid = |v| property_spec("bmc", v, &format!("forbid {BIG}"));
+        let spec = parse_xry_spec(&forbid(54)).unwrap();
+        assert_eq!(ast_cost(&spec.forbids[0], u64::MAX - 1), 3_991_417);
+        assert_eq!(err(&forbid(55)), over_property_limit("forbid", 6));
+        // The #136 report: 18 keys of 0..159 (about 210 million clauses) is rejected before it is expanded.
+        let report = "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\nint n 0..159\nforbid count(k in m: m[k] == n) >= 9\n";
+        assert_eq!(err(report), over_property_limit("forbid", 5));
+    }
+
+    #[test]
+    fn property_limit_covers_every_property_keyword() {
+        let cases = [
+            ("bmc", format!("init x or {BIG}\nforbid false"), "init", 6),
+            ("bmc", format!("invariant {BIG}"), "invariant", 6),
+            ("ltl", format!("eventually {BIG}"), "eventually", 6),
+            ("ltl", format!("always_eventually x -> {BIG}"), "always_eventually", 6),
+            ("ltl", format!("eventually x\nfair {BIG}"), "fair", 7),
+            ("ltl", format!("eventually x\nweak_fair x -> {BIG}"), "weak_fair", 7),
+            ("ltl", format!("eventually x\nstrong_fair {BIG} -> x"), "strong_fair", 7),
+        ];
+        for (mode, line, kw, at) in cases {
+            assert_eq!(err(&property_spec(mode, 55, &line)), over_property_limit(kw, at), "{line}");
+            assert!(parse_xry_spec(&property_spec(mode, 40, &line)).is_ok(), "{line}");
+        }
+        // Rules and `trans` stay under the transition estimate (#128), not this limit.
+        let rule = property_spec("bmc", 55, &format!("rule x or {BIG}\nforbid false"));
+        assert!(err(&rule).contains("CNF clauses per transition"), "{rule}");
+    }
+
+    #[test]
+    fn property_limit_covers_option_expressions() {
+        // `structure` options and `refine` mapping right-hand sides (`StateExpr::boolean`).
+        let small = parse_xry_spec(&property_spec("bmc", 55, "forbid false")).unwrap();
+        let p = StateExpr::new(&small, "--terminal", None);
+        assert_eq!(p.boolean(BIG, 1).unwrap_err(), over_property_limit("--terminal", 1));
+        assert!(p.boolean("count(k in m: m[k] == n) >= 2", 1).is_ok());
     }
 
     #[test]

@@ -74,6 +74,16 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   every cell of `m`. The words are keywords only before `(name in name:`, so a `var count` still works. The
   250,000-clause estimate above is a separate limit; it counts the expanded formulas. For the expression nesting
   limit (100), a quantifier's `(` is one level and the keyword adds none.
+* One property may need at most 4,000,000 CNF clauses, estimated with every quantifier expanded and before
+  anything is expanded: each `init`, `forbid`, `invariant`, `eventually`, `always_eventually`, `fair`, `weak_fair`
+  and `strong_fair` line, and each expression given to `structure --terminal` / `--monotone` or on the right of a
+  `refine` mapping. Over it is a `SPEC ERROR` (exit 2) naming the keyword and the line, for example
+  ``s.xry:5: `forbid` needs more than 4000000 CNF clauses with every quantifier expanded, the limit for one
+  property``. Rules, `trans`, guards and effects are covered by the 250,000-clause estimate per transition instead.
+  The estimate grows with the number of `count` terms times the size of each copy, so
+  `count(k in m: m[k] == n) >= 7` over 14 keys of `0..54` (3,991,417 clauses) is accepted, and over `0..55`
+  (4,063,489) is rejected. This limit is enforced by the native frontend (`xiryu-forge-rs`); the pure-Python
+  forge does not have it.
 * An `enum` or `int` may have at most 1024 values (`hi - lo + 1 <= 1024`); a wider one is a spec error, because
   the one-hot encoding grows quadratically (n(n-1)/2 clauses per declaration and step).
 * Names: letters, digits and `_`, not starting with a digit; `not`, `and`, `or`, `next`, `unchanged`, `havoc`, `true`, `false` are reserved (also as `enum` values).

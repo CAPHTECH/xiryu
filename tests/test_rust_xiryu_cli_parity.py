@@ -934,8 +934,12 @@ class XryQuantifierCliParityTest(unittest.TestCase):
              "(counted before stopping: S=228978 value exclusivity, F=0 frames, A=1 action exclusivity, B=21022 "),
             (_map_bmc("set m : 1..18\naction a: true => count(k in m: unchanged(m)) >= 9\nforbid false\n", 1),
              "(counted before stopping: S=0 value exclusivity, F=0 frames, A=1 action exclusivity, B=250000 "),
-            (_map_bmc(big + "int n 0..159\nforbid count(k in m: m[k] == n) >= 9\nforbid unknown\n", 1),
-             "6: Undeclared variable 'unknown'"),
+            # Eight `forbid`s at the largest size under the native property limit (#136: 3,991,417 clauses each;
+            # expanded at once they need more than 1 GiB); the #136 report itself (18 keys of 0..159) is now
+            # rejected on its own line, see tests/test_native_property_limit.py.
+            (_map_bmc("map m : 1..14 -> 0..54\nint n 0..54\n" + "forbid count(k in m: m[k] == n) >= 7\n" * 8
+                      + "forbid unknown\n", 1),
+             "13: Undeclared variable 'unknown'"),
             (_map_bmc("set s : a | b\nforbid " + "not " * 99 + "forall(i in s: s[z])\n", 1),
              "4: Expression nesting depth 101 exceeds the limit of 100"),
             (_map_bmc("set s : a | b\nforbid " + "not " * 100 + "s[z] and forall(i in s: s[i])\n", 1),
