@@ -1,0 +1,2712 @@
+{
+ "cases": [
+  {
+   "args": [
+    "check",
+    "{TMP}/e000.xry",
+    "{TMP}/e001.xry",
+    "{TMP}/e002.xry",
+    "{TMP}/e003.xry",
+    "{TMP}/e004.xry",
+    "{TMP}/e005.xry",
+    "{TMP}/e006.xry",
+    "{TMP}/e007.xry",
+    "{TMP}/e008.xry",
+    "{TMP}/e009.xry",
+    "{TMP}/e010.xry",
+    "{TMP}/e011.xry",
+    "{TMP}/e012.xry",
+    "{TMP}/e013.xry",
+    "{TMP}/e014.xry",
+    "{TMP}/e015.xry",
+    "{TMP}/e016.xry",
+    "{TMP}/e017.xry",
+    "{TMP}/e018.xry",
+    "{TMP}/e019.xry",
+    "{TMP}/e020.xry",
+    "{TMP}/e021.xry",
+    "{TMP}/e022.xry",
+    "{TMP}/e023.xry",
+    "{TMP}/e024.xry",
+    "{TMP}/e025.xry",
+    "{TMP}/e026.xry",
+    "{TMP}/e027.xry",
+    "{TMP}/e028.xry",
+    "{TMP}/e029.xry",
+    "{TMP}/e030.xry",
+    "{TMP}/e031.xry",
+    "{TMP}/e032.xry",
+    "{TMP}/e033.xry",
+    "{TMP}/e034.xry",
+    "{TMP}/e035.xry",
+    "{TMP}/e036.xry",
+    "{TMP}/e037.xry",
+    "{TMP}/e038.xry",
+    "{TMP}/e039.xry",
+    "{TMP}/e040.xry",
+    "{TMP}/e041.xry",
+    "{TMP}/e042.xry",
+    "{TMP}/e043.xry",
+    "{TMP}/e044.xry",
+    "{TMP}/e045.xry",
+    "{TMP}/e046.xry",
+    "{TMP}/e047.xry",
+    "{TMP}/e048.xry",
+    "{TMP}/e049.xry",
+    "{TMP}/e050.xry",
+    "{TMP}/e051.xry",
+    "{TMP}/e052.xry",
+    "{TMP}/e053.xry",
+    "{TMP}/e054.xry",
+    "{TMP}/e055.xry",
+    "{TMP}/e056.xry",
+    "{TMP}/e057.xry",
+    "{TMP}/e058.xry",
+    "{TMP}/e059.xry",
+    "{TMP}/e060.xry",
+    "{TMP}/e061.xry",
+    "{TMP}/e062.xry",
+    "{TMP}/e063.xry",
+    "{TMP}/e064.xry",
+    "{TMP}/e065.xry",
+    "{TMP}/e066.xry",
+    "{TMP}/e067.xry",
+    "{TMP}/e068.xry",
+    "{TMP}/e069.xry",
+    "{TMP}/e070.xry",
+    "{TMP}/e071.xry",
+    "{TMP}/e072.xry",
+    "{TMP}/e073.xry",
+    "{TMP}/e074.xry",
+    "{TMP}/e075.xry",
+    "{TMP}/e076.xry",
+    "{TMP}/e077.xry",
+    "{TMP}/e078.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "e000.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | a -> bool\nforbid false\n"
+    },
+    "e001.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b\nforbid false\n"
+    },
+    "e002.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> x | x\nforbid false\n"
+    },
+    "e003.xry": {
+     "text": "mode bmc\nsteps 2\nvar m\nmap m : a -> bool\nforbid false\n"
+    },
+    "e004.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nvar m\nforbid false\n"
+    },
+    "e005.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nset m : a\nforbid false\n"
+    },
+    "e006.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | true -> bool\nforbid false\n"
+    },
+    "e007.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool = maybe\nforbid false\n"
+    },
+    "e008.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3 = 4\nforbid false\n"
+    },
+    "e009.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> x | y = z\nforbid false\n"
+    },
+    "e010.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = {c}\nforbid false\n"
+    },
+    "e011.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = {a, a}\nforbid false\n"
+    },
+    "e012.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = a\nforbid false\n"
+    },
+    "e013.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = {a,}\nforbid false\n"
+    },
+    "e014.xry": {
+     "text": "mode bmc\nsteps 2\nset s : 0..2 = {+1, 01}\nforbid false\n"
+    },
+    "e015.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..63 -> 0..1023\nforbid false\n"
+    },
+    "e016.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool =\nforbid false\n"
+    },
+    "e017.xry": {
+     "text": "mode bmc\nsteps 2\nmap 1m : a -> bool\nforbid false\n"
+    },
+    "e018.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | \u00e9 -> bool\nforbid false\n"
+    },
+    "e019.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3 = 99999999999999999999999\nforbid false\n"
+    },
+    "e020.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : -512..512 -> bool\nforbid false\n"
+    },
+    "e021.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 3..1 -> bool\nforbid false\n"
+    },
+    "e022.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 9223372036854775807..9223372036854775808 -> bool\nforbid false\n"
+    },
+    "e023.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : -9223372036854775809..-9223372036854775808 -> bool\nforbid false\n"
+    },
+    "e024.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : -00009223372036854775809..1 -> bool\nforbid false\n"
+    },
+    "e025.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 99999999999999999999999999999999999999999..1 -> bool\nforbid false\n"
+    },
+    "e026.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 1..x -> bool\nforbid false\n"
+    },
+    "e027.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : \u0661..3 -> bool\nforbid false\n"
+    },
+    "e028.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1 -> -2..1022\nforbid false\n"
+    },
+    "e029.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid m[c]\nforbid false\n"
+    },
+    "e030.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..3 -> bool\nforbid m[4]\nforbid false\n"
+    },
+    "e031.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..3 -> bool\nforbid m[x]\nforbid false\n"
+    },
+    "e032.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nvar a\nforbid m[a]\nforbid false\n"
+    },
+    "e033.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid m\nforbid false\n"
+    },
+    "e034.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid x[a]\nforbid false\n"
+    },
+    "e035.xry": {
+     "text": "mode bmc\nsteps 2\nforbid y[a]\nforbid false\n"
+    },
+    "e036.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m[a b]\nforbid false\n"
+    },
+    "e037.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m[a][a]\nforbid false\n"
+    },
+    "e038.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> x | y\nforbid m[a]\nforbid false\n"
+    },
+    "e039.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m[a\nforbid false\n"
+    },
+    "e040.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m [a]\nforbid false\n"
+    },
+    "e041.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3\nforbid m[a] == 7\nforbid false\n"
+    },
+    "e042.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> x | y\nmap n : a -> x | z\nforbid m[a] == n[a]\nforbid false\n"
+    },
+    "e043.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3\nvar v\nforbid v == m\nforbid false\n"
+    },
+    "e044.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x: true => unchanged(m) and havoc(m[a])\nforbid false\n"
+    },
+    "e045.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction t: true => unchanged(next.m[a])\nforbid false\n"
+    },
+    "e046.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid true\nbogus @0.0 here\nforbid false\n"
+    },
+    "e047.xry": {
+     "text": "mode bmc\nsteps 2\nvar k\nmap m : a -> bool\naction x(k in m): true => true\nforbid false\n"
+    },
+    "e048.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | k -> bool\naction x(k in m): true => true\nforbid false\n"
+    },
+    "e049.xry": {
+     "text": "mode bmc\nsteps 2\nenum e = k | z\nmap m : a -> bool\naction x(k in m): true => true\nforbid false\n"
+    },
+    "e050.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(not in m): true => true\nforbid false\n"
+    },
+    "e051.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction y: true => true\naction x(y in m): true => true\nforbid false\n"
+    },
+    "e052.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k in q): true => true\nforbid false\n"
+    },
+    "e053.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k in m, j in m): true => true\nforbid false\n"
+    },
+    "e054.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k): true => true\nforbid false\n"
+    },
+    "e055.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nmap n : a | c -> bool\naction x(k in m): true => next.n[k]\nforbid false\n"
+    },
+    "e056.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1 -> bool\nmap n : 0..2 -> bool\naction x(k in m): true => next.n[k]\nforbid false\n"
+    },
+    "e057.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k in m): true => true\naction x: true => true\nforbid false\n"
+    },
+    "e058.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> x | y\naction x(k in m): m[k] => true\nforbid false\n"
+    },
+    "e059.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1023 -> bool\naction a0(k in m): true => true\naction a1(k in m): true => true\naction a2(k in m): true => true\naction a3(k in m): true => true\naction a4(k in m): true => true\nforbid false\n"
+    },
+    "e060.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1023 -> bool\nmap u : 0..1023 -> bool\naction set(k in m): not m[k] => next.m[k]\nforbid false\n"
+    },
+    "e061.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..255 -> bool\nmap u : 0..255 -> bool\naction set(k in m): not m[k] => next.m[k]\nforbid false\n"
+    },
+    "e062.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1023 -> 0..1\nmap n : 0..1023 -> 0..1\naction a(k in m): m[k] == 0 => next.m[k] == 1\naction b(k in m): m[k] == 1 => next.m[k] == 0\naction c(k in n): n[k] == 1 => next.n[k] == 0\nforbid false\n"
+    },
+    "e063.xry": {
+     "text": "mode bmc\nsteps 2\nmap m0 : a -> 0..1023\nmap m1 : a -> 0..1023\nmap m2 : a -> 0..1023\nmap m3 : a -> 0..1023\nmap m4 : a -> 0..1023\nmap m5 : a -> 0..1023\nmap m6 : a -> 0..1023\nmap m7 : a -> 0..1023\nforbid false\n"
+    },
+    "e064.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a\naction a: true => next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a]\nforbid false\n"
+    },
+    "e065.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a\nforbid @0.0\nforbid false\n"
+    },
+    "e066.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid @0.0\nforbid false\n"
+    },
+    "e067.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a\naction @a0.0: true => true\nforbid false\n"
+    },
+    "e068.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid x # @0.0 in a comment is fine\nbogus @a12.34 here\nforbid false\n"
+    },
+    "e069.xry": {
+     "text": "mode bmc\nsteps 2\nset m : 0..1\nforbid \u00e9[0]\nforbid false\n"
+    },
+    "e070.xry": {
+     "text": "mode bmc\nsteps 2\nset m : 0..1\nforbid a\u00e9[0]\nforbid false\n"
+    },
+    "e071.xry": {
+     "text": "mode bmc\nsteps 2\nvar a\nforbid a\u03b1\nforbid false\n"
+    },
+    "e072.xry": {
+     "z64": "eNrt2MEJgDAMQNF7psgERb3pKuLB2hQEQ8V0fzw5grf/xnjeimn2Q6LbHTpJWFfXRYeURqntyWdRX2cAAAAAAAAAv9u+kqv7FSYvccxqmw=="
+    },
+    "e073.xry": {
+     "z64": "eNrtwcEJgDAQRcH7VvErCOJNuzFmA4JLxE3/WIW3NxOjuWqcltOf1GrpU6FdSykbAAAAAAAAgN9ZH2+9mvpxp9sHGzRmpQ=="
+    },
+    "e074.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..2 = 9999999999999999999999999999999999999999\nforbid false\n"
+    },
+    "e075.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nfair x\n"
+    },
+    "e076.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nweak_fair x\n"
+    },
+    "e077.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nstrong_fair x\n"
+    },
+    "e078.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nfair x(a)\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_every_spec_error_is_identical#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/e000.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "e000.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | a -> bool\nforbid false\n"
+    },
+    "e001.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b\nforbid false\n"
+    },
+    "e002.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> x | x\nforbid false\n"
+    },
+    "e003.xry": {
+     "text": "mode bmc\nsteps 2\nvar m\nmap m : a -> bool\nforbid false\n"
+    },
+    "e004.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nvar m\nforbid false\n"
+    },
+    "e005.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nset m : a\nforbid false\n"
+    },
+    "e006.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | true -> bool\nforbid false\n"
+    },
+    "e007.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool = maybe\nforbid false\n"
+    },
+    "e008.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3 = 4\nforbid false\n"
+    },
+    "e009.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> x | y = z\nforbid false\n"
+    },
+    "e010.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = {c}\nforbid false\n"
+    },
+    "e011.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = {a, a}\nforbid false\n"
+    },
+    "e012.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = a\nforbid false\n"
+    },
+    "e013.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = {a,}\nforbid false\n"
+    },
+    "e014.xry": {
+     "text": "mode bmc\nsteps 2\nset s : 0..2 = {+1, 01}\nforbid false\n"
+    },
+    "e015.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..63 -> 0..1023\nforbid false\n"
+    },
+    "e016.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool =\nforbid false\n"
+    },
+    "e017.xry": {
+     "text": "mode bmc\nsteps 2\nmap 1m : a -> bool\nforbid false\n"
+    },
+    "e018.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | \u00e9 -> bool\nforbid false\n"
+    },
+    "e019.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3 = 99999999999999999999999\nforbid false\n"
+    },
+    "e020.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : -512..512 -> bool\nforbid false\n"
+    },
+    "e021.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 3..1 -> bool\nforbid false\n"
+    },
+    "e022.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 9223372036854775807..9223372036854775808 -> bool\nforbid false\n"
+    },
+    "e023.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : -9223372036854775809..-9223372036854775808 -> bool\nforbid false\n"
+    },
+    "e024.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : -00009223372036854775809..1 -> bool\nforbid false\n"
+    },
+    "e025.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 99999999999999999999999999999999999999999..1 -> bool\nforbid false\n"
+    },
+    "e026.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 1..x -> bool\nforbid false\n"
+    },
+    "e027.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : \u0661..3 -> bool\nforbid false\n"
+    },
+    "e028.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1 -> -2..1022\nforbid false\n"
+    },
+    "e029.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid m[c]\nforbid false\n"
+    },
+    "e030.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..3 -> bool\nforbid m[4]\nforbid false\n"
+    },
+    "e031.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..3 -> bool\nforbid m[x]\nforbid false\n"
+    },
+    "e032.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nvar a\nforbid m[a]\nforbid false\n"
+    },
+    "e033.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid m\nforbid false\n"
+    },
+    "e034.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid x[a]\nforbid false\n"
+    },
+    "e035.xry": {
+     "text": "mode bmc\nsteps 2\nforbid y[a]\nforbid false\n"
+    },
+    "e036.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m[a b]\nforbid false\n"
+    },
+    "e037.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m[a][a]\nforbid false\n"
+    },
+    "e038.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> x | y\nforbid m[a]\nforbid false\n"
+    },
+    "e039.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m[a\nforbid false\n"
+    },
+    "e040.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m [a]\nforbid false\n"
+    },
+    "e041.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3\nforbid m[a] == 7\nforbid false\n"
+    },
+    "e042.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> x | y\nmap n : a -> x | z\nforbid m[a] == n[a]\nforbid false\n"
+    },
+    "e043.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3\nvar v\nforbid v == m\nforbid false\n"
+    },
+    "e044.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x: true => unchanged(m) and havoc(m[a])\nforbid false\n"
+    },
+    "e045.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction t: true => unchanged(next.m[a])\nforbid false\n"
+    },
+    "e046.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid true\nbogus @0.0 here\nforbid false\n"
+    },
+    "e047.xry": {
+     "text": "mode bmc\nsteps 2\nvar k\nmap m : a -> bool\naction x(k in m): true => true\nforbid false\n"
+    },
+    "e048.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | k -> bool\naction x(k in m): true => true\nforbid false\n"
+    },
+    "e049.xry": {
+     "text": "mode bmc\nsteps 2\nenum e = k | z\nmap m : a -> bool\naction x(k in m): true => true\nforbid false\n"
+    },
+    "e050.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(not in m): true => true\nforbid false\n"
+    },
+    "e051.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction y: true => true\naction x(y in m): true => true\nforbid false\n"
+    },
+    "e052.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k in q): true => true\nforbid false\n"
+    },
+    "e053.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k in m, j in m): true => true\nforbid false\n"
+    },
+    "e054.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k): true => true\nforbid false\n"
+    },
+    "e055.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nmap n : a | c -> bool\naction x(k in m): true => next.n[k]\nforbid false\n"
+    },
+    "e056.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1 -> bool\nmap n : 0..2 -> bool\naction x(k in m): true => next.n[k]\nforbid false\n"
+    },
+    "e057.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k in m): true => true\naction x: true => true\nforbid false\n"
+    },
+    "e058.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> x | y\naction x(k in m): m[k] => true\nforbid false\n"
+    },
+    "e059.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1023 -> bool\naction a0(k in m): true => true\naction a1(k in m): true => true\naction a2(k in m): true => true\naction a3(k in m): true => true\naction a4(k in m): true => true\nforbid false\n"
+    },
+    "e060.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1023 -> bool\nmap u : 0..1023 -> bool\naction set(k in m): not m[k] => next.m[k]\nforbid false\n"
+    },
+    "e061.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..255 -> bool\nmap u : 0..255 -> bool\naction set(k in m): not m[k] => next.m[k]\nforbid false\n"
+    },
+    "e062.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1023 -> 0..1\nmap n : 0..1023 -> 0..1\naction a(k in m): m[k] == 0 => next.m[k] == 1\naction b(k in m): m[k] == 1 => next.m[k] == 0\naction c(k in n): n[k] == 1 => next.n[k] == 0\nforbid false\n"
+    },
+    "e063.xry": {
+     "text": "mode bmc\nsteps 2\nmap m0 : a -> 0..1023\nmap m1 : a -> 0..1023\nmap m2 : a -> 0..1023\nmap m3 : a -> 0..1023\nmap m4 : a -> 0..1023\nmap m5 : a -> 0..1023\nmap m6 : a -> 0..1023\nmap m7 : a -> 0..1023\nforbid false\n"
+    },
+    "e064.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a\naction a: true => next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a]\nforbid false\n"
+    },
+    "e065.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a\nforbid @0.0\nforbid false\n"
+    },
+    "e066.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid @0.0\nforbid false\n"
+    },
+    "e067.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a\naction @a0.0: true => true\nforbid false\n"
+    },
+    "e068.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid x # @0.0 in a comment is fine\nbogus @a12.34 here\nforbid false\n"
+    },
+    "e069.xry": {
+     "text": "mode bmc\nsteps 2\nset m : 0..1\nforbid \u00e9[0]\nforbid false\n"
+    },
+    "e070.xry": {
+     "text": "mode bmc\nsteps 2\nset m : 0..1\nforbid a\u00e9[0]\nforbid false\n"
+    },
+    "e071.xry": {
+     "text": "mode bmc\nsteps 2\nvar a\nforbid a\u03b1\nforbid false\n"
+    },
+    "e072.xry": {
+     "z64": "eNrt2MEJgDAMQNF7psgERb3pKuLB2hQEQ8V0fzw5grf/xnjeimn2Q6LbHTpJWFfXRYeURqntyWdRX2cAAAAAAAAAv9u+kqv7FSYvccxqmw=="
+    },
+    "e073.xry": {
+     "z64": "eNrtwcEJgDAQRcH7VvErCOJNuzFmA4JLxE3/WIW3NxOjuWqcltOf1GrpU6FdSykbAAAAAAAAgN9ZH2+9mvpxp9sHGzRmpQ=="
+    },
+    "e074.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..2 = 9999999999999999999999999999999999999999\nforbid false\n"
+    },
+    "e075.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nfair x\n"
+    },
+    "e076.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nweak_fair x\n"
+    },
+    "e077.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nstrong_fair x\n"
+    },
+    "e078.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nfair x(a)\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_every_spec_error_is_identical#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/e021.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "e000.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | a -> bool\nforbid false\n"
+    },
+    "e001.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b\nforbid false\n"
+    },
+    "e002.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> x | x\nforbid false\n"
+    },
+    "e003.xry": {
+     "text": "mode bmc\nsteps 2\nvar m\nmap m : a -> bool\nforbid false\n"
+    },
+    "e004.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nvar m\nforbid false\n"
+    },
+    "e005.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nset m : a\nforbid false\n"
+    },
+    "e006.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | true -> bool\nforbid false\n"
+    },
+    "e007.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool = maybe\nforbid false\n"
+    },
+    "e008.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3 = 4\nforbid false\n"
+    },
+    "e009.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> x | y = z\nforbid false\n"
+    },
+    "e010.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = {c}\nforbid false\n"
+    },
+    "e011.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = {a, a}\nforbid false\n"
+    },
+    "e012.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = a\nforbid false\n"
+    },
+    "e013.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = {a,}\nforbid false\n"
+    },
+    "e014.xry": {
+     "text": "mode bmc\nsteps 2\nset s : 0..2 = {+1, 01}\nforbid false\n"
+    },
+    "e015.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..63 -> 0..1023\nforbid false\n"
+    },
+    "e016.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool =\nforbid false\n"
+    },
+    "e017.xry": {
+     "text": "mode bmc\nsteps 2\nmap 1m : a -> bool\nforbid false\n"
+    },
+    "e018.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | \u00e9 -> bool\nforbid false\n"
+    },
+    "e019.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3 = 99999999999999999999999\nforbid false\n"
+    },
+    "e020.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : -512..512 -> bool\nforbid false\n"
+    },
+    "e021.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 3..1 -> bool\nforbid false\n"
+    },
+    "e022.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 9223372036854775807..9223372036854775808 -> bool\nforbid false\n"
+    },
+    "e023.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : -9223372036854775809..-9223372036854775808 -> bool\nforbid false\n"
+    },
+    "e024.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : -00009223372036854775809..1 -> bool\nforbid false\n"
+    },
+    "e025.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 99999999999999999999999999999999999999999..1 -> bool\nforbid false\n"
+    },
+    "e026.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 1..x -> bool\nforbid false\n"
+    },
+    "e027.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : \u0661..3 -> bool\nforbid false\n"
+    },
+    "e028.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1 -> -2..1022\nforbid false\n"
+    },
+    "e029.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid m[c]\nforbid false\n"
+    },
+    "e030.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..3 -> bool\nforbid m[4]\nforbid false\n"
+    },
+    "e031.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..3 -> bool\nforbid m[x]\nforbid false\n"
+    },
+    "e032.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nvar a\nforbid m[a]\nforbid false\n"
+    },
+    "e033.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid m\nforbid false\n"
+    },
+    "e034.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid x[a]\nforbid false\n"
+    },
+    "e035.xry": {
+     "text": "mode bmc\nsteps 2\nforbid y[a]\nforbid false\n"
+    },
+    "e036.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m[a b]\nforbid false\n"
+    },
+    "e037.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m[a][a]\nforbid false\n"
+    },
+    "e038.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> x | y\nforbid m[a]\nforbid false\n"
+    },
+    "e039.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m[a\nforbid false\n"
+    },
+    "e040.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m [a]\nforbid false\n"
+    },
+    "e041.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3\nforbid m[a] == 7\nforbid false\n"
+    },
+    "e042.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> x | y\nmap n : a -> x | z\nforbid m[a] == n[a]\nforbid false\n"
+    },
+    "e043.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3\nvar v\nforbid v == m\nforbid false\n"
+    },
+    "e044.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x: true => unchanged(m) and havoc(m[a])\nforbid false\n"
+    },
+    "e045.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction t: true => unchanged(next.m[a])\nforbid false\n"
+    },
+    "e046.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid true\nbogus @0.0 here\nforbid false\n"
+    },
+    "e047.xry": {
+     "text": "mode bmc\nsteps 2\nvar k\nmap m : a -> bool\naction x(k in m): true => true\nforbid false\n"
+    },
+    "e048.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | k -> bool\naction x(k in m): true => true\nforbid false\n"
+    },
+    "e049.xry": {
+     "text": "mode bmc\nsteps 2\nenum e = k | z\nmap m : a -> bool\naction x(k in m): true => true\nforbid false\n"
+    },
+    "e050.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(not in m): true => true\nforbid false\n"
+    },
+    "e051.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction y: true => true\naction x(y in m): true => true\nforbid false\n"
+    },
+    "e052.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k in q): true => true\nforbid false\n"
+    },
+    "e053.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k in m, j in m): true => true\nforbid false\n"
+    },
+    "e054.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k): true => true\nforbid false\n"
+    },
+    "e055.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nmap n : a | c -> bool\naction x(k in m): true => next.n[k]\nforbid false\n"
+    },
+    "e056.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1 -> bool\nmap n : 0..2 -> bool\naction x(k in m): true => next.n[k]\nforbid false\n"
+    },
+    "e057.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k in m): true => true\naction x: true => true\nforbid false\n"
+    },
+    "e058.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> x | y\naction x(k in m): m[k] => true\nforbid false\n"
+    },
+    "e059.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1023 -> bool\naction a0(k in m): true => true\naction a1(k in m): true => true\naction a2(k in m): true => true\naction a3(k in m): true => true\naction a4(k in m): true => true\nforbid false\n"
+    },
+    "e060.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1023 -> bool\nmap u : 0..1023 -> bool\naction set(k in m): not m[k] => next.m[k]\nforbid false\n"
+    },
+    "e061.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..255 -> bool\nmap u : 0..255 -> bool\naction set(k in m): not m[k] => next.m[k]\nforbid false\n"
+    },
+    "e062.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1023 -> 0..1\nmap n : 0..1023 -> 0..1\naction a(k in m): m[k] == 0 => next.m[k] == 1\naction b(k in m): m[k] == 1 => next.m[k] == 0\naction c(k in n): n[k] == 1 => next.n[k] == 0\nforbid false\n"
+    },
+    "e063.xry": {
+     "text": "mode bmc\nsteps 2\nmap m0 : a -> 0..1023\nmap m1 : a -> 0..1023\nmap m2 : a -> 0..1023\nmap m3 : a -> 0..1023\nmap m4 : a -> 0..1023\nmap m5 : a -> 0..1023\nmap m6 : a -> 0..1023\nmap m7 : a -> 0..1023\nforbid false\n"
+    },
+    "e064.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a\naction a: true => next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a]\nforbid false\n"
+    },
+    "e065.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a\nforbid @0.0\nforbid false\n"
+    },
+    "e066.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid @0.0\nforbid false\n"
+    },
+    "e067.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a\naction @a0.0: true => true\nforbid false\n"
+    },
+    "e068.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid x # @0.0 in a comment is fine\nbogus @a12.34 here\nforbid false\n"
+    },
+    "e069.xry": {
+     "text": "mode bmc\nsteps 2\nset m : 0..1\nforbid \u00e9[0]\nforbid false\n"
+    },
+    "e070.xry": {
+     "text": "mode bmc\nsteps 2\nset m : 0..1\nforbid a\u00e9[0]\nforbid false\n"
+    },
+    "e071.xry": {
+     "text": "mode bmc\nsteps 2\nvar a\nforbid a\u03b1\nforbid false\n"
+    },
+    "e072.xry": {
+     "z64": "eNrt2MEJgDAMQNF7psgERb3pKuLB2hQEQ8V0fzw5grf/xnjeimn2Q6LbHTpJWFfXRYeURqntyWdRX2cAAAAAAAAAv9u+kqv7FSYvccxqmw=="
+    },
+    "e073.xry": {
+     "z64": "eNrtwcEJgDAQRcH7VvErCOJNuzFmA4JLxE3/WIW3NxOjuWqcltOf1GrpU6FdSykbAAAAAAAAgN9ZH2+9mvpxp9sHGzRmpQ=="
+    },
+    "e074.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..2 = 9999999999999999999999999999999999999999\nforbid false\n"
+    },
+    "e075.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nfair x\n"
+    },
+    "e076.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nweak_fair x\n"
+    },
+    "e077.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nstrong_fair x\n"
+    },
+    "e078.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nfair x(a)\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_every_spec_error_is_identical#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/e078.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "e000.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | a -> bool\nforbid false\n"
+    },
+    "e001.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b\nforbid false\n"
+    },
+    "e002.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> x | x\nforbid false\n"
+    },
+    "e003.xry": {
+     "text": "mode bmc\nsteps 2\nvar m\nmap m : a -> bool\nforbid false\n"
+    },
+    "e004.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nvar m\nforbid false\n"
+    },
+    "e005.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nset m : a\nforbid false\n"
+    },
+    "e006.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | true -> bool\nforbid false\n"
+    },
+    "e007.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool = maybe\nforbid false\n"
+    },
+    "e008.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3 = 4\nforbid false\n"
+    },
+    "e009.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> x | y = z\nforbid false\n"
+    },
+    "e010.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = {c}\nforbid false\n"
+    },
+    "e011.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = {a, a}\nforbid false\n"
+    },
+    "e012.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = a\nforbid false\n"
+    },
+    "e013.xry": {
+     "text": "mode bmc\nsteps 2\nset s : a | b = {a,}\nforbid false\n"
+    },
+    "e014.xry": {
+     "text": "mode bmc\nsteps 2\nset s : 0..2 = {+1, 01}\nforbid false\n"
+    },
+    "e015.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..63 -> 0..1023\nforbid false\n"
+    },
+    "e016.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool =\nforbid false\n"
+    },
+    "e017.xry": {
+     "text": "mode bmc\nsteps 2\nmap 1m : a -> bool\nforbid false\n"
+    },
+    "e018.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | \u00e9 -> bool\nforbid false\n"
+    },
+    "e019.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3 = 99999999999999999999999\nforbid false\n"
+    },
+    "e020.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : -512..512 -> bool\nforbid false\n"
+    },
+    "e021.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 3..1 -> bool\nforbid false\n"
+    },
+    "e022.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 9223372036854775807..9223372036854775808 -> bool\nforbid false\n"
+    },
+    "e023.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : -9223372036854775809..-9223372036854775808 -> bool\nforbid false\n"
+    },
+    "e024.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : -00009223372036854775809..1 -> bool\nforbid false\n"
+    },
+    "e025.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 99999999999999999999999999999999999999999..1 -> bool\nforbid false\n"
+    },
+    "e026.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 1..x -> bool\nforbid false\n"
+    },
+    "e027.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : \u0661..3 -> bool\nforbid false\n"
+    },
+    "e028.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1 -> -2..1022\nforbid false\n"
+    },
+    "e029.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid m[c]\nforbid false\n"
+    },
+    "e030.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..3 -> bool\nforbid m[4]\nforbid false\n"
+    },
+    "e031.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..3 -> bool\nforbid m[x]\nforbid false\n"
+    },
+    "e032.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nvar a\nforbid m[a]\nforbid false\n"
+    },
+    "e033.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid m\nforbid false\n"
+    },
+    "e034.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid x[a]\nforbid false\n"
+    },
+    "e035.xry": {
+     "text": "mode bmc\nsteps 2\nforbid y[a]\nforbid false\n"
+    },
+    "e036.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m[a b]\nforbid false\n"
+    },
+    "e037.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m[a][a]\nforbid false\n"
+    },
+    "e038.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> x | y\nforbid m[a]\nforbid false\n"
+    },
+    "e039.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m[a\nforbid false\n"
+    },
+    "e040.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid m [a]\nforbid false\n"
+    },
+    "e041.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3\nforbid m[a] == 7\nforbid false\n"
+    },
+    "e042.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> x | y\nmap n : a -> x | z\nforbid m[a] == n[a]\nforbid false\n"
+    },
+    "e043.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..3\nvar v\nforbid v == m\nforbid false\n"
+    },
+    "e044.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x: true => unchanged(m) and havoc(m[a])\nforbid false\n"
+    },
+    "e045.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction t: true => unchanged(next.m[a])\nforbid false\n"
+    },
+    "e046.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid true\nbogus @0.0 here\nforbid false\n"
+    },
+    "e047.xry": {
+     "text": "mode bmc\nsteps 2\nvar k\nmap m : a -> bool\naction x(k in m): true => true\nforbid false\n"
+    },
+    "e048.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | k -> bool\naction x(k in m): true => true\nforbid false\n"
+    },
+    "e049.xry": {
+     "text": "mode bmc\nsteps 2\nenum e = k | z\nmap m : a -> bool\naction x(k in m): true => true\nforbid false\n"
+    },
+    "e050.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(not in m): true => true\nforbid false\n"
+    },
+    "e051.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction y: true => true\naction x(y in m): true => true\nforbid false\n"
+    },
+    "e052.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k in q): true => true\nforbid false\n"
+    },
+    "e053.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k in m, j in m): true => true\nforbid false\n"
+    },
+    "e054.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k): true => true\nforbid false\n"
+    },
+    "e055.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nmap n : a | c -> bool\naction x(k in m): true => next.n[k]\nforbid false\n"
+    },
+    "e056.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1 -> bool\nmap n : 0..2 -> bool\naction x(k in m): true => next.n[k]\nforbid false\n"
+    },
+    "e057.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\naction x(k in m): true => true\naction x: true => true\nforbid false\n"
+    },
+    "e058.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> x | y\naction x(k in m): m[k] => true\nforbid false\n"
+    },
+    "e059.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1023 -> bool\naction a0(k in m): true => true\naction a1(k in m): true => true\naction a2(k in m): true => true\naction a3(k in m): true => true\naction a4(k in m): true => true\nforbid false\n"
+    },
+    "e060.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1023 -> bool\nmap u : 0..1023 -> bool\naction set(k in m): not m[k] => next.m[k]\nforbid false\n"
+    },
+    "e061.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..255 -> bool\nmap u : 0..255 -> bool\naction set(k in m): not m[k] => next.m[k]\nforbid false\n"
+    },
+    "e062.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1023 -> 0..1\nmap n : 0..1023 -> 0..1\naction a(k in m): m[k] == 0 => next.m[k] == 1\naction b(k in m): m[k] == 1 => next.m[k] == 0\naction c(k in n): n[k] == 1 => next.n[k] == 0\nforbid false\n"
+    },
+    "e063.xry": {
+     "text": "mode bmc\nsteps 2\nmap m0 : a -> 0..1023\nmap m1 : a -> 0..1023\nmap m2 : a -> 0..1023\nmap m3 : a -> 0..1023\nmap m4 : a -> 0..1023\nmap m5 : a -> 0..1023\nmap m6 : a -> 0..1023\nmap m7 : a -> 0..1023\nforbid false\n"
+    },
+    "e064.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a\naction a: true => next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a] <-> next.m[a]\nforbid false\n"
+    },
+    "e065.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a\nforbid @0.0\nforbid false\n"
+    },
+    "e066.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid @0.0\nforbid false\n"
+    },
+    "e067.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a\naction @a0.0: true => true\nforbid false\n"
+    },
+    "e068.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid x # @0.0 in a comment is fine\nbogus @a12.34 here\nforbid false\n"
+    },
+    "e069.xry": {
+     "text": "mode bmc\nsteps 2\nset m : 0..1\nforbid \u00e9[0]\nforbid false\n"
+    },
+    "e070.xry": {
+     "text": "mode bmc\nsteps 2\nset m : 0..1\nforbid a\u00e9[0]\nforbid false\n"
+    },
+    "e071.xry": {
+     "text": "mode bmc\nsteps 2\nvar a\nforbid a\u03b1\nforbid false\n"
+    },
+    "e072.xry": {
+     "z64": "eNrt2MEJgDAMQNF7psgERb3pKuLB2hQEQ8V0fzw5grf/xnjeimn2Q6LbHTpJWFfXRYeURqntyWdRX2cAAAAAAAAAv9u+kqv7FSYvccxqmw=="
+    },
+    "e073.xry": {
+     "z64": "eNrtwcEJgDAQRcH7VvErCOJNuzFmA4JLxE3/WIW3NxOjuWqcltOf1GrpU6FdSykbAAAAAAAAgN9ZH2+9mvpxp9sHGzRmpQ=="
+    },
+    "e074.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> 0..2 = 9999999999999999999999999999999999999999\nforbid false\n"
+    },
+    "e075.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nfair x\n"
+    },
+    "e076.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nweak_fair x\n"
+    },
+    "e077.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nstrong_fair x\n"
+    },
+    "e078.xry": {
+     "text": "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\nfair x(a)\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_every_spec_error_is_identical#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r0.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0 .. 3 -> bool\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_range_spacing_and_map_name_ambiguity#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r1.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0 .. 3 -> bool\nforbid false\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1 -> 0.. 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_range_spacing_and_map_name_ambiguity#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r2.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0 .. 3 -> bool\nforbid false\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : 0..1 -> 0.. 1\nforbid false\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 2\nmap s : a -> m | x\nmap m : a -> bool\nforbid s[a] == m\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_range_spacing_and_map_name_ambiguity#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/verified.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--full-trace",
+    "{TMP}/verified.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/violation.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--full-trace",
+    "{TMP}/violation.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/vacuous.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--full-trace",
+    "{TMP}/vacuous.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/cti.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\naction ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+    },
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--full-trace",
+    "{TMP}/cti.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\naction ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+    },
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#7",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/lasso.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\naction ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#8",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--full-trace",
+    "{TMP}/lasso.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\naction ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#9",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/edge_keys.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\naction ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+    },
+    "edge_keys.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 9223372036854774784..9223372036854775807 -> bool = false\nset lo : -9223372036854775808..-9223372036854775808 = {-9223372036854775808}\nmap w : -512..511 -> bool = false\naction t: true => next.m[9223372036854775807] and next.w[-512]\nforbid m[9223372036854775807] and w[-512] and lo[-9223372036854775808]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#10",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--full-trace",
+    "{TMP}/edge_keys.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\naction ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+    },
+    "edge_keys.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 9223372036854774784..9223372036854775807 -> bool = false\nset lo : -9223372036854775808..-9223372036854775808 = {-9223372036854775808}\nmap w : -512..511 -> bool = false\naction t: true => next.m[9223372036854775807] and next.w[-512]\nforbid m[9223372036854775807] and w[-512] and lo[-9223372036854775808]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#11",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/long_key.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\naction ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+    },
+    "edge_keys.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 9223372036854774784..9223372036854775807 -> bool = false\nset lo : -9223372036854775808..-9223372036854775808 = {-9223372036854775808}\nmap w : -512..511 -> bool = false\naction t: true => next.m[9223372036854775807] and next.w[-512]\nforbid m[9223372036854775807] and w[-512] and lo[-9223372036854775808]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "long_key.xry": {
+     "z64": "eNrtwcENgCAQRcH7VvErIODRVogXZE08bDBC/7EOkzcTo7tanDaXP1ObTV8K7copFbvG2+6uqBkAAAAAAOBPymEfEk4zOg=="
+    },
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#12",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--full-trace",
+    "{TMP}/long_key.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\naction ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+    },
+    "edge_keys.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 9223372036854774784..9223372036854775807 -> bool = false\nset lo : -9223372036854775808..-9223372036854775808 = {-9223372036854775808}\nmap w : -512..511 -> bool = false\naction t: true => next.m[9223372036854775807] and next.w[-512]\nforbid m[9223372036854775807] and w[-512] and lo[-9223372036854775808]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "long_key.xry": {
+     "z64": "eNrtwcENgCAQRcH7VvErIODRVogXZE08bDBC/7EOkzcTo7tanDaXP1ObTV8K7copFbvG2+6uqBkAAAAAAOBPymEfEk4zOg=="
+    },
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#13",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/violation.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\naction ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+    },
+    "edge_keys.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 9223372036854774784..9223372036854775807 -> bool = false\nset lo : -9223372036854775808..-9223372036854775808 = {-9223372036854775808}\nmap w : -512..511 -> bool = false\naction t: true => next.m[9223372036854775807] and next.w[-512]\nforbid m[9223372036854775807] and w[-512] and lo[-9223372036854775808]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "long_key.xry": {
+     "z64": "eNrtwcENgCAQRcH7VvErIODRVogXZE08bDBC/7EOkzcTo7tanDaXP1ObTV8K7copFbvG2+6uqBkAAAAAAOBPymEfEk4zOg=="
+    },
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#14",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/cti.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\naction ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+    },
+    "edge_keys.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 9223372036854774784..9223372036854775807 -> bool = false\nset lo : -9223372036854775808..-9223372036854775808 = {-9223372036854775808}\nmap w : -512..511 -> bool = false\naction t: true => next.m[9223372036854775807] and next.w[-512]\nforbid m[9223372036854775807] and w[-512] and lo[-9223372036854775808]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "long_key.xry": {
+     "z64": "eNrtwcENgCAQRcH7VvErIODRVogXZE08bDBC/7EOkzcTo7tanDaXP1ObTV8K7copFbvG2+6uqBkAAAAAAOBPymEfEk4zOg=="
+    },
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#15",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/lasso.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\naction ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+    },
+    "edge_keys.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 9223372036854774784..9223372036854775807 -> bool = false\nset lo : -9223372036854775808..-9223372036854775808 = {-9223372036854775808}\nmap w : -512..511 -> bool = false\naction t: true => next.m[9223372036854775807] and next.w[-512]\nforbid m[9223372036854775807] and w[-512] and lo[-9223372036854775808]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "long_key.xry": {
+     "z64": "eNrtwcENgCAQRcH7VvErIODRVogXZE08bDBC/7EOkzcTo7tanDaXP1ObTV8K7copFbvG2+6uqBkAAAAAAOBPymEfEk4zOg=="
+    },
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#16",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/edge_keys.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\naction ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+    },
+    "edge_keys.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 9223372036854774784..9223372036854775807 -> bool = false\nset lo : -9223372036854775808..-9223372036854775808 = {-9223372036854775808}\nmap w : -512..511 -> bool = false\naction t: true => next.m[9223372036854775807] and next.w[-512]\nforbid m[9223372036854775807] and w[-512] and lo[-9223372036854775808]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "long_key.xry": {
+     "z64": "eNrtwcENgCAQRcH7VvErIODRVogXZE08bDBC/7EOkzcTo7tanDaXP1ObTV8K7copFbvG2+6uqBkAAAAAAOBPymEfEk4zOg=="
+    },
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#17",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "{TMP}/violation.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : a | b | c -> bool = false\nmap e : a | b -> x | y = x\naction ab: m[a] => next.m[b] and next.e[b] == y\naction bc: m[b] => next.m[c]\nforbid m[c]\n"
+    },
+    "edge_keys.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 9223372036854774784..9223372036854775807 -> bool = false\nset lo : -9223372036854775808..-9223372036854775808 = {-9223372036854775808}\nmap w : -512..511 -> bool = false\naction t: true => next.m[9223372036854775807] and next.w[-512]\nforbid m[9223372036854775807] and w[-512] and lo[-9223372036854775808]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "long_key.xry": {
+     "z64": "eNrtwcENgCAQRcH7VvErIODRVogXZE08bDBC/7EOkzcTo7tanDaXP1ObTV8K7copFbvG2+6uqBkAAAAAAOBPymEfEk4zOg=="
+    },
+    "vacuous.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool = false\ninit m[a]\nforbid m[b]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 3\nmap st : a | b -> idle | busy = idle\nmap n : -1..1 -> 0..3 = 0\nset s : 0..2 = {1}\naction go(k in st): st[k] == idle => next.st[k] == busy and next.n[0] == n[0] + 1\naction add(i in s): not s[i] => next.s[i]\nforbid st[a] == busy and st[b] == busy and s[0]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#18",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--strict"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--checks",
+    "commutativity",
+    "--actions",
+    "lock(alice),unlock(bob)"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--checks",
+    "determinism",
+    "--actions",
+    "lock(alice)",
+    "--actions",
+    " unlock(carol) "
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--checks",
+    "none",
+    "--symmetry",
+    "locked[alice]:locked[bob]",
+    "--symmetry",
+    "locked[alice]:busy"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--checks",
+    "none",
+    "--monotone",
+    "locked[alice]",
+    "--conserve",
+    "0"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--checks",
+    "scc",
+    "--terminal",
+    "locked[alice] and locked[bob]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--checks",
+    "none",
+    "--symmetry",
+    "locked[alice]:locked[bob],locked[ carol ]:busy"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#7",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--actions",
+    "lock(zed)"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#8",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--actions",
+    "@a0.0"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#9",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--actions",
+    "lock(alice,bob)"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#10",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--actions",
+    "lock(alice"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#11",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--actions",
+    "lock(alice))"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#12",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--actions",
+    "lock(alice),,unlock(bob)"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#13",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--checks",
+    "none",
+    "--symmetry",
+    "@0.0:@0.1"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#14",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--checks",
+    "none",
+    "--symmetry",
+    "locked[alice,bob]:busy"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#15",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--checks",
+    "none",
+    "--symmetry",
+    "locked[alice:locked[bob]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#16",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--checks",
+    "none",
+    "--symmetry",
+    "locked[alice]:locked[zed]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#17",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--checks",
+    "none",
+    "--terminal",
+    "@0.0 or busy"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#18",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--checks",
+    "none",
+    "--terminal",
+    "locked[zed]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#19",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--checks",
+    "none",
+    "--conserve",
+    "locked[alice] + 1"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#20",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/locks.xry",
+    "--checks",
+    "none",
+    "--monotone",
+    "busy and"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#21",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/mixed.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#22",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/mixed.xry",
+    "--actions",
+    "inc(-1),drop(a),raise"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#23",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/mixed.xry",
+    "--checks",
+    "none",
+    "--symmetry",
+    "c[-1]:c[1],e[-1]:e[1]",
+    "--conserve",
+    "c[-1] + c[0] + c[1]",
+    "--monotone",
+    "c[0]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#24",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/mixed.xry",
+    "--checks",
+    "none",
+    "--symmetry",
+    "s[a]:s[b]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#25",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/mixed.xry",
+    "--checks",
+    "none",
+    "--symmetry",
+    "c[ -1 ]:c[1]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#26",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/mixed.xry",
+    "--actions",
+    "inc(-01)"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#27",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/mixed.xry",
+    "--checks",
+    "none",
+    "--symmetry",
+    "c[-01]:c[1]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#28",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/ltl.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#29",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/next.xry",
+    "--checks",
+    "none",
+    "--monotone",
+    "m[next_key]",
+    "--monotone",
+    "m[nextx] or m[b]",
+    "--monotone",
+    "d[-1]",
+    "--monotone",
+    "c[-1] + n[nexty]",
+    "--conserve",
+    "c[-1] + n[nexty]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#30",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/next.xry",
+    "--checks",
+    "scc",
+    "--terminal",
+    "m[next_key] and m[nextx]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#31",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/next.xry",
+    "--checks",
+    "none",
+    "--symmetry",
+    "m[next_key]:m[nextx]",
+    "--symmetry",
+    "m[next_key]:m[b],c[-1]:c[0],n[nextq]:n[nexty]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#32",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/next.xry",
+    "--actions",
+    "go(next_key),up(-1),upn(nextq)"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#33",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/next.xry",
+    "--checks",
+    "none",
+    "--monotone",
+    "next.m[b]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#34",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/next.xry",
+    "--checks",
+    "none",
+    "--monotone",
+    "next.n[nexty] + 1"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#35",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/next.xry",
+    "--checks",
+    "none",
+    "--terminal",
+    "next.m[nextx]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#36",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/next.xry",
+    "--checks",
+    "none",
+    "--monotone",
+    "m[next_key] +"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#37",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/next.xry",
+    "--checks",
+    "none",
+    "--monotone",
+    "d[-1] and"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#38",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/next.xry",
+    "--checks",
+    "none",
+    "--monotone",
+    "m[b] -> "
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#39",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/next.xry",
+    "--checks",
+    "none",
+    "--conserve",
+    "m[next_key]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "locks.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n"
+    },
+    "ltl.xry": {
+     "text": "mode ltl\nsteps 3\nmap m : a | b -> bool = false\naction flip(k in m): true => (next.m[k] <-> not m[k])\neventually m[a] and m[b]\n"
+    },
+    "mixed.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : -1..1 -> 0..2 = 0\nmap e : -1..1 -> lo | hi = lo\nset s : a | b = {a}\nvar flag\ninit not flag\naction inc(k in c): c[k] < 2 => next.c[k] == c[k] + 1 and next.e[k] == hi\naction drop(k in s): s[k] => not next.s[k]\naction raise: not flag => next.flag\nforbid c[-1] == 2 and s[b]\n"
+    },
+    "next.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : next_key | nextx | b -> bool = false\nmap c : -1..0 -> 0..2 = 0\nmap n : nextq | nexty -> 0..2 = 0\nmap d : -1..0 -> bool = false\naction go(k in m): true => next.m[k]\naction up(k in c): c[k] < 2 => next.c[k] == c[k] + 1\naction upn(k in n): n[k] < 2 => next.n[k] == n[k] + 1\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#40",
+   "stdin": null
+  }
+ ],
+ "corpus": "maps",
+ "excluded": {},
+ "source": "recorded in Phase 1a (by tests/golden/record_corpus.py, removed in Phase 1b) from test_rust_xiryu_cli_parity.XryMapsCliParityTest, test_rust_xiryu_cli_parity.StructureMapsCliParityTest"
+}

@@ -3945,10 +3945,10 @@ mod tests {
         match tt {
             Some(p) => Some((p, tdir.to_string_lossy().into_owned())),
             None => {
-                if std::env::var_os("XIRYU_REQUIRE_RUST_FORGE").is_some()
+                if std::env::var_os("XIRYU_REQUIRE_CADICAL").is_some()
                     || std::env::var_os("CI").is_some()
                 {
-                    panic!("xiryu-tt binary not found in CI/XIRYU_REQUIRE_RUST_FORGE environment");
+                    panic!("xiryu-tt binary not found in CI/XIRYU_REQUIRE_CADICAL environment");
                 }
                 None
             }

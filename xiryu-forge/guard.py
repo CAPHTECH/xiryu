@@ -1405,7 +1405,10 @@ def run_guard_cli(args, *, version: str) -> int:
             with contextlib.redirect_stdout(sys.stderr):
                 code, doc = _run_guard(args, version=version, notifications=notifications, out=lambda _line: None)
         else:
-            code, doc = _run_guard(args, version=version, notifications=notifications)
+            # The human report is collected and printed only when the run has finished (Issue #137): an
+            # exception while it is formatted, or while the JSON file is written, leaves no `[guard] Result:`.
+            human: list[str] = []
+            code, doc = _run_guard(args, version=version, notifications=notifications, out=human.append)
     except BaseException as e:
         if isinstance(e, XiryuError) and args.sarif:
             try:
@@ -1424,6 +1427,8 @@ def run_guard_cli(args, *, version: str) -> int:
     # SARIF report of the run that already finished.
     if to_stdout or file_out is not None:
         agent_output.write_json_outputs(doc, to_stdout=to_stdout, file_out=file_out)
+    if not to_stdout and human:
+        _out("\n".join(human))
     return code
 
 

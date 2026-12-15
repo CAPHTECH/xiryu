@@ -1,0 +1,2389 @@
+{
+ "cases": [
+  {
+   "args": [
+    "check",
+    "{TMP}/c0.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c1.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c2.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c3.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c4.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c5.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c6.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    },
+    "c6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k]) >= \u0661\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c7.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    },
+    "c6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k]) >= \u0661\n"
+    },
+    "c7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u001cin s: s[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#7",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c8.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    },
+    "c6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k]) >= \u0661\n"
+    },
+    "c7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u001cin s: s[k])\n"
+    },
+    "c8.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u001dk in s: s[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#8",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c9.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    },
+    "c6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k]) >= \u0661\n"
+    },
+    "c7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u001cin s: s[k])\n"
+    },
+    "c8.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u001dk in s: s[k])\n"
+    },
+    "c9.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s:\u001es[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#9",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c10.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c10.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\u001f: s[k])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    },
+    "c6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k]) >= \u0661\n"
+    },
+    "c7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u001cin s: s[k])\n"
+    },
+    "c8.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u001dk in s: s[k])\n"
+    },
+    "c9.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s:\u001es[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#10",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c11.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c10.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\u001f: s[k])\n"
+    },
+    "c11.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u00a0in s: s[k])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    },
+    "c6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k]) >= \u0661\n"
+    },
+    "c7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u001cin s: s[k])\n"
+    },
+    "c8.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u001dk in s: s[k])\n"
+    },
+    "c9.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s:\u001es[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#11",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c12.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c10.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\u001f: s[k])\n"
+    },
+    "c11.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u00a0in s: s[k])\n"
+    },
+    "c12.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in\u3000s: s[k])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    },
+    "c6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k]) >= \u0661\n"
+    },
+    "c7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u001cin s: s[k])\n"
+    },
+    "c8.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u001dk in s: s[k])\n"
+    },
+    "c9.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s:\u001es[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#12",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c13.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c10.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\u001f: s[k])\n"
+    },
+    "c11.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u00a0in s: s[k])\n"
+    },
+    "c12.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in\u3000s: s[k])\n"
+    },
+    "c13.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u2000(k in s: s[k])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    },
+    "c6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k]) >= \u0661\n"
+    },
+    "c7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u001cin s: s[k])\n"
+    },
+    "c8.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u001dk in s: s[k])\n"
+    },
+    "c9.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s:\u001es[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#13",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c14.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c10.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\u001f: s[k])\n"
+    },
+    "c11.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u00a0in s: s[k])\n"
+    },
+    "c12.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in\u3000s: s[k])\n"
+    },
+    "c13.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u2000(k in s: s[k])\n"
+    },
+    "c14.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k])\u00a0>=\u30001\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    },
+    "c6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k]) >= \u0661\n"
+    },
+    "c7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u001cin s: s[k])\n"
+    },
+    "c8.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u001dk in s: s[k])\n"
+    },
+    "c9.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s:\u001es[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#14",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c15.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c10.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\u001f: s[k])\n"
+    },
+    "c11.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u00a0in s: s[k])\n"
+    },
+    "c12.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in\u3000s: s[k])\n"
+    },
+    "c13.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u2000(k in s: s[k])\n"
+    },
+    "c14.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k])\u00a0>=\u30001\n"
+    },
+    "c15.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    },
+    "c6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k]) >= \u0661\n"
+    },
+    "c7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u001cin s: s[k])\n"
+    },
+    "c8.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u001dk in s: s[k])\n"
+    },
+    "c9.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s:\u001es[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#15",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c16.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c10.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\u001f: s[k])\n"
+    },
+    "c11.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u00a0in s: s[k])\n"
+    },
+    "c12.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in\u3000s: s[k])\n"
+    },
+    "c13.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u2000(k in s: s[k])\n"
+    },
+    "c14.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k])\u00a0>=\u30001\n"
+    },
+    "c15.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c16.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(k\u001cin s: s[k])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    },
+    "c6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k]) >= \u0661\n"
+    },
+    "c7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u001cin s: s[k])\n"
+    },
+    "c8.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u001dk in s: s[k])\n"
+    },
+    "c9.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s:\u001es[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#16",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c17.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c10.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\u001f: s[k])\n"
+    },
+    "c11.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u00a0in s: s[k])\n"
+    },
+    "c12.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in\u3000s: s[k])\n"
+    },
+    "c13.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u2000(k in s: s[k])\n"
+    },
+    "c14.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k])\u00a0>=\u30001\n"
+    },
+    "c15.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c16.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(k\u001cin s: s[k])\n"
+    },
+    "c17.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(s in s: s[z])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    },
+    "c6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k]) >= \u0661\n"
+    },
+    "c7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u001cin s: s[k])\n"
+    },
+    "c8.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u001dk in s: s[k])\n"
+    },
+    "c9.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s:\u001es[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#17",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c18.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c10.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\u001f: s[k])\n"
+    },
+    "c11.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u00a0in s: s[k])\n"
+    },
+    "c12.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in\u3000s: s[k])\n"
+    },
+    "c13.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u2000(k in s: s[k])\n"
+    },
+    "c14.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k])\u00a0>=\u30001\n"
+    },
+    "c15.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c16.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(k\u001cin s: s[k])\n"
+    },
+    "c17.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(s in s: s[z])\n"
+    },
+    "c18.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[z]) and not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not x\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    },
+    "c6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k]) >= \u0661\n"
+    },
+    "c7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u001cin s: s[k])\n"
+    },
+    "c8.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u001dk in s: s[k])\n"
+    },
+    "c9.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s:\u001es[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#18",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/c19.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u00e9(k in s: s[k])\n"
+    },
+    "c10.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\u001f: s[k])\n"
+    },
+    "c11.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u00a0in s: s[k])\n"
+    },
+    "c12.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in\u3000s: s[k])\n"
+    },
+    "c13.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall\u2000(k in s: s[k])\n"
+    },
+    "c14.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k])\u00a0>=\u30001\n"
+    },
+    "c15.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(\u00e9 in s: s[\u00e9])\n"
+    },
+    "c16.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(k\u001cin s: s[k])\n"
+    },
+    "c17.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(s in s: s[z])\n"
+    },
+    "c18.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[z]) and not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not x\n"
+    },
+    "c19.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[z])\n"
+    },
+    "c2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\ud87a\udff0 in s: s[k])\n"
+    },
+    "c3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s\ud87a\udff0: s[k])\n"
+    },
+    "c4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s: s[\ud87a\udff0])\n"
+    },
+    "c5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid exists(k in s: s[k\ud87a\udff0])\n"
+    },
+    "c6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid count(k in s: s[k]) >= \u0661\n"
+    },
+    "c7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k\u001cin s: s[k])\n"
+    },
+    "c8.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(\u001dk in s: s[k])\n"
+    },
+    "c9.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nvar x\nforbid forall(k in s:\u001es[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#19",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/deep.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "deep.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: ((((((((((forall(i1 in s: ((((((((((forall(i2 in s: ((((((((((forall(i3 in s: ((((((((((forall(i4 in s: ((((((((((forall(i5 in s: ((((((((((forall(i6 in s: ((((((((((forall(i7 in s: ((((((((((forall(i8 in s: ((((((((((forall(i9 in s: ((((((((((forall(i10 in s: ((((((((((forall(i11 in s: ((((((((((forall(i12 in s: ((((((((((forall(i13 in s: ((((((((((forall(i14 in s: ((((((((((forall(i15 in s: ((((((((((s[a]))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_deep_parentheses_inside_quantifiers#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/q00.xry",
+    "{TMP}/q01.xry",
+    "{TMP}/q02.xry",
+    "{TMP}/q03.xry",
+    "{TMP}/q04.xry",
+    "{TMP}/q05.xry",
+    "{TMP}/q06.xry",
+    "{TMP}/q07.xry",
+    "{TMP}/q08.xry",
+    "{TMP}/q09.xry",
+    "{TMP}/q10.xry",
+    "{TMP}/q11.xry",
+    "{TMP}/q12.xry",
+    "{TMP}/q13.xry",
+    "{TMP}/q14.xry",
+    "{TMP}/q15.xry",
+    "{TMP}/q16.xry",
+    "{TMP}/q17.xry",
+    "{TMP}/q18.xry",
+    "{TMP}/q19.xry",
+    "{TMP}/q20.xry",
+    "{TMP}/q21.xry",
+    "{TMP}/q22.xry",
+    "{TMP}/q23.xry",
+    "{TMP}/q24.xry",
+    "{TMP}/q25.xry",
+    "{TMP}/q26.xry",
+    "{TMP}/q27.xry",
+    "{TMP}/q28.xry",
+    "{TMP}/q29.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "q00.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nvar x\nforbid forall(k in x: true)\n"
+    },
+    "q01.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(a in m: true)\n"
+    },
+    "q02.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nvar x\nforbid exists(x in m: true)\n"
+    },
+    "q03.xry": {
+     "text": "mode bmc\nsteps 2\nenum e = idle | busy\nmap m : a | b -> bool\nforbid forall(idle in m: true)\n"
+    },
+    "q04.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(true in m: true)\n"
+    },
+    "q05.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m: exists(k in m: m[k]))\n"
+    },
+    "q06.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x(k in m): forall(k in m: m[k]) => true\nforbid false\n"
+    },
+    "q07.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m: k)\n"
+    },
+    "q08.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> idle | busy\nforbid exists(k in m: m[k] == k)\n"
+    },
+    "q09.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x: true => forall(j in m: forall(k in m: m[k] <-> next.j))\nforbid false\n"
+    },
+    "q10.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nmap n : 0..1 -> bool\nforbid forall(k in m: n[k])\n"
+    },
+    "q11.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x: true => forall(k in m: havoc(m[k]))\nforbid false\n"
+    },
+    "q12.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x: exists(k in m: havoc(m[k])) => true\nforbid false\n"
+    },
+    "q13.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid count(k in m: m[k])\n"
+    },
+    "q14.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nvar x\nforbid count(k in m: m[k]) >= x\n"
+    },
+    "q15.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid 1 <= count(k in m: m[k])\n"
+    },
+    "q16.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid (count(k in m: m[k]) + 1 >= 2)\n"
+    },
+    "q17.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m: m[k]\n"
+    },
+    "q18.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m: )\n"
+    },
+    "q19.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m m[k])\n"
+    },
+    "q20.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nvar y\nforbid x: y\n"
+    },
+    "q21.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid x:y\n"
+    },
+    "q22.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid forall(k in next.m: true)\n"
+    },
+    "q23.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : a | b -> 0..2\nforbid forall(k in c: c[k] == 7)\n"
+    },
+    "q24.xry": {
+     "text": "mode bmc\nsteps 2\nset s : 0..1023\nforbid forall(k in s: exists(j in s: s[k] and s[j]))\n"
+    },
+    "q25.xry": {
+     "text": "mode bmc\nsteps 2\nset s : 0..19\nforbid count(k in s: s[k]) == 10\n"
+    },
+    "q26.xry": {
+     "text": "mode bmc\nsteps 2\nset s : 0..19\nforbid count(k in s: s[k]) < 11\n"
+    },
+    "q27.xry": {
+     "text": "mode bmc\nsteps 2\nset w : 0..315\nforbid count(k in w: w[k]) >= 314\n"
+    },
+    "q28.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a | b\naction t: true => forall(k in m: unchanged(m[k])) and havoc(m[a])\nforbid false\n"
+    },
+    "q29.xry": {
+     "text": "mode bmc\nsteps 2\nset m : 0..15\naction a0: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a1: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a2: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a3: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a4: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a5: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a6: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a7: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a8: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a9: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a10: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a11: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_every_spec_error_is_identical#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/q00.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "q00.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nvar x\nforbid forall(k in x: true)\n"
+    },
+    "q01.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(a in m: true)\n"
+    },
+    "q02.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nvar x\nforbid exists(x in m: true)\n"
+    },
+    "q03.xry": {
+     "text": "mode bmc\nsteps 2\nenum e = idle | busy\nmap m : a | b -> bool\nforbid forall(idle in m: true)\n"
+    },
+    "q04.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(true in m: true)\n"
+    },
+    "q05.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m: exists(k in m: m[k]))\n"
+    },
+    "q06.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x(k in m): forall(k in m: m[k]) => true\nforbid false\n"
+    },
+    "q07.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m: k)\n"
+    },
+    "q08.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> idle | busy\nforbid exists(k in m: m[k] == k)\n"
+    },
+    "q09.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x: true => forall(j in m: forall(k in m: m[k] <-> next.j))\nforbid false\n"
+    },
+    "q10.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nmap n : 0..1 -> bool\nforbid forall(k in m: n[k])\n"
+    },
+    "q11.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x: true => forall(k in m: havoc(m[k]))\nforbid false\n"
+    },
+    "q12.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x: exists(k in m: havoc(m[k])) => true\nforbid false\n"
+    },
+    "q13.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid count(k in m: m[k])\n"
+    },
+    "q14.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nvar x\nforbid count(k in m: m[k]) >= x\n"
+    },
+    "q15.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid 1 <= count(k in m: m[k])\n"
+    },
+    "q16.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid (count(k in m: m[k]) + 1 >= 2)\n"
+    },
+    "q17.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m: m[k]\n"
+    },
+    "q18.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m: )\n"
+    },
+    "q19.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m m[k])\n"
+    },
+    "q20.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nvar y\nforbid x: y\n"
+    },
+    "q21.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid x:y\n"
+    },
+    "q22.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid forall(k in next.m: true)\n"
+    },
+    "q23.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : a | b -> 0..2\nforbid forall(k in c: c[k] == 7)\n"
+    },
+    "q24.xry": {
+     "text": "mode bmc\nsteps 2\nset s : 0..1023\nforbid forall(k in s: exists(j in s: s[k] and s[j]))\n"
+    },
+    "q25.xry": {
+     "text": "mode bmc\nsteps 2\nset s : 0..19\nforbid count(k in s: s[k]) == 10\n"
+    },
+    "q26.xry": {
+     "text": "mode bmc\nsteps 2\nset s : 0..19\nforbid count(k in s: s[k]) < 11\n"
+    },
+    "q27.xry": {
+     "text": "mode bmc\nsteps 2\nset w : 0..315\nforbid count(k in w: w[k]) >= 314\n"
+    },
+    "q28.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a | b\naction t: true => forall(k in m: unchanged(m[k])) and havoc(m[a])\nforbid false\n"
+    },
+    "q29.xry": {
+     "text": "mode bmc\nsteps 2\nset m : 0..15\naction a0: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a1: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a2: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a3: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a4: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a5: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a6: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a7: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a8: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a9: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a10: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a11: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_every_spec_error_is_identical#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/q29.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "q00.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nvar x\nforbid forall(k in x: true)\n"
+    },
+    "q01.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(a in m: true)\n"
+    },
+    "q02.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nvar x\nforbid exists(x in m: true)\n"
+    },
+    "q03.xry": {
+     "text": "mode bmc\nsteps 2\nenum e = idle | busy\nmap m : a | b -> bool\nforbid forall(idle in m: true)\n"
+    },
+    "q04.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(true in m: true)\n"
+    },
+    "q05.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m: exists(k in m: m[k]))\n"
+    },
+    "q06.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x(k in m): forall(k in m: m[k]) => true\nforbid false\n"
+    },
+    "q07.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m: k)\n"
+    },
+    "q08.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> idle | busy\nforbid exists(k in m: m[k] == k)\n"
+    },
+    "q09.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x: true => forall(j in m: forall(k in m: m[k] <-> next.j))\nforbid false\n"
+    },
+    "q10.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nmap n : 0..1 -> bool\nforbid forall(k in m: n[k])\n"
+    },
+    "q11.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x: true => forall(k in m: havoc(m[k]))\nforbid false\n"
+    },
+    "q12.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\naction x: exists(k in m: havoc(m[k])) => true\nforbid false\n"
+    },
+    "q13.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid count(k in m: m[k])\n"
+    },
+    "q14.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nvar x\nforbid count(k in m: m[k]) >= x\n"
+    },
+    "q15.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid 1 <= count(k in m: m[k])\n"
+    },
+    "q16.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid (count(k in m: m[k]) + 1 >= 2)\n"
+    },
+    "q17.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m: m[k]\n"
+    },
+    "q18.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m: )\n"
+    },
+    "q19.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a | b -> bool\nforbid forall(k in m m[k])\n"
+    },
+    "q20.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nvar y\nforbid x: y\n"
+    },
+    "q21.xry": {
+     "text": "mode bmc\nsteps 2\nvar x\nforbid x:y\n"
+    },
+    "q22.xry": {
+     "text": "mode bmc\nsteps 2\nmap m : a -> bool\nforbid forall(k in next.m: true)\n"
+    },
+    "q23.xry": {
+     "text": "mode bmc\nsteps 2\nmap c : a | b -> 0..2\nforbid forall(k in c: c[k] == 7)\n"
+    },
+    "q24.xry": {
+     "text": "mode bmc\nsteps 2\nset s : 0..1023\nforbid forall(k in s: exists(j in s: s[k] and s[j]))\n"
+    },
+    "q25.xry": {
+     "text": "mode bmc\nsteps 2\nset s : 0..19\nforbid count(k in s: s[k]) == 10\n"
+    },
+    "q26.xry": {
+     "text": "mode bmc\nsteps 2\nset s : 0..19\nforbid count(k in s: s[k]) < 11\n"
+    },
+    "q27.xry": {
+     "text": "mode bmc\nsteps 2\nset w : 0..315\nforbid count(k in w: w[k]) >= 314\n"
+    },
+    "q28.xry": {
+     "text": "mode bmc\nsteps 2\nset m : a | b\naction t: true => forall(k in m: unchanged(m[k])) and havoc(m[a])\nforbid false\n"
+    },
+    "q29.xry": {
+     "text": "mode bmc\nsteps 2\nset m : 0..15\naction a0: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a1: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a2: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a3: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a4: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a5: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a6: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a7: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a8: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a9: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a10: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\naction a11: count(k in m: m[k]) == 7 => count(k in m: next.m[k]) == 8\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_every_spec_error_is_identical#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r0.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 6) >= 6\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r1.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 6) >= 6\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 2) >= 2\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r2.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 6) >= 6\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 2) >= 2\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: s[a]))))))))))))))))\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r3.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 6) >= 6\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 2) >= 2\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: s[a]))))))))))))))))\n"
+    },
+    "r3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: forall(i16 in s: s[a])))))))))))))))))\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r4.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 6) >= 6\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 2) >= 2\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: s[a]))))))))))))))))\n"
+    },
+    "r3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: forall(i16 in s: s[a])))))))))))))))))\n"
+    },
+    "r4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: forall(i16 in s: forall(i17 in s: forall(i18 in s: forall(i19 in s: forall(i20 in s: forall(i21 in s: forall(i22 in s: forall(i23 in s: forall(i24 in s: forall(i25 in s: forall(i26 in s: forall(i27 in s: forall(i28 in s: forall(i29 in s: forall(i30 in s: forall(i31 in s: forall(i32 in s: forall(i33 in s: forall(i34 in s: forall(i35 in s: forall(i36 in s: forall(i37 in s: forall(i38 in s: forall(i39 in s: forall(i40 in s: forall(i41 in s: forall(i42 in s: forall(i43 in s: forall(i44 in s: forall(i45 in s: forall(i46 in s: forall(i47 in s: forall(i48 in s: forall(i49 in s: forall(i50 in s: forall(i51 in s: forall(i52 in s: forall(i53 in s: forall(i54 in s: forall(i55 in s: forall(i56 in s: forall(i57 in s: forall(i58 in s: forall(i59 in s: forall(i60 in s: forall(i61 in s: forall(i62 in s: forall(i63 in s: forall(i64 in s: forall(i65 in s: forall(i66 in s: forall(i67 in s: forall(i68 in s: forall(i69 in s: forall(i70 in s: forall(i71 in s: forall(i72 in s: forall(i73 in s: forall(i74 in s: forall(i75 in s: forall(i76 in s: forall(i77 in s: forall(i78 in s: forall(i79 in s: forall(i80 in s: forall(i81 in s: forall(i82 in s: forall(i83 in s: forall(i84 in s: forall(i85 in s: forall(i86 in s: forall(i87 in s: forall(i88 in s: forall(i89 in s: forall(i90 in s: forall(i91 in s: forall(i92 in s: forall(i93 in s: forall(i94 in s: forall(i95 in s: forall(i96 in s: forall(i97 in s: forall(i98 in s: forall(i99 in s: forall(i100 in s: forall(i101 in s: forall(i102 in s: forall(i103 in s: forall(i104 in s: forall(i105 in s: forall(i106 in s: forall(i107 in s: forall(i108 in s: forall(i109 in s: forall(i110 in s: forall(i111 in s: forall(i112 in s: forall(i113 in s: forall(i114 in s: forall(i115 in s: forall(i116 in s: forall(i117 in s: forall(i118 in s: forall(i119 in s: forall(i120 in s: forall(i121 in s: forall(i122 in s: forall(i123 in s: forall(i124 in s: forall(i125 in s: forall(i126 in s: forall(i127 in s: forall(i128 in s: forall(i129 in s: forall(i130 in s: forall(i131 in s: forall(i132 in s: forall(i133 in s: forall(i134 in s: forall(i135 in s: forall(i136 in s: forall(i137 in s: forall(i138 in s: forall(i139 in s: forall(i140 in s: forall(i141 in s: forall(i142 in s: forall(i143 in s: forall(i144 in s: forall(i145 in s: forall(i146 in s: forall(i147 in s: forall(i148 in s: forall(i149 in s: s[a]))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))\nforbid missing\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r5.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 6) >= 6\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 2) >= 2\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: s[a]))))))))))))))))\n"
+    },
+    "r3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: forall(i16 in s: s[a])))))))))))))))))\n"
+    },
+    "r4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: forall(i16 in s: forall(i17 in s: forall(i18 in s: forall(i19 in s: forall(i20 in s: forall(i21 in s: forall(i22 in s: forall(i23 in s: forall(i24 in s: forall(i25 in s: forall(i26 in s: forall(i27 in s: forall(i28 in s: forall(i29 in s: forall(i30 in s: forall(i31 in s: forall(i32 in s: forall(i33 in s: forall(i34 in s: forall(i35 in s: forall(i36 in s: forall(i37 in s: forall(i38 in s: forall(i39 in s: forall(i40 in s: forall(i41 in s: forall(i42 in s: forall(i43 in s: forall(i44 in s: forall(i45 in s: forall(i46 in s: forall(i47 in s: forall(i48 in s: forall(i49 in s: forall(i50 in s: forall(i51 in s: forall(i52 in s: forall(i53 in s: forall(i54 in s: forall(i55 in s: forall(i56 in s: forall(i57 in s: forall(i58 in s: forall(i59 in s: forall(i60 in s: forall(i61 in s: forall(i62 in s: forall(i63 in s: forall(i64 in s: forall(i65 in s: forall(i66 in s: forall(i67 in s: forall(i68 in s: forall(i69 in s: forall(i70 in s: forall(i71 in s: forall(i72 in s: forall(i73 in s: forall(i74 in s: forall(i75 in s: forall(i76 in s: forall(i77 in s: forall(i78 in s: forall(i79 in s: forall(i80 in s: forall(i81 in s: forall(i82 in s: forall(i83 in s: forall(i84 in s: forall(i85 in s: forall(i86 in s: forall(i87 in s: forall(i88 in s: forall(i89 in s: forall(i90 in s: forall(i91 in s: forall(i92 in s: forall(i93 in s: forall(i94 in s: forall(i95 in s: forall(i96 in s: forall(i97 in s: forall(i98 in s: forall(i99 in s: forall(i100 in s: forall(i101 in s: forall(i102 in s: forall(i103 in s: forall(i104 in s: forall(i105 in s: forall(i106 in s: forall(i107 in s: forall(i108 in s: forall(i109 in s: forall(i110 in s: forall(i111 in s: forall(i112 in s: forall(i113 in s: forall(i114 in s: forall(i115 in s: forall(i116 in s: forall(i117 in s: forall(i118 in s: forall(i119 in s: forall(i120 in s: forall(i121 in s: forall(i122 in s: forall(i123 in s: forall(i124 in s: forall(i125 in s: forall(i126 in s: forall(i127 in s: forall(i128 in s: forall(i129 in s: forall(i130 in s: forall(i131 in s: forall(i132 in s: forall(i133 in s: forall(i134 in s: forall(i135 in s: forall(i136 in s: forall(i137 in s: forall(i138 in s: forall(i139 in s: forall(i140 in s: forall(i141 in s: forall(i142 in s: forall(i143 in s: forall(i144 in s: forall(i145 in s: forall(i146 in s: forall(i147 in s: forall(i148 in s: forall(i149 in s: s[a]))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))\nforbid missing\n"
+    },
+    "r5.xry": {
+     "text": "mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\nfair exists(j in m: m[j])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r6.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 6) >= 6\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 2) >= 2\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: s[a]))))))))))))))))\n"
+    },
+    "r3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: forall(i16 in s: s[a])))))))))))))))))\n"
+    },
+    "r4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: forall(i16 in s: forall(i17 in s: forall(i18 in s: forall(i19 in s: forall(i20 in s: forall(i21 in s: forall(i22 in s: forall(i23 in s: forall(i24 in s: forall(i25 in s: forall(i26 in s: forall(i27 in s: forall(i28 in s: forall(i29 in s: forall(i30 in s: forall(i31 in s: forall(i32 in s: forall(i33 in s: forall(i34 in s: forall(i35 in s: forall(i36 in s: forall(i37 in s: forall(i38 in s: forall(i39 in s: forall(i40 in s: forall(i41 in s: forall(i42 in s: forall(i43 in s: forall(i44 in s: forall(i45 in s: forall(i46 in s: forall(i47 in s: forall(i48 in s: forall(i49 in s: forall(i50 in s: forall(i51 in s: forall(i52 in s: forall(i53 in s: forall(i54 in s: forall(i55 in s: forall(i56 in s: forall(i57 in s: forall(i58 in s: forall(i59 in s: forall(i60 in s: forall(i61 in s: forall(i62 in s: forall(i63 in s: forall(i64 in s: forall(i65 in s: forall(i66 in s: forall(i67 in s: forall(i68 in s: forall(i69 in s: forall(i70 in s: forall(i71 in s: forall(i72 in s: forall(i73 in s: forall(i74 in s: forall(i75 in s: forall(i76 in s: forall(i77 in s: forall(i78 in s: forall(i79 in s: forall(i80 in s: forall(i81 in s: forall(i82 in s: forall(i83 in s: forall(i84 in s: forall(i85 in s: forall(i86 in s: forall(i87 in s: forall(i88 in s: forall(i89 in s: forall(i90 in s: forall(i91 in s: forall(i92 in s: forall(i93 in s: forall(i94 in s: forall(i95 in s: forall(i96 in s: forall(i97 in s: forall(i98 in s: forall(i99 in s: forall(i100 in s: forall(i101 in s: forall(i102 in s: forall(i103 in s: forall(i104 in s: forall(i105 in s: forall(i106 in s: forall(i107 in s: forall(i108 in s: forall(i109 in s: forall(i110 in s: forall(i111 in s: forall(i112 in s: forall(i113 in s: forall(i114 in s: forall(i115 in s: forall(i116 in s: forall(i117 in s: forall(i118 in s: forall(i119 in s: forall(i120 in s: forall(i121 in s: forall(i122 in s: forall(i123 in s: forall(i124 in s: forall(i125 in s: forall(i126 in s: forall(i127 in s: forall(i128 in s: forall(i129 in s: forall(i130 in s: forall(i131 in s: forall(i132 in s: forall(i133 in s: forall(i134 in s: forall(i135 in s: forall(i136 in s: forall(i137 in s: forall(i138 in s: forall(i139 in s: forall(i140 in s: forall(i141 in s: forall(i142 in s: forall(i143 in s: forall(i144 in s: forall(i145 in s: forall(i146 in s: forall(i147 in s: forall(i148 in s: forall(i149 in s: s[a]))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))\nforbid missing\n"
+    },
+    "r5.xry": {
+     "text": "mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\nfair exists(j in m: m[j])\n"
+    },
+    "r6.xry": {
+     "text": "mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\nweak_fair exists(j in m: m[j]) -> m[a]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r7.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 6) >= 6\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 2) >= 2\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: s[a]))))))))))))))))\n"
+    },
+    "r3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: forall(i16 in s: s[a])))))))))))))))))\n"
+    },
+    "r4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: forall(i16 in s: forall(i17 in s: forall(i18 in s: forall(i19 in s: forall(i20 in s: forall(i21 in s: forall(i22 in s: forall(i23 in s: forall(i24 in s: forall(i25 in s: forall(i26 in s: forall(i27 in s: forall(i28 in s: forall(i29 in s: forall(i30 in s: forall(i31 in s: forall(i32 in s: forall(i33 in s: forall(i34 in s: forall(i35 in s: forall(i36 in s: forall(i37 in s: forall(i38 in s: forall(i39 in s: forall(i40 in s: forall(i41 in s: forall(i42 in s: forall(i43 in s: forall(i44 in s: forall(i45 in s: forall(i46 in s: forall(i47 in s: forall(i48 in s: forall(i49 in s: forall(i50 in s: forall(i51 in s: forall(i52 in s: forall(i53 in s: forall(i54 in s: forall(i55 in s: forall(i56 in s: forall(i57 in s: forall(i58 in s: forall(i59 in s: forall(i60 in s: forall(i61 in s: forall(i62 in s: forall(i63 in s: forall(i64 in s: forall(i65 in s: forall(i66 in s: forall(i67 in s: forall(i68 in s: forall(i69 in s: forall(i70 in s: forall(i71 in s: forall(i72 in s: forall(i73 in s: forall(i74 in s: forall(i75 in s: forall(i76 in s: forall(i77 in s: forall(i78 in s: forall(i79 in s: forall(i80 in s: forall(i81 in s: forall(i82 in s: forall(i83 in s: forall(i84 in s: forall(i85 in s: forall(i86 in s: forall(i87 in s: forall(i88 in s: forall(i89 in s: forall(i90 in s: forall(i91 in s: forall(i92 in s: forall(i93 in s: forall(i94 in s: forall(i95 in s: forall(i96 in s: forall(i97 in s: forall(i98 in s: forall(i99 in s: forall(i100 in s: forall(i101 in s: forall(i102 in s: forall(i103 in s: forall(i104 in s: forall(i105 in s: forall(i106 in s: forall(i107 in s: forall(i108 in s: forall(i109 in s: forall(i110 in s: forall(i111 in s: forall(i112 in s: forall(i113 in s: forall(i114 in s: forall(i115 in s: forall(i116 in s: forall(i117 in s: forall(i118 in s: forall(i119 in s: forall(i120 in s: forall(i121 in s: forall(i122 in s: forall(i123 in s: forall(i124 in s: forall(i125 in s: forall(i126 in s: forall(i127 in s: forall(i128 in s: forall(i129 in s: forall(i130 in s: forall(i131 in s: forall(i132 in s: forall(i133 in s: forall(i134 in s: forall(i135 in s: forall(i136 in s: forall(i137 in s: forall(i138 in s: forall(i139 in s: forall(i140 in s: forall(i141 in s: forall(i142 in s: forall(i143 in s: forall(i144 in s: forall(i145 in s: forall(i146 in s: forall(i147 in s: forall(i148 in s: forall(i149 in s: s[a]))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))\nforbid missing\n"
+    },
+    "r5.xry": {
+     "text": "mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\nfair exists(j in m: m[j])\n"
+    },
+    "r6.xry": {
+     "text": "mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\nweak_fair exists(j in m: m[j]) -> m[a]\n"
+    },
+    "r7.xry": {
+     "text": "mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\nstrong_fair exists (j in m: m[j]) -> m[b]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#7",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r8.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 6) >= 6\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 2) >= 2\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: s[a]))))))))))))))))\n"
+    },
+    "r3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: forall(i16 in s: s[a])))))))))))))))))\n"
+    },
+    "r4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: forall(i16 in s: forall(i17 in s: forall(i18 in s: forall(i19 in s: forall(i20 in s: forall(i21 in s: forall(i22 in s: forall(i23 in s: forall(i24 in s: forall(i25 in s: forall(i26 in s: forall(i27 in s: forall(i28 in s: forall(i29 in s: forall(i30 in s: forall(i31 in s: forall(i32 in s: forall(i33 in s: forall(i34 in s: forall(i35 in s: forall(i36 in s: forall(i37 in s: forall(i38 in s: forall(i39 in s: forall(i40 in s: forall(i41 in s: forall(i42 in s: forall(i43 in s: forall(i44 in s: forall(i45 in s: forall(i46 in s: forall(i47 in s: forall(i48 in s: forall(i49 in s: forall(i50 in s: forall(i51 in s: forall(i52 in s: forall(i53 in s: forall(i54 in s: forall(i55 in s: forall(i56 in s: forall(i57 in s: forall(i58 in s: forall(i59 in s: forall(i60 in s: forall(i61 in s: forall(i62 in s: forall(i63 in s: forall(i64 in s: forall(i65 in s: forall(i66 in s: forall(i67 in s: forall(i68 in s: forall(i69 in s: forall(i70 in s: forall(i71 in s: forall(i72 in s: forall(i73 in s: forall(i74 in s: forall(i75 in s: forall(i76 in s: forall(i77 in s: forall(i78 in s: forall(i79 in s: forall(i80 in s: forall(i81 in s: forall(i82 in s: forall(i83 in s: forall(i84 in s: forall(i85 in s: forall(i86 in s: forall(i87 in s: forall(i88 in s: forall(i89 in s: forall(i90 in s: forall(i91 in s: forall(i92 in s: forall(i93 in s: forall(i94 in s: forall(i95 in s: forall(i96 in s: forall(i97 in s: forall(i98 in s: forall(i99 in s: forall(i100 in s: forall(i101 in s: forall(i102 in s: forall(i103 in s: forall(i104 in s: forall(i105 in s: forall(i106 in s: forall(i107 in s: forall(i108 in s: forall(i109 in s: forall(i110 in s: forall(i111 in s: forall(i112 in s: forall(i113 in s: forall(i114 in s: forall(i115 in s: forall(i116 in s: forall(i117 in s: forall(i118 in s: forall(i119 in s: forall(i120 in s: forall(i121 in s: forall(i122 in s: forall(i123 in s: forall(i124 in s: forall(i125 in s: forall(i126 in s: forall(i127 in s: forall(i128 in s: forall(i129 in s: forall(i130 in s: forall(i131 in s: forall(i132 in s: forall(i133 in s: forall(i134 in s: forall(i135 in s: forall(i136 in s: forall(i137 in s: forall(i138 in s: forall(i139 in s: forall(i140 in s: forall(i141 in s: forall(i142 in s: forall(i143 in s: forall(i144 in s: forall(i145 in s: forall(i146 in s: forall(i147 in s: forall(i148 in s: forall(i149 in s: s[a]))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))\nforbid missing\n"
+    },
+    "r5.xry": {
+     "text": "mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\nfair exists(j in m: m[j])\n"
+    },
+    "r6.xry": {
+     "text": "mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\nweak_fair exists(j in m: m[j]) -> m[a]\n"
+    },
+    "r7.xry": {
+     "text": "mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\nstrong_fair exists (j in m: m[j]) -> m[b]\n"
+    },
+    "r8.xry": {
+     "text": "mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\nfair exists(a)\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#8",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r9.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 6) >= 6\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 2) >= 2\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: s[a]))))))))))))))))\n"
+    },
+    "r3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: forall(i16 in s: s[a])))))))))))))))))\n"
+    },
+    "r4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nforbid forall(i0 in s: forall(i1 in s: forall(i2 in s: forall(i3 in s: forall(i4 in s: forall(i5 in s: forall(i6 in s: forall(i7 in s: forall(i8 in s: forall(i9 in s: forall(i10 in s: forall(i11 in s: forall(i12 in s: forall(i13 in s: forall(i14 in s: forall(i15 in s: forall(i16 in s: forall(i17 in s: forall(i18 in s: forall(i19 in s: forall(i20 in s: forall(i21 in s: forall(i22 in s: forall(i23 in s: forall(i24 in s: forall(i25 in s: forall(i26 in s: forall(i27 in s: forall(i28 in s: forall(i29 in s: forall(i30 in s: forall(i31 in s: forall(i32 in s: forall(i33 in s: forall(i34 in s: forall(i35 in s: forall(i36 in s: forall(i37 in s: forall(i38 in s: forall(i39 in s: forall(i40 in s: forall(i41 in s: forall(i42 in s: forall(i43 in s: forall(i44 in s: forall(i45 in s: forall(i46 in s: forall(i47 in s: forall(i48 in s: forall(i49 in s: forall(i50 in s: forall(i51 in s: forall(i52 in s: forall(i53 in s: forall(i54 in s: forall(i55 in s: forall(i56 in s: forall(i57 in s: forall(i58 in s: forall(i59 in s: forall(i60 in s: forall(i61 in s: forall(i62 in s: forall(i63 in s: forall(i64 in s: forall(i65 in s: forall(i66 in s: forall(i67 in s: forall(i68 in s: forall(i69 in s: forall(i70 in s: forall(i71 in s: forall(i72 in s: forall(i73 in s: forall(i74 in s: forall(i75 in s: forall(i76 in s: forall(i77 in s: forall(i78 in s: forall(i79 in s: forall(i80 in s: forall(i81 in s: forall(i82 in s: forall(i83 in s: forall(i84 in s: forall(i85 in s: forall(i86 in s: forall(i87 in s: forall(i88 in s: forall(i89 in s: forall(i90 in s: forall(i91 in s: forall(i92 in s: forall(i93 in s: forall(i94 in s: forall(i95 in s: forall(i96 in s: forall(i97 in s: forall(i98 in s: forall(i99 in s: forall(i100 in s: forall(i101 in s: forall(i102 in s: forall(i103 in s: forall(i104 in s: forall(i105 in s: forall(i106 in s: forall(i107 in s: forall(i108 in s: forall(i109 in s: forall(i110 in s: forall(i111 in s: forall(i112 in s: forall(i113 in s: forall(i114 in s: forall(i115 in s: forall(i116 in s: forall(i117 in s: forall(i118 in s: forall(i119 in s: forall(i120 in s: forall(i121 in s: forall(i122 in s: forall(i123 in s: forall(i124 in s: forall(i125 in s: forall(i126 in s: forall(i127 in s: forall(i128 in s: forall(i129 in s: forall(i130 in s: forall(i131 in s: forall(i132 in s: forall(i133 in s: forall(i134 in s: forall(i135 in s: forall(i136 in s: forall(i137 in s: forall(i138 in s: forall(i139 in s: forall(i140 in s: forall(i141 in s: forall(i142 in s: forall(i143 in s: forall(i144 in s: forall(i145 in s: forall(i146 in s: forall(i147 in s: forall(i148 in s: forall(i149 in s: s[a]))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))\nforbid missing\n"
+    },
+    "r5.xry": {
+     "text": "mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\nfair exists(j in m: m[j])\n"
+    },
+    "r6.xry": {
+     "text": "mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\nweak_fair exists(j in m: m[j]) -> m[a]\n"
+    },
+    "r7.xry": {
+     "text": "mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\nstrong_fair exists (j in m: m[j]) -> m[b]\n"
+    },
+    "r8.xry": {
+     "text": "mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\neventually m[a]\nfair exists(a)\n"
+    },
+    "r9.xry": {
+     "text": "mode bmc\nsteps 1\nset m : a | b\nint ni 0..3\nforbid ni == count(k in m: m[k])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#9",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/o0.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "o0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nset w : 0..99\nforbid count(j in w: not w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j]) >= 2 and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and forall(i in s: true)\nforbid missing\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round2#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/o1.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "o0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nset w : 0..99\nforbid count(j in w: not w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j]) >= 2 and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and forall(i in s: true)\nforbid missing\n"
+    },
+    "o1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nset w : 0..99\nforbid count(j in w: not w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j]) >= 2 and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and not true and forall(i in s: true)\nforbid missing\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round2#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/o2.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "o0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nset w : 0..99\nforbid count(j in w: not w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j]) >= 2 and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and forall(i in s: true)\nforbid missing\n"
+    },
+    "o1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nset w : 0..99\nforbid count(j in w: not w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j]) >= 2 and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and not true and forall(i in s: true)\nforbid missing\n"
+    },
+    "o2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nset w : 0..99\nforbid forall(i in s: true) and count(j in w: not w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j]) >= 2 and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true\nforbid missing\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round2#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/o3.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "o0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nset w : 0..99\nforbid count(j in w: not w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j]) >= 2 and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and forall(i in s: true)\nforbid missing\n"
+    },
+    "o1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nset w : 0..99\nforbid count(j in w: not w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j]) >= 2 and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and not true and forall(i in s: true)\nforbid missing\n"
+    },
+    "o2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nset w : 0..99\nforbid forall(i in s: true) and count(j in w: not w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j]) >= 2 and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true\nforbid missing\n"
+    },
+    "o3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nset w : 0..99\nforbid forall(i in s: true) and count(j in w: not w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j]) >= 2 and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and not true\nforbid missing\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round2#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/o4.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "o0.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nset w : 0..99\nforbid count(j in w: not w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j]) >= 2 and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and forall(i in s: true)\nforbid missing\n"
+    },
+    "o1.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nset w : 0..99\nforbid count(j in w: not w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j]) >= 2 and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and not true and forall(i in s: true)\nforbid missing\n"
+    },
+    "o2.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nset w : 0..99\nforbid forall(i in s: true) and count(j in w: not w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j]) >= 2 and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true\nforbid missing\n"
+    },
+    "o3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a\nset w : 0..99\nforbid forall(i in s: true) and count(j in w: not w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j] and w[j]) >= 2 and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and not true\nforbid missing\n"
+    },
+    "o4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 0..99\nset t : a | b\nforbid count(u in t: count(i in s: not s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i] and s[i]) >= 2) >= 0\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round2#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r0.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\naction a: true => count(k in m: unchanged(m[k])) >= 9\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r1.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\naction a: true => count(k in m: unchanged(m[k])) >= 9\nforbid false\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset m : 1..18\naction a: true => count(k in m: unchanged(m)) >= 9\nforbid false\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r2.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\naction a: true => count(k in m: unchanged(m[k])) >= 9\nforbid false\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset m : 1..18\naction a: true => count(k in m: unchanged(m)) >= 9\nforbid false\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\nint n 0..159\nforbid count(k in m: m[k] == n) >= 9\nforbid unknown\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r3.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\naction a: true => count(k in m: unchanged(m[k])) >= 9\nforbid false\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset m : 1..18\naction a: true => count(k in m: unchanged(m)) >= 9\nforbid false\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\nint n 0..159\nforbid count(k in m: m[k] == n) >= 9\nforbid unknown\n"
+    },
+    "r3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(i in s: s[z])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r4.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\naction a: true => count(k in m: unchanged(m[k])) >= 9\nforbid false\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset m : 1..18\naction a: true => count(k in m: unchanged(m)) >= 9\nforbid false\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\nint n 0..159\nforbid count(k in m: m[k] == n) >= 9\nforbid unknown\n"
+    },
+    "r3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(i in s: s[z])\n"
+    },
+    "r4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not s[z] and forall(i in s: s[i])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r5.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\naction a: true => count(k in m: unchanged(m[k])) >= 9\nforbid false\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset m : 1..18\naction a: true => count(k in m: unchanged(m)) >= 9\nforbid false\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\nint n 0..159\nforbid count(k in m: m[k] == n) >= 9\nforbid unknown\n"
+    },
+    "r3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(i in s: s[z])\n"
+    },
+    "r4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not s[z] and forall(i in s: s[i])\n"
+    },
+    "r5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not s[a] and forall(i in s: s[i])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r6.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\naction a: true => count(k in m: unchanged(m[k])) >= 9\nforbid false\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset m : 1..18\naction a: true => count(k in m: unchanged(m)) >= 9\nforbid false\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\nint n 0..159\nforbid count(k in m: m[k] == n) >= 9\nforbid unknown\n"
+    },
+    "r3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(i in s: s[z])\n"
+    },
+    "r4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not s[z] and forall(i in s: s[i])\n"
+    },
+    "r5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not s[a] and forall(i in s: s[i])\n"
+    },
+    "r6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 1..17\nset t : a | b\nforbid forall(u in t: count(i in s: count(j in s: s[j]) >= 8) >= 0)\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r7.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\naction a: true => count(k in m: unchanged(m[k])) >= 9\nforbid false\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset m : 1..18\naction a: true => count(k in m: unchanged(m)) >= 9\nforbid false\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\nint n 0..159\nforbid count(k in m: m[k] == n) >= 9\nforbid unknown\n"
+    },
+    "r3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(i in s: s[z])\n"
+    },
+    "r4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not s[z] and forall(i in s: s[i])\n"
+    },
+    "r5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not s[a] and forall(i in s: s[i])\n"
+    },
+    "r6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 1..17\nset t : a | b\nforbid forall(u in t: count(i in s: count(j in s: s[j]) >= 8) >= 0)\n"
+    },
+    "r7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 1..16\nset t : a | b\nforbid forall(u in t: count(i in s: count(j in s: s[j]) >= 8) >= 0)\nforbid missing\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#7",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r8.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\naction a: true => count(k in m: unchanged(m[k])) >= 9\nforbid false\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset m : 1..18\naction a: true => count(k in m: unchanged(m)) >= 9\nforbid false\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\nint n 0..159\nforbid count(k in m: m[k] == n) >= 9\nforbid unknown\n"
+    },
+    "r3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(i in s: s[z])\n"
+    },
+    "r4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not s[z] and forall(i in s: s[i])\n"
+    },
+    "r5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not s[a] and forall(i in s: s[i])\n"
+    },
+    "r6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 1..17\nset t : a | b\nforbid forall(u in t: count(i in s: count(j in s: s[j]) >= 8) >= 0)\n"
+    },
+    "r7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 1..16\nset t : a | b\nforbid forall(u in t: count(i in s: count(j in s: s[j]) >= 8) >= 0)\nforbid missing\n"
+    },
+    "r8.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 1..17\nset t : a | b\nforbid count(i in s: count(j in s: s[j]) >= 8) >= 0 and count(i in s: count(j in s: s[j]) >= 8) >= 0\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#8",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/r9.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "r0.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\naction a: true => count(k in m: unchanged(m[k])) >= 9\nforbid false\n"
+    },
+    "r1.xry": {
+     "text": "mode bmc\nsteps 1\nset m : 1..18\naction a: true => count(k in m: unchanged(m)) >= 9\nforbid false\n"
+    },
+    "r2.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : 1..18 -> 0..159\nint n 0..159\nforbid count(k in m: m[k] == n) >= 9\nforbid unknown\n"
+    },
+    "r3.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(i in s: s[z])\n"
+    },
+    "r4.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not s[z] and forall(i in s: s[i])\n"
+    },
+    "r5.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b\nforbid not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not s[a] and forall(i in s: s[i])\n"
+    },
+    "r6.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 1..17\nset t : a | b\nforbid forall(u in t: count(i in s: count(j in s: s[j]) >= 8) >= 0)\n"
+    },
+    "r7.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 1..16\nset t : a | b\nforbid forall(u in t: count(i in s: count(j in s: s[j]) >= 8) >= 0)\nforbid missing\n"
+    },
+    "r8.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 1..17\nset t : a | b\nforbid count(i in s: count(j in s: s[j]) >= 8) >= 0 and count(i in s: count(j in s: s[j]) >= 8) >= 0\n"
+    },
+    "r9.xry": {
+     "text": "mode bmc\nsteps 1\nset s : 1..16\nset t : a | b\nforbid count(i in s: count(j in s: s[j]) >= 8) >= 0 and count(i in s: count(j in s: s[j]) >= 8) >= 0\nforbid missing\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#9",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/q.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "q.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/q.xry",
+    "--strict"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "q.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/q.xry",
+    "--checks",
+    "scc",
+    "--terminal",
+    "forall(j in locked: not locked[j])"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "q.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/q.xry",
+    "--checks",
+    "none",
+    "--monotone",
+    "count(j in locked: locked[j]) <= 1"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "q.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/q.xry",
+    "--checks",
+    "commutativity",
+    "--actions",
+    "lock(alice),reset"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "q.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/q.xry",
+    "--checks",
+    "none",
+    "--symmetry",
+    "locked[alice]:locked[bob]"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "q.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/q.xry",
+    "--checks",
+    "none",
+    "--conserve",
+    "count(j in locked: locked[j]) + 1"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "q.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "{TMP}/q.xry",
+    "--checks",
+    "none",
+    "--terminal",
+    "forall(j in locked: k)"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "q.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#7",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/review.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--full-trace",
+    "{TMP}/review.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "{TMP}/review.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/verified.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--full-trace",
+    "{TMP}/verified.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "{TMP}/verified.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/violation.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 4\nmap st : a | b | c | d -> idle | busy = idle\nset s : 0..3 = {}\naction go(k in st): count(j in st: st[j] == busy) != 2 => next.st[k] == busy\naction add(k in s): forall(j in s: not s[j]) => next.s[k]\nforbid count(j in st: st[j] == busy) == 2 and exists(j in s: s[j])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--full-trace",
+    "{TMP}/violation.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 4\nmap st : a | b | c | d -> idle | busy = idle\nset s : 0..3 = {}\naction go(k in st): count(j in st: st[j] == busy) != 2 => next.st[k] == busy\naction add(k in s): forall(j in s: not s[j]) => next.s[k]\nforbid count(j in st: st[j] == busy) == 2 and exists(j in s: s[j])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#7",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "{TMP}/violation.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 4\nmap st : a | b | c | d -> idle | busy = idle\nset s : 0..3 = {}\naction go(k in st): count(j in st: st[j] == busy) != 2 => next.st[k] == busy\naction add(k in s): forall(j in s: not s[j]) => next.s[k]\nforbid count(j in st: st[j] == busy) == 2 and exists(j in s: s[j])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#8",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/cti.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : 0..3 -> bool = false\naction shift: count(j in m: m[j]) <= 4 => not next.m[0] and next.m[1] == m[0] and next.m[2] == m[1] and next.m[3] == m[2]\ninvariant exists(j in m: not m[j]) and not m[3]\n"
+    },
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 4\nmap st : a | b | c | d -> idle | busy = idle\nset s : 0..3 = {}\naction go(k in st): count(j in st: st[j] == busy) != 2 => next.st[k] == busy\naction add(k in s): forall(j in s: not s[j]) => next.s[k]\nforbid count(j in st: st[j] == busy) == 2 and exists(j in s: s[j])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#9",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--full-trace",
+    "{TMP}/cti.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : 0..3 -> bool = false\naction shift: count(j in m: m[j]) <= 4 => not next.m[0] and next.m[1] == m[0] and next.m[2] == m[1] and next.m[3] == m[2]\ninvariant exists(j in m: not m[j]) and not m[3]\n"
+    },
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 4\nmap st : a | b | c | d -> idle | busy = idle\nset s : 0..3 = {}\naction go(k in st): count(j in st: st[j] == busy) != 2 => next.st[k] == busy\naction add(k in s): forall(j in s: not s[j]) => next.s[k]\nforbid count(j in st: st[j] == busy) == 2 and exists(j in s: s[j])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#10",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "{TMP}/cti.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : 0..3 -> bool = false\naction shift: count(j in m: m[j]) <= 4 => not next.m[0] and next.m[1] == m[0] and next.m[2] == m[1] and next.m[3] == m[2]\ninvariant exists(j in m: not m[j]) and not m[3]\n"
+    },
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 4\nmap st : a | b | c | d -> idle | busy = idle\nset s : 0..3 = {}\naction go(k in st): count(j in st: st[j] == busy) != 2 => next.st[k] == busy\naction add(k in s): forall(j in s: not s[j]) => next.s[k]\nforbid count(j in st: st[j] == busy) == 2 and exists(j in s: s[j])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#11",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/lasso.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : 0..3 -> bool = false\naction shift: count(j in m: m[j]) <= 4 => not next.m[0] and next.m[1] == m[0] and next.m[2] == m[1] and next.m[3] == m[2]\ninvariant exists(j in m: not m[j]) and not m[3]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nset s : a | b = {}\naction add(k in s): not s[k] => next.s[k]\naction drop(k in s): s[k] => not next.s[k]\neventually forall(k in s: s[k])\n"
+    },
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 4\nmap st : a | b | c | d -> idle | busy = idle\nset s : 0..3 = {}\naction go(k in st): count(j in st: st[j] == busy) != 2 => next.st[k] == busy\naction add(k in s): forall(j in s: not s[j]) => next.s[k]\nforbid count(j in st: st[j] == busy) == 2 and exists(j in s: s[j])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#12",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--full-trace",
+    "{TMP}/lasso.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : 0..3 -> bool = false\naction shift: count(j in m: m[j]) <= 4 => not next.m[0] and next.m[1] == m[0] and next.m[2] == m[1] and next.m[3] == m[2]\ninvariant exists(j in m: not m[j]) and not m[3]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nset s : a | b = {}\naction add(k in s): not s[k] => next.s[k]\naction drop(k in s): s[k] => not next.s[k]\neventually forall(k in s: s[k])\n"
+    },
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 4\nmap st : a | b | c | d -> idle | busy = idle\nset s : 0..3 = {}\naction go(k in st): count(j in st: st[j] == busy) != 2 => next.st[k] == busy\naction add(k in s): forall(j in s: not s[j]) => next.s[k]\nforbid count(j in st: st[j] == busy) == 2 and exists(j in s: s[j])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#13",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "{TMP}/lasso.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : 0..3 -> bool = false\naction shift: count(j in m: m[j]) <= 4 => not next.m[0] and next.m[1] == m[0] and next.m[2] == m[1] and next.m[3] == m[2]\ninvariant exists(j in m: not m[j]) and not m[3]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nset s : a | b = {}\naction add(k in s): not s[k] => next.s[k]\naction drop(k in s): s[k] => not next.s[k]\neventually forall(k in s: s[k])\n"
+    },
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 4\nmap st : a | b | c | d -> idle | busy = idle\nset s : 0..3 = {}\naction go(k in st): count(j in st: st[j] == busy) != 2 => next.st[k] == busy\naction add(k in s): forall(j in s: not s[j]) => next.s[k]\nforbid count(j in st: st[j] == busy) == 2 and exists(j in s: s[j])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#14",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/nested.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : 0..3 -> bool = false\naction shift: count(j in m: m[j]) <= 4 => not next.m[0] and next.m[1] == m[0] and next.m[2] == m[1] and next.m[3] == m[2]\ninvariant exists(j in m: not m[j]) and not m[3]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nset s : a | b = {}\naction add(k in s): not s[k] => next.s[k]\naction drop(k in s): s[k] => not next.s[k]\neventually forall(k in s: s[k])\n"
+    },
+    "nested.xry": {
+     "text": "mode bmc\nsteps 3\nset s : 0..2 = {0}\nmap n : 0..2 -> 0..2 = 0\naction up(k in n): forall(j in s: s[j] -> n[j] <= n[k]) and n[k] < 2 => next.n[k] == n[k] + 1\nforbid exists(j in s: exists(i in n: s[j] and n[i] == 2 and count(h in n: n[h] > 0) == 1))\n"
+    },
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 4\nmap st : a | b | c | d -> idle | busy = idle\nset s : 0..3 = {}\naction go(k in st): count(j in st: st[j] == busy) != 2 => next.st[k] == busy\naction add(k in s): forall(j in s: not s[j]) => next.s[k]\nforbid count(j in st: st[j] == busy) == 2 and exists(j in s: s[j])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#15",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--full-trace",
+    "{TMP}/nested.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : 0..3 -> bool = false\naction shift: count(j in m: m[j]) <= 4 => not next.m[0] and next.m[1] == m[0] and next.m[2] == m[1] and next.m[3] == m[2]\ninvariant exists(j in m: not m[j]) and not m[3]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nset s : a | b = {}\naction add(k in s): not s[k] => next.s[k]\naction drop(k in s): s[k] => not next.s[k]\neventually forall(k in s: s[k])\n"
+    },
+    "nested.xry": {
+     "text": "mode bmc\nsteps 3\nset s : 0..2 = {0}\nmap n : 0..2 -> 0..2 = 0\naction up(k in n): forall(j in s: s[j] -> n[j] <= n[k]) and n[k] < 2 => next.n[k] == n[k] + 1\nforbid exists(j in s: exists(i in n: s[j] and n[i] == 2 and count(h in n: n[h] > 0) == 1))\n"
+    },
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 4\nmap st : a | b | c | d -> idle | busy = idle\nset s : 0..3 = {}\naction go(k in st): count(j in st: st[j] == busy) != 2 => next.st[k] == busy\naction add(k in s): forall(j in s: not s[j]) => next.s[k]\nforbid count(j in st: st[j] == busy) == 2 and exists(j in s: s[j])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#16",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "{TMP}/nested.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "cti.xry": {
+     "text": "mode induction\nsteps 1\nmap m : 0..3 -> bool = false\naction shift: count(j in m: m[j]) <= 4 => not next.m[0] and next.m[1] == m[0] and next.m[2] == m[1] and next.m[3] == m[2]\ninvariant exists(j in m: not m[j]) and not m[3]\n"
+    },
+    "lasso.xry": {
+     "text": "mode ltl\nsteps 3\nset s : a | b = {}\naction add(k in s): not s[k] => next.s[k]\naction drop(k in s): s[k] => not next.s[k]\neventually forall(k in s: s[k])\n"
+    },
+    "nested.xry": {
+     "text": "mode bmc\nsteps 3\nset s : 0..2 = {0}\nmap n : 0..2 -> 0..2 = 0\naction up(k in n): forall(j in s: s[j] -> n[j] <= n[k]) and n[k] < 2 => next.n[k] == n[k] + 1\nforbid exists(j in s: exists(i in n: s[j] and n[i] == 2 and count(h in n: n[h] > 0) == 1))\n"
+    },
+    "review.xry": {
+     "text": "mode bmc\nsteps 1\nmap m : a | b -> bool = false\naction t: true => count(k in m: next.m[k]) >= 0\nforbid m[a]\n"
+    },
+    "verified.xry": {
+     "text": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\naction lock(k in locked): count(j in locked: locked[j]) == 0 => next.locked[k]\naction unlock(k in locked): locked[k] => not next.locked[k]\naction reset: exists(j in locked: locked[j]) => forall(j in locked: not next.locked[j])\ninvariant count(j in locked: locked[j]) <= 1\n"
+    },
+    "violation.xry": {
+     "text": "mode bmc\nsteps 4\nmap st : a | b | c | d -> idle | busy = idle\nset s : 0..3 = {}\naction go(k in st): count(j in st: st[j] == busy) != 2 => next.st[k] == busy\naction add(k in s): forall(j in s: not s[j]) => next.s[k]\nforbid count(j in st: st[j] == busy) == 2 and exists(j in s: s[j])\n"
+    }
+   },
+   "id": "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#17",
+   "stdin": null
+  }
+ ],
+ "corpus": "quantifiers",
+ "excluded": {},
+ "source": "recorded in Phase 1a (by tests/golden/record_corpus.py, removed in Phase 1b) from test_rust_xiryu_cli_parity.XryQuantifierCliParityTest"
+}

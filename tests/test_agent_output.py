@@ -67,7 +67,7 @@ VACUOUS_BMC = "mode bmc\nsteps 1\nvar a\ninit a\nrule not a\nforbid a\n"
 VERIFIED_LTL = "mode ltl\nsteps 2\nvar done\ninit not done\naction finish: not done => next.done\naction stay: done => next.done\nweak_fair finish\neventually done\n"
 VERIFIED_LTLC = VERIFIED_LTL.replace("mode ltl\n", "mode ltl_complete\n")
 VACUOUS_FAIR = "mode ltl\nsteps 2\nvar a\ninit not a\naction go: not a => next.a\neventually a\n"
-INCOMPLETE_LTLC = (  # from test_encoder_differential: strong_fair grant at steps 3 is INCONCLUSIVE
+INCOMPLETE_LTLC = (  # from the former test_encoder_differential: strong_fair grant at steps 3 is INCONCLUSIVE
     "mode ltl_complete\nsteps 3\nvar r\nvar g\ninit not r and not g\n"
     "action req_on:  not r and not g => next.r\naction req_off: r and not g => not next.r\n"
     "action grant:   r and not g => next.g\naction done:    g => true\nstrong_fair grant\neventually g\n"

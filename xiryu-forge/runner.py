@@ -15,11 +15,43 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _EXE = ".exe" if sys.platform == "win32" else ""
 
 
+# `XIRYU_*` tool variables whose `~user` prefix could not be expanded: str(path) -> variable name. Resolved at
+# import time (KERNEL_BIN / TT_BIN), before the error classes exist, so the error is raised where the path is
+# used (`check_env_path`), never as a traceback and never by treating `~user/...` as a relative path.
+_UNEXPANDABLE_ENV: dict[str, str] = {}
+
+
+def env_path(value: str, var: str) -> Path:
+    """The path the tool variable `var` names, `~` expanded and resolved where possible. A `~user` that cannot
+    be expanded is recorded, and `check_env_path` refuses it (a configuration error naming `var`, exit 2); a
+    path that cannot be resolved (a symlink loop) is kept as given for the missing-binary check."""
+    p = Path(value)
+    try:
+        p = p.expanduser()
+    except RuntimeError:
+        _UNEXPANDABLE_ENV[str(p)] = var
+        return p
+    try:
+        return p.resolve()
+    except (OSError, RuntimeError):
+        return p
+
+
+def check_env_path(bin_path: Path) -> None:
+    """Refuse a tool path whose `~user` prefix could not be expanded (`env_path`)."""
+    var = _UNEXPANDABLE_ENV.get(str(bin_path))
+    if var is not None:
+        raise ToolError(
+            f"{var}={str(bin_path)!r}: cannot expand its `~user` prefix (no such user or home directory); "
+            f"set {var} to an absolute path"
+        )
+
+
 def _resolve_default_kernel(env_var: str, bin_name: str) -> Path:
     """Resolve kernel binary: explicit env override > newer executable of release/debug > debug."""
     env_val = os.environ.get(env_var, "").strip()
     if env_val:
-        return Path(env_val).expanduser().resolve()
+        return env_path(env_val, env_var)
     exe_name = bin_name if (not _EXE or bin_name.endswith(_EXE)) else f"{bin_name}{_EXE}"
     release_bin = _REPO_ROOT / "xiryu-kernel/target/release" / exe_name
     debug_bin = _REPO_ROOT / "xiryu-kernel/target/debug" / exe_name
@@ -127,6 +159,7 @@ def _require_kernel(bin_path: Path, tool: str) -> str:
     """The kernel's path, after it answered `--protocol` with the expected line (once per
     run). Raised before any certificate or proof is given to it, so no verdict is ever read
     from a binary that does not speak the current protocol."""
+    check_env_path(bin_path)
     if not (bin_path.is_file() and os.access(bin_path, os.X_OK)):
         raise ToolNotFoundError(
             f"kernel binary not built: {bin_path} (run `cd xiryu-kernel && cargo build`)"
@@ -664,23 +697,27 @@ def print_check_result(res: VerifyResult, full_trace: bool = False) -> int:
     the last line is always the one-line scope contract (`[xiryu] Scope: ...; unmodeled: ...`)."""
     import agent_output
 
-    print(f"[xiryu] Result: {res.status}")
+    # Everything is formatted before anything is printed (Issue #137): a trace that cannot be formatted is an
+    # error of this spec, and no `[xiryu] Result:` line may precede it (a multi-spec run goes on with the next).
+    lines = [f"[xiryu] Result: {res.status}"]
     if res.trace:
         if res.status == "INCONCLUSIVE":
             title = COMPLETENESS_TITLE if res.phase == "ltl_completeness" else CTI_TITLE
         else:
             title = "Counterexample Trace:"
         try:
-            print(agent_output.format_trace(res.public_trace(), res.loop_start, title, full=full_trace))
+            lines.append(agent_output.format_trace(res.public_trace(), res.loop_start, title, full=full_trace))
         except agent_output.DiffError as e:
             raise XiryuError(str(e)) from e
     if res.detail:
-        print(f"[xiryu] Detail: {res.detail}")
+        lines.append(f"[xiryu] Detail: {res.detail}")
     scope, unmodeled = agent_output.scope_contract(
         res.status, res.mode, res.steps, res.phase, len(res.trace) if res.trace else None
     )
-    print(agent_output.scope_line(scope, unmodeled))
-    return CHECK_EXIT_CODES[res.status]
+    lines.append(agent_output.scope_line(scope, unmodeled))
+    code = CHECK_EXIT_CODES[res.status]
+    print("\n".join(lines))
+    return code
 
 
 _REAL_DIMACS = _dimacs

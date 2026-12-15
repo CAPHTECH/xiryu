@@ -1,0 +1,692 @@
+{
+ "cases": {
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#0": {
+   "level": "tagged",
+   "rc": 0,
+   "tagged": [
+    "[structure] Spec: <TMP>/locks.xry",
+    "[structure] coverage: HOLE (witness s0 [unreachable from init] = {\"busy\": true, \"locked[alice]\": false, \"locked[bob]\": false, \"locked[carol]\": false}); 0 reachable deadlocks (4 state(s) explored)",
+    "[structure] determinism: CONFLICTS/NON-DETERMINISM FOUND (0 non-deterministic, 12 conflict(s)) (actions=6, disjoint=3, confluent_overlap=0, conflicts=12)",
+    "[structure] idempotence: ALL IDEMPOTENT (stutter=0, dedup_guarded=6, non_idempotent=0)",
+    "[structure] commutativity: 6 NON-COMMUTATIVE (commutes=6, diamond_safe=3, non_commutative=6)",
+    "[structure] scc: reachable_states=4, scc_count=1, bottom_sccs=1, deadlocks=0, trap_sccs=0",
+    "[structure] Result: PASS"
+   ],
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#1": {
+   "level": "tagged",
+   "rc": 1,
+   "tagged": [
+    "[structure] Spec: <TMP>/locks.xry",
+    "[structure] coverage: HOLE (witness s0 [unreachable from init] = {\"busy\": true, \"locked[alice]\": false, \"locked[bob]\": false, \"locked[carol]\": false}); 0 reachable deadlocks (4 state(s) explored)",
+    "[structure] determinism: CONFLICTS/NON-DETERMINISM FOUND (0 non-deterministic, 12 conflict(s)) (actions=6, disjoint=3, confluent_overlap=0, conflicts=12)",
+    "[structure] idempotence: ALL IDEMPOTENT (stutter=0, dedup_guarded=6, non_idempotent=0)",
+    "[structure] commutativity: 6 NON-COMMUTATIVE (commutes=6, diamond_safe=3, non_commutative=6)",
+    "[structure] scc: reachable_states=4, scc_count=1, bottom_sccs=1, deadlocks=0, trap_sccs=0",
+    "[structure] Result: FAIL"
+   ],
+   "verdict": [
+    "[structure] Result: FAIL"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#10": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: unknown action 'lock(alice,bob)' in --actions (declared: lock(alice), lock(bob), lock(carol), unlock(alice), unlock(bob), unlock(carol))\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#11": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: invalid --actions entry 'lock(alice': unbalanced brackets\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#12": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: invalid --actions entry 'lock(alice))': unbalanced brackets\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#13": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: invalid --actions entry 'lock(alice),,unlock(bob)': action names must be non-empty\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#14": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: --symmetry: unknown state variable '@0.0'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#15": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: --symmetry: unknown state variable 'locked[alice,bob]'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#16": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: invalid --symmetry spec 'locked[alice:locked[bob]': unbalanced brackets\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#17": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: --symmetry: unknown state variable 'locked[zed]'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#18": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: --terminal: '@0.0' is an internal name and cannot be written in an expression; write a map cell as `m[key]`\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#19": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: line 1: Key 'zed' in 'locked[zed]' is not a key of map 'locked'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#2": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[structure] Spec: <TMP>/locks.xry\n[structure] commutativity: 1 NON-COMMUTATIVE (commutes=0, diamond_safe=0, non_commutative=1)\n  pair (lock(alice), unlock(bob)): NON-COMMUTATIVE (divergent state: witness s0 [unreachable from init] = {\"busy\": false, \"locked[alice]\": false, \"locked[bob]\": true, \"locked[carol]\": true}: lock(alice);unlock(bob) -> {\"busy\": true, \"locked[alice]\": true, \"locked[bob]\": true, \"locked[carol]\": true} -> {\"busy\": false, \"locked[alice]\": true, \"locked[bob]\": false, \"locked[carol]\": true} vs unlock(bob);lock(alice) -> {\"busy\": false, \"locked[alice]\": false, \"locked[bob]\": false, \"locked[carol]\": true} -> {\"busy\": true, \"locked[alice]\": true, \"locked[bob]\": false, \"locked[carol]\": true})\n[structure] Result: PASS\n",
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#20": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: line 1: Arithmetic/ordered comparison is only supported on `int` variables, not bool 'locked[alice]'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#21": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: line 1: Expected expression, got end of line\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#22": {
+   "level": "tagged",
+   "rc": 0,
+   "tagged": [
+    "[structure] Spec: <TMP>/mixed.xry",
+    "[structure] coverage: HOLE (witness s0 [unreachable from init] = {\"c[-1]\": 2, \"c[0]\": 2, \"c[1]\": 2, \"e[-1]\": \"lo\", \"e[0]\": \"lo\", \"e[1]\": \"lo\", \"flag\": true, \"s[a]\": false, \"s[b]\": false}); REACHABLE DEADLOCK (1 state(s); first witness = {\"c[-1]\": 2, \"c[0]\": 2, \"c[1]\": 2, \"e[-1]\": \"hi\", \"e[0]\": \"hi\", \"e[1]\": \"hi\", \"flag\": true, \"s[a]\": false, \"s[b]\": false})",
+    "[structure] determinism: CONFLICTS/NON-DETERMINISM FOUND (0 non-deterministic, 15 conflict(s)) (actions=6, disjoint=0, confluent_overlap=0, conflicts=15)",
+    "[structure] idempotence: 3 NON-IDEMPOTENT (stutter=0, dedup_guarded=3, non_idempotent=3)",
+    "[structure] commutativity: ALL COMMUTE (commutes=15, diamond_safe=0, non_commutative=0)",
+    "[structure] scc: reachable_states=108, scc_count=108, bottom_sccs=1, deadlocks=1, trap_sccs=1",
+    "[structure] Result: PASS"
+   ],
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#23": {
+   "level": "tagged",
+   "rc": 0,
+   "tagged": [
+    "[structure] Spec: <TMP>/mixed.xry",
+    "[structure] coverage: HOLE (witness s0 [unreachable from init] = {\"c[-1]\": 2, \"c[0]\": 2, \"c[1]\": 2, \"e[-1]\": \"lo\", \"e[0]\": \"lo\", \"e[1]\": \"lo\", \"flag\": true, \"s[a]\": false, \"s[b]\": false}); REACHABLE DEADLOCK (1 state(s); first witness = {\"c[-1]\": 2, \"c[0]\": 2, \"c[1]\": 2, \"e[-1]\": \"hi\", \"e[0]\": \"hi\", \"e[1]\": \"hi\", \"flag\": true, \"s[a]\": false, \"s[b]\": false})",
+    "[structure] determinism: CONFLICTS/NON-DETERMINISM FOUND (0 non-deterministic, 3 conflict(s)) (actions=3, disjoint=0, confluent_overlap=0, conflicts=3)",
+    "[structure] idempotence: 1 NON-IDEMPOTENT (stutter=0, dedup_guarded=2, non_idempotent=1)",
+    "[structure] commutativity: ALL COMMUTE (commutes=3, diamond_safe=0, non_commutative=0)",
+    "[structure] scc: reachable_states=108, scc_count=108, bottom_sccs=1, deadlocks=1, trap_sccs=1",
+    "[structure] Result: PASS"
+   ],
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#24": {
+   "level": "rc",
+   "rc": 1,
+   "verdict": [
+    "[structure] Result: FAIL"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#25": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[structure] Spec: <TMP>/mixed.xry\n[structure] symmetry: ASYMMETRIC: s[a]:s[b] (component Init: s = {\"c[-1]\": 0, \"c[0]\": 0, \"c[1]\": 0, \"e[-1]\": \"lo\", \"e[0]\": \"lo\", \"e[1]\": \"lo\", \"flag\": false, \"s[a]\": true, \"s[b]\": false}, sigma(s) = {\"c[-1]\": 0, \"c[0]\": 0, \"c[1]\": 0, \"e[-1]\": \"lo\", \"e[0]\": \"lo\", \"e[1]\": \"lo\", \"flag\": false, \"s[a]\": false, \"s[b]\": true})\n[structure] Result: FAIL\n",
+   "verdict": [
+    "[structure] Result: FAIL"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#26": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[structure] Spec: <TMP>/mixed.xry\n[structure] symmetry: ASYMMETRIC: c[ -1 ]:c[1] (component Trans: s = {\"c[-1]\": 0, \"c[0]\": 0, \"c[1]\": 2, \"e[-1]\": \"lo\", \"e[0]\": \"lo\", \"e[1]\": \"lo\", \"flag\": false, \"s[a]\": false, \"s[b]\": false} -> s' = {\"c[-1]\": 1, \"c[0]\": 0, \"c[1]\": 2, \"e[-1]\": \"hi\", \"e[0]\": \"lo\", \"e[1]\": \"lo\", \"flag\": false, \"s[a]\": false, \"s[b]\": false}, sigma(s) = {\"c[-1]\": 2, \"c[0]\": 0, \"c[1]\": 0, \"e[-1]\": \"lo\", \"e[0]\": \"lo\", \"e[1]\": \"lo\", \"flag\": false, \"s[a]\": false, \"s[b]\": false} -> sigma(s') = {\"c[-1]\": 2, \"c[0]\": 0, \"c[1]\": 1, \"e[-1]\": \"hi\", \"e[0]\": \"lo\", \"e[1]\": \"lo\", \"flag\": false, \"s[a]\": false, \"s[b]\": false})\n[structure] Result: FAIL\n",
+   "verdict": [
+    "[structure] Result: FAIL"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#27": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: unknown action 'inc(-01)' in --actions (declared: inc(-1), inc(0), inc(1), drop(a), drop(b), raise)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#28": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: --symmetry: unknown state variable 'c[-01]'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#29": {
+   "level": "tagged",
+   "rc": 0,
+   "tagged": [
+    "[structure] Spec: <TMP>/ltl.xry",
+    "[structure] coverage: COVERED (1-state DRAT-certified); 0 reachable deadlocks (4 state(s) explored)",
+    "[structure] determinism: CONFLICTS/NON-DETERMINISM FOUND (0 non-deterministic, 1 conflict(s)) (actions=2, disjoint=0, confluent_overlap=0, conflicts=1)",
+    "[structure] idempotence: 2 NON-IDEMPOTENT (stutter=0, dedup_guarded=0, non_idempotent=2)",
+    "[structure] commutativity: ALL COMMUTE (commutes=1, diamond_safe=0, non_commutative=0)",
+    "[structure] scc: reachable_states=4, scc_count=1, bottom_sccs=1, deadlocks=0, trap_sccs=0",
+    "[structure] Result: PASS"
+   ],
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#3": {
+   "level": "tagged",
+   "rc": 0,
+   "tagged": [
+    "[structure] Spec: <TMP>/locks.xry",
+    "[structure] determinism: CONFLICTS/NON-DETERMINISM FOUND (0 non-deterministic, 1 conflict(s)) (actions=2, disjoint=0, confluent_overlap=0, conflicts=1)",
+    "[structure] Result: PASS"
+   ],
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#30": {
+   "level": "rc",
+   "rc": 1,
+   "verdict": [
+    "[structure] Result: FAIL"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#31": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[structure] Spec: <TMP>/next.xry\n[structure] scc: reachable_states=648, scc_count=648, bottom_sccs=1, deadlocks=0, trap_sccs=0\n[structure] Result: PASS\n",
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#32": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[structure] Spec: <TMP>/next.xry\n[structure] symmetry: SYMMETRIC: m[next_key]:m[nextx] (1-step DRAT equivariant)\n[structure] symmetry: SYMMETRIC: m[next_key]:m[b],c[-1]:c[0],n[nextq]:n[nexty] (1-step DRAT equivariant)\n[structure] Result: PASS\n",
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#33": {
+   "level": "tagged",
+   "rc": 0,
+   "tagged": [
+    "[structure] Spec: <TMP>/next.xry",
+    "[structure] coverage: COVERED (1-state DRAT-certified); 0 reachable deadlocks (648 state(s) explored)",
+    "[structure] determinism: CONFLICTS/NON-DETERMINISM FOUND (0 non-deterministic, 3 conflict(s)) (actions=3, disjoint=0, confluent_overlap=0, conflicts=3)",
+    "[structure] idempotence: 2 NON-IDEMPOTENT (stutter=1, dedup_guarded=0, non_idempotent=2)",
+    "[structure] commutativity: ALL COMMUTE (commutes=3, diamond_safe=0, non_commutative=0)",
+    "[structure] scc: reachable_states=648, scc_count=648, bottom_sccs=1, deadlocks=0, trap_sccs=1",
+    "[structure] Result: PASS"
+   ],
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#34": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: line 1: `next.` is only allowed in `trans`, `action` effect, or fairness (not in `--monotone`)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#35": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: line 1: `next.` is only allowed in `trans`, `action` effect, or fairness (not in `--monotone`)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#36": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: line 1: `next.` is only allowed in `trans`, `action` effect, or fairness (not in `--terminal`)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#37": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: line 1: Arithmetic/ordered comparison is only supported on `int` variables, not bool 'm[next_key]'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#38": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: line 1: Expected expression, got end of line\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#39": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: line 1: Expected expression, got end of line\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#4": {
+   "level": "rc",
+   "rc": 1,
+   "verdict": [
+    "[structure] Result: FAIL"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#40": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: line 1: Arithmetic/ordered comparison is only supported on `int` variables, not bool 'm[next_key]'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#5": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[structure] Spec: <TMP>/locks.xry\n[structure] conserve: CONSERVED: 0 (1-step inductive DRAT)\n[structure] monotone: VIOLATION (monotone): locked[alice] (action unlock(alice): true -> false; s0 = {\"busy\": false, \"locked[alice]\": true, \"locked[bob]\": false, \"locked[carol]\": false}, s1 = {\"busy\": false, \"locked[alice]\": false, \"locked[bob]\": false, \"locked[carol]\": false})\n[structure] Result: FAIL\n",
+   "verdict": [
+    "[structure] Result: FAIL"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#6": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[structure] Spec: <TMP>/locks.xry\n[structure] scc: reachable_states=4, scc_count=1, bottom_sccs=1, deadlocks=0, trap_sccs=1\n  TRAP SCC (4-state absorbing livelock cycle): [{\"busy\": false, \"locked[alice]\": false, \"locked[bob]\": false, \"locked[carol]\": false}, {\"busy\": true, \"locked[alice]\": true, \"locked[bob]\": false, \"locked[carol]\": false}, {\"busy\": true, \"locked[alice]\": false, \"locked[bob]\": true, \"locked[carol]\": false}, ... (+1 more)]\n[structure] Result: PASS\n",
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#7": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: --symmetry: unknown state variable 'locked[ carol ]'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#8": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: unknown action 'lock(zed)' in --actions (declared: lock(alice), lock(bob), lock(carol), unlock(alice), unlock(bob), unlock(carol))\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#9": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: unknown action '@a0.0' in --actions (declared: lock(alice), lock(bob), lock(carol), unlock(alice), unlock(bob), unlock(carol))\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_every_spec_error_is_identical#0": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "",
+   "stdout": "=== <TMP>/e000.xry ===\n[xiryu] SPEC ERROR: e000.xry:3: duplicate key 'a': 'map m : a | a -> bool'\n=== <TMP>/e001.xry ===\n[xiryu] SPEC ERROR: e001.xry:3: `map` needs the form `map <name> : <keys> -> <values> [= <default>]`: 'map m : a | b'\n=== <TMP>/e002.xry ===\n[xiryu] SPEC ERROR: e002.xry:3: duplicate value 'x': 'map m : a | b -> x | x'\n=== <TMP>/e003.xry ===\n[xiryu] SPEC ERROR: e003.xry:4: 'm' is already declared ('map m : a -> bool'); each var/enum/int name may be declared once\n=== <TMP>/e004.xry ===\n[xiryu] SPEC ERROR: e004.xry:4: 'm' is already declared as a map or set ('var m')\n=== <TMP>/e005.xry ===\n[xiryu] SPEC ERROR: e005.xry:4: 'm' is already declared as a map or set ('set m : a')\n=== <TMP>/e006.xry ===\n[xiryu] SPEC ERROR: e006.xry:3: 'true' is a reserved word and cannot be a key: 'map m : a | true -> bool'\n=== <TMP>/e007.xry ===\n[xiryu] SPEC ERROR: e007.xry:3: default of bool map 'm' must be `true` or `false`: 'map m : a -> bool = maybe'\n=== <TMP>/e008.xry ===\n[xiryu] SPEC ERROR: e008.xry:3: default '4' is not a value of map 'm' (0..3): 'map m : a -> 0..3 = 4'\n=== <TMP>/e009.xry ===\n[xiryu] SPEC ERROR: e009.xry:3: default 'z' is not a value of map 'm' (x | y): 'map m : a -> x | y = z'\n=== <TMP>/e010.xry ===\n[xiryu] SPEC ERROR: e010.xry:3: Key 'c' in 's = {c}' is not a key of map 's'\n=== <TMP>/e011.xry ===\n[xiryu] SPEC ERROR: e011.xry:3: duplicate element 'a' in `set` default: 'set s : a | b = {a, a}'\n=== <TMP>/e012.xry ===\n[xiryu] SPEC ERROR: e012.xry:3: `set` default must be a literal `{k1, k2}`: 'set s : a | b = a'\n=== <TMP>/e013.xry ===\n[xiryu] SPEC ERROR: e013.xry:3: Invalid element '' in `set` default: 'set s : a | b = {a,}'\n=== <TMP>/e014.xry ===\n[xiryu] SPEC ERROR: e014.xry:3: duplicate element '01' in `set` default: 'set s : 0..2 = {+1, 01}'\n=== <TMP>/e015.xry ===\n[xiryu] SPEC ERROR: e015.xry:3: map 'm' needs 33521664 value-exclusivity clauses per step (64 keys x 1024 values); at most 523776 are allowed: 'map m : 0..63 -> 0..1023'\n=== <TMP>/e016.xry ===\n[xiryu] SPEC ERROR: e016.xry:3: `map` needs the form `map <name> : <keys> -> <values> [= <default>]`: 'map m : a -> bool ='\n=== <TMP>/e017.xry ===\n[xiryu] SPEC ERROR: e017.xry:3: Invalid name '1m' in 'map 1m : a -> bool' (use letters, digits and _)\n=== <TMP>/e018.xry ===\n[xiryu] SPEC ERROR: e018.xry:3: Invalid key '\u00e9' in 'map m : a | \u00e9 -> bool'\n=== <TMP>/e019.xry ===\n[xiryu] SPEC ERROR: e019.xry:3: default '99999999999999999999999' is not a value of map 'm' (0..3): 'map m : a -> 0..3 = 99999999999999999999999'\n=== <TMP>/e020.xry ===\n[xiryu] SPEC ERROR: e020.xry:3: key range '-512..512' has 1025 values; at most 1024 are allowed: 'map m : -512..512 -> bool'\n=== <TMP>/e021.xry ===\n[xiryu] SPEC ERROR: e021.xry:3: key range '3..1' is empty (lo > hi): 'map m : 3..1 -> bool'\n=== <TMP>/e022.xry ===\n[xiryu] SPEC ERROR: e022.xry:3: key range endpoint 9223372036854775808 does not fit in a signed 64-bit integer: 'map m : 9223372036854775807..9223372036854775808 -> bool'\n=== <TMP>/e023.xry ===\n[xiryu] SPEC ERROR: e023.xry:3: key range endpoint -9223372036854775809 does not fit in a signed 64-bit integer: 'map m : -9223372036854775809..-9223372036854775808 -> bool'\n=== <TMP>/e024.xry ===\n[xiryu] SPEC ERROR: e024.xry:3: key range endpoint -9223372036854775809 does not fit in a signed 64-bit integer: 'map m : -00009223372036854775809..1 -> bool'\n=== <TMP>/e025.xry ===\n[xiryu] SPEC ERROR: e025.xry:3: key range endpoint 99999999999999999999999999999999999999999 does not fit in a signed 64-bit integer: 'map m : 99999999999999999999999999999999999999999..1 -> bool'\n=== <TMP>/e026.xry ===\n[xiryu] SPEC ERROR: e026.xry:3: Invalid key range '1..x' in 'map m : 1..x -> bool'\n=== <TMP>/e027.xry ===\n[xiryu] SPEC ERROR: e027.xry:3: Invalid key range '\u0661..3' in 'map m : \u0661..3 -> bool'\n=== <TMP>/e028.xry ===\n[xiryu] SPEC ERROR: e028.xry:3: value range '-2..1022' has 1025 values; at most 1024 are allowed: 'map m : 0..1 -> -2..1022'\n=== <TMP>/e029.xry ===\n[xiryu] SPEC ERROR: e029.xry:4: Key 'c' in 'm[c]' is not a key of map 'm'\n=== <TMP>/e030.xry ===\n[xiryu] SPEC ERROR: e030.xry:4: Key '4' in 'm[4]' is out of range for map 'm' (0..3)\n=== <TMP>/e031.xry ===\n[xiryu] SPEC ERROR: e031.xry:4: Key 'x' in 'm[x]' is not an integer key of map 'm'\n=== <TMP>/e032.xry ===\n[xiryu] SPEC ERROR: e032.xry:5: Ambiguous key 'a' in 'm[a]': it is a key of map 'm' and also a declared name\n=== <TMP>/e033.xry ===\n[xiryu] SPEC ERROR: e033.xry:4: Map 'm' needs a key here: write `m[k]` (in 'm')\n=== <TMP>/e034.xry ===\n[xiryu] SPEC ERROR: e034.xry:4: 'x' is not a map, so 'x[a]' cannot index it\n=== <TMP>/e035.xry ===\n[xiryu] SPEC ERROR: e035.xry:3: Undeclared map 'y' in 'y[a]'\n=== <TMP>/e036.xry ===\n[xiryu] SPEC ERROR: e036.xry:4: Invalid map key in 'm[a b]': write `m[k]` with one constant key or the action's parameter\n=== <TMP>/e037.xry ===\n[xiryu] SPEC ERROR: e037.xry:4: Unexpected character '[' after 'm[a]' in expression 'm[a][a]'\n=== <TMP>/e038.xry ===\n[xiryu] SPEC ERROR: e038.xry:4: 'm[a]' is an enum/int; compare it with a value (`m[a]==v` / `m[a]!=v`) in 'm[a]'\n=== <TMP>/e039.xry ===\n[xiryu] SPEC ERROR: e039.xry:4: Invalid map key in 'm[a': write `m[k]` with one constant key or the action's parameter\n=== <TMP>/e040.xry ===\n[xiryu] SPEC ERROR: e040.xry:4: Unexpected token starting at '[a]' in 'm [a]'\n=== <TMP>/e041.xry ===\n[xiryu] SPEC ERROR: e041.xry:4: Out-of-range integer comparison 'm[a]==7': '7' is not a declared value of int 'm[a]' (0..3)\n=== <TMP>/e042.xry ===\n[xiryu] SPEC ERROR: e042.xry:5: Cannot compare enum 'm[a]' (x | y) with enum 'n[a]' (x | z): enum value sets do not match in 'm[a]==n[a]'\n=== <TMP>/e043.xry ===\n[xiryu] SPEC ERROR: e043.xry:5: Map 'm' needs a key here: write `m[k]` (in 'v==m')\n=== <TMP>/e044.xry ===\n[xiryu] SPEC ERROR: e044.xry:4: Conflicting `unchanged` and `havoc` for variable 'm[a]' in `action x effect`\n=== <TMP>/e045.xry ===\n[xiryu] SPEC ERROR: e045.xry:4: Write variable name without `next.` inside `unchanged(...)`: 'next.m[a]'\n=== <TMP>/e046.xry ===\n[xiryu] SPEC ERROR: e046.xry:5: '@0.0' is an internal name and cannot be written in a spec; write a map cell as `m[key]`\n=== <TMP>/e047.xry ===\n[xiryu] SPEC ERROR: e047.xry:5: Parameter 'k' of action 'x' is a declared variable or map; choose another name\n=== <TMP>/e048.xry ===\n[xiryu] SPEC ERROR: e048.xry:4: Parameter 'k' of action 'x' is a key of map 'm'; choose another name\n=== <TMP>/e049.xry ===\n[xiryu] SPEC ERROR: e049.xry:5: Parameter 'k' of action 'x' is an enum value; choose another name\n=== <TMP>/e050.xry ===\n[xiryu] SPEC ERROR: e050.xry:4: Parameter 'not' of action 'x' is a reserved word; choose another name\n=== <TMP>/e051.xry ===\n[xiryu] SPEC ERROR: e051.xry:5: Parameter 'y' of action 'x' is an action name; choose another name\n=== <TMP>/e052.xry ===\n[xiryu] SPEC ERROR: e052.xry:4: Indexed action 'x' ranges over 'q', which is not a declared map or set\n=== <TMP>/e053.xry ===\n[xiryu] SPEC ERROR: e053.xry:4: Indexed action 'x' must have exactly one parameter `(k in m)`: 'action x(k in m, j in m): true => true'\n=== <TMP>/e054.xry ===\n[xiryu] SPEC ERROR: e054.xry:4: Indexed action parameter must have the form `k in m`: 'action x(k): true => true'\n=== <TMP>/e055.xry ===\n[xiryu] SPEC ERROR: e055.xry:5: Parameter 'k' ranges over the keys of map 'm'; map 'n' has different keys, so 'next.n[k]' is not allowed\n=== <TMP>/e056.xry ===\n[xiryu] SPEC ERROR: e056.xry:5: Parameter 'k' ranges over the keys of map 'm'; map 'n' has different keys, so 'next.n[k]' is not allowed\n=== <TMP>/e057.xry ===\n[xiryu] SPEC ERROR: e057.xry:5: Action 'x' is already declared\n=== <TMP>/e058.xry ===\n[xiryu] SPEC ERROR: e058.xry:4: 'm[a]' is an enum/int; compare it with a value (`m[a]==v` / `m[a]!=v`) in 'm[a]'\n=== <TMP>/e059.xry ===\n[xiryu] SPEC ERROR: the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=0 value exclusivity, F=0 frames, A=13104641 action exclusivity, B=0 guards/effects/trans/rules)\n=== <TMP>/e060.xry ===\n[xiryu] SPEC ERROR: the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=0 value exclusivity, F=0 frames, A=523777 action exclusivity, B=0 guards/effects/trans/rules)\n=== <TMP>/e061.xry ===\n[xiryu] SPEC ERROR: the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=0 value exclusivity, F=217686 frames, A=32641 action exclusivity, B=424 guards/effects/trans/rules)\n=== <TMP>/e062.xry ===\n[xiryu] SPEC ERROR: the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=4096 value exclusivity, F=0 frames, A=4717057 action exclusivity, B=0 guards/effects/trans/rules)\n=== <TMP>/e063.xry ===\n[xiryu] SPEC ERROR: the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=4190216 value exclusivity, F=0 frames, A=0 action exclusivity, B=0 guards/effects/trans/rules)\n=== <TMP>/e064.xry ===\n[xiryu] SPEC ERROR: the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=0 value exclusivity, F=0 frames, A=1 action exclusivity, B=250000 guards/effects/trans/rules)\n=== <TMP>/e065.xry ===\n[xiryu] SPEC ERROR: e065.xry:4: '@0.0' is an internal name and cannot be written in a spec; write a map cell as `m[key]`\n=== <TMP>/e066.xry ===\n[xiryu] SPEC ERROR: e066.xry:4: '@0.0' is an internal name and cannot be written in a spec; write a map cell as `m[key]`\n=== <TMP>/e067.xry ===\n[xiryu] SPEC ERROR: e067.xry:4: '@a0.0' is an internal name and cannot be written in a spec; write a map cell as `m[key]`\n=== <TMP>/e068.xry ===\n[xiryu] SPEC ERROR: e068.xry:5: '@a12.34' is an internal name and cannot be written in a spec; write a map cell as `m[key]`\n=== <TMP>/e069.xry ===\n[xiryu] SPEC ERROR: e069.xry:4: Unexpected token starting at '\u00e9[0]' in '\u00e9[0]'\n=== <TMP>/e070.xry ===\n[xiryu] SPEC ERROR: e070.xry:4: Unexpected character '\u00e9' in expression 'a\u00e9[0]'\n=== <TMP>/e071.xry ===\n[xiryu] SPEC ERROR: e071.xry:4: Unexpected character '\u03b1' in expression 'a\u03b1'\n=== <TMP>/e072.xry ===\n[xiryu] SPEC ERROR: e072.xry:4: Key '99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999' in 'm[99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999]' is out of range for map 'm' (0..1)\n=== <TMP>/e073.xry ===\n[xiryu] SPEC ERROR: e073.xry:3: key range endpoint 99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999 does not fit in a signed 64-bit integer: 'set m : 0..99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999'\n=== <TMP>/e074.xry ===\n[xiryu] SPEC ERROR: e074.xry:3: default '9999999999999999999999999999999999999999' is not a value of map 'm' (0..2): 'map m : a -> 0..2 = 9999999999999999999999999999999999999999'\n=== <TMP>/e075.xry ===\n[xiryu] SPEC ERROR: e075.xry:6: `fair` on indexed action 'x' is not supported yet; state a fairness condition over map cells instead (for example `fair m[k]`)\n=== <TMP>/e076.xry ===\n[xiryu] SPEC ERROR: e076.xry:6: `weak_fair` on indexed action 'x' is not supported yet; state a fairness condition over map cells instead (for example `weak_fair m[k]`)\n=== <TMP>/e077.xry ===\n[xiryu] SPEC ERROR: e077.xry:6: `strong_fair` on indexed action 'x' is not supported yet; state a fairness condition over map cells instead (for example `strong_fair m[k]`)\n=== <TMP>/e078.xry ===\n[xiryu] SPEC ERROR: e078.xry:6: `fair` on indexed action 'x' is not supported yet; state a fairness condition over map cells instead (for example `fair m[k]`)\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e000.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e001.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e002.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e003.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e004.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e005.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e006.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e007.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e008.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e009.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e010.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e011.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e012.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e013.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e014.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e015.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e016.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e017.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e018.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e019.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e020.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e021.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e022.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e023.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e024.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e025.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e026.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e027.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e028.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e029.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e030.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e031.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e032.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e033.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e034.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e035.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e036.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e037.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e038.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e039.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e040.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e041.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e042.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e043.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e044.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e045.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e046.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e047.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e048.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e049.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e050.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e051.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e052.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e053.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e054.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e055.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e056.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e057.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e058.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e059.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e060.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e061.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e062.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e063.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e064.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e065.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e066.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e067.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e068.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e069.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e070.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e071.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e072.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e073.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e074.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e075.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e076.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e077.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e078.xry\n",
+   "verdict": [
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e000.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e001.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e002.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e003.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e004.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e005.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e006.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e007.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e008.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e009.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e010.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e011.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e012.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e013.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e014.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e015.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e016.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e017.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e018.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e019.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e020.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e021.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e022.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e023.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e024.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e025.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e026.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e027.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e028.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e029.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e030.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e031.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e032.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e033.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e034.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e035.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e036.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e037.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e038.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e039.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e040.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e041.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e042.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e043.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e044.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e045.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e046.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e047.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e048.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e049.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e050.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e051.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e052.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e053.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e054.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e055.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e056.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e057.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e058.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e059.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e060.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e061.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e062.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e063.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e064.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e065.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e066.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e067.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e068.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e069.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e070.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e071.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e072.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e073.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e074.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e075.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e076.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e077.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/e078.xry"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_every_spec_error_is_identical#1": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: e000.xry:3: duplicate key 'a': 'map m : a | a -> bool'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_every_spec_error_is_identical#2": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: e021.xry:3: key range '3..1' is empty (lo > hi): 'map m : 3..1 -> bool'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_every_spec_error_is_identical#3": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: e078.xry:6: `fair` on indexed action 'x' is not supported yet; state a fairness condition over map cells instead (for example `fair m[k]`)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_range_spacing_and_map_name_ambiguity#0": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r0.xry:3: Invalid key range '0 .. 3' in 'map m : 0 .. 3 -> bool'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_range_spacing_and_map_name_ambiguity#1": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r1.xry:3: Invalid value range '0.. 1' in 'map m : 0..1 -> 0.. 1'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_range_spacing_and_map_name_ambiguity#2": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r2.xry:5: Ambiguous identifier 'm' in 's[a]==m': matches both an enum value of 's[a]' and declared map 'm'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#0": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VERIFIED\n[xiryu] Detail: VERIFIED UP TO 4 STEPS (BMC)\n[xiryu] Scope: bounded: runs of <= 4 steps from init (BMC, kernel-certified), not a proof beyond 4 steps; unmodeled: runs longer than 4 steps, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#1": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VERIFIED\n[xiryu] Detail: VERIFIED UP TO 4 STEPS (BMC)\n[xiryu] Scope: bounded: runs of <= 4 steps from init (BMC, kernel-certified), not a proof beyond 4 steps; unmodeled: runs longer than 4 steps, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#10": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace: [diff: Step 0 is the full state, later steps list only changed variables, !v = v became false; --full-trace for full states]\n               Step 0: lo[-9223372036854775808]\n               Step 1: m[9223372036854775807], w[-512]\n[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#11": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace:\n               Step 0: lo[-9223372036854775808]\n               Step 1: m[9223372036854775807], lo[-9223372036854775808], w[-512]\n[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#12": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace:\n               Step 0: m[1]\n[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#13": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace:\n               Step 0: m[1]\n[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#14": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace: [diff: Step 0 is the full state, later steps list only changed variables, !v = v became false; --full-trace for full states]\n               Step 0: st[a]==idle, st[b]==idle, n[-1]==0, n[0]==0, n[1]==0, s[1]\n               Step 1: s[0]\n               Step 2: st[b]==busy, n[0]==1\n               Step 3: st[a]==busy, n[0]==2\n[xiryu] Scope: one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#15": {
+   "level": "tagged",
+   "rc": 3,
+   "tagged": [
+    "[xiryu] Result: INCONCLUSIVE",
+    "[xiryu] Detail: k-induction step failed (k=2): no violation within 1 steps from init (kernel-certified), but no unbounded proof either. The trace above is a counterexample to induction (CTI) and may start from an unreachable state. Add a helper `forbid` that excludes its Step 0, or increase `steps`.",
+    "[xiryu] Scope: not a proof (bounded only): no violation within 1 steps from init (kernel-certified), induction step failed; unmodeled: states first reachable after 1 steps, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: INCONCLUSIVE"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#16": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace: [diff: Step 0 is the full state, later steps list only changed variables, !v = v became false; --full-trace for full states]\n               Step 0: (none)\n  [LOOP START] Step 1: m[b]\n               Step 2: !m[b]\n               Step 3: m[b]\n  ---> Step 3 equals Step 1: Steps 1..2 repeat forever (Liveness violated)\n[xiryu] Scope: one fair 3-step lasso in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#17": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace: [diff: Step 0 is the full state, later steps list only changed variables, !v = v became false; --full-trace for full states]\n               Step 0: lo[-9223372036854775808]\n               Step 1: m[9223372036854775807], w[-512]\n[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#18": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":1,\"results\":[{\"spec\":\"<TMP>/violation.xry\",\"status\":\"VIOLATION\",\"exit_code\":1,\"mode\":\"bmc\",\"steps\":3,\"phase\":\"bmc\",\"detail\":\"\",\"scope\":\"one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked)\",\"unmodeled\":\"whether the implementation can take this run, anything not declared in the spec\",\"trace\":{\"kind\":\"counterexample\",\"format\":\"diff\",\"loop_start\":null,\"initial\":{\"st[a]\":\"idle\",\"st[b]\":\"idle\",\"n[-1]\":0,\"n[0]\":0,\"n[1]\":0,\"s[0]\":false,\"s[1]\":true,\"s[2]\":false},\"changes\":[{\"s[0]\":true},{\"st[b]\":\"busy\",\"n[0]\":1},{\"st[a]\":\"busy\",\"n[0]\":2}]},\"violated\":[{\"positional_id\":\"F1\",\"id\":null,\"kind\":\"forbid\",\"index\":0,\"expr\":\"st[a] == busy and st[b] == busy and s[0]\",\"doc_label\":null,\"ref\":[],\"src\":[],\"file\":\"violation.xry\",\"line\":8,\"witness_trigger_step\":null}],\"hint\":\"fix the guard/effect of the transition into the last step, or the property if the run is legitimate; replay with `trace check --from-cex`\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\""
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#2": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace: [diff: Step 0 is the full state, later steps list only changed variables, !v = v became false; --full-trace for full states]\n               Step 0: st[a]==idle, st[b]==idle, n[-1]==0, n[0]==0, n[1]==0, s[1]\n               Step 1: s[0]\n               Step 2: st[b]==busy, n[0]==1\n               Step 3: st[a]==busy, n[0]==2\n[xiryu] Scope: one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#3": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace:\n               Step 0: st[a]==idle, st[b]==idle, n[-1]==0, n[0]==0, n[1]==0, s[1]\n               Step 1: st[a]==idle, st[b]==idle, n[-1]==0, n[0]==0, n[1]==0, s[0], s[1]\n               Step 2: st[a]==idle, st[b]==busy, n[-1]==0, n[0]==1, n[1]==0, s[0], s[1]\n               Step 3: st[a]==busy, st[b]==busy, n[-1]==0, n[0]==2, n[1]==0, s[0], s[1]\n[xiryu] Scope: one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#4": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VACUOUS\n[xiryu] Detail: init + rule constraints are contradictory (no initial state exists; kernel-certified: VERIFIED (UNSAT)), so VERIFIED would be meaningless\n[xiryu] Scope: not a proof (nothing checked): init + rule/assume admit no initial state; unmodeled: everything: the properties were never evaluated\n",
+   "verdict": [
+    "[xiryu] Result: VACUOUS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#5": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VACUOUS\n[xiryu] Detail: init + rule constraints are contradictory (no initial state exists; kernel-certified: VERIFIED (UNSAT)), so VERIFIED would be meaningless\n[xiryu] Scope: not a proof (nothing checked): init + rule/assume admit no initial state; unmodeled: everything: the properties were never evaluated\n",
+   "verdict": [
+    "[xiryu] Result: VACUOUS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#6": {
+   "level": "tagged",
+   "rc": 3,
+   "tagged": [
+    "[xiryu] Result: INCONCLUSIVE",
+    "[xiryu] Detail: k-induction step failed (k=2): no violation within 1 steps from init (kernel-certified), but no unbounded proof either. The trace above is a counterexample to induction (CTI) and may start from an unreachable state. Add a helper `forbid` that excludes its Step 0, or increase `steps`.",
+    "[xiryu] Scope: not a proof (bounded only): no violation within 1 steps from init (kernel-certified), induction step failed; unmodeled: states first reachable after 1 steps, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: INCONCLUSIVE"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#7": {
+   "level": "tagged",
+   "rc": 3,
+   "tagged": [
+    "[xiryu] Result: INCONCLUSIVE",
+    "[xiryu] Detail: k-induction step failed (k=2): no violation within 1 steps from init (kernel-certified), but no unbounded proof either. The trace above is a counterexample to induction (CTI) and may start from an unreachable state. Add a helper `forbid` that excludes its Step 0, or increase `steps`.",
+    "[xiryu] Scope: not a proof (bounded only): no violation within 1 steps from init (kernel-certified), induction step failed; unmodeled: states first reachable after 1 steps, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: INCONCLUSIVE"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#8": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace: [diff: Step 0 is the full state, later steps list only changed variables, !v = v became false; --full-trace for full states]\n               Step 0: (none)\n  [LOOP START] Step 1: m[b]\n               Step 2: !m[b]\n               Step 3: m[b]\n  ---> Step 3 equals Step 1: Steps 1..2 repeat forever (Liveness violated)\n[xiryu] Scope: one fair 3-step lasso in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#9": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace:\n               Step 0: (none)\n  [LOOP START] Step 1: m[b]\n               Step 2: (none)\n               Step 3: m[b]\n  ---> Step 3 equals Step 1: Steps 1..2 repeat forever (Liveness violated)\n[xiryu] Scope: one fair 3-step lasso in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  }
+ },
+ "corpus": "maps",
+ "updates": [
+  {
+   "added": [],
+   "changed": [
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#0",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#1",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#2",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#22",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#23",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#24",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#25",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#26",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#29",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#3",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#30",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#31",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#32",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#33",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#4",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#5",
+    "test_rust_xiryu_cli_parity.StructureMapsCliParityTest.test_structure_on_map_specs_is_identical#6",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_every_spec_error_is_identical#0",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#0",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#1",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#10",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#11",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#12",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#13",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#14",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#15",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#16",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#17",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#18",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#2",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#3",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#4",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#5",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#6",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#7",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#8",
+    "test_rust_xiryu_cli_parity.XryMapsCliParityTest.test_verdicts_and_public_traces#9"
+   ],
+   "reason": "Issue #137 P1b review: store the verdict lines of every case at every level; both solver runs must agree on them",
+   "removed": []
+  }
+ ]
+}

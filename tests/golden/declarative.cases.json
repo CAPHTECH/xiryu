@@ -1,0 +1,1161 @@
+{
+ "cases": [
+  {
+   "args": [
+    "domain",
+    "check",
+    "cluster"
+   ],
+   "cwd": "{REPO}",
+   "id": "declarative.cluster#gate",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "cluster",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode induction\nsteps 1\npool nodes 3 {\n  healthy: bool = true\n  leader: bool = false\n}\naction drain(n in nodes): n.healthy and not n.leader and count(m in nodes: m.healthy) > 2 => not next(n.healthy)\naction recover(n in nodes): not n.healthy => next(n.healthy)\naction elect(n in nodes): n.healthy and count(m in nodes: m.leader) == 0 => next(n.leader)\naction step_down(n in nodes): n.leader => not next(n.leader)\nassume forall(n in nodes: n.leader -> n.healthy)\nquorum_ready nodes\nno_total_outage nodes\nsingle_leader nodes\n"
+    }
+   },
+   "id": "declarative.cluster#0:cluster_quorum_rolling_verified",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "cluster",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 2\npool nodes 3 {\n  healthy: bool = true\n}\naction drain(n in nodes): n.healthy => not next(n.healthy)\nquorum_ready nodes\n"
+    }
+   },
+   "id": "declarative.cluster#1:cluster_quorum_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "cluster",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 2\npool nodes 3 {\n  healthy: bool = true\n  leader: bool = false\n}\naction elect(n in nodes): n.healthy and not n.leader => next(n.leader)\nsingle_leader nodes\n"
+    }
+   },
+   "id": "declarative.cluster#2:cluster_single_leader_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "cluster",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 2\npool nodes 2 {\n  healthy: bool = true\n}\naction crash(n in nodes): n.healthy => not next(n.healthy)\nno_total_outage nodes\n"
+    }
+   },
+   "id": "declarative.cluster#3:cluster_total_outage_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "cluster",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode induction\nsteps 1\nvar committed\nvar acked\nqueue outbox cap 2 of (ev)\nbag net cap 2 of (ev)\ninit not committed and not acked\naction commit: when not committed and outbox.empty and net.empty enqueue outbox ev set committed\naction ship: when outbox.head == ev and not net.full dequeue outbox ev enqueue net ev\naction dup: duplicate net ev\naction deliver: when not acked dequeue net ev set acked\nno_data_loss committed and not acked and outbox.empty and net.empty\n"
+    }
+   },
+   "id": "declarative.cluster#4:cluster_outbox_no_data_loss_verified",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "cluster",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 3\nvar committed\nvar acked\nqueue outbox cap 2 of (ev)\nbag net cap 2 of (ev)\ninit not committed and not acked\naction commit: when not committed and outbox.empty and net.empty enqueue outbox ev set committed\naction ship: when outbox.head == ev and not net.full dequeue outbox ev enqueue net ev\naction lose: drop net ev\naction deliver: when not acked dequeue net ev set acked\nno_data_loss committed and not acked and outbox.empty and net.empty\n"
+    }
+   },
+   "id": "declarative.cluster#5:cluster_no_data_loss_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "cluster",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "--auto-steps=8",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode ltl_complete\nsteps 1\npool nodes 2 {\n  healthy: bool = true\n}\naction fault(n in nodes): forall(m in nodes: m.healthy) => not next(n.healthy)\naction repair(n in nodes): not n.healthy => next(n.healthy)\naction steady: forall(m in nodes: m.healthy) => true\nweak_fair repair\nalways_recovers exists(n in nodes: not n.healthy) -> forall(n in nodes: n.healthy)\n"
+    }
+   },
+   "id": "declarative.cluster#6:cluster_always_recovers_verified",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "cluster",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "--auto-steps=4",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode ltl_complete\nsteps 1\npool nodes 2 {\n  healthy: bool = true\n}\naction fault(n in nodes): forall(m in nodes: m.healthy) => not next(n.healthy)\naction repair(n in nodes): not n.healthy => next(n.healthy)\naction stall: true => true\nalways_recovers exists(n in nodes: not n.healthy) -> forall(n in nodes: n.healthy)\n"
+    }
+   },
+   "id": "declarative.cluster#7:cluster_always_recovers_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "cluster",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "--auto-steps=6",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode ltl_complete\nsteps 1\nqueue jobs cap 2 of (task)\naction produce: when jobs.empty enqueue jobs task\naction consume: dequeue jobs task\naction idle: jobs.empty => true\nweak_fair consume\nqueue_drains jobs\n"
+    }
+   },
+   "id": "declarative.cluster#8:cluster_queue_drains_verified",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "cluster",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "--auto-steps=4",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode ltl_complete\nsteps 1\nqueue jobs cap 2 of (task)\naction produce: when jobs.empty enqueue jobs task\naction consume: dequeue jobs task\naction stall: true => true\nqueue_drains jobs\n"
+    }
+   },
+   "id": "declarative.cluster#9:cluster_queue_drains_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "check",
+    "config_policy"
+   ],
+   "cwd": "{REPO}",
+   "id": "declarative.config_policy#gate",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "config_policy",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 0\nvar has_public_port\nvar public_db_exposed\nvar broad_public_db_exposed\nvar external_db_exposed\nvar default_deny_ingress\nvar has_unencrypted_storage\nvar svc_api_healthcheck\nint cfg_api_replicas 0..4\n\nassume not has_public_port\nassume not public_db_exposed\nassume not broad_public_db_exposed\nassume not external_db_exposed\nassume default_deny_ingress\nassume not has_unencrypted_storage\nassume svc_api_healthcheck\nassume cfg_api_replicas == 3\n\nforbid_flag has_public_port\nforbid_public_db public_db_exposed\nforbid_broad_public_db broad_public_db_exposed\nforbid_external_db external_db_exposed\nrequire_auth default_deny_ingress\nrequire_encryption not has_unencrypted_storage\nrequire_healthy svc_api_healthcheck\nno_single_point_of_failure cfg_api_replicas\n"
+    }
+   },
+   "id": "declarative.config_policy#0:policy_static_all_verified",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "config_policy",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode induction\nsteps 1\nvar prod_locked\nint cfg_web_replicas 0..4\npool pods 3 {\n  healthy: bool = true\n}\nassume cfg_web_replicas == 3\ninit not prod_locked\naction drain_pod(p in pods): p.healthy and count(m in pods: m.healthy) > 2 => not next(p.healthy)\naction start_pod(p in pods): not p.healthy => next(p.healthy)\nrequire_healthy count(p in pods: p.healthy) >= 2\nno_single_point_of_failure cfg_web_replicas\n"
+    }
+   },
+   "id": "declarative.config_policy#1:policy_dynamic_rollout_verified",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "config_policy",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 0\nvar has_public_port\nassume has_public_port\nforbid_flag has_public_port\n"
+    }
+   },
+   "id": "declarative.config_policy#2:policy_forbid_flag_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "config_policy",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 0\nvar public_db_exposed\nassume public_db_exposed\nforbid_public_db public_db_exposed\n"
+    }
+   },
+   "id": "declarative.config_policy#3:policy_forbid_public_db_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "config_policy",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 0\nvar broad_public_db_exposed\nassume broad_public_db_exposed\nforbid_broad_public_db broad_public_db_exposed\n"
+    }
+   },
+   "id": "declarative.config_policy#4:policy_forbid_broad_public_db_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "config_policy",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 0\nvar external_db_exposed\nassume external_db_exposed\nforbid_external_db external_db_exposed\n"
+    }
+   },
+   "id": "declarative.config_policy#5:policy_forbid_external_db_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "config_policy",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 0\nvar default_deny_ingress\nassume not default_deny_ingress\nrequire_auth default_deny_ingress\n"
+    }
+   },
+   "id": "declarative.config_policy#6:policy_require_auth_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "config_policy",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 0\nvar has_unencrypted_storage\nassume has_unencrypted_storage\nrequire_encryption not has_unencrypted_storage\n"
+    }
+   },
+   "id": "declarative.config_policy#7:policy_require_encryption_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "config_policy",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 0\nvar svc_db_healthcheck\nassume not svc_db_healthcheck\nrequire_healthy svc_db_healthcheck\n"
+    }
+   },
+   "id": "declarative.config_policy#8:policy_require_healthy_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "config_policy",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 0\nint cfg_api_replicas 0..4\nassume cfg_api_replicas == 1\nno_single_point_of_failure cfg_api_replicas\n"
+    }
+   },
+   "id": "declarative.config_policy#9:policy_spof_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "check",
+    "db_migration"
+   ],
+   "cwd": "{REPO}",
+   "id": "declarative.db_migration#gate",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "db_migration",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 7\npool pods 2 {\n  healthy: bool = true\n  mode: enum(v1_legacy, v1_dual, v2_new) = v1_legacy\n}\nvar new_col_present\nvar old_col_present\nvar has_unbackfilled_row\nvar new_col_not_null\nvar reads_on_new\n\ninit not new_col_present and old_col_present and has_unbackfilled_row and not new_col_not_null and not reads_on_new\n\naction expand_add_new_col: when not new_col_present and old_col_present set new_col_present\naction roll_dual_write(p in pods): p.healthy and p.mode == v1_legacy and new_col_present => next(p.mode) == v1_dual\naction legacy_write(p in pods): when p.healthy and p.mode == v1_legacy and old_col_present set has_unbackfilled_row\naction backfill_rows: when new_col_present and has_unbackfilled_row and not has_legacy_writer(pods) clear has_unbackfilled_row\naction enforce_not_null: when new_col_present and not has_unbackfilled_row and not has_legacy_writer(pods) and not new_col_not_null set new_col_not_null\naction switch_reads_to_new: when new_col_not_null and not has_unbackfilled_row and not reads_on_new set reads_on_new\naction roll_v2_reader(p in pods): p.healthy and p.mode == v1_dual and reads_on_new => next(p.mode) == v2_new\naction contract_drop_old_col: when reads_on_new and new_col_not_null and old_col_present and all_pods_cutover(pods) clear old_col_present\n\nno_broken_client_io (not old_col_present and exists(p in pods: p.healthy and p.mode != v2_new)) or (not new_col_present and exists(p in pods: p.healthy and p.mode != v1_legacy))\nno_unmigrated_cutover reads_on_new has_unbackfilled_row\nno_constraint_crash new_col_not_null when has_unbackfilled_row or exists(p in pods: p.healthy and p.mode == v1_legacy)\n"
+    }
+   },
+   "id": "declarative.db_migration#0:expand_contract_safety_verified",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "db_migration",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode ltl_complete\nsteps 7\npool pods 1 {\n  healthy: bool = true\n  mode: enum(v1_legacy, v1_dual, v2_new) = v1_legacy\n}\nvar new_col_present\nvar old_col_present\nvar has_unbackfilled_row\nvar new_col_not_null\n\ninit not new_col_present and old_col_present and has_unbackfilled_row and not new_col_not_null\n\naction expand_col: when not new_col_present and old_col_present set new_col_present\naction roll_dual(p in pods): p.healthy and p.mode == v1_legacy and new_col_present => next(p.mode) == v1_dual\naction backfill: when new_col_present and has_unbackfilled_row and not has_legacy_writer(pods) clear has_unbackfilled_row\naction lock_not_null: when new_col_present and not has_unbackfilled_row and not has_legacy_writer(pods) and not new_col_not_null set new_col_not_null\naction roll_v2(p in pods): p.healthy and p.mode == v1_dual and new_col_not_null => next(p.mode) == v2_new\naction contract_old: when new_col_not_null and old_col_present and all_pods_cutover(pods) clear old_col_present\naction live_traffic: true => true\n\nweak_fair expand_col\nweak_fair roll_dual\nweak_fair backfill\nweak_fair lock_not_null\nweak_fair roll_v2\nweak_fair contract_old\n\nmigration_completes not old_col_present and new_col_not_null\n"
+    }
+   },
+   "id": "declarative.db_migration#1:expand_contract_completion_verified",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "db_migration",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 2\npool pods 1 {\n  healthy: bool = true\n  mode: enum(v1_legacy, v2_new) = v1_legacy\n}\nvar old_col_present\ninit old_col_present\naction premature_drop: when old_col_present clear old_col_present\nno_broken_client_io not old_col_present and exists(p in pods: p.healthy and p.mode == v1_legacy)\n"
+    }
+   },
+   "id": "declarative.db_migration#2:broken_client_io_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "db_migration",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 2\nvar has_unbackfilled_row\nvar reads_on_new\ninit has_unbackfilled_row and not reads_on_new\naction premature_cutover: when not reads_on_new set reads_on_new\nno_unmigrated_cutover reads_on_new has_unbackfilled_row\n"
+    }
+   },
+   "id": "declarative.db_migration#3:unmigrated_cutover_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "db_migration",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 2\nvar has_unbackfilled_row\nvar new_col_not_null\ninit has_unbackfilled_row and not new_col_not_null\naction premature_not_null: when not new_col_not_null set new_col_not_null\nno_constraint_crash new_col_not_null when has_unbackfilled_row\n"
+    }
+   },
+   "id": "declarative.db_migration#4:constraint_crash_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "db_migration",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode ltl_complete\nsteps 2\nvar old_col_present\ninit old_col_present\naction contract_old: when old_col_present clear old_col_present\naction stall: true => true\nmigration_completes not old_col_present\n"
+    }
+   },
+   "id": "declarative.db_migration#5:migration_stalled_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "check",
+    "protocol"
+   ],
+   "cwd": "{REPO}",
+   "id": "declarative.protocol#gate",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode induction\nsteps 1\nvar a\nvar b\ninit not a and not b\naction flip: true => next.a and not next.b\ninvariant not (not a and b)\n"
+    }
+   },
+   "id": "declarative.protocol#0:proto_induction_verified",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 2\nvar bad\ninit not bad\naction fail: true => next.bad\nnever bad\n"
+    }
+   },
+   "id": "declarative.protocol#1:proto_never_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode induction\nsteps 1\nvar ok\ninit ok\naction break_ok: true => not next.ok\ninvariant ok\n"
+    }
+   },
+   "id": "declarative.protocol#2:proto_invariant_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "--auto-steps=4",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode ltl_complete\nsteps 1\nvar done\ninit not done\naction stay: true => unchanged(done)\ninevitable done\n"
+    }
+   },
+   "id": "declarative.protocol#3:proto_inevitable_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "--auto-steps=4",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode ltl_complete\nsteps 1\nvar wait\nvar crit\ninit wait and not crit\naction hold: true => unchanged(wait, crit)\nleads_to wait -> crit\n"
+    }
+   },
+   "id": "declarative.protocol#4:proto_leads_to_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "check",
+    "state_machine"
+   ],
+   "cwd": "{REPO}",
+   "id": "declarative.state_machine#gate",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "state_machine",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode induction\nsteps 1\nstates s0, s1\ninitial s0\nflags ok\ntransition go: s0 -> s1 set ok\ninvariant state != s1 or ok\n"
+    }
+   },
+   "id": "declarative.state_machine#0:sm_induction_verified",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "state_machine",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 2\nstates s0, s1\ninitial s0\ntransition go: s0 -> s1\nnever state == s1\n"
+    }
+   },
+   "id": "declarative.state_machine#1:sm_never_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "state_machine",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode induction\nsteps 1\nstates s0, s1\ninitial s0\ntransition go: s0 -> s1\ninvariant state == s0\n"
+    }
+   },
+   "id": "declarative.state_machine#2:sm_invariant_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "state_machine",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "--auto-steps=4",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode ltl_complete\nsteps 1\nstates s0, s1\ninitial s0\ntransition stay: s0 -> s0\ninevitable state == s1\n"
+    }
+   },
+   "id": "declarative.state_machine#3:sm_inevitable_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "state_machine",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "--auto-steps=4",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode ltl_complete\nsteps 1\nstates s0, s1\ninitial s0\ntransition hold: s0 -> s0\nleads_to state == s0 -> state == s1\n"
+    }
+   },
+   "id": "declarative.state_machine#4:sm_leads_to_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "check",
+    "workflow"
+   ],
+   "cwd": "{REPO}",
+   "id": "declarative.workflow#gate",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "workflow",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nhorizon 4\nstates draft, reviewed, paid\ninitial draft\nroles author, reviewer\nuser alice: author\nuser bob: reviewer\nrecords auth_by, rev_by\nflags ok\n\ntransition review: draft -> reviewed by reviewer record rev_by set ok\ntransition pay: reviewed -> paid by author when ok and actor != rev_by record auth_by\n\nforbid_state paid when not ok\nforbid_flag ok when state == draft\nrequire_before paid ok\nseparate auth_by rev_by\n"
+    }
+   },
+   "id": "declarative.workflow#0:workflow_verified",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "workflow",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nhorizon 2\nstates draft, paid\ninitial draft\nroles clerk\ntransition pay: draft -> paid by clerk\nforbid_state paid\n"
+    }
+   },
+   "id": "declarative.workflow#1:workflow_forbid_state_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "workflow",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nhorizon 2\nstates s0, s1\ninitial s0\nroles r\nflags bad_flag\ntransition step: s0 -> s1 by r set bad_flag\nforbid_flag bad_flag\n"
+    }
+   },
+   "id": "declarative.workflow#2:workflow_forbid_flag_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "workflow",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nhorizon 2\nstates draft, paid\ninitial draft\nroles r\nflags approved\ntransition pay: draft -> paid by r\nrequire_before paid approved\n"
+    }
+   },
+   "id": "declarative.workflow#3:workflow_require_before_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "workflow",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nhorizon 3\nstates draft, rev, paid\ninitial draft\nroles r\nuser alice: r\nrecords rec1, rec2\ntransition step1: draft -> rev by r record rec1\ntransition step2: rev -> paid by r record rec2\nseparate rec1 rec2\n"
+    }
+   },
+   "id": "declarative.workflow#4:workflow_separate_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "workflow",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "--auto-steps=4",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode ltl_complete\nhorizon 1\nstates s0, s1\ninitial s0\nroles r\ntransition loop: s0 -> s0 by r\neventually_state s1\n"
+    }
+   },
+   "id": "declarative.workflow#5:workflow_eventually_state_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "workflow",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "--auto-steps=4",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode ltl_complete\nhorizon 1\nstates wait, done\ninitial wait\nroles r\ntransition hold: wait -> wait by r\neventually_reach wait -> done\n"
+    }
+   },
+   "id": "declarative.workflow#6:workflow_eventually_reach_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "check",
+    "{REPO}/examples/declarative/approval_declarative.toml"
+   ],
+   "cwd": "{REPO}",
+   "id": "declarative.approval_declarative#gate",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/approval_declarative.toml",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "horizon 5\nstates draft, submitted, approved, paid\ninitial draft\nroles clerk, manager, finance\nflags submitted_ok, mgr_approved\ncounter retries 3\n\ntransition submit: draft -> submitted by clerk set submitted_ok inc retries\ntransition approve: submitted -> approved by manager when submitted_ok set mgr_approved\ntransition pay: approved -> paid by finance when mgr_approved\ntransition rebound: submitted -> draft by manager clear submitted_ok reset retries\n\nrequire_before paid mgr_approved\nforbid_state paid when not submitted_ok\n"
+    }
+   },
+   "id": "declarative.approval_declarative#0:classic_safe",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/approval_declarative.toml",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "horizon 5\nstates draft, submitted, paid\ninitial draft\nroles clerk, finance\nflags mgr_approved\n\ntransition fast_pay: draft -> paid by clerk\ntransition real_pay: submitted -> paid by finance when mgr_approved\n\ndeny finance real_pay\nforbid_state paid when not mgr_approved\n"
+    }
+   },
+   "id": "declarative.approval_declarative#1:classic_unsafe_deny",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/approval_declarative.toml",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "horizon 5\nstates draft, submitted, reviewed, paid\ninitial draft\nroles requester, reviewer, payer\nuser alice: requester, reviewer\nuser bob: reviewer, payer\nrecords req_by, rev_by\nflags ok\n\ntransition submit: draft -> submitted by requester record req_by set ok\ntransition review: submitted -> reviewed by reviewer when ok and actor != req_by record rev_by\ntransition pay: reviewed -> paid by payer when rev_by != none and rev_by has_role reviewer\n\ndeny requester pay\nseparate req_by rev_by\n"
+    }
+   },
+   "id": "declarative.approval_declarative#2:user_mode_sod_verified",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/approval_declarative.toml",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "horizon 4\nstates draft, submitted, paid\ninitial draft\nroles requester, payer\nuser alice: requester, payer\nrecords req_by, pay_by\n\ntransition submit: draft -> submitted by requester record req_by\ntransition pay: submitted -> paid by payer record pay_by\n\nseparate req_by pay_by\n"
+    }
+   },
+   "id": "declarative.approval_declarative#3:user_mode_sod_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/approval_declarative.toml",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "horizon 3\nstates s0, s1\ninitial s0\nroles r0\nflags f0\nassume f0\nforbid_state s1\n"
+    }
+   },
+   "id": "declarative.approval_declarative#4:vacuous_assume",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "check",
+    "{REPO}/examples/declarative/order_flow.toml"
+   ],
+   "cwd": "{REPO}",
+   "id": "declarative.order_flow#gate",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/order_flow.toml",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nhorizon 5\nstates created, reserved, paid, settled\ninitial created\nroles customer, cashier\nflags inventory_ok\ncounter attempts 3\n\ntransition reserve: created -> reserved by customer set inventory_ok inc attempts\ntransition pay: reserved -> paid by customer when inventory_ok and attempts >= 1\ntransition settle: paid -> settled by cashier\n\nrequire_before paid inventory_ok\nforbid_state settled when attempts == 0\nnon_negative attempts\n"
+    }
+   },
+   "id": "declarative.order_flow#0:order_safe_bmc",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/order_flow.toml",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nhorizon 3\nstates open, overdrawn\ninitial open\nroles customer\nint balance -2..2\ninit balance == 1\n\ntransition withdraw: open -> open by customer dec balance\ntransition close_neg: open -> overdrawn by customer when balance < 0\n\nnon_negative balance\n"
+    }
+   },
+   "id": "declarative.order_flow#1:order_negative_balance_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/order_flow.toml",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nhorizon 4\nstates created, reserved, paid\ninitial created\nroles customer\nflags inventory_ok\n\ntransition quick_pay: created -> paid by customer\nrequire_before paid inventory_ok\n"
+    }
+   },
+   "id": "declarative.order_flow#2:order_unsafe_bmc",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/order_flow.toml",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "--auto-steps=10",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode ltl_complete\nhorizon 1\nstates created, reserved, paid\ninitial created\nroles system\n\ntransition reserve: created -> reserved by system\ntransition capture: reserved -> paid by system\ntransition done_loop: paid -> paid by system\n\nweak_fair capture\nmust_settle reserved -> paid\n"
+    }
+   },
+   "id": "declarative.order_flow#3:order_liveness_ok",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/order_flow.toml",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode ltl\nhorizon 3\nstates created, reserved, paid\ninitial created\nroles system\n\ntransition reserve: created -> reserved by system\ntransition retry_hold: reserved -> reserved by system\ntransition capture: reserved -> paid by system\ntransition done_loop: paid -> paid by system\n\nfair retry_hold\nmust_settle reserved -> paid\n"
+    }
+   },
+   "id": "declarative.order_flow#4:order_starvation_lasso",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "check",
+    "{REPO}/examples/declarative/peterson_dsl.toml"
+   ],
+   "cwd": "{REPO}",
+   "id": "declarative.peterson_dsl#gate",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/peterson_dsl.toml",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "peterson_model.dsl": {
+     "text": "var flag0\nvar flag1\nint turn 0..1\nenum pc0 = idle | wait | crit\nenum pc1 = idle | wait | crit\n\ninit not flag0 and not flag1\ninit pc0==idle and pc1==idle\ninit turn==0\n\naction p0_req:   pc0==idle => next.pc0==wait and next.flag0 and next.turn==1\naction p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit\naction p0_exit:  pc0==crit => next.pc0==idle and not next.flag0\n\naction p1_req:   pc1==idle => next.pc1==wait and next.flag1 and next.turn==0\naction p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit\naction p1_exit:  pc1==crit => next.pc1==idle and not next.flag1\n"
+    },
+    "spec.dsl": {
+     "text": "mode induction\nsteps 1\n\ninclude peterson_model.dsl\n\ncritical_exclusion pc0 pc1\n\ninvariant not (pc0==idle and flag0)\ninvariant not (pc0!=idle and not flag0)\ninvariant not (pc1==idle and flag1)\ninvariant not (pc1!=idle and not flag1)\ninvariant not (pc0==crit and pc1==wait and turn==1)\ninvariant not (pc1==crit and pc0==wait and turn==0)\n"
+    }
+   },
+   "id": "declarative.peterson_dsl#0:peterson_mutex_induction",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/peterson_dsl.toml",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "mode bmc\nsteps 4\n\nenum pc0 = idle | crit\nenum pc1 = idle | crit\ninit pc0==idle and pc1==idle\n\naction p0_in: pc0==idle => next.pc0==crit\naction p1_in: pc1==idle => next.pc1==crit\n\ncritical_exclusion pc0 pc1\n"
+    }
+   },
+   "id": "declarative.peterson_dsl#1:peterson_mutex_violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/peterson_dsl.toml",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "--auto-steps=20",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "peterson_model.dsl": {
+     "text": "var flag0\nvar flag1\nint turn 0..1\nenum pc0 = idle | wait | crit\nenum pc1 = idle | wait | crit\n\ninit not flag0 and not flag1\ninit pc0==idle and pc1==idle\ninit turn==0\n\naction p0_req:   pc0==idle => next.pc0==wait and next.flag0 and next.turn==1\naction p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit\naction p0_exit:  pc0==crit => next.pc0==idle and not next.flag0\n\naction p1_req:   pc1==idle => next.pc1==wait and next.flag1 and next.turn==0\naction p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit\naction p1_exit:  pc1==crit => next.pc1==idle and not next.flag1\n"
+    },
+    "spec.dsl": {
+     "text": "mode ltl_complete\nsteps 1\n\ninclude peterson_model.dsl\n\naction p0_stay: pc0==idle or pc0==crit => true\naction p1_stay: pc1==idle or pc1==crit => true\n\nweak_fair p0_enter\nweak_fair p0_exit\nweak_fair p1_enter\nweak_fair p1_exit\n\neventually_enters pc0==wait -> pc0==crit\neventually_enters pc1==wait -> pc1==crit\n"
+    }
+   },
+   "id": "declarative.peterson_dsl#2:peterson_starvation_freedom",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/peterson_dsl.toml",
+    "--emit-xry",
+    "{TMP}/out.xry",
+    "--auto-steps=10",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "peterson_model.dsl": {
+     "text": "var flag0\nvar flag1\nint turn 0..1\nenum pc0 = idle | wait | crit\nenum pc1 = idle | wait | crit\n\ninit not flag0 and not flag1\ninit pc0==idle and pc1==idle\ninit turn==0\n\naction p0_req:   pc0==idle => next.pc0==wait and next.flag0 and next.turn==1\naction p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit\naction p0_exit:  pc0==crit => next.pc0==idle and not next.flag0\n\naction p1_req:   pc1==idle => next.pc1==wait and next.flag1 and next.turn==0\naction p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit\naction p1_exit:  pc1==crit => next.pc1==idle and not next.flag1\n"
+    },
+    "spec.dsl": {
+     "text": "mode ltl_complete\nsteps 1\n\ninclude peterson_model.dsl\n\naction p0_stay: pc0==idle or pc0==crit => true\naction p1_stay: pc1==idle or pc1==crit => true\n\nweak_fair p1_enter\nweak_fair p1_exit\n\neventually_enters pc0==wait -> pc0==crit\n"
+    }
+   },
+   "id": "declarative.peterson_dsl#3:peterson_unfair_starvation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "{REPO}/examples/declarative/approval_declarative.toml",
+    "{TMP}/spec.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "spec.dsl": {
+     "text": "horizon 3\nstates s0, s1\ninitial s0\nroles r0\nflags f0\nassume f0\nforbid_state s1\n"
+    }
+   },
+   "id": "declarative.approval_declarative#4:vacuous_assume#no-emit",
+   "stdin": null
+  }
+ ],
+ "corpus": "declarative",
+ "excluded": {},
+ "source": "recorded in Phase 1a (by tests/golden/record_corpus.py, removed in Phase 1b) from  + declarative templates' [[examples]]"
+}

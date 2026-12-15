@@ -404,8 +404,10 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: li
     probs: list[str] = []
     explicit, generic = plan_rows(cov.coverage(readme), REAL_DELEGATED, "delegated", "phase C", notes)
     env = _env(python=True, extra={"XIRYU_HOME": str(clean), "XIRYU_PYTHON": sys.executable})
+    # The reference run gets the archive's binaries, as the archive's own delegation hands them over
+    # (the forge too: xiryu.py has no pure-Python forge since Issue #137).
     ref_env = dict(env, XIRYU_KERNEL=str(dist / f"xiryu-kernel{exe}"), XIRYU_TT=str(dist / f"xiryu-tt{exe}"),
-                   XIRYU_CADICAL=str(dist / f"cadical{exe}"))
+                   XIRYU_CADICAL=str(dist / f"cadical{exe}"), XIRYU_FORGE=str(dist / f"xiryu-forge{exe}"))
     # Retain the real archive-vs-Python comparison after these commands moved to phase A.
     parity = {
         "`refine`": [Case(["refine", "design.xry", "requirements.xry", "map.txt"], 0, ("REFINES",), compare=True)],

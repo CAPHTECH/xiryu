@@ -236,8 +236,7 @@ class NativeMemoryCapTest(unittest.TestCase):
         repo = Path(__file__).resolve().parent.parent
         with tempfile.TemporaryDirectory() as td:
             (Path(td) / "s.xry").write_text(text, encoding="utf-8")
-            env = dict(os.environ, XIRYU_REQUIRE_RUST_FORGE="1", XIRYU_MAX_MEMORY_MB="32")
-            env.pop("XIRYU_NO_RUST_FORGE", None)
+            env = dict(os.environ, XIRYU_MAX_MEMORY_MB="32")
             r = subprocess.run([sys.executable, str(repo / "xiryu.py"), "check", "s.xry"], cwd=td, env=env,
                                capture_output=True, text=True, encoding="utf-8", timeout=600)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
@@ -379,8 +378,7 @@ class NativeMemoryCapExitTest(unittest.TestCase):
             solver = make_python_exe(tdp, "slow_cadical", SLOW_SOLVER)
             pid_file = tdp / "pids.txt"
             (tdp / "s.xry").write_text("mode bmc\nsteps 1\nvar b\nforbid b\n", encoding="utf-8")
-            env = cap_env(32, XIRYU_CADICAL=str(solver), FAKE_SOLVER_PIDS=str(pid_file), XIRYU_REQUIRE_RUST_FORGE="1")
-            env.pop("XIRYU_NO_RUST_FORGE", None)
+            env = cap_env(32, XIRYU_CADICAL=str(solver), FAKE_SOLVER_PIDS=str(pid_file))
             r = subprocess.run([sys.executable, str(repo / "xiryu.py"), "check", "s.xry"], cwd=td, env=env,
                                capture_output=True, text=True, encoding="utf-8", timeout=120)
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr[-2000:])
@@ -393,8 +391,7 @@ class NativeMemoryCapExitTest(unittest.TestCase):
         repo = Path(__file__).resolve().parent.parent
         with tempfile.TemporaryDirectory() as td:
             (Path(td) / "s.xry").write_text("mode bmc\nsteps 1\nvar b\nforbid b\n", encoding="utf-8")
-            env = dict(os.environ, XIRYU_MAX_MEMORY_MB="lots", XIRYU_REQUIRE_RUST_FORGE="1")
-            env.pop("XIRYU_NO_RUST_FORGE", None)
+            env = dict(os.environ, XIRYU_MAX_MEMORY_MB="lots")
             r = subprocess.run([sys.executable, str(repo / "xiryu.py"), "check", "s.xry"], cwd=td, env=env,
                                capture_output=True, text=True, encoding="utf-8", timeout=120)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)

@@ -1,0 +1,2638 @@
+{
+ "cases": [
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/index.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "index.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nCREATE INDEX CONCURRENTLY idx ON u (a);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_concurrently_is_postgres_only_and_outside_transactions#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "mysql",
+    "{TMP}/index.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "index.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nCREATE INDEX CONCURRENTLY idx ON u (a);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_concurrently_is_postgres_only_and_outside_transactions#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/index.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "index.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nBEGIN;\nCREATE INDEX CONCURRENTLY idx ON u (a);\nCOMMIT;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_concurrently_is_postgres_only_and_outside_transactions#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/index.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "index.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nCREATE UNIQUE INDEX CONCURRENTLY idx ON u (a);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_concurrently_is_postgres_only_and_outside_transactions#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "mysql",
+    "{TMP}/index.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "index.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nCREATE UNIQUE INDEX CONCURRENTLY idx ON u (a);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_concurrently_is_postgres_only_and_outside_transactions#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/index.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "index.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nBEGIN;\nCREATE UNIQUE INDEX CONCURRENTLY idx ON u (a);\nCOMMIT;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_concurrently_is_postgres_only_and_outside_transactions#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "{TMP}/bom.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bom.sql": {
+     "text": "\ufeffCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_duplicate_json_keys_bom_utf8_and_double_stdin_parity#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "{TMP}/fullwidth_semi.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bom.sql": {
+     "text": "\ufeffCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "fullwidth_semi.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY)\uff1b\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_duplicate_json_keys_bom_utf8_and_double_stdin_parity#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "{TMP}/cjk_ident.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bom.sql": {
+     "text": "\ufeffCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "cjk_ident.sql": {
+     "text": "CREATE TABLE \u65e5\u672c (id INT PRIMARY KEY);\n"
+    },
+    "fullwidth_semi.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY)\uff1b\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_duplicate_json_keys_bom_utf8_and_double_stdin_parity#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "{TMP}/fullwidth_space.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bom.sql": {
+     "text": "\ufeffCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "cjk_ident.sql": {
+     "text": "CREATE TABLE \u65e5\u672c (id INT PRIMARY KEY);\n"
+    },
+    "fullwidth_semi.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY)\uff1b\n"
+    },
+    "fullwidth_space.sql": {
+     "text": "CREATE\u3000TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_duplicate_json_keys_bom_utf8_and_double_stdin_parity#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "{TMP}/emoji.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bom.sql": {
+     "text": "\ufeffCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "cjk_ident.sql": {
+     "text": "CREATE TABLE \u65e5\u672c (id INT PRIMARY KEY);\n"
+    },
+    "emoji.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY); \ud83d\ude00\n"
+    },
+    "fullwidth_semi.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY)\uff1b\n"
+    },
+    "fullwidth_space.sql": {
+     "text": "CREATE\u3000TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_duplicate_json_keys_bom_utf8_and_double_stdin_parity#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "{TMP}/euro.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bom.sql": {
+     "text": "\ufeffCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "cjk_ident.sql": {
+     "text": "CREATE TABLE \u65e5\u672c (id INT PRIMARY KEY);\n"
+    },
+    "emoji.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY); \ud83d\ude00\n"
+    },
+    "euro.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n TEXT DEFAULT \u20ac);\n"
+    },
+    "fullwidth_semi.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY)\uff1b\n"
+    },
+    "fullwidth_space.sql": {
+     "text": "CREATE\u3000TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_duplicate_json_keys_bom_utf8_and_double_stdin_parity#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "{TMP}/op_nonascii.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bom.sql": {
+     "text": "\ufeffCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "cjk_ident.sql": {
+     "text": "CREATE TABLE \u65e5\u672c (id INT PRIMARY KEY);\n"
+    },
+    "emoji.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY); \ud83d\ude00\n"
+    },
+    "euro.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n TEXT DEFAULT \u20ac);\n"
+    },
+    "fullwidth_semi.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY)\uff1b\n"
+    },
+    "fullwidth_space.sql": {
+     "text": "CREATE\u3000TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "op_nonascii.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY) =\u00e9;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_duplicate_json_keys_bom_utf8_and_double_stdin_parity#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "{TMP}/nonascii_lead.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bom.sql": {
+     "text": "\ufeffCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "cjk_ident.sql": {
+     "text": "CREATE TABLE \u65e5\u672c (id INT PRIMARY KEY);\n"
+    },
+    "emoji.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY); \ud83d\ude00\n"
+    },
+    "euro.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n TEXT DEFAULT \u20ac);\n"
+    },
+    "fullwidth_semi.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY)\uff1b\n"
+    },
+    "fullwidth_space.sql": {
+     "text": "CREATE\u3000TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "nonascii_lead.sql": {
+     "text": "\u00a7\u00e9\u00e9\u00e9;\n"
+    },
+    "op_nonascii.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY) =\u00e9;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_duplicate_json_keys_bom_utf8_and_double_stdin_parity#7",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--releases",
+    "{TMP}/dup_0.json",
+    "{TMP}/ok.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bom.sql": {
+     "text": "\ufeffCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "cjk_ident.sql": {
+     "text": "CREATE TABLE \u65e5\u672c (id INT PRIMARY KEY);\n"
+    },
+    "dup_0.json": {
+     "text": "{\"allow_rollback\": true, \"allow_rollback\": false}"
+    },
+    "emoji.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY); \ud83d\ude00\n"
+    },
+    "euro.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n TEXT DEFAULT \u20ac);\n"
+    },
+    "fullwidth_semi.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY)\uff1b\n"
+    },
+    "fullwidth_space.sql": {
+     "text": "CREATE\u3000TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "nonascii_lead.sql": {
+     "text": "\u00a7\u00e9\u00e9\u00e9;\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "op_nonascii.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY) =\u00e9;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_duplicate_json_keys_bom_utf8_and_double_stdin_parity#8",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--releases",
+    "{TMP}/dup_1.json",
+    "{TMP}/ok.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bom.sql": {
+     "text": "\ufeffCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "cjk_ident.sql": {
+     "text": "CREATE TABLE \u65e5\u672c (id INT PRIMARY KEY);\n"
+    },
+    "dup_0.json": {
+     "text": "{\"allow_rollback\": true, \"allow_rollback\": false}"
+    },
+    "dup_1.json": {
+     "text": "{\"horizon\": 3, \"horizon\": 40}"
+    },
+    "emoji.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY); \ud83d\ude00\n"
+    },
+    "euro.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n TEXT DEFAULT \u20ac);\n"
+    },
+    "fullwidth_semi.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY)\uff1b\n"
+    },
+    "fullwidth_space.sql": {
+     "text": "CREATE\u3000TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "nonascii_lead.sql": {
+     "text": "\u00a7\u00e9\u00e9\u00e9;\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "op_nonascii.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY) =\u00e9;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_duplicate_json_keys_bom_utf8_and_double_stdin_parity#9",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--releases",
+    "{TMP}/dup_2.json",
+    "{TMP}/ok.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bom.sql": {
+     "text": "\ufeffCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "cjk_ident.sql": {
+     "text": "CREATE TABLE \u65e5\u672c (id INT PRIMARY KEY);\n"
+    },
+    "dup_0.json": {
+     "text": "{\"allow_rollback\": true, \"allow_rollback\": false}"
+    },
+    "dup_1.json": {
+     "text": "{\"horizon\": 3, \"horizon\": 40}"
+    },
+    "dup_2.json": {
+     "text": "{\"checks\": [\"fk_integrity\"], \"checks\": [\"read_write_safety\"]}"
+    },
+    "emoji.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY); \ud83d\ude00\n"
+    },
+    "euro.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n TEXT DEFAULT \u20ac);\n"
+    },
+    "fullwidth_semi.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY)\uff1b\n"
+    },
+    "fullwidth_space.sql": {
+     "text": "CREATE\u3000TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "nonascii_lead.sql": {
+     "text": "\u00a7\u00e9\u00e9\u00e9;\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "op_nonascii.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY) =\u00e9;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_duplicate_json_keys_bom_utf8_and_double_stdin_parity#10",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--releases",
+    "{TMP}/dup_3.json",
+    "{TMP}/ok.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bom.sql": {
+     "text": "\ufeffCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "cjk_ident.sql": {
+     "text": "CREATE TABLE \u65e5\u672c (id INT PRIMARY KEY);\n"
+    },
+    "dup_0.json": {
+     "text": "{\"allow_rollback\": true, \"allow_rollback\": false}"
+    },
+    "dup_1.json": {
+     "text": "{\"horizon\": 3, \"horizon\": 40}"
+    },
+    "dup_2.json": {
+     "text": "{\"checks\": [\"fk_integrity\"], \"checks\": [\"read_write_safety\"]}"
+    },
+    "dup_3.json": {
+     "text": "{\"tables\": [{\"name\": \"t\", \"columns\": [{\"name\": \"id\", \"pk\": true, \"pk\": false}]}]}"
+    },
+    "emoji.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY); \ud83d\ude00\n"
+    },
+    "euro.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n TEXT DEFAULT \u20ac);\n"
+    },
+    "fullwidth_semi.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY)\uff1b\n"
+    },
+    "fullwidth_space.sql": {
+     "text": "CREATE\u3000TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "nonascii_lead.sql": {
+     "text": "\u00a7\u00e9\u00e9\u00e9;\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "op_nonascii.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY) =\u00e9;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_duplicate_json_keys_bom_utf8_and_double_stdin_parity#11",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "-",
+    "-"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_duplicate_json_keys_bom_utf8_and_double_stdin_parity#12",
+   "stdin": ""
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/c1_serial_alter.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/c2_volatile_default.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/c3_generated_col.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/c4_inline_unique.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/c5_validate_same_tx.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/c10_pg_multi_action_validate.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "mysql",
+    "{TMP}/c6_mysql_check_lock_none.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "mysql",
+    "{TMP}/c7_mysql_type_change.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#7",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "mysql",
+    "{TMP}/c8_mysql_backslash.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#8",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "mysql",
+    "{TMP}/c9_mysql_double_quote.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#9",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "mysql",
+    "{TMP}/c11_mariadb_comment.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#10",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "mysql",
+    "{TMP}/mysql_algo_copy.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#11",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/nul_byte.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#12",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/bare_cr.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#13",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/unclosed_begin.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    },
+    "unclosed_begin.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#14",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/commit_without_begin.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "commit_without_begin.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT;\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    },
+    "unclosed_begin.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#15",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/commit_and_chain.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "commit_and_chain.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT AND CHAIN;\n"
+    },
+    "commit_without_begin.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT;\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    },
+    "unclosed_begin.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#16",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/drop_table.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "commit_and_chain.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT AND CHAIN;\n"
+    },
+    "commit_without_begin.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT;\n"
+    },
+    "drop_table.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nDROP TABLE u;\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    },
+    "unclosed_begin.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#17",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/do_block.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "commit_and_chain.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT AND CHAIN;\n"
+    },
+    "commit_without_begin.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT;\n"
+    },
+    "do_block.sql": {
+     "text": "DO $$ BEGIN PERFORM 1; END $$;\n"
+    },
+    "drop_table.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nDROP TABLE u;\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    },
+    "unclosed_begin.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#18",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "postgres",
+    "{TMP}/create_trigger.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "commit_and_chain.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT AND CHAIN;\n"
+    },
+    "commit_without_begin.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT;\n"
+    },
+    "create_trigger.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCREATE TRIGGER tr BEFORE INSERT ON u FOR EACH ROW EXECUTE FUNCTION f();\n"
+    },
+    "do_block.sql": {
+     "text": "DO $$ BEGIN PERFORM 1; END $$;\n"
+    },
+    "drop_table.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nDROP TABLE u;\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    },
+    "unclosed_begin.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#19",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "sqlite",
+    "{TMP}/ok.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "commit_and_chain.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT AND CHAIN;\n"
+    },
+    "commit_without_begin.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT;\n"
+    },
+    "create_trigger.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCREATE TRIGGER tr BEFORE INSERT ON u FOR EACH ROW EXECUTE FUNCTION f();\n"
+    },
+    "do_block.sql": {
+     "text": "DO $$ BEGIN PERFORM 1; END $$;\n"
+    },
+    "drop_table.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nDROP TABLE u;\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "unclosed_begin.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#20",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--horizon",
+    "-1",
+    "{TMP}/ok.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "commit_and_chain.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT AND CHAIN;\n"
+    },
+    "commit_without_begin.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT;\n"
+    },
+    "create_trigger.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCREATE TRIGGER tr BEFORE INSERT ON u FOR EACH ROW EXECUTE FUNCTION f();\n"
+    },
+    "do_block.sql": {
+     "text": "DO $$ BEGIN PERFORM 1; END $$;\n"
+    },
+    "drop_table.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nDROP TABLE u;\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "unclosed_begin.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#21",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--horizon",
+    "33",
+    "{TMP}/ok.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "commit_and_chain.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT AND CHAIN;\n"
+    },
+    "commit_without_begin.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT;\n"
+    },
+    "create_trigger.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCREATE TRIGGER tr BEFORE INSERT ON u FOR EACH ROW EXECUTE FUNCTION f();\n"
+    },
+    "do_block.sql": {
+     "text": "DO $$ BEGIN PERFORM 1; END $$;\n"
+    },
+    "drop_table.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nDROP TABLE u;\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "unclosed_begin.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#22",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--checks",
+    "nonexistent_policy",
+    "{TMP}/ok.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "commit_and_chain.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT AND CHAIN;\n"
+    },
+    "commit_without_begin.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT;\n"
+    },
+    "create_trigger.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCREATE TRIGGER tr BEFORE INSERT ON u FOR EACH ROW EXECUTE FUNCTION f();\n"
+    },
+    "do_block.sql": {
+     "text": "DO $$ BEGIN PERFORM 1; END $$;\n"
+    },
+    "drop_table.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nDROP TABLE u;\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "unclosed_begin.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#23",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--checks",
+    "",
+    "{TMP}/ok.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "commit_and_chain.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT AND CHAIN;\n"
+    },
+    "commit_without_begin.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT;\n"
+    },
+    "create_trigger.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCREATE TRIGGER tr BEFORE INSERT ON u FOR EACH ROW EXECUTE FUNCTION f();\n"
+    },
+    "do_block.sql": {
+     "text": "DO $$ BEGIN PERFORM 1; END $$;\n"
+    },
+    "drop_table.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nDROP TABLE u;\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "unclosed_begin.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#24",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "{TMP}/many_tables.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "commit_and_chain.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT AND CHAIN;\n"
+    },
+    "commit_without_begin.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT;\n"
+    },
+    "create_trigger.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCREATE TRIGGER tr BEFORE INSERT ON u FOR EACH ROW EXECUTE FUNCTION f();\n"
+    },
+    "do_block.sql": {
+     "text": "DO $$ BEGIN PERFORM 1; END $$;\n"
+    },
+    "drop_table.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nDROP TABLE u;\n"
+    },
+    "many_tables.sql": {
+     "text": "CREATE TABLE t0 (id INT PRIMARY KEY);\nCREATE TABLE t1 (id INT PRIMARY KEY);\nCREATE TABLE t2 (id INT PRIMARY KEY);\nCREATE TABLE t3 (id INT PRIMARY KEY);\nCREATE TABLE t4 (id INT PRIMARY KEY);\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "unclosed_begin.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#25",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "{TMP}/does_not_exist.sql"
+   ],
+   "cwd": "{REPO}",
+   "dirs": [
+    "empty_dir"
+   ],
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "commit_and_chain.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT AND CHAIN;\n"
+    },
+    "commit_without_begin.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT;\n"
+    },
+    "create_trigger.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCREATE TRIGGER tr BEFORE INSERT ON u FOR EACH ROW EXECUTE FUNCTION f();\n"
+    },
+    "do_block.sql": {
+     "text": "DO $$ BEGIN PERFORM 1; END $$;\n"
+    },
+    "drop_table.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nDROP TABLE u;\n"
+    },
+    "many_tables.sql": {
+     "text": "CREATE TABLE t0 (id INT PRIMARY KEY);\nCREATE TABLE t1 (id INT PRIMARY KEY);\nCREATE TABLE t2 (id INT PRIMARY KEY);\nCREATE TABLE t3 (id INT PRIMARY KEY);\nCREATE TABLE t4 (id INT PRIMARY KEY);\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "unclosed_begin.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#26",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "{TMP}/empty_dir"
+   ],
+   "cwd": "{REPO}",
+   "dirs": [
+    "empty_dir"
+   ],
+   "files": {
+    "bare_cr.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\rCREATE TABLE v (id INT PRIMARY KEY);\n"
+    },
+    "c10_pg_multi_action_validate.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT, m INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u ADD COLUMN z INT, VALIDATE CONSTRAINT c1;\n"
+    },
+    "c11_mariadb_comment.sql": {
+     "text": "/*M!100300 SELECT 1 */;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "c1_serial_alter.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN seq SERIAL;\n"
+    },
+    "c2_volatile_default.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN ts TIMESTAMP DEFAULT now();\n"
+    },
+    "c3_generated_col.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, a INT);\nALTER TABLE u ADD COLUMN b INT GENERATED ALWAYS AS (a * 2) STORED;\n"
+    },
+    "c4_inline_unique.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN slug TEXT UNIQUE;\n"
+    },
+    "c5_validate_same_tx.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nBEGIN;\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL) NOT VALID;\nALTER TABLE u VALIDATE CONSTRAINT c1;\nCOMMIT;\n"
+    },
+    "c6_mysql_check_lock_none.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u ADD CONSTRAINT c1 CHECK (n IS NOT NULL), LOCK=NONE;\n"
+    },
+    "c7_mysql_type_change.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, n INT);\nALTER TABLE u MODIFY COLUMN n BIGINT, LOCK=NONE;\n"
+    },
+    "c8_mysql_backslash.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, s VARCHAR(20) DEFAULT 'a\\'b');\n"
+    },
+    "c9_mysql_double_quote.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY, \"s\" TEXT);\n"
+    },
+    "commit_and_chain.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT AND CHAIN;\n"
+    },
+    "commit_without_begin.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCOMMIT;\n"
+    },
+    "create_trigger.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nCREATE TRIGGER tr BEFORE INSERT ON u FOR EACH ROW EXECUTE FUNCTION f();\n"
+    },
+    "do_block.sql": {
+     "text": "DO $$ BEGIN PERFORM 1; END $$;\n"
+    },
+    "drop_table.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nDROP TABLE u;\n"
+    },
+    "many_tables.sql": {
+     "text": "CREATE TABLE t0 (id INT PRIMARY KEY);\nCREATE TABLE t1 (id INT PRIMARY KEY);\nCREATE TABLE t2 (id INT PRIMARY KEY);\nCREATE TABLE t3 (id INT PRIMARY KEY);\nCREATE TABLE t4 (id INT PRIMARY KEY);\n"
+    },
+    "mysql_algo_copy.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\nALTER TABLE u ADD COLUMN tmp_col INT NULL, ALGORITHM=COPY;\n"
+    },
+    "nul_byte.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\u0000\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "unclosed_begin.sql": {
+     "text": "BEGIN;\nCREATE TABLE u (id INT PRIMARY KEY);\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#27",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--dialect",
+    "mysql",
+    "--releases",
+    "{TMP}/releases.json",
+    "{TMP}/001_mysql.sql"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "001_mysql.sql": {
+     "text": "ALTER TABLE `orders` ADD COLUMN `status` VARCHAR(32) DEFAULT 'new', ALGORITHM=INSTANT, LOCK=NONE;\nALTER TABLE `orders` MODIFY COLUMN `note` VARCHAR(100) NULL, LOCK=NONE;\nALTER TABLE `orders` CHANGE COLUMN `code` `code_v2` INT NULL, LOCK=NONE;\nCREATE INDEX `idx_orders_status` ON `orders` (`status`) ALGORITHM=INPLACE LOCK=NONE;\n"
+    },
+    "releases.json": {
+     "text": "{\"dialect\": \"mysql\", \"initial_release\": \"v1\", \"tables\": [{\"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"pk\": true, \"type\": \"BIGINT\"}, {\"name\": \"note\", \"not_null\": true, \"type\": \"VARCHAR(100)\"}, {\"name\": \"code\", \"not_null\": false, \"type\": \"INT\"}]}], \"releases\": [{\"name\": \"v1\", \"reads\": [\"orders.id\", \"orders.note\"], \"writes\": [\"orders.id\"]}, {\"name\": \"v2\", \"reads\": [\"orders.id\", \"orders.note_v2\"], \"writes\": [\"orders.note_v2\"]}]}"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_mysql_online_ddl_modify_change_and_json_manifest_parity#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--releases",
+    "{TMP}/releases.toml",
+    "--allow-rollback",
+    "--horizon",
+    "16",
+    "--checks",
+    "read_write_safety,backfill_safety,soft_delete_integrity",
+    "{TMP}/migrations"
+   ],
+   "cwd": "{REPO}",
+   "dirs": [
+    "migrations"
+   ],
+   "files": {
+    "migrations/001_init.sql": {
+     "text": "CREATE TABLE \"public\".users (\n  \"id\" BIGINT PRIMARY KEY,\n  \"email\" VARCHAR(255) NOT NULL,\n  \"deleted_at\" TIMESTAMP NULL -- xiryu: soft_delete\n);\n"
+    },
+    "migrations/002_expand.sql": {
+     "text": "ALTER TABLE users ADD COLUMN email_v2 VARCHAR(255) DEFAULT 'pending';\nALTER TABLE users ADD CONSTRAINT chk_email CHECK (email_v2 IS NOT NULL) NOT VALID;\n"
+    },
+    "migrations/003_backfill.sql": {
+     "text": "UPDATE users SET email_v2 = email WHERE email_v2 IS NULL;\nALTER TABLE users VALIDATE CONSTRAINT chk_email;\nCREATE UNIQUE INDEX CONCURRENTLY idx_users_email_v2 ON users (email_v2);\n-- xiryu: rolling_deploy v1 -> v2 (pods: 3, min_ready: 2)\nALTER TABLE users DROP COLUMN email;\n"
+    },
+    "releases.toml": {
+     "text": "dialect = \"postgres\"\nallow_rollback = true\nhorizon = 16\nchecks = [\"read_write_safety\", \"backfill_safety\", \"soft_delete_integrity\"]\ninitial_release = \"v1\"\n\n[[releases]]\nname = \"v1\"\nreads = [\"users.id\", \"users.email\"]\nwrites = [\"users.id\", \"users.email\"]\nsoft_deletes = [\"users\"]\n\n[[releases]]\nname = \"v2\"\nreads = [\"users.id\", \"users.email_v2\"]\nwrites = [\"users.email_v2\"]\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_pg_expand_contract_toml_and_pragmas_parity#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--releases",
+    "r.toml",
+    "./mig"
+   ],
+   "cwd": "{TMP}",
+   "dirs": [
+    "mig"
+   ],
+   "files": {
+    "mig/001_init.sql": {
+     "text": "-- Baseline schema for users and orders\nCREATE TABLE public.users (\n    id BIGSERIAL PRIMARY KEY,\n    email VARCHAR(255) NOT NULL UNIQUE\n);\n\nCREATE TABLE public.orders (\n    id BIGSERIAL PRIMARY KEY,\n    user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,\n    total_cents INTEGER NOT NULL DEFAULT 0\n);\n"
+    },
+    "mig/002_expand.sql": {
+     "text": "-- Phase 1 (Expand): add nullable contact_email and build unique index concurrently\nSET lock_timeout = '2s';\nSET statement_timeout = '30s';\n\nALTER TABLE public.users ADD COLUMN contact_email VARCHAR(255);\nCREATE UNIQUE INDEX CONCURRENTLY idx_users_contact_email ON public.users (contact_email);\n"
+    },
+    "mig/003_backfill_validate.sql": {
+     "text": "-- Phase 2 (Backfill & Online Validate): runs after v1 -> v1_dual rolling deploy completes\nUPDATE public.users\n   SET contact_email = email\n WHERE contact_email IS NULL;\n\nALTER TABLE public.users\n    ADD CONSTRAINT chk_users_contact_email_nn\n    CHECK (contact_email IS NOT NULL) NOT VALID;\n\nALTER TABLE public.users VALIDATE CONSTRAINT chk_users_contact_email_nn;\nALTER TABLE public.users ALTER COLUMN contact_email SET NOT NULL;\nALTER TABLE public.users ALTER COLUMN email DROP NOT NULL;\n"
+    },
+    "mig/004_contract.sql": {
+     "text": "-- Phase 3 (Contract): drop legacy column after v1_dual -> v2 rolling deploy completes\nALTER TABLE public.users DROP COLUMN email;\n"
+    },
+    "mig/releases.toml": {
+     "text": "dialect = \"postgres\"\nhorizon = 13\ninitial_release = \"v1\"\n\n[[releases]]\nname = \"v1\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v1_dual\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v2\"\nreads = [\"users.id\", \"users.contact_email\", \"orders.total_cents\"]\nwrites = [\"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[deploy_after]]\nafter_file = \"002_expand.sql\"\nfrom = \"v1\"\nto = \"v1_dual\"\npods = 3\nmin_ready = 2\n\n[[deploy_after]]\nafter_file = \"003_backfill_validate.sql\"\nfrom = \"v1_dual\"\nto = \"v2\"\npods = 3\nmin_ready = 2\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "r.toml": {
+     "text": "dialect = \"postgres\"\nhorizon = 13\ninitial_release = \"v1\"\n\n[[releases]]\nname = \"v1\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v1_dual\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v2\"\nreads = [\"users.id\", \"users.contact_email\", \"orders.total_cents\"]\nwrites = [\"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[deploy_after]]\nafter_file = \"mig{TOML_SEP}002_expand.sql\"\nfrom = \"v1\"\nto = \"v1_dual\"\npods = 3\nmin_ready = 2\n\n[[deploy_after]]\nafter_file = \"003_backfill_validate.sql\"\nfrom = \"v1_dual\"\nto = \"v2\"\npods = 3\nmin_ready = 2\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_relative_input_path_normalization_parity#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--releases",
+    "r.toml",
+    "mig/"
+   ],
+   "cwd": "{TMP}",
+   "dirs": [
+    "mig"
+   ],
+   "files": {
+    "mig/001_init.sql": {
+     "text": "-- Baseline schema for users and orders\nCREATE TABLE public.users (\n    id BIGSERIAL PRIMARY KEY,\n    email VARCHAR(255) NOT NULL UNIQUE\n);\n\nCREATE TABLE public.orders (\n    id BIGSERIAL PRIMARY KEY,\n    user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,\n    total_cents INTEGER NOT NULL DEFAULT 0\n);\n"
+    },
+    "mig/002_expand.sql": {
+     "text": "-- Phase 1 (Expand): add nullable contact_email and build unique index concurrently\nSET lock_timeout = '2s';\nSET statement_timeout = '30s';\n\nALTER TABLE public.users ADD COLUMN contact_email VARCHAR(255);\nCREATE UNIQUE INDEX CONCURRENTLY idx_users_contact_email ON public.users (contact_email);\n"
+    },
+    "mig/003_backfill_validate.sql": {
+     "text": "-- Phase 2 (Backfill & Online Validate): runs after v1 -> v1_dual rolling deploy completes\nUPDATE public.users\n   SET contact_email = email\n WHERE contact_email IS NULL;\n\nALTER TABLE public.users\n    ADD CONSTRAINT chk_users_contact_email_nn\n    CHECK (contact_email IS NOT NULL) NOT VALID;\n\nALTER TABLE public.users VALIDATE CONSTRAINT chk_users_contact_email_nn;\nALTER TABLE public.users ALTER COLUMN contact_email SET NOT NULL;\nALTER TABLE public.users ALTER COLUMN email DROP NOT NULL;\n"
+    },
+    "mig/004_contract.sql": {
+     "text": "-- Phase 3 (Contract): drop legacy column after v1_dual -> v2 rolling deploy completes\nALTER TABLE public.users DROP COLUMN email;\n"
+    },
+    "mig/releases.toml": {
+     "text": "dialect = \"postgres\"\nhorizon = 13\ninitial_release = \"v1\"\n\n[[releases]]\nname = \"v1\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v1_dual\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v2\"\nreads = [\"users.id\", \"users.contact_email\", \"orders.total_cents\"]\nwrites = [\"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[deploy_after]]\nafter_file = \"002_expand.sql\"\nfrom = \"v1\"\nto = \"v1_dual\"\npods = 3\nmin_ready = 2\n\n[[deploy_after]]\nafter_file = \"003_backfill_validate.sql\"\nfrom = \"v1_dual\"\nto = \"v2\"\npods = 3\nmin_ready = 2\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "r.toml": {
+     "text": "dialect = \"postgres\"\nhorizon = 13\ninitial_release = \"v1\"\n\n[[releases]]\nname = \"v1\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v1_dual\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v2\"\nreads = [\"users.id\", \"users.contact_email\", \"orders.total_cents\"]\nwrites = [\"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[deploy_after]]\nafter_file = \"mig{TOML_SEP}002_expand.sql\"\nfrom = \"v1\"\nto = \"v1_dual\"\npods = 3\nmin_ready = 2\n\n[[deploy_after]]\nafter_file = \"003_backfill_validate.sql\"\nfrom = \"v1_dual\"\nto = \"v2\"\npods = 3\nmin_ready = 2\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_relative_input_path_normalization_parity#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--releases",
+    "r.toml",
+    "mig"
+   ],
+   "cwd": "{TMP}",
+   "dirs": [
+    "mig"
+   ],
+   "files": {
+    "mig/001_init.sql": {
+     "text": "-- Baseline schema for users and orders\nCREATE TABLE public.users (\n    id BIGSERIAL PRIMARY KEY,\n    email VARCHAR(255) NOT NULL UNIQUE\n);\n\nCREATE TABLE public.orders (\n    id BIGSERIAL PRIMARY KEY,\n    user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,\n    total_cents INTEGER NOT NULL DEFAULT 0\n);\n"
+    },
+    "mig/002_expand.sql": {
+     "text": "-- Phase 1 (Expand): add nullable contact_email and build unique index concurrently\nSET lock_timeout = '2s';\nSET statement_timeout = '30s';\n\nALTER TABLE public.users ADD COLUMN contact_email VARCHAR(255);\nCREATE UNIQUE INDEX CONCURRENTLY idx_users_contact_email ON public.users (contact_email);\n"
+    },
+    "mig/003_backfill_validate.sql": {
+     "text": "-- Phase 2 (Backfill & Online Validate): runs after v1 -> v1_dual rolling deploy completes\nUPDATE public.users\n   SET contact_email = email\n WHERE contact_email IS NULL;\n\nALTER TABLE public.users\n    ADD CONSTRAINT chk_users_contact_email_nn\n    CHECK (contact_email IS NOT NULL) NOT VALID;\n\nALTER TABLE public.users VALIDATE CONSTRAINT chk_users_contact_email_nn;\nALTER TABLE public.users ALTER COLUMN contact_email SET NOT NULL;\nALTER TABLE public.users ALTER COLUMN email DROP NOT NULL;\n"
+    },
+    "mig/004_contract.sql": {
+     "text": "-- Phase 3 (Contract): drop legacy column after v1_dual -> v2 rolling deploy completes\nALTER TABLE public.users DROP COLUMN email;\n"
+    },
+    "mig/releases.toml": {
+     "text": "dialect = \"postgres\"\nhorizon = 13\ninitial_release = \"v1\"\n\n[[releases]]\nname = \"v1\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v1_dual\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v2\"\nreads = [\"users.id\", \"users.contact_email\", \"orders.total_cents\"]\nwrites = [\"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[deploy_after]]\nafter_file = \"002_expand.sql\"\nfrom = \"v1\"\nto = \"v1_dual\"\npods = 3\nmin_ready = 2\n\n[[deploy_after]]\nafter_file = \"003_backfill_validate.sql\"\nfrom = \"v1_dual\"\nto = \"v2\"\npods = 3\nmin_ready = 2\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "r.toml": {
+     "text": "dialect = \"postgres\"\nhorizon = 13\ninitial_release = \"v1\"\n\n[[releases]]\nname = \"v1\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v1_dual\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v2\"\nreads = [\"users.id\", \"users.contact_email\", \"orders.total_cents\"]\nwrites = [\"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[deploy_after]]\nafter_file = \"mig{TOML_SEP}002_expand.sql\"\nfrom = \"v1\"\nto = \"v1_dual\"\npods = 3\nmin_ready = 2\n\n[[deploy_after]]\nafter_file = \"003_backfill_validate.sql\"\nfrom = \"v1_dual\"\nto = \"v2\"\npods = 3\nmin_ready = 2\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_relative_input_path_normalization_parity#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--releases",
+    "r.toml",
+    "./mig/001_init.sql",
+    "./mig/002_expand.sql",
+    "./mig/003_backfill_validate.sql",
+    "./mig/004_contract.sql"
+   ],
+   "cwd": "{TMP}",
+   "dirs": [
+    "mig"
+   ],
+   "files": {
+    "mig/001_init.sql": {
+     "text": "-- Baseline schema for users and orders\nCREATE TABLE public.users (\n    id BIGSERIAL PRIMARY KEY,\n    email VARCHAR(255) NOT NULL UNIQUE\n);\n\nCREATE TABLE public.orders (\n    id BIGSERIAL PRIMARY KEY,\n    user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,\n    total_cents INTEGER NOT NULL DEFAULT 0\n);\n"
+    },
+    "mig/002_expand.sql": {
+     "text": "-- Phase 1 (Expand): add nullable contact_email and build unique index concurrently\nSET lock_timeout = '2s';\nSET statement_timeout = '30s';\n\nALTER TABLE public.users ADD COLUMN contact_email VARCHAR(255);\nCREATE UNIQUE INDEX CONCURRENTLY idx_users_contact_email ON public.users (contact_email);\n"
+    },
+    "mig/003_backfill_validate.sql": {
+     "text": "-- Phase 2 (Backfill & Online Validate): runs after v1 -> v1_dual rolling deploy completes\nUPDATE public.users\n   SET contact_email = email\n WHERE contact_email IS NULL;\n\nALTER TABLE public.users\n    ADD CONSTRAINT chk_users_contact_email_nn\n    CHECK (contact_email IS NOT NULL) NOT VALID;\n\nALTER TABLE public.users VALIDATE CONSTRAINT chk_users_contact_email_nn;\nALTER TABLE public.users ALTER COLUMN contact_email SET NOT NULL;\nALTER TABLE public.users ALTER COLUMN email DROP NOT NULL;\n"
+    },
+    "mig/004_contract.sql": {
+     "text": "-- Phase 3 (Contract): drop legacy column after v1_dual -> v2 rolling deploy completes\nALTER TABLE public.users DROP COLUMN email;\n"
+    },
+    "mig/releases.toml": {
+     "text": "dialect = \"postgres\"\nhorizon = 13\ninitial_release = \"v1\"\n\n[[releases]]\nname = \"v1\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v1_dual\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v2\"\nreads = [\"users.id\", \"users.contact_email\", \"orders.total_cents\"]\nwrites = [\"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[deploy_after]]\nafter_file = \"002_expand.sql\"\nfrom = \"v1\"\nto = \"v1_dual\"\npods = 3\nmin_ready = 2\n\n[[deploy_after]]\nafter_file = \"003_backfill_validate.sql\"\nfrom = \"v1_dual\"\nto = \"v2\"\npods = 3\nmin_ready = 2\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "r.toml": {
+     "text": "dialect = \"postgres\"\nhorizon = 13\ninitial_release = \"v1\"\n\n[[releases]]\nname = \"v1\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v1_dual\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v2\"\nreads = [\"users.id\", \"users.contact_email\", \"orders.total_cents\"]\nwrites = [\"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[deploy_after]]\nafter_file = \"mig{TOML_SEP}002_expand.sql\"\nfrom = \"v1\"\nto = \"v1_dual\"\npods = 3\nmin_ready = 2\n\n[[deploy_after]]\nafter_file = \"003_backfill_validate.sql\"\nfrom = \"v1_dual\"\nto = \"v2\"\npods = 3\nmin_ready = 2\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_relative_input_path_normalization_parity#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--releases",
+    "r.toml",
+    "./mig"
+   ],
+   "cwd": "{TMP}",
+   "dirs": [
+    "mig"
+   ],
+   "files": {
+    "mig/001_init.sql": {
+     "text": "-- Baseline schema for users and orders\nCREATE TABLE public.users (\n    id BIGSERIAL PRIMARY KEY,\n    email VARCHAR(255) NOT NULL UNIQUE\n);\n\nCREATE TABLE public.orders (\n    id BIGSERIAL PRIMARY KEY,\n    user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,\n    total_cents INTEGER NOT NULL DEFAULT 0\n);\n"
+    },
+    "mig/002_expand.sql": {
+     "text": "-- Phase 1 (Expand): add nullable contact_email and build unique index concurrently\nSET lock_timeout = '2s';\nSET statement_timeout = '30s';\n\nALTER TABLE public.users ADD COLUMN contact_email VARCHAR(255);\nCREATE UNIQUE INDEX CONCURRENTLY idx_users_contact_email ON public.users (contact_email);\n"
+    },
+    "mig/003_backfill_validate.sql": {
+     "text": "-- Phase 2 (Backfill & Online Validate): runs after v1 -> v1_dual rolling deploy completes\nUPDATE public.users\n   SET contact_email = email\n WHERE contact_email IS NULL;\n\nALTER TABLE public.users\n    ADD CONSTRAINT chk_users_contact_email_nn\n    CHECK (contact_email IS NOT NULL) NOT VALID;\n\nALTER TABLE public.users VALIDATE CONSTRAINT chk_users_contact_email_nn;\nALTER TABLE public.users ALTER COLUMN contact_email SET NOT NULL;\nALTER TABLE public.users ALTER COLUMN email DROP NOT NULL;\n"
+    },
+    "mig/004_contract.sql": {
+     "text": "-- Phase 3 (Contract): drop legacy column after v1_dual -> v2 rolling deploy completes\nALTER TABLE public.users DROP COLUMN email;\n"
+    },
+    "mig/releases.toml": {
+     "text": "dialect = \"postgres\"\nhorizon = 13\ninitial_release = \"v1\"\n\n[[releases]]\nname = \"v1\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v1_dual\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v2\"\nreads = [\"users.id\", \"users.contact_email\", \"orders.total_cents\"]\nwrites = [\"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[deploy_after]]\nafter_file = \"002_expand.sql\"\nfrom = \"v1\"\nto = \"v1_dual\"\npods = 3\nmin_ready = 2\n\n[[deploy_after]]\nafter_file = \"003_backfill_validate.sql\"\nfrom = \"v1_dual\"\nto = \"v2\"\npods = 3\nmin_ready = 2\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "r.toml": {
+     "text": "dialect = \"postgres\"\nhorizon = 13\ninitial_release = \"v1\"\n\n[[releases]]\nname = \"v1\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v1_dual\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v2\"\nreads = [\"users.id\", \"users.contact_email\", \"orders.total_cents\"]\nwrites = [\"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[deploy_after]]\nafter_file = \"./mig/002_expand.sql\"\nfrom = \"v1\"\nto = \"v1_dual\"\npods = 3\nmin_ready = 2\n\n[[deploy_after]]\nafter_file = \"003_backfill_validate.sql\"\nfrom = \"v1_dual\"\nto = \"v2\"\npods = 3\nmin_ready = 2\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_relative_input_path_normalization_parity#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "ok.sql/"
+   ],
+   "cwd": "{TMP}",
+   "dirs": [
+    "mig"
+   ],
+   "files": {
+    "mig/001_init.sql": {
+     "text": "-- Baseline schema for users and orders\nCREATE TABLE public.users (\n    id BIGSERIAL PRIMARY KEY,\n    email VARCHAR(255) NOT NULL UNIQUE\n);\n\nCREATE TABLE public.orders (\n    id BIGSERIAL PRIMARY KEY,\n    user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,\n    total_cents INTEGER NOT NULL DEFAULT 0\n);\n"
+    },
+    "mig/002_expand.sql": {
+     "text": "-- Phase 1 (Expand): add nullable contact_email and build unique index concurrently\nSET lock_timeout = '2s';\nSET statement_timeout = '30s';\n\nALTER TABLE public.users ADD COLUMN contact_email VARCHAR(255);\nCREATE UNIQUE INDEX CONCURRENTLY idx_users_contact_email ON public.users (contact_email);\n"
+    },
+    "mig/003_backfill_validate.sql": {
+     "text": "-- Phase 2 (Backfill & Online Validate): runs after v1 -> v1_dual rolling deploy completes\nUPDATE public.users\n   SET contact_email = email\n WHERE contact_email IS NULL;\n\nALTER TABLE public.users\n    ADD CONSTRAINT chk_users_contact_email_nn\n    CHECK (contact_email IS NOT NULL) NOT VALID;\n\nALTER TABLE public.users VALIDATE CONSTRAINT chk_users_contact_email_nn;\nALTER TABLE public.users ALTER COLUMN contact_email SET NOT NULL;\nALTER TABLE public.users ALTER COLUMN email DROP NOT NULL;\n"
+    },
+    "mig/004_contract.sql": {
+     "text": "-- Phase 3 (Contract): drop legacy column after v1_dual -> v2 rolling deploy completes\nALTER TABLE public.users DROP COLUMN email;\n"
+    },
+    "mig/releases.toml": {
+     "text": "dialect = \"postgres\"\nhorizon = 13\ninitial_release = \"v1\"\n\n[[releases]]\nname = \"v1\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v1_dual\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v2\"\nreads = [\"users.id\", \"users.contact_email\", \"orders.total_cents\"]\nwrites = [\"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[deploy_after]]\nafter_file = \"002_expand.sql\"\nfrom = \"v1\"\nto = \"v1_dual\"\npods = 3\nmin_ready = 2\n\n[[deploy_after]]\nafter_file = \"003_backfill_validate.sql\"\nfrom = \"v1_dual\"\nto = \"v2\"\npods = 3\nmin_ready = 2\n"
+    },
+    "ok.sql": {
+     "text": "CREATE TABLE u (id INT PRIMARY KEY);\n"
+    },
+    "r.toml": {
+     "text": "dialect = \"postgres\"\nhorizon = 13\ninitial_release = \"v1\"\n\n[[releases]]\nname = \"v1\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v1_dual\"\nreads = [\"users.id\", \"users.email\", \"orders.total_cents\"]\nwrites = [\"users.email\", \"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[releases]]\nname = \"v2\"\nreads = [\"users.id\", \"users.contact_email\", \"orders.total_cents\"]\nwrites = [\"users.contact_email\", \"orders.user_id\", \"orders.total_cents\"]\n\n[[deploy_after]]\nafter_file = \"./mig/002_expand.sql\"\nfrom = \"v1\"\nto = \"v1_dual\"\npods = 3\nmin_ready = 2\n\n[[deploy_after]]\nafter_file = \"003_backfill_validate.sql\"\nfrom = \"v1_dual\"\nto = \"v2\"\npods = 3\nmin_ready = 2\n"
+    }
+   },
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_relative_input_path_normalization_parity#5",
+   "posix_only": true,
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--releases",
+    "{REPO}/examples/db/sql_pr_safe/releases.toml",
+    "--horizon",
+    "14",
+    "{REPO}/examples/db/sql_pr_safe"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_showcase_directories_parity#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "--releases",
+    "{REPO}/examples/db/sql_pr_unsafe/releases.toml",
+    "{REPO}/examples/db/sql_pr_unsafe"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_showcase_directories_parity#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "sql-extract",
+    "-",
+    "--dialect",
+    "postgres",
+    "--horizon",
+    "8"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_stdin_cli_and_standalone_parity#0",
+   "stdin": "CREATE TABLE items (id INT PRIMARY KEY, sku VARCHAR(64) NOT NULL);\nCREATE UNIQUE INDEX CONCURRENTLY idx_items_sku ON items (sku);\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-",
+    "--emit-pools"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_detect_format_and_yaml_edge_cases_parity#0",
+   "stdin": "\ufeff# header comment\nservices:\n  api:\n    image: 'ghcr.io/example/api:1.0'\n    ports: [\"127.0.0.1:8080:80\"]\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"http://localhost\"]\n  worker:\n    image: worker:1\n    depends_on: [api]\n    deploy:\n      replicas: 2\n    command: |\n      echo ok [bracketed]\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_fail_closed_error_matrix_parity_and_cli#0",
+   "stdin": ""
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "compose",
+    "-"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_fail_closed_error_matrix_parity_and_cli#1",
+   "stdin": "{\"services\": {\"web\": {\"image\": \"nginx\"}, \"web\": {\"image\": \"httpd\"}}}"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-",
+    "--ignore-kind",
+    "ConfigMap"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_fail_closed_error_matrix_parity_and_cli#2",
+   "stdin": "services:\n  web:\n    image: nginx\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "compose",
+    "-"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_fail_closed_error_matrix_parity_and_cli#3",
+   "stdin": "services:\n  \"bad\\nname\":\n    image: nginx\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "terraform",
+    "-"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_fail_closed_error_matrix_parity_and_cli#4",
+   "stdin": "{\"planned_values\": {\"root_module\": {\"resources\": []}}, \"resource_changes\": [{\"address\": \"aws_db_instance.db\", \"type\": \"aws_db_instance\", \"change\": {\"actions\": [\"create\"], \"after_unknown\": {\"publicly_accessible\": true}}}]}"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "compose",
+    "-",
+    "--emit-pools"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_fail_closed_error_matrix_parity_and_cli#5",
+   "stdin": "services:\n  api:\n    image: ghcr.io/example/api:1.4.2\n    ports:\n      - \"127.0.0.1:8080:8080\"\n    deploy:\n      replicas: 2\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://localhost:8080/healthz\"]\n      interval: 10s\n      timeout: 3s\n      retries: 3\n    restart: always\n    depends_on:\n      db:\n        condition: service_healthy\n\n  db:\n    image: postgres:16-alpine\n    expose:\n      - \"5432\"\n    deploy:\n      replicas: 2\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U app\"]\n      interval: 10s\n      timeout: 5s\n      retries: 5\n    restart: always\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "k8s",
+    "-",
+    "--max-replicas",
+    "5",
+    "--emit-pools",
+    "--ignore-kind",
+    "ConfigMap"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_k8s_ignore_kind_netpol_and_pdb_parity#0",
+   "stdin": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n  namespace: prod\nspec:\n  replicas: 3\n  selector:\n    matchLabels:\n      app: web\n  template:\n    metadata:\n      labels:\n        app: web\n    spec:\n      containers:\n        - name: web\n          image: web:1\n---\napiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  name: web-pdb\n  namespace: prod\nspec:\n  minAvailable: 50%\n  selector:\n    matchLabels:\n      app: web\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: allow-ext\n  namespace: prod\nspec:\n  podSelector: {}\n  policyTypes: [\"Ingress\"]\n  ingress:\n    - from:\n        - ipBlock:\n            cidr: 0.0.0.0/0\n            except:\n              - 10.0.0.0/8\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n  namespace: prod\ndata:\n  key: value\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_shipped_fixtures_parity_and_pools#0",
+   "stdin": "services:\n  api:\n    image: ghcr.io/example/api:1.4.2\n    ports:\n      - \"127.0.0.1:8080:8080\"\n    deploy:\n      replicas: 2\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://localhost:8080/healthz\"]\n      interval: 10s\n      timeout: 3s\n      retries: 3\n    restart: always\n    depends_on:\n      db:\n        condition: service_healthy\n\n  db:\n    image: postgres:16-alpine\n    expose:\n      - \"5432\"\n    deploy:\n      replicas: 2\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U app\"]\n      interval: 10s\n      timeout: 5s\n      retries: 5\n    restart: always\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-",
+    "--max-replicas",
+    "6",
+    "--emit-pools"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_shipped_fixtures_parity_and_pools#1",
+   "stdin": "services:\n  api:\n    image: ghcr.io/example/api:1.4.2\n    ports:\n      - \"127.0.0.1:8080:8080\"\n    deploy:\n      replicas: 2\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://localhost:8080/healthz\"]\n      interval: 10s\n      timeout: 3s\n      retries: 3\n    restart: always\n    depends_on:\n      db:\n        condition: service_healthy\n\n  db:\n    image: postgres:16-alpine\n    expose:\n      - \"5432\"\n    deploy:\n      replicas: 2\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U app\"]\n      interval: 10s\n      timeout: 5s\n      retries: 5\n    restart: always\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_shipped_fixtures_parity_and_pools#2",
+   "stdin": "services:\n  api:\n    image: ghcr.io/example/api:1.4.2\n    ports:\n      - \"8080:8080\"\n    deploy:\n      replicas: 1\n    restart: \"no\"\n    depends_on:\n      - db\n\n  db:\n    image: postgres:16-alpine\n    ports:\n      - \"5432:5432\"\n    deploy:\n      replicas: 1\n    restart: on-failure\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-",
+    "--max-replicas",
+    "6",
+    "--emit-pools"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_shipped_fixtures_parity_and_pools#3",
+   "stdin": "services:\n  api:\n    image: ghcr.io/example/api:1.4.2\n    ports:\n      - \"8080:8080\"\n    deploy:\n      replicas: 1\n    restart: \"no\"\n    depends_on:\n      - db\n\n  db:\n    image: postgres:16-alpine\n    ports:\n      - \"5432:5432\"\n    deploy:\n      replicas: 1\n    restart: on-failure\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_shipped_fixtures_parity_and_pools#4",
+   "stdin": "---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web-api\n  labels:\n    app: web-api\nspec:\n  replicas: 3\n  strategy:\n    type: RollingUpdate\n    rollingUpdate:\n      maxUnavailable: 1\n      maxSurge: 1\n  selector:\n    matchLabels:\n      app: web-api\n  template:\n    metadata:\n      labels:\n        app: web-api\n    spec:\n      containers:\n        - name: web-api\n          image: ghcr.io/example/web-api:1.4.2\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web-api\nspec:\n  type: ClusterIP\n  selector:\n    app: web-api\n  ports:\n    - port: 80\n      targetPort: 8080\n---\napiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  name: web-api-pdb\nspec:\n  minAvailable: 2\n  selector:\n    matchLabels:\n      app: web-api\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: default-deny-ingress\nspec:\n  podSelector: {}\n  policyTypes:\n    - Ingress\n  ingress: []\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-",
+    "--max-replicas",
+    "6",
+    "--emit-pools"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_shipped_fixtures_parity_and_pools#5",
+   "stdin": "---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web-api\n  labels:\n    app: web-api\nspec:\n  replicas: 3\n  strategy:\n    type: RollingUpdate\n    rollingUpdate:\n      maxUnavailable: 1\n      maxSurge: 1\n  selector:\n    matchLabels:\n      app: web-api\n  template:\n    metadata:\n      labels:\n        app: web-api\n    spec:\n      containers:\n        - name: web-api\n          image: ghcr.io/example/web-api:1.4.2\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web-api\nspec:\n  type: ClusterIP\n  selector:\n    app: web-api\n  ports:\n    - port: 80\n      targetPort: 8080\n---\napiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  name: web-api-pdb\nspec:\n  minAvailable: 2\n  selector:\n    matchLabels:\n      app: web-api\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: default-deny-ingress\nspec:\n  podSelector: {}\n  policyTypes:\n    - Ingress\n  ingress: []\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_shipped_fixtures_parity_and_pools#6",
+   "stdin": "---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web-api\n  labels:\n    app: web-api\nspec:\n  replicas: 1\n  strategy:\n    type: RollingUpdate\n    rollingUpdate:\n      maxUnavailable: 1\n  selector:\n    matchLabels:\n      app: web-api\n  template:\n    metadata:\n      labels:\n        app: web-api\n    spec:\n      containers:\n        - name: web-api\n          image: ghcr.io/example/web-api:1.4.2\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web-api\nspec:\n  type: LoadBalancer\n  selector:\n    app: web-api\n  ports:\n    - port: 80\n      targetPort: 8080\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-",
+    "--max-replicas",
+    "6",
+    "--emit-pools"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_shipped_fixtures_parity_and_pools#7",
+   "stdin": "---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web-api\n  labels:\n    app: web-api\nspec:\n  replicas: 1\n  strategy:\n    type: RollingUpdate\n    rollingUpdate:\n      maxUnavailable: 1\n  selector:\n    matchLabels:\n      app: web-api\n  template:\n    metadata:\n      labels:\n        app: web-api\n    spec:\n      containers:\n        - name: web-api\n          image: ghcr.io/example/web-api:1.4.2\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web-api\nspec:\n  type: LoadBalancer\n  selector:\n    app: web-api\n  ports:\n    - port: 80\n      targetPort: 8080\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_shipped_fixtures_parity_and_pools#8",
+   "stdin": "{\n  \"format_version\": \"1.2\",\n  \"terraform_version\": \"1.7.5\",\n  \"planned_values\": {\n    \"root_module\": {\n      \"resources\": [\n        {\n          \"address\": \"aws_db_instance.primary\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_db_instance\",\n          \"name\": \"primary\",\n          \"values\": {\n            \"allocated_storage\": 100,\n            \"engine\": \"postgres\",\n            \"instance_class\": \"db.t4g.medium\",\n            \"publicly_accessible\": false,\n            \"storage_encrypted\": true,\n            \"vpc_security_group_ids\": [\"sg-private-db\"]\n          }\n        },\n        {\n          \"address\": \"aws_ebs_volume.data\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_ebs_volume\",\n          \"name\": \"data\",\n          \"values\": {\n            \"availability_zone\": \"us-east-1a\",\n            \"encrypted\": true,\n            \"size\": 50\n          }\n        },\n        {\n          \"address\": \"aws_instance.app[0]\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_instance\",\n          \"name\": \"app\",\n          \"index\": 0,\n          \"values\": {\n            \"associate_public_ip_address\": false,\n            \"instance_type\": \"t3.small\"\n          }\n        },\n        {\n          \"address\": \"aws_instance.app[1]\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_instance\",\n          \"name\": \"app\",\n          \"index\": 1,\n          \"values\": {\n            \"associate_public_ip_address\": false,\n            \"instance_type\": \"t3.small\"\n          }\n        }\n      ],\n      \"child_modules\": [\n        {\n          \"address\": \"module.network\",\n          \"resources\": [\n            {\n              \"address\": \"module.network.aws_security_group.db_sg\",\n              \"mode\": \"managed\",\n              \"type\": \"aws_security_group\",\n              \"name\": \"db_sg\",\n              \"values\": {\n                \"id\": \"sg-private-db\",\n                \"ingress\": [\n                  {\n                    \"from_port\": 5432,\n                    \"to_port\": 5432,\n                    \"protocol\": \"tcp\",\n                    \"cidr_blocks\": [\"10.0.0.0/16\"]\n                  }\n                ]\n              }\n            }\n          ]\n        }\n      ]\n    }\n  }\n}\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-",
+    "--max-replicas",
+    "6",
+    "--emit-pools"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_shipped_fixtures_parity_and_pools#9",
+   "stdin": "{\n  \"format_version\": \"1.2\",\n  \"terraform_version\": \"1.7.5\",\n  \"planned_values\": {\n    \"root_module\": {\n      \"resources\": [\n        {\n          \"address\": \"aws_db_instance.primary\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_db_instance\",\n          \"name\": \"primary\",\n          \"values\": {\n            \"allocated_storage\": 100,\n            \"engine\": \"postgres\",\n            \"instance_class\": \"db.t4g.medium\",\n            \"publicly_accessible\": false,\n            \"storage_encrypted\": true,\n            \"vpc_security_group_ids\": [\"sg-private-db\"]\n          }\n        },\n        {\n          \"address\": \"aws_ebs_volume.data\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_ebs_volume\",\n          \"name\": \"data\",\n          \"values\": {\n            \"availability_zone\": \"us-east-1a\",\n            \"encrypted\": true,\n            \"size\": 50\n          }\n        },\n        {\n          \"address\": \"aws_instance.app[0]\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_instance\",\n          \"name\": \"app\",\n          \"index\": 0,\n          \"values\": {\n            \"associate_public_ip_address\": false,\n            \"instance_type\": \"t3.small\"\n          }\n        },\n        {\n          \"address\": \"aws_instance.app[1]\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_instance\",\n          \"name\": \"app\",\n          \"index\": 1,\n          \"values\": {\n            \"associate_public_ip_address\": false,\n            \"instance_type\": \"t3.small\"\n          }\n        }\n      ],\n      \"child_modules\": [\n        {\n          \"address\": \"module.network\",\n          \"resources\": [\n            {\n              \"address\": \"module.network.aws_security_group.db_sg\",\n              \"mode\": \"managed\",\n              \"type\": \"aws_security_group\",\n              \"name\": \"db_sg\",\n              \"values\": {\n                \"id\": \"sg-private-db\",\n                \"ingress\": [\n                  {\n                    \"from_port\": 5432,\n                    \"to_port\": 5432,\n                    \"protocol\": \"tcp\",\n                    \"cidr_blocks\": [\"10.0.0.0/16\"]\n                  }\n                ]\n              }\n            }\n          ]\n        }\n      ]\n    }\n  }\n}\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_shipped_fixtures_parity_and_pools#10",
+   "stdin": "{\n  \"format_version\": \"1.2\",\n  \"terraform_version\": \"1.7.5\",\n  \"planned_values\": {\n    \"root_module\": {\n      \"resources\": [\n        {\n          \"address\": \"aws_db_instance.primary\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_db_instance\",\n          \"name\": \"primary\",\n          \"values\": {\n            \"allocated_storage\": 100,\n            \"engine\": \"postgres\",\n            \"instance_class\": \"db.t4g.medium\",\n            \"publicly_accessible\": true,\n            \"storage_encrypted\": false,\n            \"vpc_security_group_ids\": [\"sg-public-db\"]\n          }\n        },\n        {\n          \"address\": \"aws_ebs_volume.data\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_ebs_volume\",\n          \"name\": \"data\",\n          \"values\": {\n            \"availability_zone\": \"us-east-1a\",\n            \"encrypted\": false,\n            \"size\": 50\n          }\n        },\n        {\n          \"address\": \"aws_instance.app[0]\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_instance\",\n          \"name\": \"app\",\n          \"index\": 0,\n          \"values\": {\n            \"associate_public_ip_address\": true,\n            \"instance_type\": \"t3.small\"\n          }\n        }\n      ],\n      \"child_modules\": [\n        {\n          \"address\": \"module.network\",\n          \"resources\": [\n            {\n              \"address\": \"module.network.aws_security_group.db_sg\",\n              \"mode\": \"managed\",\n              \"type\": \"aws_security_group\",\n              \"name\": \"db_sg\",\n              \"values\": {\n                \"id\": \"sg-public-db\",\n                \"ingress\": [\n                  {\n                    \"from_port\": 5432,\n                    \"to_port\": 5432,\n                    \"protocol\": \"tcp\",\n                    \"cidr_blocks\": [\"0.0.0.0/0\"]\n                  }\n                ]\n              }\n            }\n          ]\n        }\n      ]\n    }\n  }\n}\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "auto",
+    "-",
+    "--max-replicas",
+    "6",
+    "--emit-pools"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_shipped_fixtures_parity_and_pools#11",
+   "stdin": "{\n  \"format_version\": \"1.2\",\n  \"terraform_version\": \"1.7.5\",\n  \"planned_values\": {\n    \"root_module\": {\n      \"resources\": [\n        {\n          \"address\": \"aws_db_instance.primary\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_db_instance\",\n          \"name\": \"primary\",\n          \"values\": {\n            \"allocated_storage\": 100,\n            \"engine\": \"postgres\",\n            \"instance_class\": \"db.t4g.medium\",\n            \"publicly_accessible\": true,\n            \"storage_encrypted\": false,\n            \"vpc_security_group_ids\": [\"sg-public-db\"]\n          }\n        },\n        {\n          \"address\": \"aws_ebs_volume.data\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_ebs_volume\",\n          \"name\": \"data\",\n          \"values\": {\n            \"availability_zone\": \"us-east-1a\",\n            \"encrypted\": false,\n            \"size\": 50\n          }\n        },\n        {\n          \"address\": \"aws_instance.app[0]\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_instance\",\n          \"name\": \"app\",\n          \"index\": 0,\n          \"values\": {\n            \"associate_public_ip_address\": true,\n            \"instance_type\": \"t3.small\"\n          }\n        }\n      ],\n      \"child_modules\": [\n        {\n          \"address\": \"module.network\",\n          \"resources\": [\n            {\n              \"address\": \"module.network.aws_security_group.db_sg\",\n              \"mode\": \"managed\",\n              \"type\": \"aws_security_group\",\n              \"name\": \"db_sg\",\n              \"values\": {\n                \"id\": \"sg-public-db\",\n                \"ingress\": [\n                  {\n                    \"from_port\": 5432,\n                    \"to_port\": 5432,\n                    \"protocol\": \"tcp\",\n                    \"cidr_blocks\": [\"0.0.0.0/0\"]\n                  }\n                ]\n              }\n            }\n          ]\n        }\n      ]\n    }\n  }\n}\n"
+  },
+  {
+   "args": [
+    "domain",
+    "extract",
+    "terraform",
+    "-",
+    "--emit-pools"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_rust_config_extract_parity.RustConfigExtractParityTest.test_terraform_multicloud_parity#0",
+   "stdin": "{\"format_version\": \"1.2\", \"terraform_version\": \"1.6.0\", \"planned_values\": {\"root_module\": {\"resources\": [{\"address\": \"aws_security_group.db_sg\", \"type\": \"aws_security_group\", \"values\": {\"id\": \"sg-123\", \"ingress\": [{\"from_port\": 5432, \"to_port\": 5432, \"protocol\": \"tcp\", \"cidr_blocks\": [\"203.0.113.10/32\"]}]}}, {\"address\": \"aws_db_instance.main\", \"type\": \"aws_db_instance\", \"values\": {\"publicly_accessible\": false, \"storage_encrypted\": false, \"vpc_security_group_ids\": [\"sg-123\"]}}, {\"address\": \"azurerm_network_security_group.nsg\", \"type\": \"azurerm_network_security_group\", \"values\": {\"id\": \"/subscriptions/sub/resourceGroups/rg1/providers/Microsoft.Network/networkSecurityGroups/nsg1\", \"security_rule\": [{\"direction\": \"Inbound\", \"access\": \"Allow\", \"protocol\": \"*\", \"source_address_prefix\": \"AzureLoadBalancer\", \"destination_port_range\": \"443\"}]}}, {\"address\": \"google_sql_database_instance.db\", \"type\": \"google_sql_database_instance\", \"values\": {\"settings\": [{\"ip_configuration\": [{\"ipv4_enabled\": true, \"authorized_networks\": [{\"name\": \"office\", \"value\": \"198.51.100.0/24\"}]}]}]}}]}}}"
+  }
+ ],
+ "corpus": "extract",
+ "excluded": {},
+ "source": "recorded in Phase 1a (by tests/golden/record_corpus.py, removed in Phase 1b) from test_rust_sql_extract_parity, test_rust_config_extract_parity"
+}

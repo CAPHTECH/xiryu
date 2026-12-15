@@ -12,6 +12,41 @@ if sys.version_info < (3, 11):
     raise SystemExit(2)
 
 
+def _fail_closed_excepthook(exc_type, exc, tb) -> None:
+    """Backstop for an exception that escapes everything (for example a broken module at import time,
+    before `main()` runs): one `[xiryu] ERROR` line and exit 2, never Python's traceback and exit 1
+    (Issue #137). `main()` handles everything it runs itself; Ctrl-C keeps Python's default handling."""
+    try:
+        interrupted = issubclass(exc_type, KeyboardInterrupt)
+    except BaseException:  # noqa: BLE001 - not a class: treat as any other failure
+        interrupted = False
+    if interrupted:
+        sys.__excepthook__(exc_type, exc, tb)
+        return
+    # Everything below, formatting included, runs under the `finally`: an exception whose `__str__` raises, or a
+    # MemoryError while formatting, still ends the process with exit 2 (never Python's "Error in sys.excepthook"
+    # and exit 1).
+    try:
+        try:
+            name = str(exc_type.__name__)
+        except BaseException:  # noqa: BLE001
+            name = "exception"
+        try:
+            detail = " ".join(str(exc).split())
+        except BaseException:  # noqa: BLE001
+            detail = "(the exception could not be formatted)"
+        sys.stderr.write(f"[xiryu] ERROR: aborted ({name}{': ' + detail if detail else ''}); no verdict\n")
+        sys.stderr.flush()
+    except BaseException:  # noqa: BLE001 - stderr itself unusable: the exit code still says it
+        pass
+    finally:
+        os._exit(2)
+
+
+if __name__ == "__main__":  # the CLI only: a module importing xiryu.py keeps its own hook
+    sys.excepthook = _fail_closed_excepthook
+
+
 def _needs_fixed_hashseed(argv: list[str]) -> bool:
     # -E / -I ignore PYTHONHASHSEED, so a re-exec could not fix it (the cache is then skipped).
     if (
@@ -46,6 +81,7 @@ os.environ.pop("_XIRYU_HASHSEED_REEXEC", None)
 
 import argparse
 import math
+import re
 from pathlib import Path
 from typing import NoReturn
 
@@ -157,7 +193,184 @@ def _normalize_auto_steps(argv: list[str]) -> list[str]:
     return out
 
 
+class _VerdictGate:
+    """stdout of one run (Issue #137): an aborted run never leaves a verdict on stdout.
+
+    Complete lines pass straight through (progress, `=== spec ===` headers) until the first verdict line
+    (`_VERDICT_LINE`, built from `VERDICT_LINES`); from that line on, everything is held and written only
+    when the run ends normally (`release`, also on `sys.exit(code)`) or, in a multi-spec run, when the next
+    spec starts (`commit_unit`). An abort (`discard`: an exception that reached
+    `main`, a domain-mode abort, a termination signal) drops the held part, so a later failure, for
+    example while the counterexample or a JSON report is formatted or written, cannot leave
+    `Result: VIOLATION` behind an `[xiryu] ERROR ...; no verdict` line."""
+
+    def __init__(self, real) -> None:
+        self._real = real
+        self._partial = ""
+        self._held: list[str] | None = None
+
+    def commit_unit(self) -> None:
+        """A multi-spec run moves to its next spec: the previous spec's outcome is final, so its output is
+        written now (`release`) and the gate passes lines through again until the next verdict. This bounds
+        what is held to one spec's output (plus the closing summary); an abort still drops the output of
+        the spec in progress."""
+        self.release()
+
+    def abort_unit(self) -> None:
+        """The spec in progress of a multi-spec run failed (its error line follows): drop what it held."""
+        self.discard()
+
+    def write(self, text: str) -> int:
+        if self._held is not None:
+            self._held.append(text)
+            return len(text)
+        buf = self._partial + text
+        start = 0
+        while True:
+            nl = buf.find("\n", start)
+            if nl < 0:
+                break
+            line = buf[start : nl + 1]
+            if _VERDICT_LINE.match(line):
+                self._held = [buf[start:]]
+                self._partial = ""
+                return len(text)
+            self._real.write(line)
+            start = nl + 1
+        self._partial = buf[start:]
+        if _VERDICT_LINE.match(self._partial) and self._partial.startswith("{"):
+            # A JSON document without a newline yet: it is a verdict from its first byte.
+            self._held = [self._partial]
+            self._partial = ""
+        return len(text)
+
+    def flush(self) -> None:
+        self._real.flush()
+
+    def release(self) -> None:
+        tail = self._partial + "".join(self._held or ())
+        self._partial, self._held = "", None
+        if tail:
+            self._real.write(tail)
+        self._real.flush()
+
+    def discard(self) -> None:
+        self._partial, self._held = "", None
+        try:
+            self._real.flush()
+        except (OSError, ValueError):
+            pass
+
+    def isatty(self) -> bool:
+        return self._real.isatty()
+
+    def fileno(self) -> int:
+        return self._real.fileno()
+
+    def __getattr__(self, name):  # encoding, errors, buffer, ...
+        return getattr(self._real, name)
+
+
+# Every line the Python commands write to stdout that states a verdict (Issue #137): (pattern, example, emitter).
+# tests/test_error_contract.py (VerdictLineFamiliesTest) reads every string literal of xiryu.py and xiryu-forge/ that
+# starts with a `[tag]` and requires it to be exactly one of: a verdict (`_VERDICT_LINE`), a non-verdict
+# (`NON_VERDICT_PREFIXES`), or a line whose text after the tag is computed (`DYNAMIC_LINE_SITES`, counted per file),
+# so a new verdict line cannot be added without being classified here.
+# structure / trace / conformance / guard / xiryu-tt compose their whole report before printing it, so every line
+# of theirs is part of the verdict block (`_REPORT_TAGS`). meta streams: `[meta] Base spec:` comes first, and
+# every per-mutant classification after it.
+_REPORT_TAGS = ("structure", "trace", "conformance", "guard", "xiryu-tt")
+VERDICT_LINES = (
+    (r"\[[A-Za-z][\w-]*\] (Result|Summary):", "[xiryu] Result: VIOLATION",
+     "runner.print_check_result, domain_engine.print_domain_check_result, the multi-spec summaries, all reports"),
+    (r"\[(" + "|".join(_REPORT_TAGS) + r")\] ", "[structure] monotone: VIOLATION (monotone): x", "the composed reports"),
+    (r"(QED|VERIFIED|REJECTED)\b", "QED [t]", "xiryu-tt detail lines (after `[xiryu-tt] Result:`)"),
+    (r"\[meta\] +(Base spec:|(PASS|FAIL|WARN|UNDECIDED|REDUNDANT|STRONGER|INCONCLUSIVE|VACUOUS|ASSUME-REQUIRED)\b)",
+     "[meta]   STRONGER (allowed): 'x'", "mutator / declarative_meta per-mutant lines"),
+    (r"\[domain\] Case (MATCH|MISMATCH):", "[domain] Case MATCH: approval_flow seed=1 index=0 oracle=VERIFIED "
+     "pipeline=VERIFIED", "domain_engine.check_domain_case"),
+    (r"\[domain\] CASE MISMATCH\b", "[domain] CASE MISMATCH seed=1 index=0: ORACLE ERROR: x",
+     "domain_engine.check_domain_case"),
+    (r"\[domain\] (Live )?[Gg]ate PASSED:", "[domain] Gate PASSED: approval_flow (fixed_seed=0 n=1)",
+     "domain_engine.run_gate (`Live gate` goes to stderr)"),
+    (r"\[domain\] Declarative gate (PASSED|FAILED):", "[domain] Declarative gate FAILED: wf (1 failure(s))",
+     "declarative_gate.check_declarative_domain"),
+    (r"\[domain\] +FAIL\b", "[domain] FAIL [verdict_mismatch] (approval_flow): x",
+     "domain_engine._fail_gate, declarative_gate (per example: `[domain]   FAIL: ...`)"),
+    (r"REFINES$|REFINEMENT VIOLATION\b", "REFINEMENT VIOLATION: Init", "refine.run"),
+    (r"\{", '{"schema":"xiryu-check/v1"}', "every --json document"),
+)
+# `[tag]` lines that are not verdicts: errors (never a verdict; in a multi-spec run, that spec's outcome), lines
+# printed only after a verdict line of their block, progress and notes.
+NON_VERDICT_PREFIXES = (
+    "[xiryu] ERROR", "[xiryu] SPEC ERROR", "[xiryu] ANNOTATION ERROR", "[xiryu] WARNING", "[xiryu] steps=",
+    "[xiryu] Detail:", "[xiryu] Assurance:", "[xiryu] Scope:",
+    "[domain] Detail:", "[domain] Examples:", "[domain] Generated verdicts", "[domain] semantics() vs evaluate()",
+    "[domain] Size coverage:", "[domain] Size envelope", "[domain] Position mutants", "[domain] Corpus sufficiency:",
+    "[domain] Gate cache", "[domain] Checking declarative", "[domain]   example ", "[domain] Note:",
+    "[meta] Domain:", "[meta] Reachability", "[meta] Liveness support:", "[meta] Property strengthening:",
+    "[meta] Traceability", "[meta] (no ", "[meta]   (no ",
+    "[forge] ", "[domain-init] ", "[domain-forge] ", "[domain-extract] ", "[domain-sql-extract] ", "[extract] WARNING",
+)
+# Literals whose text after the tag is computed (`f"[meta]   {tag} (...)"`), per file. Each is printed only after
+# the family's first verdict line (meta: `Base spec`; trace / guard: inside the composed report). A new one changes
+# the count, and the test asks for it to be classified.
+DYNAMIC_LINE_SITES = {"declarative_meta.py": 12, "mutator.py": 2, "source_attest.py": 5, "trace_concurrent.py": 2,
+                      "trace_refine.py": 2, "guard.py": 1}
+_VERDICT_LINE = re.compile("|".join(p for p, _e, _w in VERDICT_LINES))
+
+_STDOUT_GATE: "_VerdictGate | None" = None
+
+
+def _discard_held_stdout(error: BaseException | None = None) -> None:
+    """Drop the output held since the first verdict line: the run ends in an error, so it has no verdict.
+    Exception: an error whose own report is already complete on stdout (`check --json` with one spec writes
+    the `xiryu-check/v1` document holding that SPEC ERROR / ERROR result, then re-raises it for the stderr
+    line; agent_output marks it `report_on_stdout`). That document is the error report, not a verdict."""
+    if _STDOUT_GATE is None:
+        return
+    if error is not None and getattr(error, "report_on_stdout", False):
+        _STDOUT_GATE.release()
+    else:
+        _STDOUT_GATE.discard()
+
+
+def _commit_stdout_unit() -> None:
+    if _STDOUT_GATE is not None:
+        _STDOUT_GATE.commit_unit()
+
+
+def _abort_stdout_unit() -> None:
+    if _STDOUT_GATE is not None:
+        _STDOUT_GATE.abort_unit()
+
+
+def _abort_line(e: BaseException) -> str:
+    try:
+        detail = _one_line(e)
+    except BaseException:  # noqa: BLE001 - an exception whose __str__ raises is still reported, exit 2
+        detail = "(the exception could not be formatted)"
+    return f"[xiryu] ERROR: aborted ({type(e).__name__}{': ' + detail if detail else ''}); no verdict"
+
+
+def _exit_by_sigint() -> NoReturn:
+    """SIGINT (Ctrl-C): one ERROR line instead of a traceback, then end by SIGINT so the caller still
+    sees 130 (Issue #75). The commands' own cleanup already ran on the way up."""
+    sigint = int(signal.SIGINT)
+    _discard_held_stdout()
+    domain_engine._cleanup_active_children()
+    print(f"[xiryu] ERROR: terminated by signal {sigint}", file=sys.stderr, flush=True)
+    if sys.platform != "win32":
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGINT)
+    sys.exit(128 + sigint)
+
+
 def main() -> None:
+    """Fail closed (Issue #137): exit 0 / 1 only from a printed verdict. Every exception that is not
+    turned into an exit code on the way up is one `[xiryu] ERROR ...; no verdict` line and exit 2;
+    `sys.exit` passes through unchanged; Ctrl-C ends by SIGINT (130), as in `_main`."""
+    global _STDOUT_GATE
     # Messages may echo non-ASCII spec text; on a console whose encoding cannot represent it
     # print an escape instead of failing with UnicodeEncodeError (a traceback, not exit 2).
     for stream in (sys.stdout, sys.stderr):
@@ -166,6 +379,28 @@ def main() -> None:
                 stream.reconfigure(encoding="utf-8", errors="backslashreplace")
             else:
                 stream.reconfigure(errors="backslashreplace")
+    real_stdout = sys.stdout
+    gate = _STDOUT_GATE = _VerdictGate(real_stdout)
+    sys.stdout = gate
+    try:
+        _main()
+    except SystemExit:
+        gate.release()
+        raise
+    except KeyboardInterrupt:
+        _exit_by_sigint()
+    except Exception as e:  # noqa: BLE001 - deliberately fail closed
+        gate.discard()
+        print(_abort_line(e), file=sys.stderr, flush=True)
+        sys.exit(2)
+    else:
+        gate.release()
+    finally:
+        sys.stdout = real_stdout
+        _STDOUT_GATE = None
+
+
+def _main() -> None:
     parser = argparse.ArgumentParser(
         prog="xiryu",
         description="xiryu (犀龍): AI-forged DSFL + Minimal Trusted Proof Kernels (DRAT & Dependent Types)",
@@ -947,6 +1182,7 @@ def main() -> None:
     try:
         _dispatch(args)
     except domain_engine._TerminationSignal as e:
+        _discard_held_stdout()
         domain_engine._cleanup_active_children()
         print(f"[xiryu] ERROR: terminated by signal {e.signum}", file=sys.stderr, flush=True)
         if sys.platform != "win32":
@@ -954,23 +1190,25 @@ def main() -> None:
             os.kill(os.getpid(), e.signum)
         sys.exit(128 + e.signum)
     except KeyboardInterrupt:
-        # SIGINT (Ctrl-C): the same one ERROR line as SIGTERM / SIGHUP instead of a traceback, then end by
-        # SIGINT so the caller still sees 130 (Issue #75). The commands' own cleanup already ran on the way up.
-        sigint = int(signal.SIGINT)
-        domain_engine._cleanup_active_children()
-        print(f"[xiryu] ERROR: terminated by signal {sigint}", file=sys.stderr, flush=True)
-        if sys.platform != "win32":
-            signal.signal(signal.SIGINT, signal.SIG_DFL)
-            os.kill(os.getpid(), signal.SIGINT)
-        sys.exit(128 + sigint)
+        # The same one ERROR line as SIGTERM / SIGHUP (above), then end by SIGINT.
+        _exit_by_sigint()
     except XrySpecError as e:
+        _discard_held_stdout(e)
         print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stderr)
         sys.exit(2)
     except AnnotationError as e:
+        _discard_held_stdout(e)
         print(f"[xiryu] ANNOTATION ERROR: {_one_line(e)}", file=sys.stderr)
         sys.exit(2)
     except XiryuError as e:
+        _discard_held_stdout(e)
         print(f"[xiryu] ERROR: {_one_line(e)}", file=sys.stderr)
+        sys.exit(2)
+    except Exception as e:  # noqa: BLE001 - fail closed (Issue #137): no exception is ever exit 1
+        # MemoryError / RecursionError (#136) and any internal error of `check --json`, `trace`, `conformance`,
+        # `guard`, ...: no verdict, so exit 2 with one line, never Python's traceback and exit 1.
+        _discard_held_stdout()
+        print(_abort_line(e), file=sys.stderr, flush=True)
         sys.exit(2)
 
 
@@ -1097,12 +1335,15 @@ def _domain_guard(fn) -> int:
     except domain_engine._TerminationSignal:
         raise
     except XrySpecError as e:
+        _discard_held_stdout(e)
         print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stderr)
         return 2
     except XiryuError as e:
+        _discard_held_stdout(e)
         print(f"[xiryu] ERROR: {_one_line(e)}", file=sys.stderr)
         return 2
     except BaseException as e:
+        _discard_held_stdout()
         msg = _one_line(e)
         print(
             f"[xiryu] ERROR: domain verification aborted ({type(e).__name__}"
@@ -1179,6 +1420,8 @@ def _print_domain_items(items: list, *, multi: bool, verbose: bool, full_trace: 
     worst = 0
     summary: list[tuple[str, str, int]] = []
     for spec_path, res, err in items:
+        if multi:
+            _commit_stdout_unit()  # the previous spec's outcome is final
         safe_path = domain_tv.printable(str(spec_path))
         if multi:
             print(f"=== {safe_path} ===")
@@ -1194,8 +1437,16 @@ def _print_domain_items(items: list, *, multi: bool, verbose: bool, full_trace: 
             print("[xiryu] ERROR: no result", file=err_stream)
             status_label, code = "ERROR", 2
         else:
-            code = print_domain_check_result(res, verbose=verbose, full_trace=full_trace)
-            status_label = res.status
+            try:
+                code = print_domain_check_result(res, verbose=verbose, full_trace=full_trace)
+                status_label = res.status
+            except XiryuError as e:
+                if not multi:
+                    raise
+                # Formatting this spec's result failed (it printed nothing): an ERROR of this spec, as in `check`.
+                _abort_stdout_unit()
+                print(f"[xiryu] ERROR: {_one_line(e)}", file=err_stream)
+                status_label, code = "ERROR", 2
         # Multi-spec: numeric maximum, as for plain `check` (so 3/4 can mask a 2). Exit 0 only if
         # every spec is VERIFIED; 1 only if every spec is VERIFIED or VIOLATION.
         worst = max(worst, code)
@@ -1289,6 +1540,7 @@ def _dispatch(args: argparse.Namespace) -> None:
         worst = 0
         summary: list[tuple[str, str, int]] = []
         for spec_path in args.specs:
+            _commit_stdout_unit()  # the previous spec's outcome is final
             safe_path = domain_tv.printable(str(spec_path))
             print(f"=== {safe_path} ===")
             try:
@@ -1296,9 +1548,11 @@ def _dispatch(args: argparse.Namespace) -> None:
                 code = print_check_result(res, full_trace=args.full_trace)
                 status_label = res.status
             except XrySpecError as e:
+                _abort_stdout_unit()  # this spec has no verdict: nothing it printed stays
                 print(f"[xiryu] SPEC ERROR: {_one_line(e)}", file=sys.stdout)
                 status_label, code = "SPEC ERROR", 2
             except XiryuError as e:
+                _abort_stdout_unit()
                 print(f"[xiryu] ERROR: {_one_line(e)}", file=sys.stdout)
                 status_label, code = "ERROR", 2
             worst = max(worst, code)
@@ -1475,9 +1729,7 @@ def _dispatch(args: argparse.Namespace) -> None:
         if args.proof is None:
             raise XiryuError("prove requires <proof.xrytt> or --equiv / --implies")
         res = run_tt_proof(args.proof)
-        print(f"[xiryu-tt] Result: {res.status}")
-        if res.detail:
-            print(res.detail)
+        print("\n".join([f"[xiryu-tt] Result: {res.status}", *([res.detail] if res.detail else [])]))
         sys.exit(0 if res.status == "VERIFIED" else 1)
 
     elif args.cmd == "refine":

@@ -1,0 +1,673 @@
+{
+ "cases": {
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#0": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c0.xry:5: Unexpected token starting at '\u00e9 in s: s[\u00e9])' in 'forall(\u00e9 in s: s[\u00e9])'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#1": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c1.xry:5: Unexpected character '\u00e9' in expression 'forall\u00e9(k in s: s[k])'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#10": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c10.xry:5: control or line-separator character U+001F is not allowed\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#11": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace:\n               Step 0: s[a], s[b]\n[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#12": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace:\n               Step 0: s[a], s[b]\n[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#13": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace:\n               Step 0: s[a], s[b]\n[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#14": {
+   "level": "tagged",
+   "rc": 1,
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#15": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c15.xry:5: Unexpected token starting at '\u00e9 in s: s[\u00e9])' in 'not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not forall(\u00e9 in s: s[\u00e9])'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#16": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c16.xry:5: control or line-separator character U+001C is not allowed\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#17": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c17.xry:5: Bound variable 's' of `forall` is a declared variable or map; choose another name\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#18": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c18.xry:5: Expression nesting depth 101 exceeds the limit of 100 (each `(`, `not`, `->`, `<->`, `+` and `-` adds a level)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#19": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c19.xry:5: Key 'z' in 's[z]' is not a key of map 's'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#2": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c2.xry:5: Unexpected character '\\U0002ebf0' in expression 'forall(k\\U0002ebf0 in s: s[k])'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#3": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c3.xry:5: Unexpected character '\\U0002ebf0' in expression 'forall(k in s\\U0002ebf0: s[k])'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#4": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c4.xry:5: Invalid map key in 's[\\U0002ebf0]': write `m[k]` with one constant key or the action's parameter\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#5": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c5.xry:5: Invalid map key in 's[k\\U0002ebf0]': write `m[k]` with one constant key or the action's parameter\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#6": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c6.xry:5: Unexpected token starting at '\u0661' in 'count(k in s: s[k]) >= \u0661'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#7": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c7.xry:5: control or line-separator character U+001C is not allowed\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#8": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c8.xry:5: control or line-separator character U+001D is not allowed\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#9": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: c9.xry:5: control or line-separator character U+001E is not allowed\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_deep_parentheses_inside_quantifiers#0": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: deep.xry:4: Expression nesting depth 177 exceeds the limit of 100 (each `(`, `not`, `->`, `<->`, `+` and `-` adds a level)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_every_spec_error_is_identical#0": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "",
+   "stdout": "=== <TMP>/q00.xry ===\n[xiryu] SPEC ERROR: q00.xry:5: `forall(k in x: ...)` ranges over 'x', which is not a declared map or set\n=== <TMP>/q01.xry ===\n[xiryu] SPEC ERROR: q01.xry:4: Bound variable 'a' of `forall` is a key of map 'm'; choose another name\n=== <TMP>/q02.xry ===\n[xiryu] SPEC ERROR: q02.xry:5: Bound variable 'x' of `exists` is a declared variable or map; choose another name\n=== <TMP>/q03.xry ===\n[xiryu] SPEC ERROR: q03.xry:5: Bound variable 'idle' of `forall` is an enum value; choose another name\n=== <TMP>/q04.xry ===\n[xiryu] SPEC ERROR: q04.xry:4: Bound variable 'true' of `forall` is a reserved word; choose another name\n=== <TMP>/q05.xry ===\n[xiryu] SPEC ERROR: q05.xry:4: Bound variable 'k' of `exists` is already bound by an enclosing quantifier or the action's parameter; choose another name\n=== <TMP>/q06.xry ===\n[xiryu] SPEC ERROR: q06.xry:4: Bound variable 'k' of `forall` is already bound by an enclosing quantifier or the action's parameter; choose another name\n=== <TMP>/q07.xry ===\n[xiryu] SPEC ERROR: q07.xry:4: Bound variable 'k' of `forall` can only be used as a map key (`m[k]`); using it as a value or comparing bound variables is not supported yet\n=== <TMP>/q08.xry ===\n[xiryu] SPEC ERROR: q08.xry:4: Bound variable 'k' of `exists` can only be used as a map key (`m[k]`); using it as a value or comparing bound variables is not supported yet\n=== <TMP>/q09.xry ===\n[xiryu] SPEC ERROR: q09.xry:4: Bound variable 'j' of `forall` can only be used as a map key (`m[j]`); using it as a value or comparing bound variables is not supported yet\n=== <TMP>/q10.xry ===\n[xiryu] SPEC ERROR: q10.xry:5: Bound variable 'k' ranges over the keys of map 'm'; map 'n' has different keys, so 'n[k]' is not allowed\n=== <TMP>/q11.xry ===\n[xiryu] SPEC ERROR: q11.xry:4: `havoc(...)` is not allowed inside `forall(...)`; write it outside the quantifier\n=== <TMP>/q12.xry ===\n[xiryu] SPEC ERROR: q12.xry:4: `havoc(...)` is only allowed in an `action` effect (not in `action x guard`)\n=== <TMP>/q13.xry ===\n[xiryu] SPEC ERROR: q13.xry:4: `count(k in m: ...)` must be compared with an integer constant (`count(...) >= 1`; ==, !=, <, <=, >, >=)\n=== <TMP>/q14.xry ===\n[xiryu] SPEC ERROR: q14.xry:5: `count(k in m: ...)` must be compared with an integer constant (`count(...) >= 1`; ==, !=, <, <=, >, >=)\n=== <TMP>/q15.xry ===\n[xiryu] SPEC ERROR: q15.xry:4: `count(...)` cannot be used in an integer expression; compare it as `count(k in m: ...) <op> <integer>`\n=== <TMP>/q16.xry ===\n[xiryu] SPEC ERROR: q16.xry:4: `count(k in m: ...)` must be compared with an integer constant (`count(...) >= 1`; ==, !=, <, <=, >, >=)\n=== <TMP>/q17.xry ===\n[xiryu] SPEC ERROR: q17.xry:4: Expected `)`, got end of line\n=== <TMP>/q18.xry ===\n[xiryu] SPEC ERROR: q18.xry:4: Empty expression\n=== <TMP>/q19.xry ===\n[xiryu] SPEC ERROR: q19.xry:4: Key 'k' in 'm[k]' is not a key of map 'm'\n=== <TMP>/q20.xry ===\n[xiryu] SPEC ERROR: q20.xry:5: Unexpected character ':' in expression 'x: y'\n=== <TMP>/q21.xry ===\n[xiryu] SPEC ERROR: q21.xry:4: Unexpected character ':' in expression 'x:y'\n=== <TMP>/q22.xry ===\n[xiryu] SPEC ERROR: q22.xry:4: Unexpected character ':' in expression 'forall(k in next.m: true)'\n=== <TMP>/q23.xry ===\n[xiryu] SPEC ERROR: q23.xry:4: Out-of-range integer comparison 'c[a]==7': '7' is not a declared value of int 'c[a]' (0..2)\n=== <TMP>/q24.xry ===\n[xiryu] SPEC ERROR: q24.xry:4: Nested quantifiers range over more than 4096 key combinations (at `exists(j in s: ...)`)\n=== <TMP>/q25.xry ===\n[xiryu] SPEC ERROR: q25.xry:4: `count(...)` threshold 10 of 20 exceeds the combinatorial expansion limit (50000 terms)\n=== <TMP>/q26.xry ===\n[xiryu] SPEC ERROR: q26.xry:4: `count(...)` threshold 11 of 20 exceeds the combinatorial expansion limit (50000 terms)\n=== <TMP>/q27.xry ===\n[xiryu] SPEC ERROR: q27.xry:4: Quantifiers in `forbid` expand to more than 4000000 terms; use smaller maps or split the formula\n=== <TMP>/q28.xry ===\n[xiryu] SPEC ERROR: q28.xry:4: Conflicting `unchanged` and `havoc` for variable 'm[a]' in `action t effect`\n=== <TMP>/q29.xry ===\n[xiryu] SPEC ERROR: the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=0 value exclusivity, F=0 frames, A=67 action exclusivity, B=249934 guards/effects/trans/rules)\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q00.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q01.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q02.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q03.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q04.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q05.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q06.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q07.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q08.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q09.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q10.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q11.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q12.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q13.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q14.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q15.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q16.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q17.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q18.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q19.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q20.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q21.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q22.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q23.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q24.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q25.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q26.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q27.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q28.xry\n[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q29.xry\n",
+   "verdict": [
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q00.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q01.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q02.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q03.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q04.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q05.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q06.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q07.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q08.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q09.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q10.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q11.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q12.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q13.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q14.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q15.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q16.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q17.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q18.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q19.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q20.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q21.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q22.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q23.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q24.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q25.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q26.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q27.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q28.xry",
+    "[xiryu] Summary: exit 2 SPEC ERROR: <TMP>/q29.xry"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_every_spec_error_is_identical#1": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: q00.xry:5: `forall(k in x: ...)` ranges over 'x', which is not a declared map or set\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_every_spec_error_is_identical#2": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=0 value exclusivity, F=0 frames, A=67 action exclusivity, B=249934 guards/effects/trans/rules)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#0": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r0.xry:4: Quantifiers in `forbid` expand to more than 4000000 terms; use smaller maps or split the formula\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#1": {
+   "level": "tagged",
+   "rc": 1,
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#2": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace:\n               Step 0: s[a]\n[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#3": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r3.xry:4: Quantifiers are nested more than 16 deep (at `forall(i16 in s: ...)`)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#4": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r4.xry:4: Expression nesting depth 151 exceeds the limit of 100 (each `(`, `not`, `->`, `<->`, `+` and `-` adds a level)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#5": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace: [diff: Step 0 is the full state, later steps list only changed variables, !v = v became false; --full-trace for full states]\n  [LOOP START] Step 0: m[b]\n               Step 1: (no change)\n               Step 2: (no change)\n  ---> Step 2 equals Step 0: Steps 0..1 repeat forever (Liveness violated)\n[xiryu] Scope: one fair 2-step lasso in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#6": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VERIFIED\n[xiryu] Detail: NO LASSO WITHIN 2 STEPS (bounded LTL)\n[xiryu] Scope: bounded: fair lassos of exactly 2 steps (bounded LTL, kernel-certified), not a proof for longer lassos; unmodeled: lassos longer than 2 steps, finite (deadlocking) runs, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#7": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace: [diff: Step 0 is the full state, later steps list only changed variables, !v = v became false; --full-trace for full states]\n  [LOOP START] Step 0: m[b]\n               Step 1: (no change)\n               Step 2: (no change)\n  ---> Step 2 equals Step 0: Steps 0..1 repeat forever (Liveness violated)\n[xiryu] Scope: one fair 2-step lasso in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#8": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r8.xry:6: `fair` on indexed action 'exists' is not supported yet; state a fairness condition over map cells instead (for example `fair m[k]`)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#9": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r9.xry:5: `count(...)` cannot be used in an integer expression; compare it as `count(k in m: ...) <op> <integer>`\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round2#0": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: o0.xry:6: Undeclared variable 'missing' in 'missing'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round2#1": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: o1.xry:5: Quantifiers in `forbid` expand to more than 4000000 terms; use smaller maps or split the formula\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round2#2": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: o2.xry:6: Undeclared variable 'missing' in 'missing'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round2#3": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: o3.xry:5: Quantifiers in `forbid` expand to more than 4000000 terms; use smaller maps or split the formula\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round2#4": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: o4.xry:5: Quantifiers in `forbid` expand to more than 4000000 terms; use smaller maps or split the formula\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#0": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=228978 value exclusivity, F=0 frames, A=1 action exclusivity, B=21022 guards/effects/trans/rules)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#1": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted before stopping: S=0 value exclusivity, F=0 frames, A=1 action exclusivity, B=250000 guards/effects/trans/rules)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#2": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r2.xry:5: `forbid` needs more than 4000000 CNF clauses with every quantifier expanded, the limit for one property; use smaller maps or split the formula\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#3": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r3.xry:4: Expression nesting depth 101 exceeds the limit of 100 (each `(`, `not`, `->`, `<->`, `+` and `-` adds a level)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#4": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r4.xry:4: Key 'z' in 's[z]' is not a key of map 's'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#5": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r5.xry:4: Expression nesting depth 101 exceeds the limit of 100 (each `(`, `not`, `->`, `<->`, `+` and `-` adds a level)\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#6": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r6.xry:5: Quantifiers in `forbid` expand to more than 4000000 terms; use smaller maps or split the formula\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#7": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r7.xry:6: Undeclared variable 'missing' in 'missing'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#8": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r8.xry:5: Quantifiers in `forbid` expand to more than 4000000 terms; use smaller maps or split the formula\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#9": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: r9.xry:6: Undeclared variable 'missing' in 'missing'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#0": {
+   "level": "tagged",
+   "rc": 0,
+   "tagged": [
+    "[structure] Spec: <TMP>/q.xry",
+    "[structure] coverage: COVERED (1-state DRAT-certified); 0 reachable deadlocks (4 state(s) explored)",
+    "[structure] determinism: CONFLICTS/NON-DETERMINISM FOUND (0 non-deterministic, 9 conflict(s)) (actions=7, disjoint=12, confluent_overlap=0, conflicts=9)",
+    "[structure] idempotence: ALL IDEMPOTENT (stutter=0, dedup_guarded=7, non_idempotent=0)",
+    "[structure] commutativity: DIAMOND-SAFE (order-dependent enablement) (commutes=6, diamond_safe=15, non_commutative=0)",
+    "[structure] scc: reachable_states=4, scc_count=1, bottom_sccs=1, deadlocks=0, trap_sccs=0",
+    "[structure] Result: PASS"
+   ],
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#1": {
+   "level": "tagged",
+   "rc": 1,
+   "tagged": [
+    "[structure] Spec: <TMP>/q.xry",
+    "[structure] coverage: COVERED (1-state DRAT-certified); 0 reachable deadlocks (4 state(s) explored)",
+    "[structure] determinism: CONFLICTS/NON-DETERMINISM FOUND (0 non-deterministic, 9 conflict(s)) (actions=7, disjoint=12, confluent_overlap=0, conflicts=9)",
+    "[structure] idempotence: ALL IDEMPOTENT (stutter=0, dedup_guarded=7, non_idempotent=0)",
+    "[structure] commutativity: DIAMOND-SAFE (order-dependent enablement) (commutes=6, diamond_safe=15, non_commutative=0)",
+    "[structure] scc: reachable_states=4, scc_count=1, bottom_sccs=1, deadlocks=0, trap_sccs=0",
+    "[structure] Result: FAIL"
+   ],
+   "verdict": [
+    "[structure] Result: FAIL"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#2": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[structure] Spec: <TMP>/q.xry\n[structure] scc: reachable_states=4, scc_count=1, bottom_sccs=1, deadlocks=0, trap_sccs=0\n[structure] Result: PASS\n",
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#3": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[structure] Spec: <TMP>/q.xry\n[structure] monotone: MONOTONE (latch: true -> true): count(j in locked: locked[j]) <= 1 (1-step inductive DRAT)\n[structure] Result: PASS\n",
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#4": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[structure] Spec: <TMP>/q.xry\n[structure] commutativity: DIAMOND-SAFE (order-dependent enablement) (commutes=0, diamond_safe=1, non_commutative=0)\n  pair (lock(alice), reset): DIAMOND-SAFE (order-dependent enablement: lock(alice);reset enabled while reset;lock(alice) blocked at witness s0 [reachable] = {\"locked[alice]\": false, \"locked[bob]\": false, \"locked[carol]\": false}; never diverges when both run, DRAT-certified)\n[structure] Result: PASS\n",
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#5": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[structure] Spec: <TMP>/q.xry\n[structure] symmetry: SYMMETRIC: locked[alice]:locked[bob] (1-step DRAT equivariant)\n[structure] Result: PASS\n",
+   "verdict": [
+    "[structure] Result: PASS"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#6": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: line 1: `count(...)` cannot be used in an integer expression; compare it as `count(k in m: ...) <op> <integer>`\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#7": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: line 1: Undeclared variable 'k' in 'k'\n",
+   "stdout": ""
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#0": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace: [diff: Step 0 is the full state, later steps list only changed variables, !v = v became false; --full-trace for full states]\n               Step 0: (none)\n               Step 1: m[a]\n[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#1": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace:\n               Step 0: (none)\n               Step 1: m[a]\n[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#10": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[xiryu] Result: INCONCLUSIVE\nCounterexample-to-Induction (CTI) Trace (Step 0 may be unreachable):\n               Step 0: m[1]\n               Step 1: m[2]\n               Step 2: m[3]\n[xiryu] Detail: k-induction step failed (k=2): no violation within 1 steps from init (kernel-certified), but no unbounded proof either. The trace above is a counterexample to induction (CTI) and may start from an unreachable state. Add a helper `forbid` that excludes its Step 0, or increase `steps`.\n[xiryu] Scope: not a proof (bounded only): no violation within 1 steps from init (kernel-certified), induction step failed; unmodeled: states first reachable after 1 steps, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: INCONCLUSIVE"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#11": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":3,\"results\":[{\"spec\":\"<TMP>/cti.xry\",\"status\":\"INCONCLUSIVE\",\"exit_code\":3,\"mode\":\"induction\",\"steps\":1,\"phase\":\"inductive_step\",\"detail\":\"k-induction step failed (k=2): no violation within 1 steps from init (kernel-certified), but no unbounded proof either. The trace above is a counterexample to induction (CTI) and may start from an unreachable state. Add a helper `forbid` that excludes its Step 0, or increase `steps`.\",\"scope\":\"not a proof (bounded only): no violation within 1 steps from init (kernel-certified), induction step failed\",\"unmodeled\":\"states first reachable after 1 steps, anything not declared in the spec\",\"trace\":{\"kind\":\"cti\",\"format\":\"diff\",\"loop_start\":null,\"initial\":{\"m[0]\":false,\"m[1]\":true,\"m[2]\":false,\"m[3]\":false},\"changes\":[{\"m[1]\":false,\"m[2]\":true},{\"m[2]\":false,\"m[3]\":true}]},\"violated\":[{\"positional_id\":\"F1\",\"id\":null,\"kind\":\"invariant\",\"index\":0,\"expr\":\"exists(j in m: not m[j]) and not m[3]\",\"doc_label\":null,\"ref\":[],\"src\":[],\"file\":\"cti.xry\",\"line\":5,\"witness_trigger_step\":null}],\"hint\":\"add a helper `invariant` excluding the CTI's Step 0 (never as rule/assume), or raise `steps` / `--auto-steps`\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/results[0]/exit_code=3",
+    "json:/results[0]/status=\"INCONCLUSIVE\""
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#12": {
+   "level": "tagged",
+   "rc": 1,
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Scope: one fair 3-step lasso in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#13": {
+   "level": "tagged",
+   "rc": 1,
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Scope: one fair 3-step lasso in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#14": {
+   "level": "tagged",
+   "rc": 1,
+   "tagged": [],
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\""
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#15": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace: [diff: Step 0 is the full state, later steps list only changed variables, !v = v became false; --full-trace for full states]\n               Step 0: s[0], n[0]==0, n[1]==0, n[2]==0\n               Step 1: n[0]==1\n               Step 2: n[0]==2\n[xiryu] Scope: one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#16": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VIOLATION\nCounterexample Trace:\n               Step 0: s[0], n[0]==0, n[1]==0, n[2]==0\n               Step 1: s[0], n[0]==1, n[1]==0, n[2]==0\n               Step 2: s[0], n[0]==2, n[1]==0, n[2]==0\n[xiryu] Scope: one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#17": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":1,\"results\":[{\"spec\":\"<TMP>/nested.xry\",\"status\":\"VIOLATION\",\"exit_code\":1,\"mode\":\"bmc\",\"steps\":3,\"phase\":\"bmc\",\"detail\":\"\",\"scope\":\"one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked)\",\"unmodeled\":\"whether the implementation can take this run, anything not declared in the spec\",\"trace\":{\"kind\":\"counterexample\",\"format\":\"diff\",\"loop_start\":null,\"initial\":{\"s[0]\":true,\"s[1]\":false,\"s[2]\":false,\"n[0]\":0,\"n[1]\":0,\"n[2]\":0},\"changes\":[{\"n[0]\":1},{\"n[0]\":2}]},\"violated\":[{\"positional_id\":\"F1\",\"id\":null,\"kind\":\"forbid\",\"index\":0,\"expr\":\"exists(j in s: exists(i in n: s[j] and n[i] == 2 and count(h in n: n[h] > 0) == 1))\",\"doc_label\":null,\"ref\":[],\"src\":[],\"file\":\"nested.xry\",\"line\":6,\"witness_trigger_step\":null}],\"hint\":\"fix the guard/effect of the transition into the last step, or the property if the run is legitimate; replay with `trace check --from-cex`\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\""
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#2": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":1,\"results\":[{\"spec\":\"<TMP>/review.xry\",\"status\":\"VIOLATION\",\"exit_code\":1,\"mode\":\"bmc\",\"steps\":1,\"phase\":\"bmc\",\"detail\":\"\",\"scope\":\"one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked)\",\"unmodeled\":\"whether the implementation can take this run, anything not declared in the spec\",\"trace\":{\"kind\":\"counterexample\",\"format\":\"diff\",\"loop_start\":null,\"initial\":{\"m[a]\":false,\"m[b]\":false},\"changes\":[{\"m[a]\":true}]},\"violated\":[{\"positional_id\":\"F1\",\"id\":null,\"kind\":\"forbid\",\"index\":0,\"expr\":\"m[a]\",\"doc_label\":null,\"ref\":[],\"src\":[],\"file\":\"review.xry\",\"line\":5,\"witness_trigger_step\":null}],\"hint\":\"fix the guard/effect of the transition into the last step, or the property if the run is legitimate; replay with `trace check --from-cex`\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\""
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#3": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VERIFIED\n[xiryu] Detail: VERIFIED UP TO 4 STEPS (BMC)\n[xiryu] Scope: bounded: runs of <= 4 steps from init (BMC, kernel-certified), not a proof beyond 4 steps; unmodeled: runs longer than 4 steps, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#4": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[xiryu] Result: VERIFIED\n[xiryu] Detail: VERIFIED UP TO 4 STEPS (BMC)\n[xiryu] Scope: bounded: runs of <= 4 steps from init (BMC, kernel-certified), not a proof beyond 4 steps; unmodeled: runs longer than 4 steps, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: VERIFIED"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#5": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":0,\"results\":[{\"spec\":\"<TMP>/verified.xry\",\"status\":\"VERIFIED\",\"exit_code\":0,\"mode\":\"bmc\",\"steps\":4,\"phase\":null,\"detail\":\"VERIFIED UP TO 4 STEPS (BMC)\",\"scope\":\"bounded: runs of <= 4 steps from init (BMC, kernel-certified), not a proof beyond 4 steps\",\"unmodeled\":\"runs longer than 4 steps, anything not declared in the spec\",\"trace\":null,\"violated\":null,\"hint\":\"bounded result: raise `steps`, or use `mode induction` for an unbounded proof\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/results[0]/exit_code=0",
+    "json:/results[0]/status=\"VERIFIED\""
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#6": {
+   "level": "tagged",
+   "rc": 1,
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Scope: one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#7": {
+   "level": "tagged",
+   "rc": 1,
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Scope: one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec"
+   ],
+   "verdict": [
+    "[xiryu] Result: VIOLATION"
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#8": {
+   "level": "tagged",
+   "rc": 1,
+   "tagged": [],
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\""
+   ]
+  },
+  "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#9": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[xiryu] Result: INCONCLUSIVE\nCounterexample-to-Induction (CTI) Trace (Step 0 may be unreachable): [diff: Step 0 is the full state, later steps list only changed variables, !v = v became false; --full-trace for full states]\n               Step 0: m[1]\n               Step 1: !m[1], m[2]\n               Step 2: !m[2], m[3]\n[xiryu] Detail: k-induction step failed (k=2): no violation within 1 steps from init (kernel-certified), but no unbounded proof either. The trace above is a counterexample to induction (CTI) and may start from an unreachable state. Add a helper `forbid` that excludes its Step 0, or increase `steps`.\n[xiryu] Scope: not a proof (bounded only): no violation within 1 steps from init (kernel-certified), induction step failed; unmodeled: states first reachable after 1 steps, anything not declared in the spec\n",
+   "verdict": [
+    "[xiryu] Result: INCONCLUSIVE"
+   ]
+  }
+ },
+ "corpus": "quantifiers",
+ "updates": [
+  {
+   "added": [],
+   "changed": [
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#11",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#12",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#13",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_characters_around_binders#14",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_every_spec_error_is_identical#0",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#1",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#2",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#5",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#6",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_findings#7",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#0",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#1",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#2",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#3",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#4",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_structure#5",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#0",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#1",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#10",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#11",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#12",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#13",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#14",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#15",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#16",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#17",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#2",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#3",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#4",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#5",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#6",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#7",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#8",
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#9"
+   ],
+   "reason": "Issue #137 P1b review: store the verdict lines of every case at every level; both solver runs must agree on them",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#2"
+   ],
+   "reason": "#136: the Issue #136 report (count over 18 keys of 0..159, >= 9) is now rejected on its own line by the native per-property clause limit (MAX_PROPERTY_CLAUSES = 4,000,000) before the later undeclared variable is reached",
+   "removed": []
+  }
+ ]
+}

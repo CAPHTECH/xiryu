@@ -230,7 +230,7 @@ class StaleMessageParityTest(unittest.TestCase):
         native = next((p for p in (CLI.parent / "xiryu-forge-rs" / "target" / sub / "xiryu" for sub in ("release", "debug"))
                        if p.is_file() and os.access(p, os.X_OK)), None)
         if native is None:
-            self.skipTest("native xiryu binary not built")
+            self.fail("native xiryu binary not built (Issue #137: the Rust implementation is required)")
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             spec = tmp / "s.xry"
