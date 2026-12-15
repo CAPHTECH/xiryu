@@ -243,7 +243,7 @@ EXPECTED_REFINE = {'pass / stop=False': ([['DRuleInit', True],
  'vacuous design / stop=True': ([['DRuleInit', True]], True)}
 EXPECTED_STRUCTURE = {0: ['FAIL',
      1,
-     ['[structure] Spec: /home/rizumita/workspace/xiryu-p1/examples/declarative/peterson_safety.dsl (domain: '
+     ['[structure] Spec: <REPO>/examples/declarative/peterson_safety.dsl (domain: '
       'peterson_dsl, 1-step DRAT TV: PASS)',
       '[structure] coverage: COVERED (1-state DRAT-certified); 0 reachable deadlocks (10 state(s) explored)',
       '[structure] determinism: CONFLICTS/NON-DETERMINISM FOUND (0 non-deterministic, 9 conflict(s)) (actions=6, '
@@ -1465,7 +1465,9 @@ class Phase3RefineAndStructureTest(unittest.TestCase):
             for i, (path, kw) in enumerate(queries):
                 with self.subTest(path=path.name, kw=kw):
                     rs_res = structure_audit.audit_structure(path, **kw)
-                    got = [rs_res.status, rs_res.exit_code, [_mask_model(ln.replace(td, "<TMP>")) for ln in rs_res.lines]]
+                    # The checkout and the temporary directory differ per machine (CI: /home/runner/work/...).
+                    got = [rs_res.status, rs_res.exit_code,
+                           [_mask_model(ln.replace(td, "<TMP>").replace(str(REPO), "<REPO>")) for ln in rs_res.lines]]
                     self.assertEqual(got, EXPECTED_STRUCTURE[i])
 
     @requires_kernel
