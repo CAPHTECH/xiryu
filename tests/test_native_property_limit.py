@@ -290,7 +290,7 @@ os._exit(0)
 
 
 def process_alive(pid: int) -> bool:
-    """True while `pid` runs (a zombie counts as ended)."""
+    """True while `pid` runs (a zombie, or on Linux a dead task being reaped, counts as ended)."""
     if sys.platform == "win32":
         import ctypes
         k32 = ctypes.windll.kernel32
@@ -307,7 +307,8 @@ def process_alive(pid: int) -> bool:
             stat = Path(f"/proc/{pid}/stat").read_text()
         except OSError:
             return False
-        return stat.rsplit(")", 1)[1].split()[0] != "Z"
+        # Z: a zombie; X (x on old kernels): dead, between its reaper's wait and the removal of /proc/<pid>.
+        return stat.rsplit(")", 1)[1].split()[0] not in ("Z", "X", "x")
     r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
     state = r.stdout.strip()
     return bool(state) and not state.startswith("Z")
@@ -341,10 +342,12 @@ class NativeMemoryCapExitTest(unittest.TestCase):
         pids = [tuple(map(int, line.split())) for line in pid_file.read_text(encoding="utf-8").splitlines()]
         self.assertTrue(pids, "the fake solver never ran")
         try:
+            # Assert on the last look of the wait, not on a second one: once a pid has ended, a later look can
+            # only see it again through pid reuse (Windows reuses pids soon).
             deadline = time.monotonic() + 10
-            while any(process_alive(direct) for direct, _ in pids) and time.monotonic() < deadline:
+            while (running := [d for d, _ in pids if process_alive(d)]) and time.monotonic() < deadline:
                 time.sleep(0.05)
-            self.assertEqual([d for d, _ in pids if process_alive(d)], [], "solver child still running after exit 2")
+            self.assertEqual(running, [], "solver child still running after exit 2")
         finally:
             for _, own in pids:  # on Windows, the Python process behind the killed cmd.exe
                 if process_alive(own):
