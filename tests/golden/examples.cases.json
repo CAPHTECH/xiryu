@@ -1,0 +1,652 @@
+{
+ "cases": [
+  {
+   "args": [
+    "check",
+    "examples/poc_rbac/policy.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.CheckExamplesTest.test_check_examples#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "examples/poc_approval/approval.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.CheckExamplesTest.test_check_examples#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "examples/poc_retry/retry_limit.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.CheckExamplesTest.test_check_examples#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "examples/poc_ltl/liveness_approval.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.CheckExamplesTest.test_check_examples#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "examples/poc_peterson/peterson_safety.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.CheckExamplesTest.test_check_examples#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "examples/poc_peterson/peterson_liveness.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.CheckExamplesTest.test_check_examples#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "examples/self_verify/xiryu_arch.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.CheckExamplesTest.test_check_examples#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "examples/conformance/booking.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.CheckExamplesTest.test_check_examples#7",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "{TMP}/fixed.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "fixed.xry": {
+     "text": "# LTL Liveness Verification (Lasso Loop Detection)\nmode ltl\nsteps 4\n\nenum status = draft | review | approved | rejected\n\ninit status==draft\n\ntrans status==draft -> next.status==draft or next.status==review\n# Buggy version: allows staying in review forever (remove 'next.status==review or ' to fix)\ntrans status==review -> next.status==approved or next.status==rejected\ntrans status==approved -> next.status==approved\ntrans status==rejected -> next.status==rejected\n\nalways_eventually status==review -> status==approved or status==rejected\n"
+    }
+   },
+   "id": "test_examples.CheckExamplesTest.test_ltl_example_fixed_variant_verifies#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "meta",
+    "examples/poc_approval/approval.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.CheckExamplesTest.test_meta_approval_all_mutants_caught#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "cluster",
+    "examples/infra/rolling_deploy_safe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.InfraExamplesTest.test_infra_examples#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "cluster",
+    "examples/infra/rolling_deploy_unsafe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.InfraExamplesTest.test_infra_examples#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "cluster",
+    "examples/infra/outbox_network_safe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.InfraExamplesTest.test_infra_examples#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "cluster",
+    "examples/infra/outbox_network_unsafe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.InfraExamplesTest.test_infra_examples#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "config_policy",
+    "examples/infra/k8s_policy_safe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.InfraExamplesTest.test_infra_examples#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "config_policy",
+    "examples/infra/k8s_policy_unsafe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.InfraExamplesTest.test_infra_examples#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "config_policy",
+    "examples/infra/tf_split_sg_policy.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.InfraExamplesTest.test_infra_examples#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "check",
+    "cluster"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "check",
+    "config_policy"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "domain",
+    "check",
+    "db_migration"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "prove",
+    "examples/poc_theorem/add_zero.xrytt"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.ProveExamplesTest.test_prove_examples#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "prove",
+    "examples/poc_tt_bridge/macro_laws.xrytt"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.ProveExamplesTest.test_prove_examples#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "prove",
+    "examples/tt_universal/universal_invariants.xrytt"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_examples.ProveExamplesTest.test_prove_examples#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "structure",
+    "--domain",
+    "protocol",
+    "--checks",
+    "none",
+    "--conserve",
+    "stock + reserved + sold",
+    "{REPO}/examples/api/idempotent_saga_safe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_idempotent_saga_conservation_and_post_debit_refund_safety#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "{TMP}/unrefunded_saga.dsl"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "unrefunded_saga.dsl": {
+     "text": "# Safe Payment + Inventory Saga with `Idempotency-Key`, Refund & Stock Compensation (`--domain protocol`).\n# Verifies both safety (no double charge across network timeout retries, no confirmed order\n# without payment, no unrefunded charge on compensated/cancelled orders, conserved\n# `stock + reserved + sold == 2`) and liveness (`pay_failed` always refunds any timed-out\n# debit and releases reserved inventory) under `mode ltl_complete`.\nmode ltl_complete\nsteps 5\n\nint stock 0..2\nint reserved 0..2\nint sold 0..2\nint charged 0..2\nvar gateway_idem_recorded\nenum order_state = pending | stock_reserved | paid_pending_ack | confirmed | pay_failed | compensated\n\ninit stock == 2 and reserved == 0 and sold == 0 and charged == 0 and not gateway_idem_recorded and order_state == pending\n\naction reserve_stock: order_state == pending and stock > 0 and reserved == 0 => next.order_state == stock_reserved and next.stock == stock - 1 and next.reserved == reserved + 1\n# Gateway debits card and stores `Idempotency-Key`, but HTTP response times out before Saga advances.\naction charge_card_timeout_after_debit: order_state == stock_reserved and not gateway_idem_recorded and charged < 2 => next.charged == charged + 1 and next.gateway_idem_recorded\n# Direct first-attempt payment success.\naction charge_card_first_ok: order_state == stock_reserved and not gateway_idem_recorded and charged < 2 => next.order_state == paid_pending_ack and next.charged == charged + 1 and next.gateway_idem_recorded\n# Retry with same `Idempotency-Key` replays cached success without charging the card a second time.\naction charge_card_retry_dedup: order_state == stock_reserved and gateway_idem_recorded => next.order_state == paid_pending_ack\n# Payment declined cleanly before any debit; triggers compensating stock release.\naction charge_card_declined: order_state == stock_reserved and not gateway_idem_recorded and charged == 0 => next.order_state == pay_failed\n# Checkout aborts/expires after a timed-out debit; enters `pay_failed` so compensation refunds and releases stock.\naction abort_after_timeout_debit: order_state == stock_reserved and gateway_idem_recorded and charged > 0 => next.order_state == pay_failed\naction confirm_order: order_state == paid_pending_ack and reserved > 0 and sold < 2 => next.order_state == confirmed and next.reserved == reserved - 1 and next.sold == sold + 1\naction compensate_release_stock: order_state == pay_failed and charged == 0 and reserved > 0 and stock < 2 => next.order_state == compensated and next.reserved == reserved - 1 and next.stock == stock + 1\naction compensate_refund_and_release: order_state == pay_failed and charged > 0 and reserved > 0 and stock < 2 => next.order_state == compensated and next.reserved == reserved - 1 and next.stock == stock + 1\naction terminal_steady: order_state == confirmed or order_state == compensated => true\n\nweak_fair reserve_stock\nweak_fair charge_card_first_ok\nweak_fair charge_card_retry_dedup\nweak_fair confirm_order\nweak_fair compensate_release_stock\nweak_fair compensate_refund_and_release\n\n# Safety obligations (encoded as G(bad -> F false) == G(not bad) on all fair runs)\nleads_to charged > 1 -> false\nleads_to (order_state == confirmed and charged != 1) -> false\nleads_to (order_state == compensated and charged != 0) -> false\nleads_to (stock + reserved + sold != 2) -> false\n\n# Liveness obligations: failed payment always refunds any debit and releases reserved inventory\nleads_to (order_state == pay_failed and (reserved > 0 or charged > 0)) -> (order_state == compensated and reserved == 0 and stock == 2 and charged == 0)\ninevitable order_state == confirmed or order_state == compensated\n"
+    }
+   },
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_idempotent_saga_conservation_and_post_debit_refund_safety#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "refine",
+    "--design-domain",
+    "workflow",
+    "--req-domain",
+    "state_machine",
+    "{REPO}/examples/api/payment_v2_design.dsl",
+    "{REPO}/examples/api/payment_v1_req.dsl",
+    "{REPO}/examples/api/payment_v1_v2_map.txt"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "meta",
+    "--domain",
+    "state_machine",
+    "--strict",
+    "{REPO}/examples/api/payment_v1_req.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "meta",
+    "--domain",
+    "workflow",
+    "--strict",
+    "{REPO}/examples/api/payment_v2_design.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "workflow",
+    "{TMP}/bad_payment_v2.dsl"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bad_payment_v2.dsl": {
+     "text": "# Internal v2 Async Payment Service Design (`--design-domain workflow`).\n# Refines v1's `pending` and `authorized` states into asynchronous fraud screening,\n# bounded gateway timeout retries, authorization webhook handling, and settlement queueing.\nmode induction\nhorizon 6\n\nstates received, fraud_screening, gateway_retry, auth_webhook_ok, settlement_queued, settled\ninitial received\nroles customer, risk_engine, gateway_webhook, settlement_worker\nflags risk_passed, gateway_authed\ncounter auth_retries 3\n\ntransition submit_payment: received -> fraud_screening by customer\ntransition dispatch_async_checks: fraud_screening -> gateway_retry by settlement_worker\ntransition pass_fraud_check: gateway_retry -> gateway_retry by risk_engine set risk_passed\ntransition retry_gateway_timeout: gateway_retry -> gateway_retry by gateway_webhook when auth_retries < 2 inc auth_retries\ntransition receive_auth_webhook: gateway_retry -> gateway_retry by gateway_webhook set gateway_authed\ntransition complete_authorization: gateway_retry -> auth_webhook_ok by gateway_webhook when gateway_authed\ntransition enqueue_settlement: auth_webhook_ok -> settlement_queued by settlement_worker\ntransition settle_capture: settlement_queued -> settled by gateway_webhook\n\nforbid auth_retries > 2\nforbid_state auth_webhook_ok when not (risk_passed and gateway_authed)\nforbid_state settlement_queued when not (risk_passed and gateway_authed)\nforbid_state settled when not (risk_passed and gateway_authed)\n"
+    }
+   },
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "refine",
+    "--design-domain",
+    "workflow",
+    "--req-domain",
+    "state_machine",
+    "{TMP}/bad_payment_v2.dsl",
+    "{REPO}/examples/api/payment_v1_req.dsl",
+    "{REPO}/examples/api/payment_v1_v2_map.txt"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bad_payment_v2.dsl": {
+     "text": "# Internal v2 Async Payment Service Design (`--design-domain workflow`).\n# Refines v1's `pending` and `authorized` states into asynchronous fraud screening,\n# bounded gateway timeout retries, authorization webhook handling, and settlement queueing.\nmode induction\nhorizon 6\n\nstates received, fraud_screening, gateway_retry, auth_webhook_ok, settlement_queued, settled\ninitial received\nroles customer, risk_engine, gateway_webhook, settlement_worker\nflags risk_passed, gateway_authed\ncounter auth_retries 3\n\ntransition submit_payment: received -> fraud_screening by customer\ntransition dispatch_async_checks: fraud_screening -> gateway_retry by settlement_worker\ntransition pass_fraud_check: gateway_retry -> gateway_retry by risk_engine set risk_passed\ntransition retry_gateway_timeout: gateway_retry -> gateway_retry by gateway_webhook when auth_retries < 2 inc auth_retries\ntransition receive_auth_webhook: gateway_retry -> gateway_retry by gateway_webhook set gateway_authed\ntransition complete_authorization: gateway_retry -> auth_webhook_ok by gateway_webhook when gateway_authed\ntransition enqueue_settlement: auth_webhook_ok -> settlement_queued by settlement_worker\ntransition settle_capture: settlement_queued -> settled by gateway_webhook\n\nforbid auth_retries > 2\nforbid_state auth_webhook_ok when not (risk_passed and gateway_authed)\nforbid_state settlement_queued when not (risk_passed and gateway_authed)\nforbid_state settled when not (risk_passed and gateway_authed)\n"
+    }
+   },
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "refine",
+    "--design-domain",
+    "workflow",
+    "--req-domain",
+    "state_machine",
+    "{REPO}/examples/api/payment_v2_design.dsl",
+    "{REPO}/examples/api/payment_v1_req.dsl",
+    "{TMP}/bad_map.txt"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bad_map.txt": {
+     "text": "# Cross-domain refinement map: v2 async workflow (`workflow`) -> v1 public payment contract (`state_machine`)\nstate := case (state == received or state == fraud_screening or state == gateway_retry) -> pending | (state == auth_webhook_ok) -> authorized | (state == settlement_queued) -> pending | (state == settled) -> captured\nauth_cleared := risk_passed and gateway_authed\n"
+    }
+   },
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "db_migration",
+    "examples/db/expand_contract_safe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "examples/db/write_skew_isolation_safe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "examples/db/soft_delete_fk_safe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "examples/api/idempotent_saga_safe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "workflow",
+    "examples/api/multitenant_bola_safe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "state_machine",
+    "examples/api/payment_v1_req.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "workflow",
+    "examples/api/payment_v2_design.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "examples/mobile/offline_sync_safe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#7",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "examples/mobile/token_refresh_safe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#8",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "examples/web/checkout_race_safe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_safe_examples_verified#9",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "db_migration",
+    "examples/db/expand_contract_unsafe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "examples/db/write_skew_isolation_unsafe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "examples/db/soft_delete_fk_unsafe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "examples/api/idempotent_saga_unsafe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "workflow",
+    "examples/api/multitenant_bola_unsafe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "examples/mobile/offline_sync_unsafe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "examples/mobile/token_refresh_unsafe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "protocol",
+    "examples/web/checkout_race_unsafe.dsl"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_showcase_unsafe_examples_violation#7",
+   "stdin": null
+  },
+  {
+   "args": [
+    "prove",
+    "{REPO}/examples/tt_universal/universal_invariants.xrytt"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.UniversalDependentTypeProofsTest.test_universal_invariants_xrytt_all_theorems_qed#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "prove",
+    "--nat-var",
+    "n=1..3",
+    "--implies",
+    "n >= 1",
+    "n + 1 >= 2"
+   ],
+   "cwd": "{REPO}",
+   "id": "test_showcase_examples.UniversalDependentTypeProofsTest.test_universal_invariants_xrytt_all_theorems_qed#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "prove",
+    "{TMP}/bad_universal.xrytt"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "bad_universal.xrytt": {
+     "z64": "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"
+    }
+   },
+   "id": "test_showcase_examples.UniversalDependentTypeProofsTest.test_universal_invariants_xrytt_all_theorems_qed#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "examples/poc_peterson/peterson_model.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "examples#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "examples/refine/design.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "examples#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "examples/refine/requirements.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "examples#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "examples/source_attest/order.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "examples#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "examples/trace_refine/approval.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "examples#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "examples/trace_refine/counter.xry"
+   ],
+   "cwd": "{REPO}",
+   "id": "examples#5",
+   "stdin": null
+  }
+ ],
+ "corpus": "examples",
+ "excluded": {
+  "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#0": "native and xiryu.py disagree: with XIRYU_NO_RUST_FORGE=1 the declarative gate prints '[xiryu] steps=N: INCONCLUSIVE (ltl_completeness), trying steps=N+1...' progress lines on stderr; the native binary and xiryu.py with the Rust forge print none (P1a harvest)"
+ },
+ "source": "tests/golden/record_corpus.py from test_examples, test_showcase_examples + examples/"
+}

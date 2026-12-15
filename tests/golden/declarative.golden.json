@@ -1,0 +1,851 @@
+{
+ "cases": {
+  "declarative.approval_declarative#0:classic_safe": {
+   "files": {
+    "out.xry": "caf320c29988879f09e7300dcb7d2dc62fdfd5364fadf5e72ac78a0941de07ee"
+   },
+   "level": "exact",
+   "rc": 0,
+   "sha256": "07e1df15c8af3c18646f4a1ed9ab449c66f53ded8721b672c9aaffc437b3065d",
+   "tagged": [
+    "[xiryu] Result: VERIFIED",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: VERIFIED UP TO 5 STEPS (BMC); cross-checked by explicit search (4 states); 1-step TV passed (7 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: bounded: runs of <= 5 steps from init (BMC, kernel-certified), not a proof beyond 5 steps; evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: runs longer than 5 steps, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.approval_declarative#1:classic_unsafe_deny": {
+   "files": {
+    "out.xry": "6bebde18850ba36ae87d4f9fb61590c8f0b74eb954e4fd82eda7bbdc25d3d645"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "1a9aeeb8b658e43f5c85f681a4293280c0c0c1420f86194a0ac2930099bc3eb9",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (2 states); 1-step TV passed (5 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.approval_declarative#2:user_mode_sod_verified": {
+   "files": {
+    "out.xry": "02e3b055cb236b76c23d8ed3d30cbb0ff643473abfd4190d76dd8e4dec44c756"
+   },
+   "level": "exact",
+   "rc": 0,
+   "sha256": "07e1df15c8af3c18646f4a1ed9ab449c66f53ded8721b672c9aaffc437b3065d",
+   "tagged": [
+    "[xiryu] Result: VERIFIED",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: VERIFIED UP TO 5 STEPS (BMC); cross-checked by explicit search (4 states); 1-step TV passed (7 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: bounded: runs of <= 5 steps from init (BMC, kernel-certified), not a proof beyond 5 steps; evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: runs longer than 5 steps, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.approval_declarative#3:user_mode_sod_violation": {
+   "files": {
+    "out.xry": "80674f742ebabe7d44f827d6fcedad6831c2f8212e9d97f61f7d5dd37bbcf510"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "13b75ebf31753f2ecda0228e66ec34d2cf844b14deda9810b40db326a43dc1e0",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (3 states); 1-step TV passed (5 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.approval_declarative#4:vacuous_assume#no-emit": {
+   "level": "exact",
+   "rc": 3,
+   "sha256": "5ab890f7a61b055c5c3cb01c57e3c8638667b541a77059d0f92cc49b728725d2",
+   "tagged": [
+    "[xiryu] Result: VACUOUS",
+    "[xiryu] Assurance: none (not a verdict)",
+    "[xiryu] Detail: init + rule constraints are contradictory (no initial state exists; kernel-certified: VERIFIED (UNSAT)), so VERIFIED would be meaningless; cross-checked by explicit search (0 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: not a proof (nothing checked): init + rule/assume admit no initial state; unmodeled: everything: the properties were never evaluated"
+   ]
+  },
+  "declarative.approval_declarative#gate": {
+   "level": "exact",
+   "rc": 0,
+   "sha256": "a4e2e395686803f9454cf9b9258c232ab6cba0074f65e39c5f366566d3f12838",
+   "tagged": [
+    "[domain] Checking declarative DSFL 'approval_declarative' (<REPO>/examples/declarative/approval_declarative.toml)...",
+    "[domain]   example classic_safe: ok (VERIFIED; VERIFIED UP TO 5 STEPS (BMC); cross-checked by explicit search (4 states); 1-step TV passed (7 obligations kernel-checked in <T>s))",
+    "[domain]   example classic_unsafe_deny: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (5 obligations kernel-checked in <T>s))",
+    "[domain]   example user_mode_sod_verified: ok (VERIFIED; VERIFIED UP TO 5 STEPS (BMC); cross-checked by explicit search (4 states); 1-step TV passed (7 obligations kernel-checked in <T>s))",
+    "[domain]   example user_mode_sod_violation: ok (VIOLATION; cross-checked by explicit search (3 states); 1-step TV passed (5 obligations kernel-checked in <T>s))",
+    "[domain]   example vacuous_assume: ok (VACUOUS; init + rule constraints are contradictory (no initial state exists; kernel-certified: VERIFIED (UNSAT)), so VERIFIED would be meaningless; cross-checked by explicit search (0 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain] Declarative gate PASSED: approval_declarative (5/5 examples verified with 1-step DRAT TV)"
+   ]
+  },
+  "declarative.cluster#0:cluster_quorum_rolling_verified": {
+   "files": {
+    "out.xry": "f485f888abb8ab75cba00045537cb6e8fe6c8ba5f820c1224130a372383d4d5c"
+   },
+   "level": "exact",
+   "rc": 0,
+   "sha256": "b2cca975be6b0250bbaa9cd5eb32f9584e91e97599fcdf808e7c27773432f887",
+   "tagged": [
+    "[xiryu] Result: VERIFIED",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (13 states); 1-step TV passed (15 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.cluster#1:cluster_quorum_violation": {
+   "level": "tagged",
+   "rc": 1,
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (5 states); 1-step TV passed (6 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.cluster#2:cluster_single_leader_violation": {
+   "level": "tagged",
+   "rc": 1,
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (5 states); 1-step TV passed (6 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.cluster#3:cluster_total_outage_violation": {
+   "files": {
+    "out.xry": "32795c53d499f4ed7b1d3edebaa4eeffd5538a6b765d846b3d28ac1cf132612a"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "28c1c6211254d86f92d4eadc91a0db010380e017fda738d448d221534fa9c9fb",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (4 states); 1-step TV passed (5 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.cluster#4:cluster_outbox_no_data_loss_verified": {
+   "files": {
+    "out.xry": "84caeca07e8daa275c85f433adb526b40b0efda48572fd3d1da5b7c32eb4498c"
+   },
+   "level": "exact",
+   "rc": 0,
+   "sha256": "09ea668cbb96cd6930fc7f752ab76c325fff768ab8358b13900110819b26ad45",
+   "tagged": [
+    "[xiryu] Result: VERIFIED",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (7 states); 1-step TV passed (7 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.cluster#5:cluster_no_data_loss_violation": {
+   "files": {
+    "out.xry": "be2682a2a76574d5f7c70ffff0eb33ddc66d54d4580f97ab57ee64aefbcc71e2"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "00edaa09c3e942e68799760994fe16480ab8032bcca58ad6b0848c7241c62fb0",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (4 states); 1-step TV passed (7 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.cluster#6:cluster_always_recovers_verified#no-emit": {
+   "level": "exact",
+   "rc": 3,
+   "sha256": "8773af30d8a831f720a32d8bbe19997671186cac4067465c04597c7c74e3c37e",
+   "tagged": [
+    "[xiryu] Result: INCONCLUSIVE",
+    "[xiryu] Assurance: none (not a verdict)",
+    "[xiryu] Detail: no fair lasso within 1 steps (kernel-certified), but a simple product path of length 1 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.; explicit search ran (3 states, reported VERIFIED); 1-step TV passed (11 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: not a proof (bounded only): no fair lasso of 1 steps (kernel-certified), completeness bound not reached; unmodeled: fair runs needing more than 1 steps, anything not declared in the spec or not modeled by the DSFL"
+   ]
+  },
+  "declarative.cluster#7:cluster_always_recovers_violation#no-emit": {
+   "level": "exact",
+   "rc": 3,
+   "sha256": "68587464cff31a02139d26c5395045e4fa40af8774138cbc4ee55cbcc4fbb0e1",
+   "tagged": [
+    "[xiryu] Result: INCONCLUSIVE",
+    "[xiryu] Assurance: none (not a verdict)",
+    "[xiryu] Detail: no fair lasso within 1 steps (kernel-certified), but a simple product path of length 1 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.; explicit search ran (3 states, reported VIOLATION); 1-step TV passed (9 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: not a proof (bounded only): no fair lasso of 1 steps (kernel-certified), completeness bound not reached; unmodeled: fair runs needing more than 1 steps, anything not declared in the spec or not modeled by the DSFL"
+   ]
+  },
+  "declarative.cluster#8:cluster_queue_drains_verified#no-emit": {
+   "level": "exact",
+   "rc": 3,
+   "sha256": "13280bcee161665afa13bfa3e90afeafaef0b9a6f40356863cc01b124e9d6395",
+   "tagged": [
+    "[xiryu] Result: INCONCLUSIVE",
+    "[xiryu] Assurance: none (not a verdict)",
+    "[xiryu] Detail: no fair lasso within 1 steps (kernel-certified), but a simple product path of length 1 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.; explicit search ran (2 states, reported VERIFIED); 1-step TV passed (8 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: not a proof (bounded only): no fair lasso of 1 steps (kernel-certified), completeness bound not reached; unmodeled: fair runs needing more than 1 steps, anything not declared in the spec or not modeled by the DSFL"
+   ]
+  },
+  "declarative.cluster#9:cluster_queue_drains_violation#no-emit": {
+   "level": "exact",
+   "rc": 3,
+   "sha256": "38f4f8e11c326ae63795bf1919c4c8821695411b3fa83c484bb16dde5642a061",
+   "tagged": [
+    "[xiryu] Result: INCONCLUSIVE",
+    "[xiryu] Assurance: none (not a verdict)",
+    "[xiryu] Detail: no fair lasso within 1 steps (kernel-certified), but a simple product path of length 1 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.; explicit search ran (2 states, reported VIOLATION); 1-step TV passed (7 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: not a proof (bounded only): no fair lasso of 1 steps (kernel-certified), completeness bound not reached; unmodeled: fair runs needing more than 1 steps, anything not declared in the spec or not modeled by the DSFL"
+   ]
+  },
+  "declarative.config_policy#0:policy_static_all_verified": {
+   "files": {
+    "out.xry": "659b0abf20dc6ba653fc5acd9c5dc84326438da00227e33b8105f2a28328761a"
+   },
+   "level": "exact",
+   "rc": 0,
+   "sha256": "b38de52c0d21ac1e462e2f0b51234f97809e2d35fbb6a23eb2dbf31d62b37438",
+   "tagged": [
+    "[xiryu] Result: VERIFIED",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: VERIFIED UP TO 0 STEPS (BMC); cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: bounded: runs of <= 0 steps from init (BMC, kernel-certified), not a proof beyond 0 steps; evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: runs longer than 0 steps, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.config_policy#1:policy_dynamic_rollout_verified": {
+   "files": {
+    "out.xry": "ea60d660925efeec280cadba913555d8ca763da67435c717a2d8122064c17fb0"
+   },
+   "level": "exact",
+   "rc": 0,
+   "sha256": "f75790756225f4420b6524b667a05524af0d18666780f9ee3a933a426704ad4b",
+   "tagged": [
+    "[xiryu] Result: VERIFIED",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (4 states); 1-step TV passed (9 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.config_policy#2:policy_forbid_flag_violation": {
+   "files": {
+    "out.xry": "c8d45259b032a3fc52592ea27dbbfc45c62a19172304c101b3d4986ed3b25747"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "cdc0c2819b49b18460ee02ea51882d9b6a303b7712856518651bbbaff7a6890d",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.config_policy#3:policy_forbid_public_db_violation": {
+   "files": {
+    "out.xry": "d4969962aca4cc150b202c52a74d669f0f174032b219712eb0c88afca6a7f630"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "da64cebb0dd9b5482a6eb3a44e89cd654ed6d373433160506522c54a7474d3ed",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.config_policy#4:policy_forbid_broad_public_db_violation": {
+   "files": {
+    "out.xry": "8fdd392cabc5e0984e5d77b7ec22ca8c004969328a6b1b120ee6760f080f791e"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "fe3f2b2e2f1e949ed3f044ec1a2cc56d1d326044c58420bcb6d2ba579f5e43e8",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.config_policy#5:policy_forbid_external_db_violation": {
+   "files": {
+    "out.xry": "e9df2c042de68434d88ba2c9986836a2dee159d58637561dc1d47d539c6c55cf"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "1de6675d2e173828441966802caa252e1864d2f6028a1143369429b7672770ee",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.config_policy#6:policy_require_auth_violation": {
+   "files": {
+    "out.xry": "7cb3e91301818daa8aa6687f9176e5e5657f8d276c779b5bc5159dea97685717"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "ea7795cce2fa759fca4c05b472c250d6cae9580de6d8f2ba266a0cc1f2983e3c",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.config_policy#7:policy_require_encryption_violation": {
+   "files": {
+    "out.xry": "1e5e57f87bb1f9cae35ea0beee933bc83d281c5d25256e7c97aaba36f3f4a593"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "a3cf8f2c65168bd39eb84319051f7968df71615fadda379226f79c654e71c2f8",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.config_policy#8:policy_require_healthy_violation": {
+   "files": {
+    "out.xry": "436feeb43674e55299761e2be0685066fb450d96d64347e720960533b914763c"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "ea7795cce2fa759fca4c05b472c250d6cae9580de6d8f2ba266a0cc1f2983e3c",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.config_policy#9:policy_spof_violation": {
+   "files": {
+    "out.xry": "7eec3b077ab475cc9824afb871e42a9aad2480bfc000b42e0d8f111349292471"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "01f6367590dc622f802ba47463093c8d2a29f9a394bea32fcda77f75f843aa8a",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.config_policy#gate": {
+   "level": "exact",
+   "rc": 0,
+   "sha256": "e0c553022eb31b08773a5a89c3dcd36f11e40f4a569e50f75024d14b51b7b749",
+   "tagged": [
+    "[domain] Checking declarative DSFL 'config_policy' (<REPO>/xiryu-forge/declarative_templates/config_policy.toml)...",
+    "[domain]   example policy_static_all_verified: ok (VERIFIED; VERIFIED UP TO 0 STEPS (BMC); cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s))",
+    "[domain]   example policy_dynamic_rollout_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (4 states); 1-step TV passed (9 obligations kernel-checked in <T>s))",
+    "[domain]   example policy_forbid_flag_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s))",
+    "[domain]   example policy_forbid_public_db_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s))",
+    "[domain]   example policy_forbid_broad_public_db_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s))",
+    "[domain]   example policy_forbid_external_db_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s))",
+    "[domain]   example policy_require_auth_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s))",
+    "[domain]   example policy_require_encryption_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s))",
+    "[domain]   example policy_require_healthy_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s))",
+    "[domain]   example policy_spof_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s))",
+    "[domain] Declarative gate PASSED: config_policy (10/10 examples verified with 1-step DRAT TV)"
+   ]
+  },
+  "declarative.db_migration#0:expand_contract_safety_verified": {
+   "files": {
+    "out.xry": "cb67d6c8b8640eb2fbc2281de1c3ed06cb5a7903219f0a312bce51118ae5c084"
+   },
+   "level": "exact",
+   "rc": 0,
+   "sha256": "d9583399218f3eb0e98dfbf62fcc39850d73f2d778b269cc8dfd6d8576f58273",
+   "tagged": [
+    "[xiryu] Result: VERIFIED",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: VERIFIED UP TO 7 STEPS (BMC); cross-checked by explicit search (10 states); 1-step TV passed (14 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: bounded: runs of <= 7 steps from init (BMC, kernel-certified), not a proof beyond 7 steps; evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: runs longer than 7 steps, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.db_migration#1:expand_contract_completion_verified": {
+   "files": {
+    "out.xry": "09d7f3c5824b1d3733704a47ccccefed25d1100f80c49f3ffda01885293999b0"
+   },
+   "level": "exact",
+   "rc": 0,
+   "sha256": "d050f5712ee452313fab8162cc66fc78b8fbac1f9348edba5c33958a2fe5280e",
+   "tagged": [
+    "[xiryu] Result: VERIFIED",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: INFINITE-STEP VERIFIED (complete LTL, steps=7); cross-checked by explicit search (7 states); 1-step TV passed (16 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: unbounded: every fair run (complete LTL, completeness bound 7, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: finite (deadlocking) runs, anything not declared in the spec or not modeled by the DSFL, rule/assume/fairness are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.db_migration#2:broken_client_io_violation": {
+   "files": {
+    "out.xry": "02e3d0e442acd1188577815da4fcaf08e72b581ce53cc1960d02cb697c5a3bc7"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "bf21007ae445330b325d56804df6b7137b392ddd8baf398ab9c518558de9b754",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.db_migration#3:unmigrated_cutover_violation": {
+   "files": {
+    "out.xry": "3e1638387599fa638a2574f4046d807373e70a44f4a43a08d885c9e0f55e65cd"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "0fa624ec3faefbd5d1c7d219e162808063a4d97688939d5ea8f0976814cb17dd",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.db_migration#4:constraint_crash_violation": {
+   "files": {
+    "out.xry": "5346c84df4278abd816cdfa8ea251850cb2bdd1908cf9b34c00db6a955e1420f"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "f95dfc7413318d4a55e39df3a6e55b1ae3793f4c55e1011685891b66854bbc19",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.db_migration#5:migration_stalled_violation": {
+   "files": {
+    "out.xry": "d81f3293d09aec8c541f6536290fee8dfd9124c65692463815b599bd9848760f"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "08506413c4140b200dca9ed9b6fba159b535fd7e1bddfa2a126e4f8052f009ba",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (2 states); 1-step TV passed (5 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one fair 2-step lasso in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.db_migration#gate": {
+   "level": "exact",
+   "rc": 0,
+   "sha256": "a563038033a6b401fe813cc930e3e788188cfb8d6f87a45cc63e007cf51c605b",
+   "tagged": [
+    "[domain] Checking declarative DSFL 'db_migration' (<REPO>/xiryu-forge/declarative_templates/db_migration.toml)...",
+    "[domain]   example expand_contract_safety_verified: ok (VERIFIED; VERIFIED UP TO 7 STEPS (BMC); cross-checked by explicit search (10 states); 1-step TV passed (14 obligations kernel-checked in <T>s))",
+    "[domain]   example expand_contract_completion_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (complete LTL, steps=7); cross-checked by explicit search (7 states); 1-step TV passed (16 obligations kernel-checked in <T>s))",
+    "[domain]   example broken_client_io_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example unmigrated_cutover_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example constraint_crash_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example migration_stalled_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (5 obligations kernel-checked in <T>s))",
+    "[domain] Declarative gate PASSED: db_migration (6/6 examples verified with 1-step DRAT TV)"
+   ]
+  },
+  "declarative.order_flow#0:order_safe_bmc": {
+   "files": {
+    "out.xry": "dbef1d1c789fc5ff65bbf52dd1a73c913fc3a3f8ea008f11923299b2bda0a164"
+   },
+   "level": "exact",
+   "rc": 0,
+   "sha256": "abf402a7ad4730f2d2d7a9ca30b72c06f3ab4b8b6b132f3e53249150859697c9",
+   "tagged": [
+    "[xiryu] Result: VERIFIED",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: VERIFIED UP TO 5 STEPS (BMC); cross-checked by explicit search (4 states); 1-step TV passed (6 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: bounded: runs of <= 5 steps from init (BMC, kernel-certified), not a proof beyond 5 steps; evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: runs longer than 5 steps, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.order_flow#1:order_negative_balance_violation": {
+   "files": {
+    "out.xry": "a64714f3d9e06c4aba0b9e8f1edf007a55e5a20f6003022b83348e28eb2fb07d"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "574f26e190359912be6ab5b8474b7333b0ac641dfa85c128ab26edde9a9a77ae",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (3 states); 1-step TV passed (5 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.order_flow#2:order_unsafe_bmc": {
+   "files": {
+    "out.xry": "b5aa21b418aeb796295de9033997e23ac05deb3921fa0a53919c783838ab8ed6"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "0c4752f721ead5681366f88a0ec3de95785ad8aaa66f6f02ed937dc63cdc2473",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.order_flow#3:order_liveness_ok#no-emit": {
+   "level": "exact",
+   "rc": 3,
+   "sha256": "1e0528337084be5205cec8202647f5a303b82bf67bb0a3312b734b5960fc92e6",
+   "tagged": [
+    "[xiryu] Result: VACUOUS",
+    "[xiryu] Assurance: none (not a verdict)",
+    "[xiryu] Detail: no fair infinite run (lasso) with 1 transitions exists from init (kernel-certified: VERIFIED (UNSAT)), so nothing was checked against the property and VERIFIED would be meaningless. Causes: fairness that cannot hold on any loop, every run deadlocks, or `steps` too small for a fair loop. Check fair/weak_fair/strong_fair, rule and deadlocks, or increase `steps`.; no fair lasso of exact length 1 (explicit search ran over 3 states and found fair cycles at another period; 1-step TV passed; 8 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: not a proof (nothing checked): no fair infinite run of 1 steps exists; unmodeled: everything: the properties were never evaluated"
+   ]
+  },
+  "declarative.order_flow#4:order_starvation_lasso": {
+   "files": {
+    "out.xry": "7f33c06dae820a8233aba0a01c23b70f1daa4a0ce59e9ee5d598022d30ee6e85"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "46ea1c5e1df7688426836f0a240ba0233deae927eb18fd4b4751b3b6de02f7af",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (3 states); 1-step TV passed (9 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one fair 3-step lasso in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.peterson_dsl#0:peterson_mutex_induction": {
+   "level": "exact",
+   "rc": 2,
+   "sha256": "15a1571d9c877e8341887d5cbfaa7d467c1b365609bcc9bde72f0fea90af4e3a",
+   "tagged": [
+    "[xiryu] SPEC ERROR: spec.dsl:4: cannot include 'peterson_model.dsl': No such file or directory"
+   ]
+  },
+  "declarative.peterson_dsl#1:peterson_mutex_violation": {
+   "files": {
+    "out.xry": "ea3455ebd61f09fc47e90d82a385e474c73ccf4ffe5506374846b13a2034fa7a"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "e4a45c991ac1e88175cd5a16f2ae593fafdd84813d0a76916644fa6250c9b745",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (4 states); 1-step TV passed (5 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.peterson_dsl#2:peterson_starvation_freedom": {
+   "level": "exact",
+   "rc": 2,
+   "sha256": "15a1571d9c877e8341887d5cbfaa7d467c1b365609bcc9bde72f0fea90af4e3a",
+   "tagged": [
+    "[xiryu] SPEC ERROR: spec.dsl:4: cannot include 'peterson_model.dsl': No such file or directory"
+   ]
+  },
+  "declarative.peterson_dsl#3:peterson_unfair_starvation": {
+   "level": "exact",
+   "rc": 2,
+   "sha256": "15a1571d9c877e8341887d5cbfaa7d467c1b365609bcc9bde72f0fea90af4e3a",
+   "tagged": [
+    "[xiryu] SPEC ERROR: spec.dsl:4: cannot include 'peterson_model.dsl': No such file or directory"
+   ]
+  },
+  "declarative.protocol#0:proto_induction_verified": {
+   "files": {
+    "out.xry": "4a151036f0c9fedc0859ed00d3cfda0c4a430f03d0325917cf693c521823c0ab"
+   },
+   "level": "exact",
+   "rc": 0,
+   "sha256": "c28523a2897b0b04293fa3cbb62e41b0e3a33deb72214912a6a1294a5f9c83a6",
+   "tagged": [
+    "[xiryu] Result: VERIFIED",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.protocol#1:proto_never_violation": {
+   "files": {
+    "out.xry": "f6f2b494b51852950f43c71deba2e0757c81c7b8bfb0a18296e66db77a855696"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "e4aee1075ce96077ea27d067d98df569275b4a2862cce4d91fa3361b7493c140",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.protocol#2:proto_invariant_violation": {
+   "files": {
+    "out.xry": "43edc054d6af2ca487fee29d92d1b4a384e89e599dee10170f914a146329a27e"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "aaba42d0bb4584298b9e8ce25b3e398cefa46a40c791786c21ebeedd0d040273",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.protocol#3:proto_inevitable_violation": {
+   "files": {
+    "out.xry": "78f38471c1290e3cb021d40e5fd217adf96d6ad7e0e6bf591ee39e90bf31adee"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "be7f2cc36828c06b14e9e6ba0b505b7cafe71dbdb018c796653f075f71a5f5d8",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one fair 1-step lasso in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.protocol#4:proto_leads_to_violation": {
+   "files": {
+    "out.xry": "4e46f0ded0c758ddfbd322c5e71d724d74d049ec2206c8485c509a169dfdfa0a"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "67ac5813fded754b51e09c26f422467a201f38697d34bccc7855d80d124956d8",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (5 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one fair 1-step lasso in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.protocol#gate": {
+   "level": "exact",
+   "rc": 0,
+   "sha256": "ac71abea0e05592ebc19493226e80fd4ad294d11ec8f2e0a7ee16d8613b90007",
+   "tagged": [
+    "[domain] Checking declarative DSFL 'protocol' (<REPO>/xiryu-forge/declarative_templates/protocol.toml)...",
+    "[domain]   example proto_induction_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example proto_never_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example proto_invariant_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example proto_inevitable_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example proto_leads_to_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (5 obligations kernel-checked in <T>s))",
+    "[domain] Declarative gate PASSED: protocol (5/5 examples verified with 1-step DRAT TV)"
+   ]
+  },
+  "declarative.state_machine#0:sm_induction_verified": {
+   "files": {
+    "out.xry": "42935acd5a4576cdf2c7bf552cdb6b9fdf94f57bf34928c294bcfc01ab2f2718"
+   },
+   "level": "exact",
+   "rc": 0,
+   "sha256": "c28523a2897b0b04293fa3cbb62e41b0e3a33deb72214912a6a1294a5f9c83a6",
+   "tagged": [
+    "[xiryu] Result: VERIFIED",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: unbounded: every reachable state (k-induction, k=2, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.state_machine#1:sm_never_violation": {
+   "files": {
+    "out.xry": "2b071ae9a3e8c43404bfd75a86aeb1d1b3de68810951fcfccc4b83c420363bb9"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "d6bb217a007043d388c2e0975ac1f01b8e1a0d2a0c4f7eddc2cc16cd80992bae",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.state_machine#2:sm_invariant_violation": {
+   "files": {
+    "out.xry": "a8d3bfad0d62236605714682312eca26b6d16e61edb5de22b5d2c8247193039c"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "d6bb217a007043d388c2e0975ac1f01b8e1a0d2a0c4f7eddc2cc16cd80992bae",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.state_machine#3:sm_inevitable_violation": {
+   "files": {
+    "out.xry": "dccaa1634e7ffaeb3782d172aa89337aad58b115ed6677f20d529d156540372c"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "ca8c630c4e329b8893124fda522999b2d5a3dde2a36654730fe5d8fb0a20b02e",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one fair 1-step lasso in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.state_machine#4:sm_leads_to_violation": {
+   "files": {
+    "out.xry": "6ecfdbdb6b5572739b1b89028933f693a23d85098c662fdaed7ecea0a4f070bb"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "56cd89f6eb5957fa8c74a9b9c3759a97d36371892ede26a0af764cfb4d459171",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (5 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one fair 1-step lasso in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.state_machine#gate": {
+   "level": "exact",
+   "rc": 0,
+   "sha256": "aa89c40b13056385ffa8d1c793f69d0d5890ddd9eab0b679b8abfd2b9b7659df",
+   "tagged": [
+    "[domain] Checking declarative DSFL 'state_machine' (<REPO>/xiryu-forge/declarative_templates/state_machine.toml)...",
+    "[domain]   example sm_induction_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example sm_never_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example sm_invariant_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example sm_inevitable_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example sm_leads_to_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (5 obligations kernel-checked in <T>s))",
+    "[domain] Declarative gate PASSED: state_machine (5/5 examples verified with 1-step DRAT TV)"
+   ]
+  },
+  "declarative.workflow#0:workflow_verified": {
+   "files": {
+    "out.xry": "2b47c2a5519cb93510029c412fe7bc7602134af98cab12d1e3269a93e1b91ac0"
+   },
+   "level": "exact",
+   "rc": 0,
+   "sha256": "d9adb2fe8b21817b65e8b0c6b1243fa4e57e6270689c7ff7c1c1127806b6b918",
+   "tagged": [
+    "[xiryu] Result: VERIFIED",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: VERIFIED UP TO 4 STEPS (BMC); cross-checked by explicit search (3 states); 1-step TV passed (5 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: bounded: runs of <= 4 steps from init (BMC, kernel-certified), not a proof beyond 4 steps; evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: runs longer than 4 steps, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.workflow#1:workflow_forbid_state_violation": {
+   "files": {
+    "out.xry": "76cc865450e1bae414dd3e904780e981cb9faa75fbd453c4bfc814bcce5caba7"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "fb0b80f11f7716bcc7d44abb1ef6b8533f2eac35e93e555b6511e35f6c9d8ed4",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.workflow#2:workflow_forbid_flag_violation": {
+   "files": {
+    "out.xry": "6ce01c41763730cbebc694f064b250a7f50754927a7437c8f388a93b378c74d5"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "5b51914312290fe8a2e9d364f0d1c8680a3a79df5402e366948f0811e5412de0",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.workflow#3:workflow_require_before_violation": {
+   "files": {
+    "out.xry": "1bb3d53c5b84db774c89c56f8e1318f73227981c58e70ee6d8489bb0cb5f3775"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "fb0b80f11f7716bcc7d44abb1ef6b8533f2eac35e93e555b6511e35f6c9d8ed4",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.workflow#4:workflow_separate_violation": {
+   "files": {
+    "out.xry": "0804d9069dc349c2ef063615e7c1a2b9c9702233bbcb1f25279dc84b6b6ef220"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "ec4da809c1059fa31ebdd8b054c2ff960d0a9b1894f8d0eb739cccaac3067e70",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (3 states); 1-step TV passed (5 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one 2-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.workflow#5:workflow_eventually_state_violation": {
+   "files": {
+    "out.xry": "f69bc5474fe89fc899dadfdcc458b957a5b068bcf1436121f41a9ed68af8fa4d"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "fc9455a100671b659e06400269ba8be50056249be874af984ade91f9ef73177e",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (4 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one fair 1-step lasso in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.workflow#6:workflow_eventually_reach_violation": {
+   "files": {
+    "out.xry": "8b60a0f382aeebe45957764301e41ee89475a1bca4630b8f81d6f1428414dc06"
+   },
+   "level": "exact",
+   "rc": 1,
+   "sha256": "fb80699c613ec6ce52bbcda3b84ee21a14ef52ba39a2a71e89b32231bcd9d90a",
+   "tagged": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)",
+    "[xiryu] Detail: cross-checked by explicit search (1 states); 1-step TV passed (5 obligations kernel-checked in <T>s)",
+    "[xiryu] Scope: one fair 1-step lasso in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)"
+   ]
+  },
+  "declarative.workflow#gate": {
+   "level": "exact",
+   "rc": 0,
+   "sha256": "db59513077edc43a2a4e6a8ddf94ed3ab696ca2c6f028be557445940c262c15b",
+   "tagged": [
+    "[domain] Checking declarative DSFL 'workflow' (<REPO>/xiryu-forge/declarative_templates/workflow.toml)...",
+    "[domain]   example workflow_verified: ok (VERIFIED; VERIFIED UP TO 4 STEPS (BMC); cross-checked by explicit search (3 states); 1-step TV passed (5 obligations kernel-checked in <T>s))",
+    "[domain]   example workflow_forbid_state_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example workflow_forbid_flag_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example workflow_require_before_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example workflow_separate_violation: ok (VIOLATION; cross-checked by explicit search (3 states); 1-step TV passed (5 obligations kernel-checked in <T>s))",
+    "[domain]   example workflow_eventually_state_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
+    "[domain]   example workflow_eventually_reach_violation: ok (VIOLATION; cross-checked by explicit search (1 states); 1-step TV passed (5 obligations kernel-checked in <T>s))",
+    "[domain] Declarative gate PASSED: workflow (7/7 examples verified with 1-step DRAT TV)"
+   ]
+  }
+ },
+ "corpus": "declarative"
+}
