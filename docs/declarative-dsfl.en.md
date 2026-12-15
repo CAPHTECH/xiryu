@@ -110,7 +110,7 @@ Enabled per `[features]` (with `steps`, `states`, `initial`, `transition`, `assu
 
 ## Infrastructure Config Extraction (`domain extract`) & `include` Workflow
 
-`xiryu domain extract` converts real infrastructure configs into deterministic `.dsl` `var`/`int`/`assume` (and optional `pool`) declarations using pure Python stdlib (`xiryu-forge/config_extract.py`) with zero third-party dependencies:
+`xiryu domain extract` converts real infrastructure configs into deterministic `.dsl` `var`/`int`/`assume` (and optional `pool`) declarations using the Rust forge extractor (`xiryu-forge-rs/src/config_extract/`; `xiryu-forge/config_extract.py` is a thin wrapper) with zero third-party dependencies:
 
 ```bash
 python3 xiryu.py domain extract <auto|compose|k8s|terraform> <input> [-o PATH] [--max-replicas N] [--emit-pools] [--ignore-kind KIND]
